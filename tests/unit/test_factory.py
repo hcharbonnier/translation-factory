@@ -40,7 +40,8 @@ def test_override_all_roles_preserves_reasoning() -> None:
         version=1,
         roles={
             "translator": RoleConfig(
-                model="m/t", fallback="m/f", thinking=True, reasoning_effort="xhigh"
+                model="m/t", fallback="m/f", thinking=True, reasoning_effort="xhigh",
+                max_token=2000,
             ),
             "extractor": RoleConfig(model="m/e", thinking=False),
         },
@@ -49,6 +50,7 @@ def test_override_all_roles_preserves_reasoning() -> None:
     t = m.get("translator")
     assert t.model == "unsloth/qwen3.8-27b" and t.fallback is None
     assert t.thinking is True and t.reasoning_effort == "xhigh"
+    assert t.max_token == 2000
     assert m.get("extractor").thinking is False
 
 
@@ -71,19 +73,42 @@ def test_build_gateway_unlimited_concurrency_by_default(
     no_dotenv: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("FACTORY_LLM_MAX_CONCURRENCY", raising=False)
-    gw = build_gateway(Settings(), default_models(), object())
+    # `_env_file=None` : hermétique au `.env` local du développeur (la variable
+    # peut y être posée — c'est le cas en dev — sans faire partie du test).
+    gw = build_gateway(Settings(_env_file=None), default_models(), object())
     assert gw.limiter is None, "0 = illimité : aucune file de concurrence"
 
 
 def test_build_gateway_max_concurrency_from_env(
     no_dotenv: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """FACTORY_LLM_MAX_CONCURRENCY : la passerelle bornes ses requêtes en vol."""
+    """FACTORY_LLM_MAX_CONCURRENCY : la passerelle borne ses requêtes en vol."""
     monkeypatch.setenv("FACTORY_LLM_MAX_CONCURRENCY", "3")
-    gw = build_gateway(Settings(), default_models(), object())
+    gw = build_gateway(Settings(_env_file=None), default_models(), object())
     assert gw.limiter is not None
 
 
 def test_settings_rejects_negative_concurrency(no_dotenv: None) -> None:
     with pytest.raises(ValidationError):
-        Settings(llm_max_concurrency=-1)
+        Settings(_env_file=None, llm_max_concurrency=-1)
+
+
+def test_build_gateway_llm_timeout_default(no_dotenv: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Sans FACTORY_LLM_TIMEOUT : borne transport par défaut (600 s, aligné LiteLLM)."""
+    monkeypatch.delenv("FACTORY_LLM_TIMEOUT", raising=False)
+    gw = build_gateway(Settings(_env_file=None), default_models(), object())
+    assert gw.timeout == 600.0
+
+
+def test_build_gateway_llm_timeout_from_env(no_dotenv: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """FACTORY_LLM_TIMEOUT : borne transport de la passerelle et du client batch."""
+    monkeypatch.setenv("FACTORY_LLM_TIMEOUT", "123")
+    monkeypatch.setenv("FACTORY_BATCH", "1")
+    gw = build_gateway(Settings(_env_file=None), default_models(), object())
+    assert gw.timeout == 123.0
+    assert gw.batch is not None and gw.batch.timeout == 123.0
+
+
+def test_settings_rejects_non_positive_timeout(no_dotenv: None) -> None:
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, llm_timeout=0)

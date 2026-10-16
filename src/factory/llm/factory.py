@@ -72,6 +72,7 @@ def build_gateway(
         # `content` vide. On désactive ce mode : le prompt impose déjà le JSON strict.
         json_mode=dev_model is None,
         limiter=limiter,
+        timeout=settings.llm_timeout,
     )
     if settings.batch_enabled:
         # Client batch optionnel (M1) : même set de dépendances que la passerelle
@@ -85,6 +86,7 @@ def build_gateway(
             api_key=api_key,
             run_id=run_id,
             json_mode=gateway.json_mode,
+            timeout=settings.llm_timeout,
         )
     return gateway
 

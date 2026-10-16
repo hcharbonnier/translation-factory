@@ -25,7 +25,12 @@ from factory.temporal.deps import get_deps
 from factory.translation.pipeline import ChapterResult, translate_chapter
 
 # Bornes par activité (M3) : timeout de fermeture + retry avec backoff.
-ACTIVITY_TIMEOUT = timedelta(minutes=5)
+# 20 min : un chapitre enchaîne plusieurs appels LLM successifs (scène,
+# traduction, juge, réparation éventuelle), chacun borné par
+# `FACTORY_LLM_TIMEOUT` (600 s par défaut) — 5 min ne couvrait même plus un
+# seul appel lent. Les reprises Temporal sont idempotentes : les appels déjà
+# journalisés (`llm_calls` en `ok`) ne sont pas rejoués.
+ACTIVITY_TIMEOUT = timedelta(minutes=20)
 RETRY_POLICY = RetryPolicy(
     maximum_attempts=3,
     initial_interval=timedelta(seconds=1),

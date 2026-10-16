@@ -119,6 +119,42 @@ def test_thinking_must_be_bool(tmp_path) -> None:
         load_models(p)
 
 
+def test_max_token_loaded_or_omitted(tmp_path) -> None:
+    """`max_token` : chargé quand posé, aucun plafond dans les requêtes sinon."""
+    p = tmp_path / "models.yaml"
+    p.write_text(
+        "roles:\n"
+        "  translator:\n"
+        "    model: m/t\n"
+        "    max_token: 4096\n"
+        "  judge:\n"
+        "    model: m/j\n",
+        encoding="utf-8",
+    )
+    cfg = load_models(p)
+    assert cfg.get("translator").max_token == 4096
+    assert cfg.get("judge").max_token is None
+    # Un rôle `max_token` seul n'envoie aucun levier de raisonnement : le spec
+    # ne doit pas en inventer un.
+    assert cfg.get("translator").spec == "m/t|max_token:4096"
+    assert cfg.get("judge").spec == "m/j"
+
+
+@pytest.mark.parametrize("bad", ["0", "-5", "beaucoup", "true", "40.5"])
+def test_max_token_validation(tmp_path, bad: str) -> None:
+    """`max_token` doit être un entier > 0 (bool exclu : sous-type d'int)."""
+    p = tmp_path / "models.yaml"
+    p.write_text(
+        "roles:\n"
+        "  translator:\n"
+        "    model: m/t\n"
+        f"    max_token: {bad}\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(RoleConfigError, match="max_token"):
+        load_models(p)
+
+
 def test_spec_embeds_reasoning() -> None:
     """Invariant 6 : l'identifiant effectif (clés d'idempotence, provenance)
     change avec les réglages de raisonnement — sans réglage il vaut `model`."""

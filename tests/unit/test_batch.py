@@ -236,9 +236,37 @@ async def test_batch_reasoning_in_body(session: AsyncSession, tmp_path: Path) ->
     )
     body_off = captured[0]["body"]
     body_on = captured[1]["body"]
-    assert body_off["reasoning_effort"] == "none" and "metadata" not in body_off
+    assert body_off["metadata"] == {"enable_thinking": "false"}
+    assert "reasoning_effort" not in body_off, "aucun effort non configuré dans la requête"
     assert body_on["reasoning_effort"] == "medium"
     assert body_on["metadata"] == {"enable_thinking": "true"}
+
+
+async def test_batch_max_token_from_role(session: AsyncSession, tmp_path: Path) -> None:
+    """`max_token` du rôle comble la requête sans plafond explicite ; la valeur
+    explicite de la requête reste prioritaire (même résolution que la voie
+    synchrone, invariant 9)."""
+    captured: list[dict] = []
+
+    def handler(line: dict) -> dict:
+        captured.append(line)
+        return ok_batch_line(line["custom_id"], '{"a": 1}')
+
+    models = ModelsConfig(
+        version=1,
+        roles={"extractor": RoleConfig(model="m/e", max_token=2048)},
+    )
+    client = build_batch_client(tmp_path, make_batch_transport(handler), models=models)
+    await client.run(
+        session=session,
+        role="extractor",
+        requests=[
+            BatchRequest(idempotency_key="k1", messages=_messages(), schema=A),
+            BatchRequest(idempotency_key="k2", messages=_messages(), schema=A, max_tokens=128),
+        ],
+    )
+    assert captured[0]["body"]["max_tokens"] == 2048, "rôle comble la requête sans plafond"
+    assert captured[1]["body"]["max_tokens"] == 128, "la valeur explicite reste prioritaire"
 
 
 async def test_batch_schema_mismatch_is_failure(session: AsyncSession, tmp_path: Path) -> None:

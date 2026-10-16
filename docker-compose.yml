@@ -57,6 +57,7 @@ services:
       FACTORY_TEMPORAL_ADDRESS: temporal:7233
       FACTORY_LLM_BASE_URL: http://litellm:4000/v1
       FACTORY_LLM_API_KEY: changeme
+      FACTORY_LLM_TIMEOUT: "600"
     depends_on:
       - temporal
       - postgres
@@ -71,6 +72,7 @@ services:
       FACTORY_TEMPORAL_ADDRESS: temporal:7233
       FACTORY_LLM_BASE_URL: http://litellm:4000/v1
       FACTORY_LLM_API_KEY: changeme
+      FACTORY_LLM_TIMEOUT: "600"
     depends_on:
       - postgres
     volumes:

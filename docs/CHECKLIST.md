@@ -11,8 +11,10 @@ Convention : `- [ ]` à faire · `- [x]` fait · `- [~]` en cours · `- [!]` blo
 - [x] `.env.example` (secrets hors dépôt) — 15/10
 - [x] SQLite en dev (zéro config, `ensure_schema` auto) — 16/10 (`.env` → `sqlite+aiosqlite:///./factory.db`)
 - [x] `scripts/temporal.ps1` (start / stop / status / worker) — 16/10
-- [x] `models.yaml` (rôles extractor/analyst/translator/judge/council + fallback) — 15/10 ; gestion du raisonnement par rôle (`thinking`/`reasoning_effort` low/mid/high/xhigh, leviers par requête `reasoning_effort`/`metadata.enable_thinking`, identifiant effectif dans les clés — invariant 6) — 16/10
+- [x] `models.yaml` (rôles extractor/analyst/translator/judge/council + fallback) — 15/10 ; gestion du raisonnement par rôle (`thinking`/`reasoning_effort` low/mid/high/xhigh, bascule `metadata.enable_thinking` par requête, effort envoyé seulement s'il est posé sinon niveau par défaut du backend, identifiant effectif dans les clés — invariant 6) — 16/10 ; `max_token` optionnel par rôle (entier > 0, champ `max_tokens` de la requête, absent du rôle et de l'appel → aucun plafond envoyé) — 16/10
 - [x] Plafond de requêtes concurrentes vers le backend LLM (`FACTORY_LLM_MAX_CONCURRENCY`, 0 = illimité) : file FIFO par sémaphore dans la passerelle, partagée par toutes les passerelles du worker (construites par activité) — 16/10
+- [x] Timeout d'appel LLM configurable (`FACTORY_LLM_TIMEOUT`, défaut 600 s, connexion 10 s) : borne read/write/pool des clients httpx (voie synchrone + Batch API), remplaçant le 120 s implicite qui coupait toute génération longue ; borne d'activité de traduction portée à 20 min pour cohérence (levier de transport, n'invalide aucune clé — invariant 6) — 16/10
+- [x] Correction du drapeau Batch API : `batch_enabled` n'écoutait que `FACTORY_BATCH_ENABLED` (jamais documenté) — `FACTORY_BATCH=1` posé dans `.env` était ignoré silencieusement ; `validation_alias="FACTORY_BATCH"` + `populate_by_name` — 16/10
 - [x] `prompts/v1/` versionnés (extract.json, scene.md, translate.md, judge.md, repair.md) — 15/10
 - [x] `src/factory/config.py` (pydantic-settings) — 15/10
 - [x] Pipeline de test local (unit / contract / integration) exécuté en vert — 15/10 (59 tests ; contract : à venir avec la passerelle M2)

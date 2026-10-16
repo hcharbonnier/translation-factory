@@ -86,19 +86,23 @@ _WIRE_EFFORTS = {"low": "low", "mid": "medium", "high": "high", "xhigh": "xhigh"
 def reasoning_params(role: RoleConfig) -> dict[str, Any]:
     """Paramètres de requête OpenAI-compatible gérant le raisonnement du rôle.
 
-    Leviers par requête (chat completions) : `thinking: false` →
-    `reasoning_effort: "none"` (pensée coupée pour cette requête) ; `thinking: true`
-    → `metadata.enable_thinking` explicite, plus `reasoning_effort` si
-    `reasoning_effort` est posé (normalisé « mid » → `medium` ; « xhigh » passe tel
-    quel — valeur native des chat templates Qwen3). Un backend qui ne connaît pas
-    ces champs les ignore ; un rôle sans réglage n'envoie aucun paramètre
-    (comportement inchangé).
+    Leviers par requête (chat completions) :
+    - `thinking` → `metadata.enable_thinking` ("true"/"false"), bascule prioritaire
+      du backend — vérifiée opérante aussi en présence de `tools` (function calling),
+      où certains backends réactivent sinon la pensée ;
+    - `reasoning_effort` → envoyé UNIQUEMENT s'il est posé dans models.yaml ; sinon
+      le champ est absent de la requête et le backend choisit seul son niveau
+      (valeur par défaut du modèle quand la pensée est activée). Normalisation au
+      passage : « mid » → `medium` ; « xhigh » passe tel quel — valeur native des
+      chat templates Qwen3.
+
+    Un backend qui ne connaît pas ces champs les ignore ; un rôle sans réglage
+    n'envoie aucun paramètre (comportement inchangé).
     """
     if role.thinking is None and role.reasoning_effort is None:
         return {}
-    if role.thinking is False:
-        return {"reasoning_effort": "none"}
-    params: dict[str, Any] = {"metadata": {"enable_thinking": "true"}}
+    state = "false" if role.thinking is False else "true"
+    params: dict[str, Any] = {"metadata": {"enable_thinking": state}}
     if role.reasoning_effort is not None:
         params["reasoning_effort"] = _WIRE_EFFORTS[role.reasoning_effort]
     return params
@@ -211,6 +215,7 @@ class LlmGateway:
         client: httpx.AsyncClient | None = None,
         json_mode: bool = True,
         limiter: asyncio.Semaphore | None = None,
+        timeout: float = 600.0,
     ) -> None:
         self.models = models
         self.artifacts = artifacts
@@ -231,6 +236,11 @@ class LlmGateway:
         # d'être envoyés. `None` = illimité. La latence journalisée mesure la requête
         # seule — l'attente en file est exclue (chronomètre dans `_send_request`).
         self._limiter = limiter
+        # Timeout transport (secondes) : borne read/write/pool des appels au backend,
+        # connexion bornée à part (10 s). Contrairement aux réglages sémantiques
+        # (modèle, raisonnement), sa modification n'invalide aucune clé
+        # d'idempotence (invariant 6) — c'est un levier de livraison, pas de build.
+        self.timeout = timeout
         # Client batch optionnel (rattaché par `build_gateway` quand `batch_enabled`) :
         # même set de dépendances (modèles, artefacts, budget, base_url, run_id, json_mode).
         self.batch: BatchClient | None = None
@@ -326,6 +336,10 @@ class LlmGateway:
             models_to_try.append(role_cfg.fallback)
         # Raisonnement porté par le rôle (s'applique au modèle principal et au repli).
         reasoning = reasoning_params(role_cfg)
+        # Plafond de sortie (`max_token` par rôle) : valeur explicite de l'appel prioritaire,
+        # puis réglage du rôle ; absent des deux → aucun `max_tokens` dans la requête.
+        if max_tokens is None:
+            max_tokens = role_cfg.max_token
 
         last_error: Exception | None = None
         # Sortie structurée : un schéma implique le function calling (tools), qui contraint
@@ -407,7 +421,10 @@ class LlmGateway:
             self._client = httpx.AsyncClient(
                 base_url=self.base_url,
                 headers={"Authorization": f"Bearer {self.api_key}"},
-                timeout=120.0,
+                # Non-streaming : la réponse n'arrive qu'une fois la génération
+                # complète — le read timeout (`self.timeout`) doit couvrir la
+                # fenêtre la plus lente, pas seulement l'établissement du service.
+                timeout=httpx.Timeout(self.timeout, connect=10.0),
             )
             self._owns_client = True
         start = time.perf_counter()

@@ -1,11 +1,13 @@
-"""Chargement de `models.yaml` : rôles → modèle + fallback + raisonnement.
+"""Chargement de `models.yaml` : rôles → modèle + fallback + raisonnement + plafonds.
 
 Gestion du raisonnement (modèles hybrides type Qwen3), par rôle :
 - `thinking: true|false` — pensée activée / coupée pour les appels du rôle
   (s'applique au modèle principal ET au repli) ;
 - `reasoning_effort: low | mid | high | xhigh` — effort de raisonnement ; posé
   sans `thinking`, il vaut `thinking: true` ; `thinking: false` +
-  `reasoning_effort` est refusé au chargement.
+  `reasoning_effort` est refusé au chargement ;
+- `max_token: <entier > 0>` — plafond de tokens de sortie (champ `max_tokens`
+  de la requête) ; absent : aucun plafond envoyé au backend.
 
 Contrainte d'invariant (non bloquante) : le rôle `judge` devrait être d'une
 famille de modèles différente du rôle `translator` (biais d'auto-préférence).
@@ -35,21 +37,28 @@ class RoleConfig:
     fallback: str | None = None
     thinking: bool | None = None
     reasoning_effort: str | None = None
+    max_token: int | None = None
 
     @property
     def spec(self) -> str:
-        """Identifiant effectif du rôle : modèle + réglages de raisonnement.
+        """Identifiant effectif du rôle : modèle + réglages de comportement.
 
         Pour les clés d'idempotence et la provenance (invariant 6) : changer
-        `thinking`/`reasoning_effort` change l'identifiant → les segments déjà
-        traités par le rôle sont invalidés et re-traités, comme dans un build.
-        Sans réglage de raisonnement : identique à `model` (rétro-compatibilité).
+        `thinking`/`reasoning_effort`/`max_token` change l'identifiant → les
+        segments déjà traités par le rôle sont invalidés et re-traités, comme
+        dans un build. Sans réglage : identique à `model` (rétro-compatibilité).
+
+        Chaque composant ne figure que s'il change la requête : `thinking:on`
+        quand il est posé (ou qu'un `reasoning_effort` l'implique), jamais pour
+        un rôle qui n'envoie aucun levier de raisonnement.
         """
-        if self.thinking is None and self.reasoning_effort is None:
-            return self.model
-        parts = [self.model, f"thinking:{'off' if self.thinking is False else 'on'}"]
+        parts = [self.model]
+        if self.thinking is not None or self.reasoning_effort is not None:
+            parts.append(f"thinking:{'off' if self.thinking is False else 'on'}")
         if self.reasoning_effort is not None:
             parts.append(f"effort:{self.reasoning_effort}")
+        if self.max_token is not None:
+            parts.append(f"max_token:{self.max_token}")
         return "|".join(parts)
 
 
@@ -117,9 +126,17 @@ def _load_role(name: str, raw: dict[Any, Any]) -> RoleConfig:
             )
         if thinking is False:
             raise RoleConfigError(f"rôle `{name}` : `reasoning_effort` requiert `thinking: true`")
+    max_token = raw.get("max_token")
+    # bool est un sous-type d'int en Python : l'exclure explicitement.
+    if (
+        max_token is not None
+        and (isinstance(max_token, bool) or not isinstance(max_token, int) or max_token <= 0)
+    ):
+        raise RoleConfigError(f"rôle `{name}` : `max_token` doit être un entier > 0")
     return RoleConfig(
         model=str(raw["model"]),
         fallback=raw.get("fallback"),
         thinking=thinking,
         reasoning_effort=effort,
+        max_token=max_token,
     )

@@ -154,6 +154,7 @@ async def _freeze(
                 "fallback": cfg.fallback,
                 "thinking": cfg.thinking,
                 "reasoning_effort": cfg.reasoning_effort,
+                "max_token": cfg.max_token,
             }
             for role, cfg in models.roles.items()
         },

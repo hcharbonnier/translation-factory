@@ -9,7 +9,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="FACTORY_", env_file=".env", extra="ignore")
+    # `populate_by_name` : les champs à `validation_alias` restent constructibles
+    # par nom de champ (`Settings(batch_enabled=...)`) en plus de leur variable
+    # d'environ documentée.
+    model_config = SettingsConfigDict(
+        env_prefix="FACTORY_", env_file=".env", extra="ignore", populate_by_name=True
+    )
 
     db_url: str = "postgresql+psycopg://factory:factory@localhost:5432/factory"
     temporal_address: str = "localhost:7233"
@@ -19,9 +24,20 @@ class Settings(BaseSettings):
     # Plafond de requêtes concurrentes vers le backend LLM : 0 = illimité.
     # Les appels en excès patientent dans une file (sémaphore FIFO) avant émission.
     llm_max_concurrency: Annotated[int, Field(ge=0)] = 0
+    # Timeout maximal d'un appel LLM en secondes : borne read/write/pool du client
+    # HTTP (la connexion reste bornée à 10 s, voir `httpx.Timeout` dans la passerelle).
+    # Levier de transport, hors identité des appels (invariant 6) : sa modification
+    # n'invalide aucune traduction. 600 s par défaut : aligné sur le `request_timeout`
+    # du proxy LiteLLM ; en non-streaming la réponse n'arrive qu'à la fin de la
+    # génération, la borne doit donc couvrir les fenêtres les plus lentes.
+    llm_timeout: Annotated[float, Field(gt=0)] = 600.0
 
     budget_usd: float = 100.0
-    batch_enabled: bool = False
+    # Drapeau Batch API : la variable documentée partout (`.env.example`, plan
+    # d'implémentation) est `FACTORY_BATCH` — sans alias, seuls
+    # `FACTORY_BATCH_ENABLED` (jamais documenté) était écouté et le drapeau
+    # posé dans `.env` était ignoré silencieusement (`extra="ignore"`).
+    batch_enabled: bool = Field(default=False, validation_alias="FACTORY_BATCH")
     arc_concurrency: int = 2
 
     artifacts_dir: Path = Path("artifacts")

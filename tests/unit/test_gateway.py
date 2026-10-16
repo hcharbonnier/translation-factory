@@ -193,7 +193,8 @@ async def test_reasoning_sent_per_role(session: AsyncSession, tmp_path: Path) ->
             session=session, role=role, messages=_messages(), schema=A, idempotency_key=f"k{i}"
         )
     off, on_medium, on_xhigh, unset = bodies[0], bodies[1], bodies[2], bodies[3]
-    assert off.get("reasoning_effort") == "none" and "metadata" not in off
+    assert off.get("metadata") == {"enable_thinking": "false"}
+    assert "reasoning_effort" not in off, "aucun effort non configuré dans la requête"
     assert on_medium.get("reasoning_effort") == "medium"
     assert on_medium.get("metadata") == {"enable_thinking": "true"}
     assert on_xhigh.get("reasoning_effort") == "xhigh"
@@ -208,7 +209,8 @@ async def test_reasoning_applies_to_fallback_model(session: AsyncSession, tmp_pa
         if model == "m/primary":
             raise LlmResponseError("boom")
         assert model == "m/fallback"
-        assert body["reasoning_effort"] == "none", "le repli garde les leviers du rôle"
+        assert body["metadata"]["enable_thinking"] == "false", "le repli garde les leviers du rôle"
+        assert "reasoning_effort" not in body, "aucun effort non configuré dans la requête"
         return '{"a": 1}'
 
     models = ModelsConfig(
@@ -220,6 +222,56 @@ async def test_reasoning_applies_to_fallback_model(session: AsyncSession, tmp_pa
         session=session, role="translator", messages=_messages(), schema=A, idempotency_key="k1"
     )
     assert r.a == 1
+
+
+async def test_max_token_from_role_config(session: AsyncSession, tmp_path: Path) -> None:
+    """`max_token` par rôle : présent dans la requête quand posé dans models.yaml,
+    absent quand ni l'appel ni le rôle ne le définissent (comportement inchangé)."""
+    bodies: list[dict] = []
+
+    def handler(model: str, body: dict) -> str:
+        bodies.append(body)
+        return '{"a": 1}'
+
+    models = ModelsConfig(
+        version=1,
+        roles={
+            "translator": RoleConfig(model="m/t", max_token=1024),
+            "judge": RoleConfig(model="m/j"),
+        },
+    )
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path, models=models)
+    await gateway.complete(
+        session=session, role="translator", messages=_messages(), schema=A, idempotency_key="k1"
+    )
+    await gateway.complete(
+        session=session, role="judge", messages=_messages(), schema=A, idempotency_key="k2"
+    )
+    assert bodies[0]["max_tokens"] == 1024
+    assert "max_tokens" not in bodies[1], "sans max_token : aucun plafond dans la requête"
+
+
+async def test_max_token_explicit_call_wins(session: AsyncSession, tmp_path: Path) -> None:
+    """Une valeur explicite de l'appel est prioritaire sur le réglage du rôle."""
+    bodies: list[dict] = []
+
+    def handler(model: str, body: dict) -> str:
+        bodies.append(body)
+        return '{"a": 1}'
+
+    models = ModelsConfig(
+        version=1, roles={"translator": RoleConfig(model="m/t", max_token=1024)}
+    )
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path, models=models)
+    await gateway.complete(
+        session=session,
+        role="translator",
+        messages=_messages(),
+        schema=A,
+        idempotency_key="k1",
+        max_tokens=256,
+    )
+    assert bodies[0]["max_tokens"] == 256
 
 
 def _gateway_with(transport, tmp_path: Path, *, limiter):

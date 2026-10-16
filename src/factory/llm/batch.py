@@ -66,16 +66,25 @@ BatchTransport = Callable[[list[dict[str, Any]]], Awaitable[list[dict[str, Any]]
 
 
 def _request_line(
-    model: str, req: BatchRequest, *, json_mode: bool, reasoning: dict[str, Any] | None = None
+    model: str,
+    req: BatchRequest,
+    *,
+    json_mode: bool,
+    reasoning: dict[str, Any] | None = None,
+    max_tokens: int | None = None,
 ) -> dict[str, Any]:
-    """Une ligne d'entrée du JSONL du lot (`custom_id` = clé d'idempotence)."""
+    """Une ligne d'entrée du JSONL du lot (`custom_id` = clé d'idempotence).
+
+    `max_tokens` : valeur résolue en amont (valeur explicite de la requête, sinon
+    réglage `max_token` du rôle) ; `None` → aucun plafond dans la requête.
+    """
     body: dict[str, Any] = {
         "model": model,
         "messages": req.messages,
         "temperature": req.temperature,
     }
-    if req.max_tokens is not None:
-        body["max_tokens"] = req.max_tokens
+    if max_tokens is not None:
+        body["max_tokens"] = max_tokens
     if json_mode and req.schema is not None:
         body["response_format"] = {"type": "json_object"}
     # Mêmes leviers de raisonnement que la voie synchrone (invariant 9).
@@ -111,6 +120,7 @@ class BatchClient:
         completion_window: str = "24h",
         poll_interval: float = 5.0,
         max_wait: float = 86400.0,
+        timeout: float = 600.0,
     ) -> None:
         self.models = models
         self.artifacts = artifacts
@@ -123,6 +133,9 @@ class BatchClient:
         self.completion_window = completion_window
         self.poll_interval = poll_interval
         self.max_wait = max_wait
+        # Même borne transport que la voie synchrone (invariant 9) : l'upload d'un
+        # lot JSONL massif et le polling partagent le timeout par appel du rôle.
+        self.timeout = timeout
 
     async def run(
         self,
@@ -154,8 +167,17 @@ class BatchClient:
             role_cfg = self.models.get(role)
             model = role_cfg.model
             reasoning = reasoning_params(role_cfg)
+            # Plafond de sortie : valeur explicite de la requête prioritaire, puis
+            # réglage `max_token` du rôle ; sinon aucun `max_tokens` dans la requête
+            # (même résolution que la voie synchrone, invariant 9).
             lines = [
-                _request_line(model, req, json_mode=self.json_mode, reasoning=reasoning)
+                _request_line(
+                    model,
+                    req,
+                    json_mode=self.json_mode,
+                    reasoning=reasoning,
+                    max_tokens=req.max_tokens if req.max_tokens is not None else role_cfg.max_token,
+                )
                 for req in pending
             ]
             responses = await self._dispatch(lines)
@@ -236,7 +258,7 @@ class BatchClient:
         async with httpx.AsyncClient(
             base_url=self.base_url,
             headers={"Authorization": f"Bearer {self.api_key}"},
-            timeout=120.0,
+            timeout=httpx.Timeout(self.timeout, connect=10.0),
         ) as client:
             up = await client.post(
                 "/files",
