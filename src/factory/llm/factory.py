@@ -8,6 +8,7 @@ configuration de l'application (celle-ci reste portée par `FACTORY_*` et `model
 from __future__ import annotations
 
 import os
+import warnings
 
 from dotenv import load_dotenv
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -17,7 +18,7 @@ from factory.llm.artifacts import ArtifactStore
 from factory.llm.batch import BatchClient
 from factory.llm.budget import Budget
 from factory.llm.gateway import LlmGateway
-from factory.llm.roles import ModelsConfig, RoleConfig
+from factory.llm.roles import ModelsConfig, RoleConfig, family_conflict
 
 
 def build_gateway(
@@ -42,6 +43,13 @@ def build_gateway(
         # versionnée — en dev/test on valide le pipeline de bout en bout, pas la
         # qualité, donc un seul modèle pour tous les rôles est acceptable.
         models = _override_all_roles(models, dev_model)
+    # Avertissement non bloquant (invariant 5) : le juge et le traducteur
+    # partagent la même famille de modèles → biais d'auto-préférence. Sur les
+    # modèles EFFECTIFS (après la surcharge dev/test). Émis une seule fois par
+    # processus (filtre `once`) pour ne pas inonder la sortie.
+    conflict = family_conflict(models)
+    if conflict is not None:
+        warnings.warn(conflict, stacklevel=1)
     gateway = LlmGateway(
         models=models,
         artifacts=ArtifactStore(settings.artifacts_dir),

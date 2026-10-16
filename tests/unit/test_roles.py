@@ -2,7 +2,7 @@
 
 import pytest
 
-from factory.llm.roles import RoleConfigError, load_models
+from factory.llm.roles import RoleConfigError, family_conflict, load_models
 
 
 def test_load_valid_models(tmp_path) -> None:
@@ -24,7 +24,8 @@ def test_load_valid_models(tmp_path) -> None:
     assert cfg.get("judge").fallback is None
 
 
-def test_judge_same_family_rejected(tmp_path) -> None:
+def test_judge_same_family_not_rejected(tmp_path) -> None:
+    """Même famille pour juge/traducteur : non bloquant, mais signalé (invariant 5)."""
     p = tmp_path / "models.yaml"
     p.write_text(
         "roles:\n"
@@ -34,8 +35,26 @@ def test_judge_same_family_rejected(tmp_path) -> None:
         "    model: anthropic/claude-sonnet-4-5\n",
         encoding="utf-8",
     )
-    with pytest.raises(RoleConfigError, match="famille"):
-        load_models(p)
+    cfg = load_models(p)
+    assert cfg.get("translator").model == "anthropic/claude-opus-4-1"
+    assert cfg.get("judge").model == "anthropic/claude-sonnet-4-5"
+    conflict = family_conflict(cfg)
+    assert conflict is not None
+    assert "famille" in conflict
+
+
+def test_judge_different_family_no_conflict(tmp_path) -> None:
+    p = tmp_path / "models.yaml"
+    p.write_text(
+        "roles:\n"
+        "  translator:\n"
+        "    model: anthropic/claude-opus-4-1\n"
+        "  judge:\n"
+        "    model: openai/gpt-5\n",
+        encoding="utf-8",
+    )
+    cfg = load_models(p)
+    assert family_conflict(cfg) is None
 
 
 def test_missing_roles_key(tmp_path) -> None:
