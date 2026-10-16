@@ -1,6 +1,25 @@
 """Tests du module languages : détection par script, profils, helpers."""
 
-from factory.languages import detect_source_language, get_profile
+from factory.languages import detect_source_language, get_profile, script_counts
+
+
+def test_script_counts_mixed_scripts() -> None:
+    counts = script_counts("Hello 你好、第1章、カタカナ、Он привет")
+    assert counts["latin"] == 5
+    assert counts["cjk"] == 4
+    assert counts["kana"] == 4
+    assert counts["cyrillique"] == 8
+    assert counts["arabe"] == 0
+
+
+def test_script_counts_empty() -> None:
+    assert script_counts("") == {
+        "latin": 0,
+        "cjk": 0,
+        "kana": 0,
+        "cyrillique": 0,
+        "arabe": 0,
+    }
 
 
 def test_detect_source_language_zh_simplified() -> None:

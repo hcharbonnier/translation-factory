@@ -353,6 +353,24 @@ _LATIN_RE = re.compile(r"[A-Za-z]")
 _FR_MARKERS_RE = re.compile(r"[àâéèêëîïôûç]|(?:\ble\b|\bla\b|\bdes\b|\bune\b|\best\b|\bet\b)", re.IGNORECASE)
 
 
+def script_counts(text: str) -> dict[str, int]:
+    """Nombre de caractères par script sur un échantillon (50k).
+
+    Sert de garde-fou à une déclaration de langue : une langue déclarée
+    contredit par l'évidence du texte (ex. EPUB déclaré ``en`` mais 99 % hanzi,
+    ou inversement un seul hanzi résiduel dans un texte latin) retombe sur la
+    détection par script.
+    """
+    sample = text[:50_000]
+    return {
+        "latin": len(_LATIN_RE.findall(sample)),
+        "cjk": len(_CJK_RE.findall(sample)),
+        "kana": len(_KANA_RE.findall(sample)),
+        "cyrillique": len(_CYRILLIC_RE.findall(sample)),
+        "arabe": len(_ARABIC_RE.findall(sample)),
+    }
+
+
 def detect_source_language(text: str) -> str:
     """Détection de la langue source par script (robuste, sans dépendance).
 

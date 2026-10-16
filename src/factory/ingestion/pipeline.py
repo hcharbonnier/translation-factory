@@ -1,8 +1,11 @@
 """Pipeline d'ingestion : parser → normalizer → cleaner → segmenter → arcs → rapport.
 
 Idempotent : ré-ingérer la même œuvre remplace l'IR existante (clés stables).
-La langue source est détectée par script (ou fournie explicitement) et propagée à
-toutes les étapes ; la langue cible est stockée sur l'œuvre avant le pré-passe.
+La langue source est résolue une seule fois, par le parser (détection par script
+pour le TXT, métadonnée ``DC:language`` + garde-fou pour l'EPUB, ou paramètre
+explicite) et propagée à toutes les étapes via ``ParsedWork.language`` — aucune
+re-détection en aval, qui contournerait le garde-fou EPUB. La langue cible est
+stockée sur l'œuvre avant le pré-passe.
 """
 
 from __future__ import annotations
@@ -72,8 +75,9 @@ async def ingest_file(
 ) -> tuple[Work, report.IngestionReport]:
     """Ingestion complète d'un fichier TXT ou EPUB, avec persistance.
 
-    ``source_lang`` / ``target_lang`` sont optionnels : la langue source est détectée
-    par script si absente, la langue cible défaut à ``fr``.
+    ``source_lang`` / ``target_lang`` sont optionnels : la langue source vient du
+    parser (détection par script pour le TXT, métadonnée EPUB vérifiée contre le
+    script pour l'EPUB) si absente, la langue cible défaut à ``fr``.
     """
     path = Path(path)
     raw_bytes = path.read_bytes()
@@ -82,13 +86,17 @@ async def ingest_file(
 
     if path.suffix.lower() == ".epub":
         parsed = parse_epub(str(path), language=source_lang)
-        if source_lang is None:
-            source_lang = normalizer.detect_language("\n".join(c.text for c in parsed.chapters))
     else:
         raw = raw_bytes.decode("utf-8", errors="replace")
-        if source_lang is None:
-            source_lang = normalizer.detect_language(raw)
         parsed = parse_text(raw, title=path.stem, language=source_lang)
+    if source_lang is None:
+        # La langue résolue par le parser fait foi (métadonnée EPUB + garde-fou,
+        # détection par script pour le TXT) — pas de re-détection ici : sur le
+        # texte des chapitres, elle contournerait le garde-fou (hanzi résiduel
+        # dans un texte latin détourné vers le profil chinois).
+        source_lang = parsed.language or normalizer.detect_language(
+            "\n".join(c.text for c in parsed.chapters)
+        )
 
     if work_id is None:
         rows = (await session.execute(select(WorkRow.id))).scalars().all()

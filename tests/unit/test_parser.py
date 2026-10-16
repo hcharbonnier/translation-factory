@@ -1,6 +1,12 @@
-"""Tests du parser : découpage en chapitres, numéros chinois, langues latines."""
+"""Tests du parser : découpage en chapitres, numéros chinois, langues latines, EPUB."""
 
-from factory.ingestion.parser import chinese_to_int, parse_text
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+from factory.ingestion.parser import _html_to_tokens, _order_by_toc, chinese_to_int, parse_epub, parse_text
 
 
 def test_chinese_to_int_arabic() -> None:
@@ -85,3 +91,311 @@ def test_parse_text_auto_detect_japanese() -> None:
     raw = "第1話 始まり\n田中は歩いた。「行くぞ」と言った。"
     parsed = parse_text(raw)
     assert [c.index for c in parsed.chapters] == [1]
+
+
+def test_parse_text_exposes_resolved_language() -> None:
+    # La langue résolue (détectée ou explicite) est exposée pour éviter toute
+    # re-détection en aval.
+    assert parse_text("第一章 醒来\n他睁开眼睛。").language == "zh-s"
+    assert parse_text("Chapter 1 Start\nSome body.", language="en").language == "en"
+
+
+def test_parse_text_merges_adjacent_duplicate_chapters() -> None:
+    # TXT : fragments adjacents de même numéro (titre répété, chapitre scindé)
+    # fusionnés — les doublons NON adjacents restent fatals pour le rapport.
+    raw = "Chapter 1 First\nPart one body.\nChapter 1 First\nPart two body."
+    parsed = parse_text(raw, language="en")
+    assert [c.index for c in parsed.chapters] == [1]
+    assert parsed.chapters[0].title == "First"
+    assert parsed.chapters[0].text == "Part one body.\nPart two body."
+
+
+# ---------------------------------------------------------------------------
+# _html_to_tokens : conversion XHTML → texte + jetons inline.
+# ---------------------------------------------------------------------------
+
+
+def test_html_to_tokens_drops_script_style_head_comments() -> None:
+    html = (
+        "<html><head><title>Book</title>"
+        "<style>p { color: red; }</style>"
+        "<script>var x = 1;</script></head>"
+        "<body><!-- hidden --><p>Visible text.</p></body></html>"
+    )
+    assert _html_to_tokens(html) == "Visible text."
+
+
+def test_html_to_tokens_preserves_inline_tokens() -> None:
+    html = "<p>He said <i>hello</i> and <b>left</b>.</p><p>She <em>stayed</em>.</p>"
+    assert _html_to_tokens(html) == "He said <i>hello</i> and <b>left</b>.\nShe <i>stayed</i>."
+
+
+def test_html_to_tokens_br_inside_italic_rebalances_per_line() -> None:
+    html = "<p>a <i>b<br/>c</i> d</p>"
+    assert _html_to_tokens(html) == "a <i>b</i><br/>\n<i>c</i> d"
+
+
+def test_html_to_tokens_decodes_entities_and_tolerates_gt_in_attributes() -> None:
+    html = '<p data-note="a>b">Tom &amp; Jerry &laquo;won&raquo;</p>'
+    assert _html_to_tokens(html) == "Tom & Jerry «won»"
+
+
+def test_html_to_tokens_lists_get_line_separators() -> None:
+    html = "<p>A</p><ul><li>one</li><li>two</li></ul><p>B</p>"
+    assert _html_to_tokens(html) == "A\none\ntwo\nB"
+
+
+def test_html_to_tokens_strips_bom_artifacts() -> None:
+    html = "<p>﻿Real text.</p>"
+    assert _html_to_tokens(html) == "Real text."
+
+
+def test_html_to_tokens_separates_loose_text_from_blocks() -> None:
+    # XHTML non strict : texte libre entre/avant des blocs — un bloc commence
+    # toujours sa propre ligne, sans concaténation avec le texte qui précède.
+    html = "<p>One</p>Loose<p>Two</p>"
+    assert _html_to_tokens(html) == "One\nLoose\nTwo"
+
+
+# ---------------------------------------------------------------------------
+# parse_epub : ordre spine > TOC > manifeste, navigation exclue, jetons conservés.
+# ---------------------------------------------------------------------------
+
+
+def _write_epub(
+    path: Path,
+    chapters: list[tuple[str, str]],
+    *,
+    language: str = "en",
+    spine_order: list[int] | None = None,
+    toc_order: list[int] | None = None,
+) -> None:
+    """Écrit un EPUB minimal : un document XHTML par chapitre, nav et ncx inclus."""
+    from ebooklib import epub
+
+    book = epub.EpubBook()
+    book.set_identifier("test-book")
+    book.set_title("Test Book")
+    book.set_language(language)
+    book.add_author("A. Author")
+
+    items: list[Any] = []
+    for i, (title, body) in enumerate(chapters, start=1):
+        item = epub.EpubHtml(title=title, file_name=f"chap_{i:04d}.xhtml", lang=language)
+        item.content = f"<html><body><h1>{title}</h1>{body}</body></html>"
+        book.add_item(item)
+        items.append(item)
+
+    book.add_item(epub.EpubNcx())
+    book.add_item(epub.EpubNav())
+
+    assert len(chapters) > 0
+    spine = spine_order if spine_order is not None else list(range(len(items)))
+    toc = toc_order if toc_order is not None else list(range(len(items)))
+    book.spine = [items[i] for i in spine]
+    book.toc = [items[i] for i in toc]
+    epub.write_epub(str(path), book, {})
+
+
+def test_parse_epub_finds_chapters(tmp_path: Path) -> None:
+    path = tmp_path / "book.epub"
+    _write_epub(
+        path,
+        [
+            ("Chapter 1: The Start", "<p>First <i>line</i> here.</p><p>Second line.</p>"),
+            ("Chapter 2: The End", "<p>Bye.</p>"),
+        ],
+    )
+    parsed = parse_epub(str(path))
+    assert parsed.title == "Test Book"
+    assert parsed.author == "A. Author"
+    assert [c.index for c in parsed.chapters] == [1, 2]
+    assert parsed.chapters[0].title == "The Start"
+    assert parsed.chapters[0].text == "First <i>line</i> here.\nSecond line."
+    assert parsed.chapters[1].title == "The End"
+    assert parsed.chapters[1].text == "Bye."
+
+
+def test_parse_epub_chinese_chapters(tmp_path: Path) -> None:
+    path = tmp_path / "zh.epub"
+    _write_epub(
+        path,
+        [
+            ("第一章 醒来", "<p>他睁开眼睛。</p>"),
+            ("第二章 离开", "<p>他走了。</p>"),
+        ],
+        language="zh",
+    )
+    parsed = parse_epub(str(path))
+    assert [c.index for c in parsed.chapters] == [1, 2]
+    assert parsed.chapters[0].title == "醒来"
+    assert parsed.chapters[0].text == "他睁开眼睛。"
+
+
+def test_parse_epub_spine_order_fixes_manifest_order(tmp_path: Path) -> None:
+    path = tmp_path / "shuffled.epub"
+    _write_epub(
+        path,
+        [
+            ("Chapter 2: The End", "<p>Second body.</p>"),
+            ("Chapter 1: The Start", "<p>First body.</p>"),
+        ],
+        spine_order=[1, 0],
+        toc_order=[1, 0],
+    )
+    parsed = parse_epub(str(path))
+    assert [c.index for c in parsed.chapters] == [1, 2]
+    assert parsed.chapters[0].title == "The Start"
+    assert parsed.chapters[0].text == "First body."
+    assert parsed.chapters[1].text == "Second body."
+
+
+def test_parse_epub_toc_order_without_spine(tmp_path: Path) -> None:
+    path = tmp_path / "toc_only.epub"
+    _write_epub(
+        path,
+        [
+            ("Chapter 2: The End", "<p>Second body.</p>"),
+            ("Chapter 1: The Start", "<p>First body.</p>"),
+        ],
+        spine_order=[],
+        toc_order=[1, 0],
+    )
+    parsed = parse_epub(str(path))
+    assert [c.index for c in parsed.chapters] == [1, 2]
+    assert parsed.chapters[0].text == "First body."
+
+
+def test_parse_epub_excludes_navigation_documents(tmp_path: Path) -> None:
+    # Le document nav liste « Chapter N » ; s'il fuitait, on obtiendrait des
+    # chapitres vides en doublon (indices 1, 1, 2, 2).
+    path = tmp_path / "nav.epub"
+    _write_epub(
+        path,
+        [
+            ("Chapter 1: The Start", "<p>First body.</p>"),
+            ("Chapter 2: The End", "<p>Second body.</p>"),
+        ],
+    )
+    parsed = parse_epub(str(path))
+    assert [c.index for c in parsed.chapters] == [1, 2]
+    assert parsed.chapters[0].text == "First body."
+    assert parsed.chapters[1].text == "Second body."
+
+
+def test_parse_epub_excludes_inline_style_and_scripts(tmp_path: Path) -> None:
+    path = tmp_path / "styled.epub"
+    body = (
+        "<p>Real text.</p>"
+        "<style>p { margin: 0; }</style>"
+        "<script>if (a > b) { run(); }</script>"
+    )
+    _write_epub(path, [("Chapter 1: Styled", body)])
+    parsed = parse_epub(str(path))
+    assert [c.index for c in parsed.chapters] == [1]
+    assert parsed.chapters[0].text == "Real text."
+
+
+def test_parse_epub_merges_split_chapter_fragments(tmp_path: Path) -> None:
+    # Chapitre scindé en deux fichiers (artefact Calibre « _split_000/_001 ») :
+    # fragment réduit au titre, puis fragment complet. Sans fusion, le doublon
+    # d'index serait fatal pour report.build_report.
+    path = tmp_path / "split.epub"
+    _write_epub(
+        path,
+        [
+            ("Chapter 3", ""),
+            ("Chapter 3: The Uncanny Dream", "<p>Real content.</p>"),
+        ],
+    )
+    parsed = parse_epub(str(path))
+    assert [c.index for c in parsed.chapters] == [3]
+    assert parsed.chapters[0].title == "The Uncanny Dream"
+    assert parsed.chapters[0].text == "Real content."
+
+
+def test_parse_epub_declared_language_beats_stray_hanzi(tmp_path: Path) -> None:
+    # Un unique hanzi (glose) dans un texte massivement latin ne doit pas
+    # détourner la détection vers le chinois : la déclaration DC:language (« en »)
+    # première, garantie par comparaison au script réel du texte.
+    path = tmp_path / "hijack.epub"
+    body = "<p>English narration with a stray 回 gloss in the middle.</p>"
+    _write_epub(path, [("Chapter 1: Start", body)])
+    parsed = parse_epub(str(path))
+    assert [c.index for c in parsed.chapters] == [1]
+    assert parsed.chapters[0].text.startswith("English narration")
+
+
+def test_parse_epub_wrong_declaration_falls_back_to_script(tmp_path: Path) -> None:
+    # EPUB déclaré « en » mais écrit en chinois : la déclaration contredite par
+    # le texte est ignorée, la détection par script prend le relais.
+    path = tmp_path / "mislabeled.epub"
+    _write_epub(path, [("第一章 醒来", "<p>他睁开眼睛。</p>")], language="en")
+    parsed = parse_epub(str(path))
+    assert [c.index for c in parsed.chapters] == [1]
+    assert parsed.chapters[0].text == "他睁开眼睛。"
+
+
+def test_parse_epub_declared_zh_variants(tmp_path: Path) -> None:
+    path_s = tmp_path / "zhs.epub"
+    _write_epub(path_s, [("第一章 醒来", "<p>他睁开眼睛。</p>")], language="zh-CN")
+    assert [c.index for c in parse_epub(str(path_s)).chapters] == [1]
+
+    path_t = tmp_path / "zht.epub"
+    _write_epub(path_t, [("第一章 醒來", "<p>他睜開眼睛。</p>")], language="zh-TW")
+    assert [c.index for c in parse_epub(str(path_t)).chapters] == [1]
+
+
+def test_parse_epub_exposes_resolved_language(tmp_path: Path) -> None:
+    # La langue résolue (métadonnée vérifiée par script) est exposée sur
+    # ParsedWork.language — le pipeline la consomme au lieu de re-détecter,
+    # ce qui détournerait le hanzi résiduel vers le profil chinois.
+    path = tmp_path / "lang.epub"
+    body = "<p>English narration with a stray 回 gloss.</p>"
+    _write_epub(path, [("Chapter 1: Start", body)], language="en")
+    assert parse_epub(str(path)).language == "en"
+
+
+def test_parse_epub_explicit_language_overrides_declaration(tmp_path: Path) -> None:
+    # Langue forcée par l'appelant : déclaration (« en ») et détection par
+    # script sont court-circuitées.
+    path = tmp_path / "forced.epub"
+    _write_epub(path, [("第一章 醒来", "<p>他睁开眼睛。</p>")], language="en")
+    parsed = parse_epub(str(path), language="zh-s")
+    assert [c.index for c in parsed.chapters] == [1]
+    assert parsed.language == "zh-s"
+
+
+def test_parse_epub_appends_documents_missing_from_spine(tmp_path: Path) -> None:
+    # Le spine ne référence que le premier document (« Chapter 2 ») : le second
+    # (« Chapter 1 »), hors spine, est ajouté en fin d'ordre — sans perte.
+    path = tmp_path / "partial_spine.epub"
+    _write_epub(
+        path,
+        [
+            ("Chapter 2: The End", "<p>Second body.</p>"),
+            ("Chapter 1: The Start", "<p>First body.</p>"),
+        ],
+        spine_order=[0],
+        toc_order=[0, 1],
+    )
+    parsed = parse_epub(str(path))
+    assert [c.index for c in parsed.chapters] == [2, 1]
+    assert parsed.chapters[1].text == "First body."
+
+
+def test_order_by_toc_handles_sections_and_basename_fallback() -> None:
+    from ebooklib import epub
+
+    one = epub.EpubHtml(file_name="Text/chap_0001.xhtml")
+    two = epub.EpubHtml(file_name="Text/chap_0002.xhtml")
+    # Entrée imbriquée (Section, [enfants]) : le href de la Section ne
+    # correspond à aucun nom complet → repli par basename ; le Link résout,
+    # lui, par nom complet.
+    section = epub.Section("Part One", href="other/chap_0001.xhtml")
+    link = epub.Link("Text/chap_0002.xhtml", "Chapter 2", "c2")
+    book = SimpleNamespace(toc=[(section, [link])])
+
+    ordered = _order_by_toc(book, [two, one])
+
+    assert [item.get_name() for item in ordered] == ["Text/chap_0001.xhtml", "Text/chap_0002.xhtml"]

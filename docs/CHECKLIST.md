@@ -21,6 +21,8 @@ Convention : `- [ ]` à faire · `- [x]` fait · `- [~]` en cours · `- [!]` blo
 
 - [x] Migrations Alembic : `works`, `arcs`, `chapters`, `segments` — 15/10
 - [x] `ingestion/parser.py` : TXT et EPUB — 15/10
+- [x] `ingestion/parser.py` : durcissement EPUB réel — documents ordonnés par le spine > TOC > manifeste (document nav/ncx exclu), texte extrait par BeautifulSoup + lxml avec jetons `<i>/<b>/<br/>` équilibrés ligne par ligne, langue source résolue depuis `DC:language` (garantie par comparaison au script réel du texte, un hanzi résiduel ne détourne plus le profil), fusion des fragments adjacents d'un chapitre scindé (splits Calibre) — 16/10
+- [x] `ingestion/pipeline.py` : la langue source vient du parser (`ParsedWork.language` : métadonnée EPUB + garde-fou, détection par script pour le TXT) — plus de re-détection en aval, qui contournerait le garde-fou — 16/10
 - [x] `ingestion/normalizer.py` : Unicode NFC, OpenCC (traditionnel→simplifié), ponctuation pleine largeur — 15/10
 - [x] `ingestion/cleaner.py` : pubs, filigranes, liens, votes, notes d'auteur → `author_notes` — 15/10
 - [x] `ingestion/segmenter.py` : IR, IDs stables `w{œuvre}.c{chapitre}.p{index}`, `source_hash`, `type`, jetons inline — 15/10

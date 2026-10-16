@@ -183,6 +183,39 @@ async def test_hole_stops_pipeline(db_session: AsyncSession, tmp_path: Path) -> 
     assert works == []
 
 
+async def test_epub_language_survives_pipeline(db_session: AsyncSession, tmp_path: Path) -> None:
+    # EPUB anglais déclaré « en » avec un hanzi résiduel : la langue vient de la
+    # métadonnée DC:language (ParsedWork.language), PAS d'une re-détection par
+    # script sur le texte des chapitres — qui répondrait « zh-s » et normaliserait
+    # l'œuvre anglaise avec le profil chinois.
+    from ebooklib import epub
+
+    book = epub.EpubBook()
+    book.set_identifier("stray-hanzi")
+    book.set_title("Stray Hanzi")
+    book.set_language("en")
+    chapter = epub.EpubHtml(title="Chapter 1: Start", file_name="c1.xhtml", lang="en")
+    chapter.content = (
+        "<html><body><h1>Chapter 1: Start</h1>"
+        "<p>English narration with a stray 回 gloss in the middle.</p></body></html>"
+    )
+    book.add_item(chapter)
+    book.add_item(epub.EpubNcx())
+    book.add_item(epub.EpubNav())
+    book.spine = [chapter]
+    book.toc = [chapter]
+
+    path = tmp_path / "stray.epub"
+    epub.write_epub(str(path), book, {})
+
+    work, rep = await pipeline.ingest_file(db_session, path, work_id="we")
+
+    assert not rep.fatal
+    assert work.source_language == "en"
+    assert [c.index for c in work.chapters] == [1]
+    assert work.chapters[0].segments[0].source_text.startswith("English narration")
+
+
 async def test_counts_consistent(db_session: AsyncSession, tmp_path: Path) -> None:
     for key, content in (("a", WORK_A), ("b", WORK_B), ("c", WORK_C)):
         await pipeline.ingest_file(db_session, _write(tmp_path, f"{key}.txt", content), work_id=f"w{key}")

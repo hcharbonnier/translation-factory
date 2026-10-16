@@ -3,18 +3,51 @@
 Le découpage en chapitres repose sur les patterns de titre de chapitre du profil de
 langue (``languages.ChapterRule``) : chinois ``第N章/节/回/卷`` (numéros arabes ou
 chinois), latins ``Chapter N`` / ``Chapitre N`` (numéros arabes). Pour l'EPUB, le
-balisage inline ``<i>``, ``<b>``, ``<br/>`` est préservé sous forme de jetons ; le
-sommaire (TOC) est utilisé s'il existe, le découpage par titre étant le repli.
+conteneur (ZIP, OPF, métadonnées) est délégué à ``ebooklib`` ; les documents XHTML
+sont ordonnés par le spine (ordre de lecture canonique de l'EPUB), à défaut par le
+TOC, à défaut par le manifeste. Le document de navigation (nav/ncx) est exclu :
+ses entrées « Chapter N » créeraient des chapitres vides en doublon. Le contenu de
+chaque document est converti en texte par ``_html_to_tokens`` (BeautifulSoup,
+backend lxml) : seul le balisage inline ``<i>``, ``<b>``, ``<br/>`` est conservé
+sous forme de jetons, équilibré ligne par ligne (exigence du segmenteur).
+
+La langue source d'un EPUB provient de sa déclaration ``DC:language`` (garanties
+par comparaison au script réel du texte, voir ``_epub_language``), à défaut de la
+détection par script. La langue résolue est exposée sur ``ParsedWork.language`` :
+le pipeline la consomme sans re-détecter (une re-détection par script sur le texte
+des chapitres contournerait le garde-fou du parser). Les fragments adjacents de
+même numéro (chapitre scindé en plusieurs fichiers, artefact courant des EPUB
+Calibre) sont fusionnés (``_merge_adjacent_split_chapters``) : le doublon fatal de
+``report.build_report`` ne se déclenche que pour des doublons non adjacents.
 """
 
 from __future__ import annotations
 
-import re
+import posixpath
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import unquote
+
+from bs4 import (
+    BeautifulSoup,
+    CData,
+    Comment,
+    Declaration,
+    Doctype,
+    ProcessingInstruction,
+    Tag,
+)
+from bs4.element import NavigableString
 
 from factory.ingestion.normalizer import detect_language
-from factory.languages import LanguageProfile, chinese_to_int, get_profile  # noqa: F401  (re-export)
+from factory.languages import (
+    LanguageProfile,
+    chinese_to_int,  # noqa: F401  (re-export)
+    detect_source_language,
+    detect_zh_variant,
+    get_profile,
+    script_counts,
+)
 
 
 @dataclass
@@ -29,6 +62,10 @@ class ParsedWork:
     title: str
     author: str | None
     chapters: list[RawChapter] = field(default_factory=list)
+    # Langue source résolue par le parser (détection par script pour le TXT,
+    # métadonnée EPUB + garde-fou, ou paramètre explicite). Le pipeline la
+    # consomme telle quelle au lieu de re-détecter en aval.
+    language: str | None = None
 
 
 def _match_chapter_title(line: str, profile: LanguageProfile) -> tuple[int, str | None] | None:
@@ -77,26 +114,33 @@ def _split_lines_into_chapters(text: str, profile: LanguageProfile) -> list[RawC
 def parse_text(raw: str, title: str | None = None, language: str | None = None) -> ParsedWork:
     """Découpe un texte brut en chapitres selon le profil de langue.
 
-    Les numéros de chapitre doivent être consécutifs ; les anomalies (trous, doublons)
-    sont détectées en aval par ``report.build_report``. Si ``language`` est absent, il
-    est détecté par script.
+    Si ``language`` est absent, il est détecté par script ; la langue résolue est
+    exposée sur ``ParsedWork.language``. Les numéros de chapitre doivent être
+    consécutifs ; les trous et doublons non adjacents sont détectés en aval par
+    ``report.build_report``, les fragments adjacents de même numéro (chapitre
+    scindé) sont fusionnés en amont.
     """
-    profile = get_profile(language if language is not None else detect_language(raw))
-    chapters = _split_lines_into_chapters(raw, profile)
+    resolved = language if language is not None else detect_language(raw)
+    profile = get_profile(resolved)
+    chapters = _merge_adjacent_split_chapters(_split_lines_into_chapters(raw, profile))
 
     work_title = title
     if work_title is None and chapters:
         work_title = chapters[0].title or "Sans titre"
-    return ParsedWork(title=work_title or "Sans titre", author=None, chapters=chapters)
+    return ParsedWork(title=work_title or "Sans titre", author=None, chapters=chapters, language=resolved)
 
 
 def parse_epub(path: str, language: str | None = None) -> ParsedWork:
-    """Parse un EPUB : sommaire si présent, sinon découpage par titres de chapitre.
+    """Parse un EPUB via ``ebooklib`` : documents XHTML ordonnés par le spine.
 
-    La langue est détectée sur l'ensemble du texte (sauf si ``language`` est fourni)
-    avant le découpage par titre (repli).
+    Ordre des documents : spine (ordre de lecture canonique) > TOC > manifeste.
+    Le document de navigation est exclu (chapitres fantômes en doublon). Sans
+    ``language`` explicite, la langue vient de la métadonnée ``DC:language`` vérifiée
+    contre le script réel du texte (``_epub_language``). La langue résolue est
+    exposée sur ``ParsedWork.language`` : le pipeline la consomme sans re-détecter.
+    Les fragments adjacents d'un chapitre scindé sont fusionnés.
     """
-    from ebooklib import epub
+    from ebooklib import ITEM_DOCUMENT, epub
 
     book = epub.read_epub(path)
     title = book.get_metadata("DC", "title")
@@ -104,74 +148,238 @@ def parse_epub(path: str, language: str | None = None) -> ParsedWork:
     author_meta = book.get_metadata("DC", "creator")
     author = author_meta[0][0] if author_meta else None
 
-    items = list(book.get_items_of_type("epub"))
+    items = [
+        item
+        for item in book.get_items_of_type(ITEM_DOCUMENT)
+        if not isinstance(item, epub.EpubNav)
+    ]
     if not items:
-        return ParsedWork(title=work_title, author=author)
+        return ParsedWork(
+            title=work_title,
+            author=author,
+            language=language if language is not None else _epub_language(book, ""),
+        )
 
-    # Ordre : TOC si présent, sinon ordre du livre.
-    try:
-        toc = book.toc
-        ordered = _order_by_toc(book, toc) if toc else items
-    except Exception:
-        ordered = items
+    ordered = _order_documents(book, items)
 
     block_texts = [
-        _html_to_tokens(item.get_content().decode("utf-8", errors="replace")) for item in ordered
+        _html_to_tokens(item.get_body_content().decode("utf-8", errors="replace")) for item in ordered
     ]
     if language is None:
-        language = detect_language("\n".join(block_texts))
+        language = _epub_language(book, "\n".join(block_texts))
     profile = get_profile(language)
 
     chapters: list[RawChapter] = []
     for text in block_texts:
         chapters.extend(_split_lines_into_chapters(text, profile))
 
-    return ParsedWork(title=work_title, author=author, chapters=chapters)
+    return ParsedWork(
+        title=work_title,
+        author=author,
+        chapters=_merge_adjacent_split_chapters(chapters),
+        language=language,
+    )
 
 
-def _order_by_toc(book: Any, toc: Any) -> list[Any]:
-    from ebooklib import EpubItem
+def _epub_language(book: Any, text: str) -> str:
+    """Langue source de l'EPUB : la métadonnée ``DC:language`` d'abord, la détection
+    par script à défaut — ou si le texte contredit la déclaration.
 
-    by_id = {item.get_id(): item for item in book.get_items_of_type("epub")}
+    La détection seule se laisse détourner : un unique hanzi (glose, nom) dans un
+    texte massivement latin suffit à classer l'œuvre en chinois, ce qui détruit le
+    découpage en chapitres (mauvais profil). La déclaration reste sujette à garde-fou :
+    ``zh`` est départagé par sous-étiquettes (``hans``/``hant``, région) ou par
+    fréquence de caractères ; ``en``/``fr`` exigent que le latin domine le script ;
+    toute contradiction ou code inconnu retombe sur ``detect_source_language``.
+    """
+    declared = book.get_metadata("DC", "language")
+    if not declared:
+        return detect_source_language(text)
+
+    code = str(declared[0][0]).strip().lower()
+    subtags = code.split("-")
+    primary = subtags[0]
+    counts = script_counts(text)
+
+    if primary == "zh" and counts["cjk"] > 0:
+        if "hans" in subtags or any(t in {"cn", "sg", "my"} for t in subtags):
+            return "zh-s"
+        if "hant" in subtags or any(t in {"tw", "hk", "mo"} for t in subtags):
+            return "zh-t"
+        return detect_zh_variant(text)
+    if primary == "ja" and counts["cjk"] > 0 and counts["kana"] > 0:
+        return "ja"
+    if primary in ("en", "fr") and counts["latin"] > counts["cjk"]:
+        return primary
+    return detect_source_language(text)
+
+
+def _merge_adjacent_split_chapters(chapters: list[RawChapter]) -> list[RawChapter]:
+    """Fusionne les fragments adjacents de même numéro en un chapitre logique.
+
+    Les EPUB générés par Calibre découpent souvent un long chapitre en plusieurs
+    fichiers, chacun répétant le titre en tête (ex. ``Chapter_3_split_000/001``) ;
+    leur parsing produit des chapitres consécutifs de même index, signalés en
+    doublon fatal par ``report.build_report``. La fusion concatène les textes,
+    conserve le premier titre non vide. Les doublons NON adjacents restent des
+    anomalies (le rapport les détecte toujours).
+    """
+    merged: list[RawChapter] = []
+    for chapter in chapters:
+        if merged and merged[-1].index == chapter.index:
+            previous = merged[-1]
+            joined = "\n".join(part for part in (previous.text, chapter.text) if part)
+            previous.text = joined
+            if previous.title is None:
+                previous.title = chapter.title
+        else:
+            merged.append(chapter)
+    return merged
+
+
+def _order_documents(book: Any, items: list[Any]) -> list[Any]:
+    """Ordre de lecture des documents : spine > TOC > manifeste, sans perte.
+
+    Le spine est l'ordre canonique de l'EPUB ; à sa lecture, ``book.spine`` vaut
+    ``[(idref, linear), ...]``. Les documents hors spine ou non résolus sont
+    ajoutés en fin d'ordre (ordre du manifeste) afin de ne rien perdre.
+    """
+    by_id = {item.get_id(): item for item in items}
     ordered: list[Any] = []
-    for entry in toc:
-        item = by_id.get(entry[2])
-        if item is not None and isinstance(item, EpubItem):
+    for entry in getattr(book, "spine", None) or []:
+        idref = entry[0] if isinstance(entry, (tuple, list)) else entry
+        if isinstance(idref, str):
+            item = by_id.pop(idref, None)
+            if item is not None:
+                ordered.append(item)
+    if ordered:
+        placed = {id(doc) for doc in ordered}
+        ordered.extend(item for item in items if id(item) not in placed)
+        return ordered
+    return _order_by_toc(book, items) or list(items)
+
+
+def _order_by_toc(book: Any, items: list[Any]) -> list[Any]:
+    """Ordre par le sommaire : gère ``Link``, ``Section`` et entrées imbriquées
+    ``(Section, [enfants])`` telles que produites par ebooklib (nav et ncx)."""
+    hrefs: list[str] = []
+
+    def _collect(entries: Any) -> None:
+        for entry in entries or []:
+            if isinstance(entry, (tuple, list)):
+                if entry:
+                    href = _toc_href(entry[0])
+                    if href:
+                        hrefs.append(href)
+                if len(entry) > 1:
+                    _collect(entry[1])
+                continue
+            href = _toc_href(entry)
+            if href:
+                hrefs.append(href)
+
+    _collect(getattr(book, "toc", None))
+
+    by_name: dict[str, Any] = {}
+    by_basename: dict[str, Any] = {}
+    for item in items:
+        name = unquote(item.get_name())
+        by_name.setdefault(name, item)
+        by_basename.setdefault(posixpath.basename(name), item)
+
+    ordered: list[Any] = []
+    placed: set[int] = set()
+    for href in hrefs:
+        item = by_name.get(href) or by_basename.get(posixpath.basename(href))
+        if item is not None and id(item) not in placed:
             ordered.append(item)
+            placed.add(id(item))
     return ordered
 
 
+def _toc_href(entry: Any) -> str | None:
+    """HREF d'une entrée de sommaire : fragment retiré, pourcentage décodé."""
+    href = getattr(entry, "href", None)
+    if not isinstance(href, str) or not href:
+        return None
+    return unquote(href.split("#", 1)[0])
+
+
+_NON_TEXT_NODES = (Comment, CData, ProcessingInstruction, Declaration, Doctype)
+_DROP_TAGS = frozenset({"script", "style", "head", "title", "template", "nav", "svg", "math"})
+_BLOCK_TAGS = frozenset(
+    {
+        "p", "div", "section", "article", "header", "footer", "aside", "blockquote",
+        "li", "ul", "ol", "dl", "dt", "dd", "hr", "pre", "table", "thead", "tbody",
+        "tr", "td", "th", "h1", "h2", "h3", "h4", "h5", "h6",
+    }
+)
+_OPEN_TOKENS = {"i": "<i>", "em": "<i>", "b": "<b>", "strong": "<b>"}
+
+
+def _close_token(token: str) -> str:
+    return f"</{token[1:]}"
+
+
+def _seal_inline(inline: list[str], out: list[str]) -> None:
+    for token in reversed(inline):
+        out.append(_close_token(token))
+
+
+def _unseal_inline(inline: list[str], out: list[str]) -> None:
+    for token in inline:
+        out.append(token)
+
+
 def _html_to_tokens(html: str) -> str:
-    """Convertit le HTML d'un EPUB en texte avec jetons inline ``<i>``, ``<b>``, ``<br/>``."""
-    import html as html_lib
+    """Convertit le XHTML d'un document EPUB en texte + jetons inline ``<i>/<b>/<br/>``.
 
-    def _replace_open(m: re.Match[str]) -> str:
-        tag = m.group(1).lower()
-        if tag in ("i", "em"):
-            return "<i>"
-        if tag in ("b", "strong"):
-            return "<b>"
-        if tag == "br":
-            return "<br/>\n"
-        return ""
+    Vraie analyse structurée (BeautifulSoup, backend lxml) plutôt que regex :
+    attributs contenant ``>``, entités, commentaires et contenus ``<script>``,
+    ``<style>``, ``<head>`` sont traités correctement ; les BOM (\ufeff) résiduels
+    des fichiers sont retirés. Aux frontières de ligne (``<br/>``, début et fin de
+    bloc), le balisage inline ouvert est fermé puis rouvert : chaque ligne produite
+    est équilibrée, comme l'exige le segmenteur, et un bloc commence toujours sa
+    propre ligne. Les lignes sont dépouillées de leurs espaces de tête/queue et
+    les lignes vides retirées.
+    """
+    soup = BeautifulSoup(html, "lxml")
+    out: list[str] = []
+    _walk_html(soup, out, [])
+    lines = [line.strip() for line in "".join(out).split("\n")]
+    return "\n".join(line for line in lines if line)
 
-    def _replace_close(m: re.Match[str]) -> str:
-        tag = m.group(1).lower()
-        if tag in ("i", "em"):
-            return "</i>"
-        if tag in ("b", "strong"):
-            return "</b>"
-        return ""
 
-    def _replace_block(m: re.Match[str]) -> str:
-        return "\n"
-
-    text = re.sub(r"<(i|em|b|strong)\b[^>]*>", _replace_open, html, flags=re.IGNORECASE)
-    text = re.sub(r"</(i|em|b|strong)\s*>", _replace_close, text, flags=re.IGNORECASE)
-    text = re.sub(r"<br\s*/?\s*>", "<br/>\n", text, flags=re.IGNORECASE)
-    text = re.sub(
-        r"</?(p|div|h[1-6]|section|blockquote)\b[^>]*>", _replace_block, text, flags=re.IGNORECASE
-    )
-    text = re.sub(r"<[^>]+>", "", text)
-    text = html_lib.unescape(text)
-    return text
+def _walk_html(node: Tag, out: list[str], inline: list[str]) -> None:
+    for child in node.children:
+        if isinstance(child, Tag):
+            name = (child.name or "").lower()
+            if name in _DROP_TAGS:
+                continue
+            if name in _OPEN_TOKENS:
+                token = _OPEN_TOKENS[name]
+                out.append(token)
+                inline.append(token)
+                _walk_html(child, out, inline)
+                out.append(_close_token(token))
+                inline.pop()
+                continue
+            if name == "br":
+                _seal_inline(inline, out)
+                out.append("<br/>\n")
+                _unseal_inline(inline, out)
+                continue
+            if name in _BLOCK_TAGS:
+                _seal_inline(inline, out)
+                if out and not out[-1].endswith("\n"):
+                    # Un bloc commence toujours sa propre ligne, même précédé de
+                    # texte libre ou de balisage inline (XHTML non strict).
+                    out.append("\n")
+                _walk_html(child, out, [])
+                out.append("\n")
+                _unseal_inline(inline, out)
+                continue
+            _walk_html(child, out, inline)
+        elif isinstance(child, NavigableString) and not isinstance(child, _NON_TEXT_NODES):
+            text = str(child).replace("\ufeff", "")
+            out.append(text.replace("\n", " ") if inline else text)

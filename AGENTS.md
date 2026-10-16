@@ -59,13 +59,7 @@ PostgreSQL (+ pgvector) = source de vérité  ·   stockage objet : artefacts, l
 
 ## Accès LLM (développement et test)
 
-Pour la phase de développement et de test, un modèle fonctionnel est accessible via l'API OpenAI, configurée dans le fichier `.env` du projet (hors dépôt). Les variables à utiliser sont :
-
-- `OPENAI_APIKEY` — clé API.
-- `OPENAI_URL` — URL de base de l'endpoint (API OpenAI-compatible).
-- `OPENAI_MODEL` — identifiant du modèle à appeler.
-
-Ces variables ne sont **pas** la configuration de l'application (celle-ci reste portée par les variables `FACTORY_*` et `models.yaml`) : elles servent uniquement à donner à l'agent l'accès à un modèle fonctionnel pendant le développement et les tests. Ne pas les committer, ne pas les logguer.
+Pour la phase de développement et de test, la passerelle LLM est configurée de bout en bout par le fichier `.env` du projet (hors dépôt, au format de `.env.example`) : les variables `FACTORY_LLM_BASE_URL` / `FACTORY_LLM_API_KEY` (API OpenAI-compatible) et `models.yaml` pilotent le pipeline exactement comme en production. Ce fichier est fonctionnel : l'utiliser tel quel pour tout test nécessitant un accès réel au LLM (fumée de bout en bout, calibration du juge), sans configuration supplémentaire. Ne pas le committer, ne pas logguer son contenu.
 
 ## Protocole d'évaluation (conçu dès maintenant)
 
