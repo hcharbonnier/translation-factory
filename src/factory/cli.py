@@ -27,11 +27,6 @@ from factory.translation import pipeline as translation_pipeline
 app = typer.Typer(help="Pipeline de traduction de web-novels chinois vers le français.")
 
 
-def _not_implemented(milestone: str) -> None:
-    typer.echo(f"Commande non implémentée (jalon {milestone}). Voir docs/CHECKLIST.md.")
-    raise typer.Exit(code=1)
-
-
 async def _with_db(coro: Callable[[AsyncSession], Awaitable[None]]) -> None:
     settings = get_settings()
     engine = make_engine(settings)
@@ -296,8 +291,36 @@ def audit(
 
 
 @app.command()
-def export() -> None:
-    _not_implemented("M5")
+def export(
+    work_id: Annotated[str, typer.Argument(help="ID de l'œuvre à exporter")],
+    output: Annotated[
+        Path | None,
+        typer.Option(help="Répertoire de sortie (défaut : artifacts/export)"),
+    ] = None,
+    no_glossary: Annotated[bool, typer.Option(help="Sans glossaire en annexe")] = False,
+) -> None:
+    """Export (M5) : reconstruction EPUB + JSONL bilingue depuis l'IR."""
+
+    async def run() -> None:
+        settings = get_settings()
+        engine = make_engine(settings)
+        await ensure_schema(engine)
+        sessions = make_session_factory(engine)
+        try:
+            async with session_scope(sessions) as session:
+                from factory.export.epub import build_epub
+
+                out = output if output is not None else settings.artifacts_dir / "export"
+                result = await build_epub(session, work_id, out, glossary=not no_glossary)
+                typer.echo(
+                    f"EPUB : {result.epub_path} "
+                    f"({result.chapter_count} chapitres, {result.segment_count} segments)"
+                )
+                typer.echo(f"JSONL : {result.jsonl_path}")
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
 
 
 @app.command()

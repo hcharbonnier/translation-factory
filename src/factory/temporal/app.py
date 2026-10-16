@@ -24,6 +24,7 @@ from factory.temporal.activities.audit import (
     invalidate_activity,
     seam_activity,
 )
+from factory.temporal.activities.export import export_activity
 from factory.temporal.activities.translation import (
     budget_status_activity,
     summarize_activity,
@@ -43,6 +44,7 @@ ACTIVITIES: list[Callable[..., Any]] = [
     seam_activity,
     arc_audit_activity,
     invalidate_activity,
+    export_activity,
 ]
 
 

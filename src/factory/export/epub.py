@@ -1,0 +1,232 @@
+"""Reconstruction EPUB + JSONL bilingue (M5, invariants 1 & 7 : IDs stables, hors LLM).
+
+L'EPUB est reconstruit depuis l'IR : métadonnées DC (titre, auteur, langue ``fr``),
+une entrée de TOC et un fichier XHTML par chapitre, balisage inline préservé
+(``<i>``, ``<b>``, ``</b>``, ``<br/>``), glossaire optionnel en annexe (décisions de
+la bible). Un JSONL bilingue d'alignement (un objet par segment traduit) est écrit à
+côté. L'export est idempotent : il reconstruit depuis l'IR sans LLM.
+
+Règle de sélection : la « traduction finale » d'un segment est la tentative la plus
+haute parmi les statuts ``accepted`` / ``flagged`` (même règle que l'audit M4).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from ebooklib import epub
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from factory.db import persist
+from factory.db.orm import Chapter, Segment, Translation
+from factory.export.typography import apply_typography
+from factory.models.bible import Bible, TermDecision
+
+FINAL_STATUSES = ("accepted", "flagged")
+_INLINE_TAG_RE = re.compile(r"</?(?:i|b)>|<br/>")
+# Ré-implantation du balisage inline autorisé, après échappement XML.
+_ALLOWED_TAGS = (
+    ("&lt;i&gt;", "<i>"),
+    ("&lt;/i&gt;", "</i>"),
+    ("&lt;b&gt;", "<b>"),
+    ("&lt;/b&gt;", "</b>"),
+    ("&lt;br/&gt;", "<br/>"),
+)
+
+_CSS = (
+    "body { font-family: 'Georgia', serif; line-height: 1.5; margin: 1em; }\n"
+    "h1 { font-size: 1.4em; margin-top: 1.5em; }\n"
+    "h2 { font-size: 1.15em; margin-top: 1.2em; }\n"
+    "p { margin: 0.5em 0; }\n"
+    "li { margin: 0.25em 0; }\n"
+)
+
+
+@dataclass
+class ExportResult:
+    work_id: str
+    epub_path: Path
+    jsonl_path: Path
+    chapter_count: int
+    segment_count: int
+
+
+def _escape_html(text: str) -> str:
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _render_paragraph(text: str) -> str:
+    """Un paragraphe en XHTML : échappement XML puis ré-implantation du balisage inline."""
+    escaped = _escape_html(text)
+    for src, dst in _ALLOWED_TAGS:
+        escaped = escaped.replace(src, dst)
+    return f"<p>{escaped}</p>"
+
+
+def _clean(text: str) -> str:
+    """Texte net (balisage inline retiré) pour le JSONL d'alignement."""
+    text = _INLINE_TAG_RE.sub(" ", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _chapter_title(chapter_index: int, title: str | None) -> str:
+    if title:
+        return apply_typography(title, is_title=True)
+    return f"Chapitre {chapter_index}"
+
+
+async def _load_final_translations(session: AsyncSession, work_id: str) -> dict[str, str]:
+    """Traduction finale par segment (tentative la plus haute parmi ``accepted``/``flagged``)."""
+    rows = (
+        (
+            await session.execute(
+                select(Translation)
+                .join(Segment, Translation.segment_id == Segment.id)
+                .join(Chapter, Segment.chapter_id == Chapter.id)
+                .where(Chapter.work_id == work_id, Translation.status.in_(FINAL_STATUSES))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    best: dict[str, tuple[int, str]] = {}
+    for t in rows:
+        cur = best.get(t.segment_id)
+        if cur is None or t.attempt > cur[0]:
+            best[t.segment_id] = (t.attempt, t.texte)
+    return {sid: v[1] for sid, v in best.items()}
+
+
+def _glossary_item(bible: Bible, css: Any) -> Any:
+    """Annexe « Glossaire » : terme chinois (canonique) → traduction française fixée."""
+    if not bible.decisions:
+        return None
+    entity_by_id = {e.id: e for e in bible.entities}
+
+    def _key(d: TermDecision) -> str:
+        ent = entity_by_id.get(d.entity_id)
+        return ent.canonical_zh if ent is not None else d.entity_id
+
+    rows: list[str] = []
+    for d in sorted(bible.decisions, key=_key):
+        ent = entity_by_id.get(d.entity_id)
+        zh = ent.canonical_zh if ent is not None else d.entity_id
+        rows.append(f"<li><b>{_escape_html(zh)}</b> — {_escape_html(d.traduction_fr)}</li>")
+    content = (
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+        f"<h1>Glossaire</h1><p>{len(rows)} termes.</p><ul>{''.join(rows)}</ul></body></html>"
+    )
+    item = epub.EpubHtml(title="Glossaire", file_name="glossaire.xhtml", lang="fr")
+    item.content = content
+    item.add_item(css)
+    return item
+
+
+async def build_epub(
+    session: AsyncSession,
+    work_id: str,
+    output_dir: str | Path,
+    *,
+    glossary: bool = True,
+) -> ExportResult:
+    """Reconstruit l'EPUB et le JSONL d'alignement d'une œuvre depuis l'IR.
+
+    Écrit ``<output_dir>/<work_id>.epub`` et ``<output_id>.jsonl``. Retourne les
+    chemins et les compteurs (chapitres, segments) exportés.
+    """
+    work = await persist.load_work(session, work_id)
+    if work is None:
+        raise ValueError(f"œuvre introuvable : {work_id}")
+    translations = await _load_final_translations(session, work_id)
+    bible = await persist.load_bible(session, work_id) if glossary else None
+
+    book = epub.EpubBook()
+    book.set_identifier(work.id)
+    book.set_title(work.title)
+    book.set_language("fr")
+    if work.author:
+        book.add_author(work.author)
+    book.add_metadata("DC", "source-language", "zh")
+    book.add_metadata("DC", "description", f"Traduction automatique : {work.title}")
+
+    css = epub.EpubItem(
+        uid="style", file_name="style/default.css", media_type="text/css", content=_CSS
+    )
+    book.add_item(css)
+
+    items: list[Any] = []
+    jsonl_lines: list[str] = []
+    segment_count = 0
+    chapter_count = 0
+
+    for ch in sorted(work.chapters, key=lambda c: c.index):
+        title = _chapter_title(ch.index, ch.title)
+        paragraphs: list[str] = []
+        for seg in sorted(ch.segments, key=lambda s: s.index):
+            texte = translations.get(seg.id)
+            if texte is None:
+                continue
+            published = apply_typography(texte)
+            paragraphs.append(_render_paragraph(published))
+            jsonl_lines.append(
+                json.dumps(
+                    {
+                        "id": seg.id,
+                        "chapter": seg.chapter_index,
+                        "segment": seg.index,
+                        "type": seg.type,
+                        "zh": _clean(seg.source_text),
+                        "fr": _clean(published),
+                    },
+                    ensure_ascii=False,
+                )
+            )
+            segment_count += 1
+        if not paragraphs:
+            continue  # chapitre sans texte traduit → exclu de l'EPUB
+        item = epub.EpubHtml(
+            title=title, file_name=f"chapter_{ch.index:04d}.xhtml", lang="fr"
+        )
+        item.content = (
+            '<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+            f"<h1>{_escape_html(title)}</h1>{''.join(paragraphs)}</body></html>"
+        )
+        item.add_item(css)
+        book.add_item(item)
+        items.append(item)
+        chapter_count += 1
+
+    if glossary and bible is not None:
+        gloss = _glossary_item(bible, css)
+        if gloss is not None:
+            book.add_item(gloss)
+            items.append(gloss)
+
+    if not items:
+        raise ValueError(f"aucun contenu traduit à exporter pour {work_id}")
+
+    book.spine = items
+    book.toc = items
+    book.add_item(epub.EpubNcx())
+    book.add_item(epub.EpubNav())
+
+    out_dir = Path(output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    epub_path = out_dir / f"{work_id}.epub"
+    epub.write_epub(str(epub_path), book, {})
+
+    jsonl_path = out_dir / f"{work_id}.jsonl"
+    jsonl_path.write_text("\n".join(jsonl_lines) + ("\n" if jsonl_lines else ""), encoding="utf-8")
+
+    return ExportResult(
+        work_id=work_id,
+        epub_path=epub_path,
+        jsonl_path=jsonl_path,
+        chapter_count=chapter_count,
+        segment_count=segment_count,
+    )

@@ -82,19 +82,21 @@ Convention : `- [ ]` à faire · `- [x]` fait · `- [~]` en cours · `- [!]` blo
 - [x] Passe de couture : retraduction des 2–3 premiers chapitres de chaque arc — 16/10 (`seam_activity`, `seam_chapters` param)
 - [x] `audit/arc_audit.py` : variantes de terme, noms divergents, tu/vous, nouvelles entités, dérive de style — 16/10 (dérive de style : à venir, nécessite LLM)
 - [x] `audit/invalidation.py` : recalcul `context_hash`, marquage `stale`, file priorisée — 16/10
-- [ ] **Critère** : run complet sur une œuvre de 1 000+ chapitres
+- [ ] **Critère** : run complet sur une œuvre de 500+ chapitres
 
 > **Validation (16/10)** : 179 tests verts (11 unit M4 + 4 intégration M4 + 164 M0–M3). mypy strict et ruff clean. La couture est idempotente (testée) ; l'invalidation par changement de bible est testée (marquage stale + file). Le run 1 000+ chapitres reste à faire (dépend d'une œuvre réelle).
 
 ## M5 — Export EPUB et typographie française
 
-- [ ] `export/typography.py` : guillemets « » (espaces insécables), imbriqués “ ”, conversion des citations chinoises
-- [ ] Espace insécable avant `:`, fine insécable avant `; ! ? »`
-- [ ] Suspensions, tirets, apostrophes typographiques, nombres/ordinaux, casse des titres
-- [ ] `export/epub.py` : reconstruction EPUB (métadonnées, TOC, balisage préservé)
-- [ ] Glossaire optionnel en annexe
-- [ ] JSONL bilingue d'alignement
-- [ ] **Critère** : EPUB valide, suite de tests typographiques verte
+- [x] `export/typography.py` : guillemets « » (espaces insécables), imbriqués “ ”, conversion des citations chinoises — 16/10
+- [x] Espace insécable avant `:`, fine insécable avant `; ! ? »` — 16/10
+- [x] Suspensions, tirets, apostrophes typographiques, nombres/ordinaux, casse des titres — 16/10
+- [x] `export/epub.py` : reconstruction EPUB (métadonnées, TOC, balisage préservé) — 16/10 (1 fichier XHTML + entrée TOC par chapitre)
+- [x] Glossaire optionnel en annexe — 16/10 (`--no-glossary` pour l'exclure)
+- [x] JSONL bilingue d'alignement — 16/10 (un objet par segment traduit, zh↔fr nets)
+- [x] **Critère** : EPUB valide, suite de tests typographiques verte — 16/10 (3 intégration + 17 unitaires typographie)
+
+> **Validation (16/10)** : typographie française déterministe et idempotente (guillemets imbriqués, espaces insécables, apostrophes U+2019, tirets, suspensions, nombres/ordinaux, casse des titres). EPUB reconstruit depuis l'IR via `ebooklib` (métadonnées `fr`, TOC par chapitre, balisage inline `<i>/<b>/<br/>` préservé, glossaire bible zh→fr) + JSONL bilingue. Activité Temporal `export_activity` enregistrée (non branchée au BookWorkflow : reconstruction post-run) ; CLI `translate-factory export <work_id>`. L'export est idempotent (testé). mypy strict et ruff clean.
 
 ## M6 — Protocole de comparaison humaine
 

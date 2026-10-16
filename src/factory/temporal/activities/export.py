@@ -1,0 +1,53 @@
+"""Activité Temporal M5 : export EPUB + JSONL (reconstruction déterministe, hors LLM).
+
+Sans état et idempotente : reconstruit l'EPUB et le JSONL d'alignement depuis l'IR.
+S'appuie sur le conteneur de dépendances (base, settings) ; la CLI expose le même
+opérant (`translate-factory export`). L'activité n'est pas appelée par le
+BookWorkflow (l'export est une reconstruction post-run) ; elle est enregistrée pour
+pouvoir l'orchestrer à la demande.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import timedelta
+
+from temporalio import activity
+from temporalio.common import RetryPolicy
+
+from factory.db.engine import session_scope
+from factory.export.epub import build_epub
+from factory.temporal.deps import get_deps
+
+ACTIVITY_TIMEOUT = timedelta(minutes=15)
+RETRY_POLICY = RetryPolicy(
+    maximum_attempts=3,
+    initial_interval=timedelta(seconds=2),
+    backoff_coefficient=2.0,
+    maximum_interval=timedelta(seconds=60),
+)
+
+
+@dataclass
+class ExportSummary:
+    work_id: str
+    epub_path: str
+    jsonl_path: str
+    chapter_count: int
+    segment_count: int
+
+
+@activity.defn
+async def export_activity(work_id: str) -> ExportSummary:
+    """Export (M5) : reconstruction EPUB + JSONL bilingue depuis l'IR."""
+    deps = get_deps()
+    output_dir = deps.settings.artifacts_dir / "export"
+    async with session_scope(deps.sessions) as session:
+        result = await build_epub(session, work_id, output_dir)
+    return ExportSummary(
+        work_id=result.work_id,
+        epub_path=str(result.epub_path),
+        jsonl_path=str(result.jsonl_path),
+        chapter_count=result.chapter_count,
+        segment_count=result.segment_count,
+    )

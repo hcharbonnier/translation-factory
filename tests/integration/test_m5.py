@@ -1,0 +1,210 @@
+"""Intégration M5 : export EPUB + JSONL bilingue depuis l'IR.
+
+Pipeline miniature avec LLM stub : ingestion → pré-passe → traduction, puis
+reconstruction de l'EPUB. Vérifie la validité du conteneur EPUB, la TOC, la
+typographie appliquée au dialogue (guillemets français), le glossaire, et le
+JSONL d'alignement (un objet par segment traduit). L'export est idempotent.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import zipfile
+from pathlib import Path
+from typing import Any
+
+import pytest_asyncio
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from factory.db import persist
+from factory.db.orm import Base
+from factory.export.epub import build_epub
+from factory.ingestion import pipeline
+from factory.prepass import pipeline as prepass_pipeline
+from factory.translation.pipeline import translate_chapter
+from tests.helpers import build_stub_gateway, default_models, make_transport
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+WORK = """第一章 醒来
+他睁开眼睛。
+"你醒了。"林黛玉说。
+第二章 入城
+他来到洛阳城。
+林黛玉在等他。
+第三章 修炼
+林黛玉开始修炼。
+"""
+
+
+def _handler(model: str, body: dict[str, Any]) -> str:
+    system = body["messages"][0]["content"]
+    user = body["messages"][1]["content"]
+    if "traducteur littéraire" in system:
+        window_block = user.split("== FENÊTRE SOURCE")[1]
+        translations = []
+        for match in re.finditer(r"\[(w1\.c\d+\.p\d+)\]\s*(.+)", window_block):
+            seg_id, source = match.group(1), match.group(2).strip()
+            if '"' in source or "「" in source:
+                fr = '"Il est réveillé."'  # dialogue : guillemets droits (typographie en M5)
+            elif "林黛玉" in source:
+                fr = "Lin Daiyu."
+            elif "洛阳城" in source:
+                fr = "Luoyang (ville)"
+            else:
+                fr = "Il vint."
+            translations.append({"id": seg_id, "fr": fr})
+        return json.dumps({"translations": translations}, ensure_ascii=False)
+    if "Analyse de scène" in system:
+        return json.dumps(
+            {"register": "martial", "speakers": [], "implicits": [], "references": [], "risk_segments": []},
+            ensure_ascii=False,
+        )
+    if "correcteur bilingue" in system:
+        return json.dumps({"issues": [], "confidence": 0.9, "notes": "ok"}, ensure_ascii=False)
+    if "Réparation ciblée" in system:
+        return json.dumps({"translations": []}, ensure_ascii=False)
+    if "extracteur" in system:
+        return json.dumps(
+            {
+                "entities": [
+                    {"zh": "林黛玉", "type": "character", "role": "protagonist"},
+                    {"zh": "洛阳城", "type": "place", "role": "mention"},
+                ],
+                "register": {"dominant": "martial", "notes": ""},
+                "summary": "Résumé du chapitre.",
+                "risks": [],
+            },
+            ensure_ascii=False,
+        )
+    if "guide de style" in system:
+        return json.dumps(
+            {
+                "voice": "3e personne",
+                "tense": "passé",
+                "register_by_scene": {"dialogue": "vivant"},
+                "chengyu": "sens",
+                "poetry": "vers",
+                "onomatopoeia": "adaptées",
+                "system_messages": "crochets",
+            },
+            ensure_ascii=False,
+        )
+    if "relecteur" in system:
+        return json.dumps({"verdicts": []}, ensure_ascii=False)
+    if "conseil" in system:
+        return json.dumps({"traduction_fr": "X", "justification": "ok"}, ensure_ascii=False)
+    if "entité ambiguë" in system:
+        return json.dumps({"type": "character", "reason": "ok"}, ensure_ascii=False)
+    raise AssertionError(f"prompt inattendu : {system[:60]}")
+
+
+def _settings(artifacts_dir: Path):
+    from factory.config import Settings
+
+    return Settings(prompts_dir=REPO_ROOT / "prompts", artifacts_dir=artifacts_dir)
+
+
+@pytest_asyncio.fixture
+async def db_setup(tmp_path: Path):
+    """Base SQLite + ingestion + pré-passe + traduction séquentielle de l'œuvre miniature."""
+    engine = create_async_engine(
+        f"sqlite+aiosqlite:///{tmp_path / 'test.db'}",
+        connect_args={"timeout": 30},
+    )
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    async with factory() as session:
+        path = tmp_path / "w.txt"
+        path.write_text(WORK, encoding="utf-8")
+        work, rep = await pipeline.ingest_file(session, path, work_id="w1")
+        assert not rep.fatal
+
+        gateway = build_stub_gateway(
+            session, make_transport(_handler), tmp_path / "art", run_id="prepass-w1"
+        )
+        await prepass_pipeline.run_prepass(
+            session, factory, work, gateway, _settings(tmp_path), default_models(), concurrency=2
+        )
+        await session.commit()
+
+        work2 = await persist.load_work(session, "w1")
+        assert work2 is not None
+        gw = build_stub_gateway(
+            session, make_transport(_handler), tmp_path / "art", run_id="translate-w1"
+        )
+        settings = _settings(tmp_path)
+        models = default_models()
+        for ch in sorted(work2.chapters, key=lambda c: c.index):
+            await translate_chapter(
+                session, "w1", ch.index, gateway=gw, settings=settings, models=models
+            )
+            await session.commit()
+
+    yield tmp_path, factory
+    await engine.dispose()
+
+
+async def test_export_epub_valid(db_setup) -> None:
+    """L'EPUB est un conteneur valide, avec TOC, typographie du dialogue et glossaire."""
+    tmp_path, factory = db_setup
+    async with factory() as session:
+        result = await build_epub(session, "w1", tmp_path / "export")
+
+    assert result.epub_path.exists()
+    assert result.chapter_count == 3
+    assert result.segment_count == 5
+
+    with zipfile.ZipFile(result.epub_path) as z:
+        names = z.namelist()
+        assert "mimetype" in names
+        assert z.read("mimetype") == b"application/epub+zip"
+
+        def find(suffix: str) -> str:
+            return next(n for n in names if n.endswith(suffix))
+
+        assert find("chapter_0001.xhtml")
+        assert find("chapter_0003.xhtml")
+        assert find("glossaire.xhtml")
+        nav = z.read(find("nav.xhtml")).decode("utf-8")
+        assert "chapter_0001.xhtml" in nav and "chapter_0003.xhtml" in nav
+        # Typographie appliquée : le dialogue (guillemets droits du stub) devient « ».
+        ch1 = z.read(find("chapter_0001.xhtml")).decode("utf-8")
+        assert "\u00ab" in ch1 and "\u00bb" in ch1
+        assert "\u00ab\u00a0Il est réveillé.\u00a0\u00bb" in ch1
+        # Le glossaire contient les termes de la bible (chinois → français).
+        gloss = z.read(find("glossaire.xhtml")).decode("utf-8")
+        assert "林黛玉" in gloss and "Lin Daiyu" in gloss
+
+
+async def test_export_jsonl_alignment(db_setup) -> None:
+    """Le JSONL bilingue contient un objet par segment traduit, zh↔fr alignés."""
+    tmp_path, factory = db_setup
+    async with factory() as session:
+        result = await build_epub(session, "w1", tmp_path / "export")
+
+    lines = [ln for ln in result.jsonl_path.read_text(encoding="utf-8").splitlines() if ln]
+    assert len(lines) == 5
+    records = [json.loads(ln) for ln in lines]
+    for rec in records:
+        assert set(rec) == {"id", "chapter", "segment", "type", "zh", "fr"}
+        assert rec["zh"] and rec["fr"]
+    # Le dialogue du chapitre 1 est typographié (guillemets français) dans l'alignement.
+    dialogue = next(r for r in records if r["id"] == "w1.c0001.p00002")
+    assert dialogue["type"] == "dialogue"
+    assert "\u00ab" in dialogue["fr"] and "\u00bb" in dialogue["fr"]
+
+
+async def test_export_idempotent(db_setup) -> None:
+    """Reconstruire l'export est idempotent : mêmes compteurs, fichiers régénérés."""
+    tmp_path, factory = db_setup
+    out = tmp_path / "export"
+    async with factory() as session:
+        first = await build_epub(session, "w1", out)
+        second = await build_epub(session, "w1", out)
+    assert first.segment_count == second.segment_count == 5
+    assert first.chapter_count == second.chapter_count == 3
+    assert second.epub_path.exists() and second.jsonl_path.exists()
