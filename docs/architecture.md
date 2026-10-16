@@ -1,0 +1,322 @@
+Architecture — Usine de traduction littéraire zh→fr (POC)
+Document d'architecture v1.0 · 15 octobre 2026 · Statut : proposé, décisions tranchées
+1. Contexte et objectifs
+Objectif. Traduire de bout en bout, sans intervention humaine, de très grandes œuvres chinoises (web-novels, plus de 20 000 pages, de l'ordre de 10 M de tokens source) vers le français, avec une qualité aussi proche que possible d'une traduction humaine.
+Finalité du POC. Produire des traductions 100 % machine, traçables et reproductibles, destinées à être comparées plus tard, dans un autre cadre, à des traductions humaines.
+Contraintes.
+• Modèles puissants, accessibles par une API compatible OpenAI (chat completions). Aucune dépendance à un fournisseur unique.
+• Reprise après panne sur des semaines de calcul, sans perte ni doublon de facturation.
+• Coût maîtrisé et prévisible.
+• Tout tourne via Docker Compose, avec un CLI comme point d'entrée.
+Non-objectifs. Pas d'humain dans la boucle, pas d'interface de relecture éditoriale, pas de multi-langues (zh→fr uniquement), pas de passage par l'anglais en pivot.
+2. Registre des décisions
+#
+Décision
+Alternatives écartées
+Raison
+D1
+Orchestration durable avec Temporal (workers Python)
+LangGraph, Celery, scripts maison
+Le problème est un workflow batch de plusieurs semaines : reprise, retries, quotas, signaux (pause, budget). Un framework d'agents n'apporte rien ici.
+D2
+PostgreSQL 16 + pgvector comme unique source de vérité
+Neo4j, Qdrant
+Les relations utiles (entités, alias, dépendances) sont relationnelles. Les noms propres se retrouvent par correspondance exacte, pas par vecteur. pgvector ne sert que de secours (recherche de passages similaires).
+D3
+Pas de GraphRAG
+Graphe de connaissances
+Gain discutable, erreurs d'extraction, coût d'indexation énorme à 10 M de tokens. Remplacé par bible structurée plus assemblage de contexte déterministe.
+D4
+Traduction directe zh→fr
+Pivot anglais
+Le pivot perd les nuances (appellations, registre) et ajoute un point de dérive.
+D5
+Une passe de traduction forte, puis réparation ciblée
+Passe « styliste » systématique
+La réécriture globale lisse, fait dériver et double le coût. On ne retouche que ce que le QA signale.
+D6
+Passerelle LLM = LiteLLM proxy (conteneur), l'orchestrateur ne parle qu'à l'API OpenAI
+Appels directs par fournisseur
+Rôles de modèles configurables, repli (fallback), journalisation de coûts, juge d'une autre famille que le traducteur. Version épinglée.
+D7
+Hybride parallèle : bible v0 gelée, arcs traduits en parallèle, audit global ensuite
+Séquentiel pur, parallèle total
+Séquentiel pur = semaines de latence. Parallèle total = incohérences sans filet.
+D8
+Clé d'idempotence fondée sur le hash du contexte réellement injecté
+Version globale de la bible
+Une version globale invaliderait tout à chaque modification. Le hash du contexte n'invalide que les segments concernés.
+D9
+Observabilité : table llm_calls dans Postgres + Temporal UI + Grafana en phase 2
+Langfuse
+Langfuse v3 impose plusieurs services supplémentaires. Pour un POC, une table SQL suffit et sert aussi à l'analyse de coûts.
+D10
+Stockage des artefacts : volume local adressé par contenu (SHA-256)
+MinIO
+Moins de pièces mobiles. Interface d'abstraction conservée pour passer en S3 plus tard.
+D11
+Sorties JSON schema strictes, alignées par ID de segment
+Texte libre
+Alignement, validation et réparation par segment.
+D12
+Typographie française 100 % déterministe, hors LLM
+Confiée au modèle
+Reproductible et testable.
+D13
+Pas de notes du traducteur dans le corps ; glossaire optionnel en fin de volume
+Notes de bas de page générées
+Cohérence, et comparabilité avec les traductions humaines qui en usent peu.
+D14
+Évaluation LLM-juge confiée à une autre famille de modèles
+Même famille
+Limite le biais d'auto-préférence.
+3. Vue d'ensemble
+ CLI (translate-factory)
+    │
+    ▼
+ Temporal (BookWorkflow → ArcWorkflow → ChapterWorkflow)
+    │  activités Python (workers)
+    │
+    ├── 1. Ingestion         → IR segmentée (IDs stables)
+    ├── 2. Pré-passe corpus  → Bible v0 + guide de style
+    ├── 3. Traduction        → fenêtres de scène, contexte assemblé
+    ├── 4. QA                → déterministe → juge → réparation / flag
+    ├── 5. Audit par arc     → invalidation ciblée et re-traduction
+    └── 6. Export            → EPUB + typographie française
+    │
+    ├──► LiteLLM proxy ──► fournisseurs LLM (API OpenAI-compatible)
+    ├──► PostgreSQL (+ pgvector)
+    └──► Volume d'artefacts (content-addressed)
+Conteneurs Docker Compose : temporal, temporal-ui, postgres (deux bases : temporal et factory), litellm, worker (activités LLM, concurrence réglable), cli. Optionnel plus tard : grafana, reader (visionneuse bilingue en lecture seule).
+4. Ingestion et représentation intermédiaire
+Entrées : TXT (cas courant des web-novels) et EPUB.
+Nettoyage du source, appliqué par règles déterministes puis audité :
+• normalisation Unicode, conversion traditionnel→simplifié si nécessaire (OpenCC), normalisation de la ponctuation pleine largeur ;
+• suppression des publicités, filigranes, liens, « demandes de votes », notes d'auteur en fin de chapitre (conservées à part dans author_notes, non traduites) ;
+• détection des chapitres (第X章, numérotation arabe ou chinoise), des doublons, des trous de numérotation, des chapitres tronqués ou fusionnés. Chaque anomalie est consignée dans un rapport d'ingestion ; le pipeline n'avance pas silencieusement sur un trou.
+Représentation intermédiaire (IR) :
+• hiérarchie œuvre → arc → chapitre → segment ;
+• segment = paragraphe, ID stable w{œuvre}.c{chapitre}.p{index} ;
+• balisage conservé sous forme de jetons inline (<i>, <b>, <br/>, ancres de notes) dont l'équilibre est vérifié à la sortie ;
+• chaque segment porte source_hash, type (narration, dialogue, poème, titre, système/interface) détecté par heuristique, et char_count.
+Arcs. Découpage des chapitres en arcs de 50 à 100 chapitres, d'abord par frontières naturelles (changement de volume, de lieu repéré en pré-passe), sinon par taille fixe. Un arc est l'unité de parallélisme.
+5. Modèle de données (PostgreSQL)
+Table
+Contenu essentiel
+works, arcs, chapters, segments
+IR, hashes, statuts d'ingestion
+entities
+id, type (personnage, lieu, secte, technique, objet, titre, concept de lore), nom canonique zh, first_chapter, revealed_at_chapter par fait
+aliases
+entity_id, forme zh (nom, surnom, titre, abréviation), plage de chapitres de validité, fréquence
+term_decisions
+entity_id, traduction française, stratégie (translittération, traduction, hybride), justification, valid_from_chapter, valid_to_chapter, version, auteur de la décision (pré-passe, audit)
+character_facts
+genre, âge, statut, traits de voix, date de révélation (anti-divulgation)
+address_matrix
+(locuteur, interlocuteur) → tu/vous, formule d'appellation, plage de chapitres
+style_guide
+voix narrative, temps, registre par genre de scène, règles de ponctuation, versionné
+summaries
+niveau (chapitre, arc, œuvre), texte, version
+segment_terms
+dépendance segment ↔ entité/décision (alimente l'invalidation)
+translations
+segment_id, attempt, texte, context_hash, idempotency_key, statut (draft, accepted, flagged, stale)
+qa_results
+contrôles déterministes, scores MQM, verdict, juge utilisé
+llm_calls
+rôle, modèle, prompt_version, tokens (entrée, sortie, cachés), latence, coût, idempotency_key, requête et réponse archivées
+runs
+manifeste de run : versions de modèles, prompts, bible, configuration
+Règle de versionnage : term_decisions et style_guide ne sont jamais modifiées en place. Toute modification crée une nouvelle version et déclenche l'invalidation décrite en section 10.
+6. Phase 2 : pré-passe corpus
+C'est l'étape la plus structurante. Une mauvaise décision ici se propage sur toute l'œuvre.
+Map. Pour chaque chapitre, un appel d'extraction structurée (JSON schema) : entités et alias rencontrés, relations, faits sur les personnages, termes de lore, registre des dialogues, résumé en 5 à 10 lignes. Ces appels sont indépendants, donc parallélisables et éligibles à l'API Batch.
+Reduce.
+1. Résolution d'entités : regroupement des alias (même personnage sous plusieurs noms, titres changeants) par règles puis validation LLM des regroupements ambigus.
+2. Fréquences et première apparition par entité.
+3. Décision de traduction des termes, par ordre décroissant de fréquence, avec les règles ci-dessous. Chaque décision est justifiée et enregistrée.
+4. Fiches personnages à date et matrice d'appellation.
+5. Résumés hiérarchiques : chapitre → arc → œuvre.
+6. Guide de style : voix narrative, temps verbal dominant, registre par type de scène, traitement des chengyu, de la poésie, des onomatopées, des « messages système » typiques du genre.
+Règles de nomenclature par défaut (modifiables par œuvre) :
+• Noms de personnes : pinyin sans marques de ton, nom de famille en premier, conforme à l'usage français (Li Wei, pas Wei Li). Pas de traduction sémantique, sauf surnoms descriptifs.
+• Lieux : pinyin pour le nom propre plus générique traduit (« mont Qingcheng », « cité de Yunhai »).
+• Sectes, techniques, objets, rangs de cultivation : traduction sémantique cohérente et stable (une seule forme française par terme), avec forme courte autorisée si définie dans la bible.
+• Appellations de parenté et de statut (师兄, 大哥, 前辈…) : choix par couple de relation dans address_matrix ; la forme descriptive apparaît à la première occurrence, puis la forme courte est stable.
+• Tu/vous : décidé par couple (locuteur, interlocuteur) et par plage de chapitres, pas par scène.
+• Chengyu : rendus par leur sens avec le moins de glose possible ; jamais d'explication entre parenthèses.
+Contrôle qualité de la pré-passe : un second modèle d'une autre famille relit les 200 décisions les plus fréquentes et les collisions (deux entités, même traduction ; une entité, deux traductions). Les désaccords sont tranchés par un appel de « conseil » sur le modèle fort.
+7. Phase 3 : assemblage de contexte et traduction
+7.1 Assemblage déterministe du contexte
+Pour chaque fenêtre de traduction (une scène ou 2 000 à 4 000 caractères chinois, découpée sur frontières de paragraphes), l'activité construit le prompt ainsi :
+1. Préfixe stable (identique pour toute l'œuvre, placé en tête pour le prompt caching) : consignes, guide de style, noyau de bible (personnages principaux, règles de nomenclature).
+2. Bloc d'arc : résumé d'arc et glossaire de l'arc (changent peu).
+3. Entités présentes : détection par correspondance exacte (Aho-Corasick) des alias dans la fenêtre ; injection des décisions de traduction, des fiches à date et des lignes de address_matrix pertinentes.
+4. Continuité : résumé du chapitre précédent et dernières lignes traduites de la fenêtre précédente.
+5. Fenêtre source avec IDs de segments.
+Le context_hash est calculé sur les blocs 3, 4 et 5 plus la version de prompt et la configuration du rôle. Il alimente la clé d'idempotence (D8).
+7.2 Étape d'analyse de scène
+Un appel court en amont produit : locuteurs et interlocuteurs de chaque réplique, registre, implicites, références culturelles, passages à risque (poésie, jeux de mots). Cette analyse est injectée dans le prompt de traduction et stockée. Si le modèle est suffisamment fort, elle peut être fusionnée avec la traduction en raisonnement interne ; elle reste séparée tant que le benchmark ne montre pas d'écart.
+7.3 Traduction
+• Rôle translator, raisonnement activé.
+• Sortie : JSON [{id, fr}], un objet par segment source, sans fusion ni découpage de paragraphes.
+• Rendu des dialogues avec guillemets droits neutres dans la sortie modèle ; la conversion typographique est faite en post-traitement (section 9).
+• Interdits explicites : ajouts, omissions, explications, ajout de notes.
+• Température basse. Graine fixée si le fournisseur la supporte (sans en dépendre pour la reproductibilité).
+8. Phase 4 : QA et réparation
+8.1 Contrôles déterministes (tous les segments)
+• Alignement : un segment de sortie pour chaque segment source.
+• Équilibre du balisage inline.
+• Caractères CJK résiduels (hors cas autorisés).
+• Ratio de longueur fr/zh dans une plage calibrée par type de segment.
+• Nombres et unités présents des deux côtés.
+• Noms propres : chaque alias détecté dans le source doit apparaître sous sa forme décidée dans la traduction.
+• Répétitions et boucles de génération, phrases tronquées.
+• Ponctuation des dialogues (guillemets ouverts/fermés).
+• Détection de tu/vous incohérent avec address_matrix (heuristique sur les pronoms et formes verbales proches de la réplique).
+8.2 Juge LLM
+• Rôle judge, famille différente du traducteur (D14).
+• Grille MQM simplifiée : exactitude (erreur, omission, ajout), terminologie, fluidité, style/registre, cohérence. Chaque erreur est localisée par ID de segment et classée par sévérité (mineure, majeure, critique).
+• Score de confiance dérivé de la pondération des erreurs.
+• Estimation de qualité automatique supplémentaire (QE de type COMET) en phase 2, sur GPU optionnel : utile comme signal indépendant du LLM, à valider sur le jeu annoté avant d'être utilisé pour le routage.
+• Le juge est lui-même calibré sur 200 segments annotés par un humain une seule fois, pendant la mise au point (hors production, donc compatible avec le 100 % automatisé du run).
+8.3 Routage
+segment traduit
+   ├─ échec déterministe        → réparation ciblée (max 2 tentatives)
+   ├─ erreur majeure/critique   → réparation ciblée (max 2 tentatives)
+   ├─ score faible persistant   → statut `flagged` + score publié
+   └─ sinon                     → `accepted`
+La réparation ciblée renvoie au modèle uniquement les segments fautifs, avec l'erreur décrite par le juge et le contexte de départ. Elle ne réécrit pas la fenêtre entière. Un segment flagged est publié tel quel, avec son score : c'est une donnée pour la comparaison future, pas une demande de relecture.
+9. Phase 6 : export et typographie française
+Post-traitement déterministe, couvert par une suite de tests unitaires :
+• guillemets français « » avec espaces insécables intérieures, guillemets imbriqués “ ” ;
+• conversion des citations chinoises (“ ”, 「 」, 『 』) vers la convention retenue ;
+• espace insécable avant : et espace fine insécable avant ; ! ? » ;
+• points de suspension, tirets, apostrophes typographiques ;
+• normalisation des nombres, unités et ordinaux (1er, 2e) ;
+• cohérence de la casse des titres de chapitres.
+Reconstruction de l'EPUB à partir de l'IR : métadonnées, table des matières, balisage préservé, glossaire optionnel en annexe (D13), fichier bilingue d'alignement en JSONL pour la comparaison.
+10. Cohérence, invalidation et reprise
+10.1 Audit par arc
+Après traduction d'un arc, une activité interroge la base :
+• un même terme traduit de plusieurs façons (recherche des variantes dans les traductions acceptées) ;
+• noms divergents ou orthographes déviantes ;
+• tu/vous incohérents ;
+• apparition de nouvelles entités sans décision enregistrée ;
+• dérive de style mesurée sur échantillons (longueur moyenne des phrases, lexique, ponctuation).
+10.2 Invalidation façon système de build
+Si une décision de bible change (nouvelle version d'un term_decision, d'une règle d'appellation, du guide de style), le système :
+1. retrouve via segment_terms les segments dépendants ;
+2. recalcule leur context_hash ;
+3. marque stale ceux dont le hash change ;
+4. met en file leur re-traduction, par priorité (impact, taille).
+Seuls les segments dont le contexte injecté change sont retraités (D8). Une modification de décision sur un terme rare coûte donc très peu.
+10.3 Reprise et idempotence
+• Clé d'idempotence : hash(source_hash, context_hash, prompt_version, role_config).
+• Avant tout appel LLM, l'activité consulte llm_calls et translations : si la clé existe avec une réponse valide, elle la réutilise sans rappel.
+• Temporal assure retries avec backoff, timeouts par activité, reprise après crash du worker ou du conteneur.
+• Historique Temporal borné : les workflows manipulent des IDs, jamais de gros contenus ; ChapterWorkflow est un workflow enfant, et BookWorkflow utilise continue-as-new pour éviter la saturation de l'historique sur des milliers de chapitres.
+11. Parallélisme et ordonnancement
+1. Pré-passe (map) : massivement parallèle, plafonné par le budget de débit.
+2. Gel de la bible v0 après reduce et contrôle qualité.
+3. Arcs en parallèle : jusqu'à N arcs simultanés (N configurable). À l'intérieur d'un arc, les chapitres sont séquentiels pour garantir la continuité avec les dernières lignes traduites.
+4. Démarrage d'un arc : puisque l'arc précédent n'est pas encore traduit, la continuité initiale vient du résumé de pré-passe et du dernier paragraphe du source de l'arc précédent. Une passe de couture retraduit après coup les deux ou trois premiers chapitres de chaque arc avec les vraies dernières lignes traduites de l'arc précédent.
+5. Audit global puis re-traduction ciblée des écarts (section 10).
+Contrôle de débit : file de tâches Temporal avec concurrence par worker, jetons de débit (RPM/TPM) dans LiteLLM, plafond de budget en dollars par run (signal Temporal : pause automatique à 90 %, arrêt à 100 %).
+12. Passerelle LLM et rôles de modèles
+Rôles configurables (fichier models.yaml, versionné et inclus dans le manifeste de run) :
+Rôle
+Exigences
+extractor
+Sorties structurées fiables, coût bas, parallélisable (Batch)
+analyst
+Raisonnement moyen, analyse de scène et décisions de bible
+translator
+Meilleur modèle disponible, long contexte, raisonnement activé
+judge
+Famille différente du traducteur, sorties structurées
+council
+Modèle le plus fort, pour les arbitrages rares
+Capacités exigées du fournisseur : chat completions compatible, JSON schema strict, contexte d'au moins 200 000 tokens, prompt caching. Souhaitées : API Batch, graine déterministe.
+Compatibilité OpenAI : l'orchestrateur n'utilise que /v1/chat/completions (et /v1/batches en option derrière un drapeau). Aucun appel spécifique à un fournisseur dans le code métier. Les différences (cache, raisonnement) sont encapsulées dans un adaptateur mince, testé par un jeu de contrats.
+Robustesse : repli de modèle (fallback) configuré par rôle, détection des réponses vides, tronquées ou non conformes au schéma, avec une nouvelle tentative bornée.
+13. Observabilité et coûts
+• Chaque appel est journalisé dans llm_calls : rôle, modèle, version de prompt, tokens (entrée, sortie, cachés, de raisonnement), latence, coût, clé d'idempotence, charge utile archivée.
+• Tableaux de bord (Grafana en phase 2, requêtes SQL d'abord) : coût par phase, par arc et par chapitre ; taux de réparation ; taux de segments flagged ; taux de succès du cache ; latence.
+• Modèle de budget (à calibrer sur le pilote) : tokens traités ≈ source × [pré-passe ~1,2 + traduction (source + contexte ~0,5 + sortie ~1,5) + juge ~2,5 + réparations ~15 %]. Soit un ordre de grandeur de 8 à 10 fois le volume source, dont la majorité en entrées cacheables. Le chiffre réel dépend des tarifs et du taux de cache et doit sortir du pilote, pas de cette estimation.
+• Pilote obligatoire : 100 chapitres de bout en bout avant toute montée en charge, avec extrapolation de coût et de durée.
+14. Évaluation et préparation à la comparaison humaine
+• Manifeste de run : modèles, prompts, versions de bible, configuration, commit Git. Toute traduction est reproductible et attribuable.
+• Brouillons conservés : traduction initiale, réparations, version finale, pour mener des ablations (valeur de la pré-passe, de la scène, du juge, de la réparation).
+• Banc d'essai interne : 10 à 20 extraits stratifiés (dialogues, action, poésie, lore dense, humour) pour comparer les versions de prompts et de modèles pendant le développement. Idéalement avec des références humaines publiées lorsqu'elles existent.
+• Protocole de comparaison future : échantillonnage stratifié identique pour humain et machine, relecture en aveugle, grille MQM commune, accord inter-annotateurs mesuré, tests statistiques sur les écarts.
+• Contamination : au moins une œuvre peu diffusée comme témoin ; une œuvre célèbre ne mesure pas seulement la traduction, mais aussi la mémorisation. Enregistrer pour chaque œuvre son degré de notoriété.
+• Dérive stylistique : mesurée automatiquement (section 10.1) et par échantillons à intervalles réguliers.
+15. Déploiement
+• docker-compose.yml unique, variables dans .env, secrets hors dépôt.
+• Images épinglées par digest ; dépendances Python verrouillées (lockfile) ; versions de LiteLLM et de Temporal figées pendant un run.
+• Volumes : pgdata, artifacts.
+• Sauvegarde : pg_dump planifié et copie du volume d'artefacts ; test de restauration avant le pilote.
+• CLI : translate-factory ingest|prepass|translate|audit|export|status|cost, chaque commande idempotente.
+16. Aspects juridiques et éthiques
+Les web-novels sont des œuvres protégées. Le POC de recherche et de comparaison reste interne : pas de publication des traductions sans autorisation des ayants droit. Vérifier aussi les conditions d'usage des fournisseurs LLM pour le contenu envoyé. Les données ne sont conservées qu'en local.
+17. Risques principaux
+Risque
+Impact
+Mitigation
+Mauvaise décision de bible
+Propagation sur toute l'œuvre
+Contrôle croisé, invalidation ciblée, audit
+Coût supérieur aux prévisions
+Arrêt du projet
+Pilote, plafond de budget, Batch, caching
+Biais du juge LLM
+QA illusoire
+Famille différente, calibration, contrôles déterministes
+Dérive de style longue distance
+Œuvre hétérogène
+Guide de style, mesures, passes de couture
+Source sale ou incomplet
+Erreurs structurelles
+Rapport d'ingestion, arrêt sur anomalie
+Limites de débit du fournisseur
+Retards
+Jetons de débit, backoff, fallback
+Fournisseur indisponible ou changement de modèle en cours de run
+Incohérence
+Modèle épinglé dans le manifeste, alerte sur changement
+Contamination des données d'entraînement
+Mesure faussée
+Œuvre témoin peu connue
+18. Feuille de route
+Jalon
+Contenu
+Critère de sortie
+M0
+Schéma Postgres, ingestion, IR, rapport d'anomalies
+3 œuvres ingérées sans perte, tests d'alignement verts
+M1
+Pré-passe sur 100 chapitres, bible v0, revue croisée
+Collisions résolues, décisions justifiées
+M2
+Traduction, QA déterministe, juge, réparation sur ces 100 chapitres
+Banc d'essai passé, coût et durée extrapolés
+M3
+Temporal complet, idempotence, reprise sur crash, budget
+Test de coupure en plein run sans doublon
+M4
+Parallélisme par arc, passe de couture, audit, invalidation
+Run complet sur une œuvre de 1 000+ chapitres
+M5
+Export EPUB, typographie, JSONL d'alignement
+EPUB valide, suite de tests typographiques verte
+M6
+Protocole de comparaison humaine, échantillonnage stratifié
+Jeu d'évaluation prêt
+19. Hypothèses à confirmer
+• Le fournisseur retenu offre JSON schema strict, un contexte d'au moins 200 000 tokens et un cache de prompt ; sinon la section 7 et le budget (section 13) doivent être revus.
+• Les œuvres sont en chinois simplifié ou convertibles sans perte.
+• Le français cible est le français de France, avec la typographie de l'édition française.
+• L'infrastructure d'exécution est une machine unique ou un petit hôte ; la montée vers un cluster ne change que le déploiement de Temporal et de Postgres.

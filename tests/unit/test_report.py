@@ -1,0 +1,58 @@
+"""Tests du rapport d'anomalies : trous, doublons, tronqués, arrêt du pipeline."""
+
+import pytest
+
+from factory.ingestion.report import IngestionError, build_report, raise_on_fatal
+from factory.models.ir import Chapter
+
+
+def _chapters(*indexes: int) -> list[Chapter]:
+    return [Chapter(index=i, char_count=100, segments=[]) for i in indexes]
+
+
+def test_clean_report() -> None:
+    rep = build_report("w001", _chapters(1, 2, 3))
+    assert not rep.fatal
+    assert rep.holes == []
+    assert rep.duplicates == []
+    assert rep.chapter_count == 3
+
+
+def test_hole_detected() -> None:
+    rep = build_report("w001", _chapters(1, 2, 4, 5))
+    assert rep.holes == [3]
+    assert rep.fatal
+
+
+def test_multiple_holes() -> None:
+    rep = build_report("w001", _chapters(1, 5, 9))
+    assert rep.holes == [2, 3, 4, 6, 7, 8]
+
+
+def test_duplicate_detected() -> None:
+    rep = build_report("w001", _chapters(1, 2, 2, 3))
+    assert rep.duplicates == [2]
+    assert rep.fatal
+
+
+def test_truncated_warning() -> None:
+    rep = build_report("w001", [Chapter(index=1, char_count=10, segments=[])])
+    assert rep.truncated == [1]
+    assert not rep.fatal
+
+
+def test_empty_warning() -> None:
+    rep = build_report("w001", [Chapter(index=1, char_count=0, segments=[])])
+    assert rep.empty == [1]
+    assert not rep.fatal
+
+
+def test_raise_on_fatal_hole() -> None:
+    rep = build_report("w001", _chapters(1, 3))
+    with pytest.raises(IngestionError):
+        raise_on_fatal(rep)
+
+
+def test_no_raise_when_clean() -> None:
+    rep = build_report("w001", _chapters(1, 2, 3))
+    raise_on_fatal(rep)  # ne doit pas lever

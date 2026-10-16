@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# uv
+# uv.lock est versionné (ne pas ignorer)
+
+# Environments / secrets
+.env
+
+# Artefacts et données
+artifacts/
+*.epub
+!tests/**/*.epub
+data/
+*.dump
+
+# Fichiers de test smoke (jetables, hors dépôt)
+smoke.*
+
+# Tooling
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# IDE
+.idea/
+.vscode/

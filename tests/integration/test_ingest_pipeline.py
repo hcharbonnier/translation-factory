@@ -1,0 +1,197 @@
+"""Intégration : pipeline ingestion→persistance sur corpus miniature.
+
+Critère M0 : 3 œuvres ingérées sans perte (alignement segment ↔ source),
+tests d'alignement verts.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from factory.db.orm import Arc, Segment
+from factory.db.orm import Chapter as ChapterRow
+from factory.db.orm import Work as WorkRow
+from factory.ingestion import cleaner, normalizer, pipeline
+
+WORK_A = """第一章 醒来
+他睁开眼睛，发现自己躺在一张陌生的床上。
+"你醒了。"一个声音从门外传来。
+【系统提示：任务一已完成，奖励铜币十枚。】
+作者的话：感谢大家的支持，本章完。
+求月票！
+http://example.com/ads
+第二章 离开
+他推开门，走了出去。
+"你要去哪？"她问。
+他回头看了一眼，没有回答。
+"""
+
+WORK_B = """第一卷 风起
+少年站在城门口，望着远方的山。
+"此去经年，后会无期。"老者说。
+少年拱手一礼，转身离去。
+第二章 入城
+城门缓缓打开，他走了进去。
+街上人来人往，无人注意这个少年。
+第三章 出城
+他出了城门，回头望了一眼。
+山还在，城已远。
+"""
+
+WORK_C = """第三章 夜谈
+夜色渐深，两人对坐饮茶。
+"你可知，这城中藏着一个秘密。"
+"什么秘密？"
+"一个关于剑的秘密。"
+第四章 剑
+剑在月光下泛着寒光。
+他握紧剑柄，深吸一口气。
+"""
+
+
+def _write(tmp_path: Path, name: str, content: str) -> Path:
+    p = tmp_path / name
+    p.write_text(content, encoding="utf-8")
+    return p
+
+
+@pytest.fixture
+async def db_session(engine) -> AsyncSession:
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with factory() as session:
+        yield session
+
+
+async def test_three_works_ingested_without_loss(db_session: AsyncSession, tmp_path: Path) -> None:
+    files = {
+        "a": _write(tmp_path, "a.txt", WORK_A),
+        "b": _write(tmp_path, "b.txt", WORK_B),
+        "c": _write(tmp_path, "c.txt", WORK_C),
+    }
+    contents = {"a": WORK_A, "b": WORK_B, "c": WORK_C}
+
+    for key in ("a", "b", "c"):
+        work, rep = await pipeline.ingest_file(db_session, files[key], work_id=f"w{key}")
+        assert not rep.fatal
+        assert work.id == f"w{key}"
+
+    works = (await db_session.execute(select(WorkRow))).scalars().all()
+    assert {w.id for w in works} == {"wa", "wb", "wc"}
+
+    # Alignement : pour chaque chapitre, le texte source (normalisé + nettoyé)
+    # est exactement la concaténation des segments — aucune perte.
+    for key, content in contents.items():
+        raw = pipeline.parse_text(content, title=key)
+        for raw_ch in raw.chapters:
+            cleaned, _notes = cleaner.clean(normalizer.normalize(raw_ch.text, "zh-s"))
+            expected_lines = [line for line in cleaned.split("\n") if line.strip()]
+            chapter_id = f"w{key}.c{raw_ch.index:04d}"
+            segments = (
+                (
+                    await db_session.execute(
+                        select(Segment).where(Segment.chapter_id == chapter_id).order_by(Segment.index)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            assert [s.source_text for s in segments] == expected_lines, (
+                f"alignement rompu pour {chapter_id}"
+            )
+
+
+async def test_ads_and_author_notes_removed(db_session: AsyncSession, tmp_path: Path) -> None:
+    path = _write(tmp_path, "a.txt", WORK_A)
+    await pipeline.ingest_file(db_session, path, work_id="wa")
+
+    chapter1 = (
+        (
+            await db_session.execute(
+                select(Segment).where(Segment.chapter_id == "wa.c0001").order_by(Segment.index)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    texts = [s.source_text for s in chapter1]
+    assert texts == [
+        "他睁开眼睛,发现自己躺在一张陌生的床上.",
+        '"你醒了."一个声音从门外传来.',
+        "【系统提示:任务一已完成,奖励铜币十枚.】",
+    ]
+    # La pub, le lien et la note d'auteur sont absents des segments.
+    assert not any("月票" in t for t in texts)
+    assert not any("example.com" in t for t in texts)
+    assert not any("作者" in t for t in texts)
+
+
+async def test_segment_types(db_session: AsyncSession, tmp_path: Path) -> None:
+    path = _write(tmp_path, "a.txt", WORK_A)
+    await pipeline.ingest_file(db_session, path, work_id="wa")
+
+    segments = (
+        (
+            await db_session.execute(
+                select(Segment).where(Segment.chapter_id == "wa.c0001").order_by(Segment.index)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert [s.type for s in segments] == ["narration", "dialogue", "system"]
+
+
+async def test_arcs_created(db_session: AsyncSession, tmp_path: Path) -> None:
+    path = _write(tmp_path, "b.txt", WORK_B)
+    await pipeline.ingest_file(db_session, path, work_id="wb")
+
+    arcs = (
+        (await db_session.execute(select(Arc).where(Arc.work_id == "wb"))).scalars().all()
+    )
+    assert len(arcs) == 1
+    assert arcs[0].chapter_start == 1
+    assert arcs[0].chapter_end == 3
+
+
+async def test_reingest_is_idempotent(db_session: AsyncSession, tmp_path: Path) -> None:
+    path = _write(tmp_path, "a.txt", WORK_A)
+    await pipeline.ingest_file(db_session, path, work_id="wa")
+    count_before = (await db_session.execute(select(func.count(Segment.id)))).scalar_one()
+
+    await pipeline.ingest_file(db_session, path, work_id="wa")
+    count_after = (await db_session.execute(select(func.count(Segment.id)))).scalar_one()
+
+    assert count_before == count_after
+    works = (await db_session.execute(select(WorkRow))).scalars().all()
+    assert len(works) == 1
+
+
+async def test_hole_stops_pipeline(db_session: AsyncSession, tmp_path: Path) -> None:
+    from factory.ingestion.report import IngestionError
+
+    path = _write(tmp_path, "hole.txt", "第一章 一\nA\n第三章 三\nC")
+    with pytest.raises(IngestionError):
+        await pipeline.ingest_file(db_session, path, work_id="wh")
+
+    works = (await db_session.execute(select(WorkRow))).scalars().all()
+    assert works == []
+
+
+async def test_counts_consistent(db_session: AsyncSession, tmp_path: Path) -> None:
+    for key, content in (("a", WORK_A), ("b", WORK_B), ("c", WORK_C)):
+        await pipeline.ingest_file(db_session, _write(tmp_path, f"{key}.txt", content), work_id=f"w{key}")
+
+    chapters = (await db_session.execute(select(ChapterRow))).scalars().all()
+    segments = (await db_session.execute(select(Segment))).scalars().all()
+    assert len(chapters) == 7
+    assert len(segments) == sum(c.segment_count for c in chapters)
+    for chapter in chapters:
+        chapter_segments = [s for s in segments if s.chapter_id == chapter.id]
+        assert len(chapter_segments) == chapter.segment_count
+        assert chapter.char_count == sum(s.char_count for s in chapter_segments)

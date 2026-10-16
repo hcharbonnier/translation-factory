@@ -1,0 +1,63 @@
+"""Découpage en arcs : 50–100 chapitres, frontières naturelles d'abord.
+
+Une frontière naturelle est un titre de chapitre contenant 卷 (ex. `第一卷 风起`) :
+ce chapitre OUVRE l'arc suivant. Une frontière est ignorée (fusion) si l'arc
+précédant serait trop court (< `MERGE_THRESHOLD`). À défaut de frontière,
+découpage par taille fixe (`default_size`, dans l'intervalle 50–100).
+"""
+
+from __future__ import annotations
+
+import re
+
+from factory.models.ir import Arc, Chapter
+
+_VOLUME_RE = re.compile(r"卷")
+
+MIN_ARC_SIZE = 50
+MAX_ARC_SIZE = 100
+MERGE_THRESHOLD = 25
+
+
+def _is_volume_boundary(chapter: Chapter) -> bool:
+    return chapter.title is not None and _VOLUME_RE.search(chapter.title) is not None
+
+
+def split_arcs(chapters: list[Chapter], default_size: int = 80) -> list[Arc]:
+    if not chapters:
+        return []
+    if not MIN_ARC_SIZE <= default_size <= MAX_ARC_SIZE:
+        raise ValueError(f"default_size doit être dans [{MIN_ARC_SIZE}, {MAX_ARC_SIZE}]")
+
+    boundaries = [c.index for c in chapters[1:] if _is_volume_boundary(c)]
+
+    spans: list[tuple[int, int]] = []
+    start = chapters[0].index
+    if boundaries:
+        for b in boundaries:
+            if b - start >= MERGE_THRESHOLD:
+                spans.append((start, b - 1))
+                start = b
+        spans.append((start, chapters[-1].index))
+    else:
+        while start <= chapters[-1].index:
+            end = min(start + default_size - 1, chapters[-1].index)
+            spans.append((start, end))
+            start = end + 1
+
+    arcs: list[Arc] = []
+    for arc_index, (span_start, span_end) in enumerate(spans, start=1):
+        name = None
+        if arc_index > 1:
+            opening = next((c for c in chapters if c.index == span_start), None)
+            if opening is not None and opening.title:
+                name = opening.title
+        arcs.append(
+            Arc(
+                index=arc_index,
+                name=name,
+                chapter_start=span_start,
+                chapter_end=span_end,
+            )
+        )
+    return arcs

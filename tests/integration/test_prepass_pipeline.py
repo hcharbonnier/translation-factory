@@ -1,0 +1,159 @@
+"""Intégration : pré-passe complet (map → reduce → nomenclature → style → revue → gel).
+
+Corpus miniature + LLM stub. Critère M1 : collisions résolues, décisions justifiées,
+bible v0 gelée avec manifeste, idempotence. Base SQLite fichier (le map parallèle
+ouvre une session par chapitre : plusieurs connexions sûres).
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from factory.config import Settings
+from factory.db.orm import Base, Entity, Run, StyleGuide, Summary, TermDecision
+from factory.ingestion import pipeline
+from factory.prepass import pipeline as prepass_pipeline
+from tests.helpers import build_stub_gateway, default_models, make_transport
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+WORK = """第一章 醒来
+他睁开眼睛。
+"你醒了。"林黛玉说。
+第二章 入城
+他来到洛阳城。
+青云宗的人在等他。
+"""
+
+
+def _handler(model: str, body: dict) -> str:
+    system = body["messages"][0]["content"]
+    if "extracteur" in system:
+        return json.dumps(
+            {
+                "entities": [
+                    {"zh": "林黛玉", "type": "character", "role": "protagonist"},
+                    {"zh": "洛阳城", "type": "place", "role": "mention"},
+                    {"zh": "青云宗", "type": "faction", "role": "secondary"},
+                ],
+                "register": {"dominant": "martial", "notes": ""},
+                "summary": "Résumé du chapitre.",
+                "risks": [],
+            },
+            ensure_ascii=False,
+        )
+    if "guide de style" in system:
+        return json.dumps(
+            {
+                "voice": "narration à la 3e personne",
+                "tense": "passé",
+                "register_by_scene": {"dialogue": "vivant", "narration": "soutenu"},
+                "chengyu": "traduire le sens",
+                "poetry": "vers libres",
+                "onomatopoeia": "adaptées",
+                "system_messages": "entre crochets",
+            },
+            ensure_ascii=False,
+        )
+    if "relecteur" in system:
+        return json.dumps({"verdicts": []})
+    if "conseil" in system:
+        return json.dumps({"traduction_fr": "X", "justification": "ok"})
+    if "entité ambiguë" in system:
+        return json.dumps({"type": "character", "reason": "ok"})
+    raise AssertionError(f"prompt inattendu : {system[:60]}")
+
+
+def _settings() -> Settings:
+    return Settings(prompts_dir=REPO_ROOT / "prompts", artifacts_dir=REPO_ROOT / "artifacts")
+
+
+@pytest.fixture
+async def file_engine(tmp_path: Path):
+    engine = create_async_engine(
+        f"sqlite+aiosqlite:///{tmp_path / 'test.db'}",
+        connect_args={"timeout": 30},
+    )
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    yield engine
+    await engine.dispose()
+
+
+async def test_prepass_full_pipeline(file_engine, tmp_path: Path) -> None:
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    async with session_factory() as session:
+        path = tmp_path / "w.txt"
+        path.write_text(WORK, encoding="utf-8")
+        work, rep = await pipeline.ingest_file(session, path, work_id="w1")
+        assert not rep.fatal
+
+        gateway = build_stub_gateway(
+            session, make_transport(_handler), tmp_path / "art", run_id="prepass-w1"
+        )
+        result = await prepass_pipeline.run_prepass(
+            session, session_factory, work, gateway, _settings(), default_models(), concurrency=2
+        )
+        await session.commit()
+
+        assert result.entity_count == 3
+        assert result.decision_count == 3
+        assert result.collision_count == 0
+        assert result.bible_version == 1
+
+        entities = (await session.execute(select(Entity))).scalars().all()
+        assert {e.canonical_zh for e in entities} == {"林黛玉", "洛阳城", "青云宗"}
+
+        decisions = (await session.execute(select(TermDecision))).scalars().all()
+        by_fr = {d.traduction_fr: d for d in decisions}
+        assert by_fr["Lin Daiyu"].strategie == "pinyin (nom de famille d'abord)"
+        assert by_fr["Luoyang (ville)"].strategie == "pinyin + générique traduit"
+        assert by_fr["Secte de Qingyun"].strategie == "sémantique stable"
+        assert all(d.justification for d in decisions)
+        assert all(d.auteur == "nomenclature" for d in decisions)
+
+        guides = (await session.execute(select(StyleGuide))).scalars().all()
+        assert len(guides) == 1 and guides[0].version == 1
+        assert guides[0].content["voice"] == "narration à la 3e personne"
+        summaries = (await session.execute(select(Summary))).scalars().all()
+        assert len(summaries) == 2
+        runs = (await session.execute(select(Run))).scalars().all()
+        assert len(runs) == 1
+        assert runs[0].status == "frozen"
+        assert runs[0].bible_version == 1
+        assert runs[0].models["judge"] != runs[0].models["translator"]
+
+
+async def test_prepass_is_idempotent(file_engine, tmp_path: Path) -> None:
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    async with session_factory() as session:
+        path = tmp_path / "w.txt"
+        path.write_text(WORK, encoding="utf-8")
+        work, _rep = await pipeline.ingest_file(session, path, work_id="w1")
+        await session.commit()
+
+        settings = _settings()
+        models = default_models()
+
+        gateway = build_stub_gateway(
+            session, make_transport(_handler), tmp_path / "art", run_id="prepass-w1"
+        )
+        await prepass_pipeline.run_prepass(session, session_factory, work, gateway, settings, models)
+        await session.commit()
+        n1 = (await session.execute(select(TermDecision))).scalars().all()
+
+        gateway2 = build_stub_gateway(
+            session, make_transport(_handler), tmp_path / "art", run_id="prepass-w1"
+        )
+        await prepass_pipeline.run_prepass(session, session_factory, work, gateway2, settings, models)
+        await session.commit()
+        n2 = (await session.execute(select(TermDecision))).scalars().all()
+
+        assert len(n1) == len(n2) == 3
+        runs = (await session.execute(select(Run))).scalars().all()
+        assert len(runs) == 1

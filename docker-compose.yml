@@ -1,0 +1,81 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: factory
+      POSTGRES_PASSWORD: factory
+      POSTGRES_MULTIPLE_DATABASES: temporal,factory
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U factory -d factory"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  temporal:
+    image: temporalio/auto-setup:1.25.2
+    environment:
+      DB: postgres12
+      DB_PORT: 5432
+      POSTGRES_USER: factory
+      POSTGRES_PWD: factory
+      POSTGRES_SEEDS: postgres
+      POSTGRES_DB: temporal
+    ports:
+      - "7233:7233"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  temporal-ui:
+    image: temporalio/ui:2.25.2
+    ports:
+      - "8233:8080"
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+    depends_on:
+      - temporal
+
+  litellm:
+    image: ghcr.io/berriai/litellm:main-latest
+    command: [ "--config", "/app/config.yaml" ]
+    environment:
+      LITELLM_MASTER_KEY: changeme
+    ports:
+      - "4000:4000"
+    volumes:
+      - ./litellm/config.yaml:/app/config.yaml:ro
+
+  worker:
+    build: .
+    command: uv run translate-factory worker
+    environment:
+      FACTORY_DB_URL: postgresql+psycopg://factory:factory@postgres:5432/factory
+      FACTORY_TEMPORAL_ADDRESS: temporal:7233
+      FACTORY_LLM_BASE_URL: http://litellm:4000/v1
+      FACTORY_LLM_API_KEY: changeme
+    depends_on:
+      - temporal
+      - postgres
+    volumes:
+      - artifacts:/data/artifacts
+
+  cli:
+    build: .
+    command: uv run translate-factory status
+    environment:
+      FACTORY_DB_URL: postgresql+psycopg://factory:factory@postgres:5432/factory
+      FACTORY_TEMPORAL_ADDRESS: temporal:7233
+      FACTORY_LLM_BASE_URL: http://litellm:4000/v1
+      FACTORY_LLM_API_KEY: changeme
+    depends_on:
+      - postgres
+    volumes:
+      - artifacts:/data/artifacts
+
+volumes:
+  pgdata:
+  artifacts:

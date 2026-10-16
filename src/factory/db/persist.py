@@ -1,0 +1,326 @@
+"""Persistance de l'IR en base (idempotente par ID stable)."""
+
+from __future__ import annotations
+
+import json
+import re
+
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from factory.db.orm import AddressRule as AddressRuleRow
+from factory.db.orm import Alias as AliasRow
+from factory.db.orm import Arc as ArcRow
+from factory.db.orm import Chapter as ChapterRow
+from factory.db.orm import CharacterFact as CharacterFactRow
+from factory.db.orm import Entity as EntityRow
+from factory.db.orm import Segment as SegmentRow
+from factory.db.orm import StyleGuide as StyleGuideRow
+from factory.db.orm import Summary as SummaryRow
+from factory.db.orm import TermDecision as TermDecisionRow
+from factory.db.orm import Work as WorkRow
+from factory.models.bible import (
+    AddressRule,
+    Alias,
+    Bible,
+    CharacterFact,
+    Entity,
+    EntityType,
+    StyleGuide,
+    Summary,
+    TermDecision,
+)
+from factory.models.ir import Arc, Chapter, Segment, SegmentType
+from factory.models.ir import Work as WorkIR
+
+
+async def load_work(session: AsyncSession, work_id: str) -> WorkIR | None:
+    """Reconstruit l'IR d'une œuvre depuis la base (arcs, chapitres, segments)."""
+    work_row = await session.get(WorkRow, work_id)
+    if work_row is None:
+        return None
+    arcs = (
+        (await session.execute(select(ArcRow).where(ArcRow.work_id == work_id).order_by(ArcRow.index)))
+        .scalars()
+        .all()
+    )
+    chapters = (
+        (
+            await session.execute(
+                select(ChapterRow).where(ChapterRow.work_id == work_id).order_by(ChapterRow.index)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    work = WorkIR(
+        id=work_row.id,
+        title=work_row.title,
+        author=work_row.author,
+        language=work_row.language,
+        source_file=work_row.source_file,
+        source_sha256=work_row.source_sha256,
+    )
+    for arc in arcs:
+        work.arcs.append(
+            Arc(
+                index=arc.index,
+                name=arc.name,
+                chapter_start=arc.chapter_start,
+                chapter_end=arc.chapter_end,
+            )
+        )
+    for ch in chapters:
+        segments = (
+            (
+                await session.execute(
+                    select(SegmentRow).where(SegmentRow.chapter_id == ch.id).order_by(SegmentRow.index)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        chapter = Chapter(index=ch.index, title=ch.title, char_count=ch.char_count)
+        for s in segments:
+            chapter.segments.append(
+                Segment(
+                    id=s.id,
+                    chapter_index=ch.index,
+                    index=s.index,
+                    source_text=s.source_text,
+                    source_hash=s.source_hash,
+                    char_count=s.char_count,
+                    type=SegmentType(s.type),
+                )
+            )
+        work.chapters.append(chapter)
+    return work
+
+
+async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
+    """Reconstruit la vue agrégée de la bible depuis la base.
+
+    Une seule décision par entité (la dernière version), le guide de style dernier,
+    tous les résumés, faits et règles d'appel. Retourne `None` si l'œuvre est absente.
+    """
+    work_row = await session.get(WorkRow, work_id)
+    if work_row is None:
+        return None
+
+    entity_rows = (
+        (await session.execute(select(EntityRow).where(EntityRow.work_id == work_id))).scalars().all()
+    )
+    if not entity_rows:
+        return Bible(work_id=work_id, version=0)
+
+    entity_ids = [e.id for e in entity_rows]
+    alias_rows = (
+        (await session.execute(select(AliasRow).where(AliasRow.entity_id.in_(entity_ids)))).scalars().all()
+    )
+    decision_rows = (
+        (await session.execute(select(TermDecisionRow).where(TermDecisionRow.entity_id.in_(entity_ids))))
+        .scalars()
+        .all()
+    )
+    fact_rows = (
+        (
+            await session.execute(
+                select(CharacterFactRow).where(CharacterFactRow.entity_id.in_(entity_ids))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    address_rows = (
+        (
+            await session.execute(
+                select(AddressRuleRow).where(
+                    AddressRuleRow.entity_a.in_(entity_ids), AddressRuleRow.entity_b.in_(entity_ids)
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    style_row = (
+        (
+            await session.execute(
+                select(StyleGuideRow)
+                .where(StyleGuideRow.work_id == work_id)
+                .order_by(StyleGuideRow.version.desc())
+            )
+        )
+        .scalars()
+        .first()
+    )
+    summary_rows = (
+        (
+            await session.execute(
+                select(SummaryRow).where(SummaryRow.work_id == work_id).order_by(SummaryRow.version.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    # Dernière décision par entité (append-only : la plus haute version).
+    latest_decision: dict[str, TermDecisionRow] = {}
+    for d in decision_rows:
+        cur = latest_decision.get(d.entity_id)
+        if cur is None or d.version > cur.version:
+            latest_decision[d.entity_id] = d
+
+    # Dernier résumé par (scope, ref_id).
+    latest_summary: dict[tuple[str, str], SummaryRow] = {}
+    for s in summary_rows:
+        key = (s.scope, s.ref_id)
+        cur_summary = latest_summary.get(key)
+        if cur_summary is None or s.version > cur_summary.version:
+            latest_summary[key] = s
+
+    bible_version = max((d.version for d in latest_decision.values()), default=0)
+    if style_row is not None:
+        bible_version = max(bible_version, style_row.version)
+
+    return Bible(
+        work_id=work_id,
+        version=bible_version,
+        entities=[
+            Entity(
+                id=e.id,
+                work_id=work_id,
+                type=EntityType(e.type),
+                canonical_zh=e.canonical_zh,
+                first_chapter=e.first_chapter,
+                revealed_at_chapter=e.revealed_at_chapter,
+            )
+            for e in entity_rows
+        ],
+        aliases=[
+            Alias(
+                entity_id=a.entity_id,
+                forme_zh=a.forme_zh,
+                from_chapter=a.from_chapter,
+                to_chapter=a.to_chapter,
+                frequency=a.frequency,
+            )
+            for a in alias_rows
+        ],
+        decisions=[
+            TermDecision(
+                id=str(d.id),
+                entity_id=d.entity_id,
+                traduction_fr=d.traduction_fr,
+                strategie=d.strategie,
+                justification=d.justification,
+                valid_from_chapter=d.valid_from_chapter,
+                valid_to_chapter=d.valid_to_chapter,
+                version=d.version,
+                auteur=d.auteur,
+            )
+            for d in latest_decision.values()
+        ],
+        facts=[
+            CharacterFact(
+                entity_id=f.entity_id,
+                fact=f.fact,
+                revealed_at_chapter=f.revealed_at_chapter,
+                version=f.version,
+            )
+            for f in fact_rows
+        ],
+        address_rules=[
+            AddressRule(
+                entity_a=r.entity_a,
+                entity_b=r.entity_b,
+                form=r.form,
+                from_chapter=r.from_chapter,
+                to_chapter=r.to_chapter,
+                version=r.version,
+            )
+            for r in address_rows
+        ],
+        style_guide=(
+            StyleGuide(work_id=work_id, version=style_row.version, content=dict(style_row.content))
+            if style_row is not None
+            else None
+        ),
+        summaries=[
+            Summary(work_id=work_id, scope=s.scope, ref_id=s.ref_id, text=s.text, version=s.version)
+            for s in latest_summary.values()
+        ],
+    )
+
+
+async def save_work(session: AsyncSession, work: WorkIR) -> None:
+    """Insère ou remplace l'œuvre et sa hiérarchie (arcs, chapitres, segments)."""
+    existing = await session.get(WorkRow, work.id)
+    if existing is not None:
+        await session.execute(delete(SegmentRow).where(SegmentRow.chapter_id.in_(work.chapter_ids())))
+        await session.execute(delete(ChapterRow).where(ChapterRow.work_id == work.id))
+        await session.execute(delete(ArcRow).where(ArcRow.work_id == work.id))
+        await session.delete(existing)
+        await session.flush()
+
+    session.add(
+        WorkRow(
+            id=work.id,
+            title=work.title,
+            author=work.author,
+            language=work.language,
+            source_file=work.source_file,
+            source_sha256=work.source_sha256,
+        )
+    )
+    for arc in work.arcs:
+        session.add(
+            ArcRow(
+                id=f"{work.id}.a{arc.index:02d}",
+                work_id=work.id,
+                index=arc.index,
+                name=arc.name,
+                chapter_start=arc.chapter_start,
+                chapter_end=arc.chapter_end,
+            )
+        )
+    for chapter in work.chapters:
+        chapter_id = f"{work.id}.c{chapter.index:04d}"
+        arc_id = _arc_id_for(work, chapter.index)
+        session.add(
+            ChapterRow(
+                id=chapter_id,
+                work_id=work.id,
+                arc_id=arc_id,
+                index=chapter.index,
+                title=chapter.title,
+                char_count=chapter.char_count,
+                segment_count=len(chapter.segments),
+                status="ingested",
+            )
+        )
+        for segment in chapter.segments:
+            tags = _inline_tags(segment.source_text)
+            session.add(
+                SegmentRow(
+                    id=segment.id,
+                    chapter_id=chapter_id,
+                    index=segment.index,
+                    source_text=segment.source_text,
+                    source_hash=segment.source_hash,
+                    char_count=segment.char_count,
+                    type=segment.type.value,
+                    inline_tags=json.dumps(tags, ensure_ascii=False) if tags else None,
+                )
+            )
+    await session.commit()
+
+
+def _arc_id_for(work: WorkIR, chapter_index: int) -> str | None:
+    for arc in work.arcs:
+        if arc.chapter_start <= chapter_index <= arc.chapter_end:
+            return f"{work.id}.a{arc.index:02d}"
+    return None
+
+
+def _inline_tags(text: str) -> list[str]:
+    return re.findall(r"</?(?:i|b)>|<br/>", text)

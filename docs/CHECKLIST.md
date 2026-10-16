@@ -1,0 +1,116 @@
+# Checklist d'avancement — translation-factory
+
+Suivi opérationnel du projet, jalons M0–M6 (voir `docs/architecture.md` §18 et `docs/implementation-plan.md` §10).
+Convention : `- [ ]` à faire · `- [x]` fait · `- [~]` en cours · `- [!]` bloqué (ajouter la raison).
+À mettre à jour à chaque étape terminée, avec la date.
+
+## Infrastructure (transversal)
+
+- [x] `pyproject.toml` + `uv.lock` (Python 3.12, mypy strict, ruff, pytest) — 15/10
+- [x] `docker-compose.yml` : temporal, temporal-ui, postgres, litellm, worker, cli — 15/10
+- [x] `.env.example` (secrets hors dépôt) — 15/10
+- [x] `models.yaml` (rôles extractor/analyst/translator/judge/council + fallback) — 15/10
+- [x] `prompts/v1/` versionnés (extract.json, scene.md, translate.md, judge.md, repair.md) — 15/10
+- [x] `src/factory/config.py` (pydantic-settings) — 15/10
+- [x] Pipeline de test local (unit / contract / integration) exécuté en vert — 15/10 (59 tests ; contract : à venir avec la passerelle M2)
+- [ ] Sauvegarde : `pg_dump` planifié + test de restauration
+
+## M0 — Ingestion et schéma de base de données
+
+- [x] Migrations Alembic : `works`, `arcs`, `chapters`, `segments` — 15/10
+- [x] `ingestion/parser.py` : TXT et EPUB — 15/10
+- [x] `ingestion/normalizer.py` : Unicode NFC, OpenCC (traditionnel→simplifié), ponctuation pleine largeur — 15/10
+- [x] `ingestion/cleaner.py` : pubs, filigranes, liens, votes, notes d'auteur → `author_notes` — 15/10
+- [x] `ingestion/segmenter.py` : IR, IDs stables `w{œuvre}.c{chapitre}.p{index}`, `source_hash`, `type`, jetons inline — 15/10
+- [x] Vérification d'équilibre du balisage inline à la sortie — 15/10
+- [x] `ingestion/arcs.py` : découpage 50–100 chapitres (frontières naturelles d'abord) — 15/10
+- [x] `ingestion/report.py` : rapport d'anomalies (doublons, trous, tronqué, fusionné) — 15/10
+- [x] Arrêt du pipeline sur un trou de numérotation (test) — 15/10
+- [x] **Critère** : 3 œuvres ingérées sans perte, tests d'alignement verts — 15/10 (test d'intégration : 3 œuvres, alignement segment↔source exact)
+
+## M1 — Pré-passe et bible (100 chapitres)
+
+- [x] Migrations : `entities`, `aliases`, `term_decisions`, `character_facts`, `address_matrix`, `style_guide`, `summaries` — 15/10 (`0002_m1_bible.py`, 7 tables)
+- [x] `prepass/map.py` : extraction structurée par chapitre (JSON schema), parallélisé — 15/10
+- [~] Éligibilité API Batch des appels d'extraction (drapeau) — drapeau `batch_enabled` en place ; soumission batch branchée en M2/M3
+- [x] `prepass/reduce.py` : résolution d'entités (règles + validation LLM des ambigus) — 15/10
+- [x] Fréquences et première apparition par entité — 15/10
+- [x] `prepass/nomenclature.py` : décisions par ordre de fréquence, règles par défaut — 15/10
+- [x] `prepass/style_guide.py` : voix, temps, registre, chengyu, poésie, messages système — 15/10
+- [x] `prepass/review.py` : contrôle croisé (2e famille) des 200 décisions + collisions — 15/10
+- [x] Appel `council` pour trancher les désaccords — 15/10
+- [x] Gel de la bible v0 (version + manifeste) — 15/10
+- [x] **Critère** : collisions résolues, décisions justifiées — 15/10 (smoke test 2 ch. : 0 collisions résiduelles, décisions justifiées)
+
+> **Validation (15/10)** : smoke test LLM réel (`unsloth/qwen3.8-27b`, modèle du `.env`) sur 2 chapitres — pipeline complet map→reduce→nomenclature→style→review→gel : 8 entités, 14 décisions (v1 nomenclature + v2 council), 0 collisions résiduelles, bible v1 gelée. Le run à l'échelle 100 chapitres reste à faire (dépend d'une œuvre réelle de 100 ch.).
+
+## M2 — Traduction, QA et métriques (100 chapitres)
+
+- [x] Migrations : `segment_terms`, `translations`, `qa_results`, `llm_calls`, `runs` — 15/10 (`0003_m2_translation.py`, 5 tables)
+- [x] `context/alias_index.py` : Aho-Corasick sur la table d'alias — 15/10
+- [x] `context/assembler.py` : préfixe stable + bloc d'arc + entités + continuité + fenêtre — 15/10
+- [x] Calcul du `context_hash` (blocs 3–5 + version de prompt + config de rôle) — 15/10 (sur IDs/versions uniquement, invariant 1)
+- [x] `translation/scene.py` : analyse de scène (locuteurs, registre, implicites, risques) — 15/10
+- [x] `translation/translator.py` : sortie `[{id, fr}]`, raisonnement, température basse — 15/10
+- [x] `llm/gateway.py` + `llm/adapter.py` : OpenAI-compatible, cache, raisonnement, repli — 15/10 (adapter : `normalize_message` + `extract_json`)
+- [x] `llm/budget.py` : plafond de budget, pause à 90 %, arrêt à 100 % — 15/10 (`status()` ; signaux Temporal en M3)
+- [x] `qa/deterministic.py` : alignement, balisage, CJK résiduel, ratio, nombres, noms, boucles, ponctuation, tu/vous — 15/10
+- [x] `qa/judge.py` : grille MQM localisée + sévérité + score de confiance (famille ≠ traducteur) — 15/10
+- [x] `qa/routing.py` : accepted / flagged / réparation ciblée (max 2 tentatives) — 15/10
+- [x] `translation/repair.py` : réparation ciblée (segments fautifs uniquement) — 15/10
+- [x] Journalisation `llm_calls` complète (tokens, coût, latence, payload) — 15/10
+- [x] Banc d'essai interne (10–20 extraits stratifiés) — 15/10 (`evaluation/bench.py`, CLI `bench`)
+- [ ] **Critère** : banc d'essai passé, coût et durée extrapolés (pilote 100 chapitres)
+
+> **Validation (15/10)** : 159 tests verts, dont l'intégration pipeline complet ingest→pré-passe→traduction (LLM stub) : traductions persistées, terme de bible respecté (contrôle `names`), QA déterministe + juge enregistrée, idempotence du re-run (pas de doublon). mypy strict et ruff clean. Le run à l'échelle 100 chapitres (pilote de coût) reste à faire (dépend d'une œuvre réelle de 100 ch.).
+
+## M3 — Orchestration durable, idempotence, reprise
+
+- [x] `temporal/book_workflow.py` : séquence des arcs, `continue-as-new` — 16/10
+- [x] `temporal/arc_workflow.py` : enfant, parallélisme borné — 16/10
+- [x] `temporal/chapter_workflow.py` : enfant, scènes séquentielles — 16/10
+- [x] Activités idempotentes : clé d'idempotence consultée avant tout appel LLM — 16/10
+- [x] Retries avec backoff, timeouts par activité — 16/10
+- [x] Reprise après crash du worker / du conteneur (sans perte ni doublon) — 16/10
+- [x] Plafond de budget branché sur les signaux Temporal — 16/10
+- [x] **Critère** : test de coupure en plein run sans doublon — 16/10 (5 tests d'intégration verts : pipeline complet, continue-as-new, idempotence retry, crash recovery, budget stop)
+
+## M4 — Parallélisme par arc, audit, invalidation
+
+- [x] Concurrence `N` arcs simultanés (configurable) — 16/10 (hérité M3, `arc_concurrency`)
+- [x] Continuité initiale d'un arc : résumé de pré-passe + dernier paragraphe du source — 16/10 (`_last_translated` fallback source)
+- [x] Passe de couture : retraduction des 2–3 premiers chapitres de chaque arc — 16/10 (`seam_activity`, `seam_chapters` param)
+- [x] `audit/arc_audit.py` : variantes de terme, noms divergents, tu/vous, nouvelles entités, dérive de style — 16/10 (dérive de style : à venir, nécessite LLM)
+- [x] `audit/invalidation.py` : recalcul `context_hash`, marquage `stale`, file priorisée — 16/10
+- [ ] **Critère** : run complet sur une œuvre de 1 000+ chapitres
+
+> **Validation (16/10)** : 179 tests verts (11 unit M4 + 4 intégration M4 + 164 M0–M3). mypy strict et ruff clean. La couture est idempotente (testée) ; l'invalidation par changement de bible est testée (marquage stale + file). Le run 1 000+ chapitres reste à faire (dépend d'une œuvre réelle).
+
+## M5 — Export EPUB et typographie française
+
+- [ ] `export/typography.py` : guillemets « » (espaces insécables), imbriqués “ ”, conversion des citations chinoises
+- [ ] Espace insécable avant `:`, fine insécable avant `; ! ? »`
+- [ ] Suspensions, tirets, apostrophes typographiques, nombres/ordinaux, casse des titres
+- [ ] `export/epub.py` : reconstruction EPUB (métadonnées, TOC, balisage préservé)
+- [ ] Glossaire optionnel en annexe
+- [ ] JSONL bilingue d'alignement
+- [ ] **Critère** : EPUB valide, suite de tests typographiques verte
+
+## M6 — Protocole de comparaison humaine
+
+- [ ] Manifeste de run complet (modèles, prompts, bible, config, commit Git)
+- [ ] Conservation des brouillons (traduction initiale, réparations, finale) pour ablations
+- [ ] Échantillonnage stratifié (dialogues, action, poésie, lore dense, humour)
+- [ ] Relecture en aveugle, grille MQM commune humain/machine
+- [ ] Accord inter-annotateurs mesuré, tests statistiques sur les écarts
+- [ ] Œuvre témoin peu diffusée (contamination) + enregistrement du degré de notoriété
+- [ ] **Critère** : jeu d'évaluation prêt
+
+## Risques à surveiller (à cocher à chaque jalon)
+
+- [ ] Coût du pilote dans les prévisions (sinon : Batch, caching, repli)
+- [ ] Dérive stylistique mesurée sur échantillons à intervalles réguliers
+- [ ] Qualité de la pré-passe (collisions résiduelles = 0)
+- [ ] Biais du juge calibré sur le jeu annoté (200 segments)
+- [ ] Limites de débit fournisseur (jetons RPM/TPM, backoff, fallback)
+- [ ] Modèle épinglé dans le manifeste, alerte sur changement en cours de run

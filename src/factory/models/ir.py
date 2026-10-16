@@ -1,0 +1,87 @@
+"""Représentation intermédiaire (IR) : œuvre → arc → chapitre → segment.
+
+Invariant : tout segment est adressé par un ID stable généré à l'ingestion
+(`w{œuvre}.c{chapitre}.p{index}`) ; aucune requête ni clé de cache ne s'appuie
+sur du texte brut.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from enum import StrEnum
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+Language = Literal["zh-s", "zh-t"]
+
+
+class SegmentType(StrEnum):
+    DIALOGUE = "dialogue"
+    NARRATION = "narration"
+    POEM = "poem"
+    SYSTEM = "system"
+    AUTHOR_NOTE = "author_note"
+
+
+def segment_id(work_id: str, chapter_index: int, segment_index: int) -> str:
+    return f"{work_id}.c{chapter_index:04d}.p{segment_index:05d}"
+
+
+def source_hash(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def chapter_hash(chapter: Chapter) -> str:
+    """Empreinte d'un chapitre, calculée sur les hashes de ses segments (pas de texte brut)."""
+    h = hashlib.sha256()
+    for seg in chapter.segments:
+        h.update(seg.source_hash.encode("utf-8"))
+    return h.hexdigest()
+
+
+class AuthorNote(BaseModel):
+    chapter_index: int
+    text: str
+
+
+class Segment(BaseModel):
+    id: str
+    chapter_index: int
+    index: int
+    source_text: str
+    source_hash: str
+    char_count: int
+    type: SegmentType = SegmentType.NARRATION
+
+
+class Chapter(BaseModel):
+    index: int
+    title: str | None = None
+    char_count: int = 0
+    segments: list[Segment] = Field(default_factory=list)
+    author_notes: list[AuthorNote] = Field(default_factory=list)
+
+
+class Arc(BaseModel):
+    index: int
+    name: str | None = None
+    chapter_start: int
+    chapter_end: int
+
+
+class Work(BaseModel):
+    id: str
+    title: str
+    author: str | None = None
+    language: Language = "zh-s"
+    source_file: str | None = None
+    source_sha256: str | None = None
+    chapters: list[Chapter] = Field(default_factory=list)
+    arcs: list[Arc] = Field(default_factory=list)
+
+    def chapter_ids(self) -> list[str]:
+        return [f"{self.id}.c{c.index:04d}" for c in self.chapters]
+
+    def total_chars(self) -> int:
+        return sum(c.char_count for c in self.chapters)

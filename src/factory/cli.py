@@ -1,0 +1,317 @@
+"""CLI `translate-factory` : ingest | prepass | translate | audit | export | status | cost."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import Annotated
+
+import typer
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from factory import __version__
+from factory.config import get_settings
+from factory.db import persist
+from factory.db.engine import ensure_schema, make_engine, make_session_factory, session_scope
+from factory.db.orm import LlmCall, Segment
+from factory.db.orm import Work as WorkRow
+from factory.evaluation import bench as bench_mod
+from factory.ingestion import pipeline
+from factory.llm.factory import build_gateway
+from factory.llm.roles import load_models
+from factory.prepass import pipeline as prepass_pipeline
+from factory.translation import pipeline as translation_pipeline
+
+app = typer.Typer(help="Pipeline de traduction de web-novels chinois vers le français.")
+
+
+def _not_implemented(milestone: str) -> None:
+    typer.echo(f"Commande non implémentée (jalon {milestone}). Voir docs/CHECKLIST.md.")
+    raise typer.Exit(code=1)
+
+
+async def _with_db(coro: Callable[[AsyncSession], Awaitable[None]]) -> None:
+    settings = get_settings()
+    engine = make_engine(settings)
+    await ensure_schema(engine)
+    sessions = make_session_factory(engine)
+    try:
+        async with session_scope(sessions) as session:
+            await coro(session)
+    finally:
+        await engine.dispose()
+
+
+@app.command()
+def ingest(
+    path: Annotated[Path, typer.Argument(exists=True, help="Fichier .txt ou .epub")],
+    work_id: Annotated[str | None, typer.Option(help="ID de l'œuvre (auto si absent)")] = None,
+) -> None:
+    """Ingeste une œuvre (M0) : parser, normalisation, nettoyage, segmentation, arcs."""
+
+    async def run(session: AsyncSession) -> None:
+        work, rep = await pipeline.ingest_file(session, path, work_id)
+        typer.echo(rep.summary())
+        typer.echo(f"ingéré : {work.id} ({work.title})")
+
+    asyncio.run(_with_db(run))
+
+
+@app.command()
+def status() -> None:
+    """État de la base : œuvres, chapitres, segments."""
+
+    async def run(session: AsyncSession) -> None:
+        works = (await session.execute(select(WorkRow))).scalars().all()
+        n_segments = (await session.execute(select(func.count(Segment.id)))).scalar_one()
+        typer.echo(f"œuvres : {len(works)} · segments : {n_segments}")
+        for w in works:
+            typer.echo(f"  {w.id}  {w.title}  ({w.language})")
+
+    asyncio.run(_with_db(run))
+
+
+@app.command()
+def cost() -> None:
+    """Coût cumulé des appels LLM (M2+)."""
+
+    async def run(session: AsyncSession) -> None:
+        total = (
+            await session.execute(select(func.coalesce(func.sum(LlmCall.cost_usd), 0.0)))
+        ).scalar_one()
+        n_calls = (await session.execute(select(func.count(LlmCall.id)))).scalar_one()
+        typer.echo(f"appels LLM : {n_calls} · coût : {total:.4f} USD")
+
+    asyncio.run(_with_db(run))
+
+
+@app.command()
+def prepass(
+    work_id: Annotated[str, typer.Argument(help="ID de l'œuvre à pré-passer")],
+    concurrency: Annotated[int, typer.Option(help="Concurrence du map")] = 4,
+) -> None:
+    """Pré-passe (M1) : map → reduce → nomenclature → style → revue → gel bible v0."""
+
+    async def run() -> None:
+        settings = get_settings()
+        engine = make_engine(settings)
+        await ensure_schema(engine)
+        sessions = make_session_factory(engine)
+        try:
+            async with session_scope(sessions) as session:
+                models = load_models(settings.models_file)
+                work = await persist.load_work(session, work_id)
+                if work is None:
+                    typer.echo(f"œuvre introuvable : {work_id}")
+                    raise typer.Exit(code=1)
+                gateway = build_gateway(
+                    settings, models, sessions, run_id=f"prepass-{work_id}"
+                )
+                result = await prepass_pipeline.run_prepass(
+                    session, sessions, work, gateway, settings, models, concurrency=concurrency
+                )
+                typer.echo(
+                    f"bible v{result.bible_version} gelée : {result.entity_count} entités, "
+                    f"{result.decision_count} décisions, "
+                    f"{result.collision_count} collisions résiduelles"
+                )
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
+@app.command()
+def translate(
+    work_id: Annotated[str, typer.Argument(help="ID de l'œuvre à traduire")],
+    temporal: Annotated[bool, typer.Option(help="Orchestrer via Temporal (M3)")] = False,
+) -> None:
+    """Traduction (M2/M3) : contexte → scène → traduction → QA → réparation.
+
+    Par défaut : exécution directe (dev/test, sans Temporal). Avec `--temporal` :
+    orchestration durable via le BookWorkflow (reprise, idempotence, budget).
+    """
+    if temporal:
+        asyncio.run(_translate_temporal(work_id))
+        return
+
+    async def run() -> None:
+        settings = get_settings()
+        engine = make_engine(settings)
+        await ensure_schema(engine)
+        sessions = make_session_factory(engine)
+        try:
+            async with session_scope(sessions) as session:
+                models = load_models(settings.models_file)
+                work = await persist.load_work(session, work_id)
+                if work is None:
+                    typer.echo(f"œuvre introuvable : {work_id}")
+                    raise typer.Exit(code=1)
+                gateway = build_gateway(settings, models, sessions, run_id=f"translate-{work_id}")
+                result = await translation_pipeline.run_translation(
+                    session, sessions, work, gateway, settings, models
+                )
+                typer.echo(
+                    f"traduction : {result.total_segments} segments, "
+                    f"{result.total_accepted} acceptés, {result.total_flagged} flaggés, "
+                    f"{result.total_repairs} réparations"
+                )
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
+async def _translate_temporal(work_id: str) -> None:
+    """Démarrage du BookWorkflow via Temporal (M3) : le worker exécute les activités."""
+    from temporalio.client import Client
+
+    from factory.temporal.app import TASK_QUEUE
+    from factory.temporal.book_workflow import ArcInfo, BookWorkflow
+
+    settings = get_settings()
+    engine = make_engine(settings)
+    await ensure_schema(engine)
+    sessions = make_session_factory(engine)
+    try:
+        async with session_scope(sessions) as session:
+            work = await persist.load_work(session, work_id)
+            if work is None:
+                typer.echo(f"œuvre introuvable : {work_id}")
+                raise typer.Exit(code=1)
+            arcs = [
+                ArcInfo(
+                    arc_id=f"{work_id}.a{arc.index:02d}",
+                    arc_index=arc.index,
+                    chapter_indices=[
+                        c.index for c in work.chapters if arc.chapter_start <= c.index <= arc.chapter_end
+                    ],
+                )
+                for arc in work.arcs
+            ]
+        client = await Client.connect(settings.temporal_address)
+        handle = await client.start_workflow(
+            BookWorkflow.run,
+            args=[work_id, arcs, settings.arc_concurrency, False],
+            id=f"book-{work_id}",
+            task_queue=TASK_QUEUE,
+        )
+        typer.echo(f"workflow démarré : {handle.id} (task queue {TASK_QUEUE})")
+        result = await handle.result()
+        typer.echo(
+            f"traduction : {result.total_segments} segments, "
+            f"{result.total_accepted} acceptés, {result.total_flagged} flaggés, "
+            f"{result.total_repairs} réparations"
+        )
+    finally:
+        await engine.dispose()
+
+
+@app.command()
+def bench(
+    work_id: Annotated[str, typer.Argument(help="ID de l'œuvre à tester")],
+    sample_size: Annotated[int, typer.Option(help="Nombre de chapitres à tester")] = 10,
+    start: Annotated[int, typer.Option(help="Chapitre de départ de l'échantillon")] = 1,
+) -> None:
+    """Banc d'essai (M2) : échantillon stratifié + extrapolation de coût/durée."""
+
+    async def run() -> None:
+        settings = get_settings()
+        engine = make_engine(settings)
+        await ensure_schema(engine)
+        sessions = make_session_factory(engine)
+        try:
+            async with session_scope(sessions) as session:
+                models = load_models(settings.models_file)
+                work = await persist.load_work(session, work_id)
+                if work is None:
+                    typer.echo(f"œuvre introuvable : {work_id}")
+                    raise typer.Exit(code=1)
+                gateway = build_gateway(settings, models, sessions, run_id=f"bench-{work_id}")
+                result = await bench_mod.run_bench(
+                    session, sessions, work, gateway, settings, models,
+                    sample_size=sample_size, start_index=start,
+                )
+                typer.echo(result.summary())
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
+@app.command()
+def audit(
+    work_id: Annotated[str, typer.Argument(help="ID de l'œuvre à auditer")],
+    invalidate: Annotated[bool, typer.Option(help="Marquer stale + file de re-traduction")] = False,
+) -> None:
+    """Audit de cohérence (M4) : variantes de terme, entités sans décision, tu/vous."""
+
+    async def run() -> None:
+        settings = get_settings()
+        engine = make_engine(settings)
+        await ensure_schema(engine)
+        sessions = make_session_factory(engine)
+        try:
+            async with session_scope(sessions) as session:
+                from factory.audit.arc_audit import audit_work
+                from factory.context.alias_index import AliasIndex
+
+                models = load_models(settings.models_file)
+                bible = await persist.load_bible(session, work_id)
+                if bible is None:
+                    typer.echo(f"bible introuvable : {work_id}")
+                    raise typer.Exit(code=1)
+                alias_index = AliasIndex([(a.forme_zh, a.entity_id) for a in bible.aliases])
+                result = await audit_work(session, work_id, bible, alias_index)
+                typer.echo(
+                    f"audit {work_id} : {result.segments_checked} segments, "
+                    f"{len(result.findings)} signalements "
+                    f"({len(result.term_variants)} variantes, "
+                    f"{len(result.new_entities)} entités sans décision, "
+                    f"{len(result.tu_vous_issues)} tu/vous)"
+                )
+                for f in result.findings[:20]:
+                    typer.echo(f"  [{f.kind}] {f.details}")
+                if len(result.findings) > 20:
+                    typer.echo(f"  … {len(result.findings) - 20} autres")
+
+                if invalidate:
+                    from factory.audit.invalidation import invalidate_stale
+
+                    translator_model = models.get("translator").model
+                    prompt_version = settings.prompts_version
+                    stale = await invalidate_stale(
+                        session, work_id, bible, alias_index, translator_model, prompt_version
+                    )
+                    msg = f"invalidation : {len(stale)} chapitres stale"
+                    if stale:
+                        msg += f" {stale[:10]}{'…' if len(stale) > 10 else ''}"
+                    typer.echo(msg)
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
+@app.command()
+def export() -> None:
+    _not_implemented("M5")
+
+
+@app.command()
+def worker() -> None:
+    """Lance le worker Temporal (M3) : poll le task queue, exécute les activités."""
+    from factory.temporal.app import run_worker
+
+    asyncio.run(run_worker())
+
+
+@app.command()
+def version() -> None:
+    typer.echo(__version__)
+
+
+if __name__ == "__main__":
+    app()

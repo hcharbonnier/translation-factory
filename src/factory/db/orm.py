@@ -1,0 +1,273 @@
+"""Modèles ORM SQLAlchemy 2.0 (source de vérité : PostgreSQL + pgvector).
+
+Contraintes clés :
+- `translations.idempotency_key` UNIQUE ;
+- index sur `segment_terms(entity_id)` ;
+- `term_decisions` et `style_guide` en append-only (nouvelle version = nouvelle ligne).
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import (
+    JSON,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+JsonType = JSONB().with_variant(JSON(), "sqlite")
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Work(Base):
+    __tablename__ = "works"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    title: Mapped[str] = mapped_column(String(512))
+    author: Mapped[str | None] = mapped_column(String(256))
+    language: Mapped[str] = mapped_column(String(8), default="zh-s")
+    source_file: Mapped[str | None] = mapped_column(String(1024))
+    source_sha256: Mapped[str | None] = mapped_column(String(64))
+    ingested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    arcs: Mapped[list[Arc]] = relationship(back_populates="work")
+    chapters: Mapped[list[Chapter]] = relationship(back_populates="work")
+
+
+class Arc(Base):
+    __tablename__ = "arcs"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    work_id: Mapped[str] = mapped_column(ForeignKey("works.id"), index=True)
+    index: Mapped[int] = mapped_column(Integer)
+    name: Mapped[str | None] = mapped_column(String(256))
+    chapter_start: Mapped[int] = mapped_column(Integer)
+    chapter_end: Mapped[int] = mapped_column(Integer)
+
+    work: Mapped[Work] = relationship(back_populates="arcs")
+
+
+class Chapter(Base):
+    __tablename__ = "chapters"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    work_id: Mapped[str] = mapped_column(ForeignKey("works.id"), index=True)
+    arc_id: Mapped[str | None] = mapped_column(ForeignKey("arcs.id"))
+    index: Mapped[int] = mapped_column(Integer)
+    title: Mapped[str | None] = mapped_column(String(512))
+    char_count: Mapped[int] = mapped_column(Integer, default=0)
+    segment_count: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(16), default="ingested")
+
+    work: Mapped[Work] = relationship(back_populates="chapters")
+    segments: Mapped[list[Segment]] = relationship(back_populates="chapter")
+
+
+class Segment(Base):
+    __tablename__ = "segments"
+
+    id: Mapped[str] = mapped_column(String(56), primary_key=True)
+    chapter_id: Mapped[str] = mapped_column(ForeignKey("chapters.id"), index=True)
+    index: Mapped[int] = mapped_column(Integer)
+    source_text: Mapped[str] = mapped_column(Text)
+    source_hash: Mapped[str] = mapped_column(String(64), index=True)
+    char_count: Mapped[int] = mapped_column(Integer)
+    type: Mapped[str] = mapped_column(String(16), default="narration")
+    inline_tags: Mapped[str | None] = mapped_column(Text)  # JSON list de jetons
+
+    chapter: Mapped[Chapter] = relationship(back_populates="segments")
+
+
+class Entity(Base):
+    __tablename__ = "entities"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    work_id: Mapped[str] = mapped_column(ForeignKey("works.id"), index=True)
+    type: Mapped[str] = mapped_column(String(16))
+    canonical_zh: Mapped[str] = mapped_column(String(256))
+    first_chapter: Mapped[int | None] = mapped_column(Integer)
+    revealed_at_chapter: Mapped[int | None] = mapped_column(Integer)
+
+    aliases: Mapped[list[Alias]] = relationship(back_populates="entity")
+    decisions: Mapped[list[TermDecision]] = relationship(back_populates="entity")
+
+
+class Alias(Base):
+    __tablename__ = "aliases"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("entities.id"), index=True)
+    forme_zh: Mapped[str] = mapped_column(String(256))
+    from_chapter: Mapped[int | None] = mapped_column(Integer)
+    to_chapter: Mapped[int | None] = mapped_column(Integer)
+    frequency: Mapped[int] = mapped_column(Integer, default=0)
+
+    entity: Mapped[Entity] = relationship(back_populates="aliases")
+
+
+class TermDecision(Base):
+    __tablename__ = "term_decisions"
+    __table_args__ = (
+        UniqueConstraint("entity_id", "version", name="uq_term_decisions_entity_version"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("entities.id"), index=True)
+    traduction_fr: Mapped[str] = mapped_column(String(512))
+    strategie: Mapped[str | None] = mapped_column(String(256))
+    justification: Mapped[str | None] = mapped_column(Text)
+    valid_from_chapter: Mapped[int | None] = mapped_column(Integer)
+    valid_to_chapter: Mapped[int | None] = mapped_column(Integer)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    auteur: Mapped[str] = mapped_column(String(32), default="nomenclature")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    entity: Mapped[Entity] = relationship(back_populates="decisions")
+
+
+class CharacterFact(Base):
+    __tablename__ = "character_facts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("entities.id"), index=True)
+    fact: Mapped[str] = mapped_column(Text)
+    revealed_at_chapter: Mapped[int] = mapped_column(Integer)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AddressRule(Base):
+    __tablename__ = "address_matrix"
+    __table_args__ = (
+        UniqueConstraint("entity_a", "entity_b", "version", name="uq_address_pair_version"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    entity_a: Mapped[str] = mapped_column(ForeignKey("entities.id"), index=True)
+    entity_b: Mapped[str] = mapped_column(ForeignKey("entities.id"), index=True)
+    form: Mapped[str] = mapped_column(String(8))
+    from_chapter: Mapped[int | None] = mapped_column(Integer)
+    to_chapter: Mapped[int | None] = mapped_column(Integer)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class StyleGuide(Base):
+    __tablename__ = "style_guide"
+    __table_args__ = (UniqueConstraint("work_id", "version", name="uq_style_guide_work_version"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    work_id: Mapped[str] = mapped_column(ForeignKey("works.id"), index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    content: Mapped[dict[str, Any]] = mapped_column(JsonType)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Summary(Base):
+    __tablename__ = "summaries"
+    __table_args__ = (
+        UniqueConstraint("work_id", "scope", "ref_id", "version", name="uq_summary_scope_version"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    work_id: Mapped[str] = mapped_column(ForeignKey("works.id"), index=True)
+    scope: Mapped[str] = mapped_column(String(16))
+    ref_id: Mapped[str] = mapped_column(String(56))
+    text: Mapped[str] = mapped_column(Text)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SegmentTerm(Base):
+    __tablename__ = "segment_terms"
+    __table_args__ = (
+        UniqueConstraint("segment_id", "entity_id", name="uq_segment_term"),
+        Index("ix_segment_terms_entity_id", "entity_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    segment_id: Mapped[str] = mapped_column(ForeignKey("segments.id"), index=True)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("entities.id"))
+    decision_version: Mapped[int] = mapped_column(Integer, default=1)
+    occurrence_count: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class Translation(Base):
+    __tablename__ = "translations"
+    __table_args__ = (UniqueConstraint("idempotency_key", name="uq_translations_idempotency"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    segment_id: Mapped[str] = mapped_column(ForeignKey("segments.id"), index=True)
+    attempt: Mapped[int] = mapped_column(Integer, default=1)
+    texte: Mapped[str] = mapped_column(Text)
+    context_hash: Mapped[str] = mapped_column(String(64), index=True)
+    idempotency_key: Mapped[str] = mapped_column(String(128))
+    model: Mapped[str | None] = mapped_column(String(256))
+    prompt_version: Mapped[str | None] = mapped_column(String(32))
+    bible_version: Mapped[int | None] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(16), default="draft")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class QaResult(Base):
+    __tablename__ = "qa_results"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    translation_id: Mapped[int] = mapped_column(ForeignKey("translations.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(16))  # deterministic | judge
+    checks: Mapped[str | None] = mapped_column(JsonType)
+    score: Mapped[float | None] = mapped_column(Float)
+    verdict: Mapped[str | None] = mapped_column(String(16))
+    judge_model: Mapped[str | None] = mapped_column(String(256))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class LlmCall(Base):
+    __tablename__ = "llm_calls"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    run_id: Mapped[str | None] = mapped_column(String(64), index=True)
+    role: Mapped[str] = mapped_column(String(32))
+    model: Mapped[str] = mapped_column(String(256))
+    prompt_version: Mapped[str | None] = mapped_column(String(32))
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cached_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    reasoning_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    latency_ms: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), index=True)
+    status: Mapped[str] = mapped_column(String(16), default="ok")
+    payload_ref: Mapped[str | None] = mapped_column(String(1024))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Run(Base):
+    __tablename__ = "runs"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    models: Mapped[str | None] = mapped_column(JsonType)
+    prompts_version: Mapped[str | None] = mapped_column(String(32))
+    bible_version: Mapped[int | None] = mapped_column(Integer)
+    config: Mapped[str | None] = mapped_column(JsonType)
+    git_commit: Mapped[str | None] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(16), default="running")

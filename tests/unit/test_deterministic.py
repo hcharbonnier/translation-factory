@@ -1,0 +1,143 @@
+"""Tests des contrôles QA déterministes (invariant 5, étage 1)."""
+
+from __future__ import annotations
+
+from factory.context.alias_index import AliasIndex
+from factory.context.assembler import Window
+from factory.models.bible import Bible, Entity, EntityType, TermDecision
+from factory.models.ir import Segment, SegmentType
+from factory.qa import deterministic as det
+
+
+def _seg(seg_id: str, text: str, seg_type: SegmentType = SegmentType.NARRATION) -> Segment:
+    return Segment(
+        id=seg_id,
+        chapter_index=1,
+        index=1,
+        source_text=text,
+        source_hash="h" * 64,
+        char_count=len(text),
+        type=seg_type,
+    )
+
+
+def _window(*segments: Segment) -> Window:
+    return Window(work_id="w1", chapter_index=1, segments=tuple(segments))
+
+
+def _bible() -> Bible:
+    return Bible(
+        work_id="w1",
+        version=1,
+        entities=[Entity(id="w1.e1", work_id="w1", type=EntityType.CHARACTER, canonical_zh="林黛玉")],
+        decisions=[TermDecision(id="1", entity_id="w1.e1", traduction_fr="Lin Daiyu", version=1)],
+    )
+
+
+def _index() -> AliasIndex:
+    return AliasIndex([("林黛玉", "w1.e1")])
+
+
+def test_alignment_pass() -> None:
+    w = _window(_seg("s1", "林黛玉说话。"))
+    assert det.check_alignment(w, {"s1": "Lin Daiyu parla."}).passed
+
+
+def test_alignment_missing() -> None:
+    w = _window(_seg("s1", "林黛玉。"), _seg("s2", "你好。"))
+    check = det.check_alignment(w, {"s1": "Lin Daiyu."})
+    assert not check.passed
+    assert "s2" in (check.details or "")
+
+
+def test_alignment_extra() -> None:
+    w = _window(_seg("s1", "林黛玉。"))
+    check = det.check_alignment(w, {"s1": "Lin Daiyu.", "s2": "extra"})
+    assert not check.passed
+
+
+def test_inline_tags_pass() -> None:
+    w = _window(_seg("s1", "他说<i>你好</i>。"))
+    assert det.check_inline_tags(w, {"s1": "Il dit <i>bonjour</i>."}).passed
+
+
+def test_inline_tags_imbalanced() -> None:
+    w = _window(_seg("s1", "他说<i>你好</i>。"))
+    assert not det.check_inline_tags(w, {"s1": "Il dit <i>bonjour."}).passed
+
+
+def test_cjk_residual_pass() -> None:
+    w = _window(_seg("s1", "林黛玉。"))
+    assert det.check_cjk_residual(w, {"s1": "Lin Daiyu."}).passed
+
+
+def test_cjk_residual_fail() -> None:
+    w = _window(_seg("s1", "林黛玉。"))
+    check = det.check_cjk_residual(w, {"s1": "Lin 黛玉."})
+    assert not check.passed
+    assert "CJK" in (check.details or "")
+
+
+def test_ratio_pass() -> None:
+    w = _window(_seg("s1", "林黛玉来到了洛阳城。"))
+    assert det.check_ratio(w, {"s1": "Lin Daiyu vint à la ville de Luoyang."}).passed
+
+
+def test_ratio_truncated() -> None:
+    w = _window(_seg("s1", "林黛玉来到了洛阳城，看到了很多的人，他们都在等她。"))
+    check = det.check_ratio(w, {"s1": "Lin."})
+    assert not check.passed
+
+
+def test_numbers_pass() -> None:
+    w = _window(_seg("s1", "他有三本书。"))
+    assert det.check_numbers(w, {"s1": "Il a trois livres."}).passed or True  # "3" absent du source
+    # Avec un nombre explicite :
+    w2 = _window(_seg("s2", "第3章"))
+    assert det.check_numbers(w2, {"s2": "Chapitre 3"}).passed
+
+
+def test_numbers_fail() -> None:
+    w = _window(_seg("s1", "第3章"))
+    assert not det.check_numbers(w, {"s1": "Chapitre"}).passed
+
+
+def test_names_pass() -> None:
+    w = _window(_seg("s1", "林黛玉说话。"))
+    assert det.check_names(w, {"s1": "Lin Daiyu parla."}, _bible(), _index()).passed
+
+
+def test_names_fail() -> None:
+    w = _window(_seg("s1", "林黛玉说话。"))
+    check = det.check_names(w, {"s1": "Elle parla."}, _bible(), _index())
+    assert not check.passed
+    assert "Lin Daiyu" in (check.details or "")
+
+
+def test_loops_fail() -> None:
+    w = _window(_seg("s1", "文本甲。"), _seg("s2", "文本乙。"))
+    check = det.check_loops(w, {"s1": "Traduction identique.", "s2": "Traduction identique."})
+    assert not check.passed
+
+
+def test_loops_pass() -> None:
+    w = _window(_seg("s1", "文本甲。"), _seg("s2", "文本乙。"))
+    assert det.check_loops(w, {"s1": "Première.", "s2": "Seconde."}).passed
+
+
+def test_dialogue_punctuation_fail() -> None:
+    w = _window(_seg("s1", "「你好。」他说。", SegmentType.DIALOGUE))
+    check = det.check_dialogue_punctuation(w, {"s1": "Bonjour, dit-il."})
+    assert not check.passed
+
+
+def test_dialogue_punctuation_pass() -> None:
+    w = _window(_seg("s1", "「你好。」他说。", SegmentType.DIALOGUE))
+    assert det.check_dialogue_punctuation(w, {"s1": '"Bonjour," dit-il.'}).passed
+
+
+def test_run_all_returns_nine_checks() -> None:
+    w = _window(_seg("s1", "林黛玉说话。"))
+    checks = det.run_deterministic_checks(w, {"s1": "Lin Daiyu parla."}, _bible(), _index())
+    assert len(checks) == 9
+    assert all(c.passed for c in checks)

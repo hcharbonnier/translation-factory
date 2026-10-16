@@ -1,0 +1,61 @@
+"""Construction de la passerelle LLM depuis la configuration + .env (dev/test).
+
+Les variables `OPENAI_URL` / `OPENAI_APIKEY` (fichier `.env`, hors dépôt) donnent
+l'accès à un modèle fonctionnel pendant le développement ; elles ne sont pas la
+configuration de l'application (celle-ci reste portée par `FACTORY_*` et `models.yaml`).
+"""
+
+from __future__ import annotations
+
+import os
+
+from dotenv import load_dotenv
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from factory.config import Settings
+from factory.llm.artifacts import ArtifactStore
+from factory.llm.budget import Budget
+from factory.llm.gateway import LlmGateway
+from factory.llm.roles import ModelsConfig, RoleConfig
+
+
+def build_gateway(
+    settings: Settings,
+    models: ModelsConfig,
+    session_factory: async_sessionmaker[AsyncSession],
+    *,
+    run_id: str | None = None,
+) -> LlmGateway:
+    # Les variables OPENAI_* (fichier .env, hors dépôt) donnent l'accès dev/test à un
+    # modèle fonctionnel. Elles ne sont pas la config de l'application (FACTORY_*).
+    # override=False (défaut) : idempotent, ne surcharge jamais les vars déjà présentes
+    # (ex. FACTORY_DB_URL passé par l'environnement).
+    load_dotenv(override=False)
+    base_url = os.environ.get("OPENAI_URL") or settings.llm_base_url
+    api_key = os.environ.get("OPENAI_APIKEY") or settings.llm_api_key
+    dev_model = os.environ.get("OPENAI_MODEL")
+    if dev_model:
+        # Dev/test : le modèle OPENAI_MODEL (fichier .env) est le seul modèle
+        # fonctionnel ; il sert tous les rôles. Appliqué après load_models, qui
+        # impose la contrainte `judge ≠ translator` (invariant 5) sur la config
+        # versionnée — en dev/test on valide le pipeline de bout en bout, pas la
+        # qualité, donc un seul modèle pour tous les rôles est acceptable.
+        models = _override_all_roles(models, dev_model)
+    return LlmGateway(
+        models=models,
+        artifacts=ArtifactStore(settings.artifacts_dir),
+        budget=Budget(settings.budget_usd, run_id=run_id),
+        base_url=base_url,
+        api_key=api_key,
+        run_id=run_id,
+        # Le modèle dev/test (fichier .env) est un modèle de raisonnement qui, en mode
+        # `response_format: json_object`, place le JSON dans `reasoning` et laisse
+        # `content` vide. On désactive ce mode : le prompt impose déjà le JSON strict.
+        json_mode=dev_model is None,
+    )
+
+
+def _override_all_roles(models: ModelsConfig, model: str) -> ModelsConfig:
+    """Remplace le modèle de tous les rôles par `model` (dev/test, un seul modèle)."""
+    roles = {name: RoleConfig(model=model, fallback=None) for name in models.roles}
+    return ModelsConfig(version=models.version, roles=roles)

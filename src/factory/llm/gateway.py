@@ -1,0 +1,316 @@
+"""Passerelle LLM : client OpenAI-compatible (`/v1/chat/completions`).
+
+Invariants :
+- tout appel est journalisé dans `llm_calls` (rôle, modèle, version de prompt,
+  tokens, latence, coût, idempotency_key, payload archivé) ;
+- les clés d'idempotence sont calculées sur les IDs et versions, jamais sur du
+  texte brut (invariant 1) ;
+- robustesse : réponse vide / tronquée / non conforme au schéma → nouvelle
+  tentative bornée, puis repli sur le fallback du rôle.
+
+La session est passée par appel : la passerelle est sans état et peut servir
+plusieurs sessions concurrentes (pré-passe parallèle, une session par chapitre).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import time
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Any, TypeVar, cast
+
+import httpx
+from pydantic import BaseModel, ValidationError
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from factory.db.orm import LlmCall
+from factory.llm.adapter import extract_json, normalize_message
+from factory.llm.artifacts import ArtifactStore
+from factory.llm.budget import Budget
+from factory.llm.roles import ModelsConfig
+
+T = TypeVar("T", bound=BaseModel)
+
+
+class LlmError(RuntimeError):
+    """Échec définitif d'un appel LLM (tous les modèles ont échoué)."""
+
+
+class LlmResponseError(LlmError):
+    """Réponse vide, tronquée ou non conforme au schéma (tentative bornée)."""
+
+
+@dataclass(frozen=True)
+class Usage:
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cached_tokens: int = 0
+    reasoning_tokens: int = 0
+
+
+# Transport injectable : (modèle, corps de requête) -> (contenu, usage, latence_ms).
+# Permet de stubber la passerelle dans les tests sans réseau.
+Transport = Callable[[str, dict[str, Any]], Awaitable[tuple[str, Usage, int]]]
+
+
+def idempotency_key(*parts: str) -> str:
+    """Clé d'idempotence stable calculée sur des IDs et versions (jamais de texte brut)."""
+    return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()
+
+
+def estimate_cost(model: str, usage: Usage) -> float:
+    """Estimation du coût (USD) à partir des tokens.
+
+    En développement, aucun tarif réel n'est configuré : le coût est 0.0 et le
+    suivi se fait sur les tokens. Le tarif réel (par modèle) sera branché ici en M2
+    pour l'extrapolation du pilote 100 chapitres.
+    """
+    del model, usage
+    return 0.0
+
+
+class LlmGateway:
+    def __init__(
+        self,
+        *,
+        models: ModelsConfig,
+        artifacts: ArtifactStore,
+        budget: Budget,
+        base_url: str,
+        api_key: str = "",
+        run_id: str | None = None,
+        transport: Transport | None = None,
+        client: httpx.AsyncClient | None = None,
+        json_mode: bool = True,
+    ) -> None:
+        self.models = models
+        self.artifacts = artifacts
+        self.budget = budget
+        self.base_url = base_url.rstrip("/")
+        self.api_key = api_key
+        self.run_id = run_id
+        self._transport = transport
+        self._client = client
+        self._owns_client = client is None
+        # `response_format: json_object` est un mode standard OpenAI, mais certains
+        # modèles de raisonnement (backend dev/test) y répondent en plaçant le JSON
+        # dans le champ `reasoning` et en laissant `content` vide. `json_mode=False`
+        # désactive ce mode : la sortie JSON est alors contrainte par le prompt seul.
+        self.json_mode = json_mode
+
+    async def __aenter__(self) -> LlmGateway:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        if self._owns_client and self._client is not None:
+            await self._client.aclose()
+
+    async def complete(
+        self,
+        *,
+        session: AsyncSession,
+        role: str,
+        messages: list[dict[str, str]],
+        schema: type[T],
+        idempotency_key: str,
+        prompt_version: str | None = None,
+        temperature: float = 0.0,
+        max_tokens: int | None = None,
+        max_attempts: int = 2,
+    ) -> tuple[T, LlmCall]:
+        parsed, call = await self._complete(
+            session=session,
+            role=role,
+            messages=messages,
+            schema=schema,
+            idempotency_key=idempotency_key,
+            prompt_version=prompt_version,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            max_attempts=max_attempts,
+        )
+        assert isinstance(parsed, BaseModel)
+        return cast(T, parsed), call
+
+    async def complete_text(
+        self,
+        *,
+        session: AsyncSession,
+        role: str,
+        messages: list[dict[str, str]],
+        idempotency_key: str,
+        prompt_version: str | None = None,
+        temperature: float = 0.0,
+        max_tokens: int | None = None,
+        max_attempts: int = 2,
+    ) -> tuple[str, LlmCall]:
+        parsed, call = await self._complete(
+            session=session,
+            role=role,
+            messages=messages,
+            schema=None,
+            idempotency_key=idempotency_key,
+            prompt_version=prompt_version,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            max_attempts=max_attempts,
+        )
+        assert isinstance(parsed, str)
+        return parsed, call
+
+    async def _complete(
+        self,
+        *,
+        session: AsyncSession,
+        role: str,
+        messages: list[dict[str, str]],
+        schema: type[BaseModel] | None,
+        idempotency_key: str,
+        prompt_version: str | None,
+        temperature: float,
+        max_tokens: int | None,
+        max_attempts: int,
+    ) -> tuple[object, LlmCall]:
+        existing = await self._find_call(session, idempotency_key)
+        if existing is not None and existing.status == "ok" and existing.payload_ref:
+            payload = self.artifacts.load(existing.payload_ref)
+            return self._parse(payload["parsed"], schema), existing
+
+        await self.budget.check(session)
+
+        role_cfg = self.models.get(role)
+        models_to_try = [role_cfg.model]
+        if role_cfg.fallback:
+            models_to_try.append(role_cfg.fallback)
+
+        last_error: Exception | None = None
+        for model in models_to_try:
+            for _attempt in range(max_attempts):
+                try:
+                    content, usage, latency_ms = await self._call_model(
+                        model, messages, self.json_mode and schema is not None, temperature, max_tokens
+                    )
+                    parsed = self._parse(content, schema)
+                    cost = estimate_cost(model, usage)
+                    stored = parsed.model_dump(mode="json") if isinstance(parsed, BaseModel) else parsed
+                    payload_ref = self.artifacts.store({"parsed": stored, "raw": content})
+                    call = await self._log_call(
+                        session=session,
+                        role=role,
+                        model=model,
+                        prompt_version=prompt_version,
+                        usage=usage,
+                        cost=cost,
+                        idempotency_key=idempotency_key,
+                        payload_ref=payload_ref,
+                        latency_ms=latency_ms,
+                        status="ok",
+                    )
+                    return parsed, call
+                except (LlmResponseError, httpx.HTTPError) as exc:
+                    last_error = exc
+        raise LlmError(f"rôle `{role}` : tous les modèles ont échoué ({last_error})")
+
+    async def _call_model(
+        self,
+        model: str,
+        messages: list[dict[str, str]],
+        json_mode: bool,
+        temperature: float,
+        max_tokens: int | None,
+    ) -> tuple[str, Usage, int]:
+        body: dict[str, Any] = {"model": model, "messages": messages, "temperature": temperature}
+        if max_tokens is not None:
+            body["max_tokens"] = max_tokens
+        if json_mode:
+            body["response_format"] = {"type": "json_object"}
+
+        if self._transport is not None:
+            return await self._transport(model, body)
+
+        if self._client is None:
+            self._client = httpx.AsyncClient(
+                base_url=self.base_url,
+                headers={"Authorization": f"Bearer {self.api_key}"},
+                timeout=120.0,
+            )
+            self._owns_client = True
+        start = time.perf_counter()
+        resp = await self._client.post("/chat/completions", json=body)
+        latency_ms = int((time.perf_counter() - start) * 1000)
+        if resp.status_code >= 400:
+            raise LlmResponseError(f"HTTP {resp.status_code} : {resp.text[:500]}")
+        data = resp.json()
+        message = data["choices"][0]["message"]
+        content = normalize_message(message)
+        if not content or not content.strip():
+            raise LlmResponseError("réponse vide")
+        return content, self._parse_usage(data.get("usage")), latency_ms
+
+    @staticmethod
+    def _parse(content: str | dict[str, Any], schema: type[BaseModel] | None) -> object:
+        if schema is None:
+            if isinstance(content, dict):
+                raise LlmResponseError("payload dict sans schéma")
+            return content
+        data = content if isinstance(content, dict) else extract_json(content)
+        if not isinstance(data, dict):
+            raise LlmResponseError(f"schéma non conforme : objet JSON attendu, obtenu {type(data).__name__}")
+        try:
+            return schema.model_validate(data)
+        except ValidationError as exc:
+            raise LlmResponseError(f"schéma non conforme : {exc}") from exc
+
+    @staticmethod
+    def _parse_usage(data: dict[str, Any] | None) -> Usage:
+        if not data:
+            return Usage()
+        prompt_details = data.get("prompt_tokens_details") or {}
+        completion_details = data.get("completion_tokens_details") or {}
+        return Usage(
+            input_tokens=int(data.get("prompt_tokens", 0)),
+            output_tokens=int(data.get("completion_tokens", 0)),
+            cached_tokens=int(prompt_details.get("cached_tokens", 0)),
+            reasoning_tokens=int(completion_details.get("reasoning_tokens", 0)),
+        )
+
+    async def _find_call(self, session: AsyncSession, idempotency_key: str) -> LlmCall | None:
+        result = await session.execute(
+            select(LlmCall).where(LlmCall.idempotency_key == idempotency_key)
+        )
+        return result.scalars().first()
+
+    async def _log_call(
+        self,
+        *,
+        session: AsyncSession,
+        role: str,
+        model: str,
+        prompt_version: str | None,
+        usage: Usage,
+        cost: float,
+        idempotency_key: str,
+        payload_ref: str,
+        latency_ms: int,
+        status: str,
+    ) -> LlmCall:
+        call = LlmCall(
+            run_id=self.run_id,
+            role=role,
+            model=model,
+            prompt_version=prompt_version,
+            input_tokens=usage.input_tokens,
+            output_tokens=usage.output_tokens,
+            cached_tokens=usage.cached_tokens,
+            reasoning_tokens=usage.reasoning_tokens,
+            latency_ms=latency_ms,
+            cost_usd=cost,
+            idempotency_key=idempotency_key,
+            payload_ref=payload_ref,
+            status=status,
+        )
+        session.add(call)
+        await session.flush()
+        return call

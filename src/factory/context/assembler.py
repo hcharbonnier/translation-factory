@@ -1,0 +1,295 @@
+"""Assemblage déterministe du contexte de traduction (invariant 3).
+
+Cinq blocs, dans l'ordre :
+1. préfixe stable (guide de style + noyau de bible) — stable sur l'œuvre, en tête
+   pour le prompt caching ;
+2. bloc d'arc (résumé de l'arc issu du pré-passe) ;
+3. entités présentes (décisions + fiches à date + matrice d'appel) ;
+4. continuité (résumé du chapitre précédent + dernières lignes traduites) ;
+5. fenêtre source avec IDs.
+
+Le `context_hash` est calculé sur les blocs 3–5 + version de prompt + config de rôle,
+en s'appuyant uniquement sur des IDs et des versions (invariant 1 : jamais de texte
+brut dans une clé de cache).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass, field
+
+from factory.context.alias_index import AliasIndex
+from factory.models.bible import AddressRule, Bible, Entity, TermDecision
+from factory.models.ir import Arc, Segment
+
+CORE_DECISION_LIMIT = 50
+LAST_LINES_LIMIT = 3
+
+
+@dataclass(frozen=True)
+class Window:
+    """Fenêtre de traduction : les segments d'un chapitre (IDs + source)."""
+
+    work_id: str
+    chapter_index: int
+    segments: tuple[Segment, ...]
+
+    @property
+    def text(self) -> str:
+        return "\n".join(s.source_text for s in self.segments)
+
+    @property
+    def segment_ids(self) -> list[str]:
+        return [s.id for s in self.segments]
+
+
+@dataclass(frozen=True)
+class Continuity:
+    """Bloc de continuité : résumé du chapitre précédent + dernières lignes traduites."""
+
+    prev_summary_ref: str | None = None
+    prev_summary_version: int | None = None
+    prev_summary_text: str | None = None
+    last_translated: tuple[tuple[str, str], ...] = field(default_factory=tuple)  # (segment_id, fr)
+
+
+@dataclass
+class AssembledContext:
+    work_id: str
+    chapter_index: int
+    window: Window
+    blocks: list[str]  # 5 blocs de texte, dans l'ordre
+    context_hash: str
+    present_entity_ids: list[str]
+    translator_model: str
+    prompt_version: str
+    bible_version: int
+
+    @property
+    def stable_prefix(self) -> str:
+        return self.blocks[0]
+
+    @property
+    def variable_blocks(self) -> str:
+        return "\n\n".join(self.blocks[1:])
+
+
+def _entity_by_id(bible: Bible) -> dict[str, Entity]:
+    return {e.id: e for e in bible.entities}
+
+
+def _decision_by_entity(bible: Bible) -> dict[str, TermDecision]:
+    return {d.entity_id: d for d in bible.decisions}
+
+
+def _core_decisions(bible: Bible, limit: int = CORE_DECISION_LIMIT) -> list[TermDecision]:
+    """Noyau de bible : les décisions des entités les plus fréquentes (stable sur l'œuvre)."""
+    freq: dict[str, int] = {}
+    for a in bible.aliases:
+        freq[a.entity_id] = max(freq.get(a.entity_id, 0), a.frequency)
+    decisions = sorted(bible.decisions, key=lambda d: (-freq.get(d.entity_id, 0), d.entity_id))
+    return decisions[:limit]
+
+
+def _facts_a_date(bible: Bible, entity_id: str, chapter_index: int) -> list[str]:
+    return [
+        f.fact
+        for f in bible.facts
+        if f.entity_id == entity_id
+        and f.revealed_at_chapter is not None
+        and f.revealed_at_chapter <= chapter_index
+    ]
+
+
+def _address_rules_a_date(bible: Bible, present: set[str], chapter_index: int) -> list[AddressRule]:
+    rules = []
+    for r in bible.address_rules:
+        if r.entity_a not in present or r.entity_b not in present:
+            continue
+        if r.from_chapter is not None and chapter_index < r.from_chapter:
+            continue
+        if r.to_chapter is not None and chapter_index > r.to_chapter:
+            continue
+        rules.append(r)
+    return sorted(rules, key=lambda r: (r.entity_a, r.entity_b, -r.version))
+
+
+def _block_prefix(bible: Bible) -> str:
+    parts = ["== GUIDE DE STYLE =="]
+    if bible.style_guide is not None:
+        for key, value in bible.style_guide.content.items():
+            parts.append(f"{key}: {value}")
+    else:
+        parts.append("(aucun guide de style)")
+    parts.append("")
+    parts.append("== NOYAU DE LA BIBLE (terminologie obligatoire) ==")
+    entities = _entity_by_id(bible)
+    decisions = _core_decisions(bible)
+    if decisions:
+        for d in decisions:
+            ent = entities.get(d.entity_id)
+            label = ent.canonical_zh if ent is not None else d.entity_id
+            etype = ent.type.value if ent is not None else "?"
+            parts.append(f"- {label} → {d.traduction_fr} ({etype})")
+    else:
+        parts.append("(aucune décision)")
+    return "\n".join(parts)
+
+
+def _block_arc(arc: Arc | None, arc_summary: str | None) -> str:
+    parts = ["== ARC =="]
+    if arc is not None:
+        name = arc.name or f"arc {arc.index}"
+        parts.append(f"Nom : {name} (chapitres {arc.chapter_start}–{arc.chapter_end})")
+    else:
+        parts.append("(arc inconnu)")
+    parts.append(f"Résumé : {arc_summary or '(aucun résumé d arc)'}")
+    return "\n".join(parts)
+
+
+def _block_entities(bible: Bible, present: list[str], chapter_index: int) -> str:
+    entities = _entity_by_id(bible)
+    decisions = _decision_by_entity(bible)
+    parts = ["== ENTITÉS PRÉSENTES (terminologie obligatoire) =="]
+    if present:
+        for eid in present:
+            ent = entities.get(eid)
+            label = ent.canonical_zh if ent is not None else eid
+            etype = ent.type.value if ent is not None else "?"
+            dec = decisions.get(eid)
+            fr = dec.traduction_fr if dec is not None else "(non décidé)"
+            parts.append(f"- {label} → {fr} ({etype})")
+            for fact in _facts_a_date(bible, eid, chapter_index):
+                parts.append(f"    fait : {fact}")
+    else:
+        parts.append("(aucune entité connue dans la fenêtre)")
+    parts.append("")
+    parts.append("== MATRICE D'APPEL (tu/vous) ==")
+    rules = _address_rules_a_date(bible, set(present), chapter_index)
+    if rules:
+        for r in rules:
+            a = entities.get(r.entity_a)
+            b = entities.get(r.entity_b)
+            la = a.canonical_zh if a is not None else r.entity_a
+            lb = b.canonical_zh if b is not None else r.entity_b
+            parts.append(f"- {la} ↔ {lb} : {r.form}")
+    else:
+        parts.append("(aucune règle d'appel applicable)")
+    return "\n".join(parts)
+
+
+def _block_continuity(continuity: Continuity) -> str:
+    parts = ["== CONTINUITÉ =="]
+    parts.append(f"Résumé du chapitre précédent : {continuity.prev_summary_text or '(début de l œuvre)'}")
+    if continuity.last_translated:
+        parts.append("Dernières lignes traduites (verbatim) :")
+        for seg_id, fr in continuity.last_translated:
+            parts.append(f"[{seg_id}] {fr}")
+    return "\n".join(parts)
+
+
+def _block_window(window: Window) -> str:
+    parts = ["== FENÊTRE SOURCE (à traduire) =="]
+    for seg in window.segments:
+        parts.append(f"[{seg.id}] {seg.source_text}")
+    return "\n".join(parts)
+
+
+def _context_hash(
+    *,
+    window: Window,
+    present: list[str],
+    decisions: dict[str, TermDecision],
+    address_rules: list[AddressRule],
+    continuity: Continuity,
+    bible_version: int,
+    prompt_version: str,
+    translator_model: str,
+) -> str:
+    """Empreinte du contexte sur les blocs 3–5 + version de prompt + config de rôle.
+
+    Calculée uniquement sur des IDs et des versions (invariant 1).
+    """
+    entity_refs = sorted(
+        (
+            {"id": eid, "v": decisions[eid].version if eid in decisions else 0}
+            for eid in present
+        ),
+        key=lambda r: str(r["id"]),
+    )
+    address_refs = sorted(
+        ({"a": r.entity_a, "b": r.entity_b, "v": r.version} for r in address_rules),
+        key=lambda r: (str(r["a"]), str(r["b"])),
+    )
+    last_refs = sorted(
+        (
+            {"id": seg_id, "h": hashlib.sha256(fr.encode("utf-8")).hexdigest()}
+            for seg_id, fr in continuity.last_translated
+        ),
+        key=lambda r: r["id"],
+    )
+    payload = {
+        "work_id": window.work_id,
+        "chapter_index": window.chapter_index,
+        "window": [s.source_hash for s in window.segments],
+        "entities": entity_refs,
+        "address": address_refs,
+        "prev_summary": (
+            {"ref": continuity.prev_summary_ref, "v": continuity.prev_summary_version}
+            if continuity.prev_summary_ref is not None
+            else None
+        ),
+        "last_translated": last_refs,
+        "bible_version": bible_version,
+        "prompt_version": prompt_version,
+        "translator_model": translator_model,
+    }
+    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def assemble_context(
+    *,
+    window: Window,
+    bible: Bible,
+    alias_index: AliasIndex,
+    arc: Arc | None,
+    arc_summary: str | None,
+    continuity: Continuity,
+    translator_model: str,
+    prompt_version: str,
+    core_limit: int = CORE_DECISION_LIMIT,
+) -> AssembledContext:
+    """Assemble les cinq blocs du contexte et calcule le `context_hash`."""
+    present = sorted(alias_index.entities_in(window.text))
+    decisions = _decision_by_entity(bible)
+    address_rules = _address_rules_a_date(bible, set(present), window.chapter_index)
+
+    blocks = [
+        _block_prefix(bible),
+        _block_arc(arc, arc_summary),
+        _block_entities(bible, present, window.chapter_index),
+        _block_continuity(continuity),
+        _block_window(window),
+    ]
+    context_hash = _context_hash(
+        window=window,
+        present=present,
+        decisions=decisions,
+        address_rules=address_rules,
+        continuity=continuity,
+        bible_version=bible.version,
+        prompt_version=prompt_version,
+        translator_model=translator_model,
+    )
+    return AssembledContext(
+        work_id=window.work_id,
+        chapter_index=window.chapter_index,
+        window=window,
+        blocks=blocks,
+        context_hash=context_hash,
+        present_entity_ids=present,
+        translator_model=translator_model,
+        prompt_version=prompt_version,
+        bible_version=bible.version,
+    )

@@ -1,0 +1,488 @@
+"""Pipeline de traduction (M2) : contexte → scène → traduction → QA → réparation.
+
+Orchestration par chapitre (fenêtre = chapitre), séquentielle pour la continuité.
+Idempotente : un chapitre déjà finalisé avec le même `context_hash` est sauté.
+Chaque appel LLM passe par la passerelle (journalisé) ; la clé d'idempotence est
+consultée avant tout appel (invariant 6 : invalidation comme dans un build).
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from factory.config import Settings
+from factory.context.alias_index import AliasIndex
+from factory.context.assembler import Continuity, Window, assemble_context
+from factory.db import persist
+from factory.db.orm import QaResult, Segment, SegmentTerm, Translation
+from factory.llm.gateway import LlmGateway
+from factory.llm.roles import ModelsConfig
+from factory.models.bible import Bible, TermDecision
+from factory.models.ir import Arc, Chapter, Work
+from factory.models.ir import Segment as IrSegment
+from factory.models.qa import DeterministicCheck, JudgeResult, RoutingDecision
+from factory.models.translation import SceneAnalysis
+from factory.qa import deterministic, routing
+from factory.qa import judge as judge_mod
+from factory.translation import repair as repair_mod
+from factory.translation import scene as scene_mod
+from factory.translation import translator as translator_mod
+
+FINAL_STATUSES = ("accepted", "flagged")
+
+
+@dataclass
+class ChapterResult:
+    chapter_index: int
+    segment_count: int
+    accepted: int = 0
+    flagged: int = 0
+    repair_attempts: int = 0
+    context_hash: str = ""
+    skipped: bool = False
+
+
+@dataclass
+class TranslationResult:
+    work_id: str
+    chapters: list[ChapterResult] = field(default_factory=list)
+
+    @property
+    def total_segments(self) -> int:
+        return sum(c.segment_count for c in self.chapters)
+
+    @property
+    def total_accepted(self) -> int:
+        return sum(c.accepted for c in self.chapters)
+
+    @property
+    def total_flagged(self) -> int:
+        return sum(c.flagged for c in self.chapters)
+
+    @property
+    def total_repairs(self) -> int:
+        return sum(c.repair_attempts for c in self.chapters)
+
+
+def _arc_for(work: Work, chapter_index: int) -> Arc | None:
+    for arc in work.arcs:
+        if arc.chapter_start <= chapter_index <= arc.chapter_end:
+            return arc
+    return None
+
+
+def _arc_summary(bible: Bible, work_id: str, chapter_index: int) -> str | None:
+    arc = _arc_for(_work_from_bible(bible, work_id), chapter_index)
+    if arc is None:
+        return None
+    arc_id = f"{work_id}.a{arc.index:02d}"
+    for s in bible.summaries:
+        if s.scope == "arc" and s.ref_id == arc_id:
+            return s.text
+    return None
+
+
+def _work_from_bible(bible: Bible, work_id: str) -> Work:
+    return Work(id=work_id, title=bible.work_id)
+
+
+async def _prev_summary(
+    bible: Bible, work_id: str, chapter_index: int
+) -> tuple[str | None, int | None, str | None]:
+    """Résumé du chapitre précédent (ref_id, version, texte)."""
+    if chapter_index <= 1:
+        return None, None, None
+    prev_id = f"{work_id}.c{chapter_index - 1:04d}"
+    for s in bible.summaries:
+        if s.scope == "chapter" and s.ref_id == prev_id:
+            return s.ref_id, s.version, s.text
+    return None, None, None
+
+
+async def _last_translated(
+    session: AsyncSession, work_id: str, chapter_index: int, limit: int
+) -> list[tuple[str, str]]:
+    """Dernières lignes traduites (verbatim) du chapitre précédent.
+
+    Si aucune traduction finale n'est disponible (arcs parallèles, invariant 8),
+    retombe sur le dernier paragraphe du source : le `context_hash` change quand
+    les vraies traductions apparaissent, déclenchant la couture (M4).
+    """
+    if chapter_index <= 1:
+        return []
+    chapter_id = f"{work_id}.c{chapter_index - 1:04d}"
+    segments = (
+        (
+            await session.execute(
+                select(Segment)
+                .where(Segment.chapter_id == chapter_id)
+                .order_by(Segment.index.desc())
+                .limit(limit)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    result: list[tuple[str, str]] = []
+    for seg in reversed(segments):
+        trans = (
+            (
+                await session.execute(
+                    select(Translation)
+                    .where(
+                        Translation.segment_id == seg.id,
+                        Translation.status.in_(FINAL_STATUSES),
+                    )
+                    .order_by(Translation.attempt.desc())
+                )
+            )
+            .scalars()
+            .first()
+        )
+        if trans is not None:
+            result.append((seg.id, trans.texte))
+        else:
+            result.append((seg.id, seg.source_text))
+    return result
+
+
+async def _is_finalized(session: AsyncSession, context_hash: str, segment_count: int) -> bool:
+    """Vrai si tous les segments ont une traduction finale pour ce `context_hash`."""
+    count = (
+        (
+            await session.execute(
+                select(func.count(Translation.id)).where(
+                    Translation.context_hash == context_hash,
+                    Translation.status.in_(FINAL_STATUSES),
+                )
+            )
+        )
+        .scalar_one()
+    )
+    return count >= segment_count
+
+
+async def _persist_translation(
+    session: AsyncSession,
+    *,
+    segment_id: str,
+    attempt: int,
+    texte: str,
+    context_hash: str,
+    idempotency_key: str,
+    model: str,
+    prompt_version: str,
+    bible_version: int,
+    status: str,
+) -> Translation:
+    existing = (
+        (
+            await session.execute(
+                select(Translation).where(Translation.idempotency_key == idempotency_key)
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if existing is not None:
+        existing.status = status
+        await session.flush()
+        return existing
+    row = Translation(
+        segment_id=segment_id,
+        attempt=attempt,
+        texte=texte,
+        context_hash=context_hash,
+        idempotency_key=idempotency_key,
+        model=model,
+        prompt_version=prompt_version,
+        bible_version=bible_version,
+        status=status,
+    )
+    session.add(row)
+    await session.flush()
+    return row
+
+
+async def _persist_qa(
+    session: AsyncSession,
+    *,
+    translation_id: int,
+    kind: str,
+    checks: list[DeterministicCheck] | None,
+    score: float | None,
+    verdict: str | None,
+    judge_model: str | None,
+) -> None:
+    session.add(
+        QaResult(
+            translation_id=translation_id,
+            kind=kind,
+            checks=json.dumps([c.model_dump() for c in checks]) if checks is not None else None,
+            score=score,
+            verdict=verdict,
+            judge_model=judge_model,
+        )
+    )
+    await session.flush()
+
+
+async def _persist_segment_terms(
+    session: AsyncSession,
+    segments: list[IrSegment],
+    alias_index: AliasIndex,
+    decisions: dict[str, TermDecision],
+) -> None:
+    """Persiste les dépendances segment↔entité (invariant 6 : alimente l'invalidation)."""
+    for seg in segments:
+        counts = alias_index.counts_by_entity(seg.source_text)
+        for entity_id, count in counts.items():
+            decision = decisions.get(entity_id)
+            version = decision.version if decision is not None else 0
+            existing = (
+                (
+                    await session.execute(
+                        select(SegmentTerm).where(
+                            SegmentTerm.segment_id == seg.id,
+                            SegmentTerm.entity_id == entity_id,
+                        )
+                    )
+                )
+                .scalars()
+                .first()
+            )
+            if existing is not None:
+                existing.decision_version = version
+                existing.occurrence_count = count
+            else:
+                session.add(
+                    SegmentTerm(
+                        segment_id=seg.id,
+                        entity_id=entity_id,
+                        decision_version=version,
+                        occurrence_count=count,
+                    )
+                )
+    await session.flush()
+
+
+async def _translate_chapter(
+    session: AsyncSession,
+    work: Work,
+    bible: Bible,
+    alias_index: AliasIndex,
+    chapter: Chapter,
+    *,
+    gateway: LlmGateway,
+    settings: Settings,
+    prompt_version: str,
+    analyst_model: str,
+    translator_model: str,
+    judge_model: str,
+    scene_prompt: str,
+    translate_prompt: str,
+    judge_prompt: str,
+    repair_prompt: str,
+) -> ChapterResult:
+    window = Window(
+        work_id=work.id,
+        chapter_index=chapter.index,
+        segments=tuple(chapter.segments),
+    )
+    arc = _arc_for(work, chapter.index)
+    arc_sum = _arc_summary(bible, work.id, chapter.index)
+    prev_ref, prev_version, prev_text = await _prev_summary(bible, work.id, chapter.index)
+    last_translated = await _last_translated(session, work.id, chapter.index, 3)
+    continuity = Continuity(
+        prev_summary_ref=prev_ref,
+        prev_summary_version=prev_version,
+        prev_summary_text=prev_text,
+        last_translated=tuple(last_translated),
+    )
+    context = assemble_context(
+        window=window,
+        bible=bible,
+        alias_index=alias_index,
+        arc=arc,
+        arc_summary=arc_sum,
+        continuity=continuity,
+        translator_model=translator_model,
+        prompt_version=prompt_version,
+    )
+
+    # M4 : persiste les dépendances segment↔entité (invariant 6 : invalidation).
+    decisions_map: dict[str, TermDecision] = {d.entity_id: d for d in bible.decisions}
+    await _persist_segment_terms(session, list(window.segments), alias_index, decisions_map)
+
+    result = ChapterResult(
+        chapter_index=chapter.index, segment_count=len(window.segments), context_hash=context.context_hash
+    )
+    if await _is_finalized(session, context.context_hash, len(window.segments)):
+        result.skipped = True
+        return result
+
+    # 1. Analyse de scène.
+    scene: SceneAnalysis = await scene_mod.analyze_scene(
+        gateway, session, context,
+        scene_prompt=scene_prompt, prompt_version=prompt_version, analyst_model=analyst_model,
+    )
+
+    # 2. Passe de traduction.
+    translations = await translator_mod.translate_window(
+        gateway, session, context, scene,
+        translate_prompt=translate_prompt, prompt_version=prompt_version,
+        analyst_model=analyst_model, translator_model=translator_model,
+    )
+
+    # 3. QA déterministe + juge, boucle de réparation (max 2 tentatives).
+    checks: list[DeterministicCheck] = []
+    judge_result: JudgeResult | None = None
+    decision = RoutingDecision.ACCEPTED
+    attempt = 1
+    while True:
+        checks = deterministic.run_deterministic_checks(window, translations, bible, alias_index)
+        judge_result = await judge_mod.judge_window(
+            gateway, session, context, translations,
+            judge_prompt=judge_prompt, prompt_version=prompt_version, judge_model=judge_model,
+        )
+        decision = routing.route(checks, judge_result)
+        if decision != RoutingDecision.REPAIR or attempt >= repair_mod.MAX_REPAIR_ATTEMPTS:
+            break
+        window_ids = set(window.segment_ids)
+        failed_ids = sorted({i.segment_id for i in judge_result.issues if i.segment_id in window_ids})
+        if not failed_ids:
+            failed_ids = window.segment_ids  # défaut déterministe global → réparer la fenêtre
+        attempt += 1
+        result.repair_attempts += 1
+        repaired = await repair_mod.repair_window(
+            gateway, session, context, window, failed_ids, translations, judge_result.issues, checks,
+            repair_prompt=repair_prompt, prompt_version=prompt_version,
+            translator_model=translator_model, attempt=attempt,
+        )
+        translations = {**translations, **repaired}
+
+    # 4. Finalisation : statut accepté / flaggé, persistance des traductions + QA.
+    final_status = "accepted" if decision == RoutingDecision.ACCEPTED else "flagged"
+    final_score = routing.score(judge_result)
+    final_row_id = 0
+    for seg_id in window.segment_ids:
+        texte = translations.get(seg_id, "")
+        if attempt == 1:
+            row_key = translator_mod.translation_row_key(context, analyst_model, translator_model, seg_id)
+        else:
+            row_key = repair_mod.repair_row_key(
+                context, failed_ids, judge_result.issues, checks, attempt, translator_model, seg_id
+            )
+        row = await _persist_translation(
+            session,
+            segment_id=seg_id,
+            attempt=attempt,
+            texte=texte,
+            context_hash=context.context_hash,
+            idempotency_key=row_key,
+            model=translator_model,
+            prompt_version=prompt_version,
+            bible_version=bible.version,
+            status=final_status,
+        )
+        if seg_id == window.segment_ids[0]:
+            final_row_id = row.id
+
+    await _persist_qa(
+        session, translation_id=final_row_id, kind="deterministic",
+        checks=checks, score=None, verdict=final_status, judge_model=None,
+    )
+    await _persist_qa(
+        session, translation_id=final_row_id, kind="judge",
+        checks=None, score=final_score, verdict=final_status, judge_model=judge_model,
+    )
+
+    if final_status == "accepted":
+        result.accepted = len(window.segment_ids)
+    else:
+        result.flagged = len(window.segment_ids)
+    return result
+
+
+async def run_translation(
+    session: AsyncSession,
+    session_factory: async_sessionmaker[AsyncSession],
+    work: Work,
+    gateway: LlmGateway,
+    settings: Settings,
+    models: ModelsConfig,
+) -> TranslationResult:
+    """Traduit l'œuvre chapitre par chapitre (M2)."""
+    bible = await persist.load_bible(session, work.id)
+    if bible is None:
+        raise ValueError(f"bible introuvable pour l'œuvre {work.id} (pré-passe requis)")
+
+    alias_index = AliasIndex([(a.forme_zh, a.entity_id) for a in bible.aliases])
+    prompt_version = settings.prompts_version
+    scene_prompt = scene_mod.load_scene_prompt(settings.prompts_dir, prompt_version)
+    translate_prompt = translator_mod.load_translate_prompt(settings.prompts_dir, prompt_version)
+    judge_prompt = judge_mod.load_judge_prompt(settings.prompts_dir, prompt_version)
+    repair_prompt = repair_mod.load_repair_prompt(settings.prompts_dir, prompt_version)
+    analyst_model = models.get("analyst").model
+    translator_model = models.get("translator").model
+    judge_model = models.get("judge").model
+
+    result = TranslationResult(work_id=work.id)
+    for chapter in sorted(work.chapters, key=lambda c: c.index):
+        chapter_result = await _translate_chapter(
+            session, work, bible, alias_index, chapter,
+            gateway=gateway, settings=settings, prompt_version=prompt_version,
+            analyst_model=analyst_model, translator_model=translator_model, judge_model=judge_model,
+            scene_prompt=scene_prompt, translate_prompt=translate_prompt,
+            judge_prompt=judge_prompt, repair_prompt=repair_prompt,
+        )
+        result.chapters.append(chapter_result)
+        await session.commit()
+    return result
+
+
+async def translate_chapter(
+    session: AsyncSession,
+    work_id: str,
+    chapter_index: int,
+    *,
+    gateway: LlmGateway,
+    settings: Settings,
+    models: ModelsConfig,
+) -> ChapterResult:
+    """Traduit un chapitre (M3, unité d'activité Temporal).
+
+    Idempotent : un chapitre déjà finalisé avec le même `context_hash` est sauté,
+    et chaque appel LLM est dédupliqué par clé d'idempotence (invariant 6).
+    Charge l'œuvre et la bible par appel (activité sans état) ; ne commit pas
+    (le scope de session de l'activité commit).
+    """
+    work = await persist.load_work(session, work_id)
+    if work is None:
+        raise ValueError(f"œuvre introuvable : {work_id}")
+    bible = await persist.load_bible(session, work_id)
+    if bible is None:
+        raise ValueError(f"bible introuvable pour l'œuvre {work_id} (pré-passe requis)")
+    chapter = next((c for c in work.chapters if c.index == chapter_index), None)
+    if chapter is None:
+        raise ValueError(f"chapitre {chapter_index} introuvable dans {work_id}")
+
+    alias_index = AliasIndex([(a.forme_zh, a.entity_id) for a in bible.aliases])
+    prompt_version = settings.prompts_version
+    scene_prompt = scene_mod.load_scene_prompt(settings.prompts_dir, prompt_version)
+    translate_prompt = translator_mod.load_translate_prompt(settings.prompts_dir, prompt_version)
+    judge_prompt = judge_mod.load_judge_prompt(settings.prompts_dir, prompt_version)
+    repair_prompt = repair_mod.load_repair_prompt(settings.prompts_dir, prompt_version)
+    return await _translate_chapter(
+        session, work, bible, alias_index, chapter,
+        gateway=gateway, settings=settings, prompt_version=prompt_version,
+        analyst_model=models.get("analyst").model,
+        translator_model=models.get("translator").model,
+        judge_model=models.get("judge").model,
+        scene_prompt=scene_prompt, translate_prompt=translate_prompt,
+        judge_prompt=judge_prompt, repair_prompt=repair_prompt,
+    )

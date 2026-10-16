@@ -1,0 +1,19 @@
+# Rôles LLM → modèles (versionné ; référencé par le manifeste de run)
+# Contrainte : judge doit être d'une famille de modèles différente de translator.
+version: 1
+roles:
+  extractor:
+    model: anthropic/claude-sonnet-4-5
+    fallback: openai/gpt-5
+  analyst:
+    model: anthropic/claude-sonnet-4-5
+    fallback: openai/gpt-5
+  translator:
+    model: anthropic/claude-opus-4-1
+    fallback: openai/gpt-5
+  judge:
+    model: openai/gpt-5
+    fallback: anthropic/claude-sonnet-4-5
+  council:
+    model: anthropic/claude-opus-4-1
+    fallback: openai/gpt-5
