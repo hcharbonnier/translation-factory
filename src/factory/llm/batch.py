@@ -40,6 +40,7 @@ from factory.llm.gateway import (
     log_llm_call,
     parse_content,
     parse_usage,
+    reasoning_params,
 )
 from factory.llm.roles import ModelsConfig
 
@@ -64,7 +65,9 @@ class BatchRequest:
 BatchTransport = Callable[[list[dict[str, Any]]], Awaitable[list[dict[str, Any]]]]
 
 
-def _request_line(model: str, req: BatchRequest, *, json_mode: bool) -> dict[str, Any]:
+def _request_line(
+    model: str, req: BatchRequest, *, json_mode: bool, reasoning: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """Une ligne d'entrée du JSONL du lot (`custom_id` = clé d'idempotence)."""
     body: dict[str, Any] = {
         "model": model,
@@ -75,6 +78,8 @@ def _request_line(model: str, req: BatchRequest, *, json_mode: bool) -> dict[str
         body["max_tokens"] = req.max_tokens
     if json_mode and req.schema is not None:
         body["response_format"] = {"type": "json_object"}
+    # Mêmes leviers de raisonnement que la voie synchrone (invariant 9).
+    body.update(reasoning or {})
     return {
         "custom_id": req.idempotency_key,
         "method": "POST",
@@ -146,8 +151,13 @@ class BatchClient:
         failures: dict[str, str] = {}
         if pending:
             await self.budget.check(session)
-            model = self.models.get(role).model
-            lines = [_request_line(model, req, json_mode=self.json_mode) for req in pending]
+            role_cfg = self.models.get(role)
+            model = role_cfg.model
+            reasoning = reasoning_params(role_cfg)
+            lines = [
+                _request_line(model, req, json_mode=self.json_mode, reasoning=reasoning)
+                for req in pending
+            ]
             responses = await self._dispatch(lines)
             by_id = {line.get("custom_id"): line for line in responses}
             for req in pending:

@@ -11,7 +11,7 @@ Convention : `- [ ]` à faire · `- [x]` fait · `- [~]` en cours · `- [!]` blo
 - [x] `.env.example` (secrets hors dépôt) — 15/10
 - [x] SQLite en dev (zéro config, `ensure_schema` auto) — 16/10 (`.env` → `sqlite+aiosqlite:///./factory.db`)
 - [x] `scripts/temporal.ps1` (start / stop / status / worker) — 16/10
-- [x] `models.yaml` (rôles extractor/analyst/translator/judge/council + fallback) — 15/10
+- [x] `models.yaml` (rôles extractor/analyst/translator/judge/council + fallback) — 15/10 ; gestion du raisonnement par rôle (`thinking`/`reasoning_effort` low/mid/high/xhigh, leviers par requête `reasoning_effort`/`metadata.enable_thinking`, identifiant effectif dans les clés — invariant 6) — 16/10
 - [x] `prompts/v1/` versionnés (extract.json, scene.md, translate.md, judge.md, repair.md) — 15/10
 - [x] `src/factory/config.py` (pydantic-settings) — 15/10
 - [x] Pipeline de test local (unit / contract / integration) exécuté en vert — 15/10 (59 tests ; contract : à venir avec la passerelle M2)
@@ -58,7 +58,7 @@ Convention : `- [ ]` à faire · `- [x]` fait · `- [~]` en cours · `- [!]` blo
 - [x] Calcul du `context_hash` (blocs 3–5 + version de prompt + config de rôle) — 15/10 (sur IDs/versions uniquement, invariant 1)
 - [x] `translation/scene.py` : analyse de scène (locuteurs, registre, implicites, risques) — 15/10
 - [x] `translation/translator.py` : sortie `[{id, fr}]`, raisonnement, température basse — 15/10
-- [x] `llm/gateway.py` + `llm/adapter.py` : OpenAI-compatible, cache, raisonnement, repli — 15/10 (adapter : `normalize_message` + `extract_json`)
+- [x] `llm/gateway.py` + `llm/adapter.py` : OpenAI-compatible, cache, raisonnement, repli — 15/10 (adapter : `normalize_message` + `extract_json` ; raisonnement piloté par rôle depuis models.yaml : `thinking`/`reasoning_effort`, voie synchrone et batch identiques — 16/10)
 - [x] `llm/budget.py` : plafond de budget, pause à 90 %, arrêt à 100 % — 15/10 (`status()` ; signaux Temporal en M3)
 - [x] `qa/deterministic.py` : alignement, balisage, CJK résiduel, ratio, nombres, noms, boucles, ponctuation, tu/vous — 15/10
 - [x] `qa/judge.py` : grille MQM localisée + sévérité + score de confiance (famille ≠ traducteur) — 15/10

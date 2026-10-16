@@ -83,7 +83,7 @@ async def arc_audit_activity(work_id: str) -> AuditSummary:
 async def invalidate_activity(work_id: str) -> list[int]:
     """Invalidation (M4) : recalcule le `context_hash`, marque `stale`, file de re-traduction."""
     deps = get_deps()
-    translator_model = deps.models.get("translator").model
+    translator_model = deps.models.get("translator").spec
     prompt_version = deps.settings.prompts_version
     async with session_scope(deps.sessions) as session:
         bible = await persist.load_bible(session, work_id)

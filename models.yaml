@@ -1,19 +1,50 @@
 # Rôles LLM → modèles (versionné ; référencé par le manifeste de run)
 # Contrainte : judge doit être d'une famille de modèles différente de translator.
+#
+# Gestion du raisonnement (modèles hybrides type Qwen3), par rôle :
+#   thinking: true|false                pensée activée / coupée pour les appels
+#                                       du rôle (s'applique au modèle principal
+#                                       ET au repli) ;
+#   reasoning_effort: low|mid|high|xhigh effort de raisonnement (« mid » est
+#                                       envoyé comme « medium » au backend ; les
+#                                       chat templates Qwen3 acceptent
+#                                       nativement low/medium/xhigh — « high »
+#                                       peut y être refusé, le conserver pour
+#                                       d'autres backends).
+#   - Sans ces clés : aucun paramètre envoyé (défaut du modèle).
+#   - `reasoning_effort` sans `thinking` vaut `thinking: true` ;
+#     `thinking: false` + `reasoning_effort` est refusé au chargement.
+#   - Changer `thinking`/`reasoning_effort` change l'identifiant effectif du
+#     rôle (clés d'idempotence, `context_hash`, manifeste) → les résultats du
+#     rôle sont invalidés et re-traités, comme dans un build (invariant 6).
 version: 1
 roles:
   extractor:
     model: unsloth/qwen3.8-27b
     fallback: unsloth/qwen3.8-27b
+    # Extraction structurée massive (Batch-éligible) : pensée coupée.
+    thinking: false
   analyst:
     model: unsloth/qwen3.8-27b
     fallback: unsloth/qwen3.8-27b
+    # Analyse de scène et décisions de bible : effort médian.
+    thinking: true
+    reasoning_effort: mid
   translator:
     model: unsloth/qwen3.8-27b
     fallback: unsloth/qwen3.8-27b
+    # Invariant 4 : raisonnement maximal pour la traduction.
+    thinking: true
+    reasoning_effort: xhigh
   judge:
     model: unsloth/qwen3.8-27b
     fallback: unsloth/qwen3.8-27b
+    # Grille MQM avec sortie structurée : effort médian.
+    thinking: true
+    reasoning_effort: mid
   council:
     model: unsloth/qwen3.8-27b
     fallback: unsloth/qwen3.8-27b
+    # Arbitrages rares : raisonnement maximal.
+    thinking: true
+    reasoning_effort: xhigh

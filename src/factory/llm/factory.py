@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import warnings
+from dataclasses import replace
 
 from dotenv import load_dotenv
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -18,7 +19,7 @@ from factory.llm.artifacts import ArtifactStore
 from factory.llm.batch import BatchClient
 from factory.llm.budget import Budget
 from factory.llm.gateway import LlmGateway
-from factory.llm.roles import ModelsConfig, RoleConfig, family_conflict
+from factory.llm.roles import ModelsConfig, family_conflict
 
 
 def build_gateway(
@@ -79,6 +80,11 @@ def build_gateway(
 
 
 def _override_all_roles(models: ModelsConfig, model: str) -> ModelsConfig:
-    """Remplace le modèle de tous les rôles par `model` (dev/test, un seul modèle)."""
-    roles = {name: RoleConfig(model=model, fallback=None) for name in models.roles}
+    """Remplace le modèle de tous les rôles par `model` (dev/test, un seul modèle).
+
+    Les réglages de raisonnement (`thinking`/`reasoning_effort`) sont conservés :
+    la surcharge ne porte que sur le modèle joignable, pas sur la sémantique des
+    rôles.
+    """
+    roles = {name: replace(cfg, model=model, fallback=None) for name, cfg in models.roles.items()}
     return ModelsConfig(version=models.version, roles=roles)

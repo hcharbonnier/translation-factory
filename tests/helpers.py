@@ -50,12 +50,13 @@ def build_stub_gateway(
     run_id: str | None = None,
     budget_usd: float = 1000.0,
     json_mode: bool = True,
+    models: ModelsConfig | None = None,
 ) -> LlmGateway:
     # `session` est conservé pour compatibilité : la passerelle reçoit la session
     # par appel (`complete(session=...)`), pas au constructeur.
     del session
     return LlmGateway(
-        models=default_models(),
+        models=models if models is not None else default_models(),
         artifacts=ArtifactStore(artifacts_dir),
         budget=Budget(limit_usd=budget_usd, run_id=run_id),
         base_url="http://stub",
@@ -106,9 +107,10 @@ def build_batch_client(
     run_id: str | None = None,
     budget_usd: float = 1000.0,
     json_mode: bool = True,
+    models: ModelsConfig | None = None,
 ) -> BatchClient:
     return BatchClient(
-        models=default_models(),
+        models=models if models is not None else default_models(),
         artifacts=ArtifactStore(artifacts_dir),
         budget=Budget(limit_usd=budget_usd, run_id=run_id),
         base_url="http://stub",

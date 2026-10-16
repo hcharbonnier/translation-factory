@@ -11,6 +11,7 @@ import pytest
 
 from factory.config import Settings
 from factory.llm.factory import _override_all_roles, build_gateway
+from factory.llm.roles import ModelsConfig, RoleConfig
 from tests.helpers import default_models
 
 
@@ -29,6 +30,25 @@ def test_override_all_roles() -> None:
     assert all(rc.model == "unsloth/qwen3.8-27b" for rc in m.roles.values())
     assert all(rc.fallback is None for rc in m.roles.values())
     assert m.version == default_models().version
+
+
+def test_override_all_roles_preserves_reasoning() -> None:
+    """La surcharge dev/test ne porte que sur le modèle joignable : les réglages
+    de raisonnement (`thinking`/`reasoning_effort`) de chaque rôle sont conservés."""
+    models = ModelsConfig(
+        version=1,
+        roles={
+            "translator": RoleConfig(
+                model="m/t", fallback="m/f", thinking=True, reasoning_effort="xhigh"
+            ),
+            "extractor": RoleConfig(model="m/e", thinking=False),
+        },
+    )
+    m = _override_all_roles(models, "unsloth/qwen3.8-27b")
+    t = m.get("translator")
+    assert t.model == "unsloth/qwen3.8-27b" and t.fallback is None
+    assert t.thinking is True and t.reasoning_effort == "xhigh"
+    assert m.get("extractor").thinking is False
 
 
 def test_build_gateway_dev_model_overrides_roles(no_dotenv: None, monkeypatch: pytest.MonkeyPatch) -> None:

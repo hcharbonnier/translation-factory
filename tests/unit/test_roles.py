@@ -1,8 +1,8 @@
-"""Tests du chargement des rôles LLM (models.yaml)."""
+"""Tests du chargement des rôles LLM (models.yaml) et de la gestion du raisonnement."""
 
 import pytest
 
-from factory.llm.roles import RoleConfigError, family_conflict, load_models
+from factory.llm.roles import REASONING_EFFORTS, RoleConfig, RoleConfigError, family_conflict, load_models
 
 
 def test_load_valid_models(tmp_path) -> None:
@@ -22,6 +22,115 @@ def test_load_valid_models(tmp_path) -> None:
     assert cfg.get("translator").model == "anthropic/claude-opus-4-1"
     assert cfg.get("translator").fallback == "openai/gpt-5"
     assert cfg.get("judge").fallback is None
+
+
+def test_load_reasoning_fields(tmp_path) -> None:
+    p = tmp_path / "models.yaml"
+    p.write_text(
+        "roles:\n"
+        "  translator:\n"
+        "    model: unsloth/qwen3.8-27b\n"
+        "    thinking: true\n"
+        "    reasoning_effort: mid\n"
+        "  extractor:\n"
+        "    model: unsloth/qwen3.8-27b\n"
+        "    thinking: false\n"
+        "  council:\n"
+        "    model: unsloth/qwen3.8-27b\n",
+        encoding="utf-8",
+    )
+    cfg = load_models(p)
+    assert cfg.get("translator").thinking is True
+    assert cfg.get("translator").reasoning_effort == "mid"
+    assert cfg.get("extractor").thinking is False
+    assert cfg.get("extractor").reasoning_effort is None
+    assert cfg.get("council").thinking is None
+    assert cfg.get("council").reasoning_effort is None
+
+
+def test_effort_implies_thinking(tmp_path) -> None:
+    """`reasoning_effort` posé sans `thinking` active la pensée (aucune contradiction)."""
+    p = tmp_path / "models.yaml"
+    p.write_text(
+        "roles:\n"
+        "  translator:\n"
+        "    model: m/x\n"
+        "    reasoning_effort: xhigh\n",
+        encoding="utf-8",
+    )
+    rc = load_models(p).get("translator")
+    assert rc.thinking is None
+    assert rc.spec == "m/x|thinking:on|effort:xhigh"
+
+
+def test_invalid_effort_rejected(tmp_path) -> None:
+    p = tmp_path / "models.yaml"
+    p.write_text(
+        "roles:\n"
+        "  translator:\n"
+        "    model: m/x\n"
+        "    thinking: true\n"
+        "    reasoning_effort: extreme\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(RoleConfigError, match="reasoning_effort"):
+        load_models(p)
+
+
+def test_old_level_key_rejected(tmp_path) -> None:
+    """L'ancienne clé `level` est refusée explicitement (renommée, pas ignorée)."""
+    p = tmp_path / "models.yaml"
+    p.write_text(
+        "roles:\n"
+        "  translator:\n"
+        "    model: m/x\n"
+        "    thinking: true\n"
+        "    level: mid\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(RoleConfigError, match="renommée"):
+        load_models(p)
+
+
+def test_thinking_false_with_effort_rejected(tmp_path) -> None:
+    p = tmp_path / "models.yaml"
+    p.write_text(
+        "roles:\n"
+        "  translator:\n"
+        "    model: m/x\n"
+        "    thinking: false\n"
+        "    reasoning_effort: low\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(RoleConfigError, match="thinking"):
+        load_models(p)
+
+
+def test_thinking_must_be_bool(tmp_path) -> None:
+    p = tmp_path / "models.yaml"
+    p.write_text(
+        "roles:\n"
+        "  translator:\n"
+        "    model: m/x\n"
+        "    thinking: peut-etre\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(RoleConfigError, match="booléen"):
+        load_models(p)
+
+
+def test_spec_embeds_reasoning() -> None:
+    """Invariant 6 : l'identifiant effectif (clés d'idempotence, provenance)
+    change avec les réglages de raisonnement — sans réglage il vaut `model`."""
+    assert RoleConfig(model="m/x").spec == "m/x"
+    assert RoleConfig(model="m/x", thinking=False).spec == "m/x|thinking:off"
+    assert RoleConfig(model="m/x", thinking=True).spec == "m/x|thinking:on"
+    eff = RoleConfig(model="m/x", thinking=True, reasoning_effort="high")
+    assert eff.spec == "m/x|thinking:on|effort:high"
+    specs = {
+        RoleConfig(model="m/x", thinking=True, reasoning_effort=e).spec for e in REASONING_EFFORTS
+    }
+    assert len(specs) == len(REASONING_EFFORTS)
 
 
 def test_judge_same_family_not_rejected(tmp_path) -> None:

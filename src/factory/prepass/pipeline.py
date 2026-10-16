@@ -59,10 +59,13 @@ async def run_prepass(
     concurrency: int = 4,
 ) -> PrepassResult:
     prompt_version = settings.prompts_version
-    extractor_model = models.get("extractor").model
-    analyst_model = models.get("analyst").model
-    judge_model = models.get("judge").model
-    council_model = models.get("council").model
+    # Identifiants effectifs (modèle + raisonnement) : entrent dans les clés
+    # d'idempotence — changer `thinking`/`reasoning_effort` re-traite le rôle
+    # (invariant 6).
+    extractor_model = models.get("extractor").spec
+    analyst_model = models.get("analyst").spec
+    judge_model = models.get("judge").spec
+    council_model = models.get("council").spec
     run_id = _run_id(work)
 
     # 1. Map : extraction structurée par chapitre (parallélisée, ou par lot si batch).
@@ -145,7 +148,15 @@ async def _freeze(
     bible_version = 1
     existing = await session.get(Run, run_id)
     manifest_fields = dict(
-        models={role: cfg.model for role, cfg in models.roles.items()},
+        models={
+            role: {
+                "model": cfg.model,
+                "fallback": cfg.fallback,
+                "thinking": cfg.thinking,
+                "reasoning_effort": cfg.reasoning_effort,
+            }
+            for role, cfg in models.roles.items()
+        },
         prompts_version=settings.prompts_version,
         bible_version=bible_version,
         config={

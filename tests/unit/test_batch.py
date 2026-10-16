@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from factory.db.orm import LlmCall
 from factory.llm.artifacts import ArtifactStore
 from factory.llm.batch import BatchRequest
+from factory.llm.roles import ModelsConfig, RoleConfig
 from tests.helpers import build_batch_client, make_batch_transport, ok_batch_line
 
 
@@ -205,6 +206,39 @@ async def test_batch_json_mode_off_omits_response_format(session: AsyncSession, 
         requests=[BatchRequest(idempotency_key="k1", messages=_messages(), schema=A)],
     )
     assert "response_format" not in captured[0]["body"]
+
+
+async def test_batch_reasoning_in_body(session: AsyncSession, tmp_path: Path) -> None:
+    """Mêmes leviers de raisonnement que la voie synchrone (invariant 9)."""
+    captured: list[dict] = []
+
+    def handler(line: dict) -> dict:
+        captured.append(line)
+        return ok_batch_line(line["custom_id"], '{"a": 1}')
+
+    models = ModelsConfig(
+        version=1,
+        roles={
+            "extractor": RoleConfig(model="m/extractor", thinking=False),
+            "translator": RoleConfig(model="m/translator", thinking=True, reasoning_effort="mid"),
+        },
+    )
+    client = build_batch_client(tmp_path, make_batch_transport(handler), models=models)
+    await client.run(
+        session=session,
+        role="extractor",
+        requests=[BatchRequest(idempotency_key="k1", messages=_messages(), schema=A)],
+    )
+    await client.run(
+        session=session,
+        role="translator",
+        requests=[BatchRequest(idempotency_key="k2", messages=_messages(), schema=A)],
+    )
+    body_off = captured[0]["body"]
+    body_on = captured[1]["body"]
+    assert body_off["reasoning_effort"] == "none" and "metadata" not in body_off
+    assert body_on["reasoning_effort"] == "medium"
+    assert body_on["metadata"] == {"enable_thinking": "true"}
 
 
 async def test_batch_schema_mismatch_is_failure(session: AsyncSession, tmp_path: Path) -> None:

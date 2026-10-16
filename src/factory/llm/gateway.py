@@ -29,7 +29,7 @@ from factory.db.orm import LlmCall
 from factory.llm.adapter import extract_json, normalize_message
 from factory.llm.artifacts import ArtifactStore
 from factory.llm.budget import Budget
-from factory.llm.roles import ModelsConfig
+from factory.llm.roles import ModelsConfig, RoleConfig
 from factory.llm.structured import build_tool
 
 if TYPE_CHECKING:
@@ -76,6 +76,31 @@ def _tool_for(schema: type[BaseModel], role: str) -> dict[str, Any]:
 def idempotency_key(*parts: str) -> str:
     """Clé d'idempotence stable calculée sur des IDs et versions (jamais de texte brut)."""
     return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()
+
+
+# « mid » est le libellé de models.yaml normalisé vers la valeur du chat template.
+_WIRE_EFFORTS = {"low": "low", "mid": "medium", "high": "high", "xhigh": "xhigh"}
+
+
+def reasoning_params(role: RoleConfig) -> dict[str, Any]:
+    """Paramètres de requête OpenAI-compatible gérant le raisonnement du rôle.
+
+    Leviers par requête (chat completions) : `thinking: false` →
+    `reasoning_effort: "none"` (pensée coupée pour cette requête) ; `thinking: true`
+    → `metadata.enable_thinking` explicite, plus `reasoning_effort` si
+    `reasoning_effort` est posé (normalisé « mid » → `medium` ; « xhigh » passe tel
+    quel — valeur native des chat templates Qwen3). Un backend qui ne connaît pas
+    ces champs les ignore ; un rôle sans réglage n'envoie aucun paramètre
+    (comportement inchangé).
+    """
+    if role.thinking is None and role.reasoning_effort is None:
+        return {}
+    if role.thinking is False:
+        return {"reasoning_effort": "none"}
+    params: dict[str, Any] = {"metadata": {"enable_thinking": "true"}}
+    if role.reasoning_effort is not None:
+        params["reasoning_effort"] = _WIRE_EFFORTS[role.reasoning_effort]
+    return params
 
 
 def estimate_cost(model: str, usage: Usage, *, batch: bool = False) -> float:
@@ -287,6 +312,8 @@ class LlmGateway:
         models_to_try = [role_cfg.model]
         if role_cfg.fallback:
             models_to_try.append(role_cfg.fallback)
+        # Raisonnement porté par le rôle (s'applique au modèle principal et au repli).
+        reasoning = reasoning_params(role_cfg)
 
         last_error: Exception | None = None
         # Sortie structurée : un schéma implique le function calling (tools), qui contraint
@@ -296,7 +323,8 @@ class LlmGateway:
             for _attempt in range(max_attempts):
                 try:
                     content, usage, latency_ms = await self._call_model(
-                        model, messages, tool=tool, temperature=temperature, max_tokens=max_tokens
+                        model, messages, tool=tool, temperature=temperature, max_tokens=max_tokens,
+                        reasoning=reasoning,
                     )
                     parsed = parse_content(content, schema)
                     cost = estimate_cost(model, usage)
@@ -328,6 +356,7 @@ class LlmGateway:
         tool: dict[str, Any] | None,
         temperature: float,
         max_tokens: int | None,
+        reasoning: dict[str, Any] | None = None,
     ) -> tuple[str, Usage, int]:
         body: dict[str, Any] = {"model": model, "messages": messages, "temperature": temperature}
         if max_tokens is not None:
@@ -343,6 +372,8 @@ class LlmGateway:
         elif self.json_mode:
             # Chemin texte sans schéma : JSON libre si le mode est actif.
             body["response_format"] = {"type": "json_object"}
+        # Gestion du raisonnement du rôle (thinking/level) : leviers par requête.
+        body.update(reasoning or {})
 
         if self._transport is not None:
             return await self._transport(model, body)

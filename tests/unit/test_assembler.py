@@ -116,6 +116,25 @@ def test_context_hash_deterministic() -> None:
     assert len(h1) == 64
 
 
+def test_context_hash_changes_with_translator_reasoning() -> None:
+    """Invariant 6 : l'identifiant effectif du rôle (modèle + raisonnement) entre
+    dans `context_hash` — changer `thinking`/`reasoning_effort` invalide et
+    re-traduit."""
+    kwargs = dict(
+        bible=_bible(),
+        alias_index=_index(),
+        arc=None,
+        arc_summary=None,
+        continuity=Continuity(),
+        translator_model="m/translator",
+        prompt_version="v1",
+    )
+    h1 = assemble_context(window=_window("林黛玉。"), **kwargs).context_hash
+    kwargs["translator_model"] = "m/translator|thinking:on|effort:xhigh"
+    h2 = assemble_context(window=_window("林黛玉。"), **kwargs).context_hash
+    assert h1 != h2
+
+
 def test_context_hash_changes_with_window() -> None:
     kwargs = dict(
         bible=_bible(),

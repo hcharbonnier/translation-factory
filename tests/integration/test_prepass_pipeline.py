@@ -127,6 +127,11 @@ async def test_prepass_full_pipeline(file_engine, tmp_path: Path) -> None:
         assert runs[0].status == "frozen"
         assert runs[0].bible_version == 1
         assert runs[0].models["judge"] != runs[0].models["translator"]
+        # Manifeste de run : la config par rôle (modèle, fallback, raisonnement)
+        # est conservée en entier — provenance complète (invariant 9).
+        manifest = runs[0].models["translator"]
+        assert manifest["model"] == "anthropic/claude-opus-4-1"
+        assert {"fallback", "thinking", "reasoning_effort"} <= set(manifest)
 
 
 async def test_prepass_is_idempotent(file_engine, tmp_path: Path) -> None:

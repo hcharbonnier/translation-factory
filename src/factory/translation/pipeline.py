@@ -475,9 +475,12 @@ async def run_translation(
         work.source_language,
         work.target_language,
     )
-    analyst_model = models.get("analyst").model
-    translator_model = models.get("translator").model
-    judge_model = models.get("judge").model
+    # Identifiants effectifs (modèle + raisonnement) : entrent dans `context_hash`
+    # et les clés d'idempotence — changer `thinking`/`reasoning_effort` re-traduit
+    # (invariant 6).
+    analyst_model = models.get("analyst").spec
+    translator_model = models.get("translator").spec
+    judge_model = models.get("judge").spec
 
     result = TranslationResult(work_id=work.id)
     for chapter in sorted(work.chapters, key=lambda c: c.index):
@@ -532,9 +535,9 @@ async def translate_chapter(
     return await _translate_chapter(
         session, work, bible, alias_index, chapter,
         gateway=gateway, settings=settings, prompt_version=prompt_version,
-        analyst_model=models.get("analyst").model,
-        translator_model=models.get("translator").model,
-        judge_model=models.get("judge").model,
+        analyst_model=models.get("analyst").spec,
+        translator_model=models.get("translator").spec,
+        judge_model=models.get("judge").spec,
         scene_prompt=scene_prompt, translate_prompt=translate_prompt,
         judge_prompt=judge_prompt, repair_prompt=repair_prompt,
     )

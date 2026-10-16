@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from factory.db.orm import LlmCall
 from factory.llm.budget import BudgetExceeded
 from factory.llm.gateway import LlmResponseError
+from factory.llm.roles import ModelsConfig, RoleConfig
 from tests.helpers import build_stub_gateway, make_transport, never_called
 
 
@@ -163,3 +164,57 @@ async def test_structured_output_ignores_json_mode(session: AsyncSession, tmp_pa
     )
     assert "response_format" not in bodies[0]
     assert "tools" in bodies[0]
+
+
+async def test_reasoning_sent_per_role(session: AsyncSession, tmp_path: Path) -> None:
+    """Gestion du raisonnement : les leviers par requête suivent la config du rôle."""
+    bodies: list[dict] = []
+
+    def handler(model: str, body: dict) -> str:
+        bodies.append(body)
+        return '{"a": 1}'
+
+    models = ModelsConfig(
+        version=1,
+        roles={
+            "extractor": RoleConfig(model="m/extractor", thinking=False),
+            "translator": RoleConfig(model="m/translator", thinking=True, reasoning_effort="mid"),
+            "council": RoleConfig(
+                model="m/council", fallback="m/other", thinking=True, reasoning_effort="xhigh"
+            ),
+            "analyst": RoleConfig(model="m/analyst"),
+        },
+    )
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path, models=models)
+    for i, role in enumerate(("extractor", "translator", "council", "analyst")):
+        await gateway.complete(
+            session=session, role=role, messages=_messages(), schema=A, idempotency_key=f"k{i}"
+        )
+    off, on_medium, on_xhigh, unset = bodies[0], bodies[1], bodies[2], bodies[3]
+    assert off.get("reasoning_effort") == "none" and "metadata" not in off
+    assert on_medium.get("reasoning_effort") == "medium"
+    assert on_medium.get("metadata") == {"enable_thinking": "true"}
+    assert on_xhigh.get("reasoning_effort") == "xhigh"
+    assert on_xhigh.get("metadata") == {"enable_thinking": "true"}
+    assert "reasoning_effort" not in unset and "metadata" not in unset
+
+
+async def test_reasoning_applies_to_fallback_model(session: AsyncSession, tmp_path: Path) -> None:
+    """Le raisonnement est porté par le rôle : il s'applique aussi au repli."""
+
+    def handler(model: str, body: dict) -> str:
+        if model == "m/primary":
+            raise LlmResponseError("boom")
+        assert model == "m/fallback"
+        assert body["reasoning_effort"] == "none", "le repli garde les leviers du rôle"
+        return '{"a": 1}'
+
+    models = ModelsConfig(
+        version=1,
+        roles={"translator": RoleConfig(model="m/primary", fallback="m/fallback", thinking=False)},
+    )
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path, models=models)
+    r, _ = await gateway.complete(
+        session=session, role="translator", messages=_messages(), schema=A, idempotency_key="k1"
+    )
+    assert r.a == 1

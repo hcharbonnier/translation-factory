@@ -1,4 +1,11 @@
-"""Chargement de `models.yaml` : rôles → modèle + fallback.
+"""Chargement de `models.yaml` : rôles → modèle + fallback + raisonnement.
+
+Gestion du raisonnement (modèles hybrides type Qwen3), par rôle :
+- `thinking: true|false` — pensée activée / coupée pour les appels du rôle
+  (s'applique au modèle principal ET au repli) ;
+- `reasoning_effort: low | mid | high | xhigh` — effort de raisonnement ; posé
+  sans `thinking`, il vaut `thinking: true` ; `thinking: false` +
+  `reasoning_effort` est refusé au chargement.
 
 Contrainte d'invariant (non bloquante) : le rôle `judge` devrait être d'une
 famille de modèles différente du rôle `translator` (biais d'auto-préférence).
@@ -11,8 +18,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import yaml
+
+REASONING_EFFORTS: tuple[str, ...] = ("low", "mid", "high", "xhigh")
 
 
 class RoleConfigError(ValueError):
@@ -23,6 +33,24 @@ class RoleConfigError(ValueError):
 class RoleConfig:
     model: str
     fallback: str | None = None
+    thinking: bool | None = None
+    reasoning_effort: str | None = None
+
+    @property
+    def spec(self) -> str:
+        """Identifiant effectif du rôle : modèle + réglages de raisonnement.
+
+        Pour les clés d'idempotence et la provenance (invariant 6) : changer
+        `thinking`/`reasoning_effort` change l'identifiant → les segments déjà
+        traités par le rôle sont invalidés et re-traités, comme dans un build.
+        Sans réglage de raisonnement : identique à `model` (rétro-compatibilité).
+        """
+        if self.thinking is None and self.reasoning_effort is None:
+            return self.model
+        parts = [self.model, f"thinking:{'off' if self.thinking is False else 'on'}"]
+        if self.reasoning_effort is not None:
+            parts.append(f"effort:{self.reasoning_effort}")
+        return "|".join(parts)
 
 
 @dataclass(frozen=True)
@@ -67,11 +95,31 @@ def load_models(path: str | Path) -> ModelsConfig:
     if not isinstance(data, dict) or "roles" not in data:
         raise RoleConfigError(f"{path} : clé `roles` manquante")
     roles: dict[str, RoleConfig] = {}
-    for name, spec in data["roles"].items():
-        if not isinstance(spec, dict) or "model" not in spec:
+    for name, raw in data["roles"].items():
+        if not isinstance(raw, dict) or "model" not in raw:
             raise RoleConfigError(f"rôle `{name}` : `model` manquant")
-        roles[str(name)] = RoleConfig(
-            model=str(spec["model"]),
-            fallback=spec.get("fallback"),
-        )
+        roles[str(name)] = _load_role(str(name), raw)
     return ModelsConfig(version=int(data.get("version", 1)), roles=roles)
+
+
+def _load_role(name: str, raw: dict[Any, Any]) -> RoleConfig:
+    if "level" in raw:
+        raise RoleConfigError(f"rôle `{name}` : la clé `level` a été renommée `reasoning_effort`")
+    thinking = raw.get("thinking")
+    if thinking is not None and not isinstance(thinking, bool):
+        raise RoleConfigError(f"rôle `{name}` : `thinking` doit être un booléen (true/false)")
+    effort = raw.get("reasoning_effort")
+    if effort is not None:
+        if not isinstance(effort, str) or effort not in REASONING_EFFORTS:
+            raise RoleConfigError(
+                f"rôle `{name}` : `reasoning_effort` invalide : {effort!r} "
+                f"(attendu : {', '.join(REASONING_EFFORTS)})"
+            )
+        if thinking is False:
+            raise RoleConfigError(f"rôle `{name}` : `reasoning_effort` requiert `thinking: true`")
+    return RoleConfig(
+        model=str(raw["model"]),
+        fallback=raw.get("fallback"),
+        thinking=thinking,
+        reasoning_effort=effort,
+    )

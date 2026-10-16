@@ -21,6 +21,7 @@ from factory.evaluation import bench as bench_mod
 from factory.ingestion import pipeline
 from factory.llm.factory import build_gateway
 from factory.llm.roles import load_models
+from factory.models.ir import Work
 from factory.prepass import pipeline as prepass_pipeline
 from factory.translation import pipeline as translation_pipeline
 
@@ -95,8 +96,17 @@ def cost() -> None:
 def prepass(
     work_id: Annotated[str, typer.Argument(help="ID de l'œuvre à pré-passer")],
     concurrency: Annotated[int, typer.Option(help="Concurrence du map")] = 4,
+    chapters: Annotated[
+        int | None,
+        typer.Option(help="Limiter le pré-passe aux N premiers chapitres (pilote ; défaut : tous)"),
+    ] = None,
 ) -> None:
-    """Pré-passe (M1) : map → reduce → nomenclature → style → revue → gel bible v0."""
+    """Pré-passe (M1) : map → reduce → nomenclature → style → revue → gel bible v0.
+
+    `--chapters N` restreint la bible aux N premiers chapitres (pilote) : le map, la
+    résolution d'entités et la nomenclature ne couvrent que ce bloc, la bible gelée
+    ne contient que les termes de ces chapitres.
+    """
 
     async def run() -> None:
         settings = get_settings()
@@ -110,6 +120,20 @@ def prepass(
                 if work is None:
                     typer.echo(f"œuvre introuvable : {work_id}")
                     raise typer.Exit(code=1)
+                if chapters is not None and chapters > 0:
+                    sampled = sorted(work.chapters, key=lambda c: c.index)[:chapters]
+                    work = Work(
+                        id=work.id,
+                        title=work.title,
+                        author=work.author,
+                        source_language=work.source_language,
+                        target_language=work.target_language,
+                        source_file=work.source_file,
+                        source_sha256=work.source_sha256,
+                        chapters=sampled,
+                        arcs=work.arcs,
+                    )
+                    typer.echo(f"pré-passe restreint : {len(sampled)} chapitres (pilote)")
                 gateway = build_gateway(
                     settings, models, sessions, run_id=f"prepass-{work_id}"
                 )
@@ -284,7 +308,7 @@ def audit(
                 if invalidate:
                     from factory.audit.invalidation import invalidate_stale
 
-                    translator_model = models.get("translator").model
+                    translator_model = models.get("translator").spec
                     prompt_version = settings.prompts_version
                     stale = await invalidate_stale(
                         session, work_id, bible, alias_index, translator_model, prompt_version
