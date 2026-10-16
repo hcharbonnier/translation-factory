@@ -16,6 +16,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db.orm import TermDecision
+from factory.languages import get_profile
 from factory.llm.gateway import LlmGateway, idempotency_key
 from factory.models.ir import Work
 from factory.models.prepass import CouncilDecision, ReviewResult, ReviewVerdict
@@ -24,31 +25,47 @@ from factory.prepass.reduce import entity_id
 
 TOP_N = 200
 
-JUDGE_SYSTEM_PROMPT = (
-    "Tu es un relecteur indépendant (famille de modèles différente du traducteur) d'une "
-    "bible de terminologie pour un web-novel chinois traduit en français. Pour chaque "
-    "décision, indique si tu es d'accord ; sinon propose une traduction française meilleure "
-    "et justifie. Signale aussi les collisions (plusieurs entités avec la même traduction). "
-    "Réponds UNIQUEMENT en JSON conforme au schéma."
-)
 
-COUNCIL_SYSTEM_PROMPT = (
-    "Tu es un conseil de traduction. Un désaccord oppose la nomenclature et le relecteur sur "
-    "une traduction de terme. Tranche de manière définitive et justifie. Réponds UNIQUEMENT "
-    "en JSON conforme au schéma."
-)
+def _judge_system_prompt(source_language: str = "zh-s", target_language: str = "fr") -> str:
+    profile = get_profile(source_language)
+    src = profile.name
+    tgt = get_profile(target_language).name
+    hepburn_note = ""
+    if profile.nomenclature == "hepburn":
+        hepburn_note = (
+            " Les formes cibles sont des romanisations Hepburn automatiques : vérifie en "
+            "particulier la lecture des noms propres (lectures arbitraires fréquentes en "
+            "japonais) et corrige celles qui sont manifestement erronées."
+        )
+    return (
+        f"Tu es un relecteur indépendant (famille de modèles différente du traducteur) d'une "
+        f"bible de terminologie pour une œuvre en {src} traduite en {tgt}. Pour chaque "
+        f"décision, indique si tu es d'accord ; sinon propose une forme cible meilleure et "
+        "justifie. Signale aussi les collisions (plusieurs entités avec la même forme cible)."
+        f"{hepburn_note} Réponds UNIQUEMENT en JSON conforme au schéma."
+    )
+
+
+def _council_system_prompt(source_language: str = "zh-s", target_language: str = "fr") -> str:
+    src = get_profile(source_language).name
+    tgt = get_profile(target_language).name
+    return (
+        f"Tu es un conseil de traduction. Un désaccord oppose la nomenclature et le relecteur "
+        f"sur la forme cible d'un terme (œuvre en {src}, cible {tgt}). Tranche de manière "
+        "définitive et justifie. Réponds UNIQUEMENT en JSON conforme au schéma."
+    )
 
 
 @dataclass(frozen=True)
 class Collision:
-    traduction_fr: str
+    target_form: str
     entity_ids: list[str]
 
 
 @dataclass(frozen=True)
 class Correction:
     entity_id: str
-    traduction_fr: str
+    target_form: str
     justification: str
     auteur: str
 
@@ -63,10 +80,10 @@ class ReviewOutcome:
 def detect_collisions(work_id: str, decisions: list[NomenclatureDecision]) -> list[Collision]:
     by_fr: dict[str, list[str]] = {}
     for d in decisions:
-        eid = entity_id(work_id, d.entity.canonical_zh)
-        by_fr.setdefault(d.traduction_fr, []).append(eid)
+        eid = entity_id(work_id, d.entity.canonical_form)
+        by_fr.setdefault(d.target_form, []).append(eid)
     return [
-        Collision(traduction_fr=fr, entity_ids=sorted(eids))
+        Collision(target_form=fr, entity_ids=sorted(eids))
         for fr, eids in sorted(by_fr.items())
         if len(eids) > 1
     ]
@@ -75,10 +92,10 @@ def detect_collisions(work_id: str, decisions: list[NomenclatureDecision]) -> li
 def _decisions_payload(work_id: str, decisions: list[NomenclatureDecision]) -> list[dict[str, str]]:
     return [
         {
-            "entity_id": entity_id(work_id, d.entity.canonical_zh),
-            "canonical_zh": d.entity.canonical_zh,
+            "entity_id": entity_id(work_id, d.entity.canonical_form),
+            "canonical_form": d.entity.canonical_form,
             "type": d.entity.type.value,
-            "traduction_fr": d.traduction_fr,
+            "target_form": d.target_form,
             "justification": d.justification,
         }
         for d in decisions
@@ -107,13 +124,13 @@ async def review_decisions(
 
     corrections: list[Correction] = []
     for verdict in result.verdicts:
-        if verdict.agree or not verdict.proposed_traduction_fr:
+        if verdict.agree or not verdict.proposed_target_form:
             continue
         final = await _council(gateway, session, work, verdict, prompt_version, council_model)
         corrections.append(
             Correction(
                 entity_id=verdict.entity_id,
-                traduction_fr=final.traduction_fr,
+                target_form=final.target_form,
                 justification=final.justification or verdict.reason or "tranché par le conseil",
                 auteur="council",
             )
@@ -122,11 +139,11 @@ async def review_decisions(
     await persist_corrections(session, work, corrections)
 
     # Collisions résiduelles après corrections (les entités corrigées changent de traduction).
-    corrected = {c.entity_id: c.traduction_fr for c in corrections}
+    corrected = {c.entity_id: c.target_form for c in corrections}
     effective = [
         NomenclatureDecision(
             entity=d.entity,
-            traduction_fr=corrected.get(entity_id(work.id, d.entity.canonical_zh), d.traduction_fr),
+            target_form=corrected.get(entity_id(work.id, d.entity.canonical_form), d.target_form),
             strategie=d.strategie,
             justification=d.justification,
         )
@@ -149,7 +166,7 @@ async def _judge(
 ) -> ReviewResult:
     payload = _decisions_payload(work.id, decisions)
     user = (
-        f"Collisions détectées : {json.dumps([c.traduction_fr for c in collisions], ensure_ascii=False)}\n"
+        f"Collisions détectées : {json.dumps([c.target_form for c in collisions], ensure_ascii=False)}\n"
         f"Décisions à relire :\n{json.dumps(payload, ensure_ascii=False)}\n\n"
         f"Schéma JSON attendu :\n{json.dumps(ReviewResult.model_json_schema(), ensure_ascii=False)}"
     )
@@ -160,7 +177,10 @@ async def _judge(
         session=session,
         role="judge",
         messages=[
-            {"role": "system", "content": JUDGE_SYSTEM_PROMPT},
+            {
+                "role": "system",
+                "content": _judge_system_prompt(work.source_language, work.target_language),
+            },
             {"role": "user", "content": user},
         ],
         schema=ReviewResult,
@@ -181,7 +201,7 @@ async def _council(
 ) -> CouncilDecision:
     user = (
         f"Entité : {verdict.entity_id}\n"
-        f"Proposition du relecteur : {verdict.proposed_traduction_fr}\n"
+        f"Proposition du relecteur : {verdict.proposed_target_form}\n"
         f"Motif : {verdict.reason}\n\n"
         f"Schéma JSON attendu :\n{json.dumps(CouncilDecision.model_json_schema(), ensure_ascii=False)}"
     )
@@ -190,7 +210,10 @@ async def _council(
         session=session,
         role="council",
         messages=[
-            {"role": "system", "content": COUNCIL_SYSTEM_PROMPT},
+            {
+                "role": "system",
+                "content": _council_system_prompt(work.source_language, work.target_language),
+            },
             {"role": "user", "content": user},
         ],
         schema=CouncilDecision,
@@ -212,7 +235,7 @@ async def persist_corrections(
                     select(TermDecision).where(
                         TermDecision.entity_id == c.entity_id,
                         TermDecision.auteur == c.auteur,
-                        TermDecision.traduction_fr == c.traduction_fr,
+                        TermDecision.target_form == c.target_form,
                     )
                 )
             )
@@ -229,7 +252,7 @@ async def persist_corrections(
         session.add(
             TermDecision(
                 entity_id=c.entity_id,
-                traduction_fr=c.traduction_fr,
+                target_form=c.target_form,
                 justification=c.justification,
                 version=(max_version or 0) + 1,
                 auteur=c.auteur,

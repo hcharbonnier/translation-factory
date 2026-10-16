@@ -1,4 +1,4 @@
-"""Tests du normaliseur : NFC, OpenCC, ponctuation pleine largeur, idempotence."""
+"""Tests du normaliseur : NFC, OpenCC, ponctuation pleine largeur, idempotence, profils."""
 
 from factory.ingestion.normalizer import detect_language, normalize
 
@@ -48,3 +48,26 @@ def test_detect_language_simplified() -> None:
 
 def test_detect_language_traditional() -> None:
     assert detect_language("他走進了房間，看了看四周。") == "zh-t"
+
+
+def test_space_aware_english_preserves_spaces() -> None:
+    result = normalize("Word   1\nWord 2", language="en")
+    assert "Word   1" in result
+    assert "Word 2" in result
+
+
+def test_non_space_aware_chinese_reduces_spaces() -> None:
+    result = normalize("你好   世界", language="zh-s")
+    assert result == "你好 世界"
+
+
+def test_detect_language_english() -> None:
+    assert detect_language("He walked into the room. It was very dark and cold.") == "en"
+
+
+def test_detect_language_french() -> None:
+    assert detect_language("Il est entré dans la pièce. C'était très sombre et froid.") == "fr"
+
+
+def test_detect_language_cyrillic_fallback() -> None:
+    assert detect_language("Он вошёл в комнату. Было очень темно и холодно.") == "other"

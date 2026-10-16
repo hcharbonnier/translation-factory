@@ -1,9 +1,9 @@
 """QA déterministe (invariant 5, étage 1) : contrôles objectifs, sans LLM.
 
 Chaque contrôle retourne un `DeterministicCheck` (nom, passé, détails). Les contrôles
-sont purs et testables unitairement. Couvrent : alignement, balisage inline, CJK
-résiduel, ratio de longueur, nombres, noms de bible, boucles, ponctuation des
-dialogues, tu/vous.
+sont purs et testables unitairement. Couvrent : alignement, balisage inline, résiduel
+de script source, ratio de longueur (par paire), nombres, noms de bible, boucles,
+ponctuation des dialogues, vouvoiement (par profil cible).
 """
 
 from __future__ import annotations
@@ -13,23 +13,29 @@ from collections import Counter
 
 from factory.context.alias_index import AliasIndex
 from factory.context.assembler import Window
+from factory.languages import get_profile
 from factory.models.bible import Bible
 from factory.models.qa import DeterministicCheck
 
 # Types de segments traduits (author_note est conservé tel quel, non traduit).
 TRANSLATED_TYPES = {"dialogue", "narration", "poem", "system"}
 
-# Bornes du ratio longueur fr/zh par type (ni résumé, ni inflation). Le français est
-# plus verbeux que le chinois ; les segments courts ont un ratio élevé (surcoût fixe).
-RATIO_BOUNDS: dict[str, tuple[float, float]] = {
+# Bornes du ratio longueur par paire (source, cible) et par type.
+# Le français est plus verbeux que le chinois ; les segments courts ont un ratio élevé.
+# Les paires non calibrées utilisent `_DEFAULT_RATIO`.
+_ZH_FR_RATIOS: dict[str, tuple[float, float]] = {
     "dialogue": (0.4, 4.0),
     "narration": (0.5, 4.0),
     "poem": (0.3, 5.0),
     "system": (0.4, 4.0),
     "author_note": (0.0, 10.0),
 }
+RATIO_BOUNDS: dict[tuple[str, str], dict[str, tuple[float, float]]] = {
+    ("zh-s", "fr"): _ZH_FR_RATIOS,
+    ("zh-t", "fr"): _ZH_FR_RATIOS,
+}
+_DEFAULT_RATIO: tuple[float, float] = (0.5, 3.0)
 
-CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 NUMBER_RE = re.compile(r"\d+")
 INLINE_TAG_RE = re.compile(r"</?(?:i|b)>|<br/>")
 
@@ -65,28 +71,44 @@ def check_inline_tags(window: Window, translations: dict[str, str]) -> Determini
     return _check("inline_tags", True)
 
 
-def check_cjk_residual(window: Window, translations: dict[str, str]) -> DeterministicCheck:
-    """Aucun caractère chinois résiduel dans la traduction (hors author_note)."""
+def check_cjk_residual(
+    window: Window, translations: dict[str, str], source_language: str = "zh-s"
+) -> DeterministicCheck:
+    """Aucun caractère du script source résiduel dans la traduction (hors author_note)."""
+    profile = get_profile(source_language)
+    residual_re = profile.residual_re
+    if residual_re is None:
+        return _check("cjk_residual", True)
+    label = "CJK" if source_language.startswith("zh") else source_language.upper().replace("-", "_")
     for seg in window.segments:
         if seg.type not in TRANSLATED_TYPES:
             continue
         fr = translations.get(seg.id, "")
-        matches = CJK_RE.findall(fr)
+        matches = residual_re.findall(fr)
         if matches:
             sample = "".join(matches[:10])
-            return _check("cjk_residual", False, f"{seg.id} : {len(matches)} CJK résiduels ({sample})")
+            return _check("cjk_residual", False, f"{seg.id} : {len(matches)} {label} résiduels ({sample})")
     return _check("cjk_residual", True)
 
 
-def check_ratio(window: Window, translations: dict[str, str]) -> DeterministicCheck:
-    """Le ratio de longueur fr/zh reste dans les bornes par type."""
+def check_ratio(
+    window: Window,
+    translations: dict[str, str],
+    source_language: str = "zh-s",
+    target_language: str = "fr",
+) -> DeterministicCheck:
+    """Le ratio de longueur reste dans les bornes de la paire (source, cible)."""
+    bounds = RATIO_BOUNDS.get((source_language, target_language))
     for seg in window.segments:
         if seg.type not in TRANSLATED_TYPES:
             continue
         fr = translations.get(seg.id, "")
         if seg.char_count == 0:
             continue
-        lo, hi = RATIO_BOUNDS.get(seg.type, (0.5, 3.0))
+        if bounds is not None:
+            lo, hi = bounds.get(seg.type, _DEFAULT_RATIO)
+        else:
+            lo, hi = _DEFAULT_RATIO
         ratio = len(fr) / seg.char_count
         if ratio < lo or ratio > hi:
             return _check("ratio", False, f"{seg.id} : ratio {ratio:.2f} hors bornes [{lo}, {hi}]")
@@ -119,9 +141,9 @@ def check_names(
             decision = decision_by_entity.get(entity_id)
             if decision is None:
                 continue
-            if _normalize(decision.traduction_fr) not in fr_norm:
+            if _normalize(decision.target_form) not in fr_norm:
                 return _check(
-                    "names", False, f"{seg.id} : terme de bible « {decision.traduction_fr} » absent"
+                    "names", False, f"{seg.id} : terme de bible « {decision.target_form} » absent"
                 )
     return _check("names", True)
 
@@ -141,26 +163,44 @@ def check_loops(window: Window, translations: dict[str, str]) -> DeterministicCh
     return _check("loops", True)
 
 
-def check_dialogue_punctuation(window: Window, translations: dict[str, str]) -> DeterministicCheck:
-    """Les dialogues du source contenant des guillemets chinois en gardent en sortie."""
+def check_dialogue_punctuation(
+    window: Window, translations: dict[str, str], source_language: str = "zh-s"
+) -> DeterministicCheck:
+    """Les dialogues du source contenant des guillemets typographiques en gardent en sortie.
+
+    Pour zh : vérifie les guillemets chinois (avant normalisation) ; pour les autres
+    langues : vérifie les guillemets du profil source.
+    """
+    if source_language.startswith("zh"):
+        src_quote_chars = "\u201c\u201d\u300c\u300d\u300e\u300f"
+    else:
+        src_quote_chars = "".join(get_profile(source_language).dialog_quotes)
     for seg in window.segments:
         if seg.type != "dialogue":
             continue
         fr = translations.get(seg.id, "")
-        if _has_chinese_quotes(seg.source_text) and '"' not in fr and "«" not in fr:
+        has_src_quotes = any(q in seg.source_text for q in src_quote_chars)
+        has_dst_quotes = any(q in fr for q in ('"', "\u00ab"))
+        if has_src_quotes and not has_dst_quotes:
             return _check("dialogue_punctuation", False, f"{seg.id} : dialogue sans guillemets en sortie")
     return _check("dialogue_punctuation", True)
 
 
 def check_tu_vous(
-    window: Window, translations: dict[str, str], bible: Bible, alias_index: AliasIndex
+    window: Window,
+    translations: dict[str, str],
+    bible: Bible,
+    alias_index: AliasIndex,
+    target_language: str = "fr",
 ) -> DeterministicCheck:
-    """Contrôle heuristique de cohérence tu/vous sur la matrice d'appel.
+    """Contrôle heuristique de cohérence de vouvoiement sur la matrice d'appel.
 
-    Vérifie que, pour un couple présent dans la fenêtre avec une règle d'appel, la
-    traduction ne mélange pas les formes (présence d'au moins un marqueur de la forme
-    attendue). Contrôle souple : ne déclenche que sur mélange manifeste.
+    Actif uniquement si le profil de langue cible définit des marqueurs de vouvoiement.
     """
+    profile = get_profile(target_language)
+    if profile.politeness is None:
+        return _check("tu_vous", True)
+    markers = profile.politeness.markers
     entity_by_id = {e.id: e for e in bible.entities}
     for rule in bible.address_rules:
         if rule.entity_a not in alias_index.entities_in(window.text):
@@ -172,12 +212,13 @@ def check_tu_vous(
         if a is None or b is None:
             continue
         fr = " ".join(translations.values())
-        has_tu = _has_tu_marker(fr)
-        has_vous = _has_vous_marker(fr)
-        if rule.form == "tu" and has_vous and not has_tu:
-            return _check("tu_vous", False, f"{a.canonical_zh}↔{b.canonical_zh} : « vous » mais règle « tu »")
-        if rule.form == "vous" and has_tu and not has_vous:
-            return _check("tu_vous", False, f"{a.canonical_zh}↔{b.canonical_zh} : « tu » mais règle « vous »")
+        has_form_a = bool(markers.get("tu") and markers["tu"].search(fr))
+        has_form_b = bool(markers.get("vous") and markers["vous"].search(fr))
+        label = f"{a.canonical_form}↔{b.canonical_form}"
+        if rule.form == "tu" and has_form_b and not has_form_a:
+            return _check("tu_vous", False, f"{label} : « vous » mais règle « tu »")
+        if rule.form == "vous" and has_form_a and not has_form_b:
+            return _check("tu_vous", False, f"{label} : « tu » mais règle « vous »")
     return _check("tu_vous", True)
 
 
@@ -186,32 +227,22 @@ def run_deterministic_checks(
     translations: dict[str, str],
     bible: Bible,
     alias_index: AliasIndex,
+    source_language: str = "zh-s",
+    target_language: str = "fr",
 ) -> list[DeterministicCheck]:
     """Tous les contrôles déterministes, dans l'ordre."""
     return [
         check_alignment(window, translations),
         check_inline_tags(window, translations),
-        check_cjk_residual(window, translations),
-        check_ratio(window, translations),
+        check_cjk_residual(window, translations, source_language),
+        check_ratio(window, translations, source_language, target_language),
         check_numbers(window, translations),
         check_names(window, translations, bible, alias_index),
         check_loops(window, translations),
-        check_dialogue_punctuation(window, translations),
-        check_tu_vous(window, translations, bible, alias_index),
+        check_dialogue_punctuation(window, translations, source_language),
+        check_tu_vous(window, translations, bible, alias_index, target_language),
     ]
 
 
 def _normalize(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip().casefold()
-
-
-def _has_chinese_quotes(text: str) -> bool:
-    return any(ch in text for ch in "“”「」『』")
-
-
-def _has_tu_marker(text: str) -> bool:
-    return bool(re.search(r"\b(tu|te|toi|tes|t'\w+|ton|ta)\b", text, re.IGNORECASE))
-
-
-def _has_vous_marker(text: str) -> bool:
-    return bool(re.search(r"\b(vous|votre|vos|vôtre)\b", text, re.IGNORECASE))

@@ -50,3 +50,13 @@ def test_empty() -> None:
 def test_size_bounds_enforced() -> None:
     with pytest.raises(ValueError):
         split_arcs(_chapters(60), default_size=10)
+
+
+def test_no_volume_for_non_zh_language() -> None:
+    # Les titres "Volume 1" ne sont pas des frontières pour le profil en (pas de volume_pattern).
+    titles = [None] * 200
+    titles[49] = "Volume 1 Wind"
+    titles[149] = "Volume 2 Clouds"
+    arcs = split_arcs(_chapters(200, titles), language="en")
+    # Découpage par taille fixe uniquement (pas de frontières naturelles pour en).
+    assert [a.chapter_start for a in arcs] == [1, 81, 161]

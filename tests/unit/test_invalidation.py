@@ -54,11 +54,11 @@ def _make_bible() -> Bible:
         work_id="w1",
         version=1,
         entities=[
-            Entity(id="e1", work_id="w1", type=EntityType.CHARACTER, canonical_zh="林黛玉"),
+            Entity(id="e1", work_id="w1", type=EntityType.CHARACTER, canonical_form="林黛玉"),
         ],
-        aliases=[Alias(entity_id="e1", forme_zh="林黛玉", frequency=5)],
+        aliases=[Alias(entity_id="e1", alias_form="林黛玉", frequency=5)],
         decisions=[
-            TermDecision(id="d1", entity_id="e1", traduction_fr="Lin Daiyu", version=1),
+            TermDecision(id="d1", entity_id="e1", target_form="Lin Daiyu", version=1),
         ],
     )
 

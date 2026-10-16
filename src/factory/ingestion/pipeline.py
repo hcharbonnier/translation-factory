@@ -1,6 +1,8 @@
 """Pipeline d'ingestion : parser → normalizer → cleaner → segmenter → arcs → rapport.
 
 Idempotent : ré-ingérer la même œuvre remplace l'IR existante (clés stables).
+La langue source est détectée par script (ou fournie explicitement) et propagée à
+toutes les étapes ; la langue cible est stockée sur l'œuvre avant le pré-passe.
 """
 
 from __future__ import annotations
@@ -30,13 +32,19 @@ def next_work_id(existing_ids: list[str]) -> str:
     return f"{WORK_ID_PREFIX}{max_n + 1:03d}"
 
 
-def build_ir(parsed: ParsedWork, work_id: str, language: str, source_file: str | None = None) -> Work:
+def build_ir(
+    parsed: ParsedWork,
+    work_id: str,
+    language: str,
+    source_file: str | None = None,
+    target_language: str = "fr",
+) -> Work:
     """Transforme un ParsedWork en IR complète (segments, arcs)."""
     chapters = []
     for raw in parsed.chapters:
         text = normalizer.normalize(raw.text, language)
-        cleaned, notes = cleaner.clean(text)
-        chapter = segment_chapter(work_id, raw.index, cleaned)
+        cleaned, notes = cleaner.clean(text, language)
+        chapter = segment_chapter(work_id, raw.index, cleaned, language=language)
         chapter.title = raw.title
         attach_author_notes(chapter, notes)
         chapters.append(chapter)
@@ -46,10 +54,11 @@ def build_ir(parsed: ParsedWork, work_id: str, language: str, source_file: str |
         id=work_id,
         title=parsed.title,
         author=parsed.author,
-        language=language,
+        source_language=language,
+        target_language=target_language,
         source_file=source_file,
         chapters=chapters,
-        arcs=arcs_mod.split_arcs(chapters),
+        arcs=arcs_mod.split_arcs(chapters, language=language),
     )
     return work
 
@@ -58,25 +67,34 @@ async def ingest_file(
     session: AsyncSession,
     path: str | Path,
     work_id: str | None = None,
+    source_lang: str | None = None,
+    target_lang: str | None = None,
 ) -> tuple[Work, report.IngestionReport]:
-    """Ingestion complète d'un fichier TXT ou EPUB, avec persistance."""
+    """Ingestion complète d'un fichier TXT ou EPUB, avec persistance.
+
+    ``source_lang`` / ``target_lang`` sont optionnels : la langue source est détectée
+    par script si absente, la langue cible défaut à ``fr``.
+    """
     path = Path(path)
     raw_bytes = path.read_bytes()
     source_sha256 = hashlib.sha256(raw_bytes).hexdigest()
+    tgt = target_lang or "fr"
 
     if path.suffix.lower() == ".epub":
-        parsed = parse_epub(str(path))
-        language = normalizer.detect_language("\n".join(c.text for c in parsed.chapters))
+        parsed = parse_epub(str(path), language=source_lang)
+        if source_lang is None:
+            source_lang = normalizer.detect_language("\n".join(c.text for c in parsed.chapters))
     else:
         raw = raw_bytes.decode("utf-8", errors="replace")
-        parsed = parse_text(raw, title=path.stem)
-        language = normalizer.detect_language(raw)
+        if source_lang is None:
+            source_lang = normalizer.detect_language(raw)
+        parsed = parse_text(raw, title=path.stem, language=source_lang)
 
     if work_id is None:
         rows = (await session.execute(select(WorkRow.id))).scalars().all()
         work_id = next_work_id(list(rows))
 
-    work = build_ir(parsed, work_id, language, source_file=str(path))
+    work = build_ir(parsed, work_id, source_lang, source_file=str(path), target_language=tgt)
     work.source_sha256 = source_sha256
 
     rep = report.build_report(work_id, work.chapters)

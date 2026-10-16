@@ -116,3 +116,22 @@ def test_apply_typography_idempotent() -> None:
 
 def test_apply_typography_title() -> None:
     assert typ.apply_typography("le retour du roi", is_title=True) == "Le Retour du Roi"
+
+
+def test_apply_typography_identity_non_fr() -> None:
+    """Hors-fr (en/other/none), la typographie est une identité : texte inchangé, idempotent."""
+    src = '"Il dit : l\'épée--trancha." 1,234,567 le retour du roi'
+    for lang in ("en", "other", "none"):
+        once = typ.apply_typography(src, language=lang)
+        assert once == src, lang
+        assert typ.apply_typography(once, language=lang) == once, lang
+
+
+def test_apply_typography_fr_default_and_explicit() -> None:
+    """Le défaut (language='fr') et le 'fr' explicite reproduisent le pipeline historique."""
+    src = '"Il dit : l\'épée--trancha."'
+    expected = f"{OPEN}{NBSP}Il dit{NBSP}: l{AP}épée {EM} trancha.{NBSP}{CLOSE}"
+    assert typ.apply_typography(src) == expected
+    assert typ.apply_typography(src, language="fr") == expected
+    once = typ.apply_typography(src)
+    assert typ.apply_typography(once) == once  # idempotence du pipeline fr

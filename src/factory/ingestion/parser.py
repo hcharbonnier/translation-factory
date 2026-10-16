@@ -1,8 +1,10 @@
 """Parser TXT / EPUB → texte brut structuré en chapitres (avant nettoyage).
 
-La découpage en chapitres repose sur les titres `第N章/节/回/卷` (numéros arabes ou
-chinois). Pour l'EPUB, le balisage inline `<i>`, `<b>`, `<br/>` est préservé sous forme
-de jetons ; le sommaire (TOC) est utilisé s'il existe.
+Le découpage en chapitres repose sur les patterns de titre de chapitre du profil de
+langue (``languages.ChapterRule``) : chinois ``第N章/节/回/卷`` (numéros arabes ou
+chinois), latins ``Chapter N`` / ``Chapitre N`` (numéros arabes). Pour l'EPUB, le
+balisage inline ``<i>``, ``<b>``, ``<br/>`` est préservé sous forme de jetons ; le
+sommaire (TOC) est utilisé s'il existe, le découpage par titre étant le repli.
 """
 
 from __future__ import annotations
@@ -11,38 +13,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-_CHAPTER_TITLE_RE = re.compile(
-    r"^\s*(第\s*([0-9一二三四五六七八九十百千零两〇]+)\s*[章节回卷]\s*(.+?)?)\s*$"
-)
-
-_CN_DIGITS: dict[str, int] = {
-    "零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
-    "五": 5, "六": 6, "七": 7, "八": 8, "九": 9,
-}
-_CN_UNITS: dict[str, int] = {"十": 10, "百": 100, "千": 1000}
-
-
-def chinese_to_int(value: str) -> int | None:
-    """Convertit un numéro de chapitre arabe ou chinois en entier (None si illisible)."""
-    value = value.strip()
-    if not value:
-        return None
-    if value.isdigit():
-        return int(value)
-    total = 0
-    current = 0
-    for ch in value:
-        if ch in _CN_DIGITS:
-            current = _CN_DIGITS[ch]
-        elif ch in _CN_UNITS:
-            unit = _CN_UNITS[ch]
-            if current == 0:
-                current = 1
-            total += current * unit
-            current = 0
-        else:
-            return None
-    return total + current
+from factory.ingestion.normalizer import detect_language
+from factory.languages import LanguageProfile, chinese_to_int, get_profile  # noqa: F401  (re-export)
 
 
 @dataclass
@@ -59,12 +31,21 @@ class ParsedWork:
     chapters: list[RawChapter] = field(default_factory=list)
 
 
-def parse_text(raw: str, title: str | None = None) -> ParsedWork:
-    """Découpe un texte brut en chapitres.
+def _match_chapter_title(line: str, profile: LanguageProfile) -> tuple[int, str | None] | None:
+    """Retourne (numéro, titre) si la ligne est un titre de chapitre du profil."""
+    for rule in profile.chapter_rules:
+        match = rule.pattern.match(line)
+        if not match:
+            continue
+        number = rule.parse_number(match.group(1))
+        if number is None:
+            continue
+        title = (match.group(2) or "").strip()
+        return number, (title or None)
+    return None
 
-    Les numéros de chapitre doivent être consécutifs ; les anomalies (trous, doublons)
-    sont détectées en aval par `report.build_report`.
-    """
+
+def _split_lines_into_chapters(text: str, profile: LanguageProfile) -> list[RawChapter]:
     chapters: list[RawChapter] = []
     current_index: int | None = None
     current_title: str | None = None
@@ -82,19 +63,26 @@ def parse_text(raw: str, title: str | None = None) -> ParsedWork:
             )
         current_lines = []
 
-    for line in raw.split("\n"):
-        match = _CHAPTER_TITLE_RE.match(line)
-        if match:
+    for line in text.split("\n"):
+        matched = _match_chapter_title(line, profile)
+        if matched is not None:
             flush()
-            number = chinese_to_int(match.group(2))
-            if number is None:
-                continue
-            current_index = number
-            rest = (match.group(3) or "").strip()
-            current_title = rest or None
+            current_index, current_title = matched
         elif current_index is not None:
             current_lines.append(line)
     flush()
+    return chapters
+
+
+def parse_text(raw: str, title: str | None = None, language: str | None = None) -> ParsedWork:
+    """Découpe un texte brut en chapitres selon le profil de langue.
+
+    Les numéros de chapitre doivent être consécutifs ; les anomalies (trous, doublons)
+    sont détectées en aval par ``report.build_report``. Si ``language`` est absent, il
+    est détecté par script.
+    """
+    profile = get_profile(language if language is not None else detect_language(raw))
+    chapters = _split_lines_into_chapters(raw, profile)
 
     work_title = title
     if work_title is None and chapters:
@@ -102,8 +90,12 @@ def parse_text(raw: str, title: str | None = None) -> ParsedWork:
     return ParsedWork(title=work_title or "Sans titre", author=None, chapters=chapters)
 
 
-def parse_epub(path: str) -> ParsedWork:
-    """Parse un EPUB : sommaire si présent, sinon découpage par titres de chapitre."""
+def parse_epub(path: str, language: str | None = None) -> ParsedWork:
+    """Parse un EPUB : sommaire si présent, sinon découpage par titres de chapitre.
+
+    La langue est détectée sur l'ensemble du texte (sauf si ``language`` est fourni)
+    avant le découpage par titre (repli).
+    """
     from ebooklib import epub
 
     book = epub.read_epub(path)
@@ -123,11 +115,16 @@ def parse_epub(path: str) -> ParsedWork:
     except Exception:
         ordered = items
 
+    block_texts = [
+        _html_to_tokens(item.get_content().decode("utf-8", errors="replace")) for item in ordered
+    ]
+    if language is None:
+        language = detect_language("\n".join(block_texts))
+    profile = get_profile(language)
+
     chapters: list[RawChapter] = []
-    for item in ordered:
-        html = item.get_content().decode("utf-8", errors="replace")
-        text = _html_to_tokens(html)
-        chapters.extend(_split_block_into_chapters(text))
+    for text in block_texts:
+        chapters.extend(_split_lines_into_chapters(text, profile))
 
     return ParsedWork(title=work_title, author=author, chapters=chapters)
 
@@ -144,41 +141,8 @@ def _order_by_toc(book: Any, toc: Any) -> list[Any]:
     return ordered
 
 
-def _split_block_into_chapters(text: str) -> list[RawChapter]:
-    chapters: list[RawChapter] = []
-    current_index: int | None = None
-    current_title: str | None = None
-    current_lines: list[str] = []
-
-    def flush() -> None:
-        nonlocal current_index, current_title, current_lines
-        if current_index is not None:
-            chapters.append(
-                RawChapter(
-                    index=current_index,
-                    title=current_title,
-                    text="\n".join(current_lines).strip(),
-                )
-            )
-        current_lines = []
-
-    for line in text.split("\n"):
-        match = _CHAPTER_TITLE_RE.match(line)
-        if match:
-            flush()
-            number = chinese_to_int(match.group(2))
-            if number is None:
-                continue
-            current_index = number
-            rest = (match.group(3) or "").strip()
-            current_title = rest or None
-        elif current_index is not None:
-            current_lines.append(line)
-    flush()
-    return chapters
-
 def _html_to_tokens(html: str) -> str:
-    """Convertit le HTML d'un EPUB en texte avec jetons inline `<i>`, `<b>`, `<br/>`."""
+    """Convertit le HTML d'un EPUB en texte avec jetons inline ``<i>``, ``<b>``, ``<br/>``."""
     import html as html_lib
 
     def _replace_open(m: re.Match[str]) -> str:

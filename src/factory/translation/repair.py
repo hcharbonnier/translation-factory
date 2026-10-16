@@ -115,7 +115,7 @@ def build_repair_messages(
     parts.append("")
     parts.append(
         "Corrige UNIQUEMENT les segments listés. Réponds UNIQUEMENT en JSON de la forme :\n"
-        '{ "translations": [ { "id": "<segment_id>", "fr": "<traduction corrigée>" } ] }'
+        '{ "translations": [ { "id": "<segment_id>", "target": "<traduction corrigée>" } ] }'
     )
     return [{"role": "system", "content": repair_prompt}, {"role": "user", "content": "\n".join(parts)}]
 
@@ -147,4 +147,4 @@ async def repair_window(
         prompt_version=prompt_version,
         temperature=0.2,
     )
-    return {item.id: item.fr for item in output.translations}
+    return {item.id: item.target for item in output.translations}

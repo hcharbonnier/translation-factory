@@ -1,4 +1,4 @@
-"""Tests du parser : découpage en chapitres, numéros chinois."""
+"""Tests du parser : découpage en chapitres, numéros chinois, langues latines."""
 
 from factory.ingestion.parser import chinese_to_int, parse_text
 
@@ -45,3 +45,43 @@ def test_parse_text_preserves_order_with_gap() -> None:
     raw = "第一章 一\nA\n第三章 三\nC"
     parsed = parse_text(raw)
     assert [c.index for c in parsed.chapters] == [1, 3]
+
+
+def test_parse_text_english_chapters() -> None:
+    raw = "Chapter 1 The Start\nText A\nChapter 2 The End\nText B"
+    parsed = parse_text(raw, language="en")
+    assert [c.index for c in parsed.chapters] == [1, 2]
+    assert parsed.chapters[0].title == "The Start"
+    assert parsed.chapters[0].text == "Text A"
+    assert parsed.chapters[1].title == "The End"
+    assert parsed.chapters[1].text == "Text B"
+
+
+def test_parse_text_french_chapters() -> None:
+    raw = "Chapitre 1 Le Début\nTexte A\nChapitre 2 La Fin\nTexte B"
+    parsed = parse_text(raw, language="fr")
+    assert [c.index for c in parsed.chapters] == [1, 2]
+    assert parsed.chapters[0].title == "Le Début"
+    assert parsed.chapters[1].title == "La Fin"
+
+
+def test_parse_text_auto_detect_english() -> None:
+    raw = "Chapter 1 The Start\nHe walked into the room. It was dark."
+    parsed = parse_text(raw)
+    assert [c.index for c in parsed.chapters] == [1]
+
+
+def test_parse_text_japanese_wa_chapters() -> None:
+    # Titres 第N話 (web-novels japonais type Syosetu) + numéro kanji.
+    raw = "第一話 始まり\n田中は歩いた。\n第二話 決意\n彼は走った。"
+    parsed = parse_text(raw, language="ja")
+    assert [c.index for c in parsed.chapters] == [1, 2]
+    assert parsed.chapters[0].title == "始まり"
+    assert parsed.chapters[0].text == "田中は歩いた。"
+    assert parsed.chapters[1].title == "決意"
+
+
+def test_parse_text_auto_detect_japanese() -> None:
+    raw = "第1話 始まり\n田中は歩いた。「行くぞ」と言った。"
+    parsed = parse_text(raw)
+    assert [c.index for c in parsed.chapters] == [1]

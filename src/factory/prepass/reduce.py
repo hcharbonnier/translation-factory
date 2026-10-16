@@ -21,7 +21,7 @@ from factory.models.prepass import ChapterExtraction, TypeResolution
 
 @dataclass
 class ResolvedEntity:
-    canonical_zh: str
+    canonical_form: str
     type: EntityType
     first_chapter: int
     revealed_at_chapter: int
@@ -31,15 +31,15 @@ class ResolvedEntity:
 
 @dataclass
 class _Mention:
-    zh: str
+    form: str
     type: EntityType
     chapter: int
     role: str
 
 
-def entity_id(work_id: str, canonical_zh: str) -> str:
+def entity_id(work_id: str, canonical_form: str) -> str:
     """ID d'entité stable et borné, dérivé de la forme canonique (pas de texte brut)."""
-    digest = hashlib.sha256(canonical_zh.encode("utf-8")).hexdigest()[:16]
+    digest = hashlib.sha256(canonical_form.encode("utf-8")).hexdigest()[:16]
     return f"{work_id}.e{digest}"
 
 
@@ -51,14 +51,14 @@ def _collect_mentions(extractions: dict[int, ChapterExtraction]) -> list[_Mentio
     mentions: list[_Mention] = []
     for chapter_index in sorted(extractions):
         for ent in extractions[chapter_index].entities:
-            mentions.append(_Mention(zh=ent.zh, type=ent.type, chapter=chapter_index, role=ent.role))
+            mentions.append(_Mention(form=ent.form, type=ent.type, chapter=chapter_index, role=ent.role))
     return mentions
 
 
 def group_by_form(mentions: list[_Mention]) -> dict[str, list[_Mention]]:
     groups: dict[str, list[_Mention]] = {}
     for m in mentions:
-        groups.setdefault(_normalize(m.zh), []).append(m)
+        groups.setdefault(_normalize(m.form), []).append(m)
     return groups
 
 
@@ -89,7 +89,7 @@ async def resolve_entities(
         first = chapters[0]
         resolved.append(
             ResolvedEntity(
-                canonical_zh=zh,
+                canonical_form=zh,
                 type=etype,
                 first_chapter=first,
                 revealed_at_chapter=first,
@@ -98,7 +98,7 @@ async def resolve_entities(
             )
         )
     # Ordre décroissant de fréquence (stabilité : puis forme canonique).
-    resolved.sort(key=lambda e: (-e.frequency, e.canonical_zh))
+    resolved.sort(key=lambda e: (-e.frequency, e.canonical_form))
     return resolved
 
 
@@ -116,7 +116,7 @@ async def _validate_type(
         {
             "role": "system",
             "content": (
-                "Tu résous une entité ambiguë d'un web-novel chinois. Une même forme "
+                "Tu résous une entité ambiguë d'une œuvre narrative. Une même forme "
                 "apparaît avec plusieurs types. Choisis le type le plus probable."
             ),
         },
@@ -152,7 +152,7 @@ async def persist_entities(
         await session.flush()
 
     for ent in entities:
-        eid = entity_id(work.id, ent.canonical_zh)
+        eid = entity_id(work.id, ent.canonical_form)
         existing = await session.get(Entity, eid)
         if existing is None:
             session.add(
@@ -160,20 +160,20 @@ async def persist_entities(
                     id=eid,
                     work_id=work.id,
                     type=ent.type.value,
-                    canonical_zh=ent.canonical_zh,
+                    canonical_form=ent.canonical_form,
                     first_chapter=ent.first_chapter,
                     revealed_at_chapter=ent.revealed_at_chapter,
                 )
             )
         else:
             existing.type = ent.type.value
-            existing.canonical_zh = ent.canonical_zh
+            existing.canonical_form = ent.canonical_form
             existing.first_chapter = ent.first_chapter
             existing.revealed_at_chapter = ent.revealed_at_chapter
         session.add(
             Alias(
                 entity_id=eid,
-                forme_zh=ent.canonical_zh,
+                alias_form=ent.canonical_form,
                 from_chapter=min(ent.chapters),
                 to_chapter=max(ent.chapters),
                 frequency=ent.frequency,

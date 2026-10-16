@@ -19,6 +19,7 @@ from factory.context.alias_index import AliasIndex
 from factory.context.assembler import Continuity, Window, assemble_context
 from factory.db import persist
 from factory.db.orm import QaResult, Segment, SegmentTerm, Translation
+from factory.languages import get_profile
 from factory.llm.gateway import LlmGateway
 from factory.llm.roles import ModelsConfig
 from factory.models.bible import Bible, TermDecision
@@ -33,6 +34,46 @@ from factory.translation import scene as scene_mod
 from factory.translation import translator as translator_mod
 
 FINAL_STATUSES = ("accepted", "flagged")
+
+
+def _politeness_rules_block(target_language: str) -> str:
+    """Bloc de règles de vouvoiement pour le prompt traducteur, selon le profil cible.
+
+    Injecté seulement si le profil de langue cible définit des marqueurs de
+    vouvoiement (ex. fr → tu/vous) ; chaîne vide sinon (le placeholder est supprimé).
+    """
+    profile = get_profile(target_language)
+    if profile.politeness is None:
+        return ""
+    forms = " » ou « ".join(sorted(profile.politeness.markers))
+    return (
+        f"# - Vouvoiement ({profile.name}) : appliquer strictement la matrice d'appel — "
+        f"« {forms} » selon le couple de personnages ; ne jamais mélanger les formes "
+        "à l'intérieur d'un même couple."
+    )
+
+
+def _format_prompts(
+    scene_prompt: str,
+    translate_prompt: str,
+    judge_prompt: str,
+    repair_prompt: str,
+    source_language: str,
+    target_language: str,
+) -> tuple[str, str, str, str]:
+    """Remplace les placeholders de langue dans les templates de prompt v2."""
+    src = get_profile(source_language).name
+    tgt = get_profile(target_language).name
+    politeness_rules = _politeness_rules_block(target_language)
+
+    def _fmt(p: str) -> str:
+        return (
+            p.replace("__SOURCE_LANGUAGE__", src)
+            .replace("__TARGET_LANGUAGE__", tgt)
+            .replace("__POLITENESS_RULES__", politeness_rules)
+        )
+
+    return _fmt(scene_prompt), _fmt(translate_prompt), _fmt(judge_prompt), _fmt(repair_prompt)
 
 
 @dataclass
@@ -344,7 +385,10 @@ async def _translate_chapter(
     decision = RoutingDecision.ACCEPTED
     attempt = 1
     while True:
-        checks = deterministic.run_deterministic_checks(window, translations, bible, alias_index)
+        checks = deterministic.run_deterministic_checks(
+            window, translations, bible, alias_index,
+            source_language=work.source_language, target_language=work.target_language,
+        )
         judge_result = await judge_mod.judge_window(
             gateway, session, context, translations,
             judge_prompt=judge_prompt, prompt_version=prompt_version, judge_model=judge_model,
@@ -421,12 +465,16 @@ async def run_translation(
     if bible is None:
         raise ValueError(f"bible introuvable pour l'œuvre {work.id} (pré-passe requis)")
 
-    alias_index = AliasIndex([(a.forme_zh, a.entity_id) for a in bible.aliases])
+    alias_index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
     prompt_version = settings.prompts_version
-    scene_prompt = scene_mod.load_scene_prompt(settings.prompts_dir, prompt_version)
-    translate_prompt = translator_mod.load_translate_prompt(settings.prompts_dir, prompt_version)
-    judge_prompt = judge_mod.load_judge_prompt(settings.prompts_dir, prompt_version)
-    repair_prompt = repair_mod.load_repair_prompt(settings.prompts_dir, prompt_version)
+    scene_prompt, translate_prompt, judge_prompt, repair_prompt = _format_prompts(
+        scene_mod.load_scene_prompt(settings.prompts_dir, prompt_version),
+        translator_mod.load_translate_prompt(settings.prompts_dir, prompt_version),
+        judge_mod.load_judge_prompt(settings.prompts_dir, prompt_version),
+        repair_mod.load_repair_prompt(settings.prompts_dir, prompt_version),
+        work.source_language,
+        work.target_language,
+    )
     analyst_model = models.get("analyst").model
     translator_model = models.get("translator").model
     judge_model = models.get("judge").model
@@ -471,12 +519,16 @@ async def translate_chapter(
     if chapter is None:
         raise ValueError(f"chapitre {chapter_index} introuvable dans {work_id}")
 
-    alias_index = AliasIndex([(a.forme_zh, a.entity_id) for a in bible.aliases])
+    alias_index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
     prompt_version = settings.prompts_version
-    scene_prompt = scene_mod.load_scene_prompt(settings.prompts_dir, prompt_version)
-    translate_prompt = translator_mod.load_translate_prompt(settings.prompts_dir, prompt_version)
-    judge_prompt = judge_mod.load_judge_prompt(settings.prompts_dir, prompt_version)
-    repair_prompt = repair_mod.load_repair_prompt(settings.prompts_dir, prompt_version)
+    scene_prompt, translate_prompt, judge_prompt, repair_prompt = _format_prompts(
+        scene_mod.load_scene_prompt(settings.prompts_dir, prompt_version),
+        translator_mod.load_translate_prompt(settings.prompts_dir, prompt_version),
+        judge_mod.load_judge_prompt(settings.prompts_dir, prompt_version),
+        repair_mod.load_repair_prompt(settings.prompts_dir, prompt_version),
+        work.source_language,
+        work.target_language,
+    )
     return await _translate_chapter(
         session, work, bible, alias_index, chapter,
         gateway=gateway, settings=settings, prompt_version=prompt_version,

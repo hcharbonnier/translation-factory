@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from factory.context.alias_index import AliasIndex
 from factory.context.assembler import Window
-from factory.models.bible import Bible, Entity, EntityType, TermDecision
+from factory.models.bible import AddressRule, Bible, Entity, EntityType, TermDecision
 from factory.models.ir import Segment, SegmentType
 from factory.qa import deterministic as det
 
@@ -29,8 +29,8 @@ def _bible() -> Bible:
     return Bible(
         work_id="w1",
         version=1,
-        entities=[Entity(id="w1.e1", work_id="w1", type=EntityType.CHARACTER, canonical_zh="林黛玉")],
-        decisions=[TermDecision(id="1", entity_id="w1.e1", traduction_fr="Lin Daiyu", version=1)],
+        entities=[Entity(id="w1.e1", work_id="w1", type=EntityType.CHARACTER, canonical_form="林黛玉")],
+        decisions=[TermDecision(id="1", entity_id="w1.e1", target_form="Lin Daiyu", version=1)],
     )
 
 
@@ -141,3 +141,59 @@ def test_run_all_returns_nine_checks() -> None:
     checks = det.run_deterministic_checks(w, {"s1": "Lin Daiyu parla."}, _bible(), _index())
     assert len(checks) == 9
     assert all(c.passed for c in checks)
+
+
+def test_cjk_residual_cyrillic_source() -> None:
+    """Source non-chinoise (profil « other ») : le résiduel est le script non-latin (cyrillique)."""
+    w = _window(_seg("s1", "Привет, как дела?"))
+    # Sortie française propre (aucun cyrillique) → passé.
+    assert det.check_cjk_residual(w, {"s1": "Bonjour, comment allez-vous ?"}, "other").passed
+    # Résidu cyrillique dans la cible → échec.
+    assert not det.check_cjk_residual(w, {"s1": "Bonjour, привет !"}, "other").passed
+
+
+def test_cjk_residual_japanese_source() -> None:
+    """Source ja : le résiduel couvre kanji ET kana (hiragana/katakana interdits en sortie fr)."""
+    w = _window(_seg("s1", "田中は剣を抜いた。「行くぞ」と言った。"))
+    assert det.check_cjk_residual(w, {"s1": "Tanaka dégaina son épée. « Allons-y. »"}, "ja").passed
+    # Résidu katakana dans la cible → échec (le résiduel zh ne le couvrirait pas).
+    assert not det.check_cjk_residual(w, {"s1": "Il cria ドン !"}, "ja").passed
+    # Résidu kanji dans la cible → échec aussi.
+    assert not det.check_cjk_residual(w, {"s1": "Il dégaina son 剣."}, "ja").passed
+
+
+def test_ratio_calibrated_vs_fallback_pair() -> None:
+    """Le ratio est borné par la paire (source, cible) : calibré zh→fr, sinon repli (0.5, 3.0)."""
+    w = _window(_seg("s1", "a" * 20, SegmentType.NARRATION))
+    trans = {"s1": "b" * 70}  # ratio 3.5
+    # Paire calibrée zh-s→fr : narration ∈ (0.5, 4.0) → 3.5 OK.
+    assert det.check_ratio(w, trans, "zh-s", "fr").passed
+    # Paire non calibrée en→fr : repli (0.5, 3.0) → 3.5 hors bornes.
+    assert not det.check_ratio(w, trans, "en", "fr").passed
+
+
+def _bible_tuvous() -> Bible:
+    return Bible(
+        work_id="w1",
+        version=1,
+        entities=[
+            Entity(id="w1.e1", work_id="w1", type=EntityType.CHARACTER, canonical_form="林黛玉"),
+            Entity(id="w1.e2", work_id="w1", type=EntityType.CHARACTER, canonical_form="王熙凤"),
+        ],
+        decisions=[],
+        address_rules=[AddressRule(entity_a="w1.e1", entity_b="w1.e2", form="tu")],
+    )
+
+
+def _index_tuvous() -> AliasIndex:
+    return AliasIndex([("林黛玉", "w1.e1"), ("王熙凤", "w1.e2")])
+
+
+def test_tu_vous_inactive_outside_fr() -> None:
+    """Hors-fr (profil sans vouvoiement), le check est inactif : toujours passé."""
+    w = _window(_seg("s1", "林黛玉对王熙凤说。"))
+    trans = {"s1": "vous"}  # marqueur « vous » seul, incompatible avec la règle « tu »
+    # Sous fr : règle « tu » + « vous » présent → échec.
+    assert not det.check_tu_vous(w, trans, _bible_tuvous(), _index_tuvous(), "fr").passed
+    # Hors fr (en) : inactif → passé.
+    assert det.check_tu_vous(w, trans, _bible_tuvous(), _index_tuvous(), "en").passed

@@ -42,7 +42,8 @@ class Work(Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     title: Mapped[str] = mapped_column(String(512))
     author: Mapped[str | None] = mapped_column(String(256))
-    language: Mapped[str] = mapped_column(String(8), default="zh-s")
+    source_language: Mapped[str] = mapped_column(String(16), default="zh-s")
+    target_language: Mapped[str] = mapped_column(String(16), default="fr")
     source_file: Mapped[str | None] = mapped_column(String(1024))
     source_sha256: Mapped[str | None] = mapped_column(String(64))
     ingested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -101,7 +102,7 @@ class Entity(Base):
     id: Mapped[str] = mapped_column(String(40), primary_key=True)
     work_id: Mapped[str] = mapped_column(ForeignKey("works.id"), index=True)
     type: Mapped[str] = mapped_column(String(16))
-    canonical_zh: Mapped[str] = mapped_column(String(256))
+    canonical_form: Mapped[str] = mapped_column(String(256))
     first_chapter: Mapped[int | None] = mapped_column(Integer)
     revealed_at_chapter: Mapped[int | None] = mapped_column(Integer)
 
@@ -114,7 +115,7 @@ class Alias(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     entity_id: Mapped[str] = mapped_column(ForeignKey("entities.id"), index=True)
-    forme_zh: Mapped[str] = mapped_column(String(256))
+    alias_form: Mapped[str] = mapped_column(String(256))
     from_chapter: Mapped[int | None] = mapped_column(Integer)
     to_chapter: Mapped[int | None] = mapped_column(Integer)
     frequency: Mapped[int] = mapped_column(Integer, default=0)
@@ -130,7 +131,7 @@ class TermDecision(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     entity_id: Mapped[str] = mapped_column(ForeignKey("entities.id"), index=True)
-    traduction_fr: Mapped[str] = mapped_column(String(512))
+    target_form: Mapped[str] = mapped_column(String(512))
     strategie: Mapped[str | None] = mapped_column(String(256))
     justification: Mapped[str | None] = mapped_column(Text)
     valid_from_chapter: Mapped[int | None] = mapped_column(Integer)

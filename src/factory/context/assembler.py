@@ -129,9 +129,9 @@ def _block_prefix(bible: Bible) -> str:
     if decisions:
         for d in decisions:
             ent = entities.get(d.entity_id)
-            label = ent.canonical_zh if ent is not None else d.entity_id
+            label = ent.canonical_form if ent is not None else d.entity_id
             etype = ent.type.value if ent is not None else "?"
-            parts.append(f"- {label} → {d.traduction_fr} ({etype})")
+            parts.append(f"- {label} → {d.target_form} ({etype})")
     else:
         parts.append("(aucune décision)")
     return "\n".join(parts)
@@ -155,10 +155,10 @@ def _block_entities(bible: Bible, present: list[str], chapter_index: int) -> str
     if present:
         for eid in present:
             ent = entities.get(eid)
-            label = ent.canonical_zh if ent is not None else eid
+            label = ent.canonical_form if ent is not None else eid
             etype = ent.type.value if ent is not None else "?"
             dec = decisions.get(eid)
-            fr = dec.traduction_fr if dec is not None else "(non décidé)"
+            fr = dec.target_form if dec is not None else "(non décidé)"
             parts.append(f"- {label} → {fr} ({etype})")
             for fact in _facts_a_date(bible, eid, chapter_index):
                 parts.append(f"    fait : {fact}")
@@ -171,8 +171,8 @@ def _block_entities(bible: Bible, present: list[str], chapter_index: int) -> str
         for r in rules:
             a = entities.get(r.entity_a)
             b = entities.get(r.entity_b)
-            la = a.canonical_zh if a is not None else r.entity_a
-            lb = b.canonical_zh if b is not None else r.entity_b
+            la = a.canonical_form if a is not None else r.entity_a
+            lb = b.canonical_form if b is not None else r.entity_b
             parts.append(f"- {la} ↔ {lb} : {r.form}")
     else:
         parts.append("(aucune règle d'appel applicable)")

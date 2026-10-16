@@ -22,7 +22,7 @@ def _ext(entities: list[ExtractedEntity], summary: str = "Résumé.") -> Chapter
 
 
 def _char(zh: str) -> ExtractedEntity:
-    return ExtractedEntity(zh=zh, type=EntityType.CHARACTER, role="protagonist")
+    return ExtractedEntity(form=zh, type=EntityType.CHARACTER, role="protagonist")
 
 
 def test_group_by_form() -> None:
@@ -39,8 +39,8 @@ def test_group_by_form() -> None:
 
 def test_is_ambiguous_on_type_conflict() -> None:
     group = [
-        reduce_mod._Mention(zh="X", type=EntityType.CHARACTER, chapter=1, role="protagonist"),
-        reduce_mod._Mention(zh="X", type=EntityType.PLACE, chapter=2, role="mention"),
+        reduce_mod._Mention(form="X", type=EntityType.CHARACTER, chapter=1, role="protagonist"),
+        reduce_mod._Mention(form="X", type=EntityType.PLACE, chapter=2, role="mention"),
     ]
     assert reduce_mod.is_ambiguous(group)
 
@@ -60,18 +60,18 @@ async def test_resolve_no_conflict(session: AsyncSession, tmp_path: Path) -> Non
     extractions = {
         1: _ext([_char("林黛玉")]),
         2: _ext([_char("林黛玉")]),
-        3: _ext([ExtractedEntity(zh="洛阳城", type=EntityType.PLACE, role="mention")]),
+        3: _ext([ExtractedEntity(form="洛阳城", type=EntityType.PLACE, role="mention")]),
     }
     resolved = await reduce_mod.resolve_entities(
         gateway, session, work, extractions, prompt_version="v1", model="m"
     )
-    by_zh = {e.canonical_zh: e for e in resolved}
+    by_zh = {e.canonical_form: e for e in resolved}
     assert by_zh["林黛玉"].frequency == 2
     assert by_zh["林黛玉"].first_chapter == 1
     assert by_zh["林黛玉"].chapters == [1, 2]
     assert by_zh["洛阳城"].frequency == 1
     # ordre décroissant de fréquence
-    assert resolved[0].canonical_zh == "林黛玉"
+    assert resolved[0].canonical_form == "林黛玉"
 
 
 async def test_resolve_type_conflict_uses_llm(session: AsyncSession, tmp_path: Path) -> None:
@@ -87,7 +87,7 @@ async def test_resolve_type_conflict_uses_llm(session: AsyncSession, tmp_path: P
     work = Work(id="w1", title="T")
     extractions = {
         1: _ext([_char("X")]),
-        2: _ext([ExtractedEntity(zh="X", type=EntityType.PLACE, role="mention")]),
+        2: _ext([ExtractedEntity(form="X", type=EntityType.PLACE, role="mention")]),
     }
     resolved = await reduce_mod.resolve_entities(
         gateway, session, work, extractions, prompt_version="v1", model="m"

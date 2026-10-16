@@ -1,9 +1,11 @@
 # translation-factory
 
-Pipeline de traduction automatique de web-novels chinois (simplifié/traditionnel) vers le
-français, piloté par un orchestrateur durable. Objectif : une traduction de qualité
-éditoriale, reproductible et comparable à une traduction humaine (provenance complète,
-ablations possibles).
+Pipeline de traduction automatique de web-novels, de toute langue source vers toute langue
+cible, piloté par un orchestrateur durable. La paire chinoise (simplifié/traditionnel) →
+française est le cas de référence ; les profils de langue (`factory/languages.py`)
+généralisent les règles d'ingestion, de QA et d'export à toute autre paire. Objectif : une
+traduction de qualité éditoriale, reproductible et comparable à une traduction humaine
+(provenance complète, ablations possibles).
 
 ## Documents
 
@@ -26,7 +28,8 @@ uv run mypy                   # typage strict
 Ingestion d'une œuvre (M0) :
 
 ```bash
-uv run translate-factory ingest data/mon-oeuvre.txt
+uv run translate-factory ingest data/mon-oeuvre.txt                 # langue source détectée
+uv run translate-factory ingest data/novel.txt --source-lang en --target-lang fr
 uv run translate-factory status
 ```
 

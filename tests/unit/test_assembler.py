@@ -23,16 +23,16 @@ def _bible() -> Bible:
         work_id="w1",
         version=1,
         entities=[
-            Entity(id="w1.e1", work_id="w1", type=EntityType.CHARACTER, canonical_zh="林黛玉"),
-            Entity(id="w1.e2", work_id="w1", type=EntityType.PLACE, canonical_zh="洛阳城"),
+            Entity(id="w1.e1", work_id="w1", type=EntityType.CHARACTER, canonical_form="林黛玉"),
+            Entity(id="w1.e2", work_id="w1", type=EntityType.PLACE, canonical_form="洛阳城"),
         ],
         aliases=[
-            Alias(entity_id="w1.e1", forme_zh="林黛玉", frequency=10),
-            Alias(entity_id="w1.e2", forme_zh="洛阳城", frequency=5),
+            Alias(entity_id="w1.e1", alias_form="林黛玉", frequency=10),
+            Alias(entity_id="w1.e2", alias_form="洛阳城", frequency=5),
         ],
         decisions=[
-            TermDecision(id="1", entity_id="w1.e1", traduction_fr="Lin Daiyu", version=1),
-            TermDecision(id="2", entity_id="w1.e2", traduction_fr="Luoyang (ville)", version=1),
+            TermDecision(id="1", entity_id="w1.e1", target_form="Lin Daiyu", version=1),
+            TermDecision(id="2", entity_id="w1.e2", target_form="Luoyang (ville)", version=1),
         ],
         facts=[
             CharacterFact(entity_id="w1.e1", fact="héroïne", revealed_at_chapter=1),

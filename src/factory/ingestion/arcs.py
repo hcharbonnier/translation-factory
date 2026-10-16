@@ -1,35 +1,38 @@
 """Découpage en arcs : 50–100 chapitres, frontières naturelles d'abord.
 
-Une frontière naturelle est un titre de chapitre contenant 卷 (ex. `第一卷 风起`) :
-ce chapitre OUVRE l'arc suivant. Une frontière est ignorée (fusion) si l'arc
-précédant serait trop court (< `MERGE_THRESHOLD`). À défaut de frontière,
-découpage par taille fixe (`default_size`, dans l'intervalle 50–100).
+Une frontière naturelle est un titre de chapitre contenant le pattern de volume du
+profil de langue (ex. ``卷`` pour le chinois) : ce chapitre OUVRE l'arc suivant.
+Une frontière est ignorée (fusion) si l'arc précédant serait trop court
+(< ``MERGE_THRESHOLD``). À défaut de frontière, découpage par taille fixe
+(``default_size``, dans l'intervalle 50–100).
 """
 
 from __future__ import annotations
 
 import re
 
+from factory.languages import get_profile
 from factory.models.ir import Arc, Chapter
-
-_VOLUME_RE = re.compile(r"卷")
 
 MIN_ARC_SIZE = 50
 MAX_ARC_SIZE = 100
 MERGE_THRESHOLD = 25
 
 
-def _is_volume_boundary(chapter: Chapter) -> bool:
-    return chapter.title is not None and _VOLUME_RE.search(chapter.title) is not None
+def _is_volume_boundary(chapter: Chapter, volume_re: re.Pattern[str] | None) -> bool:
+    if volume_re is None:
+        return False
+    return chapter.title is not None and volume_re.search(chapter.title) is not None
 
 
-def split_arcs(chapters: list[Chapter], default_size: int = 80) -> list[Arc]:
+def split_arcs(chapters: list[Chapter], default_size: int = 80, language: str = "zh-s") -> list[Arc]:
     if not chapters:
         return []
     if not MIN_ARC_SIZE <= default_size <= MAX_ARC_SIZE:
         raise ValueError(f"default_size doit être dans [{MIN_ARC_SIZE}, {MAX_ARC_SIZE}]")
 
-    boundaries = [c.index for c in chapters[1:] if _is_volume_boundary(c)]
+    volume_re = get_profile(language).volume_pattern
+    boundaries = [c.index for c in chapters[1:] if _is_volume_boundary(c, volume_re)]
 
     spans: list[tuple[int, int]] = []
     start = chapters[0].index

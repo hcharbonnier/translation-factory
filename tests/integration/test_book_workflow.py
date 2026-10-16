@@ -8,6 +8,7 @@ Base SQLite fichier (les activités ouvrent des sessions concurrentes).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import re
 from collections.abc import Callable
@@ -83,7 +84,7 @@ def _handler(model: str, body: dict[str, Any]) -> str:
                 fr = "Luoyang (ville)"
             else:
                 fr = "Il vint."
-            translations.append({"id": seg_id, "fr": fr})
+            translations.append({"id": seg_id, "target": fr})
         return json.dumps({"translations": translations}, ensure_ascii=False)
     if "Analyse de scène" in system:
         return json.dumps(
@@ -95,7 +96,7 @@ def _handler(model: str, body: dict[str, Any]) -> str:
     if "Réparation ciblée" in system:
         seg_ids = re.findall(r"\[(w1\.c\d+\.p\d+)\]", user)
         return json.dumps(
-            {"translations": [{"id": sid, "fr": "Lin Daiyu."} for sid in seg_ids]},
+            {"translations": [{"id": sid, "target": "Lin Daiyu."} for sid in seg_ids]},
             ensure_ascii=False,
         )
     # --- Pré-passe (M1) ---
@@ -103,8 +104,8 @@ def _handler(model: str, body: dict[str, Any]) -> str:
         return json.dumps(
             {
                 "entities": [
-                    {"zh": "林黛玉", "type": "character", "role": "protagonist"},
-                    {"zh": "洛阳城", "type": "place", "role": "mention"},
+                    {"form": "林黛玉", "type": "character", "role": "protagonist"},
+                    {"form": "洛阳城", "type": "place", "role": "mention"},
                 ],
                 "register": {"dominant": "martial", "notes": ""},
                 "summary": "Résumé du chapitre.",
@@ -128,7 +129,7 @@ def _handler(model: str, body: dict[str, Any]) -> str:
     if "relecteur" in system:
         return json.dumps({"verdicts": []}, ensure_ascii=False)
     if "conseil" in system:
-        return json.dumps({"traduction_fr": "X", "justification": "ok"}, ensure_ascii=False)
+        return json.dumps({"target_form": "X", "justification": "ok"}, ensure_ascii=False)
     if "entité ambiguë" in system:
         return json.dumps({"type": "character", "reason": "ok"}, ensure_ascii=False)
     raise AssertionError(f"prompt inattendu : {system[:60]}")
@@ -329,10 +330,8 @@ async def test_worker_crash_recovery_no_duplicates(db_setup) -> None:
 
         # Crash du worker 1.
         await worker1.shutdown()
-        try:
+        with contextlib.suppress(asyncio.CancelledError, Exception):
             await wt1
-        except (asyncio.CancelledError, Exception):
-            pass
 
         # Worker 2.
         worker2 = _make_worker(env.client, activities)
@@ -347,10 +346,8 @@ async def test_worker_crash_recovery_no_duplicates(db_setup) -> None:
         assert await _final_count(session_factory, "w1") == 4
 
         await worker2.shutdown()
-        try:
+        with contextlib.suppress(asyncio.CancelledError, Exception):
             await wt2
-        except (asyncio.CancelledError, Exception):
-            pass
     finally:
         await env.shutdown()
 

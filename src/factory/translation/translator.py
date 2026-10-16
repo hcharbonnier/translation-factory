@@ -1,6 +1,6 @@
-"""Passe de traduction forte (rôle `translator`) : sortie `[{id, fr}]`.
+"""Passe de traduction forte (rôle `translator`) : sortie `[{id, target}]`.
 
-Traduction directe zh→fr (invariant 4), raisonnement, température basse, sortie
+Traduction directe source→cible (invariant 4), raisonnement, température basse, sortie
 structurée en JSON schema, alignement par segment. Les termes de la bible sont
 obligatoires (invariant 2). Idempotent : clé sur le `context_hash` + modèle.
 """
@@ -51,7 +51,7 @@ def build_translate_messages(
         f"{context.stable_prefix}\n\n{context.variable_blocks}\n\n"
         f"{scene_to_text(scene)}\n\n"
         "Traduis la fenêtre source (bloc FENÊTRE SOURCE). Réponds UNIQUEMENT en JSON de la forme :\n"
-        '{ "translations": [ { "id": "<segment_id>", "fr": "<traduction>" } ] }'
+        '{ "translations": [ { "id": "<segment_id>", "target": "<traduction>" } ] }'
     )
     return [{"role": "system", "content": translate_prompt}, {"role": "user", "content": user}]
 
@@ -77,4 +77,4 @@ async def translate_window(
         prompt_version=prompt_version,
         temperature=TRANSLATE_TEMPERATURE,
     )
-    return {item.id: item.fr for item in output.translations}
+    return {item.id: item.target for item in output.translations}

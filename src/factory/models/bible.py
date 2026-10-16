@@ -21,14 +21,14 @@ class Entity(BaseModel):
     id: str
     work_id: str
     type: EntityType
-    canonical_zh: str
+    canonical_form: str
     first_chapter: int | None = None
     revealed_at_chapter: int | None = None
 
 
 class Alias(BaseModel):
     entity_id: str
-    forme_zh: str
+    alias_form: str
     from_chapter: int | None = None
     to_chapter: int | None = None
     frequency: int = 0
@@ -39,7 +39,7 @@ class TermDecision(BaseModel):
 
     id: str
     entity_id: str
-    traduction_fr: str
+    target_form: str
     strategie: str | None = None
     justification: str | None = None
     valid_from_chapter: int | None = None

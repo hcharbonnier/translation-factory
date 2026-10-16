@@ -2,7 +2,7 @@
 
 ## Vue d'ensemble
 
-Pipeline de traduction automatique de web-novels chinois (simplifié/traditionnel) vers le français, piloté par un orchestrateur durable. Objectif : produire une traduction de qualité éditoriale, reproductible et comparable à une traduction humaine (provenance complète, ablations possibles).
+Pipeline de traduction automatique de web-novels, de toute langue source vers toute langue cible, piloté par un orchestrateur durable. La paire chinoise (simplifié/traditionnel) → française est le cas de référence ; les profils de langue (`factory/languages.py`) généralisent les règles d'ingestion, de QA et d'export à toute autre paire. Objectif : produire une traduction de qualité éditoriale, reproductible et comparable à une traduction humaine (provenance complète, ablations possibles).
 
 ```
 CLI / API
@@ -15,7 +15,7 @@ Orchestrateur durable (Temporal)  ◄──►  Passerelle LLM (API OpenAI-compa
     ├─ 3. Traduction par fenêtre (contexte assemblé automatiquement)
     ├─ 4. QA déterministe + juge → réparation ciblée ou flag
     ├─ 5. Audit de cohérence par arc → invalidation / re-traduction
-    └─ 6. Export EPUB + typographie française déterministe
+    └─ 6. Export EPUB + typographie déterministe par langue cible
     │
     ▼
 PostgreSQL (+ pgvector) = source de vérité  ·   stockage objet : artefacts, logs LLM
@@ -36,13 +36,13 @@ PostgreSQL (+ pgvector) = source de vérité  ·   stockage objet : artefacts, l
    - Fiches personnages **à date** : on ne divulgue au traducteur que ce qui est déjà révélé dans le récit.
    - Résumés hiérarchiques (chapitre → arc → œuvre) + derniers paragraphes traduits en verbatim.
    - **Préfixe stable** (guide de style + noyau de bible) en tête de prompt pour profiter du prompt caching automatique — critique au vu des volumes.
-4. **Traduction directe zh→fr, sans pivot anglais.** Étape d'analyse de scène en amont (qui parle à qui, registre, implicites, références culturelles), puis traduction avec raisonnement activé, sortie structurée en JSON schema, alignement par segment. Passe de traduction forte + révisions ciblées sur les segments signalés — **pas** de réécriture « styliste » systématique (lissage, dérive, coût).
+4. **Traduction directe source→cible, sans pivot intermédiaire.** Étape d'analyse de scène en amont (qui parle à qui, registre, implicites, références culturelles), puis traduction avec raisonnement activé, sortie structurée en JSON schema, alignement par segment. Passe de traduction forte + révisions ciblées sur les segments signalés — **pas** de réécriture « styliste » systématique (lissage, dérive, coût).
 5. **QA en deux étages.**
-   - Déterministe : alignement des paragraphes, nombres, noms vs bible, caractères chinois résiduels, ratio de longueur, répétitions/boucles, omissions, ponctuation des dialogues.
+    - Déterministe : alignement des paragraphes, nombres, noms vs bible, résiduel du script source, ratio de longueur (par paire de langues), répétitions/boucles, omissions, ponctuation des dialogues.
    - Juge LLM avec grille MQM (exactitude, terminologie, fluidité, style), **d'une autre famille de modèles que le traducteur** (biais d'auto-préférence).
    - Routage : segment mal noté → réparation ciblée avec nombre de tentatives borné → publication avec flag + score de confiance. Le flag n'implique aucun humain : c'est une donnée de comparaison.
 6. **Invalidation comme dans un build.** Chaque traduction est clé sur `hash(source, version de bible, version du prompt, modèle)`. Si une décision de bible change, les segments dépendants sont invalidés et re-traduits. Reprise, idempotence, reproductibilité.
-7. **Export typographique déterministe.** Reconstruction de l'EPUB depuis la représentation intermédiaire. Typographie française : espaces insécables, guillemets, conversion des citations chinoises `“ ”` / `「 」` vers la convention française des dialogues.
+7. **Export typographique déterministe.** Reconstruction de l'EPUB depuis la représentation intermédiaire. Typographie pilotée par le profil de langue cible : le profil `fr` (espaces insécables, guillemets `« »`, conversion des citations chinoises `“ ”` / `「 」`) est le profil de référence ; les autres profils sont identité au départ. Le déterminisme et l'idempotence (hors LLM) s'appliquent à tous les profils.
 8. **Parallélisme hybride.** Bible v0 gelée après le pré-passe → traduction des arcs en parallèle (chacun partant de ses résumés issus du pré-passe, **pas** des traductions précédentes) → audit global → re-traduction ciblée des écarts.
 9. **Provenance complète.** Versions de modèle, de prompts et de bible, brouillons intermédiaires conservés. Permet les ablations (que vaut chaque étape ?).
 
@@ -94,5 +94,5 @@ Ces variables ne sont **pas** la configuration de l'application (celle-ci reste 
 - Le code doit respecter les invariants ci-dessus ; en cas de conflit entre une idée d'implémentation et un invariant, l'invariant l'emporte — signaler le conflit plutôt que de le contourner.
 - Tout appel LLM doit être journalisé (rôle, modèle, version de prompt, version de bible, coût, latence) via la couche observabilité.
 - Les clés de cache et d'idempotence sont toujours calculées sur les IDs et versions, jamais sur du texte brut.
-- Les tests couvrent en priorité : la déterminisme du contexte assemblé, l'invalidation par hash, la typographie française de l'export, et les checks QA déterministes.
+- Les tests couvrent en priorité : la déterminisme du contexte assemblé, l'invalidation par hash, la typographie de l'export (par profil de langue cible), et les checks QA déterministes.
 - Pas de dépendance vectorielle pour la détection d'entités (Aho-Corasick sur la table d'alias) ; pgvector reste disponible pour les requêtes de similarité secondaires.

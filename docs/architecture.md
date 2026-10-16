@@ -1,14 +1,14 @@
-Architecture — Usine de traduction littéraire zh→fr (POC)
+Architecture — Usine de traduction littéraire multilingue (POC, référence zh→fr)
 Document d'architecture v1.0 · 15 octobre 2026 · Statut : proposé, décisions tranchées
 1. Contexte et objectifs
-Objectif. Traduire de bout en bout, sans intervention humaine, de très grandes œuvres chinoises (web-novels, plus de 20 000 pages, de l'ordre de 10 M de tokens source) vers le français, avec une qualité aussi proche que possible d'une traduction humaine.
+Objectif. Traduire de bout en bout, sans intervention humaine, de très grandes œuvres (web-novels, plus de 20 000 pages, de l'ordre de 10 M de tokens source) d'une langue source vers une langue cible — la paire chinoise (simplifié/traditionnel) → française étant le cas de référence — avec une qualité aussi proche que possible d'une traduction humaine.
 Finalité du POC. Produire des traductions 100 % machine, traçables et reproductibles, destinées à être comparées plus tard, dans un autre cadre, à des traductions humaines.
 Contraintes.
 • Modèles puissants, accessibles par une API compatible OpenAI (chat completions). Aucune dépendance à un fournisseur unique.
 • Reprise après panne sur des semaines de calcul, sans perte ni doublon de facturation.
 • Coût maîtrisé et prévisible.
 • Tout tourne via Docker Compose, avec un CLI comme point d'entrée.
-Non-objectifs. Pas d'humain dans la boucle, pas d'interface de relecture éditoriale, pas de multi-langues (zh→fr uniquement), pas de passage par l'anglais en pivot.
+Non-objectifs. Pas d'humain dans la boucle, pas d'interface de relecture éditoriale, pas de passage par une langue tierce en pivot.
 2. Registre des décisions
 #
 Décision
@@ -27,8 +27,8 @@ Pas de GraphRAG
 Graphe de connaissances
 Gain discutable, erreurs d'extraction, coût d'indexation énorme à 10 M de tokens. Remplacé par bible structurée plus assemblage de contexte déterministe.
 D4
-Traduction directe zh→fr
-Pivot anglais
+Traduction directe source→cible
+Pivot par langue tierce
 Le pivot perd les nuances (appellations, registre) et ajoute un point de dérive.
 D5
 Une passe de traduction forte, puis réparation ciblée
@@ -59,7 +59,7 @@ Sorties JSON schema strictes, alignées par ID de segment
 Texte libre
 Alignement, validation et réparation par segment.
 D12
-Typographie française 100 % déterministe, hors LLM
+Typographie déterministe par profil de langue cible (fr = référence), hors LLM
 Confiée au modèle
 Reproductible et testable.
 D13
@@ -82,7 +82,7 @@ Limite le biais d'auto-préférence.
     ├── 3. Traduction        → fenêtres de scène, contexte assemblé
     ├── 4. QA                → déterministe → juge → réparation / flag
     ├── 5. Audit par arc     → invalidation ciblée et re-traduction
-    └── 6. Export            → EPUB + typographie française
+    └── 6. Export            → EPUB + typographie par langue cible
     │
     ├──► LiteLLM proxy ──► fournisseurs LLM (API OpenAI-compatible)
     ├──► PostgreSQL (+ pgvector)
@@ -189,7 +189,7 @@ segment traduit
    ├─ score faible persistant   → statut `flagged` + score publié
    └─ sinon                     → `accepted`
 La réparation ciblée renvoie au modèle uniquement les segments fautifs, avec l'erreur décrite par le juge et le contexte de départ. Elle ne réécrit pas la fenêtre entière. Un segment flagged est publié tel quel, avec son score : c'est une donnée pour la comparaison future, pas une demande de relecture.
-9. Phase 6 : export et typographie française
+9. Phase 6 : export et typographie par profil de langue cible
 Post-traitement déterministe, couvert par une suite de tests unitaires :
 • guillemets français « » avec espaces insécables intérieures, guillemets imbriqués “ ” ;
 • conversion des citations chinoises (“ ”, 「 」, 『 』) vers la convention retenue ;
@@ -317,6 +317,6 @@ Protocole de comparaison humaine, échantillonnage stratifié
 Jeu d'évaluation prêt
 19. Hypothèses à confirmer
 • Le fournisseur retenu offre JSON schema strict, un contexte d'au moins 200 000 tokens et un cache de prompt ; sinon la section 7 et le budget (section 13) doivent être revus.
-• Les œuvres sont en chinois simplifié ou convertibles sans perte.
-• Le français cible est le français de France, avec la typographie de l'édition française.
+• Cas de référence : les œuvres sont en chinois (simplifié, ou traditionnel converti sans perte) et la cible est le français ; la généralisation à toute paire s'appuie sur les profils de langue (`factory/languages.py`).
+• Cas de référence : le français cible est le français de France, avec la typographie de l'édition française (profil `fr`) ; les autres cibles sont identité au départ.
 • L'infrastructure d'exécution est une machine unique ou un petit hôte ; la montée vers un cluster ne change que le déploiement de Temporal et de Postgres.

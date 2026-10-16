@@ -9,11 +9,8 @@ from __future__ import annotations
 
 import hashlib
 from enum import StrEnum
-from typing import Literal
 
 from pydantic import BaseModel, Field
-
-Language = Literal["zh-s", "zh-t"]
 
 
 class SegmentType(StrEnum):
@@ -74,7 +71,8 @@ class Work(BaseModel):
     id: str
     title: str
     author: str | None = None
-    language: Language = "zh-s"
+    source_language: str = "zh-s"
+    target_language: str = "fr"
     source_file: str | None = None
     source_sha256: str | None = None
     chapters: list[Chapter] = Field(default_factory=list)

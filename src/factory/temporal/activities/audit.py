@@ -68,7 +68,7 @@ async def arc_audit_activity(work_id: str) -> AuditSummary:
         bible = await persist.load_bible(session, work_id)
         if bible is None:
             return AuditSummary(work_id, 0, 0, 0, 0)
-        alias_index = AliasIndex([(a.forme_zh, a.entity_id) for a in bible.aliases])
+        alias_index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
         result = await audit_work(session, work_id, bible, alias_index)
         return AuditSummary(
             work_id=work_id,
@@ -89,7 +89,7 @@ async def invalidate_activity(work_id: str) -> list[int]:
         bible = await persist.load_bible(session, work_id)
         if bible is None:
             return []
-        alias_index = AliasIndex([(a.forme_zh, a.entity_id) for a in bible.aliases])
+        alias_index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
         return await invalidate_stale(
             session, work_id, bible, alias_index, translator_model, prompt_version
         )

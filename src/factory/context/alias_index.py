@@ -18,13 +18,13 @@ class AliasMatch:
     """Une occurrence d'un alias dans le texte."""
 
     entity_id: str
-    forme_zh: str
+    form: str
     start: int  # inclus
     end: int  # exclus
 
 
 class AliasIndex:
-    """Automaton Aho-Corasick sur la table d'alias (forme_zh → entity_id)."""
+    """Automaton Aho-Corasick sur la table d'alias (form → entity_id)."""
 
     def __init__(self, aliases: Iterable[tuple[str, str]]) -> None:
         self._automaton = ahocorasick.Automaton()
@@ -48,7 +48,7 @@ class AliasIndex:
         matches: list[AliasMatch] = []
         for end_idx, (forme, entity_id) in self._automaton.iter(text):
             start = end_idx - len(forme) + 1
-            matches.append(AliasMatch(entity_id=entity_id, forme_zh=forme, start=start, end=end_idx + 1))
+            matches.append(AliasMatch(entity_id=entity_id, form=forme, start=start, end=end_idx + 1))
         return matches
 
     def entities_in(self, text: str) -> set[str]:
@@ -67,4 +67,4 @@ class AliasIndex:
             return
         for end_idx, (forme, entity_id) in self._automaton.iter(text):
             start = end_idx - len(forme) + 1
-            yield AliasMatch(entity_id=entity_id, forme_zh=forme, start=start, end=end_idx + 1)
+            yield AliasMatch(entity_id=entity_id, form=forme, start=start, end=end_idx + 1)

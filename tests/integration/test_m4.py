@@ -59,7 +59,7 @@ def _handler(model: str, body: dict[str, Any]) -> str:
                 fr = "Luoyang (ville)"
             else:
                 fr = "Il vint."
-            translations.append({"id": seg_id, "fr": fr})
+            translations.append({"id": seg_id, "target": fr})
         return json.dumps({"translations": translations}, ensure_ascii=False)
     if "Analyse de scène" in system:
         return json.dumps(
@@ -74,8 +74,8 @@ def _handler(model: str, body: dict[str, Any]) -> str:
         return json.dumps(
             {
                 "entities": [
-                    {"zh": "林黛玉", "type": "character", "role": "protagonist"},
-                    {"zh": "洛阳城", "type": "place", "role": "mention"},
+                    {"form": "林黛玉", "type": "character", "role": "protagonist"},
+                    {"form": "洛阳城", "type": "place", "role": "mention"},
                 ],
                 "register": {"dominant": "martial", "notes": ""},
                 "summary": "Résumé du chapitre.",
@@ -99,7 +99,7 @@ def _handler(model: str, body: dict[str, Any]) -> str:
     if "relecteur" in system:
         return json.dumps({"verdicts": []}, ensure_ascii=False)
     if "conseil" in system:
-        return json.dumps({"traduction_fr": "X", "justification": "ok"}, ensure_ascii=False)
+        return json.dumps({"target_form": "X", "justification": "ok"}, ensure_ascii=False)
     if "entité ambiguë" in system:
         return json.dumps({"type": "character", "reason": "ok"}, ensure_ascii=False)
     raise AssertionError(f"prompt inattendu : {system[:60]}")
@@ -217,7 +217,7 @@ async def test_audit_detects_term_variant(db_setup) -> None:
     async with factory() as session:
         bible = await persist.load_bible(session, "w1")
         assert bible is not None
-        index = AliasIndex([(a.forme_zh, a.entity_id) for a in bible.aliases])
+        index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
         result = await audit_work(session, "w1", bible, index)
         # Le stub traduit « 林黛玉 » → « Lin Daiyu. » qui contient le terme,
         # donc pas de variante. Vérifions que l'audit fonctionne (0 ou plus).
@@ -256,7 +256,7 @@ async def test_invalidation_after_bible_change(db_setup) -> None:
             session.add(
                 TermDecisionRow(
                     entity_id=eid,
-                    traduction_fr="Nouveau Nom",
+                    target_form="Nouveau Nom",
                     version=max_ver + 1,
                     auteur="test",
                 )
@@ -268,7 +268,7 @@ async def test_invalidation_after_bible_change(db_setup) -> None:
         assert bible2 is not None
         assert bible2.version > bible.version
 
-        index = AliasIndex([(a.forme_zh, a.entity_id) for a in bible2.aliases])
+        index = AliasIndex([(a.alias_form, a.entity_id) for a in bible2.aliases])
         stale = await invalidate_stale(
             session, "w1", bible2, index, "model-x", "v1"
         )

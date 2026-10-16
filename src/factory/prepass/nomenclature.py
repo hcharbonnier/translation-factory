@@ -1,10 +1,12 @@
 """Pré-passe, nomenclature : décisions de terminologie par ordre de fréquence.
 
-Règles par défaut déterministes (invariant 2 : la bible décide avant la traduction) :
-- personnages : pinyin sans ton, nom de famille d'abord ;
-- lieux : pinyin + générique traduit ;
-- factions/techniques : sémantique stable (suffixe connu) sinon romanisation ;
-- objets/titres : romanisation (pinyin sans espace), carte sémantique pour les courants.
+Stratégie par langue source (profil ``nomenclature``) :
+- ``pinyin`` (zh) : romanisation pinyin, nom de famille d'abord, tables sémantiques ;
+- ``hepburn`` (ja) : romanisation Hepburn via pykakasi (import paresseux) ; les
+  lectures des noms propres sont arbitraires en japonais — la revue LLM (judge →
+  council), informée par son prompt, est la passe de confirmation ;
+- ``identity`` (autres) : la forme canonique est conservée telle quelle — la revue
+  LLM (judge/council) reste la passe de correction.
 Chaque décision est justifiée (stratégie + justification) — critère de sortie M1.
 """
 
@@ -12,11 +14,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from pypinyin import Style, lazy_pinyin
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db.orm import TermDecision
+from factory.languages import get_profile
 from factory.models.bible import EntityType
 from factory.models.ir import Work
 from factory.prepass.reduce import ResolvedEntity, entity_id
@@ -79,7 +81,7 @@ TITLE_SEMANTIC: dict[str, str] = {
 @dataclass(frozen=True)
 class NomenclatureDecision:
     entity: ResolvedEntity
-    traduction_fr: str
+    target_form: str
     strategie: str
     justification: str
 
@@ -92,8 +94,31 @@ def _pinyin_spaced(zh: str) -> str:
 
 
 def _pinyin_nospace(zh: str) -> str:
+    from pypinyin import Style, lazy_pinyin
+
     joined = "".join(lazy_pinyin(zh, style=Style.NORMAL))
     return joined.capitalize()
+
+
+def _hepburn_spaced(ja: str) -> str:
+    """Romanisation Hepburn mot à mot, chaque mot capitalisé (田中太郎 → Tanaka Tarou).
+
+    Attention : les lectures des noms propres japonais sont arbitraires — la forme
+    produite est une proposition automatique, à confirmer par la revue LLM (judge →
+    council), qui en est informée par son prompt système.
+    """
+    from pykakasi import kakasi
+
+    words = [
+        item["hepburn"]
+        for item in kakasi().convert(ja)  # type: ignore[no-untyped-call]
+        if item["hepburn"].strip()
+    ]
+    return " ".join(w.capitalize() for w in words)
+
+
+def _hepburn_nospace(ja: str) -> str:
+    return _hepburn_spaced(ja).replace(" ", "")
 
 
 def _place(zh: str) -> tuple[str, str, str]:
@@ -116,8 +141,35 @@ def _suffixed(zh: str, suffixes: dict[str, str]) -> tuple[str, str, str]:
     return _pinyin_nospace(zh), "romanisation", "Romanisation pinyin (aucun suffixe connu)."
 
 
-def decide(entity: ResolvedEntity) -> NomenclatureDecision:
-    zh = entity.canonical_zh
+def _decide_hepburn(entity: ResolvedEntity) -> NomenclatureDecision:
+    """Stratégie japonaise : romanisation Hepburn (personnages espacés, autres jointifs).
+
+    Aucune table sémantique japonaise au départ : factions/techniques/titres sont
+    romanisés ; la revue LLM (judge → council) est la passe de correction, informée
+    de vérifier les lectures des noms propres.
+    """
+    ja = entity.canonical_form
+    justification = (
+        "Romanisation Hepburn automatique (pykakasi) ; lecture des noms propres "
+        "arbitraire en japonais, à confirmer par la revue LLM."
+    )
+    if entity.type == EntityType.CHARACTER:
+        return NomenclatureDecision(entity, _hepburn_spaced(ja), "hepburn", justification)
+    return NomenclatureDecision(entity, _hepburn_nospace(ja), "hepburn", justification)
+
+
+def decide(entity: ResolvedEntity, source_language: str = "zh-s") -> NomenclatureDecision:
+    profile = get_profile(source_language)
+    if profile.nomenclature == "hepburn":
+        return _decide_hepburn(entity)
+    if profile.nomenclature != "pinyin":
+        return NomenclatureDecision(
+            entity,
+            entity.canonical_form,
+            "identité",
+            "Romanisation non nécessaire : la forme source est conservée telle quelle.",
+        )
+    zh = entity.canonical_form
     match entity.type:
         case EntityType.CHARACTER:
             return NomenclatureDecision(
@@ -149,9 +201,11 @@ def decide(entity: ResolvedEntity) -> NomenclatureDecision:
             )
 
 
-def build_decisions(entities: list[ResolvedEntity]) -> list[NomenclatureDecision]:
+def build_decisions(
+    entities: list[ResolvedEntity], source_language: str = "zh-s"
+) -> list[NomenclatureDecision]:
     """Décisions dans l'ordre décroissant de fréquence (entités déjà triées)."""
-    return [decide(e) for e in entities]
+    return [decide(e, source_language) for e in entities]
 
 
 async def persist_decisions(
@@ -159,7 +213,7 @@ async def persist_decisions(
 ) -> None:
     """Persiste les décisions de version 1 (append-only : idempotent, pas de doublon)."""
     for d in decisions:
-        eid = entity_id(work.id, d.entity.canonical_zh)
+        eid = entity_id(work.id, d.entity.canonical_form)
         existing = (
             (
                 await session.execute(
@@ -176,7 +230,7 @@ async def persist_decisions(
         session.add(
             TermDecision(
                 entity_id=eid,
-                traduction_fr=d.traduction_fr,
+                target_form=d.target_form,
                 strategie=d.strategie,
                 justification=d.justification,
                 valid_from_chapter=d.entity.first_chapter,

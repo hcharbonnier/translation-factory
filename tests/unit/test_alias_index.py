@@ -10,7 +10,7 @@ def test_detect_finds_all_aliases() -> None:
     text = "林黛玉来到洛阳城。"
     matches = index.detect(text)
     assert {m.entity_id for m in matches} == {"e1", "e2"}
-    assert {m.forme_zh for m in matches} == {"林黛玉", "洛阳城"}
+    assert {m.form for m in matches} == {"林黛玉", "洛阳城"}
 
 
 def test_detect_positions() -> None:

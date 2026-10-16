@@ -11,8 +11,6 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-Politeness = Literal["tu", "vous", "unknown"]
-
 
 class Speaker(BaseModel):
     """Locuteur d'un segment de dialogue (analyse de scène)."""
@@ -20,7 +18,7 @@ class Speaker(BaseModel):
     segment_id: str
     entity: str  # alias exact de la bible, ou "unknown"
     addressed_to: str | None = None
-    politeness: Politeness = "unknown"
+    politeness: str = "unknown"
 
 
 class SceneReference(BaseModel):
@@ -45,10 +43,10 @@ class SceneAnalysis(BaseModel):
 
 
 class TranslationItem(BaseModel):
-    """Un segment traduit : ID stable + texte français."""
+    """Un segment traduit : ID stable + texte cible."""
 
     id: str
-    fr: str
+    target: str
 
 
 class TranslationOutput(BaseModel):

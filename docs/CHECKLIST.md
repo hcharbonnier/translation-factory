@@ -9,6 +9,8 @@ Convention : `- [ ]` à faire · `- [x]` fait · `- [~]` en cours · `- [!]` blo
 - [x] `pyproject.toml` + `uv.lock` (Python 3.12, mypy strict, ruff, pytest) — 15/10
 - [x] `docker-compose.yml` : temporal, temporal-ui, postgres, litellm, worker, cli — 15/10
 - [x] `.env.example` (secrets hors dépôt) — 15/10
+- [x] SQLite en dev (zéro config, `ensure_schema` auto) — 16/10 (`.env` → `sqlite+aiosqlite:///./factory.db`)
+- [x] `scripts/temporal.ps1` (start / stop / status / worker) — 16/10
 - [x] `models.yaml` (rôles extractor/analyst/translator/judge/council + fallback) — 15/10
 - [x] `prompts/v1/` versionnés (extract.json, scene.md, translate.md, judge.md, repair.md) — 15/10
 - [x] `src/factory/config.py` (pydantic-settings) — 15/10
@@ -118,3 +120,4 @@ Convention : `- [ ]` à faire · `- [x]` fait · `- [~]` en cours · `- [!]` blo
 - [ ] Biais du juge calibré sur le jeu annoté (200 segments)
 - [ ] Limites de débit fournisseur (jetons RPM/TPM, backoff, fallback)
 - [ ] Modèle épinglé dans le manifeste, alerte sur changement en cours de run
+- [ ] Pilote ja→fr sur une œuvre peu diffusée (piège de contamination) : calibration de `RATIO_BOUNDS` et re-pilote d'extrapolation de coût (R8) — avant toute mise à l'échelle de la paire (plan §6.7)

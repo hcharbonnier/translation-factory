@@ -10,9 +10,9 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["zh", "type", "role"],
+        "required": ["form", "type", "role"],
         "properties": {
-          "zh": { "type": "string", "minLength": 1 },
+          "form": { "type": "string", "minLength": 1 },
           "type": { "enum": ["character", "place", "faction", "item", "technique", "title"] },
           "role": { "enum": ["protagonist", "antagonist", "secondary", "mention"] }
         }

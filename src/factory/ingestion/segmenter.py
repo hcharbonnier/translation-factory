@@ -1,14 +1,17 @@
 """Segmentation : construction de l'IR, IDs stables, typage, jetons inline.
 
 Un segment = une ligne non vide du chapitre nettoyé. Les IDs sont stables :
-`w{œuvre}.c{chapitre}.p{index}`. Le balisage inline (`<i>`, `<b>`, `<br/>`) est
-vérifié en équilibre à la sortie.
+``w{œuvre}.c{chapitre}.p{index}``. Le balisage inline (``<i>``, ``<b>``, ``<br/>``)
+est vérifié en équilibre à la sortie. Le typage (système / dialogue / poème) est
+piloté par le profil de langue (patterns système/poème par profil ; détection du
+dialogue par les guillemets du profil).
 """
 
 from __future__ import annotations
 
 import re
 
+from factory.languages import get_profile
 from factory.models.ir import (
     AuthorNote,
     Chapter,
@@ -19,9 +22,6 @@ from factory.models.ir import (
 )
 
 _INLINE_TAG_RE = re.compile(r"</?(?:i|b)>|<br/>")
-
-_SYSTEM_RE = re.compile(r"系统|【.*?】|叮")
-_POEM_HINT_RE = re.compile(r"吟|诗|词|歌|赋")
 
 
 class InlineTagError(ValueError):
@@ -49,21 +49,28 @@ def validate_inline_tags(text: str, segment_id_: str) -> list[str]:
     return tags
 
 
-def classify_segment(text: str) -> SegmentType:
+def classify_segment(text: str, language: str = "zh-s") -> SegmentType:
+    profile = get_profile(language)
+    rules = profile.segment_rules
     stripped = text.strip()
     if not stripped:
         return SegmentType.NARRATION
-    if _SYSTEM_RE.search(stripped):
+    if rules is not None and rules.system is not None and rules.system.search(stripped):
         return SegmentType.SYSTEM
-    if '"' in stripped:
+    if any(q in stripped for q in profile.dialog_quotes):
         return SegmentType.DIALOGUE
-    if len(stripped) <= 20 and _POEM_HINT_RE.search(stripped):
+    if (
+        rules is not None
+        and rules.poem_hint is not None
+        and len(stripped) <= 20
+        and rules.poem_hint.search(stripped)
+    ):
         return SegmentType.POEM
     return SegmentType.NARRATION
 
 
-def segment_chapter(work_id: str, chapter_index: int, text: str) -> Chapter:
-    """Segmente le texte nettoyé d'un chapitre en IR."""
+def segment_chapter(work_id: str, chapter_index: int, text: str, language: str = "zh-s") -> Chapter:
+    """Segmente le texte nettoyé d'un chapitre en IR (typage selon le profil)."""
     segments: list[Segment] = []
     for line in text.split("\n"):
         line = line.strip()
@@ -79,7 +86,7 @@ def segment_chapter(work_id: str, chapter_index: int, text: str) -> Chapter:
                 source_text=line,
                 source_hash=source_hash(line),
                 char_count=len(line),
-                type=classify_segment(line),
+                type=classify_segment(line, language),
             )
         )
     return Chapter(

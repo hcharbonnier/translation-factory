@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from factory.db import persist
 from factory.db.orm import Base
+from factory.db.orm import Work as WorkRow
 from factory.export.epub import build_epub
 from factory.ingestion import pipeline
 from factory.prepass import pipeline as prepass_pipeline
@@ -54,7 +55,7 @@ def _handler(model: str, body: dict[str, Any]) -> str:
                 fr = "Luoyang (ville)"
             else:
                 fr = "Il vint."
-            translations.append({"id": seg_id, "fr": fr})
+            translations.append({"id": seg_id, "target": fr})
         return json.dumps({"translations": translations}, ensure_ascii=False)
     if "Analyse de scène" in system:
         return json.dumps(
@@ -69,8 +70,8 @@ def _handler(model: str, body: dict[str, Any]) -> str:
         return json.dumps(
             {
                 "entities": [
-                    {"zh": "林黛玉", "type": "character", "role": "protagonist"},
-                    {"zh": "洛阳城", "type": "place", "role": "mention"},
+                    {"form": "林黛玉", "type": "character", "role": "protagonist"},
+                    {"form": "洛阳城", "type": "place", "role": "mention"},
                 ],
                 "register": {"dominant": "martial", "notes": ""},
                 "summary": "Résumé du chapitre.",
@@ -94,7 +95,7 @@ def _handler(model: str, body: dict[str, Any]) -> str:
     if "relecteur" in system:
         return json.dumps({"verdicts": []}, ensure_ascii=False)
     if "conseil" in system:
-        return json.dumps({"traduction_fr": "X", "justification": "ok"}, ensure_ascii=False)
+        return json.dumps({"target_form": "X", "justification": "ok"}, ensure_ascii=False)
     if "entité ambiguë" in system:
         return json.dumps({"type": "character", "reason": "ok"}, ensure_ascii=False)
     raise AssertionError(f"prompt inattendu : {system[:60]}")
@@ -181,7 +182,7 @@ async def test_export_epub_valid(db_setup) -> None:
 
 
 async def test_export_jsonl_alignment(db_setup) -> None:
-    """Le JSONL bilingue contient un objet par segment traduit, zh↔fr alignés."""
+    """Le JSONL bilingue contient un objet par segment traduit, source↔cible alignés."""
     tmp_path, factory = db_setup
     async with factory() as session:
         result = await build_epub(session, "w1", tmp_path / "export")
@@ -190,12 +191,12 @@ async def test_export_jsonl_alignment(db_setup) -> None:
     assert len(lines) == 5
     records = [json.loads(ln) for ln in lines]
     for rec in records:
-        assert set(rec) == {"id", "chapter", "segment", "type", "zh", "fr"}
-        assert rec["zh"] and rec["fr"]
+        assert set(rec) == {"id", "chapter", "segment", "type", "source", "target"}
+        assert rec["source"] and rec["target"]
     # Le dialogue du chapitre 1 est typographié (guillemets français) dans l'alignement.
     dialogue = next(r for r in records if r["id"] == "w1.c0001.p00002")
     assert dialogue["type"] == "dialogue"
-    assert "\u00ab" in dialogue["fr"] and "\u00bb" in dialogue["fr"]
+    assert "\u00ab" in dialogue["target"] and "\u00bb" in dialogue["target"]
 
 
 async def test_export_idempotent(db_setup) -> None:
@@ -208,3 +209,31 @@ async def test_export_idempotent(db_setup) -> None:
     assert first.segment_count == second.segment_count == 5
     assert first.chapter_count == second.chapter_count == 3
     assert second.epub_path.exists() and second.jsonl_path.exists()
+
+
+async def test_export_lang_follows_work(db_setup) -> None:
+    """Les métadonnées de langue (XHTML lang + DC language) suivent work.target_language.
+
+    L'œuvre miniature est zh→fr par défaut ; on bascule ``target_language`` en ``en``
+    sans ré-ingestion : l'export doit refléter la nouvelle langue (pas un ``fr`` durci).
+    """
+    tmp_path, factory = db_setup
+    async with factory() as session:
+        row = await session.get(WorkRow, "w1")
+        assert row is not None
+        row.target_language = "en"
+        await session.commit()
+        result = await build_epub(session, "w1", tmp_path / "export_en")
+
+    with zipfile.ZipFile(result.epub_path) as z:
+        names = z.namelist()
+
+        def find(suffix: str) -> str:
+            return next(n for n in names if n.endswith(suffix))
+
+        ch1 = z.read(find("chapter_0001.xhtml")).decode("utf-8")
+        assert 'lang="en"' in ch1
+        opf = z.read(find(".opf")).decode("utf-8")
+        assert "<dc:language>en</dc:language>" in opf
+        # Langue source : BCP-47 de l'œuvre (zh-s), pas un « zh » durci.
+        assert "zh-s" in opf

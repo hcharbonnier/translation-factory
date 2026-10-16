@@ -16,6 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.context.alias_index import AliasIndex
 from factory.db.orm import Chapter, Segment, Translation
+from factory.db.orm import Work as WorkRow
+from factory.languages import get_profile
 from factory.models.bible import Bible
 
 FINAL_STATUSES = ("accepted", "flagged")
@@ -73,13 +75,13 @@ def check_term_variants(
             decision = decision_by_entity.get(entity_id)
             if decision is None:
                 continue
-            if _normalize(decision.traduction_fr) not in fr_norm:
+            if _normalize(decision.target_form) not in fr_norm:
                 findings.append(
                     AuditFinding(
                         kind="term_variant",
                         entity_id=entity_id,
                         segment_id=seg.id,
-                        details=f"terme « {decision.traduction_fr} » absent",
+                        details=f"terme « {decision.target_form} » absent",
                     )
                 )
     return findings
@@ -101,7 +103,7 @@ def check_new_entities(
                 continue
             seen.add(entity_id)
             ent = entity_by_id.get(entity_id)
-            label = ent.canonical_zh if ent is not None else entity_id
+            label = ent.canonical_form if ent is not None else entity_id
             findings.append(
                 AuditFinding(
                     kind="new_entity",
@@ -117,8 +119,16 @@ def check_tu_vous(
     translations: dict[str, str],
     bible: Bible,
     alias_index: AliasIndex,
+    target_language: str = "fr",
 ) -> list[AuditFinding]:
-    """Incohérences tu/vous par rapport à la matrice d'appel."""
+    """Incohérences de vouvoiement par rapport à la matrice d'appel.
+
+    Actif uniquement si le profil de langue cible définit des marqueurs.
+    """
+    profile = get_profile(target_language)
+    if profile.politeness is None:
+        return []
+    markers = profile.politeness.markers
     entity_by_id = {e.id: e for e in bible.entities}
     findings: list[AuditFinding] = []
     for rule in bible.address_rules:
@@ -132,11 +142,11 @@ def check_tu_vous(
         if not present_in:
             continue
         fr_text = " ".join(translations.get(sid, "") for sid in present_in)
-        has_tu = bool(re.search(r"\b(tu|te|toi|tes|t'\w+|ton|ta)\b", fr_text, re.IGNORECASE))
-        has_vous = bool(re.search(r"\b(vous|votre|vos|vôtre)\b", fr_text, re.IGNORECASE))
+        has_tu = bool(markers.get("tu") and markers["tu"].search(fr_text))
+        has_vous = bool(markers.get("vous") and markers["vous"].search(fr_text))
         a = entity_by_id.get(rule.entity_a)
         b = entity_by_id.get(rule.entity_b)
-        label = f"{a.canonical_zh if a else rule.entity_a}↔{b.canonical_zh if b else rule.entity_b}"
+        label = f"{a.canonical_form if a else rule.entity_a}↔{b.canonical_form if b else rule.entity_b}"
         if rule.form == "tu" and has_vous and not has_tu:
             findings.append(
                 AuditFinding(
@@ -158,6 +168,11 @@ async def audit_work(
     session: AsyncSession, work_id: str, bible: Bible, alias_index: AliasIndex
 ) -> AuditResult:
     """Audit de cohérence déterministe sur l'ensemble des traductions finales de l'œuvre."""
+    target_language = "fr"
+    work_row = await session.get(WorkRow, work_id)
+    if work_row is not None:
+        target_language = work_row.target_language
+
     segment_rows = (
         (
             await session.execute(
@@ -195,7 +210,7 @@ async def audit_work(
     findings: list[AuditFinding] = []
     findings.extend(check_term_variants(segment_rows, translations, bible, alias_index))
     findings.extend(check_new_entities(segment_rows, bible, alias_index))
-    findings.extend(check_tu_vous(segment_rows, translations, bible, alias_index))
+    findings.extend(check_tu_vous(segment_rows, translations, bible, alias_index, target_language))
 
     return AuditResult(
         work_id=work_id,

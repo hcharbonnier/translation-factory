@@ -74,7 +74,7 @@ translation-factory/
 │   │   ├── arc_audit.py      # cohérence par arc
 │   │   └── invalidation.py   # recalcul context_hash, marquage stale
 │   ├── export/
-│   │   ├── typography.py     # typographie française déterministe
+│   │   ├── typography.py     # typographie par profil de langue cible (fr = référence)
 │   │   └── epub.py           # reconstruction EPUB + JSONL bilingue
 │   ├── llm/
 │   │   ├── gateway.py        # client OpenAI-compatible (/v1/chat/completions)
@@ -185,12 +185,18 @@ Implémenté via Alembic, une migration par jalon. Tables (voir `architecture.md
 2. `invalidation.py` : à chaque nouvelle version de décision → `segment_terms` → recalcul `context_hash` → `stale` si changé → file de re-traduction priorisée.
 
 ### 6.6 Export (M5)
-1. `typography.py` : guillemets « » (espaces insécables intérieures), imbriqués “ ”, conversion des citations chinoises, espace insécable avant `:`, fine insécable avant `; ! ? »`, suspensions/tirets/apostrophes, nombres/ordinaux, casse des titres. Suite de tests unitaires complète.
+1. `typography.py` : dispatch par profil de langue cible (profil `fr` = référence, autres = identité) ; profil `fr` : guillemets « » (espaces insécables intérieures), imbriqués “ ”, conversion des citations chinoises, espace insécable avant `:`, fine insécable avant `; ! ? »`, suspensions/tirets/apostrophes, nombres/ordinaux, casse des titres. Suite de tests unitaires complète (idempotence incluse).
 2. `epub.py` : reconstruction EPUB (métadonnées, TOC, balisage préservé, glossaire optionnel) + JSONL bilingue d'alignement.
+
+### 6.7 Pilote d'extension de paire (hors jalons, avant toute nouvelle paire)
+Pour chaque nouvelle paire de langues, un pilote sur une œuvre peu diffusée (piège de contamination, cf. `architecture.md` §18) avant toute mise à l'échelle. En particulier pour ja→fr (profil `ja` implémenté : détection kana, chapitres `第N話`, nomenclature Hepburn) :
+1. Calibration des bornes `RATIO_BOUNDS` du QA déterministe sur les mesures réelles de la paire (le repli `(0.5, 3.0)` n'est pas calibré hors zh→fr).
+2. Re-pilote de coût (risque R8) : l'extrapolation du pilote M2 est calibrée zh→fr ; le ratio tokens source/cible varie fortement selon la paire — extrapoler à partir des appels journalisés dans `llm_calls`.
+3. Revue des lectures Hepburn des noms propres (romanisation automatique, lectures arbitraires) sur l'échantillon du pilote.
 
 ## 7. Stratégie de tests
 
-- **Unit** (sans LLM) : typographie française, segmentation et IDs, Aho-Corasick, invalidation par hash, contrôles déterministes, nomenclature.
+- **Unit** (sans LLM) : typographie (par profil de langue cible), segmentation et IDs, Aho-Corasick, invalidation par hash, contrôles déterministes, nomenclature.
 - **Contract** : jeu de contrats de la passerelle (schéma strict, cache, raisonnement, Batch) — permet de changer de fournisseur sans casser le code métier.
 - **Integration** : pipeline ingestion→export sur un corpus miniature (quelques chapitres) avec un LLM stub.
 - **Banc d'essai interne** : 10–20 extraits stratifiés pour comparer versions de prompts/modèles pendant le développement.

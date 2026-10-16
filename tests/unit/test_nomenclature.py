@@ -9,7 +9,7 @@ from factory.prepass.reduce import ResolvedEntity
 
 def _ent(zh: str, etype: EntityType, freq: int = 1) -> ResolvedEntity:
     return ResolvedEntity(
-        canonical_zh=zh,
+        canonical_form=zh,
         type=etype,
         first_chapter=1,
         revealed_at_chapter=1,
@@ -20,51 +20,51 @@ def _ent(zh: str, etype: EntityType, freq: int = 1) -> ResolvedEntity:
 
 def test_character_pinyin_surname_first() -> None:
     d = decide(_ent("林黛玉", EntityType.CHARACTER))
-    assert d.traduction_fr == "Lin Daiyu"
+    assert d.target_form == "Lin Daiyu"
     assert "pinyin" in d.strategie
     assert d.justification
 
 
 def test_place_with_generic() -> None:
     d = decide(_ent("洛阳城", EntityType.PLACE))
-    assert d.traduction_fr == "Luoyang (ville)"
+    assert d.target_form == "Luoyang (ville)"
     assert "générique" in d.strategie
 
 
 def test_place_without_generic() -> None:
     d = decide(_ent("洛阳", EntityType.PLACE))
-    assert d.traduction_fr == "Luoyang"
+    assert d.target_form == "Luoyang"
 
 
 def test_faction_suffix_semantic() -> None:
     d = decide(_ent("青云宗", EntityType.FACTION))
-    assert d.traduction_fr == "Secte de Qingyun"
+    assert d.target_form == "Secte de Qingyun"
     assert d.strategie == "sémantique stable"
 
 
 def test_faction_unknown_suffix_romanized() -> None:
     d = decide(_ent("玄天", EntityType.FACTION))
-    assert d.traduction_fr == "Xuantian"
+    assert d.target_form == "Xuantian"
 
 
 def test_technique_suffix() -> None:
     d = decide(_ent("御剑术", EntityType.TECHNIQUE))
-    assert d.traduction_fr == "Technique de Yujian"
+    assert d.target_form == "Technique de Yujian"
 
 
 def test_title_semantic() -> None:
     d = decide(_ent("剑圣", EntityType.TITLE))
-    assert d.traduction_fr == "Saint de l'Épée"
+    assert d.target_form == "Saint de l'Épée"
 
 
 def test_title_romanized_fallback() -> None:
     d = decide(_ent("剑尊", EntityType.TITLE))
-    assert d.traduction_fr == "Jianzun"
+    assert d.target_form == "Jianzun"
 
 
 def test_item_romanization() -> None:
     d = decide(_ent("玄铁剑", EntityType.ITEM))
-    assert d.traduction_fr == "Xuantiejian"
+    assert d.target_form == "Xuantiejian"
 
 
 def test_ordering_by_frequency_desc() -> None:
@@ -73,9 +73,9 @@ def test_ordering_by_frequency_desc() -> None:
         _ent("乙", EntityType.CHARACTER, freq=5),
         _ent("丙", EntityType.CHARACTER, freq=3),
     ]
-    ents.sort(key=lambda e: (-e.frequency, e.canonical_zh))
+    ents.sort(key=lambda e: (-e.frequency, e.canonical_form))
     decisions = build_decisions(ents)
-    assert [d.entity.canonical_zh for d in decisions] == ["乙", "丙", "甲"]
+    assert [d.entity.canonical_form for d in decisions] == ["乙", "丙", "甲"]
 
 
 def test_all_decisions_justified() -> None:
@@ -88,5 +88,35 @@ def test_all_decisions_justified() -> None:
         ("剑圣", EntityType.TITLE),
     ]:
         d = decide(_ent(zh, etype))
-        assert d.traduction_fr, f"traduction vide pour {zh}"
+        assert d.target_form, f"traduction vide pour {zh}"
         assert d.justification, f"justification manquante pour {zh}"
+
+
+def test_identity_nomenclature_outside_zh() -> None:
+    """Hors-chinois (profil « identity »), la forme canonique est conservée telle quelle."""
+    d = decide(_ent("Le Châtelain", EntityType.CHARACTER), source_language="fr")
+    assert d.target_form == "Le Châtelain"
+    assert d.strategie == "identité"
+    assert d.justification
+
+
+def test_identity_nomenclature_zh_default_unchanged() -> None:
+    """Le défaut (source zh) conserve la romanisation pinyin (non-régression)."""
+    d = decide(_ent("林黛玉", EntityType.CHARACTER), source_language="zh-s")
+    assert d.target_form == "Lin Daiyu"
+    assert "pinyin" in d.strategie
+
+
+def test_hepburn_nomenclature_character_spaced() -> None:
+    """Japonais : romanisation Hepburn mot à mot capitalisée (pykakasi)."""
+    d = decide(_ent("田中太郎", EntityType.CHARACTER), source_language="ja")
+    assert d.target_form == "Tanaka Tarou"
+    assert d.strategie == "hepburn"
+    assert "revue" in d.justification
+
+
+def test_hepburn_nomenclature_non_character_nospace() -> None:
+    """Japonais hors personnage : romanisation jointive (aucune table sémantique)."""
+    d = decide(_ent("魔王", EntityType.FACTION), source_language="ja")
+    assert d.target_form == "Maou"
+    assert d.strategie == "hepburn"

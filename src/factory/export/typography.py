@@ -194,8 +194,8 @@ def _first_letter_lower(s: str) -> str:
     return s
 
 
-def apply_typography(text: str, *, is_title: bool = False) -> str:
-    """Applique toute la typographie française (idempotent).
+def _apply_typography_fr(text: str, *, is_title: bool = False) -> str:
+    """Pipeline de typographie française (invariant 7 : déterministe, idempotent).
 
     Ordre : apostrophes → guillemets → espaces → tirets → nombres → ordinaux
     (→ casse des titres si ``is_title``).
@@ -209,4 +209,19 @@ def apply_typography(text: str, *, is_title: bool = False) -> str:
     text = format_ordinals(text)
     if is_title:
         text = title_case(text)
+    return text
+
+
+def apply_typography(text: str, language: str = "fr", *, is_title: bool = False) -> str:
+    """Dispatch par profil de langue cible (invariant 7 : déterministe, idempotent).
+
+    - ``fr`` → pipeline français complet (:func:`_apply_typography_fr`, inchangé).
+    - tout autre code (``none`` / ``en`` / ``other`` / …) → identité (texte inchangé) ;
+      un profil éditorial dédié pourra s'y brancher plus tard, profil par profil.
+
+    L'identité est trivialement idempotente et le pipeline ``fr`` l'est aussi,
+    donc la fonction est idempotente pour tout profil.
+    """
+    if language == "fr":
+        return _apply_typography_fr(text, is_title=is_title)
     return text

@@ -32,9 +32,9 @@ def test_extract_json_direct() -> None:
 
 
 def test_extract_json_with_reasoning_around() -> None:
-    text = 'Je réfléchis... {"translations": [{"id": "s1", "fr": "bonjour"}]} ...fin'
+    text = 'Je réfléchis... {"translations": [{"id": "s1", "target": "bonjour"}]} ...fin'
     result = extract_json(text)
-    assert result == {"translations": [{"id": "s1", "fr": "bonjour"}]}
+    assert result == {"translations": [{"id": "s1", "target": "bonjour"}]}
 
 
 def test_extract_json_nested() -> None:

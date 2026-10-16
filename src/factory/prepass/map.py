@@ -16,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.db.orm import Summary
+from factory.languages import get_profile
 from factory.llm.batch import BatchError, BatchRequest
 from factory.llm.gateway import LlmError, LlmGateway, idempotency_key
 from factory.models.ir import Chapter, Work, chapter_hash
@@ -23,14 +24,18 @@ from factory.models.prepass import ChapterExtraction
 
 EXTRACT_SCHEMA_FILE = "extract.json"
 
-SYSTEM_PROMPT = (
-    "Tu es un extracteur pour un pipeline de traduction de web-novel chinois vers le "
-    "français. Du chapitre fourni, extrais : les entités (personnages, lieux, factions, "
-    "objets, techniques, titres) avec leur rôle ; les relations entre entités ; les faits "
-    "sur les personnages ; le registre dominant ; un résumé de 5 à 10 lignes ; et les "
-    "segments à risque (poésie, chengyu, références culturelles). Réponds UNIQUEMENT en "
-    "JSON strictement conforme au schéma fourni."
-)
+
+def build_system_prompt(source_language: str = "zh-s", target_language: str = "fr") -> str:
+    src = get_profile(source_language).name
+    tgt = get_profile(target_language).name
+    return (
+        f"Tu es un extracteur pour un pipeline de traduction d'une œuvre en {src} vers {tgt}. "
+        "Du chapitre fourni, extrais : les entités (personnages, lieux, factions, objets, "
+        "techniques, titres) avec leur rôle ; les relations entre entités ; les faits sur les "
+        "personnages ; le registre dominant ; un résumé de 5 à 10 lignes ; et les segments à "
+        "risque (poésie, expressions idiomatiques, références culturelles). Réponds UNIQUEMENT "
+        "en JSON strictement conforme au schéma fourni."
+    )
 
 
 def load_extract_schema(prompts_dir: str | Path, version: str) -> str:
@@ -42,12 +47,17 @@ def _chapter_text(chapter: Chapter) -> str:
     return "\n".join(seg.source_text for seg in chapter.segments)
 
 
-def build_map_messages(chapter: Chapter, schema_text: str) -> list[dict[str, str]]:
+def build_map_messages(
+    chapter: Chapter, schema_text: str, source_language: str = "zh-s", target_language: str = "fr"
+) -> list[dict[str, str]]:
     user = (
         f"Schéma JSON attendu :\n{schema_text}\n\n"
         f"Chapitre {chapter.index} :\n{_chapter_text(chapter)}"
     )
-    return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]
+    return [
+        {"role": "system", "content": build_system_prompt(source_language, target_language)},
+        {"role": "user", "content": user},
+    ]
 
 
 def _map_key(work: Work, chapter: Chapter, prompt_version: str, model: str) -> str:
@@ -71,7 +81,9 @@ async def map_chapter(
     extraction, _call = await gateway.complete(
         session=session,
         role="extractor",
-        messages=build_map_messages(chapter, schema_text),
+        messages=build_map_messages(
+            chapter, schema_text, work.source_language, work.target_language
+        ),
         schema=ChapterExtraction,
         idempotency_key=key,
         prompt_version=prompt_version,
@@ -134,7 +146,9 @@ async def map_work_batch(
     requests = [
         BatchRequest(
             idempotency_key=_map_key(work, chapter, prompt_version, model),
-            messages=build_map_messages(chapter, schema_text),
+            messages=build_map_messages(
+                chapter, schema_text, work.source_language, work.target_language
+            ),
             schema=ChapterExtraction,
             prompt_version=prompt_version,
             temperature=0.0,

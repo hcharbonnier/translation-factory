@@ -24,7 +24,7 @@ from factory.llm.roles import load_models
 from factory.prepass import pipeline as prepass_pipeline
 from factory.translation import pipeline as translation_pipeline
 
-app = typer.Typer(help="Pipeline de traduction de web-novels chinois vers le français.")
+app = typer.Typer(help="Pipeline de traduction de web-novels de toute langue source vers toute langue cible.")
 
 
 async def _with_db(coro: Callable[[AsyncSession], Awaitable[None]]) -> None:
@@ -43,11 +43,20 @@ async def _with_db(coro: Callable[[AsyncSession], Awaitable[None]]) -> None:
 def ingest(
     path: Annotated[Path, typer.Argument(exists=True, help="Fichier .txt ou .epub")],
     work_id: Annotated[str | None, typer.Option(help="ID de l'œuvre (auto si absent)")] = None,
+    source_lang: Annotated[
+        str | None, typer.Option(help="Langue source (BCP-47 ; auto si absent)")
+    ] = None,
+    target_lang: Annotated[
+        str | None,
+        typer.Option(help="Langue cible (BCP-47 ; défaut : default_target_language de la config)"),
+    ] = None,
 ) -> None:
     """Ingeste une œuvre (M0) : parser, normalisation, nettoyage, segmentation, arcs."""
 
+    target_lang = target_lang or get_settings().default_target_language
+
     async def run(session: AsyncSession) -> None:
-        work, rep = await pipeline.ingest_file(session, path, work_id)
+        work, rep = await pipeline.ingest_file(session, path, work_id, source_lang, target_lang)
         typer.echo(rep.summary())
         typer.echo(f"ingéré : {work.id} ({work.title})")
 
@@ -63,7 +72,7 @@ def status() -> None:
         n_segments = (await session.execute(select(func.count(Segment.id)))).scalar_one()
         typer.echo(f"œuvres : {len(works)} · segments : {n_segments}")
         for w in works:
-            typer.echo(f"  {w.id}  {w.title}  ({w.language})")
+            typer.echo(f"  {w.id}  {w.title}  ({w.source_language}→{w.target_language})")
 
     asyncio.run(_with_db(run))
 
@@ -258,7 +267,7 @@ def audit(
                 if bible is None:
                     typer.echo(f"bible introuvable : {work_id}")
                     raise typer.Exit(code=1)
-                alias_index = AliasIndex([(a.forme_zh, a.entity_id) for a in bible.aliases])
+                alias_index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
                 result = await audit_work(session, work_id, bible, alias_index)
                 typer.echo(
                     f"audit {work_id} : {result.segments_checked} segments, "

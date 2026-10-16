@@ -1,10 +1,12 @@
 """Reconstruction EPUB + JSONL bilingue (M5, invariants 1 & 7 : IDs stables, hors LLM).
 
-L'EPUB est reconstruit depuis l'IR : métadonnées DC (titre, auteur, langue ``fr``),
-une entrée de TOC et un fichier XHTML par chapitre, balisage inline préservé
+L'EPUB est reconstruit depuis l'IR : métadonnées DC (titre, auteur, langue cible
+``work.target_language``, langue source ``work.source_language``), une entrée de TOC
+et un fichier XHTML par chapitre (``lang`` = langue cible), balisage inline préservé
 (``<i>``, ``<b>``, ``</b>``, ``<br/>``), glossaire optionnel en annexe (décisions de
-la bible). Un JSONL bilingue d'alignement (un objet par segment traduit) est écrit à
-côté. L'export est idempotent : il reconstruit depuis l'IR sans LLM.
+la bible). Un JSONL bilingue d'alignement (un objet par segment traduit, clés
+``source``/``target``) est écrit à côté. L'export est idempotent : il reconstruit
+depuis l'IR sans LLM, typographie pilotée par le profil de langue cible.
 
 Règle de sélection : la « traduction finale » d'un segment est la tentative la plus
 haute parmi les statuts ``accepted`` / ``flagged`` (même règle que l'audit M4).
@@ -46,6 +48,11 @@ _CSS = (
     "li { margin: 0.25em 0; }\n"
 )
 
+# Libellés de structure par langue cible (décision §2.8 du rapport multilingue) :
+# français inchangé ; anglais fourni ; défaut = libellé français.
+_CHAPTER_LABEL: dict[str, str] = {"fr": "Chapitre", "en": "Chapter"}
+_GLOSSARY_LABEL: dict[str, str] = {"fr": "Glossaire", "en": "Glossary"}
+
 
 @dataclass
 class ExportResult:
@@ -74,10 +81,11 @@ def _clean(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def _chapter_title(chapter_index: int, title: str | None) -> str:
+def _chapter_title(chapter_index: int, title: str | None, language: str = "fr") -> str:
     if title:
-        return apply_typography(title, is_title=True)
-    return f"Chapitre {chapter_index}"
+        return apply_typography(title, language=language, is_title=True)
+    label = _CHAPTER_LABEL.get(language, "Chapitre")
+    return f"{label} {chapter_index}"
 
 
 async def _load_final_translations(session: AsyncSession, work_id: str) -> dict[str, str]:
@@ -102,26 +110,27 @@ async def _load_final_translations(session: AsyncSession, work_id: str) -> dict[
     return {sid: v[1] for sid, v in best.items()}
 
 
-def _glossary_item(bible: Bible, css: Any) -> Any:
-    """Annexe « Glossaire » : terme chinois (canonique) → traduction française fixée."""
+def _glossary_item(bible: Bible, css: Any, language: str = "fr") -> Any:
+    """Annexe glossaire : terme source (canonique) → forme cible fixée par la bible."""
     if not bible.decisions:
         return None
+    label = _GLOSSARY_LABEL.get(language, "Glossaire")
     entity_by_id = {e.id: e for e in bible.entities}
 
     def _key(d: TermDecision) -> str:
         ent = entity_by_id.get(d.entity_id)
-        return ent.canonical_zh if ent is not None else d.entity_id
+        return ent.canonical_form if ent is not None else d.entity_id
 
     rows: list[str] = []
     for d in sorted(bible.decisions, key=_key):
         ent = entity_by_id.get(d.entity_id)
-        zh = ent.canonical_zh if ent is not None else d.entity_id
-        rows.append(f"<li><b>{_escape_html(zh)}</b> — {_escape_html(d.traduction_fr)}</li>")
+        src = ent.canonical_form if ent is not None else d.entity_id
+        rows.append(f"<li><b>{_escape_html(src)}</b> — {_escape_html(d.target_form)}</li>")
     content = (
         '<html xmlns="http://www.w3.org/1999/xhtml"><body>'
-        f"<h1>Glossaire</h1><p>{len(rows)} termes.</p><ul>{''.join(rows)}</ul></body></html>"
+        f"<h1>{label}</h1><p>{len(rows)} termes.</p><ul>{''.join(rows)}</ul></body></html>"
     )
-    item = epub.EpubHtml(title="Glossaire", file_name="glossaire.xhtml", lang="fr")
+    item = epub.EpubHtml(title=label, file_name="glossaire.xhtml", lang=language)
     item.content = content
     item.add_item(css)
     return item
@@ -148,10 +157,10 @@ async def build_epub(
     book = epub.EpubBook()
     book.set_identifier(work.id)
     book.set_title(work.title)
-    book.set_language("fr")
+    book.set_language(work.target_language)
     if work.author:
         book.add_author(work.author)
-    book.add_metadata("DC", "source-language", "zh")
+    book.add_metadata("DC", "source-language", work.source_language)
     book.add_metadata("DC", "description", f"Traduction automatique : {work.title}")
 
     css = epub.EpubItem(
@@ -165,13 +174,13 @@ async def build_epub(
     chapter_count = 0
 
     for ch in sorted(work.chapters, key=lambda c: c.index):
-        title = _chapter_title(ch.index, ch.title)
+        title = _chapter_title(ch.index, ch.title, work.target_language)
         paragraphs: list[str] = []
         for seg in sorted(ch.segments, key=lambda s: s.index):
             texte = translations.get(seg.id)
             if texte is None:
                 continue
-            published = apply_typography(texte)
+            published = apply_typography(texte, language=work.target_language)
             paragraphs.append(_render_paragraph(published))
             jsonl_lines.append(
                 json.dumps(
@@ -180,8 +189,8 @@ async def build_epub(
                         "chapter": seg.chapter_index,
                         "segment": seg.index,
                         "type": seg.type,
-                        "zh": _clean(seg.source_text),
-                        "fr": _clean(published),
+                        "source": _clean(seg.source_text),
+                        "target": _clean(published),
                     },
                     ensure_ascii=False,
                 )
@@ -190,7 +199,7 @@ async def build_epub(
         if not paragraphs:
             continue  # chapitre sans texte traduit → exclu de l'EPUB
         item = epub.EpubHtml(
-            title=title, file_name=f"chapter_{ch.index:04d}.xhtml", lang="fr"
+            title=title, file_name=f"chapter_{ch.index:04d}.xhtml", lang=work.target_language
         )
         item.content = (
             '<html xmlns="http://www.w3.org/1999/xhtml"><body>'
@@ -202,7 +211,7 @@ async def build_epub(
         chapter_count += 1
 
     if glossary and bible is not None:
-        gloss = _glossary_item(bible, css)
+        gloss = _glossary_item(bible, css, work.target_language)
         if gloss is not None:
             book.add_item(gloss)
             items.append(gloss)

@@ -18,7 +18,7 @@ RegisterKind = Literal["formal", "familiar", "martial", "supernatural", "humorou
 
 
 class ExtractedEntity(BaseModel):
-    zh: str
+    form: str
     type: EntityType
     role: EntityRole
 
@@ -77,7 +77,7 @@ class ReviewVerdict(BaseModel):
 
     entity_id: str
     agree: bool
-    proposed_traduction_fr: str | None = None
+    proposed_target_form: str | None = None
     reason: str | None = None
 
 
@@ -88,7 +88,7 @@ class ReviewResult(BaseModel):
 class CouncilDecision(BaseModel):
     """Décision du conseil (rôle `council`) sur un désaccord de la revue croisée."""
 
-    traduction_fr: str
+    target_form: str
     justification: str | None = None
 
 

@@ -13,17 +13,32 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db.orm import StyleGuide
+from factory.languages import get_profile
 from factory.llm.gateway import LlmGateway, idempotency_key
 from factory.models.ir import Work
 from factory.models.prepass import ChapterExtraction, StyleGuideContent
 
-SYSTEM_PROMPT = (
-    "Tu rédiges le guide de style d'un pipeline de traduction de web-novel chinois vers le "
-    "français. À partir des registres et des extraits fournis, définis : la voix narrative, le "
-    "temps de narration, le registre par type de scène (dialogue, narration, poème, message "
-    "système), la convention pour les chengyu (expressions de quatre caractères), la poésie, "
-    "les onomatopées, et les messages système. Réponds UNIQUEMENT en JSON conforme au schéma."
-)
+
+def build_system_prompt(source_language: str = "zh-s", target_language: str = "fr") -> str:
+    src = get_profile(source_language).name
+    tgt = get_profile(target_language).name
+    conventions = ""
+    if source_language.startswith("zh"):
+        conventions = (
+            " la convention pour les chengyu (expressions de quatre caractères), "
+            "la poésie, les onomatopées,"
+        )
+    elif source_language == "ja":
+        conventions = (
+            " la convention pour les suffixes honorifiques (-san, -sama, -kun, -chan…), "
+            "les onomatopées (gitaigo/giongo),"
+        )
+    return (
+        f"Tu rédiges le guide de style d'un pipeline de traduction d'une œuvre en {src} vers "
+        f"{tgt}. À partir des registres et des extraits fournis, définis : la voix narrative, le "
+        "temps de narration, le registre par type de scène (dialogue, narration, poème, message "
+        f"système){conventions} et les messages système. Réponds UNIQUEMENT en JSON conforme au schéma."
+    )
 
 
 def _register_distribution(extractions: dict[int, ChapterExtraction]) -> dict[str, int]:
@@ -48,7 +63,13 @@ def build_style_messages(
         f"Extraits :\n" + "\n".join(samples) + "\n\n"
         f"Schéma JSON attendu :\n{schema_text}"
     )
-    return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]
+    return [
+        {
+            "role": "system",
+            "content": build_system_prompt(work.source_language, work.target_language),
+        },
+        {"role": "user", "content": user},
+    ]
 
 
 async def build_style_guide(

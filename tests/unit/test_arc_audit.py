@@ -37,15 +37,15 @@ def _bible() -> Bible:
         work_id="w1",
         version=1,
         entities=[
-            Entity(id="e1", work_id="w1", type=EntityType.CHARACTER, canonical_zh="林黛玉"),
-            Entity(id="e2", work_id="w1", type=EntityType.PLACE, canonical_zh="洛阳城"),
+            Entity(id="e1", work_id="w1", type=EntityType.CHARACTER, canonical_form="林黛玉"),
+            Entity(id="e2", work_id="w1", type=EntityType.PLACE, canonical_form="洛阳城"),
         ],
         aliases=[
-            Alias(entity_id="e1", forme_zh="林黛玉", frequency=10),
-            Alias(entity_id="e2", forme_zh="洛阳城", frequency=5),
+            Alias(entity_id="e1", alias_form="林黛玉", frequency=10),
+            Alias(entity_id="e2", alias_form="洛阳城", frequency=5),
         ],
         decisions=[
-            TermDecision(id="d1", entity_id="e1", traduction_fr="Lin Daiyu", version=1),
+            TermDecision(id="d1", entity_id="e1", target_form="Lin Daiyu", version=1),
         ],
     )
 
@@ -105,12 +105,12 @@ def test_tu_vous_inconsistency_detected() -> None:
         work_id="w1",
         version=1,
         entities=[
-            Entity(id="e1", work_id="w1", type=EntityType.CHARACTER, canonical_zh="甲"),
-            Entity(id="e2", work_id="w1", type=EntityType.CHARACTER, canonical_zh="乙"),
+            Entity(id="e1", work_id="w1", type=EntityType.CHARACTER, canonical_form="甲"),
+            Entity(id="e2", work_id="w1", type=EntityType.CHARACTER, canonical_form="乙"),
         ],
         aliases=[
-            Alias(entity_id="e1", forme_zh="甲", frequency=5),
-            Alias(entity_id="e2", forme_zh="乙", frequency=5),
+            Alias(entity_id="e1", alias_form="甲", frequency=5),
+            Alias(entity_id="e2", alias_form="乙", frequency=5),
         ],
         address_rules=[
             AddressRule(entity_a="e1", entity_b="e2", form="tu", version=1),
@@ -130,12 +130,12 @@ def test_tu_vous_consistent() -> None:
         work_id="w1",
         version=1,
         entities=[
-            Entity(id="e1", work_id="w1", type=EntityType.CHARACTER, canonical_zh="甲"),
-            Entity(id="e2", work_id="w1", type=EntityType.CHARACTER, canonical_zh="乙"),
+            Entity(id="e1", work_id="w1", type=EntityType.CHARACTER, canonical_form="甲"),
+            Entity(id="e2", work_id="w1", type=EntityType.CHARACTER, canonical_form="乙"),
         ],
         aliases=[
-            Alias(entity_id="e1", forme_zh="甲", frequency=5),
-            Alias(entity_id="e2", forme_zh="乙", frequency=5),
+            Alias(entity_id="e1", alias_form="甲", frequency=5),
+            Alias(entity_id="e2", alias_form="乙", frequency=5),
         ],
         address_rules=[
             AddressRule(entity_a="e1", entity_b="e2", form="tu", version=1),

@@ -18,6 +18,15 @@ artifacts/
 data/
 *.dump
 
+# SQLite (dev)
+factory.db
+factory.db-journal
+factory.db-wal
+factory.db-shm
+
+# Worker PID (scripts/temporal.ps1)
+.worker.pid
+
 # Fichiers de test smoke (jetables, hors dépôt)
 smoke.*
 

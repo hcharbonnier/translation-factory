@@ -37,9 +37,9 @@ def _handler(model: str, body: dict) -> str:
         return json.dumps(
             {
                 "entities": [
-                    {"zh": "林黛玉", "type": "character", "role": "protagonist"},
-                    {"zh": "洛阳城", "type": "place", "role": "mention"},
-                    {"zh": "青云宗", "type": "faction", "role": "secondary"},
+                    {"form": "林黛玉", "type": "character", "role": "protagonist"},
+                    {"form": "洛阳城", "type": "place", "role": "mention"},
+                    {"form": "青云宗", "type": "faction", "role": "secondary"},
                 ],
                 "register": {"dominant": "martial", "notes": ""},
                 "summary": "Résumé du chapitre.",
@@ -63,7 +63,7 @@ def _handler(model: str, body: dict) -> str:
     if "relecteur" in system:
         return json.dumps({"verdicts": []})
     if "conseil" in system:
-        return json.dumps({"traduction_fr": "X", "justification": "ok"})
+        return json.dumps({"target_form": "X", "justification": "ok"})
     if "entité ambiguë" in system:
         return json.dumps({"type": "character", "reason": "ok"})
     raise AssertionError(f"prompt inattendu : {system[:60]}")
@@ -107,10 +107,10 @@ async def test_prepass_full_pipeline(file_engine, tmp_path: Path) -> None:
         assert result.bible_version == 1
 
         entities = (await session.execute(select(Entity))).scalars().all()
-        assert {e.canonical_zh for e in entities} == {"林黛玉", "洛阳城", "青云宗"}
+        assert {e.canonical_form for e in entities} == {"林黛玉", "洛阳城", "青云宗"}
 
         decisions = (await session.execute(select(TermDecision))).scalars().all()
-        by_fr = {d.traduction_fr: d for d in decisions}
+        by_fr = {d.target_form: d for d in decisions}
         assert by_fr["Lin Daiyu"].strategie == "pinyin (nom de famille d'abord)"
         assert by_fr["Luoyang (ville)"].strategie == "pinyin + générique traduit"
         assert by_fr["Secte de Qingyun"].strategie == "sémantique stable"

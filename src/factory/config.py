@@ -24,10 +24,11 @@ class Settings(BaseSettings):
     models_file: Path = Path("models.yaml")
 
     log_level: str = "INFO"
+    default_target_language: str = "fr"
 
     @property
     def prompts_version(self) -> str:
-        return "v1"
+        return "v2"
 
 
 @lru_cache

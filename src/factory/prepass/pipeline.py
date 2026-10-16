@@ -95,7 +95,7 @@ async def run_prepass(
     await reduce_mod.persist_facts(session, work, extractions)
 
     # 3. Nomenclature : décisions par ordre de fréquence (règles déterministes).
-    decisions = nomenclature.build_decisions(entities)
+    decisions = nomenclature.build_decisions(entities, work.source_language)
     await nomenclature.persist_decisions(session, work, decisions)
 
     # 4. Guide de style (rôle analyst).

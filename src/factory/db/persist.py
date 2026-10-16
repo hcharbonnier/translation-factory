@@ -57,7 +57,8 @@ async def load_work(session: AsyncSession, work_id: str) -> WorkIR | None:
         id=work_row.id,
         title=work_row.title,
         author=work_row.author,
-        language=work_row.language,
+        source_language=work_row.source_language,
+        target_language=work_row.target_language,
         source_file=work_row.source_file,
         source_sha256=work_row.source_sha256,
     )
@@ -190,7 +191,7 @@ async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
                 id=e.id,
                 work_id=work_id,
                 type=EntityType(e.type),
-                canonical_zh=e.canonical_zh,
+                canonical_form=e.canonical_form,
                 first_chapter=e.first_chapter,
                 revealed_at_chapter=e.revealed_at_chapter,
             )
@@ -199,7 +200,7 @@ async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
         aliases=[
             Alias(
                 entity_id=a.entity_id,
-                forme_zh=a.forme_zh,
+                alias_form=a.alias_form,
                 from_chapter=a.from_chapter,
                 to_chapter=a.to_chapter,
                 frequency=a.frequency,
@@ -210,7 +211,7 @@ async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
             TermDecision(
                 id=str(d.id),
                 entity_id=d.entity_id,
-                traduction_fr=d.traduction_fr,
+                target_form=d.target_form,
                 strategie=d.strategie,
                 justification=d.justification,
                 valid_from_chapter=d.valid_from_chapter,
@@ -267,7 +268,8 @@ async def save_work(session: AsyncSession, work: WorkIR) -> None:
             id=work.id,
             title=work.title,
             author=work.author,
-            language=work.language,
+            source_language=work.source_language,
+            target_language=work.target_language,
             source_file=work.source_file,
             source_sha256=work.source_sha256,
         )

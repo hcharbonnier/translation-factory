@@ -3,17 +3,17 @@
 version: 1
 roles:
   extractor:
-    model: anthropic/claude-sonnet-4-5
-    fallback: openai/gpt-5
+    model: unsloth/qwen3.8-27b
+    fallback: unsloth/qwen3.8-27b
   analyst:
-    model: anthropic/claude-sonnet-4-5
-    fallback: openai/gpt-5
+    model: unsloth/qwen3.8-27b
+    fallback: unsloth/qwen3.8-27b
   translator:
-    model: anthropic/claude-opus-4-1
-    fallback: openai/gpt-5
+    model: unsloth/qwen3.8-27b
+    fallback: unsloth/qwen3.8-27b
   judge:
-    model: openai/gpt-5
-    fallback: anthropic/claude-sonnet-4-5
+    model: unsloth/qwen3.8-27b
+    fallback: unsloth/qwen3.8-27b
   council:
-    model: anthropic/claude-opus-4-1
-    fallback: openai/gpt-5
+    model: unsloth/qwen3.8-27b
+    fallback: unsloth/qwen3.8-27b

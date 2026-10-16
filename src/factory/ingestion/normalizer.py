@@ -1,78 +1,52 @@
-"""Normalisation du texte source : Unicode NFC, OpenCC (traditionnel→simplifié),
-ponctuation pleine largeur → demi-large.
+"""Normalisation du texte source, pilotée par le profil de langue.
 
-La normalisation est déterministe et idempotente : normalizer(normalizer(x)) == normalizer(x).
+Universel : Unicode NFC, unification des fins de ligne, suppression des espaces en
+début/fin de ligne.
+Spécifique CJK (profil ``is_cjk``) : conversion pleine largeur → demi-large et
+ponctuation CJK → équivalents demi-large.
+Spécifique ``zh-t`` : OpenCC traditionnel→simplifié (import paresseux, de sorte qu'un
+environnement sans ``opencc`` puisse traiter d'autres paires de langues).
+Langues espacées (``space_aware``) : les espaces intra-ligne sont préservés ; sinon
+(zh) les espaces multiples intra-ligne sont réduits à un (le texte chinois n'en a pas).
+
+Idempotent : ``normalize(normalize(x)) == normalize(x)``.
 """
 
 from __future__ import annotations
 
 import unicodedata
+from typing import Any
 
-from opencc import OpenCC
+from factory.languages import convert_fullwidth, detect_source_language, get_profile, translate_cjk_punct
 
-_t2s = OpenCC("t2s")
+_t2s: Any = None
 
-# Ponctuation CJK pleine largeur → équivalents demi-large (QA et typographie en aval).
-_PUNCT_TABLE: dict[int, str] = {
-    ord(k): v
-    for k, v in {
-        "，": ",",
-        "。": ".",
-        "？": "?",
-        "！": "!",
-        "：": ":",
-        "；": ";",
-        "（": "(",
-        "）": ")",
-        "「": '"',
-        "」": '"',
-        "『": '"',
-        "』": '"',
-        "“": '"',
-        "”": '"',
-        "‘": "'",
-        "’": "'",
-        "～": "~",
-        "…": "...",
-        "—": "-",
-        "·": ".",
-    }.items()
-}
+
+def _get_t2s() -> Any:
+    """Instancie (et met en cache) le convertisseur OpenCC traditionnel→simplifié."""
+    global _t2s
+    if _t2s is None:
+        from opencc import OpenCC
+
+        _t2s = OpenCC("t2s")
+    return _t2s
 
 
 def detect_language(text: str) -> str:
-    """Heuristique simplifié/traditionnel sur un échantillon (fréquence de caractères
-    typiquement traditionnels)."""
-    sample = text[:20_000]
-    traditional_markers = "為國學時書長門問話語說發點對開關後會機發變讓問讀寫聽話讓進遠"
-    simplified_markers = "为国学时书长门问话语说发点对开关后会机发变让问读写听话让进远"
-    t_score = sum(sample.count(c) for c in set(traditional_markers))
-    s_score = sum(sample.count(c) for c in set(simplified_markers))
-    return "zh-t" if t_score > s_score else "zh-s"
+    """Détection de la langue source (par script) — délégué à ``languages``."""
+    return detect_source_language(text)
 
 
 def normalize(text: str, language: str = "zh-s") -> str:
+    profile = get_profile(language)
     text = unicodedata.normalize("NFC", text)
-    if language == "zh-t":
-        text = _t2s.convert(text)
-    text = _convert_fullwidth(text)
-    text = text.translate(_PUNCT_TABLE)
+    if profile.code == "zh-t":
+        text = _get_t2s().convert(text)
+    if profile.is_cjk:
+        text = convert_fullwidth(text)
+        text = translate_cjk_punct(text)
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     lines = [line.strip() for line in text.split("\n")]
-    # Suppression des espaces multiples intra-ligne (le texte chinois n'en a pas besoin).
-    lines = [" ".join(line.split()) for line in lines]
+    if not profile.space_aware:
+        lines = [" ".join(line.split()) for line in lines]
     return "\n".join(lines)
-
-
-def _convert_fullwidth(text: str) -> str:
-    """Caractères pleine largeur (lettres/chiffres U+FF01–U+FF5E) → demi-large."""
-    out: list[str] = []
-    for ch in text:
-        code = ord(ch)
-        if 0xFF01 <= code <= 0xFF5E:
-            out.append(chr(code - 0xFEE0))
-        elif ch == "\u3000":
-            out.append(" ")
-        else:
-            out.append(ch)
-    return "".join(out)

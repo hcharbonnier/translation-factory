@@ -43,8 +43,8 @@ def _handler(model: str, body: dict) -> str:
         return json.dumps(
             {
                 "entities": [
-                    {"zh": "林黛玉", "type": "character", "role": "protagonist"},
-                    {"zh": "洛阳城", "type": "place", "role": "mention"},
+                    {"form": "林黛玉", "type": "character", "role": "protagonist"},
+                    {"form": "洛阳城", "type": "place", "role": "mention"},
                 ],
                 "register": {"dominant": "martial", "notes": ""},
                 "summary": "Résumé du chapitre.",
@@ -68,7 +68,7 @@ def _handler(model: str, body: dict) -> str:
     if "relecteur" in system:
         return json.dumps({"verdicts": []}, ensure_ascii=False)
     if "conseil" in system:
-        return json.dumps({"traduction_fr": "X", "justification": "ok"}, ensure_ascii=False)
+        return json.dumps({"target_form": "X", "justification": "ok"}, ensure_ascii=False)
     if "entité ambiguë" in system:
         return json.dumps({"type": "character", "reason": "ok"}, ensure_ascii=False)
     # --- Traduction (M2) ---
@@ -82,7 +82,7 @@ def _handler(model: str, body: dict) -> str:
     if "Réparation ciblée" in system:
         seg_ids = re.findall(r"\[(w1\.c\d+\.p\d+)\]", user)
         return json.dumps(
-            {"translations": [{"id": sid, "fr": f"Lin Daiyu {sid}"} for sid in seg_ids]},
+            {"translations": [{"id": sid, "target": f"Lin Daiyu {sid}"} for sid in seg_ids]},
             ensure_ascii=False,
         )
     if "traducteur littéraire" in system:
@@ -91,7 +91,7 @@ def _handler(model: str, body: dict) -> str:
         for match in re.finditer(r"\[(w1\.c\d+\.p\d+)\]\s*(.+)", window_block):
             seg_id, source = match.group(1), match.group(2).strip()
             fr = "Lin Daiyu." if "林黛玉" in source else "Il vint."
-            translations.append({"id": seg_id, "fr": fr})
+            translations.append({"id": seg_id, "target": fr})
         return json.dumps({"translations": translations}, ensure_ascii=False)
     raise AssertionError(f"prompt inattendu : {system[:60]}")
 
