@@ -1,0 +1,263 @@
+"""Appel LLM par lot (Batch API OpenAI-compatible) : `files` → `batches` → sortie.
+
+Le Batch API traite les requêtes hors-ligne (fenêtre de complétion, coût réduit) au
+lieu de l'appel synchrone `chat/completions`. Chaque requête du lot est identifiée par
+sa clé d'idempotence (invariant 1 : IDs/versions, jamais de texte brut) ; les requêtes
+déjà traitées avec succès (ligne `llm_calls` en `status=ok`) sont exclues du lot, ce qui
+rend la soumission idempotente. Chaque réponse réussie est journalisée dans `llm_calls`
+et son payload archivé (invariant 9).
+
+Un lot ne doit jamais produire un résultat partiel silencieux : les requêtes en échec
+sont remontées à l'appelant (qui lève `BatchError`) ; comme seules les clés `ok` sont
+consolidées, la reprise re-soumet uniquement les échecs, les succès étant déjà persistés.
+
+Le transport est injectable (`list[requête JSONL] -> list[sortie JSONL]`) : il porte
+l'aller-retour complet (upload, batch, polling, téléchargement) et permet de tester la
+construction du JSONL, le saut d'idempotence, le parsing et la journalisation sans réseau.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from factory.db.orm import LlmCall
+from factory.llm.adapter import normalize_message
+from factory.llm.artifacts import ArtifactStore
+from factory.llm.budget import Budget
+from factory.llm.gateway import (
+    LlmError,
+    estimate_cost,
+    find_llm_call,
+    log_llm_call,
+    parse_content,
+    parse_usage,
+)
+from factory.llm.roles import ModelsConfig
+
+
+class BatchError(LlmError):
+    """Échec d'au moins une requête du lot (les succès sont déjà persistés)."""
+
+
+@dataclass(frozen=True)
+class BatchRequest:
+    """Une requête du lot, adressée par clé d'idempotence (invariant 1)."""
+
+    idempotency_key: str
+    messages: list[dict[str, str]]
+    schema: type[BaseModel] | None
+    prompt_version: str | None = None
+    temperature: float = 0.0
+    max_tokens: int | None = None
+
+
+# Transport injectable : lignes de requête JSONL -> lignes de sortie JSONL.
+BatchTransport = Callable[[list[dict[str, Any]]], Awaitable[list[dict[str, Any]]]]
+
+
+def _request_line(model: str, req: BatchRequest, *, json_mode: bool) -> dict[str, Any]:
+    """Une ligne d'entrée du JSONL du lot (`custom_id` = clé d'idempotence)."""
+    body: dict[str, Any] = {
+        "model": model,
+        "messages": req.messages,
+        "temperature": req.temperature,
+    }
+    if req.max_tokens is not None:
+        body["max_tokens"] = req.max_tokens
+    if json_mode and req.schema is not None:
+        body["response_format"] = {"type": "json_object"}
+    return {
+        "custom_id": req.idempotency_key,
+        "method": "POST",
+        "url": "/chat/completions",
+        "body": body,
+    }
+
+
+def _format_error(err: Any, fallback: str) -> str:
+    if isinstance(err, str) and err.strip():
+        return err
+    if isinstance(err, dict):
+        return str(err.get("message") or err)
+    return fallback if err is None else str(err)
+
+
+class BatchClient:
+    def __init__(
+        self,
+        *,
+        models: ModelsConfig,
+        artifacts: ArtifactStore,
+        budget: Budget,
+        base_url: str,
+        api_key: str = "",
+        run_id: str | None = None,
+        json_mode: bool = True,
+        transport: BatchTransport | None = None,
+        completion_window: str = "24h",
+        poll_interval: float = 5.0,
+        max_wait: float = 86400.0,
+    ) -> None:
+        self.models = models
+        self.artifacts = artifacts
+        self.budget = budget
+        self.base_url = base_url.rstrip("/")
+        self.api_key = api_key
+        self.run_id = run_id
+        self.json_mode = json_mode
+        self._transport = transport
+        self.completion_window = completion_window
+        self.poll_interval = poll_interval
+        self.max_wait = max_wait
+
+    async def run(
+        self,
+        *,
+        session: AsyncSession,
+        role: str,
+        requests: list[BatchRequest],
+    ) -> tuple[dict[str, tuple[object, LlmCall]], dict[str, str]]:
+        """Soumet `requests` (rôle `role`) au lot et journalise les succès.
+
+        Retourne `(résultats, échecs)` : `résultats` est `{clé: (objet parsé, ligne
+        llm_calls)}` pour les requêtes réussies (nouvelles ou reprises par idempotence),
+        `échecs` est `{clé: message}` pour celles en échec. Le lot est idempotent : les
+        clés déjà `ok` en `llm_calls` ne sont pas re-soumises.
+        """
+        results: dict[str, tuple[object, LlmCall]] = {}
+        pending: list[BatchRequest] = []
+        for req in requests:
+            existing = await find_llm_call(session, req.idempotency_key)
+            if existing is not None and existing.status == "ok" and existing.payload_ref:
+                payload = self.artifacts.load(existing.payload_ref)
+                results[req.idempotency_key] = (parse_content(payload["parsed"], req.schema), existing)
+            else:
+                pending.append(req)
+
+        failures: dict[str, str] = {}
+        if pending:
+            await self.budget.check(session)
+            model = self.models.get(role).model
+            lines = [_request_line(model, req, json_mode=self.json_mode) for req in pending]
+            responses = await self._dispatch(lines)
+            by_id = {line.get("custom_id"): line for line in responses}
+            for req in pending:
+                parsed, call, err = await self._record_response(
+                    session, role, model, req, by_id.get(req.idempotency_key)
+                )
+                if err is None and parsed is not None and call is not None:
+                    results[req.idempotency_key] = (parsed, call)
+                else:
+                    failures[req.idempotency_key] = err or "échec inconnu"
+        return results, failures
+
+    async def _record_response(
+        self,
+        session: AsyncSession,
+        role: str,
+        model: str,
+        req: BatchRequest,
+        line: dict[str, Any] | None,
+    ) -> tuple[object | None, LlmCall | None, str | None]:
+        """Parses une ligne de sortie du lot.
+
+        Retourne `(objet, ligne llm_calls, None)` si succès (et journalise la ligne,
+        invariant 9), sinon `(None, None, message d'erreur)` — les échecs ne sont pas
+        journalisés, ce qui laisse la reprise re-soumettre la clé (idempotence).
+        """
+        if line is None:
+            return None, None, "absente du résultat du lot"
+        response = line.get("response") or {}
+        status_code = int(response.get("status_code", 0) or 0)
+        body = response.get("body") or {}
+        if status_code != 200:
+            err = body.get("error") or response.get("error") or line.get("error")
+            return None, None, _format_error(err, f"HTTP {status_code}")
+        try:
+            message = body["choices"][0]["message"]
+        except (KeyError, IndexError, TypeError) as exc:
+            return None, None, f"structure de réponse inattendue : {exc}"
+        raw = normalize_message(message)
+        if not raw or not raw.strip():
+            return None, None, "réponse vide"
+        try:
+            parsed = parse_content(raw, req.schema)
+        except (LlmError, ValueError) as exc:
+            return None, None, f"réponse non conforme : {exc}"
+        stored = parsed.model_dump(mode="json") if isinstance(parsed, BaseModel) else parsed
+        payload_ref = self.artifacts.store({"parsed": stored, "raw": raw})
+        usage = parse_usage(body.get("usage"))
+        call = await log_llm_call(
+            session=session,
+            run_id=self.run_id,
+            role=role,
+            model=model,
+            prompt_version=req.prompt_version,
+            usage=usage,
+            cost=estimate_cost(model, usage, batch=True),
+            idempotency_key=req.idempotency_key,
+            payload_ref=payload_ref,
+            latency_ms=0,
+            status="ok",
+        )
+        return parsed, call, None
+
+    async def _dispatch(self, lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        if self._transport is not None:
+            return await self._transport(lines)
+        return await self._http_dispatch(lines)
+
+    async def _http_dispatch(self, lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Aller-retour réel : upload du JSONL → batch → polling → téléchargement.
+
+        Le client HTTP est borné à la soumission (`async with`) : aucune connexion
+        n'est laissée ouverte au-delà de l'appel (pas de client partagé à fermer).
+        """
+        payload = "\n".join(json.dumps(line, ensure_ascii=False) for line in lines)
+        async with httpx.AsyncClient(
+            base_url=self.base_url,
+            headers={"Authorization": f"Bearer {self.api_key}"},
+            timeout=120.0,
+        ) as client:
+            up = await client.post(
+                "/files",
+                files={"file": ("requests.jsonl", payload.encode("utf-8"), "application/jsonl")},
+                data={"purpose": "batch"},
+            )
+            up.raise_for_status()
+            file_id = up.json()["id"]
+
+            batch = await client.post(
+                "/batches",
+                json={
+                    "input_file_id": file_id,
+                    "endpoint": "/chat/completions",
+                    "completion_window": self.completion_window,
+                    "metadata": {"run_id": self.run_id or "", "source": "translation-factory"},
+                },
+            )
+            batch.raise_for_status()
+            batch_id = batch.json()["id"]
+
+            deadline = time.monotonic() + self.max_wait
+            info = (await client.get(f"/batches/{batch_id}")).json()
+            while info["status"] in ("validating", "in_progress"):
+                if time.monotonic() >= deadline:
+                    raise LlmError(f"batch `{batch_id}` : délai max ({self.max_wait:.0f}s) dépassé")
+                await asyncio.sleep(self.poll_interval)
+                info = (await client.get(f"/batches/{batch_id}")).json()
+            if info["status"] != "completed":
+                raise BatchError(f"batch `{batch_id}` terminé en `{info['status']}`")
+
+            out = await client.get(f"/files/{info['output_file_id']}/content")
+            out.raise_for_status()
+            return [json.loads(line) for line in out.text.splitlines() if line.strip()]

@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.llm.artifacts import ArtifactStore
+from factory.llm.batch import BatchClient, BatchTransport
 from factory.llm.budget import Budget
 from factory.llm.gateway import LlmGateway, Transport, Usage
 from factory.llm.roles import ModelsConfig, RoleConfig
@@ -61,4 +62,57 @@ def build_stub_gateway(
         transport=transport,
         run_id=run_id,
         json_mode=json_mode,
+    )
+
+
+def ok_batch_line(
+    custom_id: str, content: str, *, prompt_tokens: int = 10, completion_tokens: int = 5
+) -> dict[str, Any]:
+    """Une ligne de sortie du lot, au format Batch API (réussite)."""
+    return {
+        "id": f"batch_req_{custom_id[:12]}",
+        "custom_id": custom_id,
+        "response": {
+            "status_code": 200,
+            "request_id": f"req_{custom_id[:12]}",
+            "body": {
+                "id": f"chatcmpl_{custom_id[:12]}",
+                "object": "chat.completion",
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": content}}],
+                "usage": {
+                    "prompt_tokens": prompt_tokens,
+                    "completion_tokens": completion_tokens,
+                    "total_tokens": prompt_tokens + completion_tokens,
+                },
+            },
+        },
+        "error": None,
+    }
+
+
+def make_batch_transport(handler: Callable[[dict[str, Any]], dict[str, Any]]) -> BatchTransport:
+    """Transport batch stub : applique `handler` à chaque ligne de requête."""
+
+    async def transport(lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [handler(line) for line in lines]
+
+    return transport
+
+
+def build_batch_client(
+    artifacts_dir: str | Path,
+    transport: BatchTransport,
+    *,
+    run_id: str | None = None,
+    budget_usd: float = 1000.0,
+    json_mode: bool = True,
+) -> BatchClient:
+    return BatchClient(
+        models=default_models(),
+        artifacts=ArtifactStore(artifacts_dir),
+        budget=Budget(limit_usd=budget_usd, run_id=run_id),
+        base_url="http://stub",
+        run_id=run_id,
+        json_mode=json_mode,
+        transport=transport,
     )

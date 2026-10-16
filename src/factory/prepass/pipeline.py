@@ -65,17 +65,27 @@ async def run_prepass(
     council_model = models.get("council").model
     run_id = _run_id(work)
 
-    # 1. Map : extraction structurée par chapitre (parallélisée).
+    # 1. Map : extraction structurée par chapitre (parallélisée, ou par lot si batch).
     schema_text = map_mod.load_extract_schema(settings.prompts_dir, prompt_version)
-    extractions = await map_mod.map_work(
-        gateway,
-        session_factory,
-        work,
-        schema_text=schema_text,
-        prompt_version=prompt_version,
-        model=extractor_model,
-        concurrency=concurrency,
-    )
+    if gateway.batch is not None:
+        extractions = await map_mod.map_work_batch(
+            gateway,
+            session_factory,
+            work,
+            schema_text=schema_text,
+            prompt_version=prompt_version,
+            model=extractor_model,
+        )
+    else:
+        extractions = await map_mod.map_work(
+            gateway,
+            session_factory,
+            work,
+            schema_text=schema_text,
+            prompt_version=prompt_version,
+            model=extractor_model,
+            concurrency=concurrency,
+        )
 
     # 2. Reduce : résolution d'entités, fréquences, 1re apparition.
     entities = await reduce_mod.resolve_entities(

@@ -1,0 +1,223 @@
+"""Tests du client batch (Batch API) : JSONL, idempotence, journalisation, échecs.
+
+Le transport est injectable : on teste l'aller-retour complet (construction du JSONL,
+saut d'idempotence, parsing, journalisation `llm_calls`, remontée des échecs) sans réseau.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from factory.db.orm import LlmCall
+from factory.llm.artifacts import ArtifactStore
+from factory.llm.batch import BatchRequest
+from tests.helpers import build_batch_client, make_batch_transport, ok_batch_line
+
+
+class A(BaseModel):
+    a: int
+
+
+def _messages() -> list[dict[str, str]]:
+    return [{"role": "user", "content": "x"}]
+
+
+async def test_batch_happy_path(session: AsyncSession, tmp_path: Path) -> None:
+    def handler(line: dict) -> dict:
+        return ok_batch_line(line["custom_id"], '{"a": 1}')
+
+    client = build_batch_client(tmp_path, make_batch_transport(handler), run_id="run1")
+    results, failures = await client.run(
+        session=session,
+        role="extractor",
+        requests=[
+            BatchRequest(idempotency_key="k1", messages=_messages(), schema=A, prompt_version="v1"),
+            BatchRequest(idempotency_key="k2", messages=_messages(), schema=A, prompt_version="v1"),
+        ],
+    )
+    assert len(results) == 2 and not failures
+    assert results["k1"][0].a == 1 and results["k2"][0].a == 1
+    await session.commit()
+    calls = (await session.execute(select(LlmCall))).scalars().all()
+    assert len(calls) == 2
+    by_key = {c.idempotency_key: c for c in calls}
+    assert by_key["k1"].status == "ok"
+    assert by_key["k1"].role == "extractor"
+    assert by_key["k1"].model == "anthropic/claude-sonnet-4-5"
+    assert by_key["k1"].prompt_version == "v1"
+    assert by_key["k1"].run_id == "run1"
+    assert by_key["k1"].input_tokens == 10 and by_key["k1"].output_tokens == 5
+    assert by_key["k1"].payload_ref, "le payload doit être archivé"
+
+
+async def test_batch_builds_jsonl(session: AsyncSession, tmp_path: Path) -> None:
+    captured: list[dict] = []
+
+    def handler(line: dict) -> dict:
+        captured.append(line)
+        return ok_batch_line(line["custom_id"], '{"a": 1}')
+
+    client = build_batch_client(tmp_path, make_batch_transport(handler))
+    await client.run(
+        session=session,
+        role="extractor",
+        requests=[
+            BatchRequest(
+                idempotency_key="abc123",
+                messages=_messages(),
+                schema=A,
+                temperature=0.0,
+                max_tokens=128,
+            )
+        ],
+    )
+    line = captured[0]
+    assert line["custom_id"] == "abc123", "custom_id = clé d'idempotence (invariant 1)"
+    assert line["method"] == "POST"
+    assert line["url"] == "/chat/completions"
+    body = line["body"]
+    assert body["model"] == "anthropic/claude-sonnet-4-5"
+    assert body["messages"] == _messages()
+    assert body["temperature"] == 0.0
+    assert body["max_tokens"] == 128
+    assert body["response_format"] == {"type": "json_object"}
+
+
+async def test_batch_idempotency_skips_done(session: AsyncSession, tmp_path: Path) -> None:
+    artifacts = ArtifactStore(tmp_path)
+    sha = artifacts.store({"parsed": {"a": 42}, "raw": '{"a": 42}'})
+    session.add(
+        LlmCall(
+            role="extractor",
+            model="anthropic/claude-sonnet-4-5",
+            idempotency_key="done",
+            payload_ref=sha,
+            status="ok",
+        )
+    )
+    await session.commit()
+    calls = 0
+
+    def handler(line: dict) -> dict:
+        nonlocal calls
+        calls += 1
+        return ok_batch_line(line["custom_id"], '{"a": 7}')
+
+    client = build_batch_client(tmp_path, make_batch_transport(handler))
+    results, failures = await client.run(
+        session=session,
+        role="extractor",
+        requests=[
+            BatchRequest(idempotency_key="done", messages=_messages(), schema=A),
+            BatchRequest(idempotency_key="new", messages=_messages(), schema=A),
+        ],
+    )
+    assert calls == 1, "seule la clé non traitée doit être soumise au lot"
+    assert results["done"][0].a == 42, "le succès antérieur est repris du cache"
+    assert results["new"][0].a == 7
+    assert not failures
+
+
+async def test_batch_no_pending_no_transport(session: AsyncSession, tmp_path: Path) -> None:
+    artifacts = ArtifactStore(tmp_path)
+    sha = artifacts.store({"parsed": {"a": 1}, "raw": '{"a": 1}'})
+    session.add(
+        LlmCall(role="extractor", model="m", idempotency_key="k1", payload_ref=sha, status="ok")
+    )
+    await session.commit()
+
+    async def never(lines: list[dict]) -> list[dict]:
+        raise AssertionError(f"transport batch appelé de façon inattendue ({len(lines)})")
+
+    client = build_batch_client(tmp_path, never)
+    results, failures = await client.run(
+        session=session,
+        role="extractor",
+        requests=[BatchRequest(idempotency_key="k1", messages=_messages(), schema=A)],
+    )
+    assert results["k1"][0].a == 1 and not failures
+
+
+async def test_batch_partial_failure(session: AsyncSession, tmp_path: Path) -> None:
+    def handler(line: dict) -> dict:
+        if line["custom_id"] == "bad":
+            return {
+                "custom_id": "bad",
+                "response": {"status_code": 500, "body": {"error": {"message": "erreur interne"}}},
+                "error": None,
+            }
+        return ok_batch_line(line["custom_id"], '{"a": 1}')
+
+    client = build_batch_client(tmp_path, make_batch_transport(handler))
+    results, failures = await client.run(
+        session=session,
+        role="extractor",
+        requests=[
+            BatchRequest(idempotency_key="good", messages=_messages(), schema=A),
+            BatchRequest(idempotency_key="bad", messages=_messages(), schema=A),
+        ],
+    )
+    assert set(results) == {"good"}
+    assert set(failures) == {"bad"}
+    assert "erreur interne" in failures["bad"]
+    await session.commit()
+    keys = {c.idempotency_key for c in (await session.execute(select(LlmCall))).scalars().all()}
+    assert keys == {"good"}, "l'échec n'est pas journalisé (la reprise re-soumet la clé)"
+
+
+async def test_batch_missing_response_line(session: AsyncSession, tmp_path: Path) -> None:
+    async def drop_one(lines: list[dict]) -> list[dict]:
+        return [
+            ok_batch_line(line["custom_id"], '{"a": 1}')
+            for line in lines
+            if line["custom_id"] != "gone"
+        ]
+
+    client = build_batch_client(tmp_path, drop_one)
+    results, failures = await client.run(
+        session=session,
+        role="extractor",
+        requests=[
+            BatchRequest(idempotency_key="keep", messages=_messages(), schema=A),
+            BatchRequest(idempotency_key="gone", messages=_messages(), schema=A),
+        ],
+    )
+    assert set(results) == {"keep"}
+    assert set(failures) == {"gone"}
+    assert "absente" in failures["gone"]
+
+
+async def test_batch_json_mode_off_omits_response_format(session: AsyncSession, tmp_path: Path) -> None:
+    captured: list[dict] = []
+
+    def handler(line: dict) -> dict:
+        captured.append(line)
+        return ok_batch_line(line["custom_id"], '{"a": 1}')
+
+    client = build_batch_client(tmp_path, make_batch_transport(handler), json_mode=False)
+    await client.run(
+        session=session,
+        role="extractor",
+        requests=[BatchRequest(idempotency_key="k1", messages=_messages(), schema=A)],
+    )
+    assert "response_format" not in captured[0]["body"]
+
+
+async def test_batch_schema_mismatch_is_failure(session: AsyncSession, tmp_path: Path) -> None:
+    def handler(line: dict) -> dict:
+        return ok_batch_line(line["custom_id"], '{"b": 1}')
+
+    client = build_batch_client(tmp_path, make_batch_transport(handler))
+    results, failures = await client.run(
+        session=session,
+        role="extractor",
+        requests=[BatchRequest(idempotency_key="k1", messages=_messages(), schema=A)],
+    )
+    assert not results
+    assert "non conforme" in failures["k1"]
+    await session.commit()
+    assert (await session.execute(select(LlmCall))).scalars().all() == []

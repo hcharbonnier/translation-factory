@@ -18,7 +18,7 @@ import hashlib
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 import httpx
 from pydantic import BaseModel, ValidationError
@@ -30,6 +30,9 @@ from factory.llm.adapter import extract_json, normalize_message
 from factory.llm.artifacts import ArtifactStore
 from factory.llm.budget import Budget
 from factory.llm.roles import ModelsConfig
+
+if TYPE_CHECKING:
+    from factory.llm.batch import BatchClient
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -60,15 +63,97 @@ def idempotency_key(*parts: str) -> str:
     return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()
 
 
-def estimate_cost(model: str, usage: Usage) -> float:
+def estimate_cost(model: str, usage: Usage, *, batch: bool = False) -> float:
     """Estimation du coût (USD) à partir des tokens.
 
     En développement, aucun tarif réel n'est configuré : le coût est 0.0 et le
     suivi se fait sur les tokens. Le tarif réel (par modèle) sera branché ici en M2
-    pour l'extrapolation du pilote 100 chapitres.
+    pour l'extrapolation du pilote 100 chapitres. `batch=True` applique d'ores et
+    déjà la remise du Batch API (×0.5), effective dès que le tarif réel sera posé.
     """
     del model, usage
-    return 0.0
+    rate = 0.0  # tarif réel par modèle : à configurer en M2 (0.0 en dev)
+    return rate * 0.5 if batch else rate
+
+
+def parse_content(content: str | dict[str, Any], schema: type[BaseModel] | None) -> object:
+    """Valide la sortie LLM contre `schema` (objet JSON strict), ou la renvoie telle quelle.
+
+    Partagé par la passerelle synchrone et le client batch (invariant 9 : même
+    parsing, même journalisation, quelle que soit la voie d'appel).
+    """
+    if schema is None:
+        if isinstance(content, dict):
+            raise LlmResponseError("payload dict sans schéma")
+        return content
+    data = content if isinstance(content, dict) else extract_json(content)
+    if not isinstance(data, dict):
+        raise LlmResponseError(f"schéma non conforme : objet JSON attendu, obtenu {type(data).__name__}")
+    try:
+        return schema.model_validate(data)
+    except ValidationError as exc:
+        raise LlmResponseError(f"schéma non conforme : {exc}") from exc
+
+
+def parse_usage(data: dict[str, Any] | None) -> Usage:
+    if not data:
+        return Usage()
+    prompt_details = data.get("prompt_tokens_details") or {}
+    completion_details = data.get("completion_tokens_details") or {}
+    return Usage(
+        input_tokens=int(data.get("prompt_tokens", 0)),
+        output_tokens=int(data.get("completion_tokens", 0)),
+        cached_tokens=int(prompt_details.get("cached_tokens", 0)),
+        reasoning_tokens=int(completion_details.get("reasoning_tokens", 0)),
+    )
+
+
+async def log_llm_call(
+    *,
+    session: AsyncSession,
+    run_id: str | None,
+    role: str,
+    model: str,
+    prompt_version: str | None,
+    usage: Usage,
+    cost: float,
+    idempotency_key: str,
+    payload_ref: str | None,
+    latency_ms: int,
+    status: str,
+) -> LlmCall:
+    """Journalise un appel LLM (invariant 9) : partagé synchrone / batch."""
+    call = LlmCall(
+        run_id=run_id,
+        role=role,
+        model=model,
+        prompt_version=prompt_version,
+        input_tokens=usage.input_tokens,
+        output_tokens=usage.output_tokens,
+        cached_tokens=usage.cached_tokens,
+        reasoning_tokens=usage.reasoning_tokens,
+        latency_ms=latency_ms,
+        cost_usd=cost,
+        idempotency_key=idempotency_key,
+        payload_ref=payload_ref,
+        status=status,
+    )
+    session.add(call)
+    await session.flush()
+    return call
+
+
+async def find_llm_call(session: AsyncSession, idempotency_key: str) -> LlmCall | None:
+    """Recherche une ligne `llm_calls` par clé d'idempotence.
+
+    Partagé par la passerelle synchrone et le client batch : une seule définition de la
+    sémantique de reprise (toute évolution — ex. préférence d'une ligne `ok` — ne peut
+    pas diverger entre les deux voies d'appel).
+    """
+    result = await session.execute(
+        select(LlmCall).where(LlmCall.idempotency_key == idempotency_key)
+    )
+    return result.scalars().first()
 
 
 class LlmGateway:
@@ -99,6 +184,9 @@ class LlmGateway:
         # dans le champ `reasoning` et en laissant `content` vide. `json_mode=False`
         # désactive ce mode : la sortie JSON est alors contrainte par le prompt seul.
         self.json_mode = json_mode
+        # Client batch optionnel (rattaché par `build_gateway` quand `batch_enabled`) :
+        # même set de dépendances (modèles, artefacts, budget, base_url, run_id, json_mode).
+        self.batch: BatchClient | None = None
 
     async def __aenter__(self) -> LlmGateway:
         return self
@@ -173,10 +261,10 @@ class LlmGateway:
         max_tokens: int | None,
         max_attempts: int,
     ) -> tuple[object, LlmCall]:
-        existing = await self._find_call(session, idempotency_key)
+        existing = await find_llm_call(session, idempotency_key)
         if existing is not None and existing.status == "ok" and existing.payload_ref:
             payload = self.artifacts.load(existing.payload_ref)
-            return self._parse(payload["parsed"], schema), existing
+            return parse_content(payload["parsed"], schema), existing
 
         await self.budget.check(session)
 
@@ -192,12 +280,13 @@ class LlmGateway:
                     content, usage, latency_ms = await self._call_model(
                         model, messages, self.json_mode and schema is not None, temperature, max_tokens
                     )
-                    parsed = self._parse(content, schema)
+                    parsed = parse_content(content, schema)
                     cost = estimate_cost(model, usage)
                     stored = parsed.model_dump(mode="json") if isinstance(parsed, BaseModel) else parsed
                     payload_ref = self.artifacts.store({"parsed": stored, "raw": content})
-                    call = await self._log_call(
+                    call = await log_llm_call(
                         session=session,
+                        run_id=self.run_id,
                         role=role,
                         model=model,
                         prompt_version=prompt_version,
@@ -247,70 +336,4 @@ class LlmGateway:
         content = normalize_message(message)
         if not content or not content.strip():
             raise LlmResponseError("réponse vide")
-        return content, self._parse_usage(data.get("usage")), latency_ms
-
-    @staticmethod
-    def _parse(content: str | dict[str, Any], schema: type[BaseModel] | None) -> object:
-        if schema is None:
-            if isinstance(content, dict):
-                raise LlmResponseError("payload dict sans schéma")
-            return content
-        data = content if isinstance(content, dict) else extract_json(content)
-        if not isinstance(data, dict):
-            raise LlmResponseError(f"schéma non conforme : objet JSON attendu, obtenu {type(data).__name__}")
-        try:
-            return schema.model_validate(data)
-        except ValidationError as exc:
-            raise LlmResponseError(f"schéma non conforme : {exc}") from exc
-
-    @staticmethod
-    def _parse_usage(data: dict[str, Any] | None) -> Usage:
-        if not data:
-            return Usage()
-        prompt_details = data.get("prompt_tokens_details") or {}
-        completion_details = data.get("completion_tokens_details") or {}
-        return Usage(
-            input_tokens=int(data.get("prompt_tokens", 0)),
-            output_tokens=int(data.get("completion_tokens", 0)),
-            cached_tokens=int(prompt_details.get("cached_tokens", 0)),
-            reasoning_tokens=int(completion_details.get("reasoning_tokens", 0)),
-        )
-
-    async def _find_call(self, session: AsyncSession, idempotency_key: str) -> LlmCall | None:
-        result = await session.execute(
-            select(LlmCall).where(LlmCall.idempotency_key == idempotency_key)
-        )
-        return result.scalars().first()
-
-    async def _log_call(
-        self,
-        *,
-        session: AsyncSession,
-        role: str,
-        model: str,
-        prompt_version: str | None,
-        usage: Usage,
-        cost: float,
-        idempotency_key: str,
-        payload_ref: str,
-        latency_ms: int,
-        status: str,
-    ) -> LlmCall:
-        call = LlmCall(
-            run_id=self.run_id,
-            role=role,
-            model=model,
-            prompt_version=prompt_version,
-            input_tokens=usage.input_tokens,
-            output_tokens=usage.output_tokens,
-            cached_tokens=usage.cached_tokens,
-            reasoning_tokens=usage.reasoning_tokens,
-            latency_ms=latency_ms,
-            cost_usd=cost,
-            idempotency_key=idempotency_key,
-            payload_ref=payload_ref,
-            status=status,
-        )
-        session.add(call)
-        await session.flush()
-        return call
+        return content, parse_usage(data.get("usage")), latency_ms

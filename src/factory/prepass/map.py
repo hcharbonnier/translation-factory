@@ -10,12 +10,14 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from typing import cast
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.db.orm import Summary
-from factory.llm.gateway import LlmGateway, idempotency_key
+from factory.llm.batch import BatchError, BatchRequest
+from factory.llm.gateway import LlmError, LlmGateway, idempotency_key
 from factory.models.ir import Chapter, Work, chapter_hash
 from factory.models.prepass import ChapterExtraction
 
@@ -48,6 +50,13 @@ def build_map_messages(chapter: Chapter, schema_text: str) -> list[dict[str, str
     return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]
 
 
+def _map_key(work: Work, chapter: Chapter, prompt_version: str, model: str) -> str:
+    """Clé d'idempotence de l'extraction d'un chapitre, sur IDs/versions (invariant 1)."""
+    return idempotency_key(
+        "map", work.id, f"c{chapter.index:04d}", chapter_hash(chapter), prompt_version, model
+    )
+
+
 async def map_chapter(
     gateway: LlmGateway,
     session: AsyncSession,
@@ -58,9 +67,7 @@ async def map_chapter(
     prompt_version: str,
     model: str,
 ) -> ChapterExtraction:
-    key = idempotency_key(
-        "map", work.id, f"c{chapter.index:04d}", chapter_hash(chapter), prompt_version, model
-    )
+    key = _map_key(work, chapter, prompt_version, model)
     extraction, _call = await gateway.complete(
         session=session,
         role="extractor",
@@ -103,6 +110,61 @@ async def map_work(
 
     results = await asyncio.gather(*(_one(c) for c in work.chapters))
     return dict(results)
+
+
+async def map_work_batch(
+    gateway: LlmGateway,
+    session_factory: async_sessionmaker[AsyncSession],
+    work: Work,
+    *,
+    schema_text: str,
+    prompt_version: str,
+    model: str,
+) -> dict[int, ChapterExtraction]:
+    """Extraction de tous les chapitres via le Batch API (une soumission par lot).
+
+    Idempotent : les clés déjà `ok` en `llm_calls` ne sont pas re-soumises. Parité de
+    robustesse avec le map synchrone : les chapitres réussis sont persistés (résumé +
+    ligne `llm_calls`) indépendamment des échecs ; tout échec provoque `BatchError`, et
+    la reprise re-soumet alors uniquement les échecs (les succès étant consolidés).
+    """
+    batch = gateway.batch
+    if batch is None:
+        raise LlmError("client batch non configuré (`batch_enabled` est à False)")
+    requests = [
+        BatchRequest(
+            idempotency_key=_map_key(work, chapter, prompt_version, model),
+            messages=build_map_messages(chapter, schema_text),
+            schema=ChapterExtraction,
+            prompt_version=prompt_version,
+            temperature=0.0,
+        )
+        for chapter in work.chapters
+    ]
+    async with session_factory() as session:
+        results, failures = await batch.run(session=session, role="extractor", requests=requests)
+        await session.commit()  # consolide les lignes llm_calls des succès
+
+    extractions: dict[int, ChapterExtraction] = {}
+    for chapter in work.chapters:
+        key = _map_key(work, chapter, prompt_version, model)
+        if key in failures:
+            continue
+        extraction = cast(ChapterExtraction, results[key][0])
+        extractions[chapter.index] = extraction
+        async with session_factory() as s2:
+            await _store_chapter_summary(s2, work.id, chapter, extraction)
+            await s2.commit()
+
+    if failures:
+        failed_indices = sorted(
+            chapter.index
+            for chapter in work.chapters
+            if _map_key(work, chapter, prompt_version, model) in failures
+        )
+        labels = ", ".join(f"c{i:04d}" for i in failed_indices)
+        raise BatchError(f"lot d'extraction : {len(failed_indices)} chapitre(s) en échec ({labels})")
+    return extractions
 
 
 async def _store_chapter_summary(

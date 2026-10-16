@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.config import Settings
 from factory.llm.artifacts import ArtifactStore
+from factory.llm.batch import BatchClient
 from factory.llm.budget import Budget
 from factory.llm.gateway import LlmGateway
 from factory.llm.roles import ModelsConfig, RoleConfig
@@ -41,7 +42,7 @@ def build_gateway(
         # versionnée — en dev/test on valide le pipeline de bout en bout, pas la
         # qualité, donc un seul modèle pour tous les rôles est acceptable.
         models = _override_all_roles(models, dev_model)
-    return LlmGateway(
+    gateway = LlmGateway(
         models=models,
         artifacts=ArtifactStore(settings.artifacts_dir),
         budget=Budget(settings.budget_usd, run_id=run_id),
@@ -53,6 +54,20 @@ def build_gateway(
         # `content` vide. On désactive ce mode : le prompt impose déjà le JSON strict.
         json_mode=dev_model is None,
     )
+    if settings.batch_enabled:
+        # Client batch optionnel (M1) : même set de dépendances que la passerelle
+        # synchrone (artefacts, budget, modèles, run_id, json_mode). La soumission par
+        # lot est ensuite choisie par les phases éligibles (pré-passe map).
+        gateway.batch = BatchClient(
+            models=models,
+            artifacts=gateway.artifacts,
+            budget=gateway.budget,
+            base_url=base_url,
+            api_key=api_key,
+            run_id=run_id,
+            json_mode=gateway.json_mode,
+        )
+    return gateway
 
 
 def _override_all_roles(models: ModelsConfig, model: str) -> ModelsConfig:

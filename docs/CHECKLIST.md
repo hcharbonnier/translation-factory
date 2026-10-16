@@ -32,7 +32,7 @@ Convention : `- [ ]` à faire · `- [x]` fait · `- [~]` en cours · `- [!]` blo
 
 - [x] Migrations : `entities`, `aliases`, `term_decisions`, `character_facts`, `address_matrix`, `style_guide`, `summaries` — 15/10 (`0002_m1_bible.py`, 7 tables)
 - [x] `prepass/map.py` : extraction structurée par chapitre (JSON schema), parallélisé — 15/10
-- [~] Éligibilité API Batch des appels d'extraction (drapeau) — drapeau `batch_enabled` en place ; soumission batch branchée en M2/M3
+- [x] Éligibilité API Batch des appels d'extraction (drapeau) — 16/10 (`llm/batch.py` `BatchClient` + `map_work_batch` branchés sur `batch_enabled` ; idempotent, journalisé `llm_calls`, pas de résultat partiel silencieux)
 - [x] `prepass/reduce.py` : résolution d'entités (règles + validation LLM des ambigus) — 15/10
 - [x] Fréquences et première apparition par entité — 15/10
 - [x] `prepass/nomenclature.py` : décisions par ordre de fréquence, règles par défaut — 15/10
@@ -43,6 +43,8 @@ Convention : `- [ ]` à faire · `- [x]` fait · `- [~]` en cours · `- [!]` blo
 - [x] **Critère** : collisions résolues, décisions justifiées — 15/10 (smoke test 2 ch. : 0 collisions résiduelles, décisions justifiées)
 
 > **Validation (15/10)** : smoke test LLM réel (`unsloth/qwen3.8-27b`, modèle du `.env`) sur 2 chapitres — pipeline complet map→reduce→nomenclature→style→review→gel : 8 entités, 14 décisions (v1 nomenclature + v2 council), 0 collisions résiduelles, bible v1 gelée. Le run à l'échelle 100 chapitres reste à faire (dépend d'une œuvre réelle de 100 ch.).
+>
+> **API Batch (16/10)** : `llm/batch.py` (`BatchClient`) implémente l'aller-retour complet du Batch API OpenAI-compatible (upload JSONL → batch → polling → téléchargement), transport injectable. Le map du pré-passe bascule sur le lot quand `batch_enabled` (`map_work_batch`) : idempotent (clés déjà `ok` non re-soumises), chaque succès journalisé en `llm_calls` + payload archivé (invariant 9), pas de résultat partiel silencieux (échecs remontés via `BatchError`, reprise ne re-soumet que les échecs). Refacto `gateway.py` : `parse_content` / `parse_usage` / `log_llm_call` factorisés (partagés synchrone/batch), `estimate_cost(batch=)` applique la remise ×0.5. 8 unitaires + 2 intégration verts.
 
 ## M2 — Traduction, QA et métriques (100 chapitres)
 
