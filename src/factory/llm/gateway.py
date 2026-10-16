@@ -30,6 +30,7 @@ from factory.llm.adapter import extract_json, normalize_message
 from factory.llm.artifacts import ArtifactStore
 from factory.llm.budget import Budget
 from factory.llm.roles import ModelsConfig
+from factory.llm.structured import build_tool
 
 if TYPE_CHECKING:
     from factory.llm.batch import BatchClient
@@ -56,6 +57,20 @@ class Usage:
 # Transport injectable : (modèle, corps de requête) -> (contenu, usage, latence_ms).
 # Permet de stubber la passerelle dans les tests sans réseau.
 Transport = Callable[[str, dict[str, Any]], Awaitable[tuple[str, Usage, int]]]
+
+# Cache de spéc de tool par (schéma, rôle) : la génération du schéma strict est
+# pure et dépend seulement du modèle pydantic ; elle est coûteuse, à ne pas refaire
+# à chaque appel.
+_TOOL_CACHE: dict[tuple[type[BaseModel], str], dict[str, Any]] = {}
+
+
+def _tool_for(schema: type[BaseModel], role: str) -> dict[str, Any]:
+    key = (schema, role)
+    tool = _TOOL_CACHE.get(key)
+    if tool is None:
+        tool = build_tool(schema, role)
+        _TOOL_CACHE[key] = tool
+    return tool
 
 
 def idempotency_key(*parts: str) -> str:
@@ -274,11 +289,14 @@ class LlmGateway:
             models_to_try.append(role_cfg.fallback)
 
         last_error: Exception | None = None
+        # Sortie structurée : un schéma implique le function calling (tools), qui contraint
+        # le décodeur au schéma (invariant 4). Sans schéma (texte), `json_object` si actif.
+        tool = _tool_for(schema, role) if schema is not None else None
         for model in models_to_try:
             for _attempt in range(max_attempts):
                 try:
                     content, usage, latency_ms = await self._call_model(
-                        model, messages, self.json_mode and schema is not None, temperature, max_tokens
+                        model, messages, tool=tool, temperature=temperature, max_tokens=max_tokens
                     )
                     parsed = parse_content(content, schema)
                     cost = estimate_cost(model, usage)
@@ -306,14 +324,24 @@ class LlmGateway:
         self,
         model: str,
         messages: list[dict[str, str]],
-        json_mode: bool,
+        *,
+        tool: dict[str, Any] | None,
         temperature: float,
         max_tokens: int | None,
     ) -> tuple[str, Usage, int]:
         body: dict[str, Any] = {"model": model, "messages": messages, "temperature": temperature}
         if max_tokens is not None:
             body["max_tokens"] = max_tokens
-        if json_mode:
+        if tool is not None:
+            # Sortie structurée par function calling : le décodeur est contraint au schéma,
+            # l'instance valide revient dans `tool_calls[0].function.arguments`.
+            body["tools"] = [tool]
+            body["tool_choice"] = {
+                "type": "function",
+                "function": {"name": tool["function"]["name"]},
+            }
+        elif self.json_mode:
+            # Chemin texte sans schéma : JSON libre si le mode est actif.
             body["response_format"] = {"type": "json_object"}
 
         if self._transport is not None:
@@ -332,8 +360,20 @@ class LlmGateway:
         if resp.status_code >= 400:
             raise LlmResponseError(f"HTTP {resp.status_code} : {resp.text[:500]}")
         data = resp.json()
+        if "choices" not in data:
+            raise LlmResponseError(f"réponse sans choices : {str(data)[:300]}")
         message = data["choices"][0]["message"]
-        content = normalize_message(message)
+        # Repli : certains backends renvoient l'instance en `content` plutôt qu'en tool_call.
+        tool_calls = message.get("tool_calls") or []
+        if tool_calls:
+            args = tool_calls[0].get("function", {}).get("arguments")
+            if isinstance(args, dict):
+                import json as _json
+
+                args = _json.dumps(args, ensure_ascii=False)
+            content = args or ""
+        else:
+            content = normalize_message(message)
         if not content or not content.strip():
             raise LlmResponseError("réponse vide")
         return content, parse_usage(data.get("usage")), latency_ms

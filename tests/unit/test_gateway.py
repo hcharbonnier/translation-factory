@@ -122,7 +122,7 @@ async def test_budget_exceeded(session: AsyncSession, tmp_path: Path) -> None:
         )
 
 
-async def test_json_mode_sends_response_format(session: AsyncSession, tmp_path: Path) -> None:
+async def test_structured_output_uses_tools(session: AsyncSession, tmp_path: Path) -> None:
     bodies: list[dict] = []
 
     def handler(model: str, body: dict) -> str:
@@ -133,10 +133,24 @@ async def test_json_mode_sends_response_format(session: AsyncSession, tmp_path: 
     await gateway.complete(
         session=session, role="extractor", messages=_messages(), schema=A, idempotency_key="k1"
     )
-    assert bodies[0].get("response_format") == {"type": "json_object"}
+    body = bodies[0]
+    assert "response_format" not in body
+    assert len(body["tools"]) == 1
+    fn = body["tools"][0]["function"]
+    assert fn["name"] == "extractor_output"
+    assert body["tool_choice"] == {
+        "type": "function",
+        "function": {"name": "extractor_output"},
+    }
+    # schéma strict : properties requises, pas de properties superflues.
+    params = fn["parameters"]
+    assert params.get("additionalProperties") is False
+    assert params.get("required") == ["a"]
+    assert params.get("properties") == {"a": {"type": "integer"}}
 
 
-async def test_json_mode_disabled_omits_response_format(session: AsyncSession, tmp_path: Path) -> None:
+async def test_structured_output_ignores_json_mode(session: AsyncSession, tmp_path: Path) -> None:
+    """La sortie structurée (tools) est indépendante du mode JSON (json_mode)."""
     bodies: list[dict] = []
 
     def handler(model: str, body: dict) -> str:
@@ -148,3 +162,4 @@ async def test_json_mode_disabled_omits_response_format(session: AsyncSession, t
         session=session, role="extractor", messages=_messages(), schema=A, idempotency_key="k1"
     )
     assert "response_format" not in bodies[0]
+    assert "tools" in bodies[0]
