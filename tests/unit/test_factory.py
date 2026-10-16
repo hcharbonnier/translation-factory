@@ -8,6 +8,7 @@ fonctionnel : elle sert tous les rôles et désactive `response_format: json_obj
 from __future__ import annotations
 
 import pytest
+from pydantic import ValidationError
 
 from factory.config import Settings
 from factory.llm.factory import _override_all_roles, build_gateway
@@ -64,3 +65,25 @@ def test_build_gateway_without_dev_model_keeps_roles(no_dotenv: None) -> None:
     assert gw.models.get("extractor").model == "anthropic/claude-sonnet-4-5"
     assert gw.models.get("judge").model == "openai/gpt-5"
     assert gw.json_mode is True
+
+
+def test_build_gateway_unlimited_concurrency_by_default(
+    no_dotenv: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("FACTORY_LLM_MAX_CONCURRENCY", raising=False)
+    gw = build_gateway(Settings(), default_models(), object())
+    assert gw.limiter is None, "0 = illimité : aucune file de concurrence"
+
+
+def test_build_gateway_max_concurrency_from_env(
+    no_dotenv: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FACTORY_LLM_MAX_CONCURRENCY : la passerelle bornes ses requêtes en vol."""
+    monkeypatch.setenv("FACTORY_LLM_MAX_CONCURRENCY", "3")
+    gw = build_gateway(Settings(), default_models(), object())
+    assert gw.limiter is not None
+
+
+def test_settings_rejects_negative_concurrency(no_dotenv: None) -> None:
+    with pytest.raises(ValidationError):
+        Settings(llm_max_concurrency=-1)

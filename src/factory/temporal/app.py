@@ -8,6 +8,7 @@ idempotentes ; la reprise après crash est assurée par Temporal + l'idempotence
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from typing import Any
 
@@ -53,12 +54,22 @@ def build_worker(client: Client, settings: Settings) -> Worker:
     engine = make_engine(settings)
     sessions = make_session_factory(engine)
     models = load_models(settings.models_file)
+    # Plafond de requêtes concurrentes vers le backend : un seul limiteur pour tout
+    # le worker, partagé par les passerelles des activités (construites par appel —
+    # sinon chaque activité aurait son propre plafond, pas un plafond global).
+    llm_limiter = (
+        asyncio.Semaphore(settings.llm_max_concurrency)
+        if settings.llm_max_concurrency > 0
+        else None
+    )
     deps_mod.init_deps(
         deps_mod.Deps(
             settings=settings,
             models=models,
             sessions=sessions,
-            gateway_factory=lambda run_id: build_gateway(settings, models, sessions, run_id=run_id),
+            gateway_factory=lambda run_id: build_gateway(
+                settings, models, sessions, run_id=run_id, limiter=llm_limiter
+            ),
         )
     )
     return Worker(

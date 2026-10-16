@@ -14,6 +14,7 @@ plusieurs sessions concurrentes (pré-passe parallèle, une session par chapitre
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import time
 from collections.abc import Awaitable, Callable
@@ -209,6 +210,7 @@ class LlmGateway:
         transport: Transport | None = None,
         client: httpx.AsyncClient | None = None,
         json_mode: bool = True,
+        limiter: asyncio.Semaphore | None = None,
     ) -> None:
         self.models = models
         self.artifacts = artifacts
@@ -224,9 +226,19 @@ class LlmGateway:
         # dans le champ `reasoning` et en laissant `content` vide. `json_mode=False`
         # désactive ce mode : la sortie JSON est alors contrainte par le prompt seul.
         self.json_mode = json_mode
+        # Plafond des requêtes concurrentes vers le backend (sémaphore partagée, voir
+        # `build_gateway`) : les appels en excès patientent dans une file FIFO avant
+        # d'être envoyés. `None` = illimité. La latence journalisée mesure la requête
+        # seule — l'attente en file est exclue (chronomètre dans `_send_request`).
+        self._limiter = limiter
         # Client batch optionnel (rattaché par `build_gateway` quand `batch_enabled`) :
         # même set de dépendances (modèles, artefacts, budget, base_url, run_id, json_mode).
         self.batch: BatchClient | None = None
+
+    @property
+    def limiter(self) -> asyncio.Semaphore | None:
+        """Sémaphore bornant les requêtes concurrentes au backend (None = illimité)."""
+        return self._limiter
 
     async def __aenter__(self) -> LlmGateway:
         return self
@@ -372,9 +384,22 @@ class LlmGateway:
         elif self.json_mode:
             # Chemin texte sans schéma : JSON libre si le mode est actif.
             body["response_format"] = {"type": "json_object"}
-        # Gestion du raisonnement du rôle (thinking/level) : leviers par requête.
+        # Gestion du raisonnement du rôle (thinking/reasoning_effort) : leviers par requête.
         body.update(reasoning or {})
 
+        if self._limiter is None:
+            return await self._send_request(model, body)
+        # File d'attente : au plus N requêtes en vol vers le backend, les autres
+        # patientent ici (FIFO) ; chaque tentative (repli inclus) passe par la file.
+        async with self._limiter:
+            return await self._send_request(model, body)
+
+    async def _send_request(self, model: str, body: dict[str, Any]) -> tuple[str, Usage, int]:
+        """Émission d'une requête (transport injectable ou httpx) et parsing.
+
+        Appelée sous le limiteur de concurrence éventuel : le chronomètre démarre
+        ici, la latence journalisée exclut donc l'attente en file.
+        """
         if self._transport is not None:
             return await self._transport(model, body)
 

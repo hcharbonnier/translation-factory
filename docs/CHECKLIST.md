@@ -12,6 +12,7 @@ Convention : `- [ ]` à faire · `- [x]` fait · `- [~]` en cours · `- [!]` blo
 - [x] SQLite en dev (zéro config, `ensure_schema` auto) — 16/10 (`.env` → `sqlite+aiosqlite:///./factory.db`)
 - [x] `scripts/temporal.ps1` (start / stop / status / worker) — 16/10
 - [x] `models.yaml` (rôles extractor/analyst/translator/judge/council + fallback) — 15/10 ; gestion du raisonnement par rôle (`thinking`/`reasoning_effort` low/mid/high/xhigh, leviers par requête `reasoning_effort`/`metadata.enable_thinking`, identifiant effectif dans les clés — invariant 6) — 16/10
+- [x] Plafond de requêtes concurrentes vers le backend LLM (`FACTORY_LLM_MAX_CONCURRENCY`, 0 = illimité) : file FIFO par sémaphore dans la passerelle, partagée par toutes les passerelles du worker (construites par activité) — 16/10
 - [x] `prompts/v1/` versionnés (extract.json, scene.md, translate.md, judge.md, repair.md) — 15/10
 - [x] `src/factory/config.py` (pydantic-settings) — 15/10
 - [x] Pipeline de test local (unit / contract / integration) exécuté en vert — 15/10 (59 tests ; contract : à venir avec la passerelle M2)

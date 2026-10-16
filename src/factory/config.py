@@ -2,7 +2,9 @@
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Annotated
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -14,6 +16,9 @@ class Settings(BaseSettings):
 
     llm_base_url: str = "http://localhost:4000/v1"
     llm_api_key: str = ""
+    # Plafond de requêtes concurrentes vers le backend LLM : 0 = illimité.
+    # Les appels en excès patientent dans une file (sémaphore FIFO) avant émission.
+    llm_max_concurrency: Annotated[int, Field(ge=0)] = 0
 
     budget_usd: float = 100.0
     batch_enabled: bool = False

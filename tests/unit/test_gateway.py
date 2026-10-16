@@ -1,7 +1,8 @@
-"""Tests de la passerelle LLM : idempotence, journalisation, repli, budget."""
+"""Tests de la passerelle LLM : idempotence, journalisation, repli, budget, concurrence."""
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -10,8 +11,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db.orm import LlmCall
-from factory.llm.budget import BudgetExceeded
-from factory.llm.gateway import LlmResponseError
+from factory.llm.artifacts import ArtifactStore
+from factory.llm.budget import Budget, BudgetExceeded
+from factory.llm.gateway import LlmGateway, LlmResponseError, Usage
 from factory.llm.roles import ModelsConfig, RoleConfig
 from tests.helpers import build_stub_gateway, make_transport, never_called
 
@@ -218,3 +220,91 @@ async def test_reasoning_applies_to_fallback_model(session: AsyncSession, tmp_pa
         session=session, role="translator", messages=_messages(), schema=A, idempotency_key="k1"
     )
     assert r.a == 1
+
+
+def _gateway_with(transport, tmp_path: Path, *, limiter):
+    """Passerelle minimale sans session (chemin `_call_model`, journalisation exclue)."""
+    return LlmGateway(
+        models=ModelsConfig(version=1, roles={"extractor": RoleConfig(model="m/e")}),
+        artifacts=ArtifactStore(tmp_path),
+        budget=Budget(limit_usd=1000.0, run_id=None),
+        base_url="http://stub",
+        transport=transport,
+        limiter=limiter,
+    )
+
+
+async def test_max_concurrency_bounds_inflight(tmp_path: Path) -> None:
+    """FACTORY_LLM_MAX_CONCURRENCY : au plus N requêtes en vol, les autres
+    patientent dans la file (sémaphore FIFO) avant d'être envoyées."""
+    state = {"in_flight": 0, "peak": 0}
+
+    async def transport(model: str, body: dict) -> tuple[str, Usage, int]:
+        state["in_flight"] += 1
+        state["peak"] = max(state["peak"], state["in_flight"])
+        await asyncio.sleep(0.02)
+        state["in_flight"] -= 1
+        return '{"a": 1}', Usage(input_tokens=1, output_tokens=1), 1
+
+    gateway = _gateway_with(transport, tmp_path, limiter=asyncio.Semaphore(2))
+    results = await asyncio.gather(*[
+        gateway._call_model(
+            "m/e", _messages(), tool=None, temperature=0.0, max_tokens=None
+        )
+        for _ in range(6)
+    ])
+    assert len(results) == 6
+    assert state["peak"] == 2, "au plus 2 requêtes en vol vers le backend"
+
+
+async def test_unlimited_concurrency_by_default(tmp_path: Path) -> None:
+    """Sans plafond (0 = illimité), aucune file : toutes les requêtes partent en vol."""
+    state = {"in_flight": 0, "peak": 0}
+
+    async def transport(model: str, body: dict) -> tuple[str, Usage, int]:
+        state["in_flight"] += 1
+        state["peak"] = max(state["peak"], state["in_flight"])
+        await asyncio.sleep(0.02)
+        state["in_flight"] -= 1
+        return '{"a": 1}', Usage(input_tokens=1, output_tokens=1), 1
+
+    gateway = _gateway_with(transport, tmp_path, limiter=None)
+    await asyncio.gather(*[
+        gateway._call_model(
+            "m/e", _messages(), tool=None, temperature=0.0, max_tokens=None
+        )
+        for _ in range(6)
+    ])
+    assert state["peak"] == 6
+
+
+async def test_shared_limiter_spans_gateways(tmp_path: Path) -> None:
+    """Sémantique worker Temporal : le limiteur est partagé entre passerelles
+    (construites par activité) — le plafond est global, pas par passerelle."""
+    state = {"in_flight": 0, "peak": 0}
+
+    async def transport(model: str, body: dict) -> tuple[str, Usage, int]:
+        state["in_flight"] += 1
+        state["peak"] = max(state["peak"], state["in_flight"])
+        await asyncio.sleep(0.02)
+        state["in_flight"] -= 1
+        return '{"a": 1}', Usage(input_tokens=1, output_tokens=1), 1
+
+    limiter = asyncio.Semaphore(1)
+    gateway_a = _gateway_with(transport, tmp_path, limiter=limiter)
+    gateway_b = _gateway_with(transport, tmp_path, limiter=limiter)
+    await asyncio.gather(*[
+        gateway_a._call_model(
+            "m/e", _messages(), tool=None, temperature=0.0, max_tokens=None
+        ),
+        gateway_a._call_model(
+            "m/e", _messages(), tool=None, temperature=0.0, max_tokens=None
+        ),
+        gateway_b._call_model(
+            "m/e", _messages(), tool=None, temperature=0.0, max_tokens=None
+        ),
+        gateway_b._call_model(
+            "m/e", _messages(), tool=None, temperature=0.0, max_tokens=None
+        ),
+    ])
+    assert state["peak"] == 1, "le plafond est global aux deux passerelles"

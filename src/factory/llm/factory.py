@@ -7,6 +7,7 @@ configuration de l'application (celle-ci reste portée par `FACTORY_*` et `model
 
 from __future__ import annotations
 
+import asyncio
 import os
 import warnings
 from dataclasses import replace
@@ -28,7 +29,15 @@ def build_gateway(
     session_factory: async_sessionmaker[AsyncSession],
     *,
     run_id: str | None = None,
+    limiter: asyncio.Semaphore | None = None,
 ) -> LlmGateway:
+    # Plafond de requêtes concurrentes vers le backend (`llm_max_concurrency`,
+    # 0 = illimité) : file d'attente FIFO dans la passerelle. Une sémaphore
+    # partagée peut être injectée (`limiter`) pour borner globalement des
+    # passerelles distinctes — nécessaire au worker Temporal, qui construit une
+    # passerelle par activité ; sinon elle est dérivée des réglages (cas CLI).
+    if limiter is None and settings.llm_max_concurrency > 0:
+        limiter = asyncio.Semaphore(settings.llm_max_concurrency)
     # Les variables OPENAI_* (fichier .env, hors dépôt) donnent l'accès dev/test à un
     # modèle fonctionnel. Elles ne sont pas la config de l'application (FACTORY_*).
     # override=False (défaut) : idempotent, ne surcharge jamais les vars déjà présentes
@@ -62,6 +71,7 @@ def build_gateway(
         # `response_format: json_object`, place le JSON dans `reasoning` et laisse
         # `content` vide. On désactive ce mode : le prompt impose déjà le JSON strict.
         json_mode=dev_model is None,
+        limiter=limiter,
     )
     if settings.batch_enabled:
         # Client batch optionnel (M1) : même set de dépendances que la passerelle
