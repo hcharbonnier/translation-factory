@@ -29,28 +29,28 @@
 version: 1
 roles:
   extractor:
-    model: index-translate-35b-a3b-preview
+    model: gemma-4-26b-a4b-it
     fallback: unsloth/qwen3.8-27b
     # Extraction structurée massive (Batch-éligible) : pensée coupée.
     thinking: false
   analyst:
-    model: index-translate-35b-a3b-preview
+    model: gemma-4-26b-a4b-it
     fallback: unsloth/qwen3.8-27b
     # Analyse de scène et décisions de bible : effort médian.
     thinking: false
   translator:
-    model: index-translate-35b-a3b-preview
-    fallback: index-translate-35b-a3b-preview
+    model: gemma-4-26b-a4b-it
+    fallback: gemma-4-26b-a4b-it
     # Invariant 4 : raisonnement maximal pour la traduction.
     thinking: false
   judge:
-    model: index-translate-35b-a3b-preview
+    model: gemma-4-26b-a4b-it
     fallback: unsloth/qwen3.8-27b
     # Grille MQM avec sortie structurée : effort médian.
     thinking: false
   council:
-    model: index-translate-35b-a3b-preview
-    fallback: index-translate-35b-a3b-preview
+    model: gemma-4-26b-a4b-it
+    fallback: gemma-4-26b-a4b-it
     # Arbitrages rares : raisonnement maximal.
     thinking: true
     reasoning_effort: xhigh
