@@ -25,7 +25,9 @@ PostgreSQL (+ pgvector) = source de vérité  ·   stockage objet : artefacts, l
 
 - `docs/architecture.md` — architecture complète (décisions D1–D14, modèle de données, phases, risques, jalons).
 - `docs/implementation-plan.md` — plan d'implémentation SOTA (structure du dépôt, stack versionnée, workflows, détail par phase, tests).
-- `docs/CHECKLIST.md` — checklist d'avancement par jalon M0–M6, à mettre à jour à chaque étape.
+- `docs/CHECKLIST.md` — checklist d'avancement par jalon M0–M7, à mettre à jour à chaque étape.
+- `docs/plan-webui.md` — web UI de pilotage et de retouche (décisions D-W1–D-W4, écrans, jalons W1–W5).
+- `docs/deployment.md` — déploiement (reverse proxy, durcissement, service `web`).
 
 ## Invariants de conception (ne jamais violer)
 
@@ -55,7 +57,7 @@ PostgreSQL (+ pgvector) = source de vérité  ·   stockage objet : artefacts, l
 | Mémoire | PostgreSQL + pgvector | Neo4j et Qdrant seulement si les requêtes de graphe deviennent réellement nécessaires |
 | Observabilité | Langfuse ou OpenTelemetry | Coût, latence et prompts par étape ; log de chaque appel |
 | Coût | API Batch si le fournisseur l'expose | Pas toujours couvert par la couche « OpenAI-compatible » |
-| UI | Visionneuse bilingue côte à côte en lecture seule, plus tard | Pas d'Open WebUI |
+| UI | Web UI de pilotage et de retouche (FastAPI + React/TS/Vite, `webui/`) | Pas d'Open WebUI ; vue bilingue de relecture intégrée (W4) |
 
 ## Accès LLM (développement et test)
 

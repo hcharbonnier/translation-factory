@@ -412,9 +412,83 @@ def web(
             settings.temporal_address, sessions, arc_concurrency=settings.arc_concurrency
         ),
     )
-    web_app = create_app(sessions, static_dir=static_dir, orchestrator=manager)
+    web_app = create_app(
+        sessions,
+        cookie_secure=settings.web_cookie_secure,
+        session_ttl_hours=settings.web_session_ttl_hours,
+        static_dir=static_dir,
+        orchestrator=manager,
+    )
     typer.echo(f"webui : http://{host}:{port}")
     uvicorn.run(web_app, host=host, port=port)
+
+
+@app.command()
+def web_user(
+    username: Annotated[str, typer.Argument(help="Nom d'utilisateur")],
+    password: Annotated[
+        str | None, typer.Option(help="Mot de passe (à changer si fourni)")
+    ] = None,
+    role: Annotated[
+        str, typer.Option(help="Rôle : admin | editor | reader")
+    ] = "reader",
+    deactivate: Annotated[
+        bool, typer.Option(help="Désactiver le compte au lieu de le créer/mettre à jour")
+    ] = False,
+) -> None:
+    """Seeds et migration de rôles (W5) : crée ou met à jour un compte webui hors UI.
+
+    Idempotent : le compte existant voit son rôle et/ou son mot de passe ajustés ;
+    toute réinitialisation de mot de passe révoque les sessions ouvertes.
+    """
+    from sqlalchemy import delete, select
+
+    from factory.db.orm import User as UserRow
+    from factory.db.orm import UserSession as UserSessionRow
+    from factory.web.security import hash_password
+
+    if role not in ("admin", "editor", "reader"):
+        typer.echo(f"rôle inconnu : {role}")
+        raise typer.Exit(code=1)
+
+    async def run() -> None:
+        settings = get_settings()
+        engine = make_engine(settings)
+        await ensure_schema(engine)
+        sessions = make_session_factory(engine)
+        try:
+            async with session_scope(sessions) as session:
+                row = (
+                    await session.execute(select(UserRow).where(UserRow.username == username))
+                ).scalar_one_or_none()
+                if row is None:
+                    if password is None:
+                        typer.echo(f"compte absent et aucun mot de passe fourni : {username}")
+                        raise typer.Exit(code=1)
+                    row = UserRow(
+                        username=username,
+                        password_hash=hash_password(password),
+                        role=role,
+                        is_active=not deactivate,
+                    )
+                    session.add(row)
+                    typer.echo(f"compte créé : {username} ({role})")
+                else:
+                    row.role = role
+                    row.is_active = not deactivate
+                    if password is not None:
+                        row.password_hash = hash_password(password)
+                        row.must_change_password = True
+                        await session.execute(
+                            delete(UserSessionRow).where(UserSessionRow.user_id == row.id)
+                        )
+                        typer.echo(f"compte mis à jour : {username} ({role}), sessions révoquées")
+                    else:
+                        typer.echo(f"compte mis à jour : {username} ({role})")
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
 
 
 @app.command()

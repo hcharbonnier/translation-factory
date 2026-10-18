@@ -51,6 +51,12 @@ class Settings(BaseSettings):
     judge_passes: Annotated[int, Field(ge=1)] = JUDGE_PASSES_DEFAULT
     judge_passes_reinforced: Annotated[int, Field(ge=1)] = JUDGE_PASSES_REINFORCED
 
+    # Webui (W1/W5) : cookies de session et durée de vie. `web_cookie_secure=True`
+    # par défaut (HTTPS délégué au reverse proxy) ; les navigateurs acceptent
+    # `Secure` sur `localhost` en dev.
+    web_cookie_secure: bool = True
+    web_session_ttl_hours: Annotated[int, Field(ge=1)] = 168
+
     artifacts_dir: Path = Path("artifacts")
     prompts_dir: Path = Path("prompts")
     models_file: Path = Path("models.yaml")

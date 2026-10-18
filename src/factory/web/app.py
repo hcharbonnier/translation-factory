@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from datetime import timedelta
 from pathlib import Path
 
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, Request, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.staticfiles import StaticFiles
@@ -24,6 +24,18 @@ from factory.web.security import hash_password
 
 SEED_USERNAME = "admin"
 SEED_PASSWORD = "admin"
+
+# Corps de requête API : au-delà, refus 413 (§7 — validation des entrées côté
+# application ; le reverse proxy reste le second rideau).
+MAX_API_BODY_BYTES = 64 * 1024
+
+# CSP pour la SPA (assets même origine uniquement) ; `style-src 'unsafe-inline'`
+# couvre les attributs `style` de React/Tailwind.
+CONTENT_SECURITY_POLICY = (
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; "
+    "base-uri 'self'; form-action 'self'"
+)
 
 
 async def seed_admin(session_factory: async_sessionmaker[AsyncSession], password: str) -> None:
@@ -82,10 +94,29 @@ def create_app(
     async def security_headers(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
+        if (
+            request.url.path.startswith("/api/")
+            and request.method in ("POST", "PUT", "PATCH")
+        ):
+            content_length = request.headers.get("content-length")
+            if content_length is None or not content_length.isdigit():
+                return Response(
+                    content='{"detail":"content-length requis"}',
+                    status_code=status.HTTP_411_LENGTH_REQUIRED,
+                    media_type="application/json",
+                )
+            if int(content_length) > MAX_API_BODY_BYTES:
+                return Response(
+                    content='{"detail":"corps de requête trop volumineux"}',
+                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    media_type="application/json",
+                )
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Content-Security-Policy"] = CONTENT_SECURITY_POLICY
+        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
         return response

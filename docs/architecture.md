@@ -8,7 +8,7 @@ Contraintes.
 • Reprise après panne sur des semaines de calcul, sans perte ni doublon de facturation.
 • Coût maîtrisé et prévisible.
 • Tout tourne via Docker Compose, avec un CLI comme point d'entrée.
-Non-objectifs. Pas d'humain dans la boucle, pas d'interface de relecture éditoriale, pas de passage par une langue tierce en pivot.
+Non-objectifs. Pas d'humain dans la boucle (le pipeline reste exécutable sans personne), pas de passage par une langue tierce en pivot. La webui de pilotage et de retouche (`docs/plan-webui.md`) est **optionnelle** : elle affiche les flags et permet des corrections volontaires, sans devenir un maillon obligatoire (invariant 5).
 2. Registre des décisions
 #
 Décision
@@ -87,7 +87,7 @@ Limite le biais d'auto-préférence.
     ├──► LiteLLM proxy ──► fournisseurs LLM (API OpenAI-compatible)
     ├──► PostgreSQL (+ pgvector)
     └──► Volume d'artefacts (content-addressed)
-Conteneurs Docker Compose : temporal, temporal-ui, postgres (deux bases : temporal et factory), litellm, worker (activités LLM, concurrence réglable), cli. Optionnel plus tard : grafana, reader (visionneuse bilingue en lecture seule).
+Conteneurs Docker Compose : temporal, temporal-ui, postgres (deux bases : temporal et factory), litellm, worker (activités LLM, concurrence réglable), cli. Optionnel plus tard : grafana. La webui (service `web`, plan `docs/plan-webui.md`) inclut la vue bilingue de relecture.
 4. Ingestion et représentation intermédiaire
 Entrées : TXT (cas courant des web-novels) et EPUB.
 Nettoyage du source, appliqué par règles déterministes puis audité :

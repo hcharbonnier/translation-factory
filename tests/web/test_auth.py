@@ -19,6 +19,18 @@ async def test_health_public(client: httpx.AsyncClient) -> None:
     assert response.json() == {"status": "ok"}
     assert response.headers["X-Content-Type-Options"] == "nosniff"
     assert response.headers["Referrer-Policy"] == "no-referrer"
+    assert response.headers["X-Frame-Options"] == "DENY"
+    assert "default-src 'self'" in response.headers["Content-Security-Policy"]
+    assert response.headers["Permissions-Policy"]
+
+
+async def test_body_size_limit(client: httpx.AsyncClient) -> None:
+    """§7 : corps de requête borné côté application (au-delà de 64 KiB → 413)."""
+    big = "x" * (65 * 1024)
+    response = await client.post(
+        "/api/auth/login", json={"username": "admin", "password": big}
+    )
+    assert response.status_code == 413
 
 
 async def test_seed_admin_default_credentials(client: httpx.AsyncClient) -> None:

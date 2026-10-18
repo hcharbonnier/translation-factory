@@ -78,6 +78,24 @@ services:
     volumes:
       - artifacts:/data/artifacts
 
+  web:
+    build: .
+    command: uv run translate-factory web --host 0.0.0.0 --port 8000
+    environment:
+      FACTORY_DB_URL: postgresql+psycopg://factory:factory@postgres:5432/factory
+      FACTORY_TEMPORAL_ADDRESS: temporal:7233
+      FACTORY_LLM_BASE_URL: http://litellm:4000/v1
+      FACTORY_LLM_API_KEY: changeme
+      FACTORY_LLM_TIMEOUT: "600"
+    # Exposé uniquement pour le dev : en production, derrière le reverse proxy
+    # (TLS, rate limiting) — voir docs/deployment.md.
+    ports:
+      - "8000:8000"
+    depends_on:
+      - postgres
+    volumes:
+      - artifacts:/data/artifacts
+
 volumes:
   pgdata:
   artifacts:

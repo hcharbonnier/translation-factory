@@ -206,4 +206,4 @@ Sémantique pause/reprise/relance :
 - **Concurrence d'édition** sur la bible : verrou optimiste (numéro de version en précondition sur `PATCH`) pour éviter les pertes entre deux éditeurs.
 - **Coût de l'assistant synonymes** : chaque clic est un appel LLM tracé ; debounce + cache court par `(entity_id, version)` pour éviter les appels répétés identiques.
 - **Le pré-passe n'est pas sous Temporal** : la pause/reprise de cette étape passe par l'exécuteur local ; si plus tard le pré-passe migre vers des activités Temporal, l'API ne change pas (invariant de la couche `orchestration`).
-- **Conflit avec la doc actuelle** : `AGENTS.md` (table de stack, ligne UI) et `architecture.md` (« pas d'interface de relecture éditoriale ») sont contredits par cette demande — correction de doc prévue en W5, sans toucher aux invariants 1–9.
+- **Conflit avec la doc actuelle** : `AGENTS.md` (table de stack, ligne UI) et `architecture.md` (« pas d'interface de relecture éditoriale ») sont contredits par cette demande — correction de doc faite en W5, sans toucher aux invariants 1–9 (la webui reste optionnelle : le pipeline s'exécute sans personne dans la boucle).

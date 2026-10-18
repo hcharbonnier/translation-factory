@@ -1,0 +1,118 @@
+# Déploiement de la webui — reverse proxy et durcissement
+
+Annexe du plan webui (W5) · 18 octobre 2026
+
+## Topologie
+
+```
+Internet ──► reverse proxy (TLS, rate limiting, durcissement réseau)
+                 │
+                 └──► web:8000 (FastAPI : API + assets `webui/dist`)
+                          │
+                          └──► postgres (source de vérité) · temporal (traduction durable)
+```
+
+Répartition des responsabilités (plan webui §7) :
+
+| Couche | Application (`factory/web/`) | Reverse proxy |
+|---|---|---|
+| HTTPS / TLS | cookies `Secure`, `SameSite=Lax` | ✓ |
+| Rate limiting (login, API) | — | ✓ |
+| Authentification | ✓ (argon2, sessions révocables) | — |
+| Autorisation (rôles) | ✓ (par endpoint, matrice §5) | — |
+| CSRF | ✓ (double-submit lié à la session) | — |
+| Validation des entrées | ✓ (pydantic, bornes de taille, 413 au-delà de 64 KiB) | second rideau |
+| En-têtes de sécurité | ✓ (CSP, `nosniff`, `Referrer-Policy`, `X-Frame-Options`, `Permissions-Policy`) | complément |
+| Traçabilité | ✓ (`audit_log` + `llm_calls`) | logs d'accès |
+| Secrets | `.env` hors dépôt | — |
+
+## Démarrage
+
+```bash
+docker compose up -d postgres
+uv run alembic upgrade head          # migrations PostgreSQL (ne pas dépendre de create_all en prod)
+docker compose up -d web
+uv run translate-factory web-user admin --role admin --password <nouveau>
+```
+
+Le seed `admin`/`admin` n'est créé qu'au tout premier démarrage (aucun autre compte
+par défaut) ; le changement de mot de passe est forcé à la première connexion.
+`translate-factory web-user` (W5) crée ou met à jour des comptes hors UI
+(seeds, migration de rôles, révocation de sessions en cas de réinitialisation).
+
+## Exemple Caddy
+
+```caddyfile
+# /etc/caddy/Caddyfile
+example.com {
+    encode zstd gzip
+
+    # Rate limiting en amont (login et API) — via `rate-limit` (Caddy ≥ 2.8) ou
+    # un module externe ; complément de la validation applicative.
+    @api path /api/*
+    handle @api {
+        reverse_proxy web:8000
+    }
+
+    handle {
+        # SPA : assets servis par FastAPI (webui/dist) ; le proxy ne fait que
+        # transmettre (TLS + compression ici).
+        reverse_proxy web:8000
+    }
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "no-referrer"
+        X-Frame-Options "DENY"
+    }
+}
+```
+
+## Exemple nginx
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name example.com;
+
+    ssl_certificate     /etc/ssl/certs/example.com.pem;
+    ssl_certificate_key /etc/ssl/private/example.com.key;
+
+    # Rate limiting : zone partagée, appliquée au login et à l'API.
+    limit_req_zone $binary_remote_addr zone=api:10m rate=10r/s;
+
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "no-referrer" always;
+    add_header X-Frame-Options "DENY" always;
+
+    client_max_body_size 64k;   # cohérent avec la borne applicative (413)
+
+    location /api/ {
+        limit_req zone=api burst=20 nodelay;
+        proxy_pass         http://web:8000;
+        proxy_set_header   Host $host;
+        proxy_set_header   X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header   X-Forwarded-Proto $scheme;
+        proxy_buffering    off;   # requis pour le flux SSE (progression des jobs)
+    }
+
+    location / {
+        proxy_pass       http://web:8000;
+        proxy_set_header Host $host;
+    }
+}
+```
+
+## Points de vigilance
+
+- **SSE** (`/api/works/{id}/events`) : désactiver le buffering proxy (`proxy_buffering off`
+  nginx ; Caddy le gère nativement) et ne pas poser de timeouts courts sur `/api/`.
+- **Cookies** : `FACTORY_WEB_COOKIE_SECURE` est vrai par défaut — HTTPS obligatoire
+  côté proxy ; en dev local (`translate-factory web` sur 127.0.0.1), les navigateurs
+  acceptent `Secure` sur `localhost`.
+- **Première connexion** : changer immédiatement `admin`/`admin`, puis désactiver ou
+  supprimer tout compte de seed inutile (`/api/users` ou `web-user`).
+- **Base** : en production, `alembic upgrade head` avant le démarrage du service ;
+  `ensure_schema` (create_all) n'est prévu que pour le dev SQLite.
