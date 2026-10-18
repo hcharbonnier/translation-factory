@@ -36,7 +36,10 @@ uv run translate-factory status
 ## Déploiement
 
 `docker-compose.yml` : `temporal`, `temporal-ui`, `postgres` (bases `temporal` +
-`factory`), `litellm`, `worker`, `cli`. Les secrets passent par `.env` (hors dépôt).
+`factory`), `worker`, `cli`, `web`. Aucun composant LLM : les services pointent
+l'API OpenAI-compatible **distante** définie dans `.env`
+(`FACTORY_LLM_BASE_URL` / `FACTORY_LLM_API_KEY` + `models.yaml`). Les secrets
+passent par `.env` (hors dépôt).
 
 ## Structure
 

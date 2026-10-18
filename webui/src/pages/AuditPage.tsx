@@ -1,11 +1,111 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api, type AuditFinding, type LlmCallsStats } from "../api";
+import {
+  api,
+  type AuditFinding,
+  type LlmCallsStats,
+  type LlmConfig,
+  type LlmTestResult,
+} from "../api";
 import { useAuth } from "../auth";
 
 const BTN = "rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100";
 const BTN_PRIMARY = "rounded bg-slate-900 px-3 py-1.5 text-sm text-white hover:bg-slate-700";
+
+function LlmConfigCard() {
+  const { hasRole } = useAuth();
+  const canEdit = hasRole("editor");
+  const [results, setResults] = useState<Record<string, LlmTestResult | "pending">>({});
+
+  const config = useQuery({
+    queryKey: ["llm-config"],
+    queryFn: () => api<LlmConfig>("/llm/config"),
+  });
+
+  async function testRole(role: string) {
+    setResults((r) => ({ ...r, [role]: "pending" }));
+    try {
+      const result = await api<LlmTestResult>("/llm/test", {
+        method: "POST",
+        body: JSON.stringify({ role }),
+      });
+      setResults((r) => ({ ...r, [role]: result }));
+    } catch (err) {
+      setResults((r) => ({
+        ...r,
+        [role]: {
+          ok: false,
+          role,
+          model: null,
+          latency_ms: null,
+          cost_usd: null,
+          response: null,
+          error: err instanceof Error ? err.message : "erreur",
+        },
+      }));
+    }
+  }
+
+  return (
+    <div className="mb-6 rounded bg-white p-4 shadow">
+      <h2 className="mb-1 font-semibold">Configuration LLM</h2>
+      <p className="mb-3 text-xs text-slate-500">
+        Endpoint : {config.data?.base_url ?? "—"} · prompts {config.data?.prompts_version ?? "—"} ·
+        timeout {config.data?.timeout_s ?? "—"} s · batch {config.data?.batch_enabled ? "oui" : "non"}
+        . Conf modifiable via <code className="font-mono">.env</code> /{" "}
+        <code className="font-mono">models.yaml</code> (déploiement) — l'UI la teste mais ne la
+        modifie pas.
+      </p>
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="border-b border-slate-200 text-left text-slate-500">
+            <th className="p-2">Rôle</th>
+            <th className="p-2">Modèle</th>
+            <th className="p-2">Repli</th>
+            <th className="p-2">Spec effectif</th>
+            <th className="p-2">Test</th>
+          </tr>
+        </thead>
+        <tbody>
+          {config.data?.roles.map((r) => {
+            const result = results[r.role];
+            return (
+              <tr key={r.role} className="border-b border-slate-100">
+                <td className="p-2">{r.role}</td>
+                <td className="p-2">{r.model}</td>
+                <td className="p-2">{r.fallback ?? "—"}</td>
+                <td className="p-2 text-xs text-slate-500">{r.spec}</td>
+                <td className="p-2">
+                  {canEdit && (
+                    <button
+                      className={BTN}
+                      disabled={result === "pending"}
+                      onClick={() => void testRole(r.role)}
+                    >
+                      {result === "pending" ? "…" : "Tester"}
+                    </button>
+                  )}
+                  {result && result !== "pending" && (
+                    <span
+                      className={`ml-2 text-xs ${result.ok ? "text-emerald-700" : "text-red-700"}`}
+                    >
+                      {result.ok
+                        ? `ok · ${result.model ?? "?"} · ${result.latency_ms ?? "?"} ms · ${
+                            (result.cost_usd ?? 0).toFixed(4)
+                          } $`
+                        : result.error}
+                    </span>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
 
 export function AuditPage() {
   const { workId = "" } = useParams();
@@ -127,6 +227,8 @@ export function AuditPage() {
           </tfoot>
         </table>
       </div>
+
+      <LlmConfigCard />
     </section>
   );
 }

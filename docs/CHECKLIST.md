@@ -7,7 +7,7 @@ Convention : `- [ ]` à faire · `- [x]` fait · `- [~]` en cours · `- [!]` blo
 ## Infrastructure (transversal)
 
 - [x] `pyproject.toml` + `uv.lock` (Python 3.12, mypy strict, ruff, pytest) — 15/10
-- [x] `docker-compose.yml` : temporal, temporal-ui, postgres, litellm, worker, cli — 15/10
+- [x] `docker-compose.yml` : temporal, temporal-ui, postgres, worker, cli — 15/10 (service litellm retiré en W5 : aucun hébergement LLM, endpoint distant via la conf)
 - [x] `.env.example` (secrets hors dépôt) — 15/10
 - [x] SQLite en dev (zéro config, `ensure_schema` auto) — 16/10 (`.env` → `sqlite+aiosqlite:///./factory.db`)
 - [x] `scripts/temporal.ps1` (start / stop / status / worker) — 16/10
@@ -162,6 +162,7 @@ Convention : `- [ ]` à faire · `- [x]` fait · `- [~]` en cours · `- [!]` blo
 - [x] Seeds et migration de rôles : CLI `translate-factory web-user` (création/mise à jour de compte hors UI, révocation des sessions à toute réinitialisation de mot de passe) — 18/10
 - [x] `AGENTS.md` (ligne UI du tableau de stack, documents), `architecture.md` (non-objectifs + conteneurs : la webui optionnelle ne change pas les invariants 1–9), `docker-compose.yml` (service `web`, stage `webui` dans le `Dockerfile`) — 18/10
 - [x] `docs/deployment.md` : exemples reverse proxy Caddy + nginx (TLS, rate limiting, SSE sans buffering, `client_max_body_size`), répartition application/proxy — 18/10
+- [x] Conf LLM : service litellm retiré du compose (aucun hébergement LLM — endpoint distant via .env + models.yaml) ; webui **Audit → Configuration LLM** : conf résolue (clé masquée) + test de chaque rôle par appel minimal tracé (GET /api/llm/config, POST /api/llm/test) — 18/10
 - [x] Tests end-to-end légers : parcours login → pause → retouche bible (v2 `human` + invalidation) → reprise → job done, traçabilité complète vérifiée dans `audit_log` ; en-têtes de sécurité + borne de taille — 18/10 (`tests/web/test_e2e_flow.py`, `test_auth.py`)
 
 > **Validation (18/10)** : 588 tests verts (W1–W5 : 55 tests web + 7 orchestration + 526 M0–M6), mypy strict et ruff clean, build front vert, migrations 0001→0009 vérifiées sur PostgreSQL 16. Webui complète : authentification/rôles, pilotage du pipeline (pause/reprise/relance + SSE), éditeur de bible versionné avec assistant synonymes tracé, relecture bilingue (édition humaine, re-traduction ciblée), audit/invalidation, export avec téléchargements confinés.

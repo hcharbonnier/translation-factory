@@ -177,6 +177,36 @@ export interface LlmCallsStats {
   }[];
 }
 
+export interface RoleConfigInfo {
+  role: string;
+  model: string;
+  spec: string;
+  fallback: string | null;
+  thinking: boolean | null;
+  reasoning_effort: string | null;
+  max_token: number | null;
+}
+
+export interface LlmConfig {
+  base_url: string;
+  timeout_s: number;
+  max_concurrency: number;
+  batch_enabled: boolean;
+  prompts_version: string;
+  models_version: string | null;
+  roles: RoleConfigInfo[];
+}
+
+export interface LlmTestResult {
+  ok: boolean;
+  role: string;
+  model: string | null;
+  latency_ms: number | null;
+  cost_usd: number | null;
+  response: string | null;
+  error: string | null;
+}
+
 export class ApiError extends Error {
   status: number;
   constructor(status: number, detail: string) {
@@ -184,6 +214,54 @@ export class ApiError extends Error {
     this.name = "ApiError";
     this.status = status;
   }
+}
+
+/** Traduction légère des messages de validation pydantic les plus courants. */
+const VALIDATION_FR: Array<[RegExp, string]> = [
+  [/^String should have at least (\d+) characters$/, "au moins $1 caractères requis"],
+  [/^String should have at most (\d+) characters$/, "au plus $1 caractères autorisés"],
+  [/^Input should be a valid integer$/, "nombre entier attendu"],
+  [/^Input should be a valid boolean$/, "booléen attendu"],
+  [/^Field required$/, "champ obligatoire"],
+];
+
+function translateValidation(msg: string): string {
+  for (const [pattern, replacement] of VALIDATION_FR) {
+    const match = msg.match(pattern);
+    if (match) {
+      return replacement.replace("$1", match[1] ?? "");
+    }
+  }
+  return msg;
+}
+
+function formatDetail(body: unknown, fallback: string): string {
+  if (body !== null && typeof body === "object" && "detail" in body) {
+    const detail = (body as { detail: unknown }).detail;
+    if (typeof detail === "string") {
+      return detail;
+    }
+    if (Array.isArray(detail)) {
+      // Erreurs de validation pydantic : [{loc, msg, ...}, ...]
+      const parts = detail.map((entry) => {
+        if (entry !== null && typeof entry === "object" && "msg" in entry) {
+          const err = entry as { msg: unknown; loc?: unknown };
+          const field =
+            Array.isArray(err.loc) && err.loc.length > 1
+              ? String(err.loc[err.loc.length - 1])
+              : null;
+          const msg = translateValidation(String(err.msg));
+          return field ? `${field} : ${msg}` : msg;
+        }
+        return JSON.stringify(entry);
+      });
+      return parts.filter(Boolean).join(" ; ") || fallback;
+    }
+    if (detail !== undefined && detail !== null) {
+      return JSON.stringify(detail);
+    }
+  }
+  return fallback;
 }
 
 function csrfToken(): string | null {
@@ -211,8 +289,8 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
   if (!response.ok) {
     let detail = response.statusText;
     try {
-      const body = (await response.json()) as { detail?: string };
-      detail = body.detail ?? detail;
+      const body: unknown = await response.json();
+      detail = formatDetail(body, response.statusText);
     } catch {
       // corps non JSON : on garde le statut
     }

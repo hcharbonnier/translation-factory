@@ -289,3 +289,37 @@ class LlmCallsOut(BaseModel):
     total_calls: int
     total_cost_usd: float
     by_role: list[LlmRoleCostOut]
+
+
+class RoleConfigOut(BaseModel):
+    role: str
+    model: str
+    spec: str
+    fallback: str | None = None
+    thinking: bool | None = None
+    reasoning_effort: str | None = None
+    max_token: int | None = None
+
+
+class LlmConfigOut(BaseModel):
+    base_url: str
+    timeout_s: float
+    max_concurrency: int
+    batch_enabled: bool
+    prompts_version: str
+    models_version: str | None = None
+    roles: list[RoleConfigOut]
+
+
+class LlmTestRequest(BaseModel):
+    role: str = Field(min_length=1, max_length=32)
+
+
+class LlmTestOut(BaseModel):
+    ok: bool
+    role: str
+    model: str | None = None
+    latency_ms: int | None = None
+    cost_usd: float | None = None
+    response: str | None = None
+    error: str | None = None

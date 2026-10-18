@@ -107,6 +107,11 @@ server {
 
 ## Points de vigilance
 
+- **LLM distant** : aucun composant LLM n'est opéré par ce projet ; `FACTORY_LLM_BASE_URL`
+  / `FACTORY_LLM_API_KEY` (`.env`) + `models.yaml` pointent l'API OpenAI-compatible du
+  fournisseur. La webui (**Audit → Configuration LLM**) affiche la conf résolue (clé
+  masquée) et permet de **tester** chaque rôle par un appel minimal tracé ; la
+  modification reste un changement de déploiement (`.env`/`models.yaml` versionnés).
 - **SSE** (`/api/works/{id}/events`) : désactiver le buffering proxy (`proxy_buffering off`
   nginx ; Caddy le gère nativement) et ne pas poser de timeouts courts sur `/api/`.
 - **Cookies** : `FACTORY_WEB_COOKIE_SECURE` est vrai par défaut — HTTPS obligatoire

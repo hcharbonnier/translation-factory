@@ -30,7 +30,8 @@ class Settings(BaseSettings):
     # HTTP (la connexion reste bornée à 10 s, voir `httpx.Timeout` dans la passerelle).
     # Levier de transport, hors identité des appels (invariant 6) : sa modification
     # n'invalide aucune traduction. 600 s par défaut : aligné sur le `request_timeout`
-    # du proxy LiteLLM ; en non-streaming la réponse n'arrive qu'à la fin de la
+    # des proxys OpenAI-compatibles courants ; en non-streaming la réponse n'arrive
+    # qu'à la fin de la
     # génération, la borne doit donc couvrir les fenêtres les plus lentes.
     llm_timeout: Annotated[float, Field(gt=0)] = 600.0
 

@@ -74,6 +74,21 @@ async def test_me_requires_session(client: httpx.AsyncClient) -> None:
     assert response.status_code == 401
 
 
+async def test_validation_error_shape_for_ui(client: httpx.AsyncClient) -> None:
+    """Contrat consommé par la webui : `detail` est une liste pydantic (loc + msg)."""
+    headers = await login(client, "admin", "admin")
+    response = await client.post(
+        "/api/auth/password",
+        headers=headers,
+        json={"current_password": "admin", "new_password": "admin"},
+    )
+    assert response.status_code == 422
+    detail = response.json()["detail"]
+    assert isinstance(detail, list)
+    entry = next(e for e in detail if e["loc"] == ["body", "new_password"])
+    assert entry["type"] == "string_too_short"
+
+
 async def test_logout_revokes_session(client: httpx.AsyncClient) -> None:
     headers = await login(client, "admin", "admin")
     logout = await client.post("/api/auth/logout", headers=headers)

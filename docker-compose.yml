@@ -16,7 +16,7 @@ services:
       retries: 10
 
   temporal:
-    image: temporalio/auto-setup:1.25.2
+    image: temporalio/auto-setup:1.23.1.1
     environment:
       DB: postgres12
       DB_PORT: 5432
@@ -31,7 +31,7 @@ services:
         condition: service_healthy
 
   temporal-ui:
-    image: temporalio/ui:2.25.2
+    image: temporalio/ui:2.56.0
     ports:
       - "8233:8080"
     environment:
@@ -39,25 +39,18 @@ services:
     depends_on:
       - temporal
 
-  litellm:
-    image: ghcr.io/berriai/litellm:main-latest
-    command: [ "--config", "/app/config.yaml" ]
-    environment:
-      LITELLM_MASTER_KEY: changeme
-    ports:
-      - "4000:4000"
-    volumes:
-      - ./litellm/config.yaml:/app/config.yaml:ro
-
+  # LLM : aucun hébergement dans ce projet (périmètre). Les services pointent
+  # vers l'API OpenAI-compatible **distante** définie dans `.env` :
+  # FACTORY_LLM_BASE_URL / FACTORY_LLM_API_KEY (+ `models.yaml` pour les rôles).
   worker:
     build: .
     command: uv run translate-factory worker
     environment:
       FACTORY_DB_URL: postgresql+psycopg://factory:factory@postgres:5432/factory
       FACTORY_TEMPORAL_ADDRESS: temporal:7233
-      FACTORY_LLM_BASE_URL: http://litellm:4000/v1
-      FACTORY_LLM_API_KEY: changeme
-      FACTORY_LLM_TIMEOUT: "600"
+      FACTORY_LLM_BASE_URL: ${FACTORY_LLM_BASE_URL}
+      FACTORY_LLM_API_KEY: ${FACTORY_LLM_API_KEY}
+      FACTORY_LLM_TIMEOUT: ${FACTORY_LLM_TIMEOUT:-600}
     depends_on:
       - temporal
       - postgres
@@ -70,9 +63,9 @@ services:
     environment:
       FACTORY_DB_URL: postgresql+psycopg://factory:factory@postgres:5432/factory
       FACTORY_TEMPORAL_ADDRESS: temporal:7233
-      FACTORY_LLM_BASE_URL: http://litellm:4000/v1
-      FACTORY_LLM_API_KEY: changeme
-      FACTORY_LLM_TIMEOUT: "600"
+      FACTORY_LLM_BASE_URL: ${FACTORY_LLM_BASE_URL}
+      FACTORY_LLM_API_KEY: ${FACTORY_LLM_API_KEY}
+      FACTORY_LLM_TIMEOUT: ${FACTORY_LLM_TIMEOUT:-600}
     depends_on:
       - postgres
     volumes:
@@ -84,9 +77,9 @@ services:
     environment:
       FACTORY_DB_URL: postgresql+psycopg://factory:factory@postgres:5432/factory
       FACTORY_TEMPORAL_ADDRESS: temporal:7233
-      FACTORY_LLM_BASE_URL: http://litellm:4000/v1
-      FACTORY_LLM_API_KEY: changeme
-      FACTORY_LLM_TIMEOUT: "600"
+      FACTORY_LLM_BASE_URL: ${FACTORY_LLM_BASE_URL}
+      FACTORY_LLM_API_KEY: ${FACTORY_LLM_API_KEY}
+      FACTORY_LLM_TIMEOUT: ${FACTORY_LLM_TIMEOUT:-600}
     # Exposé uniquement pour le dev : en production, derrière le reverse proxy
     # (TLS, rate limiting) — voir docs/deployment.md.
     ports:

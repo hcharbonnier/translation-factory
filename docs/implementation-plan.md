@@ -107,7 +107,7 @@ translation-factory/
 |---|---|---|
 | Langage | Python 3.12 | `uv` pour l'environnement et le lockfile |
 | Orchestration | Temporal (Python SDK) | workers Python, `continue-as-new` |
-| Passerelle LLM | LiteLLM proxy (conteneur épinglé) | l'orchestrateur ne parle qu'à l'API OpenAI |
+| Passerelle LLM | Client mince vers une API OpenAI-compatible **distante** | Aucun hébergement LLM dans le projet ; conf via `.env` + `models.yaml` |
 | BDD | PostgreSQL 16 + pgvector | deux bases : `temporal` et `factory` |
 | ORM / migrations | SQLAlchemy 2.0 (async) + Alembic | `psycopg` comme driver |
 | Validation | Pydantic v2 | schémas JSON des sorties LLM |
@@ -209,8 +209,8 @@ Pour chaque nouvelle paire de langues, un pilote sur une œuvre peu diffusée (p
 
 ## 9. Déploiement
 
-- `docker-compose.yml` : `temporal`, `temporal-ui`, `postgres` (bases `temporal` + `factory`), `litellm`, `worker` (concurrence réglable), `cli`. Optionnel : `grafana`, `reader`.
-- Images épinglées par digest ; `uv.lock` ; versions LiteLLM/Temporal figées pendant un run.
+- `docker-compose.yml` : `temporal`, `temporal-ui`, `postgres` (bases `temporal` + `factory`), `worker` (concurrence réglable), `cli`. Optionnel : `grafana`. Aucun composant LLM (endpoint distant via `.env`).
+- Images épinglées par digest ; `uv.lock` ; version de Temporal figées pendant un run.
 - Volumes `pgdata`, `artifacts` (content-addressed SHA-256). `pg_dump` planifié + test de restauration avant le pilote.
 - `.env` pour les variables ; secrets hors dépôt.
 

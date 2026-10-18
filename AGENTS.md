@@ -53,7 +53,7 @@ PostgreSQL (+ pgvector) = source de vérité  ·   stockage objet : artefacts, l
 | Besoin | Choix | Remarque |
 |---|---|---|
 | Workflow durable | Temporal | Retries, quotas, budget cap, reprise après crash |
-| Passerelle LLM | Client mince ou LiteLLM | Chat completions + JSON schema (compatibilité maximale) ; rôles de modèles configurables |
+| Passerelle LLM | Client mince (API OpenAI-compatible **distante**) | Chat completions + JSON schema (compatibilité maximale) ; rôles de modèles configurables ; **aucun hébergement LLM dans ce projet** (conf via `.env` + `models.yaml`) |
 | Mémoire | PostgreSQL + pgvector | Neo4j et Qdrant seulement si les requêtes de graphe deviennent réellement nécessaires |
 | Observabilité | Langfuse ou OpenTelemetry | Coût, latence et prompts par étape ; log de chaque appel |
 | Coût | API Batch si le fournisseur l'expose | Pas toujours couvert par la couche « OpenAI-compatible » |

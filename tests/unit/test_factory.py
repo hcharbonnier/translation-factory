@@ -94,7 +94,7 @@ def test_settings_rejects_negative_concurrency(no_dotenv: None) -> None:
 
 
 def test_build_gateway_llm_timeout_default(no_dotenv: None, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Sans FACTORY_LLM_TIMEOUT : borne transport par défaut (600 s, aligné LiteLLM)."""
+    """Sans FACTORY_LLM_TIMEOUT : borne transport par défaut (600 s, conf serveur LLM)."""
     monkeypatch.delenv("FACTORY_LLM_TIMEOUT", raising=False)
     gw = build_gateway(Settings(_env_file=None), default_models(), object())
     assert gw.timeout == 600.0

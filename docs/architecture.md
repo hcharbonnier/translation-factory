@@ -35,7 +35,7 @@ Une passe de traduction forte, puis réparation ciblée
 Passe « styliste » systématique
 La réécriture globale lisse, fait dériver et double le coût. On ne retouche que ce que le QA signale.
 D6
-Passerelle LLM = LiteLLM proxy (conteneur), l'orchestrateur ne parle qu'à l'API OpenAI
+Passerelle LLM = client mince vers une API OpenAI-compatible **distante** (aucun hébergement LLM dans le projet ; conf via `.env` + `models.yaml`)
 Appels directs par fournisseur
 Rôles de modèles configurables, repli (fallback), journalisation de coûts, juge d'une autre famille que le traducteur. Version épinglée.
 D7
@@ -84,10 +84,10 @@ Limite le biais d'auto-préférence.
     ├── 5. Audit par arc     → invalidation ciblée et re-traduction
     └── 6. Export            → EPUB + typographie par langue cible
     │
-    ├──► LiteLLM proxy ──► fournisseurs LLM (API OpenAI-compatible)
+    ├──► API LLM distante (OpenAI-compatible, hors périmètre du projet)
     ├──► PostgreSQL (+ pgvector)
     └──► Volume d'artefacts (content-addressed)
-Conteneurs Docker Compose : temporal, temporal-ui, postgres (deux bases : temporal et factory), litellm, worker (activités LLM, concurrence réglable), cli. Optionnel plus tard : grafana. La webui (service `web`, plan `docs/plan-webui.md`) inclut la vue bilingue de relecture.
+Conteneurs Docker Compose : temporal, temporal-ui, postgres (deux bases : temporal et factory), worker (activités LLM, concurrence réglable), cli, web. Aucun composant LLM : les services pointent l'API OpenAI-compatible distante définie dans `.env`. Optionnel plus tard : grafana. La webui (service `web`, plan `docs/plan-webui.md`) inclut la vue bilingue de relecture.
 4. Ingestion et représentation intermédiaire
 Entrées : TXT (cas courant des web-novels) et EPUB.
 Nettoyage du source, appliqué par règles déterministes puis audité :
@@ -224,7 +224,7 @@ Seuls les segments dont le contexte injecté change sont retraités (D8). Une mo
 3. Arcs en parallèle : jusqu'à N arcs simultanés (N configurable). À l'intérieur d'un arc, les chapitres sont séquentiels pour garantir la continuité avec les dernières lignes traduites.
 4. Démarrage d'un arc : puisque l'arc précédent n'est pas encore traduit, la continuité initiale vient du résumé de pré-passe et du dernier paragraphe du source de l'arc précédent. Une passe de couture retraduit après coup les deux ou trois premiers chapitres de chaque arc avec les vraies dernières lignes traduites de l'arc précédent.
 5. Audit global puis re-traduction ciblée des écarts (section 10).
-Contrôle de débit : file de tâches Temporal avec concurrence par worker, jetons de débit (RPM/TPM) dans LiteLLM, plafond de budget en dollars par run (signal Temporal : pause automatique à 90 %, arrêt à 100 %).
+Contrôle de débit : file de tâches Temporal avec concurrence par worker, jetons de débit (RPM/TPM) côté fournisseur/proxy externe, plafond de budget en dollars par run (signal Temporal : pause automatique à 90 %, arrêt à 100 %).
 12. Passerelle LLM et rôles de modèles
 Rôles configurables (fichier models.yaml, versionné et inclus dans le manifeste de run) :
 Rôle
@@ -242,7 +242,7 @@ Modèle le plus fort, pour les arbitrages rares
 Capacités exigées du fournisseur : chat completions compatible, JSON schema strict, contexte d'au moins 200 000 tokens, prompt caching. Souhaitées : API Batch, graine déterministe.
 Compatibilité OpenAI : l'orchestrateur n'utilise que /v1/chat/completions (et /v1/batches en option derrière un drapeau). Aucun appel spécifique à un fournisseur dans le code métier. Les différences (cache, raisonnement) sont encapsulées dans un adaptateur mince, testé par un jeu de contrats.
 Raisonnement par rôle : models.yaml pilote la pensée des modèles hybrides — `thinking: true|false` (bascule `metadata.enable_thinking` par requête, opérante aussi en présence de tools) et `reasoning_effort: low|mid|high|xhigh` envoyé uniquement s'il est posé (sinon le backend choisit son niveau ; « mid » normalisé vers « medium » du chat template). Voix synchrone et batch identiques. L'identifiant effectif du rôle (modèle + raisonnement) entre dans `context_hash`, les clés d'idempotence et le manifeste : changer un réglage re-traite le rôle, comme dans un build (D8).
-Robustesse : repli de modèle (fallback) configuré par rôle, détection des réponses vides, tronquées ou non conformes au schéma, avec une nouvelle tentative bornée. Le nombre de requêtes en vol vers le backend est plafonné par la passerelle (FACTORY_LLM_MAX_CONCURRENCY, 0 = illimité) : les appels en excès patientent dans une file FIFO, le limiteur étant partagé par toutes les passerelles du worker Temporal. Chaque appel HTTP est borné par FACTORY_LLM_TIMEOUT (600 s par défaut, aligné sur le `request_timeout` du proxy LiteLLM ; connexion 10 s) : en non-streaming la réponse n'arrive qu'à la fin de la génération, la borne doit donc couvrir les fenêtres les plus lentes — c'est un levier de transport, sans effet sur les clés d'idempotence (invariant 6).
+Robustesse : repli de modèle (fallback) configuré par rôle, détection des réponses vides, tronquées ou non conformes au schéma, avec une nouvelle tentative bornée. Le nombre de requêtes en vol vers le backend est plafonné par la passerelle (FACTORY_LLM_MAX_CONCURRENCY, 0 = illimité) : les appels en excès patientent dans une file FIFO, le limiteur étant partagé par toutes les passerelles du worker Temporal. Chaque appel HTTP est borné par FACTORY_LLM_TIMEOUT (600 s par défaut, aligné sur le `request_timeout` des proxys OpenAI-compatibles courants ; connexion 10 s) : en non-streaming la réponse n'arrive qu'à la fin de la génération, la borne doit donc couvrir les fenêtres les plus lentes — c'est un levier de transport, sans effet sur les clés d'idempotence (invariant 6).
 13. Observabilité et coûts
 • Chaque appel est journalisé dans llm_calls : rôle, modèle, version de prompt, tokens (entrée, sortie, cachés, de raisonnement), latence, coût, clé d'idempotence, charge utile archivée.
 • Tableaux de bord (Grafana en phase 2, requêtes SQL d'abord) : coût par phase, par arc et par chapitre ; taux de réparation ; taux de segments flagged ; taux de succès du cache ; latence.
@@ -257,7 +257,7 @@ Robustesse : repli de modèle (fallback) configuré par rôle, détection des r�
 • Dérive stylistique : mesurée automatiquement (section 10.1) et par échantillons à intervalles réguliers.
 15. Déploiement
 • docker-compose.yml unique, variables dans .env, secrets hors dépôt.
-• Images épinglées par digest ; dépendances Python verrouillées (lockfile) ; versions de LiteLLM et de Temporal figées pendant un run.
+• Images épinglées par digest ; dépendances Python verrouillées (lockfile) ; version de Temporal figée pendant un run ; le point de terminaison LLM reste externe (aucune version à figer dans ce projet).
 • Volumes : pgdata, artifacts.
 • Sauvegarde : pg_dump planifié et copie du volume d'artefacts ; test de restauration avant le pilote.
 • CLI : translate-factory ingest|prepass|translate|audit|export|status|cost, chaque commande idempotente.
