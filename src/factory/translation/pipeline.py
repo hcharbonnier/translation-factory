@@ -9,6 +9,7 @@ consultée avant tout appel (invariant 6 : invalidation comme dans un build).
 from __future__ import annotations
 
 import json
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
 from sqlalchemy import func, select
@@ -555,8 +556,15 @@ async def run_translation(
     gateway: LlmGateway,
     settings: Settings,
     models: ModelsConfig,
+    *,
+    checkpoint: Callable[[], Awaitable[None]] | None = None,
 ) -> TranslationResult:
-    """Traduit l'œuvre chapitre par chapitre (M2)."""
+    """Traduit l'œuvre chapitre par chapitre (M2).
+
+    `checkpoint` (pause coopérative, D-W3) est consulté avant chaque chapitre :
+    une pause n'interrompt jamais une fenêtre en cours, la reprise repart au
+    chapitre suivant non finalisé (idempotence par `context_hash` : zéro doublon).
+    """
     bible = await persist.load_bible(session, work.id)
     if bible is None:
         raise ValueError(f"bible introuvable pour l'œuvre {work.id} (pré-passe requis)")
@@ -581,6 +589,8 @@ async def run_translation(
 
     result = TranslationResult(work_id=work.id)
     for chapter in sorted(work.chapters, key=lambda c: c.index):
+        if checkpoint is not None:
+            await checkpoint()
         chapter_result = await _translate_chapter(
             session, work, bible, alias_index, chapter,
             gateway=gateway, settings=settings, prompt_version=prompt_version,

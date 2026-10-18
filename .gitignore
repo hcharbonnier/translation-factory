@@ -37,6 +37,10 @@ smoke.*
 .coverage
 htmlcov/
 
+# Webui (W1)
+webui/node_modules/
+webui/dist/
+
 # IDE
 .idea/
 .vscode/

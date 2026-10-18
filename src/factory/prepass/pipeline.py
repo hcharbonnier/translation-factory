@@ -7,6 +7,7 @@ pour la reproductibilité et les ablations (invariant 9).
 from __future__ import annotations
 
 import subprocess
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from sqlalchemy import func, or_, select
@@ -58,7 +59,16 @@ async def run_prepass(
     models: ModelsConfig,
     *,
     concurrency: int = 4,
+    checkpoint: Callable[[], Awaitable[None]] | None = None,
 ) -> PrepassResult:
+    """Pré-passe complète. `checkpoint` (D-W3) : pause coopérative entre unités
+    (chaque chapitre du map, puis chaque phase) — jamais en plein milieu d'une unité.
+    """
+
+    async def _tick() -> None:
+        if checkpoint is not None:
+            await checkpoint()
+
     prompt_version = settings.prompts_version
     # Identifiants effectifs (modèle + raisonnement) : entrent dans les clés
     # d'idempotence — changer `thinking`/`reasoning_effort` re-traite le rôle
@@ -85,6 +95,7 @@ async def run_prepass(
             prompt_version=prompt_version,
             model=extractor_model,
             system_prompt=system_prompt,
+            checkpoint=checkpoint,
         )
     else:
         extractions = await map_mod.map_work(
@@ -96,9 +107,11 @@ async def run_prepass(
             model=extractor_model,
             concurrency=concurrency,
             system_prompt=system_prompt,
+            checkpoint=checkpoint,
         )
 
     # 2. Résumés hiérarchiques : réduction chapitre → arc → œuvre (invariant 3).
+    await _tick()
     await summaries_mod.build_arc_summaries(
         gateway, session, work, prompt_version=prompt_version, model=analyst_model
     )
@@ -107,6 +120,7 @@ async def run_prepass(
     )
 
     # 3. Reduce : résolution d'entités, fréquences, 1re apparition.
+    await _tick()
     entities = await reduce_mod.resolve_entities(
         gateway, session, work, extractions, prompt_version=prompt_version, model=analyst_model
     )
@@ -117,15 +131,18 @@ async def run_prepass(
     await reduce_mod.persist_risks(session, work, extractions)
 
     # 4. Nomenclature : décisions par ordre de fréquence (règles déterministes).
+    await _tick()
     decisions = nomenclature.build_decisions(entities, work.source_language)
     await nomenclature.persist_decisions(session, work, decisions)
 
     # 5. Guide de style (rôle analyst).
+    await _tick()
     await style_mod.build_style_guide(
         gateway, session, work, extractions, prompt_version=prompt_version, model=analyst_model
     )
 
     # 6. Revue croisée (2e famille) + conseil : collisions et désaccords.
+    await _tick()
     outcome = await review_mod.review_decisions(
         gateway,
         session,
@@ -137,6 +154,7 @@ async def run_prepass(
     )
 
     # 7. Gel de la bible v0 + manifeste.
+    await _tick()
     bible_version, run_entry_id = await _freeze(session, work, settings, models, run_id)
     run_id = run_entry_id
 

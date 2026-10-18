@@ -78,7 +78,13 @@ Modèle `Job` persisté : `id, work_id, stage, status (pending|running|paused|fa
 
 Voir §6. Toute mutation est journalisée dans une table `audit_log` (utilisateur, action, entité, avant/après succinct).
 
-## 3. Modèle de données (migration `0005_webui.py`)
+## 3. Modèle de données (migration `0008_webui.py`)
+
+> Numérotée `0008_webui.py` (et non `0005`) : les révisions `0005`–`0007` existaient déjà.
+> Le modèle ajoute `users.must_change_password` (porteur de l'avertissement du seed
+> `admin`/`admin`, § D-W2) ; les autres tables sont celles décrites ci-dessous.
+> W2 : colonne `jobs.result` ajoutée (migration `0009_jobs_result.py`) — résumé
+> d'exécution d'une étape, conservé au-delà des événements SSE éphémères (invariant 9).
 
 ```
 users        id · username UNIQUE · password_hash · role · is_active · created_at · last_login_at
@@ -122,6 +128,9 @@ Adaptations minimales sans casser l'existant :
 Séparation familiale de modèles préservée : les suggestions de synonymes utilisent le rôle
 `analyst` (relecture/council), jamais `translator` (invariant 5 sur le juge ; même logique).
 
+Les valeurs échangées par l'API sont les slugs ASCII `admin` / `editor` / `reader`
+(les libellés du tableau ci-dessus).
+
 ## 6. API (extrait du contrat)
 
 ```
@@ -164,7 +173,7 @@ Sémantique pause/reprise/relance :
 ## 8. Phasage d'implémentation
 
 ### W1 — Socle API + authentification
-- Migration `0005_webui.py`, modèles `users/sessions/audit_log`, seed `admin`/`admin`.
+- Migration `0008_webui.py`, modèles `users/sessions/audit_log`, seed `admin`/`admin`.
 - App FastAPI (`src/factory/web/`), middleware session + CSRF + contrôle de rôle.
 - Écran de connexion + shell de l'application (routing, garde de rôle).
 - Tests : matrice de droits par endpoint, login/logout/révocation, CSRF.

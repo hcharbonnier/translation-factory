@@ -9,6 +9,7 @@ prompt, modèle) — jamais de texte brut (invariant 1).
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import cast
 
@@ -21,6 +22,8 @@ from factory.llm.batch import BatchError, BatchRequest
 from factory.llm.gateway import LlmError, LlmGateway, idempotency_key
 from factory.models.ir import Chapter, Work, chapter_hash
 from factory.models.prepass import ChapterExtraction
+
+Checkpoint = Callable[[], Awaitable[None]]
 
 EXTRACT_SCHEMA_FILE = "extract.json"
 EXTRACT_PROMPT_FILE = "extract.md"
@@ -182,12 +185,20 @@ async def map_work(
     model: str,
     concurrency: int = 4,
     system_prompt: str | None = None,
+    checkpoint: Checkpoint | None = None,
 ) -> dict[int, ChapterExtraction]:
-    """Extraction de tous les chapitres, parallélisée (concurrency bornée)."""
+    """Extraction de tous les chapitres, parallélisée (concurrency bornée).
+
+    `checkpoint` (pause coopérative, D-W3) est consulté avant chaque chapitre :
+    aucune unité n'est coupée en plein milieu, la reprise repart à la suivante et
+    l'idempotence par chapitre garantit zéro doublon.
+    """
     sem = asyncio.Semaphore(concurrency)
 
     async def _one(chapter: Chapter) -> tuple[int, ChapterExtraction]:
         async with sem, session_factory() as session:
+            if checkpoint is not None:
+                await checkpoint()
             extraction = await map_chapter(
                 gateway,
                 session,
@@ -214,8 +225,11 @@ async def map_work_batch(
     prompt_version: str,
     model: str,
     system_prompt: str | None = None,
+    checkpoint: Checkpoint | None = None,
 ) -> dict[int, ChapterExtraction]:
     """Extraction de tous les chapitres via le Batch API (une soumission par lot).
+
+    `checkpoint` est consulté avant la soumission (unité = lot entier).
 
     Idempotent : les clés déjà `ok` en `llm_calls` ne sont pas re-soumises. Parité de
     robustesse avec le map synchrone : les chapitres réussis sont persistés (résumé +
@@ -225,6 +239,8 @@ async def map_work_batch(
     batch = gateway.batch
     if batch is None:
         raise LlmError("client batch non configuré (`batch_enabled` est à False)")
+    if checkpoint is not None:
+        await checkpoint()
     requests = [
         BatchRequest(
             idempotency_key=_map_key(work, chapter, prompt_version, model),

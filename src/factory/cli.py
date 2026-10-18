@@ -20,10 +20,9 @@ from factory.db.orm import Work as WorkRow
 from factory.evaluation import bench as bench_mod
 from factory.ingestion import pipeline
 from factory.llm.factory import build_gateway
+from factory.llm.gateway import LlmGateway
 from factory.llm.roles import load_models
-from factory.models.ir import Work
-from factory.prepass import pipeline as prepass_pipeline
-from factory.translation import pipeline as translation_pipeline
+from factory.orchestration.stages import StageContext, run_prepass_stage, run_translate_stage
 
 app = typer.Typer(help="Pipeline de traduction de web-novels de toute langue source vers toute langue cible.")
 
@@ -114,37 +113,30 @@ def prepass(
         await ensure_schema(engine)
         sessions = make_session_factory(engine)
         try:
-            async with session_scope(sessions) as session:
-                models = load_models(settings.models_file)
-                work = await persist.load_work(session, work_id)
-                if work is None:
-                    typer.echo(f"œuvre introuvable : {work_id}")
-                    raise typer.Exit(code=1)
-                if chapters is not None and chapters > 0:
-                    sampled = sorted(work.chapters, key=lambda c: c.index)[:chapters]
-                    work = Work(
-                        id=work.id,
-                        title=work.title,
-                        author=work.author,
-                        source_language=work.source_language,
-                        target_language=work.target_language,
-                        source_file=work.source_file,
-                        source_sha256=work.source_sha256,
-                        chapters=sampled,
-                        arcs=work.arcs,
-                    )
-                    typer.echo(f"pré-passe restreint : {len(sampled)} chapitres (pilote)")
-                gateway = build_gateway(
-                    settings, models, sessions, run_id=f"prepass-{work_id}"
+            models = load_models(settings.models_file)
+
+            def gateway_factory(run_id: str) -> LlmGateway:
+                return build_gateway(settings, models, sessions, run_id=run_id)
+
+            summary = await run_prepass_stage(
+                StageContext(
+                    work_id=work_id,
+                    params={"concurrency": concurrency, "chapters": chapters or 0},
+                    session_factory=sessions,
+                    settings=settings,
+                    gateway_factory=gateway_factory,
                 )
-                result = await prepass_pipeline.run_prepass(
-                    session, sessions, work, gateway, settings, models, concurrency=concurrency
-                )
-                typer.echo(
-                    f"bible v{result.bible_version} gelée : {result.entity_count} entités, "
-                    f"{result.decision_count} décisions, "
-                    f"{result.collision_count} collisions résiduelles"
-                )
+            )
+            if chapters is not None and chapters > 0:
+                typer.echo(f"pré-passe restreint : {chapters} chapitres (pilote)")
+            typer.echo(
+                f"bible v{summary['bible_version']} gelée : {summary['entity_count']} entités, "
+                f"{summary['decision_count']} décisions, "
+                f"{summary['collision_count']} collisions résiduelles"
+            )
+        except ValueError as exc:
+            typer.echo(str(exc))
+            raise typer.Exit(code=1) from exc
         finally:
             await engine.dispose()
 
@@ -171,21 +163,28 @@ def translate(
         await ensure_schema(engine)
         sessions = make_session_factory(engine)
         try:
-            async with session_scope(sessions) as session:
-                models = load_models(settings.models_file)
-                work = await persist.load_work(session, work_id)
-                if work is None:
-                    typer.echo(f"œuvre introuvable : {work_id}")
-                    raise typer.Exit(code=1)
-                gateway = build_gateway(settings, models, sessions, run_id=f"translate-{work_id}")
-                result = await translation_pipeline.run_translation(
-                    session, sessions, work, gateway, settings, models
+            models = load_models(settings.models_file)
+
+            def gateway_factory(run_id: str) -> LlmGateway:
+                return build_gateway(settings, models, sessions, run_id=run_id)
+
+            summary = await run_translate_stage(
+                StageContext(
+                    work_id=work_id,
+                    params={},
+                    session_factory=sessions,
+                    settings=settings,
+                    gateway_factory=gateway_factory,
                 )
-                typer.echo(
-                    f"traduction : {result.total_segments} segments, "
-                    f"{result.total_accepted} acceptés, {result.total_flagged} flaggés, "
-                    f"{result.total_repairs} réparations"
-                )
+            )
+            typer.echo(
+                f"traduction : {summary['total_segments']} segments, "
+                f"{summary['total_accepted']} acceptés, {summary['total_flagged']} flaggés, "
+                f"{summary['total_repairs']} réparations"
+            )
+        except ValueError as exc:
+            typer.echo(str(exc))
+            raise typer.Exit(code=1) from exc
         finally:
             await engine.dispose()
 
@@ -383,6 +382,39 @@ def worker() -> None:
     from factory.temporal.app import run_worker
 
     asyncio.run(run_worker())
+
+
+@app.command()
+def web(
+    host: Annotated[str, typer.Option(help="Interface d'écoute")] = "127.0.0.1",
+    port: Annotated[int, typer.Option(help="Port d'écoute")] = 8000,
+    static: Annotated[
+        bool,
+        typer.Option(help="Servir les assets statiques du front (webui/dist) en plus de l'API"),
+    ] = True,
+) -> None:
+    """Sert la webui (W1) : API FastAPI + assets statiques (dérrière un reverse proxy en prod)."""
+    import uvicorn
+
+    from factory.orchestration.manager import JobManager
+    from factory.orchestration.temporal import RealTemporalBridge
+    from factory.web.app import create_app
+
+    settings = get_settings()
+    engine = make_engine(settings)
+    asyncio.run(ensure_schema(engine))
+    sessions = make_session_factory(engine)
+    static_dir = Path("webui/dist") if static else None
+    manager = JobManager(
+        sessions,
+        settings=settings,
+        temporal=RealTemporalBridge(
+            settings.temporal_address, sessions, arc_concurrency=settings.arc_concurrency
+        ),
+    )
+    web_app = create_app(sessions, static_dir=static_dir, orchestrator=manager)
+    typer.echo(f"webui : http://{host}:{port}")
+    uvicorn.run(web_app, host=host, port=port)
 
 
 @app.command()

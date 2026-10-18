@@ -117,6 +117,45 @@ Convention : `- [ ]` à faire · `- [x]` fait · `- [~]` en cours · `- [!]` blo
 - [ ] Œuvre témoin peu diffusée (contamination) + enregistrement du degré de notoriété
 - [ ] **Critère** : jeu d'évaluation prêt
 
+## M7 — Web UI (plan : `docs/plan-webui.md`)
+
+### W1 — Socle API + authentification
+
+- [x] Migration `0008_webui.py` : `users`, `sessions`, `jobs`, `audit_log` (numérotée 0008 : les révisions 0005–0007 existaient déjà) — 18/10
+- [x] `factory/web/` : app FastAPI — sessions serveur révocables (argon2, jetons hachés SHA-256, cookies HttpOnly/SameSite=Lax/Secure), CSRF double-submit lié à la session, en-têtes de sécurité, journal `audit_log` sur toute mutation — 18/10
+- [x] Seed `admin`/`admin` au premier démarrage (`must_change_password` → avertissement + formulaire de changement) ; rôles `admin`/`editor`/`reader` (matrice §5 du plan) — 18/10
+- [x] Routes : `login`/`logout`/`me`/`password` (rotation des sessions à tout changement), CRUD comptes [admin], révocation de sessions, journal d'audit — 18/10
+- [x] Front React/TS/Vite + TanStack Query + Tailwind (`webui/`) : login, shell, routing avec garde de rôle, page comptes (admin) — 18/10
+- [x] CLI `translate-factory web` (uvicorn ; assets `webui/dist` servis si présents) — 18/10
+- [x] Tests : matrice de droits par endpoint, login/logout/révocation, CSRF (jeton absent/erroné/étranger refusé), audit_log — 18/10 (24 tests `tests/web/`)
+
+### W2 — Pilotage du pipeline (pause / reprise / relance)
+
+- [x] Couche `factory/orchestration/` : `JobManager` sur la table `jobs` — exécuteur local (pause coopérative entre unités via `checkpoint` branché sur `prepass.map`/`run_prepass`/`run_translation`) + pont Temporal injectable (signaux `pause`/`resume`/`stop` du BookWorkflow) — 18/10
+- [x] Sémantique : pause sans couper une unité, reprise à l'unité suivante non finalisée (zéro doublon par clés d'idempotence), relance = nouvelle ligne `jobs` append-only, `recover()` marque les jobs orphelins (crash) en échec relançable — 18/10
+- [x] Endpoints `/api/works`, `/api/works/{id}`, jobs `POST .../jobs` + `pause|resume|stop|rerun`, SSE `/api/works/{id}/events` (bus d'événements avec rejeu d'historique) ; `cli.py` `prepass`/`translate` passés par les mêmes fonctions d'étape — 18/10
+- [x] Migration `0009_jobs_result.py` (`jobs.result`, résumé d'étape — extension du modèle du plan §3) — 18/10
+- [x] Écrans : tableau de bord (œuvres, chapitres, bible, coût LLM, jobs actifs), fiche œuvre / timeline des étapes avec lancer/pause/reprise/arrêt/relance (avertissement des conséquences), historique de jobs, progression SSE en direct — 18/10
+- [x] Tests : pause/reprise d'un pré-passe simulé sans perte ni doublon, arrêt + relance idempotente, crash recovery + `recover()`, machine à états (erreurs), signaux Temporal (pont factice), API jobs + droits (reader/éditeur), SSE — 18/10 (12 tests `tests/orchestration/`, `tests/web/test_pipeline_api.py`)
+
+### W3 — Éditeur de bible + assistant synonymes
+
+- [ ] Endpoints bible (lecture, édition versionnée `auteur="human"`), `invalidate_stale` branché, aperçu d'impact
+- [ ] `/synonyms` : prompt `prompts/v2/synonyms.md`, sortie JSON, appel tracé (rôle `analyst`)
+- [ ] Écrans : éditeur d'entités, historique/diff de versions
+- [ ] Tests : édition → nouvelle version → marquage `stale`, jamais d'écrasement, suggestions stub
+
+### W4 — Relecture de traduction, audit, export
+
+- [ ] Écrans : vue bilingue segment/chapitre, panneau QA, édition manuelle (`attempt+1`), re-traduction ciblée, audit + actions, export/téléchargement
+- [ ] Tests : édition humaine = `attempt+1`, re-traduction ciblée, export idempotent
+
+### W5 — Durcissement et documentation
+
+- [ ] Revue sécurité applicative (en-têtes, tailles, sessions, journal), seeds et migration de rôles
+- [ ] MAJ `AGENTS.md` (ligne UI du tableau de stack), `docker-compose.yml` (service `web`), exemple reverse proxy (Caddy/nginx)
+- [ ] Tests end-to-end légers (login → pause → retouche bible → reprise)
+
 ## Risques à surveiller (à cocher à chaque jalon)
 
 - [ ] Coût du pilote dans les prévisions (sinon : Batch, caching, repli)
