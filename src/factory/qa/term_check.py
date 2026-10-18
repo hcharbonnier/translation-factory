@@ -15,9 +15,16 @@ frontières de mots ni flexion (sous-chaîne normalisée), le français tolère 
 pluriels, l'anglais les pluriels simples. Aucune règle n'est codée en dur par
 paire de langues — l'outil traduit de toute langue vers toute langue.
 
+Les tokens courts portent les flexions **plurielles** quand les frontières de
+mots le permettent (« Art » ≈ « Arts », « Jeu » ≈ « Jeux ») ; les mots-outils de
+deux caractères restent stricts (« de » ≠ « des »).
+
 Signale aussi les **insertions parasites** (NeTTIT 2026 : le bon terme ajouté sans
-que le mauvais n'ait été retiré) : le noyau distinctif de la forme décidée
-réapparaît hors de toute occurrence de cette forme.
+que le mauvais n'ait été retiré) : une **variante d'alias connue** de l'entité
+(table d'alias) qui n'est pas la forme décidée réapparaît hors de toute
+occurrence de cette forme — ex. « Daiyu » quand la forme décidée est
+« Lin Daiyu ». Un mot nu inconnu (nom commun : « fleur » à côté de
+« Fleur de Vie ») n'est **jamais** un parasite.
 
 Le mode par entité (`mode_for`) respecte l'invariant 2 : pour les noms propres
 (personnages, lieux) la moindre variation est un défaut de cohérence (`exact`) ;
@@ -37,6 +44,14 @@ from factory.models.bible import EntityType
 # Séparateurs équivalents en mode `preferred` (traits d'union typographiques).
 _SEPARATORS = "\u2010-\u2015\u2212-"
 
+# Longueur minimale d'un token court pour porter une flexion : en deçà
+# (« de », « le »…), aucune flexion — un suffixe créerait un mot-outil voisin.
+_MIN_SHORT_TOKEN_LEN = 3
+# Marqueurs de pluriel admis sur les tokens courts (« Arts », « Jeux ») ; une
+# désinence d'un seul caractère non plurielle (« e » féminin français) en est
+# exclue pour ne pas fabriquer de formes fantômes (« Arte »).
+_PLURAL_SINGLE = frozenset({"s", "x"})
+
 
 class MatchMode(StrEnum):
     EXACT = "exact"
@@ -55,7 +70,7 @@ class TermMatch:
 
 @dataclass(frozen=True)
 class StrayForm:
-    """Un noyau de la forme décidé retrouvé hors de toute occurrence de la forme."""
+    """Une variante d'alias connue retrouvée hors de toute occurrence décidée."""
 
     core: str
     start: int
@@ -81,18 +96,29 @@ def fold(text: str) -> str:
     return "".join(c for c in decomposed if not unicodedata.combining(c))
 
 
-def _suffix_pattern(rules: TermRules) -> str:
+def _suffix_pattern(rules: TermRules, *, plural_only: bool = False) -> str:
     if not rules.inflections:
         return ""
-    escaped = sorted((re.escape(s) for s in rules.inflections), key=len, reverse=True)
+    suffixes = rules.inflections
+    if plural_only:
+        suffixes = tuple(s for s in suffixes if len(s) > 1 or s in _PLURAL_SINGLE)
+        if not suffixes:
+            return ""
+    escaped = sorted((re.escape(s) for s in suffixes), key=len, reverse=True)
     return f"(?:{'|'.join(escaped)})?"
 
 
 def _token_pattern(token: str, mode: MatchMode, rules: TermRules) -> str:
     escaped = re.escape(token)
-    if mode is MatchMode.EXACT or len(token) < rules.min_core_len:
+    if mode is MatchMode.EXACT:
         return escaped
-    return escaped + _suffix_pattern(rules)
+    if len(token) >= rules.min_core_len:
+        return escaped + _suffix_pattern(rules)
+    if len(token) >= _MIN_SHORT_TOKEN_LEN and rules.word_boundaries:
+        # Token court exploitable : flexions plurielles tolérées (« Art »/« Arts »,
+        # « Jeu »/« Jeux »), jamais pour les mots-outils de 2 caractères.
+        return escaped + _suffix_pattern(rules, plural_only=True)
+    return escaped
 
 
 def _phrase_pattern(
@@ -150,34 +176,48 @@ def find_stray_forms(
     other_forms: tuple[str, ...] = (),
     *,
     target_language: str | None = "fr",
+    mode: MatchMode = MatchMode.INFLECTABLE,
+    alias_forms: tuple[str, ...] = (),
 ) -> list[StrayForm]:
-    """Insertions parasites : noyau de la forme décidée hors de toute occurrence.
+    """Insertions parasites : variantes d'alias connues hors de la forme décidée.
 
     « Le bon terme ajouté, le mauvais non retiré » : `Secte de Qingyun` est
-    présente, mais `Qingyun` réapparaît seul — c'est une variante résiduelle.
-    Une occurrence couverte par la forme décidée ou par une autre forme décidée
-    (`other_forms`, ex. « Mont Qingyun ») n'est pas un parasite.
+    présente, mais la variante connue `Qingyun` réapparaît seule — c'est un
+    parasite **si `Qingyun` fait partie des alias connus de l'entité**
+    (`alias_forms`, table d'alias). Un mot nu inconnu (nom commun) n'est jamais
+    signalé : sans connaissance d'alias, aucun parasite n'est inventé. Une
+    occurrence couverte par la forme décidée ou par une autre forme décidée
+    (`other_forms`, ex. « Mont Qingyun ») n'est pas un parasite, et une alias
+    strictement égale à la forme décidée non plus.
+
+    La normalisation et les flexions suivent le `mode` de l'entité, comme
+    `term_present` : en mode `preferred`, les variantes sans accent ni trait
+    d'union sont repliées et donc couvertes par la forme décidée.
     """
     rules = _rules_for(target_language)
-    normalized = normalize(target_form)
-    tokens = [t for t in normalized.split() if len(t) >= rules.min_core_len]
-    if not tokens:
-        return []
-    core = max(tokens, key=len)
-
-    haystack = normalize(text)
+    prepare = fold if mode is MatchMode.PREFERRED else normalize
+    haystack = prepare(text)
     covered: list[tuple[int, int]] = []
     for form in (target_form, *other_forms):
-        for m in _phrase_pattern(form, MatchMode.INFLECTABLE, rules).finditer(haystack):
+        for m in _phrase_pattern(form, mode, rules).finditer(haystack):
             covered.append((m.start(), m.end()))
 
-    core_body = re.escape(core) + _suffix_pattern(rules)
-    core_re = rf"(?<!\w){core_body}(?!\w)" if rules.word_boundaries else core_body
+    decided_norm = prepare(target_form)
     strays: list[StrayForm] = []
-    for m in re.finditer(core_re, haystack):
-        if any(m.start() < end and m.end() > start for start, end in covered):
+    seen_spans: set[tuple[int, int]] = set()
+    for alias in alias_forms:
+        prepared_alias = prepare(alias)
+        if not prepared_alias or prepared_alias == decided_norm:
             continue
-        strays.append(StrayForm(core=m.group(0), start=m.start(), end=m.end()))
+        for m in _phrase_pattern(alias, mode, rules).finditer(haystack):
+            span = (m.start(), m.end())
+            if span in seen_spans:
+                continue
+            if any(m.start() < end and m.end() > start for start, end in covered):
+                continue
+            seen_spans.add(span)
+            strays.append(StrayForm(core=m.group(0), start=m.start(), end=m.end()))
+    strays.sort(key=lambda s: (s.start, s.end))
     return strays
 
 

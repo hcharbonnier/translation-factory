@@ -6,8 +6,13 @@ Gestion du raisonnement (modèles hybrides type Qwen3), par rôle :
 - `reasoning_effort: low | mid | high | xhigh` — effort de raisonnement ; posé
   sans `thinking`, il vaut `thinking: true` ; `thinking: false` +
   `reasoning_effort` est refusé au chargement ;
-- `max_token: <entier > 0>` — plafond de tokens de sortie (champ `max_tokens`
-  de la requête) ; absent : aucun plafond envoyé au backend.
+- `effort_ladder: [paliers…]` — échelle d'escalade des fenêtres difficiles
+  (`escalate_effort`) : liste strictement croissante d'au moins 2 paliers de
+  `REASONING_EFFORTS`, défaut `[low, mid, high, xhigh]` ; l'escalade vise
+  l'avant-dernier palier puis le dernier. La famille Qwen3 (chat templates
+  low/medium/xhigh, « high » parfois refusé) utilise `[low, mid, xhigh]` ;
+- `max_token: <entier > 0>` — plafond de tokens de sortie des appels du rôle
+  (champ `max_tokens` de la requête) ; absent : aucun plafond envoyé au backend.
 
 Contrainte d'invariant (non bloquante) : le rôle `judge` devrait être d'une
 famille de modèles différente du rôle `translator` (biais d'auto-préférence).
@@ -25,6 +30,11 @@ from typing import Any
 import yaml
 
 REASONING_EFFORTS: tuple[str, ...] = ("low", "mid", "high", "xhigh")
+
+# Échelle d'escalade par défaut (comportement historique de `escalate_effort`) :
+# une fenêtre difficile vise `high`, puis `xhigh`. Configurable par rôle via
+# `effort_ladder` (models.yaml) — voir `escalate_effort`.
+DEFAULT_EFFORT_LADDER: tuple[str, ...] = ("low", "mid", "high", "xhigh")
 
 
 class RoleConfigError(ValueError):
@@ -52,6 +62,7 @@ class RoleConfig:
     thinking: bool | None = None
     reasoning_effort: str | None = None
     max_token: int | None = None
+    effort_ladder: tuple[str, ...] = DEFAULT_EFFORT_LADDER
 
     @property
     def spec(self) -> str:
@@ -64,7 +75,8 @@ class RoleConfig:
 
         Chaque composant ne figure que s'il change la requête : `thinking:on`
         quand il est posé (ou qu'un `reasoning_effort` l'implique), jamais pour
-        un rôle qui n'envoie aucun levier de raisonnement.
+        un rôle qui n'envoie aucun levier de raisonnement. `effort_ladder` est
+        exclu : il pilote l'escalade des fenêtres difficiles, pas la requête.
         """
         parts = [self.model]
         if self.thinking is not None or self.reasoning_effort is not None:
@@ -96,7 +108,13 @@ class ModelsConfig:
 def escalate_effort(role: RoleConfig) -> tuple[RoleConfig, str | None]:
     """Escalade l'effort de raisonnement d'un rôle pour une fenêtre difficile (C2.2).
 
-    Échelle : `None`/`low`/`mid` → `high`, `high` → `xhigh`, `xhigh` inchangé.
+    L'échelle est celle du rôle (`effort_ladder` de models.yaml, défaut
+    `low → mid → high → xhigh`) : la fenêtre difficile vise l'avant-dernier palier
+    du ladder, la suivante le dernier. Avec le défaut, cela reproduit exactement
+    l'échelle historique `None`/`low`/`mid` → `high`, `high` → `xhigh`. Un ladder
+    sans « high » (famille Qwen3 : chat templates low/medium/xhigh, où « high »
+    peut être refusé en 4xx) évite donc de cibler un palier que le backend
+    refuserait — ex. `[low, mid, xhigh]` donne `low → mid → xhigh`.
     `thinking: false` explicite est un kill-switch opérateur : aucune escalade,
     on ne réactive pas la pensée derrière son dos. Retourne la config escaladée
     (`replace` : le spec change, invariant 6) et l'effort à passer à l'appel via
@@ -105,13 +123,25 @@ def escalate_effort(role: RoleConfig) -> tuple[RoleConfig, str | None]:
     """
     if role.thinking is False:
         return role, None
-    if role.reasoning_effort in (None, "low", "mid"):
-        target = "high"
-    elif role.reasoning_effort == "high":
-        target = "xhigh"
-    else:
+    target = _next_effort(role.reasoning_effort, role.effort_ladder)
+    if target is None:
         return role, None
     return replace(role, reasoning_effort=target), target
+
+
+def _next_effort(current: str | None, ladder: tuple[str, ...]) -> str | None:
+    """Palier suivant sur l'échelle `ladder` : avant-dernier, puis dernier.
+
+    `current=None` (effort non réglé) est traité sous le premier palier ;
+    `None` en retour = sommet atteint, rien à escalader.
+    """
+    rank = REASONING_EFFORTS.index
+    hard, top = ladder[-2], ladder[-1]
+    if current is None or rank(current) < rank(hard):
+        return hard
+    if rank(current) < rank(top):
+        return top
+    return None
 
 
 def _model_family(model: str) -> str:
@@ -209,4 +239,33 @@ def _load_role(name: str, raw: dict[Any, Any]) -> RoleConfig:
         thinking=thinking,
         reasoning_effort=effort,
         max_token=max_token,
+        effort_ladder=_load_effort_ladder(name, raw.get("effort_ladder")),
     )
+
+
+def _load_effort_ladder(name: str, raw: Any) -> tuple[str, ...]:
+    """`effort_ladder` : échelle d'escalade de l'effort (défaut : low→mid→high→xhigh).
+
+    Liste d'au moins 2 paliers de `REASONING_EFFORTS`, strictement croissante ;
+    l'escalade (`escalate_effort`) vise l'avant-dernier palier puis le dernier.
+    Exclue du `spec` : elle ne change pas la requête, seulement l'escalade.
+    """
+    if raw is None:
+        return DEFAULT_EFFORT_LADDER
+    if not isinstance(raw, list) or len(raw) < 2:
+        raise RoleConfigError(
+            f"rôle `{name}` : `effort_ladder` doit être une liste d'au moins 2 paliers "
+            f"({', '.join(REASONING_EFFORTS)})"
+        )
+    for item in raw:
+        if not isinstance(item, str) or item not in REASONING_EFFORTS:
+            raise RoleConfigError(
+                f"rôle `{name}` : `effort_ladder` invalide : {item!r} "
+                f"(attendu : {', '.join(REASONING_EFFORTS)})"
+            )
+    ranks = [REASONING_EFFORTS.index(item) for item in raw]
+    if ranks != sorted(set(ranks)):
+        raise RoleConfigError(
+            f"rôle `{name}` : `effort_ladder` doit être strictement croissant : {raw!r}"
+        )
+    return tuple(raw)

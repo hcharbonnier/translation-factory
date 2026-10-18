@@ -5,14 +5,24 @@ d'auto-préférence). Il localise les défauts sans traduire ni réécrire.
 
 C2.1 : N passes indépendantes (défaut 3, mode renforcé 10) avec amorces
 distinctes (angle d'inspection tournant), agrégées par **majorité des issues**
-(clé de vote : `segment_id`, `category`, `severity` — la description retenue est
-celle de la première passe qui signale) et **score médian** (confiance).
+(clé de vote : `segment_id`, `category`, `severity` — **un vote par clé et par
+passe**, les doublons d'une même passe ne votent qu'une fois ; la description
+retenue est celle de la première passe qui signale) et **score médian**
+(confiance).
 
 Idempotent : une clé par passe (`context_hash` + empreinte de la traduction +
-modèle juge + index de passe). Modèles épinglés dans la provenance : chaque
-passe porte le spec effectif du juge (`JudgePass.judge_model`), persisté avec le
-résultat — la dérive de version fournisseur d'un nom de modèle reste traçable
-(invariant 9).
+modèle juge + index de passe + **nombre total de passes** + **empreinte de la
+table d'amorces**). Les messages portent « (passe i/N) » et l'amorce de la
+passe : changer le décompte de passes ou éditer les amorces change le prompt →
+change la clé (invariant 6, plus de rejeu en cache sous un autre prompt).
+Modèles épinglés dans la provenance : chaque passe porte le spec effectif du
+juge (`JudgePass.judge_model`), persisté avec le résultat — la dérive de version
+fournisseur d'un nom de modèle reste traçable (invariant 9).
+
+Amorces : au moins une par passe du mode renforcé (`JUDGE_PASSES_REINFORCED`),
+sans modulo redondant (des passes jumelles gonfleraient la majorité). Le
+décompte de passes est défini une seule fois — `qa.judge` — et importé par
+`config.Settings` (source unique).
 """
 
 from __future__ import annotations
@@ -27,21 +37,33 @@ from pathlib import Path
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.context.assembler import AssembledContext
+from factory.languages import get_profile
 from factory.llm.gateway import LlmGateway, idempotency_key
 from factory.models.qa import JudgeResult, QaCategory, QaIssue, QaSeverity
 
 JUDGE_PROMPT_FILE = "judge.md"
+# Source unique des décomptes de passes (importés par `config.Settings`).
 JUDGE_PASSES_DEFAULT = 3
 JUDGE_PASSES_REINFORCED = 10
 
 # Amorces distinctes par passe : angle d'inspection tournant (déterministe).
 # L'index de passe entre dans les messages et dans la clé — chaque passe est une
-# évaluation indépendante, reproductible, proprement mise en cache.
+# évaluation indépendante, reproductible, proprement mise en cache. Une amorce
+# par passe du mode renforcé au minimum : `judge_window` refuse un `passes`
+# supérieur au nombre d'amorces plutôt que de recycler un angle.
 _JUDGE_SEEDS = (
     "Angle d'abord l'exactitude du sens (omissions, ajouts, contresens), puis les autres axes.",
     "Angle d'abord la terminologie (respect strict des décisions de la bible), puis les autres axes.",
     "Angle d'abord la fluidité et la lisibilité en langue cible, puis les autres axes.",
     "Angle d'abord le style et le registre (voix, ton, dialogues), puis les autres axes.",
+    "Angle d'abord la complétude (segments tronqués, phrases abandonnées), puis les autres axes.",
+    "Angle d'abord la cohérence des noms propres et des titres, puis les autres axes.",
+    "Angle d'abord la cohérence inter-segments (enchaînements, chronologie), puis les autres axes.",
+    "Angle d'abord la ponctuation et la typographie des dialogues, puis les autres axes.",
+    "Angle d'abord les marques de politesse et d'adresse, puis les autres axes.",
+    "Angle d'abord les nombres, unités et références culturelles, puis les autres axes.",
+    "Angle d'abord la structure des phrases (calques syntaxiques de la source), puis les autres axes.",
+    "Angle d'abord les résidus de la langue source (mots non traduits, faux amis), puis les autres axes.",
 )
 
 
@@ -55,14 +77,27 @@ def _translations_digest(translations: dict[str, str]) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def _seeds_digest() -> str:
+    """Empreinte de la table d'amorces : toute édition des angles re-juge."""
+    payload = json.dumps(_JUDGE_SEEDS, ensure_ascii=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
 def judge_key(
-    context: AssembledContext, translations: dict[str, str], judge_model: str, pass_index: int = 0
+    context: AssembledContext,
+    translations: dict[str, str],
+    judge_model: str,
+    pass_index: int = 0,
+    *,
+    passes: int = 1,
 ) -> str:
     """Clé d'idempotence d'une passe de juge.
 
     `context_hash` + empreinte de la traduction + spec effectif du juge + index
-    de passe (C2.1 : une clé par passe). Le spec du juge entre dans la clé :
-    changer de modèle ou de réglage de raisonnement re-juge (invariant 6).
+    de passe (C2.1 : une clé par passe) + nombre total de passes + empreinte des
+    amorces. Le spec du juge entre dans la clé : changer de modèle ou de réglage
+    de raisonnement re-juge (invariant 6) ; changer `passes` ou les amorces
+    aussi, puisque « (passe i/N) » et l'amorce figurent dans le prompt.
     """
     return idempotency_key(
         "judge",
@@ -70,6 +105,8 @@ def judge_key(
         _translations_digest(translations),
         judge_model,
         str(pass_index),
+        str(passes),
+        _seeds_digest(),
     )
 
 
@@ -80,9 +117,12 @@ def build_judge_messages(
     *,
     pass_index: int = 0,
     passes: int = 1,
+    target_language: str = "fr",
 ) -> list[dict[str, str]]:
+    """Messages du juge pour une passe ; la langue de sortie est déclarée (v3)."""
     window_block = context.blocks[4]
     entities_block = context.blocks[2]
+    target_name = get_profile(target_language).name
     translations_block = "\n".join(
         f"[{seg_id}] {fr}" for seg_id, fr in translations.items()
     )
@@ -91,6 +131,7 @@ def build_judge_messages(
         f"{entities_block}\n\n{window_block}\n\n"
         f"== TRADUCTION CANDIDATE ==\n{translations_block}\n\n"
         f"{amorce} (passe {pass_index + 1}/{passes})\n\n"
+        f"Langue de sortie : {target_name}.\n\n"
         "Évalue la traduction candidate avec la grille MQM et réponds en JSON."
     )
     return [{"role": "system", "content": judge_prompt}, {"role": "user", "content": user}]
@@ -100,7 +141,9 @@ def aggregate_judge_results(results: Sequence[JudgeResult]) -> JudgeResult:
     """Agrège N jugements indépendants (C2.1) : majorité des issues, score médian.
 
     Une issue survit si une **majorité stricte** des passes la signale. La clé de
-    vote est `(segment_id, category, severity)` : deux passes qui décrivent le
+    vote est `(segment_id, category, severity)` et **chaque passe ne vote
+    qu'une fois par clé** : une passe qui émet la même issue en double ne pèse
+    pas plus qu'une passe qui la signale une fois. Deux passes qui décrivent le
     même défaut avec des mots différents votent pour la même issue, et la
     description retenue est celle de la première passe signante (déterministe).
     La confiance agrégée est la médiane des confiances ; `notes` conserve les
@@ -112,13 +155,16 @@ def aggregate_judge_results(results: Sequence[JudgeResult]) -> JudgeResult:
     first: dict[tuple[str, QaCategory, QaSeverity], QaIssue] = {}
     order: list[tuple[str, QaCategory, QaSeverity]] = []
     for res in results:
+        seen_in_pass: set[tuple[str, QaCategory, QaSeverity]] = set()
         for issue in res.issues:
             key = (issue.segment_id, issue.category, issue.severity)
             if key not in votes:
                 votes[key] = 0
                 first[key] = issue
                 order.append(key)
-            votes[key] += 1
+            if key not in seen_in_pass:
+                votes[key] += 1
+                seen_in_pass.add(key)
     majority = len(results) / 2
     kept = [first[key] for key in order if votes[key] > majority]
     notes = "; ".join(dict.fromkeys(r.notes for r in results if r.notes))
@@ -161,29 +207,43 @@ async def judge_window(
     prompt_version: str,
     judge_model: str,
     passes: int = JUDGE_PASSES_DEFAULT,
+    target_language: str = "fr",
+    bible_version: int | None = None,
 ) -> JudgeOutcome:
     """Juge la fenêtre en N passes indépendantes agrégées (C2.1).
 
-    `passes` : défaut 3 (`JUDGE_PASSES_DEFAULT`), mode renforcé 10
-    (`JUDGE_PASSES_REINFORCED`) pour les fenêtres à enjeu — voir la sélection
-    dans `translation/pipeline.py`.
+    `passes` : défaut `JUDGE_PASSES_DEFAULT` (3), mode renforcé
+    `JUDGE_PASSES_REINFORCED` (10) pour les fenêtres à enjeu — voir la sélection
+    dans `translation/pipeline.py`. Chaque passe reçoit une amorce distincte :
+    `passes` ne peut pas dépasser le nombre d'amorces (`ValueError` explicite,
+    jamais deux passes jumelles).
     """
     if passes < 1:
         raise ValueError("passes doit être >= 1")
+    if passes > len(_JUDGE_SEEDS):
+        raise ValueError(
+            f"passes={passes} > {len(_JUDGE_SEEDS)} amorces : chaque passe exige un angle distinct"
+        )
     results: list[JudgeResult] = []
     provenance: list[JudgePass] = []
     for pass_index in range(passes):
-        key = judge_key(context, translations, judge_model, pass_index)
+        key = judge_key(context, translations, judge_model, pass_index, passes=passes)
         result, _call = await gateway.complete(
             session=session,
             role="judge",
             messages=build_judge_messages(
-                context, translations, judge_prompt, pass_index=pass_index, passes=passes
+                context,
+                translations,
+                judge_prompt,
+                pass_index=pass_index,
+                passes=passes,
+                target_language=target_language,
             ),
             schema=JudgeResult,
             idempotency_key=key,
             prompt_version=prompt_version,
             temperature=0.0,
+            bible_version=bible_version,
         )
         results.append(result)
         provenance.append(

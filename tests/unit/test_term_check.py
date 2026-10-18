@@ -1,11 +1,20 @@
 """Tests de `qa.term_check` : correspondance à frontières de mots, flexions par
 profil de langue cible, modes `exact | inflectable | preferred`, insertions
-parasites (C1.5). Toutes les règles viennent du profil cible — toute paire."""
+parasites fondées sur la table d'alias (C1.5). Toutes les règles viennent du
+profil cible — toute paire."""
 
 from __future__ import annotations
 
+import pytest
+
 from factory.models.bible import EntityType
-from factory.qa.term_check import MatchMode, find_stray_forms, find_term, mode_for, term_present
+from factory.qa.term_check import (
+    MatchMode,
+    find_stray_forms,
+    find_term,
+    mode_for,
+    term_present,
+)
 
 
 def test_word_boundary_no_substring() -> None:
@@ -46,9 +55,27 @@ def test_inflectable_plural_en() -> None:
 
 
 def test_inflectable_not_on_short_words() -> None:
-    """Les mots courts (prépositions) ne prennent pas de flexion : « de » ≠ « des »."""
+    """Les mots-outils de 2 caractères ne prennent pas de flexion : « de » ≠ « des »."""
     assert not term_present("Secte de", "Sectes des Qingyun", MatchMode.INFLECTABLE)
     assert term_present("Secte de", "Sectes de Qingyun", MatchMode.INFLECTABLE)
+
+
+@pytest.mark.parametrize("target_language", ["fr", "en"])
+def test_short_tokens_take_plural_inflections(target_language: str) -> None:
+    """« Art » matche « Arts », « Jeu » matche « Jeux » (flexions plurielles).
+
+    Les tokens courts (≥ 3 car.) portent les pluriels du profil cible quand les
+    frontières de mots le permettent ; les mots-outils de 2 car. restent stricts
+    (cf. `test_inflectable_not_on_short_words`).
+    """
+    assert term_present("Art", "les Arts brillent", MatchMode.INFLECTABLE, target_language=target_language)
+    assert term_present("Art", "les arts", MatchMode.INFLECTABLE, target_language=target_language)
+    assert not term_present("Art", "les Arts", MatchMode.EXACT, target_language=target_language)
+    if target_language == "fr":
+        assert term_present("Jeu", "les Jeux sont lancés", MatchMode.INFLECTABLE, target_language="fr")
+        assert term_present("Jeu", "le Jeu royal", MatchMode.INFLECTABLE, target_language="fr")
+        # La désinence de genre (« e ») ne s'applique pas aux tokens courts.
+        assert not term_present("Art", "Arte", MatchMode.INFLECTABLE, target_language="fr")
 
 
 def test_cjk_target_substring_without_boundaries() -> None:
@@ -85,27 +112,89 @@ def test_mode_for_by_entity_type() -> None:
 
 
 def test_stray_form_detected() -> None:
-    """Insertion parasite : le noyau réapparaît hors de la forme décidée."""
-    strays = find_stray_forms("Secte de Qingyun", "La Secte de Qingyun. Qingyun tomba.")
+    """Insertion parasite : une variante d'alias connue réapparaît hors de la forme décidée."""
+    strays = find_stray_forms(
+        "Secte de Qingyun", "La Secte de Qingyun. Qingyun tomba.", alias_forms=("Qingyun",)
+    )
     assert [s.core for s in strays] == ["qingyun"]
 
 
 def test_no_stray_when_covered() -> None:
-    """Pas de parasite quand chaque noyau est couvert par la forme décidée."""
-    assert find_stray_forms("Secte de Qingyun", "La Secte de Qingyun parla.") == []
-    assert find_stray_forms("Lin Daiyu", "Lin Daiyu vit Lin Daiyu.") == []
+    """Pas de parasite quand chaque occurrence est couverte par la forme décidée."""
+    assert find_stray_forms(
+        "Secte de Qingyun", "La Secte de Qingyun parla.", alias_forms=("Qingyun",)
+    ) == []
+    assert find_stray_forms("Lin Daiyu", "Lin Daiyu vit Lin Daiyu.", alias_forms=("Daiyu",)) == []
 
 
 def test_stray_covered_by_other_decided_form() -> None:
-    """Une autre forme décidée (« Mont Qingyun ») couvre le noyau commun."""
+    """Une autre forme décidée (« Mont Qingyun ») couvre l'alias commun."""
     text = "La Secte de Qingyun domina le Mont Qingyun."
-    assert find_stray_forms("Secte de Qingyun", text, other_forms=("Mont Qingyun",)) == []
-    assert find_stray_forms("Secte de Qingyun", text) != []
+    assert find_stray_forms(
+        "Secte de Qingyun", text, ("Mont Qingyun",), alias_forms=("Qingyun",)
+    ) == []
+    assert find_stray_forms("Secte de Qingyun", text, alias_forms=("Qingyun",)) != []
 
 
 def test_single_word_form_is_own_core() -> None:
     """Forme à un mot : toute occurrence est couverte, aucun parasite possible."""
     assert find_stray_forms("Qingyun", "Qingyun parla à Qingyun.") == []
+    assert find_stray_forms("Qingyun", "Qingyun parla à Qingyun.", alias_forms=("Qingyun",)) == []
+
+
+def test_no_stray_for_unknown_bare_words() -> None:
+    """Un nom commun nu n'est jamais un parasite (« fleur » dans « Fleur de Vie »)."""
+    for lang in ("fr", "en"):
+        assert find_stray_forms(
+            "Fleur de Vie", "La Fleur de Vie brille. La fleur du jardin est ouverte.",
+            target_language=lang,
+        ) == [], lang
+        # Même avec une table d'alias qui ne contient pas « fleur » : aucun signalement.
+        assert find_stray_forms(
+            "Fleur de Vie", "La fleur du jardin cache la Fleur de Vie.",
+            target_language=lang, alias_forms=("Fleur de Vie",),
+        ) == [], lang
+
+
+@pytest.mark.parametrize("target_language", ["fr", "en"])
+def test_alias_variant_outside_decided_form_flagged(target_language: str) -> None:
+    """Variante d'alias connue hors de la forme décidée → parasite signalé."""
+    strays = find_stray_forms(
+        "Lin Daiyu",
+        "Lin Daiyu parla. — Daiyu ! cria-t-il.",
+        target_language=target_language,
+        alias_forms=("Daiyu",),
+    )
+    assert [s.core for s in strays] == ["daiyu"]
+
+
+def test_vocative_short_form_without_alias_knowledge_not_flagged() -> None:
+    """Vocative « — Daiyu ! » sans alias connu : pas de faux positif.
+
+    Sans connaissance d'alias, la forme courte est un mot nu inconnu : elle
+    n'est jamais signalée (contrairement à l'ancien noyau arbitraire).
+    """
+    assert find_stray_forms("Lin Daiyu", "« Approche, — Daiyu ! » dit Lin Daiyu.") == []
+
+
+@pytest.mark.parametrize("target_language", ["fr", "en"])
+def test_stray_follows_mode_normalization(target_language: str) -> None:
+    """La détection suit le mode de l'entité : repli `preferred` comme `term_present`.
+
+    En mode `preferred`, « Methode » (sans accent) est couverte par la forme
+    décidée « Méthode » : pas de parasite. En mode `inflectable`, la variante
+    non décidée reste signalée.
+    """
+    text = "La Methode brilla. La Méthode revint."
+    assert find_stray_forms(
+        "Méthode", text, mode=MatchMode.PREFERRED, alias_forms=("Methode",),
+        target_language=target_language,
+    ) == [], target_language
+    strays = find_stray_forms(
+        "Méthode", text, mode=MatchMode.INFLECTABLE, alias_forms=("Methode",),
+        target_language=target_language,
+    )
+    assert [s.core for s in strays] == ["methode"], target_language
 
 
 def test_normalize_folds_typographic_apostrophe() -> None:

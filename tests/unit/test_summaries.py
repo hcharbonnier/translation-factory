@@ -158,6 +158,52 @@ async def test_fold_chunks_large_inputs(session: AsyncSession, tmp_path: Path) -
     assert rows[0].text == "Résumé de synthèse."
 
 
+async def test_multilevel_fold_retriggers_on_input_change(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Régression critique : la clé du pliage FINAL dépend des vraies entrées.
+
+    Au-delà de CHUNK, les entrées intermédiaires sont synthétiques (`s{i}@1`) :
+    si la clé finale n'en dépendait pas, un changement de résumé de chapitre
+    rejouerait un résumé d'arc périmé depuis le cache (trou invariant 6).
+    """
+    n = summaries_mod.CHUNK + 5  # force le pliage multi-niveaux
+    work_all = Work(
+        id="w3",
+        title="T",
+        chapters=[Chapter(index=i, char_count=10, segments=[]) for i in range(1, n + 1)],
+        arcs=[Arc(index=0, chapter_start=1, chapter_end=n)],
+    )
+    await _store_chapters(session, work_all)
+    calls = {"n": 0}
+
+    def handler(model: str, body: dict) -> str:
+        calls["n"] += 1
+        return '{"summary": "Résumé de synthèse."}'
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    await summaries_mod.build_arc_summaries(
+        gateway, session, work_all, prompt_version="v1", model="m"
+    )
+    first = calls["n"]
+    assert first >= 2, "pliage hiérarchique : au moins un lot + le pliage final"
+
+    # Re-jeu à entrées identiques : tout est caché.
+    await summaries_mod.build_arc_summaries(
+        gateway, session, work_all, prompt_version="v1", model="m"
+    )
+    assert calls["n"] == first, "entrées inchangées → aucun nouvel appel"
+
+    # Une entrée change → le pliage final doit re-tourner (pas de cache périmé).
+    await summaries_mod.store_summary(
+        session, work_all.id, "chapter", f"{work_all.id}.c0001", "Résumé corrigé."
+    )
+    await summaries_mod.build_arc_summaries(
+        gateway, session, work_all, prompt_version="v1", model="m"
+    )
+    assert calls["n"] > first, "entrée changée → le pliage final re-tourne"
+
+
 async def test_no_summaries_no_llm_call(session: AsyncSession, tmp_path: Path) -> None:
     work = _work()
     gateway = build_stub_gateway(session, never_called(), tmp_path)

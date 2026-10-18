@@ -128,7 +128,14 @@ async def _fold(
     model: str,
     key_tag: str,
 ) -> str:
-    """Réduction d'une liste de résumés (map-reduce par lots de `CHUNK`)."""
+    """Réduction d'une liste de résumés (map-reduce par lots de `CHUNK`).
+
+    La clé du pliage final est chaînée sur l'empreinte des **entrées réelles**
+    (`root_digest`) — les refs intermédiaires étant synthétiques (`s{i}@1`), un
+    pliage multi-niveaux dont la clé n'en dépendrait pas rejouerait un résumé
+    périmé après changement d'une entrée (trou invariant 6).
+    """
+    root_digest = _inputs_digest(entries)
     current = list(entries)
     step = 0
     while len(current) > CHUNK:
@@ -154,8 +161,7 @@ async def _fold(
             folded.append((f"{key_tag}.s{step}.{i // CHUNK}", 1, decision.summary))
         current = folded
         step += 1
-    digest = _inputs_digest(current)
-    key = idempotency_key("prepass-fold", work.id, key_tag, digest, prompt_version, model)
+    key = idempotency_key("prepass-fold", work.id, key_tag, root_digest, prompt_version, model)
     decision, _call = await gateway.complete(
         session=session,
         role="analyst",

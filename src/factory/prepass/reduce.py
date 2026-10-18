@@ -17,13 +17,23 @@ groupe (déterministe) ; toutes les surfaces du groupe deviennent des alias.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from dataclasses import dataclass, field
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from factory.db.orm import AddressRule, Alias, CharacterFact, Entity, EntityRelation, SegmentRisk
+from factory.db.orm import (
+    AddressRule,
+    Alias,
+    CharacterFact,
+    Entity,
+    EntityRelation,
+    SegmentRisk,
+    SegmentTerm,
+    TermDecision,
+)
 from factory.llm.gateway import LlmGateway, idempotency_key
 from factory.models.bible import EntityType
 from factory.models.ir import Work
@@ -56,10 +66,18 @@ class _Mention:
 
 @dataclass
 class _RelObs:
-    """Observations d'une relation (couple + libellé) : chapitres et preuves."""
+    """Observations d'une relation (couple + libellé) : chapitres et preuves datées."""
 
     chapters: list[int] = field(default_factory=list)
-    evidence: list[str] = field(default_factory=list)
+    evidence: list[tuple[int, str]] = field(default_factory=list)  # (chapitre, citation)
+
+
+@dataclass
+class VariantVerdicts:
+    """Verdicts de fusion par contenance : confirmées et rejetées (LLM)."""
+
+    merges: dict[str, str] = field(default_factory=dict)  # courte -> longue
+    rejected: set[tuple[str, str]] = field(default_factory=set)
 
 
 def entity_id(work_id: str, canonical_form: str) -> str:
@@ -77,10 +95,12 @@ def _compact(form: str) -> str:
     """Clé de variante orthographique : casse, espaces et apostrophes non significatifs.
 
     Neutre en langue : « Lin Daiyu » ≡ « LinDaiyu » ≡ « LIN DAIYU » ; « l'Ordre »
-    ≡ « l’Ordre » ; « 林 黛 玉 » ≡ « 林黛玉 ».
+    ≡ « lOrdre » ≡ « l’Ordre » (apostrophe droite, courbe ou ʼ) ; « 林 黛 玉 » ≡
+    « 林黛玉 ». Les apostrophes sont retirées comme les espaces : l'équivalence
+    doit être complète, pas à moitié.
     """
     form = form.replace("\u2019", "'").replace("\u02bc", "'")
-    return re.sub(r"\s+", "", form).casefold()
+    return re.sub(r"[\s']+", "", form).casefold()
 
 
 def _collect_mentions(extractions: dict[int, ChapterExtraction]) -> list[_Mention]:
@@ -129,24 +149,47 @@ def variant_candidates(groups: dict[str, list[_Mention]]) -> list[tuple[str, str
 
 
 def merge_groups(
-    groups: dict[str, list[_Mention]], merge_map: dict[str, str]
+    groups: dict[str, list[_Mention]],
+    merge_map: dict[str, str],
+    rejected: set[tuple[str, str]] | None = None,
 ) -> dict[str, list[_Mention]]:
-    """Applique les fusions validées (union par forme canonique la plus longue)."""
+    """Applique les fusions validées (union par forme canonique la plus longue).
+
+    Une paire **rejetée** par le LLM ne peut jamais se retrouver dans le même
+    groupe, même transitivement : si `Han` ⊂ `Hannah` est rejetée, accepter
+    `(Han, Ha)` et `(Ha, Hannah)` ne fusionne pas `Han` avec `Hannah` — l'union
+    qui franchirait la paire rejetée est ignorée (ordre déterministe : tri des
+    paires acceptées).
+    """
+    rejected = rejected or set()
     root: dict[str, str] = {k: k for k in groups}
-    for short, long in merge_map.items():
-        root[short] = root.get(long, long)
-    # Écrasement des chemins : chaque forme rejoint la racine de sa cible.
-    for key in list(root):
-        seen: set[str] = set()
-        target = root[key]
-        while target in root and root[target] != target and target not in seen:
-            seen.add(target)
+    members: dict[str, set[str]] = {k: {k} for k in groups}
+
+    def _find(key: str) -> str:
+        target = root.get(key, key)
+        while target in root and root[target] != target:
             target = root[target]
-        root[key] = target
+        return target
+
+    def _crosses_rejection(r1: str, r2: str) -> bool:
+        for x in members.get(r1, {r1}):
+            for y in members.get(r2, {r2}):
+                if (x, y) in rejected or (y, x) in rejected:
+                    return True
+        return False
+
+    for short, long in sorted(merge_map.items()):
+        rs, rl = _find(short), _find(long)
+        if rs == rl or rs not in root or rl not in root:
+            continue
+        if _crosses_rejection(rs, rl):
+            continue
+        root[rs] = rl
+        members[rl] = members.get(rl, {rl}) | members.pop(rs, {rs})
 
     merged: dict[str, list[_Mention]] = {}
     for key, group in groups.items():
-        merged.setdefault(root[key], []).extend(group)
+        merged.setdefault(_find(key), []).extend(group)
     return merged
 
 
@@ -171,15 +214,18 @@ async def resolve_variants(
     *,
     prompt_version: str,
     model: str,
-) -> dict[str, str]:
+) -> VariantVerdicts:
     """Fusion par contenance validée par LLM (rôle `analyst`).
 
-    Retourne `{forme courte: forme longue}` pour chaque fusion confirmée.
+    Retourne les verdicts : `{forme courte: forme longue}` pour chaque fusion
+    confirmée (la **première** candidate confirmée l'emporte — ordre de fréquence
+    déterministe, jamais la dernière assignée) et les paires explicitement
+    rejetées (qui bloquent toute fusion transitive dans `merge_groups`).
     Chaque paire est une décision unique et idempotente
     (`(work, paire, prompt_version, model)`) — jamais de fusion automatique
     (`Han` ⊂ `Hannah` n'est pas une variante).
     """
-    merges: dict[str, str] = {}
+    verdicts = VariantVerdicts()
     candidates = variant_candidates(groups)
     if len(candidates) > _MAX_VARIANT_VALIDATIONS:
         candidates = candidates[:_MAX_VARIANT_VALIDATIONS]
@@ -195,8 +241,11 @@ async def resolve_variants(
             temperature=0.0,
         )
         if decision.same_entity:
-            merges[short] = long
-    return merges
+            if short not in verdicts.merges:
+                verdicts.merges[short] = long
+        else:
+            verdicts.rejected.add((short, long))
+    return verdicts
 
 
 def _alias_messages(
@@ -245,41 +294,51 @@ async def resolve_entities(
 ) -> list[ResolvedEntity]:
     mentions = _collect_mentions(extractions)
     groups = group_by_form(mentions)
-    merge_map = await resolve_variants(
+    verdicts = await resolve_variants(
         gateway, session, work, groups, prompt_version=prompt_version, model=model
     )
-    groups = merge_groups(groups, merge_map)
+    groups = merge_groups(groups, verdicts.merges, verdicts.rejected)
     resolved: list[ResolvedEntity] = []
     for _key, group in groups.items():
         types = {m.type for m in group}
         if len(types) == 1:
-            etype = next(iter(types))
-        else:
-            canonical = _canonical_surface(group)
-            etype = await _validate_type(gateway, session, work, canonical, group, prompt_version, model)
-        chapters = sorted({m.chapter for m in group})
-        first = chapters[0]
-        aliases: dict[str, list[int]] = {}
-        for m in group:
-            aliases.setdefault(m.form, [])
-            if m.chapter not in aliases[m.form]:
-                aliases[m.form].append(m.chapter)
-        for form in aliases:
-            aliases[form].sort()
-        resolved.append(
-            ResolvedEntity(
-                canonical_form=_canonical_surface(group),
-                type=etype,
-                first_chapter=first,
-                revealed_at_chapter=first,
-                frequency=len(chapters),
-                chapters=chapters,
-                aliases=aliases,
-            )
+            resolved.append(_resolved_from_group(group, next(iter(types))))
+            continue
+        # Conflit de type dans un groupe compact : la fusion orthographique n'est
+        # validée par règle QUE sans conflit ; sinon le LLM tranche (même entité ?
+        # et lequel des types) — jamais d'écrasement silencieux (invariant 2).
+        canonical = _canonical_surface(group)
+        same_entity, etype = await _validate_type(
+            gateway, session, work, canonical, group, prompt_version, model
         )
+        if same_entity:
+            resolved.append(_resolved_from_group(group, etype))
+        else:
+            for t in sorted(types, key=lambda t: t.value):
+                resolved.append(_resolved_from_group([m for m in group if m.type == t], t))
     # Ordre décroissant de fréquence (stabilité : puis forme canonique).
     resolved.sort(key=lambda e: (-e.frequency, e.canonical_form))
     return resolved
+
+
+def _resolved_from_group(group: list[_Mention], etype: EntityType) -> ResolvedEntity:
+    chapters = sorted({m.chapter for m in group})
+    aliases: dict[str, list[int]] = {}
+    for m in group:
+        aliases.setdefault(m.form, [])
+        if m.chapter not in aliases[m.form]:
+            aliases[m.form].append(m.chapter)
+    for form in aliases:
+        aliases[form].sort()
+    return ResolvedEntity(
+        canonical_form=_canonical_surface(group),
+        type=etype,
+        first_chapter=chapters[0],
+        revealed_at_chapter=chapters[0],
+        frequency=len(chapters),
+        chapters=chapters,
+        aliases=aliases,
+    )
 
 
 async def _validate_type(
@@ -290,17 +349,28 @@ async def _validate_type(
     group: list[_Mention],
     prompt_version: str,
     model: str,
-) -> EntityType:
+) -> tuple[bool, EntityType]:
+    """Conflit de type sur un groupe compact : même entité ? et lequel des types ?
+
+    Retourne `(same_entity, type)` ; si `same_entity` est faux, le groupe est
+    scindé par type en amont (chaque sous-groupe garde son type observé).
+    """
     types = sorted({m.type.value for m in group})
+    surfaces = sorted({m.form for m in group})
     messages = [
         {
             "role": "system",
             "content": (
-                "Tu résous une entité ambiguë d'une œuvre narrative. Une même forme "
-                "apparaît avec plusieurs types. Choisis le type le plus probable."
+                "Tu résous une entité ambiguë d'une œuvre narrative. Une même surface "
+                "(variantes orthographiques) apparaît avec plusieurs types. Décide "
+                "d'abord s'il s'agit de la même entité ; si oui, choisis le type le "
+                "plus probable."
             ),
         },
-        {"role": "user", "content": f"Forme : {zh}. Types observés : {types}."},
+        {
+            "role": "user",
+            "content": f"Formes : {surfaces}. Types observés : {types}.",
+        },
     ]
     key = idempotency_key("reduce-type", work.id, _compact(zh), prompt_version, model)
     decision, _call = await gateway.complete(
@@ -312,24 +382,54 @@ async def _validate_type(
         prompt_version=prompt_version,
         temperature=0.0,
     )
-    return decision.type
+    return decision.same_entity, decision.type
 
 
 async def persist_entities(
     session: AsyncSession, work: Work, entities: list[ResolvedEntity]
 ) -> None:
-    """Persiste les entités et tous leurs alias (idempotent).
+    """Persiste les entités et tous leurs alias (idempotent, reconstruit).
 
     Chaque surface du groupe devient une ligne `aliases` (l'index Aho-Corasick
-    matche alors les variantes). Les faits sont re-dérivés ; les entités sont
-    upsertées et les décisions de terminologie (append-only) sont préservées.
+    matche alors les variantes). Les alias sont re-dérivés à chaque exécution ;
+    les **faits** sont append-only (`persist_facts`) et les décisions de
+    terminologie (append-only) sont préservées.
+
+    Les entités absentes du dérivé sont **élaguées** (avec leurs alias, faits,
+    décisions, règles d'appel, relations et occurrences de segments) : sans cet
+    élagage, un changement de dérivation d'ID ou une décision de fusion modifiée
+    laisse des doublons fantômes dans `load_bible`. Le journal de gel (`runs`)
+    reste lui append-only (invariant 9).
     """
+    derived_ids = {entity_id(work.id, ent.canonical_form) for ent in entities}
     existing_ids = (
         (await session.execute(select(Entity.id).where(Entity.work_id == work.id))).scalars().all()
     )
+    stale_ids = [eid for eid in existing_ids if eid not in derived_ids]
+    if stale_ids:
+        for model in (Alias, CharacterFact, TermDecision, SegmentTerm):
+            await session.execute(delete(model).where(model.entity_id.in_(stale_ids)))
+        await session.execute(
+            delete(AddressRule).where(
+                or_(
+                    AddressRule.entity_a.in_(stale_ids),
+                    AddressRule.entity_b.in_(stale_ids),
+                )
+            )
+        )
+        await session.execute(
+            delete(EntityRelation).where(
+                or_(
+                    EntityRelation.subject_id.in_(stale_ids),
+                    EntityRelation.object_id.in_(stale_ids),
+                )
+            )
+        )
+        await session.execute(delete(Entity).where(Entity.id.in_(stale_ids)))
     if existing_ids:
-        await session.execute(delete(Alias).where(Alias.entity_id.in_(existing_ids)))
-        await session.execute(delete(CharacterFact).where(CharacterFact.entity_id.in_(existing_ids)))
+        keep_ids = [eid for eid in existing_ids if eid in derived_ids]
+        if keep_ids:
+            await session.execute(delete(Alias).where(Alias.entity_id.in_(keep_ids)))
         await session.flush()
 
     for ent in entities:
@@ -370,27 +470,52 @@ async def persist_facts(
     extractions: dict[int, ChapterExtraction],
     entities: list[ResolvedEntity],
 ) -> None:
-    """Persiste les faits de personnages (idempotent : pas de doublon entité + fait).
+    """Persiste les faits de personnages (append-only, versions 1..n par entité).
 
     La forme du fait est rattachée à l'entité par sa variante (canonique) — un fait
-    portant un surnom rejoint l'entité fusionnée, pas un ID orphelin.
+    portant un surnom rejoint l'entité fusionnée. Une forme **non résolue** est
+    ignorée (pas d'ID orphelin fabriqué, invariant 3), comme les relations et les
+    risques. Idempotent : un fait déjà présent n'est pas réécrit ; un fait
+    nouveau ou révisé est ajouté en `max(version) + 1` — la version alimente la
+    `bible_version` et les refs du `context_hash` (invariant 6).
     """
     canonical_by_key = {
         _compact(form): ent.canonical_form for ent in entities for form in ent.aliases
     }
-    existing = (await session.execute(select(CharacterFact))).scalars().all()
+    eid_by_canonical = {
+        ent.canonical_form: entity_id(work.id, ent.canonical_form) for ent in entities
+    }
+    if not eid_by_canonical:
+        return
+    existing = (
+        (
+            await session.execute(
+                select(CharacterFact).where(CharacterFact.entity_id.in_(tuple(eid_by_canonical.values())))
+            )
+        )
+        .scalars()
+        .all()
+    )
     seen = {(f.entity_id, f.fact) for f in existing}
+    next_version: dict[str, int] = {}
+    for f in existing:
+        next_version[f.entity_id] = max(next_version.get(f.entity_id, 0), f.version) + 1
     for chapter_index in sorted(extractions):
         for fact in extractions[chapter_index].facts:
-            canonical = canonical_by_key.get(_compact(fact.entity), fact.entity)
-            eid = entity_id(work.id, canonical)
+            canonical = canonical_by_key.get(_compact(fact.entity))
+            if canonical is None or canonical not in eid_by_canonical:
+                continue
+            eid = eid_by_canonical[canonical]
             if (eid, fact.fact) in seen:
                 continue
+            version = next_version.get(eid, 1)
+            next_version[eid] = version + 1
             session.add(
                 CharacterFact(
                     entity_id=eid,
                     fact=fact.fact,
                     revealed_at_chapter=chapter_index,
+                    version=version,
                 )
             )
             seen.add((eid, fact.fact))
@@ -402,16 +527,20 @@ async def persist_address_rules(
     extractions: dict[int, ChapterExtraction],
     entities: list[ResolvedEntity],
 ) -> int:
-    """Persiste la matrice d'appel extraite (append-only, `auteur="prepass"`).
+    """Persiste la matrice d'appel extraite (versions 1..n, `auteur="prepass"`).
 
     Les formes extraites (`subject`/`object`) sont rattachées aux entités par leur
     variante (canonique), comme les faits. Distinction T-V : `form` porte
     l'étiquette canonique (`tu` = informel, `vous` = formel) ; les marqueurs de
     surface appartiennent au profil de langue cible.
 
-    Un changement de forme en cours d'œuvre crée une règle par forme, bornée par
-    sa plage de chapitres (la dernière forme reste ouverte) — comme l'exige
-    `_address_rules_a_date`. Idempotent : un couple déjà présent n'est pas réécrit.
+    Les plages sont calculées **par chapitre** (forme en vigueur = dernière
+    observée au ou avant le chapitre, égalité → dernière entrée de l'extraction)
+    puis compressées : une alternance tu/vous/tu produit trois plages correctes,
+    pas une attribution fausse à `vous` pour toujours. Idempotent : une matrice
+    inchangée n'est pas réécrite ; une matrice **changée** remplace les lignes
+    `prepass` du couple (projection dérivée, comme les alias) — les lignes
+    `human` (webui) sont conservées.
     """
     canonical_by_key = {
         _compact(form): ent.canonical_form for ent in entities for form in ent.aliases
@@ -419,8 +548,8 @@ async def persist_address_rules(
     eid_by_canonical = {
         ent.canonical_form: entity_id(work.id, ent.canonical_form) for ent in entities
     }
-    # Observations (couple) -> {forme -> chapitres}.
-    observed: dict[tuple[str, str], dict[str, list[int]]] = {}
+    # (couple) -> {chapitre -> forme en vigueur ce chapitre-là} (dernière gagne).
+    per_chapter: dict[tuple[str, str], dict[int, str]] = {}
     for chapter_index in sorted(extractions):
         for addr in extractions[chapter_index].address_forms:
             a = canonical_by_key.get(_compact(addr.subject))
@@ -428,37 +557,43 @@ async def persist_address_rules(
             if a is None or b is None or a == b:
                 continue
             key = (eid_by_canonical[a], eid_by_canonical[b])
-            by_form = observed.setdefault(key, {})
-            chapters = by_form.setdefault(addr.form, [])
-            if chapter_index not in chapters:
-                chapters.append(chapter_index)
+            per_chapter.setdefault(key, {})[chapter_index] = addr.form
 
     written = 0
-    for (eid_a, eid_b), by_form in sorted(observed.items()):
+    for (eid_a, eid_b), by_chapter in sorted(per_chapter.items()):
+        ranges = _form_ranges(by_chapter)
         existing = (
             (
                 await session.execute(
                     select(AddressRule).where(
-                        AddressRule.entity_a == eid_a, AddressRule.entity_b == eid_b
-                    )
+                        AddressRule.entity_a == eid_a,
+                        AddressRule.entity_b == eid_b,
+                        AddressRule.auteur == "prepass",
+                    ).order_by(AddressRule.version)
                 )
             )
             .scalars()
             .all()
         )
-        if existing:
+        current = [(r.form, r.from_chapter, r.to_chapter) for r in existing]
+        if current == ranges:
             continue
-        # Formes ordonnées par première apparition : version 1..n, plages consécutives.
-        ordered = sorted(by_form.items(), key=lambda kv: min(kv[1]))
-        for version, (form, chapters) in enumerate(ordered, start=1):
-            next_start = min(ordered[version][1]) if version < len(ordered) else None
+        if existing:
+            await session.execute(
+                delete(AddressRule).where(
+                    AddressRule.entity_a == eid_a,
+                    AddressRule.entity_b == eid_b,
+                    AddressRule.auteur == "prepass",
+                )
+            )
+        for version, (form, from_chapter, to_chapter) in enumerate(ranges, start=1):
             session.add(
                 AddressRule(
                     entity_a=eid_a,
                     entity_b=eid_b,
                     form=form,
-                    from_chapter=min(chapters),
-                    to_chapter=None if next_start is None else next_start - 1,
+                    from_chapter=from_chapter,
+                    to_chapter=to_chapter,
                     version=version,
                     auteur="prepass",
                 )
@@ -466,6 +601,30 @@ async def persist_address_rules(
             written += 1
     await session.flush()
     return written
+
+
+def _form_ranges(by_chapter: dict[int, str]) -> list[tuple[str, int | None, int | None]]:
+    """Compresse {chapitre: forme} en plages contiguës `(forme, de, à)`.
+
+    La forme en vigueur d'un chapitre sans observation est celle du chapitre
+    observé le plus proche en amont (report avant) ; la dernière plage reste
+    ouverte (`à = None`). Ordre déterministe : croissant par chapitre.
+    """
+    if not by_chapter:
+        return []
+    chapters = sorted(by_chapter)
+    ranges: list[tuple[str, int | None, int | None]] = []
+    current_form = by_chapter[chapters[0]]
+    current_start = chapters[0]
+    for ch in chapters[1:]:
+        form = by_chapter[ch]
+        if form == current_form:
+            continue
+        ranges.append((current_form, current_start, ch - 1))
+        current_form = form
+        current_start = ch
+    ranges.append((current_form, current_start, None))
+    return ranges
 
 
 async def persist_relations(
@@ -480,8 +639,13 @@ async def persist_relations(
     `object`) sont rattachées aux entités par leur variante (canonique) — pas
     d'ID orphelin. Chaque couple porte ses relations en versions 1..n (ordre
     déterministe : première apparition, puis libellé), ce qui rend la ref de
-    `context_hash` (subject, object, version) unique. Idempotent : un couple
-    déjà présent n'est pas réécrit.
+    `context_hash` (subject, object, version) unique.
+
+    Les preuves sont stockées **datées** (JSON `[{"c": chapitre, "q": citation"}]`)
+    — l'assemblage les filtre à date (invariant 3 : pas de spoiler futur).
+    Idempotent : un contenu identique n'est pas réécrit ; un contenu différent
+    (nouveau libellé, nouvelles citations, apparition plus précoce) est ajouté en
+    `max(version) + 1` — jamais de perte sur re-exécution incrémentale.
     """
     canonical_by_key = {
         _compact(form): ent.canonical_form for ent in entities for form in ent.aliases
@@ -489,6 +653,8 @@ async def persist_relations(
     eid_by_canonical = {
         ent.canonical_form: entity_id(work.id, ent.canonical_form) for ent in entities
     }
+    if not eid_by_canonical:
+        return 0
     observed: dict[tuple[str, str], dict[str, _RelObs]] = {}
     for chapter_index in sorted(extractions):
         for rel in extractions[chapter_index].relations:
@@ -500,37 +666,60 @@ async def persist_relations(
             obs = observed.setdefault(key, {}).setdefault(rel.relation, _RelObs())
             if chapter_index not in obs.chapters:
                 obs.chapters.append(chapter_index)
-            if rel.evidence and rel.evidence not in obs.evidence:
-                obs.evidence.append(rel.evidence)
+            if rel.evidence and (chapter_index, rel.evidence) not in obs.evidence:
+                obs.evidence.append((chapter_index, rel.evidence))
+
+    work_ids = tuple(eid_by_canonical.values())
+    existing_rows = (
+        (
+            await session.execute(
+                select(EntityRelation).where(
+                    EntityRelation.subject_id.in_(work_ids),
+                    EntityRelation.object_id.in_(work_ids),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    seen: set[tuple[str, str, str, int | None, str]] = set()
+    next_version: dict[tuple[str, str], int] = {}
+    for r in existing_rows:
+        pair = (r.subject_id, r.object_id)
+        next_version[pair] = max(next_version.get(pair, 0), r.version) + 1
+        seen.add((r.subject_id, r.object_id, r.relation, r.from_chapter, r.evidence or ""))
 
     written = 0
     for (eid_a, eid_b), by_rel in sorted(observed.items()):
-        existing = (
-            (
-                await session.execute(
-                    select(EntityRelation).where(
-                        EntityRelation.subject_id == eid_a, EntityRelation.object_id == eid_b
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
-        if existing:
-            continue
+        pair = (eid_a, eid_b)
         ordered = sorted(by_rel.items(), key=lambda kv: (min(kv[1].chapters), kv[0]))
-        for version, (relation, obs) in enumerate(ordered, start=1):
+        for relation, obs in ordered:
+            evidence_json = (
+                json.dumps(
+                    [{"c": c, "q": q} for c, q in sorted(obs.evidence)],
+                    ensure_ascii=False,
+                    sort_keys=True,
+                )
+                if obs.evidence
+                else None
+            )
+            identity = (eid_a, eid_b, relation, min(obs.chapters), evidence_json or "")
+            if identity in seen:
+                continue
+            version = next_version.get(pair, 1)
+            next_version[pair] = version + 1
             session.add(
                 EntityRelation(
                     subject_id=eid_a,
                     object_id=eid_b,
                     relation=relation,
-                    evidence="; ".join(obs.evidence) if obs.evidence else None,
+                    evidence=evidence_json,
                     from_chapter=min(obs.chapters),
                     version=version,
                     auteur="prepass",
                 )
             )
+            seen.add(identity)
             written += 1
     await session.flush()
     return written
@@ -543,35 +732,60 @@ async def persist_risks(
 
     Le `segment_id` est déjà un ID stable (invariant 1) : les IDs inconnus sont
     ignorés (extraction hallucinée), comme les formes non résolues ailleurs.
-    Idempotent : un segment déjà noté n'est pas réécrit ; ses notes portent les
-    versions 1..n (ordre de l'extraction), ce qui rend la ref de `context_hash`
-    (segment_id, version) unique.
+    `chapter_index` est celui du **segment** (pas celui de l'extraction qui a
+    produit la note) ; la recherche d'existant est bornée aux segments de
+    l'œuvre. Idempotent : un contenu (segment, note) identique n'est pas
+    réécrit ; une note nouvelle est ajoutée en `max(version) + 1` — les versions
+    1..n par segment rendent la ref de `context_hash` (segment_id, version)
+    unique et évolutives.
     """
-    known_segments = {seg.id for chapter in work.chapters for seg in chapter.segments}
-    existing = (await session.execute(select(SegmentRisk))).scalars().all()
-    seen_segments = {r.segment_id for r in existing}
-    written = 0
+    chapter_of: dict[str, int] = {}
+    for chapter in work.chapters:
+        for seg in chapter.segments:
+            chapter_of[seg.id] = chapter.index
+    if not chapter_of:
+        return 0
+    existing = (
+        (
+            await session.execute(
+                select(SegmentRisk).where(SegmentRisk.segment_id.in_(tuple(chapter_of)))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    seen = {(r.segment_id, r.note) for r in existing}
+    next_version: dict[str, int] = {}
+    for r in existing:
+        next_version[r.segment_id] = max(next_version.get(r.segment_id, 0), r.version) + 1
+
+    notes: dict[str, list[str]] = {}
     for chapter_index in sorted(extractions):
-        notes: dict[str, list[str]] = {}
         for risk in extractions[chapter_index].risks:
-            if risk.segment_id not in known_segments or risk.segment_id in seen_segments:
+            if risk.segment_id not in chapter_of:
                 continue
             lst = notes.setdefault(risk.segment_id, [])
             if risk.note not in lst:
                 lst.append(risk.note)
-        for segment_id in sorted(notes):
-            for version, note in enumerate(notes[segment_id], start=1):
-                session.add(
-                    SegmentRisk(
-                        segment_id=segment_id,
-                        note=note,
-                        chapter_index=chapter_index,
-                        version=version,
-                        auteur="prepass",
-                    )
+
+    written = 0
+    for segment_id in sorted(notes):
+        for note in notes[segment_id]:
+            if (segment_id, note) in seen:
+                continue
+            version = next_version.get(segment_id, 1)
+            next_version[segment_id] = version + 1
+            session.add(
+                SegmentRisk(
+                    segment_id=segment_id,
+                    note=note,
+                    chapter_index=chapter_of[segment_id],
+                    version=version,
+                    auteur="prepass",
                 )
-                written += 1
-            seen_segments.add(segment_id)
+            )
+            seen.add((segment_id, note))
+            written += 1
     await session.flush()
     return written
 

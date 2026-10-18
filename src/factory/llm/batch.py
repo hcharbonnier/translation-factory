@@ -9,8 +9,11 @@ rend la soumission idempotente. Chaque réponse est journalisée dans `llm_calls
 cache) — pour la provenance complète (invariant 9).
 
 Un lot ne doit jamais produire un résultat partiel silencieux : les requêtes en échec
-sont remontées à l'appelant (qui lève `BatchError`) ; comme seules les clés `ok` sont
-consolidées, la reprise re-soumet uniquement les échecs, les succès étant déjà persistés.
+sont remontées à l'appelant (qui lève `BatchError`) ; un échec du cycle de vie du lot
+(upload → soumission → polling → téléchargement) journalise chaque requête encore en
+vol (`status="error"`, invariant 9) et lève `BatchError`. Comme seules les clés `ok`
+sont consolidées, la reprise re-soumet uniquement les échecs, les succès étant déjà
+persistés.
 
 Le transport est injectable (`list[requête JSONL] -> list[sortie JSONL]`) : il porte
 l'aller-retour complet (upload, batch, polling, téléchargement) et permet de tester la
@@ -62,10 +65,17 @@ class BatchRequest:
     prompt_version: str | None = None
     temperature: float = 0.0
     max_tokens: int | None = None
+    # Version de bible effective (invariant 2/9), journalisée dans `llm_calls` ;
+    # None pour les appels hors bible (pré-passe amont, calibrage).
+    bible_version: int | None = None
 
 
 # Transport injectable : lignes de requête JSONL -> lignes de sortie JSONL.
 BatchTransport = Callable[[list[dict[str, Any]]], Awaitable[list[dict[str, Any]]]]
+
+# Statuts « en vol » du Batch API : `finalizing` n'est pas un statut terminal,
+# le téléchargement n'est possible qu'à `completed`.
+_IN_FLIGHT_STATUSES = ("validating", "in_progress", "finalizing")
 
 
 def _request_line(
@@ -116,6 +126,37 @@ def _format_error(err: Any, fallback: str) -> str:
     if isinstance(err, dict):
         return str(err.get("message") or err)
     return fallback if err is None else str(err)
+
+
+def _read_response(
+    line: dict[str, Any] | None, req: BatchRequest
+) -> tuple[object | None, str, Usage, str | None]:
+    """Parses brut d'une ligne de sortie du lot.
+
+    Retourne `(objet parsé, contenu brut, usage, message d'erreur)` — le dernier
+    élément est `None` si et seulement si le parsing réussit. Toute structure
+    inattendue (status_code non numérique, `choices` absent, tool call malformé,
+    usage à `null`) est normalisée en message d'erreur ou dégradée sûrement :
+    aucune exception de parsing ne doit échapper à la journalisation.
+    """
+    if line is None:
+        return None, "", Usage(), "absente du résultat du lot"
+    response = line.get("response") or {}
+    status_code = int(response.get("status_code", 0) or 0)
+    body = response.get("body") or {}
+    usage = parse_usage(body.get("usage")) if isinstance(body, dict) else Usage()
+    if status_code != 200:
+        err = body.get("error") or response.get("error") or line.get("error")
+        return None, "", usage, _format_error(err, f"HTTP {status_code}")
+    message = body["choices"][0]["message"]
+    raw = message_content(message)
+    if not raw or not raw.strip():
+        return None, "", usage, "réponse vide"
+    try:
+        parsed = parse_content(raw, req.schema)
+    except (LlmError, ValueError) as exc:
+        return None, "", usage, f"réponse non conforme : {exc}"
+    return parsed, raw, usage, None
 
 
 class BatchClient:
@@ -208,7 +249,21 @@ class BatchClient:
                         )
                         for req in pending
                     ]
-                    responses = await self._dispatch(lines)
+                    try:
+                        responses = await self._dispatch(lines)
+                    except Exception as exc:
+                        # Échec terminal du cycle de vie du lot (upload, soumission,
+                        # polling, téléchargement, statut autre que `completed`) :
+                        # chaque requête encore en vol est journalisée `status="error"`
+                        # (invariant 9 : la provenance du lot payé n'est jamais
+                        # perdue) puis l'échec est remonté en `BatchError` — jamais
+                        # une exception httpx brute (docstring de la classe).
+                        message = _format_error(exc, "échec du dispatch du lot")
+                        for req in pending:
+                            await self._log_failure(
+                                session, role, model, req, f"dispatch du lot : {message}"
+                            )
+                        raise BatchError(f"dispatch du lot (modèle `{model}`) : {message}") from exc
                     by_id = {line.get("custom_id"): line for line in responses}
                     still_failing: list[BatchRequest] = []
                     for req in pending:
@@ -238,38 +293,20 @@ class BatchClient:
         invariant 9), sinon `(None, None, message d'erreur)`. Les échecs sont
         journalisés `status="error"` (invariant 9 : provenance complète) ; ils ne sont
         jamais un cache — seules les clés `ok` sont reprises — donc la reprise
-        re-soumet la clé (idempotence préservée).
+        re-soumet la clé (idempotence préservée). Parité avec la voie synchrone :
+        aucune exception de parsing (`choices` absent, tool call malformé, usage à
+        `null`, status_code non numérique) n'échappe sans être journalisée.
         """
-        if line is None:
-            return await self._log_failure(
-                session, role, model, req, "absente du résultat du lot"
-            )
-        response = line.get("response") or {}
-        status_code = int(response.get("status_code", 0) or 0)
-        body = response.get("body") or {}
-        if status_code != 200:
-            err = body.get("error") or response.get("error") or line.get("error")
-            return await self._log_failure(
-                session, role, model, req, _format_error(err, f"HTTP {status_code}")
-            )
         try:
-            message = body["choices"][0]["message"]
-        except (KeyError, IndexError, TypeError) as exc:
+            parsed, raw, usage, err = _read_response(line, req)
+        except Exception as exc:
+            parsed, raw, usage, err = None, "", Usage(), f"structure de réponse inattendue : {exc}"
+        if err is not None or parsed is None:
             return await self._log_failure(
-                session, role, model, req, f"structure de réponse inattendue : {exc}"
-            )
-        raw = message_content(message)
-        if not raw or not raw.strip():
-            return await self._log_failure(session, role, model, req, "réponse vide")
-        try:
-            parsed = parse_content(raw, req.schema)
-        except (LlmError, ValueError) as exc:
-            return await self._log_failure(
-                session, role, model, req, f"réponse non conforme : {exc}"
+                session, role, model, req, err or "échec inconnu", usage=usage
             )
         stored = parsed.model_dump(mode="json") if isinstance(parsed, BaseModel) else parsed
         payload_ref = self.artifacts.store({"parsed": stored, "raw": raw})
-        usage = parse_usage(body.get("usage"))
         call = await log_llm_call(
             session=session,
             run_id=self.run_id,
@@ -282,6 +319,7 @@ class BatchClient:
             payload_ref=payload_ref,
             latency_ms=0,
             status="ok",
+            bible_version=req.bible_version,
         )
         return parsed, call, None
 
@@ -292,20 +330,29 @@ class BatchClient:
         model: str,
         req: BatchRequest,
         message: str,
+        *,
+        usage: Usage | None = None,
     ) -> tuple[None, None, str]:
-        """Journalise une tentative échouée du lot (`status="error"`, invariant 9)."""
+        """Journalise une tentative échouée du lot (`status="error"`, invariant 9).
+
+        `usage` : tokens réellement consommés quand la réponse les porte (HTTP 200
+        en échec de parsing, parité avec la voie synchrone) — le coût journalisé
+        reste celui de la tentative.
+        """
+        used = usage if usage is not None else Usage()
         await log_llm_call(
             session=session,
             run_id=self.run_id,
             role=role,
             model=model,
             prompt_version=req.prompt_version,
-            usage=Usage(),
-            cost=estimate_cost(model, Usage(), batch=True, price=self.models.price(model)),
+            usage=used,
+            cost=estimate_cost(model, used, batch=True, price=self.models.price(model)),
             idempotency_key=req.idempotency_key,
             payload_ref=None,
             latency_ms=0,
             status="error",
+            bible_version=req.bible_version,
         )
         return None, None, message
 
@@ -319,43 +366,62 @@ class BatchClient:
 
         Le client HTTP est borné à la soumission (`async with`) : aucune connexion
         n'est laissée ouverte au-delà de l'appel (pas de client partagé à fermer).
+        Tout échec du cycle de vie (upload, soumission, polling, téléchargement,
+        statut terminal autre que `completed`) lève `BatchError` — jamais une
+        exception httpx brute (docstring de la classe).
         """
         payload = "\n".join(json.dumps(line, ensure_ascii=False) for line in lines)
-        async with httpx.AsyncClient(
-            base_url=self.base_url,
-            headers={"Authorization": f"Bearer {self.api_key}"},
-            timeout=httpx.Timeout(self.timeout, connect=10.0),
-        ) as client:
-            up = await client.post(
-                "/files",
-                files={"file": ("requests.jsonl", payload.encode("utf-8"), "application/jsonl")},
-                data={"purpose": "batch"},
-            )
-            up.raise_for_status()
-            file_id = up.json()["id"]
+        try:
+            async with httpx.AsyncClient(
+                base_url=self.base_url,
+                headers={"Authorization": f"Bearer {self.api_key}"},
+                timeout=httpx.Timeout(self.timeout, connect=10.0),
+            ) as client:
+                up = await client.post(
+                    "/files",
+                    files={"file": ("requests.jsonl", payload.encode("utf-8"), "application/jsonl")},
+                    data={"purpose": "batch"},
+                )
+                up.raise_for_status()
+                file_id = up.json()["id"]
 
-            batch = await client.post(
-                "/batches",
-                json={
-                    "input_file_id": file_id,
-                    "endpoint": "/chat/completions",
-                    "completion_window": self.completion_window,
-                    "metadata": {"run_id": self.run_id or "", "source": "translation-factory"},
-                },
-            )
-            batch.raise_for_status()
-            batch_id = batch.json()["id"]
+                batch = await client.post(
+                    "/batches",
+                    json={
+                        "input_file_id": file_id,
+                        "endpoint": "/chat/completions",
+                        "completion_window": self.completion_window,
+                        "metadata": {"run_id": self.run_id or "", "source": "translation-factory"},
+                    },
+                )
+                batch.raise_for_status()
+                batch_id = batch.json()["id"]
 
-            deadline = time.monotonic() + self.max_wait
-            info = (await client.get(f"/batches/{batch_id}")).json()
-            while info["status"] in ("validating", "in_progress"):
-                if time.monotonic() >= deadline:
-                    raise LlmError(f"batch `{batch_id}` : délai max ({self.max_wait:.0f}s) dépassé")
-                await asyncio.sleep(self.poll_interval)
-                info = (await client.get(f"/batches/{batch_id}")).json()
-            if info["status"] != "completed":
-                raise BatchError(f"batch `{batch_id}` terminé en `{info['status']}`")
+                deadline = time.monotonic() + self.max_wait
+                info = await self._batch_info(client, batch_id)
+                # `finalizing` est encore en vol : le lot n'est terminé qu'à
+                # `completed` (ou à un statut terminal d'échec).
+                while info.get("status") in _IN_FLIGHT_STATUSES:
+                    if time.monotonic() >= deadline:
+                        raise BatchError(f"batch `{batch_id}` : délai max ({self.max_wait:.0f}s) dépassé")
+                    await asyncio.sleep(self.poll_interval)
+                    info = await self._batch_info(client, batch_id)
+                if info.get("status") != "completed":
+                    raise BatchError(f"batch `{batch_id}` terminé en `{info.get('status')}`")
 
-            out = await client.get(f"/files/{info['output_file_id']}/content")
-            out.raise_for_status()
-            return [json.loads(line) for line in out.text.splitlines() if line.strip()]
+                out = await client.get(f"/files/{info['output_file_id']}/content")
+                out.raise_for_status()
+                return [json.loads(line) for line in out.text.splitlines() if line.strip()]
+        except BatchError:
+            raise
+        except Exception as exc:
+            # Normalisation : httpx, JSON invalide, clés de réponse absentes… →
+            # `BatchError` (le run() journalise alors les requêtes en vol).
+            raise BatchError(f"dispatch du lot impossible : {exc}") from exc
+
+    async def _batch_info(self, client: httpx.AsyncClient, batch_id: str) -> dict[str, Any]:
+        """État courant du lot ; toute réponse illisible est un `BatchError`."""
+        info = (await client.get(f"/batches/{batch_id}")).json()
+        if not isinstance(info, dict):
+            raise BatchError(f"batch `{batch_id}` : état illisible {str(info)[:200]}")
+        return info

@@ -71,6 +71,17 @@ class AddressRule(BaseModel):
     auteur: str = "prepass"  # prepass (extraction) | human (webui)
 
 
+class RelationEvidence(BaseModel):
+    """Preuve d'une relation, datée (chapitre où elle est révélée, invariant 3).
+
+    Les citations sont filtrées à date par l'assemblage : un extrait du
+    chapitre 200 n'entre jamais dans le prompt d'un chapitre antérieur.
+    """
+
+    chapter: int
+    quote: str
+
+
 class EntityRelation(BaseModel):
     """Relation entre entités extraite par le pré-passe (append-only).
 
@@ -82,7 +93,7 @@ class EntityRelation(BaseModel):
     subject_id: str
     object_id: str
     relation: str
-    evidence: str | None = None
+    evidence: list[RelationEvidence] = Field(default_factory=list)
     from_chapter: int | None = None
     version: int = 1
     auteur: str = "prepass"  # prepass (extraction) | human (webui)

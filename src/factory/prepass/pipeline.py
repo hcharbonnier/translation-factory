@@ -9,11 +9,11 @@ from __future__ import annotations
 import subprocess
 from dataclasses import dataclass
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.config import Settings
-from factory.db.orm import Entity, Run, StyleGuide, TermDecision, utcnow
+from factory.db.orm import CharacterFact, Entity, Run, StyleGuide, TermDecision, utcnow
 from factory.llm.gateway import LlmGateway
 from factory.llm.roles import ModelsConfig
 from factory.models.ir import Work
@@ -71,6 +71,11 @@ async def run_prepass(
 
     # 1. Map : extraction structurée par chapitre (parallélisée, ou par lot si batch).
     schema_text = map_mod.load_extract_schema(settings.prompts_dir, prompt_version)
+    # Prompt système versionné (`prompts/{version}/extract.md`) : un changement de
+    # texte porte une version de prompt différente (clés d'idempotence).
+    system_prompt = map_mod.system_prompt_for(
+        settings.prompts_dir, prompt_version, work.source_language, work.target_language
+    )
     if gateway.batch is not None:
         extractions = await map_mod.map_work_batch(
             gateway,
@@ -79,6 +84,7 @@ async def run_prepass(
             schema_text=schema_text,
             prompt_version=prompt_version,
             model=extractor_model,
+            system_prompt=system_prompt,
         )
     else:
         extractions = await map_mod.map_work(
@@ -89,6 +95,7 @@ async def run_prepass(
             prompt_version=prompt_version,
             model=extractor_model,
             concurrency=concurrency,
+            system_prompt=system_prompt,
         )
 
     # 2. Résumés hiérarchiques : réduction chapitre → arc → œuvre (invariant 3).
@@ -171,23 +178,36 @@ async def _freeze(
     """
     bible_version = await _bible_version(session, work.id)
     fields = _manifest_fields(models, settings, bible_version)
-    rows = (await session.execute(select(Run))).scalars().all()
+    prefix = f"{run_id}#"
+    rows = (
+        (await session.execute(select(Run).where(or_(Run.id == run_id, Run.id.like(f"{prefix}%")))))
+        .scalars()
+        .all()
+    )
     # Lignée du run : `run_id`, puis `run_id#n` pour les manifests suivants.
-    journal = [r for r in rows if r.id == run_id or r.id.startswith(f"{run_id}#")]
+    journal = [r for r in rows if r.id == run_id or r.id.startswith(prefix)]
     for row in journal:
         if _same_manifest(row, fields):
             return bible_version, row.id
-    entry_id = f"{run_id}#{len(journal) + 1}"
+    # Suffixe max + 1 : jamais de réutilisation d'un numéro (PK), même après un
+    # trou dans la numérotation.
+    next_n = 1
+    for row in journal:
+        suffix = row.id[len(prefix) :] if row.id.startswith(prefix) else None
+        if suffix is not None and suffix.isdigit():
+            next_n = max(next_n, int(suffix) + 1)
+    entry_id = f"{run_id}#{next_n}"
     session.add(Run(id=entry_id, finished_at=utcnow(), **fields))
     await session.flush()
     return bible_version, entry_id
 
 
 async def _bible_version(session: AsyncSession, work_id: str) -> int:
-    """Version effective de la bible : max des versions de décisions et du guide.
+    """Version effective de bible : max des versions de décisions, guide et faits.
 
     Même notion que `persist.load_bible` — la version du manifeste est celle qui
-    entre dans le `context_hash` (invariant 6).
+    entre dans le `context_hash` (invariant 6) : un fait ajouté ou révisé doit
+    la faire bouger.
     """
     max_decision = (
         await session.execute(
@@ -201,7 +221,14 @@ async def _bible_version(session: AsyncSession, work_id: str) -> int:
             select(func.max(StyleGuide.version)).where(StyleGuide.work_id == work_id)
         )
     ).scalar_one_or_none()
-    return max(int(max_decision or 0), int(max_style or 0))
+    max_fact = (
+        await session.execute(
+            select(func.max(CharacterFact.version))
+            .join(Entity, CharacterFact.entity_id == Entity.id)
+            .where(Entity.work_id == work_id)
+        )
+    ).scalar_one_or_none()
+    return max(int(max_decision or 0), int(max_style or 0), int(max_fact or 0))
 
 
 def _manifest_fields(

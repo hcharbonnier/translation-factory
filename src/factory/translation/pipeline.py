@@ -93,6 +93,21 @@ class ChapterResult:
     skipped: bool = False
 
 
+@dataclass(frozen=True)
+class _RepairRecord:
+    """Provenance d'une réparation : clé de ligne, tentative, spec, texte produit.
+
+    La clé est calculée sur le matériel **pré-réparation** de la ronde (comme la
+    clé d'appel `repair_key`, plus l'ID du segment — invariant 6) et le modèle
+    est celui de la réparation (invariant 9).
+    """
+
+    idempotency_key: str
+    attempt: int
+    model: str
+    texte: str
+
+
 @dataclass
 class TranslationResult:
     work_id: str
@@ -389,6 +404,7 @@ async def _translate_chapter(
     scene: SceneAnalysis = await scene_mod.analyze_scene(
         gateway, session, context,
         scene_prompt=scene_prompt, prompt_version=prompt_version, analyst_model=analyst_model,
+        bible_version=bible.version,
     )
 
     # C2.2 : `scene.risk_segments` arrive après l'assemblage — ses risques ne
@@ -404,10 +420,12 @@ async def _translate_chapter(
         gateway, session, context, scene,
         translate_prompt=translate_prompt, prompt_version=prompt_version,
         analyst_model=analyst_model, translator_model=translator_model,
-        reasoning_effort=translator_effort,
+        reasoning_effort=translator_effort, target_language=work.target_language,
+        bible_version=bible.version,
     )
 
-    # 3. QA déterministe + juge multi-pass, boucle de réparation (max 2 tentatives).
+    # 3. QA déterministe + juge multi-pass, boucle de réparation (max
+    # `MAX_REPAIR_ATTEMPTS` rondes de réparation).
     # C2.1 : mode renforcé sur les fenêtres à enjeu (difficulté C2.2 ou risques
     # de scène) — les passes du juge sont agrégées (majorité, médiane).
     judge_passes = (
@@ -419,7 +437,10 @@ async def _translate_chapter(
     judge_result: JudgeResult | None = None
     judge_outcome: judge_mod.JudgeOutcome | None = None
     decision = RoutingDecision.ACCEPTED
-    attempt = 1
+    repair_round = 0
+    # Segments réellement réparés : clé + spec de la **dernière ronde** qui les
+    # a touchés, calculés sur son QA pré-réparation (invariant 6 et 9).
+    repaired_rows: dict[str, _RepairRecord] = {}
     while True:
         checks = deterministic.run_deterministic_checks(
             window, translations, bible, alias_index,
@@ -428,44 +449,78 @@ async def _translate_chapter(
         judge_outcome = await judge_mod.judge_window(
             gateway, session, context, translations,
             judge_prompt=judge_prompt, prompt_version=prompt_version, judge_model=judge_model,
-            passes=judge_passes,
+            passes=judge_passes, target_language=work.target_language,
+            bible_version=bible.version,
         )
         judge_result = judge_outcome.result
         decision = routing.route(checks, judge_result)
-        if decision != RoutingDecision.REPAIR or attempt >= repair_mod.MAX_REPAIR_ATTEMPTS:
+        if decision != RoutingDecision.REPAIR or repair_round >= repair_mod.MAX_REPAIR_ATTEMPTS:
             break
+        # Réparation ciblée : segments signalés par le juge ∪ suspects des
+        # contrôles déterministes en échec (`segment_ids`) ; la fenêtre entière
+        # seulement s'il n'existe aucun signal de segment.
         window_ids = set(window.segment_ids)
-        failed_ids = sorted({i.segment_id for i in judge_result.issues if i.segment_id in window_ids})
-        if not failed_ids:
+        failed_set = {
+            i.segment_id for i in judge_result.issues if i.segment_id in window_ids
+        } | {
+            sid for c in checks if not c.passed for sid in c.segment_ids if sid in window_ids
+        }
+        if failed_set:
+            failed_ids = sorted(failed_set)
+        else:
             failed_ids = window.segment_ids  # défaut déterministe global → réparer la fenêtre
-        attempt += 1
+            failed_set = set(failed_ids)
+        repair_round += 1
         result.repair_attempts += 1
         repaired = await repair_mod.repair_window(
             gateway, session, context, window, failed_ids, translations, judge_result.issues, checks,
             repair_prompt=repair_prompt, prompt_version=prompt_version,
-            translator_model=repair_model, attempt=attempt, reasoning_effort=repair_effort,
+            translator_model=repair_model, attempt=repair_round,
+            reasoning_effort=repair_effort, target_language=work.target_language,
+            bible_version=bible.version,
         )
-        translations = {**translations, **repaired}
+        for seg_id, texte in repaired.items():
+            if seg_id not in failed_set:
+                continue  # la réparation ne touche que les segments signalés
+            repaired_rows[seg_id] = _RepairRecord(
+                idempotency_key=repair_mod.repair_row_key(
+                    context, failed_ids, judge_result.issues, checks, repair_round, repair_model, seg_id
+                ),
+                attempt=repair_round,
+                model=repair_model,
+                texte=texte,
+            )
+        translations = {
+            **translations,
+            **{seg_id: rec.texte for seg_id, rec in repaired_rows.items()},
+        }
 
     # 4. Finalisation : statut accepté / flaggé, persistance des traductions + QA.
+    # Invariant 9 : chaque ligne porte le spec qui l'a réellement produite — les
+    # segments jamais réparés gardent leur ligne initiale (`translation_row_key`,
+    # modèle traducteur, tentative 1, écrite si absente) ; les segments réparés
+    # sont persistés sous la clé de la ronde qui a produit leur texte final
+    # (modèle de réparation, tentative de la ronde).
     final_status = "accepted" if decision == RoutingDecision.ACCEPTED else "flagged"
     final_score = routing.score(judge_result)
     final_row_id = 0
     for seg_id in window.segment_ids:
-        texte = translations.get(seg_id, "")
-        if attempt == 1:
+        record = repaired_rows.get(seg_id)
+        if record is None:
             row_key = translator_mod.translation_row_key(context, analyst_model, translator_model, seg_id)
             row_model = translator_model
+            row_attempt = 1
+            row_texte = translations.get(seg_id, "")
         else:
-            row_key = repair_mod.repair_row_key(
-                context, failed_ids, judge_result.issues, checks, attempt, repair_model, seg_id
-            )
-            row_model = repair_model
+            row_key = record.idempotency_key
+            row_model = record.model
+            row_attempt = record.attempt
+            row_texte = record.texte
         row = await _persist_translation(
             session,
             segment_id=seg_id,
-            attempt=attempt,
-            texte=texte,
+            attempt=row_attempt,
+            texte=row_texte,
             context_hash=context.context_hash,
             idempotency_key=row_key,
             model=row_model,

@@ -109,8 +109,15 @@ class CouncilDecision(BaseModel):
 
 
 class TypeResolution(BaseModel):
-    """Résolution d'un conflit de type sur une même forme (rôle `analyst`)."""
+    """Résolution d'un conflit de type sur une même forme (rôle `analyst`).
 
+    `same_entity` : les surfaces en conflit désignent-elles la même entité ?
+    Un groupe compact à types conflictuels n'est fusionné que si `same_entity`
+    (validé par le LLM) — sinon il est scindé par type. Défaut `True` : un
+    verdict de type seul (ancien format) reste une fusion.
+    """
+
+    same_entity: bool = True
     type: EntityType
     reason: str | None = None
 

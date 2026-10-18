@@ -109,3 +109,32 @@ async def test_freeze_uses_computed_bible_version(session: AsyncSession) -> None
     assert version == 3
     runs = (await session.execute(select(Run))).scalars().all()
     assert runs[0].bible_version == 3
+
+
+async def test_freeze_entry_id_never_reuses_suffix(session: AsyncSession) -> None:
+    """La numérotation reprend au suffixe max + 1 (jamais de collision PK après un trou)."""
+    session.add(Run(id="prepass-w1#1"))
+    session.add(Run(id="prepass-w1#4"))
+    await session.flush()
+    work = Work(id="w1", title="T")
+    _version, entry_id = await _freeze(session, work, _settings(), default_models(), "prepass-w1")
+    await session.commit()
+    assert entry_id == "prepass-w1#5"
+
+
+async def test_bible_version_includes_fact_versions(session: AsyncSession) -> None:
+    """Un fait enrichi fait bouger la version de bible (invalidation, invariant 6)."""
+    from factory.db.orm import CharacterFact
+
+    session.add(Entity(id="w1.e1", work_id="w1", type="character", canonical_form="甲"))
+    session.add(
+        TermDecision(
+            entity_id="w1.e1", target_form="Jia", strategie="s", justification="j", version=1
+        )
+    )
+    session.add(CharacterFact(entity_id="w1.e1", fact="a", revealed_at_chapter=1, version=1))
+    await session.flush()
+    assert await _bible_version(session, "w1") == 1
+    session.add(CharacterFact(entity_id="w1.e1", fact="b", revealed_at_chapter=2, version=2))
+    await session.flush()
+    assert await _bible_version(session, "w1") == 2

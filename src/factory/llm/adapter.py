@@ -35,17 +35,41 @@ def message_content(message: dict[str, Any]) -> str:
     """Contenu exploitable d'un message assistant, voies sync et batch confondues.
 
     Sortie structurée par function calling : l'instance valide revient dans
-    `tool_calls[0].function.arguments` (dict ou chaîne) ; sinon `content`, avec le
-    repli modèles de raisonnement de `normalize_message`. Un seul extracteur partagé
-    : les deux voies d'appel ne peuvent pas diverger (invariant 9).
+    `tool_calls[*].function.arguments` (dict ou chaîne). Un tool call malformé
+    (`"function": null`, `arguments` absent ou non exploitable, entrée non objet —
+    réponses tronquées) ne lève jamais d'exception : il est ignoré et l'extraction
+    retombe sur les tool calls suivants puis sur `content`/`reasoning`
+    (`normalize_message`) ; sans rien d'exploitable, chaîne vide — l'appelant
+    normalise la réponse vide en erreur journalisée et retentée. Un seul
+    extracteur partagé : les deux voies d'appel ne peuvent pas diverger (invariant 9).
     """
     tool_calls = message.get("tool_calls") or []
-    if tool_calls:
-        args = tool_calls[0].get("function", {}).get("arguments")
-        if isinstance(args, dict):
-            args = json.dumps(args, ensure_ascii=False)
-        return args or ""
+    if isinstance(tool_calls, list):
+        for call in tool_calls:
+            args = _tool_arguments(call)
+            if args:
+                return args
     return normalize_message(message)
+
+
+def _tool_arguments(call: Any) -> str | None:
+    """Arguments JSON d'un tool call ; `None` si l'entrée est malformée ou vide.
+
+    Tolère `"function": null`, un `function` sans `arguments`, un `arguments`
+    non exploitable ou un `call` qui n'est pas un objet JSON — dégradation sûre,
+    jamais d'exception (les appels échoués doivent rester journalisables).
+    """
+    if not isinstance(call, dict):
+        return None
+    function = call.get("function")
+    if not isinstance(function, dict):
+        return None
+    args = function.get("arguments")
+    if isinstance(args, dict):
+        return json.dumps(args, ensure_ascii=False)
+    if isinstance(args, str) and args.strip():
+        return args
+    return None
 
 
 def extract_json(text: str) -> Any:

@@ -8,16 +8,29 @@ from pathlib import Path
 import pytest
 
 from factory.evaluation import calibration
-from factory.models.qa import JudgeResult, QaCategory, QaIssue, QaSeverity, RoutingDecision
+from factory.models.qa import (
+    DeterministicCheck,
+    JudgeResult,
+    QaCategory,
+    QaIssue,
+    QaSeverity,
+    RoutingDecision,
+)
 
 
 def _annot(
-    index: int, human: RoutingDecision, confidence: float, *, issues: list[QaIssue] | None = None
+    index: int,
+    human: RoutingDecision,
+    confidence: float,
+    *,
+    issues: list[QaIssue] | None = None,
+    checks: tuple[DeterministicCheck, ...] = (),
 ) -> calibration.AnnotatedSegment:
     return calibration.AnnotatedSegment(
         segment_id=f"w1.c0001.p{index:05d}",
         human=human,
         judge=JudgeResult(issues=issues or [], confidence=confidence),
+        deterministic=checks,
     )
 
 
@@ -52,6 +65,19 @@ def test_kappa_hand_computed() -> None:
     assert report.accuracy == pytest.approx(20 / 30)
     assert report.kappa == pytest.approx(0.0)
     assert report.confusion["accepted"]["flagged"] == 10
+
+
+def test_kappa_undefined_single_class() -> None:
+    """Classe unique des deux côtés : kappa **indéfini** (None), jamais « parfait »."""
+    data = _clean(30, RoutingDecision.ACCEPTED, 0.9)
+    report = calibration.agreement(data, 0.5)
+    assert report.accuracy == 1.0
+    assert report.kappa is None
+    text = calibration.format_report(report, 0.5)
+    assert "kappa de Cohen : indéfini" in text
+    threshold, swept = calibration.suggest_confidence_threshold(data)
+    assert threshold == pytest.approx(0.6), "départagé par la proximité du seuil opérationnel"
+    assert swept.kappa is None
 
 
 def test_suggest_confidence_threshold_maximizes_agreement() -> None:
@@ -89,7 +115,38 @@ def test_suggest_threshold_with_major_issues_is_stable() -> None:
         data.append(_annot(i, human, 0.9, issues=issues))
     threshold, report = calibration.suggest_confidence_threshold(data)
     assert report.accuracy == 1.0 and report.kappa == 1.0
-    assert threshold <= 0.9, "les issues majoritaires ne dépendent pas du seuil"
+    assert threshold == pytest.approx(0.6), (
+        "les issues majoritaires ne dépendent pas du seuil : "
+        "tie-break exact sur le seuil opérationnel (0.6)"
+    )
+
+
+def test_machine_respects_deterministic_failures() -> None:
+    """Un échec déterministe calibre en `repair` côté machine, quel que soit le juge.
+
+    La calibration passe par `routing.route` **avec** les checks du segment :
+    la règle opérationnelle renvoie `repair` sur tout échec déterministe avant
+    même de consulter le juge.
+    """
+    failing = (
+        DeterministicCheck(name="names", passed=False, details="terme absent"),
+    )
+    data = [
+        _annot(i, RoutingDecision.REPAIR, 0.9, checks=failing) for i in range(15)
+    ] + _clean(15, RoutingDecision.ACCEPTED, 0.9)
+    for threshold in (0.0, 0.5, 0.9):
+        report = calibration.agreement(data, threshold)
+        assert report.accuracy == 1.0
+        assert report.confusion["repair"]["repair"] == 15
+        assert report.confusion["accepted"]["accepted"] == 15
+    threshold, swept = calibration.suggest_confidence_threshold(data)
+    assert swept.accuracy == 1.0
+    assert threshold == pytest.approx(0.6), "les échecs déterministes ne dépendent pas du seuil"
+    # Contrôle : sans checks, la seule règle du juge ne produit pas `repair`.
+    control = [
+        _annot(i, RoutingDecision.REPAIR, 0.9) for i in range(15)
+    ] + _clean(15, RoutingDecision.ACCEPTED, 0.9)
+    assert calibration.agreement(control, 0.5).accuracy == 0.5
 
 
 def test_load_annotations_jsonl(tmp_path: Path) -> None:
@@ -125,6 +182,37 @@ def test_load_annotations_jsonl(tmp_path: Path) -> None:
     assert data[0].human == RoutingDecision.ACCEPTED
     assert data[1].judge.issues[0].category == QaCategory.TERMINOLOGY
     assert data[1].judge.issues[0].severity == QaSeverity.MAJOR
+    assert data[0].deterministic == (), "`checks` absent → aucun contrôle déterministe"
+
+
+def test_load_annotations_parses_deterministic_checks(tmp_path: Path) -> None:
+    """Schéma JSONL étendu : `checks` porte les contrôles déterministes du segment."""
+    path = tmp_path / "ann.jsonl"
+    lines = [
+        json.dumps(
+            {
+                "segment_id": "w1.c0001.p00001",
+                "human": "repair",
+                "confidence": 0.9,
+                "issues": [],
+                "checks": [{"name": "names", "passed": False, "details": "terme absent"}],
+            }
+        ),
+        json.dumps(
+            {
+                "segment_id": "w1.c0001.p00002",
+                "human": "accepted",
+                "confidence": 0.9,
+                "issues": [],
+                "checks": [{"name": "alignment", "passed": True}],
+            }
+        ),
+    ]
+    path.write_text("\n".join(lines), encoding="utf-8")
+    data = calibration.load_annotations(path)
+    assert data[0].deterministic[0].name == "names"
+    assert data[0].deterministic[0].passed is False
+    assert data[1].deterministic == (DeterministicCheck(name="alignment", passed=True),)
 
 
 def test_load_annotations_rejects_bad_lines(tmp_path: Path) -> None:

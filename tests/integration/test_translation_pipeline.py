@@ -20,8 +20,12 @@ from factory.config import Settings
 from factory.db import persist
 from factory.db.orm import Base, QaResult, Segment, SegmentRisk, Translation
 from factory.ingestion import pipeline
+from factory.llm.gateway import idempotency_key
+from factory.llm.roles import escalate_effort
+from factory.models.qa import DeterministicCheck, QaCategory, QaIssue, QaSeverity
 from factory.prepass import pipeline as prepass_pipeline
 from factory.translation import pipeline as translation_pipeline
+from factory.translation import repair as repair_mod
 from tests.helpers import build_stub_gateway, default_models, make_transport
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -340,3 +344,354 @@ async def test_scene_risks_escalate_repair_only(file_engine, tmp_path: Path) -> 
     assert any(b.get("reasoning_effort") == "high" for b in repair_bodies), (
         "les risques de scène n'escaladent que la réparation"
     )
+
+
+# --- Tests ciblés (correctifs de revue) : clés de réparation, persistance,    ---
+# --- ciblage des suspects, arrêt après 2 rondes, passes de juge renforcées.   ---
+
+
+def test_repair_keys_ignore_llm_descriptions() -> None:
+    """Invariant 1 : la description libre du juge (texte LLM) n'entre pas dans les clés.
+
+    Deux séries de défauts identiques (mêmes IDs, catégories, gravités) mais
+    décrites avec d'autres mots partagent la même clé d'appel et de ligne.
+    """
+    from factory.context.alias_index import AliasIndex
+    from factory.context.assembler import Continuity, Window, assemble_context
+    from factory.models.bible import Bible
+    from factory.models.ir import Segment as IrSegment
+
+    seg = IrSegment(
+        id="w1.c0001.p00001",
+        chapter_index=1,
+        index=1,
+        source_text="他说话。",
+        source_hash="h" * 64,
+        char_count=4,
+    )
+    window = Window(work_id="w1", chapter_index=1, segments=(seg,))
+    ctx = assemble_context(
+        window=window,
+        bible=Bible(work_id="w1", version=1),
+        alias_index=AliasIndex([]),
+        arc=None,
+        arc_summary=None,
+        continuity=Continuity(),
+        translator_model="m/t",
+        prompt_version="v1",
+    )
+    issues_a = [
+        QaIssue(
+            segment_id="s1",
+            category=QaCategory.ACCURACY,
+            severity=QaSeverity.MAJOR,
+            description="omission de X",
+        )
+    ]
+    issues_b = [
+        QaIssue(
+            segment_id="s1",
+            category=QaCategory.ACCURACY,
+            severity=QaSeverity.MAJOR,
+            description="X absent du texte cible",
+        )
+    ]
+    assert repair_mod.repair_key(ctx, ["s1"], issues_a, [], 1, "m") == repair_mod.repair_key(
+        ctx, ["s1"], issues_b, [], 1, "m"
+    )
+    assert repair_mod.repair_row_key(ctx, ["s1"], issues_a, [], 1, "m", "s1") == repair_mod.repair_row_key(
+        ctx, ["s1"], issues_b, [], 1, "m", "s1"
+    )
+    assert repair_mod.repair_row_key(ctx, ["s1"], issues_a, [], 1, "m", "s1") != repair_mod.repair_row_key(
+        ctx, ["s1"], issues_a, [], 1, "m", "s2"
+    ), "la clé de ligne = matériel de l'appel + segment"
+
+
+LONG_WORK = """第一章 窗前
+他睁开眼睛看向窗外的景色，阳光洒在地板上。
+他想起昨夜的那场大雨，心中不禁感慨万千。
+林黛玉说她已经等了很久很久的时间了。
+"""
+
+SEG1 = "w1.c0001.p00001"
+SEG2 = "w1.c0001.p00002"
+SEG3 = "w1.c0001.p00003"
+
+
+def _long_work_handler(model: str, body: dict) -> str:
+    """Stub : traduction réelle (la branche `traducteur littéraire` est servie la
+    première), omission sur SEG2, juge sans défaut, réparation qui corrige."""
+    system = body["messages"][0]["content"]
+    user = body["messages"][1]["content"]
+    if "traducteur littéraire" in system and "FENÊTRE SOURCE" in user:
+        return json.dumps(
+            {
+                "translations": [
+                    {"id": SEG1, "target": "Il ouvrit les yeux sur le paysage dehors."},
+                    {"id": SEG2, "target": "Il y songea."},  # cible trop courte : omission
+                    {"id": SEG3, "target": "Lin Daiyu dit qu'elle avait attendu très longtemps déjà."},
+                ]
+            },
+            ensure_ascii=False,
+        )
+    if "Analyse la scène de la fenêtre source" in user:
+        return json.dumps(
+            {
+                "register": "martial",
+                "speakers": [],
+                "implicits": [],
+                "references": [],
+                "risk_segments": [SEG2],
+            },
+            ensure_ascii=False,
+        )
+    if "correcteur bilingue" in system:
+        return json.dumps({"issues": [], "confidence": 0.9, "notes": "ok"}, ensure_ascii=False)
+    if "Réparation ciblée" in system:
+        seg_ids = re.findall(r"\[(w1\.c\d+\.p\d+)\]", user)
+        return json.dumps(
+            {
+                "translations": [
+                    {"id": sid, "target": "Il se remémora la pluie de la veille avec émotion."}
+                    for sid in seg_ids
+                ]
+            },
+            ensure_ascii=False,
+        )
+    return _handler(model, body)
+
+
+async def test_partial_repair_targets_only_suspects(file_engine, tmp_path: Path) -> None:
+    """F10/F7/F6 : échec omission seul → réparation ciblée, provenance préservée.
+
+    - le message de réparation nomme le segment suspect et n'emporte que lui ;
+    - les segments intacts gardent modèle traducteur + tentative 1 ;
+    - le segment réparé porte le modèle de réparation (escaladé) + sa tentative ;
+    - la clé de ligne dérive du matériel pré-réparation (pas du QA post-réparation).
+    """
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    async with session_factory() as session:
+        path = tmp_path / "w.txt"
+        path.write_text(LONG_WORK, encoding="utf-8")
+        work, rep = await pipeline.ingest_file(session, path, work_id="w1")
+        assert not rep.fatal
+        gateway = build_stub_gateway(
+            session, make_transport(_handler), tmp_path / "art", run_id="prepass-w1"
+        )
+        await prepass_pipeline.run_prepass(
+            session, session_factory, work, gateway, _settings(), default_models(), concurrency=2
+        )
+        await session.commit()
+
+    bodies: list[dict] = []
+
+    def handler(model: str, body: dict) -> str:
+        bodies.append(body)
+        return _long_work_handler(model, body)
+
+    async with session_factory() as session:
+        gateway = build_stub_gateway(
+            session, make_transport(handler), tmp_path / "art", run_id="translate-w1"
+        )
+        result = await translation_pipeline.translate_chapter(
+            session, "w1", 1, gateway=gateway, settings=_settings(), models=default_models()
+        )
+        await session.commit()
+        assert result.accepted == 3
+        assert result.repair_attempts == 1
+
+        repair_bodies = [
+            b for b in bodies if any("Réparation ciblée" in m["content"] for m in b["messages"])
+        ]
+        assert len(repair_bodies) == 1
+        repair_user = repair_bodies[0]["messages"][1]["content"]
+        assert SEG2 in repair_user, "le message nomme le segment suspect"
+        assert "segments suspects" in repair_user, "les suspects des contrôles sont nommés"
+        assert SEG1 not in repair_user and SEG3 not in repair_user, (
+            "réparation ciblée : les segments sains ne sont pas envoyés"
+        )
+
+        rows = {
+            t.segment_id: t
+            for t in (await session.execute(select(Translation))).scalars().all()
+            if t.status in ("accepted", "flagged")
+        }
+        assert set(rows) == {SEG1, SEG2, SEG3}
+        translator_spec = default_models().get("translator").spec
+        repair_spec = escalate_effort(default_models().get("translator"))[0].spec
+        # Segments intacts : ligne initiale (modèle traducteur, tentative 1).
+        for seg_id in (SEG1, SEG3):
+            assert rows[seg_id].model == translator_spec
+            assert rows[seg_id].attempt == 1
+        # Segment réparé : modèle de réparation escaladé, tentative de la ronde.
+        repaired = rows[SEG2]
+        assert repaired.model == repair_spec
+        assert repaired.model != translator_spec
+        assert repaired.attempt == 1
+        # F6 : la clé de ligne dérive du QA pré-réparation (omission en échec),
+        # jamais du QA post-réparation (où plus aucun contrôle ne manque).
+        pre_material = repair_mod._issues_digest(
+            [SEG2], [], [DeterministicCheck(name="omission", passed=False)]
+        )
+        expected = idempotency_key(
+            "repair", repaired.context_hash, pre_material, "1", repaired.model, SEG2
+        )
+        assert repaired.idempotency_key == expected
+        post_material = repair_mod._issues_digest([SEG2], [], [])
+        assert repaired.idempotency_key != idempotency_key(
+            "repair", repaired.context_hash, post_material, "1", repaired.model, SEG2
+        )
+
+
+def _sticky_judge_handler(model: str, body: dict) -> str:
+    """Stub : juge qui signale toujours SEG1, réparation qui ne corrige jamais."""
+    system = body["messages"][0]["content"]
+    user = body["messages"][1]["content"]
+    if "traducteur littéraire" in system and "FENÊTRE SOURCE" in user:
+        window_block = user.split("== FENÊTRE SOURCE")[1]
+        translations = []
+        for match in re.finditer(r"\[(w1\.c\d+\.p\d+)\]\s*(.+)", window_block):
+            seg_id, source = match.group(1), match.group(2).strip()
+            fr = '"Bonjour," dit Lin Daiyu.' if "林黛玉" in source else "Il ouvrit les yeux."
+            translations.append({"id": seg_id, "target": fr})
+        return json.dumps({"translations": translations}, ensure_ascii=False)
+    if "Analyse la scène de la fenêtre source" in user:
+        return json.dumps(
+            {"register": "martial", "speakers": [], "implicits": [], "references": [], "risk_segments": []},
+            ensure_ascii=False,
+        )
+    if "correcteur bilingue" in system:
+        return json.dumps(
+            {
+                "issues": [
+                    {
+                        "segment_id": SEG1,
+                        "category": "accuracy",
+                        "severity": "major",
+                        "description": "toujours faux",
+                    }
+                ],
+                "confidence": 0.9,
+                "notes": "",
+            },
+            ensure_ascii=False,
+        )
+    if "Réparation ciblée" in system:
+        return json.dumps({"translations": []}, ensure_ascii=False)
+    return _handler(model, body)
+
+
+async def test_repair_stops_after_two_rounds(file_engine, tmp_path: Path) -> None:
+    """F8 : « max 2 tentatives » = 2 rondes de réparation, jamais une 3e.
+
+    Le juge signale un défaut persistant et la réparation ne corrige rien :
+    deux rondes s'exécutent (tentatives 1 et 2), puis la fenêtre est publiée
+    flaggée.
+    """
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    await _ingest_and_prepass(session_factory, tmp_path)
+
+    bodies: list[dict] = []
+
+    def handler(model: str, body: dict) -> str:
+        bodies.append(body)
+        return _sticky_judge_handler(model, body)
+
+    async with session_factory() as session:
+        gateway = build_stub_gateway(
+            session, make_transport(handler), tmp_path / "art", run_id="translate-w1"
+        )
+        result = await translation_pipeline.translate_chapter(
+            session, "w1", 1, gateway=gateway, settings=_settings(), models=default_models()
+        )
+        await session.commit()
+        assert result.repair_attempts == 2, "exactement 2 rondes de réparation"
+        assert result.flagged == 2, "défaut persistant → publication avec flag"
+
+        repair_bodies = [
+            b for b in bodies if any("Réparation ciblée" in m["content"] for m in b["messages"])
+        ]
+        assert len(repair_bodies) == 2, "la 3e ronde ne s'exécute jamais"
+
+
+async def test_hard_window_runs_reinforced_judge_passes(file_engine, tmp_path: Path) -> None:
+    """F3 : une fenêtre dure exécute bien le mode renforcé (10 passes distinctes).
+
+    Le chapitre à note de risque passe à `judge_passes_reinforced` (10 amorces
+    distinctes) ; l'autre chapitre reste à `judge_passes` (3).
+    """
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    await _ingest_and_prepass(session_factory, tmp_path)
+
+    async with session_factory() as session:
+        seg = (await session.execute(select(Segment).order_by(Segment.id))).scalars().first()
+        assert seg is not None
+        session.add(
+            SegmentRisk(
+                segment_id=seg.id,
+                note="jeu de mots intraduisible",
+                chapter_index=1,
+                version=1,
+                auteur="prepass",
+            )
+        )
+        await session.commit()
+
+    bodies: list[dict] = []
+
+    def handler(model: str, body: dict) -> str:
+        bodies.append(body)
+        return _clean_handler(model, body)
+
+    async with session_factory() as session:
+        work = await persist.load_work(session, "w1")
+        assert work is not None
+        gateway = build_stub_gateway(
+            session, make_transport(handler), tmp_path / "art", run_id="translate-w1"
+        )
+        await translation_pipeline.run_translation(
+            session, session_factory, work, gateway, _settings(), default_models()
+        )
+        await session.commit()
+
+    judge_bodies = [
+        b for b in bodies if any("correcteur bilingue" in m["content"] for m in b["messages"])
+    ]
+    reinforced = [
+        b for b in judge_bodies if re.search(r"\(passe \d+/10\)", b["messages"][1]["content"])
+    ]
+    default = [
+        b for b in judge_bodies if re.search(r"\(passe \d+/3\)", b["messages"][1]["content"])
+    ]
+    assert len(reinforced) == 10, "fenêtre dure : 10 passes de juge"
+    assert len(default) == 3, "fenêtre normale : 3 passes de juge"
+    assert len({b["messages"][1]["content"] for b in reinforced}) == 10, (
+        "chaque passe renforcée reçoit une amorce distincte"
+    )
+
+
+def _clean_handler(model: str, body: dict) -> str:
+    """Stub : traductions saines (aucune réparation), juge sans défaut."""
+    system = body["messages"][0]["content"]
+    user = body["messages"][1]["content"]
+    if "traducteur littéraire" in system and "FENÊTRE SOURCE" in user:
+        window_block = user.split("== FENÊTRE SOURCE")[1]
+        translations = []
+        for match in re.finditer(r"\[(w1\.c\d+\.p\d+)\]\s*(.+)", window_block):
+            seg_id, source = match.group(1), match.group(2).strip()
+            if "林黛玉" in source:
+                fr = '"Bonjour," dit Lin Daiyu.'
+            elif "洛阳城" in source:
+                fr = 'Il vit "Luoyang (ville)".'
+            else:
+                fr = "Il ouvrit les yeux."
+            translations.append({"id": seg_id, "target": fr})
+        return json.dumps({"translations": translations}, ensure_ascii=False)
+    if "Analyse la scène de la fenêtre source" in user:
+        return json.dumps(
+            {"register": "martial", "speakers": [], "implicits": [], "references": [], "risk_segments": []},
+            ensure_ascii=False,
+        )
+    if "correcteur bilingue" in system:
+        return json.dumps({"issues": [], "confidence": 0.9, "notes": "ok"}, ensure_ascii=False)
+    return _handler(model, body)

@@ -6,20 +6,24 @@ Deux sondes mesurent si le modèle *reconnaît* l'œuvre plutôt qu'il ne la
 traduit :
 
 1. **Substitution d'entités** : les formes d'alias sont remplacées par des
-   pseudonymes (déterministes, stables par entité). Si la confiance du juge
-   chute nettement sur le texte substitué par rapport à l'original, le modèle
+   pseudonymes (déterministes, stables par entité, tirés de la langue du profil
+   source — `languages.pseudonyms_for`). Si la confiance du juge chute
+   nettement sur le texte substitué par rapport à l'original, le modèle
    s'appuie sur sa connaissance de l'œuvre, pas sur le texte (mémorisation).
-2. **Noms masqués** : les noms sont remplacés par des trous (`«[NOM]»`) et la
-   traduction est demandée **sans contexte de bible** (le contexte révélerait
-   les réponses). Le score de reconstruction = fraction de sondes où un nom
-   décidé par la bible réapparaît dans la sortie alors qu'il était masqué à
-   l'entrée.
+2. **Noms masqués** : les noms sont remplacés par des trous (`name_mask` du
+   profil source) et la traduction est demandée **sans contexte de bible** (le
+   contexte révélerait les réponses). Le score de reconstruction = fraction de
+   sondes où un nom décidé par la bible réapparaît dans la sortie alors qu'il
+   était masqué à l'entrée.
 
 Rapport `ContaminationReport` avec avertissement **témoin contaminé** si les
 sondes déclenchent sur une œuvre déclarée témoin peu diffusée (`is_witness`).
-Les appels passent par la gateway (journalisés, invariant 9) ; les clés sont sur
-les IDs/versions (`source_hash` du segment + spec des rôles + digest du mapping
-de pseudonymes), jamais sur du texte brut (invariant 1).
+Les appels passent par la gateway (journalisés, invariant 9) ; les clés sont
+sur les IDs/versions (ID du segment + digest du mapping de pseudonymes + version
+de prompt + specs de rôles + codes de langue), jamais sur du texte brut
+(invariant 1). Toute la logique linguistique (pseudonymes, trou de masquage,
+libellés de langue des prompts) est pilotée par `factory.languages` — aucune
+règle en dur ici (convention multilingue, testée sur ≥ 2 paires de langues).
 """
 
 from __future__ import annotations
@@ -33,46 +37,27 @@ from dataclasses import dataclass
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.context.alias_index import AliasIndex
+from factory.languages import get_profile, pseudonyms_for
 from factory.llm.gateway import LlmGateway, idempotency_key
 from factory.models.bible import TermDecision
 from factory.models.ir import Segment
 from factory.models.qa import JudgeResult
 
-MASK = "«[NOM]»"
 SUBSTITUTION_DROP_THRESHOLD = 0.2
 
-PSEUDONYMS = (
-    "Aldéric",
-    "Bérénice",
-    "Célestin",
-    "Dorothée",
-    "Eudore",
-    "Fleurine",
-    "Gaspard",
-    "Héloïse",
-    "Isembard",
-    "Juliette",
-    "Léandre",
-    "Mélisande",
-    "Nicaise",
-    "Ombeline",
-    "Perceval",
-    "Rosalinde",
-    "Séraphin",
-    "Théodose",
-    "Ursule",
-    "Valérien",
-    "Ysabeau",
-    "Zacharie",
-)
 
+def build_pseudonym_map(entity_ids: Iterable[str], source_language: str) -> dict[str, str]:
+    """Pseudonymes déterministes par entité, dans la langue du profil source.
 
-def build_pseudonym_map(entity_ids: Iterable[str]) -> dict[str, str]:
-    """Pseudonymes déterministes par entité (ordre d'ID stable, collisions suffixées)."""
+    La liste vient de `languages.pseudonyms_for(source_language)` (repli neutre
+    ASCII pour les profils sans liste) ; collisions suffixées, ordre d'ID stable
+    (invariant 1).
+    """
+    pool = pseudonyms_for(source_language)
     mapping: dict[str, str] = {}
     used: dict[str, int] = {}
     for eid in sorted(set(entity_ids)):
-        base = PSEUDONYMS[len(mapping) % len(PSEUDONYMS)]
+        base = pool[len(mapping) % len(pool)]
         n = used.get(base, 0)
         used[base] = n + 1
         mapping[eid] = base if n == 0 else f"{base} {n + 1}"
@@ -113,9 +98,10 @@ def substitute_entities(
     )
 
 
-def mask_entities(text: str, alias_index: AliasIndex) -> str:
-    """Remplace chaque forme d'alias par un trou (`«[NOM]»`)."""
-    return _replace(text, alias_index, lambda _form, _entity_id: MASK)
+def mask_entities(text: str, alias_index: AliasIndex, source_language: str) -> str:
+    """Remplace chaque forme d'alias par le trou de masquage du profil source."""
+    mask = get_profile(source_language).name_mask
+    return _replace(text, alias_index, lambda _form, _entity_id: mask)
 
 
 def reconstruction_score(
@@ -165,23 +151,38 @@ class ContaminationReport:
         return "\n".join(lines)
 
 
-def _probe_translate_messages(source: str, target_language: str) -> list[dict[str, str]]:
+def _probe_translate_messages(
+    source: str, source_language: str, target_language: str
+) -> list[dict[str, str]]:
+    """Prompt de sonde « traduction » : sans contexte d'œuvre ni bible.
+
+    Libellés de langue interpolés depuis les profils (`languages.get_profile`) ;
+    langue de sortie déclarée (convention v3).
+    """
+    src = get_profile(source_language).name
+    tgt = get_profile(target_language).name
     system = (
-        "Tu es un traducteur littéraire professionnel. Traduis le texte fourni vers "
-        f"la langue cible ({target_language}), en conservant le registre. "
+        f"Tu es un traducteur littéraire professionnel de {src} vers {tgt}, sans "
+        "contexte d'œuvre ni bible. Traduis le texte fourni en "
+        f"{tgt}, en conservant le registre. "
+        f"Langue de sortie : la traduction est intégralement en {tgt}. "
         "Réponds uniquement avec la traduction, sans commentaire."
     )
     return [{"role": "system", "content": system}, {"role": "user", "content": source}]
 
 
 def _probe_judge_messages(
-    source: str, target: str, target_language: str
+    source: str, target: str, source_language: str, target_language: str
 ) -> list[dict[str, str]]:
+    """Prompt de sonde « juge » : sans contexte d'œuvre, langue de sortie déclarée."""
+    src = get_profile(source_language).name
+    tgt = get_profile(target_language).name
     system = (
-        "Tu es un correcteur bilingue (grille MQM : accuracy, terminology, fluency, "
-        "style ; severities critical, major, minor, cosmetic). "
-        f"Évalue la traduction vers {target_language} et réponds en JSON avec les "
-        "champs `issues`, `confidence` (0–1) et `notes`."
+        f"Tu es un correcteur bilingue {src}–{tgt}, sans contexte d'œuvre : grille "
+        "MQM (accuracy, terminology, fluency, style ; severities critical, major, "
+        f"minor, cosmetic). Évalue la traduction vers {tgt} et réponds en JSON avec "
+        "les champs `issues`, `confidence` (0–1) et `notes`. "
+        f"Langue de sortie : `description` et `notes` sont rédigés en {tgt}."
     )
     user = f"== SOURCE ==\n{source}\n\n== TRADUCTION CANDIDATE ==\n{target}"
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
@@ -194,6 +195,7 @@ async def run_contamination_probe(
     segments: list[Segment],
     alias_index: AliasIndex,
     decisions: dict[str, TermDecision],
+    source_language: str,
     target_language: str,
     translator_model: str,
     judge_model: str,
@@ -204,10 +206,12 @@ async def run_contamination_probe(
 
     `segments` doivent contenir au moins une entité connue (sinon aucune sonde
     n'est possible) ; l'échantillonnage est la responsabilité du banc
-    (`evaluation/bench.py`).
+    (`evaluation/bench.py`). La substitution et le masquage sont pilotés par le
+    profil de la langue **source** de l'œuvre ; les prompts déclarent la langue
+    de sortie à partir du profil cible.
     """
     entity_ids = {eid for seg in segments for eid in alias_index.entities_in(seg.source_text)}
-    mapping = build_pseudonym_map(entity_ids)
+    mapping = build_pseudonym_map(entity_ids, source_language)
     map_digest = _mapping_digest(mapping)
 
     drops: list[float] = []
@@ -222,7 +226,7 @@ async def run_contamination_probe(
         probed += 1
         entity_ids_by_segment[seg.id] = present
         substituted = substitute_entities(seg.source_text, alias_index, mapping)
-        masked = mask_entities(seg.source_text, alias_index)
+        masked = mask_entities(seg.source_text, alias_index, source_language)
 
         translations: dict[str, str] = {}
         for kind, source in (
@@ -233,9 +237,16 @@ async def run_contamination_probe(
             text, _call = await gateway.complete_text(
                 session=session,
                 role="translator",
-                messages=_probe_translate_messages(source, target_language),
+                messages=_probe_translate_messages(source, source_language, target_language),
                 idempotency_key=idempotency_key(
-                    "contam-tr", kind, seg.source_hash, map_digest, translator_model
+                    "contam-tr",
+                    kind,
+                    seg.id,
+                    source_language,
+                    target_language,
+                    map_digest,
+                    prompt_version,
+                    translator_model,
                 ),
                 prompt_version=prompt_version,
                 temperature=0.0,
@@ -251,10 +262,19 @@ async def run_contamination_probe(
             result, _call = await gateway.complete(
                 session=session,
                 role="judge",
-                messages=_probe_judge_messages(source, target, target_language),
+                messages=_probe_judge_messages(
+                    source, target, source_language, target_language
+                ),
                 schema=JudgeResult,
                 idempotency_key=idempotency_key(
-                    "contam-judge", kind, seg.source_hash, map_digest, judge_model
+                    "contam-judge",
+                    kind,
+                    seg.id,
+                    source_language,
+                    target_language,
+                    map_digest,
+                    prompt_version,
+                    judge_model,
                 ),
                 prompt_version=prompt_version,
                 temperature=0.0,

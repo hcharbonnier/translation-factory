@@ -195,3 +195,105 @@ async def test_judge_window_rejects_zero_passes(session: AsyncSession, tmp_path:
             judge_model="m/judge",
             passes=0,
         )
+
+
+def test_aggregate_one_vote_per_key_per_pass() -> None:
+    """Une passe = un vote par clé : les doublons d'une même passe ne pèsent rien.
+
+    3 passes, une seule signe (la même issue en double) → 1 vote < majorité
+    stricte (1.5) → l'issue tombe. Deux passes distinctes signent → conservée.
+    """
+    dup = _mk_issue("X manquant")
+    agg = judge_mod.aggregate_judge_results(
+        [
+            JudgeResult(issues=[dup, _mk_issue("X absent")], confidence=0.9),
+            JudgeResult(confidence=0.5),
+            JudgeResult(confidence=0.5),
+        ]
+    )
+    assert agg.issues == [], "une seule passe signante, même en double, ne fait pas majorité"
+
+    agg2 = judge_mod.aggregate_judge_results(
+        [
+            JudgeResult(issues=[_mk_issue("a")], confidence=0.9),
+            JudgeResult(issues=[_mk_issue("b")], confidence=0.5),
+            JudgeResult(confidence=0.5),
+        ]
+    )
+    assert len(agg2.issues) == 1, "2 passes signantes sur 3 → majorité stricte"
+    assert agg2.issues[0].description == "a", "description de la première passe signante"
+
+
+def test_judge_key_includes_passes_total_and_seeds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Le décompte de passes et les amorces entrent dans la clé (invariant 6)."""
+    ctx = _context()
+    translations = {"w1.c0002.p00001": "trad"}
+    k3 = judge_mod.judge_key(ctx, translations, "m/judge", 0, passes=3)
+    assert k3 != judge_mod.judge_key(ctx, translations, "m/judge", 0, passes=10), (
+        "changer `judge_passes` 3↔10 doit re-juger, pas rejouer le cache"
+    )
+    monkeypatch.setattr(
+        judge_mod, "_JUDGE_SEEDS", (*judge_mod._JUDGE_SEEDS, "Nouvel angle d'inspection.")
+    )
+    assert judge_mod.judge_key(ctx, translations, "m/judge", 0, passes=3) != k3, (
+        "éditer la table d'amorces doit re-juger"
+    )
+
+
+def test_judge_seeds_distinct_for_reinforced_mode() -> None:
+    """Mode renforcé : les 10 passes reçoivent 10 amorces distinctes (pas de modulo 4)."""
+    ctx = _context()
+    contents = [
+        judge_mod.build_judge_messages(
+            ctx, {"s": "x"}, "PROMPT", pass_index=i, passes=judge_mod.JUDGE_PASSES_REINFORCED
+        )[1]["content"]
+        for i in range(judge_mod.JUDGE_PASSES_REINFORCED)
+    ]
+    assert len(set(contents)) == judge_mod.JUDGE_PASSES_REINFORCED
+
+
+async def test_judge_window_rejects_more_passes_than_seeds(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Au-delà du nombre d'amorces : échec explicite, jamais de passe jumelle."""
+    gateway = build_stub_gateway(session, make_transport(lambda m, b: "{}"), tmp_path)
+    with pytest.raises(ValueError):
+        await judge_mod.judge_window(
+            gateway,
+            session,
+            _context(),
+            {"s": "t"},
+            judge_prompt="PROMPT",
+            prompt_version="v1",
+            judge_model="m/judge",
+            passes=len(judge_mod._JUDGE_SEEDS) + 1,
+        )
+
+
+def test_judge_pass_counts_single_source() -> None:
+    """Une seule définition des décomptes de passes : les constantes de `qa.judge`.
+
+    `config.Settings` les importe comme défauts (plus aucune valeur en double).
+    """
+    from factory.config import Settings
+
+    assert judge_mod.JUDGE_PASSES_DEFAULT == 3
+    assert judge_mod.JUDGE_PASSES_REINFORCED == 10
+    assert Settings.model_fields["judge_passes"].default == judge_mod.JUDGE_PASSES_DEFAULT
+    assert (
+        Settings.model_fields["judge_passes_reinforced"].default
+        == judge_mod.JUDGE_PASSES_REINFORCED
+    )
+
+
+@pytest.mark.parametrize("target_language,expected", [("fr", "français"), ("en", "anglais")])
+def test_judge_messages_declare_output_language(target_language: str, expected: str) -> None:
+    """Les messages Python du juge déclarent la langue de sortie (convention v3)."""
+    ctx = _context()
+    user = judge_mod.build_judge_messages(
+        ctx, {"s": "x"}, "PROMPT", target_language=target_language
+    )[1]["content"]
+    assert "Langue de sortie" in user
+    assert expected in user, "libellé du profil cible interpolé"

@@ -1,4 +1,4 @@
-# Prompt v2 — Réparation ciblée (rôle translator)
+# Prompt v3 — Réparation ciblée (rôle translator)
 #
 # Entrée : les segments fautifs (source + traduction candidate + défauts MQM localisés)
 # + contexte minimal (décisions de bible concernées, matrice d'appel).

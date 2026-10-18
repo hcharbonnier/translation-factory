@@ -87,3 +87,27 @@ def test_long_first_span_chunked() -> None:
     arcs = split_arcs(_chapters(260, titles), default_size=80)
     for a in arcs:
         assert a.chapter_end - a.chapter_start + 1 <= 100
+
+
+def test_chunk_span_balances_remainder() -> None:
+    """Répartition équilibrée du reste : 101 @ 80 → 51 + 50, jamais 80 + 21."""
+    from factory.ingestion.arcs import _chunk_span
+
+    assert _chunk_span(1, 101, 80) == [(1, 51), (52, 101)]
+    assert _chunk_span(1, 150, 50) == [(1, 50), (51, 100), (101, 150)]
+    # MAX_ARC_SIZE toujours tenu.
+    for start, end in _chunk_span(1, 250, 80):
+        assert 1 <= end - start + 1 <= 100
+
+
+def test_split_arcs_names_only_from_volume_boundaries() -> None:
+    """Une tranche découpée artificiellement n'est pas nommée d'après un titre de
+    chapitre ordinaire (trompeur dans le bloc ARC et les résumés)."""
+    titles = [f"Chapitre {i} — passage" for i in range(1, 301)]
+    titles[249] = "第一卷 长卷"  # frontière naturelle au chapitre 250
+    arcs = split_arcs(_chapters(300, titles), default_size=80)
+    by_start = {a.chapter_start: a for a in arcs}
+    assert by_start[250].name == "第一卷 长卷"
+    for a in arcs:
+        if a.name is not None:
+            assert "卷" in (a.name or ""), f"arc {a.index} nommé hors frontière naturelle"

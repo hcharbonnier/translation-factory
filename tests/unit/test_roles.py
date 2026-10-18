@@ -3,6 +3,7 @@
 import pytest
 
 from factory.llm.roles import (
+    DEFAULT_EFFORT_LADDER,
     REASONING_EFFORTS,
     RoleConfig,
     RoleConfigError,
@@ -253,3 +254,85 @@ def test_escalate_effort_respects_thinking_kill_switch() -> None:
     off = RoleConfig(model="m/x", thinking=False)
     assert escalate_effort(off) == (off, None)
     assert escalate_effort(off)[0].spec == "m/x|thinking:off"
+
+
+def test_effort_ladder_default_and_loaded(tmp_path) -> None:
+    """`effort_ladder` : défaut `[low, mid, high, xhigh]`, chargé depuis models.yaml."""
+    p = tmp_path / "models.yaml"
+    p.write_text(
+        "roles:\n"
+        "  translator:\n"
+        "    model: m/t\n"
+        "  judge:\n"
+        "    model: unsloth/qwen3.8-27b\n"
+        "    thinking: true\n"
+        "    reasoning_effort: mid\n"
+        "    effort_ladder: [low, mid, xhigh]\n",
+        encoding="utf-8",
+    )
+    cfg = load_models(p)
+    assert cfg.get("translator").effort_ladder == DEFAULT_EFFORT_LADDER
+    assert cfg.get("judge").effort_ladder == ("low", "mid", "xhigh")
+
+
+@pytest.mark.parametrize(
+    "ladder",
+    ["high", "[high]", "[low]", "[low, low]", "[xhigh, low]", "[low, extreme]", "[low, 3]"],
+    ids=["scalar", "too-short", "one-item", "duplicate", "descending", "bad-effort", "not-str"],
+)
+def test_effort_ladder_validation(tmp_path, ladder: str) -> None:
+    """`effort_ladder` : liste d'au moins 2 paliers de REASONING_EFFORTS,
+    strictement croissante (sinon l'escalade deviendrait incohérente)."""
+    p = tmp_path / "models.yaml"
+    p.write_text(
+        "roles:\n  translator:\n    model: m/t\n" f"    effort_ladder: {ladder}\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(RoleConfigError, match="effort_ladder"):
+        load_models(p)
+
+
+def test_escalate_effort_qwen_ladder_skips_high() -> None:
+    """Ladder Qwen3 `[low, mid, xhigh]` : « high » (parfois refusé par les chat
+    templates) n'est jamais ciblé — chaîne low → mid → xhigh."""
+    ladder = ("low", "mid", "xhigh")
+    expectations: dict[str | None, str | None] = {
+        None: "mid",
+        "low": "mid",
+        "mid": "xhigh",
+        "high": "xhigh",
+        "xhigh": None,
+    }
+    for current, target in expectations.items():
+        cfg = RoleConfig(model="m/x", thinking=True, reasoning_effort=current, effort_ladder=ladder)
+        escalated, effort = escalate_effort(cfg)
+        assert effort == target, f"effort {current!r} → {effort!r}"
+        assert effort != "high", "« high » est exclu du ladder Qwen"
+        if target is None:
+            assert escalated == cfg, "au sommet : config inchangée"
+        else:
+            assert escalated.reasoning_effort == target
+
+
+def test_effort_ladder_default_ladder_targets_high() -> None:
+    """Ladder par défaut : fenêtre difficile → `high`, puis `xhigh` (échelle
+    historique préservée)."""
+    expectations: dict[str | None, str | None] = {
+        None: "high",
+        "low": "high",
+        "mid": "high",
+        "high": "xhigh",
+        "xhigh": None,
+    }
+    for current, target in expectations.items():
+        cfg = RoleConfig(model="m/x", thinking=True, reasoning_effort=current)
+        assert escalate_effort(cfg)[1] == target, f"effort {current!r} → {target!r}"
+
+
+def test_effort_ladder_not_in_spec() -> None:
+    """Le ladder ne change pas la requête : absent du spec (invariant 6)."""
+    plain = RoleConfig(model="m/x", thinking=True, reasoning_effort="mid")
+    qwen = RoleConfig(
+        model="m/x", thinking=True, reasoning_effort="mid", effort_ladder=("low", "mid", "xhigh")
+    )
+    assert plain.spec == qwen.spec == "m/x|thinking:on|effort:mid"

@@ -6,11 +6,12 @@ from pathlib import Path
 
 import pytest
 from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db.orm import LlmCall
 from factory.llm.budget import Budget, BudgetExceeded
-from factory.llm.gateway import Usage, estimate_cost
+from factory.llm.gateway import Usage, estimate_cost, log_llm_call
 from factory.llm.roles import ModelPrice, ModelsConfig, RoleConfig, RoleConfigError, load_models
 from tests.helpers import build_stub_gateway, make_transport
 
@@ -116,3 +117,28 @@ async def test_budget_exceeded_blocks_calls(session: AsyncSession) -> None:
     await session.commit()
     with pytest.raises(BudgetExceeded):
         await Budget(limit_usd=100.0).check(session)
+
+
+async def test_log_llm_call_persists_bible_version_and_cost(session: AsyncSession) -> None:
+    """`log_llm_call` persiste `bible_version` avec le coût (invariant 2/9) :
+    colonne renseignée sur la ligne `llm_calls`, None par défaut hors bible."""
+    call = await log_llm_call(
+        session=session,
+        run_id="run1",
+        role="translator",
+        model="m/t",
+        prompt_version="v3",
+        usage=Usage(input_tokens=1_000_000, output_tokens=500_000),
+        cost=0.45,
+        idempotency_key="k1",
+        payload_ref=None,
+        latency_ms=12,
+        status="ok",
+        bible_version=4,
+    )
+    await session.commit()
+    rows = (await session.execute(select(LlmCall))).scalars().all()
+    assert len(rows) == 1
+    assert rows[0].bible_version == 4
+    assert rows[0].cost_usd == pytest.approx(0.45)
+    assert call.bible_version == 4

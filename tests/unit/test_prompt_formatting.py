@@ -64,3 +64,55 @@ def test_output_language_is_target_profile_name() -> None:
     prompt = _judge_system_prompt("ja", "en")
     assert "anglais" in prompt, "libellé du profil cible interpolé"
 
+
+def test_python_pipeline_messages_declare_output_language() -> None:
+    """Les messages construits en Python par le pipeline déclarent la langue de sortie.
+
+    Juge, réparation et traduction : même convention v3 que les templates.
+    """
+    from factory.context.alias_index import AliasIndex
+    from factory.context.assembler import Continuity, Window, assemble_context
+    from factory.models.bible import Bible
+    from factory.models.ir import Segment
+    from factory.models.translation import SceneAnalysis
+    from factory.qa.judge import build_judge_messages
+    from factory.translation.repair import build_repair_messages
+    from factory.translation.translator import build_translate_messages
+
+    seg = Segment(
+        id="w1.c0001.p00001",
+        chapter_index=1,
+        index=1,
+        source_text="他说话。",
+        source_hash="h" * 64,
+        char_count=4,
+    )
+    window = Window(work_id="w1", chapter_index=1, segments=(seg,))
+    ctx = assemble_context(
+        window=window,
+        bible=Bible(work_id="w1", version=1),
+        alias_index=AliasIndex([]),
+        arc=None,
+        arc_summary=None,
+        continuity=Continuity(),
+        translator_model="m/translator",
+        prompt_version="v1",
+    )
+    for lang, label in (("fr", "français"), ("en", "anglais")):
+        judge_user = build_judge_messages(
+            ctx, {seg.id: "x"}, "PROMPT", target_language=lang
+        )[1]["content"]
+        repair_user = build_repair_messages(
+            ctx, window, [seg.id], {seg.id: "x"}, [], [], "PROMPT", target_language=lang
+        )[1]["content"]
+        translate_user = build_translate_messages(
+            ctx, SceneAnalysis(), "PROMPT", target_language=lang
+        )[1]["content"]
+        for label_name, content in (
+            ("judge", judge_user),
+            ("repair", repair_user),
+            ("traduction", translate_user),
+        ):
+            assert "Langue de sortie" in content, label_name
+            assert label in content, f"{label_name} : libellé du profil cible ({lang})"
+

@@ -1,4 +1,4 @@
-# Prompt v2 — Analyse de scène (rôle analyste)
+# Prompt v3 — Analyse de scène (rôle analyste)
 #
 # Entrée : une fenêtre de traduction (segments source avec IDs) + contexte assemblé
 # (guide de style, décisions de bible, fiches personnages à date, résumés, dernières

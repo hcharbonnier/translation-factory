@@ -7,6 +7,8 @@ from typing import Annotated
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from factory.qa.judge import JUDGE_PASSES_DEFAULT, JUDGE_PASSES_REINFORCED
+
 
 class Settings(BaseSettings):
     # `populate_by_name` : les champs à `validation_alias` restent constructibles
@@ -41,10 +43,13 @@ class Settings(BaseSettings):
     arc_concurrency: int = 2
 
     # Juge multi-pass (C2.1) : passes indépendantes agrégées (majorité des
-    # issues, score médian). Le mode renforcé s'applique aux fenêtres à enjeu
-    # (signal de difficulté C2.2 ou risques de scène).
-    judge_passes: Annotated[int, Field(ge=1)] = 3
-    judge_passes_reinforced: Annotated[int, Field(ge=1)] = 10
+    # issues, score médian). Source unique des décomptes : les constantes de
+    # `qa.judge` (`JUDGE_PASSES_DEFAULT` / `JUDGE_PASSES_REINFORCED`), importées
+    # ici comme défauts. Le mode renforcé s'applique aux fenêtres à enjeu
+    # (signal de difficulté C2.2 ou risques de scène) et ne doit pas dépasser le
+    # nombre d'amorces distinctes de `qa.judge` (une amorce par passe).
+    judge_passes: Annotated[int, Field(ge=1)] = JUDGE_PASSES_DEFAULT
+    judge_passes_reinforced: Annotated[int, Field(ge=1)] = JUDGE_PASSES_REINFORCED
 
     artifacts_dir: Path = Path("artifacts")
     prompts_dir: Path = Path("prompts")

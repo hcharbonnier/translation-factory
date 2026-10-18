@@ -19,6 +19,7 @@ from factory.models.bible import (
     Entity,
     EntityRelation,
     EntityType,
+    RelationEvidence,
     SegmentRisk,
     StyleGuide,
     Summary,
@@ -250,7 +251,10 @@ def test_repere_block_shows_relations_and_risks() -> None:
             subject_id="w1.e1",
             object_id="w1.e2",
             relation="maître",
-            evidence="« son maître »",
+            evidence=[
+                RelationEvidence(chapter=1, quote="« son maître »"),
+                RelationEvidence(chapter=7, quote="« révélation future »"),
+            ],
             from_chapter=1,
             version=1,
         )
@@ -278,6 +282,8 @@ def test_repere_block_shows_relations_and_risks() -> None:
     assert "(dès le chapitre 1)" in block
     assert "son maître" in block
     assert "[w1.c0002.p00001] risque : jeu de mots" in block
+    # Invariant 3 : la citation du chapitre 7 n'entre pas dans la fenêtre ch. 2.
+    assert "révélation future" not in block
 
 
 def test_repere_block_empty_marker() -> None:
@@ -310,6 +316,85 @@ def test_context_hash_changes_with_relation_version() -> None:
     ]
     b2.relations = [
         EntityRelation(subject_id="w1.e1", object_id="w1.e2", relation="ancien maître", version=2)
+    ]
+    h1 = assemble_context(window=_window("林黛玉来到洛阳城。"), bible=b1, **kwargs).context_hash
+    h2 = assemble_context(window=_window("林黛玉来到洛阳城。"), bible=b2, **kwargs).context_hash
+    assert h1 != h2
+
+
+def test_context_hash_changes_with_fact_version() -> None:
+    """Invariant 6 : un fait ajouté ou révisé change le hash (refs `fv`)."""
+    kwargs = dict(
+        alias_index=_index(),
+        arc=None,
+        arc_summary=None,
+        continuity=Continuity(),
+        translator_model="m/translator",
+        prompt_version="v1",
+    )
+    b1, b2 = _bible(), _bible()
+    b1.facts = [CharacterFact(entity_id="w1.e1", fact="origine inconnue", revealed_at_chapter=1)]
+    b2.facts = [
+        CharacterFact(entity_id="w1.e1", fact="origine inconnue", revealed_at_chapter=1),
+        CharacterFact(
+            entity_id="w1.e1", fact="origine révélée", revealed_at_chapter=2, version=2
+        ),
+    ]
+    h1 = assemble_context(window=_window("林黛玉来到洛阳城。"), bible=b1, **kwargs).context_hash
+    h2 = assemble_context(window=_window("林黛玉来到洛阳城。"), bible=b2, **kwargs).context_hash
+    assert h1 != h2
+
+
+def test_context_hash_changes_with_relation_evidence() -> None:
+    """Invariant 6 : une citation de preuve révélée change le hash (hachée)."""
+    kwargs = dict(
+        alias_index=_index(),
+        arc=None,
+        arc_summary=None,
+        continuity=Continuity(),
+        translator_model="m/translator",
+        prompt_version="v1",
+    )
+    b1, b2 = _bible(), _bible()
+    b1.relations = [
+        EntityRelation(
+            subject_id="w1.e1",
+            object_id="w1.e2",
+            relation="maître",
+            version=1,
+            evidence=[RelationEvidence(chapter=1, quote="a")],
+        )
+    ]
+    b2.relations = [
+        EntityRelation(
+            subject_id="w1.e1",
+            object_id="w1.e2",
+            relation="maître",
+            version=1,
+            evidence=[RelationEvidence(chapter=1, quote="a"), RelationEvidence(chapter=2, quote="b")],
+        )
+    ]
+    h1 = assemble_context(window=_window("林黛玉来到洛阳城。"), bible=b1, **kwargs).context_hash
+    h2 = assemble_context(window=_window("林黛玉来到洛阳城。"), bible=b2, **kwargs).context_hash
+    assert h1 != h2
+
+
+def test_context_hash_changes_with_address_ranges() -> None:
+    """Invariant 6 : les bornes de plage d'appel entrent dans le hash."""
+    kwargs = dict(
+        alias_index=_index(),
+        arc=None,
+        arc_summary=None,
+        continuity=Continuity(),
+        translator_model="m/translator",
+        prompt_version="v1",
+    )
+    b1, b2 = _bible(), _bible()
+    b1.address_rules = [
+        AddressRule(entity_a="w1.e1", entity_b="w1.e2", form="tu", version=1, to_chapter=None)
+    ]
+    b2.address_rules = [
+        AddressRule(entity_a="w1.e1", entity_b="w1.e2", form="tu", version=1, to_chapter=2)
     ]
     h1 = assemble_context(window=_window("林黛玉来到洛阳城。"), bible=b1, **kwargs).context_hash
     h2 = assemble_context(window=_window("林黛玉来到洛阳城。"), bible=b2, **kwargs).context_hash

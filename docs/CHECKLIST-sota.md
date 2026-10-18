@@ -7,16 +7,19 @@ Chaque tâche renvoie à l'écart du rapport (§4) qu'elle corrige.
 
 Rappel : les invariants d'`AGENTS.md` l'emportent — clés d'idempotence/invalidation sur IDs et
 versions uniquement (invariant 1/6), bible append-only (invariant 2), journalisation de chaque
-appel LLM (invariant 9). Toute suite existante (179 tests) doit rester verte à chaque étape.
+appel LLM (invariant 9). Toute suite existante doit rester verte à chaque étape
+(compter `uv run --no-sync pytest -q`).
 
 > **Reprise (18/10/2026)** : contexte complet pour un agent à contexte vierge dans
 > `STATUS_AUDIT.md` (état d'avancement, conception C2.2, pièges d'outillage,
-> commandes de validation). État courant : 402 tests verts, mypy strict + ruff clean.
+> commandes de validation). État courant : ≥ 430 tests verts (compter
+> `uv run --no-sync pytest -q`), mypy strict + ruff clean.
 
 ## Transversal (à chaque jalon)
 
 - [x] `uv run --no-sync pytest -q` vert · `mypy` strict clean · `ruff check src tests` clean
-      — 430 tests, 18/10/2026 (C1 + F.1–F.3 + C2.1–C2.4 terminés)
+      — ≥ 430 tests verts (compter `uv run --no-sync pytest -q`), 18/10/2026
+      (C1 + F.1–F.3 + C2.1–C2.4 terminés)
 - [x] Clés d'idempotence et `context_hash` toujours calculés sur IDs/versions (vérif. diff,
       18/10/2026) : `translation_key`/`translation_row_key`/`repair_key`/`judge_key`/
       `scene_key`/`_map_key`/`_context_hash`/`_inputs_digest` sur IDs + versions + specs de
@@ -28,7 +31,9 @@ appel LLM (invariant 9). Toute suite existante (179 tests) doit rester verte à 
 - [x] **Multilingue** : aucune règle linguistique codée en dur hors `factory/languages.py` ;
       toute nouvelle heuristique est pilotée par `LanguageProfile` et testée sur ≥ 2 langues
       (C1.1 : fusion par contenance toujours validée par LLM ; C1.5 : `TermRules` par profil
-      cible ; C1.6 : étiquettes T-V canoniques) — 18/10/2026
+      cible ; C1.6 : étiquettes T-V canoniques ; C2.4 : pseudonymes, trou de masquage et
+      prompts de sonde pilotés par les profils, testés sur zh-s→fr / en→fr / en→zh-s)
+      — 18/10/2026
 - [ ] `docs/CHECKLIST.md` mis à jour en fin de jalon (référence à ce rapport)
 
 ## C1 — Corrections bloquantes (P0)
@@ -159,15 +164,19 @@ appel LLM (invariant 9). Toute suite existante (179 tests) doit rester verte à 
 - [x] Modèles épinglés dans la provenance : `JudgePass` par passe (spec effectif +
       clé + confiance) persisté dans `qa_results.checks`, spec du juge dans
       `judge_model` + `llm_calls` (invariant 9) — 18/10/2026
-- [x] `evaluation/calibration.py` : `load_annotations` (JSONL), `agreement`
-      (exactitude + kappa de Cohen + matrice de confusion), `suggest_confidence_threshold`
-      (balayage maximisant le kappa), `format_report` ; `MIN_ANNOTATED = 30` imposé ;
+- [x] `evaluation/calibration.py` : `load_annotations` (JSONL enrichi : `checks` =
+      contrôles déterministes du segment, transmis à `routing.route` — la calibration
+      reproduit la règle opérationnelle complète, pas la seule règle du juge),
+      `agreement` (exactitude + kappa de Cohen — `indéfini` (`None`) si classe unique
+      — + matrice de confusion), `suggest_confidence_threshold` (balayage maximisant le
+      kappa), `format_report` ; `MIN_ANNOTATED = 30` imposé ;
       recalibrage **manuel** (`routing.CONFIDENCE_THRESHOLD` paramétrable dans
       `route`) + CLI `factory calibrate <jeu.jsonl>` — 18/10/2026
 - [x] Tests : agrégation stable sur jugements stubs divergents (majorité, description
       de la 1re passe, médiane) · clé d'idempotence par passe · passes réelles avec
-      provenance · calibration (kappa calculé à la main, seuil suggéré, JSONL,
-      garde 30 segments) — 18/10/2026
+      provenance · calibration (kappa calculé à la main, kappa indéfini sur classe
+      unique, échec déterministe → `repair` quel que soit le seuil, seuil suggéré +
+      tie-break exact, JSONL avec/sans `checks`, garde 30 segments) — 18/10/2026
 - [ ] **Critère** : accord juge/humain mesuré et documenté — outil prêt
       (`factory calibrate`), reste la mesure sur un jeu annoté en aveugle
       (≥ 30 segments, œuvre témoin peu diffusée) : étape opérateur
@@ -198,7 +207,7 @@ appel LLM (invariant 9). Toute suite existante (179 tests) doit rester verte à 
       18/10/2026
 - [x] **Critère** : les risques extraits par le pré-passe influencent réellement la
       traduction (effort élevé sur la fenêtre concernée, spec escaladé dans les clés)
-      — 402 tests verts, 18/10/2026
+      — ≥ 430 tests verts (compter `uv run --no-sync pytest -q`), 18/10/2026
 
 ### C2.3 Détection d'omission (ratio nul-aligné) *(écart A4)*
 
@@ -210,21 +219,36 @@ appel LLM (invariant 9). Toute suite existante (179 tests) doit rester verte à 
       tout contrôle déterministe en échec → réparation ciblée) — 18/10/2026
 - [x] Tests : omission détectée (segment court, cible vide) · fenêtre homogène · sources
       courtes ignorées · garde d'écart absolu · fenêtre d'un segment — 18/10/2026
-- [x] **Critère** : omission simulée systématiquement détectée (380 tests verts) — 18/10/2026
+- [x] **Critère** : omission simulée systématiquement détectée (suite verte) — 18/10/2026
 
 ### C2.4 Bench stratifié + contamination *(écart A3)*
 
 - [x] `evaluation/bench.py` : échantillon stratifié par type de segment (dialogues, action,
-      poésie, système, lore dense — `segment_stratum`/`sample_stratified`, allocation par
-      plus fort reste, déterministe) — remplace le bloc contigu `_sample_work` — 18/10/2026
+      poésie, système, lore dense — `segment_stratum`/`sample_stratified`) : **fenêtre
+      contiguë** de chapitres (continuité narrative : résumé précédent, dernières lignes
+      traduites) choisie pour couvrir les quotas de strates (`_alloc_quotas`, plus fort
+      reste), déterministe — arbitrage continuité/couverture documenté — 18/10/2026
+- [x] Sondes réparties par tourniquet sur les chapitres (`_probe_segments` : un segment par
+      chapitre et par tour, strates rares d'abord) — pas de biais « premiers segments » —
+      18/10/2026
 - [x] Sondes de contamination (`evaluation/contamination.py`) : substitution d'entités
-      (pseudonymes déterministes par entité, chute de confiance du juge = mémorisation) +
-      reconstruction des noms masqués (traduction sans contexte de bible, score = fraction
-      de `target_form` décidés réapparaissant sous masque) — 18/10/2026
+      (pseudonymes déterministes par entité, **pilotés par le profil de langue source**
+      `languages.pseudonyms_for`, chute de confiance du juge = mémorisation) +
+      reconstruction des noms masqués (trou = `name_mask` du profil source, traduction
+      sans contexte de bible, score = fraction de `target_form` décidés réapparaissant
+      sous masque) ; prompts de sonde pilotés par les profils, langue de sortie déclarée
+      (convention v3) ; clés d'idempotence sur IDs de segment + versions (invariant 1),
+      jamais sur `source_hash` — 18/10/2026
+- [x] Coût des sondes **isolé du pilote** : stats LLM arrêtées avant les sondes,
+      `probe_cost_usd`/`probe_llm_calls` rapportés à part (`BenchResult.summary`) —
+      jamais dans `cost_usd` ni dans `est_cost_usd`/`est_llm_calls` ; `duration_s`
+      couvre exactement ce que mesure `cost_usd` — 18/10/2026
 - [x] Exigence témoin : `is_witness` (CLI `factory bench --witness`), avertissement
       **TÉMOIN CONTAMINÉ** si les sondes déclenchent sur le témoin, avertissement si
       l'œuvre n'est pas déclarée témoin (protocole `AGENTS.md`) — 18/10/2026
-- [x] Rapport bench : strates, sondes, avertissements (`BenchResult.summary`) — 18/10/2026
+- [x] Rapport bench : strates, sondes, avertissements (`BenchResult.summary`) + tests du
+      flux `run_bench` complet avec passerelle stub (câblage des sondes, arithmétique
+      d'extrapolation, `warnings`, `summary`) — 18/10/2026
 - [ ] **Critère** : banc d'essai stratifié exécuté, coût/durée extrapolés sur tarifs réels
       (C1.3) — outil prêt, reste l'exécution du pilote (100 chapitres) : étape opérateur
 
@@ -275,9 +299,13 @@ appel LLM (invariant 9). Toute suite existante (179 tests) doit rester verte à 
 - [x] `_freeze` : journal **append-only** des manifests de run (une ligne par manifeste
       distinct, identifiée `run_id#n` ; jamais d'écrasement) + `bible_version` **calculée**
       (max des versions de décisions et du guide, même notion que `load_bible`) — 18/10/2026
-- [x] Prompts : **langue de sortie déclarée partout** (templates v3 + prompts Python),
-      libellés interpolés depuis les profils de langue ; prompts versionnés **v3**
-      (le changement de `prompts_version` invalide les clés — invariant 6) — 18/10/2026
+- [x] Prompts : **langue de sortie déclarée** dans les templates v3 (scene/translate/
+      judge/repair/extract) et les prompts Python (pré-passe map/style/review/council,
+      sondes de contamination `evaluation/contamination.py`), libellés interpolés depuis
+      les profils de langue ; prompts versionnés **v3** (le changement de
+      `prompts_version` invalide les clés — invariant 6) — 18/10/2026
+- [x] Migration `0007_llm_call_bible_version` : `llm_calls.bible_version` (version de
+      bible effective par appel, provenance — invariant 9) — 18/10/2026
 
 ## Ordre recommandé (arbitrage webui, rapport §7)
 

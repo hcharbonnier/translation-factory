@@ -23,9 +23,69 @@ from factory.models.ir import Chapter, Work, chapter_hash
 from factory.models.prepass import ChapterExtraction
 
 EXTRACT_SCHEMA_FILE = "extract.json"
+EXTRACT_PROMPT_FILE = "extract.md"
+
+
+def load_extract_prompt(prompts_dir: str | Path, version: str) -> str | None:
+    """Prompt système d'extraction depuis `prompts/{version}/extract.md` (None si absent).
+
+    Le prompt est **versionné** avec le schéma : un changement de texte porte une
+    nouvelle version de prompt (les clés d'idempotence portent le label de
+    version, qui doit dénoter un contenu figé — même convention que pour v2).
+    """
+    path = Path(prompts_dir) / version / EXTRACT_PROMPT_FILE
+    return path.read_text(encoding="utf-8") if path.is_file() else None
+
+
+def format_extract_prompt(
+    prompt_text: str, source_language: str = "zh-s", target_language: str = "fr"
+) -> str:
+    """Formate le prompt d'extraction : langues et libellés T-V du profil cible.
+
+    `__T_V_LABELS__` reçoit les étiquettes canoniques du profil (`tu`/`vous` pour
+    le français) ; sans distinction T-V côté cible, le prompt invite à n'extraire
+    des `address_forms` que si la **source** en porte une (schéma canonique).
+    """
+    src = get_profile(source_language).name
+    tgt = get_profile(target_language).name
+    politeness = get_profile(target_language).politeness
+    labels = politeness.labels if politeness is not None else ()
+    if labels:
+        t_v = (
+            "Distinction T-V (informel/formel) : étiquettes canoniques "
+            + ", ".join(f"« {lab} »" for lab in labels)
+            + " — renseigner `address_forms` avec ces étiquettes ; si la langue "
+            "source n'a aucune distinction T-V, renvoyer une liste vide."
+        )
+    else:
+        t_v = (
+            "Distinction T-V : le profil cible n'en a pas ; ne renseigner "
+            "`address_forms` que si la langue source oppose informel/formel "
+            "(étiquettes canoniques `tu` = informel, `vous` = formel), sinon "
+            "liste vide."
+        )
+    return (
+        prompt_text.replace("__SOURCE_LANGUAGE__", src)
+        .replace("__TARGET_LANGUAGE__", tgt)
+        .replace("__T_V_LABELS__", t_v)
+    )
+
+
+def system_prompt_for(
+    prompts_dir: str | Path,
+    version: str,
+    source_language: str = "zh-s",
+    target_language: str = "fr",
+) -> str:
+    """Prompt système d'extraction : fichier versionné, repli sur le texte v1/v2."""
+    prompt_text = load_extract_prompt(prompts_dir, version)
+    if prompt_text is None:
+        return build_system_prompt(source_language, target_language)
+    return format_extract_prompt(prompt_text, source_language, target_language)
 
 
 def build_system_prompt(source_language: str = "zh-s", target_language: str = "fr") -> str:
+    """Prompt système historique (v1/v2, sans fichier `extract.md`)."""
     src = get_profile(source_language).name
     tgt = get_profile(target_language).name
     return (
@@ -52,14 +112,24 @@ def _chapter_text(chapter: Chapter) -> str:
 
 
 def build_map_messages(
-    chapter: Chapter, schema_text: str, source_language: str = "zh-s", target_language: str = "fr"
+    chapter: Chapter,
+    schema_text: str,
+    source_language: str = "zh-s",
+    target_language: str = "fr",
+    *,
+    system_prompt: str | None = None,
 ) -> list[dict[str, str]]:
     user = (
         f"Schéma JSON attendu :\n{schema_text}\n\n"
         f"Chapitre {chapter.index} :\n{_chapter_text(chapter)}"
     )
     return [
-        {"role": "system", "content": build_system_prompt(source_language, target_language)},
+        {
+            "role": "system",
+            "content": system_prompt
+            if system_prompt is not None
+            else build_system_prompt(source_language, target_language),
+        },
         {"role": "user", "content": user},
     ]
 
@@ -80,13 +150,18 @@ async def map_chapter(
     schema_text: str,
     prompt_version: str,
     model: str,
+    system_prompt: str | None = None,
 ) -> ChapterExtraction:
     key = _map_key(work, chapter, prompt_version, model)
     extraction, _call = await gateway.complete(
         session=session,
         role="extractor",
         messages=build_map_messages(
-            chapter, schema_text, work.source_language, work.target_language
+            chapter,
+            schema_text,
+            work.source_language,
+            work.target_language,
+            system_prompt=system_prompt,
         ),
         schema=ChapterExtraction,
         idempotency_key=key,
@@ -106,6 +181,7 @@ async def map_work(
     prompt_version: str,
     model: str,
     concurrency: int = 4,
+    system_prompt: str | None = None,
 ) -> dict[int, ChapterExtraction]:
     """Extraction de tous les chapitres, parallélisée (concurrency bornée)."""
     sem = asyncio.Semaphore(concurrency)
@@ -120,6 +196,7 @@ async def map_work(
                 schema_text=schema_text,
                 prompt_version=prompt_version,
                 model=model,
+                system_prompt=system_prompt,
             )
             await session.commit()
             return chapter.index, extraction
@@ -136,6 +213,7 @@ async def map_work_batch(
     schema_text: str,
     prompt_version: str,
     model: str,
+    system_prompt: str | None = None,
 ) -> dict[int, ChapterExtraction]:
     """Extraction de tous les chapitres via le Batch API (une soumission par lot).
 
@@ -151,7 +229,11 @@ async def map_work_batch(
         BatchRequest(
             idempotency_key=_map_key(work, chapter, prompt_version, model),
             messages=build_map_messages(
-                chapter, schema_text, work.source_language, work.target_language
+                chapter,
+                schema_text,
+                work.source_language,
+                work.target_language,
+                system_prompt=system_prompt,
             ),
             schema=ChapterExtraction,
             prompt_version=prompt_version,

@@ -15,6 +15,15 @@
 #                                       acceptent nativement low/medium/xhigh —
 #                                       « high » peut y être refusé, le
 #                                       conserver pour d'autres backends.
+#   effort_ladder: [paliers…]           échelle d'escalade des fenêtres
+#                                       difficiles (escalate_effort) : liste
+#                                       strictement croissante d'au moins 2
+#                                       paliers ; défaut [low, mid, high, xhigh]
+#                                       (None/low/mid → high, high → xhigh).
+#                                       La famille Qwen3 utilise [low, mid,
+#                                       xhigh] pour ne jamais cibler « high »,
+#                                       que ses chat templates peuvent refuser
+#                                       (low → mid → xhigh).
 #   max_token: <entier > 0>             plafond de tokens de sortie des appels
 #                                       du rôle, envoyé comme `max_tokens` au
 #                                       backend ; absent = aucun plafond dans
@@ -27,9 +36,9 @@
 #     résultats du rôle sont invalidés et re-traités, comme dans un build
 #     (invariant 6).
 # Tarifs par modèle (USD par million de tokens entrées / sorties) : base du calcul
-# de coût journalisé dans \llm_calls.cost_usd\, du plafond de budget et de
+# de coût journalisé dans `llm_calls.cost_usd`, du plafond de budget et de
 # l'extrapolation du banc d'essai. Levier de coût uniquement — il n'entre dans
-# aucune clé d'idempotence ni dans le \context_hash\ (invariant 6).
+# aucune clé d'idempotence ni dans le `context_hash` (invariant 6).
 # Modèle absent de cette section -> coût 0.0 + avertissement (dev/test).
 # Valeurs : estimations amorties (GPU local), à calibrer sur le tarif réel du
 # fournisseur avant le pilote 100 chapitres (rapport d'audit SOTA, C1.3).
@@ -51,6 +60,7 @@ roles:
     fallback: gemma-4-26b-a4b-it
     thinking: true
     reasoning_effort: mid
+    effort_ladder: [low, mid, xhigh]    # Qwen3 : jamais de « high » (peut être refusé)
   translator:
     model: translategemma-27b-it.Q6_K  # couverture et qualité de traduction les plus larges
     fallback: gemma-4-26b-a4b-it       # même famille, garde le juge Qwen valide
@@ -59,8 +69,10 @@ roles:
     fallback: lfm2.5-24b-a2b
     thinking: true
     reasoning_effort: mid
+    effort_ladder: [low, mid, xhigh]    # Qwen3 : jamais de « high » (peut être refusé)
   council:
     model: unsloth/qwen3.8-27b
     fallback: gemma-4-26b-a4b-it
     thinking: true
     reasoning_effort: xhigh
+    effort_ladder: [low, mid, xhigh]    # Qwen3 : jamais de « high » (peut être refusé)

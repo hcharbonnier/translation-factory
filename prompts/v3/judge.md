@@ -1,4 +1,4 @@
-# Prompt v2 — Juge MQM (rôle judge, famille de modèle ≠ traducteur)
+# Prompt v3 — Juge MQM (rôle judge, famille de modèle ≠ traducteur)
 #
 # Entrée : fenêtre source (IDs + texte), traduction candidate, décisions de bible
 # applicables, matrice d'appel.

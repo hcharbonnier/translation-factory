@@ -26,12 +26,21 @@ def _is_volume_boundary(chapter: Chapter, volume_re: re.Pattern[str] | None) -> 
 
 
 def _chunk_span(start: int, end: int, size: int) -> list[tuple[int, int]]:
-    """Découpe un span trop long en tranches de `size` (MAX_ARC_SIZE tenu)."""
+    """Découpe un span trop long en tranches équilibrées proches de `size`.
+
+    MAX_ARC_SIZE est toujours tenu ; le reste de la division est réparti sur les
+    premières tranches (ex. 101 chapitres @ 80 → 51 + 50, jamais 80 + 21) pour
+    éviter les arcs-queues qui déforment les résumés d'arc (design 50–100).
+    """
+    length = end - start + 1
+    n_chunks = max(1, -(-length // MAX_ARC_SIZE), int(length / size + 0.5))
+    base, rem = divmod(length, n_chunks)
     spans: list[tuple[int, int]] = []
     cursor = start
-    while cursor <= end:
-        spans.append((cursor, min(cursor + size - 1, end)))
-        cursor += size
+    for i in range(n_chunks):
+        chunk_len = base + (1 if i < rem else 0)
+        spans.append((cursor, cursor + chunk_len - 1))
+        cursor += chunk_len
     return spans
 
 
@@ -72,7 +81,10 @@ def split_arcs(chapters: list[Chapter], default_size: int = 80, language: str = 
         name = None
         if arc_index > 1:
             opening = next((c for c in chapters if c.index == span_start), None)
-            if opening is not None and opening.title:
+            # Seule une frontière naturelle (ouverture de volume) nomme l'arc :
+            # le titre d'un chapitre ordinaire est trompeur pour une tranche
+            # découpée artificiellement (le bloc ARC montre alors « arc N »).
+            if opening is not None and _is_volume_boundary(opening, volume_re) and opening.title:
                 name = opening.title
         arcs.append(
             Arc(

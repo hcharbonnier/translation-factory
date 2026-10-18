@@ -38,6 +38,8 @@ class DeterministicCheck(BaseModel):
     name: str
     passed: bool
     details: str | None = None
+    # Segments suspects (IDs stables, invariant 1) — alimente la réparation ciblée.
+    segment_ids: list[str] = Field(default_factory=list)
 
 
 class RoutingDecision(StrEnum):

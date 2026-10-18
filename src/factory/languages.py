@@ -121,6 +121,32 @@ _NONLATIN_RESIDUAL_RE = re.compile(
 _FR_TU_RE = re.compile(r"\b(tu|te|toi|tes|t'\w+|ton|ta)\b", re.IGNORECASE)
 _FR_VOUS_RE = re.compile(r"\b(vous|votre|vos|vôtre)\b", re.IGNORECASE)
 
+# Pseudonymes de substitution (sondes de contamination) : listes stables par
+# langue, indexées par ordre d'entité trié (déterminisme, invariant 1).
+_ZH_PSEUDONYMS: tuple[str, ...] = (
+    "安澄", "白栩", "岑朔", "杜蘅", "樊笙", "顾岚", "杭煜", "纪棠",
+    "孔衍", "黎笙", "穆洄", "宁珂", "裴昀", "戚澜", "商羽", "谈夙",
+    "温砚", "薛珩", "殷策", "钟离序", "沈砚", "陆栖",
+)
+_JA_PSEUDONYMS: tuple[str, ...] = (
+    "青柳澪", "白峰凑", "千原遥", "遠野凪", "藤宮藍", "羽倉紬", "伊織悠",
+    "久世灯", "霧島朔", "水無瀬栞", "野々村澪", "榊原奏", "高梨雫",
+)
+_FR_PSEUDONYMS: tuple[str, ...] = (
+    "Aldéric", "Bérénice", "Célestin", "Dorothée", "Eudore", "Fleurine",
+    "Gaspard", "Héloïse", "Isembard", "Juliette", "Léandre", "Mélisande",
+    "Nicaise", "Ombeline", "Perceval", "Rosalinde", "Séraphin", "Théodose",
+    "Ursule", "Valérien", "Ysabeau", "Zacharie",
+)
+_EN_PSEUDONYMS: tuple[str, ...] = (
+    "Aldric", "Berenice", "Celestin", "Dorothee", "Eudore", "Fleurine",
+    "Gaspard", "Heloise", "Isembard", "Juliette", "Leander", "Melisande",
+    "Nicaise", "Ombeline", "Perceval", "Rosalind", "Seraphin", "Theodose",
+    "Ursula", "Valerian", "Ysabeau", "Zachary",
+)
+# Repli neutre (profils sans liste) : jetons ASCII stricts.
+_GENERIC_PSEUDONYMS: tuple[str, ...] = tuple(f"N{i:02d}" for i in range(1, 23))
+
 # Titres de chapitre latins (repli générique) : numéro arabe + titre optionnel.
 _LATIN_CHAPTER_RES: tuple[re.Pattern[str], ...] = (
     re.compile(r"^\s*(?:Chapter|Chapitre|Capítulo)\s+([0-9]+)\s*[.:—–-]?\s*(.*?)\s*$", re.IGNORECASE),
@@ -218,9 +244,20 @@ class SegmentRules:
 
 @dataclass(frozen=True)
 class PolitenessRules:
-    """Marqueurs de vouvoiement par forme (profil de langue cible, ex. fr)."""
+    """Marqueurs de vouvoiement par forme (profil de langue cible, ex. fr).
+
+    Les clés de ``markers`` sont les étiquettes T-V canoniques (``tu`` = informel,
+    ``vous`` = formel) portées par `ExtractedAddress.form` ; la matrice d'appel
+    stocke ces étiquettes, indépendantes de la langue. Un profil sans
+    ``politeness`` (ex. en : pas de distinction T-V morphologique) ne rend aucun
+    marqueur : l'extraction d'adressage y est ignorée.
+    """
 
     markers: dict[str, re.Pattern[str]] = field(default_factory=dict)
+
+    @property
+    def labels(self) -> tuple[str, ...]:
+        return tuple(self.markers)
 
 
 @dataclass(frozen=True)
@@ -256,6 +293,14 @@ class LanguageProfile:
     politeness: PolitenessRules | None = None
     term_rules: TermRules = field(default_factory=TermRules)
     dialog_quotes: tuple[str, ...] = ('"',)
+    # Seuil d'omission : en dessous, le ratio source/cible est trop bruité
+    # (script-dépendant : ~4 mots, soit 20 caractères latins vs ~10 CJK).
+    min_omission_chars: int = 20
+    # Pseudonymes de substitution (sondes de contamination), dans la langue du
+    # profil ; tuple vide = repli neutre côté évaluation.
+    pseudonyms: tuple[str, ...] = ()
+    # Trou de masquage des noms (sondes), placeholder de la langue du profil.
+    name_mask: str = "[NAME]"
 
 
 def _make_zh_profile(code: str, name: str) -> LanguageProfile:
@@ -277,6 +322,8 @@ def _make_zh_profile(code: str, name: str) -> LanguageProfile:
         politeness=None,
         # Cible CJK : pas de frontières de mots ni de flexion.
         term_rules=TermRules(word_boundaries=False, inflections=(), min_core_len=2),
+        min_omission_chars=10,
+        pseudonyms=_ZH_PSEUDONYMS,
     )
 
 
@@ -301,6 +348,8 @@ REGISTRY: dict[str, LanguageProfile] = {
         politeness=None,
         term_rules=TermRules(word_boundaries=False, inflections=(), min_core_len=2),
         dialog_quotes=("「", "」", '"'),
+        min_omission_chars=10,
+        pseudonyms=_JA_PSEUDONYMS,
     ),
     "fr": LanguageProfile(
         code="fr",
@@ -318,6 +367,8 @@ REGISTRY: dict[str, LanguageProfile] = {
         residual_re=None,
         politeness=PolitenessRules(markers={"tu": _FR_TU_RE, "vous": _FR_VOUS_RE}),
         term_rules=TermRules(inflections=("es", "s", "x", "e")),
+        pseudonyms=_FR_PSEUDONYMS,
+        name_mask="«[NOM]»",
     ),
     "en": LanguageProfile(
         code="en",
@@ -335,6 +386,7 @@ REGISTRY: dict[str, LanguageProfile] = {
         residual_re=None,
         politeness=None,
         term_rules=TermRules(inflections=("es", "s")),
+        pseudonyms=_EN_PSEUDONYMS,
     ),
     "other": LanguageProfile(
         code="other",
@@ -362,6 +414,12 @@ def get_profile(code: str | None) -> LanguageProfile:
     if not code:
         return REGISTRY[_FALLBACK_CODE]
     return REGISTRY.get(code.strip().lower(), REGISTRY[_FALLBACK_CODE])
+
+
+def pseudonyms_for(code: str | None) -> tuple[str, ...]:
+    """Pseudonymes de substitution pour un profil ; repli neutre si non listé."""
+    profile = get_profile(code)
+    return profile.pseudonyms or _GENERIC_PSEUDONYMS
 
 
 # ---------------------------------------------------------------------------

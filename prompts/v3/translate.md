@@ -1,4 +1,4 @@
-# Prompt v2 — Traduction (rôle translator)
+# Prompt v3 — Traduction (rôle translator)
 #
 # Entrée : préfixe stable (consignes + guide de style + noyau de bible) → bloc d'arc →
 # entités présentes (décisions + fiches à date + matrice d'appel) → continuité (résumé du

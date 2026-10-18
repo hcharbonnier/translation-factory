@@ -17,9 +17,11 @@ from factory.db.orm import Entity as EntityRow
 from factory.db.orm import EntityRelation as EntityRelationRow
 from factory.db.orm import Segment as SegmentRow
 from factory.db.orm import SegmentRisk as SegmentRiskRow
+from factory.db.orm import SegmentTerm as SegmentTermRow
 from factory.db.orm import StyleGuide as StyleGuideRow
 from factory.db.orm import Summary as SummaryRow
 from factory.db.orm import TermDecision as TermDecisionRow
+from factory.db.orm import Translation as TranslationRow
 from factory.db.orm import Work as WorkRow
 from factory.models.bible import (
     AddressRule,
@@ -29,6 +31,7 @@ from factory.models.bible import (
     Entity,
     EntityRelation,
     EntityType,
+    RelationEvidence,
     SegmentRisk,
     StyleGuide,
     Summary,
@@ -100,6 +103,30 @@ async def load_work(session: AsyncSession, work_id: str) -> WorkIR | None:
             )
         work.chapters.append(chapter)
     return work
+
+
+def _parse_evidence(raw: str | None, from_chapter: int | None) -> list[RelationEvidence]:
+    """Preuves d'une relation : JSON `[{"c": chapitre, "q": citation"}]`.
+
+    Repli legacy : une chaîne non-JSON (ancien format « citation; citation »)
+    devient une entrée unique datée du `from_chapter` de la relation.
+    """
+    if not raw:
+        return []
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return [RelationEvidence(chapter=from_chapter or 1, quote=raw)]
+    if not isinstance(data, list):
+        return []
+    out: list[RelationEvidence] = []
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        chapter, quote = item.get("c"), item.get("q")
+        if isinstance(chapter, int) and isinstance(quote, str) and quote:
+            out.append(RelationEvidence(chapter=chapter, quote=quote))
+    return out
 
 
 async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
@@ -226,9 +253,13 @@ async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
         if cur_summary is None or s.version > cur_summary.version:
             latest_summary[key] = s
 
+    # Version de bible : max des versions de décisions, du guide de style et des
+    # faits (même notion que `prepass.pipeline._bible_version` — un enrichissement
+    # de fait doit faire bouger la version, sinon aucune invalidation).
     bible_version = max((d.version for d in latest_decision.values()), default=0)
     if style_row is not None:
         bible_version = max(bible_version, style_row.version)
+    bible_version = max(bible_version, max((f.version for f in fact_rows), default=0))
 
     return Bible(
         work_id=work_id,
@@ -294,7 +325,7 @@ async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
                 subject_id=r.subject_id,
                 object_id=r.object_id,
                 relation=r.relation,
-                evidence=r.evidence,
+                evidence=_parse_evidence(r.evidence, r.from_chapter),
                 from_chapter=r.from_chapter,
                 version=r.version,
                 auteur=r.auteur,
@@ -318,6 +349,11 @@ async def save_work(session: AsyncSession, work: WorkIR) -> None:
     """Insère ou remplace l'œuvre et sa hiérarchie (arcs, chapitres, segments)."""
     existing = await session.get(WorkRow, work.id)
     if existing is not None:
+        # Dépendances des segments d'abord (FK stricte sur PG) : risques, termes
+        # de segment et traductions — sinon la ré-ingestion casse sur `segment_risks`.
+        segment_ids = select(SegmentRow.id).where(SegmentRow.chapter_id.in_(work.chapter_ids()))
+        for model in (SegmentRiskRow, SegmentTermRow, TranslationRow):
+            await session.execute(delete(model).where(model.segment_id.in_(segment_ids)))
         await session.execute(delete(SegmentRow).where(SegmentRow.chapter_id.in_(work.chapter_ids())))
         await session.execute(delete(ChapterRow).where(ChapterRow.work_id == work.id))
         await session.execute(delete(ArcRow).where(ArcRow.work_id == work.id))

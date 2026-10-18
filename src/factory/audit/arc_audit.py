@@ -68,6 +68,9 @@ def check_term_variants(
     decision_by_entity = {d.entity_id: d for d in bible.decisions}
     entity_by_id = {e.id: e for e in bible.entities}
     decided_forms = tuple(d.target_form for d in bible.decisions)
+    aliases_by_entity: dict[str, list[str]] = {}
+    for a in bible.aliases:
+        aliases_by_entity.setdefault(a.entity_id, []).append(a.alias_form)
     findings: list[AuditFinding] = []
     for seg in segments:
         if seg.type not in TRANSLATED_TYPES:
@@ -95,7 +98,12 @@ def check_term_variants(
                 continue
             others = tuple(f for f in decided_forms if f != decision.target_form)
             strays = term_check.find_stray_forms(
-                decision.target_form, fr, others, target_language=target_language
+                decision.target_form,
+                fr,
+                others,
+                target_language=target_language,
+                mode=mode,
+                alias_forms=tuple(aliases_by_entity.get(entity_id, ())),
             )
             if strays:
                 sample = ", ".join(s.core for s in strays[:3])

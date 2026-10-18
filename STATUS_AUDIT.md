@@ -17,13 +17,15 @@ Contraintes permanentes (AGENTS.md, ne jamais violer) :
   sur IDs/versions **jamais sur du texte brut**.
 - **Multilingue** : l'outil traduit de toute langue vers toute langue (zh→fr est
   un cas parmi d'autres). Aucune règle linguistique hors `factory/languages.py`
-  (`LanguageProfile`, `TermRules`) ; toute heuristique testée sur ≥ 2 langues.
+  (`LanguageProfile`, `TermRules`) ; toute heuristique testée sur ≥ 2 langues
+  (couverture par heuristique : `docs/CHECKLIST-sota.md`, section « Transversal »).
 - Validation à chaque étape : `uv run --no-sync pytest -q` · `uv run --no-sync mypy`
   · `uv run --no-sync ruff check src tests` — tout vert obligatoirement.
 
 ## 2. État d'avancement
 
-Baseline : 306 tests → **430 tests verts** actuellement, mypy strict clean, ruff clean.
+Baseline : 306 tests → **≥ 430 tests verts** actuellement (compter
+`uv run --no-sync pytest -q`), mypy strict clean, ruff clean.
 
 ### Terminé
 - **C1 (P0 complet)** :
@@ -35,9 +37,12 @@ Baseline : 306 tests → **430 tests verts** actuellement, mypy strict clean, ru
   - C1.4 Journalisation des échecs LLM (`status="error"`, `find_llm_call` préfère `ok`).
   - C1.5 `qa/term_check.py` (modes `exact/inflectable/preferred`, `TermRules` par profil).
   - C1.6 Matrice d'appel (`address_forms` extrait, `persist_address_rules`, migration 0005).
+- **Provenance** : migration **0007** (`llm_calls.bible_version`) : version de bible
+  effective par appel (invariant 9).
 - **Correctifs F** : symétrie batch/sync (tool-calling + `message_content` partagé +
   repli/retries), `_freeze` journal append-only (`run_id#n`, `bible_version` calculée),
-  prompts v3 avec `Langue de sortie` partout (`config.prompts_version == "v3"`),
+  prompts v3 avec `Langue de sortie` déclarée (templates v3 + prompts Python, y compris
+  les sondes de contamination ; `config.prompts_version == "v3"`),
   `MAX_ARC_SIZE` tenu, `persist_facts` par variante, couverture judge/council.
 - **C2.2 Routage adaptatif + B3** (design §3, implémenté 18/10/2026) :
   - Tables `entity_relations` + `segment_risks` (migration **0006**, append-only,
@@ -62,16 +67,24 @@ Baseline : 306 tests → **430 tests verts** actuellement, mypy strict clean, ru
     majorité stricte des issues (vote `segment_id/category/severity`, description de la
     1re passe) + confiance médiane ; `judge_key` par passe (index dans la clé) ;
     `JudgePass` (spec épinglé + clé + confiance) persisté dans `qa_results.checks`.
-  - `evaluation/calibration.py` : JSONL annoté (≥ 30 segments), accord
-    (exactitude + kappa de Cohen + confusion), `suggest_confidence_threshold` ;
-    `routing.route` paramétrable en seuil ; CLI `factory calibrate`.
+  - `evaluation/calibration.py` : JSONL annoté (≥ 30 segments, champ optionnel `checks` =
+    contrôles déterministes du segment transmis à `routing.route` — règle opérationnelle
+    complète, un échec déterministe force `repair` avant le juge), accord (exactitude +
+    kappa de Cohen — `indéfini` (`None`) si classe unique — + confusion),
+    `suggest_confidence_threshold` ; `routing.route` paramétrable en seuil ; CLI
+    `factory calibrate`.
 - **C2.4 Bench stratifié + contamination** (18/10/2026) :
-  - `evaluation/bench.py` : `sample_stratified` (strates dialogue/action/poésie/
-    système/lore dense — densité d'entités via table d'alias, multilingue), rapport
-    strates/sondes/avertissements.
-  - `evaluation/contamination.py` : substitution d'entités (pseudonymes déterministes,
-    chute de confiance) + reconstruction des noms masqués (sans contexte de bible) ;
-    avertissement **TÉMOIN CONTAMINÉ** (`--witness`).
+  - `evaluation/bench.py` : `sample_stratified` (**fenêtre contiguë** de chapitres —
+    continuité narrative — choisie pour couvrir les strates dialogue/action/poésie/
+    système/lore dense, densité d'entités via table d'alias, multilingue, déterministe),
+    sondes réparties par tourniquet sur les chapitres (`_probe_segments`), rapport
+    strates/sondes/avertissements ; coût des sondes **isolé** (`probe_cost_usd`, hors
+    `cost_usd`/extrapolation).
+  - `evaluation/contamination.py` : substitution d'entités (pseudonymes déterministes
+    **du profil de langue source**, chute de confiance) + reconstruction des noms
+    masqués (trou = `name_mask` du profil source, sans contexte de bible) ; prompts de
+    sonde déclarant la langue de sortie ; clés d'idempotence sur IDs de segment +
+    versions ; avertissement **TÉMOIN CONTAMINÉ** (`--witness`).
 - **Transversal** : vérif « clés sur IDs/versions » par diff (résultat dans
   `docs/CHECKLIST-sota.md`) — exceptions assumées `reduce-alias`/`reduce-type`
   (formes compactes avant création d'entités, C1.1).
@@ -108,26 +121,18 @@ reçoivent un `reasoning_effort: str | None = None` qui fait
 `replace(role_cfg, reasoning_effort=...)` dans `_complete` avant
 `reasoning_params` (le gateway résout le rôle en interne — pas d'autre voie).
 
-**Consommation B3** : `ChapterExtraction.relations` (`ExtractedRelation`) et
-`.risks` (`RiskNote`) sont **actuellement jetés** (seuls entities/aliases/facts/
-address/summary sont persistés — voir `prepass/map.py::_store_chapter_summary`,
-`prepass/reduce.py::persist_*`). Prévu :
-- Tables `entity_relations` (subject_id FK, object_id FK, relation, evidence,
-  from_chapter, version, auteur="prepass") et `segment_risks` (segment_id FK, note,
-  chapter_index, version, auteur="prepass") — migration **0006** (0005 est pris).
-- `reduce.py::persist_relations` (résolution formes → entity_id par la carte
-  canonique, comme `persist_facts`) + `persist_risks` (segment_id déjà un ID).
-- Charger dans `Bible` (champs `relations`/`risks`) via `persist.load_bible` —
-  c'est la voie unique qui alimente `assemble_context` **et**
-  `audit/invalidation._recompute_hash`.
-- Bloc dédié dans les entités (`assembler._block_entities`) ou bloc `REPÈRES DE
-  TRADUCTION` ajouté à `AssembledContext.blocks` **en fin de liste** (les indices
-  `blocks[2]` = entités, utilisé par `repair.build_repair_messages`, doivent
-  rester valides).
-- **`_context_hash` doit inclure des refs** (relation (a,b,version), risk
-  (segment_id, version)) — sinon un changement de risque/relation ne ré-invalide
-  pas (trou invariant 6). Idem pour `_recompute_hash` : mêmes entrées, sinon
-  tout paraît stale en permanence (invalidation de masse).
+**Consommation B3** : **implémentée** (18/10/2026 — voir §2 « C2.2 »). Les
+expositions `ChapterExtraction.relations` (`ExtractedRelation`) et `.risks`
+(`RiskNote`) ne sont plus jetées : `reduce.persist_relations`/`persist_risks`
+les écrivent dans `entity_relations`/`segment_risks` (migration **0006**,
+append-only, versions 1..n, `auteur="prepass"`), `persist.load_bible` les
+charge (voie unique qui alimente `assemble_context` **et**
+`audit/invalidation._recompute_hash`), le bloc `REPÈRES DE TRADUCTION`
+(`assembler._block_entities`, blocks[2] — donc visible par
+`repair.build_repair_messages`) les rend, et `_context_hash` **et**
+`_recompute_hash` incluent les refs (relation (a,b,version), risk
+(segment_id, version)) — invariant 6 tenu. La fiche de signatures ci-dessous
+reste la référence de reprise.
 
 Fichiers clés pour C2.2 (signatures) :
 - `translation/pipeline.py` — `_translate_chapter(session, work, bible, alias_index,
@@ -180,7 +185,7 @@ Fichiers clés pour C2.2 (signatures) :
 ## 5. Validation à chaque pas
 
 ```
-uv run --no-sync pytest -q        # 430 verts
+uv run --no-sync pytest -q        # ≥ 430 verts (compter la sortie)
 uv run --no-sync mypy             # strict, doit rester clean
 uv run --no-sync ruff check src tests
 ```

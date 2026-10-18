@@ -12,6 +12,7 @@ from pathlib import Path
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.context.assembler import AssembledContext
+from factory.languages import get_profile
 from factory.llm.gateway import LlmGateway, idempotency_key
 from factory.models.translation import SceneAnalysis, TranslationOutput
 from factory.translation.scene import scene_to_text
@@ -45,11 +46,18 @@ def translation_row_key(
 
 
 def build_translate_messages(
-    context: AssembledContext, scene: SceneAnalysis, translate_prompt: str
+    context: AssembledContext,
+    scene: SceneAnalysis,
+    translate_prompt: str,
+    *,
+    target_language: str = "fr",
 ) -> list[dict[str, str]]:
+    """Messages de traduction ; la langue de sortie est déclarée (v3)."""
+    target_name = get_profile(target_language).name
     user = (
         f"{context.stable_prefix}\n\n{context.variable_blocks}\n\n"
         f"{scene_to_text(scene)}\n\n"
+        f"Langue de sortie : {target_name}.\n"
         "Traduis la fenêtre source (bloc FENÊTRE SOURCE). Réponds UNIQUEMENT en JSON de la forme :\n"
         '{ "translations": [ { "id": "<segment_id>", "target": "<traduction>" } ] }'
     )
@@ -67,6 +75,8 @@ async def translate_window(
     analyst_model: str,
     translator_model: str,
     reasoning_effort: str | None = None,
+    target_language: str = "fr",
+    bible_version: int | None = None,
 ) -> dict[str, str]:
     """Traduit la fenêtre ; retourne {segment_id: texte français}.
 
@@ -77,11 +87,14 @@ async def translate_window(
     output, _call = await gateway.complete(
         session=session,
         role="translator",
-        messages=build_translate_messages(context, scene, translate_prompt),
+        messages=build_translate_messages(
+            context, scene, translate_prompt, target_language=target_language
+        ),
         schema=TranslationOutput,
         idempotency_key=translation_key(context, analyst_model, translator_model),
         prompt_version=prompt_version,
         temperature=TRANSLATE_TEMPERATURE,
         reasoning_effort=reasoning_effort,
+        bible_version=bible_version,
     )
     return {item.id: item.target for item in output.translations}

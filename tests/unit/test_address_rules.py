@@ -143,6 +143,102 @@ async def test_form_change_creates_versioned_ranges(
     ]
 
 
+async def test_alternating_forms_keep_true_ranges(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Alternance tu/vous/tu : trois plages justes, jamais « vous » pour toujours.
+
+    L'ancien découpage par premières apparitions attribuait [2, ∞) à `vous`.
+    """
+    work = Work(id="w1", title="T")
+    extractions = {
+        1: _ext(
+            [_char("甲"), _char("乙")],
+            [ExtractedAddress(subject="甲", object="乙", form="tu", evidence="")],
+        ),
+        2: _ext(
+            [_char("甲"), _char("乙")],
+            [ExtractedAddress(subject="甲", object="乙", form="vous", evidence="")],
+        ),
+        3: _ext(
+            [_char("甲"), _char("乙")],
+            [ExtractedAddress(subject="甲", object="乙", form="tu", evidence="")],
+        ),
+    }
+    entities = await _resolved(session, tmp_path, work, extractions)
+    await reduce_mod.persist_entities(session, work, entities)
+    await reduce_mod.persist_address_rules(session, work, extractions, entities)
+    await session.commit()
+    rules = (
+        await session.execute(select(AddressRule).order_by(AddressRule.version))
+    ).scalars().all()
+    assert [(r.form, r.from_chapter, r.to_chapter) for r in rules] == [
+        ("tu", 1, 1),
+        ("vous", 2, 2),
+        ("tu", 3, None),
+    ]
+
+
+async def test_same_chapter_forms_last_entry_wins(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Deux formes au même chapitre : la dernière entrée de l'extraction gagne
+    (jamais de plage inversée `to = from - 1`)."""
+    work = Work(id="w1", title="T")
+    extractions = {
+        1: _ext(
+            [_char("甲"), _char("乙")],
+            [
+                ExtractedAddress(subject="甲", object="乙", form="vous", evidence=""),
+                ExtractedAddress(subject="甲", object="乙", form="tu", evidence=""),
+            ],
+        ),
+    }
+    entities = await _resolved(session, tmp_path, work, extractions)
+    await reduce_mod.persist_entities(session, work, entities)
+    await reduce_mod.persist_address_rules(session, work, extractions, entities)
+    await session.commit()
+    rules = (
+        await session.execute(select(AddressRule).order_by(AddressRule.version))
+    ).scalars().all()
+    assert [(r.form, r.from_chapter, r.to_chapter) for r in rules] == [("tu", 1, None)]
+
+
+async def test_address_matrix_rewritten_on_change(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Une matrice changée remplace les lignes `prepass` du couple (projection
+    dérivée) — une re-extraction enrichie ne perd pas les nouvelles plages."""
+    work = Work(id="w1", title="T")
+    ext1 = {
+        1: _ext(
+            [_char("甲"), _char("乙")],
+            [ExtractedAddress(subject="甲", object="乙", form="tu", evidence="")],
+        ),
+    }
+    entities = await _resolved(session, tmp_path, work, ext1)
+    await reduce_mod.persist_entities(session, work, entities)
+    await reduce_mod.persist_address_rules(session, work, ext1, entities)
+
+    ext2 = {
+        1: ext1[1],
+        2: _ext(
+            [_char("甲"), _char("乙")],
+            [ExtractedAddress(subject="甲", object="乙", form="vous", evidence="")],
+        ),
+    }
+    n = await reduce_mod.persist_address_rules(session, work, ext2, entities)
+    await session.commit()
+    assert n == 2
+    rules = (
+        await session.execute(select(AddressRule).order_by(AddressRule.version))
+    ).scalars().all()
+    assert [(r.form, r.from_chapter, r.to_chapter) for r in rules] == [
+        ("tu", 1, 1),
+        ("vous", 2, None),
+    ]
+
+
 async def test_address_rules_idempotent(session: AsyncSession, tmp_path: Path) -> None:
     """Un couple déjà présent n'est pas réécrit (re-persistance sans doublon)."""
     work = Work(id="w1", title="T")

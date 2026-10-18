@@ -6,16 +6,21 @@ saut d'idempotence, parsing, journalisation `llm_calls`, remontée des échecs) 
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
+from typing import Any
 
+import httpx
+import pytest
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db.orm import LlmCall
 from factory.llm.artifacts import ArtifactStore
-from factory.llm.batch import BatchRequest
-from factory.llm.roles import ModelsConfig, RoleConfig
+from factory.llm.batch import BatchClient, BatchError, BatchRequest
+from factory.llm.budget import Budget
+from factory.llm.roles import ModelPrice, ModelsConfig, RoleConfig
 from tests.helpers import build_batch_client, make_batch_transport, ok_batch_line
 
 
@@ -425,3 +430,348 @@ async def test_batch_failure_is_resubmitted(session: AsyncSession, tmp_path: Pat
     await session.commit()
     by_status = [c.status for c in (await session.execute(select(LlmCall))).scalars().all()]
     assert sorted(by_status) == ["error", "ok"]
+
+
+def _single_model() -> ModelsConfig:
+    """Modèle unique (sans repli) : comptes de tentatives prévisibles."""
+    return ModelsConfig(version=1, roles={"extractor": RoleConfig(model="m/e")})
+
+
+async def test_batch_null_usage_tokens_degrade(session: AsyncSession, tmp_path: Path) -> None:
+    """Usage à `null` dans une ligne de sortie : tokens à 0, jamais d'exception
+    (parité sync : `parse_usage` tolérant, la ligne est journalisée `ok`)."""
+
+    def handler(line: dict) -> dict:
+        out = ok_batch_line(line["custom_id"], '{"a": 1}')
+        out["response"]["body"]["usage"] = {
+            "prompt_tokens": None,
+            "completion_tokens": None,
+            "prompt_tokens_details": {"cached_tokens": None},
+        }
+        return out
+
+    client = build_batch_client(tmp_path, make_batch_transport(handler))
+    results, failures = await client.run(
+        session=session,
+        role="extractor",
+        requests=[BatchRequest(idempotency_key="k1", messages=_messages(), schema=A)],
+    )
+    assert results["k1"][0].a == 1 and not failures
+    await session.commit()
+    row = (await session.execute(select(LlmCall))).scalars().one()
+    assert row.status == "ok"
+    assert row.input_tokens == 0 and row.output_tokens == 0 and row.cached_tokens == 0
+
+
+async def test_batch_tool_call_null_function_is_failure_and_fallback_proceeds(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Tool call `"function": null` : réponse non exploitable → échec journalisé
+    (avec l'usage réel de la réponse 200), puis le repli sert la réponse."""
+
+    def handler(line: dict) -> dict:
+        if line["body"]["model"] == "m/e":
+            return {
+                "custom_id": line["custom_id"],
+                "response": {
+                    "status_code": 200,
+                    "body": {
+                        "choices": [
+                            {
+                                "index": 0,
+                                "message": {
+                                    "role": "assistant",
+                                    "content": None,
+                                    "tool_calls": [
+                                        {"id": "c1", "type": "function", "function": None}
+                                    ],
+                                },
+                            }
+                        ],
+                        "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+                    },
+                },
+                "error": None,
+            }
+        return ok_batch_line(line["custom_id"], '{"a": 2}')
+
+    models = ModelsConfig(version=1, roles={"extractor": RoleConfig(model="m/e", fallback="m/f")})
+    client = build_batch_client(tmp_path, make_batch_transport(handler), models=models)
+    results, failures = await client.run(
+        session=session,
+        role="extractor",
+        requests=[BatchRequest(idempotency_key="k1", messages=_messages(), schema=A)],
+        max_attempts=1,
+    )
+    assert results["k1"][0].a == 2 and not failures, "le repli a répondu"
+    await session.commit()
+    rows = (await session.execute(select(LlmCall).order_by(LlmCall.id))).scalars().all()
+    assert [row.status for row in rows] == ["error", "ok"]
+    assert rows[0].model == "m/e"
+    assert rows[0].input_tokens == 10 and rows[0].output_tokens == 5, (
+        "l'usage réel de la réponse 200 est journalisé même sur échec"
+    )
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        {"custom_id": "k1", "response": {"status_code": "abc", "body": {}}},
+        {"custom_id": "k1", "response": {"status_code": 200, "body": {"choices": []}}},
+        {"custom_id": "k1", "response": {"status_code": 200, "body": {"choices": [{"message": None}]}}},
+    ],
+    ids=["bad-status", "empty-choices", "null-message"],
+)
+async def test_batch_malformed_lines_are_logged_not_raised(
+    session: AsyncSession, tmp_path: Path, line: dict
+) -> None:
+    """Structures de réponse inattendues (`int(status_code)`, `choices`, message) :
+    échec journalisé `status="error"`, jamais d'exception qui tue le lot."""
+
+    def handler(request_line: dict) -> dict:
+        return {"id": "r1", "error": None, **line}
+
+    client = build_batch_client(tmp_path, make_batch_transport(handler), models=_single_model())
+    results, failures = await client.run(
+        session=session,
+        role="extractor",
+        requests=[BatchRequest(idempotency_key="k1", messages=_messages(), schema=A)],
+        max_attempts=1,
+    )
+    assert not results
+    assert failures["k1"]
+    await session.commit()
+    row = (await session.execute(select(LlmCall))).scalars().one()
+    assert row.status == "error"
+    assert row.payload_ref is None, "l'échec n'est jamais un cache"
+
+
+async def test_batch_error_row_records_consumed_usage(session: AsyncSession, tmp_path: Path) -> None:
+    """Finding 4 : l'usage réel d'une réponse HTTP 200 en échec de parsing est
+    journalisé (tokens + coût avec remise batch), comme la voie synchrone."""
+
+    def handler(line: dict) -> dict:
+        return ok_batch_line(line["custom_id"], '{"b": 1}')  # schéma non conforme, usage 10/5
+
+    models = ModelsConfig(
+        version=1,
+        roles={"extractor": RoleConfig(model="m/e")},
+        prices={"m/e": ModelPrice(input_per_mtok=1.0, output_per_mtok=2.0)},
+    )
+    client = build_batch_client(tmp_path, make_batch_transport(handler), models=models)
+    results, failures = await client.run(
+        session=session,
+        role="extractor",
+        requests=[BatchRequest(idempotency_key="k1", messages=_messages(), schema=A)],
+        max_attempts=1,
+    )
+    assert not results and "non conforme" in failures["k1"]
+    await session.commit()
+    row = (await session.execute(select(LlmCall))).scalars().one()
+    assert row.status == "error"
+    assert row.input_tokens == 10 and row.output_tokens == 5, "usage consommé journalisé"
+    # (10×1.0 + 5×2.0) / 1e6 × 0.5 (remise batch)
+    assert row.cost_usd == pytest.approx(10.0 / 1_000_000.0)
+
+
+async def test_batch_bible_version_logged(session: AsyncSession, tmp_path: Path) -> None:
+    """Le `bible_version` de la requête est journalisé sur chaque ligne (invariant 2/9)."""
+
+    def handler(line: dict) -> dict:
+        if line["custom_id"] == "bad":
+            return {
+                "custom_id": "bad",
+                "response": {"status_code": 500, "body": {"error": {"message": "panne"}}},
+                "error": None,
+            }
+        return ok_batch_line(line["custom_id"], '{"a": 1}')
+
+    client = build_batch_client(tmp_path, make_batch_transport(handler), models=_single_model())
+    results, failures = await client.run(
+        session=session,
+        role="extractor",
+        requests=[
+            BatchRequest(idempotency_key="good", messages=_messages(), schema=A, bible_version=2),
+            BatchRequest(idempotency_key="bad", messages=_messages(), schema=A, bible_version=2),
+        ],
+        max_attempts=1,
+    )
+    assert set(results) == {"good"} and set(failures) == {"bad"}
+    await session.commit()
+    rows = (await session.execute(select(LlmCall))).scalars().all()
+    assert len(rows) == 2
+    assert all(row.bible_version == 2 for row in rows), "succès ET échec portent la version"
+
+
+async def test_batch_dispatch_failure_logs_rows_and_raises_batch_error(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Échec terminal du dispatch : chaque requête en vol est journalisée
+    `status="error"` puis `BatchError` est levée — jamais l'exception brute."""
+
+    async def broken_transport(lines: list[dict]) -> list[dict]:
+        raise httpx.ConnectError("backend injoignable")
+
+    client = build_batch_client(tmp_path, broken_transport)
+    with pytest.raises(BatchError, match="backend injoignable") as excinfo:
+        await client.run(
+            session=session,
+            role="extractor",
+            requests=[
+                BatchRequest(idempotency_key="k1", messages=_messages(), schema=A),
+                BatchRequest(idempotency_key="k2", messages=_messages(), schema=A),
+            ],
+            max_attempts=1,
+        )
+    assert not isinstance(excinfo.value, httpx.HTTPError), "l'erreur httpx est enveloppée"
+    await session.commit()
+    rows = (await session.execute(select(LlmCall).order_by(LlmCall.id))).scalars().all()
+    assert len(rows) == 2, "chaque requête en vol est journalisée (invariant 9)"
+    assert all(row.status == "error" and row.payload_ref is None for row in rows)
+    assert {row.idempotency_key for row in rows} == {"k1", "k2"}
+
+
+def _patch_batch_http(monkeypatch: pytest.MonkeyPatch, handler: Any) -> None:
+    """Remplace le constructeur `httpx.AsyncClient` du client batch (MockTransport)."""
+    real_client = httpx.AsyncClient
+
+    def factory(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
+        kwargs["transport"] = httpx.MockTransport(handler)
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", factory)
+
+
+def _http_batch_client(tmp_path: Path) -> BatchClient:
+    """Client batch sur le chemin httpx réel (upload → batch → polling → téléchargement)."""
+    return BatchClient(
+        models=_single_model(),
+        artifacts=ArtifactStore(tmp_path),
+        budget=Budget(limit_usd=1000.0, run_id=None),
+        base_url="http://stub",
+        poll_interval=0.0,
+    )
+
+
+async def test_batch_http_upload_failure_raises_batch_error(
+    session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`up.raise_for_status()` : `BatchError` (pas d'exception httpx brute) +
+    lignes `status="error"` pour les requêtes en vol."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, text="upload en panne")
+
+    _patch_batch_http(monkeypatch, handler)
+    client = _http_batch_client(tmp_path)
+    with pytest.raises(BatchError, match="dispatch"):
+        await client.run(
+            session=session,
+            role="extractor",
+            requests=[BatchRequest(idempotency_key="k1", messages=_messages(), schema=A)],
+            max_attempts=1,
+        )
+    await session.commit()
+    row = (await session.execute(select(LlmCall))).scalars().one()
+    assert row.status == "error" and row.idempotency_key == "k1"
+
+
+async def test_batch_http_terminal_status_raises_batch_error(
+    session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Statut terminal autre que `completed` : `BatchError` + lignes d'erreur."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if request.method == "POST" and path == "/files":
+            return httpx.Response(200, json={"id": "f1"})
+        if request.method == "POST" and path == "/batches":
+            return httpx.Response(200, json={"id": "b1"})
+        if path == "/batches/b1":
+            return httpx.Response(200, json={"status": "expired"})
+        raise AssertionError(f"requête inattendue : {request.method} {path}")
+
+    _patch_batch_http(monkeypatch, handler)
+    client = _http_batch_client(tmp_path)
+    with pytest.raises(BatchError, match="terminé en"):
+        await client.run(
+            session=session,
+            role="extractor",
+            requests=[BatchRequest(idempotency_key="k1", messages=_messages(), schema=A)],
+            max_attempts=1,
+        )
+    await session.commit()
+    row = (await session.execute(select(LlmCall))).scalars().one()
+    assert row.status == "error"
+
+
+async def test_batch_http_download_failure_logs_rows(
+    session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lot `completed` mais téléchargement en panne : la requête payée est
+    journalisée `status="error"` (provenance conservée) puis `BatchError`."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if request.method == "POST" and path == "/files":
+            return httpx.Response(200, json={"id": "f1"})
+        if request.method == "POST" and path == "/batches":
+            return httpx.Response(200, json={"id": "b1"})
+        if path == "/batches/b1":
+            return httpx.Response(200, json={"status": "completed", "output_file_id": "out1"})
+        if path == "/files/out1/content":
+            return httpx.Response(500, text="download en panne")
+        raise AssertionError(f"requête inattendue : {request.method} {path}")
+
+    _patch_batch_http(monkeypatch, handler)
+    client = _http_batch_client(tmp_path)
+    with pytest.raises(BatchError, match="dispatch"):
+        await client.run(
+            session=session,
+            role="extractor",
+            requests=[BatchRequest(idempotency_key="k1", messages=_messages(), schema=A)],
+            max_attempts=1,
+        )
+    await session.commit()
+    row = (await session.execute(select(LlmCall))).scalars().one()
+    assert row.status == "error" and row.idempotency_key == "k1", (
+        "la requête payée puis perdue au téléchargement est journalisée"
+    )
+
+
+async def test_batch_http_finalizing_is_still_in_flight(
+    session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`finalizing` n'est pas un statut terminal : le polling continue jusqu'à
+    `completed` (sinon un lot en cours de finalisation serait traité en échec)."""
+    polls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if request.method == "POST" and path == "/files":
+            return httpx.Response(200, json={"id": "f1"})
+        if request.method == "POST" and path == "/batches":
+            return httpx.Response(200, json={"id": "b1"})
+        if path == "/batches/b1":
+            polls["n"] += 1
+            if polls["n"] == 1:
+                return httpx.Response(200, json={"status": "finalizing"})
+            return httpx.Response(200, json={"status": "completed", "output_file_id": "out1"})
+        if path == "/files/out1/content":
+            out = ok_batch_line("k1", '{"a": 1}')
+            return httpx.Response(200, text=json.dumps(out))
+        raise AssertionError(f"requête inattendue : {request.method} {path}")
+
+    _patch_batch_http(monkeypatch, handler)
+    client = _http_batch_client(tmp_path)
+    results, failures = await client.run(
+        session=session,
+        role="extractor",
+        requests=[BatchRequest(idempotency_key="k1", messages=_messages(), schema=A)],
+        max_attempts=1,
+    )
+    assert results["k1"][0].a == 1 and not failures
+    assert polls["n"] >= 2, "`finalizing` a été repollé jusqu'à `completed`"
+    await session.commit()
+    row = (await session.execute(select(LlmCall))).scalars().one()
+    assert row.status == "ok"

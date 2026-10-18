@@ -259,3 +259,127 @@ async def test_load_bible_carries_relations_and_risks(
     assert len(bible.risks) == 1
     assert bible.risks[0].segment_id == "w1.c0001.p00001"
     assert bible.risks[0].note == "jeu de mots"
+
+
+async def test_relation_evidence_stored_per_chapter(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Les preuves sont datées (chapitre de la citation) — invariant 3 côté lecture."""
+    work = _work()
+    extractions = {
+        1: _ext(
+            [_char("甲"), _char("乙")],
+            relations=[
+                ExtractedRelation(subject="甲", object="乙", relation="maître", evidence="« son maître »")
+            ],
+        ),
+        2: _ext(
+            [_char("甲"), _char("乙")],
+            relations=[
+                ExtractedRelation(subject="甲", object="乙", relation="maître", evidence="« le même maître »")
+            ],
+        ),
+    }
+    entities = await _resolved(session, tmp_path, work, extractions)
+    await reduce_mod.persist_entities(session, work, entities)
+    await reduce_mod.persist_relations(session, work, extractions, entities)
+    await session.commit()
+
+    await save_work(session, work)
+    bible = await load_bible(session, "w1")
+    assert bible is not None
+    rel = bible.relations[0]
+    assert [(ev.chapter, ev.quote) for ev in rel.evidence] == [
+        (1, "« son maître »"),
+        (2, "« le même maître »"),
+    ]
+
+
+async def test_relation_evolution_appends_new_version(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Un contenu de relation différent est ajouté en version suivante — pas figé
+    à la première persistance (reprise incrémentale sans perte)."""
+    work = _work()
+    ext1 = {
+        1: _ext(
+            [_char("甲"), _char("乙")],
+            relations=[ExtractedRelation(subject="甲", object="乙", relation="ennemi", evidence="")],
+        )
+    }
+    entities = await _resolved(session, tmp_path, work, ext1)
+    await reduce_mod.persist_entities(session, work, entities)
+    await reduce_mod.persist_relations(session, work, ext1, entities)
+
+    ext2 = {
+        1: ext1[1],
+        2: _ext(
+            [_char("甲"), _char("乙")],
+            relations=[ExtractedRelation(subject="甲", object="乙", relation="allié", evidence="")],
+        ),
+    }
+    n = await reduce_mod.persist_relations(session, work, ext2, entities)
+    await session.commit()
+    assert n == 1
+    rows = (
+        await session.execute(select(EntityRelation).order_by(EntityRelation.version))
+    ).scalars().all()
+    assert [(r.relation, r.version, r.from_chapter) for r in rows] == [
+        ("ennemi", 1, 1),
+        ("allié", 2, 2),
+    ]
+
+
+async def test_risk_chapter_is_segment_chapter(session: AsyncSession, tmp_path: Path) -> None:
+    """`chapter_index` est celui du segment, pas celui de l'extraction qui note."""
+    work = _work()
+    extractions = {
+        # L'extraction du chapitre 1 mentionne un segment du chapitre 2.
+        1: _ext([_char("甲")], risks=[RiskNote(segment_id="w1.c0002.p00001", note="piège")]),
+    }
+    await reduce_mod.persist_risks(session, work, extractions)
+    await session.commit()
+    rows = (await session.execute(select(SegmentRisk))).scalars().all()
+    assert [(r.segment_id, r.chapter_index) for r in rows] == [("w1.c0002.p00001", 2)]
+
+
+async def test_risk_new_note_appends_version(session: AsyncSession, tmp_path: Path) -> None:
+    """Une note nouvelle sur un segment déjà noté est ajoutée (versions 1..n)."""
+    work = _work()
+    ext1 = {
+        1: _ext([_char("甲")], risks=[RiskNote(segment_id="w1.c0001.p00001", note="a")]),
+    }
+    await reduce_mod.persist_risks(session, work, ext1)
+    ext2 = {
+        1: _ext(
+            [_char("甲")],
+            risks=[
+                RiskNote(segment_id="w1.c0001.p00001", note="a"),
+                RiskNote(segment_id="w1.c0001.p00001", note="b"),
+            ],
+        ),
+    }
+    n = await reduce_mod.persist_risks(session, work, ext2)
+    await session.commit()
+    assert n == 1
+    rows = (
+        await session.execute(select(SegmentRisk).order_by(SegmentRisk.version))
+    ).scalars().all()
+    assert [(r.note, r.version) for r in rows] == [("a", 1), ("b", 2)]
+
+
+async def test_save_work_cleans_segment_risks(session: AsyncSession, tmp_path: Path) -> None:
+    """La ré-ingestion remplace les segments : leurs risques partent avant (FK)."""
+    work = _work()
+    await save_work(session, work)
+    extractions = {
+        1: _ext([_char("甲")], risks=[RiskNote(segment_id="w1.c0001.p00001", note="a")]),
+    }
+    await reduce_mod.persist_risks(session, work, extractions)
+    await session.commit()
+    assert (await session.execute(select(SegmentRisk))).scalars().all()
+
+    await save_work(session, work)  # remplacement : ne doit pas casser sur FK
+    await session.commit()
+    rows = (await session.execute(select(SegmentRisk))).scalars().all()
+    assert rows == [], "les risques des segments remplacés sont purgés"

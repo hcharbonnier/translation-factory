@@ -2,11 +2,15 @@
 
 Exécute le pipeline de traduction sur un échantillon **stratifié** par type de
 segment (dialogues, action, poésie, système, lore dense — protocole `AGENTS.md`)
-et extrapole coût, durée et volume d'appels à l'œuvre entière. Les sondes de
-contamination (`evaluation/contamination.py`) mesurent si le modèle *reconnaît*
-l'œuvre plutôt qu'il ne la traduit ; l'opérateur déclare l'œuvre témoin peu
-diffusée (`is_witness`) — sinon la mesure peut refléter une mémorisation.
-Critère M2 : banc d'essai passé, coût et durée extrapolés (pilote 100 chapitres).
+et extrapole coût, durée et volume d'appels à l'œuvre entière. L'échantillon est
+une **fenêtre contiguë** de chapitres (continuité narrative : résumé du chapitre
+précédent, dernières lignes traduites), choisie pour couvrir au mieux les
+strates. Les sondes de contamination (`evaluation/contamination.py`) mesurent si
+le modèle *reconnaît* l'œuvre plutôt qu'il ne la traduit ; l'opérateur déclare
+l'œuvre témoin peu diffusée (`is_witness`) — sinon la mesure peut refléter une
+mémorisation. Le coût des sondes est comptabilisé **à part** (`probe_cost_usd`) :
+il ne doit jamais polluer l'extrapolation du pilote (critère M2 : banc d'essai
+passé, coût et durée extrapolés sur le seul échantillon).
 """
 
 from __future__ import annotations
@@ -77,43 +81,43 @@ def _alloc_quotas(weights: dict[str, int], sample_size: int) -> dict[str, int]:
 def sample_stratified(
     work: Work, alias_index: AliasIndex, sample_size: int
 ) -> tuple[Work, dict[str, int]]:
-    """Échantillon de chapitres stratifié par type de segment (C2.4).
+    """Fenêtre contiguë de chapitres, choisie pour couvrir les strates (C2.4).
 
-    Remplace le bloc contigu `_sample_work` : chaque strate est servie par ses
-    chapitres les plus denses, le reliquat prend les chapitres les plus fournis.
-    Déterministe : tri par densité puis index de chapitre.
+    La continuité narrative (résumé du chapitre précédent, dernières lignes
+    traduites — blocs `Continuity`) exige des chapitres **contigus** : un
+    échantillon de chapitres épars laisserait ces blocs vides et les taux de
+    réparation/flag du banc ne reflèteraient pas la production. L'échantillon
+    est donc une fenêtre contiguë ; la stratification (protocole `AGENTS.md` :
+    dialogues, action, poésie, système, lore dense) porte sur les segments de la
+    fenêtre : parmi toutes les fenêtres possibles, celle qui couvre au mieux les
+    quotas de strates (`_alloc_quotas`, plus fort reste) est retenue.
+    Déterministe : score décroissant, puis fenêtre la plus tôt.
     """
     chapters = sorted(work.chapters, key=lambda c: c.index)
-    if sample_size >= len(chapters):
+    k = min(sample_size, len(chapters))
+    if k <= 0:
+        sampled: list[Chapter] = []
+    elif k == len(chapters):
         sampled = chapters
     else:
-        per_chapter = {c.index: chapter_strata(c, alias_index) for c in chapters}
-        weights = {
-            s: sum(counts.get(s, 0) for counts in per_chapter.values()) for s in STRATA
-        }
-        quotas = _alloc_quotas(weights, sample_size)
-        picked: set[int] = set()
-        for stratum in STRATA:
-            already = sum(1 for i in picked if per_chapter[i].get(stratum, 0) > 0)
-            ranked = sorted(
-                (
-                    c
-                    for c in chapters
-                    if c.index not in picked and per_chapter[c.index].get(stratum, 0) > 0
-                ),
-                key=lambda c: (-per_chapter[c.index].get(stratum, 0), c.index),
-            )
-            for chapter in ranked:
-                if already >= quotas[stratum]:
-                    break
-                picked.add(chapter.index)
-                already += 1
-        # Reliquat : chapitres les plus fournis en segments.
-        for chapter in sorted(chapters, key=lambda c: (-len(c.segments), c.index)):
-            if len(picked) >= sample_size:
-                break
-            picked.add(chapter.index)
-        sampled = [c for c in chapters if c.index in picked][:sample_size]
+        per_chapter = [chapter_strata(c, alias_index) for c in chapters]
+        weights = {s: sum(counts.get(s, 0) for counts in per_chapter) for s in STRATA}
+        quotas = _alloc_quotas(weights, k)
+
+        def score_at(i: int) -> tuple[int, int, int]:
+            counts: Counter[str] = Counter()
+            chapters_with: Counter[str] = Counter()
+            for j in range(i, i + k):
+                counts.update(per_chapter[j])
+                for s in STRATA:
+                    if per_chapter[j].get(s, 0):
+                        chapters_with[s] += 1
+            quota_fit = sum(min(chapters_with.get(s, 0), quotas[s]) for s in STRATA)
+            distinct = sum(1 for s in STRATA if counts.get(s, 0) > 0)
+            return quota_fit, distinct, sum(counts.values())
+
+        best = max(range(len(chapters) - k + 1), key=lambda i: (*score_at(i), -i))
+        sampled = chapters[best : best + k]
 
     def sampled_work() -> Work:
         return Work(
@@ -137,15 +141,37 @@ def sample_stratified(
 def _probe_segments(
     work: Work, alias_index: AliasIndex, probe_size: int
 ) -> list[Segment]:
-    """Segments sondeables (au moins une entité connue), tri déterministe."""
-    with_entities = [
-        seg
-        for chapter in work.chapters
-        for seg in chapter.segments
-        if alias_index.entities_in(seg.source_text)
-    ]
-    with_entities.sort(key=lambda s: (s.chapter_index, s.id))
-    return with_entities[:probe_size]
+    """Segments sondeables (au moins une entité connue), répartis déterministement.
+
+    Tourniquet par chapitre (un segment par chapitre et par tour) : évite le
+    biais « premiers segments de l'échantillon » et répartit les sondes sur
+    plusieurs chapitres et strates. Dans chaque chapitre, les strates les plus
+    rares de l'échantillon passent en premier ; tri déterministe, sans aléa.
+    """
+    if probe_size <= 0:
+        return []
+    rarity: Counter[str] = Counter()
+    buckets: dict[int, list[Segment]] = {}
+    for chapter in sorted(work.chapters, key=lambda c: c.index):
+        segs = [s for s in chapter.segments if alias_index.entities_in(s.source_text)]
+        if not segs:
+            continue
+        for seg in segs:
+            rarity[segment_stratum(seg, _entity_mentions(seg, alias_index))] += 1
+        buckets[chapter.index] = segs
+
+    def rank(seg: Segment) -> tuple[int, str, int, str]:
+        stratum = segment_stratum(seg, _entity_mentions(seg, alias_index))
+        return (rarity[stratum], stratum, seg.index, seg.id)
+
+    queues = {index: sorted(segs, key=rank) for index, segs in buckets.items()}
+    picked: list[Segment] = []
+    while len(picked) < probe_size and any(queues.values()):
+        for index in sorted(queues):
+            queue = queues[index]
+            if queue and len(picked) < probe_size:
+                picked.append(queue.pop(0))
+    return picked
 
 
 @dataclass
@@ -169,6 +195,10 @@ class BenchResult:
     est_llm_calls: int
     contamination: ContaminationReport | None = None
     is_witness: bool = False
+    # Sondes de contamination : comptabilisées à part, JAMAIS dans `cost_usd`
+    # ni dans l'extrapolation (pilote de coût M2).
+    probe_llm_calls: int = 0
+    probe_cost_usd: float = 0.0
 
     def warnings(self) -> list[str]:
         out = [] if self.contamination is None else list(self.contamination.warnings)
@@ -191,6 +221,10 @@ class BenchResult:
         ]
         if self.contamination is not None:
             lines.append("  " + self.contamination.summary().replace("\n", "\n  "))
+            lines.append(
+                f"  coût des sondes (hors extrapolation) : {self.probe_cost_usd:.4f} USD, "
+                f"{self.probe_llm_calls} appels"
+            )
         lines.extend(f"  ! {w}" for w in self.warnings())
         return "\n".join(lines)
 
@@ -224,7 +258,12 @@ async def run_bench(
     is_witness: bool = False,
     probe_size: int = DEFAULT_PROBE_SIZE,
 ) -> BenchResult:
-    """Banc stratifié + sondes de contamination, extrapolation à l'œuvre entière."""
+    """Banc stratifié + sondes de contamination, extrapolation à l'œuvre entière.
+
+    Les stats LLM (`cost_usd`, `llm_calls`, tokens) sont arrêtées **avant** les
+    sondes : leur coût est isolé dans `probe_cost_usd`/`probe_llm_calls`, et
+    `duration_s` mesure exactement ce que couvre `cost_usd` (l'échantillon seul).
+    """
     total_chapters = len(work.chapters)
     bible = await persist.load_bible(session, work.id)
     alias_index = (
@@ -246,8 +285,13 @@ async def run_bench(
         session, session_factory, sampled, gateway, settings, models
     )
     duration_s = time.perf_counter() - start
+    # Stats du banc seules : les sondes qui suivent ne doivent pas polluer
+    # `cost_usd` ni l'extrapolation (pilote de coût M2).
+    llm_calls, input_tokens, output_tokens, cost_usd = await _llm_stats(session, gateway.run_id or "")
 
     contamination = None
+    probe_llm_calls = 0
+    probe_cost_usd = 0.0
     probes = _probe_segments(sampled, alias_index, probe_size)
     if probes:
         contamination = await run_contamination_probe(
@@ -256,14 +300,18 @@ async def run_bench(
             segments=probes,
             alias_index=alias_index,
             decisions=decisions,
+            source_language=work.source_language,
             target_language=work.target_language,
             translator_model=models.get("translator").spec,
             judge_model=models.get("judge").spec,
             prompt_version=settings.prompts_version,
             is_witness=is_witness,
         )
-
-    llm_calls, input_tokens, output_tokens, cost_usd = await _llm_stats(session, gateway.run_id or "")
+        probe_calls, _probe_in, _probe_out, probe_total = await _llm_stats(
+            session, gateway.run_id or ""
+        )
+        probe_llm_calls = probe_calls - llm_calls
+        probe_cost_usd = probe_total - cost_usd
 
     scale = total_chapters / chapters_tested if chapters_tested else 1.0
     return BenchResult(
@@ -286,4 +334,6 @@ async def run_bench(
         est_llm_calls=int(round(llm_calls * scale)),
         contamination=contamination,
         is_witness=is_witness,
+        probe_llm_calls=probe_llm_calls,
+        probe_cost_usd=probe_cost_usd,
     )

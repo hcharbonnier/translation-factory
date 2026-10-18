@@ -284,6 +284,9 @@ class LlmCall(Base):
     role: Mapped[str] = mapped_column(String(32))
     model: Mapped[str] = mapped_column(String(256))
     prompt_version: Mapped[str | None] = mapped_column(String(32))
+    # Version de bible effective au moment de l'appel (invariant 2/9) ;
+    # None pour les appels hors bible (pré-passe amont, calibrage).
+    bible_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     input_tokens: Mapped[int] = mapped_column(Integer, default=0)
     output_tokens: Mapped[int] = mapped_column(Integer, default=0)
     cached_tokens: Mapped[int] = mapped_column(Integer, default=0)

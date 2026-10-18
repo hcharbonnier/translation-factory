@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from factory.context.alias_index import AliasIndex
 from factory.context.assembler import Window
-from factory.models.bible import AddressRule, Bible, Entity, EntityType, TermDecision
+from factory.models.bible import AddressRule, Alias, Bible, Entity, EntityType, TermDecision
 from factory.models.ir import Segment, SegmentType
 from factory.qa import deterministic as det
 
@@ -112,6 +112,40 @@ def test_names_fail() -> None:
     check = det.check_names(w, {"s1": "Elle parla."}, _bible(), _index())
     assert not check.passed
     assert "Lin Daiyu" in (check.details or "")
+    assert check.segment_ids == ["s1"], "segment fautif ciblé pour la réparation"
+
+
+def test_names_stray_from_known_alias_flagged() -> None:
+    """Variante d'alias connue (« Daiyu ») hors de la forme décidée → parasite."""
+    bible = Bible(
+        work_id="w1",
+        version=1,
+        entities=[Entity(id="w1.e1", work_id="w1", type=EntityType.CHARACTER, canonical_form="林黛玉")],
+        decisions=[TermDecision(id="1", entity_id="w1.e1", target_form="Lin Daiyu", version=1)],
+        aliases=[Alias(entity_id="w1.e1", alias_form="Daiyu")],
+    )
+    w = _window(_seg("s1", "林黛玉说话。"))
+    check = det.check_names(w, {"s1": "Lin Daiyu parla. — Daiyu ! cria-t-il."}, bible, _index())
+    assert not check.passed
+    assert "daiyu" in (check.details or "")
+    assert check.segment_ids == ["s1"]
+
+
+def test_names_no_stray_for_unknown_common_noun() -> None:
+    """Nom commun nu (« fleur ») : jamais un parasite (concept « Fleur de Vie »)."""
+    bible = Bible(
+        work_id="w1",
+        version=1,
+        entities=[Entity(id="w1.e1", work_id="w1", type=EntityType.ITEM, canonical_form="生命之花")],
+        decisions=[TermDecision(id="1", entity_id="w1.e1", target_form="Fleur de Vie", version=1)],
+        aliases=[Alias(entity_id="w1.e1", alias_form="生命之花")],
+    )
+    index = AliasIndex([("生命之花", "w1.e1")])
+    w = _window(_seg("s1", "生命之花开了。"))
+    check = det.check_names(
+        w, {"s1": "La Fleur de Vie brilla. La fleur du jardin resta."}, bible, index
+    )
+    assert check.passed
 
 
 def test_loops_fail() -> None:
@@ -140,6 +174,18 @@ def test_run_all_returns_ten_checks() -> None:
     w = _window(_seg("s1", "林黛玉说话。"))
     checks = det.run_deterministic_checks(w, {"s1": "Lin Daiyu parla."}, _bible(), _index())
     assert len(checks) == 10
+    assert [c.name for c in checks] == [
+        "alignment",
+        "inline_tags",
+        "cjk_residual",
+        "ratio",
+        "numbers",
+        "names",
+        "omission",
+        "loops",
+        "dialogue_punctuation",
+        "tu_vous",
+    ]
     assert all(c.passed for c in checks)
 
 

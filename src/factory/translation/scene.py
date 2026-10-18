@@ -68,6 +68,7 @@ async def analyze_scene(
     scene_prompt: str,
     prompt_version: str,
     analyst_model: str,
+    bible_version: int | None = None,
 ) -> SceneAnalysis:
     analysis, _call = await gateway.complete(
         session=session,
@@ -77,5 +78,6 @@ async def analyze_scene(
         idempotency_key=scene_key(context, analyst_model),
         prompt_version=prompt_version,
         temperature=0.0,
+        bible_version=bible_version,
     )
     return analysis

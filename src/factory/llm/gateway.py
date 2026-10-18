@@ -28,10 +28,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db.orm import LlmCall
-from factory.llm.adapter import extract_json, message_content
+from factory.llm.adapter import NoJsonError, extract_json, message_content
 from factory.llm.artifacts import ArtifactStore
 from factory.llm.budget import Budget
-from factory.llm.roles import ModelPrice, ModelsConfig, RoleConfig
+from factory.llm.roles import REASONING_EFFORTS, ModelPrice, ModelsConfig, RoleConfig
 from factory.llm.structured import build_tool
 
 if TYPE_CHECKING:
@@ -148,7 +148,13 @@ def parse_content(content: str | dict[str, Any], schema: type[BaseModel] | None)
         if isinstance(content, dict):
             raise LlmResponseError("payload dict sans schéma")
         return content
-    data = content if isinstance(content, dict) else extract_json(content)
+    if isinstance(content, dict):
+        data = content
+    else:
+        try:
+            data = extract_json(content)
+        except NoJsonError as exc:
+            raise LlmResponseError(f"aucun JSON exploitable : {exc}") from exc
     if not isinstance(data, dict):
         raise LlmResponseError(f"schéma non conforme : objet JSON attendu, obtenu {type(data).__name__}")
     try:
@@ -157,16 +163,41 @@ def parse_content(content: str | dict[str, Any], schema: type[BaseModel] | None)
         raise LlmResponseError(f"schéma non conforme : {exc}") from exc
 
 
-def parse_usage(data: dict[str, Any] | None) -> Usage:
-    if not data:
+def _token_count(value: Any) -> int:
+    """Compteur de tokens tolérant : `null` / non numérique / négatif → 0.
+
+    Les backends exposent parfois des champs `*_tokens` à `null` (usage partiel) :
+    un compteur manquant ne doit jamais faire échouer le parsing d'une réponse
+    valide ni faire fuir une exception hors de la boucle de retry.
+    """
+    if isinstance(value, bool):
+        return 0
+    try:
+        count = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return max(count, 0)
+
+
+def parse_usage(data: Any) -> Usage:
+    """Usage d'une réponse backend : champs absents ou à `null` dégradés à 0.
+
+    Jamais d'exception (les détails `*_tokens_details` non objets sont ignorés) :
+    le parsing de l'usage ne doit jamais tuer un appel par ailleurs valide.
+    """
+    if not isinstance(data, dict):
         return Usage()
-    prompt_details = data.get("prompt_tokens_details") or {}
-    completion_details = data.get("completion_tokens_details") or {}
+    prompt_details = data.get("prompt_tokens_details")
+    completion_details = data.get("completion_tokens_details")
+    if not isinstance(prompt_details, dict):
+        prompt_details = {}
+    if not isinstance(completion_details, dict):
+        completion_details = {}
     return Usage(
-        input_tokens=int(data.get("prompt_tokens", 0)),
-        output_tokens=int(data.get("completion_tokens", 0)),
-        cached_tokens=int(prompt_details.get("cached_tokens", 0)),
-        reasoning_tokens=int(completion_details.get("reasoning_tokens", 0)),
+        input_tokens=_token_count(data.get("prompt_tokens")),
+        output_tokens=_token_count(data.get("completion_tokens")),
+        cached_tokens=_token_count(prompt_details.get("cached_tokens")),
+        reasoning_tokens=_token_count(completion_details.get("reasoning_tokens")),
     )
 
 
@@ -183,13 +214,19 @@ async def log_llm_call(
     payload_ref: str | None,
     latency_ms: int,
     status: str,
+    bible_version: int | None = None,
 ) -> LlmCall:
-    """Journalise un appel LLM (invariant 9) : partagé synchrone / batch."""
+    """Journalise un appel LLM (invariant 9) : partagé synchrone / batch.
+
+    `bible_version` (invariant 2/9) : version de bible effective au moment de
+    l'appel ; `None` pour les appels hors bible (pré-passe amont, calibrage).
+    """
     call = LlmCall(
         run_id=run_id,
         role=role,
         model=model,
         prompt_version=prompt_version,
+        bible_version=bible_version,
         input_tokens=usage.input_tokens,
         output_tokens=usage.output_tokens,
         cached_tokens=usage.cached_tokens,
@@ -249,6 +286,10 @@ class LlmGateway:
         self._transport = transport
         self._client = client
         self._owns_client = client is None
+        # Verrou de création du client httpx partagé (finding 7) : deux appelants
+        # concurrents ne peuvent pas créer chacun leur client — un seul pool est
+        # possédé et fermé par `__aexit__`.
+        self._client_lock = asyncio.Lock()
         # `response_format: json_object` est un mode standard OpenAI, mais certains
         # modèles de raisonnement (backend dev/test) y répondent en plaçant le JSON
         # dans le champ `reasoning` et en laissant `content` vide. `json_mode=False`
@@ -274,11 +315,42 @@ class LlmGateway:
         return self._limiter
 
     async def __aenter__(self) -> LlmGateway:
+        # Création éager du client partagé (mode httpx uniquement) : pas de fenêtre
+        # de création paresseuse concurrente ; en mode transport stub, aucun client
+        # n'est nécessaire. Un client injecté est laissé à son propriétaire.
+        if self._transport is None:
+            await self._get_client()
         return self
 
     async def __aexit__(self, *exc: object) -> None:
         if self._owns_client and self._client is not None:
             await self._client.aclose()
+
+    def _build_client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            base_url=self.base_url,
+            headers={"Authorization": f"Bearer {self.api_key}"},
+            # Non-streaming : la réponse n'arrive qu'une fois la génération
+            # complète — le read timeout (`self.timeout`) doit couvrir la
+            # fenêtre la plus lente, pas seulement l'établissement du service.
+            timeout=httpx.Timeout(self.timeout, connect=10.0),
+        )
+
+    async def _get_client(self) -> httpx.AsyncClient:
+        """Client httpx partagé, créé exactement une fois (double-checked locking).
+
+        La création paresseuse reste possible pour les appels hors context manager ;
+        `asyncio.Lock` : deux coroutines concurrentes ne peuvent pas voir `None`
+        et construire chacune leur client (le dernier écrasé serait fuyé, `__aexit__`
+        ne fermant que le client courant).
+        """
+        if self._client is not None:
+            return self._client
+        async with self._client_lock:
+            if self._client is None:
+                self._client = self._build_client()
+                self._owns_client = True
+        return self._client
 
     async def complete(
         self,
@@ -293,6 +365,7 @@ class LlmGateway:
         max_tokens: int | None = None,
         max_attempts: int = 2,
         reasoning_effort: str | None = None,
+        bible_version: int | None = None,
     ) -> tuple[T, LlmCall]:
         parsed, call = await self._complete(
             session=session,
@@ -305,6 +378,7 @@ class LlmGateway:
             max_tokens=max_tokens,
             max_attempts=max_attempts,
             reasoning_effort=reasoning_effort,
+            bible_version=bible_version,
         )
         assert isinstance(parsed, BaseModel)
         return cast(T, parsed), call
@@ -321,6 +395,7 @@ class LlmGateway:
         max_tokens: int | None = None,
         max_attempts: int = 2,
         reasoning_effort: str | None = None,
+        bible_version: int | None = None,
     ) -> tuple[str, LlmCall]:
         parsed, call = await self._complete(
             session=session,
@@ -333,6 +408,7 @@ class LlmGateway:
             max_tokens=max_tokens,
             max_attempts=max_attempts,
             reasoning_effort=reasoning_effort,
+            bible_version=bible_version,
         )
         assert isinstance(parsed, str)
         return parsed, call
@@ -350,6 +426,7 @@ class LlmGateway:
         max_tokens: int | None,
         max_attempts: int,
         reasoning_effort: str | None = None,
+        bible_version: int | None = None,
     ) -> tuple[object, LlmCall]:
         existing = await find_llm_call(session, idempotency_key)
         if existing is not None and existing.status == "ok" and existing.payload_ref:
@@ -362,8 +439,21 @@ class LlmGateway:
         # Override d'effort par appel (C2.2) : appliqué sur la config résolue du
         # rôle, avant `reasoning_params` — le gateway est le seul à résoudre le
         # rôle en interne. La clé d'idempotence reflète le spec effectif calculé
-        # en amont (invariant 6) : l'override doit y être cohérent.
+        # en amont (invariant 6) : l'override doit y être cohérent. Les combos que
+        # `_load_role` refuse au chargement sont aussi refusés ici (valeur hors
+        # échelle, ou `thinking: false` — kill-switch opérateur jamais outrepassé).
         if reasoning_effort is not None:
+            if role_cfg.thinking is False:
+                raise ValueError(
+                    f"rôle `{role}` : reasoning_effort={reasoning_effort!r} impossible, "
+                    "`thinking: false` est un kill-switch opérateur (combinaison "
+                    "refusée au chargement de models.yaml)"
+                )
+            if reasoning_effort not in REASONING_EFFORTS:
+                raise ValueError(
+                    f"rôle `{role}` : reasoning_effort={reasoning_effort!r} invalide "
+                    f"(attendu : {', '.join(REASONING_EFFORTS)})"
+                )
             role_cfg = replace(role_cfg, reasoning_effort=reasoning_effort)
         models_to_try = [role_cfg.model]
         if role_cfg.fallback:
@@ -389,7 +479,11 @@ class LlmGateway:
                         reasoning=reasoning,
                     )
                     parsed = parse_content(content, schema)
-                except (LlmResponseError, httpx.HTTPError) as exc:
+                except Exception as exc:
+                    # Filet large (invariant : tout appel échoué passe par le retry
+                    # et la chaîne de replis) : les chemins de parsing sont
+                    # normalisés en `LlmResponseError`, mais aucune exception —
+                    # parsing, transport ou backend — ne doit échapper sans trace.
                     last_error = exc
                     # Chaque tentative échouée est journalisée `status="error"`
                     # (invariant 9 : provenance complète, y compris retries et replis).
@@ -406,6 +500,7 @@ class LlmGateway:
                         payload_ref=None,
                         latency_ms=latency_ms,
                         status="error",
+                        bible_version=bible_version,
                     )
                     continue
                 cost = estimate_cost(model, usage, price=self.models.price(model))
@@ -423,6 +518,7 @@ class LlmGateway:
                     payload_ref=payload_ref,
                     latency_ms=latency_ms,
                     status="ok",
+                    bible_version=bible_version,
                 )
                 return parsed, call
         raise LlmError(f"rôle `{role}` : tous les modèles ont échoué ({last_error})")
@@ -465,30 +561,34 @@ class LlmGateway:
         """Émission d'une requête (transport injectable ou httpx) et parsing.
 
         Appelée sous le limiteur de concurrence éventuel : le chronomètre démarre
-        ici, la latence journalisée exclut donc l'attente en file.
+        ici, la latence journalisée exclut donc l'attente en file. Tout défaut de
+        corps de réponse (200 non JSON, `choices` vide/absent, message illisible,
+        usage à `null`) est normalisé en `LlmResponseError` — ou dégradé sûrement
+        pour l'usage — afin que la tentative échouée soit journalisée puis
+        retentée par la boucle de `_complete`, jamais tuée par une exception brute.
         """
         if self._transport is not None:
             return await self._transport(model, body)
 
-        if self._client is None:
-            self._client = httpx.AsyncClient(
-                base_url=self.base_url,
-                headers={"Authorization": f"Bearer {self.api_key}"},
-                # Non-streaming : la réponse n'arrive qu'une fois la génération
-                # complète — le read timeout (`self.timeout`) doit couvrir la
-                # fenêtre la plus lente, pas seulement l'établissement du service.
-                timeout=httpx.Timeout(self.timeout, connect=10.0),
-            )
-            self._owns_client = True
+        client = await self._get_client()
         start = time.perf_counter()
-        resp = await self._client.post("/chat/completions", json=body)
+        resp = await client.post("/chat/completions", json=body)
         latency_ms = int((time.perf_counter() - start) * 1000)
         if resp.status_code >= 400:
             raise LlmResponseError(f"HTTP {resp.status_code} : {resp.text[:500]}")
-        data = resp.json()
-        if "choices" not in data:
+        try:
+            data = resp.json()
+        except ValueError as exc:
+            raise LlmResponseError(f"réponse non JSON : {resp.text[:300]}") from exc
+        if not isinstance(data, dict):
+            raise LlmResponseError(f"réponse non JSON : {str(data)[:300]}")
+        choices = data.get("choices")
+        if not isinstance(choices, list) or not choices:
             raise LlmResponseError(f"réponse sans choices : {str(data)[:300]}")
-        message = data["choices"][0]["message"]
+        first = choices[0]
+        message = first.get("message") if isinstance(first, dict) else None
+        if not isinstance(message, dict):
+            raise LlmResponseError(f"réponse sans message : {str(data)[:300]}")
         # Extracteur partagé (adapter.message_content) : tool_calls, content, reasoning —
         # même parsing que la voie batch (symétrie, invariant 9).
         content = message_content(message)

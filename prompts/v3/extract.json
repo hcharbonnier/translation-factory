@@ -3,15 +3,14 @@
   "title": "ChapterExtraction",
   "type": "object",
   "additionalProperties": false,
-  "required": [
-    "entities",
-    "relations",
-    "facts",
-    "address_forms",
-    "register",
-    "summary",
-    "risks"
-  ],
+    "required": [
+      "entities",
+      "relations",
+      "facts",
+      "register",
+      "summary",
+      "risks"
+    ],
   "properties": {
     "entities": {
       "type": "array",
@@ -151,14 +150,14 @@
     },
     "address_forms": {
       "type": "array",
+      "description": "Formes d'adresse T-V observées (toute langue) ; liste vide si la source n'oppose pas informel/formel.",
       "items": {
         "type": "object",
         "additionalProperties": false,
         "required": [
           "subject",
           "object",
-          "form",
-          "evidence"
+          "form"
         ],
         "properties": {
           "subject": {
@@ -170,6 +169,7 @@
             "minLength": 1
           },
           "form": {
+            "description": "Étiquette T-V canonique (tu = informel, vous = formel), indépendante de la langue.",
             "enum": [
               "tu",
               "vous"

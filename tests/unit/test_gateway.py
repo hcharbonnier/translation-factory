@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
+import httpx
 import pytest
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -15,7 +19,7 @@ from factory.llm.artifacts import ArtifactStore
 from factory.llm.budget import Budget, BudgetExceeded
 from factory.llm.gateway import LlmGateway, LlmResponseError, Usage
 from factory.llm.roles import ModelsConfig, RoleConfig
-from tests.helpers import build_stub_gateway, make_transport, never_called
+from tests.helpers import build_stub_gateway, default_models, make_transport, never_called
 
 
 class A(BaseModel):
@@ -455,3 +459,355 @@ async def test_reasoning_effort_override_per_call(session: AsyncSession, tmp_pat
         session=session, role="translator", messages=_messages(), schema=A, idempotency_key="k2"
     )
     assert "reasoning_effort" not in bodies[1] and "metadata" not in bodies[1]
+
+
+def _completion_body(content: str = '{"a": 1}', usage: dict | None = None) -> dict:
+    return {
+        "choices": [{"index": 0, "message": {"role": "assistant", "content": content}}],
+        "usage": usage if usage is not None else {"prompt_tokens": 10, "completion_tokens": 5},
+    }
+
+
+def _http_gateway(
+    tmp_path: Path,
+    responder: Callable[[str], httpx.Response],
+    *,
+    models: ModelsConfig | None = None,
+) -> LlmGateway:
+    """Passerelle sur le chemin httpx réel (parsing du corps inclus), transport mocké."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        return responder(body["model"])
+
+    client = httpx.AsyncClient(base_url="http://stub", transport=httpx.MockTransport(handler))
+    return LlmGateway(
+        models=models if models is not None else default_models(),
+        artifacts=ArtifactStore(tmp_path),
+        budget=Budget(limit_usd=1000.0, run_id=None),
+        base_url="http://stub",
+        client=client,
+    )
+
+
+async def test_non_json_200_body_is_logged_and_fallback_proceeds(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Un 200 non JSON (`resp.json()` → JSONDecodeError) ne tue pas le run :
+    tentative journalisée `status="error"`, puis le repli prend le relais."""
+
+    def responder(model: str) -> httpx.Response:
+        if model == "anthropic/claude-sonnet-4-5":
+            return httpx.Response(200, text="<html>oops</html>")
+        return httpx.Response(200, json=_completion_body())
+
+    gateway = _http_gateway(tmp_path, responder)
+    r, call = await gateway.complete(
+        session=session,
+        role="extractor",
+        messages=_messages(),
+        schema=A,
+        idempotency_key="k1",
+        max_attempts=1,
+    )
+    assert r.a == 1
+    assert call.model == "openai/gpt-5", "le repli a répondu"
+    await session.commit()
+    rows = (await session.execute(select(LlmCall).order_by(LlmCall.id))).scalars().all()
+    assert [row.status for row in rows] == ["error", "ok"]
+    assert rows[0].model == "anthropic/claude-sonnet-4-5"
+    assert rows[0].payload_ref is None, "l'échec n'est jamais un cache"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [{}, {"choices": []}, {"choices": None}],
+    ids=["missing", "empty", "null"],
+)
+async def test_empty_or_null_choices_is_logged_and_fallback_proceeds(
+    session: AsyncSession, tmp_path: Path, bad: dict
+) -> None:
+    """`choices` absent / vide / null : normalisé en `LlmResponseError`,
+    journalisé, retenté — puis le repli sert la réponse."""
+
+    def responder(model: str) -> httpx.Response:
+        if model == "anthropic/claude-sonnet-4-5":
+            return httpx.Response(200, json=bad)
+        return httpx.Response(200, json=_completion_body())
+
+    gateway = _http_gateway(tmp_path, responder)
+    r, call = await gateway.complete(
+        session=session,
+        role="extractor",
+        messages=_messages(),
+        schema=A,
+        idempotency_key="k1",
+        max_attempts=2,
+    )
+    assert r.a == 1 and call.model == "openai/gpt-5"
+    await session.commit()
+    rows = (await session.execute(select(LlmCall).order_by(LlmCall.id))).scalars().all()
+    assert [row.status for row in rows] == ["error", "error", "ok"], (
+        "2 tentatives principal (error) + repli (ok)"
+    )
+
+
+async def test_null_usage_tokens_degrade_to_zero_and_do_not_abort(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Usage à `null` (parse_usage tolérant) : tokens à 0, jamais d'exception.
+
+    Chemin succès (réponse valide, compteurs nulls) et chemin échec (corps
+    illisible + compteurs nulls) : la ligne d'erreur est journalisée et le
+    repli sert la réponse.
+    """
+    null_usage = {
+        "prompt_tokens": None,
+        "completion_tokens": None,
+        "prompt_tokens_details": {"cached_tokens": None},
+        "completion_tokens_details": {"reasoning_tokens": None},
+    }
+    calls = {"n": 0}
+
+    def responder(model: str) -> httpx.Response:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return httpx.Response(200, json=_completion_body(usage=null_usage))
+        if model == "anthropic/claude-sonnet-4-5":
+            return httpx.Response(200, json={"choices": [], "usage": null_usage})
+        return httpx.Response(200, json=_completion_body())
+
+    gateway = _http_gateway(tmp_path, responder)
+    _, call_ok = await gateway.complete(
+        session=session, role="extractor", messages=_messages(), schema=A, idempotency_key="k1"
+    )
+    r, call_fallback = await gateway.complete(
+        session=session,
+        role="extractor",
+        messages=_messages(),
+        schema=A,
+        idempotency_key="k2",
+        max_attempts=1,
+    )
+    assert r.a == 1 and call_fallback.model == "openai/gpt-5", "le repli a répondu"
+    assert (
+        call_ok.input_tokens,
+        call_ok.output_tokens,
+        call_ok.cached_tokens,
+        call_ok.reasoning_tokens,
+    ) == (0, 0, 0, 0)
+    await session.commit()
+    rows = (await session.execute(select(LlmCall).order_by(LlmCall.id))).scalars().all()
+    assert [row.status for row in rows] == ["ok", "error", "ok"]
+    assert rows[1].input_tokens == 0 and rows[1].output_tokens == 0, (
+        "l'usage null de l'échec est journalisé à 0"
+    )
+
+
+async def test_tool_call_null_function_is_logged_and_fallback_proceeds(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Tool call avec `"function": null` : dégradé sûrement (contenu vide →
+    `LlmResponseError`), journalisé, retenté — le repli sert la réponse."""
+
+    def responder(model: str) -> httpx.Response:
+        if model == "anthropic/claude-sonnet-4-5":
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "index": 0,
+                            "message": {
+                                "role": "assistant",
+                                "content": None,
+                                "tool_calls": [
+                                    {"id": "call_1", "type": "function", "function": None}
+                                ],
+                            },
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+                },
+            )
+        return httpx.Response(200, json=_completion_body())
+
+    gateway = _http_gateway(tmp_path, responder)
+    r, call = await gateway.complete(
+        session=session,
+        role="extractor",
+        messages=_messages(),
+        schema=A,
+        idempotency_key="k1",
+        max_attempts=1,
+    )
+    assert r.a == 1 and call.model == "openai/gpt-5"
+    await session.commit()
+    rows = (await session.execute(select(LlmCall).order_by(LlmCall.id))).scalars().all()
+    assert [row.status for row in rows] == ["error", "ok"]
+
+
+async def test_unexpected_transport_exception_is_logged_and_retried(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Aucune exception (parsing, transport, backend) n'échappe sans être
+    journalisée : retries + chaîne de replis préservés (invariant des appels échoués)."""
+    attempts = {"primary": 0}
+
+    def handler(model: str, body: dict) -> str:
+        if model == "anthropic/claude-sonnet-4-5":
+            attempts["primary"] += 1
+            raise RuntimeError("panne inattendue du backend")
+        return '{"a": 1}'
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    r, call = await gateway.complete(
+        session=session,
+        role="extractor",
+        messages=_messages(),
+        schema=A,
+        idempotency_key="k1",
+        max_attempts=1,
+    )
+    assert r.a == 1 and call.model == "openai/gpt-5"
+    assert attempts["primary"] == 1
+    await session.commit()
+    rows = (await session.execute(select(LlmCall).order_by(LlmCall.id))).scalars().all()
+    assert [row.status for row in rows] == ["error", "ok"]
+
+
+async def test_reasoning_effort_override_rejected_when_thinking_off(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """L'override `reasoning_effort` refuse le combo `thinking: false` que
+    `_load_role` rejette au chargement (kill-switch opérateur)."""
+    models = ModelsConfig(version=1, roles={"extractor": RoleConfig(model="m/e", thinking=False)})
+    gateway = build_stub_gateway(session, never_called(), tmp_path, models=models)
+    with pytest.raises(ValueError, match="kill-switch"):
+        await gateway.complete(
+            session=session,
+            role="extractor",
+            messages=_messages(),
+            schema=A,
+            idempotency_key="k1",
+            reasoning_effort="high",
+        )
+    await session.commit()
+    rows = (await session.execute(select(LlmCall))).scalars().all()
+    assert not rows, "aucun appel émis ni journalisé pour un combo refusé"
+
+
+async def test_reasoning_effort_override_rejected_when_value_invalid(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Une valeur d'effort hors échelle est refusée explicitement (refusée aussi
+    au chargement de models.yaml), jamais envoyée au backend."""
+    models = ModelsConfig(version=1, roles={"extractor": RoleConfig(model="m/e", thinking=True)})
+    gateway = build_stub_gateway(session, never_called(), tmp_path, models=models)
+    with pytest.raises(ValueError, match="invalide"):
+        await gateway.complete(
+            session=session,
+            role="extractor",
+            messages=_messages(),
+            schema=A,
+            idempotency_key="k1",
+            reasoning_effort="extreme",
+        )
+
+
+async def test_shared_httpx_client_created_once_under_concurrency(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Création paresseuse : des appelants concurrents partagent un seul client
+    (aucun pool fuyé — `__aexit__` ne ferme que le client courant)."""
+    created: list[int] = []
+    real_client = httpx.AsyncClient
+
+    def factory(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
+        created.append(1)
+        kwargs["transport"] = httpx.MockTransport(
+            lambda req: httpx.Response(200, json=_completion_body())
+        )
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", factory)
+    gateway = LlmGateway(
+        models=ModelsConfig(version=1, roles={"extractor": RoleConfig(model="m/e")}),
+        artifacts=ArtifactStore(tmp_path),
+        budget=Budget(limit_usd=1000.0, run_id=None),
+        base_url="http://stub",
+    )
+    results = await asyncio.gather(
+        *[
+            gateway._send_request("m/e", {"model": "m/e", "messages": _messages()})
+            for _ in range(6)
+        ]
+    )
+    assert len(results) == 6
+    assert len(created) == 1, "un seul client partagé malgré la concurrence"
+
+
+async def test_aenter_creates_httpx_client_eagerly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`__aenter__` crée le client d'avance (mode httpx) ; en mode transport stub,
+    aucun client n'est construit."""
+    created: list[int] = []
+    real_client = httpx.AsyncClient
+
+    def factory(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
+        created.append(1)
+        kwargs["transport"] = httpx.MockTransport(
+            lambda req: httpx.Response(200, json=_completion_body())
+        )
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", factory)
+    gateway = LlmGateway(
+        models=ModelsConfig(version=1, roles={"extractor": RoleConfig(model="m/e")}),
+        artifacts=ArtifactStore(tmp_path),
+        budget=Budget(limit_usd=1000.0, run_id=None),
+        base_url="http://stub",
+    )
+    async with gateway:
+        assert gateway._client is not None, "le client est créé à l'entrée du contexte"
+        assert len(created) == 1
+    assert len(created) == 1, "le client n'est pas recréé"
+
+    stub = build_stub_gateway(session=None, transport=never_called(), artifacts_dir=tmp_path)
+    async with stub:
+        assert stub._client is None, "mode transport stub : aucun client httpx"
+
+
+async def test_bible_version_logged_on_success_and_error(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Le `bible_version` transmis est journalisé sur chaque ligne (invariant 2/9),
+    succès comme échec ; `None` hors bible."""
+    state = {"calls": 0}
+
+    def handler(model: str, body: dict) -> str:
+        state["calls"] += 1
+        if state["calls"] == 1:
+            raise LlmResponseError("panne transitoire")
+        return '{"a": 1}'
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    _, call = await gateway.complete(
+        session=session,
+        role="extractor",
+        messages=_messages(),
+        schema=A,
+        idempotency_key="k1",
+        bible_version=3,
+        max_attempts=2,
+    )
+    _, call2 = await gateway.complete(
+        session=session, role="extractor", messages=_messages(), schema=A, idempotency_key="k2"
+    )
+    await session.commit()
+    rows = (await session.execute(select(LlmCall).order_by(LlmCall.id))).scalars().all()
+    assert [row.status for row in rows] == ["error", "ok", "ok"]
+    assert rows[0].bible_version == 3, "la ligne d'erreur porte la version de bible"
+    assert call.bible_version == 3
+    assert call2.bible_version is None, "hors bible : None par défaut"

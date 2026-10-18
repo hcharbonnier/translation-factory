@@ -21,7 +21,15 @@ from dataclasses import dataclass, field
 
 from factory.context.alias_index import AliasIndex
 from factory.llm.roles import RoleConfig, escalate_effort
-from factory.models.bible import AddressRule, Bible, Entity, EntityRelation, SegmentRisk, TermDecision
+from factory.models.bible import (
+    AddressRule,
+    Bible,
+    CharacterFact,
+    Entity,
+    EntityRelation,
+    SegmentRisk,
+    TermDecision,
+)
 from factory.models.ir import Arc, Segment, SegmentType
 
 CORE_DECISION_LIMIT = 50
@@ -120,15 +128,36 @@ def _address_rules_a_date(bible: Bible, present: set[str], chapter_index: int) -
 
 
 def _relations_a_date(bible: Bible, present: set[str], chapter_index: int) -> list[EntityRelation]:
-    """Relations entre entités présentes, révélées à date (invariant 3)."""
-    relations = []
+    """Relations entre entités présentes, révélées à date (invariant 3).
+
+    Une seule version par (subject, object, libellé) : la **dernière** (les
+    versions antérieures d'un même libellé sont des révisions, append-only).
+    Deux libellés successifs (`enemy` puis `ally`) coexistent et se lisent comme
+    une évolution, chacun daté de son `from_chapter`.
+    """
+    latest: dict[tuple[str, str, str], EntityRelation] = {}
     for r in bible.relations:
         if r.subject_id not in present or r.object_id not in present:
             continue
         if r.from_chapter is not None and chapter_index < r.from_chapter:
             continue
-        relations.append(r)
-    return sorted(relations, key=lambda r: (r.subject_id, r.object_id, r.version))
+        key = (r.subject_id, r.object_id, r.relation)
+        cur = latest.get(key)
+        if cur is None or r.version > cur.version:
+            latest[key] = r
+    return sorted(
+        latest.values(),
+        key=lambda r: (r.subject_id, r.object_id, r.version),
+    )
+
+
+def _evidence_a_date(rel: EntityRelation, chapter_index: int) -> list[str]:
+    """Citations de preuve révélées au plus tard au chapitre traduit.
+
+    Une citation extraite du chapitre 200 n'entre jamais dans le prompt d'un
+    chapitre antérieur (invariant 3 : pas de spoiler futur).
+    """
+    return [ev.quote for ev in rel.evidence if ev.chapter <= chapter_index]
 
 
 def window_risk_notes(window: Window, bible: Bible) -> list[SegmentRisk]:
@@ -246,7 +275,8 @@ def _block_entities(
             la = a.canonical_form if a is not None else rel.subject_id
             lb = b.canonical_form if b is not None else rel.object_id
             born = f" (dès le chapitre {rel.from_chapter})" if rel.from_chapter is not None else ""
-            ev = f" — {rel.evidence}" if rel.evidence else ""
+            quotes = _evidence_a_date(rel, chapter_index)
+            ev = f" — {' ; '.join(quotes)}" if quotes else ""
             parts.append(f"- {la} → {lb} : {rel.relation}{born}{ev}")
         for risk in risks:
             parts.append(f"- [{risk.segment_id}] risque : {risk.note}")
@@ -277,6 +307,7 @@ def _context_hash(
     window: Window,
     present: list[str],
     decisions: dict[str, TermDecision],
+    facts: list[CharacterFact],
     address_rules: list[AddressRule],
     relations: list[EntityRelation],
     risks: list[SegmentRisk],
@@ -288,23 +319,46 @@ def _context_hash(
     """Empreinte du contexte sur les blocs 3–5 + version de prompt + config de rôle.
 
     Calculée uniquement sur des IDs et des versions (invariant 1). Les refs des
-    relations (subject, object, version) et des risques (segment_id, version)
-    sont incluses : sans elles, un changement de risque ou de relation ne
-    ré-invaliderait pas (trou invariant 6).
+    relations (subject, object, version + empreintes des citations révélées),
+    des risques (segment_id, version), des faits (version max par entité à date)
+    et des plages d'appel (bornes de chapitres) sont incluses : sans elles, un
+    changement de risque, de relation, de fait ou de matrice ne ré-invaliderait
+    pas (trou invariant 6). Les citations sont hachées (sha256), jamais mises en
+    clair dans la clé.
     """
+    fact_versions: dict[str, int] = {}
+    for f in facts:
+        if f.entity_id not in present:
+            continue
+        if f.revealed_at_chapter is not None and f.revealed_at_chapter > window.chapter_index:
+            continue
+        fact_versions[f.entity_id] = max(fact_versions.get(f.entity_id, 0), f.version)
     entity_refs = sorted(
         (
-            {"id": eid, "v": decisions[eid].version if eid in decisions else 0}
+            {
+                "id": eid,
+                "v": decisions[eid].version if eid in decisions else 0,
+                "fv": fact_versions.get(eid, 0),
+            }
             for eid in present
         ),
         key=lambda r: str(r["id"]),
     )
-    address_refs = sorted(
-        ({"a": r.entity_a, "b": r.entity_b, "v": r.version} for r in address_rules),
-        key=lambda r: (str(r["a"]), str(r["b"])),
-    )
+    address_refs = [
+        {"a": r.entity_a, "b": r.entity_b, "v": r.version, "f": r.from_chapter, "t": r.to_chapter}
+        for r in sorted(address_rules, key=lambda r: (r.entity_a, r.entity_b, r.version))
+    ]
     relation_refs = [
-        {"a": rel.subject_id, "b": rel.object_id, "v": rel.version}
+        {
+            "a": rel.subject_id,
+            "b": rel.object_id,
+            "v": rel.version,
+            "ev": [
+                {"c": ev.chapter, "h": hashlib.sha256(ev.quote.encode("utf-8")).hexdigest()}
+                for ev in sorted(rel.evidence, key=lambda ev: (ev.chapter, ev.quote))
+                if ev.chapter <= window.chapter_index
+            ],
+        }
         for rel in sorted(relations, key=lambda rel: (rel.subject_id, rel.object_id, rel.version))
     ]
     risk_refs = [
@@ -369,6 +423,7 @@ def assemble_context(
         window=window,
         present=present,
         decisions=decisions,
+        facts=bible.facts,
         address_rules=address_rules,
         relations=relations,
         risks=risks,
