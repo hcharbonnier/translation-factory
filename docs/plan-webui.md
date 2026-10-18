@@ -1,0 +1,198 @@
+# Plan d'implémentation — Web UI de pilotage et de retouche
+
+Document de proposition · 18 octobre 2026 · Statut : **proposé**
+Références : `AGENTS.md` (invariants), `docs/architecture.md`, `docs/implementation-plan.md`, `docs/CHECKLIST.md`.
+
+## 0. Demande
+
+Une web UI pour interagir avec la traduction **après chaque étape importante** :
+piloter le pipeline (pause / reprise / relance d'une étape déjà faite), **retoucher la bible**
+avec assistance LLM (propositions de synonymes), et gérer l'**authentification avec des
+rôles différenciés** (compte par défaut `admin`/`admin`).
+
+Contexte de déploiement : le front sera exposé **publiquement sur Internet** derrière un
+reverse proxy qui prend en charge HTTPS, rate limiting et durcissement réseau. L'application
+garde la charge de l'authentification, de l'autorisation, de la validation des entrées et de
+la traçabilité des modifications.
+
+## 1. Analyse de l'existant
+
+### 1.1 Points d'appui (déjà en place, à réutiliser tels quels)
+
+| Élément | Où | Usage par la UI |
+|---|---|---|
+| Pipeline par étapes (ingest → prepass → translate → audit → export) | `cli.py`, `ingestion/`, `prepass/`, `translation/`, `audit/`, `export/` | Chaque étape devient une action pilotable |
+| Signaux `pause` / `resume` / `stop` + query `state` | `temporal/book_workflow.py` | Boutons pause/reprise/arrêt sur un run |
+| Idempotence par `context_hash` + clé d'idempotence | `translation/pipeline.py`, `llm/gateway.py` | Relance sûre d'une étape, reprise sans doublon |
+| Bible append-only (version + `auteur` déjà prévus : `human`) | `db/orm.py` (`term_decisions`, `style_guide`) | Retouche humaine = nouvelle version, jamais d'écrasement |
+| Invalidation par hash (marquage `stale`, file de re-traduction) | `audit/invalidation.py` (`invalidate_stale`) | Déclenchée automatiquement après retouche de bible |
+| Journal `llm_calls` (rôle, modèle, coût, latence, prompt) | `llm/gateway.py` | Toute suggestion LLM de l'UI passe par la passerelle → tracée |
+| Tables `runs`, `chapters.status` | `db/orm.py` | Socle de l'état de pipeline exposé à l'UI |
+| Passerelle LLM injectable (stub en test) | `tests/helpers.py` | Tests API sans réseau |
+
+### 1.2 Ce qui n'existe pas
+
+- Aucun serveur HTTP, aucune API, aucune UI (la mention « visionneuse en lecture seule, plus tard » d'`AGENTS.md` est remplacée par cette demande).
+- Aucun modèle utilisateur / session / rôle.
+- Aucun modèle d'**exécution d'étape** : aujourd'hui une commande CLI lance une étape et bloque ; il manque une table `jobs` (ou équivalent) pour suivre, pauser et relancer une étape depuis l'extérieur.
+- Aucune édition humaine des traductions ni de la bible (le champ `auteur` existe mais n'est jamais posé à `human`).
+- Le pré-passe n'est pas orchestré par Temporal (exécution directe en CLI) : la pause/reprise doit donc être portée par une couche d'orchestration commune, pas seulement par les signaux Temporal.
+
+### 1.3 Contraintes d'invariant applicables (non négociables)
+
+1. **Invariant 1** — l'API n'adresse que des IDs ; aucune clé de cache ou de routage calculée sur du texte brut.
+2. **Invariant 2 / 6** — retoucher la bible crée une **nouvelle version** (append-only, `auteur="human"`) et **déclenche l'invalidation** (`invalidate_stale`) des segments dépendants ; la re-traduction est ensuite re-planifiable.
+3. **Invariant 3** — l'assistant synonymes est un appel LLM **tracé** via la passerelle (rôle `analyst`/`council`), jamais un service externe muet.
+4. **Invariant 5** — l'UI n'impose pas d'humain dans la boucle QA : elle **affiche** flags et scores, et permet des corrections volontaires ; le pipeline reste exécutable sans personne.
+5. **Invariant 9** — toute modification humaine est traçable (utilisateur, horodatage, version, raison).
+
+## 2. Décisions d'architecture
+
+### D-W1 — Stack : API FastAPI + SPA React/TypeScript
+
+- **Backend** : FastAPI (async, natif avec SQLAlchemy async + pydantic déjà en place, mypy strict, OpenAPI gratuit pour le contrat avec le front).
+- **Frontend** : React + TypeScript + Vite, TanStack Query, composants Tailwind/shadcn. Justification : exposition publique + features avancées à terme (éditeur de bible avec diff de versions, vue bilingue côte à côte, tableaux filtrables, retours temps réel) — un rendu serveur simple plafonnerait vite.
+- **Temps réel** : **SSE** (pas WebSocket) pour la progression des runs et des étapes — un flux serveur→client suffit, plus simple à opérer derrière un reverse proxy.
+- Le front est livré comme assets statiques (build Vite) servis par le reverse proxy ou par FastAPI en dev.
+
+### D-W2 — Authentification : sessions serveur en base + cookies httpOnly
+
+- Table `users` + `sessions` (révocables), hash **argon2** (`argon2-cffi`).
+- Cookie de session `HttpOnly`, `SameSite=Lax`, `Secure` (HTTPS délégué au proxy).
+- **CSRF** : jeton double-submit exigé sur toute mutation (header `X-CSRF-Token`).
+- Rôles : `admin` · `éditeur` · `lecteur` (voir §5).
+- Seed au premier démarrage : `admin`/`admin` (exigence explicite) + avertissement de changement de mot de passe ; aucun autre compte par défaut.
+- Ce qui reste délégué au reverse proxy : TLS/HTTPS, rate limiting, IP allow/deny, compression, cache. En revanche : validation stricte des entrées (pydantic), contrôle d'autorisation systématique par endpoint, journalisation des actions de modification, en-têtes de sécurité applicatifs (`X-Content-Type-Options`, `Referrer-Policy`).
+
+### D-W3 — Couche d'orchestration des étapes (`factory/orchestration/`)
+
+Modèle `Job` persisté : `id, work_id, stage, status (pending|running|paused|failed|done|canceled), params JSON, triggered_by, workflow_id, error, started_at, finished_at`.
+
+- Deux exécuteurs derrière une même interface :
+  - **Temporal** (traduction) : `start_workflow(BookWorkflow)` + signaux `pause`/`resume`/`stop` + query `state` — réutilise M3 tel quel ;
+  - **exécuteur local asyncio** (ingest, prepass, audit, export) : entre deux unités de travail (chapitre / lot de chapitres), consultation d'un drapeau de pause persisté → pause coopérative, reprise exactement là où on s'est arrêté.
+- La CLI existante continue de fonctionner (elle passe par la même couche, sans UI).
+- États exposés à l'UI : `chapters.status` + `jobs` + `runs` agrégés par étape.
+
+### D-W4 — API REST + SSE, contrat OpenAPI
+
+Voir §6. Toute mutation est journalisée dans une table `audit_log` (utilisateur, action, entité, avant/après succinct).
+
+## 3. Modèle de données (migration `0005_webui.py`)
+
+```
+users        id · username UNIQUE · password_hash · role · is_active · created_at · last_login_at
+sessions     id · user_id · token_hash · csrf_hash · expires_at · created_at · ip · user_agent
+jobs         id · work_id · stage · status · params JSON · triggered_by · workflow_id · error · started_at · finished_at
+audit_log    id · user_id · action · entity_type · entity_id · detail JSON · created_at
+```
+
+Adaptations minimales sans casser l'existant :
+- `translations` : usage du champ existant — édition humaine = nouvelle ligne `attempt = max+1`, `model="human"`, `status="accepted"` (provenance intacte, invariant 9) ;
+- `term_decisions` / `style_guide` : édition humaine = nouvelle version, `auteur="human"` (le schéma le prévoit déjà) ;
+- `chapters.status` : valeurs effectives documentées (`ingested → prepassed → translating → translated → audited → exported`, plus `stale` via l'invalidation).
+
+## 4. Écrans
+
+1. **Connexion** — formulaire login, gestion du changement de mot de passe.
+2. **Tableau de bord** — œuvres, état d'avancement par étape, coût cumulé (`llm_calls`), budget consommé, jobs en cours/pausés/en échec.
+3. **Fiche œuvre / pipeline** — timeline des étapes avec actions : lancer, **mettre en pause**, **reprendre**, arrêter, **relancer une étape déjà faite** (avec avertissement des conséquences d'invalidation). Progression en direct (SSE) par arc/chapitre.
+4. **Éditeur de bible** (cœur de la demande) :
+   - entités : liste filtrable (type, fréquence, 1re apparition), alias, faits personnages, matrice d'appel, guide de style ;
+   - édition de la décision de terminologie : forme cible, stratégie, justification, bornes de validité (chapitres) ;
+   - **assistant synonymes** : bouton « proposer des variantes » → appel LLM tracé (rôle `analyst`, famille ≠ traducteur pour la relecture) → liste de candidats avec justification → sélection → nouvelle version `auteur="human"` ;
+   - **aperçu d'impact** avant validation : nombre de segments/chapitres qui passeront `stale` ; bouton « valider et invalider » qui crée la version puis appelle `invalidate_stale` ;
+   - historique des versions + diff (v_n → v_n+1).
+5. **Relecture de traduction** — vue bilingue source/cible par chapitre et par segment, résultats QA déterministes + verdict du juge, édition manuelle d'un segment (nouvelle `attempt`), re-traduction ciblée d'un segment ou d'un chapitre, marquage accepté/flaggué.
+6. **Audit** — signalements (variantes de terme, tu/vous, entités sans décision), actions de correction rapides (saut vers l'éditeur de bible), bouton d'invalidation.
+7. **Export** — déclenchement EPUB + JSONL, téléchargement des artefacts.
+8. **Administration** (admin) — CRUD utilisateurs, rôles, réactivation, révocation de sessions, journal d'audit.
+
+## 5. Rôles et droits
+
+| Action | lecteur | éditeur | admin |
+|---|---|---|---|
+| Consulter dashboards, bible, traductions, QA, exports | ✓ | ✓ | ✓ |
+| Lancer / pause / reprise / relance d'étape | — | ✓ | ✓ |
+| Retoucher bible (versions `human`, assistant synonymes) | — | ✓ | ✓ |
+| Éditer / re-traduire un segment | — | ✓ | ✓ |
+| Déclencher audit / invalidation / export | — | ✓ | ✓ |
+| Gérer utilisateurs, rôles, sessions, journal d'audit | — | — | ✓ |
+
+Séparation familiale de modèles préservée : les suggestions de synonymes utilisent le rôle
+`analyst` (relecture/council), jamais `translator` (invariant 5 sur le juge ; même logique).
+
+## 6. API (extrait du contrat)
+
+```
+POST /api/auth/login · /logout · GET /api/auth/me · POST /api/auth/password
+GET/POST/PATCH /api/users                          [admin]
+GET  /api/works · GET /api/works/{id}              (état agrégé par étape)
+POST /api/works/{id}/jobs                          {stage, params} → lance une étape
+POST /api/jobs/{id}/pause | /resume | /stop | /rerun
+GET  /api/works/{id}/events                        SSE : progression jobs/chapitres
+GET  /api/works/{id}/bible                         (entités, décisions, style, versions)
+GET  /api/works/{id}/bible/entities/{eid}
+PATCH /api/works/{id}/bible/entities/{eid}         nouvelle version + invalidation optionnelle
+POST /api/works/{id}/bible/entities/{eid}/synonyms {contexte} → candidats LLM tracés
+GET  /api/works/{id}/chapters/{n}/segments         (bilingue + QA)
+PATCH /api/segments/{id}                           édition humaine (nouvelle attempt)
+POST /api/segments/{id}/retranslate · /api/chapters/{n}/retranslate
+GET  /api/works/{id}/audit · POST /api/works/{id}/invalidate
+POST /api/works/{id}/export · GET /api/artifacts/{id}
+GET  /api/llm-calls                                coûts, par étape
+```
+
+Sémantique pause/reprise/relance :
+- **Pause** : signaux Temporal (traduction) ou drapeau persisté (autres étapes) consulté entre unités de travail ; aucune unité n'est coupée en plein milieu (l'idempotence couvre le cas d'un crash).
+- **Reprise** : reprise à l'unité suivante non finalisée — les clés d'idempotence garantissent zéro doublon.
+- **Relance** : `rerun` sur une étape terminée. Conséquences affichées avant confirmation : relancer le pré-passe crée une nouvelle version de bible → invalidation en cascade ; relancer la traduction d'un chapitre ne traite que ce qui est `stale` ou forcé (`force=true` = nouvelles `attempt`).
+
+## 7. Sécurité — répartition application / reverse proxy
+
+| Couche | Application | Reverse proxy |
+|---|---|---|
+| HTTPS / TLS | en-têtes `Secure` sur cookies | ✓ |
+| Rate limiting (login, API) | verrouillage léger de compte (optionnel) | ✓ |
+| Authentification | ✓ (argon2, sessions révocables) | — |
+| Autorisation (rôles) | ✓ (par endpoint, matrice §5) | — |
+| CSRF | ✓ (double-submit) | — |
+| Validation des entrées | ✓ (pydantic, tailles max upload) | — |
+| Traçabilité | ✓ (`audit_log` + `llm_calls`) | logs d'accès |
+| Secrets | `.env` hors dépôt (déjà en place) | — |
+
+## 8. Phasage d'implémentation
+
+### W1 — Socle API + authentification
+- Migration `0005_webui.py`, modèles `users/sessions/audit_log`, seed `admin`/`admin`.
+- App FastAPI (`src/factory/web/`), middleware session + CSRF + contrôle de rôle.
+- Écran de connexion + shell de l'application (routing, garde de rôle).
+- Tests : matrice de droits par endpoint, login/logout/révocation, CSRF.
+
+### W2 — Pilotage du pipeline (pause / reprise / relance)
+- Modèle `jobs` + couche `factory/orchestration/` (exécuteur local + exécuteur Temporal).
+- Endpoints jobs + SSE de progression ; refonte légère de `cli.py` sur la même couche.
+- Écrans : tableau de bord, fiche œuvre / timeline des étapes.
+- Tests : pause/reprise d'un pré-passe simulé sans perte ni doublon ; relance d'étape ; crash recovery.
+
+### W3 — Éditeur de bible + assistant synonymes
+- Endpoints bible (lecture, édition versionnée `human`), `invalidate_stale` branché.
+- Endpoint `/synonyms` : prompt dédié `prompts/v2/synonyms.md`, sortie structurée JSON, appel tracé (rôle `analyst`).
+- Écrans : éditeur d'entités, aperçu d'impact, historique/diff de versions.
+- Tests : édition → nouvelle version → marquage `stale` ; suggestions synonymes avec passerelle stub ; jamais d'écrasement d'une version.
+
+### W4 — Relecture de traduction, audit, export
+- Écrans : vue bilingue segment/chapitre, panneau QA, édition manuelle (nouvelle `attempt`), re-traduction ciblée, audit + actions, export/téléchargement.
+- Tests : édition humaine = `attempt+1` ; re-traduction ciblée ; export idempotent.
+
+### W5 — Durcissement et documentation
+- Revue sécurité applicative (en-têtes, tailles, sessions, journal d'audit), seeds et migration de rôles.
+- Mise à jour `AGENTS.md` (ligne UI du tableau de stack), `docs/CHECKLIST.md` (nouveau jalon **M7 — Web UI**), `docker-compose.yml` (service `web`), exemple de config reverse proxy (Caddy/nginx) en annexe.
+- Tests end-to-end légers (parcours login → pause → retouche bible → reprise).
+
+## 9. Points d'attention
+
+- **Concurrence d'édition** sur la bible : verrou optimiste (numéro de version en précondition sur `PATCH`) pour éviter les pertes entre deux éditeurs.
+- **Coût de l'assistant synonymes** : chaque clic est un appel LLM tracé ; debounce + cache court par `(entity_id, version)` pour éviter les appels répétés identiques.
+- **Le pré-passe n'est pas sous Temporal** : la pause/reprise de cette étape passe par l'exécuteur local ; si plus tard le pré-passe migre vers des activités Temporal, l'API ne change pas (invariant de la couche `orchestration`).
+- **Conflit avec la doc actuelle** : `AGENTS.md` (table de stack, ligne UI) et `architecture.md` (« pas d'interface de relecture éditoriale ») sont contredits par cette demande — correction de doc prévue en W5, sans toucher aux invariants 1–9.
