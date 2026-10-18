@@ -52,6 +52,72 @@ export interface WorkDetail extends Work {
   stages: Record<string, string>;
 }
 
+export interface AliasInfo {
+  alias_form: string;
+  from_chapter: number | null;
+  to_chapter: number | null;
+  frequency: number;
+}
+
+export interface DecisionVersion {
+  version: number;
+  target_form: string;
+  strategie: string | null;
+  justification: string | null;
+  valid_from_chapter: number | null;
+  valid_to_chapter: number | null;
+  auteur: string;
+  created_at: string | null;
+}
+
+export interface DecisionDiff {
+  from_version: number | null;
+  to_version: number;
+  changes: Record<string, { from: unknown; to: unknown }>;
+}
+
+export interface BibleEntity {
+  id: string;
+  type: string;
+  canonical_form: string;
+  first_chapter: number | null;
+  revealed_at_chapter: number | null;
+  frequency: number;
+  aliases: AliasInfo[];
+  current_decision: DecisionVersion | null;
+}
+
+export interface BibleEntityDetail extends BibleEntity {
+  decision_history: DecisionVersion[];
+  diffs: DecisionDiff[];
+  facts: string[];
+  address_rules: Record<string, unknown>[];
+}
+
+export interface BibleData {
+  work_id: string;
+  version: number;
+  entities: BibleEntity[];
+  style_guide: Record<string, unknown> | null;
+  style_version: number | null;
+}
+
+export interface Impact {
+  stale_chapters: number[];
+  chapter_count: number;
+  segment_count: number;
+}
+
+export interface SynonymCandidate {
+  form: string;
+  justification: string;
+}
+
+export interface Synonyms {
+  candidates: SynonymCandidate[];
+  model: string | null;
+}
+
 export class ApiError extends Error {
   status: number;
   constructor(status: number, detail: string) {

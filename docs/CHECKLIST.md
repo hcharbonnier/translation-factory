@@ -140,10 +140,11 @@ Convention : `- [ ]` à faire · `- [x]` fait · `- [~]` en cours · `- [!]` blo
 
 ### W3 — Éditeur de bible + assistant synonymes
 
-- [ ] Endpoints bible (lecture, édition versionnée `auteur="human"`), `invalidate_stale` branché, aperçu d'impact
-- [ ] `/synonyms` : prompt `prompts/v2/synonyms.md`, sortie JSON, appel tracé (rôle `analyst`)
-- [ ] Écrans : éditeur d'entités, historique/diff de versions
-- [ ] Tests : édition → nouvelle version → marquage `stale`, jamais d'écrasement, suggestions stub
+- [x] Domaine `factory/bible/` : édition versionnée (`version = max+1`, `auteur="human"`, append-only), verrou optimiste (`expected_version` → 409), `invalidate_stale` branché, aperçu d'impact **sans écriture** (`impact_preview`), historique + diffs v_n→v_n+1 — 18/10
+- [x] Endpoints : `GET /api/works/{id}/bible`, `GET .../entities/{eid}`, `PATCH .../entities/{eid}` (invalidation optionnelle), `POST .../impact`, `POST .../synonyms` — 18/10
+- [x] Assistant synonymes : prompt `prompts/v3/synonyms.md` (la version active est v3, pas v2 comme écrit au plan), sortie structurée JSON, appel tracé via la passerelle (rôle `analyst`, jamais `translator`), cache par clé d'idempotence `(entity, version, prompt, hash du contexte)` — 18/10
+- [x] Écrans : éditeur d'entités (filtre par type, fréquence, 1re apparition), formulaire de décision (forme cible, stratégie, justification, bornes, raison), aperçu d'impact, assistant synonymes (« Utiliser »), historique + diffs — 18/10
+- [x] Tests : édition → nouvelle version `human` → marquage `stale`, jamais d'écrasement (append-only), verrou optimiste, aperçu sans écriture, synonymes stub (tracés `llm_calls` rôle `analyst`, cache), droits (reader/éditeur) — 18/10 (9 tests `tests/web/test_bible.py`)
 
 ### W4 — Relecture de traduction, audit, export
 

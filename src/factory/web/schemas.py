@@ -113,3 +113,93 @@ class WorkOut(BaseModel):
 class WorkDetailOut(WorkOut):
     jobs: list[JobOut]
     stages: dict[str, str]
+
+
+class AliasOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    alias_form: str
+    from_chapter: int | None = None
+    to_chapter: int | None = None
+    frequency: int = 0
+
+
+class DecisionVersionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    version: int
+    target_form: str
+    strategie: str | None = None
+    justification: str | None = None
+    valid_from_chapter: int | None = None
+    valid_to_chapter: int | None = None
+    auteur: str
+    created_at: datetime | None = None
+
+
+class DecisionDiffOut(BaseModel):
+    from_version: int | None
+    to_version: int
+    changes: dict[str, dict[str, Any]]
+
+
+class EntityOut(BaseModel):
+    id: str
+    type: str
+    canonical_form: str
+    first_chapter: int | None = None
+    revealed_at_chapter: int | None = None
+    frequency: int = 0
+    aliases: list[AliasOut] = []
+    current_decision: DecisionVersionOut | None = None
+
+
+class EntityDetailOut(EntityOut):
+    decision_history: list[DecisionVersionOut] = []
+    diffs: list[DecisionDiffOut] = []
+    facts: list[str] = []
+    address_rules: list[dict[str, Any]] = []
+
+
+class BibleOut(BaseModel):
+    work_id: str
+    version: int
+    entities: list[EntityOut] = []
+    style_guide: dict[str, Any] | None = None
+    style_version: int | None = None
+
+
+class DecisionEditRequest(BaseModel):
+    expected_version: int = Field(ge=0)
+    target_form: str = Field(min_length=1, max_length=512)
+    strategie: str | None = Field(default=None, max_length=256)
+    justification: str | None = Field(default=None, max_length=4000)
+    valid_from_chapter: int | None = Field(default=None, ge=1)
+    valid_to_chapter: int | None = Field(default=None, ge=1)
+    invalidate: bool = True
+    reason: str | None = Field(default=None, max_length=512)
+
+
+class ImpactOut(BaseModel):
+    stale_chapters: list[int]
+    chapter_count: int
+    segment_count: int
+
+
+class DecisionEditOut(BaseModel):
+    decision: DecisionVersionOut
+    impact: ImpactOut | None = None
+
+
+class SynonymRequest(BaseModel):
+    context: str = Field(default="", max_length=8000)
+
+
+class SynonymCandidateOut(BaseModel):
+    form: str
+    justification: str
+
+
+class SynonymsOut(BaseModel):
+    candidates: list[SynonymCandidateOut]
+    model: str | None = None

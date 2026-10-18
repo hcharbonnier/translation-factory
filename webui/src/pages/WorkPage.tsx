@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { api, type Job, type WorkDetail } from "../api";
 import { useAuth } from "../auth";
 import { useWorkEvents } from "./DashboardPage";
@@ -120,7 +120,15 @@ export function WorkPage() {
 
   return (
     <section>
-      <h1 className="mb-1 text-2xl font-semibold">{detail.title}</h1>
+      <div className="mb-1 flex items-center gap-3">
+        <h1 className="text-2xl font-semibold">{detail.title}</h1>
+        <Link
+          className="ml-auto rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100"
+          to={`/works/${workId}/bible`}
+        >
+          Éditeur de bible
+        </Link>
+      </div>
       <p className="mb-4 text-sm text-slate-500">
         {detail.id} · {detail.source_language} → {detail.target_language} ·{" "}
         {detail.chapter_count} chapitres · bible {detail.bible_version ? `v${detail.bible_version}` : "—"} ·{" "}

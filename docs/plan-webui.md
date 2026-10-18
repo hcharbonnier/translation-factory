@@ -186,7 +186,9 @@ Sémantique pause/reprise/relance :
 
 ### W3 — Éditeur de bible + assistant synonymes
 - Endpoints bible (lecture, édition versionnée `human`), `invalidate_stale` branché.
-- Endpoint `/synonyms` : prompt dédié `prompts/v2/synonyms.md`, sortie structurée JSON, appel tracé (rôle `analyst`).
+- Endpoint `/synonyms` : prompt dédié `prompts/v3/synonyms.md` (la version active des
+  prompts est v3, et non v2 comme indiqué initialement), sortie structurée JSON,
+  appel tracé (rôle `analyst`).
 - Écrans : éditeur d'entités, aperçu d'impact, historique/diff de versions.
 - Tests : édition → nouvelle version → marquage `stale` ; suggestions synonymes avec passerelle stub ; jamais d'écrasement d'une version.
 

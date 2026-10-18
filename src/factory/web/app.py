@@ -16,6 +16,7 @@ from factory.db.orm import User as UserRow
 from factory.orchestration.manager import JobManager
 from factory.web import audit
 from factory.web.routers import auth as auth_router
+from factory.web.routers import bible as bible_router
 from factory.web.routers import pipeline as pipeline_router
 from factory.web.routers import users as users_router
 from factory.web.security import hash_password
@@ -95,6 +96,7 @@ def create_app(
     app.include_router(auth_router.router)
     app.include_router(users_router.router)
     app.include_router(pipeline_router.router)
+    app.include_router(bible_router.router)
 
     if static_dir is not None and static_dir.is_dir():
         app.mount("/", StaticFiles(directory=static_dir, html=True), name="webui")

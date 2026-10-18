@@ -73,6 +73,10 @@ class JobManager:
     def bus(self) -> EventBus:
         return self._bus
 
+    @property
+    def settings(self) -> Settings:
+        return self._settings
+
     # ------------------------------------------------------------------ état
 
     async def get(self, job_id: int) -> Job:
@@ -205,7 +209,7 @@ class JobManager:
     def _workflow_id(self, job: Job) -> str:
         return str(job.workflow_id or f"book-{job.work_id}")
 
-    def _gateway(self, run_id: str) -> LlmGateway:
+    def gateway(self, run_id: str) -> LlmGateway:
         if self._gateway_factory is not None:
             return self._gateway_factory(run_id)
         if self._models is None:
@@ -236,7 +240,7 @@ class JobManager:
                 params=params,
                 session_factory=self._session_factory,
                 settings=self._settings,
-                gateway_factory=self._gateway,
+                gateway_factory=self.gateway,
                 checkpoint=gate.wait,
                 progress=gate.progress,
                 job_id=job_id,

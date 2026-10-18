@@ -2,6 +2,7 @@ import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import type { ReactNode } from "react";
 import { useAuth } from "./auth";
 import { AppShell } from "./components/AppShell";
+import { BiblePage } from "./pages/BiblePage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { LoginPage } from "./pages/LoginPage";
 import { UsersPage } from "./pages/UsersPage";
@@ -44,6 +45,14 @@ export default function App() {
         element={
           <RequireAuth>
             <WorkPage />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/works/:workId/bible"
+        element={
+          <RequireAuth>
+            <BiblePage />
           </RequireAuth>
         }
       />
