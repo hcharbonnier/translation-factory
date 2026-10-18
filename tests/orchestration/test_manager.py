@@ -1,0 +1,289 @@
+"""W2 : couche d'orchestration des jobs — pause/reprise/arrêt/relance/crash recovery."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from factory.db.orm import Job, LlmCall
+from factory.orchestration.manager import InvalidJobState, JobManager, UnknownStage
+from factory.orchestration.temporal import TemporalBridge
+
+
+def make_idempotent_stage(
+    entered: list[asyncio.Event],
+    executed: list[int],
+    *,
+    config: dict[str, Any] | None = None,
+    hold_at: int | None = None,
+    held: asyncio.Event | None = None,
+    release: asyncio.Event | None = None,
+) -> Any:
+    """Étape simulée : une unité par index, inscrite avec une clé d'idempotence.
+
+    Parité avec les pipelines réels : une unité déjà finalisée (clé présente en
+    base) est sautée — c'est ce qui rend la reprise sans doublon après crash ou
+    relance. `hold_at`/`held`/`release` : synchronisation déterministe du test
+    (l'étape s'arrête *après* l'unité `hold_at`, en attendant `release`).
+    """
+    cfg = config if config is not None else {}
+
+    async def stage(ctx: Any) -> dict[str, Any]:
+        units = int(ctx.params.get("units", len(entered)))
+        for i in range(units):
+            await ctx.checkpoint()
+            entered[i].set()
+            key = f"unit-{ctx.work_id}-{i}"
+            async with ctx.session_factory() as session:
+                # Parité avec la passerelle LLM : la clé d'idempotence est
+                # **consultée avant** tout travail — une unité déjà finalisée
+                # n'est jamais refaite (zéro doublon après reprise ou relance).
+                done = (
+                    await session.execute(
+                        select(LlmCall).where(LlmCall.idempotency_key == key)
+                    )
+                ).scalar_one_or_none()
+                if done is None:
+                    session.add(
+                        LlmCall(
+                            run_id=f"fake-{ctx.work_id}",
+                            role="extractor",
+                            model="stub",
+                            idempotency_key=key,
+                            status="ok",
+                        )
+                    )
+                    await session.commit()
+            executed.append(i)
+            crash_after = cfg.get("crash_after")
+            if crash_after is not None and i + 1 >= int(crash_after):
+                raise RuntimeError("crash simulé")
+            if hold_at is not None and i == hold_at and held is not None and release is not None:
+                held.set()
+                await release.wait()
+        return {"units": units}
+
+    return stage
+
+
+async def unit_rows(session_factory: Any, work_id: str) -> tuple[int, int]:
+    """(lignes inscrites, clés distinctes) — zéro doublon ⇔ égalité."""
+    async with session_factory() as session:
+        rows = (
+            (await session.execute(select(LlmCall).where(LlmCall.run_id == f"fake-{work_id}")))
+            .scalars()
+            .all()
+        )
+    keys = [r.idempotency_key for r in rows]
+    return len(keys), len(set(keys))
+
+
+class FakeTemporal(TemporalBridge):
+    """Pont Temporal factice : enregistre les signaux, résultat immédiat."""
+
+    def __init__(self, *, hanging: bool = False) -> None:
+        self.calls: list[tuple[str, str]] = []
+        self._hanging = hanging
+
+    async def start(self, workflow_id: str, work_id: str, params: dict[str, Any]) -> None:
+        del work_id, params
+        self.calls.append(("start", workflow_id))
+
+    async def pause(self, workflow_id: str) -> None:
+        self.calls.append(("pause", workflow_id))
+
+    async def resume(self, workflow_id: str) -> None:
+        self.calls.append(("resume", workflow_id))
+
+    async def stop(self, workflow_id: str) -> None:
+        self.calls.append(("stop", workflow_id))
+
+    async def result(self, workflow_id: str) -> dict[str, Any]:
+        if self._hanging:
+            await asyncio.Event().wait()  # workflow jamais terminé (test d'arrêt)
+        return {"workflow": workflow_id, "segments": 12}
+
+
+async def test_pause_resume_without_loss_or_duplication(engine) -> None:
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    entered = [asyncio.Event() for _ in range(8)]
+    executed: list[int] = []
+    held, release = asyncio.Event(), asyncio.Event()
+    manager = JobManager(
+        session_factory,
+        runners={"prepass": make_idempotent_stage(entered, executed, hold_at=3, held=held, release=release)},
+        poll_interval=0.05,
+    )
+
+    job = await manager.start("w-test", "prepass", params={"units": 8}, triggered_by="admin")
+    await asyncio.wait_for(held.wait(), timeout=5)  # unité 3 terminée, étape en attente
+    paused = await manager.pause(job.id)
+    assert paused.status == "paused"
+    release.set()
+    await asyncio.sleep(0.3)  # le drapeau est consulté à l'unité suivante
+    assert executed == [0, 1, 2, 3]  # aucune unité coupée, aucune reprise en doublon
+
+    resumed = await manager.resume(job.id)
+    assert resumed.status == "running"
+    await asyncio.wait_for(manager.wait(job.id), timeout=5)
+
+    done = await manager.get(job.id)
+    assert done.status == "done"
+    assert done.result == {"units": 8}
+    assert await unit_rows(session_factory, "w-test") == (8, 8)
+
+
+async def test_stop_halts_at_next_unit_and_rerun_completes(engine) -> None:
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    entered = [asyncio.Event() for _ in range(6)]
+    executed: list[int] = []
+    held, release = asyncio.Event(), asyncio.Event()
+    manager = JobManager(
+        session_factory,
+        runners={"prepass": make_idempotent_stage(entered, executed, hold_at=2, held=held, release=release)},
+        poll_interval=0.05,
+    )
+
+    job = await manager.start("w-stop", "prepass", params={"units": 6})
+    await asyncio.wait_for(held.wait(), timeout=5)
+    stopped = await manager.stop(job.id)
+    assert stopped.status == "canceled"
+    release.set()
+    await asyncio.wait_for(manager.wait(job.id), timeout=5)
+    assert (await manager.get(job.id)).status == "canceled"
+    assert executed == [0, 1, 2]  # l'arrêt a pris effet à l'unité suivante
+
+    rerun = await manager.rerun(job.id, triggered_by="admin")
+    assert rerun.id != job.id
+    assert rerun.stage == "prepass"
+    await asyncio.wait_for(manager.wait(rerun.id), timeout=5)
+    assert (await manager.get(rerun.id)).status == "done"
+    assert await unit_rows(session_factory, "w-stop") == (6, 6)
+
+
+async def test_crash_then_recover_and_rerun_is_idempotent(engine) -> None:
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    entered = [asyncio.Event() for _ in range(5)]
+    executed: list[int] = []
+    cfg: dict[str, Any] = {"crash_after": 2}
+    manager = JobManager(
+        session_factory,
+        runners={"prepass": make_idempotent_stage(entered, executed, config=cfg)},
+        poll_interval=0.05,
+    )
+
+    job = await manager.start("w-crash", "prepass", params={"units": 5})
+    await asyncio.wait_for(manager.wait(job.id), timeout=5)
+    failed = await manager.get(job.id)
+    assert failed.status == "failed"
+    assert "crash simulé" in (failed.error or "")
+    assert await unit_rows(session_factory, "w-crash") == (2, 2)
+
+    # Redémarrage : un job orphelin (processus tué) est marqué échec, relançable.
+    async with session_factory() as session:
+        orphan = Job(work_id="w-crash", stage="prepass", status="running", params={})
+        session.add(orphan)
+        await session.commit()
+        orphan_id = orphan.id
+    recovered = await manager.recover()
+    assert orphan_id in recovered
+    async with session_factory() as session:
+        row = await session.get(Job, orphan_id)
+    assert row is not None and row.status == "failed"
+
+    # Relance : les unités déjà finalisées ne sont pas refaites (clé d'idempotence).
+    cfg["crash_after"] = None
+    rerun = await manager.rerun(job.id)
+    await asyncio.wait_for(manager.wait(rerun.id), timeout=5)
+    assert (await manager.get(rerun.id)).status == "done"
+    assert await unit_rows(session_factory, "w-crash") == (5, 5)
+
+
+async def test_state_machine_errors(engine) -> None:
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    entered = [asyncio.Event() for _ in range(2)]
+    executed: list[int] = []
+    manager = JobManager(
+        session_factory,
+        runners={"prepass": make_idempotent_stage(entered, executed)},
+        poll_interval=0.05,
+    )
+
+    with pytest.raises(UnknownStage):
+        await manager.start("w-sm", "unknown-stage")
+
+    job = await manager.start("w-sm", "prepass", params={"units": 2})
+    with pytest.raises(InvalidJobState):
+        await manager.start("w-sm", "prepass", params={"units": 2})
+    await asyncio.wait_for(manager.wait(job.id), timeout=5)
+
+    with pytest.raises(InvalidJobState):
+        await manager.pause(job.id)
+    with pytest.raises(InvalidJobState):
+        await manager.resume(job.id)
+    with pytest.raises(InvalidJobState):
+        await manager.stop(job.id)
+
+    rerun = await manager.rerun(job.id, force=True)
+    assert rerun.params is not None and rerun.params.get("force") is True
+    await asyncio.wait_for(manager.wait(rerun.id), timeout=5)
+    assert (await manager.get(rerun.id)).status == "done"
+
+
+async def test_temporal_bridge_start_and_result(engine) -> None:
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    bridge = FakeTemporal()
+    manager = JobManager(session_factory, temporal=bridge, poll_interval=0.05)
+
+    job = await manager.start("w-temp", "translate", params={"temporal": True})
+    await asyncio.wait_for(manager.wait(job.id), timeout=5)
+    done = await manager.get(job.id)
+    assert done.status == "done"
+    assert done.workflow_id == "book-w-temp"
+    assert done.result == {"workflow": "book-w-temp", "segments": 12}
+    assert ("start", "book-w-temp") in bridge.calls
+
+
+async def test_temporal_pause_resume_stop_signals(engine) -> None:
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    bridge = FakeTemporal(hanging=True)
+    manager = JobManager(session_factory, temporal=bridge, poll_interval=0.05)
+
+    job = await manager.start("w-sig", "translate", params={"temporal": True})
+    await asyncio.sleep(0.1)  # le workflow démarre et reste en cours
+
+    assert (await manager.pause(job.id)).status == "paused"
+    assert (await manager.resume(job.id)).status == "running"
+    assert (await manager.stop(job.id)).status == "canceled"
+    assert ("pause", "book-w-sig") in bridge.calls
+    assert ("resume", "book-w-sig") in bridge.calls
+    assert ("stop", "book-w-sig") in bridge.calls
+    # Le pont factice reste suspendu : on annule la tâche pour libérer la boucle.
+    task = manager._tasks.get(job.id)
+    if task is not None:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+
+async def test_gate_raises_job_canceled(engine) -> None:
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    entered = [asyncio.Event() for _ in range(3)]
+    executed: list[int] = []
+    held, release = asyncio.Event(), asyncio.Event()
+    manager = JobManager(
+        session_factory,
+        runners={"prepass": make_idempotent_stage(entered, executed, hold_at=0, held=held, release=release)},
+        poll_interval=0.05,
+    )
+    job = await manager.start("w-gate", "prepass", params={"units": 3})
+    await asyncio.wait_for(held.wait(), timeout=5)
+    await manager.stop(job.id)
+    release.set()
+    await asyncio.wait_for(manager.wait(job.id), timeout=5)
+    assert (await manager.get(job.id)).status == "canceled"
+    assert executed == [0]  # l'unité 1 n'a jamais commencé

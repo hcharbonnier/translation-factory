@@ -1,0 +1,246 @@
+"""W2 : API de pilotage — œuvres, jobs, pause/reprise/relance, SSE."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+from typing import Any
+
+import httpx
+import pytest_asyncio
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from factory.db.orm import Chapter
+from factory.db.orm import Work as WorkRow
+from factory.orchestration.manager import JobManager
+from factory.web.app import create_app
+from tests.web.conftest import login, make_user
+
+
+class PipelineHarness:
+    def __init__(self, app: Any, manager: JobManager, events: dict[str, asyncio.Event]) -> None:
+        self.app = app
+        self.manager = manager
+        self.events = events
+
+    def client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=self.app), base_url="http://testserver"
+        )
+
+
+@pytest_asyncio.fixture
+async def harness(engine) -> PipelineHarness:
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    events = {"held": asyncio.Event(), "release": asyncio.Event()}
+
+    async def fake_stage(ctx: Any) -> dict[str, Any]:
+        units = int(ctx.params.get("units", 3))
+        for i in range(units):
+            await ctx.checkpoint()
+            if ctx.params.get("hold") and i == 0:
+                events["held"].set()
+                await events["release"].wait()
+        return {"units": units}
+
+    manager = JobManager(
+        session_factory,
+        runners={"prepass": fake_stage, "export": fake_stage},
+        poll_interval=0.05,
+    )
+    app = create_app(session_factory, cookie_secure=False, orchestrator=manager)
+    async with app.router.lifespan_context(app):
+        async with session_factory() as session:
+            session.add(
+                WorkRow(id="w1", title="Test", source_language="zh-s", target_language="fr")
+            )
+            session.add(
+                Chapter(id="w1.c0001", work_id="w1", index=1, status="ingested", char_count=10)
+            )
+            await session.commit()
+        yield PipelineHarness(app, manager, events)
+
+
+async def test_works_endpoints_rights(harness: PipelineHarness) -> None:
+    client = harness.client()
+    async with client:
+        assert (await client.get("/api/works")).status_code == 401
+        await login(client, "admin", "admin")
+        works = await client.get("/api/works")
+        assert works.status_code == 200
+        assert works.json()[0]["id"] == "w1"
+        detail = await client.get("/api/works/w1")
+        assert detail.status_code == 200
+        body = detail.json()
+        assert body["chapter_status"] == {"ingested": 1}
+        assert body["stages"]["prepass"] == "none"
+        assert (await client.get("/api/works/absente")).status_code == 404
+
+
+async def test_job_lifecycle_over_api(harness: PipelineHarness) -> None:
+    client = harness.client()
+    async with client:
+        headers = await login(client, "admin", "admin")
+        created = await client.post(
+            "/api/works/w1/jobs",
+            headers=headers,
+            json={"stage": "prepass", "params": {"units": 3, "hold": True}},
+        )
+        assert created.status_code == 201
+        job = created.json()
+        assert job["stage"] == "prepass"
+        assert job["triggered_by"] == "admin"
+
+        await asyncio.wait_for(harness.events["held"].wait(), timeout=5)
+        paused = await client.post(f"/api/jobs/{job['id']}/pause", headers=headers)
+        assert paused.status_code == 200
+        assert paused.json()["status"] == "paused"
+
+        resumed = await client.post(f"/api/jobs/{job['id']}/resume", headers=headers)
+        assert resumed.status_code == 200
+        harness.events["release"].set()
+        await asyncio.wait_for(harness.manager.wait(job["id"]), timeout=5)
+
+        jobs = (await client.get("/api/works/w1/jobs")).json()
+        final = next(j for j in jobs if j["id"] == job["id"])
+        assert final["status"] == "done"
+        assert final["result"] == {"units": 3}
+
+        detail = (await client.get("/api/works/w1")).json()
+        assert detail["stages"]["prepass"] == "done"
+
+        entries = (await client.get("/api/audit-log")).json()
+        actions = {e["action"] for e in entries}
+        assert {"job.start", "job.pause", "job.resume"} <= actions
+
+
+async def test_job_stop_rerun_and_state_errors(harness: PipelineHarness) -> None:
+    client = harness.client()
+    async with client:
+        headers = await login(client, "admin", "admin")
+
+        bad = await client.post(
+            "/api/works/w1/jobs", headers=headers, json={"stage": "inconnue"}
+        )
+        assert bad.status_code == 400
+
+        created = await client.post(
+            "/api/works/w1/jobs",
+            headers=headers,
+            json={"stage": "prepass", "params": {"units": 2, "hold": True}},
+        )
+        job_id = created.json()["id"]
+        await asyncio.wait_for(harness.events["held"].wait(), timeout=5)
+        stopped = await client.post(f"/api/jobs/{job_id}/stop", headers=headers)
+        assert stopped.status_code == 200
+        harness.events["release"].set()
+        await asyncio.wait_for(harness.manager.wait(job_id), timeout=5)
+
+        pause_again = await client.post(f"/api/jobs/{job_id}/pause", headers=headers)
+        assert pause_again.status_code == 409
+
+        harness.events["held"].clear()
+        rerun = await client.post(
+            f"/api/jobs/{job_id}/rerun", headers=headers, json={"force": True}
+        )
+        assert rerun.status_code == 200
+        new_job = rerun.json()
+        assert new_job["id"] != job_id
+        assert new_job["params"]["force"] is True
+        harness.events["release"].set()
+        await asyncio.wait_for(harness.manager.wait(new_job["id"]), timeout=5)
+        assert (await client.get("/api/works/w1/jobs")).json()
+
+        missing = await client.post("/api/jobs/9999/pause", headers=headers)
+        assert missing.status_code == 404
+
+
+async def test_reader_cannot_mutate_jobs(harness: PipelineHarness) -> None:
+    await make_user(harness.app, "reader1", "readerpass1", "reader")
+    client = harness.client()
+    async with client:
+        headers = await login(client, "reader1", "readerpass1")
+        assert (await client.get("/api/works")).status_code == 200
+        assert (
+            await client.post(
+                "/api/works/w1/jobs", headers=headers, json={"stage": "prepass"}
+            )
+        ).status_code == 403
+        assert (await client.post("/api/jobs/1/pause", headers=headers)).status_code == 403
+
+
+async def test_sse_replays_job_events(harness: PipelineHarness) -> None:
+    client = harness.client()
+    async with client:
+        headers = await login(client, "admin", "admin")
+        created = await client.post(
+            "/api/works/w1/jobs", headers=headers, json={"stage": "export", "params": {"units": 1}}
+        )
+        job_id = created.json()["id"]
+        await asyncio.wait_for(harness.manager.wait(job_id), timeout=5)
+        cookie_header = "; ".join(f"{c.name}={c.value}" for c in client.cookies.jar)
+
+        kinds = await asyncio.wait_for(
+            collect_sse_kinds(harness.app, cookie_header, "w1", {"job.done"}), timeout=10
+        )
+        assert "job.created" in kinds
+        assert "job.done" in kinds
+
+
+async def collect_sse_kinds(
+    app: Any, cookie_header: str, work_id: str, want: set[str]
+) -> list[str]:
+    """Itère le flux SSE via une boucle ASGI manuelle.
+
+    `httpx.ASGITransport` bufferise tout le corps avant de le livrer : inutilisable
+    pour un flux temps réel. Ici, chaque chunk est consommé dès son émission.
+    """
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.3"},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": f"/api/works/{work_id}/events",
+        "raw_path": f"/api/works/{work_id}/events".encode(),
+        "query_string": b"",
+        "root_path": "",
+        "headers": [
+            (b"host", b"testserver"),
+            (b"cookie", cookie_header.encode()),
+            (b"accept", b"text/event-stream"),
+        ],
+        "client": ("127.0.0.1", 12345),
+        "server": ("testserver", 80),
+    }
+    sent: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+    body_sent = False
+    blocker: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+
+    async def receive() -> dict[str, Any]:
+        nonlocal body_sent
+        if not body_sent:
+            body_sent = True
+            return {"type": "http.request", "body": b"", "more_body": False}
+        await blocker
+        return {"type": "http.disconnect"}
+
+    async def send(message: dict[str, Any]) -> None:
+        await sent.put(message)
+
+    task = asyncio.create_task(app(scope, receive, send))
+    kinds: list[str] = []
+    try:
+        while not want <= set(kinds):
+            message = await asyncio.wait_for(sent.get(), timeout=10)
+            if message["type"] != "http.response.body":
+                continue
+            for line in message.get("body", b"").decode().splitlines():
+                if line.startswith("data:"):
+                    kinds.append(json.loads(line[5:])["kind"])
+    finally:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+    return kinds

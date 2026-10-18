@@ -1,0 +1,106 @@
+"""Pont Temporal (D-W3) : démarrage du BookWorkflow et signaux pause/reprise/arrêt.
+
+Interface injectable : les tests utilisent un pont factice, la production le pont
+réel (`temporalio`). Le workflow_id reste `book-{work_id}` (parité avec la CLI M3).
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, is_dataclass
+from typing import Any, Protocol
+
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from factory.db import persist
+
+
+class TemporalBridge(Protocol):
+    async def start(self, workflow_id: str, work_id: str, params: dict[str, Any]) -> None: ...
+
+    async def pause(self, workflow_id: str) -> None: ...
+
+    async def resume(self, workflow_id: str) -> None: ...
+
+    async def stop(self, workflow_id: str) -> None: ...
+
+    async def result(self, workflow_id: str) -> dict[str, Any]: ...
+
+
+class RealTemporalBridge:
+    """Pont réel : `Client.connect` à la première utilisation (lazy)."""
+
+    def __init__(
+        self,
+        address: str,
+        session_factory: async_sessionmaker[AsyncSession],
+        *,
+        arc_concurrency: int = 2,
+    ) -> None:
+        self._address = address
+        self._session_factory = session_factory
+        self._arc_concurrency = arc_concurrency
+        self._client: Any = None
+
+    async def _get_client(self) -> Any:
+        if self._client is None:
+            from temporalio.client import Client
+
+            self._client = await Client.connect(self._address)
+        return self._client
+
+    async def _handle(self, workflow_id: str) -> Any:
+        client = await self._get_client()
+        return client.get_workflow_handle(workflow_id)
+
+    async def start(self, workflow_id: str, work_id: str, params: dict[str, Any]) -> None:
+        from factory.temporal.app import TASK_QUEUE
+        from factory.temporal.book_workflow import ArcInfo, BookWorkflow
+
+        client = await self._get_client()
+        async with self._session_factory() as session:
+            work = await persist.load_work(session, work_id)
+        if work is None:
+            raise ValueError(f"œuvre introuvable : {work_id}")
+        arcs = [
+            ArcInfo(
+                arc_id=f"{work_id}.a{arc.index:02d}",
+                arc_index=arc.index,
+                chapter_indices=[
+                    c.index
+                    for c in work.chapters
+                    if arc.chapter_start <= c.index <= arc.chapter_end
+                ],
+            )
+            for arc in work.arcs
+        ]
+        await client.start_workflow(
+            BookWorkflow.run,
+            args=[work_id, arcs, self._arc_concurrency, bool(params.get("gate", False))],
+            id=workflow_id,
+            task_queue=TASK_QUEUE,
+        )
+
+    async def pause(self, workflow_id: str) -> None:
+        from factory.temporal.book_workflow import BookWorkflow
+
+        handle = await self._handle(workflow_id)
+        await handle.signal(BookWorkflow.pause)
+
+    async def resume(self, workflow_id: str) -> None:
+        from factory.temporal.book_workflow import BookWorkflow
+
+        handle = await self._handle(workflow_id)
+        await handle.signal(BookWorkflow.resume)
+
+    async def stop(self, workflow_id: str) -> None:
+        from factory.temporal.book_workflow import BookWorkflow
+
+        handle = await self._handle(workflow_id)
+        await handle.signal(BookWorkflow.stop)
+
+    async def result(self, workflow_id: str) -> dict[str, Any]:
+        handle = await self._handle(workflow_id)
+        outcome = await handle.result()
+        if is_dataclass(outcome) and not isinstance(outcome, type):
+            return dict(asdict(outcome))
+        return {"result": outcome}

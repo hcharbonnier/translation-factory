@@ -1,0 +1,63 @@
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import type { ReactNode } from "react";
+import { useAuth } from "./auth";
+import { AppShell } from "./components/AppShell";
+import { DashboardPage } from "./pages/DashboardPage";
+import { LoginPage } from "./pages/LoginPage";
+import { UsersPage } from "./pages/UsersPage";
+import { WorkPage } from "./pages/WorkPage";
+
+function RequireAuth({ children }: { children: ReactNode }) {
+  const { user, loading } = useAuth();
+  const location = useLocation();
+  if (loading) {
+    return <p className="p-8 text-slate-500">Chargement…</p>;
+  }
+  if (!user) {
+    return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  }
+  return <AppShell>{children}</AppShell>;
+}
+
+function RequireRole({ role, children }: { role: "admin" | "editor"; children: ReactNode }) {
+  const { hasRole } = useAuth();
+  if (!hasRole(role)) {
+    return <p className="p-8 text-red-700">Droit insuffisant.</p>;
+  }
+  return <>{children}</>;
+}
+
+export default function App() {
+  return (
+    <Routes>
+      <Route path="/login" element={<LoginPage />} />
+      <Route
+        path="/"
+        element={
+          <RequireAuth>
+            <DashboardPage />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/works/:workId"
+        element={
+          <RequireAuth>
+            <WorkPage />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/users"
+        element={
+          <RequireAuth>
+            <RequireRole role="admin">
+              <UsersPage />
+            </RequireRole>
+          </RequireAuth>
+        }
+      />
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  );
+}
