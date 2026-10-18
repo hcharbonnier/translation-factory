@@ -2,7 +2,14 @@
 
 import pytest
 
-from factory.llm.roles import REASONING_EFFORTS, RoleConfig, RoleConfigError, family_conflict, load_models
+from factory.llm.roles import (
+    REASONING_EFFORTS,
+    RoleConfig,
+    RoleConfigError,
+    escalate_effort,
+    family_conflict,
+    load_models,
+)
 
 
 def test_load_valid_models(tmp_path) -> None:
@@ -215,3 +222,34 @@ def test_get_unknown_role(tmp_path) -> None:
     cfg = load_models(p)
     with pytest.raises(RoleConfigError):
         cfg.get("translator")
+
+
+def test_escalate_effort_scale() -> None:
+    """C2.2 : échelle d'escalade None/low/mid → high, high → xhigh, xhigh inchangé."""
+    for current in (None, "low", "mid"):
+        cfg = RoleConfig(model="m/x", thinking=True, reasoning_effort=current)
+        escalated, effort = escalate_effort(cfg)
+        assert effort == "high"
+        assert escalated.reasoning_effort == "high"
+        assert escalated.model == "m/x" and escalated.max_token == cfg.max_token
+    escalated, effort = escalate_effort(RoleConfig(model="m/x", reasoning_effort="high"))
+    assert effort == "xhigh"
+    assert escalated.spec == "m/x|thinking:on|effort:xhigh"
+    at_top = RoleConfig(model="m/x", thinking=True, reasoning_effort="xhigh")
+    assert escalate_effort(at_top) == (at_top, None), "xhigh est le plafond"
+
+
+def test_escalate_effort_changes_spec() -> None:
+    """Invariant 6 : le spec escaladé diffère de la passe basse → clé différente."""
+    base = RoleConfig(model="m/x")
+    escalated, effort = escalate_effort(base)
+    assert effort == "high"
+    assert escalated.spec != base.spec
+    assert escalated.spec == "m/x|thinking:on|effort:high"
+
+
+def test_escalate_effort_respects_thinking_kill_switch() -> None:
+    """`thinking: false` explicite : kill-switch opérateur, jamais outrepassé."""
+    off = RoleConfig(model="m/x", thinking=False)
+    assert escalate_effort(off) == (off, None)
+    assert escalate_effort(off)[0].spec == "m/x|thinking:off"

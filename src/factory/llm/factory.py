@@ -99,4 +99,4 @@ def _override_all_roles(models: ModelsConfig, model: str) -> ModelsConfig:
     rôles.
     """
     roles = {name: replace(cfg, model=model, fallback=None) for name, cfg in models.roles.items()}
-    return ModelsConfig(version=models.version, roles=roles)
+    return ModelsConfig(version=models.version, roles=roles, prices=models.prices)

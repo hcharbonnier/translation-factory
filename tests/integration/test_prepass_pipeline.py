@@ -66,6 +66,8 @@ def _handler(model: str, body: dict) -> str:
         return json.dumps({"target_form": "X", "justification": "ok"})
     if "entité ambiguë" in system:
         return json.dumps({"type": "character", "reason": "ok"})
+    if "résumé de synthèse" in system:
+        return json.dumps({"summary": "Résumé de synthèse."}, ensure_ascii=False)
     raise AssertionError(f"prompt inattendu : {system[:60]}")
 
 
@@ -121,7 +123,11 @@ async def test_prepass_full_pipeline(file_engine, tmp_path: Path) -> None:
         assert len(guides) == 1 and guides[0].version == 1
         assert guides[0].content["voice"] == "narration à la 3e personne"
         summaries = (await session.execute(select(Summary))).scalars().all()
-        assert len(summaries) == 2
+        scopes = {s.scope for s in summaries}
+        assert scopes == {"chapter", "arc", "work"}, (
+            "résumés hiérarchiques produits (C1.2)"
+        )
+        assert sum(1 for s in summaries if s.scope == "chapter") == 2
         runs = (await session.execute(select(Run))).scalars().all()
         assert len(runs) == 1
         assert runs[0].status == "frozen"

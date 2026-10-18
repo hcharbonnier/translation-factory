@@ -17,8 +17,9 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import time
+import warnings
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 import httpx
@@ -27,10 +28,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db.orm import LlmCall
-from factory.llm.adapter import extract_json, normalize_message
+from factory.llm.adapter import extract_json, message_content
 from factory.llm.artifacts import ArtifactStore
 from factory.llm.budget import Budget
-from factory.llm.roles import ModelsConfig, RoleConfig
+from factory.llm.roles import ModelPrice, ModelsConfig, RoleConfig
 from factory.llm.structured import build_tool
 
 if TYPE_CHECKING:
@@ -65,7 +66,7 @@ Transport = Callable[[str, dict[str, Any]], Awaitable[tuple[str, Usage, int]]]
 _TOOL_CACHE: dict[tuple[type[BaseModel], str], dict[str, Any]] = {}
 
 
-def _tool_for(schema: type[BaseModel], role: str) -> dict[str, Any]:
+def tool_for(schema: type[BaseModel], role: str) -> dict[str, Any]:
     key = (schema, role)
     tool = _TOOL_CACHE.get(key)
     if tool is None:
@@ -108,17 +109,33 @@ def reasoning_params(role: RoleConfig) -> dict[str, Any]:
     return params
 
 
-def estimate_cost(model: str, usage: Usage, *, batch: bool = False) -> float:
-    """Estimation du coût (USD) à partir des tokens.
+def estimate_cost(
+    model: str,
+    usage: Usage,
+    *,
+    batch: bool = False,
+    price: ModelPrice | None = None,
+) -> float:
+    """Coût (USD) d'un appel à partir du tarif du modèle et des tokens.
 
-    En développement, aucun tarif réel n'est configuré : le coût est 0.0 et le
-    suivi se fait sur les tokens. Le tarif réel (par modèle) sera branché ici en M2
-    pour l'extrapolation du pilote 100 chapitres. `batch=True` applique d'ores et
-    déjà la remise du Batch API (×0.5), effective dès que le tarif réel sera posé.
+    Tarif issu de la section `pricing` de `models.yaml` (USD par million de tokens,
+    entrées / sorties) ; `batch=True` applique la remise du Batch API (×0.5).
+    Modèle non tarifé → coût 0.0 et avertissement (dev/test : le suivi se fait alors
+    sur les tokens). Le tarif est un levier de coût : il n'entre dans aucune clé
+    d'idempotence ni dans le `context_hash` (invariant 6) — changer un tarif ne
+    re-traduit rien.
     """
-    del model, usage
-    rate = 0.0  # tarif réel par modèle : à configurer en M2 (0.0 en dev)
-    return rate * 0.5 if batch else rate
+    if price is None:
+        warnings.warn(
+            f"aucun tarif configuré pour le modèle `{model}` : coût 0.0 "
+            "(section `pricing` de models.yaml)",
+            stacklevel=2,
+        )
+        return 0.0
+    cost = (
+        usage.input_tokens * price.input_per_mtok + usage.output_tokens * price.output_per_mtok
+    ) / 1_000_000.0
+    return cost * 0.5 if batch else cost
 
 
 def parse_content(content: str | dict[str, Any], schema: type[BaseModel] | None) -> object:
@@ -192,13 +209,19 @@ async def find_llm_call(session: AsyncSession, idempotency_key: str) -> LlmCall 
     """Recherche une ligne `llm_calls` par clé d'idempotence.
 
     Partagé par la passerelle synchrone et le client batch : une seule définition de la
-    sémantique de reprise (toute évolution — ex. préférence d'une ligne `ok` — ne peut
-    pas diverger entre les deux voies d'appel).
+    sémantique de reprise (toute évolution ne peut pas diverger entre les deux voies
+    d'appel). Les tentatives échouées sont journalisées `status="error"` (invariant 9) ;
+    la préférence va à la ligne `ok` : un échec antérieur n'est jamais un cache, il est
+    retenté ; un succès antérieur est repris même si une ligne d'erreur partage la clé.
     """
     result = await session.execute(
-        select(LlmCall).where(LlmCall.idempotency_key == idempotency_key)
+        select(LlmCall).where(LlmCall.idempotency_key == idempotency_key).order_by(LlmCall.id)
     )
-    return result.scalars().first()
+    rows = list(result.scalars().all())
+    for row in rows:
+        if row.status == "ok":
+            return row
+    return rows[0] if rows else None
 
 
 class LlmGateway:
@@ -269,6 +292,7 @@ class LlmGateway:
         temperature: float = 0.0,
         max_tokens: int | None = None,
         max_attempts: int = 2,
+        reasoning_effort: str | None = None,
     ) -> tuple[T, LlmCall]:
         parsed, call = await self._complete(
             session=session,
@@ -280,6 +304,7 @@ class LlmGateway:
             temperature=temperature,
             max_tokens=max_tokens,
             max_attempts=max_attempts,
+            reasoning_effort=reasoning_effort,
         )
         assert isinstance(parsed, BaseModel)
         return cast(T, parsed), call
@@ -295,6 +320,7 @@ class LlmGateway:
         temperature: float = 0.0,
         max_tokens: int | None = None,
         max_attempts: int = 2,
+        reasoning_effort: str | None = None,
     ) -> tuple[str, LlmCall]:
         parsed, call = await self._complete(
             session=session,
@@ -306,6 +332,7 @@ class LlmGateway:
             temperature=temperature,
             max_tokens=max_tokens,
             max_attempts=max_attempts,
+            reasoning_effort=reasoning_effort,
         )
         assert isinstance(parsed, str)
         return parsed, call
@@ -322,6 +349,7 @@ class LlmGateway:
         temperature: float,
         max_tokens: int | None,
         max_attempts: int,
+        reasoning_effort: str | None = None,
     ) -> tuple[object, LlmCall]:
         existing = await find_llm_call(session, idempotency_key)
         if existing is not None and existing.status == "ok" and existing.payload_ref:
@@ -331,6 +359,12 @@ class LlmGateway:
         await self.budget.check(session)
 
         role_cfg = self.models.get(role)
+        # Override d'effort par appel (C2.2) : appliqué sur la config résolue du
+        # rôle, avant `reasoning_params` — le gateway est le seul à résoudre le
+        # rôle en interne. La clé d'idempotence reflète le spec effectif calculé
+        # en amont (invariant 6) : l'override doit y être cohérent.
+        if reasoning_effort is not None:
+            role_cfg = replace(role_cfg, reasoning_effort=reasoning_effort)
         models_to_try = [role_cfg.model]
         if role_cfg.fallback:
             models_to_try.append(role_cfg.fallback)
@@ -344,34 +378,53 @@ class LlmGateway:
         last_error: Exception | None = None
         # Sortie structurée : un schéma implique le function calling (tools), qui contraint
         # le décodeur au schéma (invariant 4). Sans schéma (texte), `json_object` si actif.
-        tool = _tool_for(schema, role) if schema is not None else None
+        tool = tool_for(schema, role) if schema is not None else None
         for model in models_to_try:
             for _attempt in range(max_attempts):
+                usage = Usage()
+                latency_ms = 0
                 try:
                     content, usage, latency_ms = await self._call_model(
                         model, messages, tool=tool, temperature=temperature, max_tokens=max_tokens,
                         reasoning=reasoning,
                     )
                     parsed = parse_content(content, schema)
-                    cost = estimate_cost(model, usage)
-                    stored = parsed.model_dump(mode="json") if isinstance(parsed, BaseModel) else parsed
-                    payload_ref = self.artifacts.store({"parsed": stored, "raw": content})
-                    call = await log_llm_call(
+                except (LlmResponseError, httpx.HTTPError) as exc:
+                    last_error = exc
+                    # Chaque tentative échouée est journalisée `status="error"`
+                    # (invariant 9 : provenance complète, y compris retries et replis).
+                    # La ligne n'est jamais un cache : seules les clés `ok` sont reprises.
+                    await log_llm_call(
                         session=session,
                         run_id=self.run_id,
                         role=role,
                         model=model,
                         prompt_version=prompt_version,
                         usage=usage,
-                        cost=cost,
+                        cost=estimate_cost(model, usage, price=self.models.price(model)),
                         idempotency_key=idempotency_key,
-                        payload_ref=payload_ref,
+                        payload_ref=None,
                         latency_ms=latency_ms,
-                        status="ok",
+                        status="error",
                     )
-                    return parsed, call
-                except (LlmResponseError, httpx.HTTPError) as exc:
-                    last_error = exc
+                    continue
+                cost = estimate_cost(model, usage, price=self.models.price(model))
+                stored = parsed.model_dump(mode="json") if isinstance(parsed, BaseModel) else parsed
+                payload_ref = self.artifacts.store({"parsed": stored, "raw": content})
+                call = await log_llm_call(
+                    session=session,
+                    run_id=self.run_id,
+                    role=role,
+                    model=model,
+                    prompt_version=prompt_version,
+                    usage=usage,
+                    cost=cost,
+                    idempotency_key=idempotency_key,
+                    payload_ref=payload_ref,
+                    latency_ms=latency_ms,
+                    status="ok",
+                )
+                return parsed, call
         raise LlmError(f"rôle `{role}` : tous les modèles ont échoué ({last_error})")
 
     async def _call_model(
@@ -436,17 +489,9 @@ class LlmGateway:
         if "choices" not in data:
             raise LlmResponseError(f"réponse sans choices : {str(data)[:300]}")
         message = data["choices"][0]["message"]
-        # Repli : certains backends renvoient l'instance en `content` plutôt qu'en tool_call.
-        tool_calls = message.get("tool_calls") or []
-        if tool_calls:
-            args = tool_calls[0].get("function", {}).get("arguments")
-            if isinstance(args, dict):
-                import json as _json
-
-                args = _json.dumps(args, ensure_ascii=False)
-            content = args or ""
-        else:
-            content = normalize_message(message)
+        # Extracteur partagé (adapter.message_content) : tool_calls, content, reasoning —
+        # même parsing que la voie batch (symétrie, invariant 9).
+        content = message_content(message)
         if not content or not content.strip():
             raise LlmResponseError("réponse vide")
         return content, parse_usage(data.get("usage")), latency_ms

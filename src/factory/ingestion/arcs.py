@@ -25,6 +25,16 @@ def _is_volume_boundary(chapter: Chapter, volume_re: re.Pattern[str] | None) -> 
     return chapter.title is not None and volume_re.search(chapter.title) is not None
 
 
+def _chunk_span(start: int, end: int, size: int) -> list[tuple[int, int]]:
+    """Découpe un span trop long en tranches de `size` (MAX_ARC_SIZE tenu)."""
+    spans: list[tuple[int, int]] = []
+    cursor = start
+    while cursor <= end:
+        spans.append((cursor, min(cursor + size - 1, end)))
+        cursor += size
+    return spans
+
+
 def split_arcs(chapters: list[Chapter], default_size: int = 80, language: str = "zh-s") -> list[Arc]:
     if not chapters:
         return []
@@ -34,19 +44,28 @@ def split_arcs(chapters: list[Chapter], default_size: int = 80, language: str = 
     volume_re = get_profile(language).volume_pattern
     boundaries = [c.index for c in chapters[1:] if _is_volume_boundary(c, volume_re)]
 
-    spans: list[tuple[int, int]] = []
+    raw_spans: list[tuple[int, int]] = []
     start = chapters[0].index
     if boundaries:
         for b in boundaries:
             if b - start >= MERGE_THRESHOLD:
-                spans.append((start, b - 1))
+                raw_spans.append((start, b - 1))
                 start = b
-        spans.append((start, chapters[-1].index))
+        raw_spans.append((start, chapters[-1].index))
     else:
         while start <= chapters[-1].index:
             end = min(start + default_size - 1, chapters[-1].index)
-            spans.append((start, end))
+            raw_spans.append((start, end))
             start = end + 1
+
+    # Frontière naturelle : le span ouvert reste soumis à MAX_ARC_SIZE (écart F) —
+    # un arc trop long est découpé en tranches de `default_size`.
+    spans: list[tuple[int, int]] = []
+    for span_start, span_end in raw_spans:
+        if span_end - span_start + 1 <= MAX_ARC_SIZE:
+            spans.append((span_start, span_end))
+        else:
+            spans.extend(_chunk_span(span_start, span_end, default_size))
 
     arcs: list[Arc] = []
     for arc_index, (span_start, span_end) in enumerate(spans, start=1):

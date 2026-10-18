@@ -3,18 +3,49 @@
   "title": "ChapterExtraction",
   "type": "object",
   "additionalProperties": false,
-  "required": ["entities", "relations", "facts", "register", "summary", "risks"],
+  "required": [
+    "entities",
+    "relations",
+    "facts",
+    "address_forms",
+    "register",
+    "summary",
+    "risks"
+  ],
   "properties": {
     "entities": {
       "type": "array",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["form", "type", "role"],
+        "required": [
+          "form",
+          "type",
+          "role"
+        ],
         "properties": {
-          "form": { "type": "string", "minLength": 1 },
-          "type": { "enum": ["character", "place", "faction", "item", "technique", "title"] },
-          "role": { "enum": ["protagonist", "antagonist", "secondary", "mention"] }
+          "form": {
+            "type": "string",
+            "minLength": 1
+          },
+          "type": {
+            "enum": [
+              "character",
+              "place",
+              "faction",
+              "item",
+              "technique",
+              "title"
+            ]
+          },
+          "role": {
+            "enum": [
+              "protagonist",
+              "antagonist",
+              "secondary",
+              "mention"
+            ]
+          }
         }
       }
     },
@@ -23,12 +54,29 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["subject", "object", "relation", "evidence"],
+        "required": [
+          "subject",
+          "object",
+          "relation",
+          "evidence"
+        ],
         "properties": {
-          "subject": { "type": "string", "minLength": 1 },
-          "object": { "type": "string", "minLength": 1 },
-          "relation": { "type": "string", "minLength": 1 },
-          "evidence": { "type": "string", "minLength": 1 }
+          "subject": {
+            "type": "string",
+            "minLength": 1
+          },
+          "object": {
+            "type": "string",
+            "minLength": 1
+          },
+          "relation": {
+            "type": "string",
+            "minLength": 1
+          },
+          "evidence": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       }
     },
@@ -37,32 +85,99 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["entity", "fact"],
+        "required": [
+          "entity",
+          "fact"
+        ],
         "properties": {
-          "entity": { "type": "string", "minLength": 1 },
-          "fact": { "type": "string", "minLength": 1 }
+          "entity": {
+            "type": "string",
+            "minLength": 1
+          },
+          "fact": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       }
     },
     "register": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["dominant", "notes"],
+      "required": [
+        "dominant",
+        "notes"
+      ],
       "properties": {
-        "dominant": { "enum": ["formal", "familiar", "martial", "supernatural", "humorous", "mixed"] },
-        "notes": { "type": "string" }
+        "dominant": {
+          "enum": [
+            "formal",
+            "familiar",
+            "martial",
+            "supernatural",
+            "humorous",
+            "mixed"
+          ]
+        },
+        "notes": {
+          "type": "string"
+        }
       }
     },
-    "summary": { "type": "string", "minLength": 1 },
+    "summary": {
+      "type": "string",
+      "minLength": 1
+    },
     "risks": {
       "type": "array",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["segment_id", "note"],
+        "required": [
+          "segment_id",
+          "note"
+        ],
         "properties": {
-          "segment_id": { "type": "string", "minLength": 1 },
-          "note": { "type": "string", "minLength": 1 }
+          "segment_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "note": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "address_forms": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "subject",
+          "object",
+          "form",
+          "evidence"
+        ],
+        "properties": {
+          "subject": {
+            "type": "string",
+            "minLength": 1
+          },
+          "object": {
+            "type": "string",
+            "minLength": 1
+          },
+          "form": {
+            "enum": [
+              "tu",
+              "vous"
+            ]
+          },
+          "evidence": {
+            "type": "string"
+          }
         }
       }
     }

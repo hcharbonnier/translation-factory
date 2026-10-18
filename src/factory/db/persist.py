@@ -14,7 +14,9 @@ from factory.db.orm import Arc as ArcRow
 from factory.db.orm import Chapter as ChapterRow
 from factory.db.orm import CharacterFact as CharacterFactRow
 from factory.db.orm import Entity as EntityRow
+from factory.db.orm import EntityRelation as EntityRelationRow
 from factory.db.orm import Segment as SegmentRow
+from factory.db.orm import SegmentRisk as SegmentRiskRow
 from factory.db.orm import StyleGuide as StyleGuideRow
 from factory.db.orm import Summary as SummaryRow
 from factory.db.orm import TermDecision as TermDecisionRow
@@ -25,7 +27,9 @@ from factory.models.bible import (
     Bible,
     CharacterFact,
     Entity,
+    EntityRelation,
     EntityType,
+    SegmentRisk,
     StyleGuide,
     Summary,
     TermDecision,
@@ -108,11 +112,36 @@ async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
     if work_row is None:
         return None
 
+    # Risques de segment : indépendants des entités (chargés même sans entité).
+    risk_rows = (
+        (
+            await session.execute(
+                select(SegmentRiskRow)
+                .join(SegmentRow, SegmentRiskRow.segment_id == SegmentRow.id)
+                .join(ChapterRow, SegmentRow.chapter_id == ChapterRow.id)
+                .where(ChapterRow.work_id == work_id)
+                .order_by(SegmentRiskRow.segment_id, SegmentRiskRow.version)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    risks = [
+        SegmentRisk(
+            segment_id=r.segment_id,
+            note=r.note,
+            chapter_index=r.chapter_index,
+            version=r.version,
+            auteur=r.auteur,
+        )
+        for r in risk_rows
+    ]
+
     entity_rows = (
         (await session.execute(select(EntityRow).where(EntityRow.work_id == work_id))).scalars().all()
     )
     if not entity_rows:
-        return Bible(work_id=work_id, version=0)
+        return Bible(work_id=work_id, version=0, risks=risks)
 
     entity_ids = [e.id for e in entity_rows]
     alias_rows = (
@@ -137,6 +166,24 @@ async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
             await session.execute(
                 select(AddressRuleRow).where(
                     AddressRuleRow.entity_a.in_(entity_ids), AddressRuleRow.entity_b.in_(entity_ids)
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    relation_rows = (
+        (
+            await session.execute(
+                select(EntityRelationRow)
+                .where(
+                    EntityRelationRow.subject_id.in_(entity_ids),
+                    EntityRelationRow.object_id.in_(entity_ids),
+                )
+                .order_by(
+                    EntityRelationRow.subject_id,
+                    EntityRelationRow.object_id,
+                    EntityRelationRow.version,
                 )
             )
         )
@@ -238,9 +285,23 @@ async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
                 from_chapter=r.from_chapter,
                 to_chapter=r.to_chapter,
                 version=r.version,
+                auteur=r.auteur,
             )
             for r in address_rows
         ],
+        relations=[
+            EntityRelation(
+                subject_id=r.subject_id,
+                object_id=r.object_id,
+                relation=r.relation,
+                evidence=r.evidence,
+                from_chapter=r.from_chapter,
+                version=r.version,
+                auteur=r.auteur,
+            )
+            for r in relation_rows
+        ],
+        risks=risks,
         style_guide=(
             StyleGuide(work_id=work_id, version=style_row.version, content=dict(style_row.content))
             if style_row is not None

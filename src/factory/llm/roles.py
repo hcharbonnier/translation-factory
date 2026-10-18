@@ -18,7 +18,7 @@ acceptable en dev/test.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +29,20 @@ REASONING_EFFORTS: tuple[str, ...] = ("low", "mid", "high", "xhigh")
 
 class RoleConfigError(ValueError):
     pass
+
+
+@dataclass(frozen=True)
+class ModelPrice:
+    """Tarif d'un modèle : USD par million de tokens (entrées / sorties).
+
+    Levier de coût uniquement (comme le timeout) : sa modification ne change ni
+    les requêtes, ni les clés d'idempotence, ni le `context_hash` (invariant 6).
+    Les tokens de raisonnement sont comptés dans les sorties, les tokens en cache
+    dans les entrées (facturation fournisseur usuelle).
+    """
+
+    input_per_mtok: float
+    output_per_mtok: float
 
 
 @dataclass(frozen=True)
@@ -66,12 +80,38 @@ class RoleConfig:
 class ModelsConfig:
     version: int
     roles: dict[str, RoleConfig]
+    prices: dict[str, ModelPrice] = field(default_factory=dict)
 
     def get(self, role: str) -> RoleConfig:
         try:
             return self.roles[role]
         except KeyError as exc:
             raise RoleConfigError(f"rôle inconnu : {role}") from exc
+
+    def price(self, model: str) -> ModelPrice | None:
+        """Tarif du modèle, ou `None` si non tarifé (coût 0.0 + avertissement)."""
+        return self.prices.get(model)
+
+
+def escalate_effort(role: RoleConfig) -> tuple[RoleConfig, str | None]:
+    """Escalade l'effort de raisonnement d'un rôle pour une fenêtre difficile (C2.2).
+
+    Échelle : `None`/`low`/`mid` → `high`, `high` → `xhigh`, `xhigh` inchangé.
+    `thinking: false` explicite est un kill-switch opérateur : aucune escalade,
+    on ne réactive pas la pensée derrière son dos. Retourne la config escaladée
+    (`replace` : le spec change, invariant 6) et l'effort à passer à l'appel via
+    `gateway.complete(reasoning_effort=...)` ; `(role, None)` s'il n'y a rien à
+    faire.
+    """
+    if role.thinking is False:
+        return role, None
+    if role.reasoning_effort in (None, "low", "mid"):
+        target = "high"
+    elif role.reasoning_effort == "high":
+        target = "xhigh"
+    else:
+        return role, None
+    return replace(role, reasoning_effort=target), target
 
 
 def _model_family(model: str) -> str:
@@ -108,7 +148,37 @@ def load_models(path: str | Path) -> ModelsConfig:
         if not isinstance(raw, dict) or "model" not in raw:
             raise RoleConfigError(f"rôle `{name}` : `model` manquant")
         roles[str(name)] = _load_role(str(name), raw)
-    return ModelsConfig(version=int(data.get("version", 1)), roles=roles)
+    prices = _load_prices(data.get("pricing"))
+    return ModelsConfig(version=int(data.get("version", 1)), roles=roles, prices=prices)
+
+
+def _load_prices(raw: Any) -> dict[str, ModelPrice]:
+    """Section `pricing` de models.yaml : `{modèle: {input_per_mtok, output_per_mtok}}`.
+
+    Absente ou vide → aucun tarif : les appels des modèles concernés coûtent 0.0
+    (comportement inchangé, dev/test). Les tarifs ne portent que sur le coût —
+    jamais sur les clés d'idempotence (invariant 6).
+    """
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise RoleConfigError("clés `pricing` : table `{modèle: tarif}` attendue")
+    prices: dict[str, ModelPrice] = {}
+    for model, spec in raw.items():
+        if not isinstance(spec, dict):
+            raise RoleConfigError(
+                f"tarif `{model}` : table `input_per_mtok` / `output_per_mtok` attendue"
+            )
+        input_rate = _price_value(model, spec.get("input_per_mtok"))
+        output_rate = _price_value(model, spec.get("output_per_mtok"))
+        prices[str(model)] = ModelPrice(input_per_mtok=input_rate, output_per_mtok=output_rate)
+    return prices
+
+
+def _price_value(model: str, value: Any) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+        raise RoleConfigError(f"tarif `{model}` : valeur invalide {value!r} (nombre >= 0 attendu)")
+    return float(value)
 
 
 def _load_role(name: str, raw: dict[Any, Any]) -> RoleConfig:

@@ -83,7 +83,7 @@ async def arc_audit_activity(work_id: str) -> AuditSummary:
 async def invalidate_activity(work_id: str) -> list[int]:
     """Invalidation (M4) : recalcule le `context_hash`, marque `stale`, file de re-traduction."""
     deps = get_deps()
-    translator_model = deps.models.get("translator").spec
+    translator_cfg = deps.models.get("translator")
     prompt_version = deps.settings.prompts_version
     async with session_scope(deps.sessions) as session:
         bible = await persist.load_bible(session, work_id)
@@ -91,5 +91,5 @@ async def invalidate_activity(work_id: str) -> list[int]:
             return []
         alias_index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
         return await invalidate_stale(
-            session, work_id, bible, alias_index, translator_model, prompt_version
+            session, work_id, bible, alias_index, translator_cfg, prompt_version
         )

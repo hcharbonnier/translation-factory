@@ -32,9 +32,13 @@ def build_system_prompt(source_language: str = "zh-s", target_language: str = "f
         f"Tu es un extracteur pour un pipeline de traduction d'une œuvre en {src} vers {tgt}. "
         "Du chapitre fourni, extrais : les entités (personnages, lieux, factions, objets, "
         "techniques, titres) avec leur rôle ; les relations entre entités ; les faits sur les "
-        "personnages ; le registre dominant ; un résumé de 5 à 10 lignes ; et les segments à "
+        "personnages ; les formes d'appel entre personnages (distinction T-V : qui s'adresse "
+        "à qui, tutoiement ou vouvoiement) ; le registre dominant ; un résumé de 5 à 10 "
+        "lignes ; et les segments à "
         "risque (poésie, expressions idiomatiques, références culturelles). Réponds UNIQUEMENT "
-        "en JSON strictement conforme au schéma fourni."
+        "en JSON strictement conforme au schéma fourni. "
+        f"Langue de sortie : les libellés textuels (fact, evidence, summary, note) sont dans "
+        f"la langue source ({src}) ; les énumérations du schéma restent inchangées."
     )
 
 

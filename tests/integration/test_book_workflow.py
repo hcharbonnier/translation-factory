@@ -132,6 +132,8 @@ def _handler(model: str, body: dict[str, Any]) -> str:
         return json.dumps({"target_form": "X", "justification": "ok"}, ensure_ascii=False)
     if "entité ambiguë" in system:
         return json.dumps({"type": "character", "reason": "ok"}, ensure_ascii=False)
+    if "résumé de synthèse" in system:
+        return json.dumps({"summary": "Résumé de synthèse."}, ensure_ascii=False)
     raise AssertionError(f"prompt inattendu : {system[:60]}")
 
 
@@ -275,7 +277,7 @@ async def test_book_workflow_completes(temporal_env) -> None:
         result = cast(BookSummary, await handle.result())
     assert result.total_segments == 8
     assert result.total_accepted + result.total_flagged == 8
-    assert counter["n"] == 12  # 3 appels/chapitre (scène + traduction + juge)
+    assert counter["n"] == 20  # 5 appels/chapitre (scène + traduction + 3 passes de juge)
 
 
 async def test_continue_as_new(temporal_env) -> None:
@@ -298,7 +300,7 @@ async def test_continue_as_new(temporal_env) -> None:
         )
         result = cast(BookSummary, await handle.result())
     assert result.total_segments == 8
-    assert counter["n"] == 12
+    assert counter["n"] == 20
 
 
 async def test_worker_crash_recovery_no_duplicates(db_setup) -> None:
@@ -342,7 +344,7 @@ async def test_worker_crash_recovery_no_duplicates(db_setup) -> None:
         result = cast(BookSummary, await asyncio.wait_for(handle.result(), timeout=60))
 
         assert result.total_segments == 4
-        assert counter["n"] == 6
+        assert counter["n"] == 10
         assert await _final_count(session_factory, "w1") == 4
 
         await worker2.shutdown()
@@ -383,7 +385,7 @@ async def test_activity_idempotent_on_retry(temporal_env) -> None:
         )
         result = cast(BookSummary, await handle.result())
     assert result.total_segments == 2
-    assert counter["n"] == 3  # pas 6 : le retry ne re-appelle pas le LLM
+    assert counter["n"] == 5  # pas 10 : le retry ne re-appelle pas le LLM
     assert await _final_count(session_factory, "w1") == 2
 
 
@@ -419,7 +421,7 @@ async def test_budget_stop_signal(db_setup) -> None:
             with pytest.raises(Exception) as exc_info:
                 await asyncio.wait_for(handle.result(), timeout=60)
         assert "run stoppé" in str(exc_info.value.cause)
-        assert counter["n"] == 3  # seul le chapitre 1 (3 appels)
+        assert counter["n"] == 5  # seul le chapitre 1 (5 appels)
         assert await _final_count(session_factory, "w1") == 2
     finally:
         await env.shutdown()

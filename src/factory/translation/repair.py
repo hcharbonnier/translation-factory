@@ -134,8 +134,14 @@ async def repair_window(
     prompt_version: str,
     translator_model: str,
     attempt: int,
+    reasoning_effort: str | None = None,
 ) -> dict[str, str]:
-    """Répare les segments fautifs ; retourne {segment_id: texte corrigé}."""
+    """Répare les segments fautifs ; retourne {segment_id: texte corrigé}.
+
+    `reasoning_effort` porte l'escalade d'effort (C2.2) : fenêtre difficile
+    et/ou `scene.risk_segments` — déjà reflétée par `translator_model` (spec
+    effectif) dans `repair_key`.
+    """
     output, _call = await gateway.complete(
         session=session,
         role="translator",
@@ -146,5 +152,6 @@ async def repair_window(
         idempotency_key=repair_key(context, failed_ids, issues, failures, attempt, translator_model),
         prompt_version=prompt_version,
         temperature=0.2,
+        reasoning_effort=reasoning_effort,
     )
     return {item.id: item.target for item in output.translations}

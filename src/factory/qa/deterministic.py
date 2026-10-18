@@ -16,6 +16,8 @@ from factory.context.assembler import Window
 from factory.languages import get_profile
 from factory.models.bible import Bible
 from factory.models.qa import DeterministicCheck
+from factory.qa import term_check
+from factory.qa.omission import check_omission
 
 # Types de segments traduits (author_note est conservé tel quel, non traduit).
 TRANSLATED_TYPES = {"dialogue", "narration", "poem", "system"}
@@ -128,22 +130,48 @@ def check_numbers(window: Window, translations: dict[str, str]) -> Deterministic
 
 
 def check_names(
-    window: Window, translations: dict[str, str], bible: Bible, alias_index: AliasIndex
+    window: Window,
+    translations: dict[str, str],
+    bible: Bible,
+    alias_index: AliasIndex,
+    target_language: str = "fr",
 ) -> DeterministicCheck:
-    """Les termes de bible présents dans le source apparaissent dans la traduction."""
+    """Les termes de bible présents dans le source apparaissent dans la traduction.
+
+    Correspondance par `qa.term_check` (frontières de mots + flexions selon le
+    profil de langue cible, jamais de sous-chaîne) : « Secte » ne matche pas
+    « respect » ; « Lin Daiyu » matche « de Lin Daiyu ». Les insertions parasites
+    (bon terme ajouté + mauvais non retiré) sont signalées au même passage.
+    """
     decision_by_entity = {d.entity_id: d for d in bible.decisions}
+    entity_by_id = {e.id: e for e in bible.entities}
+    decided_forms = tuple(d.target_form for d in bible.decisions)
     for seg in window.segments:
         if seg.type not in TRANSLATED_TYPES:
             continue
         fr = translations.get(seg.id, "")
-        fr_norm = _normalize(fr)
         for entity_id in alias_index.entities_in(seg.source_text):
             decision = decision_by_entity.get(entity_id)
             if decision is None:
                 continue
-            if _normalize(decision.target_form) not in fr_norm:
+            entity = entity_by_id.get(entity_id)
+            mode = term_check.mode_for(entity.type if entity is not None else None)
+            if not term_check.term_present(
+                decision.target_form, fr, mode, target_language=target_language
+            ):
                 return _check(
                     "names", False, f"{seg.id} : terme de bible « {decision.target_form} » absent"
+                )
+            others = tuple(f for f in decided_forms if f != decision.target_form)
+            strays = term_check.find_stray_forms(
+                decision.target_form, fr, others, target_language=target_language
+            )
+            if strays:
+                sample = ", ".join(s.core for s in strays[:3])
+                return _check(
+                    "names",
+                    False,
+                    f"{seg.id} : insertion parasite « {sample} » à côté de « {decision.target_form} »",
                 )
     return _check("names", True)
 
@@ -237,12 +265,9 @@ def run_deterministic_checks(
         check_cjk_residual(window, translations, source_language),
         check_ratio(window, translations, source_language, target_language),
         check_numbers(window, translations),
-        check_names(window, translations, bible, alias_index),
+        check_names(window, translations, bible, alias_index, target_language),
+        check_omission(window, translations),
         check_loops(window, translations),
         check_dialogue_punctuation(window, translations, source_language),
         check_tu_vous(window, translations, bible, alias_index, target_language),
     ]
-
-
-def _normalize(text: str) -> str:
-    return re.sub(r"\s+", " ", text).strip().casefold()

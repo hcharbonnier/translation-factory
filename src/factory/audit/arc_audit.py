@@ -7,7 +7,6 @@ incohérences tu/vous. Résultats exploitables pour l'invalidation ciblée.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
@@ -19,6 +18,7 @@ from factory.db.orm import Chapter, Segment, Translation
 from factory.db.orm import Work as WorkRow
 from factory.languages import get_profile
 from factory.models.bible import Bible
+from factory.qa import term_check
 
 FINAL_STATUSES = ("accepted", "flagged")
 TRANSLATED_TYPES = {"dialogue", "narration", "poem", "system"}
@@ -51,18 +51,23 @@ class AuditResult:
         return [f for f in self.findings if f.kind == "tu_vous"]
 
 
-def _normalize(text: str) -> str:
-    return re.sub(r"\s+", " ", text).strip().casefold()
-
-
 def check_term_variants(
     segments: Sequence[Segment],
     translations: dict[str, str],
     bible: Bible,
     alias_index: AliasIndex,
+    target_language: str = "fr",
 ) -> list[AuditFinding]:
-    """Même entité traduite différemment : le terme de bible est absent de la traduction."""
+    """Même entité traduite différemment : le terme de bible est absent de la traduction.
+
+    Correspondance par `qa.term_check` (frontières de mots + flexions selon le
+    profil de langue cible, jamais de sous-chaîne) ; les insertions parasites
+    (bon terme présent + noyau résiduel hors de la forme décidée) sont signalées
+    comme variantes.
+    """
     decision_by_entity = {d.entity_id: d for d in bible.decisions}
+    entity_by_id = {e.id: e for e in bible.entities}
+    decided_forms = tuple(d.target_form for d in bible.decisions)
     findings: list[AuditFinding] = []
     for seg in segments:
         if seg.type not in TRANSLATED_TYPES:
@@ -70,18 +75,38 @@ def check_term_variants(
         fr = translations.get(seg.id)
         if fr is None:
             continue
-        fr_norm = _normalize(fr)
         for entity_id in alias_index.entities_in(seg.source_text):
             decision = decision_by_entity.get(entity_id)
             if decision is None:
                 continue
-            if _normalize(decision.target_form) not in fr_norm:
+            entity = entity_by_id.get(entity_id)
+            mode = term_check.mode_for(entity.type if entity is not None else None)
+            if not term_check.term_present(
+                decision.target_form, fr, mode, target_language=target_language
+            ):
                 findings.append(
                     AuditFinding(
                         kind="term_variant",
                         entity_id=entity_id,
                         segment_id=seg.id,
                         details=f"terme « {decision.target_form} » absent",
+                    )
+                )
+                continue
+            others = tuple(f for f in decided_forms if f != decision.target_form)
+            strays = term_check.find_stray_forms(
+                decision.target_form, fr, others, target_language=target_language
+            )
+            if strays:
+                sample = ", ".join(s.core for s in strays[:3])
+                findings.append(
+                    AuditFinding(
+                        kind="term_variant",
+                        entity_id=entity_id,
+                        segment_id=seg.id,
+                        details=(
+                            f"insertion parasite « {sample} » à côté de « {decision.target_form} »"
+                        ),
                     )
                 )
     return findings
@@ -208,7 +233,9 @@ async def audit_work(
     translations = {sid: v[1] for sid, v in best.items()}
 
     findings: list[AuditFinding] = []
-    findings.extend(check_term_variants(segment_rows, translations, bible, alias_index))
+    findings.extend(
+        check_term_variants(segment_rows, translations, bible, alias_index, target_language)
+    )
     findings.extend(check_new_entities(segment_rows, bible, alias_index))
     findings.extend(check_tu_vous(segment_rows, translations, bible, alias_index, target_language))
 

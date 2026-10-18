@@ -41,7 +41,8 @@ def _judge_system_prompt(source_language: str = "zh-s", target_language: str = "
         f"Tu es un relecteur indépendant (famille de modèles différente du traducteur) d'une "
         f"bible de terminologie pour une œuvre en {src} traduite en {tgt}. Pour chaque "
         f"décision, indique si tu es d'accord ; sinon propose une forme cible meilleure et "
-        "justifie. Signale aussi les collisions (plusieurs entités avec la même forme cible)."
+        "justifie. Signale aussi les collisions (plusieurs entités avec la même forme cible). "
+        f"Langue de sortie : les justifications et raisons sont rédigées en {tgt}."
         f"{hepburn_note} Réponds UNIQUEMENT en JSON conforme au schéma."
     )
 
@@ -52,7 +53,8 @@ def _council_system_prompt(source_language: str = "zh-s", target_language: str =
     return (
         f"Tu es un conseil de traduction. Un désaccord oppose la nomenclature et le relecteur "
         f"sur la forme cible d'un terme (œuvre en {src}, cible {tgt}). Tranche de manière "
-        "définitive et justifie. Réponds UNIQUEMENT en JSON conforme au schéma."
+        f"définitive et justifie. Langue de sortie : la justification est rédigée en {tgt}. "
+        "Réponds UNIQUEMENT en JSON conforme au schéma."
     )
 
 

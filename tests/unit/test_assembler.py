@@ -3,19 +3,28 @@
 from __future__ import annotations
 
 from factory.context.alias_index import AliasIndex
-from factory.context.assembler import Continuity, Window, assemble_context
+from factory.context.assembler import (
+    Continuity,
+    Window,
+    assemble_context,
+    effective_translator,
+    is_hard_window,
+)
+from factory.llm.roles import RoleConfig
 from factory.models.bible import (
     AddressRule,
     Alias,
     Bible,
     CharacterFact,
     Entity,
+    EntityRelation,
     EntityType,
+    SegmentRisk,
     StyleGuide,
     Summary,
     TermDecision,
 )
-from factory.models.ir import Arc, Segment, source_hash
+from factory.models.ir import Arc, Segment, SegmentType, source_hash
 
 
 def _bible() -> Bible:
@@ -48,7 +57,7 @@ def _bible() -> Bible:
     )
 
 
-def _window(text: str, chapter_index: int = 2) -> Window:
+def _window(text: str, chapter_index: int = 2, seg_type: SegmentType = SegmentType.NARRATION) -> Window:
     seg = Segment(
         id=f"w1.c{chapter_index:04d}.p00001",
         chapter_index=chapter_index,
@@ -56,6 +65,7 @@ def _window(text: str, chapter_index: int = 2) -> Window:
         source_text=text,
         source_hash=source_hash(text),
         char_count=len(text),
+        type=seg_type,
     )
     return Window(work_id="w1", chapter_index=chapter_index, segments=(seg,))
 
@@ -230,3 +240,137 @@ def test_stable_prefix_excludes_window() -> None:
     p1 = assemble_context(window=_window("林黛玉。"), **kwargs).stable_prefix
     p2 = assemble_context(window=_window("texte totalement différent"), **kwargs).stable_prefix
     assert p1 == p2
+
+
+def test_repere_block_shows_relations_and_risks() -> None:
+    """C2.2 : relations et risques du pré-passe dans les repères (bloc entités)."""
+    bible = _bible()
+    bible.relations = [
+        EntityRelation(
+            subject_id="w1.e1",
+            object_id="w1.e2",
+            relation="maître",
+            evidence="« son maître »",
+            from_chapter=1,
+            version=1,
+        )
+    ]
+    bible.risks = [
+        SegmentRisk(
+            segment_id="w1.c0002.p00001", note="jeu de mots", chapter_index=2, version=1
+        )
+    ]
+    ctx = assemble_context(
+        window=_window("林黛玉来到洛阳城。"),
+        bible=bible,
+        alias_index=_index(),
+        arc=None,
+        arc_summary=None,
+        continuity=Continuity(),
+        translator_model="m/translator",
+        prompt_version="v1",
+    )
+    block = ctx.blocks[2]
+    # blocks[2] reste le bloc entités (consommé par repair.build_repair_messages).
+    assert "ENTITÉS PRÉSENTES" in block
+    assert "REPÈRES DE TRADUCTION" in block
+    assert "林黛玉 → 洛阳城 : maître" in block
+    assert "(dès le chapitre 1)" in block
+    assert "son maître" in block
+    assert "[w1.c0002.p00001] risque : jeu de mots" in block
+
+
+def test_repere_block_empty_marker() -> None:
+    ctx = assemble_context(
+        window=_window("林黛玉来到洛阳城。"),
+        bible=_bible(),
+        alias_index=_index(),
+        arc=None,
+        arc_summary=None,
+        continuity=Continuity(),
+        translator_model="m/translator",
+        prompt_version="v1",
+    )
+    assert "(aucun repère)" in ctx.blocks[2]
+
+
+def test_context_hash_changes_with_relation_version() -> None:
+    """Invariant 6 : une ref (subject, object, version) change → hash change."""
+    kwargs = dict(
+        alias_index=_index(),
+        arc=None,
+        arc_summary=None,
+        continuity=Continuity(),
+        translator_model="m/translator",
+        prompt_version="v1",
+    )
+    b1, b2 = _bible(), _bible()
+    b1.relations = [
+        EntityRelation(subject_id="w1.e1", object_id="w1.e2", relation="maître", version=1)
+    ]
+    b2.relations = [
+        EntityRelation(subject_id="w1.e1", object_id="w1.e2", relation="ancien maître", version=2)
+    ]
+    h1 = assemble_context(window=_window("林黛玉来到洛阳城。"), bible=b1, **kwargs).context_hash
+    h2 = assemble_context(window=_window("林黛玉来到洛阳城。"), bible=b2, **kwargs).context_hash
+    assert h1 != h2
+
+
+def test_context_hash_changes_with_risk_version() -> None:
+    """Invariant 6 : une ref de risque (segment_id, version) change → hash change."""
+    kwargs = dict(
+        alias_index=_index(),
+        arc=None,
+        arc_summary=None,
+        continuity=Continuity(),
+        translator_model="m/translator",
+        prompt_version="v1",
+    )
+    b1, b2 = _bible(), _bible()
+    b1.risks = [
+        SegmentRisk(segment_id="w1.c0002.p00001", note="a", chapter_index=2, version=1)
+    ]
+    b2.risks = [
+        SegmentRisk(segment_id="w1.c0002.p00001", note="b", chapter_index=2, version=2)
+    ]
+    h1 = assemble_context(window=_window("林黛玉来到洛阳城。"), bible=b1, **kwargs).context_hash
+    h2 = assemble_context(window=_window("林黛玉来到洛阳城。"), bible=b2, **kwargs).context_hash
+    assert h1 != h2
+
+
+def test_hard_window_signal() -> None:
+    """C2.2 : poem/system OU note de risque persistée → fenêtre difficile."""
+    assert not is_hard_window(_window("林黛玉来到洛阳城。"), _bible())
+    assert is_hard_window(_window("明月几时有。", seg_type=SegmentType.POEM), _bible())
+    assert is_hard_window(_window("[系统] 获得奖励。", seg_type=SegmentType.SYSTEM), _bible())
+    bible = _bible()
+    bible.risks = [
+        SegmentRisk(segment_id="w1.c0002.p00001", note="jeu de mots", chapter_index=2)
+    ]
+    assert is_hard_window(_window("林黛玉来到洛阳城。"), bible)
+
+
+def test_effective_translator_escalates_hard_windows() -> None:
+    """C2.2 : la passe dure utilise le spec escaladé — clé ≠ passe basse (invariant 6)."""
+    cfg = RoleConfig(model="m/t")
+    easy_cfg, easy_effort = effective_translator(cfg, _window("林黛玉来到洛阳城。"), _bible())
+    assert (easy_cfg, easy_effort) == (cfg, None)
+
+    hard_cfg, effort = effective_translator(
+        cfg, _window("明月几时有。", seg_type=SegmentType.POEM), _bible()
+    )
+    assert effort == "high"
+    assert hard_cfg.spec == "m/t|thinking:on|effort:high"
+    assert hard_cfg.spec != cfg.spec
+
+    kwargs = dict(
+        alias_index=_index(),
+        arc=None,
+        arc_summary=None,
+        continuity=Continuity(),
+        prompt_version="v1",
+    )
+    w = _window("明月几时有。", seg_type=SegmentType.POEM)
+    h_base = assemble_context(window=w, bible=_bible(), translator_model=cfg.spec, **kwargs)
+    h_hard = assemble_context(window=w, bible=_bible(), translator_model=hard_cfg.spec, **kwargs)
+    assert h_hard.context_hash != h_base.context_hash, "clé ≠ passe basse"

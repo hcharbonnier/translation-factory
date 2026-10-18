@@ -66,8 +66,14 @@ async def translate_window(
     prompt_version: str,
     analyst_model: str,
     translator_model: str,
+    reasoning_effort: str | None = None,
 ) -> dict[str, str]:
-    """Traduit la fenêtre ; retourne {segment_id: texte français}."""
+    """Traduit la fenêtre ; retourne {segment_id: texte français}.
+
+    `reasoning_effort` est l'escalade d'effort de la fenêtre difficile (C2.2) ;
+    elle est déjà reflétée par `translator_model` (spec effectif) dans la clé —
+    l'override ne fait qu'appliquer le levier côté requête.
+    """
     output, _call = await gateway.complete(
         session=session,
         role="translator",
@@ -76,5 +82,6 @@ async def translate_window(
         idempotency_key=translation_key(context, analyst_model, translator_model),
         prompt_version=prompt_version,
         temperature=TRANSLATE_TEMPERATURE,
+        reasoning_effort=reasoning_effort,
     )
     return {item.id: item.target for item in output.translations}

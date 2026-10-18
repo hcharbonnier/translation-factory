@@ -24,14 +24,23 @@ _SEVERITY_WEIGHT: dict[QaSeverity, float] = {
 }
 
 
-def route(deterministic: list[DeterministicCheck], judge: JudgeResult | None) -> RoutingDecision:
-    """Décide le routage d'une traduction candidate à partir des résultats QA."""
+def route(
+    deterministic: list[DeterministicCheck],
+    judge: JudgeResult | None,
+    *,
+    confidence_threshold: float = CONFIDENCE_THRESHOLD,
+) -> RoutingDecision:
+    """Décide le routage d'une traduction candidate à partir des résultats QA.
+
+    `confidence_threshold` est paramétrable pour la calibration (C2.1,
+    `evaluation/calibration.py`) ; le défaut est le seuil opérationnel.
+    """
     if any(not c.passed for c in deterministic):
         return RoutingDecision.REPAIR
     if judge is not None:
         if any(i.severity in (QaSeverity.CRITICAL, QaSeverity.MAJOR) for i in judge.issues):
             return RoutingDecision.REPAIR
-        if judge.confidence < CONFIDENCE_THRESHOLD:
+        if judge.confidence < confidence_threshold:
             return RoutingDecision.FLAGGED
         minor = sum(1 for i in judge.issues if i.severity == QaSeverity.MINOR)
         if minor > MINOR_ISSUE_THRESHOLD:

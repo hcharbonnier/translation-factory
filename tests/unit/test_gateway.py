@@ -107,6 +107,65 @@ async def test_all_models_fail_raises(session: AsyncSession, tmp_path: Path) -> 
         )
 
 
+async def test_failed_attempts_are_logged(session: AsyncSession, tmp_path: Path) -> None:
+    """Chaque tentative échouée est journalisée `status="error"` (invariant 9) :
+    retries et replis inclus ; les clés `ok` seules sont reprises comme cache."""
+    state = {"calls": 0}
+
+    def handler(model: str, body: dict) -> str:
+        state["calls"] += 1
+        if state["calls"] == 1:
+            raise LlmResponseError("panne transitoire")
+        return '{"a": 1}'
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    r, call = await gateway.complete(
+        session=session,
+        role="extractor",
+        messages=_messages(),
+        schema=A,
+        idempotency_key="k1",
+        max_attempts=2,
+    )
+    assert r.a == 1
+    await session.commit()
+    calls = (await session.execute(select(LlmCall).order_by(LlmCall.id))).scalars().all()
+    assert [c.status for c in calls] == ["error", "ok"], "retry -> 2 lignes (1 error, 1 ok)"
+    assert calls[0].payload_ref is None, "l'échec n'est jamais un cache"
+    assert calls[0].idempotency_key == "k1" and call.idempotency_key == "k1"
+    assert calls[0].role == "extractor" and calls[0].model == calls[1].model
+
+
+async def test_error_rows_are_not_reused_as_cache(session: AsyncSession, tmp_path: Path) -> None:
+    """Une ligne `error` partageant la clé n'empêche pas la reprise d'un succès,
+    mais un échec seul est retenté (jamais servi depuis le cache)."""
+    state = {"calls": 0}
+
+    def handler(model: str, body: dict) -> str:
+        state["calls"] += 1
+        # 2 modèles (principal + repli) × 2 tentatives = 4 appels avant l'échec définitif.
+        if state["calls"] <= 4:
+            raise LlmResponseError("toujours en panne")
+        return '{"a": 1}'
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    with pytest.raises(Exception, match="tous les modèles"):
+        await gateway.complete(
+            session=session, role="extractor", messages=_messages(), schema=A, idempotency_key="k1"
+        )
+    # Seconde soumission : l'échec journalisé n'est pas un cache, mais le succès l'est.
+    r, _ = await gateway.complete(
+        session=session, role="extractor", messages=_messages(), schema=A, idempotency_key="k1"
+    )
+    assert r.a == 1
+    calls_after_success = state["calls"]
+    r2, _ = await gateway.complete(
+        session=session, role="extractor", messages=_messages(), schema=A, idempotency_key="k1"
+    )
+    assert r2.a == 1
+    assert state["calls"] == calls_after_success, "le succès est repris du cache"
+
+
 async def test_schema_mismatch_raises(session: AsyncSession, tmp_path: Path) -> None:
     gateway = build_stub_gateway(session, make_transport(lambda m, b: '{"b": 1}'), tmp_path)
     with pytest.raises(Exception, match="schéma non conforme"):
@@ -360,3 +419,39 @@ async def test_shared_limiter_spans_gateways(tmp_path: Path) -> None:
         ),
     ])
     assert state["peak"] == 1, "le plafond est global aux deux passerelles"
+
+
+async def test_reasoning_effort_override_per_call(session: AsyncSession, tmp_path: Path) -> None:
+    """C2.2 : l'override `reasoning_effort` par appel s'applique à la config du rôle.
+
+    Le gateway résout le rôle en interne et applique l'effort avant
+    `reasoning_params` : `enable_thinking` est envoyé avec, même sans réglage
+    dans models.yaml (dépenser le raisonnement là où il compte).
+    """
+    bodies: list[dict] = []
+
+    def handler(model: str, body: dict) -> str:
+        bodies.append(body)
+        return '{"a": 1}'
+
+    models = ModelsConfig(
+        version=1,
+        roles={"translator": RoleConfig(model="m/t")},
+    )
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path, models=models)
+    await gateway.complete(
+        session=session,
+        role="translator",
+        messages=_messages(),
+        schema=A,
+        idempotency_key="k1",
+        reasoning_effort="high",
+    )
+    assert bodies[0]["reasoning_effort"] == "high"
+    assert bodies[0]["metadata"] == {"enable_thinking": "true"}
+
+    # Sans override : aucun levier de raisonnement (comportement inchangé).
+    await gateway.complete(
+        session=session, role="translator", messages=_messages(), schema=A, idempotency_key="k2"
+    )
+    assert "reasoning_effort" not in bodies[1] and "metadata" not in bodies[1]

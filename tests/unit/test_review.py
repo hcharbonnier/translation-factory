@@ -42,3 +42,139 @@ def test_collision_sorted_by_fr() -> None:
     ]
     collisions = detect_collisions("w1", decisions)
     assert [c.target_form for c in collisions] == ["A", "B"]
+
+async def test_review_judge_agree_no_council(session, tmp_path) -> None:
+    """Verdict d'accord : aucun appel au conseil, aucune correction."""
+    from factory.models.ir import Work
+    from factory.prepass import review as review_mod
+    from tests.helpers import build_stub_gateway, make_transport
+
+    calls = {"judge": 0, "council": 0}
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+            calls["council"] += 1
+            return '{"target_form": "X", "justification": "ok"}'
+        calls["judge"] += 1
+        return '{"verdicts": [{"entity_id": "w1.e1", "agree": true}]}'
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    work = Work(id="w1", title="T")
+    decisions = [_dec("甲", "Jia")]
+    outcome = await review_mod.review_decisions(
+        gateway,
+        session,
+        work,
+        decisions,
+        prompt_version="v1",
+        judge_model="m",
+        council_model="m",
+    )
+    assert calls["judge"] == 1
+    assert calls["council"] == 0
+    assert outcome.corrections == []
+    assert outcome.remaining_collisions == []
+
+
+async def test_review_disagreement_routes_to_council(session, tmp_path) -> None:
+    """Désaccord du juge → conseil → correction persistée (append-only)."""
+    from sqlalchemy import select
+
+    from factory.db.orm import TermDecision
+    from factory.models.ir import Work
+    from factory.prepass import review as review_mod
+    from tests.helpers import build_stub_gateway, make_transport
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+            return '{"target_form": "Jia corrige", "justification": "choix du conseil"}'
+        return (
+            '{"verdicts": [{"entity_id": "w1.e1", "agree": false, '
+            '"proposed_target_form": "Jia bis", "reason": "ambigu"}]}'
+        )
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    work = Work(id="w1", title="T")
+    decisions = [_dec("甲", "Jia")]
+    outcome = await review_mod.review_decisions(
+        gateway,
+        session,
+        work,
+        decisions,
+        prompt_version="v1",
+        judge_model="m",
+        council_model="m",
+    )
+    assert len(outcome.corrections) == 1
+    assert outcome.corrections[0].target_form == "Jia corrige"
+    assert outcome.corrections[0].auteur == "council"
+    await session.commit()
+    rows = (await session.execute(select(TermDecision))).scalars().all()
+    assert len(rows) == 1
+    assert rows[0].target_form == "Jia corrige"
+    assert rows[0].auteur == "council"
+    assert rows[0].version == 1
+
+
+async def test_review_idempotent_no_duplicate_correction(session, tmp_path) -> None:
+    """Revue re-jouée : la correction n'est pas dupliquée (append-only idempotent)."""
+    from sqlalchemy import select
+
+    from factory.db.orm import TermDecision
+    from factory.models.ir import Work
+    from factory.prepass import review as review_mod
+    from tests.helpers import build_stub_gateway, make_transport
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+            return '{"target_form": "Jia corrige", "justification": "choix"}'
+        return (
+            '{"verdicts": [{"entity_id": "w1.e1", "agree": false, '
+            '"proposed_target_form": "Jia bis", "reason": "ambigu"}]}'
+        )
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    work = Work(id="w1", title="T")
+    decisions = [_dec("甲", "Jia")]
+    for _ in range(2):
+        await review_mod.review_decisions(
+            gateway,
+            session,
+            work,
+            decisions,
+            prompt_version="v1",
+            judge_model="m",
+            council_model="m",
+        )
+    await session.commit()
+    rows = (await session.execute(select(TermDecision))).scalars().all()
+    assert len(rows) == 1, "la même correction n'est pas réécrite"
+
+
+async def test_review_collision_residual_reported(session, tmp_path) -> None:
+    """Deux entités → même forme : la collision reste résiduelle sans correction."""
+    from factory.models.ir import Work
+    from factory.prepass import review as review_mod
+    from tests.helpers import build_stub_gateway, make_transport
+
+    def handler(model: str, body: dict) -> str:
+        return '{"verdicts": []}'
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    work = Work(id="w1", title="T")
+    decisions = [_dec("甲", "Jia"), _dec("乙", "Jia")]
+    outcome = await review_mod.review_decisions(
+        gateway,
+        session,
+        work,
+        decisions,
+        prompt_version="v1",
+        judge_model="m",
+        council_model="m",
+    )
+    assert len(outcome.remaining_collisions) == 1
+    assert outcome.remaining_collisions[0].target_form == "Jia"
+

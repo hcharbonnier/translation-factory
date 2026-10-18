@@ -154,6 +154,40 @@ class CharacterFact(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class EntityRelation(Base):
+    __tablename__ = "entity_relations"
+    __table_args__ = (
+        UniqueConstraint("subject_id", "object_id", "version", name="uq_entity_relation_pair_version"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    subject_id: Mapped[str] = mapped_column(ForeignKey("entities.id"), index=True)
+    object_id: Mapped[str] = mapped_column(ForeignKey("entities.id"), index=True)
+    relation: Mapped[str] = mapped_column(String(256))
+    evidence: Mapped[str | None] = mapped_column(Text)
+    from_chapter: Mapped[int | None] = mapped_column(Integer)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    # Provenance : prepass (extraction) | human (webui). Append-only, invariant 9.
+    auteur: Mapped[str] = mapped_column(String(16), default="prepass")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SegmentRisk(Base):
+    __tablename__ = "segment_risks"
+    __table_args__ = (
+        UniqueConstraint("segment_id", "version", name="uq_segment_risk_segment_version"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    segment_id: Mapped[str] = mapped_column(ForeignKey("segments.id"), index=True)
+    note: Mapped[str] = mapped_column(Text)
+    chapter_index: Mapped[int] = mapped_column(Integer)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    # Provenance : prepass (extraction) | human (webui). Append-only, invariant 9.
+    auteur: Mapped[str] = mapped_column(String(16), default="prepass")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class AddressRule(Base):
     __tablename__ = "address_matrix"
     __table_args__ = (
@@ -167,6 +201,8 @@ class AddressRule(Base):
     from_chapter: Mapped[int | None] = mapped_column(Integer)
     to_chapter: Mapped[int | None] = mapped_column(Integer)
     version: Mapped[int] = mapped_column(Integer, default=1)
+    # Provenance : prepass (extraction) | human (webui). Append-only, invariant 9.
+    auteur: Mapped[str] = mapped_column(String(16), default="prepass")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

@@ -12,20 +12,23 @@ from factory.llm.artifacts import ArtifactStore
 from factory.llm.batch import BatchClient, BatchTransport
 from factory.llm.budget import Budget
 from factory.llm.gateway import LlmGateway, Transport, Usage
-from factory.llm.roles import ModelsConfig, RoleConfig
+from factory.llm.roles import ModelPrice, ModelsConfig, RoleConfig
+
+# Tarif stub uniforme : rend le coût calculable sans avertissement dans les tests.
+_STUB_PRICE = ModelPrice(input_per_mtok=1.0, output_per_mtok=2.0)
 
 
 def default_models() -> ModelsConfig:
-    return ModelsConfig(
-        version=1,
-        roles={
-            "extractor": RoleConfig(model="anthropic/claude-sonnet-4-5", fallback="openai/gpt-5"),
-            "analyst": RoleConfig(model="anthropic/claude-sonnet-4-5", fallback="openai/gpt-5"),
-            "translator": RoleConfig(model="anthropic/claude-opus-4-1", fallback="openai/gpt-5"),
-            "judge": RoleConfig(model="openai/gpt-5", fallback="anthropic/claude-sonnet-4-5"),
-            "council": RoleConfig(model="anthropic/claude-opus-4-1", fallback="openai/gpt-5"),
-        },
-    )
+    roles = {
+        "extractor": RoleConfig(model="anthropic/claude-sonnet-4-5", fallback="openai/gpt-5"),
+        "analyst": RoleConfig(model="anthropic/claude-sonnet-4-5", fallback="openai/gpt-5"),
+        "translator": RoleConfig(model="anthropic/claude-opus-4-1", fallback="openai/gpt-5"),
+        "judge": RoleConfig(model="openai/gpt-5", fallback="anthropic/claude-sonnet-4-5"),
+        "council": RoleConfig(model="anthropic/claude-opus-4-1", fallback="openai/gpt-5"),
+    }
+    prices = {cfg.model: _STUB_PRICE for cfg in roles.values()}
+    prices.update({cfg.fallback: _STUB_PRICE for cfg in roles.values() if cfg.fallback})
+    return ModelsConfig(version=1, roles=roles, prices=prices)
 
 
 def make_transport(handler: Callable[[str, dict[str, Any]], str]) -> Transport:

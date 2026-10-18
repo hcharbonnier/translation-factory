@@ -83,6 +83,8 @@ def _realtime_handler(model: str, body: dict) -> str:
         return json.dumps({"target_form": "X", "justification": "ok"})
     if "entité ambiguë" in system:
         return json.dumps({"type": "character", "reason": "ok"})
+    if "résumé de synthèse" in system:
+        return json.dumps({"summary": "Résumé de synthèse."}, ensure_ascii=False)
     raise AssertionError(f"prompt inattendu : {system[:60]}")
 
 
@@ -131,7 +133,11 @@ async def test_prepass_with_batch(file_engine, tmp_path: Path) -> None:
         assert {e.canonical_form for e in entities} == {"林黛玉", "洛阳城", "青云宗"}
 
         summaries = (await session.execute(select(Summary))).scalars().all()
-        assert len(summaries) == 2
+        scopes = {s.scope for s in summaries}
+        assert scopes == {"chapter", "arc", "work"}, (
+            "résumés hiérarchiques produits (C1.2)"
+        )
+        assert sum(1 for s in summaries if s.scope == "chapter") == 2
 
         # l'extraction a été journalisée par le client batch (rôle extractor, status ok)
         extractor_calls = (
@@ -181,4 +187,8 @@ async def test_prepass_with_batch_is_idempotent(file_engine, tmp_path: Path) -> 
         decisions = (await session.execute(select(TermDecision))).scalars().all()
         assert len(decisions) == 3
         summaries = (await session.execute(select(Summary))).scalars().all()
-        assert len(summaries) == 2
+        scopes = {s.scope for s in summaries}
+        assert scopes == {"chapter", "arc", "work"}, (
+            "résumés hiérarchiques produits (C1.2)"
+        )
+        assert sum(1 for s in summaries if s.scope == "chapter") == 2

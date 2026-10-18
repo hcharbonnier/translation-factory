@@ -102,6 +102,8 @@ def _handler(model: str, body: dict[str, Any]) -> str:
         return json.dumps({"target_form": "X", "justification": "ok"}, ensure_ascii=False)
     if "entité ambiguë" in system:
         return json.dumps({"type": "character", "reason": "ok"}, ensure_ascii=False)
+    if "résumé de synthèse" in system:
+        return json.dumps({"summary": "Résumé de synthèse."}, ensure_ascii=False)
     raise AssertionError(f"prompt inattendu : {system[:60]}")
 
 
@@ -227,7 +229,7 @@ async def test_audit_detects_term_variant(db_setup) -> None:
 
 async def test_invalidation_after_bible_change(db_setup) -> None:
     """Un changement de décision de bible invalide les chapitres dépendants."""
-    _, factory = db_setup
+    tmp_path, factory = db_setup
 
     async with factory() as session:
         bible = await persist.load_bible(session, "w1")
@@ -269,8 +271,11 @@ async def test_invalidation_after_bible_change(db_setup) -> None:
         assert bible2.version > bible.version
 
         index = AliasIndex([(a.alias_form, a.entity_id) for a in bible2.aliases])
+        # Mêmes entrées qu'à la traduction (spec traducteur + version de prompt) :
+        # seul le changement de décision doit rendre les chapitres stale.
         stale = await invalidate_stale(
-            session, "w1", bible2, index, "model-x", "v1"
+            session, "w1", bible2, index,
+            default_models().get("translator"), _settings(tmp_path).prompts_version,
         )
         # Les chapitres contenant l'entité changée doivent être stale.
         assert len(stale) > 0

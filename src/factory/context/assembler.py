@@ -20,11 +20,15 @@ import json
 from dataclasses import dataclass, field
 
 from factory.context.alias_index import AliasIndex
-from factory.models.bible import AddressRule, Bible, Entity, TermDecision
-from factory.models.ir import Arc, Segment
+from factory.llm.roles import RoleConfig, escalate_effort
+from factory.models.bible import AddressRule, Bible, Entity, EntityRelation, SegmentRisk, TermDecision
+from factory.models.ir import Arc, Segment, SegmentType
 
 CORE_DECISION_LIMIT = 50
 LAST_LINES_LIMIT = 3
+
+# Types de segments signalant une fenêtre difficile (C2.2 : escalade d'effort).
+HARD_SEGMENT_TYPES = (SegmentType.POEM, SegmentType.SYSTEM)
 
 
 @dataclass(frozen=True)
@@ -115,6 +119,57 @@ def _address_rules_a_date(bible: Bible, present: set[str], chapter_index: int) -
     return sorted(rules, key=lambda r: (r.entity_a, r.entity_b, -r.version))
 
 
+def _relations_a_date(bible: Bible, present: set[str], chapter_index: int) -> list[EntityRelation]:
+    """Relations entre entités présentes, révélées à date (invariant 3)."""
+    relations = []
+    for r in bible.relations:
+        if r.subject_id not in present or r.object_id not in present:
+            continue
+        if r.from_chapter is not None and chapter_index < r.from_chapter:
+            continue
+        relations.append(r)
+    return sorted(relations, key=lambda r: (r.subject_id, r.object_id, r.version))
+
+
+def window_risk_notes(window: Window, bible: Bible) -> list[SegmentRisk]:
+    """Notes de risque du pré-passe persistées pour les segments de la fenêtre."""
+    ids = set(window.segment_ids)
+    return sorted(
+        (r for r in bible.risks if r.segment_id in ids),
+        key=lambda r: (r.segment_id, r.version),
+    )
+
+
+def is_hard_window(window: Window, bible: Bible) -> bool:
+    """Signal de difficulté d'une fenêtre (C2.2), décidé avant assemblage.
+
+    Segments `poem`/`system` dans la fenêtre OU notes de risque du pré-passe
+    persistées pour la fenêtre. Indépendant de `scene.risk_segments` (post-
+    analyse de scène) : ce dernier arrive après l'assemblage et ne peut
+    escalader que la réparation.
+    """
+    return any(seg.type in HARD_SEGMENT_TYPES for seg in window.segments) or bool(
+        window_risk_notes(window, bible)
+    )
+
+
+def effective_translator(
+    cfg: RoleConfig, window: Window, bible: Bible
+) -> tuple[RoleConfig, str | None]:
+    """Spec effectif du traducteur pour la fenêtre (C2.2) + effort à envoyer.
+
+    Fenêtre difficile → escalade d'effort (`escalate_effort`, échelle
+    None/low/mid → `high`, `high` → `xhigh`) ; le spec escaladé entre dans les
+    clés d'idempotence et dans le `context_hash` via
+    `assemble_context(translator_model=...)` — la clé diffère de la passe basse
+    (invariant 6). Partagé avec `audit.invalidation._recompute_hash` : mêmes
+    entrées, mêmes sorties, sinon tout paraît stale en permanence.
+    """
+    if not is_hard_window(window, bible):
+        return cfg, None
+    return escalate_effort(cfg)
+
+
 def _block_prefix(bible: Bible) -> str:
     parts = ["== GUIDE DE STYLE =="]
     if bible.style_guide is not None:
@@ -148,7 +203,13 @@ def _block_arc(arc: Arc | None, arc_summary: str | None) -> str:
     return "\n".join(parts)
 
 
-def _block_entities(bible: Bible, present: list[str], chapter_index: int) -> str:
+def _block_entities(
+    bible: Bible,
+    present: list[str],
+    chapter_index: int,
+    relations: list[EntityRelation],
+    risks: list[SegmentRisk],
+) -> str:
     entities = _entity_by_id(bible)
     decisions = _decision_by_entity(bible)
     parts = ["== ENTITÉS PRÉSENTES (terminologie obligatoire) =="]
@@ -176,6 +237,21 @@ def _block_entities(bible: Bible, present: list[str], chapter_index: int) -> str
             parts.append(f"- {la} ↔ {lb} : {r.form}")
     else:
         parts.append("(aucune règle d'appel applicable)")
+    parts.append("")
+    parts.append("== REPÈRES DE TRADUCTION ==")
+    if relations or risks:
+        for rel in relations:
+            a = entities.get(rel.subject_id)
+            b = entities.get(rel.object_id)
+            la = a.canonical_form if a is not None else rel.subject_id
+            lb = b.canonical_form if b is not None else rel.object_id
+            born = f" (dès le chapitre {rel.from_chapter})" if rel.from_chapter is not None else ""
+            ev = f" — {rel.evidence}" if rel.evidence else ""
+            parts.append(f"- {la} → {lb} : {rel.relation}{born}{ev}")
+        for risk in risks:
+            parts.append(f"- [{risk.segment_id}] risque : {risk.note}")
+    else:
+        parts.append("(aucun repère)")
     return "\n".join(parts)
 
 
@@ -202,6 +278,8 @@ def _context_hash(
     present: list[str],
     decisions: dict[str, TermDecision],
     address_rules: list[AddressRule],
+    relations: list[EntityRelation],
+    risks: list[SegmentRisk],
     continuity: Continuity,
     bible_version: int,
     prompt_version: str,
@@ -209,7 +287,10 @@ def _context_hash(
 ) -> str:
     """Empreinte du contexte sur les blocs 3–5 + version de prompt + config de rôle.
 
-    Calculée uniquement sur des IDs et des versions (invariant 1).
+    Calculée uniquement sur des IDs et des versions (invariant 1). Les refs des
+    relations (subject, object, version) et des risques (segment_id, version)
+    sont incluses : sans elles, un changement de risque ou de relation ne
+    ré-invaliderait pas (trou invariant 6).
     """
     entity_refs = sorted(
         (
@@ -222,6 +303,14 @@ def _context_hash(
         ({"a": r.entity_a, "b": r.entity_b, "v": r.version} for r in address_rules),
         key=lambda r: (str(r["a"]), str(r["b"])),
     )
+    relation_refs = [
+        {"a": rel.subject_id, "b": rel.object_id, "v": rel.version}
+        for rel in sorted(relations, key=lambda rel: (rel.subject_id, rel.object_id, rel.version))
+    ]
+    risk_refs = [
+        {"id": risk.segment_id, "v": risk.version}
+        for risk in sorted(risks, key=lambda risk: (risk.segment_id, risk.version))
+    ]
     last_refs = sorted(
         (
             {"id": seg_id, "h": hashlib.sha256(fr.encode("utf-8")).hexdigest()}
@@ -235,6 +324,8 @@ def _context_hash(
         "window": [s.source_hash for s in window.segments],
         "entities": entity_refs,
         "address": address_refs,
+        "relations": relation_refs,
+        "risks": risk_refs,
         "prev_summary": (
             {"ref": continuity.prev_summary_ref, "v": continuity.prev_summary_version}
             if continuity.prev_summary_ref is not None
@@ -264,11 +355,13 @@ def assemble_context(
     present = sorted(alias_index.entities_in(window.text))
     decisions = _decision_by_entity(bible)
     address_rules = _address_rules_a_date(bible, set(present), window.chapter_index)
+    relations = _relations_a_date(bible, set(present), window.chapter_index)
+    risks = window_risk_notes(window, bible)
 
     blocks = [
         _block_prefix(bible),
         _block_arc(arc, arc_summary),
-        _block_entities(bible, present, window.chapter_index),
+        _block_entities(bible, present, window.chapter_index, relations, risks),
         _block_continuity(continuity),
         _block_window(window),
     ]
@@ -277,6 +370,8 @@ def assemble_context(
         present=present,
         decisions=decisions,
         address_rules=address_rules,
+        relations=relations,
+        risks=risks,
         continuity=continuity,
         bible_version=bible.version,
         prompt_version=prompt_version,

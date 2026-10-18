@@ -224,6 +224,23 @@ class PolitenessRules:
 
 
 @dataclass(frozen=True)
+class TermRules:
+    """Vérification des termes de bible dans le texte cible (profil de langue cible).
+
+    - ``word_boundaries`` : faux pour les cibles CJK (pas de frontières de mots) —
+      la correspondance y est une sous-chaîne normalisée ;
+    - ``inflections`` : suffixes de flexion tolérés en mode ``inflectable``
+      (fr : pluriels ; en : pluriel ; CJK : aucun) ;
+    - ``min_core_len`` : longueur minimale d'un mot pour porter une flexion ou
+      servir de noyau de détection d'insertion parasite.
+    """
+
+    word_boundaries: bool = True
+    inflections: tuple[str, ...] = ()
+    min_core_len: int = 4
+
+
+@dataclass(frozen=True)
 class LanguageProfile:
     code: str  # BCP-47, ex. "zh-s", "fr", "en"
     name: str  # libellé pour les prompts
@@ -237,6 +254,7 @@ class LanguageProfile:
     typography: str = "none"  # "fr" | "none"
     residual_re: re.Pattern[str] | None = None
     politeness: PolitenessRules | None = None
+    term_rules: TermRules = field(default_factory=TermRules)
     dialog_quotes: tuple[str, ...] = ('"',)
 
 
@@ -257,6 +275,8 @@ def _make_zh_profile(code: str, name: str) -> LanguageProfile:
         typography="none",
         residual_re=_ZH_RESIDUAL_RE,
         politeness=None,
+        # Cible CJK : pas de frontières de mots ni de flexion.
+        term_rules=TermRules(word_boundaries=False, inflections=(), min_core_len=2),
     )
 
 
@@ -279,6 +299,7 @@ REGISTRY: dict[str, LanguageProfile] = {
         typography="none",
         residual_re=_JA_RESIDUAL_RE,
         politeness=None,
+        term_rules=TermRules(word_boundaries=False, inflections=(), min_core_len=2),
         dialog_quotes=("「", "」", '"'),
     ),
     "fr": LanguageProfile(
@@ -296,6 +317,7 @@ REGISTRY: dict[str, LanguageProfile] = {
         typography="fr",
         residual_re=None,
         politeness=PolitenessRules(markers={"tu": _FR_TU_RE, "vous": _FR_VOUS_RE}),
+        term_rules=TermRules(inflections=("es", "s", "x", "e")),
     ),
     "en": LanguageProfile(
         code="en",
@@ -312,6 +334,7 @@ REGISTRY: dict[str, LanguageProfile] = {
         typography="none",
         residual_re=None,
         politeness=None,
+        term_rules=TermRules(inflections=("es", "s")),
     ),
     "other": LanguageProfile(
         code="other",

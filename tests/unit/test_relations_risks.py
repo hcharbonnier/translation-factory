@@ -1,0 +1,261 @@
+"""Tests C2.2 : relations d'entités et notes de risque persistées (écart B3).
+
+Extraction → `entity_relations` / `segment_risks` (append-only, versions 1..n) →
+bible (`load_bible`) qui alimente le bloc REPÈRES DE TRADUCTION et les refs du
+`context_hash` (invariant 6).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from factory.db.orm import EntityRelation, SegmentRisk
+from factory.db.persist import load_bible, save_work
+from factory.models.bible import EntityType
+from factory.models.ir import Chapter, Segment, SegmentType, Work, source_hash
+from factory.models.prepass import (
+    ChapterExtraction,
+    ExtractedEntity,
+    ExtractedRelation,
+    RegisterInfo,
+    RiskNote,
+)
+from factory.prepass import reduce as reduce_mod
+from tests.helpers import build_stub_gateway, never_called
+
+
+def _ext(
+    entities: list[ExtractedEntity],
+    *,
+    relations: list[ExtractedRelation] = (),
+    risks: list[RiskNote] = (),
+) -> ChapterExtraction:
+    return ChapterExtraction(
+        entities=entities,
+        relations=list(relations),
+        risks=list(risks),
+        register_info=RegisterInfo(dominant="martial"),
+        summary="Résumé.",
+    )
+
+
+def _char(form: str) -> ExtractedEntity:
+    return ExtractedEntity(form=form, type=EntityType.CHARACTER, role="protagonist")
+
+
+def _work() -> Work:
+    segments = [
+        Segment(
+            id="w1.c0001.p00001",
+            chapter_index=1,
+            index=1,
+            source_text="甲对乙说。",
+            source_hash=source_hash("甲对乙说。"),
+            char_count=5,
+            type=SegmentType.NARRATION,
+        ),
+        Segment(
+            id="w1.c0002.p00001",
+            chapter_index=2,
+            index=1,
+            source_text="乙回答。",
+            source_hash=source_hash("乙回答。"),
+            char_count=4,
+            type=SegmentType.NARRATION,
+        ),
+    ]
+    return Work(
+        id="w1",
+        title="T",
+        chapters=[
+            Chapter(index=1, segments=[segments[0]]),
+            Chapter(index=2, segments=[segments[1]]),
+        ],
+    )
+
+
+async def _resolved(session: AsyncSession, tmp_path: Path, work: Work, extractions) -> list:
+    gateway = build_stub_gateway(session, never_called(), tmp_path)
+    return await reduce_mod.resolve_entities(
+        gateway, session, work, extractions, prompt_version="v1", model="m"
+    )
+
+
+async def test_relations_persisted(session: AsyncSession, tmp_path: Path) -> None:
+    """Relation extraite → couple d'entités résolu, versions, preuve, auteur."""
+    work = _work()
+    extractions = {
+        1: _ext(
+            [_char("甲"), _char("乙")],
+            relations=[
+                ExtractedRelation(subject="甲", object="乙", relation="maître", evidence="« son maître »")
+            ],
+        ),
+        2: _ext(
+            [_char("甲"), _char("乙")],
+            relations=[
+                ExtractedRelation(subject="甲", object="乙", relation="ami", evidence="« vieil ami »")
+            ],
+        ),
+    }
+    entities = await _resolved(session, tmp_path, work, extractions)
+    await reduce_mod.persist_entities(session, work, entities)
+    n = await reduce_mod.persist_relations(session, work, extractions, entities)
+    await session.commit()
+    assert n == 2
+    rows = (
+        await session.execute(select(EntityRelation).order_by(EntityRelation.version))
+    ).scalars().all()
+    # Versions 1..n par couple, ordonnées par première apparition.
+    assert [(r.relation, r.from_chapter, r.version) for r in rows] == [
+        ("maître", 1, 1),
+        ("ami", 2, 2),
+    ]
+    for row in rows:
+        assert row.subject_id == reduce_mod.entity_id("w1", "甲")
+        assert row.object_id == reduce_mod.entity_id("w1", "乙")
+        assert row.auteur == "prepass"
+        assert row.evidence
+
+
+async def test_relations_attached_to_merged_variants(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Les formes extraites rattachent l'entité par sa variante (canonique)."""
+    work = _work()
+    extractions = {
+        1: _ext(
+            [_char("甲"), _char("乙")],
+            relations=[ExtractedRelation(subject="甲 ", object="乙", relation="maître", evidence="")],
+        )
+    }
+    entities = await _resolved(session, tmp_path, work, extractions)
+    await reduce_mod.persist_entities(session, work, entities)
+    n = await reduce_mod.persist_relations(session, work, extractions, entities)
+    await session.commit()
+    assert n == 1
+    rows = (await session.execute(select(EntityRelation))).scalars().all()
+    assert rows[0].subject_id == reduce_mod.entity_id("w1", "甲"), "« 甲 » ≡ « 甲  »"
+
+
+async def test_relations_idempotent(session: AsyncSession, tmp_path: Path) -> None:
+    """Un couple déjà présent n'est pas réécrit (re-persistance sans doublon)."""
+    work = _work()
+    extractions = {
+        1: _ext(
+            [_char("甲"), _char("乙")],
+            relations=[ExtractedRelation(subject="甲", object="乙", relation="maître", evidence="")],
+        )
+    }
+    entities = await _resolved(session, tmp_path, work, extractions)
+    await reduce_mod.persist_entities(session, work, entities)
+    await reduce_mod.persist_relations(session, work, extractions, entities)
+    n2 = await reduce_mod.persist_relations(session, work, extractions, entities)
+    await session.commit()
+    assert n2 == 0
+    assert len((await session.execute(select(EntityRelation))).scalars().all()) == 1
+
+
+async def test_relations_unknown_forms_skipped(session: AsyncSession, tmp_path: Path) -> None:
+    """Une relation dont une forme ne rattache à aucune entité est ignorée."""
+    work = _work()
+    extractions = {
+        1: _ext(
+            [_char("甲")],
+            relations=[ExtractedRelation(subject="甲", object="丙", relation="maître", evidence="")],
+        )
+    }
+    entities = await _resolved(session, tmp_path, work, extractions)
+    await reduce_mod.persist_entities(session, work, entities)
+    n = await reduce_mod.persist_relations(session, work, extractions, entities)
+    await session.commit()
+    assert n == 0
+
+
+async def test_risks_persisted(session: AsyncSession, tmp_path: Path) -> None:
+    """Notes de risque → segment_id stable, versions 1..n par segment, auteur."""
+    work = _work()
+    extractions = {
+        1: _ext(
+            [_char("甲")],
+            risks=[
+                RiskNote(segment_id="w1.c0001.p00001", note="jeu de mots sur « jade »"),
+                RiskNote(segment_id="w1.c0001.p00001", note="citation classique"),
+            ],
+        ),
+        2: _ext(
+            [_char("乙")],
+            risks=[RiskNote(segment_id="w1.c0002.p00001", note="onomatopée")],
+        ),
+    }
+    n = await reduce_mod.persist_risks(session, work, extractions)
+    await session.commit()
+    assert n == 3
+    rows = (
+        await session.execute(select(SegmentRisk).order_by(SegmentRisk.segment_id, SegmentRisk.version))
+    ).scalars().all()
+    by_segment = [(r.segment_id, r.note, r.version, r.chapter_index) for r in rows]
+    assert by_segment == [
+        ("w1.c0001.p00001", "jeu de mots sur « jade »", 1, 1),
+        ("w1.c0001.p00001", "citation classique", 2, 1),
+        ("w1.c0002.p00001", "onomatopée", 1, 2),
+    ]
+    assert all(r.auteur == "prepass" for r in rows)
+
+
+async def test_risks_skip_unknown_segments(session: AsyncSession, tmp_path: Path) -> None:
+    """Un `segment_id` halluciné par l'extraction est ignoré (ID stable requis)."""
+    work = _work()
+    extractions = {
+        1: _ext([_char("甲")], risks=[RiskNote(segment_id="w1.c0009.p00001", note="x")]),
+    }
+    n = await reduce_mod.persist_risks(session, work, extractions)
+    await session.commit()
+    assert n == 0
+
+
+async def test_risks_idempotent(session: AsyncSession, tmp_path: Path) -> None:
+    """Un segment déjà noté n'est pas réécrit (re-persistance sans doublon)."""
+    work = _work()
+    extractions = {
+        1: _ext([_char("甲")], risks=[RiskNote(segment_id="w1.c0001.p00001", note="x")]),
+    }
+    await reduce_mod.persist_risks(session, work, extractions)
+    n2 = await reduce_mod.persist_risks(session, work, extractions)
+    await session.commit()
+    assert n2 == 0
+    assert len((await session.execute(select(SegmentRisk))).scalars().all()) == 1
+
+
+async def test_load_bible_carries_relations_and_risks(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """`load_bible` (voie unique) charge relations et risques pour le contexte."""
+    work = _work()
+    await save_work(session, work)
+    extractions = {
+        1: _ext(
+            [_char("甲"), _char("乙")],
+            relations=[
+                ExtractedRelation(subject="甲", object="乙", relation="maître", evidence="e")
+            ],
+            risks=[RiskNote(segment_id="w1.c0001.p00001", note="jeu de mots")],
+        )
+    }
+    entities = await _resolved(session, tmp_path, work, extractions)
+    await reduce_mod.persist_entities(session, work, entities)
+    await reduce_mod.persist_relations(session, work, extractions, entities)
+    await reduce_mod.persist_risks(session, work, extractions)
+    await session.commit()
+
+    bible = await load_bible(session, "w1")
+    assert bible is not None
+    assert len(bible.relations) == 1
+    assert bible.relations[0].relation == "maître"
+    assert bible.relations[0].subject_id == reduce_mod.entity_id("w1", "甲")
+    assert len(bible.risks) == 1
+    assert bible.risks[0].segment_id == "w1.c0001.p00001"
+    assert bible.risks[0].note == "jeu de mots"

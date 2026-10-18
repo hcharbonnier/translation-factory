@@ -60,3 +60,30 @@ def test_no_volume_for_non_zh_language() -> None:
     arcs = split_arcs(_chapters(200, titles), language="en")
     # Découpage par taille fixe uniquement (pas de frontières naturelles pour en).
     assert [a.chapter_start for a in arcs] == [1, 81, 161]
+
+
+def test_max_arc_size_enforced_with_natural_boundaries() -> None:
+    """Un arc ouvert par une frontière naturelle dépasse MAX_ARC_SIZE → découpé.
+
+    Écart F : `MAX_ARC_SIZE=100` n'était pas appliqué aux arcs à frontières
+    naturelles — un volume de 250 chapitres donnait un arc de 250.
+    """
+    titles = [None] * 300
+    titles[249] = "第一卷 长卷"  # chapitre 250 ouvre un volume de 51 chapitres
+    arcs = split_arcs(_chapters(300, titles), default_size=80)
+    for a in arcs:
+        assert a.chapter_end - a.chapter_start + 1 <= 100, f"arc {a.index} trop long"
+    # Couverture continue et disjointe de [1, 300].
+    assert arcs[0].chapter_start == 1
+    assert arcs[-1].chapter_end == 300
+    for prev, cur in zip(arcs, arcs[1:], strict=False):
+        assert cur.chapter_start == prev.chapter_end + 1
+
+
+def test_long_first_span_chunked() -> None:
+    """Le premier span (avant toute frontière) est lui aussi borné à MAX_ARC_SIZE."""
+    titles = [None] * 260
+    titles[259] = "第一卷 貌似 tard"  # frontière au tout dernier chapitre : span 1-259
+    arcs = split_arcs(_chapters(260, titles), default_size=80)
+    for a in arcs:
+        assert a.chapter_end - a.chapter_start + 1 <= 100

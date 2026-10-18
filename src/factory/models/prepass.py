@@ -35,6 +35,21 @@ class ExtractedFact(BaseModel):
     fact: str
 
 
+class ExtractedAddress(BaseModel):
+    """Forme d'appel observée entre deux entités (distinction T-V, toute langue).
+
+    `subject`/`object` sont des **formes extraites** (alias) ; `form` est l'étiquette
+    canonique de la distinction T-V (`tu` = informel, `vous` = formel) — terme de
+    linguistique standard, indépendant de la langue. Le profil cible associe ces
+    étiquettes à ses marqueurs (`PolitenessRules.markers`).
+    """
+
+    subject: str
+    object: str
+    form: Literal["tu", "vous"]
+    evidence: str = ""
+
+
 class RegisterInfo(BaseModel):
     dominant: RegisterKind
     notes: str = ""
@@ -53,6 +68,7 @@ class ChapterExtraction(BaseModel):
     entities: list[ExtractedEntity] = Field(default_factory=list)
     relations: list[ExtractedRelation] = Field(default_factory=list)
     facts: list[ExtractedFact] = Field(default_factory=list)
+    address_forms: list[ExtractedAddress] = Field(default_factory=list)
     register_info: RegisterInfo = Field(
         default_factory=lambda: RegisterInfo(dominant="mixed"), alias="register"
     )
@@ -97,3 +113,20 @@ class TypeResolution(BaseModel):
 
     type: EntityType
     reason: str | None = None
+
+
+class AliasResolution(BaseModel):
+    """Deux formes désignent-elles la même entité ? (rôle `analyst`).
+
+    Fusion par contenance uniquement (`黛玉` ⊂ `林黛玉`) — jamais automatique :
+    `Han` ⊂ `Hannah` n'est pas une variante. Toute paire de langues.
+    """
+
+    same_entity: bool
+    reason: str | None = None
+
+
+class SummaryFold(BaseModel):
+    """Réduction de résumés (rôle `analyst`) : chapitre → arc → œuvre."""
+
+    summary: str

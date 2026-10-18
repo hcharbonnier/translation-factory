@@ -1,0 +1,197 @@
+"""Tests du juge multi-pass (C2.1) : amorces, clés par passe, agrégation."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from factory.context.alias_index import AliasIndex
+from factory.context.assembler import AssembledContext, Continuity, Window, assemble_context
+from factory.models.bible import Bible
+from factory.models.ir import Segment
+from factory.models.qa import JudgeResult, QaCategory, QaIssue, QaSeverity
+from factory.qa import judge as judge_mod
+from tests.helpers import build_stub_gateway, make_transport
+
+
+def _context() -> AssembledContext:
+    seg = Segment(
+        id="w1.c0002.p00001",
+        chapter_index=2,
+        index=1,
+        source_text="林黛玉说话。",
+        source_hash="h" * 64,
+        char_count=6,
+    )
+    window = Window(work_id="w1", chapter_index=2, segments=(seg,))
+    return assemble_context(
+        window=window,
+        bible=Bible(work_id="w1", version=1),
+        alias_index=AliasIndex([]),
+        arc=None,
+        arc_summary=None,
+        continuity=Continuity(),
+        translator_model="m/translator",
+        prompt_version="v1",
+    )
+
+
+def _mk_issue(
+    description: str,
+    *,
+    seg_id: str = "w1.c0002.p00001",
+    category: QaCategory = QaCategory.ACCURACY,
+    severity: QaSeverity = QaSeverity.MAJOR,
+) -> QaIssue:
+    return QaIssue(
+        segment_id=seg_id, category=category, severity=severity, description=description
+    )
+
+
+def _issue_payload(description: str) -> dict:
+    return {
+        "segment_id": "w1.c0002.p00001",
+        "category": "accuracy",
+        "severity": "major",
+        "description": description,
+    }
+
+
+def test_judge_messages_carry_distinct_seeds() -> None:
+    """C2.1 : chaque passe reçoit une amorce distincte (angle tournant)."""
+    ctx = _context()
+    contents = [
+        judge_mod.build_judge_messages(ctx, {"s": "x"}, "PROMPT", pass_index=i, passes=3)[1][
+            "content"
+        ]
+        for i in range(3)
+    ]
+    assert len(set(contents)) == 3, "amorces distinctes par passe"
+    assert "(passe 1/3)" in contents[0] and "(passe 3/3)" in contents[2]
+
+
+def test_judge_key_per_pass_and_model() -> None:
+    """C2.1 : clé d'idempotence par passe ; le spec du juge entre dedans (invariant 6)."""
+    ctx = _context()
+    translations = {"w1.c0002.p00001": "trad"}
+    k0 = judge_mod.judge_key(ctx, translations, "m/judge", 0)
+    k1 = judge_mod.judge_key(ctx, translations, "m/judge", 1)
+    assert k0 != k1, "une clé par passe"
+    assert k0 != judge_mod.judge_key(ctx, translations, "m/judge-2", 0), "spec épinglé"
+    assert k0 != judge_mod.judge_key(ctx, {"w1.c0002.p00001": "autre"}, "m/judge", 0)
+
+
+def test_aggregate_majority_and_median() -> None:
+    """Majorité stricte des issues, description de la première passe, médiane."""
+    results = [
+        JudgeResult(issues=[_mk_issue("omission de X")], confidence=0.9, notes="passe A"),
+        JudgeResult(issues=[_mk_issue("X absent")], confidence=0.8, notes="passe B"),
+        JudgeResult(
+            issues=[
+                _mk_issue("style plat", category=QaCategory.STYLE, severity=QaSeverity.MINOR)
+            ],
+            confidence=0.2,
+            notes="passe C",
+        ),
+    ]
+    agg = judge_mod.aggregate_judge_results(results)
+    # Même (segment, category, severity) = même issue pour le vote : 2 passes sur 3
+    # la signalent (descriptions différentes), la troisième passe signale une autre
+    # issue à elle seule → elle tombe.
+    assert len(agg.issues) == 1
+    assert agg.issues[0].description == "omission de X", "description de la 1re passe signante"
+    assert agg.confidence == pytest.approx(0.8), "médiane des confiances"
+    assert agg.notes == "passe A; passe B; passe C"
+
+
+def test_aggregate_single_pass_passthrough() -> None:
+    issue = _mk_issue("d")
+    agg = judge_mod.aggregate_judge_results([JudgeResult(issues=[issue], confidence=0.5)])
+    assert agg.issues == [issue] and agg.confidence == 0.5
+
+
+async def test_judge_window_multipass(session: AsyncSession, tmp_path: Path) -> None:
+    """N passes réelles : votes majoritaires, provenance par passe, clés distinctes."""
+    responses = [
+        json.dumps({"issues": [_issue_payload("omission de X")], "confidence": 0.9, "notes": "A"}),
+        json.dumps({"issues": [_issue_payload("X absent")], "confidence": 0.8, "notes": "B"}),
+        json.dumps(
+            {
+                "issues": [
+                    {
+                        "segment_id": "w1.c0002.p00001",
+                        "category": "style",
+                        "severity": "minor",
+                        "description": "style plat",
+                    }
+                ],
+                "confidence": 0.2,
+                "notes": "C",
+            }
+        ),
+    ]
+    bodies: list[dict] = []
+
+    def handler(model: str, body: dict) -> str:
+        bodies.append(body)
+        return responses[len(bodies) - 1]
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    outcome = await judge_mod.judge_window(
+        gateway,
+        session,
+        _context(),
+        {"w1.c0002.p00001": "trad"},
+        judge_prompt="PROMPT",
+        prompt_version="v1",
+        judge_model="m/judge",
+        passes=3,
+    )
+    assert len(bodies) == 3, "une passe = un appel (clé par passe)"
+    assert len({b["messages"][1]["content"] for b in bodies}) == 3, "amorces distinctes"
+    assert len(outcome.result.issues) == 1, "l'issue minoritaire (1 passe) est écartée"
+    assert outcome.result.issues[0].description == "omission de X"
+    assert outcome.result.confidence == pytest.approx(0.8)
+    assert [p.index for p in outcome.passes] == [0, 1, 2]
+    assert {p.judge_model for p in outcome.passes} == {"m/judge"}, "modèle épinglé par passe"
+    assert len({p.idempotency_key for p in outcome.passes}) == 3, "clé par passe"
+    assert [p.confidence for p in outcome.passes] == [0.9, 0.8, 0.2]
+
+
+async def test_judge_window_default_three_passes(session: AsyncSession, tmp_path: Path) -> None:
+    calls = {"n": 0}
+
+    def handler(model: str, body: dict) -> str:
+        calls["n"] += 1
+        return json.dumps({"issues": [], "confidence": 0.9, "notes": "ok"})
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    outcome = await judge_mod.judge_window(
+        gateway,
+        session,
+        _context(),
+        {"w1.c0002.p00001": "trad"},
+        judge_prompt="PROMPT",
+        prompt_version="v1",
+        judge_model="m/judge",
+    )
+    assert calls["n"] == judge_mod.JUDGE_PASSES_DEFAULT == 3
+    assert len(outcome.passes) == 3
+
+
+async def test_judge_window_rejects_zero_passes(session: AsyncSession, tmp_path: Path) -> None:
+    gateway = build_stub_gateway(session, make_transport(lambda m, b: "{}"), tmp_path)
+    with pytest.raises(ValueError):
+        await judge_mod.judge_window(
+            gateway,
+            session,
+            _context(),
+            {"s": "t"},
+            judge_prompt="PROMPT",
+            prompt_version="v1",
+            judge_model="m/judge",
+            passes=0,
+        )

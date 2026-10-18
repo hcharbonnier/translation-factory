@@ -136,10 +136,10 @@ def test_dialogue_punctuation_pass() -> None:
     assert det.check_dialogue_punctuation(w, {"s1": '"Bonjour," dit-il.'}).passed
 
 
-def test_run_all_returns_nine_checks() -> None:
+def test_run_all_returns_ten_checks() -> None:
     w = _window(_seg("s1", "林黛玉说话。"))
     checks = det.run_deterministic_checks(w, {"s1": "Lin Daiyu parla."}, _bible(), _index())
-    assert len(checks) == 9
+    assert len(checks) == 10
     assert all(c.passed for c in checks)
 
 

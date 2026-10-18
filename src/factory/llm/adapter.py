@@ -31,6 +31,23 @@ def normalize_message(message: dict[str, Any]) -> str:
     return content if isinstance(content, str) else ""
 
 
+def message_content(message: dict[str, Any]) -> str:
+    """Contenu exploitable d'un message assistant, voies sync et batch confondues.
+
+    Sortie structurée par function calling : l'instance valide revient dans
+    `tool_calls[0].function.arguments` (dict ou chaîne) ; sinon `content`, avec le
+    repli modèles de raisonnement de `normalize_message`. Un seul extracteur partagé
+    : les deux voies d'appel ne peuvent pas diverger (invariant 9).
+    """
+    tool_calls = message.get("tool_calls") or []
+    if tool_calls:
+        args = tool_calls[0].get("function", {}).get("arguments")
+        if isinstance(args, dict):
+            args = json.dumps(args, ensure_ascii=False)
+        return args or ""
+    return normalize_message(message)
+
+
 def extract_json(text: str) -> Any:
     """Extrait le premier objet JSON d'une chaîne (tolère du texte de raisonnement autour)."""
     stripped = text.strip()

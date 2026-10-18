@@ -37,7 +37,9 @@ def build_system_prompt(source_language: str = "zh-s", target_language: str = "f
         f"Tu rédiges le guide de style d'un pipeline de traduction d'une œuvre en {src} vers "
         f"{tgt}. À partir des registres et des extraits fournis, définis : la voix narrative, le "
         "temps de narration, le registre par type de scène (dialogue, narration, poème, message "
-        f"système){conventions} et les messages système. Réponds UNIQUEMENT en JSON conforme au schéma."
+        f"système){conventions} et les messages système. Langue de sortie : les libellés du "
+        f"guide (voix, registres, conventions) sont rédigés en {tgt}. "
+        "Réponds UNIQUEMENT en JSON conforme au schéma."
     )
 
 

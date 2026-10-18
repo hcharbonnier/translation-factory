@@ -56,7 +56,11 @@ class CharacterFact(BaseModel):
 
 
 class AddressRule(BaseModel):
-    """Matrice d'appel : tu/vous par couple, bornée par plage de chapitres."""
+    """Matrice d'appel : tu/vous par couple, bornée par plage de chapitres.
+
+    Distinction T-V (étiquettes canoniques `tu` = informel, `vous` = formel) ;
+    les marqueurs de surface viennent du profil de langue cible. Append-only.
+    """
 
     entity_a: str
     entity_b: str
@@ -64,6 +68,38 @@ class AddressRule(BaseModel):
     from_chapter: int | None = None
     to_chapter: int | None = None
     version: int = 1
+    auteur: str = "prepass"  # prepass (extraction) | human (webui)
+
+
+class EntityRelation(BaseModel):
+    """Relation entre entités extraite par le pré-passe (append-only).
+
+    Les formes extraites (`subject`/`object`) sont résolues en `entity_id` par la
+    carte canonique du reduce — jamais de texte brut dans les références
+    (invariant 1). Versionnée par couple (version 1..n) comme la matrice d'appel.
+    """
+
+    subject_id: str
+    object_id: str
+    relation: str
+    evidence: str | None = None
+    from_chapter: int | None = None
+    version: int = 1
+    auteur: str = "prepass"  # prepass (extraction) | human (webui)
+
+
+class SegmentRisk(BaseModel):
+    """Note de risque de traduction attachée à un segment (append-only).
+
+    Signal de difficulté pour la fenêtre (escalade d'effort, C2.2) et repère
+    affiché au traducteur. Versionnée par segment (version 1..n).
+    """
+
+    segment_id: str
+    note: str
+    chapter_index: int
+    version: int = 1
+    auteur: str = "prepass"  # prepass (extraction) | human (webui)
 
 
 class StyleGuide(BaseModel):
@@ -89,6 +125,8 @@ class Bible(BaseModel):
     aliases: list[Alias] = Field(default_factory=list)
     decisions: list[TermDecision] = Field(default_factory=list)
     facts: list[CharacterFact] = Field(default_factory=list)
+    relations: list[EntityRelation] = Field(default_factory=list)
     address_rules: list[AddressRule] = Field(default_factory=list)
+    risks: list[SegmentRisk] = Field(default_factory=list)
     style_guide: StyleGuide | None = None
     summaries: list[Summary] = Field(default_factory=list)

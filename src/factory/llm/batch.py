@@ -4,8 +4,9 @@ Le Batch API traite les requêtes hors-ligne (fenêtre de complétion, coût ré
 lieu de l'appel synchrone `chat/completions`. Chaque requête du lot est identifiée par
 sa clé d'idempotence (invariant 1 : IDs/versions, jamais de texte brut) ; les requêtes
 déjà traitées avec succès (ligne `llm_calls` en `status=ok`) sont exclues du lot, ce qui
-rend la soumission idempotente. Chaque réponse réussie est journalisée dans `llm_calls`
-et son payload archivé (invariant 9).
+rend la soumission idempotente. Chaque réponse est journalisée dans `llm_calls` — succès
+(`status=ok`, payload archivé) comme tentatives échouées (`status="error"`, jamais un
+cache) — pour la provenance complète (invariant 9).
 
 Un lot ne doit jamais produire un résultat partiel silencieux : les requêtes en échec
 sont remontées à l'appelant (qui lève `BatchError`) ; comme seules les clés `ok` sont
@@ -30,17 +31,19 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db.orm import LlmCall
-from factory.llm.adapter import normalize_message
+from factory.llm.adapter import message_content
 from factory.llm.artifacts import ArtifactStore
 from factory.llm.budget import Budget
 from factory.llm.gateway import (
     LlmError,
+    Usage,
     estimate_cost,
     find_llm_call,
     log_llm_call,
     parse_content,
     parse_usage,
     reasoning_params,
+    tool_for,
 )
 from factory.llm.roles import ModelsConfig
 
@@ -69,14 +72,18 @@ def _request_line(
     model: str,
     req: BatchRequest,
     *,
+    tool: dict[str, Any] | None = None,
     json_mode: bool,
     reasoning: dict[str, Any] | None = None,
     max_tokens: int | None = None,
 ) -> dict[str, Any]:
     """Une ligne d'entrée du JSONL du lot (`custom_id` = clé d'idempotence).
 
-    `max_tokens` : valeur résolue en amont (valeur explicite de la requête, sinon
-    réglage `max_token` du rôle) ; `None` → aucun plafond dans la requête.
+    Même construction de corps que la voie synchrone (`_call_model`) : un schéma
+    implique le function calling (`tools` + `tool_choice`, indépendant de
+    `json_mode`), sans schéma `response_format: json_object` si actif. `max_tokens` :
+    valeur explicite de la requête, sinon réglage `max_token` du rôle ; `None` →
+    aucun plafond.
     """
     body: dict[str, Any] = {
         "model": model,
@@ -85,7 +92,13 @@ def _request_line(
     }
     if max_tokens is not None:
         body["max_tokens"] = max_tokens
-    if json_mode and req.schema is not None:
+    if tool is not None:
+        body["tools"] = [tool]
+        body["tool_choice"] = {
+            "type": "function",
+            "function": {"name": tool["function"]["name"]},
+        }
+    elif json_mode:
         body["response_format"] = {"type": "json_object"}
     # Mêmes leviers de raisonnement que la voie synchrone (invariant 9).
     body.update(reasoning or {})
@@ -143,13 +156,17 @@ class BatchClient:
         session: AsyncSession,
         role: str,
         requests: list[BatchRequest],
+        max_attempts: int = 2,
     ) -> tuple[dict[str, tuple[object, LlmCall]], dict[str, str]]:
         """Soumet `requests` (rôle `role`) au lot et journalise les succès.
 
         Retourne `(résultats, échecs)` : `résultats` est `{clé: (objet parsé, ligne
         llm_calls)}` pour les requêtes réussies (nouvelles ou reprises par idempotence),
-        `échecs` est `{clé: message}` pour celles en échec. Le lot est idempotent : les
-        clés déjà `ok` en `llm_calls` ne sont pas re-soumises.
+        `échecs` est `{clé: message}` pour celles en échec après les replis. Le lot est
+        idempotent : les clés déjà `ok` en `llm_calls` ne sont pas re-soumises.
+
+        Symétrie avec la voie synchrone (invariant 9) : chaîne principal → repli,
+        `max_attempts` tours par modèle, seules les clés en échec sont re-soumises.
         """
         results: dict[str, tuple[object, LlmCall]] = {}
         pending: list[BatchRequest] = []
@@ -165,31 +182,46 @@ class BatchClient:
         if pending:
             await self.budget.check(session)
             role_cfg = self.models.get(role)
-            model = role_cfg.model
-            reasoning = reasoning_params(role_cfg)
-            # Plafond de sortie : valeur explicite de la requête prioritaire, puis
-            # réglage `max_token` du rôle ; sinon aucun `max_tokens` dans la requête
-            # (même résolution que la voie synchrone, invariant 9).
-            lines = [
-                _request_line(
-                    model,
-                    req,
-                    json_mode=self.json_mode,
-                    reasoning=reasoning,
-                    max_tokens=req.max_tokens if req.max_tokens is not None else role_cfg.max_token,
-                )
-                for req in pending
-            ]
-            responses = await self._dispatch(lines)
-            by_id = {line.get("custom_id"): line for line in responses}
-            for req in pending:
-                parsed, call, err = await self._record_response(
-                    session, role, model, req, by_id.get(req.idempotency_key)
-                )
-                if err is None and parsed is not None and call is not None:
-                    results[req.idempotency_key] = (parsed, call)
-                else:
-                    failures[req.idempotency_key] = err or "échec inconnu"
+            # Même chaîne de modèles que la voie synchrone : principal puis repli,
+            # `max_attempts` tours par modèle (retries équivalents, invariant 9).
+            models_to_try = [role_cfg.model]
+            if role_cfg.fallback:
+                models_to_try.append(role_cfg.fallback)
+            for model in models_to_try:
+                for _attempt in range(max_attempts):
+                    if not pending:
+                        break
+                    reasoning = reasoning_params(role_cfg)
+                    # Plafond de sortie : valeur explicite de la requête prioritaire, puis
+                    # réglage `max_token` du rôle ; sinon aucun `max_tokens` dans la requête
+                    # (même résolution que la voie synchrone, invariant 9).
+                    lines = [
+                        _request_line(
+                            model,
+                            req,
+                            tool=tool_for(req.schema, role) if req.schema is not None else None,
+                            json_mode=self.json_mode,
+                            reasoning=reasoning,
+                            max_tokens=(
+                                req.max_tokens if req.max_tokens is not None else role_cfg.max_token
+                            ),
+                        )
+                        for req in pending
+                    ]
+                    responses = await self._dispatch(lines)
+                    by_id = {line.get("custom_id"): line for line in responses}
+                    still_failing: list[BatchRequest] = []
+                    for req in pending:
+                        parsed, call, err = await self._record_response(
+                            session, role, model, req, by_id.get(req.idempotency_key)
+                        )
+                        if err is None and parsed is not None and call is not None:
+                            results[req.idempotency_key] = (parsed, call)
+                            failures.pop(req.idempotency_key, None)
+                        else:
+                            still_failing.append(req)
+                            failures[req.idempotency_key] = err or "échec inconnu"
+                    pending = still_failing
         return results, failures
 
     async def _record_response(
@@ -203,28 +235,38 @@ class BatchClient:
         """Parses une ligne de sortie du lot.
 
         Retourne `(objet, ligne llm_calls, None)` si succès (et journalise la ligne,
-        invariant 9), sinon `(None, None, message d'erreur)` — les échecs ne sont pas
-        journalisés, ce qui laisse la reprise re-soumettre la clé (idempotence).
+        invariant 9), sinon `(None, None, message d'erreur)`. Les échecs sont
+        journalisés `status="error"` (invariant 9 : provenance complète) ; ils ne sont
+        jamais un cache — seules les clés `ok` sont reprises — donc la reprise
+        re-soumet la clé (idempotence préservée).
         """
         if line is None:
-            return None, None, "absente du résultat du lot"
+            return await self._log_failure(
+                session, role, model, req, "absente du résultat du lot"
+            )
         response = line.get("response") or {}
         status_code = int(response.get("status_code", 0) or 0)
         body = response.get("body") or {}
         if status_code != 200:
             err = body.get("error") or response.get("error") or line.get("error")
-            return None, None, _format_error(err, f"HTTP {status_code}")
+            return await self._log_failure(
+                session, role, model, req, _format_error(err, f"HTTP {status_code}")
+            )
         try:
             message = body["choices"][0]["message"]
         except (KeyError, IndexError, TypeError) as exc:
-            return None, None, f"structure de réponse inattendue : {exc}"
-        raw = normalize_message(message)
+            return await self._log_failure(
+                session, role, model, req, f"structure de réponse inattendue : {exc}"
+            )
+        raw = message_content(message)
         if not raw or not raw.strip():
-            return None, None, "réponse vide"
+            return await self._log_failure(session, role, model, req, "réponse vide")
         try:
             parsed = parse_content(raw, req.schema)
         except (LlmError, ValueError) as exc:
-            return None, None, f"réponse non conforme : {exc}"
+            return await self._log_failure(
+                session, role, model, req, f"réponse non conforme : {exc}"
+            )
         stored = parsed.model_dump(mode="json") if isinstance(parsed, BaseModel) else parsed
         payload_ref = self.artifacts.store({"parsed": stored, "raw": raw})
         usage = parse_usage(body.get("usage"))
@@ -235,13 +277,37 @@ class BatchClient:
             model=model,
             prompt_version=req.prompt_version,
             usage=usage,
-            cost=estimate_cost(model, usage, batch=True),
+            cost=estimate_cost(model, usage, batch=True, price=self.models.price(model)),
             idempotency_key=req.idempotency_key,
             payload_ref=payload_ref,
             latency_ms=0,
             status="ok",
         )
         return parsed, call, None
+
+    async def _log_failure(
+        self,
+        session: AsyncSession,
+        role: str,
+        model: str,
+        req: BatchRequest,
+        message: str,
+    ) -> tuple[None, None, str]:
+        """Journalise une tentative échouée du lot (`status="error"`, invariant 9)."""
+        await log_llm_call(
+            session=session,
+            run_id=self.run_id,
+            role=role,
+            model=model,
+            prompt_version=req.prompt_version,
+            usage=Usage(),
+            cost=estimate_cost(model, Usage(), batch=True, price=self.models.price(model)),
+            idempotency_key=req.idempotency_key,
+            payload_ref=None,
+            latency_ms=0,
+            status="error",
+        )
+        return None, None, message
 
     async def _dispatch(self, lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if self._transport is not None:

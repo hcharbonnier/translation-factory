@@ -26,6 +26,20 @@
 #     effectif du rôle (clés d'idempotence, `context_hash`, manifeste) → les
 #     résultats du rôle sont invalidés et re-traités, comme dans un build
 #     (invariant 6).
+# Tarifs par modèle (USD par million de tokens entrées / sorties) : base du calcul
+# de coût journalisé dans \llm_calls.cost_usd\, du plafond de budget et de
+# l'extrapolation du banc d'essai. Levier de coût uniquement — il n'entre dans
+# aucune clé d'idempotence ni dans le \context_hash\ (invariant 6).
+# Modèle absent de cette section -> coût 0.0 + avertissement (dev/test).
+# Valeurs : estimations amorties (GPU local), à calibrer sur le tarif réel du
+# fournisseur avant le pilote 100 chapitres (rapport d'audit SOTA, C1.3).
+pricing:
+  gemma-4-26b-a4b-it: {input_per_mtok: 0.10, output_per_mtok: 0.30}
+  qwen3.6-35b-a3b: {input_per_mtok: 0.15, output_per_mtok: 0.60}
+  unsloth/qwen3.8-27b: {input_per_mtok: 0.15, output_per_mtok: 0.60}
+  translategemma-27b-it.Q6_K: {input_per_mtok: 0.20, output_per_mtok: 0.60}
+  lfm2.5-24b-a2b: {input_per_mtok: 0.15, output_per_mtok: 0.60}
+
 version: 3
 roles:
   extractor:

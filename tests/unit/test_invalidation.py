@@ -9,6 +9,7 @@ from factory.audit.invalidation import find_stale_chapters, invalidate_stale, ma
 from factory.context.alias_index import AliasIndex
 from factory.db import persist
 from factory.db.orm import Base
+from factory.llm.roles import RoleConfig
 from factory.models.bible import Alias, Bible, Entity, EntityType, TermDecision
 from factory.models.ir import Arc, Chapter, Segment, SegmentType, Work, source_hash
 
@@ -76,7 +77,7 @@ async def test_no_stale_when_bible_unchanged(db) -> None:
     index = AliasIndex([("林黛玉", "e1")])
     async with db() as session:
         stale = await find_stale_chapters(
-            session, "w1", bible, index, "model-x", "v1"
+            session, "w1", bible, index, RoleConfig(model="model-x"), "v1"
         )
     assert stale == []
 
@@ -119,5 +120,107 @@ async def test_invalidate_stale_empty_when_no_translations(db) -> None:
     bible = _make_bible()
     index = AliasIndex([("林黛玉", "e1")])
     async with db() as session:
-        stale = await invalidate_stale(session, "w1", bible, index, "model-x", "v1")
+        stale = await invalidate_stale(session, "w1", bible, index, RoleConfig(model="model-x"), "v1")
     assert stale == []
+
+
+async def test_no_false_stale_for_hard_window(db) -> None:
+    """C2.2 : fenêtre difficile → mêmes entrées des deux côtés, pas de stale fantôme.
+
+    Piège : si `_recompute_hash` recalculait avec le spec de base alors que la
+    traduction a utilisé le spec escaladé, tout paraîtrait stale en permanence
+    (invalidation de masse).
+    """
+    from factory.context.assembler import Continuity, Window, assemble_context, effective_translator
+    from factory.db.orm import Translation
+    from factory.models.bible import SegmentRisk
+
+    await _setup(db)
+    work = _make_work()
+    bible = _make_bible()
+    bible.risks = [
+        SegmentRisk(segment_id="w1.c0001.p00001", note="jeu de mots", chapter_index=1)
+    ]
+    index = AliasIndex([("林黛玉", "e1")])
+    cfg = RoleConfig(model="model-x")
+
+    window = Window(work_id="w1", chapter_index=1, segments=tuple(work.chapters[0].segments))
+    eff_cfg, effort = effective_translator(cfg, window, bible)
+    assert effort == "high", "note de risque persistée → fenêtre dure"
+    context = assemble_context(
+        window=window,
+        bible=bible,
+        alias_index=index,
+        arc=work.arcs[0],
+        arc_summary=None,
+        continuity=Continuity(),
+        translator_model=eff_cfg.spec,
+        prompt_version="v1",
+    )
+    async with db() as session:
+        session.add(
+            Translation(
+                segment_id="w1.c0001.p00001",
+                attempt=1,
+                texte="Lin Daiyu se réveilla.",
+                context_hash=context.context_hash,
+                idempotency_key="k-hard",
+                model=eff_cfg.spec,
+                prompt_version="v1",
+                bible_version=bible.version,
+                status="accepted",
+            )
+        )
+        await session.commit()
+
+    async with db() as session:
+        stale = await find_stale_chapters(session, "w1", bible, index, cfg, "v1")
+    assert stale == [], "mêmes entrées → le chapitre dur n'est pas stale"
+
+
+async def test_hard_window_stale_when_stored_with_base_spec(db) -> None:
+    """C2.2 : la clé dure diffère de la passe basse — stockée en base, elle doit
+    être invalidée (le spec escaladé entre dans le `context_hash`, invariant 6)."""
+    from factory.context.assembler import Continuity, Window, assemble_context
+    from factory.db.orm import Translation
+    from factory.models.bible import SegmentRisk
+
+    await _setup(db)
+    work = _make_work()
+    bible = _make_bible()
+    bible.risks = [
+        SegmentRisk(segment_id="w1.c0001.p00001", note="jeu de mots", chapter_index=1)
+    ]
+    index = AliasIndex([("林黛玉", "e1")])
+    cfg = RoleConfig(model="model-x")
+
+    window = Window(work_id="w1", chapter_index=1, segments=tuple(work.chapters[0].segments))
+    context = assemble_context(
+        window=window,
+        bible=bible,
+        alias_index=index,
+        arc=work.arcs[0],
+        arc_summary=None,
+        continuity=Continuity(),
+        translator_model=cfg.spec,
+        prompt_version="v1",
+    )
+    async with db() as session:
+        session.add(
+            Translation(
+                segment_id="w1.c0001.p00001",
+                attempt=1,
+                texte="Lin Daiyu se réveilla.",
+                context_hash=context.context_hash,
+                idempotency_key="k-base",
+                model=cfg.spec,
+                prompt_version="v1",
+                bible_version=bible.version,
+                status="accepted",
+            )
+        )
+        await session.commit()
+
+    async with db() as session:
+        stale = await find_stale_chapters(session, "w1", bible, index, cfg, "v1")
+    assert stale == [1], "passe basse stockée sur fenêtre dure → stale"

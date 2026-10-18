@@ -40,6 +40,12 @@ class Settings(BaseSettings):
     batch_enabled: bool = Field(default=False, validation_alias="FACTORY_BATCH")
     arc_concurrency: int = 2
 
+    # Juge multi-pass (C2.1) : passes indépendantes agrégées (majorité des
+    # issues, score médian). Le mode renforcé s'applique aux fenêtres à enjeu
+    # (signal de difficulté C2.2 ou risques de scène).
+    judge_passes: Annotated[int, Field(ge=1)] = 3
+    judge_passes_reinforced: Annotated[int, Field(ge=1)] = 10
+
     artifacts_dir: Path = Path("artifacts")
     prompts_dir: Path = Path("prompts")
     models_file: Path = Path("models.yaml")
@@ -49,7 +55,7 @@ class Settings(BaseSettings):
 
     @property
     def prompts_version(self) -> str:
-        return "v2"
+        return "v3"
 
 
 @lru_cache

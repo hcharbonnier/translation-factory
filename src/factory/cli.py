@@ -241,9 +241,12 @@ async def _translate_temporal(work_id: str) -> None:
 def bench(
     work_id: Annotated[str, typer.Argument(help="ID de l'œuvre à tester")],
     sample_size: Annotated[int, typer.Option(help="Nombre de chapitres à tester")] = 10,
-    start: Annotated[int, typer.Option(help="Chapitre de départ de l'échantillon")] = 1,
+    witness: Annotated[
+        bool, typer.Option(help="Œuvre témoin peu diffusée (protocole de contamination)")
+    ] = False,
+    probe_size: Annotated[int, typer.Option(help="Nombre de sondes de contamination")] = 5,
 ) -> None:
-    """Banc d'essai (M2) : échantillon stratifié + extrapolation de coût/durée."""
+    """Banc d'essai (M2/C2.4) : échantillon stratifié + sondes + extrapolation."""
 
     async def run() -> None:
         settings = get_settings()
@@ -260,7 +263,7 @@ def bench(
                 gateway = build_gateway(settings, models, sessions, run_id=f"bench-{work_id}")
                 result = await bench_mod.run_bench(
                     session, sessions, work, gateway, settings, models,
-                    sample_size=sample_size, start_index=start,
+                    sample_size=sample_size, is_witness=witness, probe_size=probe_size,
                 )
                 typer.echo(result.summary())
         finally:
@@ -308,10 +311,10 @@ def audit(
                 if invalidate:
                     from factory.audit.invalidation import invalidate_stale
 
-                    translator_model = models.get("translator").spec
+                    translator_cfg = models.get("translator")
                     prompt_version = settings.prompts_version
                     stale = await invalidate_stale(
-                        session, work_id, bible, alias_index, translator_model, prompt_version
+                        session, work_id, bible, alias_index, translator_cfg, prompt_version
                     )
                     msg = f"invalidation : {len(stale)} chapitres stale"
                     if stale:
@@ -354,6 +357,24 @@ def export(
             await engine.dispose()
 
     asyncio.run(run())
+
+
+@app.command()
+def calibrate(
+    annotations: Annotated[
+        Path, typer.Argument(exists=True, help="Jeu annoté JSONL (≥ 30 segments)")
+    ],
+) -> None:
+    """Calibration du juge (C2.1) : accord juge/humain + seuil de confiance suggéré.
+
+    Le recalibrage est manuel : reportez le seuil suggéré dans
+    `qa/routing.CONFIDENCE_THRESHOLD` (protocole dans `evaluation/calibration.py`).
+    """
+    from factory.evaluation import calibration
+
+    data = calibration.load_annotations(annotations)
+    threshold, report = calibration.suggest_confidence_threshold(data)
+    typer.echo(calibration.format_report(report, threshold))
 
 
 @app.command()

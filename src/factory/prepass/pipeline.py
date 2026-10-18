@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.config import Settings
-from factory.db.orm import Entity, Run, TermDecision
+from factory.db.orm import Entity, Run, StyleGuide, TermDecision, utcnow
 from factory.llm.gateway import LlmGateway
 from factory.llm.roles import ModelsConfig
 from factory.models.ir import Work
@@ -22,6 +22,7 @@ from factory.prepass import nomenclature
 from factory.prepass import reduce as reduce_mod
 from factory.prepass import review as review_mod
 from factory.prepass import style_guide as style_mod
+from factory.prepass import summaries as summaries_mod
 
 
 @dataclass
@@ -90,23 +91,34 @@ async def run_prepass(
             concurrency=concurrency,
         )
 
-    # 2. Reduce : résolution d'entités, fréquences, 1re apparition.
+    # 2. Résumés hiérarchiques : réduction chapitre → arc → œuvre (invariant 3).
+    await summaries_mod.build_arc_summaries(
+        gateway, session, work, prompt_version=prompt_version, model=analyst_model
+    )
+    await summaries_mod.build_work_summary(
+        gateway, session, work, prompt_version=prompt_version, model=analyst_model
+    )
+
+    # 3. Reduce : résolution d'entités, fréquences, 1re apparition.
     entities = await reduce_mod.resolve_entities(
         gateway, session, work, extractions, prompt_version=prompt_version, model=analyst_model
     )
     await reduce_mod.persist_entities(session, work, entities)
-    await reduce_mod.persist_facts(session, work, extractions)
+    await reduce_mod.persist_facts(session, work, extractions, entities)
+    await reduce_mod.persist_address_rules(session, work, extractions, entities)
+    await reduce_mod.persist_relations(session, work, extractions, entities)
+    await reduce_mod.persist_risks(session, work, extractions)
 
-    # 3. Nomenclature : décisions par ordre de fréquence (règles déterministes).
+    # 4. Nomenclature : décisions par ordre de fréquence (règles déterministes).
     decisions = nomenclature.build_decisions(entities, work.source_language)
     await nomenclature.persist_decisions(session, work, decisions)
 
-    # 4. Guide de style (rôle analyst).
+    # 5. Guide de style (rôle analyst).
     await style_mod.build_style_guide(
         gateway, session, work, extractions, prompt_version=prompt_version, model=analyst_model
     )
 
-    # 5. Revue croisée (2e famille) + conseil : collisions et désaccords.
+    # 6. Revue croisée (2e famille) + conseil : collisions et désaccords.
     outcome = await review_mod.review_decisions(
         gateway,
         session,
@@ -117,8 +129,9 @@ async def run_prepass(
         council_model=council_model,
     )
 
-    # 6. Gel de la bible v0 + manifeste.
-    bible_version = await _freeze(session, work, settings, models, run_id)
+    # 7. Gel de la bible v0 + manifeste.
+    bible_version, run_entry_id = await _freeze(session, work, settings, models, run_id)
+    run_id = run_entry_id
 
     entity_count = len(entities)
     decision_count = (
@@ -143,12 +156,59 @@ async def run_prepass(
 
 async def _freeze(
     session: AsyncSession, work: Work, settings: Settings, models: ModelsConfig, run_id: str
-) -> int:
-    """Gèle la bible v0 : manifeste de run (append-only, idempotent par run_id)."""
-    bible_version = 1
-    existing = await session.get(Run, run_id)
-    manifest_fields = dict(
-        models={
+) -> tuple[int, str]:
+    """Gèle la bible : journal **append-only** des manifests de run (invariant 9).
+
+    Une ligne par manifeste distinct (modèles, prompts, config, commit, version de
+    bible) : un re-jeu à manifeste identique est idempotent (aucun doublon), un
+    manifeste différent est **ajouté** — jamais d'écrasement. L'historique des runs
+    est conservé pour les ablations. La `bible_version` du manifeste est celle qui
+    alimente réellement le `context_hash` (max des versions de décisions et du
+    guide de style, même notion que `persist.load_bible`) — plus de valeur codée
+    en dur.
+
+    Retourne `(bible_version, id de l'entrée du journal)`.
+    """
+    bible_version = await _bible_version(session, work.id)
+    fields = _manifest_fields(models, settings, bible_version)
+    rows = (await session.execute(select(Run))).scalars().all()
+    # Lignée du run : `run_id`, puis `run_id#n` pour les manifests suivants.
+    journal = [r for r in rows if r.id == run_id or r.id.startswith(f"{run_id}#")]
+    for row in journal:
+        if _same_manifest(row, fields):
+            return bible_version, row.id
+    entry_id = f"{run_id}#{len(journal) + 1}"
+    session.add(Run(id=entry_id, finished_at=utcnow(), **fields))
+    await session.flush()
+    return bible_version, entry_id
+
+
+async def _bible_version(session: AsyncSession, work_id: str) -> int:
+    """Version effective de la bible : max des versions de décisions et du guide.
+
+    Même notion que `persist.load_bible` — la version du manifeste est celle qui
+    entre dans le `context_hash` (invariant 6).
+    """
+    max_decision = (
+        await session.execute(
+            select(func.max(TermDecision.version))
+            .join(Entity, TermDecision.entity_id == Entity.id)
+            .where(Entity.work_id == work_id)
+        )
+    ).scalar_one_or_none()
+    max_style = (
+        await session.execute(
+            select(func.max(StyleGuide.version)).where(StyleGuide.work_id == work_id)
+        )
+    ).scalar_one_or_none()
+    return max(int(max_decision or 0), int(max_style or 0))
+
+
+def _manifest_fields(
+    models: ModelsConfig, settings: Settings, bible_version: int
+) -> dict[str, object]:
+    return {
+        "models": {
             role: {
                 "model": cfg.model,
                 "fallback": cfg.fallback,
@@ -158,20 +218,24 @@ async def _freeze(
             }
             for role, cfg in models.roles.items()
         },
-        prompts_version=settings.prompts_version,
-        bible_version=bible_version,
-        config={
+        "prompts_version": settings.prompts_version,
+        "bible_version": bible_version,
+        "config": {
             "budget_usd": settings.budget_usd,
             "batch_enabled": settings.batch_enabled,
             "arc_concurrency": settings.arc_concurrency,
         },
-        git_commit=_git_commit(),
-        status="frozen",
+        "git_commit": _git_commit(),
+        "status": "frozen",
+    }
+
+
+def _same_manifest(row: Run, fields: dict[str, object]) -> bool:
+    return bool(
+        row.models == fields["models"]
+        and row.prompts_version == fields["prompts_version"]
+        and row.bible_version == fields["bible_version"]
+        and row.config == fields["config"]
+        and row.git_commit == fields["git_commit"]
+        and row.status == fields["status"]
     )
-    if existing is None:
-        session.add(Run(id=run_id, **manifest_fields))
-    else:
-        for key, value in manifest_fields.items():
-            setattr(existing, key, value)
-    await session.flush()
-    return bible_version

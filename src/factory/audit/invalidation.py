@@ -13,9 +13,10 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.context.alias_index import AliasIndex
-from factory.context.assembler import Continuity, Window, assemble_context
+from factory.context.assembler import Continuity, Window, assemble_context, effective_translator
 from factory.db import persist
 from factory.db.orm import Chapter, Segment, Translation
+from factory.llm.roles import RoleConfig
 from factory.models.bible import Bible
 from factory.models.ir import Work
 
@@ -82,10 +83,15 @@ async def _recompute_hash(
     bible: Bible,
     alias_index: AliasIndex,
     chapter_index: int,
-    translator_model: str,
+    translator_cfg: RoleConfig,
     prompt_version: str,
 ) -> str | None:
-    """Recalcule le `context_hash` d'un chapitre (None si chapitre absent)."""
+    """Recalcule le `context_hash` d'un chapitre (None si chapitre absent).
+
+    Mêmes entrées qu'à la traduction (C2.2 : spec effectif du traducteur,
+    escaladé par `effective_translator` si la fenêtre est difficile) — sinon les
+    chapitres durs paraîtraient stale en permanence (invalidation de masse).
+    """
     chapter = next((c for c in work.chapters if c.index == chapter_index), None)
     if chapter is None:
         return None
@@ -106,6 +112,7 @@ async def _recompute_hash(
         prev_summary_text=prev_text,
         last_translated=tuple(last_translated),
     )
+    eff_cfg, _effort = effective_translator(translator_cfg, window, bible)
     context = assemble_context(
         window=window,
         bible=bible,
@@ -113,7 +120,7 @@ async def _recompute_hash(
         arc=arc,
         arc_summary=arc_sum,
         continuity=continuity,
-        translator_model=translator_model,
+        translator_model=eff_cfg.spec,
         prompt_version=prompt_version,
     )
     return context.context_hash
@@ -124,7 +131,7 @@ async def find_stale_chapters(
     work_id: str,
     bible: Bible,
     alias_index: AliasIndex,
-    translator_model: str,
+    translator_cfg: RoleConfig,
     prompt_version: str,
 ) -> list[int]:
     """Retourne les indices de chapitres dont le `context_hash` a changé."""
@@ -173,7 +180,7 @@ async def find_stale_chapters(
         if stored_hash is None:
             continue
         new_hash = await _recompute_hash(
-            session, work, bible, alias_index, chapter_index, translator_model, prompt_version
+            session, work, bible, alias_index, chapter_index, translator_cfg, prompt_version
         )
         if new_hash is not None and new_hash != stored_hash:
             stale.append(chapter_index)
@@ -226,12 +233,12 @@ async def invalidate_stale(
     work_id: str,
     bible: Bible,
     alias_index: AliasIndex,
-    translator_model: str,
+    translator_cfg: RoleConfig,
     prompt_version: str,
 ) -> list[int]:
     """Trouve et marque les chapitres stale. Retourne la file priorisée de re-traduction."""
     stale = await find_stale_chapters(
-        session, work_id, bible, alias_index, translator_model, prompt_version
+        session, work_id, bible, alias_index, translator_cfg, prompt_version
     )
     if stale:
         await mark_stale(session, work_id, stale)

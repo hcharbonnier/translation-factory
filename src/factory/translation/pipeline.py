@@ -16,12 +16,18 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.config import Settings
 from factory.context.alias_index import AliasIndex
-from factory.context.assembler import Continuity, Window, assemble_context
+from factory.context.assembler import (
+    Continuity,
+    Window,
+    assemble_context,
+    effective_translator,
+    is_hard_window,
+)
 from factory.db import persist
 from factory.db.orm import QaResult, Segment, SegmentTerm, Translation
 from factory.languages import get_profile
 from factory.llm.gateway import LlmGateway
-from factory.llm.roles import ModelsConfig
+from factory.llm.roles import ModelsConfig, RoleConfig, escalate_effort
 from factory.models.bible import Bible, TermDecision
 from factory.models.ir import Arc, Chapter, Work
 from factory.models.ir import Segment as IrSegment
@@ -61,7 +67,7 @@ def _format_prompts(
     source_language: str,
     target_language: str,
 ) -> tuple[str, str, str, str]:
-    """Remplace les placeholders de langue dans les templates de prompt v2."""
+    """Remplace les placeholders de langue dans les templates de prompt."""
     src = get_profile(source_language).name
     tgt = get_profile(target_language).name
     politeness_rules = _politeness_rules_block(target_language)
@@ -116,19 +122,20 @@ def _arc_for(work: Work, chapter_index: int) -> Arc | None:
     return None
 
 
-def _arc_summary(bible: Bible, work_id: str, chapter_index: int) -> str | None:
-    arc = _arc_for(_work_from_bible(bible, work_id), chapter_index)
+def _arc_summary(bible: Bible, work: Work, chapter_index: int) -> str | None:
+    """Résumé d'arc depuis la bible (`scope="arc"`, ref `{work_id}.a{index:02d}`).
+
+    L'arc est résolu depuis l'œuvre réelle (ses arcs sont consommés tels quels) —
+    pas depuis une reconstruction, qui laisserait le bloc ARC vide.
+    """
+    arc = _arc_for(work, chapter_index)
     if arc is None:
         return None
-    arc_id = f"{work_id}.a{arc.index:02d}"
+    arc_id = f"{work.id}.a{arc.index:02d}"
     for s in bible.summaries:
         if s.scope == "arc" and s.ref_id == arc_id:
             return s.text
     return None
-
-
-def _work_from_bible(bible: Bible, work_id: str) -> Work:
-    return Work(id=work_id, title=bible.work_id)
 
 
 async def _prev_summary(
@@ -258,12 +265,19 @@ async def _persist_qa(
     score: float | None,
     verdict: str | None,
     judge_model: str | None,
+    judge_passes: list[dict[str, object]] | None = None,
 ) -> None:
+    """Journalise le résultat QA ; côté juge, `judge_passes` épingle la provenance
+    de chaque passe (spec du modèle + clé + confiance — invariant 9)."""
     session.add(
         QaResult(
             translation_id=translation_id,
             kind=kind,
-            checks=json.dumps([c.model_dump() for c in checks]) if checks is not None else None,
+            checks=(
+                json.dumps([c.model_dump() for c in checks])
+                if checks is not None
+                else (json.dumps(judge_passes) if judge_passes else None)
+            ),
             score=score,
             verdict=verdict,
             judge_model=judge_model,
@@ -322,7 +336,7 @@ async def _translate_chapter(
     settings: Settings,
     prompt_version: str,
     analyst_model: str,
-    translator_model: str,
+    translator_cfg: RoleConfig,
     judge_model: str,
     scene_prompt: str,
     translate_prompt: str,
@@ -335,7 +349,7 @@ async def _translate_chapter(
         segments=tuple(chapter.segments),
     )
     arc = _arc_for(work, chapter.index)
-    arc_sum = _arc_summary(bible, work.id, chapter.index)
+    arc_sum = _arc_summary(bible, work, chapter.index)
     prev_ref, prev_version, prev_text = await _prev_summary(bible, work.id, chapter.index)
     last_translated = await _last_translated(session, work.id, chapter.index, 3)
     continuity = Continuity(
@@ -344,6 +358,11 @@ async def _translate_chapter(
         prev_summary_text=prev_text,
         last_translated=tuple(last_translated),
     )
+    # C2.2 : signal de difficulté décidé AVANT l'assemblage — le spec effectif
+    # (escaladé ou non) entre dans `context_hash` et les clés d'idempotence, la
+    # clé diffère donc de la passe basse (invariant 6).
+    eff_cfg, translator_effort = effective_translator(translator_cfg, window, bible)
+    translator_model = eff_cfg.spec
     context = assemble_context(
         window=window,
         bible=bible,
@@ -372,16 +391,33 @@ async def _translate_chapter(
         scene_prompt=scene_prompt, prompt_version=prompt_version, analyst_model=analyst_model,
     )
 
+    # C2.2 : `scene.risk_segments` arrive après l'assemblage — ses risques ne
+    # peuvent escalader que la réparation (le spec effectif entre dans
+    # `repair_key`).
+    repair_cfg, repair_effort = (
+        escalate_effort(eff_cfg) if scene.risk_segments else (eff_cfg, translator_effort)
+    )
+    repair_model = repair_cfg.spec
+
     # 2. Passe de traduction.
     translations = await translator_mod.translate_window(
         gateway, session, context, scene,
         translate_prompt=translate_prompt, prompt_version=prompt_version,
         analyst_model=analyst_model, translator_model=translator_model,
+        reasoning_effort=translator_effort,
     )
 
-    # 3. QA déterministe + juge, boucle de réparation (max 2 tentatives).
+    # 3. QA déterministe + juge multi-pass, boucle de réparation (max 2 tentatives).
+    # C2.1 : mode renforcé sur les fenêtres à enjeu (difficulté C2.2 ou risques
+    # de scène) — les passes du juge sont agrégées (majorité, médiane).
+    judge_passes = (
+        settings.judge_passes_reinforced
+        if is_hard_window(window, bible) or scene.risk_segments
+        else settings.judge_passes
+    )
     checks: list[DeterministicCheck] = []
     judge_result: JudgeResult | None = None
+    judge_outcome: judge_mod.JudgeOutcome | None = None
     decision = RoutingDecision.ACCEPTED
     attempt = 1
     while True:
@@ -389,10 +425,12 @@ async def _translate_chapter(
             window, translations, bible, alias_index,
             source_language=work.source_language, target_language=work.target_language,
         )
-        judge_result = await judge_mod.judge_window(
+        judge_outcome = await judge_mod.judge_window(
             gateway, session, context, translations,
             judge_prompt=judge_prompt, prompt_version=prompt_version, judge_model=judge_model,
+            passes=judge_passes,
         )
+        judge_result = judge_outcome.result
         decision = routing.route(checks, judge_result)
         if decision != RoutingDecision.REPAIR or attempt >= repair_mod.MAX_REPAIR_ATTEMPTS:
             break
@@ -405,7 +443,7 @@ async def _translate_chapter(
         repaired = await repair_mod.repair_window(
             gateway, session, context, window, failed_ids, translations, judge_result.issues, checks,
             repair_prompt=repair_prompt, prompt_version=prompt_version,
-            translator_model=translator_model, attempt=attempt,
+            translator_model=repair_model, attempt=attempt, reasoning_effort=repair_effort,
         )
         translations = {**translations, **repaired}
 
@@ -417,10 +455,12 @@ async def _translate_chapter(
         texte = translations.get(seg_id, "")
         if attempt == 1:
             row_key = translator_mod.translation_row_key(context, analyst_model, translator_model, seg_id)
+            row_model = translator_model
         else:
             row_key = repair_mod.repair_row_key(
-                context, failed_ids, judge_result.issues, checks, attempt, translator_model, seg_id
+                context, failed_ids, judge_result.issues, checks, attempt, repair_model, seg_id
             )
+            row_model = repair_model
         row = await _persist_translation(
             session,
             segment_id=seg_id,
@@ -428,7 +468,7 @@ async def _translate_chapter(
             texte=texte,
             context_hash=context.context_hash,
             idempotency_key=row_key,
-            model=translator_model,
+            model=row_model,
             prompt_version=prompt_version,
             bible_version=bible.version,
             status=final_status,
@@ -443,6 +483,7 @@ async def _translate_chapter(
     await _persist_qa(
         session, translation_id=final_row_id, kind="judge",
         checks=None, score=final_score, verdict=final_status, judge_model=judge_model,
+        judge_passes=[p.to_dict() for p in judge_outcome.passes] if judge_outcome else None,
     )
 
     if final_status == "accepted":
@@ -477,9 +518,10 @@ async def run_translation(
     )
     # Identifiants effectifs (modèle + raisonnement) : entrent dans `context_hash`
     # et les clés d'idempotence — changer `thinking`/`reasoning_effort` re-traduit
-    # (invariant 6).
+    # (invariant 6). Le rôle traducteur est passé en config : le spec effectif est
+    # escaladé par fenêtre (C2.2, `effective_translator`).
     analyst_model = models.get("analyst").spec
-    translator_model = models.get("translator").spec
+    translator_cfg = models.get("translator")
     judge_model = models.get("judge").spec
 
     result = TranslationResult(work_id=work.id)
@@ -487,7 +529,7 @@ async def run_translation(
         chapter_result = await _translate_chapter(
             session, work, bible, alias_index, chapter,
             gateway=gateway, settings=settings, prompt_version=prompt_version,
-            analyst_model=analyst_model, translator_model=translator_model, judge_model=judge_model,
+            analyst_model=analyst_model, translator_cfg=translator_cfg, judge_model=judge_model,
             scene_prompt=scene_prompt, translate_prompt=translate_prompt,
             judge_prompt=judge_prompt, repair_prompt=repair_prompt,
         )
@@ -536,7 +578,7 @@ async def translate_chapter(
         session, work, bible, alias_index, chapter,
         gateway=gateway, settings=settings, prompt_version=prompt_version,
         analyst_model=models.get("analyst").spec,
-        translator_model=models.get("translator").spec,
+        translator_cfg=models.get("translator"),
         judge_model=models.get("judge").spec,
         scene_prompt=scene_prompt, translate_prompt=translate_prompt,
         judge_prompt=judge_prompt, repair_prompt=repair_prompt,

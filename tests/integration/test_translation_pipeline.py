@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from factory.config import Settings
 from factory.db import persist
-from factory.db.orm import Base, QaResult, Segment, Translation
+from factory.db.orm import Base, QaResult, Segment, SegmentRisk, Translation
 from factory.ingestion import pipeline
 from factory.prepass import pipeline as prepass_pipeline
 from factory.translation import pipeline as translation_pipeline
@@ -38,6 +38,19 @@ WORK = """第一章 醒来
 def _handler(model: str, body: dict) -> str:
     system = body["messages"][0]["content"]
     user = body["messages"][1]["content"]
+    # --- Analyse de scène (M2) : détectée sur le message utilisateur — le prompt
+    # système partage « guide de style » avec le prompt de pré-passe. ---
+    if "Analyse la scène de la fenêtre source" in user:
+        return json.dumps(
+            {
+                "register": "martial",
+                "speakers": [],
+                "implicits": [],
+                "references": [],
+                "risk_segments": [],
+            },
+            ensure_ascii=False,
+        )
     # --- Pré-passe (M1) ---
     if "extracteur" in system:
         return json.dumps(
@@ -72,11 +85,6 @@ def _handler(model: str, body: dict) -> str:
     if "entité ambiguë" in system:
         return json.dumps({"type": "character", "reason": "ok"}, ensure_ascii=False)
     # --- Traduction (M2) ---
-    if "prépare la traduction" in system:
-        return json.dumps(
-            {"register": "martial", "speakers": [], "implicits": [], "references": [], "risk_segments": []},
-            ensure_ascii=False,
-        )
     if "correcteur bilingue" in system:
         return json.dumps({"issues": [], "confidence": 0.9, "notes": "ok"}, ensure_ascii=False)
     if "Réparation ciblée" in system:
@@ -93,6 +101,8 @@ def _handler(model: str, body: dict) -> str:
             fr = "Lin Daiyu." if "林黛玉" in source else "Il vint."
             translations.append({"id": seg_id, "target": fr})
         return json.dumps({"translations": translations}, ensure_ascii=False)
+    if "résumé de synthèse" in system:
+        return json.dumps({"summary": "Résumé de synthèse."}, ensure_ascii=False)
     raise AssertionError(f"prompt inattendu : {system[:60]}")
 
 
@@ -188,3 +198,145 @@ async def test_translation_is_idempotent(file_engine, tmp_path: Path) -> None:
         n2 = len((await session.execute(select(Translation))).scalars().all())
 
         assert n1 == n2, "le re-run ne doit pas créer de doublon (idempotence par context_hash)"
+
+
+async def test_hard_window_escalates_effort(file_engine, tmp_path: Path) -> None:
+    """C2.2 : note de risque persistée → passe traducteur à effort élevé.
+
+    Le corps de requête porte `reasoning_effort: high` + `enable_thinking` pour
+    la fenêtre dure seulement ; l'autre chapitre reste en passe basse. Et
+    l'invalidation immédiate ne signale aucun stale (mêmes entrées des deux
+    côtés — pas d'invalidation de masse).
+    """
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    await _ingest_and_prepass(session_factory, tmp_path)
+
+    async with session_factory() as session:
+        seg = (await session.execute(select(Segment).order_by(Segment.id))).scalars().first()
+        assert seg is not None
+        # Note de risque du pré-passe persistée sur un segment du chapitre 1.
+        session.add(
+            SegmentRisk(
+                segment_id=seg.id,
+                note="jeu de mots intraduisible",
+                chapter_index=1,
+                version=1,
+                auteur="prepass",
+            )
+        )
+        await session.commit()
+
+    bodies: list[dict] = []
+
+    def handler(model: str, body: dict) -> str:
+        bodies.append(body)
+        return _handler(model, body)
+
+    async with session_factory() as session:
+        work = await persist.load_work(session, "w1")
+        assert work is not None
+        gateway = build_stub_gateway(
+            session, make_transport(handler), tmp_path / "art", run_id="translate-w1"
+        )
+        await translation_pipeline.run_translation(
+            session, session_factory, work, gateway, _settings(), default_models()
+        )
+        await session.commit()
+
+    translate_bodies = [
+        b for b in bodies if any("traducteur littéraire" in m["content"] for m in b["messages"])
+    ]
+    assert len(translate_bodies) == 2
+    hard = [b for b in translate_bodies if b.get("reasoning_effort") == "high"]
+    easy = [b for b in translate_bodies if "reasoning_effort" not in b]
+    assert len(hard) == 1, "la fenêtre dure passe à effort élevé"
+    assert hard[0].get("metadata") == {"enable_thinking": "true"}
+    assert len(easy) == 1, "l'autre chapitre reste en passe basse"
+
+    # Mêmes entrées traduction / invalidation : aucun stale fantôme.
+    from factory.audit.invalidation import find_stale_chapters
+    from factory.context.alias_index import AliasIndex
+
+    async with session_factory() as session:
+        bible = await persist.load_bible(session, "w1")
+        assert bible is not None
+        index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
+        stale = await find_stale_chapters(
+            session, "w1", bible, index,
+            default_models().get("translator"), _settings().prompts_version,
+        )
+    assert stale == [], "invalidation de masse si le spec escaladé n'est pas reproduit"
+
+
+async def test_scene_risks_escalate_repair_only(file_engine, tmp_path: Path) -> None:
+    """C2.2 : `scene.risk_segments` (post-analyse) n'escalade que la réparation.
+
+    La traduction reste en passe basse (le contexte est déjà assemblé) ; le
+    corps de réparation, lui, porte l'effort élevé.
+    """
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    await _ingest_and_prepass(session_factory, tmp_path)
+
+    async with session_factory() as session:
+        seg = (await session.execute(select(Segment).order_by(Segment.id))).scalars().first()
+        assert seg is not None
+        seg_id = seg.id
+
+    bodies: list[dict] = []
+
+    def handler(model: str, body: dict) -> str:
+        bodies.append(body)
+        system = body["messages"][0]["content"]
+        user = body["messages"][1]["content"]
+        if "Analyse la scène de la fenêtre source" in user:
+            return json.dumps(
+                {
+                    "register": "martial",
+                    "speakers": [],
+                    "implicits": [],
+                    "references": [],
+                    "risk_segments": [seg_id],
+                },
+                ensure_ascii=False,
+            )
+        if "correcteur bilingue" in system:
+            return json.dumps(
+                {
+                    "issues": [
+                        {
+                            "segment_id": seg_id,
+                            "category": "accuracy",
+                            "severity": "major",
+                            "description": "omission",
+                        }
+                    ],
+                    "confidence": 0.9,
+                    "notes": "",
+                },
+                ensure_ascii=False,
+            )
+        return _handler(model, body)
+
+    async with session_factory() as session:
+        gateway = build_stub_gateway(
+            session, make_transport(handler), tmp_path / "art", run_id="translate-w1"
+        )
+        result = await translation_pipeline.translate_chapter(
+            session, "w1", 1, gateway=gateway, settings=_settings(), models=default_models()
+        )
+        await session.commit()
+    assert result.repair_attempts >= 1
+
+    translate_bodies = [
+        b for b in bodies if any("traducteur littéraire" in m["content"] for m in b["messages"])
+    ]
+    repair_bodies = [
+        b for b in bodies if any("Réparation ciblée" in m["content"] for m in b["messages"])
+    ]
+    assert translate_bodies and repair_bodies
+    assert all("reasoning_effort" not in b for b in translate_bodies), (
+        "la traduction reste en passe basse (contexte déjà assemblé)"
+    )
+    assert any(b.get("reasoning_effort") == "high" for b in repair_bodies), (
+        "les risques de scène n'escaladent que la réparation"
+    )
