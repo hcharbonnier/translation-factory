@@ -6,10 +6,22 @@ extraction du pré-passe) sont conservés, adressés par leur empreinte, jamais 
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 from pathlib import Path
 from typing import Any
+
+
+def artifact_id(path: str | Path, artifacts_dir: str | Path) -> str:
+    """Identifiant d'artefact : chemin relatif au dépôt, encodé URL-safe.
+
+    Le téléchargement (`GET /api/artifacts/{id}`) décode puis vérifie que le
+    chemin reste **sous** `artifacts_dir` : jamais de lecture de fichier
+    arbitraire (§7 du plan webui).
+    """
+    rel = Path(path).resolve().relative_to(Path(artifacts_dir).resolve())
+    return base64.urlsafe_b64encode(str(rel).encode("utf-8")).decode("ascii")
 
 
 class ArtifactStore:

@@ -148,8 +148,13 @@ Convention : `- [ ]` à faire · `- [x]` fait · `- [~]` en cours · `- [!]` blo
 
 ### W4 — Relecture de traduction, audit, export
 
-- [ ] Écrans : vue bilingue segment/chapitre, panneau QA, édition manuelle (`attempt+1`), re-traduction ciblée, audit + actions, export/téléchargement
-- [ ] Tests : édition humaine = `attempt+1`, re-traduction ciblée, export idempotent
+- [x] Relecture : vue bilingue source/cible par chapitre et par segment, résultats QA déterministes + verdict du juge (score, modèle), historique de tentatives — 18/10
+- [x] Édition manuelle : `PATCH /api/segments/{id}` → nouvelle ligne `attempt = max + 1`, `model="human"`, `status="accepted"`, tentatives précédentes conservées (`superseded`, provenance intacte — invariant 9) ; marquage accepté/flaggué ; raison journalisée — 18/10
+- [x] Re-traduction ciblée : `retranslate_segments` (`factory/translation/pipeline.py`) — mécanique de réparation ciblée (`repair_window`), nouvelles tentatives par segment ou par chapitre (`force=true`) ; sinon job `translate` avec `only_chapters` (seul le `stale` est retraité) — 18/10
+- [x] Audit : `GET /api/works/{id}/audit` (signalements `arc_audit`), `POST .../invalidate` (marquage `stale` + compte de segments), saut vers l'éditeur de bible — 18/10
+- [x] Export : `POST /api/works/{id}/export` (job idempotent), téléchargement `GET /api/artifacts/{id}` (identifiant encodé, confinement au dépôt d'artefacts — pas de lecture arbitraire), `GET /api/llm-calls` (coûts par rôle) — 18/10
+- [x] Écrans : Relecture (édition, re-traduction, accepter/flaguer), Audit (signalements + invalidation + coûts LLM), Export (déclenchement + téléchargements) — 18/10
+- [x] Tests : édition humaine = `attempt+1`, re-traduction ciblée segment/chapitre, audit + invalidation, export idempotent + téléchargement sûr, droits (reader/éditeur) — 18/10 (9 tests `tests/web/test_review.py`)
 
 ### W5 — Durcissement et documentation
 

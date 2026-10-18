@@ -1,0 +1,107 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { Link, useParams } from "react-router-dom";
+import { api, type Job, type WorkDetail } from "../api";
+import { useAuth } from "../auth";
+import { useWorkEvents } from "./DashboardPage";
+
+const BTN_PRIMARY = "rounded bg-slate-900 px-3 py-1.5 text-sm text-white hover:bg-slate-700";
+
+export function ExportPage() {
+  const { workId = "" } = useParams();
+  const { hasRole } = useAuth();
+  const canEdit = hasRole("editor");
+  const queryClient = useQueryClient();
+  const [message, setMessage] = useState<string | null>(null);
+  useWorkEvents(workId);
+
+  const work = useQuery({
+    queryKey: ["work", workId],
+    queryFn: () => api<WorkDetail>(`/works/${workId}`),
+  });
+
+  const exportJob = useMutation({
+    mutationFn: () =>
+      api<Job>(`/works/${workId}/export`, {
+        method: "POST",
+        body: JSON.stringify({ glossary: true }),
+      }),
+    onSuccess: () => {
+      setMessage("Export lancé.");
+      void queryClient.invalidateQueries({ queryKey: ["work", workId] });
+    },
+    onError: (err) => setMessage(err instanceof Error ? err.message : "erreur"),
+  });
+
+  const exportJobs = (work.data?.jobs ?? []).filter((j) => j.stage === "export");
+  const lastExport = exportJobs[exportJobs.length - 1];
+
+  return (
+    <section>
+      <div className="mb-4 flex items-center gap-3">
+        <h1 className="text-2xl font-semibold">Export</h1>
+        <Link className="ml-auto text-sm text-blue-700 hover:underline" to={`/works/${workId}`}>
+          ← Fiche œuvre
+        </Link>
+      </div>
+
+      {message && (
+        <p className="mb-4 rounded bg-amber-50 px-3 py-2 text-sm text-amber-900">{message}</p>
+      )}
+
+      <div className="rounded bg-white p-4 shadow">
+        <div className="mb-3 flex items-center gap-3">
+          <p className="text-sm text-slate-600">
+            Génère l'EPUB (typographie déterministe) et le JSONL bilingue d'alignement.
+          </p>
+          {canEdit && (
+            <button
+              className={`${BTN_PRIMARY} ml-auto`}
+              disabled={exportJob.isPending}
+              onClick={() => exportJob.mutate()}
+            >
+              {exportJob.isPending ? "Lancement…" : "Lancer l'export"}
+            </button>
+          )}
+        </div>
+
+        {lastExport && (
+          <div className="rounded border border-slate-200 p-3 text-sm">
+            <div className="mb-2">
+              Job #{lastExport.id} · {lastExport.status}
+              {lastExport.finished_at &&
+                ` · ${new Date(lastExport.finished_at).toLocaleString("fr-FR")}`}
+            </div>
+            {lastExport.result && (
+              <div className="flex flex-wrap gap-3">
+                <a
+                  className="text-blue-700 hover:underline"
+                  href={`/api/artifacts/${String(lastExport.result.epub_artifact ?? "")}`}
+                >
+                  Télécharger l'EPUB
+                </a>
+                <a
+                  className="text-blue-700 hover:underline"
+                  href={`/api/artifacts/${String(lastExport.result.jsonl_artifact ?? "")}`}
+                >
+                  Télécharger le JSONL
+                </a>
+                <span className="text-xs text-slate-500">
+                  {String(lastExport.result.chapter_count ?? "?")} chapitres ·{" "}
+                  {String(lastExport.result.segment_count ?? "?")} segments
+                </span>
+              </div>
+            )}
+            {lastExport.error && (
+              <p className="text-xs text-red-700">{lastExport.error}</p>
+            )}
+          </div>
+        )}
+
+        {!lastExport && (
+          <p className="text-slate-500">Aucun export pour l'instant.</p>
+        )}
+      </div>
+    </section>
+  );
+}

@@ -1,24 +1,25 @@
-"""Fixtures partagées : base SQLite en mémoire (async) pour les tests.
+"""Fixtures partagées : base SQLite fichier (async) pour les tests.
 
-`StaticPool` + `check_same_thread=False` : toutes les sessions partagent la même
-base en mémoire (nécessaire au pré-passe parallèle, une session par chapitre).
+Un **fichier** (et non la mémoire) avec une connexion par session : les tests
+web/orchestration exécutent des écritures concurrentes (tâche de job + requête
+HTTP) — avec `StaticPool` toutes les sessions partageaient la même connexion, et
+un rollback implicite d'une session effaçait les écritures non commitées des
+autres. `timeout` absorbe la contention d'écriture SQLite.
 """
 
 from __future__ import annotations
 
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.pool import StaticPool
 
 from factory.db.orm import Base
 
 
 @pytest_asyncio.fixture
-async def engine():
+async def engine(tmp_path):
     engine = create_async_engine(
-        "sqlite+aiosqlite:///:memory:",
-        poolclass=StaticPool,
-        connect_args={"check_same_thread": False},
+        f"sqlite+aiosqlite:///{tmp_path / 'test.db'}",
+        connect_args={"timeout": 30},
     )
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)

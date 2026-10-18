@@ -118,6 +118,65 @@ export interface Synonyms {
   model: string | null;
 }
 
+export interface ChapterInfo {
+  id: string;
+  index: number;
+  title: string | null;
+  char_count: number;
+  segment_count: number;
+  status: string;
+}
+
+export interface TranslationInfo {
+  id: number;
+  attempt: number;
+  texte: string;
+  model: string | null;
+  status: string;
+  context_hash: string;
+  prompt_version: string | null;
+  bible_version: number | null;
+  created_at: string;
+}
+
+export interface QaResultInfo {
+  kind: string;
+  checks: unknown;
+  score: number | null;
+  verdict: string | null;
+  judge_model: string | null;
+}
+
+export interface SegmentInfo {
+  id: string;
+  index: number;
+  type: string;
+  source_text: string;
+  char_count: number;
+  translation: TranslationInfo | null;
+  history: TranslationInfo[];
+  qa: QaResultInfo[];
+}
+
+export interface AuditFinding {
+  kind: string;
+  entity_id: string | null;
+  segment_id: string | null;
+  details: string;
+}
+
+export interface LlmCallsStats {
+  total_calls: number;
+  total_cost_usd: number;
+  by_role: {
+    role: string;
+    calls: number;
+    input_tokens: number;
+    output_tokens: number;
+    cost_usd: number;
+  }[];
+}
+
 export class ApiError extends Error {
   status: number;
   constructor(status: number, detail: string) {

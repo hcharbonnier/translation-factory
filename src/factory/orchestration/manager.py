@@ -82,6 +82,11 @@ class JobManager:
     async def get(self, job_id: int) -> Job:
         async with self._session_factory() as session:
             job = await session.get(Job, job_id)
+            # Commit explicite même en lecture : une fermeture sans commit ferait
+            # un rollback implicite — destructeur quand les sessions partagent une
+            # connexion (SQLite StaticPool des tests) et qu'une autre requête a des
+            # écritures en cours.
+            await session.commit()
         if job is None:
             raise JobError(f"job introuvable : {job_id}")
         return job
@@ -93,6 +98,7 @@ class JobManager:
                 .scalars()
                 .all()
             )
+            await session.commit()
         return list(rows)
 
     async def latest_by_stage(self, work_id: str) -> dict[str, Job]:
@@ -370,6 +376,7 @@ class _Gate:
     async def _status(self) -> str:
         async with self._session_factory() as session:
             job = await session.get(Job, self._job_id)
+            await session.commit()
         return job.status if job is not None else "canceled"
 
     async def wait(self) -> None:

@@ -123,10 +123,28 @@ export function WorkPage() {
       <div className="mb-1 flex items-center gap-3">
         <h1 className="text-2xl font-semibold">{detail.title}</h1>
         <Link
-          className="ml-auto rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100"
+          className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100"
           to={`/works/${workId}/bible`}
         >
-          Éditeur de bible
+          Bible
+        </Link>
+        <Link
+          className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100"
+          to={`/works/${workId}/review`}
+        >
+          Relecture
+        </Link>
+        <Link
+          className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100"
+          to={`/works/${workId}/audit`}
+        >
+          Audit
+        </Link>
+        <Link
+          className="ml-auto rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100"
+          to={`/works/${workId}/export`}
+        >
+          Export
         </Link>
       </div>
       <p className="mb-4 text-sm text-slate-500">

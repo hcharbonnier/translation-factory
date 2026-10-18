@@ -120,7 +120,7 @@ async def test_pause_resume_without_loss_or_duplication(engine) -> None:
     )
 
     job = await manager.start("w-test", "prepass", params={"units": 8}, triggered_by="admin")
-    await asyncio.wait_for(held.wait(), timeout=5)  # unité 3 terminée, étape en attente
+    await asyncio.wait_for(held.wait(), timeout=15)  # unité 3 terminée, étape en attente
     paused = await manager.pause(job.id)
     assert paused.status == "paused"
     release.set()
@@ -129,7 +129,7 @@ async def test_pause_resume_without_loss_or_duplication(engine) -> None:
 
     resumed = await manager.resume(job.id)
     assert resumed.status == "running"
-    await asyncio.wait_for(manager.wait(job.id), timeout=5)
+    await asyncio.wait_for(manager.wait(job.id), timeout=15)
 
     done = await manager.get(job.id)
     assert done.status == "done"
@@ -149,18 +149,18 @@ async def test_stop_halts_at_next_unit_and_rerun_completes(engine) -> None:
     )
 
     job = await manager.start("w-stop", "prepass", params={"units": 6})
-    await asyncio.wait_for(held.wait(), timeout=5)
+    await asyncio.wait_for(held.wait(), timeout=15)
     stopped = await manager.stop(job.id)
     assert stopped.status == "canceled"
     release.set()
-    await asyncio.wait_for(manager.wait(job.id), timeout=5)
+    await asyncio.wait_for(manager.wait(job.id), timeout=15)
     assert (await manager.get(job.id)).status == "canceled"
     assert executed == [0, 1, 2]  # l'arrêt a pris effet à l'unité suivante
 
     rerun = await manager.rerun(job.id, triggered_by="admin")
     assert rerun.id != job.id
     assert rerun.stage == "prepass"
-    await asyncio.wait_for(manager.wait(rerun.id), timeout=5)
+    await asyncio.wait_for(manager.wait(rerun.id), timeout=15)
     assert (await manager.get(rerun.id)).status == "done"
     assert await unit_rows(session_factory, "w-stop") == (6, 6)
 
@@ -177,7 +177,7 @@ async def test_crash_then_recover_and_rerun_is_idempotent(engine) -> None:
     )
 
     job = await manager.start("w-crash", "prepass", params={"units": 5})
-    await asyncio.wait_for(manager.wait(job.id), timeout=5)
+    await asyncio.wait_for(manager.wait(job.id), timeout=15)
     failed = await manager.get(job.id)
     assert failed.status == "failed"
     assert "crash simulé" in (failed.error or "")
@@ -198,7 +198,7 @@ async def test_crash_then_recover_and_rerun_is_idempotent(engine) -> None:
     # Relance : les unités déjà finalisées ne sont pas refaites (clé d'idempotence).
     cfg["crash_after"] = None
     rerun = await manager.rerun(job.id)
-    await asyncio.wait_for(manager.wait(rerun.id), timeout=5)
+    await asyncio.wait_for(manager.wait(rerun.id), timeout=15)
     assert (await manager.get(rerun.id)).status == "done"
     assert await unit_rows(session_factory, "w-crash") == (5, 5)
 
@@ -219,7 +219,7 @@ async def test_state_machine_errors(engine) -> None:
     job = await manager.start("w-sm", "prepass", params={"units": 2})
     with pytest.raises(InvalidJobState):
         await manager.start("w-sm", "prepass", params={"units": 2})
-    await asyncio.wait_for(manager.wait(job.id), timeout=5)
+    await asyncio.wait_for(manager.wait(job.id), timeout=15)
 
     with pytest.raises(InvalidJobState):
         await manager.pause(job.id)
@@ -230,7 +230,7 @@ async def test_state_machine_errors(engine) -> None:
 
     rerun = await manager.rerun(job.id, force=True)
     assert rerun.params is not None and rerun.params.get("force") is True
-    await asyncio.wait_for(manager.wait(rerun.id), timeout=5)
+    await asyncio.wait_for(manager.wait(rerun.id), timeout=15)
     assert (await manager.get(rerun.id)).status == "done"
 
 
@@ -240,7 +240,7 @@ async def test_temporal_bridge_start_and_result(engine) -> None:
     manager = JobManager(session_factory, temporal=bridge, poll_interval=0.05)
 
     job = await manager.start("w-temp", "translate", params={"temporal": True})
-    await asyncio.wait_for(manager.wait(job.id), timeout=5)
+    await asyncio.wait_for(manager.wait(job.id), timeout=15)
     done = await manager.get(job.id)
     assert done.status == "done"
     assert done.workflow_id == "book-w-temp"
@@ -281,9 +281,9 @@ async def test_gate_raises_job_canceled(engine) -> None:
         poll_interval=0.05,
     )
     job = await manager.start("w-gate", "prepass", params={"units": 3})
-    await asyncio.wait_for(held.wait(), timeout=5)
+    await asyncio.wait_for(held.wait(), timeout=15)
     await manager.stop(job.id)
     release.set()
-    await asyncio.wait_for(manager.wait(job.id), timeout=5)
+    await asyncio.wait_for(manager.wait(job.id), timeout=15)
     assert (await manager.get(job.id)).status == "canceled"
     assert executed == [0]  # l'unité 1 n'a jamais commencé

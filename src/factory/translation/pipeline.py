@@ -11,8 +11,9 @@ from __future__ import annotations
 import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.config import Settings
@@ -601,6 +602,143 @@ async def run_translation(
         result.chapters.append(chapter_result)
         await session.commit()
     return result
+
+
+async def retranslate_segments(
+    session: AsyncSession,
+    session_factory: async_sessionmaker[AsyncSession],
+    work: Work,
+    gateway: LlmGateway,
+    settings: Settings,
+    models: ModelsConfig,
+    segment_ids: list[str],
+    *,
+    checkpoint: Callable[[], Awaitable[None]] | None = None,
+) -> dict[str, Any]:
+    """Re-traduction ciblée (webui W4) : **nouvelles tentatives** pour les segments donnés.
+
+    Réutilise la mécanique de réparation ciblée (`repair_window`) : une clé
+    d'idempotence par tentative → nouvelle ligne `translations`
+    (`attempt = max + 1`), les lignes précédentes restent consultables
+    (provenance intacte, invariant 9). Groupé par chapitre pour ne reconstruire
+    le contexte qu'une fois par fenêtre.
+    """
+    bible = await persist.load_bible(session, work.id)
+    if bible is None:
+        raise ValueError(f"bible introuvable pour l'œuvre {work.id} (pré-passe requis)")
+
+    alias_index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
+    prompt_version = settings.prompts_version
+    _, _, _, repair_prompt = _format_prompts(
+        scene_mod.load_scene_prompt(settings.prompts_dir, prompt_version),
+        translator_mod.load_translate_prompt(settings.prompts_dir, prompt_version),
+        judge_mod.load_judge_prompt(settings.prompts_dir, prompt_version),
+        repair_mod.load_repair_prompt(settings.prompts_dir, prompt_version),
+        work.source_language,
+        work.target_language,
+    )
+    translator_cfg = models.get("translator")
+
+    targets = set(segment_ids)
+    done: dict[str, str] = {}
+    for chapter in sorted(work.chapters, key=lambda c: c.index):
+        chapter_targets = sorted(s.id for s in chapter.segments if s.id in targets)
+        if not chapter_targets:
+            continue
+        if checkpoint is not None:
+            await checkpoint()
+        window = Window(work_id=work.id, chapter_index=chapter.index, segments=tuple(chapter.segments))
+        arc = _arc_for(work, chapter.index)
+        arc_sum = _arc_summary(bible, work, chapter.index)
+        prev_ref, prev_version, prev_text = await _prev_summary(bible, work.id, chapter.index)
+        last_translated = await _last_translated(session, work.id, chapter.index, 3)
+        continuity = Continuity(
+            prev_summary_ref=prev_ref,
+            prev_summary_version=prev_version,
+            prev_summary_text=prev_text,
+            last_translated=tuple(last_translated),
+        )
+        eff_cfg, translator_effort = effective_translator(translator_cfg, window, bible)
+        translator_model = eff_cfg.spec
+        context = assemble_context(
+            window=window,
+            bible=bible,
+            alias_index=alias_index,
+            arc=arc,
+            arc_summary=arc_sum,
+            continuity=continuity,
+            translator_model=translator_model,
+            prompt_version=prompt_version,
+        )
+        translations: dict[str, str] = {}
+        attempts: dict[str, int] = {}
+        for seg in chapter.segments:
+            row = (
+                (
+                    await session.execute(
+                        select(Translation)
+                        .where(
+                            Translation.segment_id == seg.id,
+                            Translation.status.in_(FINAL_STATUSES),
+                        )
+                        .order_by(Translation.attempt.desc())
+                    )
+                )
+                .scalars()
+                .first()
+            )
+            translations[seg.id] = row.texte if row is not None else seg.source_text
+            attempts[seg.id] = row.attempt if row is not None else 0
+        attempt = 1 + max((attempts[sid] for sid in chapter_targets), default=0)
+
+        repaired = await repair_mod.repair_window(
+            gateway,
+            session,
+            context,
+            window,
+            chapter_targets,
+            translations,
+            [],
+            [],
+            repair_prompt=repair_prompt,
+            prompt_version=prompt_version,
+            translator_model=translator_model,
+            attempt=attempt,
+            reasoning_effort=translator_effort,
+            target_language=work.target_language,
+            bible_version=bible.version,
+        )
+        for seg_id in chapter_targets:
+            texte = repaired.get(seg_id, translations[seg_id])
+            key = repair_mod.repair_row_key(
+                context, chapter_targets, [], [], attempt, translator_model, seg_id
+            )
+            # Une seule ligne finale par segment : les tentatives précédentes
+            # sont conservées mais ne sont plus finales (invariant 9).
+            await session.execute(
+                update(Translation)
+                .where(
+                    Translation.segment_id == seg_id,
+                    Translation.status.in_(FINAL_STATUSES),
+                )
+                .values(status="superseded")
+            )
+            await _persist_translation(
+                session,
+                segment_id=seg_id,
+                attempt=attempt,
+                texte=texte,
+                context_hash=context.context_hash,
+                idempotency_key=key,
+                model=translator_model,
+                prompt_version=prompt_version,
+                bible_version=bible.version,
+                status="accepted",
+            )
+            done[seg_id] = texte
+        await session.commit()
+    missing = sorted(targets - set(done))
+    return {"work_id": work.id, "segments": len(done), "missing": missing}
 
 
 async def translate_chapter(

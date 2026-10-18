@@ -45,7 +45,7 @@ def _settings_of(request: Request) -> Any:
     return request.app.state.orchestrator.settings
 
 
-async def _bible_inputs(
+async def bible_inputs(
     session: AsyncSession, work_id: str, settings: Any
 ) -> tuple[Bible, AliasIndex, RoleConfig, str]:
     bible = await persist.load_bible(session, work_id)
@@ -102,7 +102,7 @@ async def get_bible(
     work_id: str, request: Request, auth: Viewer, session: DbSession
 ) -> BibleOut:
     del auth
-    bible, _, _, _ = await _bible_inputs(session, work_id, _settings_of(request))
+    bible, _, _, _ = await bible_inputs(session, work_id, _settings_of(request))
     entities = sorted(
         bible.entities,
         key=lambda e: (
@@ -128,7 +128,7 @@ async def get_entity(
     session: DbSession,
 ) -> EntityDetailOut:
     del auth
-    bible, _, _, _ = await _bible_inputs(session, work_id, _settings_of(request))
+    bible, _, _, _ = await bible_inputs(session, work_id, _settings_of(request))
     try:
         await edit_mod.entity_or_404(session, work_id, entity_id)
     except EntityNotFound as exc:
@@ -183,7 +183,7 @@ async def preview_impact(
     session: DbSession,
 ) -> ImpactOut:
     del auth
-    bible, index, translator_cfg, prompt_version = await _bible_inputs(
+    bible, index, translator_cfg, prompt_version = await bible_inputs(
         session, work_id, _settings_of(request)
     )
     try:
@@ -220,7 +220,7 @@ async def patch_decision(
     auth: EditorUser,
     session: DbSession,
 ) -> DecisionEditOut:
-    bible, index, translator_cfg, prompt_version = await _bible_inputs(
+    bible, index, translator_cfg, prompt_version = await bible_inputs(
         session, work_id, _settings_of(request)
     )
     try:
@@ -271,7 +271,7 @@ async def propose_synonyms(
     session: DbSession,
 ) -> SynonymsOut:
     settings = _settings_of(request)
-    bible, _, _, prompt_version = await _bible_inputs(session, work_id, settings)
+    bible, _, _, prompt_version = await bible_inputs(session, work_id, settings)
     try:
         entity = await edit_mod.entity_or_404(session, work_id, entity_id)
     except EntityNotFound as exc:

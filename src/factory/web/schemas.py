@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -203,3 +203,89 @@ class SynonymCandidateOut(BaseModel):
 class SynonymsOut(BaseModel):
     candidates: list[SynonymCandidateOut]
     model: str | None = None
+
+
+class TranslationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    attempt: int
+    texte: str
+    model: str | None = None
+    status: str
+    context_hash: str
+    prompt_version: str | None = None
+    bible_version: int | None = None
+    created_at: datetime
+
+
+class QaOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    kind: str
+    checks: Any = None
+    score: float | None = None
+    verdict: str | None = None
+    judge_model: str | None = None
+
+
+class SegmentOut(BaseModel):
+    id: str
+    index: int
+    type: str
+    source_text: str
+    char_count: int
+    translation: TranslationOut | None = None
+    history: list[TranslationOut] = []
+    qa: list[QaOut] = []
+
+
+class ChapterOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    index: int
+    title: str | None = None
+    char_count: int
+    segment_count: int
+    status: str
+
+
+class SegmentEditRequest(BaseModel):
+    texte: str | None = Field(default=None, min_length=1)
+    status: Literal["accepted", "flagged"] | None = None
+    reason: str | None = Field(default=None, max_length=512)
+
+
+class ChapterRetranslateRequest(BaseModel):
+    force: bool = False
+
+
+class AuditFindingOut(BaseModel):
+    kind: str
+    entity_id: str | None = None
+    segment_id: str | None = None
+    details: str = ""
+
+
+class InvalidateOut(BaseModel):
+    stale_chapters: list[int]
+    segment_count: int
+
+
+class ExportRequest(BaseModel):
+    glossary: bool = True
+
+
+class LlmRoleCostOut(BaseModel):
+    role: str
+    calls: int
+    input_tokens: int
+    output_tokens: int
+    cost_usd: float
+
+
+class LlmCallsOut(BaseModel):
+    total_calls: int
+    total_cost_usd: float
+    by_role: list[LlmRoleCostOut]

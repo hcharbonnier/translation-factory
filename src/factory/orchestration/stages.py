@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from factory.config import Settings
 from factory.context.alias_index import AliasIndex
 from factory.db import persist
+from factory.llm.artifacts import artifact_id
 from factory.llm.gateway import LlmGateway
 from factory.llm.roles import load_models
 
@@ -60,6 +61,24 @@ def _sampled_work(work: Any, chapters: int) -> Any:
     if chapters <= 0 or chapters >= len(work.chapters):
         return work
     kept = sorted(work.chapters, key=lambda c: c.index)[:chapters]
+    return Work(
+        id=work.id,
+        title=work.title,
+        author=work.author,
+        source_language=work.source_language,
+        target_language=work.target_language,
+        source_file=work.source_file,
+        source_sha256=work.source_sha256,
+        chapters=kept,
+        arcs=work.arcs,
+    )
+
+
+def _filter_chapters(work: Any, wanted: set[int]) -> Any:
+    """Restreint l'IR aux chapitres d'index donnés (re-traduction ciblée)."""
+    from factory.models.ir import Work
+
+    kept = [c for c in work.chapters if c.index in wanted]
     return Work(
         id=work.id,
         title=work.title,
@@ -130,10 +149,12 @@ async def run_prepass_stage(ctx: StageContext) -> dict[str, Any]:
 
 
 async def run_translate_stage(ctx: StageContext) -> dict[str, Any]:
-    """Traduction directe (params : `force` — sinon l'idempotence saute les finalisés).
+    """Traduction (params : `only_chapters`, `force` = nouvelles tentatives).
 
-    Chemin local (sans Temporal) : le mode durable est piloté par le pont
-    Temporal du gestionnaire de jobs, pas par cette fonction.
+    Sans `force` : l'idempotence saute les chapitres finalisés — seuls les
+    segments `stale` ou manquants sont traités. Avec `force` : re-traduction
+    ciblée (nouvelles `attempt`) des segments des chapitres sélectionnés.
+    Le mode durable (Temporal) est piloté par le pont du gestionnaire de jobs.
     """
     from factory.translation import pipeline as translation_pipeline
 
@@ -144,7 +165,33 @@ async def run_translate_stage(ctx: StageContext) -> dict[str, Any]:
         if work is None:
             raise ValueError(f"œuvre introuvable : {ctx.work_id}")
         work = _sampled_work(work, int(ctx.params.get("chapters", 0) or 0))
+        only = ctx.params.get("only_chapters")
+        if only:
+            wanted = {int(i) for i in only}
+            work = _filter_chapters(work, wanted)
         gateway = ctx.gateway_factory(f"translate-{ctx.work_id}")
+        if bool(ctx.params.get("force")):
+            segment_ids = [s.id for c in work.chapters for s in c.segments]
+            summary = await translation_pipeline.retranslate_segments(
+                session,
+                ctx.session_factory,
+                work,
+                gateway,
+                settings,
+                models,
+                segment_ids,
+                checkpoint=ctx.checkpoint,
+            )
+            await session.commit()
+            return {
+                "work_id": ctx.work_id,
+                "chapters": len(work.chapters),
+                "total_segments": summary["segments"],
+                "total_accepted": summary["segments"],
+                "total_flagged": 0,
+                "total_repairs": 0,
+                "missing": summary["missing"],
+            }
         result = await translation_pipeline.run_translation(
             session,
             ctx.session_factory,
@@ -198,6 +245,8 @@ async def run_export_stage(ctx: StageContext) -> dict[str, Any]:
         "work_id": result.work_id,
         "epub_path": str(result.epub_path),
         "jsonl_path": str(result.jsonl_path),
+        "epub_artifact": artifact_id(result.epub_path, settings.artifacts_dir),
+        "jsonl_artifact": artifact_id(result.jsonl_path, settings.artifacts_dir),
         "chapter_count": result.chapter_count,
         "segment_count": result.segment_count,
     }
