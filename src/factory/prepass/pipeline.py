@@ -112,7 +112,6 @@ async def run_prepass(
     run_id = _run_id(work)
 
     # 1. Map : extraction structurée par chapitre (parallélisée, ou par lot si batch).
-    schema_text = map_mod.load_extract_schema(settings.prompts_dir, prompt_version)
     # Prompt système versionné (`prompts/{version}/extract.md`) : un changement de
     # texte porte une version de prompt différente (clés d'idempotence).
     system_prompt = map_mod.system_prompt_for(
@@ -123,7 +122,6 @@ async def run_prepass(
             gateway,
             session_factory,
             work,
-            schema_text=schema_text,
             prompt_version=prompt_version,
             model=extractor_model,
             system_prompt=system_prompt,
@@ -135,7 +133,6 @@ async def run_prepass(
             gateway,
             session_factory,
             work,
-            schema_text=schema_text,
             prompt_version=prompt_version,
             model=extractor_model,
             concurrency=concurrency,

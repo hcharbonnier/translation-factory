@@ -40,11 +40,15 @@ def test_version_without_prompt_file_falls_back_to_builtin(tmp_path: Path) -> No
 def test_build_map_messages_uses_provided_system_prompt() -> None:
     chapter = Chapter(index=1, char_count=3, segments=[])
     messages = map_mod.build_map_messages(
-        chapter, "{}", "zh-s", "fr", system_prompt="PROMPT TEST"
+        chapter, "zh-s", "fr", system_prompt="PROMPT TEST"
     )
     assert messages[0] == {"role": "system", "content": "PROMPT TEST"}
     user = messages[1]["content"]
-    assert "Schéma JSON attendu" in user and "Chapitre 1" in user
+    assert "Chapitre 1" in user
+    assert "Schéma JSON attendu" not in user, (
+        "le schéma est porté par le tool extractor_output, pas inliné "
+        "(dérive JSON + ~1k tokens de préfixe par chapitre)"
+    )
 
 
 def test_extract_json_address_forms_optional() -> None:

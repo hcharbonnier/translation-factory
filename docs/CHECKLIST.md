@@ -119,6 +119,7 @@ Convention : `- [ ]` à faire · `- [x]` fait · `- [~]` en cours · `- [!]` blo
 - [x] Gel de la bible v0 (version + manifeste) — 15/10
 - [x] **Critère** : collisions résolues, décisions justifiées — 15/10 (smoke test 2 ch. : 0 collisions résiduelles, décisions justifiées)
 - [x] Diagnosabilité du map : l'erreur consolidée porte la cause racine (causes distinctes + effectif + étiquette témoin) et les tentatives échouées restent journalisées `llm_calls` malgré l'échec d'un chapitre (invariant 9 — le rollback de la session dédiée effaçait les lignes `error`) — 19/10 (`prepass/map.py`, `tests/unit/test_map_failures.py`, `tests/integration/test_prepass_pipeline.py`)
+- [x] Message du map allégé : le schéma JSON n'est plus inliné dans le prompt utilisateur (contrat porté par le tool `extractor_output` via function calling) — ~1k tokens de préfixe en moins par chapitre, latence −20/25 %, et suppression d'une dérive JSON (écho du schéma dans les champs de sortie) rencontrée sur chapitre long — 19/10 (A/B validé sur LLM réel, 3 chapitres w001 : validité `ChapterExtraction` préservée puis améliorée, 8/9 vs 3/7 runs ; `load_extract_schema` retiré, `prompts/*/extract.json` reste le contrat documenté)
 
 > **Validation (15/10)** : smoke test LLM réel (`unsloth/qwen3.8-27b`, modèle du `.env`) sur 2 chapitres — pipeline complet map→reduce→nomenclature→style→review→gel : 8 entités, 14 décisions (v1 nomenclature + v2 council), 0 collisions résiduelles, bible v1 gelée. Le run à l'échelle 100 chapitres reste à faire (dépend d'une œuvre réelle de 100 ch.).
 >

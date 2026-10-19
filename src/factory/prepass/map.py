@@ -28,7 +28,6 @@ Checkpoint = Callable[[], Awaitable[None]]
 # Progression standard (W6) : `{phase, current, total, message}`.
 ProgressFn = Callable[[dict[str, Any]], Awaitable[None]]
 
-EXTRACT_SCHEMA_FILE = "extract.json"
 EXTRACT_PROMPT_FILE = "extract.md"
 
 
@@ -108,27 +107,22 @@ def build_system_prompt(source_language: str = "zh-s", target_language: str = "f
     )
 
 
-def load_extract_schema(prompts_dir: str | Path, version: str) -> str:
-    path = Path(prompts_dir) / version / EXTRACT_SCHEMA_FILE
-    return path.read_text(encoding="utf-8")
-
-
 def _chapter_text(chapter: Chapter) -> str:
     return "\n".join(seg.source_text for seg in chapter.segments)
 
 
 def build_map_messages(
     chapter: Chapter,
-    schema_text: str,
     source_language: str = "zh-s",
     target_language: str = "fr",
     *,
     system_prompt: str | None = None,
 ) -> list[dict[str, str]]:
-    user = (
-        f"Schéma JSON attendu :\n{schema_text}\n\n"
-        f"Chapitre {chapter.index} :\n{_chapter_text(chapter)}"
-    )
+    """Messages du map : le schéma de sortie est porté par le tool
+    `extractor_output` (function calling), jamais inliné dans le prompt.
+    Le doubler coûtait ~1k tokens de préfixe par chapitre et provoquait une
+    dérive JSON (écho du schéma dans les champs de la sortie)."""
+    user = f"Chapitre {chapter.index} :\n{_chapter_text(chapter)}"
     return [
         {
             "role": "system",
@@ -178,7 +172,6 @@ async def map_chapter(
     work: Work,
     chapter: Chapter,
     *,
-    schema_text: str,
     prompt_version: str,
     model: str,
     system_prompt: str | None = None,
@@ -189,7 +182,6 @@ async def map_chapter(
         role="extractor",
         messages=build_map_messages(
             chapter,
-            schema_text,
             work.source_language,
             work.target_language,
             system_prompt=system_prompt,
@@ -208,7 +200,6 @@ async def map_work(
     session_factory: async_sessionmaker[AsyncSession],
     work: Work,
     *,
-    schema_text: str,
     prompt_version: str,
     model: str,
     concurrency: int = 4,
@@ -238,7 +229,6 @@ async def map_work(
                     session,
                     work,
                     chapter,
-                    schema_text=schema_text,
                     prompt_version=prompt_version,
                     model=model,
                     system_prompt=system_prompt,
@@ -298,7 +288,6 @@ async def map_work_batch(
     session_factory: async_sessionmaker[AsyncSession],
     work: Work,
     *,
-    schema_text: str,
     prompt_version: str,
     model: str,
     system_prompt: str | None = None,
@@ -334,7 +323,6 @@ async def map_work_batch(
             idempotency_key=_map_key(work, chapter, prompt_version, model),
             messages=build_map_messages(
                 chapter,
-                schema_text,
                 work.source_language,
                 work.target_language,
                 system_prompt=system_prompt,
