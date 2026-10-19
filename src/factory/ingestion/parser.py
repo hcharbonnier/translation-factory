@@ -45,9 +45,12 @@ from bs4 import (
 from bs4.element import NavigableString
 
 from factory.ingestion.chapter_rules import (
+    TITLE_LEAD_SEPARATORS,
     compile_chapter_regex,
     heading_number,
     is_heading_line,
+    is_volume_name,
+    title_start_ok,
 )
 from factory.ingestion.normalizer import detect_language
 from factory.languages import (
@@ -67,6 +70,10 @@ class RawChapter:
     index: int
     title: str | None
     text: str
+    # Volume ouvert par ce chapitre (marqueur de la couche `volume_rules` vu
+    # avant son titre) : None = pas de marqueur ; "" = marqueur sans titre.
+    # Sert de frontière d'arc, jamais de numérotation.
+    volume_title: str | None = None
 
 
 @dataclass
@@ -113,34 +120,48 @@ def _match_chapter_title(line: str, rules: tuple[ChapterRule, ...]) -> tuple[int
             continue
         groups = match.groups()
         title = ((groups[1] if len(groups) > 1 else "") or "").strip()
+        probe = title or line[match.end() :].strip()
+        if not title_start_ok(probe):
+            continue  # phrase citant un titre (« 第三章，"异梦"。 »), pas un titre
         return number, (title or None)
     return None
 
 
 def _split_lines_into_chapters(
-    text: str, rules: tuple[ChapterRule, ...]
+    text: str,
+    rules: tuple[ChapterRule, ...],
+    volume_rules: tuple[ChapterRule, ...] = (),
 ) -> tuple[list[RawChapter], list[str]]:
     """Découpe par titres de chapitre ; retourne (chapitres, préambule).
 
     Le préambule (lignes avant le premier titre) est rendu à part : l'appelant
     le conserve (préfixé au premier chapitre) au lieu de le jeter en silence
     (E4). Un texte sans aucun titre ne produit aucun chapitre — les replis sont
-    la responsabilité de ``parse_text``.
+    la responsabilité de ``parse_text``. Les en-têtes de volume (``volume_rules``)
+    ne créent jamais de chapitre : placés comme un titre (ligne isolée), ils
+    ouvrent le **chapitre suivant** (``volume_title``, frontière d'arc) uniquement
+    s'ils le précèdent sans texte entre les deux — une note de fin de volume ou
+    une annonce (« 第四卷预告： ») reste du texte (non-perte) et ne nomme rien.
     """
     chapters: list[RawChapter] = []
     preamble: list[str] = []
     current_index: int | None = None
     current_title: str | None = None
+    current_volume: str | None = None
     current_lines: list[str] = []
+    pending_volume: str | None = None
+    has_pending_volume = False
+    prose_since_volume = False
 
     def flush() -> None:
-        nonlocal current_index, current_title, current_lines
+        nonlocal current_index, current_title, current_volume, current_lines
         if current_index is not None:
             chapters.append(
                 RawChapter(
                     index=current_index,
                     title=current_title,
                     text="\n".join(current_lines).strip(),
+                    volume_title=current_volume,
                 )
             )
         current_lines = []
@@ -150,7 +171,27 @@ def _split_lines_into_chapters(
         if matched is not None:
             flush()
             current_index, current_title = matched
-        elif current_index is not None:
+            current_volume = pending_volume if (has_pending_volume and not prose_since_volume) else None
+            pending_volume = None
+            has_pending_volume = False
+            prose_since_volume = False
+            continue
+        volume = _match_chapter_title(line, volume_rules) if volume_rules else None
+        # Plausibilité de contenu d'une ligne de titre (ponctuation de fin de
+        # phrase, TOC, séparateurs, longueur) : « Part 2 of him wanted to
+        # leave. » est une phrase de corps, pas un en-tête. La preuve structurelle
+        # (« ligne isolée ») est portée par l'adjacence au titre plus bas, pas par
+        # les voisins immédiats — un en-tête peut suivre le corps sans ligne vide.
+        if volume is not None and is_heading_line(line, prev_blank=True, next_nonblank=True):
+            # Nom d'arc : un intitulé plausible, sinon aucun (« 终 », « 预告： »
+            # sont des notes de volume, pas des noms).
+            title = volume[1] or ""
+            pending_volume = title.strip(TITLE_LEAD_SEPARATORS) if is_volume_name(title) else ""
+            has_pending_volume = True
+            prose_since_volume = False
+        elif has_pending_volume and line.strip():
+            prose_since_volume = True
+        if current_index is not None:
             current_lines.append(line)
         else:
             preamble.append(line)
@@ -240,9 +281,11 @@ def parse_text(
 
     Échelle de repli :
     1. patterns de titres du profil (ou la règle ``chapter_regex`` fournie) ;
-    2. heuristique de titres agnostique du script → ``fallback="heuristic-headings"``
+    2. en-têtes de volume du profil (œuvre numérotée par volumes seuls)
+       → ``fallback="volume-headings"`` ;
+    3. heuristique de titres agnostique du script → ``fallback="heuristic-headings"``
        (index séquentiels, ``renumbered=True``) ;
-    3. chapitre unique de repli → ``fallback="single-chapter"`` : un one-shot
+    4. chapitre unique de repli → ``fallback="single-chapter"`` : un one-shot
        sans marqueur est une œuvre valide, pas une erreur.
 
     Le texte avant le premier titre (préambule) est préfixé au premier chapitre
@@ -256,7 +299,16 @@ def parse_text(
     heuristic_first = profile.code == "other" and chapter_regex is None
 
     def from_rules() -> list[RawChapter]:
-        chapters, preamble = _split_lines_into_chapters(raw, rules)
+        chapters, preamble = _split_lines_into_chapters(raw, rules, profile.volume_rules)
+        chapters = _merge_adjacent_split_chapters(chapters)
+        if chapters and preamble:
+            _prepend_preamble(chapters[0], preamble)
+        return chapters
+
+    def from_volumes() -> list[RawChapter]:
+        # Repli de dernier recours : une œuvre numérotée par volumes seuls
+        # (« 第N巻 » comme unique numérotation) — les volumes deviennent chapitres.
+        chapters, preamble = _split_lines_into_chapters(raw, profile.volume_rules)
         chapters = _merge_adjacent_split_chapters(chapters)
         if chapters and preamble:
             _prepend_preamble(chapters[0], preamble)
@@ -268,6 +320,10 @@ def parse_text(
 
     if not heuristic_first:
         chapters = from_rules()
+    if not chapters and profile.volume_rules and chapter_regex is None:
+        chapters = from_volumes()
+        if chapters:
+            fallback = "volume-headings"
     if not chapters:
         heuristic = heuristic_chapters(raw, profile)
         if heuristic is not None:
@@ -334,16 +390,24 @@ def parse_epub(path: str, language: str | None = None, chapter_regex: str | None
     rules = _effective_rules(profile, chapter_regex)
 
     chapters: list[RawChapter] = []
+    fallback: str | None = None
     for text in block_texts:
         # Le préambule de chaque document (couverture, page de titre) est
         # volontairement ignoré : artefacts de mise en page, pas du récit.
-        chapters.extend(_split_lines_into_chapters(text, rules)[0])
+        chapters.extend(_split_lines_into_chapters(text, rules, profile.volume_rules)[0])
+    if not chapters and profile.volume_rules and chapter_regex is None:
+        # Repli de dernier recours (voir parse_text) : œuvre numérotée par volumes.
+        for text in block_texts:
+            chapters.extend(_split_lines_into_chapters(text, profile.volume_rules)[0])
+        if chapters:
+            fallback = "volume-headings"
 
     return ParsedWork(
         title=work_title,
         author=author,
         chapters=_merge_adjacent_split_chapters(chapters),
         language=language,
+        fallback=fallback,
     )
 
 
@@ -398,6 +462,8 @@ def _merge_adjacent_split_chapters(chapters: list[RawChapter]) -> list[RawChapte
             previous.text = joined
             if previous.title is None:
                 previous.title = chapter.title
+            if previous.volume_title is None:
+                previous.volume_title = chapter.volume_title
         else:
             merged.append(chapter)
     return merged

@@ -75,6 +75,24 @@ V2_MAX_REJECTION_RATE = 40.0
 TOC_LINE_RE = re.compile(r"\.{3,}|\t\s*\d+\s*$| {3,}\d+\s*$")
 SEPARATOR_LINE_RE = re.compile(r"^[\-*=#~·•…\s]{3,}$")
 
+# Ponctuation de continuation de phrase : un vrai titre ne commence pas là
+# (« 第三章，"异梦"。 » est une phrase qui cite un titre, pas un titre). Garde
+# générique partagée parser / validation E8. Le point ASCII « . » est volontairement
+# exclu : les lignes de TOC à points de suite (« Chapitre 1......1 ») doivent
+# rester matchées pour être détectées par TOC_LINE_RE en aval ; les points de
+# suspension CJK « … » et les virgules restent couverts.
+TITLE_FORBIDDEN_LEAD = frozenset("，。！？；：、…,!?;:）」』》】)]}")
+
+# Séparateurs tolérés entre le numéro et le titre (« 第3章：归来 », « Chapitre 3 - X »).
+# Consommés par les patterns de profil ; la sonde de tête de titre les ignore aussi
+# pour les règles qui ne les consomment pas (--chapter-regex, E8) — sinon la règle
+# perdrait silencieusement ces chapitres (trous fataux).
+TITLE_LEAD_SEPARATORS = " .:：、—–-"
+
+# Nom de volume plausible : un intitulé, pas une note de fin de volume
+# (« 终 », « 预告： », « …迷宫！ » sont des notes ; « 天元篇 » est un nom).
+VOLUME_NAME_MIN_CHARS = 2
+
 # Numéro de chapitre dans une ligne de titre : arabe (y compris pleine largeur
 # et arabes orientaux) ou romain majuscule d'au moins deux lettres. Les numéros
 # chinois/kanji relèvent des classes explicites des patterns de profil.
@@ -427,6 +445,29 @@ def heading_number(line: str) -> int | None:
     return parse_chapter_number(match.group(1))
 
 
+def title_start_ok(probe: str) -> bool:
+    """Vrai si ``probe`` peut commencer un titre de chapitre.
+
+    Garde générique (parser + validation E8) : une ligne dont le « titre » commence
+    par une ponctuation de continuation de phrase est une phrase qui cite un titre
+    (« 第三章，"异梦"。 »), pas un titre. Les ouvrantes (« 「《… ») restent légitimes.
+    Une run de séparateurs (« 第三章：归来 », « Chapitre 3 : le rêve ») est consommée
+    avant la sonde : ces titres sont légitimes, même quand la règle ne sépare pas.
+    """
+    stripped = probe.lstrip(TITLE_LEAD_SEPARATORS)
+    return not stripped or stripped[0] not in TITLE_FORBIDDEN_LEAD
+
+
+def is_volume_name(title: str) -> bool:
+    """Vrai si ``title`` est un intitulé de volume plausible (pas une note)."""
+    stripped = title.strip()
+    if len(stripped) < VOLUME_NAME_MIN_CHARS:
+        return False
+    if not title_start_ok(stripped):
+        return False
+    return stripped[-1] not in TITLE_FORBIDDEN_LEAD | _SENTENCE_END_CHARS
+
+
 def is_heading_line(line: str, prev_blank: bool, next_nonblank: bool) -> bool:
     stripped = line.strip()
     if not stripped or len(stripped) > _MAX_HEADING_CHARS:
@@ -543,6 +584,12 @@ def validate_chapter_rule(pattern: str, text: str) -> ChapterRuleValidation:
         offset += len(line) + 1
         if match is None:
             continue
+        groups = match.groups()
+        title_probe = ((groups[1] if len(groups) > 1 else "") or "").strip() or line[
+            match.end() :
+        ].strip()
+        if not title_start_ok(title_probe):
+            continue  # phrase citant un titre, pas un titre (garde générique)
         stripped = line.strip()
         if len(stripped) > MAX_MATCHED_LINE_CHARS:
             return ChapterRuleValidation(

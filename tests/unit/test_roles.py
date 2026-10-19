@@ -336,3 +336,21 @@ def test_effort_ladder_not_in_spec() -> None:
         model="m/x", thinking=True, reasoning_effort="mid", effort_ladder=("low", "mid", "xhigh")
     )
     assert plain.spec == qwen.spec == "m/x|thinking:on|effort:mid"
+
+
+def test_family_conflict_covers_provider_prefix(tmp_path) -> None:
+    # « qwen3.6-35b-a3b » et « unsloth/qwen3.8-27b » sont la même famille :
+    # un simple split sur « / » ne les départageait pas (invariant 5).
+    p = tmp_path / "models.yaml"
+    p.write_text(
+        "roles:\n"
+        "  translator:\n"
+        "    model: qwen3.6-35b-a3b\n"
+        "  judge:\n"
+        "    model: unsloth/qwen3.8-27b\n",
+        encoding="utf-8",
+    )
+    cfg = load_models(p)
+    conflict = family_conflict(cfg)
+    assert conflict is not None
+    assert "famille" in conflict

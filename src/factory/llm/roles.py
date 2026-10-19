@@ -23,6 +23,7 @@ acceptable en dev/test.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -145,8 +146,16 @@ def _next_effort(current: str | None, ladder: tuple[str, ...]) -> str | None:
 
 
 def _model_family(model: str) -> str:
-    """Famille = premier segment de l'identifiant (`anthropic/claude-x` → `anthropic`)."""
-    return model.split("/", 1)[0].lower()
+    """Famille = préfixe alphabétique du nom de modèle (`unsloth/qwen3.8-27b` → `qwen`).
+
+    Le préfixe éventuel (fournisseur) est retiré, puis le premier jeton
+    alphabétique est pris : `qwen3.6-35b-a3b` et `unsloth/qwen3.8-27b` partagent
+    la famille `qwen` — un simple split sur « / » ne les départageait pas
+    (invariant 5 : le conflit de famille juge/traducteur passait inaperçu).
+    """
+    name = model.rsplit("/", 1)[-1].lower()
+    match = re.match(r"[a-z]+", name)
+    return match.group(0) if match else name
 
 
 def family_conflict(models: ModelsConfig) -> str | None:

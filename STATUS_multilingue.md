@@ -47,7 +47,8 @@ garder la même sémantique et rester verts à chaque étape. Dépendances zh-on
 
 - `LanguageProfile` (frozen dataclass) : `code`, `name`, `is_cjk`, `space_aware`,
   `chapter_rules: tuple[ChapterRule, ...]`, `cleaner: CleanerRules | None`,
-  `segment_rules: SegmentRules | None`, `volume_pattern`, `nomenclature`
+  `segment_rules: SegmentRules | None`, `volume_rules` (en-têtes de volume,
+  frontières d'arc), `nomenclature`
   (`"pinyin" | "identity"`), `typography` (`"fr" | "none"`), `residual_re`,
   `politeness: PolitenessRules | None`, `dialog_quotes` (défaut `('"",)`).
 - Sous-structures : `ChapterRule(pattern, parse_number)` — **convention : groupe 1
@@ -139,6 +140,9 @@ garder la même sémantique et rester verts à chaque étape. Dépendances zh-on
    "zh-s"`, utiliser `get_profile(language).volume_pattern` (None → découpage taille
    fixe uniquement, c'est déjà le repli). Tests `tests/unit/test_arcs.py` appellent
    `split_arcs(...)` sans langue → le défaut `"zh-s"` les laisse passer.
+   *(Résolu le 19/10, autrement : `split_arcs(chapters, default_size=80,
+   volume_starts=…)` — les frontières viennent des marqueurs de la couche
+   `volume_rules` vus par le parser, plus de devination sur les titres.)*
 2. **`ingestion/pipeline.py::ingest_file`** — câblage manquant (état actuel :
    `parse_text(raw, title=path.stem)` sans langue, `cleaner.clean(text)` et
    `segment_chapter(...)` avec leur défaut `"zh-s"`, `split_arcs(chapters)` sans

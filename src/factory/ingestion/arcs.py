@@ -1,28 +1,20 @@
 """Découpage en arcs : 50–100 chapitres, frontières naturelles d'abord.
 
-Une frontière naturelle est un titre de chapitre contenant le pattern de volume du
-profil de langue (ex. ``卷`` pour le chinois) : ce chapitre OUVRE l'arc suivant.
-Une frontière est ignorée (fusion) si l'arc précédant serait trop court
-(< ``MERGE_THRESHOLD``). À défaut de frontière, découpage par taille fixe
-(``default_size``, dans l'intervalle 50–100).
+Une frontière naturelle est une **ouverture de volume** : le marqueur de la couche
+``volume_rules`` du profil (``第N卷``, ``Partie N``…), vu par le parser et porté par
+``volume_starts`` (index de chapitre → titre de volume). Ce chapitre OUVRE l'arc
+suivant, nommé d'après le volume. Une frontière est ignorée (fusion) si l'arc
+précédant serait trop court (< ``MERGE_THRESHOLD``). À défaut de frontière,
+découpage par taille fixe (``default_size``, dans l'intervalle 50–100).
 """
 
 from __future__ import annotations
 
-import re
-
-from factory.languages import get_profile
 from factory.models.ir import Arc, Chapter
 
 MIN_ARC_SIZE = 50
 MAX_ARC_SIZE = 100
 MERGE_THRESHOLD = 25
-
-
-def _is_volume_boundary(chapter: Chapter, volume_re: re.Pattern[str] | None) -> bool:
-    if volume_re is None:
-        return False
-    return chapter.title is not None and volume_re.search(chapter.title) is not None
 
 
 def _chunk_span(start: int, end: int, size: int) -> list[tuple[int, int]]:
@@ -44,14 +36,18 @@ def _chunk_span(start: int, end: int, size: int) -> list[tuple[int, int]]:
     return spans
 
 
-def split_arcs(chapters: list[Chapter], default_size: int = 80, language: str = "zh-s") -> list[Arc]:
+def split_arcs(
+    chapters: list[Chapter],
+    default_size: int = 80,
+    volume_starts: dict[int, str | None] | None = None,
+) -> list[Arc]:
     if not chapters:
         return []
     if not MIN_ARC_SIZE <= default_size <= MAX_ARC_SIZE:
         raise ValueError(f"default_size doit être dans [{MIN_ARC_SIZE}, {MAX_ARC_SIZE}]")
 
-    volume_re = get_profile(language).volume_pattern
-    boundaries = [c.index for c in chapters[1:] if _is_volume_boundary(c, volume_re)]
+    starts = volume_starts or {}
+    boundaries = [c.index for c in chapters[1:] if c.index in starts]
 
     raw_spans: list[tuple[int, int]] = []
     start = chapters[0].index
@@ -79,13 +75,12 @@ def split_arcs(chapters: list[Chapter], default_size: int = 80, language: str = 
     arcs: list[Arc] = []
     for arc_index, (span_start, span_end) in enumerate(spans, start=1):
         name = None
-        if arc_index > 1:
-            opening = next((c for c in chapters if c.index == span_start), None)
-            # Seule une frontière naturelle (ouverture de volume) nomme l'arc :
-            # le titre d'un chapitre ordinaire est trompeur pour une tranche
-            # découpée artificiellement (le bloc ARC montre alors « arc N »).
-            if opening is not None and _is_volume_boundary(opening, volume_re) and opening.title:
-                name = opening.title
+        opening = next((c for c in chapters if c.index == span_start), None)
+        # Seule une ouverture de volume nomme l'arc (y compris l'arc 1 si
+        # l'œuvre s'ouvre sur un volume) : le titre d'un chapitre ordinaire est
+        # trompeur pour une tranche découpée artificiellement (bloc ARC).
+        if opening is not None and opening.index in starts:
+            name = starts.get(opening.index) or None
         arcs.append(
             Arc(
                 index=arc_index,

@@ -159,6 +159,34 @@ signale le renumérotage.
    sont refusés (`PATTERN_OUT_OF_GRAMMAR`), ce qui est documenté dans l'aide de
    la CLI. Peut être auto-remplie par l'assistant LLM d'E8, toujours validée
    puis appliquée de façon déterministe.
+6. **Couches de titres et gardes génériques** (2026-10, après diagnostic d'un
+   roman à volumes) : classification par enjeux décroissants — chapitre numéroté
+   → volume → corps ; une ligne ambiguë descend de couche, jamais l'inverse.
+   - **Couche `volume_rules`** (zh `第N卷`, ja `第N巻`, fr/en
+     `Partie|Livre|Tome|Part|Book|Volume N`) : un en-tête de volume est une
+     **frontière d'arc** (`volume_starts` → `split_arcs`, nomme l'arc), jamais un
+     chapitre numéroté — sinon `第N卷` entre en collision avec `第1章…第N章`
+     (doublons fataux). Repli (`fallback="volume-headings"`, avant l'heuristique)
+     si l'œuvre est numérotée par volumes seuls. Un marqueur n'ouvre un chapitre
+     que s'il le **précède sans texte** (une annonce « 第四卷预告 : » ou une note
+     de fin « 第一卷终 » reste du corps), doit avoir un contenu de ligne de titre
+     (`is_heading_line` : pas de ponctuation de fin de phrase — « Part 2 of him
+     wanted to leave. » est une phrase) et ne nomme l'arc que si son titre est un
+     intitulé plausible (`is_volume_name` — sinon arc non nommé).
+   - **Garde lexicale** : `回(?!合)` — « 第N回合 » (manche) n'est pas un chapitre.
+   - **Garde de titre** (`chapter_rules.title_start_ok`, partagée parser et
+     validation E8) : le titre capturé ne commence pas par une ponctuation de
+     continuation de phrase (« 第三章，"异梦"。 » est une phrase qui cite un
+     titre). Une run de **séparateurs** est consommée avant la sonde
+     (« 第三章：归来 », « Chapitre 3 : le rêve ») : les règles sans classe de
+     séparateurs (`--chapter-regex`, E8) ne perdent pas ces chapitres. Le point ASCII reste
+     toléré : les lignes de TOC à points de suite doivent rester matchées pour
+     être détectées par `TOC_LINE_RE`. Limite connue : une phrase s'ouvrant sur
+     une citation (« 第三章 "梦"。 ») passe la garde — le filet fatal
+     (doublons) la rattrape.
+   Ces garde-fous sont linguistiquement motivés et validés par corpus, jamais
+   calés sur un livre ; les causes inconnues restent couvertes par le rapport
+   fatal (doublons/trous) et l'échappatoire `--chapter-regex` validée.
 
 ### E4 — Fin de la perte silencieuse du préambule (C4)
 

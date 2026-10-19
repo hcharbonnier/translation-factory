@@ -53,7 +53,6 @@ version: 3
 roles:
   extractor:
     model: gemma-4-26b-a4b-it          # couverture large, MoE rapide pour le volume
-#    fallback: qwen3.6-35b-a3b
     thinking: false
   analyst:
     model: unsloth/qwen3.8-27b         # meilleur raisonnement pour l'analyse de scène
@@ -63,7 +62,8 @@ roles:
     effort_ladder: [low, mid, xhigh]    # Qwen3 : jamais de « high » (peut être refusé)
   translator:
     model: translategemma-27b-it.Q6_K  # couverture et qualité de traduction les plus larges
-#    fallback: gemma-4-26b-a4b-it       # même famille, garde le juge Qwen valide
+#    fallback: lfm2.5-24b-a2b        # jamais un Qwen ici : le juge est Qwen
+                                     # (invariant 5 — biais d'auto-préférence)
   judge:
     model: unsloth/qwen3.8-27b         # famille différente du traducteur Gemma
 #    fallback: lfm2.5-24b-a2b

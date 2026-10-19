@@ -34,12 +34,15 @@ WORK_B = """第一卷 风起
 少年站在城门口，望着远方的山。
 "此去经年，后会无期。"老者说。
 少年拱手一礼，转身离去。
-第二章 入城
+第一章 入城
 城门缓缓打开，他走了进去。
 街上人来人往，无人注意这个少年。
-第三章 出城
+第二章 出城
 他出了城门，回头望了一眼。
 山还在，城已远。
+第三章 归来
+三年后，少年重回故地。
+城门依旧，人事已非。
 """
 
 WORK_C = """第三章 夜谈
@@ -157,6 +160,20 @@ async def test_arcs_created(db_session: AsyncSession, tmp_path: Path) -> None:
     assert len(arcs) == 1
     assert arcs[0].chapter_start == 1
     assert arcs[0].chapter_end == 3
+
+
+def test_build_ir_wires_volume_boundaries() -> None:
+    # L'ouverture de volume vue par le parser (volume_title) devient une
+    # frontière d'arc nommée — jamais devinée sur les titres.
+    from factory.ingestion.parser import ParsedWork, RawChapter
+
+    raws = [RawChapter(index=i, title=f"第{i}章", text=f"正文{i}。") for i in range(1, 61)]
+    raws[29].volume_title = "风起"
+    work = pipeline.build_ir(ParsedWork(title="t", author=None, chapters=raws), "wx", "zh-s")
+    assert [(a.chapter_start, a.chapter_end, a.name) for a in work.arcs] == [
+        (1, 29, None),
+        (30, 60, "风起"),
+    ]
 
 
 async def test_reingest_is_idempotent(db_session: AsyncSession, tmp_path: Path) -> None:

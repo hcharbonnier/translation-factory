@@ -58,16 +58,32 @@ _CN_DIGITS: dict[str, int] = {
 }
 _CN_UNITS: dict[str, int] = {"十": 10, "百": 100, "千": 1000}
 
-# Titres de chapitre chinois : 第N章/节/回/卷 (numéros arabes — y compris
-# pleine largeur ０-９ — ou chinois). Groupe 1 = numéro, groupe 2 = titre optionnel.
+# Titres de chapitre chinois : 第N章/节/回 (numéros arabes — y compris pleine
+# largeur ０-９ — ou chinois). Groupe 1 = numéro, groupe 2 = titre optionnel.
+# - `卷` (volume) n'est PAS une unité de chapitre : les en-têtes de volume
+#   relèvent de la couche `volume_rules` (frontière d'arc, jamais de numéro) ;
+# - `回` est refusé devant `合` (回合 = manche/round, pas un chapitre) ;
+# - séparateur optionnel entre numéro et titre (« 第1章-归来 », « 第3章：归来 »).
 _ZH_CHAPTER_RE = re.compile(
-    r"^\s*第\s*([0-9０-９一二三四五六七八九十百千零两〇]+)\s*[章节回卷]\s*(.*?)\s*$"
+    r"^\s*第\s*([0-9０-９一二三四五六七八九十百千零两〇]+)\s*"
+    r"(?:[章节]|回(?!合))\s*[.:：、—–\-]*\s*(.*?)\s*$"
 )
 
 # Titres de chapitre japonais : 第N話/章/回 (numéros arabes ou kanji, web-novels
 # type Syosetu/Kakuyomu). Même convention de groupes que le pattern chinois.
 _JA_CHAPTER_RE = re.compile(
-    r"^\s*第\s*([0-9０-９一二三四五六七八九十百千零两〇]+)\s*[話章回]\s*(.*?)\s*$"
+    r"^\s*第\s*([0-9０-９一二三四五六七八九十百千零两〇]+)\s*"
+    r"(?:[話章]|回(?!合))\s*[.:：、—–\-]*\s*(.*?)\s*$"
+)
+
+# En-têtes de volume (couche `volume_rules`) : frontière d'arc, jamais un chapitre
+# numéroté. Les notes type « 第四卷预告： » matchent aussi — sans conséquence : le
+# marqueur en attente est remplacé par le suivant avant le prochain chapitre.
+_ZH_VOLUME_RULE_RE = re.compile(
+    r"^\s*第\s*([0-9０-９一二三四五六七八九十百千零两〇]+)\s*卷\s*(.*?)\s*$"
+)
+_JA_VOLUME_RULE_RE = re.compile(
+    r"^\s*第\s*([0-9０-９一二三四五六七八九十百千零两〇]+)\s*巻\s*(.*?)\s*$"
 )
 
 # Nettoyage : pubs / filigranes / notes d'auteur de web-novels chinois.
@@ -87,9 +103,6 @@ _ZH_AUTHOR_NOTE_RE = re.compile(r"^(作者说|作者的话|作者有话说|作�
 # Segmentation : patterns système / poésie (typage de segment).
 _ZH_SYSTEM_RE = re.compile(r"系统|【.*?】|叮")
 _ZH_POEM_HINT_RE = re.compile(r"吟|诗|词|歌|赋")
-
-# Frontière d'arc : titre de chapitre contenant 卷.
-_ZH_VOLUME_RE = re.compile(r"卷")
 
 # Script résiduel chinois (QA : caractères du script source restés dans la cible).
 _ZH_RESIDUAL_RE = re.compile(r"[㐀-䶿一-鿿豈-﫿]")
@@ -155,6 +168,16 @@ _LATIN_CHAPTER_RES: tuple[re.Pattern[str], ...] = (
     re.compile(
         r"^\s*(?:[\#*>~=_-]\s*)*"
         r"(?i:Chapter|Chapitre|Cap[ií]tolo|Cap[ií]tulo|Kapitel)"
+        r"\s+([0-9０-９]+|[IVXLCDM]+)\b\s*[.:—–\-]?\s*(.*?)\s*$"
+    ),
+)
+
+# En-têtes de volume latins (couche `volume_rules`) : Partie/Livre/Tome (fr),
+# Part/Book/Volume (en) — frontière d'arc, jamais un chapitre numéroté.
+_LATIN_VOLUME_RES: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"^\s*(?:[\#*>~=_-]\s*)*"
+        r"(?i:Partie|Livre|Tome|Part|Book|Volume)"
         r"\s+([0-9０-９]+|[IVXLCDM]+)\b\s*[.:—–\-]?\s*(.*?)\s*$"
     ),
 )
@@ -398,9 +421,12 @@ class LanguageProfile:
     # Titres non numérotés connus (prologue, épilogue, postface…) : consommés
     # par l'heuristique de repli du parser, qui leur assigne un index séquentiel.
     front_rules: tuple[re.Pattern[str], ...] = ()
+    # En-têtes de volume/section numérotés (第N巻, Partie N…) : couche
+    # structurelle, frontière d'arc — jamais un chapitre numéroté. Repli du
+    # parser (avant l'heuristique) si aucune ligne de chapitre n'existe.
+    volume_rules: tuple[ChapterRule, ...] = ()
     cleaner: CleanerRules | None = None
     segment_rules: SegmentRules | None = None
-    volume_pattern: re.Pattern[str] | None = None
     nomenclature: str = "identity"  # "pinyin" | "hepburn" | "identity"
     typography: str = "none"  # "fr" | "none"
     residual_re: re.Pattern[str] | None = None
@@ -426,11 +452,11 @@ def _make_zh_profile(code: str, name: str) -> LanguageProfile:
         space_aware=False,
         chapter_rules=(ChapterRule(_ZH_CHAPTER_RE, chinese_to_int),),
         front_rules=(_ZH_FRONT_RE,),
+        volume_rules=(ChapterRule(_ZH_VOLUME_RULE_RE, chinese_to_int),),
         cleaner=CleanerRules(
             ad_line=_ZH_AD_LINE_RE, watermark=_ZH_WATERMARK_RE, author_note=_ZH_AUTHOR_NOTE_RE
         ),
         segment_rules=SegmentRules(system=_ZH_SYSTEM_RE, poem_hint=_ZH_POEM_HINT_RE),
-        volume_pattern=_ZH_VOLUME_RE,
         nomenclature="pinyin",
         typography="none",
         residual_re=_ZH_RESIDUAL_RE,
@@ -455,9 +481,9 @@ REGISTRY: dict[str, LanguageProfile] = {
         space_aware=False,
         chapter_rules=(ChapterRule(_JA_CHAPTER_RE, chinese_to_int),),
         front_rules=(_JA_FRONT_RE,),
+        volume_rules=(ChapterRule(_JA_VOLUME_RULE_RE, chinese_to_int),),
         cleaner=None,
         segment_rules=None,
-        volume_pattern=None,
         nomenclature="hepburn",
         typography="none",
         residual_re=_JA_RESIDUAL_RE,
@@ -476,9 +502,9 @@ REGISTRY: dict[str, LanguageProfile] = {
             ChapterRule(p, _latin_to_int) for p in _LATIN_CHAPTER_RES
         ),
         front_rules=(_FR_FRONT_RE,),
+        volume_rules=tuple(ChapterRule(p, _latin_to_int) for p in _LATIN_VOLUME_RES),
         cleaner=None,
         segment_rules=SegmentRules(),
-        volume_pattern=None,
         nomenclature="identity",
         typography="fr",
         residual_re=None,
@@ -496,9 +522,9 @@ REGISTRY: dict[str, LanguageProfile] = {
             ChapterRule(p, _latin_to_int) for p in _LATIN_CHAPTER_RES
         ),
         front_rules=(_EN_FRONT_RE,),
+        volume_rules=tuple(ChapterRule(p, _latin_to_int) for p in _LATIN_VOLUME_RES),
         cleaner=None,
         segment_rules=SegmentRules(),
-        volume_pattern=None,
         nomenclature="identity",
         typography="none",
         residual_re=None,
@@ -521,7 +547,6 @@ REGISTRY: dict[str, LanguageProfile] = {
         ),
         cleaner=None,
         segment_rules=SegmentRules(),
-        volume_pattern=None,
         nomenclature="identity",
         typography="none",
         residual_re=_NONLATIN_RESIDUAL_RE,

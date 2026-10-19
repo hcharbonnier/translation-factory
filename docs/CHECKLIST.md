@@ -81,6 +81,29 @@ Convention : `- [ ]` à faire · `- [x]` fait · `- [~]` en cours · `- [!]` blo
       Note de validation : 750 tests verts (1 skip), mypy strict, ruff et build
       webui (`tsc`) clean.
 - [x] **Critère** : 3 œuvres ingérées sans perte, tests d'alignement verts — 15/10 (test d'intégration : 3 œuvres, alignement segment↔source exact)
+- [x] **Correctif générique « couches de titres »** (19/10, après diagnostic d'un
+      roman à volumes — w005, gb18030, 3 269 chapitres) : les en-têtes de volume
+      (`第N卷`/`第N巻`/`Partie|Livre|Tome|Part|Book|Volume N`) quittent la
+      numérotation pour la couche `volume_rules` du profil (frontière d'arc nommée
+      via `volume_starts` → `split_arcs` ; repli `fallback="volume-headings"` si
+      l'œuvre est numérotée par volumes seuls) ; garde lexicale `回(?!合)`
+      (回合 = manche, pas un chapitre) ; garde de titre `title_start_ok` partagée
+      parser/validation E8 (pas de ponctuation de continuation de phrase en tête
+      de titre — les phrases citant un titre ne sont plus des chapitres).
+      Invariants tenus : numérotation contiguë et unique, aucun contenu supprimé
+      (les lignes de volume restent dans le texte), décisions linguistiques
+      validées par corpus — aucun réglage calé sur un livre. Le rapport fatal
+      (doublons/trous) reste le filet pour les causes inconnues.
+      Durcissement après revue (19/10) : un marqueur de volume n'ouvre un
+      chapitre que s'il le précède sans texte (les annonces « 第四卷预告： » et
+      notes de fin « 第一卷终 » restent du corps), doit avoir un contenu de ligne
+      de titre (pas de phrase de corps type « Part 2 of him wanted to leave. »)
+      et ne nomme l'arc que si son titre est un intitulé plausible ; la sonde de
+      tête de titre consomme une run de séparateurs (« 第三章：归来 » ne perd pas
+      son chapitre avec une règle sans séparateurs) ; `parse_epub` trace
+      `fallback` en provenance ; `_model_family` départage `qwen3.6-35b-a3b` de
+      `unsloth/qwen3.8-27b` (invariant 5) ; l'arc 1 est nommable.
+      Note de validation : 766 tests verts (1 skip), mypy strict et ruff clean.
 
 ## M1 — Pré-passe et bible (100 chapitres)
 

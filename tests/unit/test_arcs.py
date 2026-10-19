@@ -24,21 +24,17 @@ def test_no_volumes_fixed_size() -> None:
 
 
 def test_volume_boundaries() -> None:
-    titles = [None] * 200
-    titles[49] = "第一卷 风起"  # chapitre 50 ouvre l'arc 2
-    titles[149] = "第二卷 云涌"  # chapitre 150 ouvre l'arc 3
-    arcs = split_arcs(_chapters(200, titles))
+    # Frontières = ouvertures de volume vues par le parser (couche volume_rules).
+    arcs = split_arcs(_chapters(200), volume_starts={50: "风起", 150: "云涌"})
     assert [a.chapter_start for a in arcs] == [1, 50, 150]
     assert [a.chapter_end for a in arcs] == [49, 149, 200]
-    assert arcs[1].name == "第一卷 风起"
-    assert arcs[2].name == "第二卷 云涌"
+    assert arcs[1].name == "风起"
+    assert arcs[2].name == "云涌"
 
 
 def test_small_volume_merged() -> None:
     # Volume au chapitre 20 : arc de 19 chapitres < 50 → fusionné.
-    titles = [None] * 100
-    titles[19] = "第一卷 短"
-    arcs = split_arcs(_chapters(100, titles))
+    arcs = split_arcs(_chapters(100), volume_starts={20: "短"})
     assert [a.chapter_start for a in arcs] == [1]
     assert arcs[0].chapter_end == 100
 
@@ -52,13 +48,13 @@ def test_size_bounds_enforced() -> None:
         split_arcs(_chapters(60), default_size=10)
 
 
-def test_no_volume_for_non_zh_language() -> None:
-    # Les titres "Volume 1" ne sont pas des frontières pour le profil en (pas de volume_pattern).
+def test_titles_alone_are_not_boundaries() -> None:
+    # Les titres de chapitre ne devinent jamais une frontière : seuls les
+    # marqueurs de volume du parser (volume_starts) en créent.
     titles = [None] * 200
     titles[49] = "Volume 1 Wind"
-    titles[149] = "Volume 2 Clouds"
-    arcs = split_arcs(_chapters(200, titles), language="en")
-    # Découpage par taille fixe uniquement (pas de frontières naturelles pour en).
+    titles[149] = "第一卷 云涌"
+    arcs = split_arcs(_chapters(200, titles))
     assert [a.chapter_start for a in arcs] == [1, 81, 161]
 
 
@@ -68,9 +64,7 @@ def test_max_arc_size_enforced_with_natural_boundaries() -> None:
     Écart F : `MAX_ARC_SIZE=100` n'était pas appliqué aux arcs à frontières
     naturelles — un volume de 250 chapitres donnait un arc de 250.
     """
-    titles = [None] * 300
-    titles[249] = "第一卷 长卷"  # chapitre 250 ouvre un volume de 51 chapitres
-    arcs = split_arcs(_chapters(300, titles), default_size=80)
+    arcs = split_arcs(_chapters(300), default_size=80, volume_starts={250: "长卷"})
     for a in arcs:
         assert a.chapter_end - a.chapter_start + 1 <= 100, f"arc {a.index} trop long"
     # Couverture continue et disjointe de [1, 300].
@@ -82,9 +76,7 @@ def test_max_arc_size_enforced_with_natural_boundaries() -> None:
 
 def test_long_first_span_chunked() -> None:
     """Le premier span (avant toute frontière) est lui aussi borné à MAX_ARC_SIZE."""
-    titles = [None] * 260
-    titles[259] = "第一卷 貌似 tard"  # frontière au tout dernier chapitre : span 1-259
-    arcs = split_arcs(_chapters(260, titles), default_size=80)
+    arcs = split_arcs(_chapters(260), default_size=80, volume_starts={260: "貌似 tard"})
     for a in arcs:
         assert a.chapter_end - a.chapter_start + 1 <= 100
 
@@ -104,10 +96,16 @@ def test_split_arcs_names_only_from_volume_boundaries() -> None:
     """Une tranche découpée artificiellement n'est pas nommée d'après un titre de
     chapitre ordinaire (trompeur dans le bloc ARC et les résumés)."""
     titles = [f"Chapitre {i} — passage" for i in range(1, 301)]
-    titles[249] = "第一卷 长卷"  # frontière naturelle au chapitre 250
-    arcs = split_arcs(_chapters(300, titles), default_size=80)
+    arcs = split_arcs(_chapters(300, titles), default_size=80, volume_starts={250: "长卷"})
     by_start = {a.chapter_start: a for a in arcs}
-    assert by_start[250].name == "第一卷 长卷"
+    assert by_start[250].name == "长卷"
     for a in arcs:
         if a.name is not None:
-            assert "卷" in (a.name or ""), f"arc {a.index} nommé hors frontière naturelle"
+            assert a.name == "长卷", f"arc {a.index} nommé hors frontière naturelle"
+
+
+def test_first_arc_named_from_opening_volume() -> None:
+    # L'arc 1 est nommé lui aussi quand l'œuvre s'ouvre sur un volume.
+    arcs = split_arcs(_chapters(60), volume_starts={1: "开端"})
+    assert arcs[0].chapter_start == 1
+    assert arcs[0].name == "开端"

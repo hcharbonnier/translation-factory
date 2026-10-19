@@ -53,6 +53,13 @@ def build_ir(
         attach_author_notes(chapter, notes)
         chapters.append(chapter)
 
+    # Frontières naturelles d'arc : ouvertures de volume vues par le parser
+    # (couche `volume_rules`), jamais devinées sur les titres.
+    volume_starts: dict[int, str | None] = {
+        raw.index: (raw.volume_title or None)
+        for raw in parsed.chapters
+        if raw.volume_title is not None
+    }
     chapters.sort(key=lambda c: c.index)
     work = Work(
         id=work_id,
@@ -62,7 +69,7 @@ def build_ir(
         target_language=target_language,
         source_file=source_file,
         chapters=chapters,
-        arcs=arcs_mod.split_arcs(chapters, language=language),
+        arcs=arcs_mod.split_arcs(chapters, volume_starts=volume_starts),
     )
     return work
 

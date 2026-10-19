@@ -27,7 +27,9 @@ from factory.ingestion.chapter_rules import (
     compile_chapter_regex,
     extract_candidates,
     heading_number,
+    is_volume_name,
     line_shape,
+    title_start_ok,
     validate_chapter_rule,
 )
 
@@ -279,3 +281,59 @@ def test_uncovered_candidates_in_preview() -> None:
     result = validate_chapter_rule(r"^Chapitre ([0-9]+) - (.*)$", text)
     assert result.ok is True
     assert result.uncovered == ("ANNEXE",)
+
+
+def test_title_start_ok_guards() -> None:
+    # Garde générique : ponctuation de continuation de phrase interdite en tête
+    # de titre ; ouvrantes, points de suite (TOC) et séparateurs tolérés.
+    assert title_start_ok("起点")
+    assert title_start_ok("\u300c\u30bf\u30a4\u30c8\u30eb\u300d")
+    assert title_start_ok("......1")
+    assert title_start_ok(" : suite")  # séparateur consommé avant la sonde
+    assert title_start_ok("\uff1a\u5f52\u6765")  # « ：归来 » (règle sans séparateur)
+    assert not title_start_ok("\uff0c\u201c\u5f02\u68a6\u201d\u3002")
+    assert not title_start_ok("\u3002\u4ed6\u9192\u4e86\u3002")
+
+
+def test_is_volume_name_rejects_notes() -> None:
+    # Un nom de volume est un intitulé, pas une note de fin de volume ou une annonce.
+    assert is_volume_name("天元篇")
+    assert is_volume_name("Origines")
+    assert not is_volume_name("")  # marqueur sans titre
+    assert not is_volume_name("终")  # note de fin (trop court)
+    assert not is_volume_name("预告：")  # annonce (ponctuation de phrase)
+    assert not is_volume_name("无尽延伸的迷宫！")  # note (ponctuation de phrase)
+
+
+def test_cited_title_lines_are_skipped_by_validation() -> None:
+    # « 第三章，"异梦"。 » est une phrase citant un titre : la règle ne doit pas
+    # la compter (sinon doublon du numéro 3).
+    text = "\n".join(
+        [
+            "第一章 起点",
+            "corps un, suffisamment long pour le seuil.",
+            "第三章，\u201c异梦\u201d。",
+            "corps deux, suffisamment long pour le seuil.",
+            "第二章 离开",
+            "corps trois, suffisamment long pour le seuil.",
+        ]
+    )
+    result = validate_chapter_rule(r"^第([一二三]+)章\s*(.*)$", text)
+    assert result.ok is True
+    assert result.match_count == 2
+
+
+def test_separator_led_titles_count_in_validation() -> None:
+    # « 第一章：归来 » : le séparateur est consommé avant la sonde — une règle
+    # sans classe de séparateurs ne perd pas ces chapitres (trous fataux sinon).
+    text = "\n".join(
+        [
+            "第一章：归来",
+            "corps un, suffisamment long pour le seuil.",
+            "第二章：离别",
+            "corps deux, suffisamment long pour le seuil.",
+        ]
+    )
+    result = validate_chapter_rule(r"^第([一二三]+)章(.*)$", text)
+    assert result.ok is True
+    assert result.match_count == 2

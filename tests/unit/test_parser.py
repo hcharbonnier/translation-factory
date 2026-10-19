@@ -548,3 +548,150 @@ def test_order_by_toc_handles_sections_and_basename_fallback() -> None:
     ordered = _order_by_toc(book, [two, one])
 
     assert [item.get_name() for item in ordered] == ["Text/chap_0001.xhtml", "Text/chap_0002.xhtml"]
+
+
+def test_volume_headers_are_not_chapters() -> None:
+    # Les en-têtes 第N卷 sont des frontières d'arc (couche volume), jamais des
+    # chapitres numérotés — ils entreraient en collision avec 第1章…第N章.
+    raw = "\n".join(
+        [
+            "内容简介：",
+            "第一卷 天元篇",
+            "第一章 起点",
+            "正文一。",
+            "第一回合，分别输入，一倍标准灵能！",
+            "第三章，\u201c异梦\u201d。",
+            "正文二。",
+            "第二章 离开",
+            "正文三。",
+            "第二卷 飞星篇",
+            "第三章 归来",
+            "正文四。",
+        ]
+    )
+    parsed = parse_text(raw)
+    assert [c.index for c in parsed.chapters] == [1, 2, 3]
+    assert parsed.chapters[0].volume_title == "天元篇"
+    assert parsed.chapters[1].volume_title is None
+    assert parsed.chapters[2].volume_title == "飞星篇"
+    # Non-perte : aucune ligne n'est supprimée (marqueurs et phrases citées inclus).
+    kept = "\n".join(c.text for c in parsed.chapters)
+    for fragment in ("内容简介：", "第一卷 天元篇", "第一回合", "异梦", "正文四。"):
+        assert fragment in kept
+
+
+def test_round_lines_are_not_titles() -> None:
+    # 回合 = manche/round : « 第N回合 » n'est jamais un titre de chapitre.
+    raw = "\n".join(
+        [
+            "第一章 启程",
+            "正文。",
+            "第一回合，分别输入！",
+            "第二回合，两倍输入！",
+            "正文。",
+            "第二章 结束",
+            "正文。",
+        ]
+    )
+    parsed = parse_text(raw)
+    assert [c.index for c in parsed.chapters] == [1, 2]
+
+
+def test_cited_title_line_is_not_a_title() -> None:
+    # « 第三章，"异梦"。 » est une phrase citant un titre, pas un titre.
+    raw = "\n".join(
+        ["第一章 起点", "正文。", "第三章，\u201c异梦\u201d。", "正文。", "第二章 离开", "正文。"]
+    )
+    parsed = parse_text(raw)
+    assert [c.index for c in parsed.chapters] == [1, 2]
+
+
+def test_volume_only_work_falls_back_to_volume_numbering() -> None:
+    # Œuvre numérotée par volumes seuls : les volumes deviennent chapitres
+    # (repli de dernier recours), sinon tout le texte retomberait en un chapitre.
+    raw = "\n".join(["第一卷 天元篇", "正文一。", "第二卷 飞星篇", "正文二。"])
+    parsed = parse_text(raw)
+    assert parsed.fallback == "volume-headings"
+    assert [c.index for c in parsed.chapters] == [1, 2]
+    assert parsed.chapters[0].title == "天元篇"
+    assert parsed.chapters[1].text == "正文二。"
+
+
+def test_ja_volume_headers_are_not_chapters() -> None:
+    raw = "\n".join(["第一巻 風起", "第一章 はじまり", "本文。", "第二章 つづき", "本文。"])
+    parsed = parse_text(raw, language="ja")
+    assert [c.index for c in parsed.chapters] == [1, 2]
+    assert parsed.chapters[0].volume_title == "風起"
+
+
+def test_fr_volume_headers_are_not_chapters() -> None:
+    raw = "\n".join(
+        [
+            "Partie 1 - Origines",
+            "Chapitre 1 - Le départ",
+            "Texte A.",
+            "Partie 2 - Tempêtes",
+            "Chapitre 2 - La suite",
+            "Texte B.",
+        ]
+    )
+    parsed = parse_text(raw, language="fr")
+    assert [c.index for c in parsed.chapters] == [1, 2]
+    assert parsed.chapters[0].volume_title == "Origines"
+    assert parsed.chapters[1].volume_title == "Tempêtes"
+
+
+def test_volume_note_never_names_an_arc() -> None:
+    # Une annonce ou une note de fin de volume (预告/终) n'ouvre rien : elle est
+    # suivie de corps (« 第四卷预告： ») ou son nom n'est pas un intitulé (« 终 »).
+    raw = "\n".join(
+        [
+            "第一章 起点",
+            "正文。",
+            "",
+            "第四卷预告：",
+            "预告正文，相当长的一行说明。",
+            "",
+            "第二章 离开",
+            "正文。",
+            "",
+            "第一卷终",
+            "",
+            "第三章 归来",
+            "正文。",
+        ]
+    )
+    parsed = parse_text(raw)
+    assert [c.index for c in parsed.chapters] == [1, 2, 3]
+    # « 第四卷预告： » suivi de corps : le marqueur n'ouvre pas le chapitre 2.
+    assert parsed.chapters[1].volume_title is None
+    # « 第一卷终 » adjacent au titre : frontière, mais nom de note écarté.
+    assert parsed.chapters[2].volume_title == ""
+
+
+def test_latin_body_sentence_is_not_a_volume_marker() -> None:
+    # « Part 2 of him wanted to leave. » en fin de chapitre : phrase de corps,
+    # pas un en-tête de volume (ponctuation de fin de phrase).
+    raw = "\n".join(
+        [
+            "Chapitre 1 - Le d\u00e9part",
+            "Texte A.",
+            "",
+            "Part 2 of him wanted to leave.",
+            "",
+            "Chapitre 2 - La suite",
+            "Texte B.",
+        ]
+    )
+    parsed = parse_text(raw, language="fr")
+    assert [c.index for c in parsed.chapters] == [1, 2]
+    assert parsed.chapters[1].volume_title is None
+
+
+def test_separator_led_titles_match_without_rule_separators() -> None:
+    # Une règle --chapter-regex sans classe de séparateurs ne perd pas
+    # « 第N章：titre » (sinon trous fataux).
+    raw = "\n".join(["第一章：归来", "正文。", "第二章：离别", "正文。"])
+    parsed = parse_text(raw, chapter_regex=r"^第([一二三]+)章(.*)$")
+    assert [c.index for c in parsed.chapters] == [1, 2]
+    assert parsed.chapters[0].title == "：归来"

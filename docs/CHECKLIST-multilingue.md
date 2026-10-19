@@ -54,7 +54,7 @@ gardent la même sémantique).
 - [x] `parser.py` : `_CHAPTER_TITLE_RE` par profil (zh inchangé ; en `Chapter N` ; fr `Chapitre N` ; générique) + `number_parser` — 16/10
 - [x] `cleaner.py` : profils de nettoyage par langue (zh inchangé ; vides/génériques — URLs — pour les autres) — 16/10
 - [x] `segmenter.py` : `_SYSTEM_RE` / `_POEM_HINT_RE` par profil ; défaut narration (détecteur de dialogue déjà générique — confirmé) — 16/10
-- [x] `arcs.py` : `_VOLUME_RE` par profil (`get_profile(language).volume_pattern`) ; défaut = découpage par taille fixe — 16/10
+- [x] `arcs.py` : `_VOLUME_RE` par profil (`get_profile(language).volume_pattern`) ; défaut = découpage par taille fixe — 16/10. Évolué le 19/10 : les frontières naturelles viennent de la couche `volume_rules` du profil (marqueurs vus par le parser → `volume_starts`), plus de devination sur les titres — 19/10
 - [x] Câblage `ingestion/pipeline.py::ingest_file` : signature `(session, path, work_id, source_lang, target_lang)` ; détection si `source_lang` absent ; langue propagée à parse/clean/segment/arcs ; `target_language` stocké sur l'œuvre — 16/10
 - [x] Tests : les tests zh existants passent + nouveaux tests en/fr (`test_parser.py` : `Chapter N`/`Chapitre N` + détection auto ; `test_normalizer.py` : space_aware en/zh + détection en/fr/cyrillique ; `test_arcs.py` : pas de frontière volume hors zh) — 16/10
 - [x] Nouveau `tests/unit/test_languages.py` : détection par script (zh-s, zh-t, en, fr, cyrillique, vide), repli `get_profile`, profils zh-s/fr/en — 16/10
