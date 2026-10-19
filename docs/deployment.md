@@ -125,3 +125,10 @@ server {
   base en retard sur le code est mise à niveau, jamais source de 500. `ensure_schema`
   (create_all) n'est prévu que pour le dev SQLite ; après une mise à jour du code,
   redémarrer les services (`docker compose up -d --build`) suffit.
+- **Variables `FACTORY_*`** : `docker-compose.yml` transmet **explicitement** chaque
+  réglage aux conteneurs (`FACTORY_LLM_BASE_URL`/`_API_KEY`/`_TIMEOUT`,
+  `FACTORY_LLM_MAX_CONCURRENCY`, `FACTORY_BUDGET_USD`, `FACTORY_BATCH`,
+  `FACTORY_ARC_CONCURRENCY`). Le fichier `.env` de l'hôte n'est **pas** injecté tel quel :
+  toute nouvelle variable `FACTORY_*` doit être ajoutée au bloc `environment` des
+  services, sinon les conteneurs tournent avec la valeur par défaut (cas de
+  `FACTORY_LLM_MAX_CONCURRENCY`, ignoré avant W6 — plafond de concurrence LLM).

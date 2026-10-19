@@ -68,10 +68,24 @@ class JobManager:
         self._tasks: dict[int, asyncio.Task[None]] = {}
         self._models: Any = None
         self._gateway_factory: GatewayFactory | None = gateway_factory
+        # Plafond LLM **partagé** par toutes les passerelles du processus
+        # (`FACTORY_LLM_MAX_CONCURRENCY`, 0 = illimité) : un sémaphore dérivé par
+        # passerelle laisserait chaque job doubler le plafond (parité avec le
+        # `llm_limiter` partagé du worker Temporal).
+        self._llm_limiter: asyncio.Semaphore | None = (
+            asyncio.Semaphore(self._settings.llm_max_concurrency)
+            if self._settings.llm_max_concurrency > 0
+            else None
+        )
 
     @property
     def bus(self) -> EventBus:
         return self._bus
+
+    @property
+    def llm_limiter(self) -> asyncio.Semaphore | None:
+        """Sémaphore partagé du plafond LLM (None = illimité)."""
+        return self._llm_limiter
 
     @property
     def settings(self) -> Settings:
@@ -226,7 +240,11 @@ class JobManager:
         if self._models is None:
             self._models = load_models(self._settings.models_file)
         return build_gateway(
-            self._settings, self._models, self._session_factory, run_id=run_id
+            self._settings,
+            self._models,
+            self._session_factory,
+            run_id=run_id,
+            limiter=self._llm_limiter,
         )
 
     async def _run_local(self, job_id: int) -> None:

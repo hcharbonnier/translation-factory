@@ -51,6 +51,13 @@ services:
       FACTORY_LLM_BASE_URL: ${FACTORY_LLM_BASE_URL}
       FACTORY_LLM_API_KEY: ${FACTORY_LLM_API_KEY}
       FACTORY_LLM_TIMEOUT: ${FACTORY_LLM_TIMEOUT:-600}
+      # Plafond de requêtes concurrentes vers le backend LLM (0 = illimité).
+      # Transmis explicitement : sans cette ligne les conteneurs tournent avec le
+      # défaut (illimité) et ignorent le réglage du `.env` hôte.
+      FACTORY_LLM_MAX_CONCURRENCY: ${FACTORY_LLM_MAX_CONCURRENCY:-0}
+      FACTORY_BUDGET_USD: ${FACTORY_BUDGET_USD:-100}
+      FACTORY_BATCH: ${FACTORY_BATCH:-0}
+      FACTORY_ARC_CONCURRENCY: ${FACTORY_ARC_CONCURRENCY:-2}
     depends_on:
       - temporal
       - postgres
@@ -66,6 +73,13 @@ services:
       FACTORY_LLM_BASE_URL: ${FACTORY_LLM_BASE_URL}
       FACTORY_LLM_API_KEY: ${FACTORY_LLM_API_KEY}
       FACTORY_LLM_TIMEOUT: ${FACTORY_LLM_TIMEOUT:-600}
+      # Plafond de requêtes concurrentes vers le backend LLM (0 = illimité).
+      # Transmis explicitement : sans cette ligne les conteneurs tournent avec le
+      # défaut (illimité) et ignorent le réglage du `.env` hôte.
+      FACTORY_LLM_MAX_CONCURRENCY: ${FACTORY_LLM_MAX_CONCURRENCY:-0}
+      FACTORY_BUDGET_USD: ${FACTORY_BUDGET_USD:-100}
+      FACTORY_BATCH: ${FACTORY_BATCH:-0}
+      FACTORY_ARC_CONCURRENCY: ${FACTORY_ARC_CONCURRENCY:-2}
     depends_on:
       - postgres
     volumes:
@@ -80,6 +94,13 @@ services:
       FACTORY_LLM_BASE_URL: ${FACTORY_LLM_BASE_URL}
       FACTORY_LLM_API_KEY: ${FACTORY_LLM_API_KEY}
       FACTORY_LLM_TIMEOUT: ${FACTORY_LLM_TIMEOUT:-600}
+      # Plafond de requêtes concurrentes vers le backend LLM (0 = illimité).
+      # Transmis explicitement : sans cette ligne les conteneurs tournent avec le
+      # défaut (illimité) et ignorent le réglage du `.env` hôte.
+      FACTORY_LLM_MAX_CONCURRENCY: ${FACTORY_LLM_MAX_CONCURRENCY:-0}
+      FACTORY_BUDGET_USD: ${FACTORY_BUDGET_USD:-100}
+      FACTORY_BATCH: ${FACTORY_BATCH:-0}
+      FACTORY_ARC_CONCURRENCY: ${FACTORY_ARC_CONCURRENCY:-2}
     # Exposé uniquement pour le dev : en production, derrière le reverse proxy
     # (TLS, rate limiting) — voir docs/deployment.md.
     ports:

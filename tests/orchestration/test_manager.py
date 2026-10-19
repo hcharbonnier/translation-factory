@@ -287,6 +287,30 @@ async def test_temporal_pause_resume_stop_signals(engine) -> None:
             await task
 
 
+async def test_llm_limiter_shared_across_gateways(engine) -> None:
+    """Plafond LLM : un sémaphore **partagé**, jamais dérivé par passerelle.
+
+    Sans partage, chaque job doublait le plafond (`FACTORY_LLM_MAX_CONCURRENCY`).
+    """
+    from factory.config import get_settings
+
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    settings = get_settings().model_copy(update={"llm_max_concurrency": 2})
+    manager = JobManager(session_factory, settings=settings, poll_interval=0.05)
+    first = manager.gateway("prepass-w1")
+    second = manager.gateway("translate-w1")
+    assert first.limiter is not None
+    assert first.limiter is second.limiter
+    assert manager.llm_limiter is first.limiter
+
+    unlimited = JobManager(
+        session_factory,
+        settings=get_settings().model_copy(update={"llm_max_concurrency": 0}),
+        poll_interval=0.05,
+    )
+    assert unlimited.gateway("prepass-w1").limiter is None, "0 = illimité"
+
+
 async def test_progress_persisted_and_emitted(engine) -> None:
     """Progression d'une étape : persistée sur le job + diffusée en SSE (W6)."""
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
