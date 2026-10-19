@@ -66,8 +66,9 @@ async def run_prepass(
     """Pré-passe complète. `checkpoint` (D-W3) : pause coopérative entre unités
     (chaque chapitre du map, puis chaque phase) — jamais en plein milieu d'une unité.
     `progress` (W6) : progression `{phase, current, total, message}` **par phase** :
-    chaque type de requête repart à zéro, palier par chapitre sur le map et par
-    appel de pliage sur les résumés, une unité par phase simple.
+    chaque type de requête repart à zéro, palier par chapitre sur le map, par
+    appel de pliage sur les résumés, par appel de validation sur la réduction,
+    une unité par phase simple.
     """
 
     async def _tick() -> None:
@@ -164,17 +165,26 @@ async def run_prepass(
     )
 
     # 3. Reduce : résolution d'entités, fréquences, 1re apparition.
+    # Segments « validation des variantes » / « validation des types » émis par
+    # `resolve_entities` : un palier par appel LLM, remise à zéro par type de
+    # requête (comme le map et les résumés).
     await _tick()
-    await _report("réduction", 0, 1, "résolution d'entités")
     entities = await reduce_mod.resolve_entities(
-        gateway, session, work, extractions, prompt_version=prompt_version, model=analyst_model
+        gateway,
+        session,
+        work,
+        extractions,
+        prompt_version=prompt_version,
+        model=analyst_model,
+        progress=progress,
     )
+    await _report("réduction", 0, 1, "persistance des entités et faits")
     await reduce_mod.persist_entities(session, work, entities)
     await reduce_mod.persist_facts(session, work, extractions, entities)
     await reduce_mod.persist_address_rules(session, work, extractions, entities)
     await reduce_mod.persist_relations(session, work, extractions, entities)
     await reduce_mod.persist_risks(session, work, extractions)
-    await _report("réduction", 1, 1)
+    await _report("réduction", 1, 1, "persistance des entités et faits")
 
     # 4. Nomenclature : décisions par ordre de fréquence (règles déterministes).
     await _tick()

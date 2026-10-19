@@ -19,7 +19,9 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -42,6 +44,19 @@ from factory.models.prepass import AliasResolution, ChapterExtraction, TypeResol
 # Bornes de coût de la validation de variantes (le reste reste non fusionné).
 _MIN_VARIANT_LEN = 2
 _MAX_VARIANT_VALIDATIONS = 100
+
+# Palier de progression de la réduction : événement `{phase, current, total, message}`.
+ReduceProgressFn = Callable[[dict[str, Any]], Awaitable[None]]
+
+
+async def _reduce_report(
+    progress: ReduceProgressFn | None, current: int, total: int, message: str
+) -> None:
+    """Segment de progression de la réduction : repart à zéro par type de requête."""
+    if progress is not None:
+        await progress(
+            {"phase": "réduction", "current": current, "total": total, "message": message}
+        )
 
 
 @dataclass
@@ -214,6 +229,7 @@ async def resolve_variants(
     *,
     prompt_version: str,
     model: str,
+    progress: ReduceProgressFn | None = None,
 ) -> VariantVerdicts:
     """Fusion par contenance validée par LLM (rôle `analyst`).
 
@@ -229,7 +245,8 @@ async def resolve_variants(
     candidates = variant_candidates(groups)
     if len(candidates) > _MAX_VARIANT_VALIDATIONS:
         candidates = candidates[:_MAX_VARIANT_VALIDATIONS]
-    for short, long in candidates:
+    await _reduce_report(progress, 0, len(candidates), "validation des variantes")
+    for done, (short, long) in enumerate(candidates, start=1):
         key = idempotency_key("reduce-alias", work.id, f"{short}->{long}", prompt_version, model)
         decision, _call = await gateway.complete(
             session=session,
@@ -240,6 +257,7 @@ async def resolve_variants(
             prompt_version=prompt_version,
             temperature=0.0,
         )
+        await _reduce_report(progress, done, len(candidates), f"variante {short} ⊂ {long}")
         if decision.same_entity:
             if short not in verdicts.merges:
                 verdicts.merges[short] = long
@@ -291,13 +309,23 @@ async def resolve_entities(
     *,
     prompt_version: str,
     model: str,
+    progress: ReduceProgressFn | None = None,
 ) -> list[ResolvedEntity]:
     mentions = _collect_mentions(extractions)
     groups = group_by_form(mentions)
     verdicts = await resolve_variants(
-        gateway, session, work, groups, prompt_version=prompt_version, model=model
+        gateway,
+        session,
+        work,
+        groups,
+        prompt_version=prompt_version,
+        model=model,
+        progress=progress,
     )
     groups = merge_groups(groups, verdicts.merges, verdicts.rejected)
+    ambiguous = sum(1 for group in groups.values() if len({m.type for m in group}) > 1)
+    await _reduce_report(progress, 0, ambiguous, "validation des types")
+    type_done = 0
     resolved: list[ResolvedEntity] = []
     for _key, group in groups.items():
         types = {m.type for m in group}
@@ -311,6 +339,8 @@ async def resolve_entities(
         same_entity, etype = await _validate_type(
             gateway, session, work, canonical, group, prompt_version, model
         )
+        type_done += 1
+        await _reduce_report(progress, type_done, ambiguous, f"type : {canonical}")
         if same_entity:
             resolved.append(_resolved_from_group(group, etype))
         else:

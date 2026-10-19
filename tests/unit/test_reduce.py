@@ -474,3 +474,82 @@ async def test_persist_entities_prunes_removed_entities(
     assert all(a.alias_form == "林黛玉" for a in aliases)
     facts = (await session.execute(select(CharacterFact))).scalars().all()
     assert facts == [], "les faits de l'entité élaguée partent avec elle"
+
+
+async def test_resolve_progress_segments_by_request_type(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """W6 : palier par appel LLM ; chaque type de requête repart à zéro.
+
+    Deux requêtes de natures différentes : validation des variantes (paires de
+    formes) puis validation des types (groupes ambigus) — deux segments
+    `{phase: "réduction"}` avec leurs propres totaux.
+    """
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        if "ambigu" in system:
+            return '{"type": "character", "reason": "personnage"}'
+        assert "contenance" in system or "m\u00eame entit\u00e9" in system
+        return '{"same_entity": true}'
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    work = Work(id="w1", title="T")
+    await persist.save_work(session, work)
+    extractions = {
+        1: _ext(
+            [
+                _char("Han"),
+                ExtractedEntity(form="Han Solo", type=EntityType.CHARACTER, role="protagonist"),
+                _char("X"),
+            ]
+        ),
+        2: _ext([ExtractedEntity(form="X", type=EntityType.PLACE, role="mention")]),
+    }
+    events: list[dict] = []
+
+    async def collect(event: dict) -> None:
+        events.append(dict(event))
+
+    await reduce_mod.resolve_entities(
+        gateway,
+        session,
+        work,
+        extractions,
+        prompt_version="v1",
+        model="m",
+        progress=collect,
+    )
+    assert [(e["current"], e["total"]) for e in events] == [(0, 1), (1, 1), (0, 1), (1, 1)]
+    assert all(e["phase"] == "réduction" for e in events)
+    assert events[0]["message"] == "validation des variantes"
+    assert events[1]["message"] == "variante han ⊂ hansolo", "formes compactées"
+    assert events[2]["message"] == "validation des types"
+
+
+async def test_resolve_progress_zero_segments_without_calls(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Sans variante ni conflit : les segments annoncés restent à zéro appel."""
+    gateway = build_stub_gateway(session, never_called(), tmp_path)
+    work = Work(id="w1", title="T")
+    await persist.save_work(session, work)
+    extractions = {1: _ext([_char("林黛玉")])}
+    events: list[dict] = []
+
+    async def collect(event: dict) -> None:
+        events.append(dict(event))
+
+    await reduce_mod.resolve_entities(
+        gateway,
+        session,
+        work,
+        extractions,
+        prompt_version="v1",
+        model="m",
+        progress=collect,
+    )
+    assert [(e["current"], e["total"], e["message"]) for e in events] == [
+        (0, 0, "validation des variantes"),
+        (0, 0, "validation des types"),
+    ]

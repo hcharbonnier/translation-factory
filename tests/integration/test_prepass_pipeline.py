@@ -274,7 +274,16 @@ async def test_prepass_progress_per_phase(file_engine, tmp_path: Path) -> None:
         phase_events = [e for e in events if e["phase"] == phase]
         assert phase_events, f"phase absente de la progression : {phase}"
         assert phase_events[0]["current"] == 0, f"{phase} doit repartir à zéro"
-        assert all(e["total"] == phase_events[0]["total"] for e in phase_events), phase
+        # Segments par type de requête : total constant, paliers de 0 à total.
+        segments: list[list[dict]] = []
+        for e in phase_events:
+            if e["current"] == 0 or not segments:
+                segments.append([])
+            segments[-1].append(e)
+        for seg in segments:
+            total = seg[0]["total"]
+            assert all(e["total"] == total for e in seg), phase
+            assert [e["current"] for e in seg] == list(range(total + 1)), phase
 
     map_events = [e for e in events if e["phase"] == "map"]
     assert map_events[0]["total"] == 2, "échelle du map : chapitres de l'œuvre"
@@ -285,7 +294,12 @@ async def test_prepass_progress_per_phase(file_engine, tmp_path: Path) -> None:
     assert total_folds >= 2, "au moins un pliage d'arc + un pliage d'œuvre"
     assert [e["current"] for e in fold_events] == list(range(total_folds + 1))
 
-    for phase in ("réduction", "nomenclature", "guide de style", "revue", "gel"):
+    # Réduction : au moins le segment de persistance ; les segments « variantes »
+    # et « types » s'ajoutent dès qu'il y a des validations.
+    reduce_events = [e for e in events if e["phase"] == "réduction"]
+    assert any(e["message"] == "persistance des entités et faits" for e in reduce_events)
+
+    for phase in ("nomenclature", "guide de style", "revue", "gel"):
         simple = [e for e in events if e["phase"] == phase]
         assert [e["current"] for e in simple] == [0, 1], phase
         assert simple[0]["total"] == 1
