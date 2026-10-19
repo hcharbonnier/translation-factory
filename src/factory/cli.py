@@ -20,6 +20,8 @@ from factory.db.orm import LlmCall, Segment
 from factory.db.orm import Work as WorkRow
 from factory.evaluation import bench as bench_mod
 from factory.ingestion import pipeline
+from factory.ingestion.encoding import decode_text
+from factory.ingestion.suggest import suggest_chapter_rule
 from factory.llm.factory import build_gateway
 from factory.llm.gateway import LlmGateway
 from factory.llm.roles import load_models
@@ -51,17 +53,66 @@ def ingest(
         str | None,
         typer.Option(help="Langue cible (BCP-47 ; défaut : default_target_language de la config)"),
     ] = None,
+    chapter_regex: Annotated[
+        str | None,
+        typer.Option(help="Règle de titres de chapitre (regex, groupes numéro/titre)"),
+    ] = None,
 ) -> None:
     """Ingeste une œuvre (M0) : parser, normalisation, nettoyage, segmentation, arcs."""
 
     target_lang = target_lang or get_settings().default_target_language
 
     async def run(session: AsyncSession) -> None:
-        work, rep = await pipeline.ingest_file(session, path, work_id, source_lang, target_lang)
+        work, rep = await pipeline.ingest_file(
+            session, path, work_id, source_lang, target_lang, chapter_regex
+        )
         typer.echo(rep.summary())
         typer.echo(f"ingéré : {work.id} ({work.title})")
 
     asyncio.run(_with_db(run))
+
+
+@app.command()
+def suggest_chapter_regex(
+    path: Annotated[Path, typer.Argument(exists=True, help="Fichier .txt à analyser")],
+) -> None:
+    """Propose une règle de titres de chapitre (regex) via un petit LLM rapide (E8).
+
+    L'appel est tracé (`llm_calls`) et la règle est VALIDÉE de façon
+    déterministe (titres matchés, numéros contigus, découpage réparti) avant
+    d'être affichée : la réutiliser telle quelle avec `ingest --chapter-regex`.
+    L'ingestion elle-même reste sans appel LLM.
+    """
+
+    async def run() -> None:
+        settings = get_settings()
+        engine = make_engine(settings)
+        await ensure_schema(engine)
+        sessions = make_session_factory(engine)
+        try:
+            models = load_models(settings.models_file)
+            gateway = build_gateway(settings, models, sessions, run_id="suggest-chapter-regex")
+            text = decode_text(path.read_bytes()).text
+            async with session_scope(sessions) as session:
+                outcome = await suggest_chapter_rule(
+                    session,
+                    gateway,
+                    text=text,
+                    prompts_dir=settings.prompts_dir,
+                    prompt_version=settings.prompts_version,
+                )
+            for example in outcome.examples:
+                typer.echo(f"  titre : {example}")
+            if outcome.valid and outcome.pattern is not None:
+                typer.echo(f"règle retenue ({outcome.match_count} titres) :")
+                typer.echo(f"  --chapter-regex \"{outcome.pattern}\"")
+            else:
+                typer.echo(f"règle rejetée : {outcome.reason}")
+                raise typer.Exit(code=1)
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
 
 
 @app.command()

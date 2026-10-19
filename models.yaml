@@ -76,3 +76,8 @@ roles:
     thinking: true
     reasoning_effort: xhigh
     effort_ladder: [low, mid, xhigh]    # Qwen3 : jamais de « high » (peut être refusé)
+  chapter_suggester:
+    model: gemma-4-26b-a4b-it          # petit modèle rapide : proposer une regex de
+#    fallback: lfm2.5-24b-a2b           # titres (E8, hors ingestion — jamais de
+    thinking: false                    # segmentation par LLM, la règle est revalidée
+    max_token: 512                     # déterministiquement avant usage)

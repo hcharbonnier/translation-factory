@@ -41,10 +41,47 @@ def test_truncated_warning() -> None:
     assert not rep.fatal
 
 
-def test_empty_warning() -> None:
+def test_empty_work_is_fatal() -> None:
+    # Plan ingestion TXT (D-T4) : une œuvre sans texte est un échec explicite,
+    # jamais un succès à zéros silencieux.
     rep = build_report("w001", [Chapter(index=1, char_count=0, segments=[])])
     assert rep.empty == [1]
-    assert not rep.fatal
+    assert rep.empty_work
+    assert rep.fatal
+
+
+def test_no_chapter_work_is_fatal() -> None:
+    rep = build_report("w001", [])
+    assert rep.empty_work
+    assert rep.fatal
+
+
+def test_raise_on_fatal_empty_work() -> None:
+    rep = build_report("w001", [])
+    with pytest.raises(IngestionError) as excinfo:
+        raise_on_fatal(rep)
+    assert "aucun texte extrait" in str(excinfo.value)
+
+
+def test_provenance_fields() -> None:
+    rep = build_report(
+        "w001",
+        _chapters(1, 2),
+        encoding="gb18030",
+        fallback="heuristic-headings",
+        renumbered=True,
+        chapter_regex=r"^Chapitre ([0-9]+)",
+        warnings=["avertissement"],
+    )
+    assert rep.encoding == "gb18030"
+    assert rep.fallback == "heuristic-headings"
+    assert rep.renumbered is True
+    assert rep.chapter_regex == r"^Chapitre ([0-9]+)"
+    assert rep.warnings == ["avertissement"]
+    summary = rep.summary()
+    assert "encodage : gb18030" in summary
+    assert "heuristic-headings" in summary
+    assert "AVERTISSEMENT" in summary
 
 
 def test_raise_on_fatal_hole() -> None:

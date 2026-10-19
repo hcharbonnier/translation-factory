@@ -58,16 +58,16 @@ _CN_DIGITS: dict[str, int] = {
 }
 _CN_UNITS: dict[str, int] = {"十": 10, "百": 100, "千": 1000}
 
-# Titres de chapitre chinois : 第N章/节/回/卷 (numéros arabes ou chinois).
-# Groupe 1 = numéro, groupe 2 = titre optionnel.
+# Titres de chapitre chinois : 第N章/节/回/卷 (numéros arabes — y compris
+# pleine largeur ０-９ — ou chinois). Groupe 1 = numéro, groupe 2 = titre optionnel.
 _ZH_CHAPTER_RE = re.compile(
-    r"^\s*第\s*([0-9一二三四五六七八九十百千零两〇]+)\s*[章节回卷]\s*(.*?)\s*$"
+    r"^\s*第\s*([0-9０-９一二三四五六七八九十百千零两〇]+)\s*[章节回卷]\s*(.*?)\s*$"
 )
 
 # Titres de chapitre japonais : 第N話/章/回 (numéros arabes ou kanji, web-novels
 # type Syosetu/Kakuyomu). Même convention de groupes que le pattern chinois.
 _JA_CHAPTER_RE = re.compile(
-    r"^\s*第\s*([0-9一二三四五六七八九十百千零两〇]+)\s*[話章回]\s*(.*?)\s*$"
+    r"^\s*第\s*([0-9０-９一二三四五六七八九十百千零两〇]+)\s*[話章回]\s*(.*?)\s*$"
 )
 
 # Nettoyage : pubs / filigranes / notes d'auteur de web-novels chinois.
@@ -147,9 +147,29 @@ _EN_PSEUDONYMS: tuple[str, ...] = (
 # Repli neutre (profils sans liste) : jetons ASCII stricts.
 _GENERIC_PSEUDONYMS: tuple[str, ...] = tuple(f"N{i:02d}" for i in range(1, 23))
 
-# Titres de chapitre latins (repli générique) : numéro arabe + titre optionnel.
+# Titres de chapitre latins (profils fr/en) : mot-clé (sensible à la casse pour
+# le mot, insensible via groupe inline), numéro arabe — y compris pleine
+# largeur — ou romain MAJUSCULE (borné par \b pour éviter « Chapter MIXED »),
+# titre optionnel. Décorations (#, *, …) et séparateurs tolérés.
 _LATIN_CHAPTER_RES: tuple[re.Pattern[str], ...] = (
-    re.compile(r"^\s*(?:Chapter|Chapitre|Capítulo)\s+([0-9]+)\s*[.:—–-]?\s*(.*?)\s*$", re.IGNORECASE),
+    re.compile(
+        r"^\s*(?:[\#*>~=_-]\s*)*"
+        r"(?i:Chapter|Chapitre|Cap[ií]tolo|Cap[ií]tulo|Kapitel)"
+        r"\s+([0-9０-９]+|[IVXLCDM]+)\b\s*[.:—–\-]?\s*(.*?)\s*$"
+    ),
+)
+
+# Titres non numérotés connus par profil (front_rules) : reconnus par
+# l'heuristique de repli du parser comme titres de chapitre à index séquentiel.
+_ZH_FRONT_RE = re.compile(r"^\s*(序章|楔子|前言|引子|尾声|终章|番外|后记|终卷)\s*(.*?)\s*$")
+_JA_FRONT_RE = re.compile(
+    r"^\s*(プロローグ|エピローグ|序章|終章|楔子|あとがき|おわりに)\s*(.*?)\s*$"
+)
+_FR_FRONT_RE = re.compile(
+    r"^\s*(?i:Prologue|Épilogue|Epilogue|Avant-propos|Postface|Intermède)\s*(.*?)\s*$"
+)
+_EN_FRONT_RE = re.compile(
+    r"^\s*(?i:Prologue|Epilogue|Foreword|Afterword|Interlude)\s*(.*?)\s*$"
 )
 
 
@@ -176,9 +196,65 @@ def chinese_to_int(value: str) -> int | None:
     return total + current
 
 
-def _arabic_to_int(value: str) -> int | None:
+_ROMAN_VALUES: dict[str, int] = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000}
+
+
+def _to_roman(number: int) -> str:
+    table = (
+        (1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"),
+        (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I"),
+    )
+    out: list[str] = []
+    for value, numeral in table:
+        while number >= value:
+            out.append(numeral)
+            number -= value
+    return "".join(out)
+
+
+def roman_to_int(value: str) -> int | None:
+    """Numéro romain canonique (majuscules) → entier ; None sinon.
+
+    La forme doit être canonique (``MIX`` = 1009 accepté, ``VX`` ou ``IIII``
+    refusés) : une simple somme de valeurs accepterait n'importe quel
+    assemblage de lettres I/V/X/L/C/D/M.
+    """
+    token = value.strip().upper()
+    if not token or any(ch not in _ROMAN_VALUES for ch in token):
+        return None
+    total = 0
+    previous = 0
+    for ch in reversed(token):
+        current = _ROMAN_VALUES[ch]
+        if current < previous:
+            total -= current
+        else:
+            total += current
+            previous = current
+    if total <= 0:
+        return None
+    return total if _to_roman(total) == token else None
+
+
+def _latin_to_int(value: str) -> int | None:
+    """Numéro arabe (y compris pleine largeur) ou romain majuscule → entier."""
     value = value.strip()
-    return int(value) if value.isdigit() else None
+    if not value:
+        return None
+    if value.isdigit():
+        return int(value)
+    return roman_to_int(value)
+
+
+def parse_chapter_number(value: str) -> int | None:
+    """Numéro de chapitre quel que soit le script : arabe, romain, chinois/kanji.
+
+    Utilisé par la règle de titre fournie par l'utilisateur (``--chapter-regex``)
+    et par l'heuristique de repli, qui ne savent pas de quel profil relève le
+    numéro capturé.
+    """
+    latin = _latin_to_int(value)
+    return latin if latin is not None else chinese_to_int(value)
 
 
 def convert_fullwidth(text: str) -> str:
@@ -284,6 +360,9 @@ class LanguageProfile:
     is_cjk: bool = False  # opencc / pleine largeur / ponctuation CJK
     space_aware: bool = False  # True = langue espacée (préserver les espaces)
     chapter_rules: tuple[ChapterRule, ...] = ()
+    # Titres non numérotés connus (prologue, épilogue, postface…) : consommés
+    # par l'heuristique de repli du parser, qui leur assigne un index séquentiel.
+    front_rules: tuple[re.Pattern[str], ...] = ()
     cleaner: CleanerRules | None = None
     segment_rules: SegmentRules | None = None
     volume_pattern: re.Pattern[str] | None = None
@@ -311,6 +390,7 @@ def _make_zh_profile(code: str, name: str) -> LanguageProfile:
         is_cjk=True,
         space_aware=False,
         chapter_rules=(ChapterRule(_ZH_CHAPTER_RE, chinese_to_int),),
+        front_rules=(_ZH_FRONT_RE,),
         cleaner=CleanerRules(
             ad_line=_ZH_AD_LINE_RE, watermark=_ZH_WATERMARK_RE, author_note=_ZH_AUTHOR_NOTE_RE
         ),
@@ -339,6 +419,7 @@ REGISTRY: dict[str, LanguageProfile] = {
         is_cjk=True,
         space_aware=False,
         chapter_rules=(ChapterRule(_JA_CHAPTER_RE, chinese_to_int),),
+        front_rules=(_JA_FRONT_RE,),
         cleaner=None,
         segment_rules=None,
         volume_pattern=None,
@@ -357,8 +438,9 @@ REGISTRY: dict[str, LanguageProfile] = {
         is_cjk=False,
         space_aware=True,
         chapter_rules=tuple(
-            ChapterRule(p, _arabic_to_int) for p in _LATIN_CHAPTER_RES
+            ChapterRule(p, _latin_to_int) for p in _LATIN_CHAPTER_RES
         ),
+        front_rules=(_FR_FRONT_RE,),
         cleaner=None,
         segment_rules=SegmentRules(),
         volume_pattern=None,
@@ -376,8 +458,9 @@ REGISTRY: dict[str, LanguageProfile] = {
         is_cjk=False,
         space_aware=True,
         chapter_rules=tuple(
-            ChapterRule(p, _arabic_to_int) for p in _LATIN_CHAPTER_RES
+            ChapterRule(p, _latin_to_int) for p in _LATIN_CHAPTER_RES
         ),
+        front_rules=(_EN_FRONT_RE,),
         cleaner=None,
         segment_rules=SegmentRules(),
         volume_pattern=None,
@@ -393,8 +476,13 @@ REGISTRY: dict[str, LanguageProfile] = {
         name="autre",
         is_cjk=False,
         space_aware=True,
+        # Filet de sécurité uniquement : le parser teste pour ce profil le
+        # détecteur agnostique de script (heuristique, toute langue) EN PREMIER,
+        # et ces patterns latins seulement en repli (EPUB « Chapter N » classés
+        # other, texte latin non détecté). Aucun mot-clé non-latin ici : un
+        # titre « Глава 1 » / « الفصل 12 » est couvert par l'heuristique.
         chapter_rules=tuple(
-            ChapterRule(p, _arabic_to_int) for p in _LATIN_CHAPTER_RES
+            ChapterRule(p, _latin_to_int) for p in _LATIN_CHAPTER_RES
         ),
         cleaner=None,
         segment_rules=SegmentRules(),

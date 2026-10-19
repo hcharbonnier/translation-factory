@@ -398,6 +398,11 @@ export interface IngestionReport {
   empty: number[];
   fatal: boolean;
   summary: string;
+  encoding: string | null;
+  fallback: string | null;
+  renumbered: boolean;
+  chapter_regex: string | null;
+  warnings: string[];
 }
 
 export interface IngestResult {
@@ -405,6 +410,15 @@ export interface IngestResult {
   title: string;
   chapters: number;
   report: IngestionReport;
+}
+
+export interface ChapterRuleSuggestion {
+  pattern: string | null;
+  examples: string[];
+  valid: boolean;
+  reason: string | null;
+  match_count: number;
+  encoding: string | null;
 }
 
 // ------------------------------------------------------------------ W6 : budget

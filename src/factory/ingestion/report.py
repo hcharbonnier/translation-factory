@@ -1,8 +1,12 @@
 """Rapport d'anomalies d'ingestion.
 
 Le pipeline s'ARRÊTE sur un trou de numérotation (ou un doublon) : traduire avec un
-chapitre manquant produirait une œuvre incohérente. Les autres anomalies sont des
-warnings.
+chapitre manquant produirait une œuvre incohérente. Il s'arrête aussi sur une œuvre
+VIDE (0 chapitre ou 0 caractère) : un succès à zéros masquerait un échec de décodage
+ou de découpage (plan ingestion TXT, D-T4). Les autres anomalies sont des warnings.
+
+Le rapport porte aussi le diagnostic de provenance : encodage retenu, mode de
+découpage de repli éventuel, renumérotation, règle de titres fournie, avertissements.
 """
 
 from __future__ import annotations
@@ -22,16 +26,29 @@ class IngestionReport:
     duplicates: list[int] = field(default_factory=list)
     truncated: list[int] = field(default_factory=list)
     empty: list[int] = field(default_factory=list)
+    # Diagnostic / provenance (plan ingestion TXT) : None sur rapport reconstruit
+    # depuis l'IR persistée (endpoint GET), où ces informations ne sont pas stockées.
+    encoding: str | None = None
+    fallback: str | None = None
+    renumbered: bool = False
+    chapter_regex: str | None = None
+    warnings: list[str] = field(default_factory=list)
+
+    @property
+    def empty_work(self) -> bool:
+        return self.chapter_count == 0 or self.total_chars == 0
 
     @property
     def fatal(self) -> bool:
-        return bool(self.holes or self.duplicates)
+        return bool(self.holes or self.duplicates) or self.empty_work
 
     def summary(self) -> str:
         lines = [
             f"œuvre {self.work_id}: {self.chapter_count} chapitres, "
             f"{self.segment_count} segments, {self.total_chars} caractères"
         ]
+        if self.empty_work:
+            lines.append("  AUCUN TEXTE EXTRAIT (fatal)")
         if self.holes:
             lines.append(f"  TROUS (fatal) : {self.holes}")
         if self.duplicates:
@@ -40,17 +57,36 @@ class IngestionReport:
             lines.append(f"  tronqués (< {TRUNCATED_THRESHOLD} car.) : {self.truncated}")
         if self.empty:
             lines.append(f"  vides : {self.empty}")
+        if self.encoding:
+            lines.append(f"  encodage : {self.encoding}")
+        if self.fallback:
+            lines.append(f"  découpage de repli : {self.fallback}")
+        if self.renumbered:
+            lines.append("  chapitres renumérotés séquentiellement")
+        if self.chapter_regex:
+            lines.append(f"  règle de titres fournie : {self.chapter_regex}")
+        for warning in self.warnings:
+            lines.append(f"  AVERTISSEMENT : {warning}")
         return "\n".join(lines)
 
 
 class IngestionError(RuntimeError):
-    """Anomalie fatale d'ingestion (trou, doublon)."""
+    """Anomalie fatale d'ingestion (trou, doublon, œuvre vide)."""
 
 
 TRUNCATED_THRESHOLD = 50
 
 
-def build_report(work_id: str, chapters: list[Chapter]) -> IngestionReport:
+def build_report(
+    work_id: str,
+    chapters: list[Chapter],
+    *,
+    encoding: str | None = None,
+    fallback: str | None = None,
+    renumbered: bool = False,
+    chapter_regex: str | None = None,
+    warnings: list[str] | None = None,
+) -> IngestionReport:
     seen: dict[int, int] = {}
     for chapter in chapters:
         seen[chapter.index] = seen.get(chapter.index, 0) + 1
@@ -75,11 +111,24 @@ def build_report(work_id: str, chapters: list[Chapter]) -> IngestionReport:
         duplicates=duplicates,
         truncated=truncated,
         empty=empty,
+        encoding=encoding,
+        fallback=fallback,
+        renumbered=renumbered,
+        chapter_regex=chapter_regex,
+        warnings=list(warnings or ()),
     )
 
 
 def raise_on_fatal(report: IngestionReport) -> None:
-    if report.fatal:
+    if not report.fatal:
+        return
+    if report.empty_work:
         raise IngestionError(
-            f"ingestion de {report.work_id} interrompue : {report.summary()}"
+            f"ingestion de {report.work_id} interrompue : aucun texte extrait "
+            "(encodage indéchiffrable ou fichier vide après nettoyage — vérifier "
+            "l'encodage, ou fournir une règle de titres --chapter-regex)\n"
+            + report.summary()
         )
+    raise IngestionError(
+        f"ingestion de {report.work_id} interrompue : {report.summary()}"
+    )

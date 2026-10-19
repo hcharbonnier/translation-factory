@@ -19,10 +19,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from factory.db import persist
 from factory.db.orm import Work as WorkRow
 from factory.ingestion import report as report_mod
+from factory.ingestion.encoding import decode_text
 from factory.ingestion.pipeline import ingest_file
+from factory.ingestion.suggest import suggest_chapter_rule
+from factory.llm.gateway import LlmError
 from factory.web import audit
 from factory.web.deps import AuthContext, get_auth, get_session, require_csrf, require_role
 from factory.web.schemas import (
+    ChapterRuleSuggestionOut,
     IngestionReportOut,
     IngestResultOut,
     Role,
@@ -52,6 +56,11 @@ def report_out(rep: report_mod.IngestionReport, title: str | None = None) -> Ing
         empty=list(rep.empty),
         fatal=rep.fatal,
         summary=rep.summary(),
+        encoding=rep.encoding,
+        fallback=rep.fallback,
+        renumbered=rep.renumbered,
+        chapter_regex=rep.chapter_regex,
+        warnings=list(rep.warnings),
     )
 
 
@@ -69,8 +78,16 @@ async def ingest_work(
     source_lang: Annotated[str | None, Form()] = None,
     target_lang: Annotated[str | None, Form()] = None,
     work_id: Annotated[str | None, Form()] = None,
+    chapter_regex: Annotated[
+        str | None, Form(description="règle de titres de chapitre (regex, groupes numéro/titre)")
+    ] = None,
 ) -> IngestResultOut:
-    """Importe une œuvre depuis un fichier (dépôt de fichier de l'écran Import)."""
+    """Importe une œuvre depuis un fichier (dépôt de fichier de l'écran Import).
+
+    ``chapter_regex`` (échappatoire E3.5) : regex de titres fournie par
+    l'utilisateur — groupes ``(numéro, titre)`` — validée et compilée par le
+    parser ; elle remplace les patterns du profil et est reportée en provenance.
+    """
     settings = request.app.state.orchestrator.settings
     if work_id is not None and not WORK_ID_PATTERN.match(work_id):
         raise HTTPException(
@@ -107,6 +124,7 @@ async def ingest_work(
             work_id,
             source_lang or None,
             target_lang or None,
+            chapter_regex or None,
         )
         await session.commit()
     except report_mod.IngestionError as exc:
@@ -133,6 +151,83 @@ async def ingest_work(
         title=work.title,
         chapters=len(work.chapters),
         report=report_out(rep, title=work.title),
+    )
+
+
+@router.post(
+    "/works/ingest/suggest-chapter-regex",
+    response_model=ChapterRuleSuggestionOut,
+    dependencies=[Depends(require_csrf)],
+)
+async def suggest_chapter_regex_endpoint(
+    request: Request,
+    auth: EditorUser,
+    session: DbSession,
+    file: Annotated[UploadFile, File(description="fichier source TXT à analyser")],
+) -> ChapterRuleSuggestionOut:
+    """Assistant E8 : propose une règle de titres (regex) pour un TXT.
+
+    Un petit LLM (rôle ``chapter_suggester``) analyse un échantillon du fichier
+    et propose une regex de titres de chapitre ; la règle est **validée** de
+    façon déterministe sur le texte complet (titres matchés, numéros contigus,
+    découpage réparti) avant d'être retournée. À réutiliser dans le champ
+    « règle de titres » de l'import — l'ingestion elle-même reste sans appel LLM.
+    """
+    settings = request.app.state.orchestrator.settings
+    filename = Path(file.filename or "upload.txt").name
+    if Path(filename).suffix.lower() != ".txt":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="l'assistant de découpage est réservé aux fichiers TXT",
+        )
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="fichier vide")
+    if len(raw) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"fichier trop volumineux (max {MAX_UPLOAD_BYTES // (1024 * 1024)} Mo)",
+        )
+    try:
+        decoded = decode_text(raw)
+    except report_mod.IngestionError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+    gateway = request.app.state.orchestrator.gateway(f"suggest-{uuid.uuid4().hex[:12]}")
+    try:
+        outcome = await suggest_chapter_rule(
+            session,
+            gateway,
+            text=decoded.text,
+            prompts_dir=settings.prompts_dir,
+            prompt_version=settings.prompts_version,
+        )
+    except LlmError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"assistant de découpage indisponible : {exc}",
+        ) from exc
+    await session.commit()
+
+    audit.record(
+        session,
+        action="work.suggest_rule",
+        user_id=auth.user.id,
+        detail={
+            "filename": filename,
+            "valid": outcome.valid,
+            "match_count": outcome.match_count,
+            "encoding": decoded.encoding,
+        },
+    )
+    await session.commit()
+    return ChapterRuleSuggestionOut(
+        pattern=outcome.pattern,
+        examples=list(outcome.examples),
+        valid=outcome.valid,
+        reason=outcome.reason,
+        match_count=outcome.match_count,
+        encoding=decoded.encoding,
     )
 
 

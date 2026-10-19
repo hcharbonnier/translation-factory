@@ -1,6 +1,7 @@
 # Plan — Ingestion TXT robuste et multilingue (jamais « 0 chapitres »)
 
-**Date** : 19/10/2026 · **Statut** : plan à relire (aucune ligne de code écrite)
+**Date** : 19/10/2026 · **Statut** : **validé après revue finale du 19/10/2026**
+(aucune ligne de code écrite)
 **Problème** : une ingestion de fichier TXT aboutit à « 0 chapitres, 0 segments,
 0 caractères · chapters: 0 » sans erreur visible.
 **Rappel de portée** : le pipeline traduit de **toute langue vers toute langue**
@@ -82,10 +83,19 @@ Nouveau module `src/factory/ingestion/encoding.py` :
    épinglée) sur les premiers N Ko ; seuil de confiance, sinon suite.
 4. **Échelle de repli déterministe** (ordre fixe, indépendant de la locale) :
    `gb18030, big5, shift_jis, euc-jp, euc-kr, cp1251, koi8-r, windows-1256,
-   tis-620, cp1252, latin-1` — premier candidat qui décode **strictement** et
-   dont `languages.script_counts` ne révèle pas un texte incohérent (mojibake :
-   taux anormal de `�`, de paires CJK↔latin alternées).
-5. Dernier recours : UTF-8 `errors="replace"` **+ avertissement** au rapport.
+   tis-620, cp1252`. Deux régimes : les codecs multi-octets (gb18030…euc-kr)
+   sont validés par **décodage strict** (ils échouent réellement sur le mauvais
+   encodage) ; les codecs mono-octet (cp125x, koi8-r, tis-620) décodent
+   **toujours** — ils sont départagés par un **score de plausibilité** du texte
+   obtenu (`languages.script_counts`, taux de `�`, paires CJK↔latin alternées,
+   caractères de contrôle) et ne sont retenus qu'à défaut d'un candidat
+   multi-octet plausible. Jamais de candidat « total » (latin-1) dans la
+   course : il gagnerait toujours et masquerait le vrai encodage.
+5. **Gate de plausibilité terminal** : si aucun candidat n'est plausible, dernier
+   recours UTF-8 `errors="replace"` + avertissement au rapport ; si le texte
+   final reste incohérent (moins de ~20 % de lettres, plus de ~5 % de `�`,
+   caractères de contrôle en excès) → `IngestionError` explicite (« encodage
+   indéchiffrable ») plutôt qu'un chapitre de déchets (cohérent D-T4).
 
 `pipeline.ingest_file` (ligne 90) appelle `decode_text` ; l'encodage est propagé
 dans `IngestionReport` (champ `encoding: str`) et affiché dans `summary()` +
@@ -122,14 +132,18 @@ signale le renumérotage.
    `０-９` (classe des patterns zh/ja + `chinese_to_int`/`_arabic_to_int`
    normalisent via `convert_fullwidth`), chiffres romains (`parse_number`
    dédié), espaces insécables/pleine largeur autour du numéro.
-2. **Profils latinisés** (fr/en) : variantes courantes — `Chapter/Chapitre/
-   Capítulo/Kapitel/Capitolo/Глава N`, décorations (`#`, `*`), séparateurs
-   (`:`, `—`, `.`, `-`), numéros romains.
+2. **Profils latinisés** (fr/en) : variantes courantes en écriture latine —
+   `Chapter/Chapitre/Capítulo/Kapitel/Capitolo N`, décorations (`#`, `*`),
+   séparateurs (`:`, `—`, `.`, `-`), numéros romains. Pas de mots-clés
+   non-latins ici : une source cyrillique/arabe/… est classée `other` par la
+   détection de script et relève d'E3.3.
 3. **Profil `other` — détecteur agnostique de script** : plus de mots-clés
    latins ; un titre est une ligne courte dont la structure est
    `[numéro | token de numérotation] + intitulé`, validée par la monotonie des
    numéros sur le fichier (même heuristique qu'E2.2, utilisée comme règle
-   primaire). Couvre cyrillique, arabe, grec, thaï, hébreu… sans liste de mots.
+   primaire). Couvre sans liste de mots « Глава 1 Судьба » (ru),
+   « الفصل 12 » (ar), « Κεφάλαιο 3 » (el), « บทที่ 5 » (th)… car le numéro,
+   quel que soit le script, suffit à isoler la ligne.
 4. **Titres non numérotés connus par profil** (optionnel, en extension des
    `chapter_rules` : `front_rules` ex. 序章/楔子/番外/后记, Prologue/Épilogue,
    終章) : reconnus comme chapitres à index séquentiel (via E2.2), jamais comme
@@ -151,13 +165,18 @@ conservé). Si aucun titre : E2.3 les contient déjà. Vérification de non-pert
 
 ### E5 — Rapport : échec visible et diagnostic (C5, D-T4)
 
-- `report.build_report` : **fatal** si `chapter_count == 0` OU `total_chars == 0`
-  → `IngestionError` avec message actionnable (« aucun texte extrait — vérifier
-  l'encodage ou fournir --chapter-regex »), remontée en HTTP 422 par
-  `web/routers/ingest.py:112` (déjà câblé).
-- `IngestionReport` enrichi : `encoding: str`, `fallback: str | None`
-  (`"single-chapter" | "heuristic-headings" | "renumbered"`), affichés dans
-  `summary()` et `ImportPage.tsx`.
+- `report.build_report` **marque** l'œuvre vide (`chapter_count == 0` OU
+  `total_chars == 0`) comme fatale ; `raise_on_fatal` — déjà appelé par
+  `ingest_file` (`pipeline.py:109`) — lève `IngestionError` avec message
+  actionnable (« aucun texte extrait — vérifier l'encodage ou fournir
+  --chapter-regex »), remontée en HTTP 422 par `web/routers/ingest.py:112`
+  (déjà câblé). L'endpoint GET `/works/{id}/ingestion-report` reste **non
+  bloquant** : il renvoie `fatal: true` sans lever, les œuvres anciennes à
+  0 chapitre restent consultables.
+- `IngestionReport` enrichi : `encoding: str | None` (EPUB : `"utf-8 (epub)"`
+  ou None), `fallback: str | None` (`"single-chapter" | "heuristic-headings"`),
+  `renumbered: bool` (cohérent avec E2), affichés dans `summary()` et
+  `ImportPage.tsx`.
 - Webui : les compteurs à 0 ne s'affichent plus comme un succès normal (bandeau
   explicatif du repli utilisé).
 
@@ -168,7 +187,7 @@ ordre : **déterminisme + non-perte + multilingue**.
 
 | Test | Contenu |
 |---|---|
-| `tests/unit/test_encoding.py` | octets GB18030/Big5/Shift_JIS/EUC-KR/CP1251/UTF-16(BOM)/UTF-8(BOM)/UTF-8 → texte correct ; déterminisme (2 appels identiques) ; mojibake → avertissement |
+| `tests/unit/test_encoding.py` | octets GB18030/Big5/Shift_JIS/EUC-KR/CP1251/UTF-16(BOM)/UTF-8(BOM)/UTF-8 → texte correct ; déterminisme (2 appels identiques) ; dernier recours → avertissement ; octets indéchiffrables (aléatoires) → `IngestionError` |
 | `tests/unit/test_parser.py` (maj) | `test_parse_text_no_chapters` **change de contrat** : 1 chapitre de repli, texte conservé ; chiffres pleine largeur `第１章` ; préambule conservé ; `Глава 1` (ru) ; titre arabe ; romains `Chapter XII` ; heuristique « ligne isolée » ; renumérotation séquentielle sans trous |
 | `tests/unit/test_report.py` | œuvre vide → `IngestionError` ; champs `encoding`/`fallback` renseignés |
 | `tests/web/test_ingest.py` | upload GB18030 → `chapters > 0` ; upload sans marqueur → `chapters == 1` ; fichier d'octets aléatoires → 422 explicite |
@@ -181,7 +200,7 @@ ordre : **déterminisme + non-perte + multilingue**.
   replis, jamais 0) » + note de validation (nb tests, mypy/ruff).
 - Ce plan reste en `docs/plan-ingestion-txt.md` comme trace de décision.
 
-### E8 — Assistant LLM « proposant de règle » (optionnel, après E1–E7)
+### E8 — Assistant LLM « proposant de règle » (optionnel, **implémenté le 19/10**)
 
 Un petit modèle rapide (1B–9B, rôle configurable `chapter_suggester` dans
 `models.yaml`, appel distant via la passerelle existante — le projet n'héberge
@@ -210,6 +229,13 @@ ensuite par le parser, de façon purement déterministe.
   l'IR une sortie de modèle — contraire aux invariants 1 et 6. La règle écrite
   (regex) est révisable par un humain, réutilisable sur toute l'œuvre, et
   vérifiable mécaniquement.
+
+**Implémentation (19/10)** : `ingestion/suggest.py` (schéma `ChapterRuleSuggestion`,
+`validate_chapter_rule`, `suggest_chapter_rule`), prompt `prompts/v3/chapter_rule.md`,
+rôle `chapter_suggester` (models.yaml), CLI `suggest-chapter-regex`, endpoint
+`POST /api/works/ingest/suggest-chapter-regex` + bouton Import, 19 tests. La
+validation décide toujours : une règle rejetée ou une réponse non exploitable
+rend `valid=false` avec son motif, jamais une règle appliquée de force.
 
 ## 5. Fichiers touchés
 
@@ -246,9 +272,11 @@ verts.
   pas un titre) : mitigé par la monotonie des numéros et le repli ultime
   « chapitre unique » — un découpage douteux est préférable à 0, et le rapport
   signale `fallback` pour relecture humaine.
-- **Renumérotation vs détection de trous fataux** : les index synthétiques sont
-  toujours consécutifs (E2) ; les trous restent fatals uniquement sur numéros
-  **déclarés** cohérents (comportement actuel préservé).
+- **Renumérotation vs détection de trous fataux** : sur le chemin des patterns
+  de profil (numéros **déclarés**), trous et doublons restent fatals
+  (comportement actuel préservé) ; les chemins heuristiques (E2.2/2.3) indexent
+  séquentiellement et ne créent jamais de trous — le champ `renumbered` signale
+  la renumérotation pour relecture humaine.
 - **Stabilité des IDs** : `wNNN.cINDEX.pNNN` dépend de l'index de chapitre ; un
   changement de découpage modifie les IDs → ré-ingestion d'une œuvre existante
   reste le remplacement idempotent prévu (`persist.save_work`), mais ne pas

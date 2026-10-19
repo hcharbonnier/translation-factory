@@ -1,7 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { apiUpload, type IngestResult } from "../api";
+import { apiUpload, type ChapterRuleSuggestion, type IngestResult } from "../api";
 
 const INPUT = "mt-1 block w-full rounded border border-slate-300 px-2 py-1.5 text-sm";
 const BTN_PRIMARY =
@@ -23,6 +23,8 @@ export function ImportPage() {
   const [sourceLang, setSourceLang] = useState("");
   const [targetLang, setTargetLang] = useState("fr");
   const [workId, setWorkId] = useState("");
+  const [chapterRegex, setChapterRegex] = useState("");
+  const [suggestion, setSuggestion] = useState<ChapterRuleSuggestion | null>(null);
   const [result, setResult] = useState<IngestResult | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -41,6 +43,9 @@ export function ImportPage() {
       if (workId.trim()) {
         form.append("work_id", workId.trim());
       }
+      if (chapterRegex.trim()) {
+        form.append("chapter_regex", chapterRegex.trim());
+      }
       return apiUpload<IngestResult>("/works/ingest", form);
     },
     onSuccess: (data) => {
@@ -50,6 +55,34 @@ export function ImportPage() {
     onError: (err: unknown) => {
       setResult(null);
       setError(err instanceof Error ? err.message : "erreur");
+    },
+  });
+
+  // Assistant E8 : propose une règle de titres (regex) via un petit LLM, hors
+  // ingestion — la règle est validée côté serveur avant d'être retournée.
+  const suggestRule = useMutation({
+    mutationFn: () => {
+      const form = new FormData();
+      if (file) {
+        form.append("file", file);
+      }
+      return apiUpload<ChapterRuleSuggestion>("/works/ingest/suggest-chapter-regex", form);
+    },
+    onSuccess: (data) => {
+      setSuggestion(data);
+      if (data.valid && data.pattern) {
+        setChapterRegex(data.pattern);
+      }
+    },
+    onError: (err: unknown) => {
+      setSuggestion({
+        pattern: null,
+        examples: [],
+        valid: false,
+        reason: err instanceof Error ? err.message : "erreur",
+        match_count: 0,
+        encoding: null,
+      });
     },
   });
 
@@ -104,6 +137,50 @@ export function ImportPage() {
             placeholder="auto si vide"
           />
         </label>
+        <label className="mt-3 block text-sm">
+          Règle de titres de chapitre (optionnel)
+          <input
+            className={INPUT}
+            value={chapterRegex}
+            onChange={(e) => setChapterRegex(e.target.value)}
+            placeholder="regex, groupes (numéro, titre) — ex. ^Chapitre ([0-9]+) ?(.*)$"
+          />
+        </label>
+        <p className="mt-1 text-xs text-slate-500">
+          Sans règle, les titres du profil de langue sont détectés automatiquement, puis par
+          heuristique, puis en un chapitre unique — jamais 0 chapitre.
+        </p>
+        <button
+          type="button"
+          className="mt-2 rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100 disabled:opacity-40"
+          disabled={!file || suggestRule.isPending}
+          onClick={() => suggestRule.mutate()}
+        >
+          {suggestRule.isPending ? "Analyse en cours…" : "Proposer un découpage (assistant LLM)"}
+        </button>
+        {suggestion && (
+          <div
+            className={`mt-2 rounded px-3 py-2 text-xs ${
+              suggestion.valid ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800"
+            }`}
+          >
+            {suggestion.valid ? (
+              <>
+                Règle retenue ({suggestion.match_count} titres) — remplie dans le champ ci-dessus,
+                à vérifier avant l'import.
+                {suggestion.examples.length > 0 && (
+                  <ul className="mt-1 list-inside list-disc">
+                    {suggestion.examples.map((line) => (
+                      <li key={line}>{line}</li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            ) : (
+              <>Règle rejetée : {suggestion.reason}</>
+            )}
+          </div>
+        )}
         {error && (
           <p className="mt-3 rounded bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>
         )}
@@ -128,6 +205,25 @@ export function ImportPage() {
             <div className="rounded bg-slate-50 p-2">caractères : {rep.total_chars}</div>
             <div className="rounded bg-slate-50 p-2">tronqués : {rep.truncated.length}</div>
           </div>
+          {rep.encoding && (
+            <p className="mt-2 text-xs text-slate-500">
+              encodage : {rep.encoding}
+              {rep.fallback && ` · découpage de repli : ${rep.fallback}`}
+              {rep.renumbered && " · chapitres renumérotés"}
+              {rep.chapter_regex && ` · règle fournie : ${rep.chapter_regex}`}
+            </p>
+          )}
+          {rep.fallback && (
+            <p className="mt-2 rounded bg-amber-50 px-2 py-1 text-xs text-amber-800">
+              Découpage de repli ({rep.fallback}) : aucun titre de chapitre n'a été reconnu
+              automatiquement — vérifier le découpage avant de lancer la traduction.
+            </p>
+          )}
+          {rep.warnings.map((w) => (
+            <p key={w} className="mt-1 text-xs text-amber-700">
+              {w}
+            </p>
+          ))}
           {rep.holes.length > 0 && (
             <p className="mt-2 text-sm text-red-700">Trous de numérotation : {rep.holes.join(", ")}</p>
           )}

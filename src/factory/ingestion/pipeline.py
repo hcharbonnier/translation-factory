@@ -20,6 +20,7 @@ from factory.db import persist
 from factory.db.orm import Work as WorkRow
 from factory.ingestion import arcs as arcs_mod
 from factory.ingestion import cleaner, normalizer, report
+from factory.ingestion.encoding import decode_text
 from factory.ingestion.parser import ParsedWork, parse_epub, parse_text
 from factory.ingestion.segmenter import attach_author_notes, segment_chapter
 from factory.models.ir import Work
@@ -72,12 +73,17 @@ async def ingest_file(
     work_id: str | None = None,
     source_lang: str | None = None,
     target_lang: str | None = None,
+    chapter_regex: str | None = None,
 ) -> tuple[Work, report.IngestionReport]:
     """Ingestion complète d'un fichier TXT ou EPUB, avec persistance.
 
     ``source_lang`` / ``target_lang`` sont optionnels : la langue source vient du
     parser (détection par script pour le TXT, métadonnée EPUB vérifiée contre le
     script pour l'EPUB) si absente, la langue cible défaut à ``fr``.
+    ``chapter_regex`` (échappatoire E3.5) remplace les patterns de titres du
+    profil ; elle est reprise telle quelle dans le rapport (provenance).
+    Le TXT est décodé par ``decode_text`` (échelle déterministe multi-encodages) ;
+    l'encodage retenu est reporté dans le rapport d'ingestion.
     """
     path = Path(path)
     raw_bytes = path.read_bytes()
@@ -85,10 +91,16 @@ async def ingest_file(
     tgt = target_lang or "fr"
 
     if path.suffix.lower() == ".epub":
-        parsed = parse_epub(str(path), language=source_lang)
+        parsed = parse_epub(str(path), language=source_lang, chapter_regex=chapter_regex)
+        encoding = "utf-8 (epub)"
+        decode_warnings: list[str] = []
     else:
-        raw = raw_bytes.decode("utf-8", errors="replace")
-        parsed = parse_text(raw, title=path.stem, language=source_lang)
+        decoded = decode_text(raw_bytes)
+        parsed = parse_text(
+            decoded.text, title=path.stem, language=source_lang, chapter_regex=chapter_regex
+        )
+        encoding = decoded.encoding
+        decode_warnings = list(decoded.warnings)
     if source_lang is None:
         # La langue résolue par le parser fait foi (métadonnée EPUB + garde-fou,
         # détection par script pour le TXT) — pas de re-détection ici : sur le
@@ -105,7 +117,15 @@ async def ingest_file(
     work = build_ir(parsed, work_id, source_lang, source_file=str(path), target_language=tgt)
     work.source_sha256 = source_sha256
 
-    rep = report.build_report(work_id, work.chapters)
+    rep = report.build_report(
+        work_id,
+        work.chapters,
+        encoding=encoding,
+        fallback=parsed.fallback,
+        renumbered=parsed.renumbered,
+        chapter_regex=chapter_regex,
+        warnings=decode_warnings,
+    )
     report.raise_on_fatal(rep)
 
     await persist.save_work(session, work)

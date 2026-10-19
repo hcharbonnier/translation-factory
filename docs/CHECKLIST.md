@@ -33,6 +33,36 @@ Convention : `- [ ]` à faire · `- [x]` fait · `- [~]` en cours · `- [!]` blo
 - [x] `ingestion/arcs.py` : découpage 50–100 chapitres (frontières naturelles d'abord) — 15/10
 - [x] `ingestion/report.py` : rapport d'anomalies (doublons, trous, tronqué, fusionné) — 15/10
 - [x] Arrêt du pipeline sur un trou de numérotation (test) — 15/10
+- [x] **Plan ingestion TXT multilingue** (`docs/plan-ingestion-txt.md`) — 19/10 :
+      - `ingestion/encoding.py` : décodage déterministe (BOM → UTF-8 strict →
+        charset-normalizer (whitelist) + échelle de repli multi-octet strict /
+        mono-octet, score cohérence + famille de script + préférence fixe,
+        gate de plausibilité, `IngestionError` sur octets indéchifbrables) ;
+      - `parser.py` : replis **jamais 0 chapitre** (patterns de profil →
+        heuristique de titres agnostique du script → chapitre unique),
+        préambule conservé (préfixé au premier chapitre), `--chapter-regex`
+        (échappatoire, groupes numéro/titre) ;
+      - `languages.py` : chiffres pleine largeur/romains, patterns latins
+        élargis, `front_rules` (Prologue/序章…), `other` agnostique en primaire ;
+      - `report.py` : œuvre vide = fatal (pas de succès à zéros), diagnostic
+        `encoding`/`fallback`/`renumbered`/`warnings` affiché CLI + webui ;
+      - 24 tests (encoding round-trips multilingues, replis, préambule,
+        heuristique ru/ar/romains, webui upload GB18030/one-shot/déchets).
+      Note de validation : 710 tests verts (1 skip), mypy strict, ruff et build
+      webui (`tsc`) clean.
+- [x] **E8 — assistant LLM « proposant de règle »** (optionnel, hors ingestion) — 19/10 :
+      rôle `chapter_suggester` (models.yaml, `thinking: false`, `max_token: 512`),
+      prompt versionné `prompts/v3/chapter_rule.md`, `ingestion/suggest.py`
+      (sortie JSON structurée `pattern` + `examples` ; **validation
+      déterministe** de la règle — compilation bornée, ≥ 2 titres, numéros
+      contigus croissants, pas de match en corps de texte, découpage réparti —
+      avant acceptation ; réponse non exploitable ou règle rejetée = motif
+      consultable, jamais appliquée ; appel tracé `llm_calls`, cache par digest
+      du contexte) ; CLI `translate-factory suggest-chapter-regex FICHIER` ;
+      endpoint `POST /api/works/ingest/suggest-chapter-regex` + bouton
+      « proposer un découpage » (Import) qui préremplit `--chapter-regex`.
+      L'ingestion reste sans appel LLM (D-T5) : le modèle propose une règle, le
+      parser applique, la validation décide.
 - [x] **Critère** : 3 œuvres ingérées sans perte, tests d'alignement verts — 15/10 (test d'intégration : 3 œuvres, alignement segment↔source exact)
 
 ## M1 — Pré-passe et bible (100 chapitres)

@@ -348,6 +348,11 @@ class IngestionReportOut(BaseModel):
     empty: list[int] = []
     fatal: bool = False
     summary: str = ""
+    encoding: str | None = None
+    fallback: str | None = None
+    renumbered: bool = False
+    chapter_regex: str | None = None
+    warnings: list[str] = []
 
 
 class IngestResultOut(BaseModel):
@@ -355,6 +360,17 @@ class IngestResultOut(BaseModel):
     title: str
     chapters: int
     report: IngestionReportOut
+
+
+class ChapterRuleSuggestionOut(BaseModel):
+    """Proposition de règle de titres (assistant E8) — validée ou motif de rejet."""
+
+    pattern: str | None = None
+    examples: list[str] = []
+    valid: bool = False
+    reason: str | None = None
+    match_count: int = 0
+    encoding: str | None = None
 
 
 # ------------------------------------------------------- W6 : familles de bible

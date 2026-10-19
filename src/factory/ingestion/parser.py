@@ -1,8 +1,13 @@
 """Parser TXT / EPUB → texte brut structuré en chapitres (avant nettoyage).
 
 Le découpage en chapitres repose sur les patterns de titre de chapitre du profil de
-langue (``languages.ChapterRule``) : chinois ``第N章/节/回/卷`` (numéros arabes ou
-chinois), latins ``Chapter N`` / ``Chapitre N`` (numéros arabes). Pour l'EPUB, le
+langue (``languages.ChapterRule``) : chinois ``第N章/节/回/卷`` (numéros arabes —
+y compris pleine largeur — ou chinois), latins ``Chapter N`` / ``Chapitre N`` …
+(numéros arabes ou romains). Deux replis garantissent qu'un texte produise
+toujours au moins un chapitre (plan ingestion TXT) : l'heuristique de titres
+agnostique du script (``_heuristic_chapters`` : lignes isolées courtes, numéros
+monotones, titres connus type Prologue) puis le chapitre unique de repli. Le
+texte avant le premier titre (préambule) est conservé, jamais jeté. Pour l'EPUB, le
 conteneur (ZIP, OPF, métadonnées) est délégué à ``ebooklib`` ; les documents XHTML
 sont ordonnés par le spine (ordre de lecture canonique de l'EPUB), à défaut par le
 TOC, à défaut par le manifeste. Le document de navigation (nav/ncx) est exclu :
@@ -24,6 +29,7 @@ Calibre) sont fusionnés (``_merge_adjacent_split_chapters``) : le doublon fatal
 from __future__ import annotations
 
 import posixpath
+import re
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import unquote
@@ -41,11 +47,13 @@ from bs4.element import NavigableString
 
 from factory.ingestion.normalizer import detect_language
 from factory.languages import (
+    ChapterRule,
     LanguageProfile,
     chinese_to_int,  # noqa: F401  (re-export)
     detect_source_language,
     detect_zh_variant,
     get_profile,
+    parse_chapter_number,
     script_counts,
 )
 
@@ -66,24 +74,85 @@ class ParsedWork:
     # métadonnée EPUB + garde-fou, ou paramètre explicite). Le pipeline la
     # consomme telle quelle au lieu de re-détecter en aval.
     language: str | None = None
+    # Mode de découpage de repli éventuel (provenance / diagnostic) :
+    # "heuristic-headings" (titres heuristiques, index séquentiels) ou
+    # "single-chapter" (tout le texte dans un chapitre unique). None = patterns
+    # de titres du profil.
+    fallback: str | None = None
+    # Index de chapitre renumérotés séquentiellement (chemins de repli).
+    renumbered: bool = False
 
 
-def _match_chapter_title(line: str, profile: LanguageProfile) -> tuple[int, str | None] | None:
-    """Retourne (numéro, titre) si la ligne est un titre de chapitre du profil."""
-    for rule in profile.chapter_rules:
+_CHAPTER_REGEX_MAX_LEN = 200
+
+# Heuristique de titres (repli agnostique du script) : ligne courte isolée,
+# sans ponctuation de fin de phrase, suivie d'un bloc de prose.
+_MAX_HEADING_CHARS = 40
+_MIN_PROSE_BLOCK_CHARS = 60
+_SENTENCE_END_CHARS = frozenset(".!?。！？…；;:")
+_CLOSING_CHARS = frozenset("'\"”’」』）)]}>》")
+# Numéro de chapitre dans une ligne de titre : arabe (y compris pleine largeur)
+# ou romain majuscule d'au moins deux lettres (une seule lettre — I, V, X — est
+# trop ambiguë en tête de ligne). Les numéros chinois/kanji relèvent des
+# patterns de profil, pas de cette heuristique.
+_HEADING_NUM_RE = re.compile(r"\b([0-9０-９]+|[IVXLCDM]{2,8})\b")
+
+
+def compile_chapter_regex(pattern: str) -> re.Pattern[str]:
+    """Compile la règle de titres fournie par l'utilisateur (échappatoire E3.5).
+
+    Bornée en longueur, compilée et validée une fois (au moins un groupe :
+    groupe 1 = numéro, groupe 2 = titre optionnel). Jamais de texte source dans
+    la règle (invariant 1) : elle est stockée telle quelle en provenance.
+    """
+    if not pattern or len(pattern) > _CHAPTER_REGEX_MAX_LEN:
+        raise ValueError(
+            f"règle de titres invalide : longueur attendue entre 1 et {_CHAPTER_REGEX_MAX_LEN} caractères"
+        )
+    try:
+        compiled = re.compile(pattern)
+    except re.error as exc:
+        raise ValueError(f"règle de titres invalide : {exc}") from exc
+    if compiled.groups < 1:
+        raise ValueError("règle de titres invalide : au moins un groupe (numéro) est requis")
+    return compiled
+
+
+def _effective_rules(
+    profile: LanguageProfile, chapter_regex: str | None
+) -> tuple[ChapterRule, ...]:
+    if chapter_regex is None:
+        return profile.chapter_rules
+    return (ChapterRule(compile_chapter_regex(chapter_regex), parse_chapter_number),)
+
+
+def _match_chapter_title(line: str, rules: tuple[ChapterRule, ...]) -> tuple[int, str | None] | None:
+    """Retourne (numéro, titre) si la ligne est un titre de chapitre des règles."""
+    for rule in rules:
         match = rule.pattern.match(line)
         if not match:
             continue
         number = rule.parse_number(match.group(1))
         if number is None:
             continue
-        title = (match.group(2) or "").strip()
+        groups = match.groups()
+        title = ((groups[1] if len(groups) > 1 else "") or "").strip()
         return number, (title or None)
     return None
 
 
-def _split_lines_into_chapters(text: str, profile: LanguageProfile) -> list[RawChapter]:
+def _split_lines_into_chapters(
+    text: str, rules: tuple[ChapterRule, ...]
+) -> tuple[list[RawChapter], list[str]]:
+    """Découpe par titres de chapitre ; retourne (chapitres, préambule).
+
+    Le préambule (lignes avant le premier titre) est rendu à part : l'appelant
+    le conserve (préfixé au premier chapitre) au lieu de le jeter en silence
+    (E4). Un texte sans aucun titre ne produit aucun chapitre — les replis sont
+    la responsabilité de ``parse_text``.
+    """
     chapters: list[RawChapter] = []
+    preamble: list[str] = []
     current_index: int | None = None
     current_title: str | None = None
     current_lines: list[str] = []
@@ -101,36 +170,169 @@ def _split_lines_into_chapters(text: str, profile: LanguageProfile) -> list[RawC
         current_lines = []
 
     for line in text.split("\n"):
-        matched = _match_chapter_title(line, profile)
+        matched = _match_chapter_title(line, rules)
         if matched is not None:
             flush()
             current_index, current_title = matched
         elif current_index is not None:
             current_lines.append(line)
+        else:
+            preamble.append(line)
     flush()
-    return chapters
+    return chapters, preamble
 
 
-def parse_text(raw: str, title: str | None = None, language: str | None = None) -> ParsedWork:
-    """Découpe un texte brut en chapitres selon le profil de langue.
+def _prepend_preamble(chapter: RawChapter, preamble: list[str]) -> None:
+    """Préfixe le préambule au texte du premier chapitre (aucune perte, E4)."""
+    kept = [line for line in preamble if line.strip()]
+    if not kept:
+        return
+    parts = kept + ([chapter.text] if chapter.text else [])
+    chapter.text = "\n".join(parts).strip()
 
-    Si ``language`` est absent, il est détecté par script ; la langue résolue est
-    exposée sur ``ParsedWork.language``. Les numéros de chapitre doivent être
-    consécutifs ; les trous et doublons non adjacents sont détectés en aval par
-    ``report.build_report``, les fragments adjacents de même numéro (chapitre
-    scindé) sont fusionnés en amont.
+
+def _heading_number(line: str) -> int | None:
+    match = _HEADING_NUM_RE.search(line)
+    if match is None:
+        return None
+    return parse_chapter_number(match.group(1))
+
+
+def _is_heading_line(line: str, prev_blank: bool, next_nonblank: bool) -> bool:
+    stripped = line.strip()
+    if not stripped or len(stripped) > _MAX_HEADING_CHARS:
+        return False
+    if stripped[-1] in _SENTENCE_END_CHARS or stripped[-1] in _CLOSING_CHARS:
+        return False
+    return prev_blank and next_nonblank
+
+
+def _heuristic_chapters(
+    text: str, profile: LanguageProfile
+) -> tuple[list[RawChapter], bool] | None:
+    """Repli agnostique du script : titres = lignes courtes isolées (E2.2).
+
+    Deux modes :
+    - **numéroté / titres connus** : au moins un candidat porte un numéro (ou
+      matche un titre non numéroté du profil, ex. « Prologue ») ; les numéros
+      déclarés doivent être strictement croissants — sinon rejet, le repli
+      « chapitre unique » s'applique. Les chapitres sont indexés séquentiellement
+      (1..N), le numéro déclaré reste visible dans le titre.
+    - **non numéroté** : aucun candidat structuré ; lignes isolées courtes
+      (≥ 2) dont chaque bloc de prose suivant fait ≥ 60 caractères.
+
+    Retourne (chapitres, renuméroté) ou None si le découpage est rejeté.
+    """
+    lines = text.split("\n")
+    structured: list[tuple[int, int | None]] = []
+    generic: list[int] = []
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        prev_blank = i == 0 or not lines[i - 1].strip()
+        next_nonblank = i + 1 < len(lines) and bool(lines[i + 1].strip())
+        if not _is_heading_line(line, prev_blank, next_nonblank):
+            continue
+        number = _heading_number(stripped)
+        front = any(p.match(stripped) for p in profile.front_rules)
+        if number is not None or front:
+            structured.append((i, number))
+        else:
+            generic.append(i)
+
+    if structured:
+        numbers = [n for _, n in structured if n is not None]
+        if not all(b > a for a, b in zip(numbers, numbers[1:], strict=False)):
+            return None
+        chosen = structured
+    else:
+        if len(generic) < 2:
+            return None
+        bounds_check = generic + [len(lines)]
+        for k, start in enumerate(generic):
+            body = "\n".join(lines[start + 1 : bounds_check[k + 1]])
+            if len(body.strip()) < _MIN_PROSE_BLOCK_CHARS:
+                return None
+        chosen = [(i, None) for i in generic]
+
+    chapters: list[RawChapter] = []
+    bounds = [i for i, _ in chosen] + [len(lines)]
+    renumbered = False
+    for k, (line_index, declared) in enumerate(chosen):
+        body_lines = lines[bounds[k] + 1 : bounds[k + 1]]
+        if k == 0:
+            body_lines = lines[:bounds[0]] + body_lines
+        title = lines[line_index].strip()
+        chapters.append(
+            RawChapter(index=k + 1, title=title, text="\n".join(body_lines).strip())
+        )
+        if declared is not None and declared != k + 1:
+            renumbered = True
+    return chapters, renumbered
+
+
+def parse_text(
+    raw: str,
+    title: str | None = None,
+    language: str | None = None,
+    chapter_regex: str | None = None,
+) -> ParsedWork:
+    """Découpe un texte brut en chapitres — **jamais 0 chapitre** (E2).
+
+    Échelle de repli :
+    1. patterns de titres du profil (ou la règle ``chapter_regex`` fournie) ;
+    2. heuristique de titres agnostique du script → ``fallback="heuristic-headings"``
+       (index séquentiels, ``renumbered=True``) ;
+    3. chapitre unique de repli → ``fallback="single-chapter"`` : un one-shot
+       sans marqueur est une œuvre valide, pas une erreur.
+
+    Le texte avant le premier titre (préambule) est préfixé au premier chapitre
+    (E4) : aucune perte. Pour le profil ``other``, l'heuristique (2) est testée
+    AVANT les patterns latins (filet de sécurité) : le détecteur est agnostique
+    du script (« Глава 1 », « الفصل 12 »…), pas une liste de mots latins.
     """
     resolved = language if language is not None else detect_language(raw)
     profile = get_profile(resolved)
-    chapters = _merge_adjacent_split_chapters(_split_lines_into_chapters(raw, profile))
+    rules = _effective_rules(profile, chapter_regex)
+    heuristic_first = profile.code == "other" and chapter_regex is None
+
+    def from_rules() -> list[RawChapter]:
+        chapters, preamble = _split_lines_into_chapters(raw, rules)
+        chapters = _merge_adjacent_split_chapters(chapters)
+        if chapters and preamble:
+            _prepend_preamble(chapters[0], preamble)
+        return chapters
+
+    chapters: list[RawChapter] = []
+    fallback: str | None = None
+    renumbered = False
+
+    if not heuristic_first:
+        chapters = from_rules()
+    if not chapters:
+        heuristic = _heuristic_chapters(raw, profile)
+        if heuristic is not None:
+            chapters, renumbered = heuristic
+            fallback = "heuristic-headings"
+    if not chapters and heuristic_first:
+        chapters = from_rules()
+    if not chapters:
+        chapters = [RawChapter(index=1, title=title or "Sans titre", text=raw.strip())]
+        fallback = "single-chapter"
 
     work_title = title
     if work_title is None and chapters:
         work_title = chapters[0].title or "Sans titre"
-    return ParsedWork(title=work_title or "Sans titre", author=None, chapters=chapters, language=resolved)
+    return ParsedWork(
+        title=work_title or "Sans titre",
+        author=None,
+        chapters=chapters,
+        language=resolved,
+        fallback=fallback,
+        renumbered=renumbered,
+    )
 
 
-def parse_epub(path: str, language: str | None = None) -> ParsedWork:
+def parse_epub(path: str, language: str | None = None, chapter_regex: str | None = None) -> ParsedWork:
     """Parse un EPUB via ``ebooklib`` : documents XHTML ordonnés par le spine.
 
     Ordre des documents : spine (ordre de lecture canonique) > TOC > manifeste.
@@ -138,7 +340,8 @@ def parse_epub(path: str, language: str | None = None) -> ParsedWork:
     ``language`` explicite, la langue vient de la métadonnée ``DC:language`` vérifiée
     contre le script réel du texte (``_epub_language``). La langue résolue est
     exposée sur ``ParsedWork.language`` : le pipeline la consomme sans re-détecter.
-    Les fragments adjacents d'un chapitre scindé sont fusionnés.
+    Les fragments adjacents d'un chapitre scindé sont fusionnés. ``chapter_regex``
+    (échappatoire E3.5) remplace les patterns de titre du profil.
     """
     from ebooklib import ITEM_DOCUMENT, epub
 
@@ -168,10 +371,13 @@ def parse_epub(path: str, language: str | None = None) -> ParsedWork:
     if language is None:
         language = _epub_language(book, "\n".join(block_texts))
     profile = get_profile(language)
+    rules = _effective_rules(profile, chapter_regex)
 
     chapters: list[RawChapter] = []
     for text in block_texts:
-        chapters.extend(_split_lines_into_chapters(text, profile))
+        # Le préambule de chaque document (couverture, page de titre) est
+        # volontairement ignoré : artefacts de mise en page, pas du récit.
+        chapters.extend(_split_lines_into_chapters(text, rules)[0])
 
     return ParsedWork(
         title=work_title,

@@ -6,6 +6,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
 from factory.ingestion.parser import _html_to_tokens, _order_by_toc, chinese_to_int, parse_epub, parse_text
 
 
@@ -42,9 +44,14 @@ def test_parse_text_chinese_numbers() -> None:
     assert [c.index for c in parsed.chapters] == [123, 124]
 
 
-def test_parse_text_no_chapters() -> None:
-    parsed = parse_text("aucun chapitre ici")
-    assert parsed.chapters == []
+def test_parse_text_no_chapters_single_fallback() -> None:
+    # Sans aucun marqueur : repli « chapitre unique » (jamais 0 chapitre),
+    # texte conservé — un one-shot sans titre est une œuvre valide.
+    parsed = parse_text("aucun chapitre ici", title="monfichier")
+    assert parsed.fallback == "single-chapter"
+    assert [c.index for c in parsed.chapters] == [1]
+    assert parsed.chapters[0].title == "monfichier"
+    assert parsed.chapters[0].text == "aucun chapitre ici"
 
 
 def test_parse_text_preserves_order_with_gap() -> None:
@@ -108,6 +115,135 @@ def test_parse_text_merges_adjacent_duplicate_chapters() -> None:
     assert [c.index for c in parsed.chapters] == [1]
     assert parsed.chapters[0].title == "First"
     assert parsed.chapters[0].text == "Part one body.\nPart two body."
+
+
+# ---------------------------------------------------------------------------
+# Plan ingestion TXT : replis jamais-0, préambule conservé, multilingue.
+# ---------------------------------------------------------------------------
+
+
+def test_parse_text_fullwidth_digits() -> None:
+    # Chiffres pleine largeur (第１章) : reconnus comme les chiffres arabes.
+    parsed = parse_text("第１章 醒来\n他睁开眼睛。\n第２章 离开\n他走了。")
+    assert [c.index for c in parsed.chapters] == [1, 2]
+    assert parsed.chapters[0].title == "醒来"
+    assert parsed.fallback is None
+
+
+def test_parse_text_preserves_preamble() -> None:
+    # E4 : le texte avant le premier titre est préfixé au premier chapitre,
+    # jamais jeté en silence.
+    raw = "Avant-propos : comment tout a commencé.\n\n第一章 A\nbody1\n第二章 B\nbody2"
+    parsed = parse_text(raw, language="zh-s")
+    assert [c.index for c in parsed.chapters] == [1, 2]
+    assert parsed.chapters[0].text.startswith("Avant-propos : comment tout a commencé.")
+    assert "body1" in parsed.chapters[0].text
+
+
+def test_parse_text_heuristic_russian() -> None:
+    # E2.2 : « Глава N » (cyrillique) n'est couvert par aucun mot-clé de profil —
+    # l'heuristique agnostique de script (numéros monotones) découpe.
+    raw = (
+        "Глава 1 Начало\nОн проснулся рано утром и выглянул в окно.\n\n"
+        "Глава 2 Конец\nИ всё закончилось довольно быстро."
+    )
+    parsed = parse_text(raw)
+    assert parsed.language == "other"
+    assert parsed.fallback == "heuristic-headings"
+    assert [c.index for c in parsed.chapters] == [1, 2]
+    assert parsed.chapters[0].title == "Глава 1 Начало"
+    assert parsed.chapters[0].text == "Он проснулся рано утром и выглянул в окно."
+
+
+def test_parse_text_heuristic_arabic() -> None:
+    raw = (
+        "الفصل 1 البداية\nكان هناك رجل يعيش في مدينة صغيرة على البحر.\n\n"
+        "الفصل 2 النهاية\nوانتهت القصة كما بدأت، بهدوء."
+    )
+    parsed = parse_text(raw)
+    assert parsed.fallback == "heuristic-headings"
+    assert [c.index for c in parsed.chapters] == [1, 2]
+
+
+def test_parse_text_heuristic_unnumbered() -> None:
+    # Sans aucune numérotation : lignes isolées courtes ≥ 2, blocs de prose
+    # suffisants → chapitres à index séquentiels.
+    raw = (
+        "Première partie\nIl se passa bien des choses ce jour-là dans la ville, "
+        "et personne ne s'en aperçut vraiment sur le moment.\n\n"
+        "Seconde partie\nLe lendemain, tout avait changé d'aspect, et les rues "
+        "elles-mêmes semblaient autres."
+    )
+    parsed = parse_text(raw)
+    assert parsed.fallback == "heuristic-headings"
+    assert [c.index for c in parsed.chapters] == [1, 2]
+    assert parsed.chapters[0].title == "Première partie"
+
+
+def test_parse_text_heuristic_renumbers_declared() -> None:
+    # Numéros déclarés 3 et 5 (trous) : l'heuristique renumérote séquentiellement,
+    # les trous ne sont donc jamais fatals sur ce chemin.
+    raw = (
+        "Глава 3 Три\nДостаточно длинный текст третьей главы, чтобы блок прозы "
+        "соответствовал порогу длины.\n\n"
+        "Глава 5 Пять\nДостаточно длинный текст пятой главы, чтобы блок прозы "
+        "соответствовал порогу длины."
+    )
+    parsed = parse_text(raw)
+    assert parsed.fallback == "heuristic-headings"
+    assert parsed.renumbered is True
+    assert [c.index for c in parsed.chapters] == [1, 2]
+
+
+def test_parse_text_heuristic_rejects_non_monotonic() -> None:
+    # Numéros décroissants → heuristique rejetée → chapitre unique de repli.
+    raw = (
+        "Глава 5 Пять\nДостаточно длинный текст пятой главы, чтобы блок прозы "
+        "соответствовал порогу длины.\n\n"
+        "Глава 3 Три\nДостаточно длинный текст третьей главы, чтобы блок прозы "
+        "соответствовал порогу длины."
+    )
+    parsed = parse_text(raw)
+    assert parsed.fallback == "single-chapter"
+    assert [c.index for c in parsed.chapters] == [1]
+
+
+def test_parse_text_roman_numerals() -> None:
+    raw = "Chapter XII The Fall\nText A\nChapter XIII The Rise\nText B"
+    parsed = parse_text(raw, language="en")
+    assert [c.index for c in parsed.chapters] == [12, 13]
+    assert parsed.chapters[0].title == "The Fall"
+
+
+def test_parse_text_front_rules_unnumbered() -> None:
+    # Titres non numérotés connus du profil (Prologue/Épilogue) : reconnus par
+    # l'heuristique à index séquentiels, jamais comme trous fatals.
+    raw = (
+        "Prologue\nIn the beginning there was nothing but darkness and silence "
+        "everywhere around them.\n\n"
+        "Epilogue\nAnd so their story came to its quiet end, far from everything.\n"
+    )
+    parsed = parse_text(raw, language="en")
+    assert parsed.fallback == "heuristic-headings"
+    assert [c.index for c in parsed.chapters] == [1, 2]
+    assert parsed.chapters[0].title == "Prologue"
+
+
+def test_parse_text_chapter_regex_override() -> None:
+    raw = "Sezione 1 - Inizio\ntesto qui abbastanza lungo.\nSezione 2 - Fine\ntesto la lungo."
+    parsed = parse_text(raw, language="other", chapter_regex=r"^Sezione ([0-9]+) - (.*)$")
+    assert parsed.fallback is None
+    assert [c.index for c in parsed.chapters] == [1, 2]
+    assert parsed.chapters[0].title == "Inizio"
+
+
+def test_parse_text_chapter_regex_invalid() -> None:
+    with pytest.raises(ValueError):
+        parse_text("x", chapter_regex="(")
+    with pytest.raises(ValueError):
+        parse_text("x", chapter_regex="pas de groupe")
+    with pytest.raises(ValueError):
+        parse_text("x", chapter_regex="x" * 500)
 
 
 # ---------------------------------------------------------------------------

@@ -25,6 +25,7 @@ def default_models() -> ModelsConfig:
         "translator": RoleConfig(model="anthropic/claude-opus-4-1", fallback="openai/gpt-5"),
         "judge": RoleConfig(model="openai/gpt-5", fallback="anthropic/claude-sonnet-4-5"),
         "council": RoleConfig(model="anthropic/claude-opus-4-1", fallback="openai/gpt-5"),
+        "chapter_suggester": RoleConfig(model="anthropic/claude-sonnet-4-5"),
     }
     prices = {cfg.model: _STUB_PRICE for cfg in roles.values()}
     prices.update({cfg.fallback: _STUB_PRICE for cfg in roles.values() if cfg.fallback})

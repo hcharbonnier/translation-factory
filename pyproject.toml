@@ -25,6 +25,7 @@ dependencies = [
     "uvicorn[standard]>=0.54.0",
     "argon2-cffi>=25.1.0",
     "python-multipart>=0.0.32",
+    "charset-normalizer>=3.5.2",
 ]
 
 [project.scripts]
