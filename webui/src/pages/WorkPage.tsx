@@ -1,7 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { api, type Job, type JobProgress, type WorkArchive, type WorkDetail } from "../api";
+import {
+  api,
+  type Job,
+  type JobProgress,
+  type WorkArchive,
+  type WorkDetail,
+  type WorkPurge,
+} from "../api";
 import { useAuth } from "../auth";
 import { BudgetBadge, useWorkEvents } from "./DashboardPage";
 
@@ -158,6 +165,19 @@ export function WorkPage() {
     onError,
   });
 
+  // Suppression définitive (œuvre archivée uniquement) : purge complète en base.
+  const purge = useMutation({
+    mutationFn: () =>
+      api<WorkPurge>(`/works/${workId}/purge`, {
+        method: "DELETE",
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["works"] });
+      navigate("/");
+    },
+    onError,
+  });
+
   if (work.isLoading) {
     return <p className="text-slate-500">Chargement…</p>;
   }
@@ -239,6 +259,19 @@ export function WorkPage() {
     }
   }
 
+  function purgeWork() {
+    const warning = [
+      "Supprimer définitivement cette œuvre archivée ?",
+      "",
+      "- IRRÉVERSIBLE : IR, traductions, QA, bible, résumés et jobs supprimés",
+      "- conservés : journal d'audit et journal de coût (appels LLM)",
+      "- les fichiers (source archivée) restent sur le disque",
+    ].join("\n");
+    if (window.confirm(warning)) {
+      purge.mutate();
+    }
+  }
+
   return (
     <section>
       <div className="mb-1 flex flex-wrap items-center gap-3">
@@ -305,7 +338,12 @@ export function WorkPage() {
                 {showOptions ? "Masquer les options" : "Options avancées…"}
               </button>
               {archived ? (
-                <span className="text-xs text-slate-500">œuvre archivée</span>
+                <>
+                  <span className="text-xs text-slate-500">œuvre archivée</span>
+                  <button className={BTN_DANGER} onClick={purgeWork} disabled={purge.isPending}>
+                    {purge.isPending ? "Suppression…" : "Supprimer…"}
+                  </button>
+                </>
               ) : (
                 <button className={BTN_DANGER} onClick={archiveWork}>
                   Archiver…

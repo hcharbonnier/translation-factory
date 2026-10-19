@@ -355,13 +355,6 @@ class IngestionReportOut(BaseModel):
     warnings: list[str] = []
 
 
-class IngestResultOut(BaseModel):
-    work_id: str
-    title: str
-    chapters: int
-    report: IngestionReportOut
-
-
 class ChapterCutOut(BaseModel):
     """Coupure de l'aperçu (E8) : un titre matché et l'étendue du chapitre suivant."""
 
@@ -652,6 +645,15 @@ class WorkArchiveOut(BaseModel):
     active_jobs: int
     archive_dir: str | None = None
     consequences: list[str] = []
+
+
+class WorkPurgeOut(BaseModel):
+    """Suppression définitive d'une œuvre **archivée** — volumes supprimés par table."""
+
+    work_id: str
+    purged: bool
+    deleted: dict[str, int] = {}
+    kept: list[str] = []
 
 
 # -------------------------------------------------------------- W6 : système

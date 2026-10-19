@@ -9,7 +9,7 @@ la CLI et la webui passent par ces mêmes fonctions.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -101,13 +101,16 @@ def _filter_chapters(work: Any, wanted: set[int]) -> Any:
 
 
 async def run_ingest_stage(ctx: StageContext) -> dict[str, Any]:
-    """Ingestion d'un fichier source (params : `path`, `work_id`, `source_lang`, `target_lang`).
+    """Ingestion d'un fichier source (params : `path`, `work_id`, `source_lang`,
+    `target_lang`, `chapter_regex`).
 
     `path` facultatif : défaut sur le fichier source déjà enregistré de l'œuvre
-    (`works.source_file` — cas webui après un import par upload) ; les langues
-    sont reprises de l'œuvre sauf paramètres explicites. La re-ingestion
+    (`works.source_file` — cas webui après un import par upload) ; avec un
+    `path` explicite (nouvel import), les langues viennent des paramètres ou de
+    l'auto-détection, sinon de l'œuvre. La re-ingestion
     **remplace** l'IR (chapitres/segments recréés, traductions et QA des
-    segments supprimées).
+    segments supprimées). La progression est diffusée par `ingest_file`
+    (`parsing` → `building` → `saving` → `done`).
     """
     from factory.db.orm import Work as WorkRow
     from factory.ingestion import pipeline as ingest_pipeline
@@ -123,21 +126,36 @@ async def run_ingest_stage(ctx: StageContext) -> dict[str, Any]:
             )
         if not Path(path).is_file():
             raise ValueError(f"fichier source introuvable : {path}")
-        await _report(ctx, "ingestion", 0, 1, "analyse du fichier source")
+        if ctx.params.get("path"):
+            # Nouvel import : langues explicites, ou auto-détection (jamais la
+            # valeur provisoire de la fiche créée à la réception).
+            source_lang = ctx.params.get("source_lang") or None
+            target_lang = ctx.params.get("target_lang") or None
+        else:
+            # Re-ingestion : les langues enregistrées de l'œuvre font foi.
+            source_lang = work_row.source_language if work_row else None
+            target_lang = work_row.target_language if work_row else None
         work, report = await ingest_pipeline.ingest_file(
             session,
             Path(path),
             target_work_id,
-            ctx.params.get("source_lang") or (work_row.source_language if work_row else None),
-            ctx.params.get("target_lang") or (work_row.target_language if work_row else None),
+            source_lang,
+            target_lang,
+            ctx.params.get("chapter_regex") or None,
+            progress=ctx.progress,
         )
         await session.commit()
-        await _report(ctx, "ingestion", 1, 1, f"{len(work.chapters)} chapitre(s)")
+    # Le rapport complet (provenance : encodage, repli, règle fournie) est porté
+    # par `jobs.result` : l'endpoint GET reconstruit un rapport depuis l'IR et
+    # perd ces champs (voir `report.IngestionReport`).
+    report_payload: dict[str, Any] = dict(asdict(report))
+    report_payload.update(fatal=report.fatal, summary=report.summary(), title=work.title)
     return {
         "work_id": work.id,
         "title": work.title,
         "chapters": len(work.chapters),
         "summary": report.summary(),
+        "report": report_payload,
     }
 
 

@@ -162,14 +162,14 @@ async def test_arcs_created(db_session: AsyncSession, tmp_path: Path) -> None:
     assert arcs[0].chapter_end == 3
 
 
-def test_build_ir_wires_volume_boundaries() -> None:
+async def test_build_ir_wires_volume_boundaries() -> None:
     # L'ouverture de volume vue par le parser (volume_title) devient une
     # frontière d'arc nommée — jamais devinée sur les titres.
     from factory.ingestion.parser import ParsedWork, RawChapter
 
     raws = [RawChapter(index=i, title=f"第{i}章", text=f"正文{i}。") for i in range(1, 61)]
     raws[29].volume_title = "风起"
-    work = pipeline.build_ir(ParsedWork(title="t", author=None, chapters=raws), "wx", "zh-s")
+    work = await pipeline.build_ir(ParsedWork(title="t", author=None, chapters=raws), "wx", "zh-s")
     assert [(a.chapter_start, a.chapter_end, a.name) for a in work.arcs] == [
         (1, 29, None),
         (30, 60, "风起"),

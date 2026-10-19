@@ -1,9 +1,10 @@
 """Webui : import d'une œuvre (W6.1, rapport de parité §4.1).
 
-Upload multipart (TXT ou EPUB) → ingestion via le même pipeline que la CLI
-(`ingestion.pipeline.ingest_file`, étape `ingest` du registre) → rapport
-d'ingestion affiché immédiatement + fiche œuvre créée. L'ingestion est
-déterministe (aucun appel LLM) : exécution directe, pas de job.
+Upload multipart (TXT ou EPUB) → job `ingest` (orchestration, D-W3) : l'API
+répond 202 avec le job, la progression se lit sur `GET /api/works/{id}/jobs`
+(champ `progress`, flux SSE `/works/{id}/events`) et le rapport final sur
+`GET /api/works/{id}/ingestion-report`. L'ingestion reste déterministe (aucun
+appel LLM) ; seul son déroulement est asynchrone.
 """
 
 from __future__ import annotations
@@ -14,22 +15,25 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db import persist
 from factory.db.orm import Work as WorkRow
 from factory.ingestion import report as report_mod
+from factory.ingestion.chapter_rules import compile_chapter_regex
 from factory.ingestion.encoding import decode_text
-from factory.ingestion.pipeline import ingest_file
+from factory.ingestion.pipeline import next_work_id
 from factory.ingestion.suggest import suggest_chapter_rule
 from factory.llm.gateway import LlmError
+from factory.orchestration.manager import InvalidJobState, JobError, JobManager
 from factory.web import audit
 from factory.web.deps import AuthContext, get_auth, get_session, require_csrf, require_role
 from factory.web.schemas import (
     ChapterCutOut,
     ChapterRuleSuggestionOut,
     IngestionReportOut,
-    IngestResultOut,
+    JobOut,
     Role,
 )
 
@@ -67,8 +71,8 @@ def report_out(rep: report_mod.IngestionReport, title: str | None = None) -> Ing
 
 @router.post(
     "/works/ingest",
-    response_model=IngestResultOut,
-    status_code=status.HTTP_201_CREATED,
+    response_model=JobOut,
+    status_code=status.HTTP_202_ACCEPTED,
     dependencies=[Depends(require_csrf)],
 )
 async def ingest_work(
@@ -82,12 +86,20 @@ async def ingest_work(
     chapter_regex: Annotated[
         str | None, Form(description="règle de titres de chapitre (regex, groupes numéro/titre)")
     ] = None,
-) -> IngestResultOut:
-    """Importe une œuvre depuis un fichier (dépôt de fichier de l'écran Import).
+) -> JobOut:
+    """Importe une œuvre depuis un fichier (dépôt de fichier de l'écran Import) — **asynchrone**.
+
+    Dépose le fichier sous `artifacts/uploads`, crée un job `ingest` et répond
+    202 avec le job : la progression (`parsing` → `building` → `saving` → `done`)
+    se lit sur `GET /api/works/{work_id}/jobs` (champ `progress`, flux SSE
+    `/works/{work_id}/events`) ; le rapport final est sur
+    `GET /api/works/{work_id}/ingestion-report`. Une erreur d'ingestion
+    (trous, doublons, encodage) termine le job en `failed` avec le message.
 
     ``chapter_regex`` (échappatoire E3.5) : regex de titres fournie par
-    l'utilisateur — groupes ``(numéro, titre)`` — validée et compilée par le
-    parser ; elle remplace les patterns du profil et est reportée en provenance.
+    l'utilisateur — groupes ``(numéro, titre)`` — validée **à la réception**
+    (grammaire autorisée) puis compilée par le parser ; elle remplace les
+    patterns du profil et est reportée en provenance.
     """
     settings = request.app.state.orchestrator.settings
     if work_id is not None and not WORK_ID_PATTERN.match(work_id):
@@ -95,6 +107,11 @@ async def ingest_work(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="identifiant d'œuvre invalide (1–32 car. [A-Za-z0-9_-])",
         )
+    if chapter_regex:
+        try:
+            compile_chapter_regex(chapter_regex)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     filename = Path(file.filename or "upload.txt").name
     suffix = Path(filename).suffix.lower()
     if suffix not in ALLOWED_SUFFIXES:
@@ -118,19 +135,41 @@ async def ingest_work(
     stored = uploads_dir / f"{uuid.uuid4().hex[:12]}{suffix}"
     stored.write_bytes(raw)
 
-    try:
-        work, rep = await ingest_file(
-            session,
-            stored,
-            work_id,
-            source_lang or None,
-            target_lang or None,
-            chapter_regex or None,
+    if work_id is None:
+        existing = (await session.execute(select(WorkRow.id))).scalars().all()
+        work_id = next_work_id(list(existing))
+    # Fiche œuvre à la réception (FK `jobs.work_id`) : titre/langues provisoires,
+    # remplacés par `persist.save_work` à la fin de l'ingestion. Commise avant le
+    # job : le gestionnaire ouvre sa propre session.
+    if await session.get(WorkRow, work_id) is None:
+        session.add(
+            WorkRow(
+                id=work_id,
+                title=Path(filename).stem,
+                source_language=source_lang or "zh-s",
+                target_language=target_lang or "fr",
+                source_file=str(stored),
+            )
         )
         await session.commit()
-    except report_mod.IngestionError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
-    except ValueError as exc:
+
+    manager: JobManager = request.app.state.orchestrator
+    try:
+        job = await manager.start(
+            work_id,
+            "ingest",
+            params={
+                "path": str(stored),
+                "filename": filename,
+                "source_lang": source_lang or None,
+                "target_lang": target_lang or None,
+                "chapter_regex": chapter_regex or None,
+            },
+            triggered_by=auth.user.username,
+        )
+    except InvalidJobState as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except JobError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     audit.record(
@@ -138,21 +177,11 @@ async def ingest_work(
         action="work.ingest",
         user_id=auth.user.id,
         entity_type="work",
-        entity_id=work.id,
-        detail={
-            "filename": filename,
-            "source_lang": work.source_language,
-            "target_lang": work.target_language,
-            "chapters": len(work.chapters),
-        },
+        entity_id=work_id,
+        detail={"filename": filename, "job_id": job.id},
     )
     await session.commit()
-    return IngestResultOut(
-        work_id=work.id,
-        title=work.title,
-        chapters=len(work.chapters),
-        report=report_out(rep, title=work.title),
-    )
+    return JobOut.model_validate(job)
 
 
 @router.post(

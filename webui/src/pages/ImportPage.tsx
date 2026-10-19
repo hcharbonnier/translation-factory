@@ -1,11 +1,25 @@
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { apiUpload, type ChapterRuleSuggestion, type IngestResult } from "../api";
+import {
+  api,
+  apiUpload,
+  type ChapterRuleSuggestion,
+  type IngestionReport,
+  type Job,
+} from "../api";
 
 const INPUT = "mt-1 block w-full rounded border border-slate-300 px-2 py-1.5 text-sm";
 const BTN_PRIMARY =
   "rounded bg-slate-900 px-3 py-1.5 text-sm text-white hover:bg-slate-700 disabled:opacity-40";
+
+const JOB_ACTIVE = new Set(["pending", "running", "paused"]);
+const PHASE_LABELS: Record<string, string> = {
+  parsing: "Analyse du fichier source",
+  building: "Segmentation des chapitres",
+  saving: "Enregistrement",
+  done: "Terminé",
+};
 
 const LANGS = [
   { value: "", label: "auto (détection)" },
@@ -17,7 +31,7 @@ const LANGS = [
   { value: "fr", label: "français (fr)" },
 ];
 
-/** Écran Import (W6.1) : dépôt de fichier, langues, rapport d'ingestion. */
+/** Écran Import (W6.1) : dépôt de fichier, langues, progression, rapport. */
 export function ImportPage() {
   const [file, setFile] = useState<File | null>(null);
   const [sourceLang, setSourceLang] = useState("");
@@ -25,7 +39,7 @@ export function ImportPage() {
   const [workId, setWorkId] = useState("");
   const [chapterRegex, setChapterRegex] = useState("");
   const [suggestion, setSuggestion] = useState<ChapterRuleSuggestion | null>(null);
-  const [result, setResult] = useState<IngestResult | null>(null);
+  const [job, setJob] = useState<Job | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const ingest = useMutation({
@@ -46,17 +60,36 @@ export function ImportPage() {
       if (chapterRegex.trim()) {
         form.append("chapter_regex", chapterRegex.trim());
       }
-      return apiUpload<IngestResult>("/works/ingest", form);
+      // Import asynchrone (202) : le job créé pilote la progression.
+      return apiUpload<Job>("/works/ingest", form);
     },
     onSuccess: (data) => {
-      setResult(data);
+      setJob(data);
       setError(null);
     },
     onError: (err: unknown) => {
-      setResult(null);
+      setJob(null);
       setError(err instanceof Error ? err.message : "erreur");
     },
   });
+
+  // Progression : le job d'ingestion est suivi par polling jusqu'à son état
+  // final ; le rapport n'est lu qu'une fois l'ingestion terminée.
+  const jobQuery = useQuery({
+    queryKey: ["ingest-job", job?.work_id ?? "", job?.id ?? 0],
+    queryFn: () => api<Job[]>(`/works/${job?.work_id}/jobs`),
+    enabled: !!job,
+    refetchInterval: (query) => {
+      const latest = query.state.data?.find((j) => j.id === job?.id) ?? job;
+      return latest && JOB_ACTIVE.has(latest.status) ? 700 : false;
+    },
+  });
+  const current = jobQuery.data?.find((j) => j.id === job?.id) ?? job;
+  const running = !!current && JOB_ACTIVE.has(current.status);
+
+  // Rapport final : porté par `jobs.result` (provenance incluse : encodage,
+  // repli, règle fournie) — lisible après rechargement de la page.
+  const rep = (current?.result?.report as IngestionReport | undefined) ?? undefined;
 
   // Assistant E8 : propose une règle de titres (regex) via un petit LLM, hors
   // ingestion — la règle est validée côté serveur avant d'être retournée.
@@ -93,14 +126,13 @@ export function ImportPage() {
     },
   });
 
-  const rep = result?.report;
-
   return (
     <section className="max-w-3xl">
       <h1 className="mb-1 text-2xl font-semibold">Importer une œuvre</h1>
       <p className="mb-4 text-sm text-slate-500">
-        Fichier source TXT ou EPUB (max 64 Mo) — ingestion déterministe, rapport affiché
-        immédiatement. Un trou de numérotation interdit l'import (œuvre incohérente).
+        Fichier source TXT ou EPUB (max 64 Mo) — ingestion déterministe lancée en arrière-plan,
+        progression affichée puis rapport. Un trou de numérotation interdit l'import (œuvre
+        incohérente).
       </p>
 
       <div className="rounded bg-white p-4 shadow">
@@ -237,12 +269,50 @@ export function ImportPage() {
         )}
         <button
           className={`${BTN_PRIMARY} mt-4`}
-          disabled={!file || ingest.isPending}
+          disabled={!file || ingest.isPending || running}
           onClick={() => ingest.mutate()}
         >
-          {ingest.isPending ? "Import en cours…" : "Importer"}
+          {ingest.isPending
+            ? "Dépôt du fichier…"
+            : running
+              ? "Import en cours…"
+              : "Importer"}
         </button>
       </div>
+
+      {current && running && (
+        <div className="mt-4 rounded bg-white p-4 shadow">
+          <h2 className="mb-2 font-semibold">Import en cours…</h2>
+          <div className="h-2 w-full rounded bg-slate-100">
+            <div
+              className="h-2 rounded bg-slate-900 transition-all"
+              style={{
+                width: current.progress?.total
+                  ? `${Math.round(((current.progress.current ?? 0) / current.progress.total) * 100)}%`
+                  : "5%",
+              }}
+            />
+          </div>
+          <p className="mt-2 text-xs text-slate-600">
+            {PHASE_LABELS[current.progress?.phase ?? ""] ?? "Démarrage"}
+            {current.progress?.total
+              ? ` — ${current.progress.current ?? 0}/${current.progress.total}`
+              : ""}
+            {current.progress?.message ? ` · ${current.progress.message}` : ""}
+          </p>
+        </div>
+      )}
+
+      {current && current.status === "failed" && (
+        <p className="mt-4 rounded bg-red-50 px-3 py-2 text-sm text-red-700">
+          Import interrompu : {current.error}
+        </p>
+      )}
+      {current && current.status === "canceled" && (
+        <p className="mt-4 rounded bg-amber-50 px-3 py-2 text-sm text-amber-800">
+          Import annulé.
+        </p>
+      )}
 
       {rep && (
         <div className="mt-4 rounded bg-white p-4 shadow">
@@ -286,9 +356,9 @@ export function ImportPage() {
           )}
           <Link
             className="mt-3 inline-block rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100"
-            to={`/works/${result.work_id}`}
+            to={`/works/${rep.work_id}`}
           >
-            Voir la fiche œuvre ({result.title})
+            Voir la fiche œuvre ({rep.title ?? rep.work_id})
           </Link>
         </div>
       )}

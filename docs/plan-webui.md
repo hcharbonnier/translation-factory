@@ -138,9 +138,10 @@ POST /api/auth/login · /logout · GET /api/auth/me · POST /api/auth/password
 GET/POST/PATCH /api/users                          [admin]
 GET  /api/auth/sessions · DELETE /api/auth/sessions/{id}   (sessions personnelles)
 GET  /api/works · GET /api/works/{id}              (état agrégé par étape)
-POST /api/works/ingest                             upload multipart (TXT/EPUB) + rapport [éditeur]
+POST /api/works/ingest                             upload multipart (TXT/EPUB) → job `ingest` (202 + progression) [éditeur]
 GET  /api/works/{id}/ingestion-report              rapport d'ingestion reconstruit
 DELETE /api/works/{id}                             archivage (marquage + copie source) [éditeur]
+DELETE /api/works/{id}/purge                       suppression définitive (œuvre archivée, purge complète en base) [éditeur]
 POST /api/works/{id}/jobs                          {stage, params} → lance une étape
 POST /api/jobs/{id}/pause | /resume | /stop | /rerun
 GET  /api/works/{id}/events                        SSE : progression jobs/chapitres

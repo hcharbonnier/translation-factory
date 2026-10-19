@@ -405,13 +405,6 @@ export interface IngestionReport {
   warnings: string[];
 }
 
-export interface IngestResult {
-  work_id: string;
-  title: string;
-  chapters: number;
-  report: IngestionReport;
-}
-
 export interface ChapterCut {
   line: number;
   number: number;
@@ -453,6 +446,13 @@ export interface WorkArchive {
   active_jobs: number;
   archive_dir: string | null;
   consequences: string[];
+}
+
+export interface WorkPurge {
+  work_id: string;
+  purged: boolean;
+  deleted: Record<string, number>;
+  kept: string[];
 }
 
 // ------------------------------------------------------------------ W6 : système

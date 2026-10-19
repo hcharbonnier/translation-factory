@@ -62,6 +62,8 @@ Proposition :
   `work_id` optionnel ; bornes de taille (limite actuelle 64 KiB à relever pour un
   roman : ~10–50 Mo) et contrôle du type MIME ;
 - réutilisation de `run_ingest_stage` (job `ingest` ou exécution directe + rapport) ;
+  *(réalisé le 19/10 en asynchrone : 202 + job `ingest`, progression `jobs.progress`,
+  rapport dans `jobs.result`)* ;
 - `GET /api/works/{id}/ingestion-report` — rapport d'ingestion (`IngestionReport`) ;
 - écran **Import** : dépôt de fichier, choix des langues, rapport d'ingestion affiché,
   lien vers la fiche œuvre créée.

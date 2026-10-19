@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import json
 import re
+from typing import Any, cast
 
-from sqlalchemy import delete, select
+from sqlalchemy import CursorResult, Delete, delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db.orm import AddressRule as AddressRuleRow
@@ -15,6 +16,7 @@ from factory.db.orm import Chapter as ChapterRow
 from factory.db.orm import CharacterFact as CharacterFactRow
 from factory.db.orm import Entity as EntityRow
 from factory.db.orm import EntityRelation as EntityRelationRow
+from factory.db.orm import Job as JobRow
 from factory.db.orm import QaResult as QaResultRow
 from factory.db.orm import Segment as SegmentRow
 from factory.db.orm import SegmentRisk as SegmentRiskRow
@@ -469,6 +471,92 @@ async def save_work(session: AsyncSession, work: WorkIR) -> None:
                 )
             )
     await session.commit()
+
+
+# Journaux conservés par `purge_work` : append-only, hors périmètre de l'œuvre.
+PURGE_KEPT_TABLES = ("audit_log", "llm_calls", "runs")
+
+
+async def purge_work(session: AsyncSession, work_id: str) -> dict[str, int]:
+    """Supprime définitivement une œuvre et toute sa hiérarchie (nettoyage complet).
+
+    Réservé aux œuvres **archivées** — l'appelant vérifie l'état, refuse un job
+    actif et trace la purge. Suppression ordonnée (FK stricte, enfants d'abord) :
+    IR (`segments`, `chapitres`, `arcs`), dépendances des segments (traductions,
+    QA, risques, termes), bible (`entities` + alias, décisions, faits, relations,
+    matrice d'adressage), résumés, style guide, `jobs` (résultats de bench
+    inclus), puis la fiche `works`. Renvoie le compte supprimé par table.
+
+    Conservés volontairement (voir `PURGE_KEPT_TABLES`) : `audit_log`
+    (append-only — la purge y est tracée avec ses volumes) et `llm_calls`/`runs`
+    (journal de coût : `budgetstate` somme `llm_calls.cost_usd`, supprimer ces
+    lignes annulerait une dépense déjà engagée).
+    """
+    deleted: dict[str, int] = {}
+    chapter_ids = select(ChapterRow.id).where(ChapterRow.work_id == work_id)
+    segment_ids = select(SegmentRow.id).where(SegmentRow.chapter_id.in_(chapter_ids))
+    translation_ids = select(TranslationRow.id).where(TranslationRow.segment_id.in_(segment_ids))
+    entity_ids = select(EntityRow.id).where(EntityRow.work_id == work_id)
+
+    statements: tuple[tuple[str, Delete], ...] = (
+        (
+            "qa_results",
+            delete(QaResultRow).where(QaResultRow.translation_id.in_(translation_ids)),
+        ),
+        (
+            "translations",
+            delete(TranslationRow).where(TranslationRow.segment_id.in_(segment_ids)),
+        ),
+        (
+            "segment_risks",
+            delete(SegmentRiskRow).where(SegmentRiskRow.segment_id.in_(segment_ids)),
+        ),
+        (
+            "segment_terms",
+            delete(SegmentTermRow).where(
+                or_(
+                    SegmentTermRow.segment_id.in_(segment_ids),
+                    SegmentTermRow.entity_id.in_(entity_ids),
+                )
+            ),
+        ),
+        ("segments", delete(SegmentRow).where(SegmentRow.chapter_id.in_(chapter_ids))),
+        ("chapters", delete(ChapterRow).where(ChapterRow.work_id == work_id)),
+        ("arcs", delete(ArcRow).where(ArcRow.work_id == work_id)),
+        ("aliases", delete(AliasRow).where(AliasRow.entity_id.in_(entity_ids))),
+        ("term_decisions", delete(TermDecisionRow).where(TermDecisionRow.entity_id.in_(entity_ids))),
+        (
+            "character_facts",
+            delete(CharacterFactRow).where(CharacterFactRow.entity_id.in_(entity_ids)),
+        ),
+        (
+            "entity_relations",
+            delete(EntityRelationRow).where(
+                or_(
+                    EntityRelationRow.subject_id.in_(entity_ids),
+                    EntityRelationRow.object_id.in_(entity_ids),
+                )
+            ),
+        ),
+        (
+            "address_matrix",
+            delete(AddressRuleRow).where(
+                or_(
+                    AddressRuleRow.entity_a.in_(entity_ids),
+                    AddressRuleRow.entity_b.in_(entity_ids),
+                )
+            ),
+        ),
+        ("entities", delete(EntityRow).where(EntityRow.work_id == work_id)),
+        ("style_guide", delete(StyleGuideRow).where(StyleGuideRow.work_id == work_id)),
+        ("summaries", delete(SummaryRow).where(SummaryRow.work_id == work_id)),
+        ("jobs", delete(JobRow).where(JobRow.work_id == work_id)),
+        ("works", delete(WorkRow).where(WorkRow.id == work_id)),
+    )
+    for label, stmt in statements:
+        result = cast("CursorResult[Any]", await session.execute(stmt))
+        deleted[label] = int(result.rowcount or 0)
+    return deleted
 
 
 def _arc_id_for(work: WorkIR, chapter_index: int) -> str | None:

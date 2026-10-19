@@ -10,8 +10,11 @@ stockée sur l'œuvre avant le pré-passe.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+from collections.abc import Awaitable, Callable
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,6 +30,15 @@ from factory.models.ir import Work
 
 WORK_ID_PREFIX = "w"
 
+# Progression d'ingestion (payload standard `{phase, current, total, message}`) :
+# consommée par le stage `ingest` (`ctx.progress` → `jobs.progress` + SSE).
+ProgressFn = Callable[[dict[str, Any]], Awaitable[None]]
+
+
+async def _notify(progress: ProgressFn | None, payload: dict[str, Any]) -> None:
+    if progress is not None:
+        await progress(payload)
+
 
 def next_work_id(existing_ids: list[str]) -> str:
     max_n = 0
@@ -36,22 +48,41 @@ def next_work_id(existing_ids: list[str]) -> str:
     return f"{WORK_ID_PREFIX}{max_n + 1:03d}"
 
 
-def build_ir(
+async def build_ir(
     parsed: ParsedWork,
     work_id: str,
     language: str,
     source_file: str | None = None,
     target_language: str = "fr",
+    progress: ProgressFn | None = None,
 ) -> Work:
-    """Transforme un ParsedWork en IR complète (segments, arcs)."""
+    """Transforme un ParsedWork en IR complète (segments, arcs).
+
+    ``progress`` (optionnel) émet `{phase: "building", current, total}` par
+    chapitre, sous-échantillonné (~100 événements au plus) ; les points
+    ``await`` laissent aussi l'event loop servir les requêtes en cours pendant
+    une ingestion longue.
+    """
     chapters = []
-    for raw in parsed.chapters:
+    total = len(parsed.chapters)
+    step = max(1, total // 100)
+    for i, raw in enumerate(parsed.chapters, start=1):
         text = normalizer.normalize(raw.text, language)
         cleaned, notes = cleaner.clean(text, language)
         chapter = segment_chapter(work_id, raw.index, cleaned, language=language)
         chapter.title = raw.title
         attach_author_notes(chapter, notes)
         chapters.append(chapter)
+        if progress is not None and (i % step == 0 or i == total):
+            await _notify(
+                progress,
+                {
+                    "phase": "building",
+                    "current": i,
+                    "total": total,
+                    "message": raw.title or "",
+                },
+            )
 
     # Frontières naturelles d'arc : ouvertures de volume vues par le parser
     # (couche `volume_rules`), jamais devinées sur les titres.
@@ -81,6 +112,7 @@ async def ingest_file(
     source_lang: str | None = None,
     target_lang: str | None = None,
     chapter_regex: str | None = None,
+    progress: ProgressFn | None = None,
 ) -> tuple[Work, report.IngestionReport]:
     """Ingestion complète d'un fichier TXT ou EPUB, avec persistance.
 
@@ -91,20 +123,30 @@ async def ingest_file(
     profil ; elle est reprise telle quelle dans le rapport (provenance).
     Le TXT est décodé par ``decode_text`` (échelle déterministe multi-encodages) ;
     l'encodage retenu est reporté dans le rapport d'ingestion.
+    ``progress`` (optionnel) émet les phases `{phase, current, total, message}`
+    (`parsing` → `building` → `saving` → `done`) ; décodage et parse tournent
+    dans un thread pour laisser l'event loop servir les requêtes en cours.
     """
     path = Path(path)
     raw_bytes = path.read_bytes()
     source_sha256 = hashlib.sha256(raw_bytes).hexdigest()
     tgt = target_lang or "fr"
+    await _notify(progress, {"phase": "parsing", "current": 0, "total": 0, "message": path.name})
 
     if path.suffix.lower() == ".epub":
-        parsed = parse_epub(str(path), language=source_lang, chapter_regex=chapter_regex)
+        parsed = await asyncio.to_thread(
+            parse_epub, str(path), language=source_lang, chapter_regex=chapter_regex
+        )
         encoding = "utf-8 (epub)"
         decode_warnings: list[str] = []
     else:
-        decoded = decode_text(raw_bytes)
-        parsed = parse_text(
-            decoded.text, title=path.stem, language=source_lang, chapter_regex=chapter_regex
+        decoded = await asyncio.to_thread(decode_text, raw_bytes)
+        parsed = await asyncio.to_thread(
+            parse_text,
+            decoded.text,
+            title=path.stem,
+            language=source_lang,
+            chapter_regex=chapter_regex,
         )
         encoding = decoded.encoding
         decode_warnings = list(decoded.warnings)
@@ -121,7 +163,14 @@ async def ingest_file(
         rows = (await session.execute(select(WorkRow.id))).scalars().all()
         work_id = next_work_id(list(rows))
 
-    work = build_ir(parsed, work_id, source_lang, source_file=str(path), target_language=tgt)
+    work = await build_ir(
+        parsed,
+        work_id,
+        source_lang,
+        source_file=str(path),
+        target_language=tgt,
+        progress=progress,
+    )
     work.source_sha256 = source_sha256
 
     rep = report.build_report(
@@ -135,5 +184,15 @@ async def ingest_file(
     )
     report.raise_on_fatal(rep)
 
+    await _notify(progress, {"phase": "saving", "current": 0, "total": 0, "message": "enregistrement"})
     await persist.save_work(session, work)
+    await _notify(
+        progress,
+        {
+            "phase": "done",
+            "current": 1,
+            "total": 1,
+            "message": f"{len(work.chapters)} chapitre(s)",
+        },
+    )
     return work, rep

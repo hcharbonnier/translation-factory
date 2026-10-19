@@ -1,8 +1,9 @@
 """Webui : pilotage du pipeline — œuvres, jobs, pause/reprise/relance, SSE (D-W3).
 
 W6.4 : options de stages passent par `params` (concurrency/chapters, force/
-only_chapters, glossary/output_dir), archivage d'œuvre (`DELETE /api/works/{id}`)
-et garde-fou budget sur les étapes consommatrices de LLM.
+only_chapters, glossary/output_dir), archivage d'œuvre (`DELETE /api/works/{id}`),
+suppression définitive d'une œuvre archivée (`DELETE /api/works/{id}/purge`, purge
+complète en base) et garde-fou budget sur les étapes consommatrices de LLM.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from factory.db import persist
 from factory.db.orm import Chapter, Entity, LlmCall, TermDecision, utcnow
 from factory.db.orm import Job as JobRow
 from factory.db.orm import Work as WorkRow
@@ -39,6 +41,7 @@ from factory.web.schemas import (
     WorkArchiveOut,
     WorkDetailOut,
     WorkOut,
+    WorkPurgeOut,
 )
 
 router = APIRouter(prefix="/api", tags=["pipeline"])
@@ -335,6 +338,64 @@ async def archive_work(
         active_jobs=int(active),
         archive_dir=str(archive_dir) if archive_dir else None,
         consequences=list(ARCHIVE_CONSEQUENCES),
+    )
+
+
+@router.delete(
+    "/works/{work_id}/purge",
+    response_model=WorkPurgeOut,
+    dependencies=[Depends(require_csrf)],
+)
+async def purge_work(
+    work_id: str,
+    auth: EditorUser,
+    session: DbSession,
+) -> WorkPurgeOut:
+    """Suppression définitive d'une œuvre **archivée** — purge complète en base.
+
+    Refusé (409) si l'œuvre n'est pas archivée : l'archivage reste l'étape
+    préalable (copie du fichier source conservée sous `artifacts/archive`, les
+    fichiers ne sont pas touchés). Supprime la hiérarchie de l'œuvre (IR,
+    traductions, QA, bible, résumés, style, jobs) ; conservés : `audit_log`
+    (append-only — la purge y est tracée) et `llm_calls`/`runs` (journal de
+    coût, `budgetstate` en dépend). Irréversible.
+    """
+    work = await session.get(WorkRow, work_id)
+    if work is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="œuvre introuvable")
+    if work.archived_at is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="œuvre non archivée : archiver avant de supprimer",
+        )
+    active = (
+        await session.execute(
+            select(func.count(JobRow.id)).where(
+                JobRow.work_id == work_id,
+                JobRow.status.in_(("pending", "running", "paused")),
+            )
+        )
+    ).scalar_one()
+    if int(active):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"impossible de supprimer : {active} job(s) actif(s)",
+        )
+    deleted = await persist.purge_work(session, work_id)
+    audit.record(
+        session,
+        action="work.purge",
+        user_id=auth.user.id,
+        entity_type="work",
+        entity_id=work_id,
+        detail={"deleted": deleted, "kept": list(persist.PURGE_KEPT_TABLES)},
+    )
+    await session.commit()
+    return WorkPurgeOut(
+        work_id=work_id,
+        purged=True,
+        deleted=deleted,
+        kept=list(persist.PURGE_KEPT_TABLES),
     )
 
 
