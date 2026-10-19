@@ -169,8 +169,7 @@ async def _judge(
     payload = _decisions_payload(work.id, decisions)
     user = (
         f"Collisions détectées : {json.dumps([c.target_form for c in collisions], ensure_ascii=False)}\n"
-        f"Décisions à relire :\n{json.dumps(payload, ensure_ascii=False)}\n\n"
-        f"Schéma JSON attendu :\n{json.dumps(ReviewResult.model_json_schema(), ensure_ascii=False)}"
+        f"Décisions à relire :\n{json.dumps(payload, ensure_ascii=False)}"
     )
     key = idempotency_key(
         "review-judge", work.id, _decisions_digest(work.id, decisions), prompt_version, model
@@ -204,8 +203,7 @@ async def _council(
     user = (
         f"Entité : {verdict.entity_id}\n"
         f"Proposition du relecteur : {verdict.proposed_target_form}\n"
-        f"Motif : {verdict.reason}\n\n"
-        f"Schéma JSON attendu :\n{json.dumps(CouncilDecision.model_json_schema(), ensure_ascii=False)}"
+        f"Motif : {verdict.reason}"
     )
     key = idempotency_key("review-council", work.id, verdict.entity_id, prompt_version, model)
     decision, _call = await gateway.complete(

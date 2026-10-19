@@ -6,7 +6,6 @@ une nouvelle version si le contenu change. Le schéma JSON est dérivé du modè
 
 from __future__ import annotations
 
-import json
 from collections import Counter
 
 from sqlalchemy import select
@@ -58,12 +57,10 @@ def build_style_messages(
         f"Chapitre {idx} (registre {extractions[idx].register_info.dominant}) : {extractions[idx].summary}"
         for idx in sorted(extractions)[:3]
     ]
-    schema_text = json.dumps(StyleGuideContent.model_json_schema(), ensure_ascii=False)
     user = (
         f"Œuvre : {work.title}\n"
         f"Distribution des registres : {dist}\n"
-        f"Extraits :\n" + "\n".join(samples) + "\n\n"
-        f"Schéma JSON attendu :\n{schema_text}"
+        f"Extraits :\n" + "\n".join(samples)
     )
     return [
         {
