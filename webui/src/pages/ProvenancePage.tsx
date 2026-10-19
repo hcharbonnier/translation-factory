@@ -3,8 +3,8 @@ import { useState } from "react";
 import { useParams } from "react-router-dom";
 import { api, type LlmCallDetail, type LlmCallPage, type RunInfo } from "../api";
 
-const INPUT = "mt-1 block w-full rounded border border-slate-300 px-2 py-1.5 text-sm";
-const BTN = "rounded border border-slate-300 px-2 py-1 text-xs hover:bg-slate-100 disabled:opacity-40";
+const INPUT = "mt-1 block w-full rounded border border-slate-300 dark:border-slate-700 px-2 py-1.5 text-sm";
+const BTN = "rounded border border-slate-300 dark:border-slate-700 px-2 py-1 text-xs hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40";
 
 /** Écran Provenance (W6.3) : manifestes de run + journal d'appels LLM détaillé. */
 export function ProvenancePage() {
@@ -35,17 +35,17 @@ export function ProvenancePage() {
   return (
     <section>
       <h1 className="mb-1 text-2xl font-semibold">Provenance</h1>
-      <p className="mb-4 text-sm text-slate-500">
+      <p className="mb-4 text-sm text-slate-500 dark:text-slate-400">
         Manifestes de run (modèles, prompts, bible, config, commit Git) et journal des appels
         LLM avec brouillons intermédiaires (invariant 9).
       </p>
 
-      <div className="mb-6 rounded bg-white p-4 shadow">
+      <div className="mb-6 rounded bg-white dark:bg-slate-900 p-4 shadow">
         <h2 className="mb-3 font-semibold">Manifestes de run</h2>
         {runs.data && runs.data.length > 0 ? (
           <table className="w-full text-sm">
             <thead>
-              <tr className="border-b border-slate-200 text-left text-slate-500">
+              <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-slate-500 dark:text-slate-400">
                 <th className="p-2">Run</th>
                 <th className="p-2">Modèles</th>
                 <th className="p-2">Prompts</th>
@@ -57,9 +57,9 @@ export function ProvenancePage() {
             </thead>
             <tbody>
               {runs.data.map((r) => (
-                <tr key={r.id} className="border-b border-slate-100 align-top">
+                <tr key={r.id} className="border-b border-slate-100 dark:border-slate-800 align-top">
                   <td className="p-2 font-mono text-xs">{r.id}</td>
-                  <td className="p-2 text-xs text-slate-600">
+                  <td className="p-2 text-xs text-slate-600 dark:text-slate-300">
                     {r.models
                       ? Object.entries(r.models)
                           .map(([k, v]) => `${k}: ${String(v)}`)
@@ -69,7 +69,7 @@ export function ProvenancePage() {
                   <td className="p-2 text-xs">{r.prompts_version ?? "—"}</td>
                   <td className="p-2 text-xs">{r.bible_version ?? "—"}</td>
                   <td className="p-2 font-mono text-xs">{r.git_commit ?? "—"}</td>
-                  <td className="p-2 text-xs text-slate-500">
+                  <td className="p-2 text-xs text-slate-500 dark:text-slate-400">
                     {r.config ? JSON.stringify(r.config) : "—"}
                   </td>
                   <td className="p-2 text-xs">{r.status}</td>
@@ -78,11 +78,11 @@ export function ProvenancePage() {
             </tbody>
           </table>
         ) : (
-          <p className="text-sm text-slate-500">Aucun manifeste pour l'instant.</p>
+          <p className="text-sm text-slate-500 dark:text-slate-400">Aucun manifeste pour l'instant.</p>
         )}
       </div>
 
-      <div className="rounded bg-white p-4 shadow">
+      <div className="rounded bg-white dark:bg-slate-900 p-4 shadow">
         <h2 className="mb-3 font-semibold">Appels LLM</h2>
         <div className="mb-3 flex flex-wrap items-end gap-3">
           <label className="text-xs">
@@ -104,14 +104,14 @@ export function ProvenancePage() {
             </select>
           </label>
           {calls.data && (
-            <span className="pb-2 text-xs text-slate-500">{calls.data.total} appels</span>
+            <span className="pb-2 text-xs text-slate-500 dark:text-slate-400">{calls.data.total} appels</span>
           )}
         </div>
         {calls.data && (
           <>
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-slate-200 text-left text-slate-500">
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-slate-500 dark:text-slate-400">
                   <th className="p-2">#</th>
                   <th className="p-2">Run</th>
                   <th className="p-2">Rôle</th>
@@ -137,7 +137,7 @@ export function ProvenancePage() {
                 ))}
                 {calls.data.items.length === 0 && (
                   <tr>
-                    <td colSpan={12} className="p-4 text-center text-slate-500">
+                    <td colSpan={12} className="p-4 text-center text-slate-500 dark:text-slate-400">
                       Aucun appel pour ces filtres.
                     </td>
                   </tr>
@@ -159,7 +159,7 @@ export function ProvenancePage() {
               >
                 Suivant
               </button>
-              <span className="text-xs text-slate-500">
+              <span className="text-xs text-slate-500 dark:text-slate-400">
                 {offset + 1}–{Math.min(offset + limit, calls.data.total)} sur {calls.data.total}
               </span>
             </div>
@@ -188,7 +188,7 @@ function CallRow({
 
   return (
     <>
-      <tr className="border-b border-slate-100">
+      <tr className="border-b border-slate-100 dark:border-slate-800">
         <td className="p-2">{call.id}</td>
         <td className="p-2 font-mono text-xs">{call.run_id ?? "—"}</td>
         <td className="p-2 text-xs">{call.role}</td>
@@ -202,7 +202,7 @@ function CallRow({
         <td className="p-2 text-xs">{call.cost_usd.toFixed(4)} $</td>
         <td className="p-2 text-xs">{call.latency_ms} ms</td>
         <td className="p-2 text-xs">{call.status}</td>
-        <td className="p-2 font-mono text-xs text-slate-500">{call.idempotency_key ?? "—"}</td>
+        <td className="p-2 font-mono text-xs text-slate-500 dark:text-slate-400">{call.idempotency_key ?? "—"}</td>
         <td className="p-2">
           {call.payload_ref && (
             <button className={BTN} onClick={onToggle}>
@@ -212,14 +212,14 @@ function CallRow({
         </td>
       </tr>
       {open && (
-        <tr className="border-b border-slate-100">
-          <td colSpan={12} className="bg-slate-50 p-3">
-            {payload.isLoading && <p className="text-xs text-slate-500">Chargement…</p>}
+        <tr className="border-b border-slate-100 dark:border-slate-800">
+          <td colSpan={12} className="bg-slate-50 dark:bg-slate-800 p-3">
+            {payload.isLoading && <p className="text-xs text-slate-500 dark:text-slate-400">Chargement…</p>}
             {payload.isError && (
-              <p className="text-xs text-red-700">Brouillon indisponible (artefact absent).</p>
+              <p className="text-xs text-red-700 dark:text-red-400">Brouillon indisponible (artefact absent).</p>
             )}
             {payload.data && (
-              <pre className="max-h-80 overflow-auto rounded bg-white p-3 text-xs">
+              <pre className="max-h-80 overflow-auto rounded bg-white dark:bg-slate-900 p-3 text-xs">
                 {JSON.stringify(payload.data, null, 2)}
               </pre>
             )}

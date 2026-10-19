@@ -9,9 +9,9 @@ import {
   type Job,
 } from "../api";
 
-const INPUT = "mt-1 block w-full rounded border border-slate-300 px-2 py-1.5 text-sm";
+const INPUT = "mt-1 block w-full rounded border border-slate-300 dark:border-slate-700 px-2 py-1.5 text-sm";
 const BTN_PRIMARY =
-  "rounded bg-slate-900 px-3 py-1.5 text-sm text-white hover:bg-slate-700 disabled:opacity-40";
+  "rounded bg-slate-900 dark:bg-slate-100 px-3 py-1.5 text-sm text-white dark:text-slate-900 hover:bg-slate-700 dark:hover:bg-white disabled:opacity-40";
 
 const JOB_ACTIVE = new Set(["pending", "running", "paused"]);
 const PHASE_LABELS: Record<string, string> = {
@@ -129,13 +129,13 @@ export function ImportPage() {
   return (
     <section className="max-w-3xl">
       <h1 className="mb-1 text-2xl font-semibold">Importer une œuvre</h1>
-      <p className="mb-4 text-sm text-slate-500">
+      <p className="mb-4 text-sm text-slate-500 dark:text-slate-400">
         Fichier source TXT ou EPUB (max 64 Mo) — ingestion déterministe lancée en arrière-plan,
         progression affichée puis rapport. Un trou de numérotation interdit l'import (œuvre
         incohérente).
       </p>
 
-      <div className="rounded bg-white p-4 shadow">
+      <div className="rounded bg-white dark:bg-slate-900 p-4 shadow">
         <label className="block text-sm">
           Fichier source (TXT ou EPUB)
           <input
@@ -185,13 +185,13 @@ export function ImportPage() {
             placeholder="regex, groupes (numéro, titre) — ex. ^Chapitre ([0-9]+) ?(.*)$"
           />
         </label>
-        <p className="mt-1 text-xs text-slate-500">
+        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
           Sans règle, les titres du profil de langue sont détectés automatiquement, puis par
           heuristique, puis en un chapitre unique — jamais 0 chapitre.
         </p>
         <button
           type="button"
-          className="mt-2 rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100 disabled:opacity-40"
+          className="mt-2 rounded border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-sm hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
           disabled={!file || suggestRule.isPending}
           onClick={() => suggestRule.mutate()}
         >
@@ -200,7 +200,7 @@ export function ImportPage() {
         {suggestion && (
           <div
             className={`mt-2 rounded px-3 py-2 text-xs ${
-              suggestion.valid ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800"
+              suggestion.valid ? "bg-emerald-50 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300" : "bg-amber-50 dark:bg-amber-950 text-amber-800 dark:text-amber-300"
             }`}
           >
             {suggestion.valid ? (
@@ -221,7 +221,7 @@ export function ImportPage() {
               </ul>
             )}
             {suggestion.holes.length > 0 && (
-              <p className="mt-1 text-red-700">
+              <p className="mt-1 text-red-700 dark:text-red-400">
                 Trous de numérotation : {suggestion.holes.join(", ")}
               </p>
             )}
@@ -240,7 +240,7 @@ export function ImportPage() {
               </details>
             )}
             {suggestion.long_chapters.length > 0 && (
-              <p className="mt-1 text-red-700">
+              <p className="mt-1 text-red-700 dark:text-red-400">
                 Chapitres anormalement longs : {suggestion.long_chapters.join(", ")}
               </p>
             )}
@@ -258,14 +258,14 @@ export function ImportPage() {
               </details>
             )}
             {suggestion.warnings.length > 0 && (
-              <p className="mt-1 text-amber-700">
+              <p className="mt-1 text-amber-700 dark:text-amber-400">
                 Avertissements : {suggestion.warnings.join(", ")}
               </p>
             )}
           </div>
         )}
         {error && (
-          <p className="mt-3 rounded bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>
+          <p className="mt-3 rounded bg-red-50 dark:bg-red-950 px-3 py-2 text-sm text-red-700 dark:text-red-400">{error}</p>
         )}
         <button
           className={`${BTN_PRIMARY} mt-4`}
@@ -281,11 +281,11 @@ export function ImportPage() {
       </div>
 
       {current && running && (
-        <div className="mt-4 rounded bg-white p-4 shadow">
+        <div className="mt-4 rounded bg-white dark:bg-slate-900 p-4 shadow">
           <h2 className="mb-2 font-semibold">Import en cours…</h2>
-          <div className="h-2 w-full rounded bg-slate-100">
+          <div className="h-2 w-full rounded bg-slate-100 dark:bg-slate-800">
             <div
-              className="h-2 rounded bg-slate-900 transition-all"
+              className="h-2 rounded bg-slate-900 dark:bg-slate-100 transition-all"
               style={{
                 width: current.progress?.total
                   ? `${Math.round(((current.progress.current ?? 0) / current.progress.total) * 100)}%`
@@ -293,7 +293,7 @@ export function ImportPage() {
               }}
             />
           </div>
-          <p className="mt-2 text-xs text-slate-600">
+          <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">
             {PHASE_LABELS[current.progress?.phase ?? ""] ?? "Démarrage"}
             {current.progress?.total
               ? ` — ${current.progress.current ?? 0}/${current.progress.total}`
@@ -304,30 +304,30 @@ export function ImportPage() {
       )}
 
       {current && current.status === "failed" && (
-        <p className="mt-4 rounded bg-red-50 px-3 py-2 text-sm text-red-700">
+        <p className="mt-4 rounded bg-red-50 dark:bg-red-950 px-3 py-2 text-sm text-red-700 dark:text-red-400">
           Import interrompu : {current.error}
         </p>
       )}
       {current && current.status === "canceled" && (
-        <p className="mt-4 rounded bg-amber-50 px-3 py-2 text-sm text-amber-800">
+        <p className="mt-4 rounded bg-amber-50 dark:bg-amber-950 px-3 py-2 text-sm text-amber-800 dark:text-amber-300">
           Import annulé.
         </p>
       )}
 
       {rep && (
-        <div className="mt-4 rounded bg-white p-4 shadow">
+        <div className="mt-4 rounded bg-white dark:bg-slate-900 p-4 shadow">
           <h2 className="mb-2 font-semibold">
-            Rapport d'ingestion {rep.fatal && <span className="text-red-700">— fatal</span>}
+            Rapport d'ingestion {rep.fatal && <span className="text-red-700 dark:text-red-400">— fatal</span>}
           </h2>
-          <p className="mb-2 text-sm text-slate-600 whitespace-pre-wrap">{rep.summary}</p>
+          <p className="mb-2 text-sm text-slate-600 dark:text-slate-300 whitespace-pre-wrap">{rep.summary}</p>
           <div className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
-            <div className="rounded bg-slate-50 p-2">chapitres : {rep.chapter_count}</div>
-            <div className="rounded bg-slate-50 p-2">segments : {rep.segment_count}</div>
-            <div className="rounded bg-slate-50 p-2">caractères : {rep.total_chars}</div>
-            <div className="rounded bg-slate-50 p-2">tronqués : {rep.truncated.length}</div>
+            <div className="rounded bg-slate-50 dark:bg-slate-800 p-2">chapitres : {rep.chapter_count}</div>
+            <div className="rounded bg-slate-50 dark:bg-slate-800 p-2">segments : {rep.segment_count}</div>
+            <div className="rounded bg-slate-50 dark:bg-slate-800 p-2">caractères : {rep.total_chars}</div>
+            <div className="rounded bg-slate-50 dark:bg-slate-800 p-2">tronqués : {rep.truncated.length}</div>
           </div>
           {rep.encoding && (
-            <p className="mt-2 text-xs text-slate-500">
+            <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
               encodage : {rep.encoding}
               {rep.fallback && ` · découpage de repli : ${rep.fallback}`}
               {rep.renumbered && " · chapitres renumérotés"}
@@ -335,27 +335,27 @@ export function ImportPage() {
             </p>
           )}
           {rep.fallback && (
-            <p className="mt-2 rounded bg-amber-50 px-2 py-1 text-xs text-amber-800">
+            <p className="mt-2 rounded bg-amber-50 dark:bg-amber-950 px-2 py-1 text-xs text-amber-800 dark:text-amber-300">
               Découpage de repli ({rep.fallback}) : aucun titre de chapitre n'a été reconnu
               automatiquement — vérifier le découpage avant de lancer la traduction.
             </p>
           )}
           {rep.warnings.map((w) => (
-            <p key={w} className="mt-1 text-xs text-amber-700">
+            <p key={w} className="mt-1 text-xs text-amber-700 dark:text-amber-400">
               {w}
             </p>
           ))}
           {rep.holes.length > 0 && (
-            <p className="mt-2 text-sm text-red-700">Trous de numérotation : {rep.holes.join(", ")}</p>
+            <p className="mt-2 text-sm text-red-700 dark:text-red-400">Trous de numérotation : {rep.holes.join(", ")}</p>
           )}
           {rep.duplicates.length > 0 && (
-            <p className="mt-1 text-sm text-red-700">Doublons : {rep.duplicates.join(", ")}</p>
+            <p className="mt-1 text-sm text-red-700 dark:text-red-400">Doublons : {rep.duplicates.join(", ")}</p>
           )}
           {rep.empty.length > 0 && (
-            <p className="mt-1 text-sm text-amber-700">Chapitres vides : {rep.empty.join(", ")}</p>
+            <p className="mt-1 text-sm text-amber-700 dark:text-amber-400">Chapitres vides : {rep.empty.join(", ")}</p>
           )}
           <Link
-            className="mt-3 inline-block rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100"
+            className="mt-3 inline-block rounded border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-sm hover:bg-slate-100 dark:hover:bg-slate-800"
             to={`/works/${rep.work_id}`}
           >
             Voir la fiche œuvre ({rep.title ?? rep.work_id})

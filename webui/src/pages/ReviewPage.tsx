@@ -4,8 +4,8 @@ import { Link, useParams } from "react-router-dom";
 import { api, type ChapterInfo, type SegmentInfo } from "../api";
 import { useAuth } from "../auth";
 
-const BTN = "rounded border border-slate-300 px-2 py-1 text-xs hover:bg-slate-100";
-const INPUT = "mt-1 block w-full rounded border border-slate-300 px-2 py-1.5 text-sm";
+const BTN = "rounded border border-slate-300 dark:border-slate-700 px-2 py-1 text-xs hover:bg-slate-100 dark:hover:bg-slate-800";
+const INPUT = "mt-1 block w-full rounded border border-slate-300 dark:border-slate-700 px-2 py-1.5 text-sm";
 
 function SegmentRow({
   workId,
@@ -58,8 +58,8 @@ function SegmentRow({
   const tr = segment.translation;
 
   return (
-    <tr className="border-b border-slate-100 align-top">
-      <td className="p-2 text-xs text-slate-400">{segment.index + 1}</td>
+    <tr className="border-b border-slate-100 dark:border-slate-800 align-top">
+      <td className="p-2 text-xs text-slate-400 dark:text-slate-500">{segment.index + 1}</td>
       <td className="p-2">{segment.source_text}</td>
       <td className="p-2">
         {editing ? (
@@ -87,11 +87,11 @@ function SegmentRow({
           </div>
         ) : (
           <div>
-            <div>{tr?.texte ?? <span className="text-slate-400">non traduit</span>}</div>
+            <div>{tr?.texte ?? <span className="text-slate-400 dark:text-slate-500">non traduit</span>}</div>
             {tr && (
-              <div className="mt-1 text-xs text-slate-500">
+              <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                 attempt {tr.attempt} · {tr.model ?? "—"} ·{" "}
-                <span className={tr.status === "flagged" ? "text-amber-700" : "text-emerald-700"}>
+                <span className={tr.status === "flagged" ? "text-amber-700 dark:text-amber-400" : "text-emerald-700 dark:text-emerald-400"}>
                   {tr.status}
                 </span>
               </div>
@@ -101,14 +101,14 @@ function SegmentRow({
       </td>
       <td className="p-2 text-xs">
         {segment.qa.map((q, i) => (
-          <div key={i} className="text-slate-600">
+          <div key={i} className="text-slate-600 dark:text-slate-300">
             {q.kind}
             {q.score !== null && ` · score ${q.score.toFixed(2)}`}
             {q.verdict && ` · ${q.verdict}`}
             {q.judge_model && ` · ${q.judge_model}`}
           </div>
         ))}
-        {segment.qa.length === 0 && <span className="text-slate-400">—</span>}
+        {segment.qa.length === 0 && <span className="text-slate-400 dark:text-slate-500">—</span>}
       </td>
       <td className="p-2">
         {canEdit && !editing && (
@@ -154,7 +154,7 @@ export function ReviewPage() {
         <label className="text-sm">
           Chapitre :{" "}
           <select
-            className="rounded border border-slate-300 px-2 py-1"
+            className="rounded border border-slate-300 dark:border-slate-700 px-2 py-1"
             value={chapterIndex}
             onChange={(e) => setChapterIndex(Number(e.target.value))}
           >
@@ -165,15 +165,15 @@ export function ReviewPage() {
             ))}
           </select>
         </label>
-        <Link className="ml-auto text-sm text-blue-700 hover:underline" to={`/works/${workId}`}>
+        <Link className="ml-auto text-sm text-blue-700 dark:text-blue-400 hover:underline" to={`/works/${workId}`}>
           ← Fiche œuvre
         </Link>
       </div>
 
-      <div className="rounded bg-white p-4 shadow">
+      <div className="rounded bg-white dark:bg-slate-900 p-4 shadow">
         <table className="w-full text-sm">
           <thead>
-            <tr className="border-b border-slate-200 text-left text-slate-500">
+            <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-slate-500 dark:text-slate-400">
               <th className="p-2">#</th>
               <th className="p-2">Source</th>
               <th className="p-2">Traduction</th>
@@ -193,7 +193,7 @@ export function ReviewPage() {
             ))}
             {segments.data?.length === 0 && (
               <tr>
-                <td colSpan={5} className="p-6 text-center text-slate-500">
+                <td colSpan={5} className="p-6 text-center text-slate-500 dark:text-slate-400">
                   Aucun segment dans ce chapitre.
                 </td>
               </tr>

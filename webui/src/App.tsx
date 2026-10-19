@@ -19,7 +19,7 @@ function RequireAuth({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
   const location = useLocation();
   if (loading) {
-    return <p className="p-8 text-slate-500">Chargement…</p>;
+    return <p className="p-8 text-slate-500 dark:text-slate-400">Chargement…</p>;
   }
   if (!user) {
     return <Navigate to="/login" replace state={{ from: location.pathname }} />;
@@ -30,7 +30,7 @@ function RequireAuth({ children }: { children: ReactNode }) {
 function RequireRole({ role, children }: { role: "admin" | "editor"; children: ReactNode }) {
   const { hasRole } = useAuth();
   if (!hasRole(role)) {
-    return <p className="p-8 text-red-700">Droit insuffisant.</p>;
+    return <p className="p-8 text-red-700 dark:text-red-400">Droit insuffisant.</p>;
   }
   return <>{children}</>;
 }

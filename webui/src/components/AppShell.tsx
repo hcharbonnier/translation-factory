@@ -2,9 +2,10 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
 import { api, type User } from "../api";
 import { useAuth } from "../auth";
+import { ThemeToggle } from "./ThemeToggle";
 
 const NAV_LINK =
-  "rounded px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-200 aria-[current=page]:bg-slate-900 aria-[current=page]:text-white";
+  "rounded px-3 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 aria-[current=page]:bg-slate-900 dark:aria-[current=page]:bg-slate-100 aria-[current=page]:text-white dark:aria-[current=page]:text-slate-900";
 
 function PasswordChangeForm() {
   const { refresh } = useAuth();
@@ -29,7 +30,7 @@ function PasswordChangeForm() {
   }
 
   if (done) {
-    return <span className="text-sm text-emerald-800">Mot de passe changé.</span>;
+    return <span className="text-sm text-emerald-800 dark:text-emerald-300">Mot de passe changé.</span>;
   }
 
   return (
@@ -39,7 +40,7 @@ function PasswordChangeForm() {
         value={current}
         onChange={(e) => setCurrent(e.target.value)}
         placeholder="mot de passe actuel"
-        className="rounded border border-amber-300 px-2 py-1 text-sm"
+        className="rounded border border-amber-300 dark:border-amber-700 px-2 py-1 text-sm"
         autoComplete="current-password"
       />
       <input
@@ -47,13 +48,13 @@ function PasswordChangeForm() {
         value={next}
         onChange={(e) => setNext(e.target.value)}
         placeholder="nouveau (8 car. min)"
-        className="rounded border border-amber-300 px-2 py-1 text-sm"
+        className="rounded border border-amber-300 dark:border-amber-700 px-2 py-1 text-sm"
         autoComplete="new-password"
       />
-      <button type="submit" className="rounded bg-amber-900 px-3 py-1 text-sm text-white">
+      <button type="submit" className="rounded bg-amber-900 dark:bg-amber-200 px-3 py-1 text-sm text-white dark:text-slate-900">
         Changer
       </button>
-      {error && <span className="text-sm text-red-800">{error}</span>}
+      {error && <span className="text-sm text-red-800 dark:text-red-300">{error}</span>}
     </form>
   );
 }
@@ -63,8 +64,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
 
   return (
-    <div className="min-h-screen bg-slate-100">
-      <header className="flex items-center gap-4 bg-white px-6 py-3 shadow">
+    <div className="min-h-screen bg-slate-100 dark:bg-slate-950">
+      <header className="flex items-center gap-4 bg-white dark:bg-slate-900 px-6 py-3 shadow">
         <span className="text-lg font-semibold">translation-factory</span>
         <nav className="flex gap-2">
           <NavLink to="/" className={NAV_LINK} end>
@@ -85,11 +86,12 @@ export function AppShell({ children }: { children: ReactNode }) {
           )}
         </nav>
         <div className="ml-auto flex items-center gap-3">
-          <span className="text-sm text-slate-600">
+          <span className="text-sm text-slate-600 dark:text-slate-300">
             {user?.username} · {user?.role}
           </span>
+          <ThemeToggle />
           <button
-            className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100"
+            className="rounded border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-sm hover:bg-slate-100 dark:hover:bg-slate-800"
             onClick={() => {
               void logout().then(() => navigate("/login"));
             }}
@@ -99,8 +101,8 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       </header>
       {user?.must_change_password && (
-        <div className="flex flex-wrap items-center gap-4 bg-amber-100 px-6 py-2">
-          <span className="text-sm font-medium text-amber-900">
+        <div className="flex flex-wrap items-center gap-4 bg-amber-100 dark:bg-amber-900 px-6 py-2">
+          <span className="text-sm font-medium text-amber-900 dark:text-amber-200">
             Compte par défaut (admin/admin) : changez le mot de passe.
           </span>
           <PasswordChangeForm />

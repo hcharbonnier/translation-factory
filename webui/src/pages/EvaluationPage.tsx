@@ -5,9 +5,9 @@ import { api, type BenchResult, type Calibration, type Job, type WorkDetail } fr
 import { useAuth } from "../auth";
 import { useWorkEvents } from "./DashboardPage";
 
-const INPUT = "mt-1 block w-full rounded border border-slate-300 px-2 py-1.5 text-sm";
+const INPUT = "mt-1 block w-full rounded border border-slate-300 dark:border-slate-700 px-2 py-1.5 text-sm";
 const BTN_PRIMARY =
-  "rounded bg-slate-900 px-3 py-1.5 text-sm text-white hover:bg-slate-700 disabled:opacity-40";
+  "rounded bg-slate-900 dark:bg-slate-100 px-3 py-1.5 text-sm text-white dark:text-slate-900 hover:bg-slate-700 dark:hover:bg-white disabled:opacity-40";
 
 /** Écran Évaluation (W6.3) : banc d'essai + calibration du juge. */
 export function EvaluationPage() {
@@ -72,13 +72,13 @@ export function EvaluationPage() {
   return (
     <section>
       <h1 className="mb-1 text-2xl font-semibold">Évaluation</h1>
-      <p className="mb-4 text-sm text-slate-500">
+      <p className="mb-4 text-sm text-slate-500 dark:text-slate-400">
         Banc d'essai (échantillon stratifié, sondes de contamination, extrapolation) et
         calibration du juge sur jeu annoté (accord humain/machine, seuil suggéré).
       </p>
-      {error && <p className="mb-3 rounded bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+      {error && <p className="mb-3 rounded bg-red-50 dark:bg-red-950 px-3 py-2 text-sm text-red-700 dark:text-red-400">{error}</p>}
 
-      <div className="mb-6 rounded bg-white p-4 shadow">
+      <div className="mb-6 rounded bg-white dark:bg-slate-900 p-4 shadow">
         <h2 className="mb-3 font-semibold">Banc d'essai</h2>
         {canEdit && (
           <div className="mb-3 flex flex-wrap items-end gap-3">
@@ -122,23 +122,23 @@ export function EvaluationPage() {
           </div>
         )}
         {bench.isError && (
-          <p className="text-sm text-slate-500">Aucun banc d'essai terminé pour l'instant.</p>
+          <p className="text-sm text-slate-500 dark:text-slate-400">Aucun banc d'essai terminé pour l'instant.</p>
         )}
         {result && (
           <div>
             <div className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
-              <div className="rounded bg-slate-50 p-2">
+              <div className="rounded bg-slate-50 dark:bg-slate-800 p-2">
                 chapitres : {result.chapters_tested}/{result.total_chapters}
               </div>
-              <div className="rounded bg-slate-50 p-2">segments : {result.segments_tested}</div>
-              <div className="rounded bg-emerald-50 p-2">acceptés : {result.accepted}</div>
-              <div className="rounded bg-amber-50 p-2">flaggés : {result.flagged}</div>
-              <div className="rounded bg-slate-50 p-2">réparations : {result.repairs}</div>
-              <div className="rounded bg-slate-50 p-2">appels LLM : {result.llm_calls}</div>
-              <div className="rounded bg-slate-50 p-2">
+              <div className="rounded bg-slate-50 dark:bg-slate-800 p-2">segments : {result.segments_tested}</div>
+              <div className="rounded bg-emerald-50 dark:bg-emerald-950 p-2">acceptés : {result.accepted}</div>
+              <div className="rounded bg-amber-50 dark:bg-amber-950 p-2">flaggés : {result.flagged}</div>
+              <div className="rounded bg-slate-50 dark:bg-slate-800 p-2">réparations : {result.repairs}</div>
+              <div className="rounded bg-slate-50 dark:bg-slate-800 p-2">appels LLM : {result.llm_calls}</div>
+              <div className="rounded bg-slate-50 dark:bg-slate-800 p-2">
                 tokens : {result.input_tokens}/{result.output_tokens}
               </div>
-              <div className="rounded bg-slate-50 p-2">coût : {result.cost_usd.toFixed(4)} $</div>
+              <div className="rounded bg-slate-50 dark:bg-slate-800 p-2">coût : {result.cost_usd.toFixed(4)} $</div>
             </div>
             <p className="mt-3 text-sm">
               Extrapolation ({result.total_chapters} chapitres) :{" "}
@@ -146,11 +146,11 @@ export function EvaluationPage() {
               {Math.round(result.est_duration_s / 60)} min · {result.est_llm_calls} appels LLM.
             </p>
             {result.contamination && (
-              <div className="mt-3 rounded border border-slate-200 p-3 text-sm">
+              <div className="mt-3 rounded border border-slate-200 dark:border-slate-800 p-3 text-sm">
                 <h3 className="mb-1 font-medium">
                   Contamination
                   {result.contamination.is_witness && (
-                    <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-800">
+                    <span className="ml-2 rounded bg-amber-100 dark:bg-amber-900 px-1.5 py-0.5 text-xs text-amber-800 dark:text-amber-300">
                       témoin
                     </span>
                   )}
@@ -161,32 +161,32 @@ export function EvaluationPage() {
                   {(result.contamination.reconstruction_score * 100).toFixed(0)} %
                 </p>
                 {result.contamination.reconstructed_names.length > 0 && (
-                  <p className="text-slate-500">
+                  <p className="text-slate-500 dark:text-slate-400">
                     noms reconstruits : {result.contamination.reconstructed_names.join(", ")}
                   </p>
                 )}
                 {result.contamination.warnings.map((w) => (
-                  <p key={w} className="text-amber-700">
+                  <p key={w} className="text-amber-700 dark:text-amber-400">
                     ! {w}
                   </p>
                 ))}
               </div>
             )}
             {result.warnings.map((w) => (
-              <p key={w} className="mt-1 text-sm text-amber-700">
+              <p key={w} className="mt-1 text-sm text-amber-700 dark:text-amber-400">
                 ! {w}
               </p>
             ))}
             {result.job_id !== null && (
-              <p className="mt-2 text-xs text-slate-500">job #{result.job_id}</p>
+              <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">job #{result.job_id}</p>
             )}
           </div>
         )}
       </div>
 
-      <div className="rounded bg-white p-4 shadow">
+      <div className="rounded bg-white dark:bg-slate-900 p-4 shadow">
         <h2 className="mb-3 font-semibold">Calibration du juge</h2>
-        <p className="mb-2 text-sm text-slate-500">
+        <p className="mb-2 text-sm text-slate-500 dark:text-slate-400">
           Jeu annoté JSONL (≥ 30 segments, une ligne par segment :{" "}
           <code>segment_id, human, issues, confidence, checks</code>). Aucun appel LLM : la
           règle opérationnelle est rejouée ; le recalibrage reste manuel.
@@ -218,7 +218,7 @@ export function EvaluationPage() {
                 ? "indéfini"
                 : calibration.agreement.kappa.toFixed(3)}
             </p>
-            <pre className="mt-2 overflow-auto rounded bg-slate-50 p-3 text-xs">
+            <pre className="mt-2 overflow-auto rounded bg-slate-50 dark:bg-slate-800 p-3 text-xs">
               {calibration.report}
             </pre>
           </div>

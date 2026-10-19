@@ -51,18 +51,18 @@ const STATUS_LABEL: Record<string, string> = {
 };
 
 function statusClass(status: string): string {
-  if (status === "done") return "bg-emerald-100 text-emerald-800";
-  if (status === "running") return "bg-blue-100 text-blue-800";
-  if (status === "paused") return "bg-amber-100 text-amber-800";
-  if (status === "failed") return "bg-red-100 text-red-800";
-  return "bg-slate-100 text-slate-600";
+  if (status === "done") return "bg-emerald-100 dark:bg-emerald-900 text-emerald-800 dark:text-emerald-300";
+  if (status === "running") return "bg-blue-100 dark:bg-blue-900 text-blue-800 dark:text-blue-300";
+  if (status === "paused") return "bg-amber-100 dark:bg-amber-900 text-amber-800 dark:text-amber-300";
+  if (status === "failed") return "bg-red-100 dark:bg-red-900 text-red-800 dark:text-red-300";
+  return "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300";
 }
 
 const BTN =
-  "rounded border border-slate-300 px-2 py-1 text-xs hover:bg-slate-100 disabled:opacity-40";
-const BTN_PRIMARY = "rounded bg-slate-900 px-2 py-1 text-xs text-white hover:bg-slate-700";
-const BTN_DANGER = "rounded border border-red-300 px-2 py-1 text-xs text-red-700 hover:bg-red-50";
-const INPUT = "rounded border border-slate-300 px-2 py-1 text-xs";
+  "rounded border border-slate-300 dark:border-slate-700 px-2 py-1 text-xs hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40";
+const BTN_PRIMARY = "rounded bg-slate-900 dark:bg-slate-100 px-2 py-1 text-xs text-white dark:text-slate-900 hover:bg-slate-700 dark:hover:bg-white";
+const BTN_DANGER = "rounded border border-red-300 dark:border-red-800 px-2 py-1 text-xs text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950";
+const INPUT = "rounded border border-slate-300 dark:border-slate-700 px-2 py-1 text-xs";
 
 function parseChapters(raw: string): number[] | undefined {
   const values = raw
@@ -82,14 +82,14 @@ function JobProgressBar({ progress }: { progress: JobProgress }) {
   return (
     <div className="flex min-w-44 flex-col gap-1">
       {ratio !== null && (
-        <div className="h-2 w-44 rounded bg-slate-100">
+        <div className="h-2 w-44 rounded bg-slate-100 dark:bg-slate-800">
           <div
             className="h-2 rounded bg-blue-500 transition-all"
             style={{ width: `${Math.round(ratio * 100)}%` }}
           />
         </div>
       )}
-      <span className="text-xs text-slate-500">
+      <span className="text-xs text-slate-500 dark:text-slate-400">
         {phase ? `${phase} ` : ""}
         {typeof current === "number" && typeof total === "number" ? `${current}/${total}` : ""}
         {message ? ` · ${message}` : ""}
@@ -179,10 +179,10 @@ export function WorkPage() {
   });
 
   if (work.isLoading) {
-    return <p className="text-slate-500">Chargement…</p>;
+    return <p className="text-slate-500 dark:text-slate-400">Chargement…</p>;
   }
   if (work.isError || !work.data) {
-    return <p className="text-red-700">Œuvre introuvable.</p>;
+    return <p className="text-red-700 dark:text-red-400">Œuvre introuvable.</p>;
   }
 
   const detail = work.data;
@@ -277,40 +277,40 @@ export function WorkPage() {
       <div className="mb-1 flex flex-wrap items-center gap-3">
         <h1 className="text-2xl font-semibold">{detail.title}</h1>
         {archived && (
-          <span className="rounded bg-slate-200 px-2 py-1 text-xs text-slate-600">archivée</span>
+          <span className="rounded bg-slate-200 dark:bg-slate-700 px-2 py-1 text-xs text-slate-600 dark:text-slate-300">archivée</span>
         )}
         <Link
-          className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100"
+          className="rounded border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-sm hover:bg-slate-100 dark:hover:bg-slate-800"
           to={`/works/${workId}/bible`}
         >
           Bible
         </Link>
         <Link
-          className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100"
+          className="rounded border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-sm hover:bg-slate-100 dark:hover:bg-slate-800"
           to={`/works/${workId}/review`}
         >
           Relecture
         </Link>
         <Link
-          className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100"
+          className="rounded border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-sm hover:bg-slate-100 dark:hover:bg-slate-800"
           to={`/works/${workId}/audit`}
         >
           Audit
         </Link>
         <Link
-          className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100"
+          className="rounded border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-sm hover:bg-slate-100 dark:hover:bg-slate-800"
           to={`/works/${workId}/eval`}
         >
           Évaluation
         </Link>
         <Link
-          className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100"
+          className="rounded border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-sm hover:bg-slate-100 dark:hover:bg-slate-800"
           to={`/works/${workId}/provenance`}
         >
           Provenance
         </Link>
         <Link
-          className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100"
+          className="rounded border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-sm hover:bg-slate-100 dark:hover:bg-slate-800"
           to={`/works/${workId}/export`}
         >
           Export
@@ -319,27 +319,27 @@ export function WorkPage() {
           <BudgetBadge />
         </span>
       </div>
-      <p className="mb-4 text-sm text-slate-500">
+      <p className="mb-4 text-sm text-slate-500 dark:text-slate-400">
         {detail.id} · {detail.source_language} → {detail.target_language} ·{" "}
         {detail.chapter_count} chapitres · bible {detail.bible_version ? `v${detail.bible_version}` : "—"} ·{" "}
         {detail.cost_usd.toFixed(4)} $
       </p>
-      {error && <p className="mb-3 rounded bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+      {error && <p className="mb-3 rounded bg-red-50 dark:bg-red-950 px-3 py-2 text-sm text-red-700 dark:text-red-400">{error}</p>}
 
-      <div className="mb-6 rounded bg-white p-4 shadow">
+      <div className="mb-6 rounded bg-white dark:bg-slate-900 p-4 shadow">
         <div className="mb-3 flex flex-wrap items-center gap-3">
           <h2 className="font-semibold">Étapes</h2>
           {canEdit && (
             <>
               <button
-                className="ml-auto text-xs text-blue-700 hover:underline"
+                className="ml-auto text-xs text-blue-700 dark:text-blue-400 hover:underline"
                 onClick={() => setShowOptions(!showOptions)}
               >
                 {showOptions ? "Masquer les options" : "Options avancées…"}
               </button>
               {archived ? (
                 <>
-                  <span className="text-xs text-slate-500">œuvre archivée</span>
+                  <span className="text-xs text-slate-500 dark:text-slate-400">œuvre archivée</span>
                   <button className={BTN_DANGER} onClick={purgeWork} disabled={purge.isPending}>
                     {purge.isPending ? "Suppression…" : "Supprimer…"}
                   </button>
@@ -354,9 +354,9 @@ export function WorkPage() {
         </div>
 
         {canEdit && showOptions && (
-          <div className="mb-4 grid gap-3 rounded border border-slate-200 p-3 text-xs sm:grid-cols-3">
+          <div className="mb-4 grid gap-3 rounded border border-slate-200 dark:border-slate-800 p-3 text-xs sm:grid-cols-3">
             <div className="space-y-1">
-              <div className="font-semibold text-slate-600">Pré-passe</div>
+              <div className="font-semibold text-slate-600 dark:text-slate-300">Pré-passe</div>
               <label className="block">
                 Concurrency
                 <input
@@ -377,7 +377,7 @@ export function WorkPage() {
               </label>
             </div>
             <div className="space-y-1">
-              <div className="font-semibold text-slate-600">Traduction</div>
+              <div className="font-semibold text-slate-600 dark:text-slate-300">Traduction</div>
               <label className="flex items-center gap-2">
                 <input
                   type="checkbox"
@@ -405,7 +405,7 @@ export function WorkPage() {
               </label>
             </div>
             <div className="space-y-1">
-              <div className="font-semibold text-slate-600">Export</div>
+              <div className="font-semibold text-slate-600 dark:text-slate-300">Export</div>
               <label className="flex items-center gap-2">
                 <input
                   type="checkbox"
@@ -432,7 +432,7 @@ export function WorkPage() {
             const job = latestByStage.get(key);
             const status = job?.status ?? "none";
             return (
-              <li key={key} className="flex flex-wrap items-center gap-3 border-b border-slate-100 pb-3">
+              <li key={key} className="flex flex-wrap items-center gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
                 <span className="w-32 font-medium">{label}</span>
                 <span className={`rounded px-2 py-0.5 text-xs ${statusClass(status)}`}>
                   {STATUS_LABEL[status] ?? status}
@@ -440,9 +440,9 @@ export function WorkPage() {
                 {job?.progress && (status === "running" || status === "paused") && (
                   <JobProgressBar progress={job.progress} />
                 )}
-                {job?.error && <span className="text-xs text-red-700">{job.error}</span>}
+                {job?.error && <span className="text-xs text-red-700 dark:text-red-400">{job.error}</span>}
                 {job?.result && (
-                  <span className="text-xs text-slate-500">
+                  <span className="text-xs text-slate-500 dark:text-slate-400">
                     {Object.entries(job.result)
                       .filter(([k]) => k !== "work_id")
                       .slice(0, 4)
@@ -490,11 +490,11 @@ export function WorkPage() {
         </ol>
       </div>
 
-      <div className="rounded bg-white p-4 shadow">
+      <div className="rounded bg-white dark:bg-slate-900 p-4 shadow">
         <h2 className="mb-3 font-semibold">Historique des jobs</h2>
         <table className="w-full text-sm">
           <thead>
-            <tr className="border-b border-slate-200 text-left text-slate-500">
+            <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-slate-500 dark:text-slate-400">
               <th className="p-2">#</th>
               <th className="p-2">Étape</th>
               <th className="p-2">Statut</th>
@@ -506,7 +506,7 @@ export function WorkPage() {
           </thead>
           <tbody>
             {[...detail.jobs].reverse().map((job) => (
-              <tr key={job.id} className="border-b border-slate-100">
+              <tr key={job.id} className="border-b border-slate-100 dark:border-slate-800">
                 <td className="p-2">{job.id}</td>
                 <td className="p-2">{job.stage}</td>
                 <td className="p-2">
@@ -515,13 +515,13 @@ export function WorkPage() {
                   </span>
                 </td>
                 <td className="p-2">{job.triggered_by ?? "—"}</td>
-                <td className="p-2 text-xs text-slate-500">
+                <td className="p-2 text-xs text-slate-500 dark:text-slate-400">
                   {job.started_at ? new Date(job.started_at).toLocaleString("fr-FR") : "—"}
                 </td>
-                <td className="p-2 text-xs text-slate-500">
+                <td className="p-2 text-xs text-slate-500 dark:text-slate-400">
                   {job.finished_at ? new Date(job.finished_at).toLocaleString("fr-FR") : "—"}
                 </td>
-                <td className="p-2 text-xs text-slate-500">
+                <td className="p-2 text-xs text-slate-500 dark:text-slate-400">
                   {job.status === "running" || job.status === "paused" ? (
                     job.progress ? (
                       <JobProgressBar progress={job.progress} />
@@ -536,7 +536,7 @@ export function WorkPage() {
             ))}
             {detail.jobs.length === 0 && (
               <tr>
-                <td colSpan={7} className="p-4 text-center text-slate-500">
+                <td colSpan={7} className="p-4 text-center text-slate-500 dark:text-slate-400">
                   Aucun job pour l'instant.
                 </td>
               </tr>

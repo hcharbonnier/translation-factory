@@ -9,18 +9,18 @@ import {
   type RelationInfo,
 } from "../api";
 
-export const INPUT = "mt-1 block w-full rounded border border-slate-300 px-2 py-1.5 text-sm";
+export const INPUT = "mt-1 block w-full rounded border border-slate-300 dark:border-slate-700 px-2 py-1.5 text-sm";
 export const BTN =
-  "rounded border border-slate-300 px-2 py-1 text-xs hover:bg-slate-100 disabled:opacity-40";
+  "rounded border border-slate-300 dark:border-slate-700 px-2 py-1 text-xs hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40";
 export const BTN_PRIMARY =
-  "rounded bg-slate-900 px-2 py-1 text-xs text-white hover:bg-slate-700 disabled:opacity-40";
+  "rounded bg-slate-900 dark:bg-slate-100 px-2 py-1 text-xs text-white dark:text-slate-900 hover:bg-slate-700 dark:hover:bg-white disabled:opacity-40";
 
 function ImpactNote({ edit }: { edit: BibleEdit | null }) {
   if (!edit?.impact) {
     return null;
   }
   return (
-    <p className="mt-2 rounded bg-amber-50 px-2 py-1 text-xs text-amber-900">
+    <p className="mt-2 rounded bg-amber-50 dark:bg-amber-950 px-2 py-1 text-xs text-amber-900 dark:text-amber-200">
       v{edit.row.version} enregistrée · {edit.impact.segment_count} segment(s) invalide(s) sur{" "}
       {edit.impact.chapter_count} chapitre(s)
     </p>
@@ -101,10 +101,10 @@ export function AliasPanel({
   return (
     <div>
       <h3 className="mb-1 text-sm font-semibold">Alias (versionnés, append-only)</h3>
-      {error && <p className="mb-2 rounded bg-red-50 px-2 py-1 text-xs text-red-700">{error}</p>}
+      {error && <p className="mb-2 rounded bg-red-50 dark:bg-red-950 px-2 py-1 text-xs text-red-700 dark:text-red-400">{error}</p>}
       <table className="w-full text-xs">
         <thead>
-          <tr className="border-b border-slate-200 text-left text-slate-500">
+          <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-slate-500 dark:text-slate-400">
             <th className="p-1">Forme</th>
             <th className="p-1">De</th>
             <th className="p-1">À</th>
@@ -115,13 +115,13 @@ export function AliasPanel({
         </thead>
         <tbody>
           {entity.aliases.map((a) => (
-            <tr key={`${a.alias_form}-${a.version}`} className="border-b border-slate-100">
+            <tr key={`${a.alias_form}-${a.version}`} className="border-b border-slate-100 dark:border-slate-800">
               <td className="p-1">{a.alias_form}</td>
               <td className="p-1">{a.from_chapter ?? "—"}</td>
               <td className="p-1">
                 {editingId === a.id ? (
                   <input
-                    className="w-16 rounded border border-slate-300 px-1"
+                    className="w-16 rounded border border-slate-300 dark:border-slate-700 px-1"
                     value={bounds.to_chapter}
                     onChange={(e) => setBounds({ ...bounds, to_chapter: e.target.value })}
                   />
@@ -171,7 +171,7 @@ export function AliasPanel({
           ))}
           {entity.aliases.length === 0 && (
             <tr>
-              <td colSpan={6} className="p-2 text-slate-500">
+              <td colSpan={6} className="p-2 text-slate-500 dark:text-slate-400">
                 Aucun alias.
               </td>
             </tr>
@@ -282,10 +282,10 @@ export function FactPanel({
   return (
     <div>
       <h3 className="mb-1 text-sm font-semibold">Faits personnages (à date, versionnés)</h3>
-      {error && <p className="mb-2 rounded bg-red-50 px-2 py-1 text-xs text-red-700">{error}</p>}
+      {error && <p className="mb-2 rounded bg-red-50 dark:bg-red-950 px-2 py-1 text-xs text-red-700 dark:text-red-400">{error}</p>}
       <ul className="space-y-1 text-xs">
         {facts.map((f) => (
-          <li key={f.id} className="rounded border border-slate-200 p-2">
+          <li key={f.id} className="rounded border border-slate-200 dark:border-slate-800 p-2">
             {editing?.id === f.id ? (
               <div className="space-y-1">
                 <textarea
@@ -297,7 +297,7 @@ export function FactPanel({
                 <label>
                   Révélé au chapitre{" "}
                   <input
-                    className="w-16 rounded border border-slate-300 px-1"
+                    className="w-16 rounded border border-slate-300 dark:border-slate-700 px-1"
                     value={editing.chapter}
                     onChange={(e) => setEditing({ ...editing, chapter: e.target.value })}
                   />
@@ -317,7 +317,7 @@ export function FactPanel({
               <div className="flex items-start gap-2">
                 <div>
                   <div>{f.fact}</div>
-                  <div className="text-slate-500">
+                  <div className="text-slate-500 dark:text-slate-400">
                     chapitre {f.revealed_at_chapter} · v{f.version} · {f.auteur}
                   </div>
                 </div>
@@ -339,7 +339,7 @@ export function FactPanel({
             )}
           </li>
         ))}
-        {facts.length === 0 && <li className="text-slate-500">Aucun fait.</li>}
+        {facts.length === 0 && <li className="text-slate-500 dark:text-slate-400">Aucun fait.</li>}
       </ul>
       {canEdit && (
         <div className="mt-2 space-y-1">
@@ -430,14 +430,14 @@ export function AddressMatrixPanel({
 
   return (
     <div>
-      <p className="mb-2 text-sm text-slate-500">
+      <p className="mb-2 text-sm text-slate-500 dark:text-slate-400">
         Tu/vous par couple, borné par plage de chapitres. Une édition ajoute une nouvelle version
         qui prévaut sur la plage chevauchante.
       </p>
-      {error && <p className="mb-2 rounded bg-red-50 px-2 py-1 text-xs text-red-700">{error}</p>}
+      {error && <p className="mb-2 rounded bg-red-50 dark:bg-red-950 px-2 py-1 text-xs text-red-700 dark:text-red-400">{error}</p>}
       <table className="w-full text-sm">
         <thead>
-          <tr className="border-b border-slate-200 text-left text-slate-500">
+          <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-slate-500 dark:text-slate-400">
             <th className="p-2">De</th>
             <th className="p-2">À</th>
             <th className="p-2">Forme</th>
@@ -448,13 +448,13 @@ export function AddressMatrixPanel({
         </thead>
         <tbody>
           {rules.map((r) => (
-            <tr key={r.id} className="border-b border-slate-100">
+            <tr key={r.id} className="border-b border-slate-100 dark:border-slate-800">
               <td className="p-2">{label(r.entity_a)}</td>
               <td className="p-2">{label(r.entity_b)}</td>
               <td className="p-2">
                 {canEdit ? (
                   <select
-                    className="rounded border border-slate-300 px-1 py-0.5"
+                    className="rounded border border-slate-300 dark:border-slate-700 px-1 py-0.5"
                     value={r.form}
                     onChange={(e) =>
                       patch.mutate({
@@ -471,7 +471,7 @@ export function AddressMatrixPanel({
                   r.form
                 )}
               </td>
-              <td className="p-2 text-xs text-slate-500">
+              <td className="p-2 text-xs text-slate-500 dark:text-slate-400">
                 {r.from_chapter ?? "début"} → {r.to_chapter ?? "fin"}
               </td>
               <td className="p-2 text-xs">
@@ -482,7 +482,7 @@ export function AddressMatrixPanel({
           ))}
           {rules.length === 0 && (
             <tr>
-              <td colSpan={6} className="p-4 text-center text-slate-500">
+              <td colSpan={6} className="p-4 text-center text-slate-500 dark:text-slate-400">
                 Aucune règle d'appel.
               </td>
             </tr>
@@ -626,14 +626,14 @@ export function RelationsPanel({
 
   return (
     <div>
-      <p className="mb-2 text-sm text-slate-500">
+      <p className="mb-2 text-sm text-slate-500 dark:text-slate-400">
         Relations entre entités, versionnées par libellé. Un libellé nouveau coexiste avec les
         précédents (évolution datée) ; l'édition révise les preuves.
       </p>
-      {error && <p className="mb-2 rounded bg-red-50 px-2 py-1 text-xs text-red-700">{error}</p>}
+      {error && <p className="mb-2 rounded bg-red-50 dark:bg-red-950 px-2 py-1 text-xs text-red-700 dark:text-red-400">{error}</p>}
       <ul className="space-y-2 text-sm">
         {relations.map((r) => (
-          <li key={r.id} className="rounded border border-slate-200 p-2">
+          <li key={r.id} className="rounded border border-slate-200 dark:border-slate-800 p-2">
             <div className="flex items-start gap-2">
               <div>
                 <strong>
@@ -641,13 +641,13 @@ export function RelationsPanel({
                 </strong>{" "}
                 : {r.relation}
                 {r.from_chapter !== null && (
-                  <span className="text-xs text-slate-500"> (dès le chapitre {r.from_chapter})</span>
+                  <span className="text-xs text-slate-500 dark:text-slate-400"> (dès le chapitre {r.from_chapter})</span>
                 )}
-                <div className="text-xs text-slate-500">
+                <div className="text-xs text-slate-500 dark:text-slate-400">
                   v{r.version} · {r.auteur}
                 </div>
                 {r.evidence.length > 0 && (
-                  <ul className="mt-1 space-y-0.5 text-xs text-slate-600">
+                  <ul className="mt-1 space-y-0.5 text-xs text-slate-600 dark:text-slate-300">
                     {r.evidence.map((e, i) => (
                       <li key={i}>
                         ch. {e.chapter} — « {e.quote} »
@@ -683,7 +683,7 @@ export function RelationsPanel({
                 <label className="text-xs">
                   Dès le chapitre{" "}
                   <input
-                    className="w-16 rounded border border-slate-300 px-1"
+                    className="w-16 rounded border border-slate-300 dark:border-slate-700 px-1"
                     value={editing.chapter}
                     onChange={(e) => setEditing({ ...editing, chapter: e.target.value })}
                   />
@@ -702,7 +702,7 @@ export function RelationsPanel({
             )}
           </li>
         ))}
-        {relations.length === 0 && <li className="text-slate-500">Aucune relation.</li>}
+        {relations.length === 0 && <li className="text-slate-500 dark:text-slate-400">Aucune relation.</li>}
       </ul>
       {canEdit && (
         <div className="mt-3 flex flex-wrap items-end gap-2">
@@ -809,10 +809,10 @@ export function StylePanel({
 
   return (
     <div>
-      <p className="mb-2 text-sm text-slate-500">
+      <p className="mb-2 text-sm text-slate-500 dark:text-slate-400">
         Contenu du guide de style (JSON), versionné par œuvre — v{styleVersion ?? 0}.
       </p>
-      {error && <p className="mb-2 rounded bg-red-50 px-2 py-1 text-xs text-red-700">{error}</p>}
+      {error && <p className="mb-2 rounded bg-red-50 dark:bg-red-950 px-2 py-1 text-xs text-red-700 dark:text-red-400">{error}</p>}
       <textarea
         className={`${INPUT} h-64 w-full font-mono text-xs`}
         value={text}
