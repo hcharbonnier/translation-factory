@@ -10,6 +10,7 @@ venv/
 
 # Environments / secrets
 .env
+.env-local
 
 # Artefacts et données
 artifacts/

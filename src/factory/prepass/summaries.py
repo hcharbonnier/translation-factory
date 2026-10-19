@@ -12,6 +12,7 @@ arc. Append-only : un texte inchangé ne crée pas de version.
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Awaitable, Callable
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,11 +20,28 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from factory.db.orm import Summary
 from factory.languages import get_profile
 from factory.llm.gateway import LlmGateway, idempotency_key
-from factory.models.ir import Work
+from factory.models.ir import Arc, Work
 from factory.models.prepass import SummaryFold
 
 # Taille d'un lot de réduction (map-reduce hiérarchique au-delà).
 CHUNK = 20
+
+# Palier de progression d'un pliage : libellé de l'appel de pliage terminé.
+FoldProgressFn = Callable[[str], Awaitable[None]]
+
+
+def fold_call_count(entry_count: int) -> int:
+    """Nombre d'appels LLM d'un pliage : lots de `CHUNK`, pliage final inclus.
+
+    Déterministe depuis le compte d'entrées : sert à établir l'échelle de
+    progression (`summary_fold_plan`) sans lancer les appels.
+    """
+    calls = 0
+    remaining = entry_count
+    while remaining > CHUNK:
+        remaining = (remaining + CHUNK - 1) // CHUNK
+        calls += remaining
+    return calls + 1
 
 
 def arc_ref_id(work_id: str, arc_index: int) -> str:
@@ -127,6 +145,7 @@ async def _fold(
     prompt_version: str,
     model: str,
     key_tag: str,
+    progress: FoldProgressFn | None = None,
 ) -> str:
     """Réduction d'une liste de résumés (map-reduce par lots de `CHUNK`).
 
@@ -135,6 +154,15 @@ async def _fold(
     pliage multi-niveaux dont la clé n'en dépendrait pas rejouerait un résumé
     périmé après changement d'une entrée (trou invariant 6).
     """
+    planned = fold_call_count(len(entries))
+    done = 0
+
+    async def _tick() -> None:
+        nonlocal done
+        done += 1
+        if progress is not None:
+            await progress(f"{label} — pliage {done}/{planned}")
+
     root_digest = _inputs_digest(entries)
     current = list(entries)
     step = 0
@@ -159,6 +187,7 @@ async def _fold(
                 temperature=0.0,
             )
             folded.append((f"{key_tag}.s{step}.{i // CHUNK}", 1, decision.summary))
+            await _tick()
         current = folded
         step += 1
     key = idempotency_key("prepass-fold", work.id, key_tag, root_digest, prompt_version, model)
@@ -173,7 +202,46 @@ async def _fold(
         prompt_version=prompt_version,
         temperature=0.0,
     )
+    await _tick()
     return decision.summary
+
+
+def _arc_entries(
+    work: Work, arc: Arc, by_ref: dict[str, tuple[int, str]]
+) -> list[tuple[str, int, str]]:
+    """Entrées de pliage d'un arc : résumés de chapitre disponibles, par chapitre."""
+    entries: list[tuple[str, int, str]] = []
+    for chapter in work.chapters:
+        if not (arc.chapter_start <= chapter.index <= arc.chapter_end):
+            continue
+        ref = f"{work.id}.c{chapter.index:04d}"
+        if ref in by_ref:
+            version, text = by_ref[ref]
+            entries.append((ref, version, text))
+    return entries
+
+
+async def summary_fold_plan(session: AsyncSession, work: Work) -> int:
+    """Nombre d'appels de pliage prévus (arcs + œuvre) : échelle de progression.
+
+    Reproduit la sélection de `build_arc_summaries`/`build_work_summary` pour
+    que les paliers annoncés (`progress`) soient exactement ceux émis.
+    """
+    chapters = await _latest_summaries(session, work.id, "chapter")
+    by_ref = {ref: (version, text) for ref, version, text in chapters}
+    total = 0
+    arc_units = 0
+    for arc in work.arcs:
+        entries = _arc_entries(work, arc, by_ref)
+        if not entries:
+            continue
+        arc_units += 1
+        total += fold_call_count(len(entries))
+    if arc_units:
+        return total + fold_call_count(arc_units)
+    if chapters:
+        return fold_call_count(len(chapters))
+    return 0
 
 
 async def build_arc_summaries(
@@ -183,20 +251,14 @@ async def build_arc_summaries(
     *,
     prompt_version: str,
     model: str,
+    progress: FoldProgressFn | None = None,
 ) -> int:
     """Résumé d'arc par arc (réduction des résumés de chapitre). Retourne le compte."""
     chapters = await _latest_summaries(session, work.id, "chapter")
     by_ref = {ref: (version, text) for ref, version, text in chapters}
     count = 0
     for arc in work.arcs:
-        entries: list[tuple[str, int, str]] = []
-        for chapter in work.chapters:
-            if not (arc.chapter_start <= chapter.index <= arc.chapter_end):
-                continue
-            ref = f"{work.id}.c{chapter.index:04d}"
-            if ref in by_ref:
-                version, text = by_ref[ref]
-                entries.append((ref, version, text))
+        entries = _arc_entries(work, arc, by_ref)
         if not entries:
             continue
         label = f"l'arc {arc.name or arc.index}, chapitres {arc.chapter_start}-{arc.chapter_end}"
@@ -209,6 +271,7 @@ async def build_arc_summaries(
             prompt_version=prompt_version,
             model=model,
             key_tag=arc_ref_id(work.id, arc.index),
+            progress=progress,
         )
         await store_summary(session, work.id, "arc", arc_ref_id(work.id, arc.index), summary)
         count += 1
@@ -222,6 +285,7 @@ async def build_work_summary(
     *,
     prompt_version: str,
     model: str,
+    progress: FoldProgressFn | None = None,
 ) -> str | None:
     """Résumé d'œuvre : réduction des résumés d'arc (ou de chapitre sans arc)."""
     entries = await _latest_summaries(session, work.id, "arc")
@@ -240,6 +304,7 @@ async def build_work_summary(
         prompt_version=prompt_version,
         model=model,
         key_tag=work_ref_id(work.id),
+        progress=progress,
     )
     await store_summary(session, work.id, "work", work_ref_id(work.id), summary)
     return summary

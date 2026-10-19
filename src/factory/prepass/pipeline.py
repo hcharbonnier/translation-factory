@@ -65,41 +65,34 @@ async def run_prepass(
 ) -> PrepassResult:
     """Pré-passe complète. `checkpoint` (D-W3) : pause coopérative entre unités
     (chaque chapitre du map, puis chaque phase) — jamais en plein milieu d'une unité.
-    `progress` (W6) : progression `{phase, current, total, message}` — chapitre par
-    chapitre sur le map, phase par phase ensuite (7 phases).
+    `progress` (W6) : progression `{phase, current, total, message}` **par phase** :
+    chaque type de requête repart à zéro, palier par chapitre sur le map et par
+    appel de pliage sur les résumés, une unité par phase simple.
     """
 
     async def _tick() -> None:
         if checkpoint is not None:
             await checkpoint()
 
-    total_phases = 7
-    # Échelle unique de progression : un chapitre du map = une unité, puis une
-    # unité par phase (barre monotone, jamais de remise à zéro).
-    base_units = len(work.chapters)
-    total_units = base_units + (total_phases - 1)
+    # Progression par phase : `current`/`total` sont à l'échelle de la phase
+    # courante (remise à zéro à chaque type de requête), jamais une barre
+    # globale — le front affiche `current/total` de la phase en cours.
 
-    async def _phase(name: str, current: int, message: str = "") -> None:
+    async def _report(phase: str, current: int, total: int, message: str = "") -> None:
         if progress is not None:
             payload: dict[str, Any] = {
-                "phase": name,
-                "current": base_units + current - 1,
-                "total": total_units,
+                "phase": phase,
+                "current": current,
+                "total": total,
             }
             if message:
                 payload["message"] = message
             await progress(payload)
 
     async def _map_progress(event: dict[str, Any]) -> None:
+        # Événements du map déjà à l'échelle de la phase (chapitres traités / total).
         if progress is not None:
-            await progress(
-                {
-                    "phase": str(event.get("phase", "map")),
-                    "current": int(event.get("current", 0)),
-                    "total": total_units,
-                    "message": str(event.get("message", "")),
-                }
-            )
+            await progress(dict(event))
 
     prompt_version = settings.prompts_version
     # Identifiants effectifs (modèle + raisonnement) : entrent dans les clés
@@ -117,6 +110,7 @@ async def run_prepass(
     system_prompt = map_mod.system_prompt_for(
         settings.prompts_dir, prompt_version, work.source_language, work.target_language
     )
+    await _report("map", 0, len(work.chapters), "extraction par chapitre")
     if gateway.batch is not None:
         extractions = await map_mod.map_work_batch(
             gateway,
@@ -143,17 +137,35 @@ async def run_prepass(
 
     # 2. Résumés hiérarchiques : réduction chapitre → arc → œuvre (invariant 3).
     await _tick()
-    await _phase("résumés", 2)
+    total_folds = await summaries_mod.summary_fold_plan(session, work)
+    await _report("résumés", 0, total_folds, "réduction chapitre → arc → œuvre")
+    done_folds = 0
+
+    async def _fold_progress(message: str) -> None:
+        nonlocal done_folds
+        done_folds += 1
+        await _report("résumés", done_folds, total_folds, message)
+
     await summaries_mod.build_arc_summaries(
-        gateway, session, work, prompt_version=prompt_version, model=analyst_model
+        gateway,
+        session,
+        work,
+        prompt_version=prompt_version,
+        model=analyst_model,
+        progress=_fold_progress,
     )
     await summaries_mod.build_work_summary(
-        gateway, session, work, prompt_version=prompt_version, model=analyst_model
+        gateway,
+        session,
+        work,
+        prompt_version=prompt_version,
+        model=analyst_model,
+        progress=_fold_progress,
     )
 
     # 3. Reduce : résolution d'entités, fréquences, 1re apparition.
     await _tick()
-    await _phase("réduction", 3)
+    await _report("réduction", 0, 1, "résolution d'entités")
     entities = await reduce_mod.resolve_entities(
         gateway, session, work, extractions, prompt_version=prompt_version, model=analyst_model
     )
@@ -162,23 +174,26 @@ async def run_prepass(
     await reduce_mod.persist_address_rules(session, work, extractions, entities)
     await reduce_mod.persist_relations(session, work, extractions, entities)
     await reduce_mod.persist_risks(session, work, extractions)
+    await _report("réduction", 1, 1)
 
     # 4. Nomenclature : décisions par ordre de fréquence (règles déterministes).
     await _tick()
-    await _phase("nomenclature", 4)
+    await _report("nomenclature", 0, 1, "décisions terminologiques")
     decisions = nomenclature.build_decisions(entities, work.source_language)
     await nomenclature.persist_decisions(session, work, decisions)
+    await _report("nomenclature", 1, 1)
 
     # 5. Guide de style (rôle analyst).
     await _tick()
-    await _phase("guide de style", 5)
+    await _report("guide de style", 0, 1, "rédaction du guide")
     await style_mod.build_style_guide(
         gateway, session, work, extractions, prompt_version=prompt_version, model=analyst_model
     )
+    await _report("guide de style", 1, 1)
 
     # 6. Revue croisée (2e famille) + conseil : collisions et désaccords.
     await _tick()
-    await _phase("revue", 6)
+    await _report("revue", 0, 1, "revue croisée + conseil")
     outcome = await review_mod.review_decisions(
         gateway,
         session,
@@ -188,12 +203,14 @@ async def run_prepass(
         judge_model=judge_model,
         council_model=council_model,
     )
+    await _report("revue", 1, 1)
 
     # 7. Gel de la bible v0 + manifeste.
     await _tick()
-    await _phase("gel", 7)
+    await _report("gel", 0, 1, "gel de la bible v0")
     bible_version, run_entry_id = await _freeze(session, work, settings, models, run_id)
     run_id = run_entry_id
+    await _report("gel", 1, 1)
 
     entity_count = len(entities)
     decision_count = (

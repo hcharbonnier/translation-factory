@@ -240,3 +240,57 @@ def test_arc_summary_consumer_reads_stored_ref() -> None:
     )
     assert _arc_summary(bible, work, 1) == "Résumé de l'arc 0."
     assert _arc_summary(bible, work, 3) is None
+
+
+def test_fold_call_count_matches_chunking() -> None:
+    """Échelle d'un pliage : lots de CHUNK + pliage final.
+
+    21 entrées → 2 lots puis pliage final sur 2 résumés intermédiaires = 3 appels.
+    """
+    assert summaries_mod.fold_call_count(1) == 1
+    assert summaries_mod.fold_call_count(summaries_mod.CHUNK) == 1
+    assert summaries_mod.fold_call_count(summaries_mod.CHUNK + 1) == 3
+    assert summaries_mod.fold_call_count(summaries_mod.CHUNK * 2 + 1) == 4
+    assert summaries_mod.fold_call_count(summaries_mod.CHUNK * 20) == 21
+
+
+async def test_summary_fold_plan_counts_arcs_then_work(session: AsyncSession) -> None:
+    work = _work()
+    await _store_chapters(session, work)
+    await session.commit()
+    plan = await summaries_mod.summary_fold_plan(session, work)
+    # 2 arcs x 2 chapitres → 1 pliage chacun, puis 1 pliage d'œuvre sur 2 arcs.
+    assert plan == 3
+
+
+async def test_summary_fold_plan_matches_emitted_ticks(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Le plan annoncé est exactement le nombre de paliers émis (invariant W6)."""
+    n = summaries_mod.CHUNK * 2 + 1  # pliage multi-niveaux
+    work = Work(
+        id="w-plan",
+        title="T",
+        chapters=[Chapter(index=i, char_count=10, segments=[]) for i in range(1, n + 1)],
+        arcs=[Arc(index=0, chapter_start=1, chapter_end=n)],
+    )
+    await _store_chapters(session, work)
+    await session.commit()
+    plan = await summaries_mod.summary_fold_plan(session, work)
+    # arc : 41 chapitres → 4 appels ; œuvre : 1 résumé d'arc → 1 appel.
+    assert plan == 5
+
+    ticks: list[str] = []
+
+    async def on_fold(message: str) -> None:
+        ticks.append(message)
+
+    gateway = build_stub_gateway(session, make_transport(_fold_handler), tmp_path)
+    await summaries_mod.build_arc_summaries(
+        gateway, session, work, prompt_version="v1", model="m", progress=on_fold
+    )
+    await summaries_mod.build_work_summary(
+        gateway, session, work, prompt_version="v1", model="m", progress=on_fold
+    )
+    assert len(ticks) == plan
+    assert all("pliage" in t for t in ticks)

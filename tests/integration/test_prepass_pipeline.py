@@ -233,3 +233,59 @@ async def test_map_failure_consolidates_and_keeps_successes(file_engine, tmp_pat
         )
         assert errors, "tentatives échouées non journalisées"
         assert all(row.idempotency_key for row in errors)
+
+
+async def test_prepass_progress_per_phase(file_engine, tmp_path: Path) -> None:
+    """W6 : progression par phase — chaque type de requête repart à zéro.
+
+    Palier par chapitre sur le map, palier par appel de pliage sur les résumés
+    (plan annoncé = paliers émis), une unité par phase simple. Pas d'échelle
+    globale monotone : `current`/`total` sont ceux de la phase courante.
+    """
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    async with session_factory() as session:
+        path = tmp_path / "w.txt"
+        path.write_text(WORK, encoding="utf-8")
+        work, rep = await pipeline.ingest_file(session, path, work_id="w1")
+        assert not rep.fatal
+
+        gateway = build_stub_gateway(
+            session, make_transport(_handler), tmp_path / "art", run_id="prepass-w1"
+        )
+        events: list[dict] = []
+
+        async def collect(event: dict) -> None:
+            events.append(dict(event))
+
+        await prepass_pipeline.run_prepass(
+            session,
+            session_factory,
+            work,
+            gateway,
+            _settings(),
+            default_models(),
+            concurrency=2,
+            progress=collect,
+        )
+        await session.commit()
+
+    phases = ["map", "résumés", "réduction", "nomenclature", "guide de style", "revue", "gel"]
+    for phase in phases:
+        phase_events = [e for e in events if e["phase"] == phase]
+        assert phase_events, f"phase absente de la progression : {phase}"
+        assert phase_events[0]["current"] == 0, f"{phase} doit repartir à zéro"
+        assert all(e["total"] == phase_events[0]["total"] for e in phase_events), phase
+
+    map_events = [e for e in events if e["phase"] == "map"]
+    assert map_events[0]["total"] == 2, "échelle du map : chapitres de l'œuvre"
+    assert [e["current"] for e in map_events] == [0, 1, 2]
+
+    fold_events = [e for e in events if e["phase"] == "résumés"]
+    total_folds = fold_events[0]["total"]
+    assert total_folds >= 2, "au moins un pliage d'arc + un pliage d'œuvre"
+    assert [e["current"] for e in fold_events] == list(range(total_folds + 1))
+
+    for phase in ("réduction", "nomenclature", "guide de style", "revue", "gel"):
+        simple = [e for e in events if e["phase"] == phase]
+        assert [e["current"] for e in simple] == [0, 1], phase
+        assert simple[0]["total"] == 1
