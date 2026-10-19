@@ -22,6 +22,7 @@ from factory.db.orm import Job, utcnow
 from factory.llm.factory import build_gateway
 from factory.llm.gateway import LlmGateway
 from factory.llm.roles import load_models
+from factory.orchestration.errors import JobCanceled
 from factory.orchestration.events import EventBus
 from factory.orchestration.stages import REGISTRY, GatewayFactory, StageContext, StageRunner
 from factory.orchestration.temporal import TemporalBridge
@@ -43,8 +44,9 @@ class InvalidJobState(JobError):
     pass
 
 
-class JobCanceled(Exception):
-    """Arrêt demandé : l'unité en cours se termine, l'étape s'arrête ensuite."""
+# `JobCanceled` est importée depuis `factory.orchestration.errors` (re-exportée
+# ici pour compatibilité) : les pipelines de phases la reconnaissent sans cycle
+# d'imports — une annulation n'est jamais un échec de chapitre.
 
 
 class JobManager:

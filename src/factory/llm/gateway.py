@@ -276,6 +276,7 @@ class LlmGateway:
         json_mode: bool = True,
         limiter: asyncio.Semaphore | None = None,
         timeout: float = 600.0,
+        max_attempts: int = 2,
     ) -> None:
         self.models = models
         self.artifacts = artifacts
@@ -300,6 +301,10 @@ class LlmGateway:
         # d'être envoyés. `None` = illimité. La latence journalisée mesure la requête
         # seule — l'attente en file est exclue (chronomètre dans `_send_request`).
         self._limiter = limiter
+        # Profondeur de retry par défaut par modèle (tentatives d'un même appel
+        # avant passage au modèle de repli) : réglage `FACTORY_LLM_MAX_ATTEMPTS`,
+        # surchargeable par appel (`complete(max_attempts=...)`).
+        self._default_max_attempts = max_attempts
         # Timeout transport (secondes) : borne read/write/pool des appels au backend,
         # connexion bornée à part (10 s). Contrairement aux réglages sémantiques
         # (modèle, raisonnement), sa modification n'invalide aucune clé
@@ -313,6 +318,11 @@ class LlmGateway:
     def limiter(self) -> asyncio.Semaphore | None:
         """Sémaphore bornant les requêtes concurrentes au backend (None = illimité)."""
         return self._limiter
+
+    @property
+    def max_attempts(self) -> int:
+        """Profondeur de retry par défaut par modèle (repli après épuisement)."""
+        return self._default_max_attempts
 
     async def __aenter__(self) -> LlmGateway:
         # Création éager du client partagé (mode httpx uniquement) : pas de fenêtre
@@ -363,7 +373,7 @@ class LlmGateway:
         prompt_version: str | None = None,
         temperature: float = 0.0,
         max_tokens: int | None = None,
-        max_attempts: int = 2,
+        max_attempts: int | None = None,
         reasoning_effort: str | None = None,
         bible_version: int | None = None,
     ) -> tuple[T, LlmCall]:
@@ -376,7 +386,7 @@ class LlmGateway:
             prompt_version=prompt_version,
             temperature=temperature,
             max_tokens=max_tokens,
-            max_attempts=max_attempts,
+            max_attempts=max_attempts if max_attempts is not None else self._default_max_attempts,
             reasoning_effort=reasoning_effort,
             bible_version=bible_version,
         )
@@ -393,7 +403,7 @@ class LlmGateway:
         prompt_version: str | None = None,
         temperature: float = 0.0,
         max_tokens: int | None = None,
-        max_attempts: int = 2,
+        max_attempts: int | None = None,
         reasoning_effort: str | None = None,
         bible_version: int | None = None,
     ) -> tuple[str, LlmCall]:
@@ -406,7 +416,7 @@ class LlmGateway:
             prompt_version=prompt_version,
             temperature=temperature,
             max_tokens=max_tokens,
-            max_attempts=max_attempts,
+            max_attempts=max_attempts if max_attempts is not None else self._default_max_attempts,
             reasoning_effort=reasoning_effort,
             bible_version=bible_version,
         )

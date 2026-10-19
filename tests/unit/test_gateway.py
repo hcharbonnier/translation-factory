@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from factory.db.orm import LlmCall
 from factory.llm.artifacts import ArtifactStore
 from factory.llm.budget import Budget, BudgetExceeded
-from factory.llm.gateway import LlmGateway, LlmResponseError, Usage
+from factory.llm.gateway import LlmError, LlmGateway, LlmResponseError, Usage
 from factory.llm.roles import ModelsConfig, RoleConfig
 from tests.helpers import build_stub_gateway, default_models, make_transport, never_called
 
@@ -811,3 +811,59 @@ async def test_bible_version_logged_on_success_and_error(
     assert rows[0].bible_version == 3, "la ligne d'erreur porte la version de bible"
     assert call.bible_version == 3
     assert call2.bible_version is None, "hors bible : None par défaut"
+
+
+async def test_max_attempts_default_from_gateway(session: AsyncSession, tmp_path: Path) -> None:
+    """Profondeur de retry portée par la passerelle (`FACTORY_LLM_MAX_ATTEMPTS`)."""
+    calls = {"n": 0}
+
+    def handler(model: str, body: dict) -> str:
+        calls["n"] += 1
+        return '{"a": "pas un entier"}'  # schéma non conforme → tentative suivante
+
+    gateway = LlmGateway(
+        models=default_models(),
+        artifacts=ArtifactStore(tmp_path),
+        budget=Budget(100.0),
+        base_url="http://stub",
+        transport=make_transport(handler),
+        json_mode=False,
+        max_attempts=3,
+    )
+    assert gateway.max_attempts == 3
+    with pytest.raises(LlmError):
+        await gateway.complete(
+            session=session,
+            role="extractor",
+            messages=_messages(),
+            schema=A,
+            idempotency_key="k-attempts",
+        )
+    # 3 tentatives par modèle × 2 modèles (principal + repli) : la chaîne de
+    # replis n'est essayée qu'après épuisement des tentatives du modèle courant.
+    assert calls["n"] == 6
+    await session.commit()
+    rows = (await session.execute(select(LlmCall))).scalars().all()
+    assert len(rows) == 6 and all(r.status == "error" for r in rows)
+
+
+async def test_max_attempts_per_call_override(session: AsyncSession, tmp_path: Path) -> None:
+    """`complete(max_attempts=...)` surcharge la valeur par défaut de la passerelle."""
+    calls = {"n": 0}
+
+    def handler(model: str, body: dict) -> str:
+        calls["n"] += 1
+        return '{"a": "pas un entier"}'
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    assert gateway.max_attempts == 2, "défaut du constructeur"
+    with pytest.raises(LlmError):
+        await gateway.complete(
+            session=session,
+            role="extractor",
+            messages=_messages(),
+            schema=A,
+            idempotency_key="k-override",
+            max_attempts=1,
+        )
+    assert calls["n"] == 2, "1 tentative par modèle × 2 modèles"

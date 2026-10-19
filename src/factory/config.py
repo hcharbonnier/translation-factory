@@ -34,6 +34,9 @@ class Settings(BaseSettings):
     # qu'à la fin de la
     # génération, la borne doit donc couvrir les fenêtres les plus lentes.
     llm_timeout: Annotated[float, Field(gt=0)] = 600.0
+    # Profondeur de retry par appel LLM et par modèle (tentatives successives
+    # avant passage au modèle de repli du rôle) : `FACTORY_LLM_MAX_ATTEMPTS`.
+    llm_max_attempts: Annotated[int, Field(ge=1, le=10)] = 2
 
     budget_usd: float = 100.0
     # Drapeau Batch API : la variable documentée partout (`.env.example`, plan

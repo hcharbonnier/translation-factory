@@ -168,3 +168,68 @@ async def test_prepass_is_idempotent(file_engine, tmp_path: Path) -> None:
         assert len(n1) == len(n2) == 3
         runs = (await session.execute(select(Run))).scalars().all()
         assert len(runs) == 1
+
+
+async def test_map_failure_consolidates_and_keeps_successes(file_engine, tmp_path: Path) -> None:
+    """Un chapitre en échec n'interrompt pas les autres : erreur consolidée.
+
+    Parité avec le map Batch : les extractions réussies sont conservées (chaque
+    chapitre commit), l'erreur finale liste les chapitres fautifs **et la cause
+    racine** (indébuggable sans elle). Les tentatives échouées restent
+    journalisées (`llm_calls`, invariant 9) malgré le rollback du chapitre. Le
+    champ `role` normalisé (`"place"` → `mention`) ne fait plus échouer une
+    extraction.
+    """
+    from factory.db.orm import LlmCall
+    from factory.llm.gateway import LlmError
+
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    async with session_factory() as session:
+        path = tmp_path / "w.txt"
+        path.write_text(WORK, encoding="utf-8")
+        work, rep = await pipeline.ingest_file(session, path, work_id="w1")
+        assert not rep.fatal
+
+        def handler(model: str, body: dict) -> str:
+            system = body["messages"][0]["content"]
+            user = body["messages"][1]["content"]
+            if "extracteur" in system:
+                if "Chapitre 2" in user:
+                    return '{"entities": "pas une liste"}'
+                return json.dumps(
+                    {
+                        "entities": [
+                            {"form": "林黛玉", "type": "character", "role": "place"},
+                        ],
+                        "register": {"dominant": "martial", "notes": ""},
+                        "summary": "Résumé du chapitre.",
+                        "risks": [],
+                    },
+                    ensure_ascii=False,
+                )
+            raise AssertionError(f"prompt inattendu : {system[:60]}")
+
+        gateway = build_stub_gateway(
+            session, make_transport(handler), tmp_path / "art", run_id="prepass-w1"
+        )
+        with pytest.raises(LlmError, match="c0002") as excinfo:
+            await prepass_pipeline.run_prepass(
+                session, session_factory, work, gateway, _settings(), default_models(),
+                concurrency=2,
+            )
+        message = str(excinfo.value)
+        assert "cause(s)" in message
+        assert "schéma non conforme" in message
+        await session.commit()
+
+        # Le chapitre 1 est conservé malgré l'échec du chapitre 2.
+        summaries = (await session.execute(select(Summary))).scalars().all()
+        assert [s.ref_id for s in summaries if s.scope == "chapter"] == ["w1.c0001"]
+
+        # Invariant 9 : les tentatives du chapitre 2 sont journalisées `error`
+        # (le rollback du chapitre ne les efface pas) — jamais un cache.
+        errors = (
+            (await session.execute(select(LlmCall).where(LlmCall.status == "error"))).scalars().all()
+        )
+        assert errors, "tentatives échouées non journalisées"
+        assert all(row.idempotency_key for row in errors)

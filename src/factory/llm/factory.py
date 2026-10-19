@@ -73,6 +73,7 @@ def build_gateway(
         json_mode=dev_model is None,
         limiter=limiter,
         timeout=settings.llm_timeout,
+        max_attempts=settings.llm_max_attempts,
     )
     if settings.batch_enabled:
         # Client batch optionnel (M1) : même set de dépendances que la passerelle

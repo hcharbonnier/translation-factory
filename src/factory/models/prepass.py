@@ -9,18 +9,40 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from factory.models.bible import EntityType
 
 EntityRole = Literal["protagonist", "antagonist", "secondary", "mention"]
 RegisterKind = Literal["formal", "familiar", "martial", "supernatural", "humorous", "mixed"]
 
+_ENTITY_ROLES: frozenset[str] = frozenset(
+    ("protagonist", "antagonist", "secondary", "mention")
+)
+
 
 class ExtractedEntity(BaseModel):
     form: str
     type: EntityType
     role: EntityRole
+
+    @field_validator("role", mode="before")
+    @classmethod
+    def _tolerant_role(cls, value: object) -> object:
+        """Tolérance de normalisation sur le champ `role` (indice heuristique).
+
+        Le modèle confond parfois `type` et `role` (ex. `role: "place"`) ; une
+        valeur inconnue est normalisée en `"mention"` (rôle neutre) plutôt que de
+        faire échouer toute la sortie — `role` n'alimente qu'une heuristique
+        d'ambiguïté dans le reduce, jamais une décision de terminologie. Les
+        valeurs valides passent inchangées.
+        """
+        if isinstance(value, str):
+            normalized = value.strip().lower()
+            if normalized in _ENTITY_ROLES:
+                return normalized
+            return "mention"
+        return value
 
 
 class ExtractedRelation(BaseModel):

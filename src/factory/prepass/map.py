@@ -22,6 +22,7 @@ from factory.llm.batch import BatchError, BatchRequest
 from factory.llm.gateway import LlmError, LlmGateway, idempotency_key
 from factory.models.ir import Chapter, Work, chapter_hash
 from factory.models.prepass import ChapterExtraction
+from factory.orchestration.errors import JobCanceled
 
 Checkpoint = Callable[[], Awaitable[None]]
 # Progression standard (W6) : `{phase, current, total, message}`.
@@ -146,6 +147,31 @@ def _map_key(work: Work, chapter: Chapter, prompt_version: str, model: str) -> s
     )
 
 
+def _failure_details(failed: list[tuple[str, str]]) -> str:
+    """Détail d'une consolidation d'échecs : `étiquettes — cause(s) : …`.
+
+    L'étiquette seule (« 500 chapitre(s) en échec ») est indébuggable : la cause
+    racine (modèle absent du backend, budget, schéma…) doit figurer dans
+    l'erreur. Causes distinctes avec effectif et étiquette témoin, bornées à 3 ;
+    étiquettes bornées à 50.
+    """
+    labels = ", ".join(label for label, _ in failed[:50])
+    if len(failed) > 50:
+        labels += f", … (+{len(failed) - 50} autres)"
+    counts: dict[str, int] = {}
+    witness: dict[str, str] = {}
+    for label, message in failed:
+        counts[message] = counts.get(message, 0) + 1
+        witness.setdefault(message, label)
+    causes = " ; ".join(
+        f"« {message} » ×{count} ({witness[message]})"
+        for message, count in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:3]
+    )
+    if len(counts) > 3:
+        causes += f" ; … (+{len(counts) - 3} autre(s) cause(s))"
+    return f"{labels} — cause(s) : {causes}"
+
+
 async def map_chapter(
     gateway: LlmGateway,
     session: AsyncSession,
@@ -204,19 +230,31 @@ async def map_work(
     async def _one(chapter: Chapter) -> tuple[int, ChapterExtraction]:
         nonlocal done
         async with sem, session_factory() as session:
-            if checkpoint is not None:
-                await checkpoint()
-            extraction = await map_chapter(
-                gateway,
-                session,
-                work,
-                chapter,
-                schema_text=schema_text,
-                prompt_version=prompt_version,
-                model=model,
-                system_prompt=system_prompt,
-            )
-            await session.commit()
+            try:
+                if checkpoint is not None:
+                    await checkpoint()
+                extraction = await map_chapter(
+                    gateway,
+                    session,
+                    work,
+                    chapter,
+                    schema_text=schema_text,
+                    prompt_version=prompt_version,
+                    model=model,
+                    system_prompt=system_prompt,
+                )
+                await session.commit()
+            except Exception:
+                # Les lignes `llm_calls` des tentatives échouées (invariant 9 :
+                # tout appel journalisé) doivent survivre au rollback du
+                # chapitre — la session est dédiée, on la committe avant de
+                # propager. Ces lignes `error` ne sont jamais un cache
+                # (`find_llm_call` ne reprend que les clés `ok`).
+                try:
+                    await session.commit()
+                except Exception:
+                    await session.rollback()
+                raise
             done += 1
             if progress is not None:
                 await progress(
@@ -229,8 +267,30 @@ async def map_work(
                 )
             return chapter.index, extraction
 
-    results = await asyncio.gather(*(_one(c) for c in work.chapters))
-    return dict(results)
+    results = await asyncio.gather(
+        *(_one(c) for c in work.chapters), return_exceptions=True
+    )
+    # Consolidation (parité avec le map Batch) : un chapitre en échec n'interrompt
+    # pas ses voisins, leurs extractions sont conservées (chaque `_one` commit) ;
+    # l'erreur finale liste les chapitres fautifs et la cause racine — le
+    # relancement du job ne reprend que ceux-ci (clés d'idempotence). Une
+    # annulation n'est jamais un échec de chapitre : elle est relancée telle quelle.
+    extractions: dict[int, ChapterExtraction] = {}
+    failed: list[tuple[str, str]] = []
+    for chapter, item in zip(work.chapters, results, strict=True):
+        if isinstance(item, (JobCanceled, asyncio.CancelledError)):
+            raise item
+        if isinstance(item, BaseException):
+            failed.append((f"c{chapter.index:04d}", str(item) or item.__class__.__name__))
+            continue
+        extractions[item[0]] = item[1]
+    if failed:
+        raise LlmError(
+            f"map d'extraction : {len(failed)} chapitre(s) en échec "
+            f"({_failure_details(failed)}) "
+            "— les chapitres réussis sont conservés, relancer le job reprend les échecs"
+        )
+    return extractions
 
 
 async def map_work_batch(
@@ -312,13 +372,14 @@ async def map_work_batch(
             )
 
     if failures:
-        failed_indices = sorted(
-            chapter.index
-            for chapter in work.chapters
+        failed = [
+            (f"c{chapter.index:04d}", failures[_map_key(work, chapter, prompt_version, model)])
+            for chapter in sorted(work.chapters, key=lambda c: c.index)
             if _map_key(work, chapter, prompt_version, model) in failures
+        ]
+        raise BatchError(
+            f"lot d'extraction : {len(failed)} chapitre(s) en échec ({_failure_details(failed)})"
         )
-        labels = ", ".join(f"c{i:04d}" for i in failed_indices)
-        raise BatchError(f"lot d'extraction : {len(failed_indices)} chapitre(s) en échec ({labels})")
     return extractions
 
 
