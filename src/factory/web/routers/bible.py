@@ -1,4 +1,10 @@
-"""Webui : éditeur de bible — entités, décisions versionnées, impact, synonymes (W3)."""
+"""Webui : éditeur de bible — entités, familles versionnées, impact, synonymes (W3/W6).
+
+Décisions de terminologie (W3) + familles complètes (W6, rapport de parité §4.3) :
+alias, faits personnages, matrice d'appel, relations, guide de style — même
+régime versionné partagé (`factory/bible/edit.py` : verrou optimiste, nouvelle
+version `auteur="human"`, append-only + `invalidate_stale`).
+"""
 
 from __future__ import annotations
 
@@ -10,16 +16,24 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.bible import edit as edit_mod
 from factory.bible import synonyms as synonyms_mod
-from factory.bible.edit import EntityNotFound, VersionConflict, alias_index_of
+from factory.bible.edit import EntityNotFound, InvalidEdit, RowNotFound, VersionConflict, alias_index_of
 from factory.context.alias_index import AliasIndex
 from factory.db import persist
+from factory.db.orm import AddressRule as AddressRuleRow
 from factory.db.orm import Alias as AliasRow
+from factory.db.orm import EntityRelation as EntityRelationRow
 from factory.llm.roles import RoleConfig, load_models
 from factory.models.bible import Bible
 from factory.web import audit
 from factory.web.deps import AuthContext, get_auth, get_session, require_csrf, require_role
 from factory.web.schemas import (
+    AddressRuleCreateRequest,
+    AddressRuleEditRequest,
+    AddressRuleOut,
+    AliasCreateRequest,
+    AliasEditRequest,
     AliasOut,
+    BibleEditOut,
     BibleOut,
     DecisionDiffOut,
     DecisionEditOut,
@@ -27,8 +41,15 @@ from factory.web.schemas import (
     DecisionVersionOut,
     EntityDetailOut,
     EntityOut,
+    FactCreateRequest,
+    FactEditRequest,
+    FactOut,
     ImpactOut,
+    RelationCreateRequest,
+    RelationEditRequest,
+    RelationOut,
     Role,
+    StyleEditRequest,
     SynonymCandidateOut,
     SynonymRequest,
     SynonymsOut,
@@ -97,6 +118,31 @@ def _impact_out(impact: edit_mod.Impact | None) -> ImpactOut | None:
     )
 
 
+def _relation_out(row: EntityRelationRow, evidence: list[dict[str, Any]]) -> RelationOut:
+    return RelationOut(
+        id=row.id,
+        subject_id=row.subject_id,
+        object_id=row.object_id,
+        relation=row.relation,
+        evidence=evidence,
+        from_chapter=row.from_chapter,
+        version=row.version,
+        auteur=row.auteur,
+    )
+
+
+def _evidence_dicts(bible: Bible, row: EntityRelationRow) -> list[dict[str, Any]]:
+    for rel in bible.relations:
+        if (
+            rel.subject_id == row.subject_id
+            and rel.object_id == row.object_id
+            and rel.relation == row.relation
+            and rel.version == row.version
+        ):
+            return [{"chapter": e.chapter, "quote": e.quote} for e in rel.evidence]
+    return []
+
+
 @router.get("/works/{work_id}/bible", response_model=BibleOut)
 async def get_bible(
     work_id: str, request: Request, auth: Viewer, session: DbSession
@@ -110,12 +156,48 @@ async def get_bible(
             e.canonical_form,
         ),
     )
+    address_rows = (
+        (
+            await session.execute(
+                select(AddressRuleRow)
+                .where(
+                    AddressRuleRow.entity_a.in_([e.id for e in bible.entities]),
+                    AddressRuleRow.entity_b.in_([e.id for e in bible.entities]),
+                )
+                .order_by(AddressRuleRow.entity_a, AddressRuleRow.entity_b, AddressRuleRow.version)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    relation_rows = (
+        (
+            await session.execute(
+                select(EntityRelationRow)
+                .where(
+                    EntityRelationRow.subject_id.in_([e.id for e in bible.entities]),
+                    EntityRelationRow.object_id.in_([e.id for e in bible.entities]),
+                )
+                .order_by(
+                    EntityRelationRow.subject_id,
+                    EntityRelationRow.object_id,
+                    EntityRelationRow.relation,
+                    EntityRelationRow.version,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
     return BibleOut(
         work_id=bible.work_id,
         version=bible.version,
         entities=[_entity_out(bible, e) for e in entities],
         style_guide=bible.style_guide.content if bible.style_guide else None,
         style_version=bible.style_guide.version if bible.style_guide else None,
+        style_auteur=bible.style_guide.auteur if bible.style_guide else None,
+        address_rules=[AddressRuleOut.model_validate(r) for r in address_rows],
+        relations=[_relation_out(r, _evidence_dicts(bible, r)) for r in relation_rows],
     )
 
 
@@ -144,9 +226,9 @@ async def get_entity(
         for i in range(1, len(history))
     ]
     base = _entity_out(bible, next(e for e in bible.entities if e.id == entity_id))
-    facts = [f.fact for f in bible.facts if f.entity_id == entity_id]
+    facts = [FactOut.model_validate(f) for f in bible.facts if f.entity_id == entity_id]
     address_rules = [
-        {"entity_a": r.entity_a, "entity_b": r.entity_b, "form": r.form, "version": r.version}
+        AddressRuleOut.model_validate(r)
         for r in bible.address_rules
         if entity_id in (r.entity_a, r.entity_b)
     ]
@@ -321,4 +403,432 @@ async def propose_synonyms(
             for c in suggestions.candidates
         ],
         model=call.model,
+    )
+
+
+# --------------------------------------------------------------- W6 : familles
+
+
+def _edit_http_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, VersionConflict):
+        return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    if isinstance(exc, InvalidEdit):
+        return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+
+
+def _family_out(family: str, row: Any, impact: edit_mod.Impact | None) -> BibleEditOut:
+    return BibleEditOut(
+        family=family,
+        row={
+            "id": row.id,
+            "version": row.version,
+            "auteur": row.auteur,
+        },
+        impact=_impact_out(impact),
+    )
+
+
+@router.post(
+    "/works/{work_id}/bible/aliases",
+    response_model=BibleEditOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_csrf)],
+)
+async def add_bible_alias(
+    work_id: str,
+    payload: AliasCreateRequest,
+    request: Request,
+    auth: EditorUser,
+    session: DbSession,
+) -> BibleEditOut:
+    bible, index, translator_cfg, prompt_version = await bible_inputs(
+        session, work_id, _settings_of(request)
+    )
+    try:
+        row, impact = await edit_mod.add_alias(
+            session,
+            work_id,
+            bible,
+            index,
+            translator_cfg,
+            prompt_version,
+            payload.entity_id,
+            {
+                "alias_form": payload.alias_form,
+                "from_chapter": payload.from_chapter,
+                "to_chapter": payload.to_chapter,
+                "frequency": payload.frequency,
+            },
+            invalidate=payload.invalidate,
+        )
+    except (EntityNotFound, RowNotFound, InvalidEdit) as exc:
+        raise _edit_http_error(exc) from exc
+    audit.record(
+        session,
+        action="bible.alias_add",
+        user_id=auth.user.id,
+        entity_type="alias",
+        entity_id=str(row.id),
+        detail={"work_id": work_id, "entity_id": payload.entity_id, "reason": payload.reason},
+    )
+    return _family_out("alias", row, impact)
+
+
+def _edit_fields(payload: Any) -> dict[str, Any]:
+    """Champs explicitement fournis par l'édition (les absents gardent l'actuel)."""
+    fields: dict[str, Any] = payload.model_dump(exclude_unset=True)
+    for key in ("expected_version", "invalidate", "reason"):
+        fields.pop(key, None)
+    return fields
+
+
+@router.patch(
+    "/works/{work_id}/bible/aliases/{alias_id}",
+    response_model=BibleEditOut,
+    dependencies=[Depends(require_csrf)],
+)
+async def patch_bible_alias(
+    work_id: str,
+    alias_id: int,
+    payload: AliasEditRequest,
+    request: Request,
+    auth: EditorUser,
+    session: DbSession,
+) -> BibleEditOut:
+    bible, index, translator_cfg, prompt_version = await bible_inputs(
+        session, work_id, _settings_of(request)
+    )
+    try:
+        row, impact = await edit_mod.edit_alias(
+            session,
+            work_id,
+            bible,
+            index,
+            translator_cfg,
+            prompt_version,
+            alias_id,
+            _edit_fields(payload),
+            expected_version=payload.expected_version,
+            invalidate=payload.invalidate,
+        )
+    except (EntityNotFound, RowNotFound, InvalidEdit, VersionConflict) as exc:
+        raise _edit_http_error(exc) from exc
+    audit.record(
+        session,
+        action="bible.alias_edit",
+        user_id=auth.user.id,
+        entity_type="alias",
+        entity_id=str(alias_id),
+        detail={"work_id": work_id, "version": row.version, "reason": payload.reason},
+    )
+    return _family_out("alias", row, impact)
+
+
+@router.post(
+    "/works/{work_id}/bible/facts",
+    response_model=BibleEditOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_csrf)],
+)
+async def add_bible_fact(
+    work_id: str,
+    payload: FactCreateRequest,
+    request: Request,
+    auth: EditorUser,
+    session: DbSession,
+) -> BibleEditOut:
+    bible, index, translator_cfg, prompt_version = await bible_inputs(
+        session, work_id, _settings_of(request)
+    )
+    try:
+        row, impact = await edit_mod.add_fact(
+            session,
+            work_id,
+            bible,
+            index,
+            translator_cfg,
+            prompt_version,
+            payload.entity_id,
+            {
+                "fact": payload.fact,
+                "revealed_at_chapter": payload.revealed_at_chapter,
+            },
+            invalidate=payload.invalidate,
+        )
+    except (EntityNotFound, RowNotFound, InvalidEdit) as exc:
+        raise _edit_http_error(exc) from exc
+    audit.record(
+        session,
+        action="bible.fact_add",
+        user_id=auth.user.id,
+        entity_type="character_fact",
+        entity_id=str(row.id),
+        detail={"work_id": work_id, "entity_id": payload.entity_id, "reason": payload.reason},
+    )
+    return _family_out("fact", row, impact)
+
+
+@router.patch(
+    "/works/{work_id}/bible/facts/{fact_id}",
+    response_model=BibleEditOut,
+    dependencies=[Depends(require_csrf)],
+)
+async def patch_bible_fact(
+    work_id: str,
+    fact_id: int,
+    payload: FactEditRequest,
+    request: Request,
+    auth: EditorUser,
+    session: DbSession,
+) -> BibleEditOut:
+    bible, index, translator_cfg, prompt_version = await bible_inputs(
+        session, work_id, _settings_of(request)
+    )
+    try:
+        row, impact = await edit_mod.edit_fact(
+            session,
+            work_id,
+            bible,
+            index,
+            translator_cfg,
+            prompt_version,
+            fact_id,
+            _edit_fields(payload),
+            expected_version=payload.expected_version,
+            invalidate=payload.invalidate,
+        )
+    except (EntityNotFound, RowNotFound, InvalidEdit, VersionConflict) as exc:
+        raise _edit_http_error(exc) from exc
+    audit.record(
+        session,
+        action="bible.fact_edit",
+        user_id=auth.user.id,
+        entity_type="character_fact",
+        entity_id=str(fact_id),
+        detail={"work_id": work_id, "version": row.version, "reason": payload.reason},
+    )
+    return _family_out("fact", row, impact)
+
+
+@router.post(
+    "/works/{work_id}/bible/address-rules",
+    response_model=BibleEditOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_csrf)],
+)
+async def add_bible_address_rule(
+    work_id: str,
+    payload: AddressRuleCreateRequest,
+    request: Request,
+    auth: EditorUser,
+    session: DbSession,
+) -> BibleEditOut:
+    bible, index, translator_cfg, prompt_version = await bible_inputs(
+        session, work_id, _settings_of(request)
+    )
+    try:
+        row, impact = await edit_mod.add_address_rule(
+            session,
+            work_id,
+            bible,
+            index,
+            translator_cfg,
+            prompt_version,
+            {
+                "entity_a": payload.entity_a,
+                "entity_b": payload.entity_b,
+                "form": payload.form,
+                "from_chapter": payload.from_chapter,
+                "to_chapter": payload.to_chapter,
+            },
+            invalidate=payload.invalidate,
+        )
+    except (EntityNotFound, RowNotFound, InvalidEdit) as exc:
+        raise _edit_http_error(exc) from exc
+    audit.record(
+        session,
+        action="bible.address_add",
+        user_id=auth.user.id,
+        entity_type="address_rule",
+        entity_id=str(row.id),
+        detail={"work_id": work_id, "reason": payload.reason},
+    )
+    return _family_out("address-rule", row, impact)
+
+
+@router.patch(
+    "/works/{work_id}/bible/address-rules/{rule_id}",
+    response_model=BibleEditOut,
+    dependencies=[Depends(require_csrf)],
+)
+async def patch_bible_address_rule(
+    work_id: str,
+    rule_id: int,
+    payload: AddressRuleEditRequest,
+    request: Request,
+    auth: EditorUser,
+    session: DbSession,
+) -> BibleEditOut:
+    bible, index, translator_cfg, prompt_version = await bible_inputs(
+        session, work_id, _settings_of(request)
+    )
+    try:
+        row, impact = await edit_mod.edit_address_rule(
+            session,
+            work_id,
+            bible,
+            index,
+            translator_cfg,
+            prompt_version,
+            rule_id,
+            _edit_fields(payload),
+            expected_version=payload.expected_version,
+            invalidate=payload.invalidate,
+        )
+    except (EntityNotFound, RowNotFound, InvalidEdit, VersionConflict) as exc:
+        raise _edit_http_error(exc) from exc
+    audit.record(
+        session,
+        action="bible.address_edit",
+        user_id=auth.user.id,
+        entity_type="address_rule",
+        entity_id=str(rule_id),
+        detail={"work_id": work_id, "version": row.version, "reason": payload.reason},
+    )
+    return _family_out("address-rule", row, impact)
+
+
+@router.post(
+    "/works/{work_id}/bible/relations",
+    response_model=BibleEditOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_csrf)],
+)
+async def add_bible_relation(
+    work_id: str,
+    payload: RelationCreateRequest,
+    request: Request,
+    auth: EditorUser,
+    session: DbSession,
+) -> BibleEditOut:
+    bible, index, translator_cfg, prompt_version = await bible_inputs(
+        session, work_id, _settings_of(request)
+    )
+    try:
+        row, impact = await edit_mod.add_relation(
+            session,
+            work_id,
+            bible,
+            index,
+            translator_cfg,
+            prompt_version,
+            {
+                "subject_id": payload.subject_id,
+                "object_id": payload.object_id,
+                "relation": payload.relation,
+                "evidence": [e.model_dump() for e in payload.evidence],
+                "from_chapter": payload.from_chapter,
+            },
+            invalidate=payload.invalidate,
+        )
+    except (EntityNotFound, RowNotFound, InvalidEdit) as exc:
+        raise _edit_http_error(exc) from exc
+    audit.record(
+        session,
+        action="bible.relation_add",
+        user_id=auth.user.id,
+        entity_type="entity_relation",
+        entity_id=str(row.id),
+        detail={"work_id": work_id, "reason": payload.reason},
+    )
+    return _family_out("relation", row, impact)
+
+
+@router.patch(
+    "/works/{work_id}/bible/relations/{relation_id}",
+    response_model=BibleEditOut,
+    dependencies=[Depends(require_csrf)],
+)
+async def patch_bible_relation(
+    work_id: str,
+    relation_id: int,
+    payload: RelationEditRequest,
+    request: Request,
+    auth: EditorUser,
+    session: DbSession,
+) -> BibleEditOut:
+    bible, index, translator_cfg, prompt_version = await bible_inputs(
+        session, work_id, _settings_of(request)
+    )
+    fields = _edit_fields(payload)
+    if "evidence" in fields:
+        fields["evidence"] = [dict(e) for e in fields["evidence"]]
+    try:
+        row, impact = await edit_mod.edit_relation(
+            session,
+            work_id,
+            bible,
+            index,
+            translator_cfg,
+            prompt_version,
+            relation_id,
+            fields,
+            expected_version=payload.expected_version,
+            invalidate=payload.invalidate,
+        )
+    except (EntityNotFound, RowNotFound, InvalidEdit, VersionConflict) as exc:
+        raise _edit_http_error(exc) from exc
+    audit.record(
+        session,
+        action="bible.relation_edit",
+        user_id=auth.user.id,
+        entity_type="entity_relation",
+        entity_id=str(relation_id),
+        detail={"work_id": work_id, "version": row.version, "reason": payload.reason},
+    )
+    return _family_out("relation", row, impact)
+
+
+@router.patch(
+    "/works/{work_id}/bible/style",
+    response_model=BibleEditOut,
+    dependencies=[Depends(require_csrf)],
+)
+async def patch_bible_style(
+    work_id: str,
+    payload: StyleEditRequest,
+    request: Request,
+    auth: EditorUser,
+    session: DbSession,
+) -> BibleEditOut:
+    bible, index, translator_cfg, prompt_version = await bible_inputs(
+        session, work_id, _settings_of(request)
+    )
+    try:
+        row, impact = await edit_mod.edit_style(
+            session,
+            work_id,
+            bible,
+            index,
+            translator_cfg,
+            prompt_version,
+            payload.content,
+            expected_version=payload.expected_version,
+            invalidate=payload.invalidate,
+        )
+    except (EntityNotFound, RowNotFound, InvalidEdit, VersionConflict) as exc:
+        raise _edit_http_error(exc) from exc
+    audit.record(
+        session,
+        action="bible.style_edit",
+        user_id=auth.user.id,
+        entity_type="style_guide",
+        entity_id=work_id,
+        detail={"work_id": work_id, "version": row.version, "reason": payload.reason},
+    )
+    return BibleEditOut(
+        family="style",
+        row={"id": row.id, "version": row.version, "auteur": row.auteur},
+        impact=_impact_out(impact),
     )

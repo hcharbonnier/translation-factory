@@ -1,15 +1,33 @@
-"""Édition humaine des décisions de terminologie (invariants 2/6/9).
+"""Édition humaine de la bible (invariants 2/6/9).
 
-- Append-only : chaque édition insère une nouvelle ligne `term_decisions`
-  (`version = max + 1`, `auteur="human"`) — jamais d'écrasement ;
-- Verrou optimiste : `expected_version` doit valoir la version courante (0 si
-  aucune décision), sinon `VersionConflict` (deux éditeurs simultanés) ;
+- Append-only : chaque édition insère une nouvelle ligne (décision de terminologie
+  ou famille `alias` / `fact` / `address-rules` / `relations` / `style`) — jamais
+  d'écrasement. `auteur="human"` porte la provenance ;
+- Verrou optimiste : `expected_version` doit valoir la version courante de la
+  ligne/famille éditée, sinon `VersionConflict` (deux éditeurs simultanés) ;
 - Invalidation : `invalidate_stale` (M4) après la nouvelle version, ou aperçu
   d'impact **sans écriture** (`impact_preview`) avant validation.
+
+Régime par famille (W6, rapport de parité §4.3) :
+
+- **alias** : versionné par (entité, forme) ; édition = nouvelle ligne pour la
+  même forme (bornes de chapitres) ; une forme nouvelle s'ajoute, une forme
+  retirée borne sa validité (`to_chapter`). Les lignes `human` survivent à la
+  re-dérivation du pré-passe ;
+- **faits** : versionné par entité (compteur 1..n) ; édition = nouvelle ligne
+  qui **remplace** l'ancienne (`supersedes_id`) ;
+- **matrice d'appel** : versionnée par couple (plages disjointes) ; édition =
+  nouvelle ligne du couple (`version = max + 1`) qui prévaut sur la plage
+  chevauchante ;
+- **relations** : versionnée par (sujet, objet, libellé) ; l'édition révise les
+  preuves et la datation ; un libellé nouveau est une évolution (POST), jamais
+  une réécriture de l'historique ;
+- **guide de style** : versionné par œuvre ; édition = nouvelle version.
 """
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from typing import Any
 
@@ -19,8 +37,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from factory.audit.invalidation import find_stale_chapters, invalidate_stale
 from factory.context.alias_index import AliasIndex
 from factory.db import persist
+from factory.db.orm import AddressRule as AddressRuleRow
+from factory.db.orm import Alias as AliasRow
+from factory.db.orm import CharacterFact as CharacterFactRow
 from factory.db.orm import Entity as EntityRow
+from factory.db.orm import EntityRelation as EntityRelationRow
 from factory.db.orm import Segment
+from factory.db.orm import StyleGuide as StyleGuideRow
 from factory.db.orm import TermDecision as TermDecisionRow
 from factory.llm.roles import RoleConfig
 from factory.models.bible import Bible, TermDecision
@@ -34,6 +57,14 @@ class VersionConflict(Exception):
 
 class EntityNotFound(Exception):
     pass
+
+
+class RowNotFound(Exception):
+    """Ligne de famille introuvable (alias, fait, règle d'appel, relation)."""
+
+
+class InvalidEdit(Exception):
+    """Édition refusée (champ immuable, famille incohérente)."""
 
 
 @dataclass(frozen=True)
@@ -213,3 +244,581 @@ async def edit_decision(
 async def _reload_bible(session: AsyncSession, work_id: str, fallback: Bible) -> Bible:
     reloaded = await persist.load_bible(session, work_id)
     return reloaded if reloaded is not None else fallback
+
+
+async def _apply_edit(
+    session: AsyncSession,
+    work_id: str,
+    bible: Bible,
+    alias_index: AliasIndex,
+    translator_cfg: RoleConfig,
+    prompt_version: str,
+    *,
+    invalidate: bool,
+) -> Impact | None:
+    """Fin d'édition partagée : rechargement + invalidation (invariant 6)."""
+    if not invalidate:
+        return None
+    updated = await _reload_bible(session, work_id, bible)
+    stale = await invalidate_stale(
+        session, work_id, updated, alias_index, translator_cfg, prompt_version
+    )
+    return await _impact_from(session, work_id, stale)
+
+
+def _alias_key(row: AliasRow) -> tuple[str, str]:
+    return (row.entity_id, row.alias_form)
+
+
+async def _latest_alias_version(session: AsyncSession, entity_id: str, alias_form: str) -> int:
+    value = (
+        await session.execute(
+            select(func.coalesce(func.max(AliasRow.version), 0)).where(
+                AliasRow.entity_id == entity_id, AliasRow.alias_form == alias_form
+            )
+        )
+    ).scalar_one()
+    return int(value)
+
+
+async def _alias_or_404(session: AsyncSession, work_id: str, alias_id: int) -> AliasRow:
+    row = await session.get(AliasRow, alias_id)
+    if row is None:
+        raise RowNotFound(f"alias introuvable : {alias_id}")
+    entity = await session.get(EntityRow, row.entity_id)
+    if entity is None or entity.work_id != work_id:
+        raise RowNotFound(f"alias introuvable : {alias_id}")
+    return row
+
+
+async def add_alias(
+    session: AsyncSession,
+    work_id: str,
+    bible: Bible,
+    alias_index: AliasIndex,
+    translator_cfg: RoleConfig,
+    prompt_version: str,
+    entity_id: str,
+    fields: dict[str, Any],
+    *,
+    invalidate: bool = True,
+    auteur: str = "human",
+) -> tuple[AliasRow, Impact | None]:
+    """Ajoute une forme d'alias (append-only, `version = max + 1` pour la forme)."""
+    await entity_or_404(session, work_id, entity_id)
+    alias_form = str(fields["alias_form"])
+    version = await _latest_alias_version(session, entity_id, alias_form) + 1
+    row = AliasRow(
+        entity_id=entity_id,
+        alias_form=alias_form,
+        from_chapter=fields.get("from_chapter"),
+        to_chapter=fields.get("to_chapter"),
+        frequency=int(fields.get("frequency", 0) or 0),
+        version=version,
+        auteur=auteur,
+    )
+    session.add(row)
+    await session.flush()
+    impact = await _apply_edit(
+        session,
+        work_id,
+        bible,
+        alias_index,
+        translator_cfg,
+        prompt_version,
+        invalidate=invalidate,
+    )
+    return row, impact
+
+
+async def edit_alias(
+    session: AsyncSession,
+    work_id: str,
+    bible: Bible,
+    alias_index: AliasIndex,
+    translator_cfg: RoleConfig,
+    prompt_version: str,
+    alias_id: int,
+    fields: dict[str, Any],
+    *,
+    expected_version: int,
+    invalidate: bool = True,
+    auteur: str = "human",
+) -> tuple[AliasRow, Impact | None]:
+    """Édition d'un alias : nouvelle ligne pour la même forme (append-only).
+
+    Verrou optimiste sur la **dernière version de la forme** : rééditer une ligne
+    obsolète (une version plus récente existe) est refusé (409). La forme est
+    immuable : une forme nouvelle s'ajoute (`add_alias`), une forme retirée borne
+    sa validité (`to_chapter`).
+    """
+    current = await _alias_or_404(session, work_id, alias_id)
+    latest = await _latest_alias_version(session, current.entity_id, current.alias_form)
+    if current.version != latest:
+        raise VersionConflict(
+            f"alias déjà mis à jour (version courante {latest}, ligne éditée {current.version})"
+        )
+    if expected_version != current.version:
+        raise VersionConflict(
+            f"version attendue {expected_version}, version courante {current.version}"
+        )
+    if fields.get("alias_form") not in (None, current.alias_form):
+        raise InvalidEdit(
+            "forme d'alias immuable : ajouter la nouvelle forme et borner l'ancienne"
+        )
+    version = latest + 1
+    row = AliasRow(
+        entity_id=current.entity_id,
+        alias_form=current.alias_form,
+        from_chapter=fields.get("from_chapter", current.from_chapter),
+        to_chapter=fields.get("to_chapter", current.to_chapter),
+        frequency=int(fields.get("frequency", current.frequency) or 0),
+        version=version,
+        auteur=auteur,
+    )
+    session.add(row)
+    await session.flush()
+    impact = await _apply_edit(
+        session,
+        work_id,
+        bible,
+        alias_index,
+        translator_cfg,
+        prompt_version,
+        invalidate=invalidate,
+    )
+    return row, impact
+
+
+async def _latest_fact_version(session: AsyncSession, entity_id: str) -> int:
+    value = (
+        await session.execute(
+            select(func.coalesce(func.max(CharacterFactRow.version), 0)).where(
+                CharacterFactRow.entity_id == entity_id
+            )
+        )
+    ).scalar_one()
+    return int(value)
+
+
+async def _fact_or_404(session: AsyncSession, work_id: str, fact_id: int) -> CharacterFactRow:
+    row = await session.get(CharacterFactRow, fact_id)
+    if row is None:
+        raise RowNotFound(f"fait introuvable : {fact_id}")
+    entity = await session.get(EntityRow, row.entity_id)
+    if entity is None or entity.work_id != work_id:
+        raise RowNotFound(f"fait introuvable : {fact_id}")
+    return row
+
+
+async def add_fact(
+    session: AsyncSession,
+    work_id: str,
+    bible: Bible,
+    alias_index: AliasIndex,
+    translator_cfg: RoleConfig,
+    prompt_version: str,
+    entity_id: str,
+    fields: dict[str, Any],
+    *,
+    invalidate: bool = True,
+    auteur: str = "human",
+) -> tuple[CharacterFactRow, Impact | None]:
+    """Ajoute un fait (append-only, versionné par entité comme le pré-passe)."""
+    await entity_or_404(session, work_id, entity_id)
+    row = CharacterFactRow(
+        entity_id=entity_id,
+        fact=str(fields["fact"]),
+        revealed_at_chapter=int(fields["revealed_at_chapter"]),
+        version=await _latest_fact_version(session, entity_id) + 1,
+        auteur=auteur,
+    )
+    session.add(row)
+    await session.flush()
+    impact = await _apply_edit(
+        session,
+        work_id,
+        bible,
+        alias_index,
+        translator_cfg,
+        prompt_version,
+        invalidate=invalidate,
+    )
+    return row, impact
+
+
+async def edit_fact(
+    session: AsyncSession,
+    work_id: str,
+    bible: Bible,
+    alias_index: AliasIndex,
+    translator_cfg: RoleConfig,
+    prompt_version: str,
+    fact_id: int,
+    fields: dict[str, Any],
+    *,
+    expected_version: int,
+    invalidate: bool = True,
+    auteur: str = "human",
+) -> tuple[CharacterFactRow, Impact | None]:
+    """Édition d'un fait : nouvelle ligne qui **remplace** l'ancienne (append-only)."""
+    current = await _fact_or_404(session, work_id, fact_id)
+    if current.version != expected_version:
+        raise VersionConflict(
+            f"version attendue {expected_version}, version courante {current.version}"
+        )
+    already = (
+        await session.execute(
+            select(func.count(CharacterFactRow.id)).where(
+                CharacterFactRow.supersedes_id == current.id
+            )
+        )
+    ).scalar_one()
+    if already:
+        raise VersionConflict(f"fait déjà remplacé (ligne {current.id})")
+    row = CharacterFactRow(
+        entity_id=current.entity_id,
+        fact=str(fields.get("fact", current.fact)),
+        revealed_at_chapter=int(fields.get("revealed_at_chapter", current.revealed_at_chapter)),
+        version=await _latest_fact_version(session, current.entity_id) + 1,
+        auteur=auteur,
+        supersedes_id=current.id,
+    )
+    session.add(row)
+    await session.flush()
+    impact = await _apply_edit(
+        session,
+        work_id,
+        bible,
+        alias_index,
+        translator_cfg,
+        prompt_version,
+        invalidate=invalidate,
+    )
+    return row, impact
+
+
+async def _latest_address_version(session: AsyncSession, entity_a: str, entity_b: str) -> int:
+    value = (
+        await session.execute(
+            select(func.coalesce(func.max(AddressRuleRow.version), 0)).where(
+                AddressRuleRow.entity_a == entity_a, AddressRuleRow.entity_b == entity_b
+            )
+        )
+    ).scalar_one()
+    return int(value)
+
+
+async def _address_or_404(session: AsyncSession, work_id: str, rule_id: int) -> AddressRuleRow:
+    row = await session.get(AddressRuleRow, rule_id)
+    if row is None:
+        raise RowNotFound(f"règle d'appel introuvable : {rule_id}")
+    entity = await session.get(EntityRow, row.entity_a)
+    if entity is None or entity.work_id != work_id:
+        raise RowNotFound(f"règle d'appel introuvable : {rule_id}")
+    return row
+
+
+def _address_fields(fields: dict[str, Any]) -> dict[str, Any]:
+    if "form" not in fields:
+        raise InvalidEdit("champ `form` requis (tu | vous)")
+    form = str(fields["form"])
+    if form not in ("tu", "vous"):
+        raise InvalidEdit(f"forme d'appel inconnue : {form} (tu | vous)")
+    return {
+        "form": form,
+        "from_chapter": fields.get("from_chapter"),
+        "to_chapter": fields.get("to_chapter"),
+    }
+
+
+async def add_address_rule(
+    session: AsyncSession,
+    work_id: str,
+    bible: Bible,
+    alias_index: AliasIndex,
+    translator_cfg: RoleConfig,
+    prompt_version: str,
+    fields: dict[str, Any],
+    *,
+    invalidate: bool = True,
+    auteur: str = "human",
+) -> tuple[AddressRuleRow, Impact | None]:
+    """Ajoute une règle d'appel (couple `entity_a` → `entity_b`, append-only)."""
+    entity_a = str(fields["entity_a"])
+    entity_b = str(fields["entity_b"])
+    await entity_or_404(session, work_id, entity_a)
+    await entity_or_404(session, work_id, entity_b)
+    if entity_a == entity_b:
+        raise InvalidEdit("couple d'appel identique")
+    values = _address_fields(fields)
+    row = AddressRuleRow(
+        entity_a=entity_a,
+        entity_b=entity_b,
+        version=await _latest_address_version(session, entity_a, entity_b) + 1,
+        auteur=auteur,
+        **values,
+    )
+    session.add(row)
+    await session.flush()
+    impact = await _apply_edit(
+        session,
+        work_id,
+        bible,
+        alias_index,
+        translator_cfg,
+        prompt_version,
+        invalidate=invalidate,
+    )
+    return row, impact
+
+
+async def edit_address_rule(
+    session: AsyncSession,
+    work_id: str,
+    bible: Bible,
+    alias_index: AliasIndex,
+    translator_cfg: RoleConfig,
+    prompt_version: str,
+    rule_id: int,
+    fields: dict[str, Any],
+    *,
+    expected_version: int,
+    invalidate: bool = True,
+    auteur: str = "human",
+) -> tuple[AddressRuleRow, Impact | None]:
+    """Édition d'une plage d'appel : nouvelle ligne du couple (append-only).
+
+    La nouvelle version prévaut sur la plage chevauchante (assemblage : une
+    seule règle par couple et par chapitre).
+    """
+    current = await _address_or_404(session, work_id, rule_id)
+    if current.version != expected_version:
+        raise VersionConflict(
+            f"version attendue {expected_version}, version courante {current.version}"
+        )
+    values = _address_fields(
+        {
+            "form": fields.get("form", current.form),
+            "from_chapter": fields.get("from_chapter", current.from_chapter),
+            "to_chapter": fields.get("to_chapter", current.to_chapter),
+        }
+    )
+    row = AddressRuleRow(
+        entity_a=current.entity_a,
+        entity_b=current.entity_b,
+        version=await _latest_address_version(session, current.entity_a, current.entity_b) + 1,
+        auteur=auteur,
+        **values,
+    )
+    session.add(row)
+    await session.flush()
+    impact = await _apply_edit(
+        session,
+        work_id,
+        bible,
+        alias_index,
+        translator_cfg,
+        prompt_version,
+        invalidate=invalidate,
+    )
+    return row, impact
+
+
+def _evidence_json(evidence: list[dict[str, Any]] | None) -> str | None:
+    if not evidence:
+        return None
+    items = []
+    for item in evidence:
+        chapter = int(item["chapter"])
+        quote = str(item["quote"])
+        if not quote:
+            raise InvalidEdit("citation de preuve vide")
+        items.append({"c": chapter, "q": quote})
+    return json.dumps(items, ensure_ascii=False)
+
+
+async def _latest_relation_version(
+    session: AsyncSession, subject_id: str, object_id: str, relation: str
+) -> int:
+    value = (
+        await session.execute(
+            select(func.coalesce(func.max(EntityRelationRow.version), 0)).where(
+                EntityRelationRow.subject_id == subject_id,
+                EntityRelationRow.object_id == object_id,
+                EntityRelationRow.relation == relation,
+            )
+        )
+    ).scalar_one()
+    return int(value)
+
+
+async def _relation_or_404(session: AsyncSession, work_id: str, relation_id: int) -> EntityRelationRow:
+    row = await session.get(EntityRelationRow, relation_id)
+    if row is None:
+        raise RowNotFound(f"relation introuvable : {relation_id}")
+    entity = await session.get(EntityRow, row.subject_id)
+    if entity is None or entity.work_id != work_id:
+        raise RowNotFound(f"relation introuvable : {relation_id}")
+    return row
+
+
+async def add_relation(
+    session: AsyncSession,
+    work_id: str,
+    bible: Bible,
+    alias_index: AliasIndex,
+    translator_cfg: RoleConfig,
+    prompt_version: str,
+    fields: dict[str, Any],
+    *,
+    invalidate: bool = True,
+    auteur: str = "human",
+) -> tuple[EntityRelationRow, Impact | None]:
+    """Ajoute une relation (append-only, versionnée par (sujet, objet, libellé)).
+
+    Un libellé nouveau coexiste avec les libellés antérieurs (évolution datée),
+    jamais une réécriture de l'historique (invariant 9).
+    """
+    subject_id = str(fields["subject_id"])
+    object_id = str(fields["object_id"])
+    relation = str(fields["relation"])
+    await entity_or_404(session, work_id, subject_id)
+    await entity_or_404(session, work_id, object_id)
+    if subject_id == object_id:
+        raise InvalidEdit("relation sur la même entité")
+    row = EntityRelationRow(
+        subject_id=subject_id,
+        object_id=object_id,
+        relation=relation,
+        evidence=_evidence_json(fields.get("evidence")),
+        from_chapter=fields.get("from_chapter"),
+        version=await _latest_relation_version(session, subject_id, object_id, relation) + 1,
+        auteur=auteur,
+    )
+    session.add(row)
+    await session.flush()
+    impact = await _apply_edit(
+        session,
+        work_id,
+        bible,
+        alias_index,
+        translator_cfg,
+        prompt_version,
+        invalidate=invalidate,
+    )
+    return row, impact
+
+
+async def edit_relation(
+    session: AsyncSession,
+    work_id: str,
+    bible: Bible,
+    alias_index: AliasIndex,
+    translator_cfg: RoleConfig,
+    prompt_version: str,
+    relation_id: int,
+    fields: dict[str, Any],
+    *,
+    expected_version: int,
+    invalidate: bool = True,
+    auteur: str = "human",
+) -> tuple[EntityRelationRow, Impact | None]:
+    """Révision d'une relation (preuves, datation) : nouvelle version du libellé.
+
+    Le libellé est immuable sur une révision : un libellé nouveau est une
+    évolution (`add_relation`), datée — deux libellés successifs coexistent.
+    Verrou optimiste sur la **dernière version du libellé**.
+    """
+    current = await _relation_or_404(session, work_id, relation_id)
+    latest = await _latest_relation_version(
+        session, current.subject_id, current.object_id, current.relation
+    )
+    if current.version != latest:
+        raise VersionConflict(
+            f"relation déjà mise à jour (version courante {latest}, ligne éditée {current.version})"
+        )
+    if expected_version != current.version:
+        raise VersionConflict(
+            f"version attendue {expected_version}, version courante {current.version}"
+        )
+    if "relation" in fields and str(fields["relation"]) != current.relation:
+        raise InvalidEdit(
+            "libellé de relation immuable : ajouter une nouvelle relation (évolution datée)"
+        )
+    row = EntityRelationRow(
+        subject_id=current.subject_id,
+        object_id=current.object_id,
+        relation=current.relation,
+        evidence=_evidence_json(fields.get("evidence"))
+        if "evidence" in fields
+        else current.evidence,
+        from_chapter=fields.get("from_chapter", current.from_chapter),
+        version=await _latest_relation_version(
+            session, current.subject_id, current.object_id, current.relation
+        )
+        + 1,
+        auteur=auteur,
+    )
+    session.add(row)
+    await session.flush()
+    impact = await _apply_edit(
+        session,
+        work_id,
+        bible,
+        alias_index,
+        translator_cfg,
+        prompt_version,
+        invalidate=invalidate,
+    )
+    return row, impact
+
+
+async def edit_style(
+    session: AsyncSession,
+    work_id: str,
+    bible: Bible,
+    alias_index: AliasIndex,
+    translator_cfg: RoleConfig,
+    prompt_version: str,
+    content: dict[str, Any],
+    *,
+    expected_version: int,
+    invalidate: bool = True,
+    auteur: str = "human",
+) -> tuple[StyleGuideRow, Impact | None]:
+    """Nouvelle version du guide de style (append-only, versionnée par œuvre)."""
+    current = (
+        (
+            await session.execute(
+                select(StyleGuideRow)
+                .where(StyleGuideRow.work_id == work_id)
+                .order_by(StyleGuideRow.version.desc())
+            )
+        )
+        .scalars()
+        .first()
+    )
+    current_version = current.version if current is not None else 0
+    if expected_version != current_version:
+        raise VersionConflict(
+            f"version attendue {expected_version}, version courante {current_version}"
+        )
+    row = StyleGuideRow(
+        work_id=work_id,
+        version=current_version + 1,
+        content=dict(content),
+        auteur=auteur,
+    )
+    session.add(row)
+    await session.flush()
+    impact = await _apply_edit(
+        session,
+        work_id,
+        bible,
+        alias_index,
+        translator_cfg,
+        prompt_version,
+        invalidate=invalidate,
+    )
+    return row, impact

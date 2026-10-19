@@ -80,11 +80,10 @@ class JobOut(BaseModel):
     stage: str
     status: str
     params: dict[str, Any] | None = None
+    progress: dict[str, Any] | None = None
     result: dict[str, Any] | None = None
-    triggered_by: str | None = None
-    workflow_id: str | None = None
     error: str | None = None
-    created_at: datetime
+    triggered_by: str | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
 
@@ -108,6 +107,7 @@ class WorkOut(BaseModel):
     cost_usd: float
     bible_version: int | None = None
     active_jobs: int
+    archived_at: datetime | None = None
 
 
 class WorkDetailOut(WorkOut):
@@ -118,10 +118,13 @@ class WorkDetailOut(WorkOut):
 class AliasOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
+    id: int | None = None
     alias_form: str
     from_chapter: int | None = None
     to_chapter: int | None = None
     frequency: int = 0
+    version: int = 1
+    auteur: str = "prepass"
 
 
 class DecisionVersionOut(BaseModel):
@@ -157,8 +160,8 @@ class EntityOut(BaseModel):
 class EntityDetailOut(EntityOut):
     decision_history: list[DecisionVersionOut] = []
     diffs: list[DecisionDiffOut] = []
-    facts: list[str] = []
-    address_rules: list[dict[str, Any]] = []
+    facts: list[FactOut] = []
+    address_rules: list[AddressRuleOut] = []
 
 
 class BibleOut(BaseModel):
@@ -167,6 +170,9 @@ class BibleOut(BaseModel):
     entities: list[EntityOut] = []
     style_guide: dict[str, Any] | None = None
     style_version: int | None = None
+    style_auteur: str | None = None
+    address_rules: list[AddressRuleOut] = []
+    relations: list[RelationOut] = []
 
 
 class DecisionEditRequest(BaseModel):
@@ -275,6 +281,8 @@ class InvalidateOut(BaseModel):
 
 class ExportRequest(BaseModel):
     glossary: bool = True
+    # Relatif au dépôt d'artefacts (jamais de chemin arbitraire, W6.4).
+    output_dir: str | None = Field(default=None, max_length=256)
 
 
 class LlmRoleCostOut(BaseModel):
@@ -323,3 +331,315 @@ class LlmTestOut(BaseModel):
     cost_usd: float | None = None
     response: str | None = None
     error: str | None = None
+
+
+# ------------------------------------------------------------------ W6 : import
+
+
+class IngestionReportOut(BaseModel):
+    work_id: str
+    title: str | None = None
+    chapter_count: int
+    segment_count: int
+    total_chars: int
+    holes: list[int] = []
+    duplicates: list[int] = []
+    truncated: list[int] = []
+    empty: list[int] = []
+    fatal: bool = False
+    summary: str = ""
+
+
+class IngestResultOut(BaseModel):
+    work_id: str
+    title: str
+    chapters: int
+    report: IngestionReportOut
+
+
+# ------------------------------------------------------- W6 : familles de bible
+
+
+class AliasCreateRequest(BaseModel):
+    entity_id: str = Field(min_length=1, max_length=40)
+    alias_form: str = Field(min_length=1, max_length=256)
+    from_chapter: int | None = Field(default=None, ge=1)
+    to_chapter: int | None = Field(default=None, ge=1)
+    frequency: int = Field(default=0, ge=0)
+    invalidate: bool = True
+    reason: str | None = Field(default=None, max_length=512)
+
+
+class AliasEditRequest(BaseModel):
+    expected_version: int = Field(ge=1)
+    # Champ immuable : accepté pour refuser explicitement un renommage (400),
+    # jamais ignoré silencieusement.
+    alias_form: str | None = Field(default=None, max_length=256)
+    from_chapter: int | None = Field(default=None, ge=1)
+    to_chapter: int | None = Field(default=None, ge=1)
+    frequency: int | None = Field(default=None, ge=0)
+    invalidate: bool = True
+    reason: str | None = Field(default=None, max_length=512)
+
+
+class FactOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    fact: str
+    revealed_at_chapter: int
+    version: int
+    auteur: str
+    supersedes_id: int | None = None
+
+
+class FactCreateRequest(BaseModel):
+    entity_id: str = Field(min_length=1, max_length=40)
+    fact: str = Field(min_length=1, max_length=4000)
+    revealed_at_chapter: int = Field(ge=1)
+    invalidate: bool = True
+    reason: str | None = Field(default=None, max_length=512)
+
+
+class FactEditRequest(BaseModel):
+    expected_version: int = Field(ge=1)
+    fact: str | None = Field(default=None, min_length=1, max_length=4000)
+    revealed_at_chapter: int | None = Field(default=None, ge=1)
+    invalidate: bool = True
+    reason: str | None = Field(default=None, max_length=512)
+
+
+class AddressRuleOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    entity_a: str
+    entity_b: str
+    form: str
+    from_chapter: int | None = None
+    to_chapter: int | None = None
+    version: int
+    auteur: str
+
+
+class AddressRuleCreateRequest(BaseModel):
+    entity_a: str = Field(min_length=1, max_length=40)
+    entity_b: str = Field(min_length=1, max_length=40)
+    form: Literal["tu", "vous"]
+    from_chapter: int | None = Field(default=None, ge=1)
+    to_chapter: int | None = Field(default=None, ge=1)
+    invalidate: bool = True
+    reason: str | None = Field(default=None, max_length=512)
+
+
+class AddressRuleEditRequest(BaseModel):
+    expected_version: int = Field(ge=1)
+    form: Literal["tu", "vous"] | None = None
+    from_chapter: int | None = Field(default=None, ge=1)
+    to_chapter: int | None = Field(default=None, ge=1)
+    invalidate: bool = True
+    reason: str | None = Field(default=None, max_length=512)
+
+
+class RelationEvidenceIn(BaseModel):
+    chapter: int = Field(ge=1)
+    quote: str = Field(min_length=1, max_length=4000)
+
+
+class RelationOut(BaseModel):
+    id: int
+    subject_id: str
+    object_id: str
+    relation: str
+    evidence: list[dict[str, Any]] = []
+    from_chapter: int | None = None
+    version: int
+    auteur: str
+
+
+class RelationCreateRequest(BaseModel):
+    subject_id: str = Field(min_length=1, max_length=40)
+    object_id: str = Field(min_length=1, max_length=40)
+    relation: str = Field(min_length=1, max_length=256)
+    evidence: list[RelationEvidenceIn] = []
+    from_chapter: int | None = Field(default=None, ge=1)
+    invalidate: bool = True
+    reason: str | None = Field(default=None, max_length=512)
+
+
+class RelationEditRequest(BaseModel):
+    expected_version: int = Field(ge=1)
+    # Libellé immuable sur une révision : accepté pour refuser explicitement un
+    # changement (400) — un libellé nouveau est une évolution (POST).
+    relation: str | None = Field(default=None, max_length=256)
+    evidence: list[RelationEvidenceIn] | None = None
+    from_chapter: int | None = Field(default=None, ge=1)
+    invalidate: bool = True
+    reason: str | None = Field(default=None, max_length=512)
+
+
+class StyleEditRequest(BaseModel):
+    expected_version: int = Field(ge=0)
+    content: dict[str, Any]
+    invalidate: bool = True
+    reason: str | None = Field(default=None, max_length=512)
+
+
+class BibleEditOut(BaseModel):
+    """Nouvelle ligne d'une famille + impact d'invalidation (invariant 6)."""
+
+    family: str
+    row: dict[str, Any]
+    impact: ImpactOut | None = None
+
+
+# ------------------------------------------------------------ W6 : évaluation
+
+
+class BenchRequest(BaseModel):
+    sample_size: int = Field(default=10, ge=1, le=200)
+    is_witness: bool = False
+    probe_size: int = Field(default=5, ge=0, le=50)
+
+
+class BenchContaminationOut(BaseModel):
+    segments_probed: int
+    substitution_drop: float
+    reconstruction_score: float
+    reconstructed_names: list[str] = []
+    is_witness: bool
+    warnings: list[str] = []
+
+
+class BenchResultOut(BaseModel):
+    work_id: str
+    chapters_tested: int
+    total_chapters: int
+    segments_tested: int
+    accepted: int
+    flagged: int
+    repairs: int
+    llm_calls: int
+    input_tokens: int
+    output_tokens: int
+    cost_usd: float
+    duration_s: float
+    type_distribution: dict[str, int] = {}
+    strata: dict[str, int] = {}
+    est_cost_usd: float
+    est_duration_s: float
+    est_llm_calls: int
+    contamination: BenchContaminationOut | None = None
+    is_witness: bool = False
+    probe_llm_calls: int = 0
+    probe_cost_usd: float = 0.0
+    warnings: list[str] = []
+    job_id: int | None = None
+    finished_at: datetime | None = None
+
+
+class CalibrationRequest(BaseModel):
+    annotations: str = Field(min_length=1, max_length=8_000_000)
+
+
+class AgreementOut(BaseModel):
+    n: int
+    accuracy: float
+    kappa: float | None
+    confusion: dict[str, dict[str, int]]
+
+
+class CalibrationOut(BaseModel):
+    suggested_threshold: float
+    operational_threshold: float
+    agreement: AgreementOut
+    report: str
+
+
+# --------------------------------------------------------- W6 : provenance
+
+
+class LlmCallDetailOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    run_id: str | None = None
+    role: str
+    model: str
+    prompt_version: str | None = None
+    bible_version: int | None = None
+    input_tokens: int
+    output_tokens: int
+    cached_tokens: int
+    reasoning_tokens: int
+    latency_ms: int
+    cost_usd: float
+    idempotency_key: str | None = None
+    status: str
+    payload_ref: str | None = None
+    created_at: datetime
+
+
+class LlmCallPageOut(BaseModel):
+    items: list[LlmCallDetailOut]
+    total: int
+    limit: int
+    offset: int
+
+
+class RunOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    started_at: datetime
+    finished_at: datetime | None = None
+    models: dict[str, Any] | None = None
+    prompts_version: str | None = None
+    bible_version: int | None = None
+    config: dict[str, Any] | None = None
+    git_commit: str | None = None
+    status: str
+
+
+# ----------------------------------------------------------- W6 : budget / vie
+
+
+class BudgetOut(BaseModel):
+    limit_usd: float
+    spent_usd: float
+    ratio: float
+    auto_status: str  # ok | pause | stop (seuils 90 % / 100 %)
+    operator_state: str  # running | paused | stopped (commandes de l'opérateur)
+    updated_at: datetime | None = None
+
+
+class WorkArchiveOut(BaseModel):
+    work_id: str
+    archived: bool
+    active_jobs: int
+    archive_dir: str | None = None
+    consequences: list[str] = []
+
+
+# -------------------------------------------------------------- W6 : système
+
+
+class ServiceHealthOut(BaseModel):
+    name: str
+    ok: bool
+    detail: str | None = None
+
+
+class HealthOut(BaseModel):
+    status: str
+    services: list[ServiceHealthOut]
+    checked_at: datetime
+
+
+class SessionOut(BaseModel):
+    id: int
+    created_at: datetime
+    expires_at: datetime
+    ip: str | None = None
+    user_agent: str | None = None
+    current: bool = False

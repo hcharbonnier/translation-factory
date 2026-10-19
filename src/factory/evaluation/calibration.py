@@ -107,8 +107,13 @@ def load_annotations(path: str | Path) -> list[AnnotatedSegment]:
     Champs : `segment_id`, `human`, `issues`, `confidence`, `notes` optionnel,
     `checks` optionnel (contrôles déterministes du segment).
     """
+    return loads_annotations(Path(path).read_text(encoding="utf-8"), source=str(path))
+
+
+def loads_annotations(text: str, *, source: str = "<texte>") -> list[AnnotatedSegment]:
+    """Parse un jeu annoté JSONL depuis une chaîne (upload webui)."""
     items: list[AnnotatedSegment] = []
-    for lineno, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
+    for lineno, line in enumerate(text.splitlines(), 1):
         line = line.strip()
         if not line:
             continue
@@ -129,7 +134,7 @@ def load_annotations(path: str | Path) -> list[AnnotatedSegment]:
                 )
             )
         except (KeyError, ValueError, TypeError) as exc:
-            raise CalibrationError(f"{path}:{lineno} : ligne illisible ({exc})") from exc
+            raise CalibrationError(f"{source}:{lineno} : ligne illisible ({exc})") from exc
     return items
 
 
@@ -229,5 +234,6 @@ __all__ = [
     "agreement",
     "format_report",
     "load_annotations",
+    "loads_annotations",
     "suggest_confidence_threshold",
 ]

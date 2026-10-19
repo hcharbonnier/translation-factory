@@ -136,20 +136,36 @@ Les valeurs échangées par l'API sont les slugs ASCII `admin` / `editor` / `rea
 ```
 POST /api/auth/login · /logout · GET /api/auth/me · POST /api/auth/password
 GET/POST/PATCH /api/users                          [admin]
+GET  /api/auth/sessions · DELETE /api/auth/sessions/{id}   (sessions personnelles)
 GET  /api/works · GET /api/works/{id}              (état agrégé par étape)
+POST /api/works/ingest                             upload multipart (TXT/EPUB) + rapport [éditeur]
+GET  /api/works/{id}/ingestion-report              rapport d'ingestion reconstruit
+DELETE /api/works/{id}                             archivage (marquage + copie source) [éditeur]
 POST /api/works/{id}/jobs                          {stage, params} → lance une étape
 POST /api/jobs/{id}/pause | /resume | /stop | /rerun
 GET  /api/works/{id}/events                        SSE : progression jobs/chapitres
-GET  /api/works/{id}/bible                         (entités, décisions, style, versions)
+GET  /api/works/{id}/bible                         (entités, familles, style, versions)
 GET  /api/works/{id}/bible/entities/{eid}
 PATCH /api/works/{id}/bible/entities/{eid}         nouvelle version + invalidation optionnelle
 POST /api/works/{id}/bible/entities/{eid}/synonyms {contexte} → candidats LLM tracés
+POST/PATCH /api/works/{id}/bible/aliases[/{ref}]   famille alias (versionné, human) [éditeur]
+POST/PATCH /api/works/{id}/bible/facts[/{ref}]     famille faits (supersede) [éditeur]
+POST/PATCH /api/works/{id}/bible/address-rules[/{ref}]  matrice d'appel [éditeur]
+POST/PATCH /api/works/{id}/bible/relations[/{ref}] famille relations [éditeur]
+PATCH /api/works/{id}/bible/style                  guide de style (nouvelle version) [éditeur]
 GET  /api/works/{id}/chapters/{n}/segments         (bilingue + QA)
 PATCH /api/segments/{id}                           édition humaine (nouvelle attempt)
 POST /api/segments/{id}/retranslate · /api/chapters/{n}/retranslate
 GET  /api/works/{id}/audit · POST /api/works/{id}/invalidate
 POST /api/works/{id}/export · GET /api/artifacts/{id}
+POST /api/works/{id}/bench · GET /api/works/{id}/bench     banc d'essai (job + résultat)
+POST /api/calibrate                                jeu annoté JSONL → accord + seuil [éditeur]
 GET  /api/llm-calls                                coûts, par étape
+GET  /api/llm-calls/detail                         journal paginé (filtres rôle/run/statut)
+GET  /api/llm-calls/{id}/payload                   brouillon intermédiaire (artefact décodé)
+GET  /api/works/{id}/runs                          manifestes de run (modèles, prompts, commit)
+GET  /api/budget · POST /api/budget/{pause|resume|stop}   plafond/consommé + commandes [éditeur]
+GET  /api/system/health                            DB · Temporal · endpoint LLM
 ```
 
 Sémantique pause/reprise/relance :

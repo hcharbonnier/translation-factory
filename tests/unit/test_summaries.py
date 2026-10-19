@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db.orm import Summary
+from factory.db.persist import save_work
 from factory.models.ir import Arc, Chapter, Work
 from factory.prepass import summaries as summaries_mod
 from tests.helpers import build_stub_gateway, make_transport, never_called
@@ -29,6 +30,8 @@ def _work(n_chapters: int = 4) -> Work:
 
 
 async def _store_chapters(session: AsyncSession, work: Work, text: str = "Résumé.") -> None:
+    # IR persistée (comme en prod, post-ingest) : `summaries.work_id` est une FK.
+    await save_work(session, work)
     for chapter in work.chapters:
         await summaries_mod.store_summary(
             session, work.id, "chapter", f"{work.id}.c{chapter.index:04d}", text

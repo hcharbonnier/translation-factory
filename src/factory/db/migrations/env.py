@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 from logging.config import fileConfig
 
 from alembic import context
@@ -18,7 +19,11 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-config.set_main_option("sqlalchemy.url", get_settings().db_url)
+# L'URL est injectée par env.py depuis la configuration de l'application ; un URL
+# explicite posé par `factory.db.migrate.alembic_config` (CLI `migrate`, démarrage
+# des services) l'emporte.
+if not config.get_main_option("sqlalchemy.url"):
+    config.set_main_option("sqlalchemy.url", get_settings().db_url)
 
 target_metadata = Base.metadata
 
@@ -53,7 +58,12 @@ async def run_async_migrations() -> None:
 
 
 def run_migrations_online() -> None:
-    asyncio.run(run_async_migrations())
+    # psycopg async exige une SelectorEventLoop ; Windows en donne une Proactor
+    # par défaut (`loop_factory` = Python 3.12+, exigé par le projet).
+    if sys.platform == "win32":
+        asyncio.run(run_async_migrations(), loop_factory=asyncio.SelectorEventLoop)
+    else:
+        asyncio.run(run_async_migrations())
 
 
 if context.is_offline_mode():

@@ -165,6 +165,25 @@ Convention : `- [ ]` à faire · `- [x]` fait · `- [~]` en cours · `- [!]` blo
 - [x] Conf LLM : service litellm retiré du compose (aucun hébergement LLM — endpoint distant via .env + models.yaml) ; webui **Audit → Configuration LLM** : conf résolue (clé masquée) + test de chaque rôle par appel minimal tracé (GET /api/llm/config, POST /api/llm/test) — 18/10
 - [x] Tests end-to-end légers : parcours login → pause → retouche bible (v2 `human` + invalidation) → reprise → job done, traçabilité complète vérifiée dans `audit_log` ; en-têtes de sécurité + borne de taille — 18/10 (`tests/web/test_e2e_flow.py`, `test_auth.py`)
 
+> **Parité webui / actions** : inventaire des manques dans `docs/rapport-parite-webui.md` (import d'œuvre, bible éditable complète, bench, provenance, budget, archivage...) avec phasage W6.1–W6.5 — **exécuté, voir W6 ci-dessous**.
+
+### W6 — Parité des actions (rapport : `docs/rapport-parite-webui.md`)
+
+- [x] W6.1 Import d'œuvre : `POST /api/works/ingest` (multipart TXT/EPUB, 64 Mo, langue source/cible, `work_id` optionnel) via `ingestion.pipeline.ingest_file`, `GET /api/works/{id}/ingestion-report`, écran Import (rapport + fiche) — 18/10
+- [x] W6.2 Bible complète : migration `0010_bible_families.py` ; `factory/bible/edit.py` étendu aux familles alias / faits (supersede) / matrice d'appel / relations / guide de style (append-only `human`, verrou optimiste sur la dernière version de la lignée, `invalidate_stale`) ; endpoints `POST/PATCH .../bible/{famille}` ; alias `human` préservés à la re-dérivation ; vue courante dédupliquée (`load_bible`) ; éditeur en onglets (entités, matrice, relations, style) + alias/faits par entité — 18/10
+- [x] W6.3 Évaluation : stage `bench` (params `sample_size`/`is_witness`/`probe_size`) + `POST/GET /api/works/{id}/bench` (`BenchResult` + `ContaminationReport` persistés) ; `POST /api/calibrate` (jeu annoté JSONL → accord + seuil suggéré) ; écran Évaluation — 18/10
+- [x] W6.3 Provenance : `GET /api/llm-calls/detail` (paginé, filtres rôle/run/statut), `GET /api/llm-calls/{id}/payload` (brouillon décodé), `GET /api/works/{id}/runs` (manifestes) ; écran Provenance — 18/10
+- [x] W6.4 Budget : `GET /api/budget` (plafond, consommé, statut auto 90 %/100 % + état opérateur dérivé de `audit_log`), `POST /api/budget/{pause,resume,stop}` [éditeur], refus des étapes LLM hors état `running`, badges UI — 18/10
+- [x] W6.4 Options de stages : `concurrency`/`chapters` (pré-passe), `force`/`only_chapters` (traduction), `glossary`/`output_dir` (export, confiné au dépôt d'artefacts) exposées dans l'UI — 18/10
+- [x] W6.4 Archivage d'œuvre : `DELETE /api/works/{id}` (marquage `archived_at` + copie de la source dans `archive_dir`, refus si job actif, conséquences affichées) — 18/10
+- [x] W6.5 Système : `GET /api/system/health` (DB, Temporal, endpoint LLM), `GET/DELETE /api/auth/sessions` (ses propres sessions) ; écran Système — 18/10
+- [x] Progression des jobs : colonne `jobs.progress` (migration `0011`) + hooks `progress` (`{phase, current, total, message}`) dans le map, la pré-passe (7 phases, échelle unique monotone), la traduction et la re-traduction (par chapitre), phases grossières pour ingest/audit/export/bench ; persistance + événements SSE `job.progress` ; barre de progression dans la timeline et l'historique des jobs — 18/10
+- [x] Migrations : commande `translate-factory migrate` (Alembic programmatique, URL `FACTORY_DB_URL`, verrou advisory PostgreSQL) + application automatique au démarrage de `web`/`worker` (`db/migrate.py`) — une base PostgreSQL en retard est mise à niveau au lieu de faire 500 (cas `works.archived_at` après 0010) ; `env.py` : SelectorEventLoop sous Windows (exigence psycopg) ; chaîne 0001→0010 vérifiée sur PostgreSQL 16 (test intégration conditionné `FACTORY_TEST_PG_URL`) — 18/10
+- [x] Page d'erreur 404 de la SPA = `index.html` : toute URL GET/HEAD inconnue hors `/api/` rend le shell de l'app (statut 404 conservé) — deep links, refresh et liens périmés tombent sur le routeur client ; les 404 de l'API restent JSON — 19/10 (`factory/web/app.py` `SpaStaticFiles`, `tests/web/test_static.py`)
+- [ ] W6.5 (P3 volontaire) Édition de la conf depuis l'UI (budget, concurrence, batch, `models.yaml`) — hors périmètre retenu : `.env`/`models.yaml` restent la source de vérité
+
+> **Validation (18/10)** : 628 tests verts (34 tests ajoutés : ingest, familles de bible, évaluation, provenance, budget/système/sessions/archivage), mypy strict et ruff clean, build front vert.
+
 > **Validation (18/10)** : 588 tests verts (W1–W5 : 55 tests web + 7 orchestration + 526 M0–M6), mypy strict et ruff clean, build front vert, migrations 0001→0009 vérifiées sur PostgreSQL 16. Webui complète : authentification/rôles, pilotage du pipeline (pause/reprise/relance + SSE), éditeur de bible versionné avec assistant synonymes tracé, relecture bilingue (édition humaine, re-traduction ciblée), audit/invalidation, export avec téléchargements confinés.
 
 ## Risques à surveiller (à cocher à chaque jalon)

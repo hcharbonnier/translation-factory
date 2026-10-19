@@ -20,17 +20,23 @@ export interface AuditEntry {
   created_at: string;
 }
 
+export interface JobProgress {
+  phase?: string;
+  current?: number;
+  total?: number;
+  message?: string;
+}
+
 export interface Job {
   id: number;
   work_id: string;
   stage: string;
   status: string;
-  params: Record<string, unknown> | null;
+  params: Record<string, unknown>;
+  progress: JobProgress | null;
   result: Record<string, unknown> | null;
-  triggered_by: string | null;
-  workflow_id: string | null;
   error: string | null;
-  created_at: string;
+  triggered_by: string | null;
   started_at: string | null;
   finished_at: string | null;
 }
@@ -45,18 +51,64 @@ export interface Work {
   cost_usd: number;
   bible_version: number | null;
   active_jobs: number;
+  archived_at: string | null;
 }
 
 export interface WorkDetail extends Work {
   jobs: Job[];
-  stages: Record<string, string>;
+  stages: Record<string, { status: string; error: string | null; result: Record<string, unknown> | null }>;
 }
 
 export interface AliasInfo {
+  id: number | null;
   alias_form: string;
   from_chapter: number | null;
   to_chapter: number | null;
   frequency: number;
+  version: number;
+  auteur: string;
+}
+
+export interface FactInfo {
+  id: number;
+  fact: string;
+  revealed_at_chapter: number;
+  version: number;
+  auteur: string;
+  supersedes_id: number | null;
+}
+
+export interface AddressRuleInfo {
+  id: number;
+  entity_a: string;
+  entity_b: string;
+  form: string;
+  from_chapter: number | null;
+  to_chapter: number | null;
+  version: number;
+  auteur: string;
+}
+
+export interface RelationEvidence {
+  chapter: number;
+  quote: string;
+}
+
+export interface RelationInfo {
+  id: number;
+  subject_id: string;
+  object_id: string;
+  relation: string;
+  evidence: RelationEvidence[];
+  from_chapter: number | null;
+  version: number;
+  auteur: string;
+}
+
+export interface BibleEdit {
+  family: string;
+  row: { id: number; version: number; auteur: string };
+  impact: Impact | null;
 }
 
 export interface DecisionVersion {
@@ -90,8 +142,8 @@ export interface BibleEntity {
 export interface BibleEntityDetail extends BibleEntity {
   decision_history: DecisionVersion[];
   diffs: DecisionDiff[];
-  facts: string[];
-  address_rules: Record<string, unknown>[];
+  facts: FactInfo[];
+  address_rules: AddressRuleInfo[];
 }
 
 export interface BibleData {
@@ -100,6 +152,9 @@ export interface BibleData {
   entities: BibleEntity[];
   style_guide: Record<string, unknown> | null;
   style_version: number | null;
+  style_auteur: string | null;
+  address_rules: AddressRuleInfo[];
+  relations: RelationInfo[];
 }
 
 export interface Impact {
@@ -297,4 +352,191 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
     throw new ApiError(response.status, detail);
   }
   return (await response.json()) as T;
+}
+
+/** Upload multipart (import d'œuvre, calibration) : Content-Type porté par FormData. */
+export async function apiUpload<T>(
+  path: string,
+  form: FormData,
+  method: "POST" | "PUT" = "POST",
+): Promise<T> {
+  const headers = new Headers();
+  const token = csrfToken();
+  if (token) {
+    headers.set("X-CSRF-Token", token);
+  }
+  const response = await fetch(`/api${path}`, {
+    method,
+    headers,
+    body: form,
+    credentials: "include",
+  });
+  if (!response.ok) {
+    let detail = response.statusText;
+    try {
+      const body: unknown = await response.json();
+      detail = formatDetail(body, response.statusText);
+    } catch {
+      // corps non JSON
+    }
+    throw new ApiError(response.status, detail);
+  }
+  return (await response.json()) as T;
+}
+
+// ------------------------------------------------------------------ W6 : import
+
+export interface IngestionReport {
+  work_id: string;
+  title: string | null;
+  chapter_count: number;
+  segment_count: number;
+  total_chars: number;
+  holes: number[];
+  duplicates: number[];
+  truncated: number[];
+  empty: number[];
+  fatal: boolean;
+  summary: string;
+}
+
+export interface IngestResult {
+  work_id: string;
+  title: string;
+  chapters: number;
+  report: IngestionReport;
+}
+
+// ------------------------------------------------------------------ W6 : budget
+
+export interface Budget {
+  limit_usd: number;
+  spent_usd: number;
+  ratio: number;
+  auto_status: string;
+  operator_state: string;
+  updated_at: string | null;
+}
+
+export interface WorkArchive {
+  work_id: string;
+  archived: boolean;
+  active_jobs: number;
+  archive_dir: string | null;
+  consequences: string[];
+}
+
+// ------------------------------------------------------------------ W6 : système
+
+export interface ServiceHealth {
+  name: string;
+  ok: boolean;
+  detail: string | null;
+}
+
+export interface Health {
+  status: string;
+  services: ServiceHealth[];
+  checked_at: string;
+}
+
+export interface SessionInfo {
+  id: number;
+  created_at: string;
+  expires_at: string;
+  ip: string | null;
+  user_agent: string | null;
+  current: boolean;
+}
+
+// -------------------------------------------------------------- W6 : provenance
+
+export interface LlmCallDetail {
+  id: number;
+  run_id: string | null;
+  role: string;
+  model: string;
+  prompt_version: string | null;
+  bible_version: number | null;
+  input_tokens: number;
+  output_tokens: number;
+  cached_tokens: number;
+  reasoning_tokens: number;
+  latency_ms: number;
+  cost_usd: number;
+  idempotency_key: string | null;
+  status: string;
+  payload_ref: string | null;
+  created_at: string;
+}
+
+export interface LlmCallPage {
+  items: LlmCallDetail[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface RunInfo {
+  id: string;
+  started_at: string;
+  finished_at: string | null;
+  models: Record<string, unknown> | null;
+  prompts_version: string | null;
+  bible_version: number | null;
+  config: Record<string, unknown> | null;
+  git_commit: string | null;
+  status: string;
+}
+
+// -------------------------------------------------------------- W6 : évaluation
+
+export interface BenchContamination {
+  segments_probed: number;
+  substitution_drop: number;
+  reconstruction_score: number;
+  reconstructed_names: string[];
+  is_witness: boolean;
+  warnings: string[];
+}
+
+export interface BenchResult {
+  work_id: string;
+  chapters_tested: number;
+  total_chapters: number;
+  segments_tested: number;
+  accepted: number;
+  flagged: number;
+  repairs: number;
+  llm_calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  cost_usd: number;
+  duration_s: number;
+  type_distribution: Record<string, number>;
+  strata: Record<string, number>;
+  est_cost_usd: number;
+  est_duration_s: number;
+  est_llm_calls: number;
+  contamination: BenchContamination | null;
+  is_witness: boolean;
+  probe_llm_calls: number;
+  probe_cost_usd: number;
+  warnings: string[];
+  job_id: number | null;
+  finished_at: string | null;
+}
+
+export interface Agreement {
+  n: number;
+  accuracy: number;
+  kappa: number | null;
+  confusion: Record<string, Record<string, number>>;
+}
+
+export interface Calibration {
+  suggested_threshold: number;
+  operational_threshold: number;
+  agreement: Agreement;
+  report: string;
 }

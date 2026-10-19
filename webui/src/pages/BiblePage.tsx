@@ -10,6 +10,13 @@ import {
   type Synonyms,
 } from "../api";
 import { useAuth } from "../auth";
+import {
+  AddressMatrixPanel,
+  AliasPanel,
+  FactPanel,
+  RelationsPanel,
+  StylePanel,
+} from "./BibleFamilies";
 
 const TYPES = ["character", "place", "faction", "item", "technique", "title"];
 
@@ -300,9 +307,23 @@ function EntityEditor({
           </div>
         </div>
       </div>
+
+      <div className="mt-4 grid gap-4 border-t border-slate-100 pt-4 md:grid-cols-2">
+        <AliasPanel workId={workId} entity={entity} canEdit={canEdit} />
+        <FactPanel workId={workId} entity={entity} facts={detail?.facts ?? []} canEdit={canEdit} />
+      </div>
     </div>
   );
 }
+
+type BibleTab = "entites" | "matrice" | "relations" | "style";
+
+const TABS: { key: BibleTab; label: string }[] = [
+  { key: "entites", label: "Entités" },
+  { key: "matrice", label: "Matrice d'appel" },
+  { key: "relations", label: "Relations" },
+  { key: "style", label: "Guide de style" },
+];
 
 export function BiblePage() {
   const { workId = "" } = useParams();
@@ -310,6 +331,7 @@ export function BiblePage() {
   const canEdit = hasRole("editor");
   const [typeFilter, setTypeFilter] = useState("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [tab, setTab] = useState<BibleTab>("entites");
 
   const bible = useQuery({
     queryKey: ["bible", workId],
@@ -345,72 +367,123 @@ export function BiblePage() {
         </Link>
       </div>
 
-      <div className="mb-4 flex items-center gap-2">
-        <label className="text-sm">
-          Type :{" "}
-          <select
-            className="rounded border border-slate-300 px-2 py-1"
-            value={typeFilter}
-            onChange={(e) => setTypeFilter(e.target.value)}
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        {TABS.map(({ key, label }) => (
+          <button
+            key={key}
+            className={`rounded px-3 py-1.5 text-sm ${
+              tab === key
+                ? "bg-slate-900 text-white"
+                : "border border-slate-300 hover:bg-slate-100"
+            }`}
+            onClick={() => setTab(key)}
           >
-            <option value="all">tous</option>
-            {TYPES.map((t) => (
-              <option key={t} value={t}>
-                {t}
-              </option>
-            ))}
-          </select>
-        </label>
+            {label}
+          </button>
+        ))}
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      {tab === "entites" && (
+        <>
+          <div className="mb-4 flex items-center gap-2">
+            <label className="text-sm">
+              Type :{" "}
+              <select
+                className="rounded border border-slate-300 px-2 py-1"
+                value={typeFilter}
+                onChange={(e) => setTypeFilter(e.target.value)}
+              >
+                <option value="all">tous</option>
+                {TYPES.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <div className="grid gap-4 lg:grid-cols-2">
+            <div className="rounded bg-white p-4 shadow">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 text-left text-slate-500">
+                    <th className="p-2">Entité</th>
+                    <th className="p-2">Type</th>
+                    <th className="p-2">Fréq.</th>
+                    <th className="p-2">1re app.</th>
+                    <th className="p-2">Décision</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {entities.map((e) => (
+                    <tr
+                      key={e.id}
+                      className={`cursor-pointer border-b border-slate-100 hover:bg-slate-50 ${
+                        e.id === selectedId ? "bg-blue-50" : ""
+                      }`}
+                      onClick={() => setSelectedId(e.id)}
+                    >
+                      <td className="p-2">{e.canonical_form}</td>
+                      <td className="p-2">{e.type}</td>
+                      <td className="p-2">{e.frequency}</td>
+                      <td className="p-2">{e.first_chapter ?? "—"}</td>
+                      <td className="p-2">
+                        {e.current_decision
+                          ? `v${e.current_decision.version} · ${e.current_decision.target_form}`
+                          : "—"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {selected ? (
+              <EntityEditor
+                workId={workId}
+                entity={selected}
+                detail={detail.data}
+                canEdit={canEdit}
+              />
+            ) : (
+              <div className="rounded border border-dashed border-slate-300 p-6 text-slate-500">
+                Sélectionnez une entité pour éditer sa décision de terminologie.
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
+      {tab === "matrice" && (
         <div className="rounded bg-white p-4 shadow">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 text-left text-slate-500">
-                <th className="p-2">Entité</th>
-                <th className="p-2">Type</th>
-                <th className="p-2">Fréq.</th>
-                <th className="p-2">1re app.</th>
-                <th className="p-2">Décision</th>
-              </tr>
-            </thead>
-            <tbody>
-              {entities.map((e) => (
-                <tr
-                  key={e.id}
-                  className={`cursor-pointer border-b border-slate-100 hover:bg-slate-50 ${
-                    e.id === selectedId ? "bg-blue-50" : ""
-                  }`}
-                  onClick={() => setSelectedId(e.id)}
-                >
-                  <td className="p-2">{e.canonical_form}</td>
-                  <td className="p-2">{e.type}</td>
-                  <td className="p-2">{e.frequency}</td>
-                  <td className="p-2">{e.first_chapter ?? "—"}</td>
-                  <td className="p-2">
-                    {e.current_decision
-                      ? `v${e.current_decision.version} · ${e.current_decision.target_form}`
-                      : "—"}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        {selected ? (
-          <EntityEditor
+          <AddressMatrixPanel
             workId={workId}
-            entity={selected}
-            detail={detail.data}
+            rules={bible.data.address_rules}
+            entities={bible.data.entities}
             canEdit={canEdit}
           />
-        ) : (
-          <div className="rounded border border-dashed border-slate-300 p-6 text-slate-500">
-            Sélectionnez une entité pour éditer sa décision de terminologie.
-          </div>
-        )}
-      </div>
+        </div>
+      )}
+      {tab === "relations" && (
+        <div className="rounded bg-white p-4 shadow">
+          <RelationsPanel
+            workId={workId}
+            relations={bible.data.relations}
+            entities={bible.data.entities}
+            canEdit={canEdit}
+          />
+        </div>
+      )}
+      {tab === "style" && (
+        <div className="rounded bg-white p-4 shadow">
+          <StylePanel
+            workId={workId}
+            styleGuide={bible.data.style_guide}
+            styleVersion={bible.data.style_version}
+            canEdit={canEdit}
+          />
+        </div>
+      )}
     </section>
   );
 }

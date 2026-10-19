@@ -1,10 +1,17 @@
-"""Webui : pilotage du pipeline — œuvres, jobs, pause/reprise/relance, SSE (D-W3)."""
+"""Webui : pilotage du pipeline — œuvres, jobs, pause/reprise/relance, SSE (D-W3).
+
+W6.4 : options de stages passent par `params` (concurrency/chapters, force/
+only_chapters, glossary/output_dir), archivage d'œuvre (`DELETE /api/works/{id}`)
+et garde-fou budget sur les étapes consommatrices de LLM.
+"""
 
 from __future__ import annotations
 
 import asyncio
 import json
+import shutil
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -12,7 +19,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from factory.db.orm import Chapter, Entity, LlmCall, TermDecision
+from factory.db.orm import Chapter, Entity, LlmCall, TermDecision, utcnow
 from factory.db.orm import Job as JobRow
 from factory.db.orm import Work as WorkRow
 from factory.orchestration.manager import (
@@ -22,13 +29,14 @@ from factory.orchestration.manager import (
     JobManager,
     UnknownStage,
 )
-from factory.web import audit
+from factory.web import audit, budgetstate
 from factory.web.deps import AuthContext, get_auth, get_session, require_csrf, require_role
 from factory.web.schemas import (
     JobCreateRequest,
     JobOut,
     RerunRequest,
     Role,
+    WorkArchiveOut,
     WorkDetailOut,
     WorkOut,
 )
@@ -114,6 +122,7 @@ async def list_works(auth: Viewer, session: DbSession) -> list[WorkOut]:
                 cost_usd=state["cost_usd"],
                 bible_version=state["bible_version"],
                 active_jobs=int(active),
+                archived_at=work.archived_at,
             )
         )
     return result
@@ -142,6 +151,7 @@ async def get_work(
         cost_usd=state["cost_usd"],
         bible_version=state["bible_version"],
         active_jobs=sum(1 for j in jobs if j.status in ("pending", "running", "paused")),
+        archived_at=work.archived_at,
         jobs=jobs,
         stages=stages,
     )
@@ -170,6 +180,18 @@ async def create_job(
     work = await session.get(WorkRow, work_id)
     if work is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="œuvre introuvable")
+    if work.archived_at is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="œuvre archivée : aucune nouvelle étape (ré-importer pour relancer)",
+        )
+    if payload.stage in budgetstate.LLM_STAGES:
+        budget_state, _ = await budgetstate.operator_state(session)
+        if budget_state != "running":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"budget en état `{budget_state}` : reprendre le budget avant de lancer",
+            )
     manager = _orchestrator(request)
     try:
         job = await manager.start(
@@ -246,6 +268,74 @@ async def rerun_job(
     session: DbSession,
 ) -> JobOut:
     return await _job_action(request, session, auth, job_id, "rerun", force=payload.force)
+
+
+ARCHIVE_CONSEQUENCES = [
+    "l'œuvre est marquée archivée : plus aucune étape n'est déclenchable",
+    "le fichier source est copié dans le répertoire d'archivage",
+    "les données (chapitres, traductions, appels LLM) restent consultables — provenance intacte",
+    "un job actif interdit l'archivage",
+]
+
+
+@router.delete(
+    "/works/{work_id}",
+    response_model=WorkArchiveOut,
+    dependencies=[Depends(require_csrf)],
+)
+async def archive_work(
+    work_id: str,
+    request: Request,
+    auth: EditorUser,
+    session: DbSession,
+) -> WorkArchiveOut:
+    """Archivage d'œuvre (W6.4) : marquage + copie du fichier source, pas de suppression.
+
+    Refusé si un job est actif. La provenance reste consultable (invariant 9) ;
+    les conséquences sont affichées avant confirmation côté UI.
+    """
+    work = await session.get(WorkRow, work_id)
+    if work is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="œuvre introuvable")
+    active = (
+        await session.execute(
+            select(func.count(JobRow.id)).where(
+                JobRow.work_id == work_id,
+                JobRow.status.in_(("pending", "running", "paused")),
+            )
+        )
+    ).scalar_one()
+    if int(active):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"impossible d'archiver : {active} job(s) actif(s)",
+        )
+    settings = _orchestrator(request).settings
+    archive_dir: Path | None = None
+    if work.archived_at is None:
+        work.archived_at = utcnow()
+        if work.source_file:
+            source = Path(work.source_file)
+            if source.is_file():
+                archive_dir = Path(settings.archive_dir) / work.id
+                archive_dir.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, archive_dir / source.name)
+    audit.record(
+        session,
+        action="work.archive",
+        user_id=auth.user.id,
+        entity_type="work",
+        entity_id=work_id,
+        detail={"archive_dir": str(archive_dir) if archive_dir else None},
+    )
+    await session.flush()
+    return WorkArchiveOut(
+        work_id=work_id,
+        archived=True,
+        active_jobs=int(active),
+        archive_dir=str(archive_dir) if archive_dir else None,
+        consequences=list(ARCHIVE_CONSEQUENCES),
+    )
 
 
 @router.get("/works/{work_id}/events")

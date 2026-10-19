@@ -1,12 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link, useParams } from "react-router-dom";
-import { api, type Job, type WorkDetail } from "../api";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { api, type Job, type JobProgress, type WorkArchive, type WorkDetail } from "../api";
 import { useAuth } from "../auth";
-import { useWorkEvents } from "./DashboardPage";
+import { BudgetBadge, useWorkEvents } from "./DashboardPage";
 
 const STAGES: { key: string; label: string; consequence: string }[] = [
-  { key: "ingest", label: "Ingestion", consequence: "Ré-ingérer le fichier source." },
+  {
+    key: "ingest",
+    label: "Ingestion",
+    consequence:
+      "Ré-ingérer le fichier source (source enregistrée de l'œuvre) : remplace l'IR — chapitres/segments recréés, traductions et QA des segments supprimées.",
+  },
   {
     key: "prepass",
     label: "Pré-passe",
@@ -20,6 +25,11 @@ const STAGES: { key: string; label: string; consequence: string }[] = [
       "Relancer la traduction ne traite que les segments stale ou forcés (force = nouvelles tentatives).",
   },
   { key: "audit", label: "Audit", consequence: "Relancer l'audit de cohérence (lecture seule)." },
+  {
+    key: "bench",
+    label: "Banc d'essai",
+    consequence: "Relancer le banc d'essai (consomme du LLM : échantillon + sondes).",
+  },
   { key: "export", label: "Export", consequence: "Regénérer l'EPUB et le JSONL." },
 ];
 
@@ -44,14 +54,58 @@ function statusClass(status: string): string {
 const BTN =
   "rounded border border-slate-300 px-2 py-1 text-xs hover:bg-slate-100 disabled:opacity-40";
 const BTN_PRIMARY = "rounded bg-slate-900 px-2 py-1 text-xs text-white hover:bg-slate-700";
+const BTN_DANGER = "rounded border border-red-300 px-2 py-1 text-xs text-red-700 hover:bg-red-50";
+const INPUT = "rounded border border-slate-300 px-2 py-1 text-xs";
+
+function parseChapters(raw: string): number[] | undefined {
+  const values = raw
+    .split(",")
+    .map((s) => Number(s.trim()))
+    .filter((n) => Number.isFinite(n) && n > 0);
+  return values.length > 0 ? values : undefined;
+}
+
+/** Barre de progression d'un job (W6) : `{phase, current, total, message}`. */
+function JobProgressBar({ progress }: { progress: JobProgress }) {
+  const { phase, current, total, message } = progress;
+  const ratio =
+    typeof current === "number" && typeof total === "number" && total > 0
+      ? Math.min(1, current / total)
+      : null;
+  return (
+    <div className="flex min-w-44 flex-col gap-1">
+      {ratio !== null && (
+        <div className="h-2 w-44 rounded bg-slate-100">
+          <div
+            className="h-2 rounded bg-blue-500 transition-all"
+            style={{ width: `${Math.round(ratio * 100)}%` }}
+          />
+        </div>
+      )}
+      <span className="text-xs text-slate-500">
+        {phase ? `${phase} ` : ""}
+        {typeof current === "number" && typeof total === "number" ? `${current}/${total}` : ""}
+        {message ? ` · ${message}` : ""}
+      </span>
+    </div>
+  );
+}
 
 export function WorkPage() {
   const { workId = "" } = useParams();
   const { hasRole } = useAuth();
+  const navigate = useNavigate();
   const canEdit = hasRole("editor");
   const queryClient = useQueryClient();
   const [error, setError] = useState<string | null>(null);
+  const [showOptions, setShowOptions] = useState(false);
   const [temporal, setTemporal] = useState(false);
+  const [prepassConcurrency, setPrepassConcurrency] = useState("");
+  const [prepassChapters, setPrepassChapters] = useState("");
+  const [translateForce, setTranslateForce] = useState(false);
+  const [onlyChapters, setOnlyChapters] = useState("");
+  const [glossary, setGlossary] = useState(true);
+  const [outputDir, setOutputDir] = useState("");
   useWorkEvents(workId);
 
   const work = useQuery({
@@ -92,6 +146,18 @@ export function WorkPage() {
     onError,
   });
 
+  const archive = useMutation({
+    mutationFn: () =>
+      api<WorkArchive>(`/works/${workId}`, {
+        method: "DELETE",
+      }),
+    onSuccess: () => {
+      setError(null);
+      invalidate();
+    },
+    onError,
+  });
+
   if (work.isLoading) {
     return <p className="text-slate-500">Chargement…</p>;
   }
@@ -101,13 +167,54 @@ export function WorkPage() {
 
   const detail = work.data;
   const latestByStage = new Map(detail.jobs.map((j) => [j.stage, j]));
+  const archived = detail.archived_at !== null;
+
+  function paramsFor(stageKey: string): Record<string, unknown> {
+    const params: Record<string, unknown> = {};
+    if (stageKey === "prepass") {
+      const concurrency = Number(prepassConcurrency);
+      if (Number.isFinite(concurrency) && concurrency > 0) {
+        params.concurrency = concurrency;
+      }
+      const chapters = parseChapters(prepassChapters);
+      if (chapters) {
+        params.chapters = chapters;
+      }
+    }
+    if (stageKey === "translate") {
+      if (temporal) {
+        params.temporal = true;
+      }
+      if (translateForce) {
+        params.force = true;
+      }
+      const chapters = parseChapters(onlyChapters);
+      if (chapters) {
+        params.only_chapters = chapters;
+      }
+    }
+    if (stageKey === "export") {
+      params.glossary = glossary;
+      if (outputDir.trim()) {
+        params.output_dir = outputDir.trim();
+      }
+    }
+    return params;
+  }
 
   function launch(stageKey: string) {
-    const params: Record<string, unknown> = {};
-    if (stageKey === "translate" && temporal) {
-      params.temporal = true;
+    if (stageKey === "bench") {
+      navigate(`/works/${workId}/eval`);
+      return;
     }
-    createJob.mutate({ stage: stageKey, params });
+    const stage = STAGES.find((s) => s.key === stageKey);
+    if (stageKey === "ingest") {
+      // Seule étape destructrice au lancement : avertissement avant exécution.
+      if (!window.confirm(`Lancer l'étape « ${stage?.label ?? stageKey} » ?\n\n${stage?.consequence ?? ""}`)) {
+        return;
+      }
+    }
+    createJob.mutate({ stage: stageKey, params: paramsFor(stageKey) });
   }
 
   function relaunch(job: Job) {
@@ -118,10 +225,27 @@ export function WorkPage() {
     }
   }
 
+  function archiveWork() {
+    const warning = [
+      "Archiver cette œuvre ?",
+      "",
+      "- plus aucune étape ne sera déclenchable",
+      "- le fichier source sera copié dans le répertoire d'archivage",
+      "- les données restent consultables (provenance intacte)",
+      "- un job actif interdit l'archivage",
+    ].join("\n");
+    if (window.confirm(warning)) {
+      archive.mutate();
+    }
+  }
+
   return (
     <section>
-      <div className="mb-1 flex items-center gap-3">
+      <div className="mb-1 flex flex-wrap items-center gap-3">
         <h1 className="text-2xl font-semibold">{detail.title}</h1>
+        {archived && (
+          <span className="rounded bg-slate-200 px-2 py-1 text-xs text-slate-600">archivée</span>
+        )}
         <Link
           className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100"
           to={`/works/${workId}/bible`}
@@ -141,11 +265,26 @@ export function WorkPage() {
           Audit
         </Link>
         <Link
-          className="ml-auto rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100"
+          className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100"
+          to={`/works/${workId}/eval`}
+        >
+          Évaluation
+        </Link>
+        <Link
+          className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100"
+          to={`/works/${workId}/provenance`}
+        >
+          Provenance
+        </Link>
+        <Link
+          className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100"
           to={`/works/${workId}/export`}
         >
           Export
         </Link>
+        <span className="ml-auto">
+          <BudgetBadge />
+        </span>
       </div>
       <p className="mb-4 text-sm text-slate-500">
         {detail.id} · {detail.source_language} → {detail.target_language} ·{" "}
@@ -155,19 +294,101 @@ export function WorkPage() {
       {error && <p className="mb-3 rounded bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
 
       <div className="mb-6 rounded bg-white p-4 shadow">
-        <div className="mb-3 flex items-center gap-3">
+        <div className="mb-3 flex flex-wrap items-center gap-3">
           <h2 className="font-semibold">Étapes</h2>
           {canEdit && (
-            <label className="ml-auto flex items-center gap-2 text-xs text-slate-600">
-              <input
-                type="checkbox"
-                checked={temporal}
-                onChange={(e) => setTemporal(e.target.checked)}
-              />
-              Traduction via Temporal (durable)
-            </label>
+            <>
+              <button
+                className="ml-auto text-xs text-blue-700 hover:underline"
+                onClick={() => setShowOptions(!showOptions)}
+              >
+                {showOptions ? "Masquer les options" : "Options avancées…"}
+              </button>
+              {archived ? (
+                <span className="text-xs text-slate-500">œuvre archivée</span>
+              ) : (
+                <button className={BTN_DANGER} onClick={archiveWork}>
+                  Archiver…
+                </button>
+              )}
+            </>
           )}
         </div>
+
+        {canEdit && showOptions && (
+          <div className="mb-4 grid gap-3 rounded border border-slate-200 p-3 text-xs sm:grid-cols-3">
+            <div className="space-y-1">
+              <div className="font-semibold text-slate-600">Pré-passe</div>
+              <label className="block">
+                Concurrency
+                <input
+                  className={`${INPUT} ml-2 w-16`}
+                  value={prepassConcurrency}
+                  onChange={(e) => setPrepassConcurrency(e.target.value)}
+                  placeholder="défaut"
+                />
+              </label>
+              <label className="block">
+                Chapitres
+                <input
+                  className={`${INPUT} ml-2 w-32`}
+                  value={prepassChapters}
+                  onChange={(e) => setPrepassChapters(e.target.value)}
+                  placeholder="1,2,5 ou tous"
+                />
+              </label>
+            </div>
+            <div className="space-y-1">
+              <div className="font-semibold text-slate-600">Traduction</div>
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={temporal}
+                  onChange={(e) => setTemporal(e.target.checked)}
+                />
+                via Temporal (durable)
+              </label>
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={translateForce}
+                  onChange={(e) => setTranslateForce(e.target.checked)}
+                />
+                force (nouvelles tentatives)
+              </label>
+              <label className="block">
+                Chapitres
+                <input
+                  className={`${INPUT} ml-2 w-32`}
+                  value={onlyChapters}
+                  onChange={(e) => setOnlyChapters(e.target.value)}
+                  placeholder="tous si vide"
+                />
+              </label>
+            </div>
+            <div className="space-y-1">
+              <div className="font-semibold text-slate-600">Export</div>
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={glossary}
+                  onChange={(e) => setGlossary(e.target.checked)}
+                />
+                glossaire en annexe
+              </label>
+              <label className="block">
+                Répertoire (relatif aux artefacts)
+                <input
+                  className={`${INPUT} ml-2 w-32`}
+                  value={outputDir}
+                  onChange={(e) => setOutputDir(e.target.value)}
+                  placeholder="export"
+                />
+              </label>
+            </div>
+          </div>
+        )}
+
         <ol className="space-y-3">
           {STAGES.map(({ key, label }) => {
             const job = latestByStage.get(key);
@@ -178,11 +399,15 @@ export function WorkPage() {
                 <span className={`rounded px-2 py-0.5 text-xs ${statusClass(status)}`}>
                   {STATUS_LABEL[status] ?? status}
                 </span>
+                {job?.progress && (status === "running" || status === "paused") && (
+                  <JobProgressBar progress={job.progress} />
+                )}
                 {job?.error && <span className="text-xs text-red-700">{job.error}</span>}
                 {job?.result && (
                   <span className="text-xs text-slate-500">
                     {Object.entries(job.result)
                       .filter(([k]) => k !== "work_id")
+                      .slice(0, 4)
                       .map(([k, v]) => `${k}: ${String(v)}`)
                       .join(" · ")}
                   </span>
@@ -190,12 +415,12 @@ export function WorkPage() {
                 {canEdit && (
                   <span className="ml-auto flex gap-2">
                     {(status === "none" || status === "failed" || status === "canceled") && (
-                      <button className={BTN_PRIMARY} onClick={() => launch(key)}>
-                        Lancer
+                      <button className={BTN_PRIMARY} onClick={() => launch(key)} disabled={archived && key !== "bench"}>
+                        {key === "bench" ? "Ouvrir…" : "Lancer"}
                       </button>
                     )}
                     {status === "done" && job && (
-                      <button className={BTN} onClick={() => relaunch(job)}>
+                      <button className={BTN} onClick={() => relaunch(job)} disabled={archived}>
                         Relancer…
                       </button>
                     )}
@@ -259,7 +484,15 @@ export function WorkPage() {
                   {job.finished_at ? new Date(job.finished_at).toLocaleString("fr-FR") : "—"}
                 </td>
                 <td className="p-2 text-xs text-slate-500">
-                  {job.error ?? (job.result ? JSON.stringify(job.result) : "—")}
+                  {job.status === "running" || job.status === "paused" ? (
+                    job.progress ? (
+                      <JobProgressBar progress={job.progress} />
+                    ) : (
+                      "…"
+                    )
+                  ) : (
+                    (job.error ?? (job.result ? JSON.stringify(job.result) : "—"))
+                  )}
                 </td>
               </tr>
             ))}

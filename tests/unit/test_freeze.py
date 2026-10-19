@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.config import Settings
 from factory.db.orm import Entity, Run, StyleGuide, TermDecision
+from factory.db.orm import Work as WorkRow
 from factory.models.ir import Work
 from factory.prepass.pipeline import _bible_version, _freeze
 from tests.helpers import default_models
@@ -18,6 +19,12 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 def _settings() -> Settings:
     return Settings(prompts_dir=REPO_ROOT / "prompts", artifacts_dir=REPO_ROOT / "artifacts")
+
+
+async def _seed_work(session: AsyncSession) -> None:
+    """Ligne `works` (FK d'`entities`) — comme après ingestion en prod."""
+    session.add(WorkRow(id="w1", title="T", source_language="zh-s", target_language="fr"))
+    await session.flush()
 
 
 async def test_freeze_writes_single_entry(session: AsyncSession) -> None:
@@ -79,6 +86,7 @@ async def test_freeze_manifest_is_not_upserted(session: AsyncSession) -> None:
 
 async def test_bible_version_computed_from_data(session: AsyncSession) -> None:
     """La version du manifeste est calculée, pas codée en dur (invariant 6)."""
+    await _seed_work(session)
     session.add(Entity(id="w1.e1", work_id="w1", type="character", canonical_form="甲"))
     session.add(
         TermDecision(
@@ -96,6 +104,7 @@ async def test_bible_version_computed_from_data(session: AsyncSession) -> None:
 
 
 async def test_freeze_uses_computed_bible_version(session: AsyncSession) -> None:
+    await _seed_work(session)
     session.add(Entity(id="w1.e1", work_id="w1", type="character", canonical_form="甲"))
     session.add(
         TermDecision(
@@ -126,7 +135,9 @@ async def test_bible_version_includes_fact_versions(session: AsyncSession) -> No
     """Un fait enrichi fait bouger la version de bible (invalidation, invariant 6)."""
     from factory.db.orm import CharacterFact
 
+    await _seed_work(session)
     session.add(Entity(id="w1.e1", work_id="w1", type="character", canonical_form="甲"))
+    await session.flush()
     session.add(
         TermDecision(
             entity_id="w1.e1", target_form="Jia", strategie="s", justification="j", version=1

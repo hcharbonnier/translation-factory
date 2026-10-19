@@ -429,7 +429,12 @@ async def persist_entities(
     if existing_ids:
         keep_ids = [eid for eid in existing_ids if eid in derived_ids]
         if keep_ids:
-            await session.execute(delete(Alias).where(Alias.entity_id.in_(keep_ids)))
+            # Les alias édités depuis la webui (`auteur="human"`) sont conservés :
+            # seule la projection dérivée du pré-passe est re-construite (même
+            # régime que les lignes `human` de la matrice d'appel).
+            await session.execute(
+                delete(Alias).where(Alias.entity_id.in_(keep_ids), Alias.auteur != "human")
+            )
         await session.flush()
 
     for ent in entities:

@@ -1,4 +1,4 @@
-"""Pipeline de traduction (M2) : contexte → scène → traduction → QA → réparation.
+﻿"""Pipeline de traduction (M2) : contexte → scène → traduction → QA → réparation.
 
 Orchestration par chapitre (fenêtre = chapitre), séquentielle pour la continuité.
 Idempotente : un chapitre déjà finalisé avec le même `context_hash` est sauté.
@@ -559,12 +559,14 @@ async def run_translation(
     models: ModelsConfig,
     *,
     checkpoint: Callable[[], Awaitable[None]] | None = None,
+    progress: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
 ) -> TranslationResult:
     """Traduit l'œuvre chapitre par chapitre (M2).
 
     `checkpoint` (pause coopérative, D-W3) est consulté avant chaque chapitre :
     une pause n'interrompt jamais une fenêtre en cours, la reprise repart au
     chapitre suivant non finalisé (idempotence par `context_hash` : zéro doublon).
+    `progress` (W6) : `{phase, current, total, message}` après chaque chapitre.
     """
     bible = await persist.load_bible(session, work.id)
     if bible is None:
@@ -588,8 +590,9 @@ async def run_translation(
     translator_cfg = models.get("translator")
     judge_model = models.get("judge").spec
 
+    chapters = sorted(work.chapters, key=lambda c: c.index)
     result = TranslationResult(work_id=work.id)
-    for chapter in sorted(work.chapters, key=lambda c: c.index):
+    for done, chapter in enumerate(chapters, start=1):
         if checkpoint is not None:
             await checkpoint()
         chapter_result = await _translate_chapter(
@@ -601,6 +604,15 @@ async def run_translation(
         )
         result.chapters.append(chapter_result)
         await session.commit()
+        if progress is not None:
+            await progress(
+                {
+                    "phase": "traduction",
+                    "current": done,
+                    "total": len(chapters),
+                    "message": f"chapitre {chapter.index}",
+                }
+            )
     return result
 
 
@@ -614,6 +626,7 @@ async def retranslate_segments(
     segment_ids: list[str],
     *,
     checkpoint: Callable[[], Awaitable[None]] | None = None,
+    progress: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
 ) -> dict[str, Any]:
     """Re-traduction ciblée (webui W4) : **nouvelles tentatives** pour les segments donnés.
 
@@ -621,7 +634,8 @@ async def retranslate_segments(
     d'idempotence par tentative → nouvelle ligne `translations`
     (`attempt = max + 1`), les lignes précédentes restent consultables
     (provenance intacte, invariant 9). Groupé par chapitre pour ne reconstruire
-    le contexte qu'une fois par fenêtre.
+    le contexte qu'une fois par fenêtre. `progress` (W6) : un événement par
+    chapitre traité.
     """
     bible = await persist.load_bible(session, work.id)
     if bible is None:
@@ -640,8 +654,11 @@ async def retranslate_segments(
     translator_cfg = models.get("translator")
 
     targets = set(segment_ids)
+    chapters = sorted(work.chapters, key=lambda c: c.index)
+    target_chapters = [c for c in chapters if any(s.id in targets for s in c.segments)]
     done: dict[str, str] = {}
-    for chapter in sorted(work.chapters, key=lambda c: c.index):
+    completed_chapters = 0
+    for chapter in chapters:
         chapter_targets = sorted(s.id for s in chapter.segments if s.id in targets)
         if not chapter_targets:
             continue
@@ -737,6 +754,16 @@ async def retranslate_segments(
             )
             done[seg_id] = texte
         await session.commit()
+        completed_chapters += 1
+        if progress is not None:
+            await progress(
+                {
+                    "phase": "re-traduction",
+                    "current": completed_chapters,
+                    "total": len(target_chapters),
+                    "message": f"chapitre {chapter.index}",
+                }
+            )
     missing = sorted(targets - set(done))
     return {"work_id": work.id, "segments": len(done), "missing": missing}
 

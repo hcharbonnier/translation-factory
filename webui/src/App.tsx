@@ -5,9 +5,13 @@ import { AppShell } from "./components/AppShell";
 import { BiblePage } from "./pages/BiblePage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { AuditPage } from "./pages/AuditPage";
+import { EvaluationPage } from "./pages/EvaluationPage";
 import { ExportPage } from "./pages/ExportPage";
+import { ImportPage } from "./pages/ImportPage";
 import { LoginPage } from "./pages/LoginPage";
+import { ProvenancePage } from "./pages/ProvenancePage";
 import { ReviewPage } from "./pages/ReviewPage";
+import { SystemPage } from "./pages/SystemPage";
 import { UsersPage } from "./pages/UsersPage";
 import { WorkPage } from "./pages/WorkPage";
 
@@ -44,10 +48,44 @@ export default function App() {
         }
       />
       <Route
+        path="/import"
+        element={
+          <RequireAuth>
+            <RequireRole role="editor">
+              <ImportPage />
+            </RequireRole>
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/system"
+        element={
+          <RequireAuth>
+            <SystemPage />
+          </RequireAuth>
+        }
+      />
+      <Route
         path="/works/:workId"
         element={
           <RequireAuth>
             <WorkPage />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/works/:workId/eval"
+        element={
+          <RequireAuth>
+            <EvaluationPage />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/works/:workId/provenance"
+        element={
+          <RequireAuth>
+            <ProvenancePage />
           </RequireAuth>
         }
       />

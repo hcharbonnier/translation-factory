@@ -6,6 +6,7 @@ import { useAuth } from "../auth";
 import { useWorkEvents } from "./DashboardPage";
 
 const BTN_PRIMARY = "rounded bg-slate-900 px-3 py-1.5 text-sm text-white hover:bg-slate-700";
+const INPUT = "mt-1 block w-full rounded border border-slate-300 px-2 py-1.5 text-sm";
 
 export function ExportPage() {
   const { workId = "" } = useParams();
@@ -13,6 +14,8 @@ export function ExportPage() {
   const canEdit = hasRole("editor");
   const queryClient = useQueryClient();
   const [message, setMessage] = useState<string | null>(null);
+  const [glossary, setGlossary] = useState(true);
+  const [outputDir, setOutputDir] = useState("");
   useWorkEvents(workId);
 
   const work = useQuery({
@@ -24,7 +27,10 @@ export function ExportPage() {
     mutationFn: () =>
       api<Job>(`/works/${workId}/export`, {
         method: "POST",
-        body: JSON.stringify({ glossary: true }),
+        body: JSON.stringify({
+          glossary,
+          output_dir: outputDir.trim() || null,
+        }),
       }),
     onSuccess: () => {
       setMessage("Export lancé.");
@@ -64,6 +70,27 @@ export function ExportPage() {
             </button>
           )}
         </div>
+        {canEdit && (
+          <div className="mb-3 flex flex-wrap items-end gap-4 text-sm">
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={glossary}
+                onChange={(e) => setGlossary(e.target.checked)}
+              />
+              glossaire en annexe
+            </label>
+            <label>
+              Répertoire de sortie (relatif aux artefacts)
+              <input
+                className={`${INPUT} ml-2 w-40`}
+                value={outputDir}
+                onChange={(e) => setOutputDir(e.target.value)}
+                placeholder="export"
+              />
+            </label>
+          </div>
+        )}
 
         {lastExport && (
           <div className="rounded border border-slate-200 p-3 text-sm">

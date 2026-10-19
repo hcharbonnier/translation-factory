@@ -27,11 +27,17 @@ class Entity(BaseModel):
 
 
 class Alias(BaseModel):
+    # `id` = ligne physique (réf d'édition webui) ; `version`/`auteur` portent le
+    # régime versionné partagé (W6, invariants 2/6/9) : une édition = nouvelle
+    # ligne pour (entity_id, alias_form), append-only.
+    id: int | None = None
     entity_id: str
     alias_form: str
     from_chapter: int | None = None
     to_chapter: int | None = None
     frequency: int = 0
+    version: int = 1
+    auteur: str = "prepass"  # prepass (dérivation) | human (webui)
 
 
 class TermDecision(BaseModel):
@@ -49,10 +55,15 @@ class TermDecision(BaseModel):
 
 
 class CharacterFact(BaseModel):
+    # `id` = ligne physique (réf d'édition webui) ; `supersedes_id` marque le fait
+    # remplacé par une édition humaine (append-only, jamais d'écrasement).
+    id: int | None = None
     entity_id: str
     fact: str
     revealed_at_chapter: int
     version: int = 1
+    auteur: str = "prepass"  # prepass (extraction) | human (webui)
+    supersedes_id: int | None = None
 
 
 class AddressRule(BaseModel):
@@ -62,6 +73,7 @@ class AddressRule(BaseModel):
     les marqueurs de surface viennent du profil de langue cible. Append-only.
     """
 
+    id: int | None = None
     entity_a: str
     entity_b: str
     form: str  # "tu" | "vous"
@@ -90,6 +102,7 @@ class EntityRelation(BaseModel):
     (invariant 1). Versionnée par couple (version 1..n) comme la matrice d'appel.
     """
 
+    id: int | None = None
     subject_id: str
     object_id: str
     relation: str
@@ -117,6 +130,7 @@ class StyleGuide(BaseModel):
     work_id: str
     version: int = 1
     content: dict[str, Any] = Field(default_factory=dict)
+    auteur: str = "prepass"  # prepass (extraction) | human (webui)
 
 
 class Summary(BaseModel):

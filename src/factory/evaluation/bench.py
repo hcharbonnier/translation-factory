@@ -206,6 +206,44 @@ class BenchResult:
             out.append("aucun chapitre échantillonné : extrapolation non fiable")
         return out
 
+    def as_dict(self) -> dict[str, object]:
+        """Sérialisation du résultat (persisté dans `jobs.result`, API webui)."""
+        return {
+            "work_id": self.work_id,
+            "chapters_tested": self.chapters_tested,
+            "total_chapters": self.total_chapters,
+            "segments_tested": self.segments_tested,
+            "accepted": self.accepted,
+            "flagged": self.flagged,
+            "repairs": self.repairs,
+            "llm_calls": self.llm_calls,
+            "input_tokens": self.input_tokens,
+            "output_tokens": self.output_tokens,
+            "cost_usd": self.cost_usd,
+            "duration_s": self.duration_s,
+            "type_distribution": dict(self.type_distribution),
+            "strata": dict(self.strata),
+            "est_cost_usd": self.est_cost_usd,
+            "est_duration_s": self.est_duration_s,
+            "est_llm_calls": self.est_llm_calls,
+            "contamination": (
+                None
+                if self.contamination is None
+                else {
+                    "segments_probed": self.contamination.segments_probed,
+                    "substitution_drop": self.contamination.substitution_drop,
+                    "reconstruction_score": self.contamination.reconstruction_score,
+                    "reconstructed_names": list(self.contamination.reconstructed_names),
+                    "is_witness": self.contamination.is_witness,
+                    "warnings": list(self.contamination.warnings),
+                }
+            ),
+            "is_witness": self.is_witness,
+            "probe_llm_calls": self.probe_llm_calls,
+            "probe_cost_usd": self.probe_cost_usd,
+            "warnings": self.warnings(),
+        }
+
     def summary(self) -> str:
         strata = " · ".join(f"{k}={v}" for k, v in sorted(self.strata.items())) or "vide"
         lines = [

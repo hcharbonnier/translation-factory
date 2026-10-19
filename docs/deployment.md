@@ -28,12 +28,12 @@ Répartition des responsabilités (plan webui §7) :
 
 ## Démarrage
 
-```bash
-docker compose up -d postgres
-uv run alembic upgrade head          # migrations PostgreSQL (ne pas dépendre de create_all en prod)
-docker compose up -d web
-uv run translate-factory web-user admin --role admin --password <nouveau>
-```
+  ```bash
+  docker compose up -d postgres
+  uv run translate-factory migrate    # migrations PostgreSQL (idempotent)
+  docker compose up -d web
+  uv run translate-factory web-user admin --role admin --password <nouveau>
+  ```
 
 Le seed `admin`/`admin` n'est créé qu'au tout premier démarrage (aucun autre compte
 par défaut) ; le changement de mot de passe est forcé à la première connexion.
@@ -119,5 +119,9 @@ server {
   acceptent `Secure` sur `localhost`.
 - **Première connexion** : changer immédiatement `admin`/`admin`, puis désactiver ou
   supprimer tout compte de seed inutile (`/api/users` ou `web-user`).
-- **Base** : en production, `alembic upgrade head` avant le démarrage du service ;
-  `ensure_schema` (create_all) n'est prévu que pour le dev SQLite.
+- **Base** : en production, `translate-factory migrate` (équivalent `alembic upgrade head`,
+  URL de `FACTORY_DB_URL`) avant le démarrage des services ; `web` et `worker` appliquent
+  aussi les migrations à leur démarrage (idempotent, verrou advisory PostgreSQL) — une
+  base en retard sur le code est mise à niveau, jamais source de 500. `ensure_schema`
+  (create_all) n'est prévu que pour le dev SQLite ; après une mise à jour du code,
+  redémarrer les services (`docker compose up -d --build`) suffit.

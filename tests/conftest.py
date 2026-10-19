@@ -5,11 +5,16 @@ web/orchestration exécutent des écritures concurrentes (tâche de job + requê
 HTTP) — avec `StaticPool` toutes les sessions partageaient la même connexion, et
 un rollback implicite d'une session effaçait les écritures non commitées des
 autres. `timeout` absorbe la contention d'écriture SQLite.
+
+Les contraintes de clé étrangère sont **appliquées** (`PRAGMA foreign_keys=ON`) :
+SQLite les ignore par défaut, ce qui masquait les violations que PostgreSQL
+refuse (ex. suppression d'une œuvre référencée par `jobs`).
 """
 
 from __future__ import annotations
 
 import pytest_asyncio
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from factory.db.orm import Base
@@ -21,6 +26,13 @@ async def engine(tmp_path):
         f"sqlite+aiosqlite:///{tmp_path / 'test.db'}",
         connect_args={"timeout": 30},
     )
+
+    @event.listens_for(engine.sync_engine, "connect")
+    def _enforce_foreign_keys(dbapi_connection, _record) -> None:  # type: ignore[no-untyped-def]
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     yield engine

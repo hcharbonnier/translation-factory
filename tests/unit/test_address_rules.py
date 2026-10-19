@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db.orm import AddressRule
+from factory.db.persist import save_work
 from factory.models.bible import EntityType
 from factory.models.ir import Work
 from factory.models.prepass import (
@@ -37,6 +38,9 @@ def _char(zh: str) -> ExtractedEntity:
 
 
 async def _resolved(session: AsyncSession, tmp_path: Path, work: Work, extractions) -> list:
+    # IR persistée d'abord (comme en prod, après ingestion) : `entities` a une FK
+    # stricte vers `works`.
+    await save_work(session, work)
     gateway = build_stub_gateway(session, never_called(), tmp_path)
     return await reduce_mod.resolve_entities(
         gateway, session, work, extractions, prompt_version="v1", model="m"
@@ -91,6 +95,7 @@ async def test_address_forms_attached_to_merged_variants(
 
     gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
     work = Work(id="w1", title="T")
+    await save_work(session, work)
     extractions = {
         1: _ext(
             [_char("林黛玉"), _char("黛玉"), _char("宝玉")],

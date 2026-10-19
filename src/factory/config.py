@@ -61,6 +61,8 @@ class Settings(BaseSettings):
     artifacts_dir: Path = Path("artifacts")
     prompts_dir: Path = Path("prompts")
     models_file: Path = Path("models.yaml")
+    # Archivage d'œuvre (W6.4) : copie du fichier source d'une œuvre archivée.
+    archive_dir: Path = Path("archive")
 
     log_level: str = "INFO"
     default_target_language: str = "fr"

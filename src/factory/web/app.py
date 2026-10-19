@@ -10,16 +10,23 @@ from pathlib import Path
 from fastapi import FastAPI, Request, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.responses import FileResponse
 from starlette.staticfiles import StaticFiles
+from starlette.types import Scope
 
 from factory.db.orm import User as UserRow
 from factory.orchestration.manager import JobManager
 from factory.web import audit
 from factory.web.routers import auth as auth_router
 from factory.web.routers import bible as bible_router
+from factory.web.routers import evaluation as evaluation_router
+from factory.web.routers import ingest as ingest_router
 from factory.web.routers import llm as llm_router
 from factory.web.routers import pipeline as pipeline_router
+from factory.web.routers import provenance as provenance_router
 from factory.web.routers import review as review_router
+from factory.web.routers import system as system_router
 from factory.web.routers import users as users_router
 from factory.web.security import hash_password
 
@@ -29,6 +36,14 @@ SEED_PASSWORD = "admin"
 # Corps de requête API : au-delà, refus 413 (§7 — validation des entrées côté
 # application ; le reverse proxy reste le second rideau).
 MAX_API_BODY_BYTES = 64 * 1024
+# Uploads (import d'œuvre, calibration) : un roman tient dans 10–50 Mo, borne à
+# 64 Mo (§4.1 du rapport de parité).
+MAX_UPLOAD_BODY_BYTES = 64 * 1024 * 1024
+UPLOAD_PATHS = ("/api/works/ingest", "/api/calibrate")
+
+
+def body_limit_for(path: str) -> int:
+    return MAX_UPLOAD_BODY_BYTES if path.startswith(UPLOAD_PATHS) else MAX_API_BODY_BYTES
 
 # CSP pour la SPA (assets même origine uniquement) ; `style-src 'unsafe-inline'`
 # couvre les attributs `style` de React/Tailwind.
@@ -37,6 +52,35 @@ CONTENT_SECURITY_POLICY = (
     "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; "
     "base-uri 'self'; form-action 'self'"
 )
+
+
+class SpaStaticFiles(StaticFiles):
+    """Assets du front (`webui/dist`) ; la page d'erreur 404 est `index.html`.
+
+    Toute URL GET/HEAD inconnue hors `/api/` rend `index.html` avec statut 404 :
+    le shell de la SPA charge le routeur client (deep links, refresh, liens
+    périmés). Les 404 de l'API restent JSON — contrat inchangé.
+    """
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        try:
+            return await super().get_response(path, scope)
+        except StarletteHTTPException as exc:
+            if exc.status_code != status.HTTP_404_NOT_FOUND:
+                raise
+            request_path = scope.get("path", "")
+            if request_path == "/api" or request_path.startswith("/api/"):
+                raise
+            if scope.get("method") not in ("GET", "HEAD"):
+                raise
+            full_path, stat_result = self.lookup_path("index.html")
+            if stat_result is None:
+                raise
+            return FileResponse(
+                full_path,
+                stat_result=stat_result,
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
 
 
 async def seed_admin(session_factory: async_sessionmaker[AsyncSession], password: str) -> None:
@@ -106,7 +150,7 @@ def create_app(
                     status_code=status.HTTP_411_LENGTH_REQUIRED,
                     media_type="application/json",
                 )
-            if int(content_length) > MAX_API_BODY_BYTES:
+            if int(content_length) > body_limit_for(request.url.path):
                 return Response(
                     content='{"detail":"corps de requête trop volumineux"}',
                     status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
@@ -128,11 +172,15 @@ def create_app(
 
     app.include_router(auth_router.router)
     app.include_router(users_router.router)
+    app.include_router(ingest_router.router)
     app.include_router(pipeline_router.router)
     app.include_router(bible_router.router)
     app.include_router(review_router.router)
+    app.include_router(evaluation_router.router)
+    app.include_router(provenance_router.router)
+    app.include_router(system_router.router)
     app.include_router(llm_router.router)
 
     if static_dir is not None and static_dir.is_dir():
-        app.mount("/", StaticFiles(directory=static_dir, html=True), name="webui")
+        app.mount("/", SpaStaticFiles(directory=static_dir, html=True), name="webui")
     return app

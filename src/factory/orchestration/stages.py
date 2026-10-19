@@ -35,6 +35,14 @@ async def _noop_progress(event: dict[str, Any]) -> None:
     del event
 
 
+async def _report(ctx: StageContext, phase: str, current: int, total: int, message: str = "") -> None:
+    """Progression grossière (étapes courtes) : un événement `{phase, current, total}`."""
+    payload: dict[str, Any] = {"phase": phase, "current": current, "total": total}
+    if message:
+        payload["message"] = message
+    await ctx.progress(payload)
+
+
 @dataclass
 class StageContext:
     work_id: str
@@ -93,21 +101,38 @@ def _filter_chapters(work: Any, wanted: set[int]) -> Any:
 
 
 async def run_ingest_stage(ctx: StageContext) -> dict[str, Any]:
-    """Ingestion d'un fichier source (params : `path`, `work_id`, `source_lang`, `target_lang`)."""
+    """Ingestion d'un fichier source (params : `path`, `work_id`, `source_lang`, `target_lang`).
+
+    `path` facultatif : défaut sur le fichier source déjà enregistré de l'œuvre
+    (`works.source_file` — cas webui après un import par upload) ; les langues
+    sont reprises de l'œuvre sauf paramètres explicites. La re-ingestion
+    **remplace** l'IR (chapitres/segments recréés, traductions et QA des
+    segments supprimées).
+    """
+    from factory.db.orm import Work as WorkRow
     from factory.ingestion import pipeline as ingest_pipeline
 
-    path = ctx.params.get("path")
-    if not path:
-        raise ValueError("paramètre `path` requis pour l'étape ingest")
+    target_work_id = ctx.params.get("work_id") or ctx.work_id
     async with ctx.session_factory() as session:
+        work_row = await session.get(WorkRow, target_work_id)
+        path = ctx.params.get("path") or (work_row.source_file if work_row else None)
+        if not path:
+            raise ValueError(
+                "paramètre `path` requis pour l'étape ingest : "
+                f"aucun fichier source enregistré pour l'œuvre {target_work_id}"
+            )
+        if not Path(path).is_file():
+            raise ValueError(f"fichier source introuvable : {path}")
+        await _report(ctx, "ingestion", 0, 1, "analyse du fichier source")
         work, report = await ingest_pipeline.ingest_file(
             session,
             Path(path),
-            ctx.params.get("work_id"),
-            ctx.params.get("source_lang"),
-            ctx.params.get("target_lang"),
+            target_work_id,
+            ctx.params.get("source_lang") or (work_row.source_language if work_row else None),
+            ctx.params.get("target_lang") or (work_row.target_language if work_row else None),
         )
         await session.commit()
+        await _report(ctx, "ingestion", 1, 1, f"{len(work.chapters)} chapitre(s)")
     return {
         "work_id": work.id,
         "title": work.title,
@@ -137,6 +162,7 @@ async def run_prepass_stage(ctx: StageContext) -> dict[str, Any]:
             models,
             concurrency=int(ctx.params.get("concurrency", 4)),
             checkpoint=ctx.checkpoint,
+            progress=ctx.progress,
         )
         await session.commit()
     return {
@@ -181,6 +207,7 @@ async def run_translate_stage(ctx: StageContext) -> dict[str, Any]:
                 models,
                 segment_ids,
                 checkpoint=ctx.checkpoint,
+                progress=ctx.progress,
             )
             await session.commit()
             return {
@@ -200,6 +227,7 @@ async def run_translate_stage(ctx: StageContext) -> dict[str, Any]:
             settings,
             models,
             checkpoint=ctx.checkpoint,
+            progress=ctx.progress,
         )
         await session.commit()
     return {
@@ -221,8 +249,10 @@ async def run_audit_stage(ctx: StageContext) -> dict[str, Any]:
         if bible is None:
             raise ValueError(f"bible introuvable pour l'œuvre {ctx.work_id} (pré-passe requis)")
         alias_index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
+        await _report(ctx, "audit", 0, 1, "cohérence par arc")
         result = await arc_audit.audit_work(session, ctx.work_id, bible, alias_index)
         await session.commit()
+        await _report(ctx, "audit", 1, 1, f"{len(result.findings)} signalement(s)")
     return {
         "work_id": result.work_id,
         "segments_checked": result.segments_checked,
@@ -232,15 +262,32 @@ async def run_audit_stage(ctx: StageContext) -> dict[str, Any]:
 
 
 async def run_export_stage(ctx: StageContext) -> dict[str, Any]:
-    """Export EPUB + JSONL bilingue (params : `glossary`, `output_dir`)."""
+    """Export EPUB + JSONL bilingue (params : `glossary`, `output_dir`).
+
+    `output_dir` est relatif au dépôt d'artefacts (jamais de chemin arbitraire) ;
+    par défaut `artifacts/export`.
+    """
     from factory.export import epub as epub_mod
 
     settings = ctx.settings
-    output_dir = ctx.params.get("output_dir") or settings.artifacts_dir / "export"
+    artifacts_dir = Path(settings.artifacts_dir).resolve()
+    raw_dir = ctx.params.get("output_dir")
+    if raw_dir:
+        output_dir = (artifacts_dir / str(raw_dir)).resolve()
+        try:
+            output_dir.relative_to(artifacts_dir)
+        except ValueError as exc:
+            raise ValueError(
+                "paramètre `output_dir` hors du dépôt d'artefacts (chemin relatif attendu)"
+            ) from exc
+    else:
+        output_dir = artifacts_dir / "export"
     glossary = bool(ctx.params.get("glossary", True))
+    await _report(ctx, "export", 0, 1, "génération EPUB + JSONL")
     async with ctx.session_factory() as session:
         result = await epub_mod.build_epub(session, ctx.work_id, output_dir, glossary=glossary)
         await session.commit()
+    await _report(ctx, "export", 1, 1, f"{result.chapter_count} chapitre(s)")
     return {
         "work_id": result.work_id,
         "epub_path": str(result.epub_path),
@@ -252,6 +299,46 @@ async def run_export_stage(ctx: StageContext) -> dict[str, Any]:
     }
 
 
+async def run_bench_stage(ctx: StageContext) -> dict[str, Any]:
+    """Banc d'essai (W6, params : `sample_size`, `is_witness`, `probe_size`).
+
+    Échantillon stratifié + sondes de contamination + extrapolation — même
+    pipeline que `translate-factory bench`, pilotable comme job (pause/reprise).
+    """
+    from factory.evaluation import bench as bench_mod
+
+    settings = ctx.settings
+    models = load_models(settings.models_file)
+    sample_size = int(ctx.params.get("sample_size", bench_mod.DEFAULT_SAMPLE_SIZE))
+    probe_size = int(ctx.params.get("probe_size", bench_mod.DEFAULT_PROBE_SIZE))
+    await _report(
+        ctx,
+        "banc",
+        0,
+        2,
+        f"échantillon ({sample_size} chapitres) + sondes ({probe_size})",
+    )
+    async with ctx.session_factory() as session:
+        work = await persist.load_work(session, ctx.work_id)
+        if work is None:
+            raise ValueError(f"œuvre introuvable : {ctx.work_id}")
+        gateway = ctx.gateway_factory(f"bench-{ctx.work_id}")
+        result = await bench_mod.run_bench(
+            session,
+            ctx.session_factory,
+            work,
+            gateway,
+            settings,
+            models,
+            sample_size=sample_size,
+            is_witness=bool(ctx.params.get("is_witness", False)),
+            probe_size=probe_size,
+        )
+        await session.commit()
+    await _report(ctx, "banc", 2, 2, "extrapolation calculée")
+    return result.as_dict()
+
+
 StageRunner = Callable[[StageContext], Awaitable[dict[str, Any]]]
 
 REGISTRY: dict[str, StageRunner] = {
@@ -260,4 +347,5 @@ REGISTRY: dict[str, StageRunner] = {
     "translate": run_translate_stage,
     "audit": run_audit_stage,
     "export": run_export_stage,
+    "bench": run_bench_stage,
 }

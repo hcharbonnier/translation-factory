@@ -15,6 +15,7 @@ from factory import __version__
 from factory.config import get_settings
 from factory.db import persist
 from factory.db.engine import ensure_schema, make_engine, make_session_factory, session_scope
+from factory.db.migrate import prepare_schema, upgrade_schema_sync
 from factory.db.orm import LlmCall, Segment
 from factory.db.orm import Work as WorkRow
 from factory.evaluation import bench as bench_mod
@@ -385,6 +386,23 @@ def worker() -> None:
 
 
 @app.command()
+def migrate() -> None:
+    """Met le schéma à jour (idempotent) : Alembic sur PostgreSQL, create_all en dev SQLite.
+
+    Équivalent de `alembic upgrade head` avec l'URL de `FACTORY_DB_URL` ; les
+    services `web` et `worker` font la même chose au démarrage.
+    """
+    settings = get_settings()
+    engine = make_engine(settings)
+    if engine.url.get_backend_name() == "sqlite":
+        asyncio.run(ensure_schema(engine))
+        typer.echo("base SQLite (dev) : schéma à jour (create_all)")
+    else:
+        upgrade_schema_sync(settings)
+        typer.echo("schéma à jour")
+
+
+@app.command()
 def web(
     host: Annotated[str, typer.Option(help="Interface d'écoute")] = "127.0.0.1",
     port: Annotated[int, typer.Option(help="Port d'écoute")] = 8000,
@@ -402,7 +420,9 @@ def web(
 
     settings = get_settings()
     engine = make_engine(settings)
-    asyncio.run(ensure_schema(engine))
+    # SQLite (dev) : create_all. PostgreSQL : Alembic — une base en retard est
+    # mise à jour au démarrage (idempotent), plus jamais source de 500.
+    asyncio.run(prepare_schema(engine, settings))
     sessions = make_session_factory(engine)
     static_dir = Path("webui/dist") if static else None
     manager = JobManager(

@@ -431,7 +431,7 @@ async def export_work(
     job = await manager.start(
         work_id,
         "export",
-        params={"glossary": payload.glossary},
+        params={"glossary": payload.glossary, "output_dir": payload.output_dir},
         triggered_by=auth.user.username,
     )
     audit_log.record(

@@ -6,6 +6,7 @@ from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from factory.db import persist
 from factory.models.bible import EntityType
 from factory.models.ir import Work
 from factory.models.prepass import (
@@ -62,6 +63,7 @@ def test_entity_id_stable_and_bounded() -> None:
 async def test_resolve_no_conflict(session: AsyncSession, tmp_path: Path) -> None:
     gateway = build_stub_gateway(session, never_called(), tmp_path)
     work = Work(id="w1", title="T")
+    await persist.save_work(session, work)
     extractions = {
         1: _ext([_char("林黛玉")]),
         2: _ext([_char("林黛玉")]),
@@ -90,6 +92,7 @@ async def test_resolve_type_conflict_uses_llm(session: AsyncSession, tmp_path: P
 
     gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
     work = Work(id="w1", title="T")
+    await persist.save_work(session, work)
     extractions = {
         1: _ext([_char("X")]),
         2: _ext([ExtractedEntity(form="X", type=EntityType.PLACE, role="mention")]),
@@ -104,6 +107,7 @@ async def test_resolve_type_conflict_uses_llm(session: AsyncSession, tmp_path: P
 async def test_persist_entities_idempotent(session: AsyncSession, tmp_path: Path) -> None:
     gateway = build_stub_gateway(session, never_called(), tmp_path)
     work = Work(id="w1", title="T")
+    await persist.save_work(session, work)
     extractions = {1: _ext([_char("林黛玉")])}
     resolved = await reduce_mod.resolve_entities(
         gateway, session, work, extractions, prompt_version="v1", model="m"
@@ -137,6 +141,7 @@ async def test_variant_merge_llm_confirmed(session: AsyncSession, tmp_path: Path
 
     gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
     work = Work(id="w1", title="T")
+    await persist.save_work(session, work)
     extractions = {
         1: _ext([_char("林黛玉")]),
         2: _ext([_char("黛玉")]),
@@ -160,6 +165,7 @@ async def test_variant_not_merged_when_distinct(session: AsyncSession, tmp_path:
 
     gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
     work = Work(id="w1", title="T")
+    await persist.save_work(session, work)
     extractions = {
         1: _ext([_char("Han")]),
         2: _ext([_char("Hannah")]),
@@ -175,6 +181,7 @@ async def test_orthographic_variant_no_llm(session: AsyncSession, tmp_path: Path
     """Variante orthographique : fusion par règle, jamais de LLM."""
     gateway = build_stub_gateway(session, never_called(), tmp_path)
     work = Work(id="w1", title="T")
+    await persist.save_work(session, work)
     extractions = {
         1: _ext([_char("Lin Daiyu")]),
         2: _ext([_char("LIN DAIYU")]),
@@ -197,6 +204,7 @@ async def test_variant_merge_idempotent(session: AsyncSession, tmp_path: Path) -
 
     gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
     work = Work(id="w1", title="T")
+    await persist.save_work(session, work)
     extractions = {1: _ext([_char("林黛玉")]), 2: _ext([_char("黛玉")])}
     await reduce_mod.resolve_entities(
         gateway, session, work, extractions, prompt_version="v1", model="m"
@@ -217,6 +225,7 @@ async def test_persist_entities_stores_all_aliases(session: AsyncSession, tmp_pa
 
     gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
     work = Work(id="w1", title="T")
+    await persist.save_work(session, work)
     extractions = {1: _ext([_char("林黛玉")]), 2: _ext([_char("黛玉")])}
     resolved = await reduce_mod.resolve_entities(
         gateway, session, work, extractions, prompt_version="v1", model="m"
@@ -244,6 +253,7 @@ async def test_facts_attached_to_merged_entity(session: AsyncSession, tmp_path: 
 
     gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
     work = Work(id="w1", title="T")
+    await persist.save_work(session, work)
     extractions = {
         1: ChapterExtraction(
             entities=[_char("林黛玉"), _char("黛玉")],
@@ -304,6 +314,7 @@ async def test_multi_candidate_merges_keep_first_ranked(
 
     gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
     work = Work(id="w1", title="T")
+    await persist.save_work(session, work)
     extractions = {
         1: _ext([_char("abcd")]),
         2: _ext([_char("abcd")]),
@@ -334,6 +345,7 @@ async def test_compact_type_conflict_split_when_not_same_entity(
 
     gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
     work = Work(id="w1", title="T")
+    await persist.save_work(session, work)
     extractions = {
         1: _ext([ExtractedEntity(form="La Croix", type=EntityType.PLACE, role="mention")]),
         2: _ext([ExtractedEntity(form="LaCroix", type=EntityType.FACTION, role="mention")]),
@@ -349,6 +361,7 @@ async def test_unresolved_fact_form_skipped(session: AsyncSession, tmp_path: Pat
     """Un fait portant une forme non résolue est ignoré — jamais d'ID orphelin."""
     gateway = build_stub_gateway(session, never_called(), tmp_path)
     work = Work(id="w1", title="T")
+    await persist.save_work(session, work)
     extractions = {
         1: ChapterExtraction(
             entities=[_char("林黛玉")],
@@ -376,6 +389,7 @@ async def test_persist_facts_appends_new_versions(session: AsyncSession, tmp_pat
     """Un fait nouveau sur une entité déjà dotée est ajouté en version suivante."""
     gateway = build_stub_gateway(session, never_called(), tmp_path)
     work = Work(id="w1", title="T")
+    await persist.save_work(session, work)
     ext1 = {
         1: ChapterExtraction(
             entities=[_char("林黛玉")],
@@ -425,6 +439,7 @@ async def test_persist_entities_prunes_removed_entities(
     """Une entité disparue du dérivé est élaguée avec ses dépendances (pas de fantôme)."""
     gateway = build_stub_gateway(session, never_called(), tmp_path)
     work = Work(id="w1", title="T")
+    await persist.save_work(session, work)
     extractions = {
         1: ChapterExtraction(
             entities=[_char("林黛玉"), _char("洛阳城")],

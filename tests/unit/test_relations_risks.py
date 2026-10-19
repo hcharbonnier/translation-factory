@@ -78,6 +78,9 @@ def _work() -> Work:
 
 
 async def _resolved(session: AsyncSession, tmp_path: Path, work: Work, extractions) -> list:
+    # IR persistée d'abord (comme en prod, après ingestion) : `entities` et
+    # `segment_risks` ont des FK strictes vers `works`/`segments`.
+    await save_work(session, work)
     gateway = build_stub_gateway(session, never_called(), tmp_path)
     return await reduce_mod.resolve_entities(
         gateway, session, work, extractions, prompt_version="v1", model="m"
@@ -178,6 +181,7 @@ async def test_relations_unknown_forms_skipped(session: AsyncSession, tmp_path: 
 async def test_risks_persisted(session: AsyncSession, tmp_path: Path) -> None:
     """Notes de risque → segment_id stable, versions 1..n par segment, auteur."""
     work = _work()
+    await save_work(session, work)
     extractions = {
         1: _ext(
             [_char("甲")],
@@ -220,6 +224,7 @@ async def test_risks_skip_unknown_segments(session: AsyncSession, tmp_path: Path
 async def test_risks_idempotent(session: AsyncSession, tmp_path: Path) -> None:
     """Un segment déjà noté n'est pas réécrit (re-persistance sans doublon)."""
     work = _work()
+    await save_work(session, work)
     extractions = {
         1: _ext([_char("甲")], risks=[RiskNote(segment_id="w1.c0001.p00001", note="x")]),
     }
@@ -333,6 +338,7 @@ async def test_relation_evolution_appends_new_version(
 async def test_risk_chapter_is_segment_chapter(session: AsyncSession, tmp_path: Path) -> None:
     """`chapter_index` est celui du segment, pas celui de l'extraction qui note."""
     work = _work()
+    await save_work(session, work)
     extractions = {
         # L'extraction du chapitre 1 mentionne un segment du chapitre 2.
         1: _ext([_char("甲")], risks=[RiskNote(segment_id="w1.c0002.p00001", note="piège")]),
@@ -346,6 +352,7 @@ async def test_risk_chapter_is_segment_chapter(session: AsyncSession, tmp_path: 
 async def test_risk_new_note_appends_version(session: AsyncSession, tmp_path: Path) -> None:
     """Une note nouvelle sur un segment déjà noté est ajoutée (versions 1..n)."""
     work = _work()
+    await save_work(session, work)
     ext1 = {
         1: _ext([_char("甲")], risks=[RiskNote(segment_id="w1.c0001.p00001", note="a")]),
     }
@@ -383,3 +390,49 @@ async def test_save_work_cleans_segment_risks(session: AsyncSession, tmp_path: P
     await session.commit()
     rows = (await session.execute(select(SegmentRisk))).scalars().all()
     assert rows == [], "les risques des segments remplacés sont purgés"
+
+
+async def test_save_work_keeps_work_row_and_purges_qa(session: AsyncSession) -> None:
+    """La ligne `works` survit (FK `jobs`), la QA des segments part (FK `qa_results`).
+
+    Régression : la ré-ingestion supprimait la ligne `works` → violation
+    `jobs_work_id_fkey` sur PostgreSQL, et les `qa_results` n'étaient jamais
+    purgés (`qa_results_translation_id_fkey`). IR tronqué couvert aussi : les
+    segments des chapitres disparus ne doivent pas rester orphelins.
+    """
+    from factory.db.orm import Chapter as ChapterRow
+    from factory.db.orm import Job, QaResult, Translation
+    from factory.db.orm import Segment as SegmentRow
+
+    await save_work(session, _work())
+    session.add(Job(work_id="w1", stage="ingest", status="done", triggered_by="test"))
+    session.add(
+        Translation(
+            segment_id="w1.c0002.p00001",
+            attempt=1,
+            texte="traduit",
+            context_hash="h",
+            idempotency_key="k1",
+            status="accepted",
+        )
+    )
+    await session.flush()
+    translation = (
+        await session.execute(select(Translation).where(Translation.idempotency_key == "k1"))
+    ).scalar_one()
+    session.add(QaResult(translation_id=translation.id, kind="judge", verdict="accepted"))
+    await session.commit()
+
+    # IR tronqué (1 chapitre au lieu de 2) : remplacement complet.
+    full = _work()
+    truncated = Work(id="w1", title="T", chapters=full.chapters[:1])
+    await save_work(session, truncated)
+    await session.commit()
+
+    assert len((await session.execute(select(Job))).scalars().all()) == 1, "jobs conservés"
+    assert (await session.execute(select(Translation))).scalars().all() == []
+    assert (await session.execute(select(QaResult))).scalars().all() == []
+    assert len((await session.execute(select(ChapterRow))).scalars().all()) == 1
+    assert (
+        await session.execute(select(SegmentRow).where(SegmentRow.id == "w1.c0002.p00001"))
+    ).scalar_one_or_none() is None

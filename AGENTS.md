@@ -27,6 +27,7 @@ PostgreSQL (+ pgvector) = source de vérité  ·   stockage objet : artefacts, l
 - `docs/implementation-plan.md` — plan d'implémentation SOTA (structure du dépôt, stack versionnée, workflows, détail par phase, tests).
 - `docs/CHECKLIST.md` — checklist d'avancement par jalon M0–M7, à mettre à jour à chaque étape.
 - `docs/plan-webui.md` — web UI de pilotage et de retouche (décisions D-W1–D-W4, écrans, jalons W1–W5).
+- `docs/rapport-parite-webui.md` — inventaire des actions manquantes dans la webui (phasage W6).
 - `docs/deployment.md` — déploiement (reverse proxy, durcissement, service `web`).
 
 ## Invariants de conception (ne jamais violer)

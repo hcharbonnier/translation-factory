@@ -48,6 +48,9 @@ class Work(Base):
     source_file: Mapped[str | None] = mapped_column(String(1024))
     source_sha256: Mapped[str | None] = mapped_column(String(64))
     ingested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Archivage webui (W6) : marquage, pas de suppression — la provenance reste
+    # consultable (invariant 9). Un job actif interdit l'archivage.
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     arcs: Mapped[list[Arc]] = relationship(back_populates="work")
     chapters: Mapped[list[Chapter]] = relationship(back_populates="work")
@@ -120,6 +123,10 @@ class Alias(Base):
     from_chapter: Mapped[int | None] = mapped_column(Integer)
     to_chapter: Mapped[int | None] = mapped_column(Integer)
     frequency: Mapped[int] = mapped_column(Integer, default=0)
+    # Régime versionné partagé (W6, invariants 2/6/9) : une édition crée une
+    # nouvelle ligne pour (entity_id, alias_form) — append-only.
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    auteur: Mapped[str] = mapped_column(String(16), default="prepass")
 
     entity: Mapped[Entity] = relationship(back_populates="aliases")
 
@@ -152,6 +159,14 @@ class CharacterFact(Base):
     fact: Mapped[str] = mapped_column(Text)
     revealed_at_chapter: Mapped[int] = mapped_column(Integer)
     version: Mapped[int] = mapped_column(Integer, default=1)
+    # Provenance : prepass (extraction) | human (webui). Append-only, invariant 9.
+    auteur: Mapped[str] = mapped_column(String(16), default="prepass")
+    # Édition d'un fait (W6) : la nouvelle ligne **remplace** la ligne
+    # `supersedes_id` (jamais d'écrasement — l'historique reste consultable).
+    # Entier simple, pas de contrainte FK : la migration `0010` crée la colonne
+    # telle quelle, l'intégrité est portée par le code (append-only, jamais de
+    # suppression de ligne).
+    supersedes_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -215,6 +230,8 @@ class StyleGuide(Base):
     work_id: Mapped[str] = mapped_column(ForeignKey("works.id"), index=True)
     version: Mapped[int] = mapped_column(Integer, default=1)
     content: Mapped[dict[str, Any]] = mapped_column(JsonType)
+    # Provenance : prepass (extraction) | human (webui). Append-only, invariant 9.
+    auteur: Mapped[str] = mapped_column(String(16), default="prepass")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -357,6 +374,10 @@ class Job(Base):
     status: Mapped[str] = mapped_column(String(16), default="pending")
     params: Mapped[dict[str, Any] | None] = mapped_column(JsonType)
     result: Mapped[dict[str, Any] | None] = mapped_column(JsonType)
+    # Progression courante `{phase, current, total, message}` (W6) : les
+    # événements SSE `job.progress` sont éphémères, cette colonne survit au
+    # rechargement de la page.
+    progress: Mapped[dict[str, Any] | None] = mapped_column(JsonType)
     triggered_by: Mapped[str | None] = mapped_column(String(64))
     workflow_id: Mapped[str | None] = mapped_column(String(128))
     error: Mapped[str | None] = mapped_column(Text)

@@ -1,8 +1,29 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { Link } from "react-router-dom";
-import { api, type Work } from "../api";
+import { api, type Budget, type Work } from "../api";
 import { useAuth } from "../auth";
+
+/** Badge « budget consommé » (W6.4) — tableau de bord et fiche œuvre. */
+export function BudgetBadge() {
+  const budget = useQuery({ queryKey: ["budget"], queryFn: () => api<Budget>("/budget") });
+  if (!budget.data) {
+    return null;
+  }
+  const { spent_usd, limit_usd, operator_state, auto_status } = budget.data;
+  const warn = operator_state !== "running" || auto_status !== "ok";
+  return (
+    <span
+      className={`rounded px-2 py-1 text-xs ${
+        warn ? "bg-amber-100 text-amber-900" : "bg-slate-100 text-slate-600"
+      }`}
+      title={`plafond ${limit_usd.toFixed(2)} $ · statut auto ${auto_status}`}
+    >
+      budget : {spent_usd.toFixed(4)} $
+      {operator_state !== "running" && ` · ${operator_state === "paused" ? "en pause" : "arrêté"}`}
+    </span>
+  );
+}
 
 export function DashboardPage() {
   const { user } = useAuth();
@@ -10,7 +31,12 @@ export function DashboardPage() {
 
   return (
     <section>
-      <h1 className="mb-4 text-2xl font-semibold">Tableau de bord</h1>
+      <div className="mb-4 flex items-center gap-3">
+        <h1 className="text-2xl font-semibold">Tableau de bord</h1>
+        <span className="ml-auto">
+          <BudgetBadge />
+        </span>
+      </div>
       <p className="mb-4 text-slate-700">
         Bienvenue, {user?.username} ({user?.role}).
       </p>
@@ -32,6 +58,11 @@ export function DashboardPage() {
                 <Link className="text-blue-700 hover:underline" to={`/works/${w.id}`}>
                   {w.title}
                 </Link>
+                {w.archived_at && (
+                  <span className="ml-2 rounded bg-slate-200 px-1.5 py-0.5 text-xs text-slate-600">
+                    archivée
+                  </span>
+                )}
                 <div className="text-xs text-slate-400">{w.id}</div>
               </td>
               <td className="p-3">
@@ -71,6 +102,7 @@ export function useWorkEvents(workId: string) {
     const refresh = () => {
       void queryClient.invalidateQueries({ queryKey: ["work", workId] });
       void queryClient.invalidateQueries({ queryKey: ["works"] });
+      void queryClient.invalidateQueries({ queryKey: ["budget"] });
     };
     source.onmessage = refresh;
     return () => source.close();

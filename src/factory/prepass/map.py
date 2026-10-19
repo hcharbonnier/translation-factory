@@ -1,4 +1,4 @@
-"""Pré-passe, phase map : extraction structurée par chapitre (rôle `extractor`).
+﻿"""Pré-passe, phase map : extraction structurée par chapitre (rôle `extractor`).
 
 Indépendant par chapitre → parallélisé (concurrency bornée, une session par
 chapitre). Éligible API Batch (drapeau `FACTORY_BATCH`, branché en M2/M3).
@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -24,6 +24,8 @@ from factory.models.ir import Chapter, Work, chapter_hash
 from factory.models.prepass import ChapterExtraction
 
 Checkpoint = Callable[[], Awaitable[None]]
+# Progression standard (W6) : `{phase, current, total, message}`.
+ProgressFn = Callable[[dict[str, Any]], Awaitable[None]]
 
 EXTRACT_SCHEMA_FILE = "extract.json"
 EXTRACT_PROMPT_FILE = "extract.md"
@@ -186,16 +188,21 @@ async def map_work(
     concurrency: int = 4,
     system_prompt: str | None = None,
     checkpoint: Checkpoint | None = None,
+    progress: ProgressFn | None = None,
 ) -> dict[int, ChapterExtraction]:
     """Extraction de tous les chapitres, parallélisée (concurrency bornée).
 
     `checkpoint` (pause coopérative, D-W3) est consulté avant chaque chapitre :
     aucune unité n'est coupée en plein milieu, la reprise repart à la suivante et
-    l'idempotence par chapitre garantit zéro doublon.
+    l'idempotence par chapitre garantit zéro doublon. `progress` est appelé après
+    chaque chapitre (`phase="map"`, `current`/`total`).
     """
     sem = asyncio.Semaphore(concurrency)
+    total = len(work.chapters)
+    done = 0
 
     async def _one(chapter: Chapter) -> tuple[int, ChapterExtraction]:
+        nonlocal done
         async with sem, session_factory() as session:
             if checkpoint is not None:
                 await checkpoint()
@@ -210,6 +217,16 @@ async def map_work(
                 system_prompt=system_prompt,
             )
             await session.commit()
+            done += 1
+            if progress is not None:
+                await progress(
+                    {
+                        "phase": "map",
+                        "current": done,
+                        "total": total,
+                        "message": f"chapitre {chapter.index}",
+                    }
+                )
             return chapter.index, extraction
 
     results = await asyncio.gather(*(_one(c) for c in work.chapters))
@@ -226,6 +243,7 @@ async def map_work_batch(
     model: str,
     system_prompt: str | None = None,
     checkpoint: Checkpoint | None = None,
+    progress: ProgressFn | None = None,
 ) -> dict[int, ChapterExtraction]:
     """Extraction de tous les chapitres via le Batch API (une soumission par lot).
 
@@ -241,6 +259,16 @@ async def map_work_batch(
         raise LlmError("client batch non configuré (`batch_enabled` est à False)")
     if checkpoint is not None:
         await checkpoint()
+    total = len(work.chapters)
+    if progress is not None:
+        await progress(
+            {
+                "phase": "map (batch)",
+                "current": 0,
+                "total": total,
+                "message": "soumission du lot d'extraction",
+            }
+        )
     requests = [
         BatchRequest(
             idempotency_key=_map_key(work, chapter, prompt_version, model),
@@ -262,6 +290,7 @@ async def map_work_batch(
         await session.commit()  # consolide les lignes llm_calls des succès
 
     extractions: dict[int, ChapterExtraction] = {}
+    consolidated = 0
     for chapter in work.chapters:
         key = _map_key(work, chapter, prompt_version, model)
         if key in failures:
@@ -271,6 +300,16 @@ async def map_work_batch(
         async with session_factory() as s2:
             await _store_chapter_summary(s2, work.id, chapter, extraction)
             await s2.commit()
+        consolidated += 1
+        if progress is not None:
+            await progress(
+                {
+                    "phase": "map (batch)",
+                    "current": consolidated,
+                    "total": total,
+                    "message": f"chapitre {chapter.index} consolidé",
+                }
+            )
 
     if failures:
         failed_indices = sorted(

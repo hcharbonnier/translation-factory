@@ -25,6 +25,7 @@ from factory.web.schemas import (
     LoginRequest,
     LoginResponse,
     PasswordChangeRequest,
+    SessionOut,
     UserOut,
 )
 from factory.web.security import hash_password, new_token, token_digest, verify_password
@@ -134,6 +135,58 @@ async def logout(
 @router.get("/me", response_model=UserOut)
 async def me(auth: Annotated[AuthContext, Depends(get_auth)]) -> UserOut:
     return UserOut.model_validate(auth.user)
+
+
+@router.get("/sessions", response_model=list[SessionOut])
+async def my_sessions(
+    auth: Annotated[AuthContext, Depends(get_auth)],
+    session: DbSession,
+) -> list[SessionOut]:
+    """Sessions personnelles (W6.5) : les siennes, avec révocation possible."""
+    rows = (
+        (
+            await session.execute(
+                select(UserSessionRow)
+                .where(UserSessionRow.user_id == auth.user.id)
+                .order_by(UserSessionRow.id.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [
+        SessionOut(
+            id=row.id,
+            created_at=row.created_at,
+            expires_at=row.expires_at,
+            ip=row.ip,
+            user_agent=row.user_agent,
+            current=row.id == auth.session.id,
+        )
+        for row in rows
+    ]
+
+
+@router.delete("/sessions/{session_id}", dependencies=[Depends(require_csrf)])
+async def revoke_my_session(
+    session_id: int,
+    auth: Annotated[AuthContext, Depends(get_auth)],
+    session: DbSession,
+) -> dict[str, bool]:
+    """Révoque une de ses propres sessions (jamais celles d'un autre compte)."""
+    row = await session.get(UserSessionRow, session_id)
+    if row is None or row.user_id != auth.user.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="session introuvable")
+    await session.delete(row)
+    audit.record(
+        session,
+        action="auth.session_revoke",
+        user_id=auth.user.id,
+        entity_type="session",
+        entity_id=str(session_id),
+    )
+    await session.flush()
+    return {"ok": True}
 
 
 @router.post("/password", response_model=UserOut, dependencies=[Depends(require_csrf)])

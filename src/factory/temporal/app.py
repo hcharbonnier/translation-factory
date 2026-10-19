@@ -16,7 +16,8 @@ from temporalio.client import Client
 from temporalio.worker import Worker
 
 from factory.config import Settings, get_settings
-from factory.db.engine import ensure_schema, make_engine, make_session_factory
+from factory.db.engine import make_engine, make_session_factory
+from factory.db.migrate import prepare_schema
 from factory.llm.factory import build_gateway
 from factory.llm.roles import load_models
 from factory.temporal import deps as deps_mod
@@ -84,7 +85,9 @@ async def run_worker() -> None:
     """Boucle du worker : connecte à Temporal et poll le task queue (jusqu'à arrêt)."""
     settings = get_settings()
     engine = make_engine(settings)
-    await ensure_schema(engine)
+    # SQLite (dev) : create_all ; PostgreSQL : Alembic — le worker ne doit jamais
+    # tourner avec un schéma en retard sur le code.
+    await prepare_schema(engine, settings)
     client = await Client.connect(settings.temporal_address)
     worker = build_worker(client, settings)
     try:

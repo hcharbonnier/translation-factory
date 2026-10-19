@@ -1,4 +1,4 @@
-"""Tests de la revue croisée : détection de collisions (fonction pure)."""
+﻿"""Tests de la revue croisée : détection de collisions (fonction pure)."""
 
 from __future__ import annotations
 
@@ -18,6 +18,25 @@ def _dec(zh: str, fr: str) -> NomenclatureDecision:
         chapters=[1],
     )
     return NomenclatureDecision(entity=ent, target_form=fr, strategie="s", justification="j")
+
+
+async def _seed(session, work, entity_ids: list[str]) -> None:
+    """Œuvre + entités persistées (FK d'`entities`/`term_decisions`, comme en prod).
+
+    Les IDs sont ceux que le stub du juge renvoie dans ses verdicts.
+    """
+    from factory.db.orm import Entity as EntityRow
+    from factory.db.orm import Work as WorkRow
+
+    session.add(
+        WorkRow(id=work.id, title="T", source_language="zh-s", target_language="fr")
+    )
+    await session.flush()
+    for eid in entity_ids:
+        session.add(
+            EntityRow(id=eid, work_id=work.id, type="character", canonical_form=eid)
+        )
+    await session.flush()
 
 
 def test_no_collision() -> None:
@@ -98,6 +117,7 @@ async def test_review_disagreement_routes_to_council(session, tmp_path) -> None:
     gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
     work = Work(id="w1", title="T")
     decisions = [_dec("甲", "Jia")]
+    await _seed(session, work, ["w1.e1"])
     outcome = await review_mod.review_decisions(
         gateway,
         session,
@@ -139,6 +159,7 @@ async def test_review_idempotent_no_duplicate_correction(session, tmp_path) -> N
     gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
     work = Work(id="w1", title="T")
     decisions = [_dec("甲", "Jia")]
+    await _seed(session, work, ["w1.e1"])
     for _ in range(2):
         await review_mod.review_decisions(
             gateway,

@@ -14,6 +14,17 @@ from factory.orchestration.manager import InvalidJobState, JobManager, UnknownSt
 from factory.orchestration.temporal import TemporalBridge
 
 
+async def seed_work(session_factory: Any, work_id: str) -> None:
+    """Ligne `works` exigée par la FK `jobs.work_id` (comme après ingestion)."""
+    from factory.db.orm import Work as WorkRow
+
+    async with session_factory() as session:
+        session.add(
+            WorkRow(id=work_id, title="T", source_language="zh-s", target_language="fr")
+        )
+        await session.commit()
+
+
 def make_idempotent_stage(
     entered: list[asyncio.Event],
     executed: list[int],
@@ -110,6 +121,7 @@ class FakeTemporal(TemporalBridge):
 
 async def test_pause_resume_without_loss_or_duplication(engine) -> None:
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    await seed_work(session_factory, "w-test")
     entered = [asyncio.Event() for _ in range(8)]
     executed: list[int] = []
     held, release = asyncio.Event(), asyncio.Event()
@@ -139,6 +151,7 @@ async def test_pause_resume_without_loss_or_duplication(engine) -> None:
 
 async def test_stop_halts_at_next_unit_and_rerun_completes(engine) -> None:
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    await seed_work(session_factory, "w-stop")
     entered = [asyncio.Event() for _ in range(6)]
     executed: list[int] = []
     held, release = asyncio.Event(), asyncio.Event()
@@ -167,6 +180,7 @@ async def test_stop_halts_at_next_unit_and_rerun_completes(engine) -> None:
 
 async def test_crash_then_recover_and_rerun_is_idempotent(engine) -> None:
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    await seed_work(session_factory, "w-crash")
     entered = [asyncio.Event() for _ in range(5)]
     executed: list[int] = []
     cfg: dict[str, Any] = {"crash_after": 2}
@@ -205,6 +219,7 @@ async def test_crash_then_recover_and_rerun_is_idempotent(engine) -> None:
 
 async def test_state_machine_errors(engine) -> None:
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    await seed_work(session_factory, "w-sm")
     entered = [asyncio.Event() for _ in range(2)]
     executed: list[int] = []
     manager = JobManager(
@@ -236,6 +251,7 @@ async def test_state_machine_errors(engine) -> None:
 
 async def test_temporal_bridge_start_and_result(engine) -> None:
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    await seed_work(session_factory, "w-temp")
     bridge = FakeTemporal()
     manager = JobManager(session_factory, temporal=bridge, poll_interval=0.05)
 
@@ -250,6 +266,7 @@ async def test_temporal_bridge_start_and_result(engine) -> None:
 
 async def test_temporal_pause_resume_stop_signals(engine) -> None:
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    await seed_work(session_factory, "w-sig")
     bridge = FakeTemporal(hanging=True)
     manager = JobManager(session_factory, temporal=bridge, poll_interval=0.05)
 
@@ -270,8 +287,42 @@ async def test_temporal_pause_resume_stop_signals(engine) -> None:
             await task
 
 
+async def test_progress_persisted_and_emitted(engine) -> None:
+    """Progression d'une étape : persistée sur le job + diffusée en SSE (W6)."""
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    await seed_work(session_factory, "w-prog")
+
+    async def stage(ctx: Any) -> dict[str, Any]:
+        await ctx.progress({"phase": "map", "current": 1, "total": 3, "message": "c0001"})
+        await ctx.checkpoint()
+        await ctx.progress({"phase": "map", "current": 3, "total": 3})
+        return {"ok": True}
+
+    manager = JobManager(
+        session_factory, runners={"prepass": stage}, poll_interval=0.05
+    )
+    queue = manager.bus.subscribe("w-prog")
+    job = await manager.start("w-prog", "prepass", params={})
+    await asyncio.wait_for(manager.wait(job.id), timeout=15)
+
+    done = await manager.get(job.id)
+    assert done.status == "done"
+    # La dernière progression survit au job (consultable au rechargement).
+    assert done.progress == {"phase": "map", "current": 3, "total": 3}
+
+    kinds = []
+    while not queue.empty():
+        event = queue.get_nowait()
+        if event.get("kind") == "job.progress" and "phase" in event:
+            kinds.append(event)
+    assert len(kinds) == 2
+    assert kinds[0]["message"] == "c0001"
+    assert kinds[1]["current"] == 3
+
+
 async def test_gate_raises_job_canceled(engine) -> None:
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    await seed_work(session_factory, "w-gate")
     entered = [asyncio.Event() for _ in range(3)]
     executed: list[int] = []
     held, release = asyncio.Event(), asyncio.Event()

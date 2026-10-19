@@ -15,6 +15,7 @@ from factory.db.orm import Chapter as ChapterRow
 from factory.db.orm import CharacterFact as CharacterFactRow
 from factory.db.orm import Entity as EntityRow
 from factory.db.orm import EntityRelation as EntityRelationRow
+from factory.db.orm import QaResult as QaResultRow
 from factory.db.orm import Segment as SegmentRow
 from factory.db.orm import SegmentRisk as SegmentRiskRow
 from factory.db.orm import SegmentTerm as SegmentTermRow
@@ -23,6 +24,7 @@ from factory.db.orm import Summary as SummaryRow
 from factory.db.orm import TermDecision as TermDecisionRow
 from factory.db.orm import Translation as TranslationRow
 from factory.db.orm import Work as WorkRow
+from factory.db.orm import utcnow
 from factory.models.bible import (
     AddressRule,
     Alias,
@@ -245,6 +247,25 @@ async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
         if cur is None or d.version > cur.version:
             latest_decision[d.entity_id] = d
 
+    # Dernier alias par (entité, forme) : les éditions webui (W6) sont
+    # append-only, une nouvelle version remplace la précédente dans la vue.
+    # Égalité de version → ligne `human` gagne, puis la plus récente.
+    latest_alias: dict[tuple[str, str], AliasRow] = {}
+    for a in alias_rows:
+        key = (a.entity_id, a.alias_form)
+        cur_alias = latest_alias.get(key)
+        if cur_alias is None or (a.version, a.auteur == "human", a.id) > (
+            cur_alias.version,
+            cur_alias.auteur == "human",
+            cur_alias.id,
+        ):
+            latest_alias[key] = a
+
+    # Faits courants : les lignes remplacées par une édition (`supersedes_id`)
+    # sortent de la vue (l'historique reste en base, append-only).
+    superseded_ids = {f.supersedes_id for f in fact_rows if f.supersedes_id is not None}
+    current_facts = [f for f in fact_rows if f.id not in superseded_ids]
+
     # Dernier résumé par (scope, ref_id).
     latest_summary: dict[tuple[str, str], SummaryRow] = {}
     for s in summary_rows:
@@ -259,7 +280,7 @@ async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
     bible_version = max((d.version for d in latest_decision.values()), default=0)
     if style_row is not None:
         bible_version = max(bible_version, style_row.version)
-    bible_version = max(bible_version, max((f.version for f in fact_rows), default=0))
+    bible_version = max(bible_version, max((f.version for f in current_facts), default=0))
 
     return Bible(
         work_id=work_id,
@@ -277,13 +298,16 @@ async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
         ],
         aliases=[
             Alias(
+                id=a.id,
                 entity_id=a.entity_id,
                 alias_form=a.alias_form,
                 from_chapter=a.from_chapter,
                 to_chapter=a.to_chapter,
                 frequency=a.frequency,
+                version=a.version,
+                auteur=a.auteur,
             )
-            for a in alias_rows
+            for a in latest_alias.values()
         ],
         decisions=[
             TermDecision(
@@ -301,15 +325,19 @@ async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
         ],
         facts=[
             CharacterFact(
+                id=f.id,
                 entity_id=f.entity_id,
                 fact=f.fact,
                 revealed_at_chapter=f.revealed_at_chapter,
                 version=f.version,
+                auteur=f.auteur,
+                supersedes_id=f.supersedes_id,
             )
-            for f in fact_rows
+            for f in current_facts
         ],
         address_rules=[
             AddressRule(
+                id=r.id,
                 entity_a=r.entity_a,
                 entity_b=r.entity_b,
                 form=r.form,
@@ -322,6 +350,7 @@ async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
         ],
         relations=[
             EntityRelation(
+                id=r.id,
                 subject_id=r.subject_id,
                 object_id=r.object_id,
                 relation=r.relation,
@@ -334,7 +363,12 @@ async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
         ],
         risks=risks,
         style_guide=(
-            StyleGuide(work_id=work_id, version=style_row.version, content=dict(style_row.content))
+            StyleGuide(
+                work_id=work_id,
+                version=style_row.version,
+                content=dict(style_row.content),
+                auteur=style_row.auteur,
+            )
             if style_row is not None
             else None
         ),
@@ -346,31 +380,54 @@ async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
 
 
 async def save_work(session: AsyncSession, work: WorkIR) -> None:
-    """Insère ou remplace l'œuvre et sa hiérarchie (arcs, chapitres, segments)."""
+    """Insère ou remplace l'œuvre et sa hiérarchie (arcs, chapitres, segments).
+
+    La ligne `works` est mise à jour **en place** (jamais supprimée) : `jobs`,
+    entités et bible la référencent (FK stricte sur PG, provenance invariant 9).
+    Les dépendances des segments (QA, traductions, termes, risques) sont purgées
+    avant recréation — sur **tous** les chapitres existants de l'œuvre, pas
+    seulement ceux de la nouvelle IR (un fichier tronqué ne doit pas laisser
+    d'orphelins). La bible est conservée.
+    """
     existing = await session.get(WorkRow, work.id)
     if existing is not None:
-        # Dépendances des segments d'abord (FK stricte sur PG) : risques, termes
-        # de segment et traductions — sinon la ré-ingestion casse sur `segment_risks`.
-        segment_ids = select(SegmentRow.id).where(SegmentRow.chapter_id.in_(work.chapter_ids()))
+        # Dépendances des segments d'abord (FK stricte sur PG) : QA, risques,
+        # termes de segment et traductions — sinon la ré-ingestion casse sur
+        # `qa_results` puis `segment_risks`.
+        chapter_ids = select(ChapterRow.id).where(ChapterRow.work_id == work.id)
+        segment_ids = select(SegmentRow.id).where(SegmentRow.chapter_id.in_(chapter_ids))
+        translation_ids = select(TranslationRow.id).where(
+            TranslationRow.segment_id.in_(segment_ids)
+        )
+        await session.execute(
+            delete(QaResultRow).where(QaResultRow.translation_id.in_(translation_ids))
+        )
         for model in (SegmentRiskRow, SegmentTermRow, TranslationRow):
             await session.execute(delete(model).where(model.segment_id.in_(segment_ids)))
-        await session.execute(delete(SegmentRow).where(SegmentRow.chapter_id.in_(work.chapter_ids())))
+        await session.execute(delete(SegmentRow).where(SegmentRow.chapter_id.in_(chapter_ids)))
         await session.execute(delete(ChapterRow).where(ChapterRow.work_id == work.id))
         await session.execute(delete(ArcRow).where(ArcRow.work_id == work.id))
-        await session.delete(existing)
+        existing.title = work.title
+        existing.author = work.author
+        existing.source_language = work.source_language
+        existing.target_language = work.target_language
+        existing.source_file = work.source_file
+        existing.source_sha256 = work.source_sha256
+        existing.ingested_at = utcnow()
         await session.flush()
 
-    session.add(
-        WorkRow(
-            id=work.id,
-            title=work.title,
-            author=work.author,
-            source_language=work.source_language,
-            target_language=work.target_language,
-            source_file=work.source_file,
-            source_sha256=work.source_sha256,
+    else:
+        session.add(
+            WorkRow(
+                id=work.id,
+                title=work.title,
+                author=work.author,
+                source_language=work.source_language,
+                target_language=work.target_language,
+                source_file=work.source_file,
+                source_sha256=work.source_sha256,
+            )
         )
-    )
     for arc in work.arcs:
         session.add(
             ArcRow(

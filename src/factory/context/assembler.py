@@ -115,7 +115,7 @@ def _facts_a_date(bible: Bible, entity_id: str, chapter_index: int) -> list[str]
 
 
 def _address_rules_a_date(bible: Bible, present: set[str], chapter_index: int) -> list[AddressRule]:
-    rules = []
+    matching = []
     for r in bible.address_rules:
         if r.entity_a not in present or r.entity_b not in present:
             continue
@@ -123,8 +123,18 @@ def _address_rules_a_date(bible: Bible, present: set[str], chapter_index: int) -
             continue
         if r.to_chapter is not None and chapter_index > r.to_chapter:
             continue
-        rules.append(r)
-    return sorted(rules, key=lambda r: (r.entity_a, r.entity_b, -r.version))
+        matching.append(r)
+    # Une seule règle par couple pour le chapitre. Les plages légitimes d'un couple
+    # sont disjointes (compressées par le pré-passe) ; un chevauchement vient d'une
+    # édition append-only (W6) : la ligne `human` l'emporte sur la projection
+    # `prepass`, puis la plus haute version.
+    winners: dict[tuple[str, str], AddressRule] = {}
+    for r in matching:
+        key = (r.entity_a, r.entity_b)
+        cur = winners.get(key)
+        if cur is None or (r.auteur == "human", r.version) > (cur.auteur == "human", cur.version):
+            winners[key] = r
+    return sorted(winners.values(), key=lambda r: (r.entity_a, r.entity_b, -r.version))
 
 
 def _relations_a_date(bible: Bible, present: set[str], chapter_index: int) -> list[EntityRelation]:

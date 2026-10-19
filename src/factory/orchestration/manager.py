@@ -77,6 +77,11 @@ class JobManager:
     def settings(self) -> Settings:
         return self._settings
 
+    @property
+    def temporal(self) -> TemporalBridge | None:
+        """Pont Temporal configuré (None = exécution locale) — santé système."""
+        return self._temporal
+
     # ------------------------------------------------------------------ état
 
     async def get(self, job_id: int) -> Job:
@@ -398,7 +403,22 @@ class _Gate:
             await asyncio.sleep(self._poll_interval)
 
     async def progress(self, event: dict[str, Any]) -> None:
+        """Progression d'une étape : persistée sur le job + diffusée en SSE.
+
+        La colonne `jobs.progress` survit au rechargement de la page (les
+        événements SSE sont éphémères) — payload standard :
+        `{phase, current, total, message}`.
+        """
         payload = dict(event)
         payload.setdefault("kind", "job.progress")
         payload["job_id"] = self._job_id
+        async with self._session_factory() as session:
+            job = await session.get(Job, self._job_id)
+            if job is not None:
+                job.progress = {
+                    key: payload[key]
+                    for key in ("phase", "current", "total", "message")
+                    if key in payload
+                }
+                await session.commit()
         await self._emit(self._work_id, payload)

@@ -1,4 +1,4 @@
-"""Pré-passe, orchestration : map → reduce → nomenclature → style → revue → gel.
+﻿"""Pré-passe, orchestration : map → reduce → nomenclature → style → revue → gel.
 
 Gel de la bible v0 : version + manifeste de run (modèles, prompts, config, commit Git)
 pour la reproductibilité et les ablations (invariant 9).
@@ -9,6 +9,7 @@ from __future__ import annotations
 import subprocess
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from typing import Any
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -60,14 +61,45 @@ async def run_prepass(
     *,
     concurrency: int = 4,
     checkpoint: Callable[[], Awaitable[None]] | None = None,
+    progress: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
 ) -> PrepassResult:
     """Pré-passe complète. `checkpoint` (D-W3) : pause coopérative entre unités
     (chaque chapitre du map, puis chaque phase) — jamais en plein milieu d'une unité.
+    `progress` (W6) : progression `{phase, current, total, message}` — chapitre par
+    chapitre sur le map, phase par phase ensuite (7 phases).
     """
 
     async def _tick() -> None:
         if checkpoint is not None:
             await checkpoint()
+
+    total_phases = 7
+    # Échelle unique de progression : un chapitre du map = une unité, puis une
+    # unité par phase (barre monotone, jamais de remise à zéro).
+    base_units = len(work.chapters)
+    total_units = base_units + (total_phases - 1)
+
+    async def _phase(name: str, current: int, message: str = "") -> None:
+        if progress is not None:
+            payload: dict[str, Any] = {
+                "phase": name,
+                "current": base_units + current - 1,
+                "total": total_units,
+            }
+            if message:
+                payload["message"] = message
+            await progress(payload)
+
+    async def _map_progress(event: dict[str, Any]) -> None:
+        if progress is not None:
+            await progress(
+                {
+                    "phase": str(event.get("phase", "map")),
+                    "current": int(event.get("current", 0)),
+                    "total": total_units,
+                    "message": str(event.get("message", "")),
+                }
+            )
 
     prompt_version = settings.prompts_version
     # Identifiants effectifs (modèle + raisonnement) : entrent dans les clés
@@ -96,6 +128,7 @@ async def run_prepass(
             model=extractor_model,
             system_prompt=system_prompt,
             checkpoint=checkpoint,
+            progress=_map_progress if progress is not None else None,
         )
     else:
         extractions = await map_mod.map_work(
@@ -108,10 +141,12 @@ async def run_prepass(
             concurrency=concurrency,
             system_prompt=system_prompt,
             checkpoint=checkpoint,
+            progress=_map_progress if progress is not None else None,
         )
 
     # 2. Résumés hiérarchiques : réduction chapitre → arc → œuvre (invariant 3).
     await _tick()
+    await _phase("résumés", 2)
     await summaries_mod.build_arc_summaries(
         gateway, session, work, prompt_version=prompt_version, model=analyst_model
     )
@@ -121,6 +156,7 @@ async def run_prepass(
 
     # 3. Reduce : résolution d'entités, fréquences, 1re apparition.
     await _tick()
+    await _phase("réduction", 3)
     entities = await reduce_mod.resolve_entities(
         gateway, session, work, extractions, prompt_version=prompt_version, model=analyst_model
     )
@@ -132,17 +168,20 @@ async def run_prepass(
 
     # 4. Nomenclature : décisions par ordre de fréquence (règles déterministes).
     await _tick()
+    await _phase("nomenclature", 4)
     decisions = nomenclature.build_decisions(entities, work.source_language)
     await nomenclature.persist_decisions(session, work, decisions)
 
     # 5. Guide de style (rôle analyst).
     await _tick()
+    await _phase("guide de style", 5)
     await style_mod.build_style_guide(
         gateway, session, work, extractions, prompt_version=prompt_version, model=analyst_model
     )
 
     # 6. Revue croisée (2e famille) + conseil : collisions et désaccords.
     await _tick()
+    await _phase("revue", 6)
     outcome = await review_mod.review_decisions(
         gateway,
         session,
@@ -155,6 +194,7 @@ async def run_prepass(
 
     # 7. Gel de la bible v0 + manifeste.
     await _tick()
+    await _phase("gel", 7)
     bible_version, run_entry_id = await _freeze(session, work, settings, models, run_id)
     run_id = run_entry_id
 

@@ -70,6 +70,14 @@ export function AppShell({ children }: { children: ReactNode }) {
           <NavLink to="/" className={NAV_LINK} end>
             Tableau de bord
           </NavLink>
+          {hasRole("editor") && (
+            <NavLink to="/import" className={NAV_LINK}>
+              Importer
+            </NavLink>
+          )}
+          <NavLink to="/system" className={NAV_LINK}>
+            Système
+          </NavLink>
           {hasRole("admin") && (
             <NavLink to="/users" className={NAV_LINK}>
               Comptes
