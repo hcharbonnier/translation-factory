@@ -68,7 +68,9 @@ async def run_prepass(
     `progress` (W6) : progression `{phase, current, total, message}` **par phase** :
     chaque type de requête repart à zéro, palier par chapitre sur le map, par
     appel de pliage sur les résumés, par appel de validation sur la réduction,
-    une unité par phase simple.
+    une unité par phase simple. Chaque unité terminée est persistée au fil de
+    l'eau (commit) : un arrêt puis une reprise rejoue depuis le cache `llm_calls`
+    sans re-générer (invariant 6).
     """
 
     async def _tick() -> None:
@@ -163,6 +165,7 @@ async def run_prepass(
         model=analyst_model,
         progress=_fold_progress,
     )
+    await session.commit()
 
     # 3. Reduce : résolution d'entités, fréquences, 1re apparition.
     # Segments « validation des variantes » / « validation des types » émis par
@@ -185,6 +188,7 @@ async def run_prepass(
     await reduce_mod.persist_relations(session, work, extractions, entities)
     await reduce_mod.persist_risks(session, work, extractions)
     await _report("réduction", 1, 1, "persistance des entités et faits")
+    await session.commit()
 
     # 4. Nomenclature : décisions par ordre de fréquence (règles déterministes).
     await _tick()
@@ -192,6 +196,7 @@ async def run_prepass(
     decisions = nomenclature.build_decisions(entities, work.source_language)
     await nomenclature.persist_decisions(session, work, decisions)
     await _report("nomenclature", 1, 1)
+    await session.commit()
 
     # 5. Guide de style (rôle analyst).
     await _tick()
@@ -200,6 +205,7 @@ async def run_prepass(
         gateway, session, work, extractions, prompt_version=prompt_version, model=analyst_model
     )
     await _report("guide de style", 1, 1)
+    await session.commit()
 
     # 6. Revue croisée (2e famille) + conseil : collisions et désaccords.
     await _tick()
@@ -214,6 +220,7 @@ async def run_prepass(
         council_model=council_model,
     )
     await _report("revue", 1, 1)
+    await session.commit()
 
     # 7. Gel de la bible v0 + manifeste.
     await _tick()
@@ -221,6 +228,7 @@ async def run_prepass(
     bible_version, run_entry_id = await _freeze(session, work, settings, models, run_id)
     run_id = run_entry_id
     await _report("gel", 1, 1)
+    await session.commit()
 
     entity_count = len(entities)
     decision_count = (

@@ -257,6 +257,8 @@ async def resolve_variants(
             prompt_version=prompt_version,
             temperature=0.0,
         )
+        # Au fil de l'eau : la validation (et son cache) survit à un arrêt.
+        await session.commit()
         await _reduce_report(progress, done, len(candidates), f"variante {short} ⊂ {long}")
         if decision.same_entity:
             if short not in verdicts.merges:
@@ -339,6 +341,7 @@ async def resolve_entities(
         same_entity, etype = await _validate_type(
             gateway, session, work, canonical, group, prompt_version, model
         )
+        await session.commit()
         type_done += 1
         await _reduce_report(progress, type_done, ambiguous, f"type : {canonical}")
         if same_entity:

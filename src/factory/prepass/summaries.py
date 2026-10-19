@@ -186,6 +186,9 @@ async def _fold(
                 prompt_version=prompt_version,
                 temperature=0.0,
             )
+            # Au fil de l'eau : l'appel (et son cache idempotent) survit à un
+            # arrêt — la reprise rejoue sans re-générer (invariant 6).
+            await session.commit()
             folded.append((f"{key_tag}.s{step}.{i // CHUNK}", 1, decision.summary))
             await _tick()
         current = folded
@@ -202,6 +205,7 @@ async def _fold(
         prompt_version=prompt_version,
         temperature=0.0,
     )
+    await session.commit()
     await _tick()
     return decision.summary
 
@@ -274,6 +278,7 @@ async def build_arc_summaries(
             progress=progress,
         )
         await store_summary(session, work.id, "arc", arc_ref_id(work.id, arc.index), summary)
+        await session.commit()
         count += 1
     return count
 
@@ -307,4 +312,5 @@ async def build_work_summary(
         progress=progress,
     )
     await store_summary(session, work.id, "work", work_ref_id(work.id), summary)
+    await session.commit()
     return summary

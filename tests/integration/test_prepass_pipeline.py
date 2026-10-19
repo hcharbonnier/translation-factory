@@ -303,3 +303,127 @@ async def test_prepass_progress_per_phase(file_engine, tmp_path: Path) -> None:
         simple = [e for e in events if e["phase"] == phase]
         assert [e["current"] for e in simple] == [0, 1], phase
         assert simple[0]["total"] == 1
+
+
+async def test_prepass_resume_after_mid_fold_failure_reuses_done_folds(
+    file_engine, tmp_path: Path
+) -> None:
+    """Reprise après pépin : un pliage commité n'est jamais re-généré (invariant 6).
+
+    Run 1 : panne injectée pendant les résumés, après le premier pliage. Run 2 :
+    reprise — seuls les pliages non aboutis re-tournent, les appels déjà
+    journalisés (`llm_calls`, commités au fil de l'eau) sont rejoués du cache.
+    """
+    from factory.llm.gateway import LlmError
+    from factory.prepass import summaries as summaries_mod
+
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    state = {"run": 1, "fold_attempts": 0, "run2_folds": 0}
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        if "résumé de synthèse" in system:
+            if state["run"] == 1:
+                state["fold_attempts"] += 1
+                if state["fold_attempts"] >= 2:
+                    raise RuntimeError("panne injectée")
+            else:
+                state["run2_folds"] += 1
+        return _handler(model, body)
+
+    path = tmp_path / "w.txt"
+    path.write_text(WORK, encoding="utf-8")
+
+    # Run 1 : casse au milieu des résumés — aucune persistance de fin d'étape.
+    async with session_factory() as session:
+        work, rep = await pipeline.ingest_file(session, path, work_id="w1")
+        assert not rep.fatal
+        gateway = build_stub_gateway(
+            session, make_transport(handler), tmp_path / "art", run_id="prepass-w1"
+        )
+        with pytest.raises(LlmError):
+            await prepass_pipeline.run_prepass(
+                session, session_factory, work, gateway, _settings(), default_models(),
+                concurrency=2,
+            )
+    assert state["fold_attempts"] >= 2, "le run 1 doit casser pendant les pliages"
+
+    # Run 2 : reprise sur une session neuve (l'ancienne a roll back son reste).
+    state["run"] = 2
+    async with session_factory() as session:
+        plan = await summaries_mod.summary_fold_plan(session, work)
+        assert plan >= 2
+        gateway = build_stub_gateway(
+            session, make_transport(handler), tmp_path / "art", run_id="prepass-w1"
+        )
+        result = await prepass_pipeline.run_prepass(
+            session, session_factory, work, gateway, _settings(), default_models(),
+            concurrency=2,
+        )
+        await session.commit()
+    assert result.bible_version == 1
+    assert state["run2_folds"] == plan - 1, (
+        "exactement les pliages non aboutis re-tournent : le pliage commité du "
+        "run 1 est rejoué du cache, jamais re-généré"
+    )
+
+
+async def test_prepass_stop_after_summaries_keeps_them_on_restart(
+    file_engine, tmp_path: Path
+) -> None:
+    """Scénario réel : arrêt juste après les résumés (au seuil de la réduction).
+
+    La reprise ne doit re-générer ni les extractions du map, ni les résumés
+    déjà terminés — seule la suite (réduction…) est traitée.
+    """
+    from factory.orchestration.errors import JobCanceled
+
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    counts = {"fold": 0, "extract": 0}
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        if "résumé de synthèse" in system:
+            counts["fold"] += 1
+        if "extracteur" in system:
+            counts["extract"] += 1
+        return _handler(model, body)
+
+    ticks = {"n": 0}
+
+    async def stop_before_reduce() -> None:
+        # 2 checkpoints du map + 1 par phase : le 4e ouvre la réduction.
+        ticks["n"] += 1
+        if ticks["n"] >= 4:
+            raise JobCanceled()
+
+    path = tmp_path / "w.txt"
+    path.write_text(WORK, encoding="utf-8")
+
+    async with session_factory() as session:
+        work, rep = await pipeline.ingest_file(session, path, work_id="w1")
+        assert not rep.fatal
+        gateway = build_stub_gateway(
+            session, make_transport(handler), tmp_path / "art", run_id="prepass-w1"
+        )
+        with pytest.raises(JobCanceled):
+            await prepass_pipeline.run_prepass(
+                session, session_factory, work, gateway, _settings(), default_models(),
+                concurrency=2, checkpoint=stop_before_reduce,
+            )
+    folds_before = counts["fold"]
+    extracts_before = counts["extract"]
+    assert folds_before >= 1 and extracts_before >= 1
+
+    async with session_factory() as session:
+        gateway = build_stub_gateway(
+            session, make_transport(handler), tmp_path / "art", run_id="prepass-w1"
+        )
+        result = await prepass_pipeline.run_prepass(
+            session, session_factory, work, gateway, _settings(), default_models(),
+            concurrency=2,
+        )
+        await session.commit()
+    assert result.bible_version == 1
+    assert counts["fold"] == folds_before, "résumés terminés : jamais re-générés"
+    assert counts["extract"] == extracts_before, "extractions du map : jamais re-générées"
