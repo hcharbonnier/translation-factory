@@ -76,8 +76,9 @@ roles:
     thinking: true
     reasoning_effort: xhigh
     effort_ladder: [low, mid, xhigh]    # Qwen3 : jamais de « high » (peut être refusé)
-  chapter_suggester:
-    model: gemma-4-26b-a4b-it          # petit modèle rapide : proposer une regex de
-#    fallback: lfm2.5-24b-a2b           # titres (E8, hors ingestion — jamais de
-    thinking: false                    # segmentation par LLM, la règle est revalidée
-    max_token: 512                     # déterministiquement avant usage)
+  chapter_rule_generator:
+    model: unsloth/qwen3.8-27b          # propose une regex de titres (E8 v1.1, hors
+#    fallback: lfm2.5-24b-a2b           # ingestion — jamais de segmentation par LLM,
+    thinking: false                    # la règle est revalidée mécaniquement avant
+    max_token: 512                     # usage ; le modèle est un réglage, pas une
+                                       # décision d'architecture (mesures au corpus)

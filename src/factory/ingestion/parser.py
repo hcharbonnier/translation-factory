@@ -5,7 +5,7 @@ langue (``languages.ChapterRule``) : chinois ``第N章/节/回/卷`` (numéros a
 y compris pleine largeur — ou chinois), latins ``Chapter N`` / ``Chapitre N`` …
 (numéros arabes ou romains). Deux replis garantissent qu'un texte produise
 toujours au moins un chapitre (plan ingestion TXT) : l'heuristique de titres
-agnostique du script (``_heuristic_chapters`` : lignes isolées courtes, numéros
+agnostique du script (``heuristic_chapters`` : lignes isolées courtes, numéros
 monotones, titres connus type Prologue) puis le chapitre unique de repli. Le
 texte avant le premier titre (préambule) est conservé, jamais jeté. Pour l'EPUB, le
 conteneur (ZIP, OPF, métadonnées) est délégué à ``ebooklib`` ; les documents XHTML
@@ -29,7 +29,6 @@ Calibre) sont fusionnés (``_merge_adjacent_split_chapters``) : le doublon fatal
 from __future__ import annotations
 
 import posixpath
-import re
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import unquote
@@ -45,6 +44,11 @@ from bs4 import (
 )
 from bs4.element import NavigableString
 
+from factory.ingestion.chapter_rules import (
+    compile_chapter_regex,
+    heading_number,
+    is_heading_line,
+)
 from factory.ingestion.normalizer import detect_language
 from factory.languages import (
     ChapterRule,
@@ -83,39 +87,10 @@ class ParsedWork:
     renumbered: bool = False
 
 
-_CHAPTER_REGEX_MAX_LEN = 200
-
-# Heuristique de titres (repli agnostique du script) : ligne courte isolée,
-# sans ponctuation de fin de phrase, suivie d'un bloc de prose.
-_MAX_HEADING_CHARS = 40
+# Heuristique de titres (repli agnostique du script, E2.2) : les primitives de
+# détection (numéro, ligne de titre, extraction de candidats) vivent dans
+# `chapter_rules`, partagées avec la validation E8.
 _MIN_PROSE_BLOCK_CHARS = 60
-_SENTENCE_END_CHARS = frozenset(".!?。！？…；;:")
-_CLOSING_CHARS = frozenset("'\"”’」』）)]}>》")
-# Numéro de chapitre dans une ligne de titre : arabe (y compris pleine largeur)
-# ou romain majuscule d'au moins deux lettres (une seule lettre — I, V, X — est
-# trop ambiguë en tête de ligne). Les numéros chinois/kanji relèvent des
-# patterns de profil, pas de cette heuristique.
-_HEADING_NUM_RE = re.compile(r"\b([0-9０-９]+|[IVXLCDM]{2,8})\b")
-
-
-def compile_chapter_regex(pattern: str) -> re.Pattern[str]:
-    """Compile la règle de titres fournie par l'utilisateur (échappatoire E3.5).
-
-    Bornée en longueur, compilée et validée une fois (au moins un groupe :
-    groupe 1 = numéro, groupe 2 = titre optionnel). Jamais de texte source dans
-    la règle (invariant 1) : elle est stockée telle quelle en provenance.
-    """
-    if not pattern or len(pattern) > _CHAPTER_REGEX_MAX_LEN:
-        raise ValueError(
-            f"règle de titres invalide : longueur attendue entre 1 et {_CHAPTER_REGEX_MAX_LEN} caractères"
-        )
-    try:
-        compiled = re.compile(pattern)
-    except re.error as exc:
-        raise ValueError(f"règle de titres invalide : {exc}") from exc
-    if compiled.groups < 1:
-        raise ValueError("règle de titres invalide : au moins un groupe (numéro) est requis")
-    return compiled
 
 
 def _effective_rules(
@@ -132,7 +107,8 @@ def _match_chapter_title(line: str, rules: tuple[ChapterRule, ...]) -> tuple[int
         match = rule.pattern.match(line)
         if not match:
             continue
-        number = rule.parse_number(match.group(1))
+        raw_number = match.group(1)
+        number = rule.parse_number(raw_number) if raw_number else None
         if number is None:
             continue
         groups = match.groups()
@@ -191,23 +167,7 @@ def _prepend_preamble(chapter: RawChapter, preamble: list[str]) -> None:
     chapter.text = "\n".join(parts).strip()
 
 
-def _heading_number(line: str) -> int | None:
-    match = _HEADING_NUM_RE.search(line)
-    if match is None:
-        return None
-    return parse_chapter_number(match.group(1))
-
-
-def _is_heading_line(line: str, prev_blank: bool, next_nonblank: bool) -> bool:
-    stripped = line.strip()
-    if not stripped or len(stripped) > _MAX_HEADING_CHARS:
-        return False
-    if stripped[-1] in _SENTENCE_END_CHARS or stripped[-1] in _CLOSING_CHARS:
-        return False
-    return prev_blank and next_nonblank
-
-
-def _heuristic_chapters(
+def heuristic_chapters(
     text: str, profile: LanguageProfile
 ) -> tuple[list[RawChapter], bool] | None:
     """Repli agnostique du script : titres = lignes courtes isolées (E2.2).
@@ -230,9 +190,9 @@ def _heuristic_chapters(
         stripped = line.strip()
         prev_blank = i == 0 or not lines[i - 1].strip()
         next_nonblank = i + 1 < len(lines) and bool(lines[i + 1].strip())
-        if not _is_heading_line(line, prev_blank, next_nonblank):
+        if not is_heading_line(line, prev_blank, next_nonblank):
             continue
-        number = _heading_number(stripped)
+        number = heading_number(stripped)
         front = any(p.match(stripped) for p in profile.front_rules)
         if number is not None or front:
             structured.append((i, number))
@@ -309,7 +269,7 @@ def parse_text(
     if not heuristic_first:
         chapters = from_rules()
     if not chapters:
-        heuristic = _heuristic_chapters(raw, profile)
+        heuristic = heuristic_chapters(raw, profile)
         if heuristic is not None:
             chapters, renumbered = heuristic
             fallback = "heuristic-headings"

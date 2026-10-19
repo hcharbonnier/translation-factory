@@ -412,13 +412,28 @@ export interface IngestResult {
   report: IngestionReport;
 }
 
+export interface ChapterCut {
+  line: number;
+  number: number;
+  text: string;
+  position: number;
+  chars: number;
+}
+
 export interface ChapterRuleSuggestion {
   pattern: string | null;
   examples: string[];
   valid: boolean;
   reason: string | null;
+  reason_code: string | null;
   match_count: number;
   encoding: string | null;
+  warnings: string[];
+  uncovered: string[];
+  holes: number[];
+  cuts: ChapterCut[];
+  long_chapters: number[];
+  provenance: Record<string, string>;
 }
 
 // ------------------------------------------------------------------ W6 : budget

@@ -362,15 +362,32 @@ class IngestResultOut(BaseModel):
     report: IngestionReportOut
 
 
+class ChapterCutOut(BaseModel):
+    """Coupure de l'aperçu (E8) : un titre matché et l'étendue du chapitre suivant."""
+
+    line: int
+    number: int
+    text: str
+    position: float
+    chars: int
+
+
 class ChapterRuleSuggestionOut(BaseModel):
-    """Proposition de règle de titres (assistant E8) — validée ou motif de rejet."""
+    """Proposition de règle de titres (assistant E8) — validée ou motif de rejet typé."""
 
     pattern: str | None = None
     examples: list[str] = []
     valid: bool = False
     reason: str | None = None
+    reason_code: str | None = None
     match_count: int = 0
     encoding: str | None = None
+    warnings: list[str] = []
+    uncovered: list[str] = []
+    holes: list[int] = []
+    cuts: list[ChapterCutOut] = []
+    long_chapters: list[int] = []
+    provenance: dict[str, str] = {}
 
 
 # ------------------------------------------------------- W6 : familles de bible

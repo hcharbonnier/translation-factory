@@ -24,6 +24,19 @@ def test_chinese_to_int_chinese() -> None:
     assert chinese_to_int("两") == 2
 
 
+def test_chinese_to_int_shorthand_forms() -> None:
+    # Unités élidées (一百三 = 130, 二万三 = 23000) ; 零 explicite force les unités.
+    assert chinese_to_int("二万三") == 23000
+    assert chinese_to_int("二万三千") == 23000
+    assert chinese_to_int("二万零三") == 20003
+    assert chinese_to_int("一百三") == 130
+    assert chinese_to_int("一千零五") == 1005
+    assert chinese_to_int("一千五") == 1500
+    assert chinese_to_int("二百三万") == 2300000
+    assert chinese_to_int("十万") == 100000
+    assert chinese_to_int("万") == 10000
+
+
 def test_chinese_to_int_invalid() -> None:
     assert chinese_to_int("abc") is None
     assert chinese_to_int("") is None

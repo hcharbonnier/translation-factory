@@ -80,8 +80,15 @@ export function ImportPage() {
         examples: [],
         valid: false,
         reason: err instanceof Error ? err.message : "erreur",
+        reason_code: "REQUEST_FAILED",
         match_count: 0,
         encoding: null,
+        warnings: [],
+        uncovered: [],
+        holes: [],
+        cuts: [],
+        long_chapters: [],
+        provenance: {},
       });
     },
   });
@@ -168,16 +175,60 @@ export function ImportPage() {
               <>
                 Règle retenue ({suggestion.match_count} titres) — remplie dans le champ ci-dessus,
                 à vérifier avant l'import.
-                {suggestion.examples.length > 0 && (
-                  <ul className="mt-1 list-inside list-disc">
-                    {suggestion.examples.map((line) => (
-                      <li key={line}>{line}</li>
-                    ))}
-                  </ul>
-                )}
               </>
             ) : (
-              <>Règle rejetée : {suggestion.reason}</>
+              <>
+                Règle rejetée [{suggestion.reason_code}] : {suggestion.reason}
+              </>
+            )}
+            {suggestion.examples.length > 0 && (
+              <ul className="mt-1 list-inside list-disc">
+                {suggestion.examples.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            )}
+            {suggestion.holes.length > 0 && (
+              <p className="mt-1 text-red-700">
+                Trous de numérotation : {suggestion.holes.join(", ")}
+              </p>
+            )}
+            {suggestion.cuts.length > 0 && (
+              <details className="mt-1">
+                <summary className="cursor-pointer">
+                  Coupures ({suggestion.cuts.length}) — aperçu de la répartition
+                </summary>
+                <ul className="mt-1 list-inside list-disc">
+                  {suggestion.cuts.map((cut) => (
+                    <li key={`${cut.line}:${cut.number}`}>
+                      ligne {cut.line} — chapitre {cut.number} ({cut.chars} car.) : {cut.text}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+            {suggestion.long_chapters.length > 0 && (
+              <p className="mt-1 text-red-700">
+                Chapitres anormalement longs : {suggestion.long_chapters.join(", ")}
+              </p>
+            )}
+            {suggestion.uncovered.length > 0 && (
+              <details className="mt-1">
+                <summary className="cursor-pointer">
+                  Candidats non couverts par la règle ({suggestion.uncovered.length}) — faux
+                  négatifs potentiels
+                </summary>
+                <ul className="mt-1 list-inside list-disc">
+                  {suggestion.uncovered.map((line) => (
+                    <li key={line}>? {line}</li>
+                  ))}
+                </ul>
+              </details>
+            )}
+            {suggestion.warnings.length > 0 && (
+              <p className="mt-1 text-amber-700">
+                Avertissements : {suggestion.warnings.join(", ")}
+              </p>
             )}
           </div>
         )}

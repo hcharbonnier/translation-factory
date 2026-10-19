@@ -26,6 +26,7 @@ from factory.llm.gateway import LlmError
 from factory.web import audit
 from factory.web.deps import AuthContext, get_auth, get_session, require_csrf, require_role
 from factory.web.schemas import (
+    ChapterCutOut,
     ChapterRuleSuggestionOut,
     IngestionReportOut,
     IngestResultOut,
@@ -165,13 +166,16 @@ async def suggest_chapter_regex_endpoint(
     session: DbSession,
     file: Annotated[UploadFile, File(description="fichier source TXT à analyser")],
 ) -> ChapterRuleSuggestionOut:
-    """Assistant E8 : propose une règle de titres (regex) pour un TXT.
+    """Assistant E8 v1.1 : propose une règle de titres (regex) pour un TXT.
 
-    Un petit LLM (rôle ``chapter_suggester``) analyse un échantillon du fichier
-    et propose une regex de titres de chapitre ; la règle est **validée** de
-    façon déterministe sur le texte complet (titres matchés, numéros contigus,
-    découpage réparti) avant d'être retournée. À réutiliser dans le champ
-    « règle de titres » de l'import — l'ingestion elle-même reste sans appel LLM.
+    Un LLM rapide (rôle ``chapter_rule_generator``) reçoit un payload structuré
+    de candidats (jamais le texte brut en vrac) et propose une regex de titres ;
+    la règle est **validée** mécaniquement (grammaire autorisée, codes de rejet
+    typés) sur le texte complet avant d'être retournée, avec son aperçu
+    (coupures, candidats non couverts, trous, chapitres longs). À réutiliser
+    dans le champ « règle de titres » de l'import — l'ingestion elle-même reste
+    sans appel LLM. La route garde son nom historique ``suggest-chapter-regex``
+    (compat webui) alors que la CLI est ``suggest-chapter-rules``.
     """
     settings = request.app.state.orchestrator.settings
     filename = Path(file.filename or "upload.txt").name
@@ -216,6 +220,7 @@ async def suggest_chapter_regex_endpoint(
         detail={
             "filename": filename,
             "valid": outcome.valid,
+            "reason_code": outcome.reason_code,
             "match_count": outcome.match_count,
             "encoding": decoded.encoding,
         },
@@ -226,8 +231,24 @@ async def suggest_chapter_regex_endpoint(
         examples=list(outcome.examples),
         valid=outcome.valid,
         reason=outcome.reason,
+        reason_code=outcome.reason_code,
         match_count=outcome.match_count,
         encoding=decoded.encoding,
+        warnings=list(outcome.warnings),
+        uncovered=list(outcome.uncovered),
+        holes=list(outcome.holes),
+        cuts=[
+            ChapterCutOut(
+                line=cut.line_no,
+                number=cut.index,
+                text=cut.text,
+                position=cut.position,
+                chars=cut.chapter_chars,
+            )
+            for cut in outcome.cuts
+        ],
+        long_chapters=list(outcome.long_chapters),
+        provenance=dict(outcome.provenance),
     )
 
 

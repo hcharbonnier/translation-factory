@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Annotated
@@ -21,7 +22,8 @@ from factory.db.orm import Work as WorkRow
 from factory.evaluation import bench as bench_mod
 from factory.ingestion import pipeline
 from factory.ingestion.encoding import decode_text
-from factory.ingestion.suggest import suggest_chapter_rule
+from factory.ingestion.parser import parse_text
+from factory.ingestion.suggest import build_candidate_payload, build_ruleset, suggest_chapter_rule
 from factory.llm.factory import build_gateway
 from factory.llm.gateway import LlmGateway
 from factory.llm.roles import load_models
@@ -55,7 +57,13 @@ def ingest(
     ] = None,
     chapter_regex: Annotated[
         str | None,
-        typer.Option(help="Règle de titres de chapitre (regex, groupes numéro/titre)"),
+        typer.Option(
+            help=(
+                "Règle de titres de chapitre (regex, groupes numéro/titre) — "
+                "grammaire autorisée : littéraux, classes, groupes, alternance, "
+                "quantificateurs bornés ; pas de lookarounds, backreferences ni flags"
+            )
+        ),
     ] = None,
 ) -> None:
     """Ingeste une œuvre (M0) : parser, normalisation, nettoyage, segmentation, arcs."""
@@ -73,26 +81,49 @@ def ingest(
 
 
 @app.command()
-def suggest_chapter_regex(
+def suggest_chapter_rules(
     path: Annotated[Path, typer.Argument(exists=True, help="Fichier .txt à analyser")],
+    dry_run: Annotated[
+        bool,
+        typer.Option(help="Aperçu des candidats (E8.1) et du repli E2, sans appel LLM"),
+    ] = False,
+    output: Annotated[
+        Path | None,
+        typer.Option(help="Écrire le ruleset retenu (pattern + provenance) en JSON"),
+    ] = None,
 ) -> None:
-    """Propose une règle de titres de chapitre (regex) via un petit LLM rapide (E8).
+    """Propose une règle de titres de chapitre (regex) via un LLM rapide (E8 v1.1).
 
-    L'appel est tracé (`llm_calls`) et la règle est VALIDÉE de façon
-    déterministe (titres matchés, numéros contigus, découpage réparti) avant
-    d'être affichée : la réutiliser telle quelle avec `ingest --chapter-regex`.
-    L'ingestion elle-même reste sans appel LLM.
+    Payload de candidats structuré → proposition du modèle → **validation
+    mécanique** (grammaire autorisée, codes de rejet typés) → aperçu humain
+    (coupures, candidats non couverts, trous, chapitres longs). La règle retenue
+    se réutilise avec `ingest --chapter-regex` ; l'ingestion reste sans appel LLM.
+    Un import automatisé n'applique jamais une règle suggérée fraîche.
     """
 
     async def run() -> None:
+        text = decode_text(path.read_bytes()).text
+        if dry_run:
+            payload = build_candidate_payload(text)
+            typer.echo(f"clusters de formes : {len(payload['clusters'])}")
+            for cluster in payload["clusters"][:5]:
+                typer.echo(f"  {cluster['shape']!r} ×{cluster['count']} — {cluster['examples'][:2]}")
+            typer.echo(f"candidats : {len(payload['candidates'])}")
+            typer.echo(f"négatifs : {len(payload['negatives'])}")
+            parsed = parse_text(text)
+            mode = parsed.fallback or "patterns de profil"
+            typer.echo(f"repli E2 (sans règle) : {len(parsed.chapters)} chapitres ({mode})")
+            for chapter in parsed.chapters[:5]:
+                typer.echo(f"  [{chapter.index}] {chapter.title or '(sans titre)'}")
+            return
+
         settings = get_settings()
         engine = make_engine(settings)
         await ensure_schema(engine)
         sessions = make_session_factory(engine)
         try:
             models = load_models(settings.models_file)
-            gateway = build_gateway(settings, models, sessions, run_id="suggest-chapter-regex")
-            text = decode_text(path.read_bytes()).text
+            gateway = build_gateway(settings, models, sessions, run_id="suggest-chapter-rules")
             async with session_scope(sessions) as session:
                 outcome = await suggest_chapter_rule(
                     session,
@@ -101,13 +132,36 @@ def suggest_chapter_regex(
                     prompts_dir=settings.prompts_dir,
                     prompt_version=settings.prompts_version,
                 )
-            for example in outcome.examples:
-                typer.echo(f"  titre : {example}")
+            for match in outcome.examples:
+                typer.echo(f"  titre : {match}")
+            if outcome.cuts:
+                typer.echo(f"coupures (aperçu) : {len(outcome.cuts)}")
+                for cut in outcome.cuts:
+                    typer.echo(
+                        f"  ligne {cut.line_no} — chapitre {cut.index} "
+                        f"({cut.chapter_chars} car.) : {cut.text}"
+                    )
+            if outcome.long_chapters:
+                typer.echo(f"chapitres anormalement longs : {list(outcome.long_chapters)}")
+            if outcome.uncovered:
+                typer.echo(f"candidats non couverts (faux négatifs potentiels) : {len(outcome.uncovered)}")
+                for line in outcome.uncovered[:5]:
+                    typer.echo(f"  ? {line}")
+            if outcome.holes:
+                typer.echo(f"trous de numérotation : {list(outcome.holes)}")
+            for code in outcome.warnings:
+                typer.echo(f"AVERTISSEMENT : {code}")
             if outcome.valid and outcome.pattern is not None:
                 typer.echo(f"règle retenue ({outcome.match_count} titres) :")
                 typer.echo(f"  --chapter-regex \"{outcome.pattern}\"")
+                if output is not None:
+                    output.write_text(
+                        json.dumps(build_ruleset(outcome), ensure_ascii=False, indent=2),
+                        encoding="utf-8",
+                    )
+                    typer.echo(f"ruleset écrit : {output}")
             else:
-                typer.echo(f"règle rejetée : {outcome.reason}")
+                typer.echo(f"règle rejetée [{outcome.reason_code}] : {outcome.reason}")
                 raise typer.Exit(code=1)
         finally:
             await engine.dispose()

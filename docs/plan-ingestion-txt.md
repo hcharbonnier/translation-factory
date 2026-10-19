@@ -153,8 +153,12 @@ signale le renumérotage.
    groupes `(numéro, titre)`, compilée une fois, **enregistrée en provenance**.
    Cas exotiques sans heuristique possible. (Regex utilisateur : longueur bornée,
    compilation validée en amont — pas de texte source dans la clé, invariant 1.)
-   Peut être auto-remplie par l'assistant LLM d'E8, toujours validée puis
-   appliquée de façon déterministe.
+   Depuis E8 v1.1, la même **grammaire autorisée** s'applique aux règles
+   utilisateur et aux règles suggérées (le compilateur est unique,
+   `chapter_rules.compile_chapter_regex`) : lookarounds, backreferences et flags
+   sont refusés (`PATTERN_OUT_OF_GRAMMAR`), ce qui est documenté dans l'aide de
+   la CLI. Peut être auto-remplie par l'assistant LLM d'E8, toujours validée
+   puis appliquée de façon déterministe.
 
 ### E4 — Fin de la perte silencieuse du préambule (C4)
 
@@ -200,42 +204,135 @@ ordre : **déterminisme + non-perte + multilingue**.
   replis, jamais 0) » + note de validation (nb tests, mypy/ruff).
 - Ce plan reste en `docs/plan-ingestion-txt.md` comme trace de décision.
 
-### E8 — Assistant LLM « proposant de règle » (optionnel, **implémenté le 19/10**)
+### E8 v1.1 — Assistant LLM « proposant de règle » (périmètre figé le 19/10)
 
-Un petit modèle rapide (1B–9B, rôle configurable `chapter_suggester` dans
-`models.yaml`, appel distant via la passerelle existante — le projet n'héberge
-aucun LLM) analyse un **échantillon** du fichier et renvoie au format JSON
-structuré une **regex de titre de chapitre** (groupes `(numéro, titre)`) + 5 à 10
-lignes d'exemple matchées. Ce n'est pas un segmenteur : la regex est appliquée
-ensuite par le parser, de façon purement déterministe.
+**Philosophie (inchangée, D-T6)** : le LLM **propose** une règle de découpage
+(regex), jamais une segmentation ; le parser applique, les contrôles mécaniques
+et l'aperçu humain décident. L'ingestion reste sans appel LLM (D-T5).
 
-- **Emplacement** : helper CLI (`factory suggest-chapter-regex FICHIER`) et bouton
-  « proposer un découpage » dans l'écran d'import — **hors** `ingest_file`.
-  L'ingestion reste sans appel LLM (D-T5).
-- **Validation déterministe de la règle proposée** avant acceptation :
-  ≥ N matches, numéros monotones ou index séquentiels, couverture > X % du
-  texte, aucun match dans le corps des paragraphes (lignes trop longues).
-  Échec → rejet, échelle de repli E2.
-- **Provenance** : la regex retenue est stockée comme l'option
-  `--chapter-regex` (E3.5) ; re-ingestion avec la même règle = même IR
-  (invariant 6). L'appel LLM est journalisé (rôle, modèle, coût, latence —
-  invariant observabilité) ; le JSON reçu n'est jamais exécuté ni injecté tel
-  quel : compilation validée, bornes de longueur.
-- **Coût** : quelques appels par fichier importé, pas par chapitre (échantillon
-  de quelques dizaines de Ko) — négligeable face au pipeline de traduction.
-- **Pourquoi pas plus** : faire découper directement le texte par le LLM
-  (« titre + texte » par chapitre) produirait des offsets hallucinés sur long
-  texte, un découpage non reproductible, et ferait de la source de vérité de
-  l'IR une sortie de modèle — contraire aux invariants 1 et 6. La règle écrite
-  (regex) est révisable par un humain, réutilisable sur toute l'œuvre, et
-  vérifiable mécaniquement.
+**Deux garanties distinctes, à ne jamais confondre :**
+1. **Sûreté d'exécution** — la règle est bornée (longueur), parseée par une
+   grammaire autorisée avec parser maison (jamais `re._parser`, jamais d'eval),
+   compilée depuis l'AST canonique, exécutée par ligne.
+2. **Correction de la règle** — les contrôles mécaniques (E8.3) et l'aperçu
+   humain (faux négatifs compris) valident que le découpage est le bon.
 
-**Implémentation (19/10)** : `ingestion/suggest.py` (schéma `ChapterRuleSuggestion`,
-`validate_chapter_rule`, `suggest_chapter_rule`), prompt `prompts/v3/chapter_rule.md`,
-rôle `chapter_suggester` (models.yaml), CLI `suggest-chapter-regex`, endpoint
-`POST /api/works/ingest/suggest-chapter-regex` + bouton Import, 19 tests. La
-validation décide toujours : une règle rejetée ou une réponse non exploitable
-rend `valid=false` avec son motif, jamais une règle appliquée de force.
+#### Étapes
+
+| Étape | Nature | Contenu |
+|---|---|---|
+| E8.1 Candidats | déterministe | payload structuré : clusters de formes (effectif, positions, exemples), lignes candidates numérotées avec 1–2 lignes de contexte (échantillon **réparti** sur tout le fichier), négatifs explicites (séparateurs, TOC, dialogues d'une ligne, numéros de page). Le texte du roman est **non fiable** : délimité comme tel dans le prompt, seule la sortie conforme au schéma a effet (anti-injection). |
+| E8.2 Génération | LLM (rôle `chapter_rule_generator`, modèle configuré dans `models.yaml`) | sortie JSON structurée versionnée (`schema_version`, `pattern`, `examples`) ; un seul appel par proposition. |
+| E8.3 Contrôles mécaniques | déterministe | voir liste ci-dessous ; codes de rejet typés. |
+| Aperçu humain | déterministe | chapitres/coupures, **candidats non couverts** (faux négatifs potentiels), trous de numérotation, chapitres anormalement longs, anomalies. |
+
+**Pas de revue LLM ni de boucle en v1.1** : l'aperçu humain est le relecteur ;
+un reviewer qui ne peut que régresser le résultat est redondant. La boucle
+(générateur + contre-exemples **déterministes** : candidats non couverts, trous,
+faux positifs mécaniques) est renvoyée en v2, sans rôle de revue.
+
+#### Grammaire autorisée (sûreté d'exécution)
+
+Parser/tokenizer maison → AST → rendu canonique → `re.compile` du pattern rendu.
+Constructions admises : littéraux, classes de caractères (plages, négation,
+échappements `\d\s\w`), ancres `^` (début de branche) et `$` (fin de branche),
+groupes `(...)` / `(?:...)`, alternation, quantificateurs `? * +` et `{n,m}`
+avec `m ≤ 20`. Refusé : backreferences, lookarounds, `(?...)` hors `(?:`,
+flags, `\p{...}`, quantificateur `*`/`+`/`{n,}` sur un groupe, quantificateur
+quelconque sur un groupe contenant une alternation de tête ou un quantificateur
+imbriqué. **Whitelist** (grammaire close), pas liste noire. Les numéraux non
+latins passent par des classes explicites : romains `[IVXLCDMivxlcdm]+`,
+chinois/kanji `[〇零一二三四五六七八九十百千万]+`, chiffres pleine largeur
+`[０-９]+`, arabes orientaux `[٠-٩]+` — tests dédiés par script. Second
+garde-fou : le matching reste ligne à ligne (entrée bornée). La même grammaire
+sert aux règles utilisateur (`--chapter-regex`, E3.5) : un seul compilateur,
+une seule surface d'attaque.
+
+#### Contrôles mécaniques (E8.3) — codes typés
+
+Rejets : `PATTERN_INVALID`, `PATTERN_OUT_OF_GRAMMAR`, `TOO_FEW_MATCHES` (< 2),
+`UNREADABLE_NUMBER` (groupe 1 illisible — couvre les numéraux hors grammaire de
+`parse_chapter_number`), `NON_CONTIGUOUS_NUMBERS` (trous = fataux à l'ingestion),
+`BODY_LINE_MATCH` (ligne trop longue), `CLUSTERED_MATCHES` (dernier titre avant
+25 % du texte), `TOC_SUSPECTED` (lignes type TOC à points de suite, ou séquence
+de numéros répétée sur un **bloc de titres juxtaposés**). Avertissements
+(n'excluent pas l'acceptation) :
+`LENGTH_OUTLIER` (chapitre > 5× la médiane — les numéros concernés sont
+exposés), `E2_DIVERGENCE` (l'heuristique E2
+découpe très différemment — alerte, jamais un remplacement silencieux).
+Tous les seuils : constantes documentées dans `chapter_rules.py` (pas de config
+tant qu'un besoin opérationnel n'existe pas).
+
+**Décision TOC** : une règle qui matche une table des matières produirait des
+doublons non adjacents, fataux à l'ingestion — elle est donc **rejetée**
+(`TOC_SUSPECTED`), pas dédoublonnée. Le dédoublonnage « garder l'occurrence
+suivie de contenu » appartient à l'application de ruleset (v2), qui peut
+modifier le découpage ; la validation v1.1 garantit : règle acceptée ⇒ ingérable.
+La séquence de numéros répétée n'est un signal TOC que si le premier bloc est
+une **liste** (titres juxtaposés, sans corps de chapitre entre eux) : une
+renumérotation par volume (1, 2, … puis 1, 2, …) sépare ses titres par le corps
+des chapitres et reste du ressort de `NON_CONTIGUOUS_NUMBERS` — le code typé
+reste exact pour la métrique de rejet par langue.
+
+#### Provenance et reproductibilité
+
+Le ruleset retenu est stocké avec : `schema_version`, pattern canonique,
+`prompt_version`, identifiant de modèle, `preprocess_version`, digest de la
+source, version des candidats E8.1 (`--output ruleset.json`). La ré-ingestion ne
+dépend **que** du ruleset stocké (équivalent de `--chapter-regex`), jamais d'un
+nouvel appel (invariant 6) ; le prétraitement est un attribut de provenance
+enregistré, pas une entrée du chemin de ré-ingestion. Chaque appel est journalisé
+`llm_calls` (rôle, modèle, tokens, coût, latence) et les motifs de rejet
+**typés** sont exposés (web + CLI) pour la métrique par langue. La clé de
+cache/idempotence digère le contexte **et le contenu du prompt** : une édition
+du prompt en place sous la même étiquette de version ne rejoue jamais une
+réponse périmée.
+
+#### Interface et CLI
+
+`factory suggest-chapter-rules FICHIER [--dry-run] [--output ruleset.json]` :
+`--dry-run` = payload E8.1 + aperçu du repli E2 (chapitres et titres obtenus
+sans règle), sans appel LLM. CLI et webui exposent le **même aperçu** (coupures
+avec longueurs de chapitre, candidats non couverts, trous, chapitres longs,
+codes) ; le bouton préremplit `--chapter-regex`. La route web garde son nom
+historique `suggest-chapter-regex` (compat webui/tests) quand la CLI est
+`suggest-chapter-rules`. **Règle batch** : un import automatisé
+n'applique jamais une règle suggérée fraîche — uniquement un ruleset déjà
+accepté et stocké, un `--chapter-regex` explicite, ou E2.
+
+#### Mesure et déclencheurs de la v2 (fixés avant mesure)
+
+Corpus doré multilingue stratifié (dialogue/action/lore), incluant des cas déjà
+gagnés par E2 (sinon le delta est surestimé) et des **négatifs adverses** : TOC
+à points de suite, poèmes en vers courts, dialogues d'une ligne, séparateurs de
+scène, en-têtes de page répétés, numéros de page isolés. Métriques : taux
+d'acceptation après validation (par langue) et **gain d'E8 sur E2 seul**.
+
+**Seuils de déclenchement de la v2 (fixés le 19/10, avant toute mesure)** :
+- gain d'E8 sur E2 **< 15 points** sur le corpus doré, **ou** ;
+- taux de rejet mécanique **> 40 %** ;
+→ ajout de l'aller-retour de génération (contre-exemples déterministes, un
+seul tour, sans reviewer). Les seuils ne sont pas révisables après mesure.
+
+#### Limitations connues
+
+- **Titres sur deux lignes** (`Chapitre 3` puis `Le retour`) : le parser ligne à
+  ligne capture le numéro et le titre reste en tête du corps du chapitre —
+  **aucune perte de contenu**, mais la métadonnée `Chapter.title` est incomplète.
+  Dette documentée, renvoi vers la décision d'architecture IR (multi-lignes),
+  hors périmètre E8.
+- **Hiérarchie (part/chapter)** : hors E8 — décision de modèle de données
+  (indexation, sémantique des trous), pas une option de schéma d'assistant.
+
+#### « Pourquoi pas plus » (conservé)
+
+Faire découper directement le texte par le LLM (« titre + texte » par chapitre)
+produirait des offsets hallucinés sur long texte, un découpage non reproductible,
+et ferait de la source de vérité de l'IR une sortie de modèle — contraire aux
+invariants 1 et 6. La règle écrite (regex) est révisable par un humain,
+réutilisable sur toute l'œuvre, et vérifiable mécaniquement. À quoi s'ajoute :
+la revue LLM ne produit que des verdicts et des corrections de règle, jamais des
+offsets ni du texte — et en v1.1, cette revue est humaine, sur aperçu.
 
 ## 5. Fichiers touchés
 
@@ -248,7 +345,7 @@ rend `valid=false` avec son motif, jamais une règle appliquée de force.
 | `src/factory/languages.py` | chiffres pleine largeur/romains, patterns latinisés élargis, `other` agnostique, `front_rules` |
 | `src/factory/web/routers/ingest.py` + `web/schemas.py` | exposition `encoding`/`fallback`, option `chapter_regex` |
 | `webui/src/pages/ImportPage.tsx` (+ `api.ts`) | affichage diagnostic, bouton E8 |
-| `src/factory/cli.py` | helper E8 (`suggest-chapter-regex`) |
+| `src/factory/cli.py` | helper E8 (`suggest-chapter-rules`) |
 | `pyproject.toml` | `charset-normalizer` (épinglé) |
 | `tests/…` | cf. E6 |
 

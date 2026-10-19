@@ -50,19 +50,36 @@ Convention : `- [ ]` à faire · `- [x]` fait · `- [~]` en cours · `- [!]` blo
         heuristique ru/ar/romains, webui upload GB18030/one-shot/déchets).
       Note de validation : 710 tests verts (1 skip), mypy strict, ruff et build
       webui (`tsc`) clean.
-- [x] **E8 — assistant LLM « proposant de règle »** (optionnel, hors ingestion) — 19/10 :
-      rôle `chapter_suggester` (models.yaml, `thinking: false`, `max_token: 512`),
-      prompt versionné `prompts/v3/chapter_rule.md`, `ingestion/suggest.py`
-      (sortie JSON structurée `pattern` + `examples` ; **validation
-      déterministe** de la règle — compilation bornée, ≥ 2 titres, numéros
-      contigus croissants, pas de match en corps de texte, découpage réparti —
-      avant acceptation ; réponse non exploitable ou règle rejetée = motif
-      consultable, jamais appliquée ; appel tracé `llm_calls`, cache par digest
-      du contexte) ; CLI `translate-factory suggest-chapter-regex FICHIER` ;
-      endpoint `POST /api/works/ingest/suggest-chapter-regex` + bouton
-      « proposer un découpage » (Import) qui préremplit `--chapter-regex`.
-      L'ingestion reste sans appel LLM (D-T5) : le modèle propose une règle, le
-      parser applique, la validation décide.
+- [x] **E8 v1.1 — assistant LLM « proposant de règle »** (périmètre figé 19/10, implémenté 19/10) :
+      `ingestion/chapter_rules.py` — grammaire **autorisée** avec parser maison →
+      AST → rendu canonique (sûreté d'exécution : whitelist, bornes, matching
+      par ligne ; numéraux non latins par classes explicites — romains, CJK,
+      pleine largeur, arabes orientaux, tests par script) ; validation
+      mécanique à **codes de rejet typés** (PATTERN_*, TOO_FEW_MATCHES,
+      UNREADABLE_NUMBER, NON_CONTIGUOUS_NUMBERS, BODY_LINE_MATCH,
+      CLUSTERED_MATCHES, TOC_SUSPECTED ; avertissements LENGTH_OUTLIER,
+      E2_DIVERGENCE) + aperçu **exposé CLI + webui** (coupures avec longueurs,
+      **candidats non couverts** = faux négatifs potentiels, trous, chapitres
+      longs) ; `ingestion/suggest.py` —
+      payload E8.1 structuré (clusters, candidats contextualisés **répartis**
+      sur tout le fichier, négatifs
+      adverses : TOC/séparateurs/dialogues/numéros de page), prompt durci
+      anti-injection (données non fiables délimitées), ruleset + provenance
+      (`schema_version`, prompt/modèle, `preprocess_version`, digest source),
+      cache par digest du contexte **et du prompt**, `schema_version` hors v1 =
+      réponse non exploitable ; CLI `suggest-chapter-rules` (`--dry-run` avec
+      aperçu du repli E2, `--output
+      ruleset.json`), endpoint + aperçu webui, rôle `chapter_rule_generator`.
+      Règle batch : jamais de règle suggérée fraîche sans humain (ruleset
+      stocké, `--chapter-regex`, ou E2). Corpus doré multilingue + négatifs
+      adverses (dont renumérotation par volume — codée NON_CONTIGUOUS_NUMBERS,
+      jamais TOC_SUSPECTED), métrique de gain E8/E2 ; seuils de la v2 **fixés
+      avant mesure**
+      (gain < 15 pts ou rejet > 40 % → un aller-retour, sans reviewer).
+      Limitation documentée : titres sur deux lignes = dette sur la métadonnée
+      `Chapter.title` (aucune perte de contenu), renvoi vers la décision IR.
+      Note de validation : 750 tests verts (1 skip), mypy strict, ruff et build
+      webui (`tsc`) clean.
 - [x] **Critère** : 3 œuvres ingérées sans perte, tests d'alignement verts — 15/10 (test d'intégration : 3 œuvres, alignement segment↔source exact)
 
 ## M1 — Pré-passe et bible (100 chapitres)

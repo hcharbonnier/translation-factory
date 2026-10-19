@@ -173,8 +173,16 @@ _EN_FRONT_RE = re.compile(
 )
 
 
+_CN_ZERO_CHARS = frozenset("零〇")
+
+
 def chinese_to_int(value: str) -> int | None:
-    """Convertit un numéro de chapitre arabe ou chinois en entier (None si illisible)."""
+    """Convertit un numéro de chapitre arabe ou chinois en entier (None si illisible).
+
+    Formes complètes **et** raccourcies courantes : la dernière unité peut être
+    élidée (一百三 = 130, 二万三 = 23000, 二百三万 = 2 300 000) ; un 零 explicite
+    force la position des unités (一千零五 = 1005).
+    """
     value = value.strip()
     if not value:
         return None
@@ -182,18 +190,45 @@ def chinese_to_int(value: str) -> int | None:
         return int(value)
     total = 0
     current = 0
+    last_unit = 0  # dernière unité traitée : échelle de la position suivante
+    zero_seen = False  # 零 explicite : le chiffre qui suit est aux unités
+
+    def pending() -> int:
+        # Chiffre sans unité explicite : la dernière unité est sous-entendue
+        # (facteur last_unit // 10), sauf après 零 ou sans unité précédente.
+        if current and last_unit and not zero_seen:
+            return current * (last_unit // 10)
+        return current
+
     for ch in value:
         if ch in _CN_DIGITS:
-            current = _CN_DIGITS[ch]
+            if ch in _CN_ZERO_CHARS:
+                current = 0
+                zero_seen = True
+            else:
+                current = _CN_DIGITS[ch]
+        elif ch == "万":
+            # Unité supérieure : tout l'accumulé est multiplié (二十三万 = 230000) ;
+            # « 万 » seul vaut 10000.
+            total += pending()
+            if total == 0 and not zero_seen:
+                total = 1
+            total *= 10000
+            current = 0
+            last_unit = 10000
+            zero_seen = False
         elif ch in _CN_UNITS:
             unit = _CN_UNITS[ch]
-            if current == 0:
-                current = 1
-            total += current * unit
+            amount = current
+            if amount == 0 and not zero_seen:
+                amount = 1  # « 十 » seul = 10
+            total += amount * unit
             current = 0
+            last_unit = unit
+            zero_seen = False
         else:
             return None
-    return total + current
+    return total + pending()
 
 
 _ROMAN_VALUES: dict[str, int] = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000}
