@@ -9,6 +9,7 @@ from factory.llm.roles import (
     RoleConfigError,
     escalate_effort,
     family_conflict,
+    family_conflicts,
     load_models,
 )
 
@@ -390,3 +391,107 @@ def test_family_conflict_distinct_families(tmp_path) -> None:
     )
     cfg = load_models(p)
     assert family_conflict(cfg) is None
+
+
+def test_family_conflict_covers_any_derived_family(tmp_path) -> None:
+    """La règle de famille est générale, pas une table de dérivés connus.
+
+    `chatglm` est un dérivé `glm` : le garde-fou doit le voir sans qu'une
+    table de correspondance soit maintenue à la main.
+    """
+    p = tmp_path / "models.yaml"
+    p.write_text(
+        "roles:\n"
+        "  translator:\n"
+        "    model: zai-org/GLM-4-9B-Chat\n"
+        "  judge:\n"
+        "    model: THUDM/chatglm3-6b\n",
+        encoding="utf-8",
+    )
+    cfg = load_models(p)
+    conflict = family_conflict(cfg)
+    assert conflict is not None, "chatglm et glm sont la même famille"
+
+
+def test_family_conflict_ignores_short_family_prefix(tmp_path) -> None:
+    """Pas de faux positif sur les familles d'un ou deux caractères.
+
+    La famille de « o3-mini » est « o » : la règle de suffixe ne doit pas
+    confondre « o » avec « code ».
+    """
+    p = tmp_path / "models.yaml"
+    p.write_text(
+        "roles:\n"
+        "  translator:\n"
+        "    model: code-model-v1\n"
+        "  judge:\n"
+        "    model: o3-mini\n",
+        encoding="utf-8",
+    )
+    cfg = load_models(p)
+    assert family_conflict(cfg) is None
+
+
+def test_prepass_self_review_detected(tmp_path) -> None:
+    """Le garde-fou voit l'auto-relecture de la bible (`reviewer` vs `analyst`).
+
+    La relecture de la nomenclature relit les décisions produites par l'analyste :
+    même famille = le modèle juge ses propres propositions. Le regroupement O7
+    l'assume, mais la limite doit rester visible.
+    """
+    p = tmp_path / "models.yaml"
+    p.write_text(
+        "roles:\n"
+        "  analyst:\n"
+        "    model: NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL\n"
+        "  translator:\n"
+        "    model: NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL\n"
+        "  judge:\n"
+        "    model: translategemma-4b-it.Q4_K_M\n"
+        "  reviewer:\n"
+        "    model: NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL\n",
+        encoding="utf-8",
+    )
+    cfg = load_models(p)
+    conflicts = family_conflicts(cfg)
+    assert [c.kind for c in conflicts] == ["reviewer-analyst"], conflicts
+    assert "relecteur" in conflicts[0].message
+
+
+def test_prepass_review_distinct_family_no_conflict(tmp_path) -> None:
+    """Relecteur d'une autre famille que l'analyste : aucun avertissement."""
+    p = tmp_path / "models.yaml"
+    p.write_text(
+        "roles:\n"
+        "  analyst:\n"
+        "    model: NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL\n"
+        "  translator:\n"
+        "    model: NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL\n"
+        "  judge:\n"
+        "    model: translategemma-4b-it.Q4_K_M\n"
+        "  reviewer:\n"
+        "    model: unsloth/qwen3.8-27b\n",
+        encoding="utf-8",
+    )
+    cfg = load_models(p)
+    assert family_conflicts(cfg) == []
+
+
+def test_invariant5_conflict_comes_first(tmp_path) -> None:
+    """L'invariant 5 (juge vs traducteur) passe en tête des conflits."""
+    p = tmp_path / "models.yaml"
+    p.write_text(
+        "roles:\n"
+        "  analyst:\n"
+        "    model: gemma-4-26b-a4b-it\n"
+        "  translator:\n"
+        "    model: gemma-4-26b-a4b-it\n"
+        "  judge:\n"
+        "    model: translategemma-4b-it.Q4_K_M\n"
+        "  reviewer:\n"
+        "    model: gemma-4-26b-a4b-it\n",
+        encoding="utf-8",
+    )
+    cfg = load_models(p)
+    conflicts = family_conflicts(cfg)
+    assert [c.kind for c in conflicts] == ["judge-translator", "reviewer-analyst"], conflicts

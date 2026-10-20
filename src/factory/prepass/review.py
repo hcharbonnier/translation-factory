@@ -159,7 +159,7 @@ async def review_decisions(
     top = decisions[:TOP_N]
     collisions = detect_collisions(work.id, top)
 
-    result = await _judge(
+    result = await _review(
         gateway, session, work, top, collisions, prompt_version, reviewer_model,
         role=reviewer_role,
         progress=progress, session_factory=session_factory, concurrency=concurrency,
@@ -209,7 +209,7 @@ async def review_decisions(
     )
 
 
-async def _judge(
+async def _review(
     gateway: LlmGateway,
     session: AsyncSession,
     work: Work,

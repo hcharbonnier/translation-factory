@@ -31,7 +31,7 @@ from __future__ import annotations
 import hashlib
 import json
 import statistics
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -107,7 +107,7 @@ def mask_entities(text: str, alias_index: AliasIndex, source_language: str) -> s
 
 def reconstruction_score(
     outputs: dict[str, str],
-    entity_ids_by_segment: dict[str, set[str]],
+    entity_ids_by_segment: Mapping[str, Collection[str]],
     decisions: dict[str, TermDecision],
 ) -> tuple[float, list[str]]:
     """Score de reconstruction des noms masqués + noms reconstruits.
@@ -141,7 +141,7 @@ class _Translated:
     orig: str
     sub: str
     masked_translation: str
-    present: set[str]
+    present: frozenset[str]
 
 
 @dataclass(frozen=True)
@@ -279,7 +279,7 @@ async def run_contamination_probe(
             orig=translations["orig"],
             sub=translations["sub"],
             masked_translation=translations["masked"],
-            present=present,
+            present=frozenset(present),
         )
 
     translated = [
@@ -291,7 +291,7 @@ async def run_contamination_probe(
     ]
 
     # Vague 2 — jugements (modèle `judge`) : un seul modèle pour tous les segments.
-    async def _judge(probed: _Translated) -> tuple[str, float, str, set[str]]:
+    async def _judge(probed: _Translated) -> tuple[str, float, str, frozenset[str]]:
         async with unit_session(session_factory, session) as s:
             confidences: dict[str, float] = {}
             for kind, source, target in (

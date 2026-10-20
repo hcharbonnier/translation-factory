@@ -1,9 +1,10 @@
 # Rapport — regroupement des appels LLM par modèle
 
-**Date** : 20/10/2026 · **Statut** : **décision prise ET appliquée (O6+O7+O8)** — juge =
+**Date** : 20/10/2026 · **Statut** : **décision prise ET appliquée (O6+O7+O8)**
+— revue du 20/10 (points corrigés) — juge =
 `translategemma-4b-it.Q4_K_M`, écrivain =
 `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL` ; `models.yaml` réécrit, code
-appliqué (rôle `reviewer`, normalisation de famille, O1, O2)
+appliqué (rôle `reviewer`, règle de famille générale, O1, O2 bornée en équité)
 **Problème** : alterner sans arrêt de modèle est coûteux, surtout pour des modèles
 **locaux** (rechargement des poids à chaque bascule : dizaines de secondes). Objectif :
 *dans la mesure du possible, au sein d'une même phase, regrouper les actions qui
@@ -23,11 +24,14 @@ réparation) + juge petit modèle dédié à la traduction, **2 poids résidents
 | `judge` (QA traduction) | **`translategemma-4b-it.Q4_K_M`** | gemma | slot B (permanent, ~2,6 Go) |
 | `extractor` (map pré-passe) | inchangé pour l'instant | — | ephem, avant la traduction |
 
-**Vérifié (20/10)** : `_model_family` donne `nvidia` (écrivain) ≠ `translategemma`
-(juge) → `family_conflict` silencieux **à raison** ; invariant 5 satisfait au
-niveau des noms comme des lignées réelles (Nemotron ≠ Gemma). La cécité
-`gemma`/`translategemma` du garde-fou (§ ci-dessous) ne mord pas sur ce couple.
-Le suffixe de quantification dans le nom (`UD-Q4_K_XL`) identifie proprement la
+**Vérifié (20/10, revu le 20/10) : `_model_family` donne `nvidia` (écrivain) ≠
+`gemma` (juge, `translategemma` ramené à sa famille de base) → `family_conflict`
+silencieux **à raison** ; invariant 5 satisfait au niveau des noms comme des
+lignées réelles (Nemotron ≠ Gemma). La règle de famille est désormais
+**générale** (inclusion : la famille de base apparaît dans le nom dérivé —
+`translategemma` ⊃ `gemma`, `chatglm` ⊃ `glm`) et non une table de dérivés
+connus : le garde-fou ne dépend plus d'une liste à maintenir à la main. Le
+suffixe de quantification dans le nom (`UD-Q4_K_XL`) identifie proprement la
 variante dans les clés d'idempotence et les manifestes (invariants 6/9).
 
 **VRAM** : écrivain 30B-A3B UD-Q4_K_XL (~16–18 Go, MoE 3B actifs) + juge 4B
@@ -47,19 +51,28 @@ template Nemotron avant de fixer `effort_ladder`.
 ### Points de vigilance — état après application
 
 1. **Famille gemma du juge — écrivain interdit Gemma** (invariant 5). **Corrigé** :
-   `_model_family` (`llm/roles.py`) normalise désormais les dérivés connus
-   (`_FAMILY_ALIASES : translategemma → gemma`), donc le garde-fou
-   `family_conflict` est effectif sur ce couple (test :
+   la règle de famille (`llm/roles.py`) est désormais **générale** : la famille de
+   base est celle qui apparaît dans le nom dérivé (`translategemma` ⊃ `gemma`,
+   `chatglm` ⊃ `glm`), avec une longueur minimale de trois caractères. Plus de
+   table de dérivés à maintenir à la main : le garde-fou `family_conflicts` est
+   effectif sur ce couple (test :
    `tests/unit/test_roles.py::test_family_conflict_covers_derived_family`).
+   Limite connue : la règle est textuelle — un dérivé qui ne reprend pas le nom
+   de sa famille (`mixtral`, `ministral` pour `mistral`) n'est pas détecté ; le
+   garde-fou reste un avertissement non bloquant, mieux vaut un avertissement
+   superflu qu'un conflit de famille non vu.
 2. **Portée du rôle `judge`** : la relecture de nomenclature de la pré-passe est
    **sortie du rôle `judge`** → **nouveau rôle `reviewer`** (l'écrivain), avec repli
    `judge` pour les configurations antérieures (`prepass/pipeline.py`,
    `prepass/review.py`). Le rôle `judge` (le 4B) ne sert plus qu'à la QA des
    fenêtres de traduction et aux sondes de contamination.
-3. **Config du juge** : GGUF `Q4_K_M` (~2,6 Go) ; `thinking`/`reasoning_effort`
-   à calibrer (un 4B peut ne pas exposer l'effort côté backend) ; le nom de
-   variante quantifiée entre dans les clés d'idempotence (invariants 6/9) — bien
-   nommé, c'est propre ; l'entrée `pricing` correspondante est en place.
+3. **Config du juge** : GGUF `Q4_K_M` (~2,6 Go) ; **sans raisonnement**
+   (`thinking: false`, conformément à O8 : « un 4B sans raisonnement y est
+   rapide ») — Gemma n'expose pas l'effort, `metadata.enable_thinking` y serait
+   ignoré : annoncer `thinking: on` dans le `spec` surestimerait la requête
+   réelle et polluerait les clés d'idempotence. Le nom de variante quantifiée
+   entre dans les clés d'idempotence (invariants 6/9) — bien nommé, c'est propre ;
+   l'entrée `pricing` correspondante est en place.
 4. **VRAM** : écrivain 30B-A3B UD-Q4_K_XL (~16–18 Go, MoE 3B actifs) + juge 4B
    (~2,6 Go) + KV caches (fenêtres à long contexte, préfixe stable) → **24 Go
    faisable mais serré** ; 32–48 Go confortable. Le MoE à 3B actifs rend aussi
@@ -67,6 +80,24 @@ template Nemotron avant de fixer `effort_ladder`.
 5. **Calibration** (gate inchangé, O8) : jeu annoté + `POST /api/calibrate` ;
    si l'accord du 4B est sous le seuil → petit modèle d'une autre famille non
    Gemma (ex. petit qwen), recette « juge petit, famille ≠ écrivain » conservée.
+6. **Auto-relecture de la bible** : le regroupement O7 met `analyst` (qui produit
+   les décisions de nomenclature), `reviewer` (qui les relit) et `council` (qui
+   tranche les désaccords) sur le **même** poids : la relecture de la bible est
+   donc une auto-relecture — la limite est désormais **visible** : le garde-fou
+   `family_conflicts` signale le couple `reviewer`/`analyst` (avertissement non
+   bloquant, une fois par processus). Choix assumé : la relecture de la bible
+   porte sur des décisions de terminologie et mérite le modèle le plus capable
+   (AGENTS.md) ; si la calibration de la pré-passe montre que la relecture
+   n'apporte rien, le repli est de remettre `reviewer` sur une autre famille
+   (recette « vérificateur d'une autre famille », comme pour le juge).
+7. **Invalidation du corpus déjà traduit** : le `spec` de `analyst` et de
+   `translator` change avec le modèle → la clé d'idempotence de la traduction
+   (`translation_key(context, analyst_model, translator_model)`) change → **tous
+   les segments déjà traduits sont invalidés et re-traduits** (invariant 6), et
+   les verdicts de QA avec eux. C'est le comportement attendu d'un changement de
+   build, mais il doit être anticipé : le pilote démarre de zéro sur le corpus
+   traduit. Un changement de quant plus tard a le même effet (d'où le nom de la
+   variante dans le `spec`).
 
 **Reste à décider** : rien côté configuration — le mapping `models.yaml`
 (`analyst` → écrivain, `reviewer` ajouté) et la normalisation de famille sont
@@ -180,7 +211,7 @@ sémantique préservé), donc neutre pour invariant 3/6. Gain maximal en
 multi-arc / multi-œuvres ; nul en mono-arc strictement séquentiel.
 Complément : sur backend local mono-modèle, régler `arc_concurrency=1` pour
 supprimer l'interleaving inter-arcs (compromis débit/bascules, à documenter).
-**Appliqué (20/10)** : `factory/llm/affinity.py` — `ModelAffinityGate`, même
+**Appliqué (20/10, revu le 20/10)** : `factory/llm/affinity.py` — `ModelAffinityGate`, même
 plafond que le sémaphore (`limit` requêtes en vol) mais service par affinité
 (le modèle **dernièrement servi** d'abord, à défaut le lot le plus long). La
 passerelle l'utilise quand le limiteur est une porte (`slot(model)`), sinon le
@@ -188,6 +219,17 @@ sémaphore reste inchangé ; le partage entre passerelles (worker Temporal,
 gestionnaire de jobs) est préservé. L'ordre de service n'a aucun effet
 sémantique : chaque appel est indépendant et porte sa clé d'idempotence
 (invariant 6). Tests : `tests/unit/test_affinity.py`.
+
+**Borne d'équité (revue du 20/10)** : l'affinité stricte (le dernier modèle servi
+part toujours en premier) **affame l'autre modèle** — mesuré : sous un flux
+continu de requêtes `writer`, une requête `judge` en file n'était **jamais**
+servie ; avec un backlog de 20 requêtes `writer`, les requêtes `judge` mises en
+file attendaient le vidage complet du backlog. La porte sert donc au plus
+`batch` requêtes consécutives du même modèle (`batch = 8` par défaut), puis
+reprend la file qui attend depuis le plus longtemps : le cache de préfixe stable
+(invariant 3) est préservé, l'attente de l'autre modèle est bornée (pas de
+blocage en tête de file). Le compteur de places en vol est mis à jour hors du
+verrou : une annulation ne peut pas fuir de place.
 
 ### O3 — Endpoint par modèle pour les déploiements locaux *(EXCLU pour le moment)*
 Éliminer le coût *au lieu de* réduire le nombre de bascules : héberger 2–3
@@ -353,11 +395,10 @@ moyenne.
 **Condition dure — famille (invariant 5)** : le juge n'est acceptable que si
 l'**écrivain n'est pas de la même famille**. Choix retenu : juge gemma
 (`translategemma-4b-it`) → l'écrivain doit être qwen/index/lfm…, **jamais un
-Gemma ou dérivé**. Attention au garde-fou `family_conflict` : `_model_family`
-rend `translategemma` ≠ `gemma` (jeton alphabétique) → l'alerte ne se
-déclencherait pas sur un écrivain Gemma. Compléter par une règle de config
-(écrivain non-Gemma) et/ou normaliser `translategemma → gemma` dans
-`_model_family` (voir §0).
+Gemma ou dérivé**. Le garde-fou `family_conflicts` (`llm/roles.py`) applique
+désormais une règle **générale** — la famille de base est celle qui apparaît dans
+le nom dérivé (`translategemma` ⊃ `gemma`) : l'alerte se déclenche bien sur un
+écrivain Gemma, sans table de dérivés à maintenir (voir §0).
 
 **Réserves**
 1. **Discrimination en haut de gamme** : un 4B devant un gros traducteur = cas
@@ -388,9 +429,9 @@ déclencherait pas sur un écrivain Gemma. Compléter par une règle de config
 1. **O6 + O7 + O8 — APPLIQUÉ (20/10)** : écrivain
    **`NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL`** (scène + traduction +
    réparation) + juge **`translategemma-4b-it.Q4_K_M`** — familles `nvidia` /
-   `gemma` distinctes (invariant 5 vérifié, garde-fou sighted), 2 poids
+   `gemma` distinctes (invariant 5 vérifié, garde-fou effectif), 2 poids
    résidents. `models.yaml` réécrit (rôle `reviewer` ajouté, `pricing` complet).
-   Code : normalisation de famille (`_FAMILY_ALIASES`), relecture de pré-passe
+   Code : règle de famille générale, relecture de pré-passe
    sur `reviewer`, O1 (sondes en deux vagues), O2 (porte d'affinité modèle).
    Gates **opérationnels** restants : calibration du juge (jeu annoté +
    `POST /api/calibrate`), conformité du schéma `JudgeResult` sur le 4B,
@@ -419,18 +460,26 @@ appel, `llm_calls`) plutôt que le compte de bascules ; le compte reste utile
 comme signal de dérive de configuration (ex. un rôle qui bascule sur un 3e
 poids).
 
+**Invalidation (invariant 6)** : le changement de modèle de l'écrivain change
+le `spec` du rôle, donc la clé d'idempotence de la traduction
+(`translation_key(context, analyst_model, translator_model)`) : **tout le corpus
+déjà traduit est invalidé et re-traduit**, et les verdicts de QA avec lui. La
+mesure « avant/après » porte donc sur un corpus **retraduit de zéro** — c'est le
+comportement d'un build, pas une régression ; à annoncer avant de lancer le
+pilote 100 chapitres (coût du pilote multiplié par le corpus intégral).
+
 ## 6. Récapitulatif des changements appliqués (20/10)
 
 | Fichier | Changement |
 |---|---|
-| `models.yaml` | écrivain `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL` (`analyst`, `translator`, `council`, `chapter_rule_generator`), juge `translategemma-4b-it.Q4_K_M`, **nouveau rôle `reviewer`** (relecture de nomenclature), `pricing` des deux variantes, règle de regroupement documentée |
-| `src/factory/llm/roles.py` | `_FAMILY_ALIASES` : `translategemma → gemma` — le garde-fou `family_conflict` (invariant 5) devient effectif |
-| `src/factory/llm/affinity.py` | **nouveau** : `ModelAffinityGate` (O2) — plafond de concurrence avec affinité de modèle |
-| `src/factory/llm/gateway.py` | acquisition de la place par modèle (`slot(model)`) quand le limiteur est une porte |
-| `src/factory/llm/factory.py`, `orchestration/manager.py`, `temporal/app.py` | le plafond partagé est une porte d'affinité (au lieu d'un sémaphore FIFO) |
+| `models.yaml` | écrivain `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL` (`analyst`, `translator`, `council`, `chapter_rule_generator`), juge `translategemma-4b-it.Q4_K_M` (`thinking: false`, sans raisonnement), **nouveau rôle `reviewer`** (relecture de nomenclature), `pricing` des deux variantes, règle de regroupement documentée, `version: 4` |
+| `src/factory/llm/roles.py` | règle de famille **générale** (inclusion : `translategemma` ⊃ `gemma`) — le garde-fou `family_conflicts` (invariant 5) devient effectif, sans table de dérivés à maintenir ; second garde-fou `reviewer` vs `analyst` (auto-relecture de la bible) |
+| `src/factory/llm/affinity.py` | **nouveau** : `ModelAffinityGate` (O2) — plafond de concurrence avec affinité de modèle, **bornée** (`batch`) : l'autre modèle n'attend jamais plus de `batch` requêtes (pas de blocage en tête de file) ; compteur de places hors verrou (une annulation ne fuit pas de place) |
+| `src/factory/llm/gateway.py` | acquisition de la place par modèle (`slot(model)`) quand le limiteur est une porte ; type commun `Limiter` |
+| `src/factory/llm/factory.py`, `orchestration/manager.py`, `temporal/app.py` | le plafond partagé est une porte d'affinité (au lieu d'un sémaphore FIFO) ; la passerelle émet **tous** les conflits de famille |
 | `src/factory/prepass/review.py`, `prepass/pipeline.py` | la relecture de nomenclature passe par le rôle `reviewer` (repli `judge` si absent) |
 | `src/factory/evaluation/contamination.py` | sondes en **deux vagues** : traductions, puis jugements (O1) |
-| `tests/unit/test_affinity.py` | **nouveau** : plafond, affinité, ordre d'un même modèle, annulation |
-| `tests/unit/test_roles.py` | famille dérivée (`translategemma`) : conflit détecté / pas de conflit |
+| `tests/unit/test_affinity.py` | **nouveau** : plafond, affinité, ordre d'un même modèle, annulation, **borne d'équité** |
+| `tests/unit/test_roles.py` | famille dérivée (`translategemma`, `chatglm`) : conflit détecté / pas de conflit ; auto-relecture `reviewer`/`analyst` signalée |
 | `tests/unit/test_review.py` | la relecture utilise bien le rôle `reviewer` |
 | `tests/unit/test_contamination.py` | les appels des sondes sont groupés par modèle |

@@ -7,7 +7,6 @@ configuration de l'application (celle-ci reste portée par `FACTORY_*` et `model
 
 from __future__ import annotations
 
-import asyncio
 import os
 import warnings
 from dataclasses import replace
@@ -16,12 +15,12 @@ from dotenv import load_dotenv
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.config import Settings
-from factory.llm.affinity import ModelAffinityGate
+from factory.llm.affinity import Limiter, ModelAffinityGate
 from factory.llm.artifacts import ArtifactStore
 from factory.llm.batch import BatchClient
 from factory.llm.budget import Budget
 from factory.llm.gateway import LlmGateway
-from factory.llm.roles import ModelsConfig, family_conflict
+from factory.llm.roles import ModelsConfig, family_conflicts
 
 
 def build_gateway(
@@ -30,15 +29,16 @@ def build_gateway(
     session_factory: async_sessionmaker[AsyncSession],
     *,
     run_id: str | None = None,
-    limiter: asyncio.Semaphore | ModelAffinityGate | None = None,
+    limiter: Limiter | None = None,
 ) -> LlmGateway:
     # Plafond de requêtes concurrentes vers le backend (`llm_max_concurrency`,
-    # 0 = illimité) : file d'attente dans la passerelle. Un sémaphore partagé
+    # 0 = illimité) : file d'attente dans la passerelle. Un limiteur partagé
     # peut être injecté (`limiter`) pour borner globalement des passerelles
     # distinctes — nécessaire au worker Temporal, qui construit une passerelle
-    # par activité ; sinon elle est dérivée des réglages (cas CLI).
+    # par activité ; sinon il est dérivé des réglages (cas CLI).
     # La porte d'affinité (O2) sert les requêtes d'un même modèle d'abord :
-    # même plafond, moins de bascules de modèle côté backend local.
+    # même plafond, moins de bascules de modèle côté backend local (borne
+    # d'équité : l'autre modèle n'attend jamais plus de `batch` requêtes).
     if limiter is None and settings.llm_max_concurrency > 0:
         limiter = ModelAffinityGate(settings.llm_max_concurrency)
     # Les variables OPENAI_* (fichier .env, hors dépôt) donnent l'accès dev/test à un
@@ -56,13 +56,13 @@ def build_gateway(
         # versionnée — en dev/test on valide le pipeline de bout en bout, pas la
         # qualité, donc un seul modèle pour tous les rôles est acceptable.
         models = _override_all_roles(models, dev_model)
-    # Avertissement non bloquant (invariant 5) : le juge et le traducteur
-    # partagent la même famille de modèles → biais d'auto-préférence. Sur les
-    # modèles EFFECTIFS (après la surcharge dev/test). Émis une seule fois par
-    # processus (filtre `once`) pour ne pas inonder la sortie.
-    conflict = family_conflict(models)
-    if conflict is not None:
-        warnings.warn(conflict, stacklevel=1)
+    # Avertissements non bloquants : le garde-fou de famille surveille
+    # l'invariant 5 (juge vs traducteur → biais d'auto-préférence) et
+    # l'auto-relecture de la bible (`reviewer` vs `analyst`). Sur les modèles
+    # EFFECTIFS (après la surcharge dev/test). Émis une seule fois par processus
+    # (filtre `once`) pour ne pas inonder la sortie.
+    for conflict in family_conflicts(models):
+        warnings.warn(conflict.message, stacklevel=1)
     gateway = LlmGateway(
         models=models,
         artifacts=ArtifactStore(settings.artifacts_dir),

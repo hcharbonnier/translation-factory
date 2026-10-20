@@ -11,10 +11,20 @@
 #     ne coûtent plus de rechargement.
 # Conséquences de ce regroupement :
 #   - `analyst` = `translator` = `council` = `reviewer` = même poids (l'écrivain) ;
+#     la relecture de la nomenclature relit donc les décisions de l'analyste
+#     (auto-relecture de la bible) : choix assumé (O7), signalé par le garde-fou
+#     `family_conflicts` (`reviewer` vs `analyst`) ;
 #   - `judge` = famille distincte de l'écrivain (jamais un Gemma si l'écrivain en
 #     est un, et inversement) ;
 #   - `extractor` (map de la pré-passe) reste isolé : il ne sert que pendant la
 #     pré-passe, hors fenêtre de traduction.
+#
+# Conséquence d'un changement de modèle (invariant 6) : le `spec` du rôle entre
+# dans les clés d'idempotence → changer `analyst`/`translator` invalide les
+# traductions déjà produites (clé `translation_key(context, analyst_model,
+# translator_model)`) : le corpus déjà traduit est re-traduit, comme dans un
+# build. Le nom de la variante quantifiée fait partie du `spec` : changer de
+# quant plus tard = re-traduction complète.
 #
 # Gestion du raisonnement (modèles hybrides type Qwen3), par rôle :
 #   thinking: true|false                pensée activée / coupée pour les appels
@@ -42,6 +52,10 @@
 #                                       Gemma, l'échelle réellement acceptée par
 #                                       le chat template du backend est à
 #                                       vérifier (gate de mise en prod).
+#                                       L'escalade n'est appliquée qu'au rôle
+#                                       `translator` (fenêtre difficile) : sur
+#                                       les autres rôles l'échelle est inopérante
+#                                       (aucune escalade d'effort n'est demandée).
 #   max_token: <entier > 0>             plafond de tokens de sortie des appels
 #                                       du rôle, envoyé comme `max_tokens` au
 #                                       backend ; absent = aucun plafond dans
@@ -62,13 +76,13 @@
 # fournisseur avant le pilote 100 chapitres (rapport d'audit SOTA, C1.3).
 pricing:
   gemma-4-26b-a4b-it: {input_per_mtok: 0.10, output_per_mtok: 0.30}
-  translategemma-4b-it.Q4_K_M: {input_per_mtok: 0.10, output_per_mtok: 0.30}
+  Index-Translate-9B.Q4_K_M: {input_per_mtok: 0.10, output_per_mtok: 0.30}
   NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL: {input_per_mtok: 0.15, output_per_mtok: 0.60}
   unsloth/qwen3.8-27b: {input_per_mtok: 0.15, output_per_mtok: 0.60}
   index-translate-35b-a3b-preview: {input_per_mtok: 0.20, output_per_mtok: 0.60}
   lfm2.5-24b-a2b: {input_per_mtok: 0.15, output_per_mtok: 0.60}
 
-version: 3
+version: 4
 roles:
   # Extrait le corpus (pré-passe) : phase unique, avant la traduction — son poids
   # n'est jamais chargé en même temps que l'écrivain et le juge.
@@ -83,24 +97,24 @@ roles:
 #    fallback: gemma-4-26b-a4b-it
     thinking: true
     reasoning_effort: mid
-    effort_ladder: [low, mid, xhigh]    # Qwen3 : jamais de « high » (peut être refusé)
+    effort_ladder: [low, mid, xhigh]    # échelle Nemotron : à calibrer sur le backend (gate)
   translator:
     model: NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL   # même poids que l'analyse de scène : cohérence scène ↔ traduction
 #    fallback: lfm2.5-24b-a2b        # jamais un Gemma ici : le juge est Gemma
                                      # (invariant 5 — biais d'auto-préférence)
     thinking: true
     reasoning_effort: mid
-    effort_ladder: [low, mid, xhigh]    # Qwen3 : jamais de « high » (peut être refusé)
+    effort_ladder: [low, mid, xhigh]    # échelle Nemotron : à calibrer sur le backend (gate)
   # Juge QA de la traduction : petit modèle dédié à la traduction, famille
   # distincte de l'écrivain (invariant 5). Volume dominant du pipeline
   # (3–10 passes par fenêtre) → il doit être rapide ; sa qualité se calibre sur
-  # le jeu annoté (POST /api/calibrate) avant d'être adopted.
+  # le jeu annoté (POST /api/calibrate) avant d'être adopté.
   judge:
-    model: translategemma-4b-it.Q4_K_M  # famille gemma ≠ nvidia (écrivain) — invariant 5
+    model: Index-Translate-9B.Q4_K_M  # famille gemma ≠ nvidia (écrivain) — invariant 5
 #    fallback: lfm2.5-24b-a2b
-    thinking: true
-    reasoning_effort: mid
-    effort_ladder: [low, mid, xhigh]    # Qwen3 : jamais de « high » (peut être refusé)
+    thinking: false                    # 4B sans raisonnement (O8) : Gemma n'expose pas
+                                       # l'effort, `enable_thinking` serait ignoré — le
+                                       # `spec` ne doit pas annoncer une pensée inexistante
   # Relecture de la nomenclature (pré-passe) : l'étape qui « mérite le plus gros
   # investissement de QA » (AGENTS.md) — hors du rôle `judge` (petit modèle), sur
   # l'écrivain. Les désaccords sont tranchés par `council`.
@@ -109,13 +123,13 @@ roles:
 #    fallback: gemma-4-26b-a4b-it
     thinking: true
     reasoning_effort: mid
-    effort_ladder: [low, mid, xhigh]    # Qwen3 : jamais de « high » (peut être refusé)
+    effort_ladder: [low, mid, xhigh]    # échelle Nemotron : à calibrer sur le backend (gate)
   council:
     model: NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL
 #    fallback: gemma-4-26b-a4b-it
     thinking: true
     reasoning_effort: xhigh
-    effort_ladder: [low, mid, xhigh]    # Qwen3 : jamais de « high » (peut être refusé)
+    effort_ladder: [low, mid, xhigh]    # échelle Nemotron : à calibrer sur le backend (gate)
   chapter_rule_generator:
     model: NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL          # propose une regex de titres (E8 v1.1, hors
 #    fallback: lfm2.5-24b-a2b           # ingestion — jamais de segmentation par LLM,

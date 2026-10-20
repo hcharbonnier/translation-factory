@@ -17,8 +17,9 @@ Gestion du raisonnement (modèles hybrides type Qwen3), par rôle :
 Contrainte d'invariant (non bloquante) : le rôle `judge` devrait être d'une
 famille de modèles différente du rôle `translator` (biais d'auto-préférence).
 Un conflit ne lève pas d'erreur — la passerelle émet un avertissement CLI
-(`family_conflict`, non bloquant) : un seul modèle pour tous les rôles reste
-acceptable en dev/test.
+(`family_conflicts`, non bloquant) : un seul modèle pour tous les rôles reste
+acceptable en dev/test. Le garde-fou couvre aussi `reviewer` vs `analyst`
+(auto-relecture de la bible par la pré-passe), voir `family_conflicts`.
 """
 
 from __future__ import annotations
@@ -145,12 +146,11 @@ def _next_effort(current: str | None, ladder: tuple[str, ...]) -> str | None:
     return None
 
 
-#: Familles derivatives d'une autre famille : le préfixe alphabétique seul ne
-#: suffirait pas à les départager. `translategemma-4b-it` est un dérivé Gemma —
-#: sans cette table, le garde-fou `family_conflict` verrait deux familles
-#: distinctes (`translategemma` vs `gemma`) et laisserait passer un écrivain
-#: Gemma avec un juge Gemma (biais d'auto-préférence, invariant 5).
-_FAMILY_ALIASES: dict[str, str] = {"translategemma": "gemma"}
+#: Longueur minimale d'une famille pour que la règle « la famille de base est le
+#: suffixe du nom dérivé » s'applique. En dessous, les faux positifs sont
+#: fréquents (« o », famille de « o3-mini », ne doit pas être confondu avec
+#: « code »).
+_MIN_FAMILY_LEN = 3
 
 
 def _model_family(model: str) -> str:
@@ -160,13 +160,98 @@ def _model_family(model: str) -> str:
     alphabétique est pris : `qwen3.6-35b-a3b` et `unsloth/qwen3.8-27b` partagent
     la famille `qwen` — un simple split sur « / » ne les départageait pas
     (invariant 5 : le conflit de famille juge/traducteur passait inaperçu).
-    Les dérivés connus sont ramenés à leur famille de base (`_FAMILY_ALIASES`).
+    Les dérivés d'une famille de base sont départagés par `_same_family`.
     """
     name = model.rsplit("/", 1)[-1].lower()
     match = re.match(r"[a-z]+", name)
-    if match is None:
-        return name
-    return _FAMILY_ALIASES.get(match.group(0), match.group(0))
+    return match.group(0) if match else name
+
+
+def _same_family(first: str, second: str) -> bool:
+    """Deux noms de modèle appartiennent-ils à la même famille ?
+
+    - familles identiques (`qwen` vs `qwen`) ;
+    - famille dérivée : la famille de base apparaît dans le nom dérivé —
+      `translategemma` (de `gemma`), `chatglm` (de `glm`). La règle est
+      l'inclusion, avec une longueur minimale de trois caractères pour écarter
+      les jetons d'une lettre (« o » de « o3-mini », qui serait sinon confondu
+      avec « code »).
+
+    Limite connue : la règle est textuelle — un dérivé qui ne reprend pas le
+    nom de sa famille de base (`mixtral`, `ministral` pour `mistral`) n'est pas
+    détecté. Le prix à payer par ailleurs : un faux positif possible sur les
+    préfixes de nommage (« code » dans « codellama », qui est en réalité un
+    dérivé Llama). Le garde-fou est un avertissement non bloquant : mieux vaut
+    un avertissement superflu qu'un conflit de famille non vu (biais
+    d'auto-préférence, invariant 5).
+    """
+    if first == second:
+        return True
+    short, long = (first, second) if len(first) <= len(second) else (second, first)
+    return len(short) >= _MIN_FAMILY_LEN and short in long
+
+
+@dataclass(frozen=True)
+class FamilyConflict:
+    """Conflit de famille détecté par le garde-fou (invariant 5)."""
+
+    kind: str
+    message: str
+
+
+def family_conflicts(models: ModelsConfig) -> list[FamilyConflict]:
+    """Conflits de famille détectés dans la configuration (garde-fou non bloquant).
+
+    Deux paires sont surveillées, dans l'ordre d'importance :
+
+    1. `judge` vs `translator` — **invariant 5** (biais d'auto-préférence) : le
+       juge de la traduction doit être d'une autre famille que le traducteur ;
+    2. `reviewer` vs `analyst` — la relecture de la nomenclature relit les
+       décisions produites par l'analyste : même famille = auto-relecture de la
+       bible (le modèle juge ses propres propositions).
+
+    Le second garde-fou n'est pas bloquant : le regroupement O7 (un seul
+    « écrivain » pour la scène, la traduction **et** la relecture) est un choix
+    documenté (`docs/rapport-regroupement-modeles.md`) ; l'avertissement rend
+    la limite visible sans contredire ce choix.
+    """
+    conflicts: list[FamilyConflict] = []
+    translator = models.roles.get("translator")
+    judge = models.roles.get("judge")
+    if (
+        translator is not None
+        and judge is not None
+        and _same_family(_model_family(translator.model), _model_family(judge.model))
+    ):
+        conflicts.append(
+            FamilyConflict(
+                kind="judge-translator",
+                message=(
+                    f"juge ({judge.model}) et traducteur ({translator.model}) partagent la même "
+                    "famille de modèles — risque de biais d'auto-préférence (invariant 5)"
+                ),
+            )
+        )
+    analyst = models.roles.get("analyst")
+    reviewer = models.roles.get("reviewer")
+    if (
+        analyst is not None
+        and reviewer is not None
+        and _same_family(_model_family(analyst.model), _model_family(reviewer.model))
+    ):
+        conflicts.append(
+            FamilyConflict(
+                kind="reviewer-analyst",
+                message=(
+                    f"relecteur ({reviewer.model}) et analyste ({analyst.model}) partagent la "
+                    "même famille de modèles — la relecture de la nomenclature relit les "
+                    "décisions produites par le même modèle (auto-relecture de la bible) ; "
+                    "choix documenté dans docs/rapport-regroupement-modeles.md, garde-fou "
+                    "signalé pour que la limite reste visible"
+                ),
+            )
+        )
+    return conflicts
 
 
 def family_conflict(models: ModelsConfig) -> str | None:
@@ -176,17 +261,12 @@ def family_conflict(models: ModelsConfig) -> str | None:
     famille de modèles que le traducteur. Non bloquant — c'est un avertissement
     (CLI), pas une erreur : un seul modèle pour tous les rôles est acceptable en
     dev/test où l'on valide le pipeline, pas la qualité.
+
+    Rétro-compatible : renvoie le **premier** conflit de `family_conflicts`
+    (l'invariant 5 passe en tête).
     """
-    translator = models.roles.get("translator")
-    judge = models.roles.get("judge")
-    if translator is None or judge is None:
-        return None
-    if _model_family(translator.model) == _model_family(judge.model):
-        return (
-            f"juge ({judge.model}) et traducteur ({translator.model}) partagent la même "
-            "famille de modèles — risque de biais d'auto-préférence (invariant 5)"
-        )
-    return None
+    conflicts = family_conflicts(models)
+    return conflicts[0].message if conflicts else None
 
 
 def load_models(path: str | Path) -> ModelsConfig:

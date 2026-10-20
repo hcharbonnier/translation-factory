@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.config import Settings, get_settings
 from factory.db.orm import Chapter, Job, Segment, Translation, utcnow
-from factory.llm.affinity import ModelAffinityGate
+from factory.llm.affinity import Limiter, ModelAffinityGate
 from factory.llm.factory import build_gateway
 from factory.llm.gateway import LlmGateway
 from factory.llm.roles import load_models
@@ -76,7 +76,7 @@ class JobManager:
         # passerelle laisserait chaque job doubler le plafond (parité avec le
         # `llm_limiter` partagé du worker Temporal). Porte d'affinité (O2) :
         # même plafond, les requêtes d'un même modèle se suivent.
-        self._llm_limiter: asyncio.Semaphore | ModelAffinityGate | None = (
+        self._llm_limiter: Limiter | None = (
             ModelAffinityGate(self._settings.llm_max_concurrency)
             if self._settings.llm_max_concurrency > 0
             else None
@@ -87,7 +87,7 @@ class JobManager:
         return self._bus
 
     @property
-    def llm_limiter(self) -> asyncio.Semaphore | ModelAffinityGate | None:
+    def llm_limiter(self) -> Limiter | None:
         """Borne partagée du plafond LLM (None = illimité)."""
         return self._llm_limiter
 
