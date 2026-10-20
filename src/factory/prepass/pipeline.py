@@ -59,7 +59,7 @@ async def run_prepass(
     settings: Settings,
     models: ModelsConfig,
     *,
-    concurrency: int = 4,
+    concurrency: int | None = None,
     checkpoint: Callable[[], Awaitable[None]] | None = None,
     progress: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
 ) -> PrepassResult:
@@ -71,7 +71,13 @@ async def run_prepass(
     une unité par phase simple. Chaque unité terminée est persistée au fil de
     l'eau (commit) : un arrêt puis une reprise rejoue depuis le cache `llm_calls`
     sans re-générer (invariant 6).
+    `concurrency` : parallélisme de phase (unités indépendantes en parallèle :
+    chapitres du map, pliages d'arcs, validations, lots de relecture, désaccords)
+    — défaut `settings.llm_phase_concurrency` ; le plafond global de requêtes en
+    vol reste `FACTORY_LLM_MAX_CONCURRENCY`.
     """
+    if concurrency is None:
+        concurrency = settings.llm_phase_concurrency
 
     async def _tick() -> None:
         if checkpoint is not None:
@@ -156,6 +162,8 @@ async def run_prepass(
         prompt_version=prompt_version,
         model=analyst_model,
         progress=_fold_progress,
+        session_factory=session_factory,
+        concurrency=concurrency,
     )
     await summaries_mod.build_work_summary(
         gateway,
@@ -164,6 +172,8 @@ async def run_prepass(
         prompt_version=prompt_version,
         model=analyst_model,
         progress=_fold_progress,
+        session_factory=session_factory,
+        concurrency=concurrency,
     )
     await session.commit()
 
@@ -180,6 +190,8 @@ async def run_prepass(
         prompt_version=prompt_version,
         model=analyst_model,
         progress=progress,
+        session_factory=session_factory,
+        concurrency=concurrency,
     )
     await _report("réduction", 0, 1, "persistance des entités et faits")
     await reduce_mod.persist_entities(session, work, entities)
@@ -220,6 +232,8 @@ async def run_prepass(
         judge_model=judge_model,
         council_model=council_model,
         progress=progress,
+        session_factory=session_factory,
+        concurrency=concurrency,
     )
     await session.commit()
 

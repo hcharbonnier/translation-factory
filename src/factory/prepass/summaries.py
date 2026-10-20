@@ -15,11 +15,12 @@ import hashlib
 from collections.abc import Awaitable, Callable
 
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.db.orm import Summary
 from factory.languages import get_profile
 from factory.llm.gateway import LlmGateway, idempotency_key
+from factory.llm.parallel import DEFAULT_PHASE_CONCURRENCY, fan_out, unit_limit, unit_session
 from factory.models.ir import Arc, Work
 from factory.models.prepass import SummaryFold
 
@@ -146,6 +147,8 @@ async def _fold(
     model: str,
     key_tag: str,
     progress: FoldProgressFn | None = None,
+    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    concurrency: int = 1,
 ) -> str:
     """Réduction d'une liste de résumés (map-reduce par lots de `CHUNK`).
 
@@ -153,6 +156,10 @@ async def _fold(
     (`root_digest`) — les refs intermédiaires étant synthétiques (`s{i}@1`), un
     pliage multi-niveaux dont la clé n'en dépendrait pas rejouerait un résumé
     périmé après changement d'une entrée (trou invariant 6).
+
+    Les lots d'un même niveau sont indépendants : ils tournent en parallèle
+    (`concurrency`, session DB par lot) ; les niveaux restent séquentiels (un
+    niveau pliage le précédent).
     """
     planned = fold_call_count(len(entries))
     done = 0
@@ -167,30 +174,36 @@ async def _fold(
     current = list(entries)
     step = 0
     while len(current) > CHUNK:
-        folded: list[tuple[str, int, str]] = []
-        for i in range(0, len(current), CHUNK):
-            chunk = current[i : i + CHUNK]
+        indexed_chunks = [
+            (step, i // CHUNK, current[i : i + CHUNK]) for i in range(0, len(current), CHUNK)
+        ]
+
+        async def _one(indexed: tuple[int, int, list[tuple[str, int, str]]]) -> tuple[str, int, str]:
+            step_idx, i, chunk = indexed
             digest = _inputs_digest(chunk)
             key = idempotency_key(
-                "prepass-fold", work.id, f"{key_tag}.s{step}.{i // CHUNK}", digest,
+                "prepass-fold", work.id, f"{key_tag}.s{step_idx}.{i}", digest,
                 prompt_version, model,
             )
-            decision, _call = await gateway.complete(
-                session=session,
-                role="analyst",
-                messages=build_fold_messages(
-                    label, [(r, t) for r, _v, t in chunk], work.source_language, work.target_language
-                ),
-                schema=SummaryFold,
-                idempotency_key=key,
-                prompt_version=prompt_version,
-                temperature=0.0,
-            )
-            # Au fil de l'eau : l'appel (et son cache idempotent) survit à un
-            # arrêt — la reprise rejoue sans re-générer (invariant 6).
-            await session.commit()
-            folded.append((f"{key_tag}.s{step}.{i // CHUNK}", 1, decision.summary))
+            async with unit_session(session_factory, session) as s:
+                decision, _call = await gateway.complete(
+                    session=s,
+                    role="analyst",
+                    messages=build_fold_messages(
+                        label, [(r, t) for r, _v, t in chunk], work.source_language, work.target_language
+                    ),
+                    schema=SummaryFold,
+                    idempotency_key=key,
+                    prompt_version=prompt_version,
+                    temperature=0.0,
+                )
+                # Au fil de l'eau : l'appel (et son cache idempotent) survit à un
+                # arrêt — la reprise rejoue sans re-générer (invariant 6).
+                await s.commit()
             await _tick()
+            return (f"{key_tag}.s{step_idx}.{i}", 1, decision.summary)
+
+        folded = await fan_out(indexed_chunks, _one, limit=unit_limit(session_factory, concurrency))
         current = folded
         step += 1
     key = idempotency_key("prepass-fold", work.id, key_tag, root_digest, prompt_version, model)
@@ -256,31 +269,49 @@ async def build_arc_summaries(
     prompt_version: str,
     model: str,
     progress: FoldProgressFn | None = None,
+    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    concurrency: int = DEFAULT_PHASE_CONCURRENCY,
 ) -> int:
-    """Résumé d'arc par arc (réduction des résumés de chapitre). Retourne le compte."""
+    """Résumé d'arc par arc (réduction des résumés de chapitre). Retourne le compte.
+
+    Les arcs sont indépendants (chacun plie ses propres résumés de chapitre) :
+    ils tournent en parallèle, session DB par arc. Budget de sessions : au plus
+    `concurrency` au total, réparti entre le niveau arc et le niveau lot de
+    pliage (pas d'empilement au-delà).
+    """
     chapters = await _latest_summaries(session, work.id, "chapter")
     by_ref = {ref: (version, text) for ref, version, text in chapters}
-    count = 0
+    active: list[tuple[Arc, list[tuple[str, int, str]]]] = []
     for arc in work.arcs:
         entries = _arc_entries(work, arc, by_ref)
-        if not entries:
-            continue
+        if entries:
+            active.append((arc, entries))
+    limit = unit_limit(session_factory, concurrency)
+    chunk_parallelism = max(1, limit // min(limit, max(1, len(active))))
+
+    async def _one(item: tuple[Arc, list[tuple[str, int, str]]]) -> int:
+        arc, entries = item
         label = f"l'arc {arc.name or arc.index}, chapitres {arc.chapter_start}-{arc.chapter_end}"
-        summary = await _fold(
-            gateway,
-            session,
-            work,
-            label,
-            entries,
-            prompt_version=prompt_version,
-            model=model,
-            key_tag=arc_ref_id(work.id, arc.index),
-            progress=progress,
-        )
-        await store_summary(session, work.id, "arc", arc_ref_id(work.id, arc.index), summary)
-        await session.commit()
-        count += 1
-    return count
+        async with unit_session(session_factory, session) as s:
+            summary = await _fold(
+                gateway,
+                s,
+                work,
+                label,
+                entries,
+                prompt_version=prompt_version,
+                model=model,
+                key_tag=arc_ref_id(work.id, arc.index),
+                progress=progress,
+                session_factory=session_factory if chunk_parallelism > 1 else None,
+                concurrency=chunk_parallelism,
+            )
+            await store_summary(s, work.id, "arc", arc_ref_id(work.id, arc.index), summary)
+            await s.commit()
+        return 1
+
+    counts = await fan_out(active, _one, limit=limit)
+    return sum(counts)
 
 
 async def build_work_summary(
@@ -291,6 +322,8 @@ async def build_work_summary(
     prompt_version: str,
     model: str,
     progress: FoldProgressFn | None = None,
+    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    concurrency: int = DEFAULT_PHASE_CONCURRENCY,
 ) -> str | None:
     """Résumé d'œuvre : réduction des résumés d'arc (ou de chapitre sans arc)."""
     entries = await _latest_summaries(session, work.id, "arc")
@@ -310,6 +343,8 @@ async def build_work_summary(
         model=model,
         key_tag=work_ref_id(work.id),
         progress=progress,
+        session_factory=session_factory,
+        concurrency=concurrency,
     )
     await store_summary(session, work.id, "work", work_ref_id(work.id), summary)
     await session.commit()

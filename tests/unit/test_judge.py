@@ -297,3 +297,48 @@ def test_judge_messages_declare_output_language(target_language: str, expected: 
     )[1]["content"]
     assert "Langue de sortie" in user
     assert expected in user, "libellé du profil cible interpolé"
+
+
+async def test_judge_window_parallel_passes_aggregate_in_pass_order(
+    session: AsyncSession, session_factory, tmp_path: Path
+) -> None:
+    """Passes en parallèle (session dédiée par passe) : agrégation dans l'ordre des passes.
+
+    Le stub répond par le numéro de passe (insensible à l'ordre d'arrivée) :
+    provenance et médiane sont celles du mode séquentiel. Chaque passe commit
+    son journal `llm_calls` sur sa propre session.
+    """
+    import re
+
+    from sqlalchemy import select
+
+    from factory.db.orm import LlmCall
+
+    confidences = {"1": 0.9, "2": 0.8, "3": 0.2}
+
+    def handler(model: str, body: dict) -> str:
+        user = body["messages"][1]["content"]
+        match = re.search(r"\(passe (\d+)/\d+\)", user)
+        assert match is not None, "amorce de passe absente"
+        n = match.group(1)
+        return json.dumps(
+            {"issues": [], "confidence": confidences[n], "notes": f"passe {n}"}
+        )
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    outcome = await judge_mod.judge_window(
+        gateway,
+        session,
+        _context(),
+        {"w1.c0002.p00001": "trad"},
+        judge_prompt="PROMPT",
+        prompt_version="v1",
+        judge_model="m/judge",
+        passes=3,
+        session_factory=session_factory,
+    )
+    assert [p.index for p in outcome.passes] == [0, 1, 2]
+    assert [p.confidence for p in outcome.passes] == [0.9, 0.8, 0.2], "ordre des passes"
+    assert outcome.result.confidence == pytest.approx(0.8), "médiane inchangée"
+    rows = (await session.execute(select(LlmCall))).scalars().all()
+    assert len(rows) == 3, "chaque passe journalisée sur sa session dédiée (commit)"

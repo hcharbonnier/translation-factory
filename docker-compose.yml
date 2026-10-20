@@ -55,6 +55,7 @@ services:
       # Transmis explicitement : sans cette ligne les conteneurs tournent avec le
       # défaut (illimité) et ignorent le réglage du `.env` hôte.
       FACTORY_LLM_MAX_CONCURRENCY: ${FACTORY_LLM_MAX_CONCURRENCY:-0}
+      FACTORY_LLM_PHASE_CONCURRENCY: ${FACTORY_LLM_PHASE_CONCURRENCY:-4}
       FACTORY_LLM_MAX_ATTEMPTS: ${FACTORY_LLM_MAX_ATTEMPTS:-2}
       FACTORY_BUDGET_USD: ${FACTORY_BUDGET_USD:-100}
       FACTORY_BATCH: ${FACTORY_BATCH:-0}
@@ -78,6 +79,7 @@ services:
       # Transmis explicitement : sans cette ligne les conteneurs tournent avec le
       # défaut (illimité) et ignorent le réglage du `.env` hôte.
       FACTORY_LLM_MAX_CONCURRENCY: ${FACTORY_LLM_MAX_CONCURRENCY:-0}
+      FACTORY_LLM_PHASE_CONCURRENCY: ${FACTORY_LLM_PHASE_CONCURRENCY:-4}
       FACTORY_LLM_MAX_ATTEMPTS: ${FACTORY_LLM_MAX_ATTEMPTS:-2}
       FACTORY_BUDGET_USD: ${FACTORY_BUDGET_USD:-100}
       FACTORY_BATCH: ${FACTORY_BATCH:-0}
@@ -100,6 +102,7 @@ services:
       # Transmis explicitement : sans cette ligne les conteneurs tournent avec le
       # défaut (illimité) et ignorent le réglage du `.env` hôte.
       FACTORY_LLM_MAX_CONCURRENCY: ${FACTORY_LLM_MAX_CONCURRENCY:-0}
+      FACTORY_LLM_PHASE_CONCURRENCY: ${FACTORY_LLM_PHASE_CONCURRENCY:-4}
       FACTORY_LLM_MAX_ATTEMPTS: ${FACTORY_LLM_MAX_ATTEMPTS:-2}
       FACTORY_BUDGET_USD: ${FACTORY_BUDGET_USD:-100}
       FACTORY_BATCH: ${FACTORY_BATCH:-0}

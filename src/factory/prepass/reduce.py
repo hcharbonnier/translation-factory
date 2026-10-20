@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy import delete, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.db.orm import (
     AddressRule,
@@ -37,6 +37,7 @@ from factory.db.orm import (
     TermDecision,
 )
 from factory.llm.gateway import LlmGateway, idempotency_key
+from factory.llm.parallel import DEFAULT_PHASE_CONCURRENCY, fan_out, unit_limit, unit_session
 from factory.models.bible import EntityType
 from factory.models.ir import Work
 from factory.models.prepass import AliasResolution, ChapterExtraction, TypeResolution
@@ -230,6 +231,8 @@ async def resolve_variants(
     prompt_version: str,
     model: str,
     progress: ReduceProgressFn | None = None,
+    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    concurrency: int = DEFAULT_PHASE_CONCURRENCY,
 ) -> VariantVerdicts:
     """Fusion par contenance validée par LLM (rôle `analyst`).
 
@@ -246,21 +249,36 @@ async def resolve_variants(
     if len(candidates) > _MAX_VARIANT_VALIDATIONS:
         candidates = candidates[:_MAX_VARIANT_VALIDATIONS]
     await _reduce_report(progress, 0, len(candidates), "validation des variantes")
-    for done, (short, long) in enumerate(candidates, start=1):
+    done = 0
+
+    async def _one(indexed: tuple[int, tuple[str, str]]) -> tuple[str, str, bool]:
+        nonlocal done
+        _rank, (short, long) = indexed
         key = idempotency_key("reduce-alias", work.id, f"{short}->{long}", prompt_version, model)
-        decision, _call = await gateway.complete(
-            session=session,
-            role="analyst",
-            messages=_alias_messages(groups, short, long),
-            schema=AliasResolution,
-            idempotency_key=key,
-            prompt_version=prompt_version,
-            temperature=0.0,
-        )
-        # Au fil de l'eau : la validation (et son cache) survit à un arrêt.
-        await session.commit()
+        async with unit_session(session_factory, session) as s:
+            decision, _call = await gateway.complete(
+                session=s,
+                role="analyst",
+                messages=_alias_messages(groups, short, long),
+                schema=AliasResolution,
+                idempotency_key=key,
+                prompt_version=prompt_version,
+                temperature=0.0,
+            )
+            # Au fil de l'eau : la validation (et son cache) survit à un arrêt.
+            await s.commit()
+        done += 1
         await _reduce_report(progress, done, len(candidates), f"variante {short} ⊂ {long}")
-        if decision.same_entity:
+        return short, long, decision.same_entity
+
+    # Paires indépendantes (clé par paire) : validation en parallèle, verdicts
+    # collectés dans l'ordre de fréquence — la **première** candidate confirmée
+    # l'emporte, jamais la première revenue du réseau.
+    resolved_pairs = await fan_out(
+        list(enumerate(candidates)), _one, limit=unit_limit(session_factory, concurrency)
+    )
+    for short, long, same_entity in resolved_pairs:
+        if same_entity:
             if short not in verdicts.merges:
                 verdicts.merges[short] = long
         else:
@@ -312,6 +330,8 @@ async def resolve_entities(
     prompt_version: str,
     model: str,
     progress: ReduceProgressFn | None = None,
+    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    concurrency: int = DEFAULT_PHASE_CONCURRENCY,
 ) -> list[ResolvedEntity]:
     mentions = _collect_mentions(extractions)
     groups = group_by_form(mentions)
@@ -323,27 +343,47 @@ async def resolve_entities(
         prompt_version=prompt_version,
         model=model,
         progress=progress,
+        session_factory=session_factory,
+        concurrency=concurrency,
     )
     groups = merge_groups(groups, verdicts.merges, verdicts.rejected)
-    ambiguous = sum(1 for group in groups.values() if len({m.type for m in group}) > 1)
-    await _reduce_report(progress, 0, ambiguous, "validation des types")
+    ambiguous_groups = [
+        (_key, group) for _key, group in groups.items() if len({m.type for m in group}) > 1
+    ]
+    await _reduce_report(progress, 0, len(ambiguous_groups), "validation des types")
     type_done = 0
+
+    async def _one(item: tuple[str, list[_Mention]]) -> tuple[str, bool, EntityType]:
+        nonlocal type_done
+        _key, group = item
+        # Conflit de type dans un groupe compact : la fusion orthographique n'est
+        # validée par règle QUE sans conflit ; sinon le LLM tranche (même entité ?
+        # et lequel des types) — jamais d'écrasement silencieux (invariant 2).
+        canonical = _canonical_surface(group)
+        async with unit_session(session_factory, session) as s:
+            same_entity, etype = await _validate_type(
+                gateway, s, work, canonical, group, prompt_version, model
+            )
+            await s.commit()
+        type_done += 1
+        await _reduce_report(progress, type_done, len(ambiguous_groups), f"type : {canonical}")
+        return _key, same_entity, etype
+
+    # Groupes indépendants : validations en parallèle, puis résolution dans
+    # l'ordre des groupes (jamais à l'arrivée).
+    verdicts_by_key = {
+        key: (same_entity, etype)
+        for key, same_entity, etype in await fan_out(
+            ambiguous_groups, _one, limit=unit_limit(session_factory, concurrency)
+        )
+    }
     resolved: list[ResolvedEntity] = []
     for _key, group in groups.items():
         types = {m.type for m in group}
         if len(types) == 1:
             resolved.append(_resolved_from_group(group, next(iter(types))))
             continue
-        # Conflit de type dans un groupe compact : la fusion orthographique n'est
-        # validée par règle QUE sans conflit ; sinon le LLM tranche (même entité ?
-        # et lequel des types) — jamais d'écrasement silencieux (invariant 2).
-        canonical = _canonical_surface(group)
-        same_entity, etype = await _validate_type(
-            gateway, session, work, canonical, group, prompt_version, model
-        )
-        await session.commit()
-        type_done += 1
-        await _reduce_report(progress, type_done, ambiguous, f"type : {canonical}")
+        same_entity, etype = verdicts_by_key[_key]
         if same_entity:
             resolved.append(_resolved_from_group(group, etype))
         else:

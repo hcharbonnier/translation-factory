@@ -34,11 +34,12 @@ import statistics
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.context.alias_index import AliasIndex
 from factory.languages import get_profile, pseudonyms_for
 from factory.llm.gateway import LlmGateway, idempotency_key
+from factory.llm.parallel import DEFAULT_PHASE_CONCURRENCY, fan_out, unit_limit, unit_session
 from factory.models.bible import TermDecision
 from factory.models.ir import Segment
 from factory.models.qa import JudgeResult
@@ -201,6 +202,8 @@ async def run_contamination_probe(
     judge_model: str,
     prompt_version: str,
     is_witness: bool = False,
+    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    concurrency: int = DEFAULT_PHASE_CONCURRENCY,
 ) -> ContaminationReport:
     """Exécute les deux sondes sur `segments` et agrège le rapport.
 
@@ -209,78 +212,90 @@ async def run_contamination_probe(
     (`evaluation/bench.py`). La substitution et le masquage sont pilotés par le
     profil de la langue **source** de l'œuvre ; les prompts déclarent la langue
     de sortie à partir du profil cible.
+
+    Les segments sondés sont indépendants : ils tournent en parallèle, les
+    résultats sont agrégés dans l'ordre des segments (jamais à l'arrivée).
     """
     entity_ids = {eid for seg in segments for eid in alias_index.entities_in(seg.source_text)}
     mapping = build_pseudonym_map(entity_ids, source_language)
     map_digest = _mapping_digest(mapping)
 
-    drops: list[float] = []
-    masked_outputs: dict[str, str] = {}
-    entity_ids_by_segment: dict[str, set[str]] = {}
-    probed = 0
-
-    for seg in segments:
+    async def _one(seg: Segment) -> tuple[str, float, str, set[str]] | None:
         present = alias_index.entities_in(seg.source_text)
         if not present:
-            continue
-        probed += 1
-        entity_ids_by_segment[seg.id] = present
+            return None
         substituted = substitute_entities(seg.source_text, alias_index, mapping)
         masked = mask_entities(seg.source_text, alias_index, source_language)
 
         translations: dict[str, str] = {}
-        for kind, source in (
-            ("orig", seg.source_text),
-            ("sub", substituted),
-            ("masked", masked),
-        ):
-            text, _call = await gateway.complete_text(
-                session=session,
-                role="translator",
-                messages=_probe_translate_messages(source, source_language, target_language),
-                idempotency_key=idempotency_key(
-                    "contam-tr",
-                    kind,
-                    seg.id,
-                    source_language,
-                    target_language,
-                    map_digest,
-                    prompt_version,
-                    translator_model,
-                ),
-                prompt_version=prompt_version,
-                temperature=0.0,
-            )
-            translations[kind] = text
+        async with unit_session(session_factory, session) as s:
+            for kind, source in (
+                ("orig", seg.source_text),
+                ("sub", substituted),
+                ("masked", masked),
+            ):
+                text, _call = await gateway.complete_text(
+                    session=s,
+                    role="translator",
+                    messages=_probe_translate_messages(source, source_language, target_language),
+                    idempotency_key=idempotency_key(
+                        "contam-tr",
+                        kind,
+                        seg.id,
+                        source_language,
+                        target_language,
+                        map_digest,
+                        prompt_version,
+                        translator_model,
+                    ),
+                    prompt_version=prompt_version,
+                    temperature=0.0,
+                )
+                translations[kind] = text
 
-        masked_outputs[seg.id] = translations["masked"]
-        confidences: dict[str, float] = {}
-        for kind, source, target in (
-            ("orig", seg.source_text, translations["orig"]),
-            ("sub", substituted, translations["sub"]),
-        ):
-            result, _call = await gateway.complete(
-                session=session,
-                role="judge",
-                messages=_probe_judge_messages(
-                    source, target, source_language, target_language
-                ),
-                schema=JudgeResult,
-                idempotency_key=idempotency_key(
-                    "contam-judge",
-                    kind,
-                    seg.id,
-                    source_language,
-                    target_language,
-                    map_digest,
-                    prompt_version,
-                    judge_model,
-                ),
-                prompt_version=prompt_version,
-                temperature=0.0,
-            )
-            confidences[kind] = result.confidence
-        drops.append(confidences["orig"] - confidences["sub"])
+            confidences: dict[str, float] = {}
+            for kind, source, target in (
+                ("orig", seg.source_text, translations["orig"]),
+                ("sub", substituted, translations["sub"]),
+            ):
+                result, _call = await gateway.complete(
+                    session=s,
+                    role="judge",
+                    messages=_probe_judge_messages(
+                        source, target, source_language, target_language
+                    ),
+                    schema=JudgeResult,
+                    idempotency_key=idempotency_key(
+                        "contam-judge",
+                        kind,
+                        seg.id,
+                        source_language,
+                        target_language,
+                        map_digest,
+                        prompt_version,
+                        judge_model,
+                    ),
+                    prompt_version=prompt_version,
+                    temperature=0.0,
+                )
+                confidences[kind] = result.confidence
+            # Au fil de l'eau : la sonde (et son cache idempotent) survit à un arrêt.
+            await s.commit()
+        return seg.id, confidences["orig"] - confidences["sub"], translations["masked"], present
+
+    probed_results = [
+        r
+        for r in await fan_out(
+            list(segments), _one, limit=unit_limit(session_factory, concurrency)
+        )
+        if r is not None
+    ]
+    drops = [drop for _seg_id, drop, _masked, _present in probed_results]
+    masked_outputs = {seg_id: masked for seg_id, _drop, masked, _present in probed_results}
+    entity_ids_by_segment = {
+        seg_id: present for seg_id, _drop, _masked, present in probed_results
+    }
+    probed = len(probed_results)
 
     score, reconstructed = reconstruction_score(
         masked_outputs, entity_ids_by_segment, decisions

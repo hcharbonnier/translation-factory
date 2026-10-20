@@ -15,11 +15,12 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.db.orm import TermDecision
 from factory.languages import get_profile
 from factory.llm.gateway import LlmGateway, idempotency_key
+from factory.llm.parallel import DEFAULT_PHASE_CONCURRENCY, fan_out, unit_limit, unit_session
 from factory.models.ir import Work
 from factory.models.prepass import CouncilDecision, ReviewResult, ReviewVerdict
 from factory.prepass.nomenclature import NomenclatureDecision
@@ -138,29 +139,38 @@ async def review_decisions(
     judge_model: str,
     council_model: str,
     progress: ReviewProgressFn | None = None,
+    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    concurrency: int = DEFAULT_PHASE_CONCURRENCY,
 ) -> ReviewOutcome:
     top = decisions[:TOP_N]
     collisions = detect_collisions(work.id, top)
 
     result = await _judge(
-        gateway, session, work, top, collisions, prompt_version, judge_model, progress=progress
+        gateway, session, work, top, collisions, prompt_version, judge_model,
+        progress=progress, session_factory=session_factory, concurrency=concurrency,
     )
 
     disagreements = [v for v in result.verdicts if not v.agree and v.proposed_target_form]
     await _review_report(progress, 0, len(disagreements), "arbitrage des désaccords")
-    corrections: list[Correction] = []
-    for done, verdict in enumerate(disagreements, start=1):
-        final = await _council(gateway, session, work, verdict, prompt_version, council_model)
-        await session.commit()
-        corrections.append(
-            Correction(
-                entity_id=verdict.entity_id,
-                target_form=final.target_form,
-                justification=final.justification or verdict.reason or "tranché par le conseil",
-                auteur="council",
-            )
-        )
+    done = 0
+
+    async def _one(verdict: ReviewVerdict) -> Correction:
+        nonlocal done
+        async with unit_session(session_factory, session) as s:
+            final = await _council(gateway, s, work, verdict, prompt_version, council_model)
+            await s.commit()
+        done += 1
         await _review_report(progress, done, len(disagreements), f"désaccord : {verdict.entity_id}")
+        return Correction(
+            entity_id=verdict.entity_id,
+            target_form=final.target_form,
+            justification=final.justification or verdict.reason or "tranché par le conseil",
+            auteur="council",
+        )
+
+    # Désaccords indépendants : arbitrage en parallèle, corrections rendues
+    # dans l'ordre des verdicts (jamais à l'arrivée).
+    corrections = await fan_out(disagreements, _one, limit=unit_limit(session_factory, concurrency))
 
     await _review_report(progress, 0, 1, "persistance des corrections")
     await persist_corrections(session, work, corrections)
@@ -193,6 +203,8 @@ async def _judge(
     prompt_version: str,
     model: str,
     progress: ReviewProgressFn | None = None,
+    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    concurrency: int = DEFAULT_PHASE_CONCURRENCY,
 ) -> ReviewResult:
     """Relecture par lots de `JUDGE_CHUNK` décisions (sortie bornée).
 
@@ -200,12 +212,16 @@ async def _judge(
     sortie du juge (verdicts + raisonnement) se comptait en dizaines de milliers
     de tokens et les deux tentatives tombaient en timeout. Chaque lot porte sa
     clé d'idempotence : la reprise ne re-joue que les lots non aboutis
-    (invariant 6).
+    (invariant 6). Les lots sont indépendants : ils tournent en parallèle, les
+    verdicts sont agrégés dans l'ordre des lots (jamais à l'arrivée).
     """
     chunks = [decisions[i : i + JUDGE_CHUNK] for i in range(0, len(decisions), JUDGE_CHUNK)]
     await _review_report(progress, 0, len(chunks), "relecture des décisions")
-    verdicts: list[ReviewVerdict] = []
-    for done, chunk in enumerate(chunks, start=1):
+    done = 0
+
+    async def _one(indexed: tuple[int, list[NomenclatureDecision]]) -> list[ReviewVerdict]:
+        nonlocal done
+        lot, chunk = indexed
         payload = _decisions_payload(work.id, chunk)
         user = (
             f"Collisions détectées : {json.dumps([c.target_form for c in collisions], ensure_ascii=False)}\n"
@@ -214,30 +230,39 @@ async def _judge(
         key = idempotency_key(
             "review-judge",
             work.id,
-            f"b{done - 1}.{_decisions_digest(work.id, chunk)}",
+            f"b{lot}.{_decisions_digest(work.id, chunk)}",
             prompt_version,
             model,
         )
-        result, _call = await gateway.complete(
-            session=session,
-            role="judge",
-            messages=[
-                {
-                    "role": "system",
-                    "content": _judge_system_prompt(work.source_language, work.target_language),
-                },
-                {"role": "user", "content": user},
-            ],
-            schema=ReviewResult,
-            idempotency_key=key,
-            prompt_version=prompt_version,
-            temperature=0.0,
-        )
-        await session.commit()
-        verdicts.extend(result.verdicts)
+        async with unit_session(session_factory, session) as s:
+            result, _call = await gateway.complete(
+                session=s,
+                role="judge",
+                messages=[
+                    {
+                        "role": "system",
+                        "content": _judge_system_prompt(work.source_language, work.target_language),
+                    },
+                    {"role": "user", "content": user},
+                ],
+                schema=ReviewResult,
+                idempotency_key=key,
+                prompt_version=prompt_version,
+                temperature=0.0,
+            )
+            await s.commit()
+        done += 1
         await _review_report(
-            progress, done, len(chunks), f"lot {done}/{len(chunks)} — {len(chunk)} décision(s)"
+            progress, done, len(chunks), f"lot {lot + 1}/{len(chunks)} — {len(chunk)} décision(s)"
         )
+        return result.verdicts
+
+    grouped = await fan_out(
+        list(enumerate(chunks)), _one, limit=unit_limit(session_factory, concurrency)
+    )
+    verdicts: list[ReviewVerdict] = []
+    for chunk_verdicts in grouped:
+        verdicts.extend(chunk_verdicts)
     return ReviewResult(verdicts=verdicts)
 
 

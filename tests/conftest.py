@@ -40,6 +40,12 @@ async def engine(tmp_path):
 
 
 @pytest_asyncio.fixture
+async def session_factory(engine):
+    """Fabrique de sessions du même engine que `session` (unités LLM parallèles)."""
+    return async_sessionmaker(engine, expire_on_commit=False)
+
+
+@pytest_asyncio.fixture
 async def session(engine) -> AsyncSession:
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory() as session:

@@ -46,6 +46,7 @@ async def seam_activity(work_id: str, chapter_indices: list[int]) -> list[Chapte
             result = await translate_chapter(
                 session, work_id, ci,
                 gateway=gateway, settings=deps.settings, models=deps.models,
+                session_factory=deps.sessions,
             )
             results.append(result)
     return results

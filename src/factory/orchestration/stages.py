@@ -178,7 +178,9 @@ async def run_prepass_stage(ctx: StageContext) -> dict[str, Any]:
             gateway,
             settings,
             models,
-            concurrency=int(ctx.params.get("concurrency", 4)),
+            concurrency=(
+                int(ctx.params["concurrency"]) if ctx.params.get("concurrency") else None
+            ),
             checkpoint=ctx.checkpoint,
             progress=ctx.progress,
         )

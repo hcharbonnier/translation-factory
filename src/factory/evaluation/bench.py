@@ -344,6 +344,8 @@ async def run_bench(
             judge_model=models.get("judge").spec,
             prompt_version=settings.prompts_version,
             is_witness=is_witness,
+            session_factory=session_factory,
+            concurrency=settings.llm_phase_concurrency,
         )
         probe_calls, _probe_in, _probe_out, probe_total = await _llm_stats(
             session, gateway.run_id or ""

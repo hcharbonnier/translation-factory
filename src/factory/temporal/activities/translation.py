@@ -50,6 +50,7 @@ async def translate_chapter_activity(work_id: str, chapter_index: int) -> Chapte
         return await translate_chapter(
             session, work_id, chapter_index,
             gateway=gateway, settings=deps.settings, models=deps.models,
+            session_factory=deps.sessions,
         )
 
 

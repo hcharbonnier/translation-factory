@@ -332,6 +332,37 @@ async def test_multi_candidate_merges_keep_first_ranked(
     assert verdicts.merges["ab"] == "abcd", "la candidate la mieux classée l'emporte"
 
 
+async def test_multi_candidate_merges_keep_first_ranked_parallel(
+    session: AsyncSession, session_factory, tmp_path: Path
+) -> None:
+    """Idem en parallèle (session par validation) : le rang de fréquence décide,
+    jamais l'ordre d'arrivée des réponses."""
+
+    def handler(model: str, body: dict) -> str:
+        return '{"same_entity": true}'
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    work = Work(id="w1", title="T")
+    await persist.save_work(session, work)
+    await session.commit()
+    extractions = {
+        1: _ext([_char("abcd")]),
+        2: _ext([_char("abcd")]),
+        3: _ext([_char("ab")]),
+        4: _ext([_char("xabcd")]),
+    }
+    verdicts = await reduce_mod.resolve_variants(
+        gateway,
+        session,
+        work,
+        reduce_mod.group_by_form(reduce_mod._collect_mentions(extractions)),
+        prompt_version="v1",
+        model="m",
+        session_factory=session_factory,
+    )
+    assert verdicts.merges["ab"] == "abcd", "la candidate la mieux classée l'emporte"
+
+
 async def test_compact_type_conflict_split_when_not_same_entity(
     session: AsyncSession, tmp_path: Path
 ) -> None:

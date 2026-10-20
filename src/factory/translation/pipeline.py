@@ -29,6 +29,7 @@ from factory.db import persist
 from factory.db.orm import QaResult, Segment, SegmentTerm, Translation
 from factory.languages import get_profile
 from factory.llm.gateway import LlmGateway
+from factory.llm.parallel import fan_out
 from factory.llm.roles import ModelsConfig, RoleConfig, escalate_effort
 from factory.models.bible import Bible, TermDecision
 from factory.models.ir import Arc, Chapter, Work
@@ -42,6 +43,11 @@ from factory.translation import scene as scene_mod
 from factory.translation import translator as translator_mod
 
 FINAL_STATUSES = ("accepted", "flagged")
+
+#: Couture (M4) : chapitres re-traduits en tête de chaque arc non initial avec
+#: les vraies traductions de l'arc précédent — aligné sur `BookWorkflow`
+#: (`seam_chapters`).
+SEAM_CHAPTERS = 2
 
 
 def _politeness_rules_block(target_language: str) -> str:
@@ -137,6 +143,28 @@ def _arc_for(work: Work, chapter_index: int) -> Arc | None:
         if arc.chapter_start <= chapter_index <= arc.chapter_end:
             return arc
     return None
+
+
+def _arc_groups(work: Work, chapters: list[Chapter]) -> list[list[Chapter]]:
+    """Groupes de chapitres par arc : séquentiels à l'intérieur, parallèles entre.
+
+    Contrainte de continuité (invariant 3) : le chapitre N dépend des
+    traductions de N-1 — la chaîne reste séquentielle PAR ARC. Entre arcs,
+    l'indépendance est celle de l'invariant 8 (chacun part de ses résumés de
+    pré-passe) : les chapitres de couture retombent sur la source quand l'arc
+    précédent n'est pas fini, puis la couture M4 les re-traduit — le
+    comportement de `BookWorkflow`.
+    """
+    groups: dict[str, list[Chapter]] = {}
+    order: list[str] = []
+    for chapter in chapters:
+        arc = _arc_for(work, chapter.index)
+        key = f"a{arc.index:02d}" if arc is not None else "-"
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(chapter)
+    return [groups[key] for key in order]
 
 
 def _arc_summary(bible: Bible, work: Work, chapter_index: int) -> str | None:
@@ -359,6 +387,7 @@ async def _translate_chapter(
     translate_prompt: str,
     judge_prompt: str,
     repair_prompt: str,
+    session_factory: async_sessionmaker[AsyncSession] | None = None,
 ) -> ChapterResult:
     window = Window(
         work_id=work.id,
@@ -394,6 +423,10 @@ async def _translate_chapter(
     # M4 : persiste les dépendances segment↔entité (invariant 6 : invalidation).
     decisions_map: dict[str, TermDecision] = {d.entity_id: d for d in bible.decisions}
     await _persist_segment_terms(session, list(window.segments), alias_index, decisions_map)
+    # Commit aux frontières d'étape : aucune transaction d'écriture ne reste
+    # ouverte pendant les appels LLM ni pendant les fan-out parallèles (passes du
+    # juge, sessions dédiées) — sinon verrou SQLite partagé = deadlock.
+    await session.commit()
 
     result = ChapterResult(
         chapter_index=chapter.index, segment_count=len(window.segments), context_hash=context.context_hash
@@ -408,6 +441,7 @@ async def _translate_chapter(
         scene_prompt=scene_prompt, prompt_version=prompt_version, analyst_model=analyst_model,
         bible_version=bible.version,
     )
+    await session.commit()
 
     # C2.2 : `scene.risk_segments` arrive après l'assemblage — ses risques ne
     # peuvent escalader que la réparation (le spec effectif entre dans
@@ -425,6 +459,7 @@ async def _translate_chapter(
         reasoning_effort=translator_effort, target_language=work.target_language,
         bible_version=bible.version,
     )
+    await session.commit()
 
     # 3. QA déterministe + juge multi-pass, boucle de réparation (max
     # `MAX_REPAIR_ATTEMPTS` rondes de réparation).
@@ -453,6 +488,8 @@ async def _translate_chapter(
             judge_prompt=judge_prompt, prompt_version=prompt_version, judge_model=judge_model,
             passes=judge_passes, target_language=work.target_language,
             bible_version=bible.version,
+            session_factory=session_factory,
+            concurrency=settings.llm_phase_concurrency,
         )
         judge_result = judge_outcome.result
         decision = routing.route(checks, judge_result)
@@ -496,6 +533,9 @@ async def _translate_chapter(
             **translations,
             **{seg_id: rec.texte for seg_id, rec in repaired_rows.items()},
         }
+        # Frontière d'étape : libère les écritures avant la ronde de QA suivante
+        # (les passes du juge tournent sur leurs propres sessions).
+        await session.commit()
 
     # 4. Finalisation : statut accepté / flaggé, persistance des traductions + QA.
     # Invariant 9 : chaque ligne porte le spec qui l'a réellement produite — les
@@ -505,6 +545,17 @@ async def _translate_chapter(
     # (modèle de réparation, tentative de la ronde).
     final_status = "accepted" if decision == RoutingDecision.ACCEPTED else "flagged"
     final_score = routing.score(judge_result)
+    # Une seule ligne finale par segment (invariant 9) : les traductions d'un
+    # contexte précédent (couture M4, invalidation, reprise) sont conservées
+    # mais ne sont plus finales.
+    await session.execute(
+        update(Translation)
+        .where(
+            Translation.segment_id.in_(window.segment_ids),
+            Translation.status.in_(FINAL_STATUSES),
+        )
+        .values(status="superseded")
+    )
     final_row_id = 0
     for seg_id in window.segment_ids:
         record = repaired_rows.get(seg_id)
@@ -591,28 +642,80 @@ async def run_translation(
     judge_model = models.get("judge").spec
 
     chapters = sorted(work.chapters, key=lambda c: c.index)
+    groups = _arc_groups(work, chapters)
     result = TranslationResult(work_id=work.id)
-    for done, chapter in enumerate(chapters, start=1):
-        if checkpoint is not None:
-            await checkpoint()
-        chapter_result = await _translate_chapter(
-            session, work, bible, alias_index, chapter,
-            gateway=gateway, settings=settings, prompt_version=prompt_version,
-            analyst_model=analyst_model, translator_cfg=translator_cfg, judge_model=judge_model,
-            scene_prompt=scene_prompt, translate_prompt=translate_prompt,
-            judge_prompt=judge_prompt, repair_prompt=repair_prompt,
-        )
-        result.chapters.append(chapter_result)
-        await session.commit()
-        if progress is not None:
-            await progress(
-                {
-                    "phase": "traduction",
-                    "current": done,
-                    "total": len(chapters),
-                    "message": f"chapitre {chapter.index}",
-                }
-            )
+    by_index: dict[int, ChapterResult] = {}
+    done = 0
+
+    async def _one(group: list[Chapter]) -> list[ChapterResult]:
+        nonlocal done
+        group_results: list[ChapterResult] = []
+        async with session_factory() as session:
+            for chapter in group:
+                if checkpoint is not None:
+                    await checkpoint()
+                chapter_result = await _translate_chapter(
+                    session, work, bible, alias_index, chapter,
+                    gateway=gateway, settings=settings, prompt_version=prompt_version,
+                    analyst_model=analyst_model, translator_cfg=translator_cfg, judge_model=judge_model,
+                    scene_prompt=scene_prompt, translate_prompt=translate_prompt,
+                    judge_prompt=judge_prompt, repair_prompt=repair_prompt,
+                    session_factory=session_factory,
+                )
+                await session.commit()
+                done += 1
+                if progress is not None:
+                    await progress(
+                        {
+                            "phase": "traduction",
+                            "current": done,
+                            "total": len(chapters),
+                            "message": f"chapitre {chapter.index}",
+                        }
+                    )
+                group_results.append(chapter_result)
+        return group_results
+
+    # Arcs en parallèle (invariant 8, comme `BookWorkflow`) : la continuité
+    # N-1 → N reste séquentielle à l'intérieur d'un arc ; les chapitres de
+    # couture retombent sur la source si l'arc précédent n'est pas fini, puis
+    # sont re-traduits par la couture M4 ci-dessous.
+    for group_results in await fan_out(groups, _one, limit=max(1, settings.arc_concurrency)):
+        for chapter_result in group_results:
+            by_index[chapter_result.chapter_index] = chapter_result
+
+    # M4 : couture entre arcs adjacents — les `SEAM_CHAPTERS` premiers chapitres
+    # de chaque arc non initial sont re-traduits avec les vraies traductions de
+    # l'arc précédent (aligné sur `BookWorkflow.seam_chapters`). Idempotent : un
+    # chapitre déjà finalisé avec ce `context_hash` est sauté (zéro appel LLM).
+    seam_list = [chapter for group in groups[1:] for chapter in group[:SEAM_CHAPTERS]]
+    if seam_list:
+        for seam_done, chapter in enumerate(seam_list, start=1):
+            if checkpoint is not None:
+                await checkpoint()
+            async with session_factory() as session:
+                chapter_result = await _translate_chapter(
+                    session, work, bible, alias_index, chapter,
+                    gateway=gateway, settings=settings, prompt_version=prompt_version,
+                    analyst_model=analyst_model, translator_cfg=translator_cfg, judge_model=judge_model,
+                    scene_prompt=scene_prompt, translate_prompt=translate_prompt,
+                    judge_prompt=judge_prompt, repair_prompt=repair_prompt,
+                    session_factory=session_factory,
+                )
+                await session.commit()
+            if not chapter_result.skipped:
+                by_index[chapter_result.chapter_index] = chapter_result
+            if progress is not None:
+                await progress(
+                    {
+                        "phase": "couture",
+                        "current": seam_done,
+                        "total": len(seam_list),
+                        "message": f"chapitre {chapter.index}",
+                    }
+                )
+
+    result.chapters.extend(by_index[index] for index in sorted(by_index))
     return result
 
 
@@ -656,104 +759,117 @@ async def retranslate_segments(
     targets = set(segment_ids)
     chapters = sorted(work.chapters, key=lambda c: c.index)
     target_chapters = [c for c in chapters if any(s.id in targets for s in c.segments)]
+    # Continuité N-1 → N : deux chapitres cibles adjacents ne peuvent pas être
+    # réparés en parallèle (le second lit les traductions du premier, invariant 3).
+    # Vagues de chaînes disjointes : une vague ne contient jamais deux chapitres
+    # consécutifs, les chaînes parallèles sont indépendantes.
+    waves: list[list[Chapter]] = []
+    wave_of: dict[int, int] = {}
+    for chapter in target_chapters:
+        wave = wave_of.get(chapter.index - 1, -1) + 1
+        if wave == len(waves):
+            waves.append([])
+        waves[wave].append(chapter)
+        wave_of[chapter.index] = wave
     done: dict[str, str] = {}
     completed_chapters = 0
-    for chapter in chapters:
+
+    async def _one(chapter: Chapter) -> None:
+        nonlocal completed_chapters
         chapter_targets = sorted(s.id for s in chapter.segments if s.id in targets)
-        if not chapter_targets:
-            continue
         if checkpoint is not None:
             await checkpoint()
-        window = Window(work_id=work.id, chapter_index=chapter.index, segments=tuple(chapter.segments))
-        arc = _arc_for(work, chapter.index)
-        arc_sum = _arc_summary(bible, work, chapter.index)
-        prev_ref, prev_version, prev_text = await _prev_summary(bible, work.id, chapter.index)
-        last_translated = await _last_translated(session, work.id, chapter.index, 3)
-        continuity = Continuity(
-            prev_summary_ref=prev_ref,
-            prev_summary_version=prev_version,
-            prev_summary_text=prev_text,
-            last_translated=tuple(last_translated),
-        )
-        eff_cfg, translator_effort = effective_translator(translator_cfg, window, bible)
-        translator_model = eff_cfg.spec
-        context = assemble_context(
-            window=window,
-            bible=bible,
-            alias_index=alias_index,
-            arc=arc,
-            arc_summary=arc_sum,
-            continuity=continuity,
-            translator_model=translator_model,
-            prompt_version=prompt_version,
-        )
-        translations: dict[str, str] = {}
-        attempts: dict[str, int] = {}
-        for seg in chapter.segments:
-            row = (
-                (
-                    await session.execute(
-                        select(Translation)
-                        .where(
-                            Translation.segment_id == seg.id,
-                            Translation.status.in_(FINAL_STATUSES),
-                        )
-                        .order_by(Translation.attempt.desc())
-                    )
-                )
-                .scalars()
-                .first()
+        async with session_factory() as session:
+            window = Window(work_id=work.id, chapter_index=chapter.index, segments=tuple(chapter.segments))
+            arc = _arc_for(work, chapter.index)
+            arc_sum = _arc_summary(bible, work, chapter.index)
+            prev_ref, prev_version, prev_text = await _prev_summary(bible, work.id, chapter.index)
+            last_translated = await _last_translated(session, work.id, chapter.index, 3)
+            continuity = Continuity(
+                prev_summary_ref=prev_ref,
+                prev_summary_version=prev_version,
+                prev_summary_text=prev_text,
+                last_translated=tuple(last_translated),
             )
-            translations[seg.id] = row.texte if row is not None else seg.source_text
-            attempts[seg.id] = row.attempt if row is not None else 0
-        attempt = 1 + max((attempts[sid] for sid in chapter_targets), default=0)
-
-        repaired = await repair_mod.repair_window(
-            gateway,
-            session,
-            context,
-            window,
-            chapter_targets,
-            translations,
-            [],
-            [],
-            repair_prompt=repair_prompt,
-            prompt_version=prompt_version,
-            translator_model=translator_model,
-            attempt=attempt,
-            reasoning_effort=translator_effort,
-            target_language=work.target_language,
-            bible_version=bible.version,
-        )
-        for seg_id in chapter_targets:
-            texte = repaired.get(seg_id, translations[seg_id])
-            key = repair_mod.repair_row_key(
-                context, chapter_targets, [], [], attempt, translator_model, seg_id
-            )
-            # Une seule ligne finale par segment : les tentatives précédentes
-            # sont conservées mais ne sont plus finales (invariant 9).
-            await session.execute(
-                update(Translation)
-                .where(
-                    Translation.segment_id == seg_id,
-                    Translation.status.in_(FINAL_STATUSES),
-                )
-                .values(status="superseded")
-            )
-            await _persist_translation(
-                session,
-                segment_id=seg_id,
-                attempt=attempt,
-                texte=texte,
-                context_hash=context.context_hash,
-                idempotency_key=key,
-                model=translator_model,
+            eff_cfg, translator_effort = effective_translator(translator_cfg, window, bible)
+            translator_model = eff_cfg.spec
+            context = assemble_context(
+                window=window,
+                bible=bible,
+                alias_index=alias_index,
+                arc=arc,
+                arc_summary=arc_sum,
+                continuity=continuity,
+                translator_model=translator_model,
                 prompt_version=prompt_version,
-                bible_version=bible.version,
-                status="accepted",
             )
-            done[seg_id] = texte
-        await session.commit()
+            translations: dict[str, str] = {}
+            attempts: dict[str, int] = {}
+            for seg in chapter.segments:
+                row = (
+                    (
+                        await session.execute(
+                            select(Translation)
+                            .where(
+                                Translation.segment_id == seg.id,
+                                Translation.status.in_(FINAL_STATUSES),
+                            )
+                            .order_by(Translation.attempt.desc())
+                        )
+                    )
+                    .scalars()
+                    .first()
+                )
+                translations[seg.id] = row.texte if row is not None else seg.source_text
+                attempts[seg.id] = row.attempt if row is not None else 0
+            attempt = 1 + max((attempts[sid] for sid in chapter_targets), default=0)
+
+            repaired = await repair_mod.repair_window(
+                gateway,
+                session,
+                context,
+                window,
+                chapter_targets,
+                translations,
+                [],
+                [],
+                repair_prompt=repair_prompt,
+                prompt_version=prompt_version,
+                translator_model=translator_model,
+                attempt=attempt,
+                reasoning_effort=translator_effort,
+                target_language=work.target_language,
+                bible_version=bible.version,
+            )
+            for seg_id in chapter_targets:
+                texte = repaired.get(seg_id, translations[seg_id])
+                key = repair_mod.repair_row_key(
+                    context, chapter_targets, [], [], attempt, translator_model, seg_id
+                )
+                # Une seule ligne finale par segment : les tentatives précédentes
+                # sont conservées mais ne sont plus finales (invariant 9).
+                await session.execute(
+                    update(Translation)
+                    .where(
+                        Translation.segment_id == seg_id,
+                        Translation.status.in_(FINAL_STATUSES),
+                    )
+                    .values(status="superseded")
+                )
+                await _persist_translation(
+                    session,
+                    segment_id=seg_id,
+                    attempt=attempt,
+                    texte=texte,
+                    context_hash=context.context_hash,
+                    idempotency_key=key,
+                    model=translator_model,
+                    prompt_version=prompt_version,
+                    bible_version=bible.version,
+                    status="accepted",
+                )
+                done[seg_id] = texte
+            await session.commit()
         completed_chapters += 1
         if progress is not None:
             await progress(
@@ -764,6 +880,9 @@ async def retranslate_segments(
                     "message": f"chapitre {chapter.index}",
                 }
             )
+
+    for wave_chapters in waves:
+        await fan_out(wave_chapters, _one, limit=max(1, settings.llm_phase_concurrency))
     missing = sorted(targets - set(done))
     return {"work_id": work.id, "segments": len(done), "missing": missing}
 
@@ -776,13 +895,15 @@ async def translate_chapter(
     gateway: LlmGateway,
     settings: Settings,
     models: ModelsConfig,
+    session_factory: async_sessionmaker[AsyncSession] | None = None,
 ) -> ChapterResult:
     """Traduit un chapitre (M3, unité d'activité Temporal).
 
     Idempotent : un chapitre déjà finalisé avec le même `context_hash` est sauté,
     et chaque appel LLM est dédupliqué par clé d'idempotence (invariant 6).
     Charge l'œuvre et la bible par appel (activité sans état) ; ne commit pas
-    (le scope de session de l'activité commit).
+    (le scope de session de l'activité commit). `session_factory` (optionnel)
+    ouvre les sessions parallèles des passes du juge.
     """
     work = await persist.load_work(session, work_id)
     if work is None:
@@ -812,4 +933,5 @@ async def translate_chapter(
         judge_model=models.get("judge").spec,
         scene_prompt=scene_prompt, translate_prompt=translate_prompt,
         judge_prompt=judge_prompt, repair_prompt=repair_prompt,
+        session_factory=session_factory,
     )

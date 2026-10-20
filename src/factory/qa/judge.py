@@ -34,11 +34,12 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.context.assembler import AssembledContext
 from factory.languages import get_profile
 from factory.llm.gateway import LlmGateway, idempotency_key
+from factory.llm.parallel import DEFAULT_PHASE_CONCURRENCY, fan_out, unit_limit, unit_session
 from factory.models.qa import JudgeResult, QaCategory, QaIssue, QaSeverity
 
 JUDGE_PROMPT_FILE = "judge.md"
@@ -209,6 +210,8 @@ async def judge_window(
     passes: int = JUDGE_PASSES_DEFAULT,
     target_language: str = "fr",
     bible_version: int | None = None,
+    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    concurrency: int = DEFAULT_PHASE_CONCURRENCY,
 ) -> JudgeOutcome:
     """Juge la fenêtre en N passes indépendantes agrégées (C2.1).
 
@@ -217,6 +220,10 @@ async def judge_window(
     dans `translation/pipeline.py`. Chaque passe reçoit une amorce distincte :
     `passes` ne peut pas dépasser le nombre d'amorces (`ValueError` explicite,
     jamais deux passes jumelles).
+
+    Les passes sont indépendantes (clé par passe) : elles tournent en
+    parallèle, les résultats sont agrégés dans l'ordre des passes (jamais à
+    l'arrivée) — votes majoritaires et score médian inchangés.
     """
     if passes < 1:
         raise ValueError("passes doit être >= 1")
@@ -224,35 +231,40 @@ async def judge_window(
         raise ValueError(
             f"passes={passes} > {len(_JUDGE_SEEDS)} amorces : chaque passe exige un angle distinct"
         )
-    results: list[JudgeResult] = []
-    provenance: list[JudgePass] = []
-    for pass_index in range(passes):
+
+    async def _one(pass_index: int) -> tuple[JudgeResult, JudgePass]:
         key = judge_key(context, translations, judge_model, pass_index, passes=passes)
-        result, _call = await gateway.complete(
-            session=session,
-            role="judge",
-            messages=build_judge_messages(
-                context,
-                translations,
-                judge_prompt,
-                pass_index=pass_index,
-                passes=passes,
-                target_language=target_language,
-            ),
-            schema=JudgeResult,
-            idempotency_key=key,
-            prompt_version=prompt_version,
-            temperature=0.0,
-            bible_version=bible_version,
-        )
-        results.append(result)
-        provenance.append(
-            JudgePass(
-                index=pass_index,
-                judge_model=judge_model,
+        async with unit_session(session_factory, session) as s:
+            result, _call = await gateway.complete(
+                session=s,
+                role="judge",
+                messages=build_judge_messages(
+                    context,
+                    translations,
+                    judge_prompt,
+                    pass_index=pass_index,
+                    passes=passes,
+                    target_language=target_language,
+                ),
+                schema=JudgeResult,
                 idempotency_key=key,
-                confidence=result.confidence,
-                issue_count=len(result.issues),
+                prompt_version=prompt_version,
+                temperature=0.0,
+                bible_version=bible_version,
             )
+            # Au fil de l'eau : la passe (et son cache idempotent) survit à un arrêt.
+            await s.commit()
+        return result, JudgePass(
+            index=pass_index,
+            judge_model=judge_model,
+            idempotency_key=key,
+            confidence=result.confidence,
+            issue_count=len(result.issues),
         )
+
+    outcomes = await fan_out(
+        list(range(passes)), _one, limit=unit_limit(session_factory, concurrency)
+    )
+    results = [result for result, _p in outcomes]
+    provenance = [p for _result, p in outcomes]
     return JudgeOutcome(result=aggregate_judge_results(results), passes=provenance)

@@ -255,3 +255,62 @@ async def test_review_judge_chunked_and_progress_segments(
         "total": 1,
         "message": "persistance des corrections",
     }
+
+
+async def test_review_parallel_chunks_and_council_keep_order(
+    session, session_factory, tmp_path, monkeypatch
+) -> None:
+    """Lots du juge et désaccords en parallèle : verdicts et corrections dans l'ordre.
+
+    Le stub répond par la forme canonique lue dans chaque payload (insensible à
+    l'ordre d'arrivée) : l'agrégation reste celle du mode séquentiel.
+    """
+    import json
+
+    from factory.models.ir import Work
+    from factory.prepass import review as review_mod
+    from factory.prepass.reduce import entity_id
+    from tests.helpers import build_stub_gateway, make_transport
+
+    monkeypatch.setattr(review_mod, "JUDGE_CHUNK", 1)
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        user = body["messages"][1]["content"]
+        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+            ent = user.split("Entité : ")[1].splitlines()[0]
+            return json.dumps({"target_form": f"C-{ent[-4:]}", "justification": "ok"})
+        payload = json.loads(user.split("Décisions à relire :\n")[1])
+        ent = payload[0]["entity_id"]
+        return json.dumps(
+            {
+                "verdicts": [
+                    {
+                        "entity_id": ent,
+                        "agree": False,
+                        "proposed_target_form": "C",
+                        "reason": "désaccord",
+                    }
+                ]
+            }
+        )
+
+    work = Work(id="w1", title="T")
+    ids = [entity_id("w1", "甲"), entity_id("w1", "乙"), entity_id("w1", "丙")]
+    await _seed(session, work, ids)
+    await session.commit()
+    decisions = [_dec("甲", "Jia"), _dec("乙", "Yi"), _dec("丙", "Bing")]
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    outcome = await review_mod.review_decisions(
+        gateway,
+        session,
+        work,
+        decisions,
+        prompt_version="v1",
+        judge_model="m",
+        council_model="c",
+        session_factory=session_factory,
+    )
+    assert [v.entity_id for v in outcome.verdicts] == ids, "verdicts dans l'ordre des lots"
+    assert [c.entity_id for c in outcome.corrections] == ids, "corrections dans l'ordre des désaccords"
+    assert all(c.auteur == "council" and c.target_form.startswith("C-") for c in outcome.corrections)
