@@ -77,6 +77,7 @@ def build_gateway(
         limiter=limiter,
         timeout=settings.llm_timeout,
         max_attempts=settings.llm_max_attempts,
+        retry_backoff=settings.llm_retry_backoff,
     )
     if settings.batch_enabled:
         # Client batch optionnel (M1) : même set de dépendances que la passerelle

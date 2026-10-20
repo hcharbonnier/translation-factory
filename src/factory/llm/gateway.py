@@ -279,6 +279,7 @@ class LlmGateway:
         limiter: Limiter | None = None,
         timeout: float = 600.0,
         max_attempts: int = 2,
+        retry_backoff: float = 0.0,
     ) -> None:
         self.models = models
         self.artifacts = artifacts
@@ -311,6 +312,10 @@ class LlmGateway:
         # avant passage au modèle de repli) : réglage `FACTORY_LLM_MAX_ATTEMPTS`,
         # surchargeable par appel (`complete(max_attempts=...)`).
         self._default_max_attempts = max_attempts
+        # Temporisation entre deux tentatives (secondes, double à chaque essai) :
+        # absorbe les erreurs transitoires du backend au lieu de brûler les
+        # tentatives en une seconde. `0` = retry immédiat (tests, stubs).
+        self._retry_backoff = retry_backoff
         # Timeout transport (secondes) : borne read/write/pool des appels au backend,
         # connexion bornée à part (10 s). Contrairement aux réglages sémantiques
         # (modèle, raisonnement), sa modification n'invalide aucune clé
@@ -485,8 +490,11 @@ class LlmGateway:
         # Sortie structurée : un schéma implique le function calling (tools), qui contraint
         # le décodeur au schéma (invariant 4). Sans schéma (texte), `json_object` si actif.
         tool = tool_for(schema, role) if schema is not None else None
+        total_attempts = len(models_to_try) * max_attempts
+        attempt_index = 0
         for model in models_to_try:
             for _attempt in range(max_attempts):
+                attempt_index += 1
                 usage = Usage()
                 latency_ms = 0
                 try:
@@ -546,6 +554,16 @@ class LlmGateway:
                     # phase si l'échec se propage (sinon plus aucune trace : les
                     # tentatives échouées n'étaient journalisées nulle part).
                     await session.commit()
+                    # Temporisation avant la tentative suivante : une erreur
+                    # transitoire (backend saturé, 502, changement de poids) ne
+                    # doit pas être rejouée à la milliseconde — sans cela, les
+                    # `max_attempts` sont brûlés en une seconde et le chapitre
+                    # échoue pour une panne de quelques secondes. Même effet que
+                    # le backoff d'activité Temporal (`RETRY_POLICY`), mais
+                    # dans l'exécuteur local. Annulable : un arrêt pendant la
+                    # temporisation reste instantané.
+                    if attempt_index < total_attempts and self._retry_backoff > 0:
+                        await asyncio.sleep(self._retry_backoff * (2 ** (attempt_index - 1)))
                     continue
                 cost = estimate_cost(model, usage, price=self.models.price(model))
                 stored = parsed.model_dump(mode="json") if isinstance(parsed, BaseModel) else parsed

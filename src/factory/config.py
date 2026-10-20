@@ -45,6 +45,15 @@ class Settings(BaseSettings):
     # Profondeur de retry par appel LLM et par modèle (tentatives successives
     # avant passage au modèle de repli du rôle) : `FACTORY_LLM_MAX_ATTEMPTS`.
     llm_max_attempts: Annotated[int, Field(ge=1, le=10)] = 2
+    # Temporisation avant une nouvelle tentative, en secondes (double à chaque
+    # essai) : `FACTORY_LLM_RETRY_BACKOFF`. Sans elle, les tentatives sont
+    # rejouées à la milliseconde et une panne transitoire du backend (502,
+    # changement de poids) épuise le budget de tentatives en une seconde — le
+    # chapitre échoue alors que le backend était de nouveau disponible deux
+    # secondes plus tard. Même esprit que le backoff d'activité Temporal
+    # (`RETRY_POLICY`), mais dans l'exécuteur local. `0` = retry immédiat.
+    # Levier de transport : son changement n'invalide aucune clé d'idempotence.
+    llm_retry_backoff: Annotated[float, Field(ge=0)] = 2.0
 
     budget_usd: float = 100.0
     # Drapeau Batch API : la variable documentée partout (`.env.example`, plan

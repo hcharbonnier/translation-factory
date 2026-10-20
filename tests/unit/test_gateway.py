@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -138,6 +139,40 @@ async def test_failed_attempts_are_logged(session: AsyncSession, tmp_path: Path)
     assert calls[0].payload_ref is None, "l'échec n'est jamais un cache"
     assert calls[0].idempotency_key == "k1" and call.idempotency_key == "k1"
     assert calls[0].role == "extractor" and calls[0].model == calls[1].model
+
+
+async def test_retry_waits_between_attempts(session: AsyncSession, tmp_path: Path) -> None:
+    """Les tentatives sont espacées (backoff) : une panne transitoire est absorbée.
+
+    Sans temporisation, les `max_attempts` sont brûlés en une seconde et le
+    chapitre échoue pour une panne de deux secondes (backend saturé, changement
+    de poids). Le backoff est le même esprit que celui de l'activité Temporal
+    (`RETRY_POLICY`), mais dans l'exécuteur local.
+    """
+    state = {"calls": 0}
+
+    def handler(model: str, body: dict) -> str:
+        state["calls"] += 1
+        if state["calls"] == 1:
+            raise LlmResponseError("panne transitoire")
+        return '{"a": 1}'
+
+    gateway = build_stub_gateway(
+        session, make_transport(handler), tmp_path, retry_backoff=0.05
+    )
+    start = time.monotonic()
+    r, _call = await gateway.complete(
+        session=session,
+        role="extractor",
+        messages=_messages(),
+        schema=A,
+        idempotency_key="k1",
+        max_attempts=2,
+    )
+    elapsed = time.monotonic() - start
+    assert r.a == 1
+    assert state["calls"] == 2
+    assert elapsed >= 0.05, f"la tentative suivante doit être espacée ({elapsed:.3f}s)"
 
 
 async def test_cancelled_call_is_journaled_and_never_retried(

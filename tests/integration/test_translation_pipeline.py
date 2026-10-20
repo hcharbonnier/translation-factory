@@ -8,6 +8,7 @@ persistées, QA enregistrée, idempotence (re-run sans doublon). Base SQLite fic
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from pathlib import Path
@@ -22,7 +23,7 @@ from factory.db.orm import Arc as ArcRow
 from factory.db.orm import Base, QaResult, Segment, SegmentRisk, Translation
 from factory.db.orm import Chapter as ChapterRow
 from factory.ingestion import pipeline
-from factory.llm.gateway import idempotency_key
+from factory.llm.gateway import Usage, idempotency_key
 from factory.llm.roles import escalate_effort
 from factory.models.qa import DeterministicCheck, QaCategory, QaIssue, QaSeverity
 from factory.prepass import pipeline as prepass_pipeline
@@ -204,6 +205,89 @@ async def test_translation_is_idempotent(file_engine, tmp_path: Path) -> None:
         n2 = len((await session.execute(select(Translation))).scalars().all())
 
         assert n1 == n2, "le re-run ne doit pas créer de doublon (idempotence par context_hash)"
+
+
+async def test_stop_keeps_finalized_chapters_and_reuses_paid_calls(
+    file_engine, tmp_path: Path
+) -> None:
+    """Un arrêt en cours de route ne perd pas le travail déjà fait (invariant 6).
+
+    Scénario : le chapitre 1 est finalisé, le chapitre 2 est interrompu (le
+    juge du chapitre 2 est annulé). Au relancement :
+
+    - le chapitre 1 **reste en base** et n'est **pas re-traduit** (`skipped`) ;
+    - le chapitre 2 est repris, mais ses appels LLM déjà payés (analyse de
+      scène, passe de traduction) sont **repris du cache idempotent** : le
+      relancement ne paie que ce qui a été interrompu.
+    """
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    await _ingest_and_prepass(session_factory, tmp_path)
+
+    def kind_of(body: dict) -> str:
+        system = body["messages"][0]["content"]
+        user = body["messages"][1]["content"]
+        if "Réparation ciblée" in system:
+            return "repair"
+        if "correcteur bilingue" in system:
+            return "judge"
+        if "traducteur littéraire" in system:
+            return "translate"
+        if "Analyse la scène de la fenêtre source" in user:
+            return "scene"
+        return "other"
+
+    # --- Passe 1 : interrompue sur le juge du chapitre 2 --------------------
+    async def interrupting(model: str, body: dict) -> tuple[str, Usage, int]:
+        user = body["messages"][1]["content"]
+        if kind_of(body) == "judge" and "w1.c0002" in user:
+            raise asyncio.CancelledError()
+        return _handler(model, body), Usage(input_tokens=10, output_tokens=5), 1
+
+    async with session_factory() as session:
+        work = await persist.load_work(session, "w1")
+        assert work is not None
+        gateway = build_stub_gateway(
+            session, interrupting, tmp_path / "art", run_id="translate-w1"
+        )
+        with pytest.raises(asyncio.CancelledError):
+            await translation_pipeline.run_translation(
+                session, session_factory, work, gateway, _settings(), default_models()
+            )
+        await session.commit()
+        final = [
+            t
+            for t in (await session.execute(select(Translation))).scalars().all()
+            if t.status in ("accepted", "flagged")
+        ]
+        assert len(final) == 2, "le chapitre 1 finalisé doit rester en base"
+
+    # --- Passe 2 : relance -------------------------------------------------
+    replayed: list[str] = []
+
+    def counting(model: str, body: dict) -> str:
+        replayed.append(kind_of(body))
+        return _handler(model, body)
+
+    async with session_factory() as session:
+        work = await persist.load_work(session, "w1")
+        assert work is not None
+        gateway = build_stub_gateway(
+            session, make_transport(counting), tmp_path / "art", run_id="translate-w1"
+        )
+        result = await translation_pipeline.run_translation(
+            session, session_factory, work, gateway, _settings(), default_models()
+        )
+        await session.commit()
+
+    skipped = {c.chapter_index for c in result.chapters if c.skipped}
+    assert skipped == {1}, f"le chapitre 1 finalisé doit être sauté, pas retraduit ({skipped})"
+    # La scène et la traduction du chapitre 2 ont été payées ET journalisées
+    # avant l'arrêt (frontières de commit de l'étape) : le relancement ne les
+    # rejoue pas — il ne paie que les passes de juge interrompues et les
+    # rondes de réparation, qui sont postérieures à l'arrêt.
+    assert "scene" not in replayed, f"analyse de scène rejouée : {replayed}"
+    assert "translate" not in replayed, f"passe de traduction rejouée : {replayed}"
+    assert replayed, "le chapitre 2 doit bien reprendre son QA"
 
 
 WORK4 = """第一章 醒来

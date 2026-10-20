@@ -57,6 +57,7 @@ def build_stub_gateway(
     budget_usd: float = 1000.0,
     json_mode: bool = True,
     models: ModelsConfig | None = None,
+    retry_backoff: float = 0.0,
 ) -> LlmGateway:
     # `session` est conservé pour compatibilité : la passerelle reçoit la session
     # par appel (`complete(session=...)`), pas au constructeur.
@@ -69,6 +70,7 @@ def build_stub_gateway(
         transport=transport,
         run_id=run_id,
         json_mode=json_mode,
+        retry_backoff=retry_backoff,
     )
 
 
