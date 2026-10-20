@@ -109,8 +109,15 @@ async def run_prepass(
     # (invariant 6).
     extractor_model = models.get("extractor").spec
     analyst_model = models.get("analyst").spec
-    judge_model = models.get("judge").spec
     council_model = models.get("council").spec
+    # Relecture de la nomenclature : rôle distinct du `judge` (petit modèle dédié
+    # à la traduction, volume élevé). La relecture de la bible porte sur des
+    # décisions de terminologie et revient au modèle le plus capable ; sans ce
+    # rôle, elle retomberait sur le `judge` — un 4B sur l'étape qui « mérite le
+    # plus gros investissement de QA » (AGENTS.md). Repli `judge` pour les
+    # configurations antérieures, qui ne définissent pas ce rôle.
+    reviewer_role = "reviewer" if "reviewer" in models.roles else "judge"
+    reviewer_model = models.get(reviewer_role).spec
     run_id = _run_id(work)
 
     # 1. Map : extraction structurée par chapitre (parallélisée, ou par lot si batch).
@@ -229,7 +236,8 @@ async def run_prepass(
         work,
         decisions,
         prompt_version=prompt_version,
-        judge_model=judge_model,
+        reviewer_model=reviewer_model,
+        reviewer_role=reviewer_role,
         council_model=council_model,
         progress=progress,
         session_factory=session_factory,

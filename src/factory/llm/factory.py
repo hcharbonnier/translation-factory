@@ -16,6 +16,7 @@ from dotenv import load_dotenv
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.config import Settings
+from factory.llm.affinity import ModelAffinityGate
 from factory.llm.artifacts import ArtifactStore
 from factory.llm.batch import BatchClient
 from factory.llm.budget import Budget
@@ -29,15 +30,17 @@ def build_gateway(
     session_factory: async_sessionmaker[AsyncSession],
     *,
     run_id: str | None = None,
-    limiter: asyncio.Semaphore | None = None,
+    limiter: asyncio.Semaphore | ModelAffinityGate | None = None,
 ) -> LlmGateway:
     # Plafond de requêtes concurrentes vers le backend (`llm_max_concurrency`,
-    # 0 = illimité) : file d'attente FIFO dans la passerelle. Une sémaphore
-    # partagée peut être injectée (`limiter`) pour borner globalement des
-    # passerelles distinctes — nécessaire au worker Temporal, qui construit une
-    # passerelle par activité ; sinon elle est dérivée des réglages (cas CLI).
+    # 0 = illimité) : file d'attente dans la passerelle. Un sémaphore partagé
+    # peut être injecté (`limiter`) pour borner globalement des passerelles
+    # distinctes — nécessaire au worker Temporal, qui construit une passerelle
+    # par activité ; sinon elle est dérivée des réglages (cas CLI).
+    # La porte d'affinité (O2) sert les requêtes d'un même modèle d'abord :
+    # même plafond, moins de bascules de modèle côté backend local.
     if limiter is None and settings.llm_max_concurrency > 0:
-        limiter = asyncio.Semaphore(settings.llm_max_concurrency)
+        limiter = ModelAffinityGate(settings.llm_max_concurrency)
     # Les variables OPENAI_* (fichier .env, hors dépôt) donnent l'accès dev/test à un
     # modèle fonctionnel. Elles ne sont pas la config de l'application (FACTORY_*).
     # override=False (défaut) : idempotent, ne surcharge jamais les vars déjà présentes

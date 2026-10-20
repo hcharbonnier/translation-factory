@@ -1,4 +1,4 @@
-﻿"""Tests de la revue croisée : détection de collisions (fonction pure)."""
+"""Tests de la revue croisée : détection de collisions (fonction pure)."""
 
 from __future__ import annotations
 
@@ -87,7 +87,7 @@ async def test_review_judge_agree_no_council(session, tmp_path) -> None:
         work,
         decisions,
         prompt_version="v1",
-        judge_model="m",
+        reviewer_model="m",
         council_model="m",
     )
     assert calls["judge"] == 1
@@ -124,7 +124,7 @@ async def test_review_disagreement_routes_to_council(session, tmp_path) -> None:
         work,
         decisions,
         prompt_version="v1",
-        judge_model="m",
+        reviewer_model="m",
         council_model="m",
     )
     assert len(outcome.corrections) == 1
@@ -167,7 +167,7 @@ async def test_review_idempotent_no_duplicate_correction(session, tmp_path) -> N
             work,
             decisions,
             prompt_version="v1",
-            judge_model="m",
+            reviewer_model="m",
             council_model="m",
         )
     await session.commit()
@@ -193,7 +193,7 @@ async def test_review_collision_residual_reported(session, tmp_path) -> None:
         work,
         decisions,
         prompt_version="v1",
-        judge_model="m",
+        reviewer_model="m",
         council_model="m",
     )
     assert len(outcome.remaining_collisions) == 1
@@ -238,7 +238,7 @@ async def test_review_judge_chunked_and_progress_segments(
         work,
         decisions,
         prompt_version="v1",
-        judge_model="j",
+        reviewer_model="j",
         council_model="c",
         progress=collect,
     )
@@ -307,10 +307,50 @@ async def test_review_parallel_chunks_and_council_keep_order(
         work,
         decisions,
         prompt_version="v1",
-        judge_model="m",
+        reviewer_model="m",
         council_model="c",
         session_factory=session_factory,
     )
     assert [v.entity_id for v in outcome.verdicts] == ids, "verdicts dans l'ordre des lots"
     assert [c.entity_id for c in outcome.corrections] == ids, "corrections dans l'ordre des désaccords"
     assert all(c.auteur == "council" and c.target_form.startswith("C-") for c in outcome.corrections)
+
+
+async def test_review_uses_reviewer_role(session, tmp_path) -> None:
+    """La relecture de nomenclature passe par le rôle `reviewer`, pas `judge`.
+
+    Le `judge` est un petit modèle dédié à la traduction (volume élevé, QA des
+    fenêtres) ; la relecture de la bible relève du modèle le plus capable.
+    """
+    import json
+
+    from sqlalchemy import select
+
+    from factory.db.orm import LlmCall
+    from factory.models.ir import Work
+    from factory.prepass import review as review_mod
+    from tests.helpers import build_stub_gateway, default_models, make_transport
+
+    def handler(model: str, body: dict) -> str:
+        return json.dumps({"verdicts": [{"entity_id": "w1.e1", "agree": True}]})
+
+    models = default_models()
+    gateway = build_stub_gateway(
+        session, make_transport(handler), tmp_path, models=models
+    )
+    work = Work(id="w1", title="T")
+    decisions = [_dec("甲", "Jia")]
+    await review_mod.review_decisions(
+        gateway,
+        session,
+        work,
+        decisions,
+        prompt_version="v1",
+        reviewer_model=models.get("reviewer").spec,
+        reviewer_role="reviewer",
+        council_model=models.get("council").spec,
+    )
+    calls = (await session.execute(select(LlmCall))).scalars().all()
+    assert calls, "appel LLM journalisé"
+    assert {c.role for c in calls} == {"reviewer"}, "relecture hors du rôle `judge`"
+    assert calls[0].model == models.get("reviewer").model

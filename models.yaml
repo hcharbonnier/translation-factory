@@ -1,6 +1,21 @@
 # Rôles LLM → modèles (versionné ; référencé par le manifeste de run)
 # Contrainte : judge doit être d'une famille de modèles différente de translator.
 #
+# Architecture retenue (rapport `docs/rapport-regroupement-modeles.md`, O6+O7+O8) :
+#   - « écrivain » = un seul gros modèle quantifié pour la scène, la traduction et
+#     la réparation (O7) — la phase de traduction n'alterne donc plus entre deux
+#     poids : la seule alternance restante est écrivain ↔ juge ;
+#   - « vérificateur » = un petit modèle dédié à la traduction, d'une AUTRE
+#     famille (invariant 5 — biais d'auto-préférence) ;
+#   - les DEUX poids restent chargés en permanence sur le GPU (O6) : les bascules
+#     ne coûtent plus de rechargement.
+# Conséquences de ce regroupement :
+#   - `analyst` = `translator` = `council` = `reviewer` = même poids (l'écrivain) ;
+#   - `judge` = famille distincte de l'écrivain (jamais un Gemma si l'écrivain en
+#     est un, et inversement) ;
+#   - `extractor` (map de la pré-passe) reste isolé : il ne sert que pendant la
+#     pré-passe, hors fenêtre de traduction.
+#
 # Gestion du raisonnement (modèles hybrides type Qwen3), par rôle :
 #   thinking: true|false                pensée activée / coupée pour les appels
 #                                       du rôle (s'applique au modèle principal
@@ -23,7 +38,10 @@
 #                                       La famille Qwen3 utilise [low, mid,
 #                                       xhigh] pour ne jamais cibler « high »,
 #                                       que ses chat templates peuvent refuser
-#                                       (low → mid → xhigh).
+#                                       (low → mid → xhigh). Pour Nemotron et
+#                                       Gemma, l'échelle réellement acceptée par
+#                                       le chat template du backend est à
+#                                       vérifier (gate de mise en prod).
 #   max_token: <entier > 0>             plafond de tokens de sortie des appels
 #                                       du rôle, envoyé comme `max_tokens` au
 #                                       backend ; absent = aucun plafond dans
@@ -44,40 +62,62 @@
 # fournisseur avant le pilote 100 chapitres (rapport d'audit SOTA, C1.3).
 pricing:
   gemma-4-26b-a4b-it: {input_per_mtok: 0.10, output_per_mtok: 0.30}
-  qwen3.6-35b-a3b: {input_per_mtok: 0.15, output_per_mtok: 0.60}
+  translategemma-4b-it.Q4_K_M: {input_per_mtok: 0.10, output_per_mtok: 0.30}
+  NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL: {input_per_mtok: 0.15, output_per_mtok: 0.60}
   unsloth/qwen3.8-27b: {input_per_mtok: 0.15, output_per_mtok: 0.60}
   index-translate-35b-a3b-preview: {input_per_mtok: 0.20, output_per_mtok: 0.60}
   lfm2.5-24b-a2b: {input_per_mtok: 0.15, output_per_mtok: 0.60}
 
 version: 3
 roles:
+  # Extrait le corpus (pré-passe) : phase unique, avant la traduction — son poids
+  # n'est jamais chargé en même temps que l'écrivain et le juge.
   extractor:
     model: gemma-4-26b-a4b-it          # couverture large, MoE rapide pour le volume
     thinking: false
+  # « Écrivain » : analyse de scène + traduction + réparation (O7). Un seul poids
+  # pour les trois étapes : la basculation de modèle n'a lieu qu'entre
+  # l'écrivain et le juge.
   analyst:
-    model: unsloth/qwen3.8-27b         # meilleur raisonnement pour l'analyse de scène
+    model: NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL   # meilleur raisonnement pour l'analyse de scène
 #    fallback: gemma-4-26b-a4b-it
     thinking: true
     reasoning_effort: mid
     effort_ladder: [low, mid, xhigh]    # Qwen3 : jamais de « high » (peut être refusé)
   translator:
-    model: index-translate-35b-a3b-preview  # couverture et qualité de traduction les plus larges
-#    fallback: lfm2.5-24b-a2b        # jamais un Qwen ici : le juge est Qwen
+    model: NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL   # même poids que l'analyse de scène : cohérence scène ↔ traduction
+#    fallback: lfm2.5-24b-a2b        # jamais un Gemma ici : le juge est Gemma
                                      # (invariant 5 — biais d'auto-préférence)
+    thinking: true
+    reasoning_effort: mid
+    effort_ladder: [low, mid, xhigh]    # Qwen3 : jamais de « high » (peut être refusé)
+  # Juge QA de la traduction : petit modèle dédié à la traduction, famille
+  # distincte de l'écrivain (invariant 5). Volume dominant du pipeline
+  # (3–10 passes par fenêtre) → il doit être rapide ; sa qualité se calibre sur
+  # le jeu annoté (POST /api/calibrate) avant d'être adopted.
   judge:
-    model: unsloth/qwen3.8-27b         # famille différente du traducteur Gemma
+    model: translategemma-4b-it.Q4_K_M  # famille gemma ≠ nvidia (écrivain) — invariant 5
 #    fallback: lfm2.5-24b-a2b
     thinking: true
     reasoning_effort: mid
     effort_ladder: [low, mid, xhigh]    # Qwen3 : jamais de « high » (peut être refusé)
+  # Relecture de la nomenclature (pré-passe) : l'étape qui « mérite le plus gros
+  # investissement de QA » (AGENTS.md) — hors du rôle `judge` (petit modèle), sur
+  # l'écrivain. Les désaccords sont tranchés par `council`.
+  reviewer:
+    model: NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL
+#    fallback: gemma-4-26b-a4b-it
+    thinking: true
+    reasoning_effort: mid
+    effort_ladder: [low, mid, xhigh]    # Qwen3 : jamais de « high » (peut être refusé)
   council:
-    model: unsloth/qwen3.8-27b
+    model: NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL
 #    fallback: gemma-4-26b-a4b-it
     thinking: true
     reasoning_effort: xhigh
     effort_ladder: [low, mid, xhigh]    # Qwen3 : jamais de « high » (peut être refusé)
   chapter_rule_generator:
-    model: unsloth/qwen3.8-27b          # propose une regex de titres (E8 v1.1, hors
+    model: NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL          # propose une regex de titres (E8 v1.1, hors
 #    fallback: lfm2.5-24b-a2b           # ingestion — jamais de segmentation par LLM,
     thinking: false                    # la règle est revalidée mécaniquement avant
     max_token: 512                     # usage ; le modèle est un réglage, pas une

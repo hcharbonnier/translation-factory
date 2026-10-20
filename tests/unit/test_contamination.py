@@ -295,3 +295,48 @@ async def test_probe_skips_segments_without_entities(
     )
     assert report.segments_probed == 0
     assert report.warnings  # avertissement témoin non déclaré
+
+
+async def test_probe_groups_calls_by_model(session: AsyncSession, tmp_path: Path) -> None:
+    """O1 : les appels sont groupés par modèle — toutes les traductions d'abord,
+    puis tous les jugements (jamais entrelacés).
+
+    Sur un backend local, une bascule de modèle vaut un rechargement de poids :
+    l'entrelacement `translator`/`judge` était le coût principal des sondes.
+    """
+    mask = get_profile("zh-s").name_mask
+    order: list[str] = []
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        user = body["messages"][1]["content"]
+        if "correcteur bilingue" in system:
+            order.append("judge")
+            return json.dumps({"issues": [], "confidence": 0.9, "notes": "ok"})
+        order.append("translator")
+        return "Lin Daiyu vint." if mask in user else "Il vint."
+
+    seg1 = _seg("林黛玉来到洛阳城。", "w1.c0001.p00001")
+    seg2 = _seg("林黛玉再次来到洛阳城。", "w1.c0001.p00002")
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    await contamination.run_contamination_probe(
+        gateway,
+        session,
+        segments=[seg1, seg2],
+        alias_index=_index(),
+        decisions={
+            "e1": TermDecision(id="d1", entity_id="e1", target_form="Lin Daiyu", version=1),
+            "e2": TermDecision(id="d2", entity_id="e2", target_form="Luoyang", version=1),
+        },
+        source_language="zh-s",
+        target_language="fr",
+        translator_model="m/tr",
+        judge_model="m/judge",
+        prompt_version="v1",
+    )
+    kinds = order
+    assert kinds, "aucun appel enregistré"
+    # Un seul basculement : toutes les traductions, puis tous les jugements.
+    switches = sum(1 for a, b in zip(kinds, kinds[1:], strict=False) if a != b)
+    assert switches == 1, f"appels entrelacés : {kinds}"
+    assert kinds[0] == "translator" and kinds[-1] == "judge"

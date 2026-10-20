@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db.orm import LlmCall
 from factory.llm.adapter import NoJsonError, extract_json, message_content
+from factory.llm.affinity import ModelAffinityGate
 from factory.llm.artifacts import ArtifactStore
 from factory.llm.budget import Budget
 from factory.llm.roles import REASONING_EFFORTS, ModelPrice, ModelsConfig, RoleConfig
@@ -274,7 +275,7 @@ class LlmGateway:
         transport: Transport | None = None,
         client: httpx.AsyncClient | None = None,
         json_mode: bool = True,
-        limiter: asyncio.Semaphore | None = None,
+        limiter: asyncio.Semaphore | ModelAffinityGate | None = None,
         timeout: float = 600.0,
         max_attempts: int = 2,
     ) -> None:
@@ -300,6 +301,8 @@ class LlmGateway:
         # `build_gateway`) : les appels en excès patientent dans une file FIFO avant
         # d'être envoyés. `None` = illimité. La latence journalisée mesure la requête
         # seule — l'attente en file est exclue (chronomètre dans `_send_request`).
+        # `ModelAffinityGate` : même plafond, mais les requêtes d'un même modèle sont
+        # servies d'abord (O2 — moins de bascules de modèle côté backend local).
         self._limiter = limiter
         # Profondeur de retry par défaut par modèle (tentatives d'un même appel
         # avant passage au modèle de repli) : réglage `FACTORY_LLM_MAX_ATTEMPTS`,
@@ -315,8 +318,8 @@ class LlmGateway:
         self.batch: BatchClient | None = None
 
     @property
-    def limiter(self) -> asyncio.Semaphore | None:
-        """Sémaphore bornant les requêtes concurrentes au backend (None = illimité)."""
+    def limiter(self) -> asyncio.Semaphore | ModelAffinityGate | None:
+        """Borne des requêtes concurrentes au backend (None = illimité)."""
         return self._limiter
 
     @property
@@ -571,6 +574,11 @@ class LlmGateway:
             return await self._send_request(model, body)
         # File d'attente : au plus N requêtes en vol vers le backend, les autres
         # patientent ici (FIFO) ; chaque tentative (repli inclus) passe par la file.
+        # Porte d'affinité : la place est demandée **pour ce modèle** — les
+        # requêtes d'un même modèle se suivent (O2).
+        if isinstance(self._limiter, ModelAffinityGate):
+            async with self._limiter.slot(model):
+                return await self._send_request(model, body)
         async with self._limiter:
             return await self._send_request(model, body)
 

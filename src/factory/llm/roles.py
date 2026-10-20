@@ -145,6 +145,14 @@ def _next_effort(current: str | None, ladder: tuple[str, ...]) -> str | None:
     return None
 
 
+#: Familles derivatives d'une autre famille : le préfixe alphabétique seul ne
+#: suffirait pas à les départager. `translategemma-4b-it` est un dérivé Gemma —
+#: sans cette table, le garde-fou `family_conflict` verrait deux familles
+#: distinctes (`translategemma` vs `gemma`) et laisserait passer un écrivain
+#: Gemma avec un juge Gemma (biais d'auto-préférence, invariant 5).
+_FAMILY_ALIASES: dict[str, str] = {"translategemma": "gemma"}
+
+
 def _model_family(model: str) -> str:
     """Famille = préfixe alphabétique du nom de modèle (`unsloth/qwen3.8-27b` → `qwen`).
 
@@ -152,10 +160,13 @@ def _model_family(model: str) -> str:
     alphabétique est pris : `qwen3.6-35b-a3b` et `unsloth/qwen3.8-27b` partagent
     la famille `qwen` — un simple split sur « / » ne les départageait pas
     (invariant 5 : le conflit de famille juge/traducteur passait inaperçu).
+    Les dérivés connus sont ramenés à leur famille de base (`_FAMILY_ALIASES`).
     """
     name = model.rsplit("/", 1)[-1].lower()
     match = re.match(r"[a-z]+", name)
-    return match.group(0) if match else name
+    if match is None:
+        return name
+    return _FAMILY_ALIASES.get(match.group(0), match.group(0))
 
 
 def family_conflict(models: ModelsConfig) -> str | None:

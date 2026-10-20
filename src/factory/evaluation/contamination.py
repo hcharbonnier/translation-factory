@@ -132,6 +132,19 @@ def reconstruction_score(
 
 
 @dataclass(frozen=True)
+class _Translated:
+    """Sortie de la vague 1 (traductions) : consommée par la vague 2 (jugements)."""
+
+    seg_id: str
+    source_text: str
+    substituted: str
+    orig: str
+    sub: str
+    masked_translation: str
+    present: set[str]
+
+
+@dataclass(frozen=True)
 class ContaminationReport:
     segments_probed: int
     substitution_drop: float
@@ -213,20 +226,25 @@ async def run_contamination_probe(
     profil de la langue **source** de l'œuvre ; les prompts déclarent la langue
     de sortie à partir du profil cible.
 
-    Les segments sondés sont indépendants : ils tournent en parallèle, les
-    résultats sont agrégés dans l'ordre des segments (jamais à l'arrivée).
+    Les sondes sont exécutées en **deux vagues** (O1 du rapport de regroupement
+    des modèles) : vague 1 = toutes les traductions (modèle `translator`), vague
+    2 = tous les jugements (modèle `judge`). Les segments restent indépendants
+    et les résultats sont agrégés dans l'ordre des segments (jamais à l'arrivée) ;
+    seul l'entrelacement des modèles disparaît — pour un backend local, chaque
+    bascule de modèle vaut un rechargement de poids.
     """
     entity_ids = {eid for seg in segments for eid in alias_index.entities_in(seg.source_text)}
     mapping = build_pseudonym_map(entity_ids, source_language)
     map_digest = _mapping_digest(mapping)
 
-    async def _one(seg: Segment) -> tuple[str, float, str, set[str]] | None:
+    # Vague 1 — traductions (modèle `translator`) : un seul modèle pour tous les
+    # segments sondés.
+    async def _translate(seg: Segment) -> _Translated | None:
         present = alias_index.entities_in(seg.source_text)
         if not present:
             return None
         substituted = substitute_entities(seg.source_text, alias_index, mapping)
         masked = mask_entities(seg.source_text, alias_index, source_language)
-
         translations: dict[str, str] = {}
         async with unit_session(session_factory, session) as s:
             for kind, source in (
@@ -252,11 +270,33 @@ async def run_contamination_probe(
                     temperature=0.0,
                 )
                 translations[kind] = text
+            # Au fil de l'eau : la sonde (et son cache idempotent) survit à un arrêt.
+            await s.commit()
+        return _Translated(
+            seg_id=seg.id,
+            source_text=seg.source_text,
+            substituted=substituted,
+            orig=translations["orig"],
+            sub=translations["sub"],
+            masked_translation=translations["masked"],
+            present=present,
+        )
 
+    translated = [
+        r
+        for r in await fan_out(
+            list(segments), _translate, limit=unit_limit(session_factory, concurrency)
+        )
+        if r is not None
+    ]
+
+    # Vague 2 — jugements (modèle `judge`) : un seul modèle pour tous les segments.
+    async def _judge(probed: _Translated) -> tuple[str, float, str, set[str]]:
+        async with unit_session(session_factory, session) as s:
             confidences: dict[str, float] = {}
             for kind, source, target in (
-                ("orig", seg.source_text, translations["orig"]),
-                ("sub", substituted, translations["sub"]),
+                ("orig", probed.source_text, probed.orig),
+                ("sub", probed.substituted, probed.sub),
             ):
                 result, _call = await gateway.complete(
                     session=s,
@@ -268,7 +308,7 @@ async def run_contamination_probe(
                     idempotency_key=idempotency_key(
                         "contam-judge",
                         kind,
-                        seg.id,
+                        probed.seg_id,
                         source_language,
                         target_language,
                         map_digest,
@@ -279,17 +319,17 @@ async def run_contamination_probe(
                     temperature=0.0,
                 )
                 confidences[kind] = result.confidence
-            # Au fil de l'eau : la sonde (et son cache idempotent) survit à un arrêt.
             await s.commit()
-        return seg.id, confidences["orig"] - confidences["sub"], translations["masked"], present
-
-    probed_results = [
-        r
-        for r in await fan_out(
-            list(segments), _one, limit=unit_limit(session_factory, concurrency)
+        return (
+            probed.seg_id,
+            confidences["orig"] - confidences["sub"],
+            probed.masked_translation,
+            probed.present,
         )
-        if r is not None
-    ]
+
+    probed_results = await fan_out(
+        translated, _judge, limit=unit_limit(session_factory, concurrency)
+    )
     drops = [drop for _seg_id, drop, _masked, _present in probed_results]
     masked_outputs = {seg_id: masked for seg_id, _drop, masked, _present in probed_results}
     entity_ids_by_segment = {

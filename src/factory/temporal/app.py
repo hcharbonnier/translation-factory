@@ -8,7 +8,6 @@ idempotentes ; la reprise après crash est assurée par Temporal + l'idempotence
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Callable
 from typing import Any
 
@@ -18,6 +17,7 @@ from temporalio.worker import Worker
 from factory.config import Settings, get_settings
 from factory.db.engine import make_engine, make_session_factory
 from factory.db.migrate import prepare_schema
+from factory.llm.affinity import ModelAffinityGate
 from factory.llm.factory import build_gateway
 from factory.llm.roles import load_models
 from factory.temporal import deps as deps_mod
@@ -58,8 +58,9 @@ def build_worker(client: Client, settings: Settings) -> Worker:
     # Plafond de requêtes concurrentes vers le backend : un seul limiteur pour tout
     # le worker, partagé par les passerelles des activités (construites par appel —
     # sinon chaque activité aurait son propre plafond, pas un plafond global).
+    # Porte d'affinité (O2) : même plafond, les requêtes d'un même modèle se suivent.
     llm_limiter = (
-        asyncio.Semaphore(settings.llm_max_concurrency)
+        ModelAffinityGate(settings.llm_max_concurrency)
         if settings.llm_max_concurrency > 0
         else None
     )

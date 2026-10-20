@@ -354,3 +354,39 @@ def test_family_conflict_covers_provider_prefix(tmp_path) -> None:
     conflict = family_conflict(cfg)
     assert conflict is not None
     assert "famille" in conflict
+
+
+def test_family_conflict_covers_derived_family(tmp_path) -> None:
+    """Un dérivé Gemma (`translategemma`) et Gemma sont la même famille.
+
+    Sans normalisation, le garde-fou verrait deux familles distinctes et
+    laisserait passer un écrivain Gemma avec un juge Gemma (invariant 5).
+    """
+    p = tmp_path / "models.yaml"
+    p.write_text(
+        "roles:\n"
+        "  translator:\n"
+        "    model: gemma-4-26b-a4b-it\n"
+        "  judge:\n"
+        "    model: translategemma-4b-it.Q4_K_M\n",
+        encoding="utf-8",
+    )
+    cfg = load_models(p)
+    conflict = family_conflict(cfg)
+    assert conflict is not None, "translategemma et gemma sont la même famille"
+    assert "famille" in conflict
+
+
+def test_family_conflict_distinct_families(tmp_path) -> None:
+    """Écrivain et juge de familles distinctes : aucun avertissement."""
+    p = tmp_path / "models.yaml"
+    p.write_text(
+        "roles:\n"
+        "  translator:\n"
+        "    model: NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL\n"
+        "  judge:\n"
+        "    model: translategemma-4b-it.Q4_K_M\n",
+        encoding="utf-8",
+    )
+    cfg = load_models(p)
+    assert family_conflict(cfg) is None

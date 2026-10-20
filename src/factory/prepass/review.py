@@ -1,8 +1,12 @@
 """Pré-passe, revue croisée (2e famille) + conseil.
 
-Le rôle `judge` (famille ≠ traducteur, invariant 5) relit les décisions les plus
-fréquentes + les collisions ; les désaccords sont tranchés par le rôle `council`.
-Les corrections sont persistées en nouvelles versions (append-only). Critère M1 :
+Le rôle `reviewer` relit les décisions les plus fréquentes + les collisions ; les
+désaccords sont tranchés par le rôle `council`. La relecture est portée par un
+rôle **distinct du `judge`** : le juge est un petit modèle dédié à la
+traduction (volume élevé, QA des fenêtres), tandis que la relecture de la bible
+porte sur des décisions de *terminologie* et mérite le modèle le plus capable
+(AGENTS.md : « la pré-passe mérite le plus gros investissement de QA »). Les
+corrections sont persistées en nouvelles versions (append-only). Critère M1 :
 collisions résolues, décisions justifiées.
 """
 
@@ -136,17 +140,28 @@ async def review_decisions(
     decisions: list[NomenclatureDecision],
     *,
     prompt_version: str,
-    judge_model: str,
+    reviewer_model: str,
     council_model: str,
+    reviewer_role: str = "judge",
     progress: ReviewProgressFn | None = None,
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     concurrency: int = DEFAULT_PHASE_CONCURRENCY,
 ) -> ReviewOutcome:
+    """Relecture croisée des décisions de nomenclature + arbitrage des désaccords.
+
+    `reviewer_role` : rôle de la passerelle pour la relecture — `reviewer` dans
+    la configuration cible (le modèle le plus capable, hors du petit `judge`
+    dédié à la traduction) ; repli `judge` pour les configurations qui ne
+    définissent pas ce rôle. `reviewer_model` : le spec effectif du rôle, qui
+    entre dans la clé d'idempotence (invariant 6) — un changement de modèle
+    re-joue la relecture.
+    """
     top = decisions[:TOP_N]
     collisions = detect_collisions(work.id, top)
 
     result = await _judge(
-        gateway, session, work, top, collisions, prompt_version, judge_model,
+        gateway, session, work, top, collisions, prompt_version, reviewer_model,
+        role=reviewer_role,
         progress=progress, session_factory=session_factory, concurrency=concurrency,
     )
 
@@ -202,6 +217,8 @@ async def _judge(
     collisions: list[Collision],
     prompt_version: str,
     model: str,
+    *,
+    role: str = "judge",
     progress: ReviewProgressFn | None = None,
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     concurrency: int = DEFAULT_PHASE_CONCURRENCY,
@@ -209,9 +226,9 @@ async def _judge(
     """Relecture par lots de `JUDGE_CHUNK` décisions (sortie bornée).
 
     Un seul lot de `TOP_N` décisions dépassait le timeout de la passerelle : la
-    sortie du juge (verdicts + raisonnement) se comptait en dizaines de milliers
-    de tokens et les deux tentatives tombaient en timeout. Chaque lot porte sa
-    clé d'idempotence : la reprise ne re-joue que les lots non aboutis
+    sortie du relecteur (verdicts + raisonnement) se comptait en dizaines de
+    milliers de tokens et les deux tentatives tombaient en timeout. Chaque lot
+    porte sa clé d'idempotence : la reprise ne re-joue que les lots non aboutis
     (invariant 6). Les lots sont indépendants : ils tournent en parallèle, les
     verdicts sont agrégés dans l'ordre des lots (jamais à l'arrivée).
     """
@@ -237,7 +254,7 @@ async def _judge(
         async with unit_session(session_factory, session) as s:
             result, _call = await gateway.complete(
                 session=s,
-                role="judge",
+                role=role,
                 messages=[
                     {
                         "role": "system",
