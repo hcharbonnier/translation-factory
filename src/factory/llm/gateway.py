@@ -512,6 +512,10 @@ class LlmGateway:
                         status="error",
                         bible_version=bible_version,
                     )
+                    # Invariant 9 : les lignes `error` survivent au rollback de la
+                    # phase si l'échec se propage (sinon plus aucune trace : les
+                    # tentatives échouées n'étaient journalisées nulle part).
+                    await session.commit()
                     continue
                 cost = estimate_cost(model, usage, price=self.models.price(model))
                 stored = parsed.model_dump(mode="json") if isinstance(parsed, BaseModel) else parsed
@@ -531,7 +535,10 @@ class LlmGateway:
                     bible_version=bible_version,
                 )
                 return parsed, call
-        raise LlmError(f"rôle `{role}` : tous les modèles ont échoué ({last_error})")
+        raise LlmError(
+            f"rôle `{role}` : tous les modèles ont échoué "
+            f"({type(last_error).__name__}: {last_error})"
+        )
 
     async def _call_model(
         self,

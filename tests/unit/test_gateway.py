@@ -867,3 +867,32 @@ async def test_max_attempts_per_call_override(session: AsyncSession, tmp_path: P
             max_attempts=1,
         )
     assert calls["n"] == 2, "1 tentative par modèle × 2 modèles"
+
+
+async def test_all_models_failed_names_exception_type(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Le message d'échec nomme toujours le type de l'exception (jamais « () »).
+
+    Les exceptions à message vide (ex. `TimeoutError()`) rendaient
+    `tous les modèles ont échoué ()` — aucun diagnostic possible.
+    """
+
+    def handler(model: str, body: dict) -> str:
+        raise TimeoutError()
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    with pytest.raises(LlmError, match=r"TimeoutError") as excinfo:
+        await gateway.complete(
+            session=session,
+            role="extractor",
+            messages=_messages(),
+            schema=A,
+            idempotency_key="k-empty-err",
+            max_attempts=1,
+        )
+    assert "tous les modèles ont échoué" in str(excinfo.value)
+    # Invariant 9 : les tentatives échouées sont journalisées même si l'erreur se
+    # propage (auparavant perdues au rollback de la phase).
+    rows = (await session.execute(select(LlmCall))).scalars().all()
+    assert rows and all(r.status == "error" for r in rows)

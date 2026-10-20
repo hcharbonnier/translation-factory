@@ -299,7 +299,7 @@ async def test_prepass_progress_per_phase(file_engine, tmp_path: Path) -> None:
     reduce_events = [e for e in events if e["phase"] == "réduction"]
     assert any(e["message"] == "persistance des entités et faits" for e in reduce_events)
 
-    for phase in ("nomenclature", "guide de style", "revue", "gel"):
+    for phase in ("nomenclature", "guide de style", "gel"):
         simple = [e for e in events if e["phase"] == phase]
         assert [e["current"] for e in simple] == [0, 1], phase
         assert simple[0]["total"] == 1

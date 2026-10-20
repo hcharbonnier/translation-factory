@@ -208,8 +208,9 @@ async def run_prepass(
     await session.commit()
 
     # 6. Revue croisée (2e famille) + conseil : collisions et désaccords.
+    # Segments « relecture » (par lot de décisions) / « arbitrage » / « persistance »
+    # émis par `review_decisions` (chaque unité commitée au fil de l'eau).
     await _tick()
-    await _report("revue", 0, 1, "revue croisée + conseil")
     outcome = await review_mod.review_decisions(
         gateway,
         session,
@@ -218,8 +219,8 @@ async def run_prepass(
         prompt_version=prompt_version,
         judge_model=judge_model,
         council_model=council_model,
+        progress=progress,
     )
-    await _report("revue", 1, 1)
     await session.commit()
 
     # 7. Gel de la bible v0 + manifeste.

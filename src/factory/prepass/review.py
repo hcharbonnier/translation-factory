@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,6 +26,23 @@ from factory.prepass.nomenclature import NomenclatureDecision
 from factory.prepass.reduce import entity_id
 
 TOP_N = 200
+# Taille d'un lot de relecture : borne la sortie du juge (verdicts + raisonnement)
+# pour rester sous le timeout de la passerelle — au-delà d'un seul lot de 200
+# décisions, la génération dépassait les 20 min et l'appel tombait en timeout.
+JUDGE_CHUNK = 40
+
+# Palier de progression de la revue : événement `{phase, current, total, message}`.
+ReviewProgressFn = Callable[[dict[str, Any]], Awaitable[None]]
+
+
+async def _review_report(
+    progress: ReviewProgressFn | None, current: int, total: int, message: str
+) -> None:
+    """Segment de progression de la revue : repart à zéro par type de requête."""
+    if progress is not None:
+        await progress(
+            {"phase": "revue", "current": current, "total": total, "message": message}
+        )
 
 
 def _judge_system_prompt(source_language: str = "zh-s", target_language: str = "fr") -> str:
@@ -118,17 +137,21 @@ async def review_decisions(
     prompt_version: str,
     judge_model: str,
     council_model: str,
+    progress: ReviewProgressFn | None = None,
 ) -> ReviewOutcome:
     top = decisions[:TOP_N]
     collisions = detect_collisions(work.id, top)
 
-    result = await _judge(gateway, session, work, top, collisions, prompt_version, judge_model)
+    result = await _judge(
+        gateway, session, work, top, collisions, prompt_version, judge_model, progress=progress
+    )
 
+    disagreements = [v for v in result.verdicts if not v.agree and v.proposed_target_form]
+    await _review_report(progress, 0, len(disagreements), "arbitrage des désaccords")
     corrections: list[Correction] = []
-    for verdict in result.verdicts:
-        if verdict.agree or not verdict.proposed_target_form:
-            continue
+    for done, verdict in enumerate(disagreements, start=1):
         final = await _council(gateway, session, work, verdict, prompt_version, council_model)
+        await session.commit()
         corrections.append(
             Correction(
                 entity_id=verdict.entity_id,
@@ -137,8 +160,12 @@ async def review_decisions(
                 auteur="council",
             )
         )
+        await _review_report(progress, done, len(disagreements), f"désaccord : {verdict.entity_id}")
 
+    await _review_report(progress, 0, 1, "persistance des corrections")
     await persist_corrections(session, work, corrections)
+    await _review_report(progress, 1, 1, "persistance des corrections")
+    await session.commit()
 
     # Collisions résiduelles après corrections (les entités corrigées changent de traduction).
     corrected = {c.entity_id: c.target_form for c in corrections}
@@ -165,31 +192,53 @@ async def _judge(
     collisions: list[Collision],
     prompt_version: str,
     model: str,
+    progress: ReviewProgressFn | None = None,
 ) -> ReviewResult:
-    payload = _decisions_payload(work.id, decisions)
-    user = (
-        f"Collisions détectées : {json.dumps([c.target_form for c in collisions], ensure_ascii=False)}\n"
-        f"Décisions à relire :\n{json.dumps(payload, ensure_ascii=False)}"
-    )
-    key = idempotency_key(
-        "review-judge", work.id, _decisions_digest(work.id, decisions), prompt_version, model
-    )
-    result, _call = await gateway.complete(
-        session=session,
-        role="judge",
-        messages=[
-            {
-                "role": "system",
-                "content": _judge_system_prompt(work.source_language, work.target_language),
-            },
-            {"role": "user", "content": user},
-        ],
-        schema=ReviewResult,
-        idempotency_key=key,
-        prompt_version=prompt_version,
-        temperature=0.0,
-    )
-    return result
+    """Relecture par lots de `JUDGE_CHUNK` décisions (sortie bornée).
+
+    Un seul lot de `TOP_N` décisions dépassait le timeout de la passerelle : la
+    sortie du juge (verdicts + raisonnement) se comptait en dizaines de milliers
+    de tokens et les deux tentatives tombaient en timeout. Chaque lot porte sa
+    clé d'idempotence : la reprise ne re-joue que les lots non aboutis
+    (invariant 6).
+    """
+    chunks = [decisions[i : i + JUDGE_CHUNK] for i in range(0, len(decisions), JUDGE_CHUNK)]
+    await _review_report(progress, 0, len(chunks), "relecture des décisions")
+    verdicts: list[ReviewVerdict] = []
+    for done, chunk in enumerate(chunks, start=1):
+        payload = _decisions_payload(work.id, chunk)
+        user = (
+            f"Collisions détectées : {json.dumps([c.target_form for c in collisions], ensure_ascii=False)}\n"
+            f"Décisions à relire :\n{json.dumps(payload, ensure_ascii=False)}"
+        )
+        key = idempotency_key(
+            "review-judge",
+            work.id,
+            f"b{done - 1}.{_decisions_digest(work.id, chunk)}",
+            prompt_version,
+            model,
+        )
+        result, _call = await gateway.complete(
+            session=session,
+            role="judge",
+            messages=[
+                {
+                    "role": "system",
+                    "content": _judge_system_prompt(work.source_language, work.target_language),
+                },
+                {"role": "user", "content": user},
+            ],
+            schema=ReviewResult,
+            idempotency_key=key,
+            prompt_version=prompt_version,
+            temperature=0.0,
+        )
+        await session.commit()
+        verdicts.extend(result.verdicts)
+        await _review_report(
+            progress, done, len(chunks), f"lot {done}/{len(chunks)} — {len(chunk)} décision(s)"
+        )
+    return ReviewResult(verdicts=verdicts)
 
 
 async def _council(

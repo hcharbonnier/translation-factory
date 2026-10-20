@@ -199,3 +199,59 @@ async def test_review_collision_residual_reported(session, tmp_path) -> None:
     assert len(outcome.remaining_collisions) == 1
     assert outcome.remaining_collisions[0].target_form == "Jia"
 
+
+
+async def test_review_judge_chunked_and_progress_segments(
+    session, tmp_path, monkeypatch
+) -> None:
+    """La relecture passe par lots bornés (timeout de la passerelle) avec paliers.
+
+    Un seul lot de TOP_N décisions faisait déborder la génération du juge :
+    chaque lot a sa clé d'idempotence et ses paliers de progression.
+    """
+    from factory.db import persist
+    from factory.models.ir import Work
+    from factory.prepass import review as review_mod
+    from tests.helpers import build_stub_gateway, make_transport
+
+    monkeypatch.setattr(review_mod, "JUDGE_CHUNK", 1)
+    calls = {"n": 0}
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        assert "relecteur" in system
+        calls["n"] += 1
+        return '{"verdicts": [{"entity_id": "w1.e1", "agree": true}]}'
+
+    work = Work(id="w1", title="T")
+    await persist.save_work(session, work)
+    decisions = [_dec("甲", "Jia"), _dec("乙", "Yi"), _dec("丙", "Bing")]
+    events: list[dict] = []
+
+    async def collect(event: dict) -> None:
+        events.append(dict(event))
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    outcome = await review_mod.review_decisions(
+        gateway,
+        session,
+        work,
+        decisions,
+        prompt_version="v1",
+        judge_model="j",
+        council_model="c",
+        progress=collect,
+    )
+    assert calls["n"] == 3, "un appel par lot (JUDGE_CHUNK=1)"
+    assert [v.entity_id for v in outcome.verdicts] == ["w1.e1", "w1.e1", "w1.e1"]
+    assert not outcome.corrections
+
+    judge_events = [e for e in events if e["message"] == "relecture des décisions" or "lot " in e["message"]]
+    assert [(e["current"], e["total"]) for e in judge_events] == [(0, 3), (1, 3), (2, 3), (3, 3)]
+    assert any(e["message"] == "arbitrage des désaccords" for e in events)
+    assert events[-1] == {
+        "phase": "revue",
+        "current": 1,
+        "total": 1,
+        "message": "persistance des corrections",
+    }
