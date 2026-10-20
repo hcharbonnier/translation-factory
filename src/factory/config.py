@@ -28,10 +28,11 @@ class Settings(BaseSettings):
     llm_max_concurrency: Annotated[int, Field(ge=0)] = 0
     # Parallélisme des unités LLM indépendantes d'une phase (fan-out interne :
     # lots de relecture, passes du juge, validations de variantes, pliages
-    # d'arcs). Plafond PAR phase : chaque unité ouvre sa session DB ; le plafond
-    # global de requêtes en vol vers le backend reste `llm_max_concurrency`.
-    # Distinct de `llm_max_concurrency` : l'un plafonne, l'autre lance
-    # (voir `factory.llm.parallel`).
+    # d'arcs). Plafond PAR phase : chaque unité ouvre sa session DB — pointe ≈
+    # `arc_concurrency × (1 + valeur)` côté traduction (pool : `db.engine`) ;
+    # le plafond global de requêtes en vol vers le backend reste
+    # `llm_max_concurrency`. Distinct de `llm_max_concurrency` : l'un
+    # plafonne, l'autre lance (voir `factory.llm.parallel`).
     llm_phase_concurrency: Annotated[int, Field(ge=1)] = 4
     # Timeout maximal d'un appel LLM en secondes : borne read/write/pool du client
     # HTTP (la connexion reste bornée à 10 s, voir `httpx.Timeout` dans la passerelle).

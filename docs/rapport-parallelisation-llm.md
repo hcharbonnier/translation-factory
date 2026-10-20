@@ -161,7 +161,7 @@ inchangée (invariant 6) et les commits restent « au fil de l'eau ».
 | 6 | validations de type en parallèle — résolution dans l'ordre des groupes | `prepass/reduce.py` (`resolve_entities`) |
 | 7 | passes du juge MQM en parallèle (÷3 à ÷10 sur la QA de fenêtre) | `qa/judge.py` (`judge_window`) |
 | 8 | sondes de contamination en parallèle | `evaluation/contamination.py` |
-| 9 | arcs en parallèle dans `run_translation` (continuité inchangée par arc) + **couture M4** : `SEAM_CHAPTERS=2` premiers chapitres de chaque arc non initial re-traduits (idempotent, aligné sur `BookWorkflow`) | `translation/pipeline.py` |
+| 9 | arcs en parallèle dans `run_translation` (continuité inchangée par arc) + **stabilisation M4** : parcours séquentiel final de tous les chapitres dans l'ordre N-1 → N, reprise des périmés (`context_hash` ≠ traductions finales présentes) — point fixe déterministe, un re-run complet ne re-traduit plus rien (invariant 6) | `translation/pipeline.py` |
 | 10 | `retranslate_segments` : vagues de chapitres non adjacents en parallèle (la continuité N-1 → N chaîne les chapitres cibles voisins) | `translation/pipeline.py` |
 
 Transversal :
@@ -182,12 +182,43 @@ Transversal :
      n'est plus tenu pendant un appel LLM ni pendant un fan-out.
 - `_translate_chapter` sursigne les traductions d'un contexte précédent avant
   d'écrire les nouvelles (« une seule ligne finale par segment », invariant 9) —
-  prérequis de la couture (avant, une re-traduction laissait deux lignes finales).
+  prérequis de la stabilisation (avant, une re-traduction laissait deux lignes
+  finales).
+- **Pool de connexions DB** : les fan-out ouvrent une session par unité — pointe
+  ≈ `arc_concurrency × (1 + llm_phase_concurrency)` côté traduction,
+  ≈ `llm_phase_concurrency + arcs_actifs` côté résumés. `db.engine.make_engine`
+  dimensionne le pool en conséquence (10 + 20 de marge) et la formule est
+  documentée dans `config.py` / `.env.example`.
+
+### 4.1 Revue du commit — constats traités
+
+Revue du commit de parallélisation (`4aef260`), 5 constats corrigés :
+
+1. **`docker-compose.yml` : conversion CRLF involontaire** (tout le fichier
+   réécrit pour 3 ajouts réels) — fins de ligne LF restaurées (contenu strictement
+   identique, vérifié avec `git diff --ignore-cr-at-eol`).
+2. **Reprise multi-arcs** : le `context_hash` incluant la continuité verbatim
+   (`assembler._context_hash`), la re-traduction d'une couture rend périmés les
+   chapitres suivants (cascade) et un re-run pouvait re-traduire indéfiniment
+   selon l'entrelacement des arcs. La couture ciblée (`SEAM_CHAPTERS`) est
+   remplacée par la **stabilisation** (item 9) : point fixe atteint en un run,
+   re-run = zéro appel LLM. Couvert par
+   `test_run_translation_multi_arc_reaches_fixed_point` (re-run avec transport
+   qui lève `AssertionError` au moindre appel : preuve du point fixe).
+3. **Budget de sessions DB** (voir ci-dessus) : pool dimensionné + formule
+   documentée ; la docstring de `build_arc_summaries` ne surestime plus la
+   borne.
+4. **`translate_chapter`** : docstring « ne commit pas » devenue fausse par les
+   commits aux frontières d'étape — reformulée.
+5. **Phase `couture`** des événements de progression : documentée dans le
+   `progress` de `run_translation` (`traduction` puis `couture`, œuvres
+   multi-arcs uniquement).
 
 Tests : `tests/unit/test_parallel.py` (ordre, borne, erreurs, annulation),
 chemins parallèles couverts dans `test_judge.py`, `test_review.py`,
-`test_reduce.py` (résultats identiques au mode séquentiel, sessions commitées).
-Suite complète : 790 tests verts, `ruff check` et `mypy --strict` propres.
+`test_reduce.py` (résultats identiques au mode séquentiel, sessions commitées),
+reprise multi-arcs dans `test_translation_pipeline.py`.
+Suite complète : 791 tests verts, `ruff check` et `mypy --strict` propres.
 
 ## 5. Remarques
 
@@ -195,12 +226,13 @@ Suite complète : 790 tests verts, `ruff check` et `mypy --strict` propres.
   résolues, décisions justifiées) : les verdicts et les décisions du conseil
   sont indépendants les uns des autres ; seule la persistance
   (`persist_corrections`, append-only) reste séquentielle.
-- Le chemin CLI/manager (`run_translation`) est désormais aligné sur le chemin
-  Temporal (`BookWorkflow`) : arcs en parallèle + couture M4. Comme en Temporal,
-  la couture ne couvre que les `SEAM_CHAPTERS` premiers chapitres de chaque arc
-  ; la staleness résiduelle en profondeur est prise en charge par l'audit
-  d'invalidation (M4/M5), mécanisme existant.
-- Aucun de ces changements ne modifie les clés d'idempotence ni les contenus
-  générés (temperature 0.0, prompts inchangés) : la reprise et la
-  reproductibilité sont conservées (invariant 6). Seul l'**ordre** des commits
-  change, sans effet sur le résultat.
+- Le chemin CLI/manager (`run_translation`) est aligné sur le chemin Temporal
+  (`BookWorkflow`) sur le parallélisme des arcs, mais **plus strict** sur la
+  reprise : la stabilisation M4 clôture chaque run sur un point fixe, alors que
+  le chemin Temporal laisse la staleness résiduelle au mécanisme d'audit /
+  d'invalidation (M4/M5) et peut re-traduire ses coutures à chaque re-run.
+- Seul l'**ordre** des commits change pour les phases parallélisées : clés
+  d'idempotence et contenus inchangés (temperature 0.0, prompts identiques) —
+  reprise et reproductibilité conservées (invariant 6). Les œuvres multi-arcs
+  dont les arcs se sont chevauchés voient leurs coutures re-traduites **une
+  fois** (stabilisation), puis plus jamais.

@@ -276,8 +276,9 @@ async def build_arc_summaries(
 
     Les arcs sont indépendants (chacun plie ses propres résumés de chapitre) :
     ils tournent en parallèle, session DB par arc. Budget de sessions : au plus
-    `concurrency` au total, réparti entre le niveau arc et le niveau lot de
-    pliage (pas d'empilement au-delà).
+    ≈ `concurrency + arcs_actifs` (lots de pliage parallèles seulement si peu
+    d'arcs — `concurrency` réparti entre les deux niveaux) ; borne à connaître
+    pour dimensionner le pool (`db.engine.make_engine`).
     """
     chapters = await _latest_summaries(session, work.id, "chapter")
     by_ref = {ref: (version, text) for ref, version, text in chapters}

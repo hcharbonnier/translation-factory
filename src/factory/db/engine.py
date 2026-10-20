@@ -13,7 +13,12 @@ from factory.db.orm import Base
 
 def make_engine(settings: Settings | None = None, url: str | None = None) -> AsyncEngine:
     resolved_url = url or (settings or get_settings()).db_url
-    return create_async_engine(resolved_url, future=True)
+    # Pool dimensionné pour les fan-out parallèles (sessions par unité LLM) :
+    # pointe ≈ `arc_concurrency × (1 + llm_phase_concurrency)` côté traduction
+    # (chapitre + passes du juge), ≈ `llm_phase_concurrency + arcs_actifs` côté
+    # résumés. Avec les défauts (2 × 5 = 10) ; une valeur de phase élevée doit
+    # rester sous ce plafond, sinon attendre une connexion du pool (30 s).
+    return create_async_engine(resolved_url, future=True, pool_size=10, max_overflow=20)
 
 
 def make_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:

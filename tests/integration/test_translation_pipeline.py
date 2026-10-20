@@ -13,12 +13,14 @@ import re
 from pathlib import Path
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from factory.config import Settings
 from factory.db import persist
+from factory.db.orm import Arc as ArcRow
 from factory.db.orm import Base, QaResult, Segment, SegmentRisk, Translation
+from factory.db.orm import Chapter as ChapterRow
 from factory.ingestion import pipeline
 from factory.llm.gateway import idempotency_key
 from factory.llm.roles import escalate_effort
@@ -202,6 +204,106 @@ async def test_translation_is_idempotent(file_engine, tmp_path: Path) -> None:
         n2 = len((await session.execute(select(Translation))).scalars().all())
 
         assert n1 == n2, "le re-run ne doit pas créer de doublon (idempotence par context_hash)"
+
+
+WORK4 = """第一章 醒来
+他睁开眼睛。
+"你醒了。"林黛玉说。
+第二章 入城
+他来到洛阳城。
+林黛玉在等他。
+第三章 修炼
+林黛玉开始修炼。
+他感到力量增长。
+第四章 出关
+他离开了洛阳城。
+林黛玉在门口等他。
+"""
+
+
+async def test_run_translation_multi_arc_reaches_fixed_point(file_engine, tmp_path: Path) -> None:
+    """Œuvre multi-arcs : le run clôture sur un point fixe M4, le re-run est un no-op.
+
+    Les arcs tournent en parallèle (invariant 8) : une couture peut être
+    traduite avec la continuité retombée sur la source, et le `context_hash`
+    (qui inclut la continuité verbatim) rend alors les chapitres suivants
+    périmés. La stabilisation de `run_translation` reprend tout cela dans
+    l'ordre de dépendance : le re-run ne re-traduit strictement rien — toute
+    requête LLM lèverait `AssertionError` — et n'ajoute aucune ligne
+    (invariant 6, une seule ligne finale par segment).
+    """
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    async with session_factory() as session:
+        path = tmp_path / "w4.txt"
+        path.write_text(WORK4, encoding="utf-8")
+        work, rep = await pipeline.ingest_file(session, path, work_id="w1")
+        assert not rep.fatal
+        # Découpage multi-arcs forcé : ch 1-2 / ch 3-4 (frontière de couture M4).
+        arc0 = (
+            (await session.execute(select(ArcRow).where(ArcRow.work_id == "w1"))).scalars().first()
+        )
+        assert arc0 is not None
+        arc0.chapter_end = 2
+        session.add(ArcRow(id="w1.a02", work_id="w1", index=arc0.index + 1, chapter_start=3, chapter_end=4))
+        await session.flush()
+        await session.execute(
+            update(ChapterRow)
+            .where(ChapterRow.work_id == "w1", ChapterRow.index >= 3)
+            .values(arc_id="w1.a02")
+        )
+        await session.commit()
+        work = await persist.load_work(session, "w1")
+        assert work is not None and len(work.arcs) >= 2
+        gateway = build_stub_gateway(
+            session, make_transport(_handler), tmp_path / "art", run_id="prepass-w1"
+        )
+        await prepass_pipeline.run_prepass(
+            session, session_factory, work, gateway, _settings(), default_models(), concurrency=2
+        )
+        await session.commit()
+
+    async with session_factory() as session:
+        work2 = await persist.load_work(session, "w1")
+        assert work2 is not None
+        assert len(work2.arcs) >= 2, "corpus multi-arcs attendu"
+        gateway = build_stub_gateway(
+            session, make_transport(_handler), tmp_path / "art", run_id="translate-w1"
+        )
+        result = await translation_pipeline.run_translation(
+            session, session_factory, work2, gateway, _settings(), default_models()
+        )
+        await session.commit()
+        assert result.total_segments == 8
+        assert result.total_accepted + result.total_flagged == result.total_segments
+
+    async with session_factory() as session:
+        finals = (
+            await session.execute(
+                select(Translation).where(Translation.status.in_(("accepted", "flagged")))
+            )
+        ).scalars().all()
+        assert len(finals) == 8, "une seule ligne finale par segment"
+        assert len({t.segment_id for t in finals}) == 8
+        rows_before = len((await session.execute(select(Translation))).scalars().all())
+
+    def _boom(model: str, body: dict) -> str:
+        raise AssertionError("appel LLM inattendu au re-run : point fixe non atteint")
+
+    async with session_factory() as session:
+        work3 = await persist.load_work(session, "w1")
+        assert work3 is not None
+        gateway2 = build_stub_gateway(
+            session, make_transport(_boom), tmp_path / "art", run_id="translate-w1-re"
+        )
+        result2 = await translation_pipeline.run_translation(
+            session, session_factory, work3, gateway2, _settings(), default_models()
+        )
+        await session.commit()
+        assert all(c.skipped for c in result2.chapters)
+
+    async with session_factory() as session:
+        rows_after = len((await session.execute(select(Translation))).scalars().all())
+        assert rows_after == rows_before, "re-run : aucune ligne ajoutée"
 
 
 async def test_hard_window_escalates_effort(file_engine, tmp_path: Path) -> None:

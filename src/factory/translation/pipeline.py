@@ -44,11 +44,6 @@ from factory.translation import translator as translator_mod
 
 FINAL_STATUSES = ("accepted", "flagged")
 
-#: Couture (M4) : chapitres re-traduits en tête de chaque arc non initial avec
-#: les vraies traductions de l'arc précédent — aligné sur `BookWorkflow`
-#: (`seam_chapters`).
-SEAM_CHAPTERS = 2
-
 
 def _politeness_rules_block(target_language: str) -> str:
     """Bloc de règles de vouvoiement pour le prompt traducteur, selon le profil cible.
@@ -152,8 +147,8 @@ def _arc_groups(work: Work, chapters: list[Chapter]) -> list[list[Chapter]]:
     traductions de N-1 — la chaîne reste séquentielle PAR ARC. Entre arcs,
     l'indépendance est celle de l'invariant 8 (chacun part de ses résumés de
     pré-passe) : les chapitres de couture retombent sur la source quand l'arc
-    précédent n'est pas fini, puis la couture M4 les re-traduit — le
-    comportement de `BookWorkflow`.
+    précédent n'est pas fini, puis la stabilisation M4 de `run_translation`
+    reprend le point fixe — le comportement de `BookWorkflow` + invalidation.
     """
     groups: dict[str, list[Chapter]] = {}
     order: list[str] = []
@@ -617,7 +612,13 @@ async def run_translation(
     `checkpoint` (pause coopérative, D-W3) est consulté avant chaque chapitre :
     une pause n'interrompt jamais une fenêtre en cours, la reprise repart au
     chapitre suivant non finalisé (idempotence par `context_hash` : zéro doublon).
-    `progress` (W6) : `{phase, current, total, message}` après chaque chapitre.
+    `progress` (W6) : `{phase, current, total, message}` après chaque chapitre —
+    phases émises : `traduction` (un palier par chapitre traduit), puis
+    `couture` (stabilisation M4, un palier par chapitre vérifié, œuvres
+    multi-arcs uniquement).
+
+    Arcs en parallèle (invariant 8) ; avec plusieurs arcs, une **stabilisation
+    M4** séquentielle clôt le run sur un point fixe (voir ci-dessous).
     """
     bible = await persist.load_bible(session, work.id)
     if bible is None:
@@ -684,13 +685,19 @@ async def run_translation(
         for chapter_result in group_results:
             by_index[chapter_result.chapter_index] = chapter_result
 
-    # M4 : couture entre arcs adjacents — les `SEAM_CHAPTERS` premiers chapitres
-    # de chaque arc non initial sont re-traduits avec les vraies traductions de
-    # l'arc précédent (aligné sur `BookWorkflow.seam_chapters`). Idempotent : un
-    # chapitre déjà finalisé avec ce `context_hash` est sauté (zéro appel LLM).
-    seam_list = [chapter for group in groups[1:] for chapter in group[:SEAM_CHAPTERS]]
-    if seam_list:
-        for seam_done, chapter in enumerate(seam_list, start=1):
+    # M4 : stabilisation séquentielle sur un point fixe (œuvres multi-arcs).
+    # Les arcs parallèles traduisent parfois une couture avec la continuité
+    # retombée sur la source (invariant 8) ; le `context_hash` inclut la
+    # continuité verbatim (`assembler._context_hash`), donc la moindre
+    # re-traduction d'un chapitre rend le suivant périmé (cascade). Ce parcours
+    # reprend, dans l'ordre de dépendance N-1 → N, tout chapitre dont le
+    # `context_hash` ne correspond plus aux traductions finales réellement
+    # présentes — mécanisme d'`audit/invalidation`, mais en clôture de run :
+    # point fixe déterministe, un re-run complet ne re-traduit plus rien quel
+    # que soit l'entrelacement des arcs (invariant 6). Zéro appel LLM pour un
+    # chapitre déjà finalisé (saut `_is_finalized`).
+    if len(groups) > 1:
+        for stab_done, chapter in enumerate(chapters, start=1):
             if checkpoint is not None:
                 await checkpoint()
             async with session_factory() as session:
@@ -709,8 +716,8 @@ async def run_translation(
                 await progress(
                     {
                         "phase": "couture",
-                        "current": seam_done,
-                        "total": len(seam_list),
+                        "current": stab_done,
+                        "total": len(chapters),
                         "message": f"chapitre {chapter.index}",
                     }
                 )
@@ -901,8 +908,11 @@ async def translate_chapter(
 
     Idempotent : un chapitre déjà finalisé avec le même `context_hash` est sauté,
     et chaque appel LLM est dédupliqué par clé d'idempotence (invariant 6).
-    Charge l'œuvre et la bible par appel (activité sans état) ; ne commit pas
-    (le scope de session de l'activité commit). `session_factory` (optionnel)
+    Charge l'œuvre et la bible par appel (activité sans état) ; commit « au fil
+    de l'eau » aux frontières d'étape (termes de segment, scène, traduction,
+    réparation) — aucune transaction d'écriture ne reste ouverte pendant un
+    appel LLM ni un fan-out parallèle (verrous SQLite) — la finalisation reste
+    à la main du scope de session de l'appelant. `session_factory` (optionnel)
     ouvre les sessions parallèles des passes du juge.
     """
     work = await persist.load_work(session, work_id)
