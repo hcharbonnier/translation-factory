@@ -94,11 +94,17 @@ async def unit_rows(session_factory: Any, work_id: str) -> tuple[int, int]:
 
 
 class FakeTemporal(TemporalBridge):
-    """Pont Temporal factice : enregistre les signaux, résultat immédiat."""
+    """Pont Temporal factice : enregistre les signaux, résultat immédiat.
+
+    `hanging=True` : le workflow ne se termine jamais tout seul — il faut
+    l'annulation (`stop`) pour lever l'attente, comme le vrai Temporal
+    (`WorkflowHandle.result()` lève `CancelledError` sur un workflow annulé).
+    """
 
     def __init__(self, *, hanging: bool = False) -> None:
         self.calls: list[tuple[str, str]] = []
         self._hanging = hanging
+        self._canceled = asyncio.Event()
 
     async def start(self, workflow_id: str, work_id: str, params: dict[str, Any]) -> None:
         del work_id, params
@@ -112,10 +118,14 @@ class FakeTemporal(TemporalBridge):
 
     async def stop(self, workflow_id: str) -> None:
         self.calls.append(("stop", workflow_id))
+        self._canceled.set()  # annulation du workflow
 
     async def result(self, workflow_id: str) -> dict[str, Any]:
         if self._hanging:
-            await asyncio.Event().wait()  # workflow jamais terminé (test d'arrêt)
+            await self._canceled.wait()  # workflow annulé (ou jamais terminé)
+            from temporalio.exceptions import CancelledError as TemporalCancelledError
+
+            raise TemporalCancelledError("workflow annulé")
         return {"workflow": workflow_id, "segments": 12}
 
 
@@ -149,7 +159,8 @@ async def test_pause_resume_without_loss_or_duplication(engine) -> None:
     assert await unit_rows(session_factory, "w-test") == (8, 8)
 
 
-async def test_stop_halts_at_next_unit_and_rerun_completes(engine) -> None:
+async def test_stop_interrupts_current_unit_and_rerun_completes(engine) -> None:
+    """L'arrêt coupe l'unité en cours (arrêt dur) ; la relance termine sans doublon."""
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-stop")
     entered = [asyncio.Event() for _ in range(6)]
@@ -168,7 +179,8 @@ async def test_stop_halts_at_next_unit_and_rerun_completes(engine) -> None:
     release.set()
     await asyncio.wait_for(manager.wait(job.id), timeout=15)
     assert (await manager.get(job.id)).status == "canceled"
-    assert executed == [0, 1, 2]  # l'arrêt a pris effet à l'unité suivante
+    # L'unité en cours est interrompue : aucune unité ne démarre après l'arrêt.
+    assert executed == [0, 1, 2], "l'arrêt a coupé l'unité en cours"
 
     rerun = await manager.rerun(job.id, triggered_by="admin")
     assert rerun.id != job.id
@@ -176,6 +188,43 @@ async def test_stop_halts_at_next_unit_and_rerun_completes(engine) -> None:
     await asyncio.wait_for(manager.wait(rerun.id), timeout=15)
     assert (await manager.get(rerun.id)).status == "done"
     assert await unit_rows(session_factory, "w-stop") == (6, 6)
+
+
+async def test_stop_aborts_in_flight_request_and_launches_no_more(engine) -> None:
+    """Arrêt dur : la requête en vol est abandonnée, rien n'est relancé après.
+
+    Régression : l'arrêt était coopératif (drapeau lu entre deux unités) — les
+    requêtes LLM en vol continuaient et les unités suivantes (réparations)
+    étaient encore lancées après l'arrêt.
+    """
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    await seed_work(session_factory, "w-hard")
+    started = asyncio.Event()
+    interrupted = asyncio.Event()
+    launched: list[int] = []
+
+    async def stage(ctx: Any) -> dict[str, Any]:
+        for i in range(5):
+            await ctx.checkpoint()
+            launched.append(i)
+            started.set()
+            try:
+                await asyncio.sleep(30)  # « requête LLM » en cours
+            except asyncio.CancelledError:
+                interrupted.set()
+                raise
+        return {"units": 5}
+
+    manager = JobManager(session_factory, runners={"prepass": stage}, poll_interval=0.05)
+    job = await manager.start("w-hard", "prepass", params={"units": 5})
+    await asyncio.wait_for(started.wait(), timeout=15)
+    await manager.stop(job.id)
+    await asyncio.wait_for(interrupted.wait(), timeout=5)
+    await asyncio.sleep(0.2)
+    assert launched == [0], "aucune unité ne doit démarrer après l'arrêt"
+    final = await manager.get(job.id)
+    assert final.status == "canceled", "l'arrêt n'est pas un échec"
+    assert not final.error
 
 
 async def test_crash_then_recover_and_rerun_is_idempotent(engine) -> None:
@@ -279,12 +328,9 @@ async def test_temporal_pause_resume_stop_signals(engine) -> None:
     assert ("pause", "book-w-sig") in bridge.calls
     assert ("resume", "book-w-sig") in bridge.calls
     assert ("stop", "book-w-sig") in bridge.calls
-    # Le pont factice reste suspendu : on annule la tâche pour libérer la boucle.
-    task = manager._tasks.get(job.id)
-    if task is not None:
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
+    # L'annulation du workflow termine le job en `canceled` (pas `failed`).
+    await asyncio.wait_for(manager.wait(job.id), timeout=15)
+    assert (await manager.get(job.id)).status == "canceled"
 
 
 async def test_temporal_progress_polled_from_db(engine) -> None:
@@ -407,6 +453,11 @@ async def test_progress_persisted_and_emitted(engine) -> None:
 
 
 async def test_gate_raises_job_canceled(engine) -> None:
+    """Arrêt coopératif : le drapeau persisté est pris en compte à l'unité suivante.
+
+    Cas du job lancé par un autre processus (pas de tâche locale à annuler) :
+    c'est la lecture du statut qui arrête l'étape, entre deux unités.
+    """
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-gate")
     entered = [asyncio.Event() for _ in range(3)]
@@ -419,7 +470,13 @@ async def test_gate_raises_job_canceled(engine) -> None:
     )
     job = await manager.start("w-gate", "prepass", params={"units": 3})
     await asyncio.wait_for(held.wait(), timeout=15)
-    await manager.stop(job.id)
+    # Le statut est posé directement en base : on simule un arrêt demandé par
+    # un autre processus (pas d'annulation de tâche possible ici).
+    async with session_factory() as session:
+        row = await session.get(Job, job.id)
+        assert row is not None
+        row.status = "canceled"
+        await session.commit()
     release.set()
     await asyncio.wait_for(manager.wait(job.id), timeout=15)
     assert (await manager.get(job.id)).status == "canceled"

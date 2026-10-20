@@ -472,10 +472,18 @@ export function WorkPage() {
                     )}
                     {status === "running" && job && (
                       <>
-                        <button className={BTN} onClick={() => act.mutate({ jobId: job.id, action: "pause" })}>
+                        <button
+                          className={BTN}
+                          title="Pause : l'unité de travail en cours va à son terme, puis l'étape se suspend."
+                          onClick={() => act.mutate({ jobId: job.id, action: "pause" })}
+                        >
                           Pause
                         </button>
-                        <button className={BTN} onClick={() => act.mutate({ jobId: job.id, action: "stop" })}>
+                        <button
+                          className={BTN}
+                          title="Arrêt : les requêtes LLM en cours sont abandonnées et rien n'est relancé."
+                          onClick={() => act.mutate({ jobId: job.id, action: "stop" })}
+                        >
                           Arrêter
                         </button>
                       </>
@@ -485,7 +493,11 @@ export function WorkPage() {
                         <button className={BTN} onClick={() => act.mutate({ jobId: job.id, action: "resume" })}>
                           Reprise
                         </button>
-                        <button className={BTN} onClick={() => act.mutate({ jobId: job.id, action: "stop" })}>
+                        <button
+                          className={BTN}
+                          title="Arrêt : les requêtes LLM en cours sont abandonnées et rien n'est relancé."
+                          onClick={() => act.mutate({ jobId: job.id, action: "stop" })}
+                        >
                           Arrêter
                         </button>
                       </>

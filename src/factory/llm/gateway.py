@@ -15,6 +15,7 @@ plusieurs sessions concurrentes (pré-passe parallèle, une session par chapitre
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import time
 import warnings
@@ -494,6 +495,30 @@ class LlmGateway:
                         reasoning=reasoning,
                     )
                     parsed = parse_content(content, schema)
+                except asyncio.CancelledError:
+                    # Arrêt opérateur (job annulé) : la requête en vol est
+                    # abandonnée et l'annulation est propagée — pas de relance,
+                    # pas de tentative suivante, donc aucune nouvelle requête.
+                    # La tentative est journalisée (invariant 9 : un appel
+                    # interrompu reste visible) ; son coût réel est inconnu
+                    # (requête abortée en cours de génération) → 0.
+                    with contextlib.suppress(Exception):
+                        await log_llm_call(
+                            session=session,
+                            run_id=self.run_id,
+                            role=role,
+                            model=model,
+                            prompt_version=prompt_version,
+                            usage=usage,
+                            cost=0.0,
+                            idempotency_key=idempotency_key,
+                            payload_ref=None,
+                            latency_ms=latency_ms,
+                            status="canceled",
+                            bible_version=bible_version,
+                        )
+                        await session.commit()
+                    raise
                 except Exception as exc:
                     # Filet large (invariant : tout appel échoué passe par le retry
                     # et la chaîne de replis) : les chemins de parsing sont

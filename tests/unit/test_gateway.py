@@ -140,6 +140,48 @@ async def test_failed_attempts_are_logged(session: AsyncSession, tmp_path: Path)
     assert calls[0].role == "extractor" and calls[0].model == calls[1].model
 
 
+async def test_cancelled_call_is_journaled_and_never_retried(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Arrêt opérateur : la requête en vol est abandonnée, journalisée, jamais relancée.
+
+    - la tentative est journalisée `status="canceled"` (invariant 9 : un appel
+      interrompu reste visible dans la provenance) ;
+    - aucune relance, aucun repli, aucune requête suivante : l'annulation
+      remonte jusqu'à l'étape, qui s'arrête.
+    """
+    started = asyncio.Event()
+    attempts = {"n": 0}
+
+    async def transport(model: str, body: dict[str, Any]) -> tuple[str, Usage, int]:
+        attempts["n"] += 1
+        started.set()
+        await asyncio.Event().wait()  # requête en vol, jamais répondue
+        raise AssertionError("injoignable")
+
+    gateway = build_stub_gateway(session, transport, tmp_path)
+    task = asyncio.create_task(
+        gateway.complete(
+            session=session,
+            role="extractor",
+            messages=_messages(),
+            schema=A,
+            idempotency_key="k1",
+            max_attempts=3,
+        )
+    )
+    await asyncio.wait_for(started.wait(), timeout=5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert attempts["n"] == 1, "aucune relance après annulation"
+    await session.commit()
+    rows = (await session.execute(select(LlmCall).order_by(LlmCall.id))).scalars().all()
+    assert [r.status for r in rows] == ["canceled"], rows
+    assert rows[0].payload_ref is None, "une tentative annulée n'est jamais un cache"
+    assert rows[0].idempotency_key == "k1"
+
+
 async def test_error_rows_are_not_reused_as_cache(session: AsyncSession, tmp_path: Path) -> None:
     """Une ligne `error` partageant la clé n'empêche pas la reprise d'un succès,
     mais un échec seul est retenté (jamais servi depuis le cache)."""

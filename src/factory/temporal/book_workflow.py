@@ -60,6 +60,12 @@ class BookWorkflow:
 
     @workflow.signal
     def stop(self) -> None:
+        """Arrêt **différé** : le run s'interrompt au prochain gate (lot d'arcs terminé).
+
+        Réservé à l'arrêt différé (le bouton « Arrêter » de la webui annule le
+        workflow, ce qui interrompt les activités en cours et leurs requêtes
+        LLM — cf. `RealTemporalBridge.stop`).
+        """
         self._stopped = True
 
     @workflow.query
@@ -72,7 +78,7 @@ class BookWorkflow:
         await workflow.wait_condition(lambda: (not self._paused) or self._stopped)
         self._at_gate = False
         if self._stopped:
-            raise BudgetStopped("run stoppé : plafond de budget atteint")
+            raise BudgetStopped("run stoppé (signal `stop`)")
 
     @workflow.run
     async def run(
@@ -116,7 +122,11 @@ class BookWorkflow:
                     retry_policy=RETRY_POLICY,
                 )
                 if self._stopped or status == "stop":
-                    raise BudgetStopped("run stoppé : plafond de budget atteint")
+                    raise BudgetStopped(
+                        "run stoppé (signal `stop`)"
+                        if self._stopped
+                        else "run stoppé : plafond de budget atteint"
+                    )
                 if status == "pause":
                     await self._wait_resume()
                 workflow.continue_as_new(

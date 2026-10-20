@@ -93,10 +93,15 @@ class RealTemporalBridge:
         await handle.signal(BookWorkflow.resume)
 
     async def stop(self, workflow_id: str) -> None:
-        from factory.temporal.book_workflow import BookWorkflow
+        """Arrêt **dur** : annulation du workflow.
 
+        L'annulation interrompt les activités en cours — donc leurs requêtes LLM
+        (abortées, aucune nouvelle lancée) — et se propage aux arcs enfants.
+        Le signal `BookWorkflow.stop` reste disponible pour un arrêt différé
+        (au prochain gate), mais il laisse tourner le lot d'arcs en cours.
+        """
         handle = await self._handle(workflow_id)
-        await handle.signal(BookWorkflow.stop)
+        await handle.cancel()
 
     async def result(self, workflow_id: str) -> dict[str, Any]:
         handle = await self._handle(workflow_id)

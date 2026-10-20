@@ -45,6 +45,18 @@ class InvalidJobState(JobError):
     pass
 
 
+def _is_workflow_cancelled(exc: BaseException) -> bool:
+    """Le workflow Temporal a été annulé (arrêt opérateur) — pas une erreur.
+
+    `temporalio.exceptions.CancelledError` est levée par `WorkflowHandle.result()`
+    quand le workflow a été annulé ; l'import est local pour ne pas charger le
+    SDK Temporal dans les chemins qui ne l'utilisent pas.
+    """
+    from temporalio.exceptions import CancelledError as TemporalCancelledError
+
+    return isinstance(exc, TemporalCancelledError)
+
+
 # `JobCanceled` est importée depuis `factory.orchestration.errors` (re-exportée
 # ici pour compatibilité) : les pipelines de phases la reconnaissent sans cycle
 # d'imports — une annulation n'est jamais un échec de chapitre.
@@ -183,14 +195,40 @@ class JobManager:
         return await self.get(job_id)
 
     async def stop(self, job_id: int) -> Job:
+        """Arrêt **dur** d'une étape : le travail en cours est interrompu.
+
+        La pause est coopérative (aucune unité de travail n'est coupée en plein
+        milieu) ; l'arrêt, lui, doit couper le travail : les requêtes LLM en vol
+        sont abandonnées et aucune nouvelle n'est lancée.
+
+        - exécuteur local : la tâche d'exécution est annulée (`asyncio`) — la
+          coroutine de l'étape, ses unités parallèles et leurs requêtes HTTP en
+          vol sont interrompues ;
+        - mode durable : le workflow Temporal est annulé — Temporal annule les
+          activités en cours, donc leurs requêtes LLM ;
+        - job lancé par un autre processus : le drapeau persisté est pris en
+          compte au prochain checkpoint (arrêt coopératif, entre deux unités).
+
+        Le travail déjà validé (chapitres finalisés) est conservé : la reprise
+        repart de la première unité non finalisée (idempotence, invariant 6).
+        """
         job = await self.get(job_id)
         if job.status not in ACTIVE_STATUSES:
             raise InvalidJobState(f"job {job_id} déjà terminé ({job.status})")
         await self._update(job_id, status="canceled")
         if self._uses_temporal(job.stage, job.params) and self._temporal is not None:
             await self._temporal.stop(self._workflow_id(job))
-        if job_id not in self._tasks:
-            await self._update(job_id, status="canceled", finished=True)
+        else:
+            task = self._tasks.get(job_id)
+            if task is not None:
+                task.cancel()
+                # La tâche pose elle-même l'état final (`canceled` + `finished_at`)
+                # — sauf si elle n'a jamais démarré : on ferme alors la ligne.
+                await asyncio.sleep(0)
+                if task.done():
+                    await self._update(job_id, status="canceled", finished=True)
+            else:
+                await self._update(job_id, status="canceled", finished=True)
         await self._emit(job.work_id, {"kind": "job.stopped", "job_id": job_id, "stage": job.stage})
         return await self.get(job_id)
 
@@ -206,10 +244,20 @@ class JobManager:
         )
 
     async def wait(self, job_id: int) -> None:
-        """Attend la fin de l'exécution en cours (tests, CLI)."""
+        """Attend la fin de l'exécution en cours (tests, CLI).
+
+        Un job arrêté (`stop`) se termine par l'annulation de sa tâche : ce n'est
+        pas une erreur d'attente, la fonction revient normalement.
+        """
         task = self._tasks.get(job_id)
         if task is not None:
-            await task
+            try:
+                await task
+            except asyncio.CancelledError:
+                # La tâche a été annulée (arrêt) : fin attendue. Si c'est
+                # l'appelant qui a été annulé, on propage.
+                if not task.cancelled():
+                    raise
 
     async def recover(self) -> list[int]:
         """Redémarrage : les jobs orphelins sont marqués en échec (relançables)."""
@@ -287,6 +335,13 @@ class JobManager:
         except JobCanceled:
             await self._finish(job_id, "canceled")
             await self._emit(work_id, {"kind": "job.canceled", "job_id": job_id, "stage": stage})
+        except asyncio.CancelledError:
+            # Arrêt dur (`stop`) : la tâche a été annulée — les requêtes LLM en
+            # vol sont abandonnées et l'étape ne repart pas. L'état final est
+            # `canceled` (pas `failed` : ce n'est pas une erreur).
+            await self._finish(job_id, "canceled")
+            await self._emit(work_id, {"kind": "job.canceled", "job_id": job_id, "stage": stage})
+            raise
         except Exception as exc:  # noqa: BLE001 — toute erreur d'étape est tracée sur le job
             message = str(exc) or exc.__class__.__name__
             await self._finish(job_id, "failed", error=message)
@@ -338,6 +393,14 @@ class JobManager:
                 {"kind": "job.done", "job_id": job_id, "stage": stage, "result": summary},
             )
         except Exception as exc:  # noqa: BLE001
+            if _is_workflow_cancelled(exc):
+                # Arrêt dur : le workflow a été annulé (Temporal annule les
+                # activités en cours, donc leurs requêtes LLM).
+                await self._finish(job_id, "canceled")
+                await self._emit(
+                    work_id, {"kind": "job.canceled", "job_id": job_id, "stage": stage}
+                )
+                return
             message = str(exc) or exc.__class__.__name__
             await self._finish(job_id, "failed", error=message)
             await self._emit(

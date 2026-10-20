@@ -169,8 +169,9 @@ GET  /api/budget · POST /api/budget/{pause|resume|stop}   plafond/consommé + c
 GET  /api/system/health                            DB · Temporal · endpoint LLM
 ```
 
-Sémantique pause/reprise/relance :
+Sémantique pause/arrêt/reprise/relance :
 - **Pause** : signaux Temporal (traduction) ou drapeau persisté (autres étapes) consulté entre unités de travail ; aucune unité n'est coupée en plein milieu (l'idempotence couvre le cas d'un crash).
+- **Arrêt** : arrêt **dur** — le travail en cours est interrompu. Exécuteur local : la tâche d'exécution est annulée, donc les requêtes LLM en vol sont abandonnées et aucune nouvelle n'est lancée. Mode durable : le workflow Temporal est annulé, ce qui annule les activités en cours (et leurs requêtes LLM). La tentative interrompue est journalisée (`llm_calls.status="canceled"`, invariant 9) ; l'unité de travail interrompue est reprise au rerun (idempotence). Un job lancé par un autre processus ne peut pas être annulé en dur : le drapeau persisté est alors pris en compte à l'unité suivante (arrêt coopératif).
 - **Reprise** : reprise à l'unité suivante non finalisée — les clés d'idempotence garantissent zéro doublon.
 - **Relance** : `rerun` sur une étape terminée. Conséquences affichées avant confirmation : relancer le pré-passe crée une nouvelle version de bible → invalidation en cascade ; relancer la traduction d'un chapitre ne traite que ce qui est `stale` ou forcé (`force=true` = nouvelles `attempt`).
 
