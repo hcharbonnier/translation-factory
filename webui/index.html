@@ -4,15 +4,9 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>translation-factory</title>
-    <script>
-      (function () {
-        var stored = localStorage.getItem("theme");
-        var dark =
-          stored === "dark" ||
-          (stored !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
-        document.documentElement.classList.toggle("dark", dark);
-      })();
-    </script>
+    <!-- Thème : script EXTERNE (la CSP `script-src 'self'` refuse les scripts en
+         ligne) — voir `public/theme-boot.js` et `tests/web/test_static.py`. -->
+    <script src="/theme-boot.js"></script>
   </head>
   <body>
     <div id="root"></div>

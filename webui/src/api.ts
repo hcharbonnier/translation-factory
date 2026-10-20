@@ -8,6 +8,7 @@ export interface User {
   must_change_password: boolean;
   created_at: string;
   last_login_at: string | null;
+  theme: string | null;
 }
 
 export interface AuditEntry {

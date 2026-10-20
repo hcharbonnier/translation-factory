@@ -30,6 +30,7 @@ class UserOut(BaseModel):
     must_change_password: bool
     created_at: datetime
     last_login_at: datetime | None = None
+    theme: str | None = None
 
 
 class LoginRequest(BaseModel):
@@ -45,6 +46,12 @@ class LoginResponse(BaseModel):
 class PasswordChangeRequest(BaseModel):
     current_password: str = Field(min_length=1, max_length=256)
     new_password: str = Field(min_length=8, max_length=256)
+
+
+class ThemeUpdateRequest(BaseModel):
+    """Préférence de thème webui : `dark`/`light`, ou `null` pour suivre le navigateur."""
+
+    theme: Literal["dark", "light"] | None = None
 
 
 class UserCreateRequest(BaseModel):

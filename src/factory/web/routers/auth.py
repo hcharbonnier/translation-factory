@@ -26,6 +26,7 @@ from factory.web.schemas import (
     LoginResponse,
     PasswordChangeRequest,
     SessionOut,
+    ThemeUpdateRequest,
     UserOut,
 )
 from factory.web.security import hash_password, new_token, token_digest, verify_password
@@ -134,6 +135,30 @@ async def logout(
 
 @router.get("/me", response_model=UserOut)
 async def me(auth: Annotated[AuthContext, Depends(get_auth)]) -> UserOut:
+    return UserOut.model_validate(auth.user)
+
+
+@router.put("/theme", response_model=UserOut, dependencies=[Depends(require_csrf)])
+async def set_theme(
+    payload: ThemeUpdateRequest,
+    auth: Annotated[AuthContext, Depends(get_auth)],
+    session: DbSession,
+) -> UserOut:
+    """Préférence de thème du compte (W6) : suit l'utilisateur, quel que soit le navigateur.
+
+    `theme=None` rend le compte au suivi navigateur (`localStorage` puis
+    `prefers-color-scheme`). La webui miroire la valeur dans `localStorage`.
+    """
+    auth.user.theme = payload.theme
+    audit.record(
+        session,
+        action="auth.theme_change",
+        user_id=auth.user.id,
+        entity_type="user",
+        entity_id=auth.user.username,
+        detail={"theme": payload.theme},
+    )
+    await session.flush()
     return UserOut.model_validate(auth.user)
 
 

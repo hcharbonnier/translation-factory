@@ -162,3 +162,48 @@ async def test_expired_session_rejected(client: httpx.AsyncClient, app) -> None:
             row.expires_at = utcnow() - timedelta(hours=1)
         await session.commit()
     assert (await client.get("/api/auth/me", headers=headers)).status_code == 401
+
+
+async def test_theme_preference_persists_across_sessions(
+    client: httpx.AsyncClient, app
+) -> None:
+    """Préférence de thème par compte (W6) : suit l'utilisateur, pas le navigateur.
+
+    `theme=None` (défaut) = suivre le navigateur ; une valeur explicite survit à
+    la déconnexion/reconnexion ; la valeur est auditée.
+    """
+    headers = await login(client, "admin", "admin")
+    me = await client.get("/api/auth/me", headers=headers)
+    assert me.json()["theme"] is None, "par défaut : suivi navigateur"
+
+    saved = await client.put(
+        "/api/auth/theme", json={"theme": "dark"}, headers=headers
+    )
+    assert saved.status_code == 200
+    assert saved.json()["theme"] == "dark"
+
+    await client.post("/api/auth/logout", headers=headers)
+    headers = await login(client, "admin", "admin")
+    me = await client.get("/api/auth/me", headers=headers)
+    assert me.json()["theme"] == "dark", "la préférence suit le compte"
+
+    reset = await client.put("/api/auth/theme", json={"theme": None}, headers=headers)
+    assert reset.status_code == 200
+    assert reset.json()["theme"] is None, "retour au suivi navigateur"
+
+    invalid = await client.put(
+        "/api/auth/theme", json={"theme": "blue"}, headers=headers
+    )
+    assert invalid.status_code == 422
+
+    async with app.state.session_factory() as session:
+        rows = (
+            (
+                await session.execute(
+                    select(AuditLog).where(AuditLog.action == "auth.theme_change")
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert len(rows) == 2, "chaque changement de thème est journalisé"

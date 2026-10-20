@@ -345,6 +345,9 @@ class User(Base):
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Préférence de thème webui (`dark`/`light`) : suit le compte ; `None` =
+    # suivre le navigateur (`localStorage` puis `prefers-color-scheme`).
+    theme: Mapped[str | None] = mapped_column(String(8), nullable=True)
 
 
 class UserSession(Base):

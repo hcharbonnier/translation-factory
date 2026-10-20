@@ -1,10 +1,13 @@
-import { useCallback, useEffect, useState } from "react";
-
-const STORAGE_KEY = "theme";
-
-function isDark(): boolean {
-  return document.documentElement.classList.contains("dark");
-}
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, type User } from "../api";
+import { useAuth } from "../auth";
+import {
+  applyUserTheme,
+  followSystemTheme,
+  isDark,
+  storedTheme,
+  toggleTheme,
+} from "../theme";
 
 function MoonIcon() {
   return (
@@ -44,25 +47,47 @@ function SunIcon() {
 }
 
 export function ThemeToggle() {
+  const { user } = useAuth();
   const [dark, setDark] = useState(isDark);
+  const appliedFor = useRef<number | null>(null);
 
+  // Préférence du compte (« session utilisateur ») : prioritaire au premier
+  // rendu authentifié, miroirée dans `localStorage` (appliquée avant login par
+  // le script de `index.html`, qui évite le flash). Appliquée une seule fois
+  // par session : une bascule reste acquise même si un refresh de `/auth/me`
+  // revient avec la valeur d'avant la synchro serveur.
+  useEffect(() => {
+    if (!user || appliedFor.current === user.id) return;
+    appliedFor.current = user.id;
+    if (applyUserTheme(user.theme)) {
+      setDark(isDark());
+    }
+  }, [user]);
+
+  // Sans préférence explicite : suivre le système au fil des changements.
   useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const onChange = (event: MediaQueryListEvent) => {
-      if (localStorage.getItem(STORAGE_KEY)) return;
-      document.documentElement.classList.toggle("dark", event.matches);
-      setDark(event.matches);
+    const onChange = () => {
+      if (storedTheme()) return;
+      followSystemTheme();
+      setDark(isDark());
     };
     media.addEventListener("change", onChange);
     return () => media.removeEventListener("change", onChange);
   }, []);
 
   const toggle = useCallback(() => {
-    const next = !isDark();
-    document.documentElement.classList.toggle("dark", next);
-    localStorage.setItem(STORAGE_KEY, next ? "dark" : "light");
-    setDark(next);
-  }, []);
+    const next = toggleTheme();
+    setDark(next === "dark");
+    if (user) {
+      // Synchro compte, sans bloquer l'UI : en cas d'échec réseau la préférence
+      // navigateur reste acquise.
+      void api<User>("/auth/theme", {
+        method: "PUT",
+        body: JSON.stringify({ theme: next }),
+      }).catch(() => {});
+    }
+  }, [user]);
 
   return (
     <button

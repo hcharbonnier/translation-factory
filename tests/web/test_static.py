@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -11,6 +12,8 @@ import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from factory.web.app import create_app
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 INDEX_HTML = "<!doctype html><title>webui</title><div id=root></div>"
 
@@ -92,3 +95,21 @@ async def test_head_unknown_is_index(client: httpx.AsyncClient, path: str) -> No
     response = await client.head(path)
     assert response.status_code == 404
     assert response.headers["content-type"].startswith("text/html")
+
+
+def test_theme_boot_is_csp_compliant() -> None:
+    """Le script de restauration du thème doit être EXTERNE (CSP `script-src 'self'`).
+
+    Régression F5 : le script de restauration était en ligne dans `index.html`,
+    donc refusé par la CSP à chaque chargement — la bascule sombre était perdue
+    au rechargement malgré la sauvegarde `localStorage`.
+    """
+    index = (REPO_ROOT / "webui" / "index.html").read_text(encoding="utf-8")
+    tags = re.findall(r"<script\b[^>]*>", index)
+    assert tags, "au moins un script attendu dans la SPA"
+    for tag in tags:
+        assert "src=" in tag, f"script en ligne refusé par la CSP : {tag}"
+    assert 'src="/theme-boot.js"' in index, "le boot du thème est référencé"
+    boot = REPO_ROOT / "webui" / "public" / "theme-boot.js"
+    assert boot.is_file(), "theme-boot.js doit être un asset public (copié tel quel par Vite)"
+    assert 'localStorage.getItem("theme")' in boot.read_text(encoding="utf-8")
