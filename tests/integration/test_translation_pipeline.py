@@ -797,3 +797,99 @@ def _clean_handler(model: str, body: dict) -> str:
     if "correcteur bilingue" in system:
         return json.dumps({"issues": [], "confidence": 0.9, "notes": "ok"}, ensure_ascii=False)
     return _handler(model, body)
+
+async def test_translation_progress_and_chapter_status(file_engine, tmp_path: Path) -> None:
+    """W6 fine : sous-étapes de progression (traduction + QA) et statut de chapitre.
+
+    Chaque chapitre déroule ses sous-étapes (scène, traduction, juge,
+    finalisation) ; `chapters.status` reflète le verdict QA de la fenêtre.
+    """
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    await _ingest_and_prepass(session_factory, tmp_path)
+
+    events: list[dict] = []
+
+    async def collect(event: dict) -> None:
+        events.append(event)
+
+    async with session_factory() as session:
+        work = await persist.load_work(session, "w1")
+        assert work is not None
+        gateway = build_stub_gateway(
+            session, make_transport(_handler), tmp_path / "art", run_id="translate-w1"
+        )
+        await translation_pipeline.run_translation(
+            session, session_factory, work, gateway, _settings(), default_models(), progress=collect
+        )
+        await session.commit()
+
+        trad_events = [e for e in events if e["phase"] == "traduction"]
+        qa_events = [e for e in events if e["phase"] == "qa"]
+        assert trad_events, "phase « traduction » absente de la progression"
+        assert qa_events, "phase « qa » absente de la progression"
+        trad_messages = " ".join(str(e.get("message", "")) for e in trad_events)
+        qa_messages = " ".join(str(e.get("message", "")) for e in qa_events)
+        assert "analyse de scène" in trad_messages
+        assert "passe de traduction" in trad_messages
+        assert "finalisation" in trad_messages
+        assert "juge" in qa_messages
+        assert "verdict " in qa_messages
+        # Sous-étapes et paliers partagent l'échelle des chapitres de l'œuvre.
+        for e in trad_events + qa_events:
+            assert e["total"] == 2
+        # Paliers de fin de chapitre : `chapitre i` sans détail de sous-étape.
+        completions = [e for e in trad_events if " · " not in str(e.get("message", ""))]
+        assert [(e["message"], e["current"]) for e in completions] == [
+            ("chapitre 1", 1),
+            ("chapitre 2", 2),
+        ]
+        # Les messages de sous-étape portent le chapitre courant.
+        assert all(str(e.get("message", "")).startswith("chapitre ") for e in qa_events)
+
+        statuses = dict(
+            (await session.execute(select(ChapterRow.index, ChapterRow.status))).all()
+        )
+        assert set(statuses) == {1, 2}
+        # `chapters.status` suit le verdict QA de chaque fenêtre.
+        for e in qa_events:
+            message = str(e.get("message", ""))
+            verdict = "translated" if "verdict accepted" in message else None
+            verdict = "flagged" if "verdict flagged" in message else verdict
+            if verdict is None:
+                continue
+            chapter_index = int(message.split(" ")[1])
+            assert statuses[chapter_index] == verdict
+
+
+async def test_qa_progress_reports_repair_rounds(file_engine, tmp_path: Path) -> None:
+    """W6 fine : les rondes de réparation et le verdict flaggé sont visibles en progression."""
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    await _ingest_and_prepass(session_factory, tmp_path)
+
+    events: list[dict] = []
+
+    async def collect(event: dict) -> None:
+        events.append(event)
+
+    async with session_factory() as session:
+        work = await persist.load_work(session, "w1")
+        assert work is not None
+        gateway = build_stub_gateway(
+            session, make_transport(_sticky_judge_handler), tmp_path / "art", run_id="translate-w1"
+        )
+        result = await translation_pipeline.run_translation(
+            session, session_factory, work, gateway, _settings(), default_models(), progress=collect
+        )
+        await session.commit()
+        assert result.total_flagged == result.total_segments
+
+        qa_messages = [str(e.get("message", "")) for e in events if e["phase"] == "qa"]
+        assert any("réparation ronde 1" in m for m in qa_messages)
+        assert any("réparation ronde 2" in m for m in qa_messages)
+        assert not any("réparation ronde 3" in m for m in qa_messages)
+        assert any("verdict flagged" in m for m in qa_messages)
+
+        statuses = dict(
+            (await session.execute(select(ChapterRow.index, ChapterRow.status))).all()
+        )
+        assert statuses == {1: "flagged", 2: "flagged"}

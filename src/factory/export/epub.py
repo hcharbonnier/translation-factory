@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,20 @@ from factory.export.typography import apply_typography
 from factory.models.bible import Bible, TermDecision
 
 FINAL_STATUSES = ("accepted", "flagged")
+
+# Progression d'étape (W6 fine) : payload `{phase, current, total, message}`.
+ProgressFn = Callable[[dict[str, Any]], Awaitable[None]]
+
+
+async def _report(
+    progress: ProgressFn | None, phase: str, current: int, total: int, message: str = ""
+) -> None:
+    if progress is None:
+        return
+    payload: dict[str, Any] = {"phase": phase, "current": current, "total": total}
+    if message:
+        payload["message"] = message
+    await progress(payload)
 _INLINE_TAG_RE = re.compile(r"</?(?:i|b)>|<br/>")
 # Ré-implantation du balisage inline autorisé, après échappement XML.
 _ALLOWED_TAGS = (
@@ -142,11 +157,13 @@ async def build_epub(
     output_dir: str | Path,
     *,
     glossary: bool = True,
+    progress: ProgressFn | None = None,
 ) -> ExportResult:
     """Reconstruit l'EPUB et le JSONL d'alignement d'une œuvre depuis l'IR.
 
     Écrit ``<output_dir>/<work_id>.epub`` et ``<output_id>.jsonl``. Retourne les
-    chemins et les compteurs (chapitres, segments) exportés.
+    chemins et les compteurs (chapitres, segments) exportés. `progress` (W6
+    fine) : un palier par chapitre, puis `glossaire` et `écriture`.
     """
     work = await persist.load_work(session, work_id)
     if work is None:
@@ -173,7 +190,9 @@ async def build_epub(
     segment_count = 0
     chapter_count = 0
 
-    for ch in sorted(work.chapters, key=lambda c: c.index):
+    chapters = sorted(work.chapters, key=lambda c: c.index)
+    await _report(progress, "chapitres", 0, len(chapters))
+    for done, ch in enumerate(chapters, start=1):
         title = _chapter_title(ch.index, ch.title, work.target_language)
         paragraphs: list[str] = []
         for seg in sorted(ch.segments, key=lambda s: s.index):
@@ -196,25 +215,29 @@ async def build_epub(
                 )
             )
             segment_count += 1
-        if not paragraphs:
-            continue  # chapitre sans texte traduit → exclu de l'EPUB
-        item = epub.EpubHtml(
-            title=title, file_name=f"chapter_{ch.index:04d}.xhtml", lang=work.target_language
-        )
-        item.content = (
-            '<html xmlns="http://www.w3.org/1999/xhtml"><body>'
-            f"<h1>{_escape_html(title)}</h1>{''.join(paragraphs)}</body></html>"
-        )
-        item.add_item(css)
-        book.add_item(item)
-        items.append(item)
-        chapter_count += 1
+        if paragraphs:
+            # chapitre sans texte traduit → exclu de l'EPUB
+            item = epub.EpubHtml(
+                title=title, file_name=f"chapter_{ch.index:04d}.xhtml", lang=work.target_language
+            )
+            item.content = (
+                '<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+                f"<h1>{_escape_html(title)}</h1>{''.join(paragraphs)}</body></html>"
+            )
+            item.add_item(css)
+            book.add_item(item)
+            items.append(item)
+            chapter_count += 1
+        await _report(progress, "chapitres", done, len(chapters), f"chapitre {ch.index}")
 
-    if glossary and bible is not None:
-        gloss = _glossary_item(bible, css, work.target_language)
-        if gloss is not None:
-            book.add_item(gloss)
-            items.append(gloss)
+    if glossary:
+        await _report(progress, "glossaire", 0, 1)
+        if bible is not None:
+            gloss = _glossary_item(bible, css, work.target_language)
+            if gloss is not None:
+                book.add_item(gloss)
+                items.append(gloss)
+        await _report(progress, "glossaire", 1, 1)
 
     if not items:
         raise ValueError(f"aucun contenu traduit à exporter pour {work_id}")
@@ -224,6 +247,7 @@ async def build_epub(
     book.add_item(epub.EpubNcx())
     book.add_item(epub.EpubNav())
 
+    await _report(progress, "écriture", 0, 1, "EPUB + JSONL")
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     epub_path = out_dir / f"{work_id}.epub"
@@ -231,6 +255,13 @@ async def build_epub(
 
     jsonl_path = out_dir / f"{work_id}.jsonl"
     jsonl_path.write_text("\n".join(jsonl_lines) + ("\n" if jsonl_lines else ""), encoding="utf-8")
+    await _report(
+        progress,
+        "écriture",
+        1,
+        1,
+        f"{chapter_count} chapitre(s) · {segment_count} segment(s)",
+    )
 
     return ExportResult(
         work_id=work_id,

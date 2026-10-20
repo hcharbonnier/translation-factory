@@ -261,7 +261,11 @@ async def run_translate_stage(ctx: StageContext) -> dict[str, Any]:
 
 
 async def run_audit_stage(ctx: StageContext) -> dict[str, Any]:
-    """Audit de cohérence par œuvre (déterministe, sans LLM — M4)."""
+    """Audit de cohérence par œuvre (déterministe, sans LLM — M4).
+
+    Progression fine (W6) : un palier par chapitre pour les contrôles
+    `variantes terminologiques` et `entités sans décision`, phase `tu/vous`.
+    """
     from factory.audit import arc_audit
 
     async with ctx.session_factory() as session:
@@ -269,8 +273,9 @@ async def run_audit_stage(ctx: StageContext) -> dict[str, Any]:
         if bible is None:
             raise ValueError(f"bible introuvable pour l'œuvre {ctx.work_id} (pré-passe requis)")
         alias_index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
-        await _report(ctx, "audit", 0, 1, "cohérence par arc")
-        result = await arc_audit.audit_work(session, ctx.work_id, bible, alias_index)
+        result = await arc_audit.audit_work(
+            session, ctx.work_id, bible, alias_index, progress=ctx.progress
+        )
         await session.commit()
         await _report(ctx, "audit", 1, 1, f"{len(result.findings)} signalement(s)")
     return {
@@ -303,9 +308,10 @@ async def run_export_stage(ctx: StageContext) -> dict[str, Any]:
     else:
         output_dir = artifacts_dir / "export"
     glossary = bool(ctx.params.get("glossary", True))
-    await _report(ctx, "export", 0, 1, "génération EPUB + JSONL")
     async with ctx.session_factory() as session:
-        result = await epub_mod.build_epub(session, ctx.work_id, output_dir, glossary=glossary)
+        result = await epub_mod.build_epub(
+            session, ctx.work_id, output_dir, glossary=glossary, progress=ctx.progress
+        )
         await session.commit()
     await _report(ctx, "export", 1, 1, f"{result.chapter_count} chapitre(s)")
     return {
@@ -331,13 +337,6 @@ async def run_bench_stage(ctx: StageContext) -> dict[str, Any]:
     models = load_models(settings.models_file)
     sample_size = int(ctx.params.get("sample_size", bench_mod.DEFAULT_SAMPLE_SIZE))
     probe_size = int(ctx.params.get("probe_size", bench_mod.DEFAULT_PROBE_SIZE))
-    await _report(
-        ctx,
-        "banc",
-        0,
-        2,
-        f"échantillon ({sample_size} chapitres) + sondes ({probe_size})",
-    )
     async with ctx.session_factory() as session:
         work = await persist.load_work(session, ctx.work_id)
         if work is None:
@@ -353,9 +352,10 @@ async def run_bench_stage(ctx: StageContext) -> dict[str, Any]:
             sample_size=sample_size,
             is_witness=bool(ctx.params.get("is_witness", False)),
             probe_size=probe_size,
+            progress=ctx.progress,
         )
         await session.commit()
-    await _report(ctx, "banc", 2, 2, "extrapolation calculée")
+    await _report(ctx, "banc", 1, 1, "extrapolation calculée")
     return result.as_dict()
 
 

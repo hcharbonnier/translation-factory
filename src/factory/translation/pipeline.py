@@ -26,6 +26,7 @@ from factory.context.assembler import (
     is_hard_window,
 )
 from factory.db import persist
+from factory.db.orm import Chapter as ChapterRow
 from factory.db.orm import QaResult, Segment, SegmentTerm, Translation
 from factory.languages import get_profile
 from factory.llm.gateway import LlmGateway
@@ -43,6 +44,16 @@ from factory.translation import scene as scene_mod
 from factory.translation import translator as translator_mod
 
 FINAL_STATUSES = ("accepted", "flagged")
+
+# Sous-événements de progression intra-chapitre (W6 fine) : `(phase, message)`.
+# L'échelle `current`/`total` reste celle de l'étape appelante (chapitres) — le
+# déroulé détaillé (scène, traduction, juge, réparation) voyage dans `message`.
+ChapterSubProgress = Callable[[str, str], Awaitable[None]]
+
+
+async def _sub_emit(sub: ChapterSubProgress | None, phase: str, message: str) -> None:
+    if sub is not None:
+        await sub(phase, message)
 
 
 def _politeness_rules_block(target_language: str) -> str:
@@ -326,6 +337,39 @@ async def _persist_qa(
     await session.flush()
 
 
+async def _sync_chapter_status(session: AsyncSession, work_id: str, chapter_index: int) -> str:
+    """Refixe `chapters.status` sur l'état réel des traductions du chapitre (W6).
+
+    Valeurs : `ingested` (aucune traduction finale) → `translated` / `flagged`
+    (verdict QA de la fenêtre) → `stale` (invalidation bible, à re-traduire).
+    Idempotent : appelé en fin de chapitre et sur les chapitres sautés.
+    """
+    chapter_id = f"{work_id}.c{chapter_index:04d}"
+    statuses = (
+        (
+            await session.execute(
+                select(Translation.status)
+                .join(Segment, Segment.id == Translation.segment_id)
+                .where(Segment.chapter_id == chapter_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if any(s == "flagged" for s in statuses):
+        status = "flagged"
+    elif any(s == "accepted" for s in statuses):
+        status = "translated"
+    elif any(s == "stale" for s in statuses):
+        status = "stale"
+    else:
+        status = "ingested"
+    await session.execute(
+        update(ChapterRow).where(ChapterRow.id == chapter_id).values(status=status)
+    )
+    return status
+
+
 async def _persist_segment_terms(
     session: AsyncSession,
     segments: list[IrSegment],
@@ -383,6 +427,7 @@ async def _translate_chapter(
     judge_prompt: str,
     repair_prompt: str,
     session_factory: async_sessionmaker[AsyncSession] | None = None,
+    sub: ChapterSubProgress | None = None,
 ) -> ChapterResult:
     window = Window(
         work_id=work.id,
@@ -428,9 +473,12 @@ async def _translate_chapter(
     )
     if await _is_finalized(session, context.context_hash, len(window.segments)):
         result.skipped = True
+        await _sub_emit(sub, "traduction", "déjà finalisé (saut)")
+        await _sync_chapter_status(session, work.id, chapter.index)
         return result
 
     # 1. Analyse de scène.
+    await _sub_emit(sub, "traduction", "analyse de scène")
     scene: SceneAnalysis = await scene_mod.analyze_scene(
         gateway, session, context,
         scene_prompt=scene_prompt, prompt_version=prompt_version, analyst_model=analyst_model,
@@ -447,6 +495,7 @@ async def _translate_chapter(
     repair_model = repair_cfg.spec
 
     # 2. Passe de traduction.
+    await _sub_emit(sub, "traduction", "passe de traduction")
     translations = await translator_mod.translate_window(
         gateway, session, context, scene,
         translate_prompt=translate_prompt, prompt_version=prompt_version,
@@ -474,6 +523,7 @@ async def _translate_chapter(
     # a touchés, calculés sur son QA pré-réparation (invariant 6 et 9).
     repaired_rows: dict[str, _RepairRecord] = {}
     while True:
+        await _sub_emit(sub, "qa", f"vérifications déterministes + juge ({judge_passes} passe(s))")
         checks = deterministic.run_deterministic_checks(
             window, translations, bible, alias_index,
             source_language=work.source_language, target_language=work.target_language,
@@ -506,6 +556,7 @@ async def _translate_chapter(
             failed_set = set(failed_ids)
         repair_round += 1
         result.repair_attempts += 1
+        await _sub_emit(sub, "qa", f"réparation ronde {repair_round} · {len(failed_ids)} segment(s)")
         repaired = await repair_mod.repair_window(
             gateway, session, context, window, failed_ids, translations, judge_result.issues, checks,
             repair_prompt=repair_prompt, prompt_version=prompt_version,
@@ -540,6 +591,10 @@ async def _translate_chapter(
     # (modèle de réparation, tentative de la ronde).
     final_status = "accepted" if decision == RoutingDecision.ACCEPTED else "flagged"
     final_score = routing.score(judge_result)
+    await _sub_emit(
+        sub, "qa", f"verdict {final_status} · {len(window.segments)} segment(s)"
+    )
+    await _sub_emit(sub, "traduction", "finalisation")
     # Une seule ligne finale par segment (invariant 9) : les traductions d'un
     # contexte précédent (couture M4, invalidation, reprise) sont conservées
     # mais ne sont plus finales.
@@ -593,6 +648,7 @@ async def _translate_chapter(
         result.accepted = len(window.segment_ids)
     else:
         result.flagged = len(window.segment_ids)
+    await _sync_chapter_status(session, work.id, chapter.index)
     return result
 
 
@@ -615,7 +671,9 @@ async def run_translation(
     `progress` (W6) : `{phase, current, total, message}` après chaque chapitre —
     phases émises : `traduction` (un palier par chapitre traduit), puis
     `couture` (stabilisation M4, un palier par chapitre vérifié, œuvres
-    multi-arcs uniquement).
+    multi-arcs uniquement). Progression fine intra-chapitre : `traduction`
+    (scène, passe, finalisation) et `qa` (juge, réparation, verdict) — le
+    message porte le chapitre et la sous-étape, l'échelle reste les chapitres.
 
     Arcs en parallèle (invariant 8) ; avec plusieurs arcs, une **stabilisation
     M4** séquentielle clôt le run sur un point fixe (voir ci-dessous).
@@ -648,6 +706,22 @@ async def run_translation(
     by_index: dict[int, ChapterResult] = {}
     done = 0
 
+    def _chapter_sub(
+        chapter: Chapter, *, counter: int | None = None, prefix: str = ""
+    ) -> ChapterSubProgress:
+        """Sous-événements d'un chapitre : échelle globale (chapitres) + détail."""
+
+        async def _sub(phase: str, message: str) -> None:
+            if progress is None:
+                return
+            current = done if counter is None else counter
+            label = f"{prefix}chapitre {chapter.index} · {message}"
+            await progress(
+                {"phase": phase, "current": current, "total": len(chapters), "message": label}
+            )
+
+        return _sub
+
     async def _one(group: list[Chapter]) -> list[ChapterResult]:
         nonlocal done
         group_results: list[ChapterResult] = []
@@ -662,6 +736,7 @@ async def run_translation(
                     scene_prompt=scene_prompt, translate_prompt=translate_prompt,
                     judge_prompt=judge_prompt, repair_prompt=repair_prompt,
                     session_factory=session_factory,
+                    sub=_chapter_sub(chapter),
                 )
                 await session.commit()
                 done += 1
@@ -708,6 +783,7 @@ async def run_translation(
                     scene_prompt=scene_prompt, translate_prompt=translate_prompt,
                     judge_prompt=judge_prompt, repair_prompt=repair_prompt,
                     session_factory=session_factory,
+                    sub=_chapter_sub(chapter, counter=stab_done - 1, prefix="couture · "),
                 )
                 await session.commit()
             if not chapter_result.skipped:
@@ -831,6 +907,18 @@ async def retranslate_segments(
                 attempts[seg.id] = row.attempt if row is not None else 0
             attempt = 1 + max((attempts[sid] for sid in chapter_targets), default=0)
 
+            if progress is not None:
+                await progress(
+                    {
+                        "phase": "re-traduction",
+                        "current": completed_chapters,
+                        "total": len(target_chapters),
+                        "message": (
+                            f"chapitre {chapter.index} · réparation de "
+                            f"{len(chapter_targets)} segment(s)"
+                        ),
+                    }
+                )
             repaired = await repair_mod.repair_window(
                 gateway,
                 session,
@@ -876,6 +964,7 @@ async def retranslate_segments(
                     status="accepted",
                 )
                 done[seg_id] = texte
+            await _sync_chapter_status(session, work.id, chapter.index)
             await session.commit()
         completed_chapters += 1
         if progress is not None:

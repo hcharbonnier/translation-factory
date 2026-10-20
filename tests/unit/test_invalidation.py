@@ -112,6 +112,11 @@ async def test_mark_stale_marks_translations(db) -> None:
 
         rows = (await session.execute(select(Translation))).scalars().all()
         assert all(r.status == "stale" for r in rows)
+        # W6 : les chapitres passent en `stale` (file de re-traduction visible).
+        from factory.db.orm import Chapter
+
+        statuses = dict((await session.execute(select(Chapter.index, Chapter.status))).all())
+        assert statuses == {1: "stale", 2: "stale"}
 
 
 async def test_invalidate_stale_empty_when_no_translations(db) -> None:

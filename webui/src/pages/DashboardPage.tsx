@@ -4,6 +4,14 @@ import { Link } from "react-router-dom";
 import { api, type Budget, type Work } from "../api";
 import { useAuth } from "../auth";
 
+/** Libellés des statuts de chapitre (`chapters.status`, W6 fine). */
+export const CHAPTER_STATUS_LABEL: Record<string, string> = {
+  ingested: "ingérés",
+  translated: "traduits",
+  flagged: "signalés",
+  stale: "à re-traduire",
+};
+
 /** Badge « budget consommé » (W6.4) — tableau de bord et fiche œuvre. */
 export function BudgetBadge() {
   const budget = useQuery({ queryKey: ["budget"], queryFn: () => api<Budget>("/budget") });
@@ -72,7 +80,7 @@ export function DashboardPage() {
                 {w.chapter_count}
                 <span className="ml-2 text-xs text-slate-500 dark:text-slate-400">
                   {Object.entries(w.chapter_status)
-                    .map(([s, n]) => `${s}: ${n}`)
+                    .map(([s, n]) => `${CHAPTER_STATUS_LABEL[s] ?? s} : ${n}`)
                     .join(" · ")}
                 </span>
               </td>

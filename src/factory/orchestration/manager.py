@@ -14,11 +14,11 @@ import asyncio
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.config import Settings, get_settings
-from factory.db.orm import Job, utcnow
+from factory.db.orm import Chapter, Job, Segment, Translation, utcnow
 from factory.llm.factory import build_gateway
 from factory.llm.gateway import LlmGateway
 from factory.llm.roles import load_models
@@ -315,7 +315,21 @@ class JobManager:
                 },
             )
             await self._temporal.start(workflow_id, work_id, dict(job.params or {}))
-            summary = await self._temporal.result(workflow_id)
+            # Progression du mode durable (W6 fine) : le workflow n'émet pas
+            # d'événements `progress` — la boucle relit l'avancement en base et
+            # le persiste sur le job (comme la voie locale).
+            gate = _Gate(
+                self._session_factory,
+                job_id,
+                work_id,
+                self._emit,
+                poll_interval=self._poll_interval,
+            )
+            watcher = asyncio.create_task(self._watch_temporal_progress(gate, work_id))
+            try:
+                summary = await self._temporal.result(workflow_id)
+            finally:
+                watcher.cancel()
             await self._finish(job_id, "done", result=summary)
             await self._emit(
                 work_id,
@@ -330,6 +344,57 @@ class JobManager:
             )
         finally:
             self._tasks.pop(job_id, None)
+
+    async def _translated_chapters(self, work_id: str) -> tuple[int, int]:
+        """(chapitres finalisés, chapitres total) — relecture de la source de vérité.
+
+        Un chapitre est finalisé quand tous ses segments ont une traduction
+        finale (`accepted`/`flagged`) ; échelle de la progression durable.
+        """
+        async with self._session_factory() as session:
+            rows = (
+                (
+                    await session.execute(
+                        select(
+                            Chapter.id,
+                            func.count(Segment.id),
+                            func.count(func.distinct(Translation.segment_id)),
+                        )
+                        .join(Segment, Segment.chapter_id == Chapter.id)
+                        .outerjoin(
+                            Translation,
+                            and_(
+                                Translation.segment_id == Segment.id,
+                                Translation.status.in_(("accepted", "flagged")),
+                            ),
+                        )
+                        .where(Chapter.work_id == work_id)
+                        .group_by(Chapter.id)
+                    )
+                )
+                .all()
+            )
+        done = sum(1 for _cid, n, m in rows if int(n) > 0 and int(m) >= int(n))
+        return done, len(rows)
+
+    async def _watch_temporal_progress(self, gate: _Gate, work_id: str) -> None:
+        """Diffuse la progression de la traduction durable jusqu'à la fin du workflow."""
+        try:
+            while True:
+                await asyncio.sleep(max(self._poll_interval, 0.5))
+                done, total = await self._translated_chapters(work_id)
+                await gate.progress(
+                    {
+                        "phase": "traduction",
+                        "current": done,
+                        "total": total,
+                        "message": "via Temporal",
+                    }
+                )
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 — la progression ne doit jamais faire échouer le job
+            return
 
     # --------------------------------------------------------------- persistance
 

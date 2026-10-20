@@ -7,8 +7,9 @@ incohérences tu/vous. Résultats exploitables pour l'invalidation ciblée.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,6 +23,20 @@ from factory.qa import term_check
 
 FINAL_STATUSES = ("accepted", "flagged")
 TRANSLATED_TYPES = {"dialogue", "narration", "poem", "system"}
+
+# Progression d'étape (W6 fine) : payload `{phase, current, total, message}`.
+ProgressFn = Callable[[dict[str, Any]], Awaitable[None]]
+
+
+async def _report(
+    progress: ProgressFn | None, phase: str, current: int, total: int, message: str = ""
+) -> None:
+    if progress is None:
+        return
+    payload: dict[str, Any] = {"phase": phase, "current": current, "total": total}
+    if message:
+        payload["message"] = message
+    await progress(payload)
 
 
 @dataclass
@@ -124,12 +139,18 @@ def check_new_entities(
     segments: Sequence[Segment],
     bible: Bible,
     alias_index: AliasIndex,
+    seen: set[str] | None = None,
 ) -> list[AuditFinding]:
-    """Entités présentes dans le source mais sans décision de terminologie."""
+    """Entités présentes dans le source mais sans décision de terminologie.
+
+    `seen` (optionnel) partage la déduplication entre plusieurs lots de segments
+    — une entité ne donne qu'un signalement sur toute l'œuvre.
+    """
     decided = {d.entity_id for d in bible.decisions}
     entity_by_id = {e.id: e for e in bible.entities}
     findings: list[AuditFinding] = []
-    seen: set[str] = set()
+    if seen is None:
+        seen = set()
     for seg in segments:
         for entity_id in alias_index.entities_in(seg.source_text):
             if entity_id in seen or entity_id in decided:
@@ -198,9 +219,19 @@ def check_tu_vous(
 
 
 async def audit_work(
-    session: AsyncSession, work_id: str, bible: Bible, alias_index: AliasIndex
+    session: AsyncSession,
+    work_id: str,
+    bible: Bible,
+    alias_index: AliasIndex,
+    *,
+    progress: ProgressFn | None = None,
 ) -> AuditResult:
-    """Audit de cohérence déterministe sur l'ensemble des traductions finales de l'œuvre."""
+    """Audit de cohérence déterministe sur l'ensemble des traductions finales de l'œuvre.
+
+    `progress` (W6 fine) : un palier par chapitre pour les contrôles
+    `variantes terminologiques` et `entités sans décision`, une phase simple
+    pour `tu/vous` — payload `{phase, current, total, message}`.
+    """
     target_language = "fr"
     work_row = await session.get(WorkRow, work_id)
     if work_row is not None:
@@ -240,12 +271,42 @@ async def audit_work(
             best[t.segment_id] = (t.attempt, t.texte)
     translations = {sid: v[1] for sid, v in best.items()}
 
-    findings: list[AuditFinding] = []
-    findings.extend(
-        check_term_variants(segment_rows, translations, bible, alias_index, target_language)
+    # Regroupement par chapitre (ordre d'index) : paliers de progression et
+    # parcours déterministe, indépendant de l'ordre de la requête SQL.
+    chapter_rows = (
+        (await session.execute(select(Chapter.id, Chapter.index).where(Chapter.work_id == work_id)))
+        .all()
     )
-    findings.extend(check_new_entities(segment_rows, bible, alias_index))
+    index_by_id = {str(cid): int(idx) for cid, idx in chapter_rows}
+    rows_by_chapter: dict[str, list[Segment]] = {}
+    for seg in segment_rows:
+        rows_by_chapter.setdefault(seg.chapter_id, []).append(seg)
+    ordered_ids = [cid for cid, _ in sorted(index_by_id.items(), key=lambda t: t[1])]
+    total = len(ordered_ids)
+
+    findings: list[AuditFinding] = []
+    await _report(progress, "variantes terminologiques", 0, total)
+    for k, cid in enumerate(ordered_ids, start=1):
+        findings.extend(
+            check_term_variants(
+                rows_by_chapter.get(cid, []), translations, bible, alias_index, target_language
+            )
+        )
+        await _report(
+            progress, "variantes terminologiques", k, total, f"chapitre {index_by_id[cid]}"
+        )
+
+    await _report(progress, "entités sans décision", 0, total)
+    seen: set[str] = set()
+    for k, cid in enumerate(ordered_ids, start=1):
+        findings.extend(
+            check_new_entities(rows_by_chapter.get(cid, []), bible, alias_index, seen=seen)
+        )
+        await _report(progress, "entités sans décision", k, total, f"chapitre {index_by_id[cid]}")
+
+    await _report(progress, "tu/vous", 0, 1)
     findings.extend(check_tu_vous(segment_rows, translations, bible, alias_index, target_language))
+    await _report(progress, "tu/vous", 1, 1)
 
     return AuditResult(
         work_id=work_id,

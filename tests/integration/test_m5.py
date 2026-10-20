@@ -239,3 +239,25 @@ async def test_export_lang_follows_work(db_setup) -> None:
         assert "<dc:language>en</dc:language>" in opf
         # Langue source : BCP-47 de l'œuvre (zh-s), pas un « zh » durci.
         assert "zh-s" in opf
+
+
+async def test_export_progress_per_chapter(db_setup) -> None:
+    """W6 fine : un palier par chapitre, puis glossaire et écriture des fichiers."""
+    tmp_path, factory = db_setup
+    events: list[dict] = []
+
+    async def collect(event: dict) -> None:
+        events.append(event)
+
+    async with factory() as session:
+        await build_epub(session, "w1", tmp_path / "export_prog", progress=collect)
+
+    chapters = [e for e in events if e["phase"] == "chapitres"]
+    assert [e["current"] for e in chapters] == [0, 1, 2, 3]
+    assert all(e["total"] == 3 for e in chapters)
+    assert [e["message"] for e in chapters[1:]] == ["chapitre 1", "chapitre 2", "chapitre 3"]
+    gloss = [e for e in events if e["phase"] == "glossaire"]
+    assert [e["current"] for e in gloss] == [0, 1]
+    write = [e for e in events if e["phase"] == "écriture"]
+    assert [e["current"] for e in write] == [0, 1]
+    assert "segment(s)" in str(write[-1].get("message", ""))

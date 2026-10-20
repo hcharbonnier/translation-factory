@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import time
 from collections import Counter
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -34,6 +36,20 @@ from factory.translation import pipeline as translation_pipeline
 
 DEFAULT_SAMPLE_SIZE = 10
 DEFAULT_PROBE_SIZE = 5
+
+# Progression d'étape (W6 fine) : payload `{phase, current, total, message}`.
+ProgressFn = Callable[[dict[str, Any]], Awaitable[None]]
+
+
+async def _report(
+    progress: ProgressFn | None, phase: str, current: int, total: int, message: str = ""
+) -> None:
+    if progress is None:
+        return
+    payload: dict[str, Any] = {"phase": phase, "current": current, "total": total}
+    if message:
+        payload["message"] = message
+    await progress(payload)
 
 # Strates d'échantillonnage (protocole `AGENTS.md` : dialogues, action, poésie,
 # lore dense). `lore` = narration dense en entités connues — densité mesurée par
@@ -295,12 +311,15 @@ async def run_bench(
     sample_size: int = DEFAULT_SAMPLE_SIZE,
     is_witness: bool = False,
     probe_size: int = DEFAULT_PROBE_SIZE,
+    progress: ProgressFn | None = None,
 ) -> BenchResult:
     """Banc stratifié + sondes de contamination, extrapolation à l'œuvre entière.
 
     Les stats LLM (`cost_usd`, `llm_calls`, tokens) sont arrêtées **avant** les
     sondes : leur coût est isolé dans `probe_cost_usd`/`probe_llm_calls`, et
     `duration_s` mesure exactement ce que couvre `cost_usd` (l'échantillon seul).
+    `progress` (W6 fine) : `échantillon`, puis la progression de traduction de
+    l'échantillon, puis `sondes de contamination` et `extrapolation`.
     """
     total_chapters = len(work.chapters)
     bible = await persist.load_bible(session, work.id)
@@ -310,8 +329,16 @@ async def run_bench(
         else AliasIndex([])
     )
     decisions = {d.entity_id: d for d in bible.decisions} if bible is not None else {}
+    await _report(progress, "échantillon", 0, 1)
     sampled, strata = sample_stratified(work, alias_index, sample_size)
     chapters_tested = len(sampled.chapters)
+    await _report(
+        progress,
+        "échantillon",
+        1,
+        1,
+        f"{chapters_tested} chapitre(s) retenus sur {total_chapters}",
+    )
 
     type_dist: Counter[str] = Counter()
     for chapter in sampled.chapters:
@@ -320,7 +347,7 @@ async def run_bench(
 
     start = time.perf_counter()
     result = await translation_pipeline.run_translation(
-        session, session_factory, sampled, gateway, settings, models
+        session, session_factory, sampled, gateway, settings, models, progress=progress
     )
     duration_s = time.perf_counter() - start
     # Stats du banc seules : les sondes qui suivent ne doivent pas polluer
@@ -332,6 +359,7 @@ async def run_bench(
     probe_cost_usd = 0.0
     probes = _probe_segments(sampled, alias_index, probe_size)
     if probes:
+        await _report(progress, "sondes de contamination", 0, 1, f"{len(probes)} sonde(s)")
         contamination = await run_contamination_probe(
             gateway,
             session,
@@ -352,8 +380,11 @@ async def run_bench(
         )
         probe_llm_calls = probe_calls - llm_calls
         probe_cost_usd = probe_total - cost_usd
+        await _report(progress, "sondes de contamination", 1, 1, f"{len(probes)} sonde(s)")
 
+    await _report(progress, "extrapolation", 0, 1)
     scale = total_chapters / chapters_tested if chapters_tested else 1.0
+    await _report(progress, "extrapolation", 1, 1, "calculée")
     return BenchResult(
         work_id=work.id,
         chapters_tested=chapters_tested,

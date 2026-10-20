@@ -223,6 +223,10 @@ async def mark_stale(
                 )
                 .values(status="stale")
             )
+            # W6 : le compteur de chapitres reflète la file de re-traduction.
+            await session.execute(
+                update(Chapter).where(Chapter.id == chapter_id).values(status="stale")
+            )
             count += n
     await session.flush()
     return count

@@ -291,3 +291,26 @@ async def test_invalidation_after_bible_change(db_setup) -> None:
             .all()
         )
         assert len(stale_rows) > 0
+
+
+async def test_audit_progress_per_chapter(db_setup) -> None:
+    """W6 fine : un palier par chapitre pour les contrôles, phase simple tu/vous."""
+    _, factory = db_setup
+    events: list[dict] = []
+
+    async def collect(event: dict) -> None:
+        events.append(event)
+
+    async with factory() as session:
+        bible = await persist.load_bible(session, "w1")
+        assert bible is not None
+        index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
+        await audit_work(session, "w1", bible, index, progress=collect)
+
+    for phase in ("variantes terminologiques", "entités sans décision"):
+        seg = [e for e in events if e["phase"] == phase]
+        assert [e["current"] for e in seg] == [0, 1, 2, 3, 4], phase
+        assert all(e["total"] == 4 for e in seg), phase
+        assert all(str(e.get("message", "")).startswith("chapitre ") for e in seg[1:]), phase
+    tu = [e for e in events if e["phase"] == "tu/vous"]
+    assert [e["current"] for e in tu] == [0, 1]

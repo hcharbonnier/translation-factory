@@ -50,6 +50,14 @@ const STATUS_LABEL: Record<string, string> = {
   canceled: "arrêtée",
 };
 
+/** Libellés des phases de progression (`jobs.progress.phase`, W6 fine). */
+const PHASE_LABELS: Record<string, string> = {
+  parsing: "analyse",
+  building: "construction",
+  saving: "enregistrement",
+  done: "terminé",
+};
+
 function statusClass(status: string): string {
   if (status === "done") return "bg-emerald-100 dark:bg-emerald-900 text-emerald-800 dark:text-emerald-300";
   if (status === "running") return "bg-blue-100 dark:bg-blue-900 text-blue-800 dark:text-blue-300";
@@ -90,7 +98,7 @@ function JobProgressBar({ progress }: { progress: JobProgress }) {
         </div>
       )}
       <span className="text-xs text-slate-500 dark:text-slate-400">
-        {phase ? `${phase} ` : ""}
+        {phase ? `${PHASE_LABELS[phase] ?? phase} ` : ""}
         {typeof current === "number" && typeof total === "number" ? `${current}/${total}` : ""}
         {message ? ` · ${message}` : ""}
       </span>

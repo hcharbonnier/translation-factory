@@ -357,3 +357,40 @@ async def test_run_bench_contamination_wiring_and_summary(
         assert "coût des sondes (hors extrapolation)" in summary
         assert "extrapolation (4 chap.)" in summary
         assert "strates : action=4" in summary
+
+
+async def test_run_bench_progress_per_phase(engine, tmp_path: Path) -> None:
+    """W6 fine : le banc expose sa progression (échantillon, traduction, sondes, extrapolation)."""
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    events: list[dict] = []
+
+    async def collect(event: dict) -> None:
+        events.append(event)
+
+    async with session_factory() as session:
+        work = _bench_work()
+        await _seed(session, work)
+        gateway = build_stub_gateway(
+            session, make_transport(_handler), tmp_path / "art", run_id="bench-w1"
+        )
+        await bench.run_bench(
+            session,
+            session_factory,
+            work,
+            gateway,
+            _settings(tmp_path),
+            default_models(),
+            sample_size=2,
+            probe_size=1,
+            progress=collect,
+        )
+        await session.commit()
+
+    for phase in ("échantillon", "sondes de contamination", "extrapolation"):
+        seg = [e for e in events if e["phase"] == phase]
+        assert [e["current"] for e in seg] == [0, 1], phase
+    # La progression de traduction de l'échantillon est relaissée telle quelle.
+    trad = [e for e in events if e["phase"] == "traduction"]
+    assert trad, "progression de traduction de l'échantillon absente"
+    assert all(e["total"] == 2 for e in trad), "échelle = les 2 chapitres échantillonnés"
+    assert any(e["phase"] == "qa" for e in events)

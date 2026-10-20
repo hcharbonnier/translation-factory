@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from factory.db.orm import Job, LlmCall
+from factory.db.orm import Chapter, Job, LlmCall, Segment, Translation
 from factory.orchestration.manager import InvalidJobState, JobManager, UnknownStage
 from factory.orchestration.temporal import TemporalBridge
 
@@ -280,6 +280,68 @@ async def test_temporal_pause_resume_stop_signals(engine) -> None:
     assert ("resume", "book-w-sig") in bridge.calls
     assert ("stop", "book-w-sig") in bridge.calls
     # Le pont factice reste suspendu : on annule la tâche pour libérer la boucle.
+    task = manager._tasks.get(job.id)
+    if task is not None:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+
+async def test_temporal_progress_polled_from_db(engine) -> None:
+    """W6 fine : le mode durable diffuse la progression (relecture de la base)."""
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    await seed_work(session_factory, "w-tp")
+    async with session_factory() as session:
+        session.add(Chapter(id="w-tp.c0001", work_id="w-tp", index=1, status="ingested"))
+        session.add(
+            Segment(
+                id="w-tp.c0001.p00001",
+                chapter_id="w-tp.c0001",
+                index=1,
+                source_text="a",
+                source_hash="h1",
+                char_count=1,
+            )
+        )
+        session.add(Chapter(id="w-tp.c0002", work_id="w-tp", index=2, status="ingested"))
+        session.add(
+            Segment(
+                id="w-tp.c0002.p00001",
+                chapter_id="w-tp.c0002",
+                index=1,
+                source_text="b",
+                source_hash="h2",
+                char_count=1,
+            )
+        )
+        await session.commit()
+        session.add(
+            Translation(
+                segment_id="w-tp.c0001.p00001",
+                attempt=1,
+                texte="a",
+                context_hash="h1",
+                idempotency_key="k1",
+                model="m",
+                prompt_version="v1",
+                bible_version=1,
+                status="accepted",
+            )
+        )
+        await session.commit()
+
+    bridge = FakeTemporal(hanging=True)
+    manager = JobManager(session_factory, temporal=bridge, poll_interval=0.05)
+    job = await manager.start("w-tp", "translate", params={"temporal": True})
+    await asyncio.sleep(1.2)  # première relecture (cadence ≥ 0,5 s)
+
+    running = await manager.get(job.id)
+    assert running.progress is not None
+    assert running.progress["phase"] == "traduction"
+    assert running.progress["current"] == 1  # chapitre 1 finalisé
+    assert running.progress["total"] == 2
+    assert running.progress["message"] == "via Temporal"
+
     task = manager._tasks.get(job.id)
     if task is not None:
         task.cancel()
