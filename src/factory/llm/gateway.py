@@ -6,7 +6,14 @@ Invariants :
 - les clés d'idempotence sont calculées sur les IDs et versions, jamais sur du
   texte brut (invariant 1) ;
 - robustesse : réponse vide / tronquée / non conforme au schéma → nouvelle
-  tentative bornée, puis repli sur le fallback du rôle.
+  tentative bornée, puis repli sur le fallback du rôle ;
+- une **troncature** (sortie structurée incomplète) est un échec déterministe :
+  elle n'est pas rejouée à l'identique (le backend rendrait la même sortie),
+  elle remonte typée (`LlmTruncatedError`) pour que l'appelant la **répare** par
+  un appel différent — `complete_resilient` enchaîne les plans de repli, chacun
+  avec sa propre clé d'idempotence (invariant 6) ;
+- les échecs gardent leur preuve : usage réel et sortie brute sont archivés avec
+  la ligne `error` (invariant 9).
 
 La session est passée par appel : la passerelle est sans état et peut servir
 plusieurs sessions concurrentes (pré-passe parallèle, une session par chapitre).
@@ -19,7 +26,7 @@ import contextlib
 import hashlib
 import time
 import warnings
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
@@ -54,6 +61,39 @@ class LlmError(RuntimeError):
 
 class LlmResponseError(LlmError):
     """Réponse vide, tronquée ou non conforme au schéma (tentative bornée)."""
+
+
+class LlmTruncatedError(LlmResponseError):
+    """Sortie structurée **tronquée** : le plafond `max_tokens` a été atteint.
+
+    La réponse est incomplète : la « sauver » (extraction du premier objet JSON
+    équilibré) produirait un verdict faux, silencieusement accepté — elle est donc
+    refusée (invariant 4 : la sortie structurée doit être fiable).
+
+    L'échec est **déterministe** : à requête et température identiques, le backend
+    rend la même sortie tronquée. Rejouer la requête à l'identique est donc du
+    temps perdu (mesuré : 90 s par tentative sur le rôle `analyst`, pré-passe
+    w009, 21/10) ; le remède est de **changer la requête** (couper la trace de
+    raisonnement, resserrer la demande) — à la charge de l'appelant, qui porte
+    la clé d'idempotence du repli (`complete_resilient`).
+
+    L'erreur porte l'usage, la latence et la sortie brute de la tentative : sans
+    eux, l'échec reste inexpliqué (0 token journalisé) — invariant 9 (provenance
+    complète).
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        usage: Usage | None = None,
+        raw: str | None = None,
+        latency_ms: int = 0,
+    ) -> None:
+        super().__init__(message)
+        self.usage = usage
+        self.raw = raw
+        self.latency_ms = latency_ms
 
 
 class JsonSchemaUnsupported(LlmResponseError):
@@ -462,6 +502,7 @@ class LlmGateway:
         max_tokens: int | None = None,
         max_attempts: int | None = None,
         reasoning_effort: str | None = None,
+        thinking: bool | None = None,
         bible_version: int | None = None,
     ) -> tuple[T, LlmCall]:
         parsed, call = await self._complete(
@@ -475,6 +516,7 @@ class LlmGateway:
             max_tokens=max_tokens,
             max_attempts=max_attempts if max_attempts is not None else self._default_max_attempts,
             reasoning_effort=reasoning_effort,
+            thinking=thinking,
             bible_version=bible_version,
         )
         assert isinstance(parsed, BaseModel)
@@ -492,6 +534,7 @@ class LlmGateway:
         max_tokens: int | None = None,
         max_attempts: int | None = None,
         reasoning_effort: str | None = None,
+        thinking: bool | None = None,
         bible_version: int | None = None,
     ) -> tuple[str, LlmCall]:
         parsed, call = await self._complete(
@@ -505,10 +548,53 @@ class LlmGateway:
             max_tokens=max_tokens,
             max_attempts=max_attempts if max_attempts is not None else self._default_max_attempts,
             reasoning_effort=reasoning_effort,
+            thinking=thinking,
             bible_version=bible_version,
         )
         assert isinstance(parsed, str)
         return parsed, call
+
+    async def complete_resilient(
+        self,
+        *,
+        session: AsyncSession,
+        plan: CallPlan,
+        schema: type[T],
+        prompt_version: str | None = None,
+        replays: Sequence[CallPlan] = (),
+        temperature: float = 0.0,
+        bible_version: int | None = None,
+    ) -> tuple[T, LlmCall]:
+        """Appel LLM avec repli **nommé** sur troncature.
+
+        Une troncature (sortie structurée incomplète) est un échec
+        **déterministe** : la rejouer à l'identique est du temps perdu. Chaque
+        repli est donc un appel **différent**, avec **sa propre clé
+        d'idempotence** : le résultat est rattaché à la façon dont il a été
+        obtenu (invariant 6).
+
+        Les autres échecs (transport, schéma non conforme) sont déjà retraités
+        par la passerelle : ils remontent tels quels.
+        """
+        last: LlmTruncatedError | None = None
+        for candidate in (plan, *replays):
+            try:
+                return await self.complete(
+                    session=session,
+                    role=candidate.role,
+                    messages=candidate.messages,
+                    schema=schema,
+                    idempotency_key=candidate.key,
+                    prompt_version=prompt_version,
+                    temperature=temperature,
+                    thinking=candidate.thinking,
+                    bible_version=bible_version,
+                )
+            except LlmTruncatedError as exc:
+                last = exc
+                continue
+        assert last is not None, "aucun plan à tenter"
+        raise last
 
     async def _complete(
         self,
@@ -523,6 +609,7 @@ class LlmGateway:
         max_tokens: int | None,
         max_attempts: int,
         reasoning_effort: str | None = None,
+        thinking: bool | None = None,
         bible_version: int | None = None,
     ) -> tuple[object, LlmCall]:
         existing = await find_llm_call(session, idempotency_key)
@@ -552,6 +639,20 @@ class LlmGateway:
                     f"(attendu : {', '.join(REASONING_EFFORTS)})"
                 )
             role_cfg = replace(role_cfg, reasoning_effort=reasoning_effort)
+        # Bascule de la pensée **par appel** (levier de requête, comme le timeout) :
+        # le remède d'un appel qui boucle dans sa trace de raisonnement (mesuré :
+        # rôle `analyst`, pliage de résumé de w009 — 80 840 caractères de trace en
+        # répétition, sortie tronquée). Couper la pensée coupe aussi l'effort : la
+        # combinaison `thinking: false` + `reasoning_effort` est refusée au
+        # chargement de models.yaml, elle ne peut pas être introduite par un
+        # repli. La clé d'idempotence reste la responsabilité de l'appelant : il
+        # doit y refléter la variante (invariant 6).
+        if thinking is not None and thinking != role_cfg.thinking:
+            role_cfg = (
+                replace(role_cfg, thinking=False, reasoning_effort=None)
+                if not thinking
+                else replace(role_cfg, thinking=True)
+            )
         models_to_try = [role_cfg.model]
         if role_cfg.fallback:
             models_to_try.append(role_cfg.fallback)
@@ -616,6 +717,15 @@ class LlmGateway:
                     # normalisés en `LlmResponseError`, mais aucune exception —
                     # parsing, transport ou backend — ne doit échapper sans trace.
                     last_error = exc
+                    # Provenance de l'échec : l'usage réel et la sortie brute sont
+                    # conservés quand l'appel les a produits (troncature : 16 384
+                    # tokens de sortie pour 0 exploitable) — sans eux, l'échec
+                    # reste inexpliqué (0 token journalisé, invariant 9).
+                    failure_usage = getattr(exc, "usage", None)
+                    if failure_usage is None:
+                        failure_usage = usage
+                    failure_raw = getattr(exc, "raw", None)
+                    failure_latency = getattr(exc, "latency_ms", 0) or latency_ms
                     # Chaque tentative échouée est journalisée `status="error"`
                     # (invariant 9 : provenance complète, y compris retries et replis).
                     # La ligne n'est jamais un cache : seules les clés `ok` sont reprises.
@@ -625,11 +735,17 @@ class LlmGateway:
                         role=role,
                         model=model,
                         prompt_version=prompt_version,
-                        usage=usage,
-                        cost=estimate_cost(model, usage, price=self.models.price(model)),
+                        usage=failure_usage,
+                        cost=estimate_cost(
+                            model, failure_usage, price=self.models.price(model)
+                        ),
                         idempotency_key=idempotency_key,
-                        payload_ref=None,
-                        latency_ms=latency_ms,
+                        payload_ref=(
+                            self.artifacts.store({"error": str(exc), "raw": failure_raw})
+                            if failure_raw
+                            else None
+                        ),
+                        latency_ms=failure_latency,
                         status="error",
                         bible_version=bible_version,
                     )
@@ -637,6 +753,18 @@ class LlmGateway:
                     # phase si l'échec se propage (sinon plus aucune trace : les
                     # tentatives échouées n'étaient journalisées nulle part).
                     await session.commit()
+                    # Troncature = échec **déterministe** : à requête et température
+                    # identiques, le backend rend la même sortie tronquée. La
+                    # rejouer à l'identique est donc du temps perdu (90 s mesurés
+                    # par tentative) : on passe directement au modèle de repli du
+                    # rôle ; à défaut de repli, l'erreur remonte typée
+                    # (`LlmTruncatedError`) pour que l'appelant puisse la
+                    # **réparer** par un appel différent (clé d'idempotence
+                    # différente — `complete_resilient`). À température non nulle,
+                    # la génération n'est plus déterministe : le retry classique
+                    # s'applique.
+                    if isinstance(exc, LlmTruncatedError) and temperature == 0.0:
+                        break
                     # Temporisation avant la tentative suivante : une erreur
                     # transitoire (backend saturé, 502, changement de poids) ne
                     # doit pas être rejouée à la milliseconde — sans cela, les
@@ -666,6 +794,17 @@ class LlmGateway:
                     bible_version=bible_version,
                 )
                 return parsed, call
+        if isinstance(last_error, LlmTruncatedError):
+            # Troncature : l'échec est déterministe, il n'a pas été rejoué à
+            # l'identique. Il remonte **typé** pour que l'appelant puisse le
+            # réparer par un appel différent (requête resserrée, pensée coupée) —
+            # avec sa propre clé d'idempotence (invariant 6).
+            raise LlmTruncatedError(
+                f"rôle `{role}` : sortie structurée tronquée sur tous les modèles "
+                f"({last_error})",
+                usage=getattr(last_error, "usage", None),
+                raw=getattr(last_error, "raw", None),
+            ) from last_error
         raise LlmError(
             f"rôle `{role}` : tous les modèles ont échoué "
             f"({type(last_error).__name__}: {last_error})"
@@ -808,11 +947,16 @@ class LlmGateway:
         # la génération. En sortie structurée, la réponse est alors incomplète :
         # la « sauver » (extraction du premier objet JSON équilibré) produirait un
         # verdict faux, silencieusement accepté. Elle est donc refusée : la
-        # tentative est journalisée puis rejouée (repli de modèle inclus).
+        # tentative est journalisée (usage + sortie brute conservés) puis
+        # rejouée sur un **appel différent** — rejouer la même requête ne
+        # donnerait pas un autre résultat (échec déterministe).
         if structured and first.get("finish_reason") == "length":
-            raise LlmResponseError(
+            raise LlmTruncatedError(
                 "réponse structurée tronquée (plafond max_tokens atteint) : "
-                "la sortie n'est pas une instance complète du schéma"
+                "la sortie n'est pas une instance complète du schéma",
+                usage=parse_usage(data.get("usage")),
+                raw=_response_content(message, structured=structured),
+                latency_ms=latency_ms,
             )
         # Extracteur partagé (adapter) : tool_calls, content, reasoning — même
         # parsing que la voie batch (symétrie, invariant 9). En sortie structurée,
@@ -821,3 +965,20 @@ class LlmGateway:
         if not content or not content.strip():
             raise LlmResponseError("réponse vide")
         return content, parse_usage(data.get("usage")), latency_ms
+
+
+@dataclass(frozen=True)
+class CallPlan:
+    """Une façon de poser un appel : rôle, messages, clé d'idempotence, pensée.
+
+    Un repli de troncature est un **appel différent** (requête resserrée, pensée
+    coupée, rôle différent) : il porte donc sa propre clé d'idempotence — le
+    résultat est rattaché à la façon dont il a été obtenu (invariant 6), et le
+    rejeu du même plan ne refait pas l'appel.
+    """
+
+    role: str
+    messages: list[dict[str, str]]
+    key: str
+    #: Bascule de la pensée **pour cet appel** (`None` = réglage du rôle).
+    thinking: bool | None = None

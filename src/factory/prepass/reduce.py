@@ -36,7 +36,7 @@ from factory.db.orm import (
     SegmentTerm,
     TermDecision,
 )
-from factory.llm.gateway import LlmGateway, idempotency_key
+from factory.llm.gateway import CallPlan, LlmGateway, idempotency_key
 from factory.llm.parallel import DEFAULT_PHASE_CONCURRENCY, fan_out, unit_limit, unit_session
 from factory.models.bible import EntityType
 from factory.models.ir import Work
@@ -267,6 +267,7 @@ async def resolve_variants(
     *,
     prompt_version: str,
     model: str,
+    model_plain: str | None = None,
     progress: ReduceProgressFn | None = None,
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     concurrency: int = DEFAULT_PHASE_CONCURRENCY,
@@ -280,6 +281,10 @@ async def resolve_variants(
     Chaque paire est une décision unique et idempotente
     (`(work, paire, prompt_version, model)`) — jamais de fusion automatique
     (`Han` ⊂ `Hannah` n'est pas une variante).
+
+    `model_plain` : spec du rôle **sans trace de raisonnement** — le repli d'une
+    troncature (la trace peut boucler : w009, 21/10). C'est un *appel
+    différent*, il porte donc sa propre clé d'idempotence (invariant 6).
     """
     verdicts = VariantVerdicts()
     candidates = variant_candidates(groups)
@@ -292,15 +297,28 @@ async def resolve_variants(
         nonlocal done
         _rank, (short, long) = indexed
         key = idempotency_key("reduce-alias", work.id, f"{short}->{long}", prompt_version, model)
+        messages = _alias_messages(groups, short, long)
+        replays = (
+            [
+                CallPlan(
+                    role="analyst",
+                    messages=messages,
+                    key=idempotency_key(
+                        "reduce-alias", work.id, f"{short}->{long}", prompt_version, model_plain
+                    ),
+                    thinking=False,
+                )
+            ]
+            if model_plain and model_plain != model
+            else []
+        )
         async with unit_session(session_factory, session) as s:
-            decision, _call = await gateway.complete(
+            decision, _call = await gateway.complete_resilient(
                 session=s,
-                role="analyst",
-                messages=_alias_messages(groups, short, long),
+                plan=CallPlan(role="analyst", messages=messages, key=key),
                 schema=AliasResolution,
-                idempotency_key=key,
                 prompt_version=prompt_version,
-                temperature=0.0,
+                replays=replays,
             )
             # Au fil de l'eau : la validation (et son cache) survit à un arrêt.
             await s.commit()
@@ -366,6 +384,7 @@ async def resolve_entities(
     *,
     prompt_version: str,
     model: str,
+    model_plain: str | None = None,
     progress: ReduceProgressFn | None = None,
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     concurrency: int = DEFAULT_PHASE_CONCURRENCY,
@@ -379,6 +398,7 @@ async def resolve_entities(
         groups,
         prompt_version=prompt_version,
         model=model,
+        model_plain=model_plain,
         progress=progress,
         session_factory=session_factory,
         concurrency=concurrency,
@@ -399,7 +419,7 @@ async def resolve_entities(
         canonical = _canonical_surface(group)
         async with unit_session(session_factory, session) as s:
             same_entity, etype = await _validate_type(
-                gateway, s, work, canonical, group, prompt_version, model
+                gateway, s, work, canonical, group, prompt_version, model, model_plain
             )
             await s.commit()
         type_done += 1
@@ -459,11 +479,13 @@ async def _validate_type(
     group: list[_Mention],
     prompt_version: str,
     model: str,
+    model_plain: str | None = None,
 ) -> tuple[bool, EntityType]:
     """Conflit de type sur un groupe compact : même entité ? et lequel des types ?
 
     Retourne `(same_entity, type)` ; si `same_entity` est faux, le groupe est
     scindé par type en amont (chaque sous-groupe garde son type observé).
+    `model_plain` : repli sans trace de raisonnement (troncature, invariant 6).
     """
     types = sorted({m.type.value for m in group})
     surfaces = sorted({m.form for m in group})
@@ -483,14 +505,26 @@ async def _validate_type(
         },
     ]
     key = idempotency_key("reduce-type", work.id, _compact(zh), prompt_version, model)
-    decision, _call = await gateway.complete(
+    replays = (
+        [
+            CallPlan(
+                role="analyst",
+                messages=messages,
+                key=idempotency_key(
+                    "reduce-type", work.id, _compact(zh), prompt_version, model_plain
+                ),
+                thinking=False,
+            )
+        ]
+        if model_plain and model_plain != model
+        else []
+    )
+    decision, _call = await gateway.complete_resilient(
         session=session,
-        role="analyst",
-        messages=messages,
+        plan=CallPlan(role="analyst", messages=messages, key=key),
         schema=TypeResolution,
-        idempotency_key=key,
         prompt_version=prompt_version,
-        temperature=0.0,
+        replays=replays,
     )
     return decision.same_entity, decision.type
 

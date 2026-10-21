@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from sqlalchemy import select
@@ -9,9 +10,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db.orm import Summary
 from factory.db.persist import save_work
+from factory.llm.gateway import LlmTruncatedError
+from factory.llm.roles import ModelsConfig, RoleConfig
 from factory.models.ir import Arc, Chapter, Work
 from factory.prepass import summaries as summaries_mod
-from tests.helpers import build_stub_gateway, make_transport, never_called
+from tests.helpers import build_stub_gateway, default_models, make_transport, never_called
 
 
 def _work(n_chapters: int = 4) -> Work:
@@ -48,11 +51,12 @@ async def test_arc_summaries_one_per_arc(session: AsyncSession, tmp_path: Path) 
     work = _work()
     await _store_chapters(session, work)
     gateway = build_stub_gateway(session, make_transport(_fold_handler), tmp_path)
-    n = await summaries_mod.build_arc_summaries(
+    outcome = await summaries_mod.build_arc_summaries(
         gateway, session, work, prompt_version="v1", model="m"
     )
     await session.commit()
-    assert n == 2
+    assert outcome.units == 2
+    assert outcome.degraded == 0
     rows = (await session.execute(select(Summary))).scalars().all()
     arcs = {r.ref_id for r in rows if r.scope == "arc"}
     assert arcs == {f"{work.id}.a00", f"{work.id}.a01"}
@@ -65,11 +69,11 @@ async def test_work_summary_from_arc_summaries(session: AsyncSession, tmp_path: 
     await summaries_mod.build_arc_summaries(
         gateway, session, work, prompt_version="v1", model="m"
     )
-    text = await summaries_mod.build_work_summary(
+    outcome = await summaries_mod.build_work_summary(
         gateway, session, work, prompt_version="v1", model="m"
     )
     await session.commit()
-    assert text == "Résumé de synthèse."
+    assert outcome.summary == "Résumé de synthèse."
     rows = (
         await session.execute(select(Summary).where(Summary.scope == "work"))
     ).scalars().all()
@@ -83,10 +87,10 @@ async def test_work_summary_without_arcs_falls_back_to_chapters(
     work = Work(id="w1", title="T", chapters=[Chapter(index=1, char_count=10, segments=[])])
     await _store_chapters(session, work)
     gateway = build_stub_gateway(session, make_transport(_fold_handler), tmp_path)
-    text = await summaries_mod.build_work_summary(
+    outcome = await summaries_mod.build_work_summary(
         gateway, session, work, prompt_version="v1", model="m"
     )
-    assert text == "Résumé de synthèse."
+    assert outcome.summary == "Résumé de synthèse."
 
 
 async def test_summaries_idempotent_no_new_version(session: AsyncSession, tmp_path: Path) -> None:
@@ -152,7 +156,7 @@ async def test_fold_chunks_large_inputs(session: AsyncSession, tmp_path: Path) -
     n_arcs = await summaries_mod.build_arc_summaries(
         gateway, session, work_all, prompt_version="v1", model="m"
     )
-    assert n_arcs == 1
+    assert n_arcs.units == 1
     rows = (
         await session.execute(
             select(Summary).where(Summary.work_id == "w2", Summary.scope == "arc")
@@ -210,13 +214,13 @@ async def test_multilevel_fold_retriggers_on_input_change(
 async def test_no_summaries_no_llm_call(session: AsyncSession, tmp_path: Path) -> None:
     work = _work()
     gateway = build_stub_gateway(session, never_called(), tmp_path)
-    n = await summaries_mod.build_arc_summaries(
+    arcs = await summaries_mod.build_arc_summaries(
         gateway, session, work, prompt_version="v1", model="m"
     )
-    text = await summaries_mod.build_work_summary(
+    whole = await summaries_mod.build_work_summary(
         gateway, session, work, prompt_version="v1", model="m"
     )
-    assert n == 0 and text is None
+    assert arcs.units == 0 and whole.units == 0 and whole.summary is None
 
 
 def test_arc_summary_consumer_reads_stored_ref() -> None:
@@ -294,3 +298,127 @@ async def test_summary_fold_plan_matches_emitted_ticks(
     )
     assert len(ticks) == plan
     assert all("pliage" in t for t in ticks)
+
+
+# --- sortie bornée (pliage) --------------------------------------------------------
+
+
+def test_bound_summary_cuts_on_a_sentence_boundary() -> None:
+    """La coupe de sécurité se fait sur une fin de phrase, jamais dans un mot."""
+    text = "Première phrase. Deuxième phrase. Troisième phrase."
+    bounded, dropped = summaries_mod.bound_summary(text, limit=25)
+    assert bounded.endswith(".")
+    assert dropped == len(text) - len(bounded)
+    assert text.startswith(bounded)
+
+
+def test_bound_summary_keeps_short_text_untouched() -> None:
+    text = "Un résumé court."
+    assert summaries_mod.bound_summary(text, limit=100) == (text, 0)
+
+
+async def test_fold_announces_the_output_budget() -> None:
+    """Le budget de sortie est demandé dans le prompt (sinon : le modèle reproduit)."""
+    messages = summaries_mod.build_fold_messages("l'arc 1", [("w1.c0001", "Un résumé.")])
+    system = messages[0]["content"]
+    assert str(summaries_mod.MAX_SUMMARY_CHARS) in system
+
+
+async def test_fold_repairs_a_summary_over_the_budget(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Un résumé hors budget est repris par une réparation (appel distinct)."""
+    work = _work(n_chapters=1)
+    await _store_chapters(session, work)
+    long_text = "x" * (summaries_mod.MAX_SUMMARY_CHARS + 100)
+    bodies: list[dict] = []
+
+    def handler(model: str, body: dict) -> str:
+        bodies.append(body)
+        if len(bodies) == 1:
+            return json.dumps({"summary": long_text})
+        return json.dumps({"summary": "Résumé resserré."})
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    outcome = await summaries_mod.build_arc_summaries(
+        gateway, session, work, prompt_version="v1", model="m"
+    )
+    assert outcome.degraded == 0, "la réparation a produit un résumé dans le budget"
+    assert len(bodies) == 2, "hors budget → un appel de réparation"
+    assert "caractères" in bodies[1]["messages"][1]["content"], "la correction est demandée"
+    rows = (await session.execute(select(Summary))).scalars().all()
+    assert [r.text for r in rows if r.scope == "arc"] == ["Résumé resserré."]
+
+
+async def test_fold_bounds_a_summary_that_stays_over_the_budget(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Réparation insuffisante → résumé **borné** (dégradation visible, run sauvé)."""
+    work = _work(n_chapters=1)
+    await _store_chapters(session, work)
+    long_text = "Phrase. " * (summaries_mod.MAX_SUMMARY_CHARS // 4)
+
+    def handler(model: str, body: dict) -> str:
+        return json.dumps({"summary": long_text})
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    outcome = await summaries_mod.build_arc_summaries(
+        gateway, session, work, prompt_version="v1", model="m"
+    )
+    assert outcome.degraded == 1, "la dégradation est comptée (invariant 9)"
+    rows = (await session.execute(select(Summary))).scalars().all()
+    stored = [r.text for r in rows if r.scope == "arc"][0]
+    assert len(stored) <= summaries_mod.MAX_SUMMARY_CHARS
+    assert stored.endswith(".")
+
+
+async def test_fold_repairs_a_truncated_call(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Une troncature ne tue pas le pliage : elle est réparée par un autre appel.
+
+    Régression : pliage final de l'arc 5 de w009 — 16 384 tokens de sortie, sortie
+    tronquée, pré-passe en échec après deux tentatives identiques.
+    """
+    work = _work(n_chapters=1)
+    await _store_chapters(session, work)
+    calls: list[str] = []
+
+    def handler(model: str, body: dict) -> str:
+        calls.append(body["messages"][0]["content"])
+        if len(calls) == 1:
+            raise LlmTruncatedError("réponse structurée tronquée")
+        return json.dumps({"summary": "Résumé de synthèse."})
+
+    # Rôle sans repli : la troncature remonte au pliage, qui la répare.
+    models = ModelsConfig(
+        version=1, roles={"analyst": RoleConfig(model="anthropic/claude-sonnet-4-5")}
+    )
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path, models=models)
+    outcome = await summaries_mod.build_arc_summaries(
+        gateway, session, work, prompt_version="v1", model="m"
+    )
+    assert outcome.units == 1
+    assert outcome.degraded == 0
+    assert len(calls) == 2, "troncature → un appel de réparation, pas un abandon"
+
+
+async def test_fold_uses_the_given_role(session: AsyncSession, tmp_path: Path) -> None:
+    """Le pliage passe par le rôle demandé (le pipeline utilise `summarizer`)."""
+    work = _work(n_chapters=1)
+    await _store_chapters(session, work)
+    roles: list[str] = []
+
+    def handler(model: str, body: dict) -> str:
+        roles.append(model)
+        return '{"summary": "Résumé de synthèse."}'
+
+    models = default_models()
+    models.roles["summarizer"] = models.roles["analyst"]
+    gateway = build_stub_gateway(
+        session, make_transport(handler), tmp_path, models=models
+    )
+    await summaries_mod.build_arc_summaries(
+        gateway, session, work, prompt_version="v1", model="m", role="summarizer"
+    )
+    assert roles == ["anthropic/claude-sonnet-4-5"]

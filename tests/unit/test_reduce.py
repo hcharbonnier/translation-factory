@@ -7,6 +7,8 @@ from pathlib import Path
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db import persist
+from factory.llm.gateway import LlmTruncatedError
+from factory.llm.roles import ModelsConfig, RoleConfig
 from factory.models.bible import EntityType
 from factory.models.ir import Work
 from factory.models.prepass import (
@@ -584,3 +586,46 @@ async def test_resolve_progress_zero_segments_without_calls(
         (0, 0, "validation des variantes"),
         (0, 0, "validation des types"),
     ]
+
+
+async def test_variant_truncation_is_repaired_without_thinking(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Troncature sur la validation d'alias → repli **sans trace de raisonnement**.
+
+    La trace peut boucler en répétition (w009, 21/10) : le repli coupe la
+    pensée. C'est un *appel différent* : il porte sa propre clé d'idempotence
+    (invariant 6).
+    """
+    bodies: list[dict] = []
+
+    def handler(model: str, body: dict) -> str:
+        bodies.append(body)
+        if len(bodies) == 1:
+            raise LlmTruncatedError("réponse structurée tronquée")
+        return '{"same_entity": true, "reason": "surnom"}'
+
+    # Rôle sans repli : la troncature remonte à l'appelant, qui la répare.
+    models = ModelsConfig(
+        version=1, roles={"analyst": RoleConfig(model="anthropic/claude-sonnet-4-5")}
+    )
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path, models=models)
+    work = Work(id="w1", title="T")
+    await persist.save_work(session, work)
+    extractions = {
+        1: _ext([_char("林黛玉")]),
+        2: _ext([_char("黛玉")]),
+        3: _ext([_char("黛玉")]),
+    }
+    resolved = await reduce_mod.resolve_entities(
+        gateway,
+        session,
+        work,
+        extractions,
+        prompt_version="v1",
+        model="m",
+        model_plain="m|thinking:off",
+    )
+    assert len(resolved) == 1, "la validation réparée donne son verdict"
+    assert len(bodies) == 2, "troncature → un appel de repli"
+    assert bodies[1].get("metadata", {}).get("enable_thinking") == "false"

@@ -18,7 +18,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from factory.db.orm import LlmCall
 from factory.llm.artifacts import ArtifactStore
 from factory.llm.budget import Budget, BudgetExceeded
-from factory.llm.gateway import LlmError, LlmGateway, LlmResponseError, Usage
+from factory.llm.gateway import (
+    CallPlan,
+    LlmError,
+    LlmGateway,
+    LlmResponseError,
+    LlmTruncatedError,
+    Usage,
+)
 from factory.llm.roles import ModelsConfig, RoleConfig
 from tests.helpers import build_stub_gateway, default_models, make_transport, never_called
 
@@ -973,3 +980,175 @@ async def test_all_models_failed_names_exception_type(
     # propage (auparavant perdues au rollback de la phase).
     rows = (await session.execute(select(LlmCall))).scalars().all()
     assert rows and all(r.status == "error" for r in rows)
+
+
+# --- troncature (sortie structurée incomplète) --------------------------------------
+
+
+class _TruncatedBackend(httpx.AsyncClient):
+    """Backend qui atteint le plafond `max_tokens` (`finish_reason: length`)."""
+
+    def __init__(self, content: str = '{"a": 1') -> None:
+        super().__init__(base_url="http://stub")
+        self.content = content
+        self.calls = 0
+
+    async def post(self, url: str, **kwargs: Any) -> httpx.Response:  # type: ignore[override]
+        self.calls += 1
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {"finish_reason": "length", "message": {"role": "assistant", "content": self.content}}
+                ],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 16384},
+            },
+        )
+
+
+async def test_truncation_is_not_replayed_identically(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Une troncature est déterministe : la rejouer à l'identique est du temps perdu.
+
+    Mesuré (pré-passe w009, 21/10) : 90 s par tentative, deux tentatives
+    identiques, pré-passe en échec. La troncature remonte **typée**, pour que
+    l'appelant la répare par un appel différent.
+    """
+    client = _TruncatedBackend()
+    models = ModelsConfig(version=1, roles={"judge": RoleConfig(model="m/j")})
+    gateway = LlmGateway(
+        models=models,
+        artifacts=ArtifactStore(tmp_path),
+        budget=Budget(limit_usd=100.0, run_id=None),
+        base_url="http://stub",
+        client=client,
+    )
+    async with gateway:
+        with pytest.raises(LlmTruncatedError):
+            await gateway.complete(
+                session=session,
+                role="judge",
+                messages=_messages(),
+                schema=A,
+                idempotency_key="k-trunc",
+                max_attempts=2,
+            )
+    assert client.calls == 1, "la troncature n'est pas rejouée à l'identique"
+
+
+async def test_truncation_keeps_its_evidence(session: AsyncSession, tmp_path: Path) -> None:
+    """L'échec garde sa preuve : usage réel et sortie brute (invariant 9).
+
+    Sans eux, un échec reste inexpliqué : 0 token journalisé, aucune trace de ce
+    que le backend avait produit.
+    """
+    client = _TruncatedBackend(content='{"a": 1')
+    models = ModelsConfig(version=1, roles={"judge": RoleConfig(model="m/j")})
+    gateway = LlmGateway(
+        models=models,
+        artifacts=ArtifactStore(tmp_path),
+        budget=Budget(limit_usd=100.0, run_id=None),
+        base_url="http://stub",
+        client=client,
+    )
+    async with gateway:
+        with pytest.raises(LlmTruncatedError):
+            await gateway.complete(
+                session=session,
+                role="judge",
+                messages=_messages(),
+                schema=A,
+                idempotency_key="k-trunc",
+                max_attempts=1,
+            )
+    await session.commit()
+    rows = (await session.execute(select(LlmCall))).scalars().all()
+    assert rows and rows[0].status == "error"
+    assert rows[0].output_tokens == 16384, "l'usage réel de la tentative est journalisé"
+    assert rows[0].payload_ref, "la sortie brute est archivée"
+    assert rows[0].latency_ms >= 0, "la latence de la tentative est journalisée"
+    payload = gateway.artifacts.load(rows[0].payload_ref)
+    assert payload["raw"] == '{"a": 1'
+
+
+async def test_truncation_falls_back_to_the_role_fallback(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Le repli du rôle est tenté après une troncature (échec non rejouable)."""
+    client = _TruncatedBackend()
+    models = ModelsConfig(
+        version=1,
+        roles={"judge": RoleConfig(model="m/j", fallback="m/f")},
+    )
+    gateway = LlmGateway(
+        models=models,
+        artifacts=ArtifactStore(tmp_path),
+        budget=Budget(limit_usd=100.0, run_id=None),
+        base_url="http://stub",
+        client=client,
+    )
+    async with gateway:
+        with pytest.raises(LlmTruncatedError):
+            await gateway.complete(
+                session=session,
+                role="judge",
+                messages=_messages(),
+                schema=A,
+                idempotency_key="k-trunc",
+                max_attempts=2,
+            )
+    assert client.calls == 2, "le repli du rôle est tenté (un autre modèle)"
+
+
+async def test_complete_resilient_uses_the_replay_plan(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Le repli nommé est enchaîné sur troncature, chacun avec sa propre clé."""
+    state = {"calls": 0}
+    keys: list[str] = []
+
+    def handler(model: str, body: dict) -> str:
+        state["calls"] += 1
+        keys.append(body.get("marker", ""))
+        if state["calls"] == 1:
+            raise LlmTruncatedError("tronqué")
+        return '{"a": 1}'
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    result, _call = await gateway.complete_resilient(
+        session=session,
+        plan=CallPlan(role="extractor", messages=_messages(), key="k1"),
+        schema=A,
+        replays=[CallPlan(role="extractor", messages=_messages(), key="k2")],
+    )
+    assert result.a == 1
+    assert state["calls"] == 2
+
+
+async def test_thinking_override_cuts_the_reasoning(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Bascule de la pensée par appel : le remède d'une boucle de trace."""
+    bodies: list[dict] = []
+
+    def handler(model: str, body: dict) -> str:
+        bodies.append(body)
+        return '{"a": 1}'
+
+    models = ModelsConfig(
+        version=1,
+        roles={"analyst": RoleConfig(model="m/a", thinking=True, reasoning_effort="mid")},
+    )
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path, models=models)
+    await gateway.complete(
+        session=session,
+        role="analyst",
+        messages=_messages(),
+        schema=A,
+        idempotency_key="k-thinking",
+        thinking=False,
+    )
+    metadata = bodies[0].get("metadata", {})
+    assert metadata.get("enable_thinking") == "false"
+    assert "reasoning_effort" not in bodies[0], "pas d'effort sans trace"

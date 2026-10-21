@@ -191,6 +191,7 @@ async def run_prepass_stage(ctx: StageContext) -> dict[str, Any]:
         "entity_count": result.entity_count,
         "decision_count": result.decision_count,
         "collision_count": result.collision_count,
+        "degraded_folds": result.degraded_folds,
     }
 
 

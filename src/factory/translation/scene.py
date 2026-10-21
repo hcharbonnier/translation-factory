@@ -12,7 +12,7 @@ from pathlib import Path
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.context.assembler import AssembledContext
-from factory.llm.gateway import LlmGateway, idempotency_key
+from factory.llm.gateway import CallPlan, LlmGateway, idempotency_key
 from factory.models.translation import SceneAnalysis
 
 SCENE_PROMPT_FILE = "scene.md"
@@ -68,16 +68,38 @@ async def analyze_scene(
     scene_prompt: str,
     prompt_version: str,
     analyst_model: str,
+    analyst_model_plain: str | None = None,
     bible_version: int | None = None,
 ) -> SceneAnalysis:
-    analysis, _call = await gateway.complete(
+    """Analyse de scène (rôle `analyst`).
+
+    `analyst_model_plain` : spec du rôle **sans trace de raisonnement** — le
+    repli d'une troncature (la trace peut boucler : w009, 21/10). C'est un
+    *appel différent*, il porte donc sa propre clé d'idempotence (invariant 6).
+    """
+    messages = build_scene_messages(context, scene_prompt)
+    replays = (
+        [
+            CallPlan(
+                role="analyst",
+                messages=messages,
+                key=scene_key(context, analyst_model_plain),
+                thinking=False,
+            )
+        ]
+        if analyst_model_plain and analyst_model_plain != analyst_model
+        else []
+    )
+    analysis, _call = await gateway.complete_resilient(
         session=session,
-        role="analyst",
-        messages=build_scene_messages(context, scene_prompt),
+        plan=CallPlan(
+            role="analyst",
+            messages=messages,
+            key=scene_key(context, analyst_model),
+        ),
         schema=SceneAnalysis,
-        idempotency_key=scene_key(context, analyst_model),
         prompt_version=prompt_version,
-        temperature=0.0,
+        replays=replays,
         bible_version=bible_version,
     )
     return analysis

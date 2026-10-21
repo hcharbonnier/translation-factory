@@ -33,7 +33,7 @@ from factory.db.orm import QaResult, Segment, SegmentTerm, Translation
 from factory.languages import get_profile
 from factory.llm.gateway import LlmGateway
 from factory.llm.parallel import fan_out
-from factory.llm.roles import ModelsConfig, RoleConfig, escalate_effort
+from factory.llm.roles import ModelsConfig, RoleConfig, escalate_effort, without_thinking
 from factory.models.bible import Bible, TermDecision
 from factory.models.ir import Arc, Chapter, Work
 from factory.models.ir import Segment as IrSegment
@@ -419,6 +419,7 @@ async def _translate_chapter(
     settings: Settings,
     prompt_version: str,
     analyst_model: str,
+    analyst_model_plain: str | None = None,
     translator_cfg: RoleConfig,
     judge_model: str,
     scene_prompt: str,
@@ -481,6 +482,7 @@ async def _translate_chapter(
     scene: SceneAnalysis = await scene_mod.analyze_scene(
         gateway, session, context,
         scene_prompt=scene_prompt, prompt_version=prompt_version, analyst_model=analyst_model,
+        analyst_model_plain=analyst_model_plain,
         bible_version=bible.version,
     )
     await session.commit()
@@ -696,6 +698,7 @@ async def run_translation(
     # (invariant 6). Le rôle traducteur est passé en config : le spec effectif est
     # escaladé par fenêtre (C2.2, `effective_translator`).
     analyst_model = models.get("analyst").spec
+    analyst_model_plain = without_thinking(models.get("analyst")).spec
     translator_cfg = models.get("translator")
     judge_model = models.get("judge").spec
 
@@ -731,7 +734,8 @@ async def run_translation(
                 chapter_result = await _translate_chapter(
                     session, work, bible, alias_index, chapter,
                     gateway=gateway, settings=settings, prompt_version=prompt_version,
-                    analyst_model=analyst_model, translator_cfg=translator_cfg, judge_model=judge_model,
+                    analyst_model=analyst_model, analyst_model_plain=analyst_model_plain,
+                    translator_cfg=translator_cfg, judge_model=judge_model,
                     scene_prompt=scene_prompt, translate_prompt=translate_prompt,
                     judge_prompt=judge_prompt, repair_prompt=repair_prompt,
                     session_factory=session_factory,
@@ -778,7 +782,8 @@ async def run_translation(
                 chapter_result = await _translate_chapter(
                     session, work, bible, alias_index, chapter,
                     gateway=gateway, settings=settings, prompt_version=prompt_version,
-                    analyst_model=analyst_model, translator_cfg=translator_cfg, judge_model=judge_model,
+                    analyst_model=analyst_model, analyst_model_plain=analyst_model_plain,
+                    translator_cfg=translator_cfg, judge_model=judge_model,
                     scene_prompt=scene_prompt, translate_prompt=translate_prompt,
                     judge_prompt=judge_prompt, repair_prompt=repair_prompt,
                     session_factory=session_factory,
@@ -1027,6 +1032,7 @@ async def translate_chapter(
         session, work, bible, alias_index, chapter,
         gateway=gateway, settings=settings, prompt_version=prompt_version,
         analyst_model=models.get("analyst").spec,
+        analyst_model_plain=without_thinking(models.get("analyst")).spec,
         translator_cfg=models.get("translator"),
         judge_model=models.get("judge").spec,
         scene_prompt=scene_prompt, translate_prompt=translate_prompt,

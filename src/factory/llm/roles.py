@@ -139,6 +139,21 @@ class ModelsConfig:
         return self.prices.get(model)
 
 
+def without_thinking(cfg: RoleConfig) -> RoleConfig:
+    """Config du rôle avec la **pensée coupée** — variante de repli d'un appel.
+
+    Le remède d'une boucle de trace de raisonnement (invariant 4 : la sortie
+    structurée doit être *fiable*) : la même question, posée sans trace. Le
+    `spec` change (`thinking:off`) : le repli porte donc **sa propre clé
+    d'idempotence** (invariant 6) — c'est un *appel différent*, pas un rejeu.
+
+    L'effort est retiré avec la pensée : la combinaison `thinking: false` +
+    `reasoning_effort` est refusée au chargement de `models.yaml`, elle ne peut
+    pas être introduite par un repli.
+    """
+    return replace(cfg, thinking=False, reasoning_effort=None)
+
+
 def escalate_effort(role: RoleConfig) -> tuple[RoleConfig, str | None]:
     """Escalade l'effort de raisonnement d'un rôle pour une fenêtre difficile (C2.2).
 

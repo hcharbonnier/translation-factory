@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db.orm import StyleGuide
 from factory.languages import get_profile
-from factory.llm.gateway import LlmGateway, idempotency_key
+from factory.llm.gateway import CallPlan, LlmGateway, idempotency_key
 from factory.models.ir import Work
 from factory.models.prepass import ChapterExtraction, StyleGuideContent
 
@@ -79,16 +79,34 @@ async def build_style_guide(
     *,
     prompt_version: str,
     model: str,
+    model_plain: str | None = None,
 ) -> StyleGuideContent:
+    """Guide de style (rôle `analyst`).
+
+    `model_plain` : spec du rôle **sans trace de raisonnement** — le repli d'une
+    troncature (la trace peut boucler : w009, 21/10). C'est un *appel
+    différent*, il porte donc sa propre clé d'idempotence (invariant 6).
+    """
     key = idempotency_key("style", work.id, prompt_version, model)
-    content, _call = await gateway.complete(
+    messages = build_style_messages(work, extractions)
+    replays = (
+        [
+            CallPlan(
+                role="analyst",
+                messages=messages,
+                key=idempotency_key("style", work.id, prompt_version, model_plain),
+                thinking=False,
+            )
+        ]
+        if model_plain and model_plain != model
+        else []
+    )
+    content, _call = await gateway.complete_resilient(
         session=session,
-        role="analyst",
-        messages=build_style_messages(work, extractions),
+        plan=CallPlan(role="analyst", messages=messages, key=key),
         schema=StyleGuideContent,
-        idempotency_key=key,
         prompt_version=prompt_version,
-        temperature=0.0,
+        replays=replays,
     )
     await _store_style_guide(session, work.id, content)
     return content

@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from factory.config import Settings
 from factory.db.orm import CharacterFact, Entity, Run, StyleGuide, TermDecision, utcnow
 from factory.llm.gateway import LlmGateway
-from factory.llm.roles import ModelsConfig
+from factory.llm.roles import ModelsConfig, without_thinking
 from factory.models.ir import Work
 from factory.prepass import map as map_mod
 from factory.prepass import nomenclature
@@ -35,6 +35,9 @@ class PrepassResult:
     decision_count: int
     collision_count: int
     run_id: str
+    #: Résumés de synthèse bornés mécaniquement (sortie hors budget) : la
+    #: dégradation est visible dans le bilan du job (invariant 9).
+    degraded_folds: int = 0
 
 
 def _git_commit() -> str | None:
@@ -109,6 +112,10 @@ async def run_prepass(
     # (invariant 6).
     extractor_model = models.get("extractor").spec
     analyst_model = models.get("analyst").spec
+    # Variante **sans trace de raisonnement** du rôle `analyst` : repli d'un
+    # appel tronqué (la trace peut boucler en répétition : w009, 21/10). C'est
+    # un appel différent, il porte donc sa propre clé d'idempotence (invariant 6).
+    analyst_model_plain = without_thinking(models.get("analyst")).spec
     council_model = models.get("council").spec
     # Relecture de la nomenclature : rôle distinct du `judge` (petit modèle dédié
     # à la traduction, volume élevé). La relecture de la bible porte sur des
@@ -118,6 +125,14 @@ async def run_prepass(
     # configurations antérieures, qui ne définissent pas ce rôle.
     reviewer_role = "reviewer" if "reviewer" in models.roles else "judge"
     reviewer_model = models.get(reviewer_role).spec
+    # Rôle de **pliage** (résumés hiérarchiques) : la synthèse n'a pas besoin
+    # d'une trace de raisonnement longue, et cette trace est le vecteur mesuré
+    # des boucles de génération (w009, 21/10 : 80 840 caractères de trace en
+    # répétition, sortie tronquée à 16 384 tokens, pré-passe en échec). Rôle
+    # distinct de l'`analyst`, qui garde la pensée pour l'analyse de scène.
+    # Repli `analyst` pour les configurations antérieures.
+    summarizer_role = "summarizer" if "summarizer" in models.roles else "analyst"
+    summarizer_model = models.get(summarizer_role).spec
     run_id = _run_id(work)
 
     # 1. Map : extraction structurée par chapitre (parallélisée, ou par lot si batch).
@@ -162,26 +177,36 @@ async def run_prepass(
         done_folds += 1
         await _report("résumés", done_folds, total_folds, message)
 
-    await summaries_mod.build_arc_summaries(
+    arc_outcome = await summaries_mod.build_arc_summaries(
         gateway,
         session,
         work,
         prompt_version=prompt_version,
-        model=analyst_model,
+        model=summarizer_model,
+        role=summarizer_role,
         progress=_fold_progress,
         session_factory=session_factory,
         concurrency=concurrency,
     )
-    await summaries_mod.build_work_summary(
+    work_outcome = await summaries_mod.build_work_summary(
         gateway,
         session,
         work,
         prompt_version=prompt_version,
-        model=analyst_model,
+        model=summarizer_model,
+        role=summarizer_role,
         progress=_fold_progress,
         session_factory=session_factory,
         concurrency=concurrency,
     )
+    degraded_folds = arc_outcome.degraded + work_outcome.degraded
+    if degraded_folds:
+        await _report(
+            "résumés",
+            done_folds,
+            total_folds,
+            f"{degraded_folds} résumé(s) borné(s) (sortie hors budget)",
+        )
     await session.commit()
 
     # 3. Reduce : résolution d'entités, fréquences, 1re apparition.
@@ -196,6 +221,7 @@ async def run_prepass(
         extractions,
         prompt_version=prompt_version,
         model=analyst_model,
+        model_plain=analyst_model_plain,
         progress=progress,
         session_factory=session_factory,
         concurrency=concurrency,
@@ -221,7 +247,13 @@ async def run_prepass(
     await _tick()
     await _report("guide de style", 0, 1, "rédaction du guide")
     await style_mod.build_style_guide(
-        gateway, session, work, extractions, prompt_version=prompt_version, model=analyst_model
+        gateway,
+        session,
+        work,
+        extractions,
+        prompt_version=prompt_version,
+        model=analyst_model,
+        model_plain=analyst_model_plain,
     )
     await _report("guide de style", 1, 1)
     await session.commit()
@@ -271,6 +303,7 @@ async def run_prepass(
         decision_count=decision_count,
         collision_count=len(outcome.remaining_collisions),
         run_id=run_id,
+        degraded_folds=degraded_folds,
     )
 
 

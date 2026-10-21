@@ -10,10 +10,10 @@
 #   - les DEUX poids restent chargés en permanence sur le GPU (O6) : les bascules
 #     ne coûtent plus de rechargement.
 # Conséquences de ce regroupement :
-#   - `analyst` = `translator` = `council` = `reviewer` = même poids (l'écrivain) ;
-#     la relecture de la nomenclature relit donc les décisions de l'analyste
-#     (auto-relecture de la bible) : choix assumé (O7), signalé par le garde-fou
-#     `family_conflicts` (`reviewer` vs `analyst`) ;
+#   - `analyst` = `translator` = `council` = `reviewer` = `summarizer` = même
+#     poids (l'écrivain) ; la relecture de la nomenclature relit donc les
+#     décisions de l'analyste (auto-relecture de la bible) : choix assumé (O7),
+#     signalé par le garde-fou `family_conflicts` (`reviewer` vs `analyst`) ;
 #   - `judge` = famille distincte de l'écrivain (jamais un Gemma si l'écrivain en
 #     est un, et inversement) ;
 #   - `extractor` (map de la pré-passe) reste isolé : il ne sert que pendant la
@@ -98,7 +98,7 @@ pricing:
   index-translate-35b-a3b-preview: {input_per_mtok: 0.20, output_per_mtok: 0.60}
   lfm2.5-24b-a2b: {input_per_mtok: 0.15, output_per_mtok: 0.60}
 
-version: 5
+version: 6
 roles:
   # Extrait le corpus (pré-passe) : phase unique, avant la traduction — son poids
   # n'est jamais chargé en même temps que l'écrivain et le juge.
@@ -117,6 +117,19 @@ roles:
     reasoning_effort: mid
     effort_ladder: [low, mid, xhigh]    # échelle Nemotron : à calibrer sur le backend (gate)
     max_token: 16384                   # sortie + trace de raisonnement : garde-fou
+    output_mode: auto
+  # Pliage des résumés (pré-passe : chapitre → arc → œuvre). Rôle distinct de
+  # l'`analyst` : la synthèse n'a pas besoin d'une trace de raisonnement, et
+  # cette trace est le vecteur mesuré des boucles de génération (w009, 21/10 :
+  # pliage final de l'arc 5 — 80 840 caractères de trace en répétition, sortie
+  # tronquée à 16 384 tokens, 90 s par tentative, pré-passe en échec). Sans
+  # trace : 1,7 s, 154 tokens, sortie valide. Même pathology que le rôle
+  # `council` (arbitrage qui boucle) : la trace n'était pas la réponse, elle
+  # était le budget.
+  summarizer:
+    model: NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL   # même poids que l'écrivain (O7)
+    thinking: false
+    max_token: 8192                    # sortie mesurée : 154–3 200 tokens (résumé d'arc)
     output_mode: auto
   translator:
     model: NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL   # même poids que l'analyse de scène : cohérence scène ↔ traduction
