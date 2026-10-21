@@ -1,6 +1,11 @@
 """Tests du module languages : détection par script, profils, helpers."""
 
-from factory.languages import detect_source_language, get_profile, script_counts
+from factory.languages import (
+    detect_source_language,
+    get_profile,
+    normalize_language_code,
+    script_counts,
+)
 
 
 def test_script_counts_mixed_scripts() -> None:
@@ -104,3 +109,48 @@ def test_profile_en_no_politeness() -> None:
     assert p.space_aware
     assert p.politeness is None
     assert p.typography == "none"
+
+
+# ---------------------------------------------------------------------------
+# Non-régression w009/w010 (21/10) : codes de langue locaux, script dominant.
+# ---------------------------------------------------------------------------
+
+
+def test_normalize_language_code_variants() -> None:
+    """Métadonnées et saisies : `en_US`, `eng`, `zh-Hans` ramenés aux clés de profil."""
+    assert normalize_language_code("en_US") == "en"
+    assert normalize_language_code("en-GB") == "en"
+    assert normalize_language_code("ENG") == "en"
+    assert normalize_language_code("fr-FR") == "fr"
+    assert normalize_language_code("fra") == "fr"
+    assert normalize_language_code("zh-Hans") == "zh-s"
+    assert normalize_language_code("zh-CN") == "zh-s"
+    assert normalize_language_code("zh-Hant") == "zh-t"
+    assert normalize_language_code("zh-TW") == "zh-t"
+    assert normalize_language_code("zh-s") == "zh-s"
+    assert normalize_language_code("zh") == "zh"
+    assert normalize_language_code("jpn") == "ja"
+    assert normalize_language_code("") is None
+    assert normalize_language_code(None) is None
+
+
+def test_get_profile_locale_code() -> None:
+    # `en_US` (Calibre) ouvre le profil anglais, pas le repli `other`.
+    assert get_profile("en_US").code == "en"
+    assert get_profile("zh-Hans").code == "zh-s"
+    assert get_profile("zh-Hant").code == "zh-t"
+    assert get_profile("eng").code == "en"
+
+
+def test_detect_source_language_dominant_script() -> None:
+    """Un hanzi isolé dans un texte massivement latin ne fait pas une œuvre chinoise.
+
+    Régression (21/10) : un glyphe cité dans le récit (« 回 ») pour 39 687
+    lettres latines classait un EPUB anglais en `zh-s` — le profil chinois ne
+    reconnaissait aucun titre « Chapter N », l'ingestion rendait 0 chapitre.
+    """
+    text = "English narration with a single stray 回 glyph. " + "More latin text. " * 20
+    assert detect_source_language(text) == "en"
+    # Inverse : le chinois avec crédits latins reste chinois (dominance CJK).
+    zh_text = "他走进了房间，看了看四周。" * 10 + " Translator: X. Editor: Y."
+    assert detect_source_language(zh_text) == "zh-s"

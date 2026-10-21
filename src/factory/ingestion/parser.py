@@ -60,6 +60,7 @@ from factory.languages import (
     detect_source_language,
     detect_zh_variant,
     get_profile,
+    normalize_language_code,
     parse_chapter_number,
     script_counts,
 )
@@ -391,6 +392,7 @@ def parse_epub(path: str, language: str | None = None, chapter_regex: str | None
 
     chapters: list[RawChapter] = []
     fallback: str | None = None
+    renumbered = False
     for text in block_texts:
         # Le préambule de chaque document (couverture, page de titre) est
         # volontairement ignoré : artefacts de mise en page, pas du récit.
@@ -401,6 +403,32 @@ def parse_epub(path: str, language: str | None = None, chapter_regex: str | None
             chapters.extend(_split_lines_into_chapters(text, profile.volume_rules)[0])
         if chapters:
             fallback = "volume-headings"
+    if not chapters:
+        # Repli agnostique du script (comme `parse_text`, E2) : titres = lignes
+        # isolées courtes. Les documents sont joints par une ligne vide pour que
+        # le premier titre de chacun reste « isolé » (limite de document).
+        heuristic = heuristic_chapters(
+            "\n\n".join(t for t in block_texts if t.strip()), profile
+        )
+        if heuristic is not None:
+            chapters, renumbered = heuristic
+            fallback = "heuristic-headings"
+    if not chapters:
+        # Repli structurel de l'EPUB : un document = un chapitre (l'unité de
+        # lecture du format). **Jamais 0 chapitre** (E2) : sans ce repli, un
+        # EPUB dont aucun titre ne matche rendait une œuvre vide, et
+        # l'ingestion criait « aucun texte extrait (encodage indéchiffrable) »
+        # alors que le texte était là, entier, dans chaque document.
+        index = 0
+        for item, text in zip(ordered, block_texts, strict=True):
+            if not text.strip():
+                continue
+            index += 1
+            chapters.append(
+                RawChapter(index=index, title=_document_heading(item, text), text=text)
+            )
+        if chapters:
+            fallback = "document-chapters"
 
     return ParsedWork(
         title=work_title,
@@ -408,7 +436,24 @@ def parse_epub(path: str, language: str | None = None, chapter_regex: str | None
         chapters=_merge_adjacent_split_chapters(chapters),
         language=language,
         fallback=fallback,
+        renumbered=renumbered,
     )
+
+
+def _document_heading(item: Any, text: str) -> str | None:
+    """Titre de repli d'un document EPUB (mode « un document = un chapitre »).
+
+    Première ligne courte (titre en tête de document), à défaut le titre du
+    manifeste, à défaut le nom du fichier sans extension.
+    """
+    first = next((line.strip() for line in text.split("\n") if line.strip()), "")
+    if first and len(first) <= 80:
+        return first
+    title = str(getattr(item, "title", "") or "").strip()
+    if title:
+        return title
+    name = posixpath.basename(unquote(str(item.get_name() or "")))
+    return name.rsplit(".", 1)[0] or None
 
 
 def _epub_language(book: Any, text: str) -> str:
@@ -417,30 +462,33 @@ def _epub_language(book: Any, text: str) -> str:
 
     La détection seule se laisse détourner : un unique hanzi (glose, nom) dans un
     texte massivement latin suffit à classer l'œuvre en chinois, ce qui détruit le
-    découpage en chapitres (mauvais profil). La déclaration reste sujette à garde-fou :
-    ``zh`` est départagé par sous-étiquettes (``hans``/``hant``, région) ou par
-    fréquence de caractères ; ``en``/``fr`` exigent que le latin domine le script ;
-    toute contradiction ou code inconnu retombe sur ``detect_source_language``.
+    découpage en chapitres (mauvais profil). La déclaration reste sujette à
+    garde-fou : ``zh`` est départagé par sous-étiquettes (``hans``/``hant``,
+    région) ou par fréquence de caractères ; ``en``/``fr`` exigent que le latin
+    domine le script ; toute contradiction ou code inconnu retombe sur
+    ``detect_source_language``.
+
+    Le code déclaré est **normalisé** (`normalize_language_code`) : les producteurs
+    écrivent ``en_US`` (souligné), ``eng`` (ISO 639-2) ou ``zh-Hans`` autant que
+    ``en`` — sans quoi la déclaration est méconnue et la détection par script
+    reprend la main (mesuré : EPUB anglais déclaré ``en_US`` + hanzi résiduel →
+    classé ``zh-s``, 0 chapitre).
     """
     declared = book.get_metadata("DC", "language")
     if not declared:
         return detect_source_language(text)
 
-    code = str(declared[0][0]).strip().lower()
-    subtags = code.split("-")
-    primary = subtags[0]
+    normalized = normalize_language_code(str(declared[0][0]))
     counts = script_counts(text)
 
-    if primary == "zh" and counts["cjk"] > 0:
-        if "hans" in subtags or any(t in {"cn", "sg", "my"} for t in subtags):
-            return "zh-s"
-        if "hant" in subtags or any(t in {"tw", "hk", "mo"} for t in subtags):
-            return "zh-t"
+    if normalized in ("zh", "zh-s", "zh-t") and counts["cjk"] > 0:
+        if normalized in ("zh-s", "zh-t"):
+            return normalized
         return detect_zh_variant(text)
-    if primary == "ja" and counts["cjk"] > 0 and counts["kana"] > 0:
+    if normalized == "ja" and counts["kana"] > 0:
         return "ja"
-    if primary in ("en", "fr") and counts["latin"] > counts["cjk"]:
-        return primary
+    if normalized in ("en", "fr") and counts["latin"] > counts["cjk"]:
+        return normalized
     return detect_source_language(text)
 
 

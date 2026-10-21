@@ -1,4 +1,4 @@
-"""Tests du parser : découpage en chapitres, numéros chinois, langues latines, EPUB."""
+﻿"""Tests du parser : découpage en chapitres, numéros chinois, langues latines, EPUB."""
 
 from __future__ import annotations
 
@@ -695,3 +695,49 @@ def test_separator_led_titles_match_without_rule_separators() -> None:
     parsed = parse_text(raw, chapter_regex=r"^第([一二三]+)章(.*)$")
     assert [c.index for c in parsed.chapters] == [1, 2]
     assert parsed.chapters[0].title == "：归来"
+
+
+# ---------------------------------------------------------------------------
+# Non-régression w009/w010 (21/10) : code de langue locale, script dominant,
+# jamais 0 chapitre sur EPUB.
+# ---------------------------------------------------------------------------
+
+
+def test_parse_epub_locale_language_code_beats_stray_hanzi(tmp_path: Path) -> None:
+    """EPUB déclaré `en_US` (Calibre) : la déclaration prime, malgré le hanzi.
+
+    Régression (import de « Forty Millenniums of Cultivation CH 1-500 », 21/10) :
+    le code `en_US` (souligné) était méconnu (`split("-")`), la détection par
+    script reprenait la main et un **unique hanzi** dans le récit (« 回 », glyphe
+    cité) classait l'œuvre en `zh-s` — profil chinois, aucun titre « Chapter N »
+    reconnu, **0 chapitre** : « aucun texte extrait (encodage indéchiffrable) ».
+    """
+    path = tmp_path / "locale.epub"
+    body = "<p>English narration with a stray 回 glyph in the middle.</p>"
+    _write_epub(path, [("Chapter 1: Start", body)], language="en_US")
+    parsed = parse_epub(str(path))
+    assert parsed.language == "en"
+    assert [c.index for c in parsed.chapters] == [1]
+    assert parsed.chapters[0].text.startswith("English narration")
+
+
+def test_parse_epub_never_zero_chapters_document_fallback(tmp_path: Path) -> None:
+    """Un EPUB dont aucun titre ne matche rend un chapitre par document (E2).
+
+    Avant le repli structurel, l'œuvre ressortait **vide** et l'ingestion criait
+    « encodage indéchiffrable » alors que le texte était là.
+    """
+    path = tmp_path / "untitled.epub"
+    _write_epub(
+        path,
+        [
+            ("Section Alpha", "<p>Premier bloc de texte.</p>"),
+            ("Section Beta", "<p>Second bloc de texte.</p>"),
+        ],
+    )
+    parsed = parse_epub(str(path), language="zh-s")
+    assert parsed.fallback == "document-chapters"
+    assert [c.index for c in parsed.chapters] == [1, 2]
+    assert parsed.chapters[0].title == "Section Alpha"
+    assert parsed.chapters[0].text.endswith("Premier bloc de texte.")
+    assert parsed.chapters[1].text.endswith("Second bloc de texte.")

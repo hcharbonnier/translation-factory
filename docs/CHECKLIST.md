@@ -53,6 +53,11 @@ Convention : `- [ ]` à faire · `- [x]` fait · `- [~]` en cours · `- [!]` blo
         heuristique ru/ar/romains, webui upload GB18030/one-shot/déchets).
       Note de validation : 710 tests verts (1 skip), mypy strict, ruff et build
       webui (`tsc`) clean.
+- [x] **Import EPUB : codes de langue locaux + jamais 0 chapitre** (21/10) : un EPUB anglais déclaré `en_US` (Calibre) était classé **`zh-s`** et importait 0 chapitre (« aucun texte extrait — encodage indéchiffrable ») alors que le texte était là : le code `en_US` (souligné) était méconnu (`split("-")` sur un code à souligné), la détection par script reprenait la main, et **un seul hanzi** dans le récit (« 回 », glyphe cité — 1 hanzi pour 39 687 lettres latines) suffisait à choisir le profil chinois, dont aucune règle ne reconnaît « Chapter N ».
+      - `languages.py` `normalize_language_code()` : `en_US`/`en-GB`/`eng`/`zh-Hans`/`zh-CN` ramenés aux clés de profil (`en`, `fr`, `zh-s`, `zh-t`…) — appliqué dans `get_profile` (métadonnées EPUB, `--source-lang`, saisie webui) ;
+      - `detect_source_language()` : le script **dominant** décide, jamais le premier trouvé (le hanzi isolé ne fait plus une œuvre chinoise) ;
+      - `parse_epub()` : la cascade de replis « **jamais 0 chapitre** » (E2) s'applique enfin à l'EPUB comme au TXT — heuristique de titres, puis repli structurel **un document = un chapitre** (`fallback="document-chapters"`) : un EPUB aux titres méconnus rend ses chapitres au lieu d'une œuvre vide.
+      Validé sur le fichier réel (« Forty Millenniums of Cultivation CH 1-500.epub ») : langue `en`, 500 chapitres, 41 080 segments, 0 trou, 0 doublon.
 - [x] **E8 v1.1 — assistant LLM « proposant de règle »** (périmètre figé 19/10, implémenté 19/10) :
       `ingestion/chapter_rules.py` — grammaire **autorisée** avec parser maison →
       AST → rendu canonique (sûreté d'exécution : whitelist, bornes, matching

@@ -556,12 +556,75 @@ REGISTRY: dict[str, LanguageProfile] = {
 
 _FALLBACK_CODE = "other"
 
+# Codes ISO 639-2/3 rencontrés dans les métadonnées (EPUB, Calibre, exports)
+# → code primaire BCP-47 (clé de profil).
+_ISO3_TO_PRIMARY = {
+    "chi": "zh",
+    "zho": "zh",
+    "eng": "en",
+    "fra": "fr",
+    "fre": "fr",
+    "jpn": "ja",
+    "kor": "ko",
+    "rus": "ru",
+    "deu": "de",
+    "ger": "de",
+    "spa": "es",
+    "ita": "it",
+    "por": "pt",
+    "ara": "ar",
+    "nld": "nl",
+    "dut": "nl",
+    "vie": "vi",
+    "tha": "th",
+    "tur": "tr",
+    "pol": "pl",
+}
+# Sous-étiquettes d'écriture / de région qui départagent le chinois.
+# `s`/`t` : les clés internes `zh-s`/`zh-t` (variante déjà résolue).
+_ZH_SCRIPT_TAGS = {"hans": "zh-s", "hant": "zh-t", "s": "zh-s", "t": "zh-t"}
+_ZH_REGION_TAGS = {"cn": "zh-s", "sg": "zh-s", "my": "zh-s", "tw": "zh-t", "hk": "zh-t", "mo": "zh-t"}
+
+
+def normalize_language_code(raw: str | None) -> str | None:
+    """Normalise un code de langue en clé de profil (``zh-s``, ``en``, ``fr``…).
+
+    Les métadonnées et les saisies écrivent une même langue de plusieurs façons :
+    ``en_US`` (souligné, Calibre), ``en-GB`` (BCP-47 avec région), ``eng``
+    (ISO 639-2), ``zh-Hans`` / ``zh-CN`` (chinois avec écriture ou région). Sans
+    normalisation, le code est **méconnu** et tombe sur le profil de repli
+    ``other`` — ou sur la détection par script, qui se laisse détourner.
+
+    Mesuré (21/10) : un EPUB anglais déclaré ``en_US``, contenant un unique hanzi
+    résiduel dans le récit, était classé ``zh-s`` — profil chinois, aucun titre
+    « Chapter N » reconnu, 0 chapitre à l'ingestion.
+
+    Retourne la clé de profil, ou ``None`` si le code est absent/illisible. Un
+    chinois sans sous-étiquette reste ``zh`` (ambigu) : c'est au résolveur de
+    variante (``detect_zh_variant``, sur le texte) de trancher.
+    """
+    if not raw:
+        return None
+    parts = [part for part in raw.strip().lower().replace("_", "-").split("-") if part]
+    if not parts:
+        return None
+    primary = _ISO3_TO_PRIMARY.get(parts[0], parts[0])
+    if primary == "zh":
+        for tag in parts[1:]:
+            if tag in _ZH_SCRIPT_TAGS:
+                return _ZH_SCRIPT_TAGS[tag]
+            if tag in _ZH_REGION_TAGS:
+                return _ZH_REGION_TAGS[tag]
+        return "zh"
+    return primary
+
 
 def get_profile(code: str | None) -> LanguageProfile:
-    """Profil pour un code BCP-47 ; repli ``other`` si inconnu/absent."""
-    if not code:
+    """Profil pour un code de langue (BCP-47, ISO 639, ``en_US``…) ; repli ``other``."""
+    normalized = normalize_language_code(code)
+    if not normalized:
         return REGISTRY[_FALLBACK_CODE]
-    return REGISTRY.get(code.strip().lower(), REGISTRY[_FALLBACK_CODE])
+    return REGISTRY.get(normalized, REGISTRY[_FALLBACK_CODE])
 
 
 def pseudonyms_for(code: str | None) -> tuple[str, ...]:
@@ -605,10 +668,16 @@ def detect_source_language(text: str) -> str:
 
     - kana présents → ``ja`` (le japonais contient toujours des kana, le chinois
       jamais ; testé avant la branche CJK car le japonais utilise aussi des kanji) ;
-    - CJK sans kana → sous-détection ``zh-s`` / ``zh-t`` ;
-    - cyrillique → ``other`` ; arabe → ``other`` ;
-    - latin → ``fr`` si marqueurs français, sinon ``en``.
-    Le code retourné est une clé du ``REGISTRY`` (ou résolue par ``get_profile``).
+    - sinon le script **dominant** décide : CJK → sous-détection ``zh-s``/``zh-t`` ;
+      cyrillique / arabe → ``other`` ; latin → ``fr`` si marqueurs français, sinon ``en``.
+
+    Le script **dominant**, jamais le premier trouvé : un hanzi isolé (glose, nom,
+    glyphe cité dans le récit) dans un texte massivement latin ne fait pas une
+    œuvre chinoise. Mesuré (21/10) : un seul hanzi pour 39 687 lettres latines
+    classait un EPUB anglais en ``zh-s``, ce qui détruisait le découpage en
+    chapitres (mauvais profil → 0 chapitre). En cas d'égalité de comptage, le
+    script non latin l'emporte (le latin porte crédits, métadonnées et gloses
+    même dans une œuvre chinoise).
 
     Cas dégénéré : un fragment japonais 100 % kanji (titre court, aucun kana) est
     classé ``zh-s``/``zh-t`` — faux positif acceptable, levé dès qu'un kana apparaît.
@@ -616,14 +685,12 @@ def detect_source_language(text: str) -> str:
     sample = text[:50_000]
     if _KANA_RE.search(sample):
         return "ja"
-    if _CJK_RE.search(sample):
+    counts = script_counts(sample)
+    dominant = max(("cjk", "cyrillique", "arabe", "latin"), key=lambda k: counts[k])
+    if counts[dominant] == 0:
+        return _FALLBACK_CODE
+    if dominant == "cjk":
         return detect_zh_variant(sample)
-    if _CYRILLIC_RE.search(sample):
-        return _FALLBACK_CODE
-    if _ARABIC_RE.search(sample):
-        return _FALLBACK_CODE
-    if _LATIN_RE.search(sample):
-        if _FR_MARKERS_RE.search(sample):
-            return "fr"
-        return "en"
+    if dominant == "latin":
+        return "fr" if _FR_MARKERS_RE.search(sample) else "en"
     return _FALLBACK_CODE
