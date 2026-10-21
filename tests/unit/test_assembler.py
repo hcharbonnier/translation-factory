@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from factory.context.alias_index import AliasIndex
 from factory.context.assembler import (
+    WORK_SUMMARY_CHARS,
     ArcSummary,
     Continuity,
     Window,
@@ -434,6 +435,167 @@ def test_hard_window_signal() -> None:
         SegmentRisk(segment_id="w1.c0002.p00001", note="jeu de mots", chapter_index=2)
     ]
     assert is_hard_window(_window("林黛玉来到洛阳城。"), bible)
+
+
+def _bible_with_work_summary(version: int = 1, text: str = "Lin Daiyu quitte Luoyang.") -> Bible:
+    bible = _bible()
+    bible.summaries.append(
+        Summary(work_id="w1", scope="work", ref_id="w1", text=text, version=version)
+    )
+    return bible
+
+
+def test_work_summary_injected_in_stable_prefix() -> None:
+    """Le résumé d'œuvre (`scope="work"`) entre dans le préfixe stable, pas ailleurs."""
+    ctx = assemble_context(
+        window=_window("林黛玉来到洛阳城。"),
+        bible=_bible_with_work_summary(),
+        alias_index=_index(),
+        arc=None,
+        arc_summary=None,
+        continuity=Continuity(),
+        translator_model="m/translator",
+        prompt_version="v1",
+    )
+    assert "RÉSUMÉ DE L'ŒUVRE" in ctx.blocks[0]
+    assert "Lin Daiyu quitte Luoyang." in ctx.blocks[0]
+    for block in ctx.blocks[1:]:
+        assert "Lin Daiyu quitte Luoyang." not in block
+    assert ctx.work_summary == "Lin Daiyu quitte Luoyang."
+
+
+def test_work_summary_absent_keeps_prompt_and_hash_unchanged() -> None:
+    """Sans résumé d'œuvre : ni section dans le préfixe, ni clé dans l'empreinte.
+
+    La section et la clé du hash partagent le même prédicat (texte non vide) :
+    jamais de stale fantôme sur une œuvre sans résumé (invariant 6).
+    """
+    kwargs = dict(
+        alias_index=_index(),
+        arc=None,
+        arc_summary=None,
+        continuity=Continuity(),
+        translator_model="m/translator",
+        prompt_version="v1",
+    )
+    bare = assemble_context(window=_window("林黛玉来到洛阳城。"), bible=_bible(), **kwargs)
+    empty = _bible_with_work_summary(text="")
+    with_empty = assemble_context(window=_window("林黛玉来到洛阳城。"), bible=empty, **kwargs)
+    assert "RÉSUMÉ DE L'ŒUVRE" not in bare.blocks[0]
+    assert bare.work_summary == ""
+    assert with_empty.blocks[0] == bare.blocks[0]
+    assert with_empty.context_hash == bare.context_hash
+
+
+def test_work_summary_in_stable_prefix_is_window_independent() -> None:
+    """Invariant 3 : le préfixe (résumé d'œuvre compris) ne dépend pas de la fenêtre."""
+    bible = _bible_with_work_summary()
+    kwargs = dict(
+        bible=bible,
+        alias_index=_index(),
+        arc=None,
+        arc_summary=None,
+        continuity=Continuity(),
+        translator_model="m/translator",
+        prompt_version="v1",
+    )
+    p1 = assemble_context(window=_window("林黛玉来到洛阳城。"), **kwargs).stable_prefix
+    p2 = assemble_context(window=_window("texte totalement différent"), **kwargs).stable_prefix
+    assert p1 == p2
+
+
+def test_context_hash_changes_with_work_summary_version() -> None:
+    """Invariant 6 : la ref (work, version) du résumé d'œuvre change → hash change."""
+    kwargs = dict(
+        alias_index=_index(),
+        arc=None,
+        arc_summary=None,
+        continuity=Continuity(),
+        translator_model="m/translator",
+        prompt_version="v1",
+    )
+    h1 = assemble_context(
+        window=_window("林黛玉来到洛阳城。"), bible=_bible_with_work_summary(version=1), **kwargs
+    ).context_hash
+    h2 = assemble_context(
+        window=_window("林黛玉来到洛阳城。"), bible=_bible_with_work_summary(version=2), **kwargs
+    ).context_hash
+    assert h1 != h2
+
+
+def test_context_hash_changes_with_work_summary_presence() -> None:
+    """Invariant 6 : l'apparition d'un résumé d'œuvre change l'empreinte."""
+    kwargs = dict(
+        alias_index=_index(),
+        arc=None,
+        arc_summary=None,
+        continuity=Continuity(),
+        translator_model="m/translator",
+        prompt_version="v1",
+    )
+    h1 = assemble_context(window=_window("林黛玉来到洛阳城。"), bible=_bible(), **kwargs).context_hash
+    h2 = assemble_context(
+        window=_window("林黛玉来到洛阳城。"), bible=_bible_with_work_summary(), **kwargs
+    ).context_hash
+    assert h1 != h2
+
+
+def test_work_summary_clipped_to_budget() -> None:
+    """Résumé hors budget : troncature déterministe sur une fin de phrase."""
+    long_text = "phrase. " * 1000
+    ctx = assemble_context(
+        window=_window("林黛玉来到洛阳城。"),
+        bible=_bible_with_work_summary(text=long_text),
+        alias_index=_index(),
+        arc=None,
+        arc_summary=None,
+        continuity=Continuity(),
+        translator_model="m/translator",
+        prompt_version="v1",
+    )
+    assert len(ctx.work_summary) <= WORK_SUMMARY_CHARS
+    assert ctx.work_summary.endswith(".")
+    assert ctx.work_summary in ctx.blocks[0]
+    assert long_text not in ctx.blocks[0]
+
+
+def test_work_summary_clip_keeps_budget_with_early_abbreviation() -> None:
+    """Une abréviation « . » en tête ne doit pas vider le budget de troncature.
+
+    La borne retenue est la dernière fin de phrase du budget (position maximale
+    sur tous les séparateurs), pas le premier type de séparateur présent.
+    """
+    long_text = "M. Tartempion " + "il dit ceci。il dit cela。" * 200
+    ctx = assemble_context(
+        window=_window("林黛玉来到洛阳城。"),
+        bible=_bible_with_work_summary(text=long_text),
+        alias_index=_index(),
+        arc=None,
+        arc_summary=None,
+        continuity=Continuity(),
+        translator_model="m/translator",
+        prompt_version="v1",
+    )
+    assert len(ctx.work_summary) > WORK_SUMMARY_CHARS - 100
+    assert ctx.work_summary.endswith("。")
+    assert ctx.work_summary != "M."
+
+
+def test_work_summary_clip_keeps_ending_punctuation() -> None:
+    """« ! » / « ? » : la coupe inclut la ponctuation, pas le blanc qui suit."""
+    long_text = "il cria ! " * 400
+    ctx = assemble_context(
+        window=_window("林黛玉来到洛阳城。"),
+        bible=_bible_with_work_summary(text=long_text),
+        alias_index=_index(),
+        arc=None,
+        arc_summary=None,
+        continuity=Continuity(),
+        translator_model="m/translator",
+        prompt_version="v1",
+    )
+    assert ctx.work_summary.endswith(" !")
+    assert not ctx.work_summary.endswith(" ")
 
 
 def test_effective_translator_escalates_hard_windows() -> None:

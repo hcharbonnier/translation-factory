@@ -183,6 +183,105 @@ async def test_no_false_stale_for_hard_window(db) -> None:
     assert stale == [], "mêmes entrées → le chapitre dur n'est pas stale"
 
 
+async def test_no_false_stale_with_work_summary(db) -> None:
+    """Parité traduction/invalidation : le résumé d'œuvre entre dans les deux
+    empreintes — pas de stale fantôme quand sa version ne change pas."""
+    from factory.context.assembler import Continuity, Window, assemble_context
+    from factory.db.orm import Translation
+    from factory.models.bible import Summary
+
+    await _setup(db)
+    work = _make_work()
+    bible = _make_bible()
+    bible.summaries.append(
+        Summary(work_id="w1", scope="work", ref_id="w1", text="résumé global", version=1)
+    )
+    index = AliasIndex([("林黛玉", "e1")])
+    cfg = RoleConfig(model="model-x")
+
+    window = Window(work_id="w1", chapter_index=1, segments=tuple(work.chapters[0].segments))
+    context = assemble_context(
+        window=window,
+        bible=bible,
+        alias_index=index,
+        arc=work.arcs[0],
+        arc_summary=None,
+        continuity=Continuity(),
+        translator_model=cfg.spec,
+        prompt_version="v1",
+    )
+    assert "RÉSUMÉ DE L'ŒUVRE" in context.blocks[0]
+    async with db() as session:
+        session.add(
+            Translation(
+                segment_id="w1.c0001.p00001",
+                attempt=1,
+                texte="Lin Daiyu se réveilla.",
+                context_hash=context.context_hash,
+                idempotency_key="k-work-summary",
+                model=cfg.spec,
+                prompt_version="v1",
+                bible_version=bible.version,
+                status="accepted",
+            )
+        )
+        await session.commit()
+
+    async with db() as session:
+        stale = await find_stale_chapters(session, "w1", bible, index, cfg, "v1")
+    assert stale == [], "mêmes refs/versions → pas de stale fantôme"
+
+
+async def test_work_summary_version_bump_marks_chapters_stale(db) -> None:
+    """Invariant 6 : une nouvelle version du résumé d'œuvre ré-invalida le chapitre."""
+    from factory.context.assembler import Continuity, Window, assemble_context
+    from factory.db.orm import Translation
+    from factory.models.bible import Summary
+
+    await _setup(db)
+    work = _make_work()
+    bible = _make_bible()
+    bible.summaries.append(
+        Summary(work_id="w1", scope="work", ref_id="w1", text="résumé global", version=1)
+    )
+    index = AliasIndex([("林黛玉", "e1")])
+    cfg = RoleConfig(model="model-x")
+
+    window = Window(work_id="w1", chapter_index=1, segments=tuple(work.chapters[0].segments))
+    context = assemble_context(
+        window=window,
+        bible=bible,
+        alias_index=index,
+        arc=work.arcs[0],
+        arc_summary=None,
+        continuity=Continuity(),
+        translator_model=cfg.spec,
+        prompt_version="v1",
+    )
+    async with db() as session:
+        session.add(
+            Translation(
+                segment_id="w1.c0001.p00001",
+                attempt=1,
+                texte="Lin Daiyu se réveilla.",
+                context_hash=context.context_hash,
+                idempotency_key="k-work-summary-v1",
+                model=cfg.spec,
+                prompt_version="v1",
+                bible_version=bible.version,
+                status="accepted",
+            )
+        )
+        await session.commit()
+
+    bible.summaries.append(
+        Summary(work_id="w1", scope="work", ref_id="w1", text="résumé global corrigé", version=2)
+    )
+    async with db() as session:
+        stale = await find_stale_chapters(session, "w1", bible, index, cfg, "v1")
+    assert stale == [1], "résumé d'œuvre v1→v2 → chapitre périmé"
+
+
 async def test_hard_window_stale_when_stored_with_base_spec(db) -> None:
     """C2.2 : la clé dure diffère de la passe basse — stockée en base, elle doit
     être invalidée (le spec escaladé entre dans le `context_hash`, invariant 6)."""

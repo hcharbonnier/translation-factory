@@ -1,16 +1,23 @@
 """Assemblage déterministe du contexte de traduction (invariant 3).
 
 Cinq blocs, dans l'ordre :
-1. préfixe stable (guide de style + noyau de bible) — stable sur l'œuvre, en tête
-   pour le prompt caching ;
+1. préfixe stable (guide de style + résumé de l'œuvre + noyau de bible) — stable
+   sur l'œuvre, en tête pour le prompt caching ;
 2. bloc d'arc (résumé de l'arc issu du pré-passe) ;
 3. entités présentes (décisions + fiches à date + matrice d'appel) ;
 4. continuité (résumé du chapitre précédent + dernières lignes traduites) ;
 5. fenêtre source avec IDs.
 
-Le `context_hash` est calculé sur les blocs 3–5 + version de prompt + config de rôle,
-en s'appuyant uniquement sur des IDs et des versions (invariant 1 : jamais de texte
-brut dans une clé de cache).
+Le **résumé de l'œuvre** (`scope="work"`, fold des résumés d'arc du pré-passe)
+est injecté dans le préfixe stable : stable sur toute l'œuvre, il donne au
+traducteur le cadre global (intrigue, personnages, ton) que ni le résumé d'arc
+ni le résumé du chapitre précédent ne portent — en particulier au chapitre 1 et
+aux frontières d'arc. Absent de la bible, la section est omise (le préfixe et
+l'empreinte restent identiques à l'ancien format).
+
+Le `context_hash` est calculé sur les blocs 1–5 + version de prompt + config de
+rôle, en s'appuyant uniquement sur des IDs et des versions (invariant 1 : jamais
+de texte brut dans une clé de cache).
 """
 
 from __future__ import annotations
@@ -29,12 +36,21 @@ from factory.models.bible import (
     Entity,
     EntityRelation,
     SegmentRisk,
+    Summary,
     TermDecision,
 )
 from factory.models.ir import Arc, Segment, SegmentType
 
 CORE_DECISION_LIMIT = 50
 LAST_LINES_LIMIT = 3
+
+#: Budget du résumé de l'œuvre dans le préfixe stable (caractères).
+#:
+#: Le résumé de l'œuvre est un fold des résumés d'arc (plafonné à
+#: `prepass.summaries.MAX_SUMMARY_CHARS`) : envoyé en entier à chaque chapitre,
+#: il gonflerait le préfixe stable hors de toute proportion avec l'ancrage
+#: global qu'il apporte. Troncature déterministe sur une fin de phrase.
+WORK_SUMMARY_CHARS = 2000
 
 # Types de segments signalant une fenêtre difficile (C2.2 : escalade d'effort).
 HARD_SEGMENT_TYPES = (SegmentType.POEM, SegmentType.SYSTEM)
@@ -82,15 +98,51 @@ class ArcSummary:
     text: str | None = None
 
 
+@dataclass(frozen=True)
+class WorkSummary:
+    """Résumé d'œuvre : texte + référence + version (pour l'empreinte du contexte).
+
+    Fold des résumés d'arc (pré-passe), injecté dans le **préfixe stable** :
+    sa version doit figurer dans le `context_hash` — sans elle, une correction
+    du résumé d'œuvre ne ré-invalidait pas les traductions (invariant 6, comme
+    pour le résumé de chapitre et le résumé d'arc).
+    """
+
+    ref: str | None = None
+    version: int | None = None
+    text: str | None = None
+
+
 def arc_summary_for(bible: Bible, work_id: str, arc: Arc | None) -> ArcSummary:
-    """Résumé d'arc depuis la bible (`scope="arc"`, ref `{work_id}.a{index:02d}`)."""
+    """Résumé d'arc depuis la bible (`scope="arc"`, ref `{work_id}.a{index:02d}`).
+
+    Plusieurs versions d'une même ref (append-only) : la **dernière** l'emporte,
+    comme dans `_latest_summaries` du pré-passe.
+    """
     if arc is None:
         return ArcSummary()
     arc_id = f"{work_id}.a{arc.index:02d}"
+    best: Summary | None = None
     for s in bible.summaries:
-        if s.scope == "arc" and s.ref_id == arc_id:
-            return ArcSummary(ref=s.ref_id, version=s.version, text=s.text)
-    return ArcSummary()
+        if s.scope == "arc" and s.ref_id == arc_id and (best is None or s.version > best.version):
+            best = s
+    if best is None:
+        return ArcSummary()
+    return ArcSummary(ref=best.ref_id, version=best.version, text=best.text)
+
+
+def work_summary_for(bible: Bible, work_id: str) -> WorkSummary:
+    """Résumé d'œuvre depuis la bible (`scope="work"`, ref `{work_id}`).
+
+    Même régime que `arc_summary_for` : dernière version de la ref.
+    """
+    best: Summary | None = None
+    for s in bible.summaries:
+        if s.scope == "work" and s.ref_id == work_id and (best is None or s.version > best.version):
+            best = s
+    if best is None:
+        return WorkSummary()
+    return WorkSummary(ref=best.ref_id, version=best.version, text=best.text)
 
 
 @dataclass
@@ -107,6 +159,9 @@ class AssembledContext:
     #: Bloc « guide de style » seul (hors noyau de bible) : le juge le reçoit,
     #: il note l'axe `style` de la grille MQM.
     style_guide: str = ""
+    #: Résumé de l'œuvre (tronqué au budget du préfixe) : le juge le reçoit pour
+    #: noter la cohérence avec la diégèse globale.
+    work_summary: str = ""
 
     @property
     def stable_prefix(self) -> str:
@@ -291,9 +346,52 @@ def _block_core_decisions(bible: Bible) -> str:
     return "\n".join(parts)
 
 
-def _block_prefix(bible: Bible) -> str:
-    """Préfixe stable : guide de style + noyau de la bible."""
-    return f"{_block_style_guide(bible)}\n\n{_block_core_decisions(bible)}"
+def _clip_summary(text: str, limit: int = WORK_SUMMARY_CHARS) -> str:
+    """Troncature déterministe d'un résumé : coupe sur la dernière fin de phrase.
+
+    La borne retenue est la position **maximale** sur tous les séparateurs, pas
+    le premier séparateur rencontré — sinon une abréviation (`« M. »`, `« No. »`)
+    en tête du budget l'emportait sur de vraies fins de phrase et le résumé
+    s'effondrait à quelques caractères. La coupe inclut la ponctuation finale
+    (y compris l'espacement français de `« ! »` / `« ? »`), jamais le blanc
+    de séparation qui suit.
+    """
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    best_end = 0
+    for sep in (". ", ".\n", "。", "！", "？", " !", " ?", "…"):
+        index = cut.rfind(sep)
+        if index > 0:
+            end = index + len(sep.rstrip())
+            if end > best_end:
+                best_end = end
+    return cut[:best_end] if best_end > 0 else cut
+
+
+def _block_work_summary(work_summary: WorkSummary) -> str:
+    """Bloc « résumé de l'œuvre » : cadre global de la diégèse (intrigue, ton).
+
+    Injecté dans le préfixe stable : constant sur l'œuvre, il ancre aussi le
+    chapitre 1 et les débuts d'arc, que la continuité laisse nus (`(début de
+    l œuvre)`).
+    """
+    parts = ["== RÉSUMÉ DE L'ŒUVRE =="]
+    parts.append(_clip_summary(work_summary.text or ""))
+    return "\n".join(parts)
+
+
+def _block_prefix(bible: Bible, work_summary: WorkSummary) -> str:
+    """Préfixe stable : guide de style + résumé de l'œuvre + noyau de la bible.
+
+    Sans résumé d'œuvre, la section est omise : le préfixe reste identique à
+    l'ancien format (et l'empreinte du contexte inchangée, invariant 6).
+    """
+    parts = [_block_style_guide(bible)]
+    if work_summary.text:
+        parts.append(_block_work_summary(work_summary))
+    parts.append(_block_core_decisions(bible))
+    return "\n\n".join(parts)
 
 
 def _block_arc(arc: Arc | None, arc_summary: str | None) -> str:
@@ -418,6 +516,7 @@ def slice_context(context: AssembledContext, segment_ids: Sequence[str]) -> Asse
         prompt_version=context.prompt_version,
         bible_version=context.bible_version,
         style_guide=context.style_guide,
+        work_summary=context.work_summary,
     )
 
 
@@ -432,6 +531,7 @@ def _context_hash(
     risks: list[SegmentRisk],
     continuity: Continuity,
     arc_summary: ArcSummary,
+    work_summary: WorkSummary,
     bible_version: int,
     prompt_version: str,
     translator_model: str,
@@ -441,10 +541,11 @@ def _context_hash(
     Calculée uniquement sur des IDs et des versions (invariant 1). Les refs des
     relations (subject, object, version + empreintes des citations révélées),
     des risques (segment_id, version), des faits (version max par entité à date),
-    des plages d'appel (bornes de chapitres) et du **résumé d'arc** (ref,
-    version) sont incluses : sans elles, un changement de risque, de relation,
-    de fait, de matrice ou de résumé d'arc ne ré-invalidait pas (trou invariant
-    6). Les citations sont hachées (sha256), jamais mises en clair dans la clé.
+    des plages d'appel (bornes de chapitres), du **résumé d'arc** et du
+    **résumé d'œuvre** (ref, version) sont incluses : sans elles, un changement
+    de risque, de relation, de fait, de matrice ou de résumé ne ré-invalidait
+    pas (trou invariant 6). Les citations sont hachées (sha256), jamais mises en
+    clair dans la clé.
     """
     fact_versions: dict[str, int] = {}
     for f in facts:
@@ -511,6 +612,14 @@ def _context_hash(
             if arc_summary.ref is not None
             else None
         ),
+        # Résumé d'œuvre : la clé n'existe que si la section est injectée (même
+        # condition que `_block_prefix`) — sans résumé, ni le prompt ni
+        # l'empreinte ne changent, donc pas de stale fantôme (invariant 6).
+        **(
+            {"work_summary": {"ref": work_summary.ref, "v": work_summary.version}}
+            if work_summary.text
+            else {}
+        ),
         "bible_version": bible_version,
         "prompt_version": prompt_version,
         "translator_model": translator_model,
@@ -537,9 +646,13 @@ def assemble_context(
     relations = _relations_a_date(bible, set(present), window.chapter_index)
     risks = window_risk_notes(window, bible)
     arc_sum = arc_summary if arc_summary is not None else ArcSummary()
+    # Résumé d'œuvre dérivé de la bible : les deux chemins d'appel (traduction et
+    # invalidation) passent par `assemble_context` — la parité de l'empreinte est
+    # structurelle, pas conventionnelle.
+    work_sum = work_summary_for(bible, window.work_id)
 
     blocks = [
-        _block_prefix(bible),
+        _block_prefix(bible, work_sum),
         _block_arc(arc, arc_sum.text),
         _block_entities(bible, present, window.chapter_index, relations, risks),
         _block_continuity(continuity),
@@ -555,6 +668,7 @@ def assemble_context(
         risks=risks,
         continuity=continuity,
         arc_summary=arc_sum,
+        work_summary=work_sum,
         bible_version=bible.version,
         prompt_version=prompt_version,
         translator_model=translator_model,
@@ -570,4 +684,5 @@ def assemble_context(
         prompt_version=prompt_version,
         bible_version=bible.version,
         style_guide=_block_style_guide(bible),
+        work_summary=_clip_summary(work_sum.text or "") if work_sum.text else "",
     )

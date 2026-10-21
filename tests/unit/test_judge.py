@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.context.alias_index import AliasIndex
 from factory.context.assembler import AssembledContext, Continuity, Window, assemble_context
-from factory.models.bible import Bible
+from factory.models.bible import Bible, Summary
 from factory.models.ir import Segment
 from factory.models.qa import JudgeResult, QaCategory, QaIssue, QaSeverity
 from factory.qa import judge as judge_mod
@@ -240,6 +240,47 @@ def test_judge_key_includes_passes_total_and_seeds(
     assert judge_mod.judge_key(ctx, translations, "m/judge", 0, passes=3) != k3, (
         "éditer la table d'amorces doit re-juger"
     )
+
+
+def _context_with_work_summary() -> AssembledContext:
+    seg = Segment(
+        id="w1.c0002.p00001",
+        chapter_index=2,
+        index=1,
+        source_text="林黛玉说话。",
+        source_hash="h" * 64,
+        char_count=6,
+    )
+    window = Window(work_id="w1", chapter_index=2, segments=(seg,))
+    bible = Bible(
+        work_id="w1",
+        version=1,
+        summaries=[
+            Summary(work_id="w1", scope="work", ref_id="w1", text="résumé global", version=1)
+        ],
+    )
+    return assemble_context(
+        window=window,
+        bible=bible,
+        alias_index=AliasIndex([]),
+        arc=None,
+        arc_summary=None,
+        continuity=Continuity(),
+        translator_model="m/translator",
+        prompt_version="v1",
+    )
+
+
+def test_judge_messages_carry_work_summary() -> None:
+    """Le juge reçoit le résumé de l'œuvre : il note la cohérence diégétique."""
+    user = judge_mod.build_judge_messages(_context_with_work_summary(), {"s": "x"}, "PROMPT")[1][
+        "content"
+    ]
+    assert "RÉSUMÉ DE L'ŒUVRE" in user
+    assert "résumé global" in user
+    # Sans résumé : pas de section (message inchangé, cache du juge préservé).
+    user_bare = judge_mod.build_judge_messages(_context(), {"s": "x"}, "PROMPT")[1]["content"]
+    assert "RÉSUMÉ DE L'ŒUVRE" not in user_bare
 
 
 def test_judge_seeds_distinct_for_reinforced_mode() -> None:

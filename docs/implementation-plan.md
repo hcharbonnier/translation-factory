@@ -171,7 +171,7 @@ Implémenté via Alembic, une migration par jalon. Tables (voir `architecture.md
 
 ### 6.3 Contexte + traduction (M2)
 1. `alias_index.py` : Aho-Corasick sur `aliases` ; détection exacte des alias dans la fenêtre.
-2. `assembler.py` : préfixe stable (consignes + guide + noyau bible) → bloc d'arc → entités présentes (décisions + fiches à date + `address_matrix`) → continuité (résumé chap. précédent + dernières lignes traduites) → fenêtre source avec IDs. `context_hash` sur blocs 3–5 + version de prompt + config de rôle.
+2. `assembler.py` : préfixe stable (consignes + guide + résumé de l'œuvre + noyau bible) → bloc d'arc → entités présentes (décisions + fiches à date + `address_matrix`) → continuité (résumé chap. précédent + dernières lignes traduites) → fenêtre source avec IDs. `context_hash` sur les blocs 1–5 (refs/versions des résumés d'arc et d'œuvre compris) + version de prompt + config de rôle.
 3. `scene.py` : analyse de scène (locuteurs, registre, implicites, références, passages à risque) ; injectée dans le prompt de traduction.
 4. `translator.py` : rôle `translator`, raisonnement, sortie `[{id, fr}]`, température basse, guillemets droits neutres, interdits explicites.
 

@@ -131,18 +131,25 @@ def build_judge_messages(
     Le juge reçoit le **guide de style** : il note l'axe `style` de la grille
     MQM (« registre inadapté, voix incohérente, ton décalé ») et ne peut
     constater un écart de registre que par rapport à un référentiel — sans lui,
-    cet axe n'était pas évaluable.
+    cet axe n'était pas évaluable. Il reçoit aussi le **résumé de l'œuvre**
+    (quand la bible en porte un) : sans la diégèse globale, il ne peut noter la
+    cohérence d'un segment qu'avec la fenêtre sous les yeux.
     """
     window_block = context.blocks[4]
     entities_block = context.blocks[2]
     style_block = context.style_guide
+    head_blocks = [style_block]
+    if context.work_summary:
+        head_blocks.append(f"== RÉSUMÉ DE L'ŒUVRE ==\n{context.work_summary}")
+    head_blocks.append(entities_block)
+    head_blocks.append(window_block)
     target_name = get_profile(target_language).name
     translations_block = "\n".join(
         f"[{seg_id}] {fr}" for seg_id, fr in translations.items()
     )
     amorce = _JUDGE_SEEDS[pass_index % len(_JUDGE_SEEDS)]
     user = (
-        f"{style_block}\n\n{entities_block}\n\n{window_block}\n\n"
+        "\n\n".join(head_blocks) + "\n\n"
         f"== TRADUCTION CANDIDATE ==\n{translations_block}\n\n"
         f"{amorce} (passe {pass_index + 1}/{passes})\n\n"
         f"Langue de sortie : {target_name}.\n\n"

@@ -151,12 +151,12 @@ Contrôle qualité de la pré-passe : un second modèle d'une autre famille reli
 7. Phase 3 : assemblage de contexte et traduction
 7.1 Assemblage déterministe du contexte
 Pour chaque fenêtre de traduction (une scène ou 2 000 à 4 000 caractères chinois, découpée sur frontières de paragraphes), l'activité construit le prompt ainsi :
-1. Préfixe stable (identique pour toute l'œuvre, placé en tête pour le prompt caching) : consignes, guide de style, noyau de bible (personnages principaux, règles de nomenclature).
+1. Préfixe stable (identique pour toute l'œuvre, placé en tête pour le prompt caching) : consignes, guide de style, résumé de l'œuvre (fold des résumés d'arc, tronqué au budget du préfixe), noyau de bible (personnages principaux, règles de nomenclature).
 2. Bloc d'arc : résumé d'arc et glossaire de l'arc (changent peu).
 3. Entités présentes : détection par correspondance exacte (Aho-Corasick) des alias dans la fenêtre ; injection des décisions de traduction, des fiches à date et des lignes de address_matrix pertinentes.
 4. Continuité : résumé du chapitre précédent et dernières lignes traduites de la fenêtre précédente.
 5. Fenêtre source avec IDs de segments.
-Le context_hash est calculé sur les blocs 3, 4 et 5 plus la version de prompt et la configuration du rôle. Il alimente la clé d'idempotence (D8).
+Le context_hash est calculé sur les blocs 1 à 5 (refs et versions des résumés d'arc et d'œuvre compris) plus la version de prompt et la configuration du rôle. Il alimente la clé d'idempotence (D8).
 7.2 Étape d'analyse de scène
 Un appel court en amont produit : locuteurs et interlocuteurs de chaque réplique, registre, implicites, références culturelles, passages à risque (poésie, jeux de mots). Cette analyse est injectée dans le prompt de traduction et stockée. Si le modèle est suffisamment fort, elle peut être fusionnée avec la traduction en raisonnement interne ; elle reste séparée tant que le benchmark ne montre pas d'écart.
 7.3 Traduction
