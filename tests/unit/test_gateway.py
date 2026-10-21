@@ -1126,6 +1126,52 @@ async def test_complete_resilient_uses_the_replay_plan(
     assert state["calls"] == 2
 
 
+async def test_complete_resilient_repairs_an_unusable_response(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Une réponse sans JSON exploitable est réparée comme une troncature.
+
+    Mesuré (réduction de w009, 21/10) : l'`analyst` répond parfois en prose
+    (« Oui, il s'agit de la même entité… ») au lieu du JSON — la réponse est
+    servie mais inexploitable. Le remède est un **appel différent** (pensée
+    coupée, demande resserrée), avec sa propre clé d'idempotence.
+    """
+    seen: list[str] = []
+
+    def handler(model: str, body: dict) -> str:
+        prompt = body["messages"][1]["content"]
+        seen.append(prompt)
+        if "nominal" in prompt:
+            raise LlmResponseError("aucun JSON exploitable : aucun objet équilibré")
+        return '{"a": 1}'
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    result, _call = await gateway.complete_resilient(
+        session=session,
+        plan=CallPlan(
+            role="extractor",
+            messages=[
+                {"role": "system", "content": "s"},
+                {"role": "user", "content": "nominal"},
+            ],
+            key="k-nominal",
+        ),
+        schema=A,
+        replays=[
+            CallPlan(
+                role="extractor",
+                messages=[
+                    {"role": "system", "content": "s"},
+                    {"role": "user", "content": "repli"},
+                ],
+                key="k-replay",
+            )
+        ],
+    )
+    assert result.a == 1, "le repli produit la réponse"
+    assert seen[-1] == "repli", "la réponse inexploitable n'est pas rejouée à l'identique"
+
+
 async def test_thinking_override_cuts_the_reasoning(
     session: AsyncSession, tmp_path: Path
 ) -> None:

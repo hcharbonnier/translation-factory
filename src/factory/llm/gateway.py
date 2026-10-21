@@ -7,11 +7,12 @@ Invariants :
   texte brut (invariant 1) ;
 - robustesse : réponse vide / tronquée / non conforme au schéma → nouvelle
   tentative bornée, puis repli sur le fallback du rôle ;
-- une **troncature** (sortie structurée incomplète) est un échec déterministe :
-  elle n'est pas rejouée à l'identique (le backend rendrait la même sortie),
-  elle remonte typée (`LlmTruncatedError`) pour que l'appelant la **répare** par
-  un appel différent — `complete_resilient` enchaîne les plans de repli, chacun
-  avec sa propre clé d'idempotence (invariant 6) ;
+- une **sortie inexploitable** (troncature, réponse sans JSON, schéma non
+  conforme) est un échec déterministe : elle n'est pas rejouée à l'identique (le
+  backend rendrait la même sortie), elle remonte typée (`LlmResponseError`,
+  `LlmTruncatedError`) pour que l'appelant la **répare** par un appel différent —
+  `complete_resilient` enchaîne les plans de repli, chacun avec sa propre clé
+  d'idempotence (invariant 6) ;
 - les échecs gardent leur preuve : usage réel et sortie brute sont archivés avec
   la ligne `error` (invariant 9).
 
@@ -565,18 +566,18 @@ class LlmGateway:
         temperature: float = 0.0,
         bible_version: int | None = None,
     ) -> tuple[T, LlmCall]:
-        """Appel LLM avec repli **nommé** sur troncature.
+        """Appel LLM avec repli **nommé** sur sortie inexploitable.
 
-        Une troncature (sortie structurée incomplète) est un échec
-        **déterministe** : la rejouer à l'identique est du temps perdu. Chaque
-        repli est donc un appel **différent**, avec **sa propre clé
-        d'idempotence** : le résultat est rattaché à la façon dont il a été
-        obtenu (invariant 6).
+        Une troncature ou une réponse sans JSON exploitable est un échec
+        **déterministe** : la rejouer à l'identique est du temps perdu (le
+        backend rend la même sortie). Chaque repli est donc un appel
+        **différent**, avec **sa propre clé d'idempotence** : le résultat est
+        rattaché à la façon dont il a été obtenu (invariant 6).
 
-        Les autres échecs (transport, schéma non conforme) sont déjà retraités
-        par la passerelle : ils remontent tels quels.
+        Les autres échecs (transport) sont déjà retraités par la passerelle :
+        ils remontent tels quels.
         """
-        last: LlmTruncatedError | None = None
+        last: LlmResponseError | None = None
         for candidate in (plan, *replays):
             try:
                 return await self.complete(
@@ -590,7 +591,7 @@ class LlmGateway:
                     thinking=candidate.thinking,
                     bible_version=bible_version,
                 )
-            except LlmTruncatedError as exc:
+            except LlmResponseError as exc:
                 last = exc
                 continue
         assert last is not None, "aucun plan à tenter"
@@ -796,7 +797,7 @@ class LlmGateway:
                 return parsed, call
         if isinstance(last_error, LlmTruncatedError):
             # Troncature : l'échec est déterministe, il n'a pas été rejoué à
-            # l'identique. Il remonte **typé** pour que l'appelant puisse le
+            # l'identique. Elle remonte **typée** pour que l'appelant puisse la
             # réparer par un appel différent (requête resserrée, pensée coupée) —
             # avec sa propre clé d'idempotence (invariant 6).
             raise LlmTruncatedError(
@@ -804,6 +805,16 @@ class LlmGateway:
                 f"({last_error})",
                 usage=getattr(last_error, "usage", None),
                 raw=getattr(last_error, "raw", None),
+            ) from last_error
+        if isinstance(last_error, LlmResponseError):
+            # Sortie inexploitable (vide, sans JSON exploitable, non conforme au
+            # schéma) : même classe d'échec qu'une troncature — la requête a été
+            # servie, mais la réponse ne vaut rien. Le **type** est conservé pour
+            # que l'appelant puisse réparer par un appel différent
+            # (`complete_resilient`) ; le message garde le contexte (rôle, modèles
+            # tentés) pour l'opérateur.
+            raise LlmResponseError(
+                f"rôle `{role}` : tous les modèles ont échoué ({last_error})"
             ) from last_error
         raise LlmError(
             f"rôle `{role}` : tous les modèles ont échoué "
