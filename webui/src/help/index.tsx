@@ -4,6 +4,9 @@
  * il agit, ce que fait chaque bouton et ce que signifie chaque option. Rien
  * n'est masqué : l'aide s'ajoute, elle ne retire aucune fonction.
  *
+ * Le contenu (titres, explications, étapes) vit dans le bundle d'interface —
+ * voir `locales/<langue>.json` et `webui/src/i18n/`.
+ *
  * - `HelpTip` : petit bouton « ? » ouvrant une explication contextuelle.
  * - `HelpField` : libellé de champ + infobulle + phrase d'explication.
  * - `HelpNote` : encadré d'explication (page, avertissement, conséquence).
@@ -18,76 +21,14 @@ import {
   useContext,
   useEffect,
   useId,
-  useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
 import { Link } from "react-router-dom";
-import { HELP_TOPICS, LABELS, type LabelKey } from "./content";
+import { useI18n } from "../i18n";
 
-export { HELP_TOPICS, LABELS } from "./content";
-export type { LabelKey } from "./content";
-
-// ------------------------------------------------------------------ mode guidé
-
-const SIMPLE_STORAGE_KEY = "simple_mode";
-
-interface SimpleModeValue {
-  /** `true` : vocabulaire en langage courant. */
-  simple: boolean;
-  setSimple: (value: boolean) => void;
-}
-
-const SimpleModeContext = createContext<SimpleModeValue | null>(null);
-
-function readStoredSimple(): boolean {
-  try {
-    const raw = localStorage.getItem(SIMPLE_STORAGE_KEY);
-    if (raw === "1") return true;
-    if (raw === "0") return false;
-  } catch {
-    // stockage indisponible (mode privé strict) : on garde le défaut.
-  }
-  return true;
-}
-
-export function SimpleModeProvider({ children }: { children: ReactNode }) {
-  const [simple, setSimpleState] = useState<boolean>(readStoredSimple);
-
-  const setSimple = useCallback((value: boolean) => {
-    setSimpleState(value);
-    try {
-      localStorage.setItem(SIMPLE_STORAGE_KEY, value ? "1" : "0");
-    } catch {
-      // sans stockage : la préférence ne survivra pas à la fermeture, sans plus.
-    }
-  }, []);
-
-  const value = useMemo(() => ({ simple, setSimple }), [simple, setSimple]);
-  return <SimpleModeContext.Provider value={value}>{children}</SimpleModeContext.Provider>;
-}
-
-export function useSimpleMode(): SimpleModeValue {
-  const context = useContext(SimpleModeContext);
-  if (!context) {
-    throw new Error("useSimpleMode hors SimpleModeProvider");
-  }
-  return context;
-}
-
-/** Libellé d'interface adapté au mode guidé. */
-export function useT(): (key: LabelKey) => string {
-  const { simple } = useSimpleMode();
-  return useCallback(
-    (key: LabelKey) => {
-      const entry = LABELS[key];
-      if (!entry) return key;
-      return simple ? entry.simple : entry.tech;
-    },
-    [simple],
-  );
-}
+export { useSimpleMode } from "../i18n";
 
 // ------------------------------------------------------------------ infobulle
 
@@ -149,16 +90,17 @@ function PopoverBody({
   onPick: (id: string) => void;
   onClose: () => void;
 }) {
-  const content = HELP_TOPICS[topic];
+  const { help, t } = useI18n();
+  const content = help(topic);
   if (!content) {
-    return <p className="text-sm">Aucune aide disponible pour ce sujet.</p>;
+    return <p className="text-sm">{t("help.popover.no_help")}</p>;
   }
-  const related = (content.related ?? []).filter((id) => HELP_TOPICS[id]);
+  const related = (content.related ?? []).filter((id) => help(id));
   return (
     <div className="space-y-2">
       <p className="text-sm font-semibold">{content.title}</p>
       <p className="text-sm text-slate-700 dark:text-slate-200">{content.plain}</p>
-      {content.steps && (
+      {content.steps && content.steps.length > 0 && (
         <ol className="list-inside list-decimal space-y-0.5 text-sm text-slate-700 dark:text-slate-200">
           {content.steps.map((step) => (
             <li key={step}>{step}</li>
@@ -167,13 +109,13 @@ function PopoverBody({
       )}
       {content.technical && (
         <p className="rounded bg-slate-50 px-2 py-1 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-          <span className="font-semibold">Détail technique : </span>
+          <span className="font-semibold">{t("help.popover.technical")}</span>
           {content.technical}
         </p>
       )}
       {content.warning && (
         <p className="rounded bg-amber-50 px-2 py-1 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-200">
-          <span className="font-semibold">Attention : </span>
+          <span className="font-semibold">{t("help.popover.warning")}</span>
           {content.warning}
         </p>
       )}
@@ -190,7 +132,7 @@ function PopoverBody({
                 onPick(id);
               }}
             >
-              {HELP_TOPICS[id].title}
+              {help(id)?.title ?? id}
             </button>
           ))}
         </div>
@@ -203,7 +145,7 @@ function PopoverBody({
           onClose();
         }}
       >
-        Ouvrir dans le guide complet →
+        {t("help.popover.open_guide")}
       </Link>
     </div>
   );
@@ -219,6 +161,7 @@ interface PopoverProps {
 
 /** Contenu flottant (positionné en `fixed` pour ne pas être rogné par un tableau). */
 function Popover({ topic, onClose, onEnter, onLeave, rect }: PopoverProps) {
+  const { t } = useI18n();
   const [current, setCurrent] = useState(topic);
   useEffect(() => {
     setCurrent(topic);
@@ -227,7 +170,7 @@ function Popover({ topic, onClose, onEnter, onLeave, rect }: PopoverProps) {
   return (
     <div
       role="dialog"
-      aria-label="Aide contextuelle"
+      aria-label={t("help.popover.title")}
       className="z-50 rounded-lg border border-slate-300 bg-white p-3 text-left shadow-lg dark:border-slate-700 dark:bg-slate-900"
       style={positionStyle(rect)}
       onMouseEnter={onEnter}
@@ -242,7 +185,7 @@ function Popover({ topic, onClose, onEnter, onLeave, rect }: PopoverProps) {
           event.stopPropagation();
           onClose();
         }}
-        aria-label="Fermer l'aide"
+        aria-label={t("help.popover.close")}
       >
         ✕
       </button>
@@ -311,7 +254,7 @@ function useHelpPopover() {
 }
 
 export interface HelpTipProps {
-  /** Clé du sujet dans `HELP_TOPICS`. */
+  /** Clé du sujet d'aide (section `help` du bundle). */
   topic: string;
   /** Libellé du bouton (par défaut « ? »). */
   label?: ReactNode;
@@ -333,7 +276,8 @@ export function HelpTip({ topic, label = "?", className, title }: HelpTipProps) 
     panelEnter,
     panelLeave,
   } = useHelpPopover();
-  const content = HELP_TOPICS[topic];
+  const { help, t } = useI18n();
+  const content = help(topic);
 
   if (!content) {
     return null;
@@ -345,7 +289,7 @@ export function HelpTip({ topic, label = "?", className, title }: HelpTipProps) 
         type="button"
         ref={triggerRef}
         title={title ?? content.title}
-        aria-label={`Aide : ${content.title}`}
+        aria-label={t("help.tip.aria", { title: content.title })}
         aria-expanded={open}
         className={`ml-1 inline-flex h-5 w-5 items-center justify-center rounded-full border border-slate-400 bg-slate-100 text-[11px] font-semibold leading-none text-slate-600 hover:border-slate-700 hover:bg-slate-200 hover:text-slate-900 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-slate-300 dark:hover:bg-slate-700 dark:hover:text-white ${className ?? ""}`}
         onMouseEnter={show}
@@ -406,7 +350,8 @@ export function Term({
     panelEnter,
     panelLeave,
   } = useHelpPopover();
-  const content = HELP_TOPICS[topic];
+  const { help } = useI18n();
+  const content = help(topic);
   if (!content) {
     return <>{children}</>;
   }
@@ -454,7 +399,7 @@ export function Term({
 // ------------------------------------------------------------------ champs
 
 export interface HelpFieldProps {
-  /** Sujet d'aide (clé `HELP_TOPICS`). */
+  /** Sujet d'aide (clé du bundle). */
   topic?: string;
   /** Libellé du champ. */
   label: ReactNode;
@@ -618,6 +563,7 @@ function ConfirmDialog({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
+  const { t } = useI18n();
   const titleId = useId();
   const confirmRef = useRef<HTMLButtonElement | null>(null);
 
@@ -662,7 +608,7 @@ function ConfirmDialog({
             className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
             onClick={onCancel}
           >
-            {options.cancelLabel ?? "Annuler"}
+            {options.cancelLabel ?? t("dialog.cancel")}
           </button>
           <button
             type="button"
@@ -674,7 +620,7 @@ function ConfirmDialog({
             }`}
             onClick={onConfirm}
           >
-            {options.confirmLabel ?? "Confirmer"}
+            {options.confirmLabel ?? t("dialog.confirm")}
           </button>
         </div>
       </div>
@@ -755,6 +701,7 @@ function PromptDialog({
   onCancel: () => void;
   onSubmit: (value: string) => void;
 }) {
+  const { t } = useI18n();
   const titleId = useId();
   const [value, setValue] = useState(options.defaultValue ?? "");
   const [error, setError] = useState<string | null>(null);
@@ -820,13 +767,13 @@ function PromptDialog({
             className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
             onClick={onCancel}
           >
-            {options.cancelLabel ?? "Annuler"}
+            {options.cancelLabel ?? t("dialog.cancel")}
           </button>
           <button
             type="submit"
             className="rounded bg-slate-900 px-3 py-1.5 text-sm text-white hover:bg-slate-700 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
           >
-            {options.confirmLabel ?? "Valider"}
+            {options.confirmLabel ?? t("dialog.validate")}
           </button>
         </div>
       </form>

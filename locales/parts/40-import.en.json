@@ -1,0 +1,309 @@
+{
+  "strings": {
+    "import.intro": {
+      "text": "Drop your book, choose the languages, then start the import. The app reads the file and splits it into chapters and paragraphs: this step is free and instant.",
+      "context": "Introductory paragraph under the heading of the import screen, explaining what the import does.",
+      "help": "stage.ingest"
+    },
+    "import.note.after_import": {
+      "text": "After the import, the work page opens: you will run the vocabulary preparation there, then the translation. The import does not use any translation service call.",
+      "context": "Explanatory note on the import screen telling the user what happens after the file is imported.",
+      "help": "import.file"
+    },
+    "import.field.file.label": {
+      "text": "Source file (TXT or EPUB)",
+      "context": "Label of the file upload field at the top of the import form.",
+      "help": "import.file"
+    },
+    "import.field.file.hint": {
+      "text": "The text of the book to translate. Accepted formats: TXT (plain text) or EPUB (e-book). Maximum size: 64 MB.",
+      "context": "Hint shown under the source file field of the import form.",
+      "help": "import.file"
+    },
+    "import.field.source_lang.label": {
+      "text": "Language of the original text",
+      "context": "Label of the first language selector of the import form, for the language of the uploaded file.",
+      "help": "import.langs"
+    },
+    "import.field.source_lang.hint": {
+      "text": "Leave “auto” if you do not know the language: the app detects it.",
+      "context": "Hint shown under the source language selector of the import form.",
+      "help": "import.langs"
+    },
+    "import.field.target_lang.label": {
+      "text": "Language you want the translation in",
+      "context": "Label of the second language selector of the import form, for the language of the translation.",
+      "help": "import.langs"
+    },
+    "import.field.target_lang.hint": {
+      "text": "The language in which you want to get the book.",
+      "context": "Hint shown under the target language selector of the import form.",
+      "help": "import.langs"
+    },
+    "import.field.work_id.label": {
+      "text": "Work ID (optional)",
+      "context": "Label of the optional work identifier field of the import form.",
+      "help": "import.workId"
+    },
+    "import.field.work_id.hint": {
+      "text": "The internal name of the project (for example “w001”). Leave empty: an ID is assigned automatically.",
+      "context": "Hint shown under the work identifier field of the import form.",
+      "help": "import.workId"
+    },
+    "import.field.work_id.placeholder": {
+      "text": "auto if empty",
+      "context": "Placeholder inside the work identifier input of the import form.",
+      "help": "import.workId"
+    },
+    "import.field.chapter_regex.label": {
+      "text": "Chapter title rule (optional)",
+      "context": "Label of the optional chapter title rule field of the import form.",
+      "help": "import.regex"
+    },
+    "import.field.chapter_regex.hint": {
+      "text": "Fill this in only if chapters are not detected automatically. Without a rule, the app tries the usual formats, then a general detection, then a single chapter — never zero.",
+      "context": "Hint shown under the chapter title rule field of the import form.",
+      "help": "import.regex"
+    },
+    "import.field.chapter_regex.placeholder": {
+      "text": "e.g. ^Chapter ([0-9]+) ?(.*)$",
+      "context": "Example regular expression shown as placeholder in the chapter title rule input of the import form.",
+      "help": "import.regex"
+    },
+    "import.lang.auto": {
+      "text": "auto (detection)",
+      "context": "Option of the language selectors of the import form meaning the language is detected automatically.",
+      "help": "import.langs"
+    },
+    "import.lang.zh_s": {
+      "text": "Simplified Chinese (zh-s)",
+      "context": "Option of the language selectors of the import form for Simplified Chinese.",
+      "help": "import.langs"
+    },
+    "import.lang.zh_t": {
+      "text": "Traditional Chinese (zh-t)",
+      "context": "Option of the language selectors of the import form for Traditional Chinese.",
+      "help": "import.langs"
+    },
+    "import.lang.ja": {
+      "text": "Japanese (ja)",
+      "context": "Option of the language selectors of the import form for Japanese.",
+      "help": "import.langs"
+    },
+    "import.lang.ko": {
+      "text": "Korean (ko)",
+      "context": "Option of the language selectors of the import form for Korean.",
+      "help": "import.langs"
+    },
+    "import.lang.en": {
+      "text": "English (en)",
+      "context": "Option of the language selectors of the import form for English.",
+      "help": "import.langs"
+    },
+    "import.lang.fr": {
+      "text": "French (fr)",
+      "context": "Option of the language selectors of the import form for French.",
+      "help": "import.langs"
+    },
+    "import.suggest.button": {
+      "text": "Suggest a split (assistant)",
+      "context": "Button of the import form that asks the assistant to propose a chapter title rule.",
+      "help": "import.suggest"
+    },
+    "import.suggest.pending": {
+      "text": "Analysing…",
+      "context": "Busy state of the button that asks the assistant to propose a chapter title rule.",
+      "help": "import.suggest"
+    },
+    "import.suggest.hint": {
+      "text": "The assistant suggests a title rule and shows a preview.",
+      "context": "Short explanation shown next to the assistant button of the import form.",
+      "help": "import.suggest"
+    },
+    "import.suggest.accepted": {
+      "text": "Rule kept ({count} titles) — filled in the field above, check it before importing.",
+      "context": "Success message of the assistant panel when the proposed chapter title rule was accepted.",
+      "help": "import.suggest"
+    },
+    "import.suggest.rejected": {
+      "text": "Rule rejected [{code}]: {reason}",
+      "context": "Warning message of the assistant panel when the proposed chapter title rule was refused, with the machine reason code and its explanation.",
+      "help": "import.suggest"
+    },
+    "import.suggest.holes": {
+      "text": "Numbering gaps: {holes}",
+      "context": "Warning line of the assistant panel listing the chapter numbers that were skipped.",
+      "help": "import.suggest"
+    },
+    "import.suggest.cuts": {
+      "text": "Cuts ({count}) — preview of the distribution",
+      "context": "Summary of a collapsible list in the assistant panel showing where the chapters would be cut.",
+      "help": "import.suggest"
+    },
+    "import.suggest.cut_item": {
+      "text": "line {line} — chapter {chapter} ({chars} chars): {text}",
+      "context": "One line of the cut preview list of the assistant panel, describing a chapter boundary.",
+      "help": "import.suggest"
+    },
+    "import.suggest.long_chapters": {
+      "text": "Unusually long chapters: {chapters}",
+      "context": "Warning line of the assistant panel listing the chapters that came out too long.",
+      "help": "import.suggest"
+    },
+    "import.suggest.uncovered": {
+      "text": "Candidates not covered by the rule ({count}) — possible false negatives",
+      "context": "Summary of a collapsible list in the assistant panel showing the chapter titles the rule would miss.",
+      "help": "import.suggest"
+    },
+    "import.suggest.warnings": {
+      "text": "Warnings: {warnings}",
+      "context": "Warning line of the assistant panel listing the warnings raised while analysing the file.",
+      "help": "import.suggest"
+    },
+    "import.error.generic": {
+      "text": "error",
+      "context": "Fallback message of the import screen when the request failed without a readable error message.",
+      "help": null
+    },
+    "import.error.hint": {
+      "text": "Check that the file really is TXT or EPUB, and that it is not password-protected.",
+      "context": "Advice displayed with the error message of the import form.",
+      "help": "import.file"
+    },
+    "import.error.interrupted": {
+      "text": "Import interrupted: {error}",
+      "context": "Error message of the import screen when the ingestion job failed, followed by the reason.",
+      "help": "stage.ingest"
+    },
+    "import.error.retry_hint": {
+      "text": "Fix the cause, then run the import again.",
+      "context": "Advice displayed with the error message of a failed import job.",
+      "help": "stage.ingest"
+    },
+    "import.error.canceled": {
+      "text": "Import cancelled.",
+      "context": "Message of the import screen shown when the ingestion job was stopped on purpose.",
+      "help": "stage.ingest"
+    },
+    "import.button.start": {
+      "text": "Import the book",
+      "context": "Main button of the import form that starts the ingestion.",
+      "help": "stage.ingest"
+    },
+    "import.button.uploading": {
+      "text": "Uploading the file…",
+      "context": "Busy state of the main import button while the file is being sent.",
+      "help": "stage.ingest"
+    },
+    "import.button.running": {
+      "text": "Import in progress…",
+      "context": "Busy state of the main import button while the ingestion is running.",
+      "help": "stage.ingest"
+    },
+    "import.progress.title": {
+      "text": "Import in progress…",
+      "context": "Heading of the progress panel shown on the import screen while the file is being processed.",
+      "help": "stage.ingest"
+    },
+    "import.phase.parsing": {
+      "text": "Reading the source file",
+      "context": "Name of the ingestion step shown in the progress panel of the import screen, while the file is being read.",
+      "help": "stage.ingest"
+    },
+    "import.phase.building": {
+      "text": "Splitting into chapters",
+      "context": "Name of the ingestion step shown in the progress panel of the import screen, while the chapters are being built.",
+      "help": "stage.ingest"
+    },
+    "import.phase.saving": {
+      "text": "Saving",
+      "context": "Name of the ingestion step shown in the progress panel of the import screen, while the result is being saved.",
+      "help": "stage.ingest"
+    },
+    "import.phase.done": {
+      "text": "Done",
+      "context": "Name of the last ingestion step shown in the progress panel of the import screen.",
+      "help": "stage.ingest"
+    },
+    "import.phase.start": {
+      "text": "Starting",
+      "context": "Name of the ingestion step shown in the progress panel of the import screen when the phase is not known yet.",
+      "help": "stage.ingest"
+    },
+    "import.report.title": {
+      "text": "Import report",
+      "context": "Heading of the report panel displayed on the import screen once the ingestion is finished.",
+      "help": "import.report"
+    },
+    "import.report.fatal": {
+      "text": "— fatal",
+      "context": "Mention added to the import report heading when the ingestion ended with a fatal error.",
+      "help": "import.report"
+    },
+    "import.report.chapters": {
+      "text": "chapters: {count}",
+      "context": "Counter of the import report showing how many chapters were found.",
+      "help": "import.report"
+    },
+    "import.report.paragraphs": {
+      "text": "paragraphs: {count}",
+      "context": "Counter of the import report showing how many paragraphs were found.",
+      "help": "import.report"
+    },
+    "import.report.chars": {
+      "text": "characters: {count}",
+      "context": "Counter of the import report showing the total number of characters of the imported text.",
+      "help": "import.report"
+    },
+    "import.report.truncated": {
+      "text": "truncated: {count}",
+      "context": "Counter of the import report showing how many chapters were truncated.",
+      "help": "import.report"
+    },
+    "import.report.encoding": {
+      "text": "encoding: {encoding}",
+      "context": "Technical line of the import report giving the character encoding detected in the source file.",
+      "help": "import.report"
+    },
+    "import.report.fallback": {
+      "text": "fallback split: {fallback}",
+      "context": "Technical line of the import report naming the fallback splitting method that was used.",
+      "help": "import.report"
+    },
+    "import.report.renumbered": {
+      "text": "chapters renumbered",
+      "context": "Technical line of the import report mentioning that the chapters were renumbered.",
+      "help": "import.report"
+    },
+    "import.report.regex": {
+      "text": "rule used: {regex}",
+      "context": "Technical line of the import report giving the chapter title rule that was used.",
+      "help": "import.report"
+    },
+    "import.report.fallback_note": {
+      "text": "Fallback split ({fallback}): no chapter title was recognised automatically — check the split before starting the translation.",
+      "context": "Warning note of the import report shown when the chapters could not be recognised automatically.",
+      "help": "import.report"
+    },
+    "import.report.holes": {
+      "text": "Numbering gaps: {holes}",
+      "context": "Warning line of the import report listing the chapter numbers that were skipped.",
+      "help": "import.report"
+    },
+    "import.report.duplicates": {
+      "text": "Duplicates: {duplicates}",
+      "context": "Warning line of the import report listing the duplicated chapter numbers.",
+      "help": "import.report"
+    },
+    "import.report.empty": {
+      "text": "Empty chapters: {chapters}",
+      "context": "Warning line of the import report listing the chapters that came out empty.",
+      "help": "import.report"
+    },
+    "import.report.open_work": {
+      "text": "Open the work page ({title})",
+      "context": "Link at the end of the import report opening the page of the imported work, with its title.",
+      "help": "pipeline"
+    }
+  }
+}

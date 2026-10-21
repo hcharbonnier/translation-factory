@@ -1,0 +1,510 @@
+{
+  "strings": {
+    "dashboard.budget.title": {
+      "text": "plafond {limit} $ · statut auto {status}",
+      "context": "Tooltip of the money-spent badge in the header: it shows the spending cap and the automatic status of the budget.",
+      "help": "sys.budget"
+    },
+    "dashboard.budget.paused": {
+      "text": "en pause",
+      "context": "Status suffix added to the money-spent badge when the automatic budget control is paused.",
+      "help": "sys.budget"
+    },
+    "dashboard.budget.stopped": {
+      "text": "arrêté",
+      "context": "Status suffix added to the money-spent badge when the automatic budget control is stopped.",
+      "help": "sys.budget"
+    },
+    "dashboard.onboarding.title": {
+      "text": "Bienvenue — les six étapes, dans l'ordre",
+      "context": "Title of the first-steps card displayed at the top of the dashboard.",
+      "help": "app"
+    },
+    "dashboard.onboarding.step.import": {
+      "text": "Importez votre fichier (TXT ou EPUB)",
+      "context": "First item of the numbered list inside the first-steps card of the dashboard.",
+      "help": "stage.ingest"
+    },
+    "dashboard.onboarding.step.prepass": {
+      "text": "Préparez le vocabulaire de l'œuvre",
+      "context": "Second item of the numbered list inside the first-steps card of the dashboard.",
+      "help": "stage.prepass"
+    },
+    "dashboard.onboarding.step.translate": {
+      "text": "Lancez la traduction",
+      "context": "Third item of the numbered list inside the first-steps card of the dashboard.",
+      "help": "stage.translate"
+    },
+    "dashboard.onboarding.step.review": {
+      "text": "Relisez les passages signalés",
+      "context": "Fourth item of the numbered list inside the first-steps card of the dashboard.",
+      "help": "review"
+    },
+    "dashboard.onboarding.step.export": {
+      "text": "Exportez le livre final",
+      "context": "Fifth item of the numbered list inside the first-steps card of the dashboard.",
+      "help": "stage.export"
+    },
+    "dashboard.onboarding.footer": {
+      "text": "Chaque étape s'explique en détail dans le guide, et un bouton « ? » accompagne chaque action à l'écran.",
+      "context": "Sentence closing the first-steps card of the dashboard, under the list of steps.",
+      "help": "app"
+    },
+    "dashboard.onboarding.open_guide": {
+      "text": "Ouvrir le guide",
+      "context": "Button label in the first-steps card of the dashboard that opens the help guide.",
+      "help": "app"
+    },
+    "dashboard.onboarding.hide": {
+      "text": "Masquer",
+      "context": "Button label in the first-steps card of the dashboard that hides the card for good.",
+      "help": null
+    },
+    "dashboard.welcome": {
+      "text": "Bienvenue, {username} ({role}).",
+      "context": "Greeting shown under the dashboard title, with the name and the role of the signed-in user.",
+      "help": null
+    },
+    "dashboard.table.help": {
+      "text": "Chaque ligne est un projet de traduction. La colonne « Suite » indique ce qu'il reste à faire ; cliquez sur le titre du livre pour ouvrir sa fiche et lancer les étapes.",
+      "context": "Explanatory note displayed above the table of translation projects on the dashboard.",
+      "help": "app"
+    },
+    "dashboard.col.next": {
+      "text": "Suite",
+      "context": "Last column header of the dashboard table: what remains to be done for that work.",
+      "help": null
+    },
+    "dashboard.archived": {
+      "text": "archivée",
+      "context": "Badge shown next to the title of an archived work in the dashboard table.",
+      "help": "work.archive"
+    },
+    "dashboard.empty": {
+      "text": "Aucune œuvre ingérée pour l'instant. Commencez par importer un fichier.",
+      "context": "Empty-state message displayed in the dashboard table when the user has no work yet.",
+      "help": "stage.ingest"
+    },
+    "dashboard.next.archived": {
+      "text": "Cette œuvre est archivée : elle reste consultable, mais aucune étape ne peut plus être lancée.",
+      "context": "Next-step hint of the dashboard table when the work is archived.",
+      "help": "work.archive"
+    },
+    "dashboard.next.running": {
+      "text": "Une étape est en cours : ouvrez la fiche de l'œuvre pour voir où elle en est.",
+      "context": "Next-step hint of the dashboard table when a pipeline step is currently running.",
+      "help": "job.progress"
+    },
+    "dashboard.next.prepass_step": {
+      "text": "Étape 2 : préparez le vocabulaire de l'œuvre (pré-passe) avant de traduire.",
+      "context": "Next-step hint of the dashboard table when the vocabulary has not been prepared yet.",
+      "help": "stage.prepass"
+    },
+    "dashboard.next.stale": {
+      "text": "{chapters} chapitre(s) sont à refaire (vocabulaire modifié) : relancez la traduction.",
+      "context": "Next-step hint of the dashboard table listing the chapters to re-translate after a vocabulary change.",
+      "help": "term.stale"
+    },
+    "dashboard.next.flagged": {
+      "text": "{chapters} chapitre(s) contiennent des passages signalés : relisez-les.",
+      "context": "Next-step hint of the dashboard table listing the chapters that contain passages to review.",
+      "help": "review"
+    },
+    "dashboard.next.translate_step": {
+      "text": "Étape 3 : le vocabulaire est prêt, lancez la traduction.",
+      "context": "Next-step hint of the dashboard table when the chapters are imported but not translated yet.",
+      "help": "stage.translate"
+    },
+    "dashboard.next.export_step": {
+      "text": "Étape 6 : la traduction est en place, vous pouvez exporter le livre.",
+      "context": "Next-step hint of the dashboard table when the translation is finished and the book can be exported.",
+      "help": "stage.export"
+    },
+
+    "work.loading": {
+      "text": "Chargement…",
+      "context": "Message shown while the page of a work is loading.",
+      "help": null
+    },
+    "work.not_found": {
+      "text": "Œuvre introuvable.",
+      "context": "Error message shown on the work page when the work does not exist or is not accessible.",
+      "help": null
+    },
+    "work.not_found.hint": {
+      "text": "Vérifiez le lien, ou revenez à la liste de vos œuvres.",
+      "context": "Advice displayed under the error message when the page of a work cannot be shown.",
+      "help": null
+    },
+    "work.error": {
+      "text": "erreur",
+      "context": "Generic error message shown on the work page when the API returns no readable message.",
+      "help": null
+    },
+    "work.error.hint": {
+      "text": "Vérifiez l'état de l'étape, puis réessayez.",
+      "context": "Advice displayed under an error message on the work page.",
+      "help": "job.status"
+    },
+    "work.archived": {
+      "text": "archivée",
+      "context": "Badge shown next to the title of the work on the work page when the work is archived.",
+      "help": "work.archive"
+    },
+    "work.archived_hint": {
+      "text": "œuvre archivée",
+      "context": "Reminder shown next to the delete button on the work page when the work is archived.",
+      "help": "work.archive"
+    },
+    "work.pipeline_help": {
+      "text": "Les six étapes se lancent depuis cette page, dans l'ordre. Une étape déjà terminée peut être refaite : l'application vous explique alors ce que cela implique avant de lancer.",
+      "context": "Explanatory note displayed above the list of pipeline steps on the work page.",
+      "help": "pipeline"
+    },
+    "work.summary.chapters": {
+      "text": "{count} chapitres",
+      "context": "Summary line under the title of the work page: number of chapters of the work.",
+      "help": "term.chapter"
+    },
+    "work.summary.glossary": {
+      "text": "bible {version}",
+      "context": "Summary line under the title of the work page: version of the glossary used by the work.",
+      "help": "bible"
+    },
+    "work.link.vocabulary": {
+      "text": "Vocabulaire",
+      "context": "Link at the top of the work page that opens the glossary of the work.",
+      "help": "bible"
+    },
+    "work.link.review": {
+      "text": "Relecture",
+      "context": "Link at the top of the work page that opens the review screen of the translations.",
+      "help": "review"
+    },
+    "work.link.audit": {
+      "text": "Audit",
+      "context": "Link at the top of the work page that opens the consistency audit of the work.",
+      "help": "audit"
+    },
+    "work.link.eval": {
+      "text": "Évaluation",
+      "context": "Link at the top of the work page that opens the benchmark and evaluation screen.",
+      "help": "stage.bench"
+    },
+    "work.link.provenance": {
+      "text": "Provenance",
+      "context": "Link at the top of the work page that opens the provenance of the runs and of the model calls.",
+      "help": null
+    },
+    "work.link.export": {
+      "text": "Export",
+      "context": "Link at the top of the work page that opens the export screen of the final book.",
+      "help": "stage.export"
+    },
+    "work.stage.ingest.what": {
+      "text": "Lit le fichier source et le découpe en chapitres et paragraphes.",
+      "context": "Short description of the ingestion step, shown under the step name in guided mode on the work page.",
+      "help": "stage.ingest"
+    },
+    "work.stage.ingest.consequence": {
+      "text": "Ré-ingérer le fichier source (source enregistrée de l'œuvre) : remplace l'IR — chapitres/segments recréés, traductions et QA des segments supprimées.",
+      "context": "Consequence displayed in the confirmation dialog before re-running the ingestion step on the work page.",
+      "help": "stage.ingest"
+    },
+    "work.stage.prepass.what": {
+      "text": "Analyse l'œuvre et fixe la façon de traduire chaque nom et chaque terme.",
+      "context": "Short description of the pre-pass step, shown under the step name in guided mode on the work page.",
+      "help": "stage.prepass"
+    },
+    "work.stage.prepass.consequence": {
+      "text": "Relancer la pré-passe crée une nouvelle version de bible → invalidation en cascade des segments dépendants.",
+      "context": "Consequence displayed in the confirmation dialog before re-running the pre-pass step on the work page.",
+      "help": "bible.invalidate"
+    },
+    "work.stage.translate.what": {
+      "text": "Traduit chaque paragraphe dans la langue cible, en tenant compte du vocabulaire.",
+      "context": "Short description of the translation step, shown under the step name in guided mode on the work page.",
+      "help": "stage.translate"
+    },
+    "work.stage.translate.consequence": {
+      "text": "Relancer la traduction ne traite que les segments stale ou forcés (force = nouvelles tentatives).",
+      "context": "Consequence displayed in the confirmation dialog before re-running the translation step on the work page.",
+      "help": "term.attempt"
+    },
+    "work.stage.audit.what": {
+      "text": "Relit l'œuvre entière et signale les incohérences (noms, tutoiement, variantes).",
+      "context": "Short description of the audit step, shown under the step name in guided mode on the work page.",
+      "help": "stage.audit"
+    },
+    "work.stage.audit.consequence": {
+      "text": "Relancer l'audit de cohérence (lecture seule).",
+      "context": "Consequence displayed in the confirmation dialog before re-running the audit step on the work page.",
+      "help": "stage.audit"
+    },
+    "work.stage.bench.what": {
+      "text": "Traduit un échantillon pour estimer le coût et la durée du projet.",
+      "context": "Short description of the benchmark step, shown under the step name in guided mode on the work page.",
+      "help": "stage.bench"
+    },
+    "work.stage.bench.consequence": {
+      "text": "Relancer le banc d'essai (consomme du LLM : échantillon + sondes).",
+      "context": "Consequence displayed in the confirmation dialog before re-running the benchmark step on the work page.",
+      "help": "term.budget"
+    },
+    "work.stage.export.what": {
+      "text": "Produit le livre final (EPUB) et le fichier bilingue (JSONL).",
+      "context": "Short description of the export step, shown under the step name in guided mode on the work page.",
+      "help": "stage.export"
+    },
+    "work.stage.export.consequence": {
+      "text": "Regénérer l'EPUB et le JSONL.",
+      "context": "Consequence displayed in the confirmation dialog before re-running the export step on the work page.",
+      "help": "export.epub"
+    },
+    "work.phase.parsing": {
+      "text": "analyse",
+      "context": "Phase name shown in the progress bar of a running job: the job is reading the source file.",
+      "help": "job.progress"
+    },
+    "work.phase.building": {
+      "text": "construction",
+      "context": "Phase name shown in the progress bar of a running job: the job is building its intermediate data.",
+      "help": "job.progress"
+    },
+    "work.phase.saving": {
+      "text": "enregistrement",
+      "context": "Phase name shown in the progress bar of a running job: the job is writing its results.",
+      "help": "job.progress"
+    },
+    "work.phase.done": {
+      "text": "terminé",
+      "context": "Phase name shown in the progress bar of a job that reached its final step.",
+      "help": "job.progress"
+    },
+    "work.options.hide": {
+      "text": "Masquer les options",
+      "context": "Button label on the work page that hides the advanced options of the steps.",
+      "help": "options.advanced"
+    },
+    "work.btn.open": {
+      "text": "Ouvrir…",
+      "context": "Button of the benchmark step on the work page that opens the evaluation screen.",
+      "help": "stage.bench"
+    },
+    "work.btn.archive": {
+      "text": "Archiver…",
+      "context": "Button on the work page that archives the work.",
+      "help": "work.archive"
+    },
+    "work.btn.purge": {
+      "text": "Supprimer…",
+      "context": "Button on the work page that permanently deletes an archived work.",
+      "help": "work.purge"
+    },
+    "work.btn.purge_pending": {
+      "text": "Suppression…",
+      "context": "State of the delete button on the work page while the permanent deletion is running.",
+      "help": "work.purge"
+    },
+    "work.confirm.launch_title": {
+      "text": "Lancer « {stage} » ?",
+      "context": "Title of the confirmation dialog opened before starting a pipeline step, with the name of the step.",
+      "help": "job"
+    },
+    "work.confirm.launch": {
+      "text": "Lancer",
+      "context": "Label of the confirmation button in the dialog that asks to start a pipeline step.",
+      "help": "job"
+    },
+    "work.confirm.rerun_title": {
+      "text": "Relancer « {stage} » ?",
+      "context": "Title of the confirmation dialog opened before running a pipeline step again, with the name of the step.",
+      "help": "job.rerun"
+    },
+    "work.confirm.rerun": {
+      "text": "Relancer",
+      "context": "Label of the confirmation button in the dialog that asks to run a pipeline step again.",
+      "help": "job.rerun"
+    },
+    "work.confirm.archive_title": {
+      "text": "Archiver cette œuvre ?",
+      "context": "Title of the confirmation dialog opened before archiving a work on the work page.",
+      "help": "work.archive"
+    },
+    "work.confirm.archive_message": {
+      "text": "L'œuvre reste consultable, mais aucune étape ne pourra plus être lancée.",
+      "context": "Main explanation of the confirmation dialog opened before archiving a work.",
+      "help": "work.archive"
+    },
+    "work.confirm.archive_consequence_1": {
+      "text": "plus aucune étape ne sera déclenchable",
+      "context": "First bullet of the consequences list in the confirmation dialog opened before archiving a work.",
+      "help": "work.archive"
+    },
+    "work.confirm.archive_consequence_2": {
+      "text": "le fichier source sera copié dans le répertoire d'archivage",
+      "context": "Second bullet of the consequences list in the confirmation dialog opened before archiving a work.",
+      "help": "work.archive"
+    },
+    "work.confirm.archive_consequence_3": {
+      "text": "les données restent consultables (provenance intacte)",
+      "context": "Third bullet of the consequences list in the confirmation dialog opened before archiving a work.",
+      "help": "work.archive"
+    },
+    "work.confirm.archive_consequence_4": {
+      "text": "un job actif interdit l'archivage",
+      "context": "Fourth bullet of the consequences list in the confirmation dialog opened before archiving a work.",
+      "help": "work.archive"
+    },
+    "work.confirm.archive": {
+      "text": "Archiver",
+      "context": "Label of the confirmation button in the dialog that asks to archive a work.",
+      "help": "work.archive"
+    },
+    "work.confirm.purge_title": {
+      "text": "Supprimer définitivement cette œuvre archivée ?",
+      "context": "Title of the confirmation dialog opened before permanently deleting an archived work.",
+      "help": "work.purge"
+    },
+    "work.confirm.purge_message": {
+      "text": "Cette action est irréversible.",
+      "context": "Main explanation of the confirmation dialog opened before permanently deleting an archived work.",
+      "help": "work.purge"
+    },
+    "work.confirm.purge_consequence_1": {
+      "text": "IRRÉVERSIBLE : IR, traductions, QA, bible, résumés et jobs supprimés",
+      "context": "First bullet of the consequences list in the confirmation dialog opened before permanently deleting an archived work.",
+      "help": "work.purge"
+    },
+    "work.confirm.purge_consequence_2": {
+      "text": "conservés : journal d'audit et journal de coût (appels LLM)",
+      "context": "Second bullet of the consequences list in the confirmation dialog opened before permanently deleting an archived work.",
+      "help": "work.purge"
+    },
+    "work.confirm.purge_consequence_3": {
+      "text": "les fichiers (source archivée) restent sur le disque",
+      "context": "Third bullet of the consequences list in the confirmation dialog opened before permanently deleting an archived work.",
+      "help": "work.purge"
+    },
+    "work.confirm.purge": {
+      "text": "Supprimer définitivement",
+      "context": "Label of the confirmation button in the dialog that asks to permanently delete an archived work.",
+      "help": "work.purge"
+    },
+    "work.opt.concurrency": {
+      "text": "Nombre de chapitres traités en même temps",
+      "context": "Label of the field setting how many chapters the pre-pass processes at the same time.",
+      "help": "term.concurrency"
+    },
+    "work.opt.default_placeholder": {
+      "text": "défaut",
+      "context": "Placeholder of the concurrency field of the pre-pass, shown when the field is empty.",
+      "help": null
+    },
+    "work.opt.concurrency_hint": {
+      "text": "Laissez vide pour le réglage par défaut. Plus de chapitres en même temps = plus rapide, mais plus d'appels simultanés au service de traduction.",
+      "context": "Explanation displayed under the concurrency field of the pre-pass.",
+      "help": "term.concurrency"
+    },
+    "work.opt.prepass_chapters": {
+      "text": "Chapitres à traiter",
+      "context": "Label of the field selecting the chapters the pre-pass has to process.",
+      "help": "stage.prepass"
+    },
+    "work.opt.chapters_placeholder": {
+      "text": "1,2,5 ou tous",
+      "context": "Placeholder of the field selecting the chapters the pre-pass has to process.",
+      "help": null
+    },
+    "work.opt.chapters_hint": {
+      "text": "Liste de numéros séparés par des virgules (ex. 1,2,5). Vide = toute l'œuvre.",
+      "context": "Explanation displayed under the chapter selection field of the pre-pass.",
+      "help": "stage.prepass"
+    },
+    "work.opt.temporal_durable": {
+      "text": "Mode durable",
+      "context": "Label of the checkbox enabling the durable execution mode of the translation step.",
+      "help": "term.temporal"
+    },
+    "work.opt.temporal_note": {
+      "text": "(survit à un redémarrage)",
+      "context": "Complement of the durable mode label of the translation step, telling the user that it survives a restart.",
+      "help": "term.temporal"
+    },
+    "work.opt.force": {
+      "text": "Retraduire même les traductions déjà faites",
+      "context": "Label of the checkbox forcing the translation step to redo the translations that already exist.",
+      "help": "term.attempt"
+    },
+    "work.opt.translate_chapters": {
+      "text": "Chapitres à traduire",
+      "context": "Label of the field selecting the chapters the translation step has to translate.",
+      "help": "stage.translate"
+    },
+    "work.opt.only_chapters_placeholder": {
+      "text": "tous si vide",
+      "context": "Placeholder of the field selecting the chapters to translate, shown when the field is empty.",
+      "help": null
+    },
+    "work.opt.only_chapters_hint": {
+      "text": "Sans cette option, seuls les passages « à refaire » sont repris. Indiquez des numéros (ex. 3,7) pour cibler des chapitres.",
+      "context": "Explanation displayed under the chapter selection field of the translation step.",
+      "help": "stage.translate"
+    },
+    "work.opt.glossary": {
+      "text": "Ajouter le glossaire en annexe",
+      "context": "Label of the checkbox adding the glossary at the end of the exported book.",
+      "help": "export.glossary"
+    },
+    "work.opt.output_dir": {
+      "text": "Répertoire (relatif aux artefacts)",
+      "context": "Label of the field setting the destination directory of the exported files.",
+      "help": "export.outputDir"
+    },
+    "work.opt.output_dir_hint": {
+      "text": "Dossier de destination dans l'espace de stockage de l'application. Vide = dossier par défaut.",
+      "context": "Explanation displayed under the destination directory field of the export step.",
+      "help": "export.outputDir"
+    },
+    "work.tip.pause": {
+      "text": "Pause : l'unité de travail en cours va à son terme, puis l'étape se suspend.",
+      "context": "Tooltip of the pause button of a running job on the work page.",
+      "help": "job.pause"
+    },
+    "work.tip.stop": {
+      "text": "Arrêt : les requêtes LLM en cours sont abandonnées et rien n'est relancé.",
+      "context": "Tooltip of the stop button of a running or paused job on the work page.",
+      "help": "job.stop"
+    },
+    "work.history.stage": {
+      "text": "Étape",
+      "context": "Column header of the job history table: the pipeline stage the job belongs to.",
+      "help": "job"
+    },
+    "work.history.by": {
+      "text": "Par",
+      "context": "Column header of the job history table: who triggered the job.",
+      "help": "job"
+    },
+    "work.history.start": {
+      "text": "Début",
+      "context": "Column header of the job history table: when the job started.",
+      "help": "job"
+    },
+    "work.history.end": {
+      "text": "Fin",
+      "context": "Column header of the job history table: when the job finished.",
+      "help": "job"
+    },
+    "work.history.result": {
+      "text": "Résultat / erreur",
+      "context": "Column header of the job history table: the result of the job or the error that stopped it.",
+      "help": "job"
+    },
+    "work.history.empty": {
+      "text": "Aucun job pour l'instant.",
+      "context": "Empty-state message displayed in the job history table when no job was ever launched.",
+      "help": "job"
+    }
+  }
+}

@@ -259,6 +259,39 @@ aucune clé de cache ou de routage calculée sur du texte libre côté serveur) 
 existante n'est retirée ni désactivée ; le pipeline reste exécutable sans personne dans la
 boucle (invariant 5).
 
+### W8 — Interface multilingue (langue par défaut : l'anglais)
+
+Une langue d'interface = **un fichier JSON** (`locales/<code>.json`), traduisible
+par le modèle configuré.
+
+- **Format du bundle** (`webui/src/i18n/types.ts`, miroir TS de `factory/locales/bundle.py`) :
+  `strings` (chaînes), `labels` (libellés simple/technique), `help` (sujets
+  d'aide contextuelle). **Chaque chaîne porte son contexte d'usage (`context`) et
+  le lien vers son aide contextuelle (`help`)** — c'est ce lien qui permet au
+  modèle de comprendre dans quel cas un libellé est employé (511 chaînes sur 599
+  sont liées à un sujet d'aide ; les autres portent au moins leur contexte).
+- **Sources** : `locales/parts/<partie>.<langue>.json` (une partie par écran,
+  reviewable), fusionnées par `npm run i18n:bundle` (`webui/scripts/merge-locales.mjs`)
+  en `locales/en.json` (langue source) et `locales/fr.json`. La fusion contrôle
+  la parité des clés EN/FR, les liens d'aide et les doublons.
+- **Runtime front** (`webui/src/i18n/`) : `useI18n()` expose `t(key, params?)`,
+  `label(key)` (simple/technique), `help(topic)`, `locale`/`setLocale`. Les
+  bundles `en`/`fr` sont importés à la compilation (aucun appel réseau au
+  démarrage) ; les traductions générées sont chargées depuis l'API. La langue
+  par défaut est **l'anglais**, la préférence est mémorisée dans le navigateur.
+- **Ajout d'une langue** (écran Système, rôle éditeur+) : `POST /api/locales`
+  traduit le bundle source **par lots** via la passerelle (rôle `translator`,
+  prompt `prompts/v3/ui_locales.md`), journalise chaque appel (`llm_calls` :
+  rôle, modèle, version de prompt, coût, latence — invariant 9) et écrit
+  `locales/<code>.json`. La traduction est asynchrone (plusieurs minutes) :
+  l'avancement suit par `GET /api/locales/{code}/progress` ; une clé
+  d'idempotence calculée sur la source + la cible + le lot fait que relancer
+  reprend les appels déjà payés. `DELETE /api/locales/{code}` (administrateur)
+  retire une langue générée ; la langue source est protégée.
+- **Sécurité** : code de langue validé (pas de traversée de chemin), liste et
+  lecture des bundles publiques (l'écran de connexion choisit sa langue avant
+  toute authentification), écriture réservée aux éditeurs+.
+
 ## 9. Points d'attention
 
 - **Concurrence d'édition** sur la bible : verrou optimiste (numéro de version en précondition sur `PATCH`) pour éviter les pertes entre deux éditeurs.

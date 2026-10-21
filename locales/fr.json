@@ -1,0 +1,4283 @@
+{
+  "locale": "fr",
+  "label": "Français",
+  "source_locale": "",
+  "generated_at": "2026-10-21T12:27:40.472Z",
+  "generator": "source",
+  "strings": {
+    "app.logout": {
+      "text": "Déconnexion",
+      "context": "Button in the header of the application that signs the current user out and sends them back to the login page.",
+      "help": "app"
+    },
+    "app.default_account_notice": {
+      "text": "Compte par défaut (admin/admin) : changez le mot de passe.",
+      "context": "Warning banner in the header, shown to a user who still uses the default password after signing in.",
+      "help": "app"
+    },
+    "app.password_current_placeholder": {
+      "text": "mot de passe actuel",
+      "context": "Placeholder of the first password field of the change-password form in the header banner.",
+      "help": null
+    },
+    "app.password_new_placeholder": {
+      "text": "nouveau (8 car. min)",
+      "context": "Placeholder of the second password field of the change-password form in the header banner.",
+      "help": null
+    },
+    "app.password_change_submit": {
+      "text": "Changer",
+      "context": "Button that submits the change-password form in the header banner.",
+      "help": null
+    },
+    "app.password_changed": {
+      "text": "Mot de passe changé.",
+      "context": "Confirmation message displayed in place of the change-password form once the new password is saved.",
+      "help": null
+    },
+    "app.need_explanation": {
+      "text": "Besoin d'explication ?",
+      "context": "Sentence at the left of the footer that invites the user to read the guide.",
+      "help": "app"
+    },
+    "app.open_guide": {
+      "text": "Ouvrir le guide",
+      "context": "Link in the footer that opens the guide and help page.",
+      "help": "app"
+    },
+    "app.language_selector": {
+      "text": "Langue de l'interface",
+      "context": "Accessible name of the language switcher of the header, a dropdown that changes the language of the whole interface.",
+      "help": null
+    },
+    "app.simple_mode_on": {
+      "text": "Mots simples : oui",
+      "context": "Text of the header toggle button when the interface currently uses plain everyday wording.",
+      "help": "simpleMode"
+    },
+    "app.simple_mode_off": {
+      "text": "Mots simples : non",
+      "context": "Text of the header toggle button when the interface currently uses the technical vocabulary.",
+      "help": "simpleMode"
+    },
+    "app.simple_mode_on_title": {
+      "text": "Les écrans sont affichés en langage courant — cliquer pour le vocabulaire technique",
+      "context": "Tooltip of the header toggle button while the plain wording is active, explaining what the click will do.",
+      "help": "simpleMode"
+    },
+    "app.simple_mode_off_title": {
+      "text": "Cliquer pour afficher les écrans en langage courant",
+      "context": "Tooltip of the header toggle button while the technical vocabulary is active, explaining what the click will do.",
+      "help": "simpleMode"
+    },
+    "common.loading": {
+      "text": "Chargement…",
+      "context": "Message shown in place of the content while the application is waiting for data from the server.",
+      "help": null
+    },
+    "common.error": {
+      "text": "erreur",
+      "context": "Fallback message displayed when the server reports a failure without giving any detail.",
+      "help": null
+    },
+    "common.cancel": {
+      "text": "Annuler",
+      "context": "Button that dismisses a small form without saving anything.",
+      "help": null
+    },
+    "login.subtitle": {
+      "text": "Espace de traduction : importez un livre, suivez sa traduction, relisez et exportez.",
+      "context": "Introductory sentence under the title of the sign-in page, describing what the application does.",
+      "help": "app"
+    },
+    "login.username": {
+      "text": "Identifiant",
+      "context": "Label of the account name field of the sign-in form.",
+      "help": null
+    },
+    "login.password": {
+      "text": "Mot de passe",
+      "context": "Label of the password field of the sign-in form.",
+      "help": null
+    },
+    "login.submit": {
+      "text": "Se connecter",
+      "context": "Button that submits the sign-in form on the login page.",
+      "help": null
+    },
+    "login.error": {
+      "text": "échec de connexion",
+      "context": "Message displayed above the sign-in button when the server refuses the credentials.",
+      "help": null
+    },
+    "login.first_use_intro": {
+      "text": "Première utilisation ? Le compte par défaut est",
+      "context": "First part of the note under the sign-in form, just before the default account name and password are shown.",
+      "help": "app"
+    },
+    "login.first_use_outro": {
+      "text": ". L'application vous demandera de changer ce mot de passe juste après la connexion.",
+      "context": "Second part of the note under the sign-in form, following the default account name and password; it starts with the full stop that ends the previous sentence.",
+      "help": "app"
+    },
+    "guide.title": {
+      "text": "Guide & aide",
+      "context": "Title of the guide and help page.",
+      "help": "app"
+    },
+    "guide.search_label": {
+      "text": "Rechercher",
+      "context": "Label of the search field of the guide page, which filters the help topics.",
+      "help": null
+    },
+    "guide.search_placeholder": {
+      "text": "ex. budget, bible, pause…",
+      "context": "Placeholder of the search field of the guide page, giving examples of words to look for.",
+      "help": null
+    },
+    "guide.intro": {
+      "text": "Ce guide reprend tout ce que l'application peut faire, expliqué sans jargon. Un bouton ? affiché à côté d'un champ ou d'une action ouvre la même explication, directement là où vous en avez besoin.",
+      "context": "Introduction note at the top of the guide page, explaining how the guide and the contextual help are related.",
+      "help": "app"
+    },
+    "guide.first_steps": {
+      "text": "Premiers pas",
+      "context": "Title of the numbered walkthrough of the main stages of a translation project, at the top of the guide page.",
+      "help": "app"
+    },
+    "guide.step1_title": {
+      "text": "1. Importer le fichier",
+      "context": "Title of the first step of the walkthrough on the guide page: getting the source file into the application.",
+      "help": "stage.ingest"
+    },
+    "guide.step1_detail": {
+      "text": "Déposez le livre (TXT ou EPUB) et vérifiez le rapport d'import : chapitres, encodage, numérotation. C'est l'étape la plus rapide, elle ne coûte rien.",
+      "context": "Explanation of the first step of the walkthrough on the guide page: uploading the source file and reading the import report.",
+      "help": "stage.ingest"
+    },
+    "guide.step1_link": {
+      "text": "Ouvrir « Ajouter un livre »",
+      "context": "Link of the first step of the walkthrough on the guide page, opening the import screen.",
+      "help": "stage.ingest"
+    },
+    "guide.step2_title": {
+      "text": "2. Préparer le vocabulaire",
+      "context": "Title of the second step of the walkthrough on the guide page: building the glossary before translating.",
+      "help": "stage.prepass"
+    },
+    "guide.step2_detail": {
+      "text": "L'application analyse l'œuvre et fixe la façon de traduire chaque nom et chaque terme. C'est cette étape qui évite les incohérences d'un bout à l'autre du livre.",
+      "context": "Explanation of the second step of the walkthrough on the guide page: fixing the terminology before translating.",
+      "help": "stage.prepass"
+    },
+    "guide.step3_title": {
+      "text": "3. Traduire",
+      "context": "Title of the third step of the walkthrough on the guide page: translating the chapters.",
+      "help": "stage.translate"
+    },
+    "guide.step3_detail": {
+      "text": "Le texte est traduit chapitre par chapitre, en tenant compte du vocabulaire et des chapitres précédents. Vous pouvez mettre en pause et reprendre à tout moment.",
+      "context": "Explanation of the third step of the walkthrough on the guide page: translating chapter by chapter and pausing if needed.",
+      "help": "stage.translate"
+    },
+    "guide.step4_title": {
+      "text": "4. Relire et contrôler",
+      "context": "Title of the fourth step of the walkthrough on the guide page: reading the flagged passages and auditing the work.",
+      "help": "review"
+    },
+    "guide.step4_detail": {
+      "text": "Parcourez les passages signalés, corrigez à la main ce qui doit l'être, et consultez le rapport d'audit pour les incohérences à l'échelle de l'œuvre.",
+      "context": "Explanation of the fourth step of the walkthrough on the guide page: manual review and consistency audit.",
+      "help": "review"
+    },
+    "guide.step5_title": {
+      "text": "5. Exporter",
+      "context": "Title of the fifth step of the walkthrough on the guide page: downloading the finished book.",
+      "help": "stage.export"
+    },
+    "guide.step5_detail": {
+      "text": "Récupérez le livre final au format EPUB (lisible sur une liseuse) et le fichier bilingue, qui place chaque paragraphe original à côté de sa traduction.",
+      "context": "Explanation of the fifth step of the walkthrough on the guide page: the EPUB book and the bilingual file.",
+      "help": "stage.export"
+    },
+    "guide.work_link": {
+      "text": "Voir la fiche de l'œuvre",
+      "context": "Name of the link that leads to the sheet of a translation project, used by the steps of the walkthrough that are done from there.",
+      "help": null
+    },
+    "guide.work_link_note": {
+      "text": "(depuis la fiche d'une œuvre)",
+      "context": "Note displayed next to the link to the work's sheet in the walkthrough, telling where that link can be found.",
+      "help": null
+    },
+    "guide.results_count": {
+      "text": "{count} sujet(s) correspondent à « {search} ».",
+      "context": "Line displayed above the help topics on the guide page when a search is active, telling how many topics were found.",
+      "help": null
+    },
+    "guide.empty": {
+      "text": "Aucun sujet ne correspond à cette recherche.",
+      "context": "Message displayed on the guide page when the search matches no help topic at all.",
+      "help": null
+    },
+    "guide.technical_details": {
+      "text": "Détail technique",
+      "context": "Summary of the collapsible block that shows the technical part of a help topic on the guide page.",
+      "help": null
+    },
+    "guide.group.general.label": {
+      "text": "Premiers pas",
+      "context": "Title of the first group of help topics on the guide page: what the application is for and how to use it.",
+      "help": "app"
+    },
+    "guide.group.general.intro": {
+      "text": "Les bases : à quoi sert l'application, comment se déplacer, qui peut faire quoi.",
+      "context": "Introduction of the first group of help topics on the guide page.",
+      "help": "app"
+    },
+    "guide.group.pipeline.label": {
+      "text": "Le parcours d'une œuvre",
+      "context": "Title of the group of help topics on the guide page that describes the six stages of a translation project.",
+      "help": "pipeline"
+    },
+    "guide.group.pipeline.intro": {
+      "text": "Les six étapes, dans l'ordre, et ce que chacune permet de faire.",
+      "context": "Introduction of the group of help topics describing the six stages of a translation project.",
+      "help": "pipeline"
+    },
+    "guide.group.bible.label": {
+      "text": "Le vocabulaire de l'œuvre",
+      "context": "Title of the group of help topics on the guide page about fixing the names and the terms of a work.",
+      "help": "bible"
+    },
+    "guide.group.bible.intro": {
+      "text": "Comment fixer les noms et les termes, et ce qui se passe quand on les change.",
+      "context": "Introduction of the group of help topics about the glossary of a work.",
+      "help": "bible"
+    },
+    "guide.group.review.label": {
+      "text": "Relecture et audit",
+      "context": "Title of the group of help topics on the guide page about correcting the translations and spotting inconsistencies.",
+      "help": "review"
+    },
+    "guide.group.review.intro": {
+      "text": "Corriger les traductions et repérer les incohérences.",
+      "context": "Introduction of the group of help topics about the review and the audit.",
+      "help": "review"
+    },
+    "guide.group.evaluation.label": {
+      "text": "Mesurer avant de lancer",
+      "context": "Title of the group of help topics on the guide page about estimating the cost, the duration and the reliability of a project.",
+      "help": "eval.bench"
+    },
+    "guide.group.evaluation.intro": {
+      "text": "Estimer le coût, la durée et la fiabilité d'un projet.",
+      "context": "Introduction of the group of help topics about the evaluation of a project.",
+      "help": "eval.bench"
+    },
+    "guide.group.system.label": {
+      "text": "Suivi, coût et comptes",
+      "context": "Title of the group of help topics on the guide page about the budget, the history, the traceability and the access rights.",
+      "help": "sys.budget"
+    },
+    "guide.group.system.intro": {
+      "text": "Budget, historique, provenance et gestion des accès.",
+      "context": "Introduction of the group of help topics about the system, the budget and the accounts.",
+      "help": "sys.budget"
+    },
+    "guide.group.faq.label": {
+      "text": "Questions fréquentes",
+      "context": "Title of the group of help topics on the guide page that answers the questions asked before a first project.",
+      "help": null
+    },
+    "guide.group.faq.intro": {
+      "text": "Les questions que l'on se pose avant de lancer un premier projet.",
+      "context": "Introduction of the group of frequently asked questions on the guide page.",
+      "help": null
+    },
+    "guide.group.glossary.label": {
+      "text": "Glossaire",
+      "context": "Title of the group of help topics on the guide page that explains the technical words used in the application.",
+      "help": "glossary"
+    },
+    "guide.group.glossary.intro": {
+      "text": "Le sens de chaque mot technique employé dans l'application.",
+      "context": "Introduction of the group of help topics that explain the technical vocabulary.",
+      "help": "glossary"
+    },
+    "system.title": {
+      "text": "Système",
+      "context": "Title of the System page (service health, budget, sessions).",
+      "help": "sys.health"
+    },
+    "system.intro": {
+      "text": "Cette page regroupe les réglages de l'ordinateur de production : l'état des services, le plafond de dépense et les connexions ouvertes à votre compte.",
+      "context": "Introduction note at the top of the System page, listing what the page shows.",
+      "help": "sys.health"
+    },
+    "system.services_title": {
+      "text": "État des services",
+      "context": "Title of the first block of the System page, listing the state of the services the application depends on.",
+      "help": "sys.health"
+    },
+    "system.service_ok": {
+      "text": "ok",
+      "context": "Badge next to a service name on the System page, meaning that the service answers normally.",
+      "help": "sys.health"
+    },
+    "system.service_down": {
+      "text": "hors service",
+      "context": "Badge next to a service name on the System page, meaning that the service does not answer.",
+      "help": "sys.health"
+    },
+    "system.budget_title": {
+      "text": "Budget de traduction",
+      "context": "Title of the second block of the System page, about the money spent on translation and its cap.",
+      "help": "sys.budget"
+    },
+    "system.budget_summary": {
+      "text": "{spent} $ consommés sur {limit} $ ({ratio} %) · statut auto : {auto} · opérateur : {operator}",
+      "context": "Summary line of the budget block on the System page, showing the money spent, the cap, the ratio and the two states of the budget.",
+      "help": "sys.budget"
+    },
+    "system.budget_auto_ok": {
+      "text": "dans les clous",
+      "context": "Value of the automatic budget status on the System page, shown while the spending stays under the threshold.",
+      "help": "sys.budget"
+    },
+    "system.budget_auto_pause": {
+      "text": "seuil 90 % atteint",
+      "context": "Value of the automatic budget status on the System page, shown once the spending reaches 90 % of the cap.",
+      "help": "sys.budget"
+    },
+    "system.budget_auto_stop": {
+      "text": "plafond atteint",
+      "context": "Value of the automatic budget status on the System page, shown once the spending reaches the cap.",
+      "help": "sys.budget"
+    },
+    "system.operator_running": {
+      "text": "actif",
+      "context": "Value of the budget operator state on the System page, shown while the translation stages are allowed to run.",
+      "help": "sys.budget"
+    },
+    "system.operator_paused": {
+      "text": "en pause",
+      "context": "Value of the budget operator state on the System page, shown while the translation stages are paused.",
+      "help": "sys.budget"
+    },
+    "system.operator_stopped": {
+      "text": "arrêté",
+      "context": "Value of the budget operator state on the System page, shown while the translation stages are refused.",
+      "help": "sys.budget"
+    },
+    "system.budget.pause": {
+      "text": "Pause",
+      "context": "Button in the budget block of the System page that pauses every stage that calls the translation model.",
+      "help": "sys.budget"
+    },
+    "system.budget.resume": {
+      "text": "Reprendre",
+      "context": "Button in the budget block of the System page that lets the paused stages run again.",
+      "help": "sys.budget"
+    },
+    "system.budget.stop": {
+      "text": "Arrêter",
+      "context": "Button in the budget block of the System page that stops every stage that calls the translation model until you resume it.",
+      "help": "job.stop"
+    },
+    "system.budget_note": {
+      "text": "En pause ou arrêté, les étapes qui consomment le service de traduction (pré-passe, traduction, banc d'essai) sont refusées ; le plafond automatique (100 %) reste appliqué par le serveur.",
+      "context": "Note under the buttons of the budget block on the System page, explaining the effect of pausing or stopping.",
+      "help": "sys.budget"
+    },
+    "system.budget.stop_title": {
+      "text": "Arrêter toutes les étapes en cours ?",
+      "context": "Title of the confirmation dialog shown before stopping all the stages on the System page.",
+      "help": "sys.budget"
+    },
+    "system.budget.stop_message": {
+      "text": "Les étapes qui consomment le service de traduction seront refusées jusqu'à une reprise explicite.",
+      "context": "Main message of the confirmation dialog shown before stopping all the stages on the System page.",
+      "help": "sys.budget"
+    },
+    "system.budget.stop_consequence_1": {
+      "text": "aucune nouvelle étape ne pourra démarrer",
+      "context": "First consequence listed in the confirmation dialog shown before stopping all the stages on the System page.",
+      "help": "sys.budget"
+    },
+    "system.budget.stop_consequence_2": {
+      "text": "les tâches déjà lancées s'arrêtent à la fin de leur unité de travail",
+      "context": "Second consequence listed in the confirmation dialog shown before stopping all the stages on the System page.",
+      "help": "sys.budget"
+    },
+    "system.budget.stop_consequence_3": {
+      "text": "la reprise est possible à tout moment",
+      "context": "Third consequence listed in the confirmation dialog shown before stopping all the stages on the System page.",
+      "help": "sys.budget"
+    },
+    "system.budget.stop_confirm": {
+      "text": "Arrêter",
+      "context": "Button that confirms stopping all the stages in the confirmation dialog of the System page.",
+      "help": "sys.budget"
+    },
+    "system.sessions_title": {
+      "text": "Mes sessions ({username})",
+      "context": "Title of the last block of the System page, listing the connections opened with the account of the user.",
+      "help": "sys.sessions"
+    },
+    "system.sessions.opened_at": {
+      "text": "Ouverte le",
+      "context": "Column header of the sessions table on the System page: the date the session was opened.",
+      "help": "sys.sessions"
+    },
+    "system.sessions.expires_at": {
+      "text": "Expire le",
+      "context": "Column header of the sessions table on the System page: the date the session expires.",
+      "help": "sys.sessions"
+    },
+    "system.sessions.address": {
+      "text": "Adresse",
+      "context": "Column header of the sessions table on the System page: the IP address the session comes from.",
+      "help": "sys.sessions"
+    },
+    "system.sessions.browser": {
+      "text": "Navigateur",
+      "context": "Column header of the sessions table on the System page: the browser and the system used by the session.",
+      "help": "sys.sessions"
+    },
+    "system.sessions.current": {
+      "text": "courante",
+      "context": "Badge next to the session identifier in the sessions table of the System page, marking the session you are using right now.",
+      "help": "sys.sessions"
+    },
+    "system.sessions.close": {
+      "text": "Fermer cette session",
+      "context": "Button in each row of the sessions table on the System page, which signs that device out.",
+      "help": "sys.sessions"
+    },
+    "system.sessions.empty": {
+      "text": "Aucune session.",
+      "context": "Message displayed in the sessions table of the System page when the account has no open session.",
+      "help": "sys.sessions"
+    },
+    "system.sessions.close_title": {
+      "text": "Fermer cette session ?",
+      "context": "Title of the confirmation dialog shown before closing a session on the System page.",
+      "help": "sys.sessions"
+    },
+    "system.sessions.close_message": {
+      "text": "L'appareil concerné sera déconnecté immédiatement et devra se reconnecter. Les autres sessions de votre compte ne sont pas affectées.",
+      "context": "Main message of the confirmation dialog shown before closing a session on the System page.",
+      "help": "sys.sessions"
+    },
+    "system.sessions.close_confirm": {
+      "text": "Fermer la session",
+      "context": "Button that confirms closing a session in the confirmation dialog of the System page.",
+      "help": "sys.sessions"
+    },
+    "system.languages_title": {
+      "text": "Langues de l'interface",
+      "context": "Title of the block of the System page that lists the languages the interface is available in.",
+      "help": null
+    },
+    "system.languages_intro": {
+      "text": "L'interface est disponible en plusieurs langues. Une nouvelle langue est traduite par le modèle configuré, lot par lot.",
+      "context": "Introduction note of the languages block of the System page, explaining how a new language is added.",
+      "help": null
+    },
+    "system.languages_selector": {
+      "text": "Langue de l'interface",
+      "context": "Accessible name of the language switcher of the System page, a dropdown that changes the language of the whole interface.",
+      "help": null
+    },
+    "system.languages_language_header": {
+      "text": "Langue",
+      "context": "Column header of the languages table of the System page: the name of the language.",
+      "help": null
+    },
+    "system.languages_code_header": {
+      "text": "Code",
+      "context": "Column header of the languages table of the System page: the short code of the language.",
+      "help": null
+    },
+    "system.languages_origin_header": {
+      "text": "Origine",
+      "context": "Column header of the languages table of the System page: whether the language is the source one or a machine translation.",
+      "help": null
+    },
+    "system.languages_strings_header": {
+      "text": "Chaînes",
+      "context": "Column header of the languages table of the System page: the number of interface strings translated into that language.",
+      "help": null
+    },
+    "system.languages_origin_source": {
+      "text": "originale",
+      "context": "Badge in the languages table of the System page, marking the language the interface was written in.",
+      "help": null
+    },
+    "system.languages_origin_translated": {
+      "text": "traduite",
+      "context": "Badge in the languages table of the System page, marking a language produced by the translation model.",
+      "help": null
+    },
+    "system.languages_current": {
+      "text": "langue actuelle",
+      "context": "Badge in the languages table of the System page, marking the language the interface is currently using.",
+      "help": null
+    },
+    "system.languages_strings": {
+      "text": "{count} chaînes",
+      "context": "Number of translated interface strings of a language, in the languages table of the System page.",
+      "help": null
+    },
+    "system.languages_model": {
+      "text": "traduit par {model}",
+      "context": "Name of the model that produced a translated language, in the languages table of the System page.",
+      "help": null
+    },
+    "system.languages_use": {
+      "text": "Utiliser cette langue",
+      "context": "Button in a row of the languages table of the System page, switching the whole interface to that language.",
+      "help": null
+    },
+    "system.languages_add": {
+      "text": "Ajouter le support d'une autre langue",
+      "context": "Button of the languages block of the System page that opens the form adding a new language.",
+      "help": null
+    },
+    "system.languages_code": {
+      "text": "Code de la langue",
+      "context": "Label of the field where you type the short code of the language to add.",
+      "help": null
+    },
+    "system.languages_code_placeholder": {
+      "text": "ex. de",
+      "context": "Placeholder of the field where you type the short code of the language to add.",
+      "help": null
+    },
+    "system.languages_name": {
+      "text": "Nom de la langue",
+      "context": "Label of the field where you type the name of the language to add, in its own language.",
+      "help": null
+    },
+    "system.languages_name_placeholder": {
+      "text": "ex. Deutsch",
+      "context": "Placeholder of the field where you type the name of the language to add, in its own language.",
+      "help": null
+    },
+    "system.languages_submit": {
+      "text": "Lancer la traduction",
+      "context": "Button of the add-language form of the System page, starting the translation of the interface into the new language.",
+      "help": null
+    },
+    "system.languages_progress": {
+      "text": "{done} / {total} lots traduits",
+      "context": "Progress of the translation of a new interface language, shown in the languages block of the System page.",
+      "help": null
+    },
+    "system.languages_status_running": {
+      "text": "Traduction en cours…",
+      "context": "State of a language whose translation is running, in the languages block of the System page.",
+      "help": null
+    },
+    "system.languages_status_done": {
+      "text": "Traduction terminée",
+      "context": "State of a language whose translation is finished, in the languages block of the System page.",
+      "help": null
+    },
+    "system.languages_status_error": {
+      "text": "Échec de la traduction",
+      "context": "State of a language whose translation failed, in the languages block of the System page.",
+      "help": null
+    },
+    "system.languages_status_interrupted": {
+      "text": "Traduction interrompue — relancez-la",
+      "context": "State of a language whose translation was interrupted (the service restarted), in the languages block of the System page.",
+      "help": null
+    },
+    "system.languages_delete": {
+      "text": "Retirer cette langue",
+      "context": "Button in a row of the languages table of the System page, removing a generated language.",
+      "help": null
+    },
+    "system.languages_delete_title": {
+      "text": "Retirer cette langue ?",
+      "context": "Title of the confirmation dialog shown before removing a generated language.",
+      "help": null
+    },
+    "system.languages_delete_message": {
+      "text": "L'interface reviendra à l'anglais pour les utilisateurs qui avaient choisi cette langue. Vous pourrez la rajouter plus tard.",
+      "context": "Main message of the confirmation dialog shown before removing a generated language.",
+      "help": null
+    },
+    "system.languages_delete_confirm": {
+      "text": "Retirer",
+      "context": "Button that confirms removing a generated language in the confirmation dialog of the System page.",
+      "help": null
+    },
+    "dashboard.budget.title": {
+      "text": "plafond {limit} $ · statut auto {status}",
+      "context": "Tooltip of the money-spent badge in the header: it shows the spending cap and the automatic status of the budget.",
+      "help": "sys.budget"
+    },
+    "dashboard.budget.paused": {
+      "text": "en pause",
+      "context": "Status suffix added to the money-spent badge when the automatic budget control is paused.",
+      "help": "sys.budget"
+    },
+    "dashboard.budget.stopped": {
+      "text": "arrêté",
+      "context": "Status suffix added to the money-spent badge when the automatic budget control is stopped.",
+      "help": "sys.budget"
+    },
+    "dashboard.onboarding.title": {
+      "text": "Bienvenue — les six étapes, dans l'ordre",
+      "context": "Title of the first-steps card displayed at the top of the dashboard.",
+      "help": "app"
+    },
+    "dashboard.onboarding.step.import": {
+      "text": "Importez votre fichier (TXT ou EPUB)",
+      "context": "First item of the numbered list inside the first-steps card of the dashboard.",
+      "help": "stage.ingest"
+    },
+    "dashboard.onboarding.step.prepass": {
+      "text": "Préparez le vocabulaire de l'œuvre",
+      "context": "Second item of the numbered list inside the first-steps card of the dashboard.",
+      "help": "stage.prepass"
+    },
+    "dashboard.onboarding.step.translate": {
+      "text": "Lancez la traduction",
+      "context": "Third item of the numbered list inside the first-steps card of the dashboard.",
+      "help": "stage.translate"
+    },
+    "dashboard.onboarding.step.review": {
+      "text": "Relisez les passages signalés",
+      "context": "Fourth item of the numbered list inside the first-steps card of the dashboard.",
+      "help": "review"
+    },
+    "dashboard.onboarding.step.export": {
+      "text": "Exportez le livre final",
+      "context": "Fifth item of the numbered list inside the first-steps card of the dashboard.",
+      "help": "stage.export"
+    },
+    "dashboard.onboarding.footer": {
+      "text": "Chaque étape s'explique en détail dans le guide, et un bouton « ? » accompagne chaque action à l'écran.",
+      "context": "Sentence closing the first-steps card of the dashboard, under the list of steps.",
+      "help": "app"
+    },
+    "dashboard.onboarding.open_guide": {
+      "text": "Ouvrir le guide",
+      "context": "Button label in the first-steps card of the dashboard that opens the help guide.",
+      "help": "app"
+    },
+    "dashboard.onboarding.hide": {
+      "text": "Masquer",
+      "context": "Button label in the first-steps card of the dashboard that hides the card for good.",
+      "help": null
+    },
+    "dashboard.welcome": {
+      "text": "Bienvenue, {username} ({role}).",
+      "context": "Greeting shown under the dashboard title, with the name and the role of the signed-in user.",
+      "help": null
+    },
+    "dashboard.table.help": {
+      "text": "Chaque ligne est un projet de traduction. La colonne « Suite » indique ce qu'il reste à faire ; cliquez sur le titre du livre pour ouvrir sa fiche et lancer les étapes.",
+      "context": "Explanatory note displayed above the table of translation projects on the dashboard.",
+      "help": "app"
+    },
+    "dashboard.col.next": {
+      "text": "Suite",
+      "context": "Last column header of the dashboard table: what remains to be done for that work.",
+      "help": null
+    },
+    "dashboard.archived": {
+      "text": "archivée",
+      "context": "Badge shown next to the title of an archived work in the dashboard table.",
+      "help": "work.archive"
+    },
+    "dashboard.empty": {
+      "text": "Aucune œuvre ingérée pour l'instant. Commencez par importer un fichier.",
+      "context": "Empty-state message displayed in the dashboard table when the user has no work yet.",
+      "help": "stage.ingest"
+    },
+    "dashboard.next.archived": {
+      "text": "Cette œuvre est archivée : elle reste consultable, mais aucune étape ne peut plus être lancée.",
+      "context": "Next-step hint of the dashboard table when the work is archived.",
+      "help": "work.archive"
+    },
+    "dashboard.next.running": {
+      "text": "Une étape est en cours : ouvrez la fiche de l'œuvre pour voir où elle en est.",
+      "context": "Next-step hint of the dashboard table when a pipeline step is currently running.",
+      "help": "job.progress"
+    },
+    "dashboard.next.prepass_step": {
+      "text": "Étape 2 : préparez le vocabulaire de l'œuvre (pré-passe) avant de traduire.",
+      "context": "Next-step hint of the dashboard table when the vocabulary has not been prepared yet.",
+      "help": "stage.prepass"
+    },
+    "dashboard.next.stale": {
+      "text": "{chapters} chapitre(s) sont à refaire (vocabulaire modifié) : relancez la traduction.",
+      "context": "Next-step hint of the dashboard table listing the chapters to re-translate after a vocabulary change.",
+      "help": "term.stale"
+    },
+    "dashboard.next.flagged": {
+      "text": "{chapters} chapitre(s) contiennent des passages signalés : relisez-les.",
+      "context": "Next-step hint of the dashboard table listing the chapters that contain passages to review.",
+      "help": "review"
+    },
+    "dashboard.next.translate_step": {
+      "text": "Étape 3 : le vocabulaire est prêt, lancez la traduction.",
+      "context": "Next-step hint of the dashboard table when the chapters are imported but not translated yet.",
+      "help": "stage.translate"
+    },
+    "dashboard.next.export_step": {
+      "text": "Étape 6 : la traduction est en place, vous pouvez exporter le livre.",
+      "context": "Next-step hint of the dashboard table when the translation is finished and the book can be exported.",
+      "help": "stage.export"
+    },
+    "work.loading": {
+      "text": "Chargement…",
+      "context": "Message shown while the page of a work is loading.",
+      "help": null
+    },
+    "work.not_found": {
+      "text": "Œuvre introuvable.",
+      "context": "Error message shown on the work page when the work does not exist or is not accessible.",
+      "help": null
+    },
+    "work.not_found.hint": {
+      "text": "Vérifiez le lien, ou revenez à la liste de vos œuvres.",
+      "context": "Advice displayed under the error message when the page of a work cannot be shown.",
+      "help": null
+    },
+    "work.error": {
+      "text": "erreur",
+      "context": "Generic error message shown on the work page when the API returns no readable message.",
+      "help": null
+    },
+    "work.error.hint": {
+      "text": "Vérifiez l'état de l'étape, puis réessayez.",
+      "context": "Advice displayed under an error message on the work page.",
+      "help": "job.status"
+    },
+    "work.archived": {
+      "text": "archivée",
+      "context": "Badge shown next to the title of the work on the work page when the work is archived.",
+      "help": "work.archive"
+    },
+    "work.archived_hint": {
+      "text": "œuvre archivée",
+      "context": "Reminder shown next to the delete button on the work page when the work is archived.",
+      "help": "work.archive"
+    },
+    "work.pipeline_help": {
+      "text": "Les six étapes se lancent depuis cette page, dans l'ordre. Une étape déjà terminée peut être refaite : l'application vous explique alors ce que cela implique avant de lancer.",
+      "context": "Explanatory note displayed above the list of pipeline steps on the work page.",
+      "help": "pipeline"
+    },
+    "work.summary.chapters": {
+      "text": "{count} chapitres",
+      "context": "Summary line under the title of the work page: number of chapters of the work.",
+      "help": "term.chapter"
+    },
+    "work.summary.glossary": {
+      "text": "bible {version}",
+      "context": "Summary line under the title of the work page: version of the glossary used by the work.",
+      "help": "bible"
+    },
+    "work.link.vocabulary": {
+      "text": "Vocabulaire",
+      "context": "Link at the top of the work page that opens the glossary of the work.",
+      "help": "bible"
+    },
+    "work.link.review": {
+      "text": "Relecture",
+      "context": "Link at the top of the work page that opens the review screen of the translations.",
+      "help": "review"
+    },
+    "work.link.audit": {
+      "text": "Audit",
+      "context": "Link at the top of the work page that opens the consistency audit of the work.",
+      "help": "audit"
+    },
+    "work.link.eval": {
+      "text": "Évaluation",
+      "context": "Link at the top of the work page that opens the benchmark and evaluation screen.",
+      "help": "stage.bench"
+    },
+    "work.link.provenance": {
+      "text": "Provenance",
+      "context": "Link at the top of the work page that opens the provenance of the runs and of the model calls.",
+      "help": null
+    },
+    "work.link.export": {
+      "text": "Export",
+      "context": "Link at the top of the work page that opens the export screen of the final book.",
+      "help": "stage.export"
+    },
+    "work.stage.ingest.what": {
+      "text": "Lit le fichier source et le découpe en chapitres et paragraphes.",
+      "context": "Short description of the ingestion step, shown under the step name in guided mode on the work page.",
+      "help": "stage.ingest"
+    },
+    "work.stage.ingest.consequence": {
+      "text": "Ré-ingérer le fichier source (source enregistrée de l'œuvre) : remplace l'IR — chapitres/segments recréés, traductions et QA des segments supprimées.",
+      "context": "Consequence displayed in the confirmation dialog before re-running the ingestion step on the work page.",
+      "help": "stage.ingest"
+    },
+    "work.stage.prepass.what": {
+      "text": "Analyse l'œuvre et fixe la façon de traduire chaque nom et chaque terme.",
+      "context": "Short description of the pre-pass step, shown under the step name in guided mode on the work page.",
+      "help": "stage.prepass"
+    },
+    "work.stage.prepass.consequence": {
+      "text": "Relancer la pré-passe crée une nouvelle version de bible → invalidation en cascade des segments dépendants.",
+      "context": "Consequence displayed in the confirmation dialog before re-running the pre-pass step on the work page.",
+      "help": "bible.invalidate"
+    },
+    "work.stage.translate.what": {
+      "text": "Traduit chaque paragraphe dans la langue cible, en tenant compte du vocabulaire.",
+      "context": "Short description of the translation step, shown under the step name in guided mode on the work page.",
+      "help": "stage.translate"
+    },
+    "work.stage.translate.consequence": {
+      "text": "Relancer la traduction ne traite que les segments stale ou forcés (force = nouvelles tentatives).",
+      "context": "Consequence displayed in the confirmation dialog before re-running the translation step on the work page.",
+      "help": "term.attempt"
+    },
+    "work.stage.audit.what": {
+      "text": "Relit l'œuvre entière et signale les incohérences (noms, tutoiement, variantes).",
+      "context": "Short description of the audit step, shown under the step name in guided mode on the work page.",
+      "help": "stage.audit"
+    },
+    "work.stage.audit.consequence": {
+      "text": "Relancer l'audit de cohérence (lecture seule).",
+      "context": "Consequence displayed in the confirmation dialog before re-running the audit step on the work page.",
+      "help": "stage.audit"
+    },
+    "work.stage.bench.what": {
+      "text": "Traduit un échantillon pour estimer le coût et la durée du projet.",
+      "context": "Short description of the benchmark step, shown under the step name in guided mode on the work page.",
+      "help": "stage.bench"
+    },
+    "work.stage.bench.consequence": {
+      "text": "Relancer le banc d'essai (consomme du LLM : échantillon + sondes).",
+      "context": "Consequence displayed in the confirmation dialog before re-running the benchmark step on the work page.",
+      "help": "term.budget"
+    },
+    "work.stage.export.what": {
+      "text": "Produit le livre final (EPUB) et le fichier bilingue (JSONL).",
+      "context": "Short description of the export step, shown under the step name in guided mode on the work page.",
+      "help": "stage.export"
+    },
+    "work.stage.export.consequence": {
+      "text": "Regénérer l'EPUB et le JSONL.",
+      "context": "Consequence displayed in the confirmation dialog before re-running the export step on the work page.",
+      "help": "export.epub"
+    },
+    "work.phase.parsing": {
+      "text": "analyse",
+      "context": "Phase name shown in the progress bar of a running job: the job is reading the source file.",
+      "help": "job.progress"
+    },
+    "work.phase.building": {
+      "text": "construction",
+      "context": "Phase name shown in the progress bar of a running job: the job is building its intermediate data.",
+      "help": "job.progress"
+    },
+    "work.phase.saving": {
+      "text": "enregistrement",
+      "context": "Phase name shown in the progress bar of a running job: the job is writing its results.",
+      "help": "job.progress"
+    },
+    "work.phase.done": {
+      "text": "terminé",
+      "context": "Phase name shown in the progress bar of a job that reached its final step.",
+      "help": "job.progress"
+    },
+    "work.options.hide": {
+      "text": "Masquer les options",
+      "context": "Button label on the work page that hides the advanced options of the steps.",
+      "help": "options.advanced"
+    },
+    "work.btn.open": {
+      "text": "Ouvrir…",
+      "context": "Button of the benchmark step on the work page that opens the evaluation screen.",
+      "help": "stage.bench"
+    },
+    "work.btn.archive": {
+      "text": "Archiver…",
+      "context": "Button on the work page that archives the work.",
+      "help": "work.archive"
+    },
+    "work.btn.purge": {
+      "text": "Supprimer…",
+      "context": "Button on the work page that permanently deletes an archived work.",
+      "help": "work.purge"
+    },
+    "work.btn.purge_pending": {
+      "text": "Suppression…",
+      "context": "State of the delete button on the work page while the permanent deletion is running.",
+      "help": "work.purge"
+    },
+    "work.confirm.launch_title": {
+      "text": "Lancer « {stage} » ?",
+      "context": "Title of the confirmation dialog opened before starting a pipeline step, with the name of the step.",
+      "help": "job"
+    },
+    "work.confirm.launch": {
+      "text": "Lancer",
+      "context": "Label of the confirmation button in the dialog that asks to start a pipeline step.",
+      "help": "job"
+    },
+    "work.confirm.rerun_title": {
+      "text": "Relancer « {stage} » ?",
+      "context": "Title of the confirmation dialog opened before running a pipeline step again, with the name of the step.",
+      "help": "job.rerun"
+    },
+    "work.confirm.rerun": {
+      "text": "Relancer",
+      "context": "Label of the confirmation button in the dialog that asks to run a pipeline step again.",
+      "help": "job.rerun"
+    },
+    "work.confirm.archive_title": {
+      "text": "Archiver cette œuvre ?",
+      "context": "Title of the confirmation dialog opened before archiving a work on the work page.",
+      "help": "work.archive"
+    },
+    "work.confirm.archive_message": {
+      "text": "L'œuvre reste consultable, mais aucune étape ne pourra plus être lancée.",
+      "context": "Main explanation of the confirmation dialog opened before archiving a work.",
+      "help": "work.archive"
+    },
+    "work.confirm.archive_consequence_1": {
+      "text": "plus aucune étape ne sera déclenchable",
+      "context": "First bullet of the consequences list in the confirmation dialog opened before archiving a work.",
+      "help": "work.archive"
+    },
+    "work.confirm.archive_consequence_2": {
+      "text": "le fichier source sera copié dans le répertoire d'archivage",
+      "context": "Second bullet of the consequences list in the confirmation dialog opened before archiving a work.",
+      "help": "work.archive"
+    },
+    "work.confirm.archive_consequence_3": {
+      "text": "les données restent consultables (provenance intacte)",
+      "context": "Third bullet of the consequences list in the confirmation dialog opened before archiving a work.",
+      "help": "work.archive"
+    },
+    "work.confirm.archive_consequence_4": {
+      "text": "un job actif interdit l'archivage",
+      "context": "Fourth bullet of the consequences list in the confirmation dialog opened before archiving a work.",
+      "help": "work.archive"
+    },
+    "work.confirm.archive": {
+      "text": "Archiver",
+      "context": "Label of the confirmation button in the dialog that asks to archive a work.",
+      "help": "work.archive"
+    },
+    "work.confirm.purge_title": {
+      "text": "Supprimer définitivement cette œuvre archivée ?",
+      "context": "Title of the confirmation dialog opened before permanently deleting an archived work.",
+      "help": "work.purge"
+    },
+    "work.confirm.purge_message": {
+      "text": "Cette action est irréversible.",
+      "context": "Main explanation of the confirmation dialog opened before permanently deleting an archived work.",
+      "help": "work.purge"
+    },
+    "work.confirm.purge_consequence_1": {
+      "text": "IRRÉVERSIBLE : IR, traductions, QA, bible, résumés et jobs supprimés",
+      "context": "First bullet of the consequences list in the confirmation dialog opened before permanently deleting an archived work.",
+      "help": "work.purge"
+    },
+    "work.confirm.purge_consequence_2": {
+      "text": "conservés : journal d'audit et journal de coût (appels LLM)",
+      "context": "Second bullet of the consequences list in the confirmation dialog opened before permanently deleting an archived work.",
+      "help": "work.purge"
+    },
+    "work.confirm.purge_consequence_3": {
+      "text": "les fichiers (source archivée) restent sur le disque",
+      "context": "Third bullet of the consequences list in the confirmation dialog opened before permanently deleting an archived work.",
+      "help": "work.purge"
+    },
+    "work.confirm.purge": {
+      "text": "Supprimer définitivement",
+      "context": "Label of the confirmation button in the dialog that asks to permanently delete an archived work.",
+      "help": "work.purge"
+    },
+    "work.opt.concurrency": {
+      "text": "Nombre de chapitres traités en même temps",
+      "context": "Label of the field setting how many chapters the pre-pass processes at the same time.",
+      "help": "term.concurrency"
+    },
+    "work.opt.default_placeholder": {
+      "text": "défaut",
+      "context": "Placeholder of the concurrency field of the pre-pass, shown when the field is empty.",
+      "help": null
+    },
+    "work.opt.concurrency_hint": {
+      "text": "Laissez vide pour le réglage par défaut. Plus de chapitres en même temps = plus rapide, mais plus d'appels simultanés au service de traduction.",
+      "context": "Explanation displayed under the concurrency field of the pre-pass.",
+      "help": "term.concurrency"
+    },
+    "work.opt.prepass_chapters": {
+      "text": "Chapitres à traiter",
+      "context": "Label of the field selecting the chapters the pre-pass has to process.",
+      "help": "stage.prepass"
+    },
+    "work.opt.chapters_placeholder": {
+      "text": "1,2,5 ou tous",
+      "context": "Placeholder of the field selecting the chapters the pre-pass has to process.",
+      "help": null
+    },
+    "work.opt.chapters_hint": {
+      "text": "Liste de numéros séparés par des virgules (ex. 1,2,5). Vide = toute l'œuvre.",
+      "context": "Explanation displayed under the chapter selection field of the pre-pass.",
+      "help": "stage.prepass"
+    },
+    "work.opt.temporal_durable": {
+      "text": "Mode durable",
+      "context": "Label of the checkbox enabling the durable execution mode of the translation step.",
+      "help": "term.temporal"
+    },
+    "work.opt.temporal_note": {
+      "text": "(survit à un redémarrage)",
+      "context": "Complement of the durable mode label of the translation step, telling the user that it survives a restart.",
+      "help": "term.temporal"
+    },
+    "work.opt.force": {
+      "text": "Retraduire même les traductions déjà faites",
+      "context": "Label of the checkbox forcing the translation step to redo the translations that already exist.",
+      "help": "term.attempt"
+    },
+    "work.opt.translate_chapters": {
+      "text": "Chapitres à traduire",
+      "context": "Label of the field selecting the chapters the translation step has to translate.",
+      "help": "stage.translate"
+    },
+    "work.opt.only_chapters_placeholder": {
+      "text": "tous si vide",
+      "context": "Placeholder of the field selecting the chapters to translate, shown when the field is empty.",
+      "help": null
+    },
+    "work.opt.only_chapters_hint": {
+      "text": "Sans cette option, seuls les passages « à refaire » sont repris. Indiquez des numéros (ex. 3,7) pour cibler des chapitres.",
+      "context": "Explanation displayed under the chapter selection field of the translation step.",
+      "help": "stage.translate"
+    },
+    "work.opt.glossary": {
+      "text": "Ajouter le glossaire en annexe",
+      "context": "Label of the checkbox adding the glossary at the end of the exported book.",
+      "help": "export.glossary"
+    },
+    "work.opt.output_dir": {
+      "text": "Répertoire (relatif aux artefacts)",
+      "context": "Label of the field setting the destination directory of the exported files.",
+      "help": "export.outputDir"
+    },
+    "work.opt.output_dir_hint": {
+      "text": "Dossier de destination dans l'espace de stockage de l'application. Vide = dossier par défaut.",
+      "context": "Explanation displayed under the destination directory field of the export step.",
+      "help": "export.outputDir"
+    },
+    "work.tip.pause": {
+      "text": "Pause : l'unité de travail en cours va à son terme, puis l'étape se suspend.",
+      "context": "Tooltip of the pause button of a running job on the work page.",
+      "help": "job.pause"
+    },
+    "work.tip.stop": {
+      "text": "Arrêt : les requêtes LLM en cours sont abandonnées et rien n'est relancé.",
+      "context": "Tooltip of the stop button of a running or paused job on the work page.",
+      "help": "job.stop"
+    },
+    "work.history.stage": {
+      "text": "Étape",
+      "context": "Column header of the job history table: the pipeline stage the job belongs to.",
+      "help": "job"
+    },
+    "work.history.by": {
+      "text": "Par",
+      "context": "Column header of the job history table: who triggered the job.",
+      "help": "job"
+    },
+    "work.history.start": {
+      "text": "Début",
+      "context": "Column header of the job history table: when the job started.",
+      "help": "job"
+    },
+    "work.history.end": {
+      "text": "Fin",
+      "context": "Column header of the job history table: when the job finished.",
+      "help": "job"
+    },
+    "work.history.result": {
+      "text": "Résultat / erreur",
+      "context": "Column header of the job history table: the result of the job or the error that stopped it.",
+      "help": "job"
+    },
+    "work.history.empty": {
+      "text": "Aucun job pour l'instant.",
+      "context": "Empty-state message displayed in the job history table when no job was ever launched.",
+      "help": "job"
+    },
+    "import.intro": {
+      "text": "Déposez votre livre, choisissez les langues, puis lancez l'import. L'application lit le fichier et le découpe en chapitres et paragraphes : cette étape est gratuite et instantanée.",
+      "context": "Introductory paragraph under the heading of the import screen, explaining what the import does.",
+      "help": "stage.ingest"
+    },
+    "import.note.after_import": {
+      "text": "Après l'import, la fiche de l'œuvre s'ouvre : vous y lancerez la préparation du vocabulaire, puis la traduction. L'import ne consomme aucun appel au service de traduction.",
+      "context": "Explanatory note on the import screen telling the user what happens after the file is imported.",
+      "help": "import.file"
+    },
+    "import.field.file.label": {
+      "text": "Fichier source (TXT ou EPUB)",
+      "context": "Label of the file upload field at the top of the import form.",
+      "help": "import.file"
+    },
+    "import.field.file.hint": {
+      "text": "Le texte du livre à traduire. Formats acceptés : TXT (fichier texte) ou EPUB (liseuse). Taille maximale : 64 Mo.",
+      "context": "Hint shown under the source file field of the import form.",
+      "help": "import.file"
+    },
+    "import.field.source_lang.label": {
+      "text": "Langue du texte original",
+      "context": "Label of the first language selector of the import form, for the language of the uploaded file.",
+      "help": "import.langs"
+    },
+    "import.field.source_lang.hint": {
+      "text": "Laissez « auto » si vous ne connaissez pas la langue : l'application la détecte.",
+      "context": "Hint shown under the source language selector of the import form.",
+      "help": "import.langs"
+    },
+    "import.field.target_lang.label": {
+      "text": "Langue de la traduction souhaitée",
+      "context": "Label of the second language selector of the import form, for the language of the translation.",
+      "help": "import.langs"
+    },
+    "import.field.target_lang.hint": {
+      "text": "La langue dans laquelle vous voulez obtenir le livre.",
+      "context": "Hint shown under the target language selector of the import form.",
+      "help": "import.langs"
+    },
+    "import.field.work_id.label": {
+      "text": "Identifiant d'œuvre (facultatif)",
+      "context": "Label of the optional work identifier field of the import form.",
+      "help": "import.workId"
+    },
+    "import.field.work_id.hint": {
+      "text": "Le nom interne du projet (par exemple « w001 »). Laissez vide : un identifiant est attribué automatiquement.",
+      "context": "Hint shown under the work identifier field of the import form.",
+      "help": "import.workId"
+    },
+    "import.field.work_id.placeholder": {
+      "text": "auto si vide",
+      "context": "Placeholder inside the work identifier input of the import form.",
+      "help": "import.workId"
+    },
+    "import.field.chapter_regex.label": {
+      "text": "Règle de titres de chapitre (facultatif)",
+      "context": "Label of the optional chapter title rule field of the import form.",
+      "help": "import.regex"
+    },
+    "import.field.chapter_regex.hint": {
+      "text": "À remplir seulement si les chapitres ne sont pas reconnus automatiquement. Sans règle, l'application essaie les formats habituels, puis une détection générale, puis un seul chapitre — jamais zéro.",
+      "context": "Hint shown under the chapter title rule field of the import form.",
+      "help": "import.regex"
+    },
+    "import.field.chapter_regex.placeholder": {
+      "text": "ex. ^Chapitre ([0-9]+) ?(.*)$",
+      "context": "Example regular expression shown as placeholder in the chapter title rule input of the import form.",
+      "help": "import.regex"
+    },
+    "import.lang.auto": {
+      "text": "auto (détection)",
+      "context": "Option of the language selectors of the import form meaning the language is detected automatically.",
+      "help": "import.langs"
+    },
+    "import.lang.zh_s": {
+      "text": "chinois simplifié (zh-s)",
+      "context": "Option of the language selectors of the import form for Simplified Chinese.",
+      "help": "import.langs"
+    },
+    "import.lang.zh_t": {
+      "text": "chinois traditionnel (zh-t)",
+      "context": "Option of the language selectors of the import form for Traditional Chinese.",
+      "help": "import.langs"
+    },
+    "import.lang.ja": {
+      "text": "japonais (ja)",
+      "context": "Option of the language selectors of the import form for Japanese.",
+      "help": "import.langs"
+    },
+    "import.lang.ko": {
+      "text": "coréen (ko)",
+      "context": "Option of the language selectors of the import form for Korean.",
+      "help": "import.langs"
+    },
+    "import.lang.en": {
+      "text": "anglais (en)",
+      "context": "Option of the language selectors of the import form for English.",
+      "help": "import.langs"
+    },
+    "import.lang.fr": {
+      "text": "français (fr)",
+      "context": "Option of the language selectors of the import form for French.",
+      "help": "import.langs"
+    },
+    "import.suggest.button": {
+      "text": "Proposer un découpage (assistant)",
+      "context": "Button of the import form that asks the assistant to propose a chapter title rule.",
+      "help": "import.suggest"
+    },
+    "import.suggest.pending": {
+      "text": "Analyse en cours…",
+      "context": "Busy state of the button that asks the assistant to propose a chapter title rule.",
+      "help": "import.suggest"
+    },
+    "import.suggest.hint": {
+      "text": "L'assistant propose une règle de titres et affiche un aperçu.",
+      "context": "Short explanation shown next to the assistant button of the import form.",
+      "help": "import.suggest"
+    },
+    "import.suggest.accepted": {
+      "text": "Règle retenue ({count} titres) — remplie dans le champ ci-dessus, à vérifier avant l'import.",
+      "context": "Success message of the assistant panel when the proposed chapter title rule was accepted.",
+      "help": "import.suggest"
+    },
+    "import.suggest.rejected": {
+      "text": "Règle rejetée [{code}] : {reason}",
+      "context": "Warning message of the assistant panel when the proposed chapter title rule was refused, with the machine reason code and its explanation.",
+      "help": "import.suggest"
+    },
+    "import.suggest.holes": {
+      "text": "Trous de numérotation : {holes}",
+      "context": "Warning line of the assistant panel listing the chapter numbers that were skipped.",
+      "help": "import.suggest"
+    },
+    "import.suggest.cuts": {
+      "text": "Coupures ({count}) — aperçu de la répartition",
+      "context": "Summary of a collapsible list in the assistant panel showing where the chapters would be cut.",
+      "help": "import.suggest"
+    },
+    "import.suggest.cut_item": {
+      "text": "ligne {line} — chapitre {chapter} ({chars} car.) : {text}",
+      "context": "One line of the cut preview list of the assistant panel, describing a chapter boundary.",
+      "help": "import.suggest"
+    },
+    "import.suggest.long_chapters": {
+      "text": "Chapitres anormalement longs : {chapters}",
+      "context": "Warning line of the assistant panel listing the chapters that came out too long.",
+      "help": "import.suggest"
+    },
+    "import.suggest.uncovered": {
+      "text": "Candidats non couverts par la règle ({count}) — faux négatifs potentiels",
+      "context": "Summary of a collapsible list in the assistant panel showing the chapter titles the rule would miss.",
+      "help": "import.suggest"
+    },
+    "import.suggest.warnings": {
+      "text": "Avertissements : {warnings}",
+      "context": "Warning line of the assistant panel listing the warnings raised while analysing the file.",
+      "help": "import.suggest"
+    },
+    "import.error.generic": {
+      "text": "erreur",
+      "context": "Fallback message of the import screen when the request failed without a readable error message.",
+      "help": null
+    },
+    "import.error.hint": {
+      "text": "Vérifiez que le fichier est bien en TXT ou EPUB, et qu'il n'est pas protégé par mot de passe.",
+      "context": "Advice displayed with the error message of the import form.",
+      "help": "import.file"
+    },
+    "import.error.interrupted": {
+      "text": "Import interrompu : {error}",
+      "context": "Error message of the import screen when the ingestion job failed, followed by the reason.",
+      "help": "stage.ingest"
+    },
+    "import.error.retry_hint": {
+      "text": "Corrigez la cause puis relancez l'import.",
+      "context": "Advice displayed with the error message of a failed import job.",
+      "help": "stage.ingest"
+    },
+    "import.error.canceled": {
+      "text": "Import annulé.",
+      "context": "Message of the import screen shown when the ingestion job was stopped on purpose.",
+      "help": "stage.ingest"
+    },
+    "import.button.start": {
+      "text": "Importer le livre",
+      "context": "Main button of the import form that starts the ingestion.",
+      "help": "stage.ingest"
+    },
+    "import.button.uploading": {
+      "text": "Dépôt du fichier…",
+      "context": "Busy state of the main import button while the file is being sent.",
+      "help": "stage.ingest"
+    },
+    "import.button.running": {
+      "text": "Import en cours…",
+      "context": "Busy state of the main import button while the ingestion is running.",
+      "help": "stage.ingest"
+    },
+    "import.progress.title": {
+      "text": "Import en cours…",
+      "context": "Heading of the progress panel shown on the import screen while the file is being processed.",
+      "help": "stage.ingest"
+    },
+    "import.phase.parsing": {
+      "text": "Analyse du fichier source",
+      "context": "Name of the ingestion step shown in the progress panel of the import screen, while the file is being read.",
+      "help": "stage.ingest"
+    },
+    "import.phase.building": {
+      "text": "Segmentation des chapitres",
+      "context": "Name of the ingestion step shown in the progress panel of the import screen, while the chapters are being built.",
+      "help": "stage.ingest"
+    },
+    "import.phase.saving": {
+      "text": "Enregistrement",
+      "context": "Name of the ingestion step shown in the progress panel of the import screen, while the result is being saved.",
+      "help": "stage.ingest"
+    },
+    "import.phase.done": {
+      "text": "Terminé",
+      "context": "Name of the last ingestion step shown in the progress panel of the import screen.",
+      "help": "stage.ingest"
+    },
+    "import.phase.start": {
+      "text": "Démarrage",
+      "context": "Name of the ingestion step shown in the progress panel of the import screen when the phase is not known yet.",
+      "help": "stage.ingest"
+    },
+    "import.report.title": {
+      "text": "Rapport d'import",
+      "context": "Heading of the report panel displayed on the import screen once the ingestion is finished.",
+      "help": "import.report"
+    },
+    "import.report.fatal": {
+      "text": "— fatal",
+      "context": "Mention added to the import report heading when the ingestion ended with a fatal error.",
+      "help": "import.report"
+    },
+    "import.report.chapters": {
+      "text": "chapitres : {count}",
+      "context": "Counter of the import report showing how many chapters were found.",
+      "help": "import.report"
+    },
+    "import.report.paragraphs": {
+      "text": "paragraphes : {count}",
+      "context": "Counter of the import report showing how many paragraphs were found.",
+      "help": "import.report"
+    },
+    "import.report.chars": {
+      "text": "caractères : {count}",
+      "context": "Counter of the import report showing the total number of characters of the imported text.",
+      "help": "import.report"
+    },
+    "import.report.truncated": {
+      "text": "tronqués : {count}",
+      "context": "Counter of the import report showing how many chapters were truncated.",
+      "help": "import.report"
+    },
+    "import.report.encoding": {
+      "text": "encodage : {encoding}",
+      "context": "Technical line of the import report giving the character encoding detected in the source file.",
+      "help": "import.report"
+    },
+    "import.report.fallback": {
+      "text": "découpage de repli : {fallback}",
+      "context": "Technical line of the import report naming the fallback splitting method that was used.",
+      "help": "import.report"
+    },
+    "import.report.renumbered": {
+      "text": "chapitres renumérotés",
+      "context": "Technical line of the import report mentioning that the chapters were renumbered.",
+      "help": "import.report"
+    },
+    "import.report.regex": {
+      "text": "règle fournie : {regex}",
+      "context": "Technical line of the import report giving the chapter title rule that was used.",
+      "help": "import.report"
+    },
+    "import.report.fallback_note": {
+      "text": "Découpage de repli ({fallback}) : aucun titre de chapitre n'a été reconnu automatiquement — vérifier le découpage avant de lancer la traduction.",
+      "context": "Warning note of the import report shown when the chapters could not be recognised automatically.",
+      "help": "import.report"
+    },
+    "import.report.holes": {
+      "text": "Trous de numérotation : {holes}",
+      "context": "Warning line of the import report listing the chapter numbers that were skipped.",
+      "help": "import.report"
+    },
+    "import.report.duplicates": {
+      "text": "Doublons : {duplicates}",
+      "context": "Warning line of the import report listing the duplicated chapter numbers.",
+      "help": "import.report"
+    },
+    "import.report.empty": {
+      "text": "Chapitres vides : {chapters}",
+      "context": "Warning line of the import report listing the chapters that came out empty.",
+      "help": "import.report"
+    },
+    "import.report.open_work": {
+      "text": "Voir la fiche œuvre ({title})",
+      "context": "Link at the end of the import report opening the page of the imported work, with its title.",
+      "help": "pipeline"
+    },
+    "bible.title": {
+      "text": "Vocabulaire de l'œuvre",
+      "context": "Heading of the vocabulary (glossary) page of a work, listing the names and terms fixed for the translation.",
+      "help": "bible"
+    },
+    "bible.meta": {
+      "text": "{work_id} · v{version} · {count} entités",
+      "context": "Technical summary next to the heading of the vocabulary page: identifier, version and number of entities.",
+      "help": "bible"
+    },
+    "bible.back_to_work": {
+      "text": "← Fiche œuvre",
+      "context": "Link next to the heading of the vocabulary page, going back to the page of the work.",
+      "help": "bible"
+    },
+    "bible.intro": {
+      "text": "Cette page fixe la façon de traduire chaque nom et chaque terme de l'œuvre. C'est ce tableau qui évite qu'un personnage change de nom d'un chapitre à l'autre. Chaque correction est conservée dans l'historique : rien n'est jamais écrasé.",
+      "context": "Explanatory note at the top of the vocabulary page telling the user what the page is for.",
+      "help": "bible"
+    },
+    "bible.loading": {
+      "text": "Chargement…",
+      "context": "Message shown on the vocabulary page while the glossary is being fetched.",
+      "help": null
+    },
+    "bible.error.prepass_hint": {
+      "text": "La pré-passe doit avoir été lancée pour que le vocabulaire existe.",
+      "context": "Advice displayed with the error message of the vocabulary page when no glossary could be loaded.",
+      "help": "bible"
+    },
+    "bible.error.not_found": {
+      "text": "Vocabulaire introuvable.",
+      "context": "Error message of the vocabulary page when the glossary of the work could not be loaded.",
+      "help": "bible"
+    },
+    "bible.error.check_field": {
+      "text": "Vérifiez le champ concerné puis réessayez.",
+      "context": "Advice displayed with the error message of the entity editor of the vocabulary page.",
+      "help": "bible.entity"
+    },
+    "bible.error.generic": {
+      "text": "erreur",
+      "context": "Fallback message of the vocabulary page when the request failed without a readable error message.",
+      "help": null
+    },
+    "bible.tab.entities": {
+      "text": "Entités",
+      "context": "First tab of the vocabulary page, listing the entities of the work.",
+      "help": "bible.entity"
+    },
+    "bible.tab.address": {
+      "text": "Tutoiement / vouvoiement",
+      "context": "Second tab of the vocabulary page, showing how characters address each other.",
+      "help": "bible.address"
+    },
+    "bible.tab.relations": {
+      "text": "Relations",
+      "context": "Third tab of the vocabulary page, showing the links between entities.",
+      "help": "bible.relations"
+    },
+    "bible.tab.style": {
+      "text": "Guide de style",
+      "context": "Fourth tab of the vocabulary page, showing the writing instructions of the translation.",
+      "help": "bible.style"
+    },
+    "bible.filter.type": {
+      "text": "Type :",
+      "context": "Label of the entity type filter dropdown of the vocabulary page.",
+      "help": "bible.entity"
+    },
+    "bible.filter.all": {
+      "text": "tous",
+      "context": "Option of the entity type filter dropdown meaning that every type is shown.",
+      "help": "bible.entity"
+    },
+    "bible.col.entity": {
+      "text": "Entité",
+      "context": "Column header of the entity table of the vocabulary page, for the canonical form.",
+      "help": "bible.entity"
+    },
+    "bible.col.type": {
+      "text": "Type",
+      "context": "Column header of the entity table of the vocabulary page, for the type of the entity.",
+      "help": "bible.entity"
+    },
+    "bible.col.frequency": {
+      "text": "Fréq.",
+      "context": "Column header of the entity table of the vocabulary page, for the number of occurrences in the text.",
+      "help": "bible.entity"
+    },
+    "bible.col.first_appearance": {
+      "text": "1re app.",
+      "context": "Column header of the entity table of the vocabulary page, for the chapter of the first occurrence.",
+      "help": "bible.entity"
+    },
+    "bible.col.decision": {
+      "text": "Décision",
+      "context": "Column header of the entity table of the vocabulary page, for the translation decision taken.",
+      "help": "bible.entity"
+    },
+    "bible.empty.type": {
+      "text": "Aucune entité de ce type.",
+      "context": "Empty state of the entity table of the vocabulary page when the filter matches nothing.",
+      "help": "bible.entity"
+    },
+    "bible.empty.select": {
+      "text": "Sélectionnez une entité dans la liste pour voir et corriger sa traduction.",
+      "context": "Empty state of the entity editor of the vocabulary page, shown until an entity is selected in the list.",
+      "help": "bible.entity"
+    },
+    "bible.entity.no_decision": {
+      "text": "sans décision",
+      "context": "Mention shown in the entity editor header when the entity has no translation decision yet.",
+      "help": "bible.decision"
+    },
+    "bible.entity.aliases": {
+      "text": "alias : {aliases}",
+      "context": "Line under the entity editor header listing the other spellings of the name.",
+      "help": "bible.alias"
+    },
+    "bible.entity.facts": {
+      "text": "faits : {count}",
+      "context": "Line under the entity editor header giving the number of facts known about the entity.",
+      "help": "bible.facts"
+    },
+    "bible.entity.target_form.label": {
+      "text": "Forme cible",
+      "context": "Label of the target form field of the entity editor, the exact form to use in the translation.",
+      "help": "bible.targetForm"
+    },
+    "bible.entity.target_form.hint": {
+      "text": "La forme exacte à utiliser dans la traduction (ex. « Zhang Wei », « le Zhang »). C'est le champ le plus important : c'est lui qui sera repris partout dans le livre.",
+      "context": "Hint shown under the target form field of the entity editor.",
+      "help": "bible.targetForm"
+    },
+    "bible.entity.strategy.label": {
+      "text": "Stratégie",
+      "context": "Label of the strategy field of the entity editor, the rule applied to the name.",
+      "help": "bible.strategy"
+    },
+    "bible.entity.strategy.hint": {
+      "text": "La règle appliquée : garder le nom d'origine, le translittérer, le traduire… Une note que la machine et les relecteurs suivront.",
+      "context": "Hint shown under the strategy field of the entity editor.",
+      "help": "bible.strategy"
+    },
+    "bible.entity.justification.label": {
+      "text": "Justification",
+      "context": "Label of the justification field of the entity editor, explaining why the form was chosen.",
+      "help": "bible.justification"
+    },
+    "bible.entity.justification.hint": {
+      "text": "Pourquoi cette forme a-t-elle été retenue ? Conservée et affichée lors des relectures ultérieures.",
+      "context": "Hint shown under the justification field of the entity editor.",
+      "help": "bible.justification"
+    },
+    "bible.entity.from_chapter.label": {
+      "text": "De (chapitre)",
+      "context": "Label of the first validity bound field of the entity editor, the first chapter where the form applies.",
+      "help": "bible.bounds"
+    },
+    "bible.entity.from_chapter.hint": {
+      "text": "Premier chapitre concerné. Vide = dès le début.",
+      "context": "Hint shown under the first validity bound field of the entity editor.",
+      "help": "bible.bounds"
+    },
+    "bible.entity.to_chapter.label": {
+      "text": "À (chapitre)",
+      "context": "Label of the second validity bound field of the entity editor, the last chapter where the form applies.",
+      "help": "bible.bounds"
+    },
+    "bible.entity.to_chapter.hint": {
+      "text": "Dernier chapitre concerné. Vide = jusqu'à la fin.",
+      "context": "Hint shown under the second validity bound field of the entity editor.",
+      "help": "bible.bounds"
+    },
+    "bible.entity.reason.label": {
+      "text": "Raison de la modification",
+      "context": "Label of the reason field of the entity editor, explaining the change made.",
+      "help": "bible.reason"
+    },
+    "bible.entity.reason.hint": {
+      "text": "Conservée dans le journal des actions avec votre nom et la date. Utile pour retrouver l'origine d'un changement plus tard.",
+      "context": "Hint shown under the reason field of the entity editor.",
+      "help": "bible.reason"
+    },
+    "bible.entity.impact_preview": {
+      "text": "Aperçu d'impact",
+      "context": "Button of the entity editor showing what the pending change would invalidate, without saving it.",
+      "help": "bible.impact"
+    },
+    "bible.entity.save_with_invalidate": {
+      "text": "Valider et invalider",
+      "context": "Button of the entity editor saving the decision and invalidating the dependent translations.",
+      "help": "bible.invalidate"
+    },
+    "bible.entity.save_without_invalidate": {
+      "text": "Valider sans invalider",
+      "context": "Button of the entity editor saving the decision while keeping the existing translations.",
+      "help": "bible.invalidate"
+    },
+    "bible.entity.invalidate_checkbox": {
+      "text": "invalider les traductions dépendantes",
+      "context": "Checkbox of the entity editor toggling the invalidation of the dependent translations when saving.",
+      "help": "bible.invalidate"
+    },
+    "bible.entity.impact": {
+      "text": "Impact : {chapters} chapitre(s), {segments} segment(s) passeront",
+      "context": "Beginning of the impact note of the entity editor, giving the number of chapters and segments affected by the change.",
+      "help": "bible.impact"
+    },
+    "bible.entity.impact_chapters": {
+      "text": "— chapitres {chapters}",
+      "context": "List of the chapters affected by the change, appended to the impact note of the entity editor.",
+      "help": "bible.impact"
+    },
+    "bible.synonyms.title": {
+      "text": "Assistant de variantes",
+      "context": "Heading of the variant assistant panel of the entity editor, which proposes alternative forms of the name.",
+      "help": "bible.synonyms"
+    },
+    "bible.synonyms.context.label": {
+      "text": "Extrait de contexte (facultatif)",
+      "context": "Label of the context excerpt field of the variant assistant panel.",
+      "help": "bible.synonyms"
+    },
+    "bible.synonyms.context.hint": {
+      "text": "Un passage où le terme apparaît : l'assistant en tient compte pour proposer des variantes plus adaptées.",
+      "context": "Hint shown under the context excerpt field of the variant assistant panel.",
+      "help": "bible.synonyms"
+    },
+    "bible.synonyms.context.placeholder": {
+      "text": "Extrait de contexte (facultatif)",
+      "context": "Placeholder inside the context excerpt textarea of the variant assistant panel.",
+      "help": "bible.synonyms"
+    },
+    "bible.synonyms.pending": {
+      "text": "Appel LLM…",
+      "context": "Busy state of the button asking the assistant to suggest variants of the name.",
+      "help": "bible.synonyms"
+    },
+    "bible.synonyms.button": {
+      "text": "Proposer des variantes",
+      "context": "Button asking the assistant to suggest variants of the name in the entity editor.",
+      "help": "bible.synonyms"
+    },
+    "bible.synonyms.use": {
+      "text": "Utiliser",
+      "context": "Button next to a suggested variant of the name, copying it into the target form field.",
+      "help": "bible.synonyms"
+    },
+    "bible.synonyms.empty": {
+      "text": "Aucune variante proposée.",
+      "context": "Empty state of the variant list of the entity editor when the assistant proposed nothing.",
+      "help": "bible.synonyms"
+    },
+    "bible.history.title": {
+      "text": "Historique des versions",
+      "context": "Heading of the version history panel of the entity editor, listing the past decisions.",
+      "help": "bible.history"
+    },
+    "bible.history.empty": {
+      "text": "Aucune décision pour cette entité.",
+      "context": "Empty state of the version history panel of the entity editor when the entity has no past decision.",
+      "help": "bible.history"
+    },
+    "bible.history.diffs_title": {
+      "text": "Différences entre versions",
+      "context": "Heading of the list of differences between two versions of a decision in the entity editor.",
+      "help": "bible.history"
+    },
+    "bible.history.diff_item": {
+      "text": "v{from_version} → v{to_version} : {changes}",
+      "context": "One line of the differences list of the entity editor, comparing two versions of the decision.",
+      "help": "bible.history"
+    },
+    "bible.history.diff_field": {
+      "text": "{field} : « {from} » → « {to} »",
+      "context": "One changed field inside a difference line of the entity editor, with its old and new value.",
+      "help": "bible.history"
+    },
+    "bible.impact.saved": {
+      "text": "v{version} enregistrée · {segments} segment(s) invalide(s) sur {chapters} chapitre(s) — ils seront repris au prochain lancement de la traduction.",
+      "context": "Note shown after a change was saved in the vocabulary page, telling what was invalidated.",
+      "help": "bible.invalidate"
+    },
+    "bible.alias.title": {
+      "text": "Alias (les autres graphies du nom)",
+      "context": "Heading of the alias panel of the entity editor, listing the other spellings of the name.",
+      "help": "bible.alias"
+    },
+    "bible.alias.intro": {
+      "text": "Les variantes trouvées dans le texte pour le même personnage ou lieu. L'application s'en sert pour le reconnaître partout, même si le texte l'écrit autrement.",
+      "context": "Explanatory paragraph of the alias panel of the entity editor.",
+      "help": "bible.alias"
+    },
+    "bible.alias.col.form": {
+      "text": "Forme",
+      "context": "Column header of the alias table of the entity editor, for the spelling of the alias.",
+      "help": "bible.alias"
+    },
+    "bible.alias.col.from": {
+      "text": "De",
+      "context": "Column header of the alias table of the entity editor, for the first chapter of the alias.",
+      "help": "bible.alias"
+    },
+    "bible.alias.col.to": {
+      "text": "À",
+      "context": "Column header of the alias table of the entity editor, for the last chapter of the alias.",
+      "help": "bible.alias"
+    },
+    "bible.alias.col.frequency": {
+      "text": "Fréq.",
+      "context": "Column header of the alias table of the entity editor, for the number of occurrences of the alias.",
+      "help": "bible.alias"
+    },
+    "bible.alias.col.version": {
+      "text": "Version",
+      "context": "Column header of the alias table of the entity editor, for the version and the author of the alias.",
+      "help": "bible.alias"
+    },
+    "bible.alias.bounds": {
+      "text": "Bornes…",
+      "context": "Button of the alias table opening the edition of the chapter bounds of the alias.",
+      "help": "bible.bounds"
+    },
+    "bible.alias.empty": {
+      "text": "Aucun alias.",
+      "context": "Empty state of the alias table of the entity editor when the entity has no alias.",
+      "help": "bible.alias"
+    },
+    "bible.alias.form.label": {
+      "text": "Nouvelle forme",
+      "context": "Label of the field used to add an alias in the alias panel of the entity editor.",
+      "help": "bible.alias"
+    },
+    "bible.alias.form.hint": {
+      "text": "Une graphie supplémentaire du même nom.",
+      "context": "Hint shown under the new alias field of the alias panel of the entity editor.",
+      "help": "bible.alias"
+    },
+    "bible.alias.from.label": {
+      "text": "De",
+      "context": "Label of the field giving the first chapter of an alias in the alias panel of the entity editor.",
+      "help": "bible.bounds"
+    },
+    "bible.alias.from.hint": {
+      "text": "Premier chapitre où cette graphie apparaît (vide = dès le début).",
+      "context": "Hint shown under the first chapter field of the alias panel of the entity editor.",
+      "help": "bible.bounds"
+    },
+    "bible.alias.to.label": {
+      "text": "À",
+      "context": "Label of the field giving the last chapter of an alias in the alias panel of the entity editor.",
+      "help": "bible.bounds"
+    },
+    "bible.alias.to.hint": {
+      "text": "Dernier chapitre où cette graphie apparaît (vide = jusqu'à la fin).",
+      "context": "Hint shown under the last chapter field of the alias panel of the entity editor.",
+      "help": "bible.bounds"
+    },
+    "bible.alias.add": {
+      "text": "Ajouter",
+      "context": "Button adding the alias written in the form of the alias panel of the entity editor.",
+      "help": "bible.alias"
+    },
+    "bible.facts.title": {
+      "text": "Faits sur le personnage",
+      "context": "Heading of the facts panel of the entity editor, listing what is known about the character.",
+      "help": "bible.facts"
+    },
+    "bible.facts.intro": {
+      "text": "Ce que le lecteur ne sait qu'à partir d'un certain chapitre. L'application ne montre au traducteur que les faits déjà révélés dans le texte.",
+      "context": "Explanatory paragraph of the facts panel of the entity editor.",
+      "help": "bible.facts"
+    },
+    "bible.facts.revealed_at": {
+      "text": "Révélé au chapitre",
+      "context": "Label of the chapter field of the fact edition form in the facts panel of the entity editor.",
+      "help": "bible.facts"
+    },
+    "bible.facts.meta": {
+      "text": "chapitre {chapter} · v{version} · {author}",
+      "context": "Technical line under a fact in the facts panel of the entity editor, giving its chapter, version and author.",
+      "help": "bible.facts"
+    },
+    "bible.facts.edit": {
+      "text": "Modifier",
+      "context": "Button opening the edition of a fact in the facts panel of the entity editor.",
+      "help": "bible.facts"
+    },
+    "bible.facts.empty": {
+      "text": "Aucun fait.",
+      "context": "Empty state of the facts list of the entity editor when the entity has no fact.",
+      "help": "bible.facts"
+    },
+    "bible.facts.placeholder": {
+      "text": "Nouveau fait (révélé au chapitre ci-dessous)",
+      "context": "Placeholder inside the textarea used to write a new fact in the facts panel of the entity editor.",
+      "help": "bible.facts"
+    },
+    "bible.facts.chapter.label": {
+      "text": "Chapitre",
+      "context": "Label of the chapter field of the new fact form in the facts panel of the entity editor.",
+      "help": "bible.facts"
+    },
+    "bible.facts.chapter.hint": {
+      "text": "Le chapitre où le lecteur découvre ce fait.",
+      "context": "Hint shown under the chapter field of the new fact form in the facts panel of the entity editor.",
+      "help": "bible.facts"
+    },
+    "bible.facts.add": {
+      "text": "Ajouter le fait",
+      "context": "Button adding the fact written in the form of the facts panel of the entity editor.",
+      "help": "bible.facts"
+    },
+    "bible.address.intro": {
+      "text": "Pour chaque couple de personnages, la façon dont ils s'adressent la parole : « tu » ou « vous ». On peut fixer des règles différentes selon les chapitres (par exemple avant et après une dispute). Une édition ajoute une nouvelle version qui prévaut sur la plage chevauchante.",
+      "context": "Explanatory paragraph at the top of the address matrix tab of the vocabulary page.",
+      "help": "bible.address"
+    },
+    "bible.address.col.from": {
+      "text": "De",
+      "context": "Column header of the address matrix table, for the character who speaks first.",
+      "help": "bible.address"
+    },
+    "bible.address.col.to": {
+      "text": "À",
+      "context": "Column header of the address matrix table, for the character who is addressed.",
+      "help": "bible.address"
+    },
+    "bible.address.col.form": {
+      "text": "Forme",
+      "context": "Column header of the address matrix table, for the form of address used.",
+      "help": "bible.address"
+    },
+    "bible.address.col.range": {
+      "text": "Plage",
+      "context": "Column header of the address matrix table, for the chapters the rule applies to.",
+      "help": "bible.address"
+    },
+    "bible.address.col.version": {
+      "text": "Version",
+      "context": "Column header of the address matrix table, for the version and the author of the rule.",
+      "help": "bible.address"
+    },
+    "bible.address.range": {
+      "text": "{from} → {to}",
+      "context": "Range of chapters of an address rule, shown between its two bounds.",
+      "help": "bible.address"
+    },
+    "bible.address.range_start": {
+      "text": "début",
+      "context": "Lower bound of the chapter range of an address rule, when it has no starting chapter.",
+      "help": "bible.address"
+    },
+    "bible.address.range_end": {
+      "text": "fin",
+      "context": "Upper bound of the chapter range of an address rule, when it has no ending chapter.",
+      "help": "bible.address"
+    },
+    "bible.address.empty": {
+      "text": "Aucune règle d'appel.",
+      "context": "Empty state of the address matrix table when the work has no address rule.",
+      "help": "bible.address"
+    },
+    "bible.address.from": {
+      "text": "De",
+      "context": "Label of the first entity selector of the new address rule form.",
+      "help": "bible.address"
+    },
+    "bible.address.to": {
+      "text": "À",
+      "context": "Label of the second entity selector of the new address rule form.",
+      "help": "bible.address"
+    },
+    "bible.address.form": {
+      "text": "Forme",
+      "context": "Label of the form of address selector of the new address rule form.",
+      "help": "bible.address"
+    },
+    "bible.address.add": {
+      "text": "Ajouter la règle",
+      "context": "Button adding the address rule written in the new address rule form.",
+      "help": "bible.address"
+    },
+    "bible.relations.intro": {
+      "text": "Les liens entre entités (« père de », « antagoniste de », « membre de »), avec les passages du texte qui les prouvent. Un nouveau libellé coexiste avec les précédents (évolution datée) ; l'édition révise les preuves.",
+      "context": "Explanatory paragraph at the top of the relations tab of the vocabulary page.",
+      "help": "bible.relations"
+    },
+    "bible.relations.from_chapter": {
+      "text": "(dès le chapitre {chapter})",
+      "context": "Mention appended to a relation of the relations tab, giving the chapter where the relation starts.",
+      "help": "bible.relations"
+    },
+    "bible.relations.evidence": {
+      "text": "ch. {chapter} — « {quote} »",
+      "context": "One piece of evidence of a relation, with the chapter it comes from and the quoted text.",
+      "help": "bible.relations"
+    },
+    "bible.relations.evidence_button": {
+      "text": "Preuves…",
+      "context": "Button opening the edition of the evidence of a relation in the relations tab.",
+      "help": "bible.relations"
+    },
+    "bible.relations.evidence_placeholder": {
+      "text": "une preuve par ligne : chapitre | citation",
+      "context": "Placeholder inside the textarea used to write the evidence of a relation.",
+      "help": "bible.relations"
+    },
+    "bible.relations.evidence_help": {
+      "text": "Une preuve par ligne, au format « numéro du chapitre | citation du texte ». Ces citations justifient la relation.",
+      "context": "Help text shown under the evidence textarea of a relation being edited.",
+      "help": "bible.relations"
+    },
+    "bible.relations.from_label": {
+      "text": "Dès le chapitre",
+      "context": "Label of the chapter field of the relation edition form in the relations tab.",
+      "help": "bible.relations"
+    },
+    "bible.relations.empty": {
+      "text": "Aucune relation.",
+      "context": "Empty state of the relation list of the relations tab when the work has no relation.",
+      "help": "bible.relations"
+    },
+    "bible.relations.subject": {
+      "text": "Sujet",
+      "context": "Label of the first entity selector of the new relation form.",
+      "help": "bible.relations"
+    },
+    "bible.relations.object": {
+      "text": "Objet",
+      "context": "Label of the second entity selector of the new relation form.",
+      "help": "bible.relations"
+    },
+    "bible.relations.relation": {
+      "text": "Libellé",
+      "context": "Label of the field giving the wording of a relation in the new relation form.",
+      "help": "bible.relations"
+    },
+    "bible.relations.from": {
+      "text": "Dès",
+      "context": "Label of the chapter field of the new relation form.",
+      "help": "bible.relations"
+    },
+    "bible.relations.add": {
+      "text": "Ajouter",
+      "context": "Button adding the relation written in the new relation form.",
+      "help": "bible.relations"
+    },
+    "bible.style.intro": {
+      "text": "Les consignes de rédaction de la traduction : ton, registre, temps verbaux, traitement des dialogues, de la poésie, des mots difficiles. Elles sont transmises au traducteur et servent au correcteur pour noter le style. Version {version}.",
+      "context": "Explanatory paragraph at the top of the style guide tab of the vocabulary page, giving the version of the guide.",
+      "help": "bible.style"
+    },
+    "bible.style.save": {
+      "text": "Enregistrer (nouvelle version)",
+      "context": "Button saving the style guide of the work as a new version in the style guide tab.",
+      "help": "bible.history"
+    },
+    "bible.style.invalid_json": {
+      "text": "JSON invalide",
+      "context": "Error message of the style guide tab when the edited style guide is not valid JSON.",
+      "help": "bible.style"
+    },
+    "bible.action.ok": {
+      "text": "OK",
+      "context": "Button validating an edition in the vocabulary page (alias bounds, fact, relation evidence).",
+      "help": null
+    },
+    "bible.action.cancel": {
+      "text": "Annuler",
+      "context": "Button abandoning an edition in the vocabulary page (alias bounds, fact, relation evidence).",
+      "help": null
+    },
+    "review.title": {
+      "text": "Relecture",
+      "context": "Heading of the review screen, where each translated paragraph is checked side by side with the source text.",
+      "help": "review"
+    },
+    "review.intro": {
+      "text": "Chaque paragraphe du texte original est affiché à côté de sa traduction, avec les contrôles automatiques. Corrigez à la main ce qui doit l'être : votre version est conservée à côté des précédentes, et l'ancienne n'est jamais perdue.",
+      "context": "Explanatory note at the top of the review screen, telling the reader how the side-by-side table works and what happens to a manual correction.",
+      "help": "review"
+    },
+    "review.chapter_label": {
+      "text": "Chapitre :",
+      "context": "Label of the chapter selector, next to the heading of the review screen.",
+      "help": "term.chapter"
+    },
+    "review.chapter_option": {
+      "text": "{index} · {status} · {paragraphs} paragraphes",
+      "context": "Entry of the chapter selector on the review screen: chapter number, chapter status and number of paragraphs.",
+      "help": "term.chapter"
+    },
+    "review.back_to_work": {
+      "text": "← Fiche œuvre",
+      "context": "Link next to the heading of the review screen, going back to the page of the work.",
+      "help": null
+    },
+    "review.empty": {
+      "text": "Aucun paragraphe dans ce chapitre.",
+      "context": "Message shown in the table of the review screen when the selected chapter contains no paragraph.",
+      "help": "review"
+    },
+    "review.char_count": {
+      "text": "{count} caractères",
+      "context": "Size of the original paragraph, displayed under its text in the source column of the review table.",
+      "help": "term.segment"
+    },
+    "review.translation.not_translated": {
+      "text": "non traduit",
+      "context": "Placeholder shown in the translation column of the review table when a paragraph has no translation yet.",
+      "help": "review.translation"
+    },
+    "review.translation.version": {
+      "text": "version {version}",
+      "context": "Line under a translation in the review table: number of the translation attempt the text comes from.",
+      "help": "review.attempt"
+    },
+    "review.status.accepted": {
+      "text": "retenu",
+      "context": "Status of a translation kept as good in the review table.",
+      "help": "review.accept"
+    },
+    "review.status.flagged": {
+      "text": "signalé",
+      "context": "Status of a translation marked as doubtful in the review table.",
+      "help": "review.flag"
+    },
+    "review.qa.score": {
+      "text": "note {score}",
+      "context": "Score of an automatic check on a paragraph, shown in the QA column of the review table.",
+      "help": "review.qa"
+    },
+    "review.edit.reason_placeholder": {
+      "text": "raison (journal d'audit)",
+      "context": "Placeholder of the reason field of the manual correction form, explaining that the reason is kept in the audit log.",
+      "help": "review.edit"
+    },
+    "review.edit.version_note": {
+      "text": "Votre version est conservée comme une nouvelle tentative ; les versions précédentes restent consultables.",
+      "context": "Hint shown under the manual correction form of a paragraph, explaining that saving creates a new version without losing the older ones.",
+      "help": "review.edit"
+    },
+    "review.edit.save_button": {
+      "text": "Enregistrer (version {version})",
+      "context": "Button that saves your manual correction of a paragraph, showing the number of the version it will create.",
+      "help": "review.edit"
+    },
+    "review.edit.cancel_button": {
+      "text": "Annuler",
+      "context": "Button that closes the manual correction form without saving anything.",
+      "help": null
+    },
+    "review.error": {
+      "text": "erreur",
+      "context": "Generic error message displayed when a request on the review screen fails for an unknown reason.",
+      "help": null
+    },
+    "audit.title": {
+      "text": "Audit de cohérence",
+      "context": "Heading of the audit screen, where the whole work is read again to report inconsistencies.",
+      "help": "audit"
+    },
+    "audit.intro": {
+      "text": "L'audit relit l'œuvre entière et signale les incohérences. Le meilleur moyen de les corriger est de passer par le vocabulaire de l'œuvre : la correction se répercutera partout, au lieu d'être faite paragraphe par paragraphe.",
+      "context": "Explanatory note at the top of the audit screen, explaining what the audit reports and how to fix the inconsistencies it finds.",
+      "help": "audit"
+    },
+    "audit.back_to_work": {
+      "text": "← Fiche œuvre",
+      "context": "Link next to the heading of the audit screen, going back to the page of the work.",
+      "help": null
+    },
+    "audit.findings.title": {
+      "text": "Signalements",
+      "context": "Heading of the table listing the inconsistencies reported by the audit on the audit screen.",
+      "help": "audit.findings"
+    },
+    "audit.findings.type_header": {
+      "text": "Type",
+      "context": "Column header of the findings table on the audit screen: kind of inconsistency reported.",
+      "help": "audit.findings"
+    },
+    "audit.findings.item_header": {
+      "text": "Élément concerné",
+      "context": "Column header of the findings table on the audit screen: glossary item the inconsistency is about.",
+      "help": "audit.findings"
+    },
+    "audit.findings.paragraph_header": {
+      "text": "Paragraphe",
+      "context": "Column header of the findings table on the audit screen: paragraph the inconsistency was found in.",
+      "help": "audit.findings"
+    },
+    "audit.findings.detail_header": {
+      "text": "Détail",
+      "context": "Column header of the findings table on the audit screen: description of the inconsistency.",
+      "help": "audit.findings"
+    },
+    "audit.findings.empty": {
+      "text": "Aucun signalement : l'œuvre est cohérente.",
+      "context": "Message shown in the findings table of the audit screen when the audit reports no inconsistency.",
+      "help": "audit.findings"
+    },
+    "audit.findings.fix_in_glossary": {
+      "text": "Corriger dans le vocabulaire",
+      "context": "Link next to the findings table on the audit screen, opening the glossary of the work to correct a term.",
+      "help": "bible"
+    },
+    "audit.invalidate.button": {
+      "text": "Invalider les traductions dépendantes",
+      "context": "Button above the findings table on the audit screen, marking the translations that no longer match the glossary to be done again.",
+      "help": "audit.invalidate"
+    },
+    "audit.invalidate.confirm_title": {
+      "text": "Invalider toutes les traductions dépendantes ?",
+      "context": "Title of the confirmation dialog asking whether the translations depending on the glossary should be invalidated.",
+      "help": "audit.invalidate"
+    },
+    "audit.invalidate.confirm_message": {
+      "text": "Les traductions qui ne sont plus conformes au vocabulaire sont marquées « à refaire » et seront reprises au prochain lancement de la traduction.",
+      "context": "Explanation shown in the invalidation confirmation dialog, telling what happens to the translations that no longer match the glossary.",
+      "help": "audit.invalidate"
+    },
+    "audit.invalidate.consequence_keep": {
+      "text": "aucun texte n'est supprimé : les traductions restent consultables",
+      "context": "First consequence listed in the invalidation confirmation dialog: nothing is lost, the translations remain readable.",
+      "help": "audit.invalidate"
+    },
+    "audit.invalidate.consequence_queue": {
+      "text": "les chapitres concernés repassent en file de re-traduction",
+      "context": "Second consequence listed in the invalidation confirmation dialog: the chapters concerned are queued for translation again.",
+      "help": "audit.invalidate"
+    },
+    "audit.invalidate.confirm_button": {
+      "text": "Invalider",
+      "context": "Button that confirms the invalidation of the dependent translations in the confirmation dialog.",
+      "help": "audit.invalidate"
+    },
+    "audit.invalidation_result": {
+      "text": "Invalidation : {chapters} chapitre(s), {segments} segment(s) marqués à refaire.",
+      "context": "Result message shown after the invalidation: number of chapters and number of paragraphs marked to be translated again.",
+      "help": "audit.invalidate"
+    },
+    "audit.costs.title": {
+      "text": "Dépense par étape",
+      "context": "Heading of the table showing what each stage of the pipeline cost in model calls.",
+      "help": "audit.costs"
+    },
+    "audit.costs.role_header": {
+      "text": "Rôle",
+      "context": "Column header of the cost table on the audit screen: role of the model that was called.",
+      "help": "audit.costs"
+    },
+    "audit.costs.calls_header": {
+      "text": "Appels",
+      "context": "Column header of the cost table on the audit screen: number of calls made for the role.",
+      "help": "audit.costs"
+    },
+    "audit.costs.input_header": {
+      "text": "Mots en entrée",
+      "context": "Column header of the cost table on the audit screen: number of words sent to the model.",
+      "help": "audit.costs"
+    },
+    "audit.costs.output_header": {
+      "text": "Mots en sortie",
+      "context": "Column header of the cost table on the audit screen: number of words received from the model.",
+      "help": "audit.costs"
+    },
+    "audit.costs.cost_header": {
+      "text": "Coût",
+      "context": "Column header of the cost table on the audit screen: money spent for the role.",
+      "help": "term.budget"
+    },
+    "audit.costs.total_row": {
+      "text": "Total",
+      "context": "First cell of the total line of the cost table, summing up the calls and the money spent.",
+      "help": "audit.costs"
+    },
+    "audit.config.title": {
+      "text": "Configuration du service de traduction",
+      "context": "Heading of the card describing the configuration of the translation service on the audit screen.",
+      "help": "audit.config"
+    },
+    "audit.config.endpoint": {
+      "text": "Endpoint : {endpoint}",
+      "context": "First item of the configuration summary: address of the translation API used by the service.",
+      "help": "audit.config"
+    },
+    "audit.config.prompts": {
+      "text": "consignes (prompts) {version}",
+      "context": "Second item of the configuration summary: version of the instructions sent to the models.",
+      "help": "audit.config"
+    },
+    "audit.config.timeout": {
+      "text": "délai maximal d'attente {seconds} s",
+      "context": "Third item of the configuration summary: maximum waiting time of a model call, in seconds.",
+      "help": "audit.config"
+    },
+    "audit.config.batch": {
+      "text": "traitement par lots {state}.",
+      "context": "Fourth item of the configuration summary: whether the requests are sent as batches.",
+      "help": "audit.config"
+    },
+    "audit.config.batch_on": {
+      "text": "oui",
+      "context": "Value of the batch processing item of the configuration summary when batches are enabled.",
+      "help": null
+    },
+    "audit.config.batch_off": {
+      "text": "non",
+      "context": "Value of the batch processing item of the configuration summary when batches are disabled.",
+      "help": null
+    },
+    "audit.config.note_start": {
+      "text": "La configuration se règle dans les fichiers du serveur (",
+      "context": "Beginning of the sentence telling where the configuration lives; the file names follow between brackets.",
+      "help": "audit.config"
+    },
+    "audit.config.note_end": {
+      "text": ") ; cette page permet de la vérifier, pas de la modifier.",
+      "context": "End of the sentence telling where the configuration lives, after the file names; this page only shows it.",
+      "help": "audit.config"
+    },
+    "audit.config.col_role": {
+      "text": "Rôle",
+      "context": "Column header of the model table on the audit screen: role the model is used for.",
+      "help": "audit.config"
+    },
+    "audit.config.col_model": {
+      "text": "Modèle",
+      "context": "Column header of the model table on the audit screen: name of the model used for the role.",
+      "help": "audit.config"
+    },
+    "audit.config.col_fallback": {
+      "text": "Repli",
+      "context": "Column header of the model table on the audit screen: model used when the main one fails.",
+      "help": "audit.config"
+    },
+    "audit.config.col_spec": {
+      "text": "Spec effectif",
+      "context": "Column header of the model table on the audit screen: parameters actually applied to the model.",
+      "help": "audit.config"
+    },
+    "audit.config.col_test": {
+      "text": "Test",
+      "context": "Column header of the model table on the audit screen: column holding the button that tests a role.",
+      "help": "audit.config"
+    },
+    "audit.config.test_button": {
+      "text": "Tester",
+      "context": "Button that sends a test request to the model of a role to check that it answers.",
+      "help": "audit.config"
+    },
+    "audit.config.test_result": {
+      "text": "ok · {model} · {latency} ms · {cost} $",
+      "context": "Result of a successful test of a role: model that answered, response time and cost of the call.",
+      "help": "audit.config"
+    },
+    "audit.error": {
+      "text": "erreur",
+      "context": "Generic error message displayed when a request on the audit screen fails for an unknown reason.",
+      "help": null
+    },
+    "eval.title": {
+      "text": "Évaluation",
+      "context": "Heading of the evaluation screen, where the benchmark sample and the judge calibration are run.",
+      "help": "eval.bench"
+    },
+    "eval.subtitle": {
+      "text": "Banc d'essai (échantillon stratifié, sondes de contamination, extrapolation) et calibration du juge sur jeu annoté (accord humain/machine, seuil suggéré).",
+      "context": "Subtitle under the heading of the evaluation screen, summarising what the screen offers: benchmark, contamination probes and judge calibration.",
+      "help": "eval.bench"
+    },
+    "eval.error": {
+      "text": "erreur",
+      "context": "Fallback error message shown on the evaluation screen when a failure has no clearer message from the API.",
+      "help": null
+    },
+    "eval.intro": {
+      "text": "Cette page sert à mesurer avant de se lancer : le banc d'essai traduit un échantillon et en déduit le coût et la durée de l'œuvre entière ; la calibration vérifie que le correcteur automatique est d'accord avec un jugement humain.",
+      "context": "Explanatory note at the top of the evaluation screen, explaining that the benchmark measures cost and duration before committing and that the calibration compares the checker with a human judgement.",
+      "help": "eval.bench"
+    },
+    "eval.bench.title": {
+      "text": "Banc d'essai",
+      "context": "Heading of the benchmark card on the evaluation screen, where a sample of chapters is translated to estimate the full cost.",
+      "help": "stage.bench"
+    },
+    "eval.sample.label": {
+      "text": "Chapitres testés",
+      "context": "Label of the input that sets how many chapters the benchmark translates; shown in the benchmark card on the evaluation screen.",
+      "help": "eval.sample"
+    },
+    "eval.sample.hint": {
+      "text": "Combien de chapitres sont traduits pendant l'essai. Une dizaine donne déjà un ordre de grandeur ; plus c'est élevé, plus l'estimation est fiable (et plus l'essai coûte cher).",
+      "context": "Hint sentence under the chapter-count input of the benchmark card, explaining how the sample size affects reliability and cost.",
+      "help": "eval.sample"
+    },
+    "eval.probe.label": {
+      "text": "Sondes de contamination",
+      "context": "Label of the input that sets how many contamination probes the benchmark runs; shown in the benchmark card on the evaluation screen.",
+      "help": "eval.probe"
+    },
+    "eval.probe.hint": {
+      "text": "Test de « triche » : on vérifie si le modèle connaissait déjà l'œuvre (certains livres figurent dans ses données d'entraînement). Un test de plus = une mesure plus fiable.",
+      "context": "Hint sentence under the contamination-probe input of the benchmark card, explaining the cheating test and why more probes give a more reliable measure.",
+      "help": "eval.probe"
+    },
+    "eval.witness.label": {
+      "text": "Œuvre peu diffusée (témoin)",
+      "context": "Label of the checkbox that marks the work as little known (witness) in the benchmark card on the evaluation screen.",
+      "help": "eval.witness"
+    },
+    "eval.bench.running": {
+      "text": "Banc en cours…",
+      "context": "Label of the start button while a benchmark is already running, in the benchmark card on the evaluation screen.",
+      "help": "stage.bench"
+    },
+    "eval.bench.start": {
+      "text": "Lancer le banc",
+      "context": "Label of the button that starts the benchmark, in the benchmark card on the evaluation screen.",
+      "help": "stage.bench"
+    },
+    "eval.bench.empty": {
+      "text": "Aucun banc d'essai terminé pour l'instant.",
+      "context": "Empty-state text shown in the benchmark card when no benchmark has finished yet.",
+      "help": "eval.bench"
+    },
+    "eval.result.chapters": {
+      "text": "chapitres : {tested}/{total}",
+      "context": "Result line of the benchmark card: how many chapters were tested out of the total; {tested} and {total} are numbers.",
+      "help": "eval.bench"
+    },
+    "eval.result.segments": {
+      "text": "paragraphes : {segments}",
+      "context": "Result line of the benchmark card: how many paragraphs were translated during the benchmark; {segments} is a number.",
+      "help": "eval.bench"
+    },
+    "eval.result.accepted": {
+      "text": "retenus : {accepted}",
+      "context": "Result line of the benchmark card: how many segments were accepted without a flag; {accepted} is a number.",
+      "help": "eval.bench"
+    },
+    "eval.result.flagged": {
+      "text": "à revoir : {flagged}",
+      "context": "Result line of the benchmark card: how many segments were flagged for review; {flagged} is a number.",
+      "help": "eval.bench"
+    },
+    "eval.result.repairs": {
+      "text": "réparations : {repairs}",
+      "context": "Result line of the benchmark card: how many targeted repairs the QA loop made; {repairs} is a number.",
+      "help": "eval.bench"
+    },
+    "eval.result.llm_calls": {
+      "text": "appels au modèle : {calls}",
+      "context": "Result line of the benchmark card: how many calls were made to the language model; {calls} is a number.",
+      "help": "eval.bench"
+    },
+    "eval.result.words": {
+      "text": "mots traités : {input}/{output}",
+      "context": "Result line of the benchmark card: input and output words processed, shown as {input}/{output}.",
+      "help": "eval.bench"
+    },
+    "eval.result.cost": {
+      "text": "coût : {cost} $",
+      "context": "Result line of the benchmark card: what the benchmark actually cost in dollars; {cost} is the amount.",
+      "help": "eval.bench"
+    },
+    "eval.extrapolation": {
+      "text": "Extrapolation pour les {total} chapitres : {cost} $ · {minutes} min · {calls} appels au modèle.",
+      "context": "Summary line under the benchmark results, extrapolating cost, duration and number of model calls for the whole work; {total} is the chapter count, {cost} the estimated dollars, {minutes} the estimated minutes and {calls} the estimated model calls.",
+      "help": "eval.bench"
+    },
+    "eval.contamination.title": {
+      "text": "Contamination (le modèle connaissait-il déjà l'œuvre ?)",
+      "context": "Heading of the contamination block inside the benchmark results, showing whether the model already knew the work.",
+      "help": "eval.contamination"
+    },
+    "eval.contamination.witness_badge": {
+      "text": "témoin",
+      "context": "Small badge shown next to the contamination heading when the work is marked as a witness (little known).",
+      "help": "eval.witness"
+    },
+    "eval.contamination.stats": {
+      "text": "{probed} sondes · chute de qualité {drop} · reconstruction {reconstruction} %",
+      "context": "Statistics line of the contamination block: number of probes, quality drop after substitution and reconstruction score; {probed}, {drop} and {reconstruction} are the measured values.",
+      "help": "eval.contamination"
+    },
+    "eval.contamination.reconstructed_names": {
+      "text": "noms reconstruits : {names}",
+      "context": "Line of the contamination block listing the character names the model managed to reconstruct from memory; {names} is the comma-separated list.",
+      "help": "eval.contamination"
+    },
+    "eval.job_ref": {
+      "text": "tâche #{id}",
+      "context": "Small caption under the benchmark results giving the job number that produced them; {id} is the job identifier.",
+      "help": "job"
+    },
+    "eval.calibration.title": {
+      "text": "Calibration du correcteur",
+      "context": "Heading of the calibration card on the evaluation screen, where the automatic checker is compared with human judgements.",
+      "help": "eval.calibration"
+    },
+    "eval.calibration.intro": {
+      "text": "On compare les verdicts du correcteur automatique à des jugements humains sur un même échantillon, pour vérifier qu'ils sont d'accord. L'outil calcule le seuil de note à partir duquel un paragraphe doit être signalé.",
+      "context": "Explanatory paragraph of the calibration card, describing how the checker's verdicts are compared with human judgements to compute a flagging threshold.",
+      "help": "eval.calibration"
+    },
+    "eval.calibration.format_start": {
+      "text": "Format attendu : un JSONL, c'est-à-dire un paragraphe par ligne, chaque ligne étant un objet JSON avec les champs ",
+      "context": "First part of the format description of the calibration card, before the list of JSON field names; explains the expected JSONL input.",
+      "help": "eval.calibration"
+    },
+    "eval.calibration.format_mid": {
+      "text": " (verdict humain), ",
+      "context": "Middle part of the format description of the calibration card, between the 'human' and 'issues' field names; comments on the human verdict field.",
+      "help": "eval.calibration"
+    },
+    "eval.calibration.format_last": {
+      "text": " et ",
+      "context": "Connector between the last two JSON field names in the format description of the calibration card.",
+      "help": "eval.calibration"
+    },
+    "eval.calibration.format_end": {
+      "text": " (au moins 30 lignes). Aucun appel au modèle n'est fait : la règle existante est rejouée, et le recalibrage reste une décision humaine.",
+      "context": "Last part of the format description of the calibration card, after the 'checks' field name; gives the minimum line count and states that no model call is made.",
+      "help": "eval.calibration"
+    },
+    "eval.calibration.running": {
+      "text": "Calcul…",
+      "context": "Label of the calibrate button while the calibration is computing, in the calibration card on the evaluation screen.",
+      "help": "eval.calibration"
+    },
+    "eval.calibration.button": {
+      "text": "Calibrer",
+      "context": "Label of the button that runs the calibration from the pasted annotations, in the calibration card on the evaluation screen.",
+      "help": "eval.calibration"
+    },
+    "eval.calibration.threshold_label": {
+      "text": "Seuil de signalement suggéré :",
+      "context": "Label shown before the suggested flagging threshold value in the calibration results; the value itself is displayed in bold.",
+      "help": "eval.calibration"
+    },
+    "eval.calibration.threshold_details": {
+      "text": "(seuil en usage : {operational}) · concordance {accuracy} · accord (kappa) {kappa}",
+      "context": "Details line of the calibration results: current threshold, concordance and kappa agreement; {operational}, {accuracy} and {kappa} are the measured values.",
+      "help": "eval.kappa"
+    },
+    "eval.calibration.kappa_undefined": {
+      "text": "indéfini",
+      "context": "Value shown in the calibration results when the kappa agreement cannot be computed.",
+      "help": "eval.kappa"
+    },
+    "export.back_to_work": {
+      "text": "← Fiche œuvre",
+      "context": "Link next to the heading of the export screen, going back to the page of the work.",
+      "help": null
+    },
+    "export.error": {
+      "text": "erreur",
+      "context": "Fallback error message shown on the export screen when a failure has no clearer message from the API.",
+      "help": null
+    },
+    "export.started": {
+      "text": "Export lancé : le livre et le fichier bilingue sont en préparation.",
+      "context": "Confirmation message shown after the export has been launched on the export screen.",
+      "help": "stage.export"
+    },
+    "export.intro": {
+      "text": "L'export reconstruit le livre final à partir des traductions validées. Cette opération est sans risque : elle ne modifie rien au projet et peut être relancée autant de fois que nécessaire.",
+      "context": "Explanatory note at the top of the export screen, explaining that the export rebuilds the book from validated translations and can be run safely as often as needed.",
+      "help": "stage.export"
+    },
+    "export.description": {
+      "text": "Produit le livre EPUB (lisible sur une liseuse) et le fichier bilingue JSONL (chaque paragraphe original à côté de sa traduction).",
+      "context": "Description inside the export card, listing the two files the export produces: the EPUB book and the bilingual JSONL file.",
+      "help": "stage.export"
+    },
+    "export.btn.starting": {
+      "text": "Lancement…",
+      "context": "Label of the export button while the export job is being launched, on the export screen.",
+      "help": "stage.export"
+    },
+    "export.btn.start": {
+      "text": "Lancer l'export",
+      "context": "Label of the button that launches the export of the work, on the export screen.",
+      "help": "stage.export"
+    },
+    "export.glossary.label": {
+      "text": "Ajouter le glossaire en annexe",
+      "context": "Label of the checkbox that adds the glossary as an appendix of the exported book, on the export screen.",
+      "help": "export.glossary"
+    },
+    "export.output_dir.label": {
+      "text": "Répertoire de sortie",
+      "context": "Label of the input that sets where the exported files are written, on the export screen.",
+      "help": "export.outputDir"
+    },
+    "export.output_dir.hint": {
+      "text": "Dossier de destination dans l'espace de stockage de l'application. Laissez vide pour le dossier par défaut (« export »).",
+      "context": "Hint sentence under the output directory input, explaining the destination folder and its default value.",
+      "help": "export.outputDir"
+    },
+    "export.job_ref": {
+      "text": "Tâche #{id} · {status}",
+      "context": "Caption of the last export block showing the job number and its status; {id} is the job identifier and {status} its state.",
+      "help": "job"
+    },
+    "export.btn.download_epub": {
+      "text": "Télécharger l'EPUB",
+      "context": "Link that downloads the exported EPUB book from the last export block on the export screen.",
+      "help": "export.epub"
+    },
+    "export.btn.download_jsonl": {
+      "text": "Télécharger le JSONL",
+      "context": "Link that downloads the exported bilingual JSONL file from the last export block on the export screen.",
+      "help": "export.jsonl"
+    },
+    "export.result_counts": {
+      "text": "{chapters} chapitres · {segments} paragraphes",
+      "context": "Summary line of the last export block: how many chapters and paragraphs the exported files contain; {chapters} and {segments} are numbers.",
+      "help": "stage.export"
+    },
+    "export.empty": {
+      "text": "Aucun export pour l'instant.",
+      "context": "Empty-state text shown on the export screen when the work has never been exported.",
+      "help": "stage.export"
+    },
+    "provenance.title": {
+      "text": "Provenance",
+      "context": "Heading of the provenance screen, which shows the run manifests and the detailed LLM call log.",
+      "help": "prov.runs"
+    },
+    "provenance.intro": {
+      "text": "Ce qui a servi à produire la traduction : les modèles, les consignes, la version du vocabulaire et la version du code. Cela permet de reproduire exactement un résultat, et de vérifier qu'une traduction vient bien du modèle.",
+      "context": "Subtitle under the heading of the provenance screen, explaining what provenance records and why it matters for reproducibility.",
+      "help": "prov.runs"
+    },
+    "provenance.note": {
+      "text": "Cette page est la « mémoire » du projet : chaque appel au service de traduction est journalisé (modèle, volume de texte, coût, durée) et chaque exécution complète est décrite dans un manifeste.",
+      "context": "Explanatory note at the top of the provenance screen, describing the page as the project's memory where every model call is logged and every run described.",
+      "help": "prov.runs"
+    },
+    "provenance.runs.title": {
+      "text": "Manifestes d'exécution",
+      "context": "Heading of the run manifests table on the provenance screen.",
+      "help": "prov.runs"
+    },
+    "provenance.runs.col_run": {
+      "text": "Exécution",
+      "context": "Column header of the run manifests table on the provenance screen: identifier of the run.",
+      "help": "prov.runs"
+    },
+    "provenance.runs.col_models": {
+      "text": "Modèles",
+      "context": "Column header of the run manifests table on the provenance screen: models used for each role.",
+      "help": "prov.runs"
+    },
+    "provenance.runs.col_prompts": {
+      "text": "Consignes",
+      "context": "Column header of the run manifests table on the provenance screen: version of the instructions used.",
+      "help": "prov.runs"
+    },
+    "provenance.runs.col_bible": {
+      "text": "Vocabulaire",
+      "context": "Column header of the run manifests table on the provenance screen: version of the vocabulary used.",
+      "help": "prov.runs"
+    },
+    "provenance.runs.col_commit": {
+      "text": "Version du code",
+      "context": "Column header of the run manifests table on the provenance screen: code version of the run.",
+      "help": "term.commit"
+    },
+    "provenance.runs.col_config": {
+      "text": "Configuration",
+      "context": "Column header of the run manifests table on the provenance screen: configuration of the run.",
+      "help": "prov.runs"
+    },
+    "provenance.runs.col_status": {
+      "text": "État",
+      "context": "Column header of the run manifests table on the provenance screen: state of the run.",
+      "help": "prov.runs"
+    },
+    "provenance.runs.empty": {
+      "text": "Aucun manifeste pour l'instant.",
+      "context": "Empty-state text under the run manifests table when no run has been recorded yet.",
+      "help": "prov.runs"
+    },
+    "provenance.calls.title": {
+      "text": "Journal des appels au service de traduction",
+      "context": "Heading of the call log table on the provenance screen, listing every call to the translation service.",
+      "help": "prov.calls"
+    },
+    "provenance.calls.filter_role": {
+      "text": "Rôle",
+      "context": "Label of the select that filters the call log by the role of the call (extractor, translator, judge, auditor).",
+      "help": "term.llm"
+    },
+    "provenance.calls.filter_all": {
+      "text": "tous",
+      "context": "Option of the call log filter selects that shows the calls of every role or status.",
+      "help": "prov.calls"
+    },
+    "provenance.calls.filter_status": {
+      "text": "État",
+      "context": "Label of the select that filters the call log by the status of the call.",
+      "help": "prov.calls"
+    },
+    "provenance.calls.count": {
+      "text": "{total} appels",
+      "context": "Count shown next to the call log filters: how many calls match the current filters; {total} is the number of calls.",
+      "help": "prov.calls"
+    },
+    "provenance.calls.col_run": {
+      "text": "Exécution",
+      "context": "Column header of the call log table on the provenance screen: run the call belongs to.",
+      "help": "prov.calls"
+    },
+    "provenance.calls.col_role": {
+      "text": "Rôle",
+      "context": "Column header of the call log table on the provenance screen: role of the call.",
+      "help": "prov.calls"
+    },
+    "provenance.calls.col_model": {
+      "text": "Modèle",
+      "context": "Column header of the call log table on the provenance screen: model that answered the call.",
+      "help": "prov.calls"
+    },
+    "provenance.calls.col_prompts": {
+      "text": "Consignes",
+      "context": "Column header of the call log table on the provenance screen: version of the instructions used by the call.",
+      "help": "prov.calls"
+    },
+    "provenance.calls.col_bible": {
+      "text": "Vocabulaire",
+      "context": "Column header of the call log table on the provenance screen: version of the vocabulary used by the call.",
+      "help": "prov.calls"
+    },
+    "provenance.calls.col_words": {
+      "text": "Mots traités",
+      "context": "Column header of the call log table on the provenance screen: number of words processed by the call.",
+      "help": "prov.calls"
+    },
+    "provenance.calls.col_cost": {
+      "text": "Coût",
+      "context": "Column header of the call log table on the provenance screen: cost of the call.",
+      "help": "prov.calls"
+    },
+    "provenance.calls.col_duration": {
+      "text": "Durée",
+      "context": "Column header of the call log table on the provenance screen: duration of the call.",
+      "help": "prov.calls"
+    },
+    "provenance.calls.col_status": {
+      "text": "État",
+      "context": "Column header of the call log table on the provenance screen: state of the call.",
+      "help": "prov.calls"
+    },
+    "provenance.calls.col_key": {
+      "text": "Clé",
+      "context": "Column header of the call log table on the provenance screen: idempotence key of the call.",
+      "help": "term.idempotence"
+    },
+    "provenance.calls.empty": {
+      "text": "Aucun appel pour ces filtres.",
+      "context": "Empty-state text in the call log table when no call matches the selected filters.",
+      "help": "prov.calls"
+    },
+    "provenance.calls.prev": {
+      "text": "Précédent",
+      "context": "Button that shows the previous page of the call log on the provenance screen.",
+      "help": "prov.calls"
+    },
+    "provenance.calls.next": {
+      "text": "Suivant",
+      "context": "Button that shows the next page of the call log on the provenance screen.",
+      "help": "prov.calls"
+    },
+    "provenance.calls.range": {
+      "text": "{from}–{to} sur {total}",
+      "context": "Pagination caption of the call log: which range of calls is shown out of the total; {from}, {to} and {total} are numbers.",
+      "help": "prov.calls"
+    },
+    "provenance.calls.cached": {
+      "text": "({count} en cache)",
+      "context": "Suffix of the word count in the call log when some input words came from the prompt cache; {count} is the number of cached words.",
+      "help": "prov.calls"
+    },
+    "provenance.calls.key_tooltip": {
+      "text": "Clé d'idempotence : garantit qu'un même appel n'est jamais payé deux fois.",
+      "context": "Tooltip of the idempotence key cell in the call log, explaining what the key guarantees.",
+      "help": "term.idempotence"
+    },
+    "provenance.payload.show": {
+      "text": "Voir la réponse brute",
+      "context": "Button that opens the raw response of a call in the call log on the provenance screen.",
+      "help": "prov.payload"
+    },
+    "provenance.payload.hide": {
+      "text": "Masquer",
+      "context": "Button that closes the raw response of a call in the call log on the provenance screen.",
+      "help": "prov.payload"
+    },
+    "provenance.payload.loading": {
+      "text": "Chargement…",
+      "context": "Loading text shown while the raw response of a call is being fetched from the call log.",
+      "help": "prov.payload"
+    },
+    "provenance.payload.error": {
+      "text": "Brouillon indisponible (artefact absent).",
+      "context": "Error text shown in the call log when the raw response cannot be fetched because the artefact is missing.",
+      "help": "term.artifact"
+    },
+    "provenance.payload.description": {
+      "text": "Réponse brute du modèle, telle qu'elle a été reçue (avant traitement). Utile pour comprendre un échec ou vérifier qu'une traduction a bien été produite.",
+      "context": "Description above the raw response viewer in the call log, explaining what the raw response is and what it is useful for.",
+      "help": "prov.payload"
+    },
+    "users.title": {
+      "text": "Comptes",
+      "context": "Heading of the accounts screen, where administrators create and manage the team logins.",
+      "help": "users.intro"
+    },
+    "users.error": {
+      "text": "erreur",
+      "context": "Fallback error message shown on the accounts screen when a failure has no clearer message from the API.",
+      "help": null
+    },
+    "users.intro": {
+      "text": "Créez les accès de l'équipe et attribuez-leur un rôle. Un lecteur regarde seulement ; un éditeur travaille sur les traductions ; un administrateur gère en plus les comptes.",
+      "context": "Explanatory note at the top of the accounts screen, describing the three roles and what each one can do.",
+      "help": "users.intro"
+    },
+    "users.field.username.label": {
+      "text": "Identifiant",
+      "context": "Label of the username input in the account creation form on the accounts screen.",
+      "help": "users.intro"
+    },
+    "users.field.username.hint": {
+      "text": "Le nom de connexion (3 caractères minimum).",
+      "context": "Hint sentence under the username input of the account creation form, giving the minimum length.",
+      "help": "users.intro"
+    },
+    "users.field.password.label": {
+      "text": "Mot de passe",
+      "context": "Label of the password input in the account creation form on the accounts screen.",
+      "help": "users.reset"
+    },
+    "users.field.password.hint": {
+      "text": "8 caractères minimum. La personne devra le changer à sa première connexion.",
+      "context": "Hint sentence under the password input of the account creation form, giving the minimum length and the forced change at first sign-in.",
+      "help": "users.reset"
+    },
+    "users.field.role.label": {
+      "text": "Rôle",
+      "context": "Label of the role select in the account creation form on the accounts screen.",
+      "help": "roles"
+    },
+    "users.field.role.hint": {
+      "text": "Le rôle limite ce que la personne peut faire. « Lecteur » : consultation seule. « Éditeur » : travail sur les traductions. « Administrateur » : tout, plus les comptes.",
+      "context": "Hint sentence under the role select of the account creation form, summarising what each of the three roles can do.",
+      "help": "roles"
+    },
+    "users.btn.create": {
+      "text": "Créer le compte",
+      "context": "Submit button of the account creation form on the accounts screen.",
+      "help": "users.intro"
+    },
+    "users.col.username": {
+      "text": "Identifiant",
+      "context": "Column header of the users table on the accounts screen: login name of the account.",
+      "help": "users.intro"
+    },
+    "users.col.role": {
+      "text": "Rôle",
+      "context": "Column header of the users table on the accounts screen: role of the account.",
+      "help": "roles"
+    },
+    "users.col.active": {
+      "text": "Actif",
+      "context": "Column header of the users table on the accounts screen: whether the account can sign in.",
+      "help": "users.intro"
+    },
+    "users.col.last_login": {
+      "text": "Dernière connexion",
+      "context": "Column header of the users table on the accounts screen: when the account last signed in.",
+      "help": null
+    },
+    "users.col.actions": {
+      "text": "Actions",
+      "context": "Column header of the users table on the accounts screen: the per-account action buttons.",
+      "help": null
+    },
+    "users.badge.must_change_password": {
+      "text": "mot de passe à changer",
+      "context": "Badge shown next to a username in the users table when the account must change its password at next sign-in.",
+      "help": "users.reset"
+    },
+    "users.btn.revoke_sessions": {
+      "text": "Fermer les sessions",
+      "context": "Button of a user row that closes all open sessions of the account.",
+      "help": "users.revoke"
+    },
+    "users.btn.reset_password": {
+      "text": "Réinitialiser le mot de passe",
+      "context": "Button of a user row that sets a new password for the account.",
+      "help": "users.reset"
+    },
+    "users.btn.delete": {
+      "text": "Supprimer",
+      "context": "Button of a user row that deletes the account after confirmation.",
+      "help": "users.intro"
+    },
+    "users.confirm.delete_title": {
+      "text": "Supprimer le compte « {username} » ?",
+      "context": "Title of the confirmation dialog that deletes an account; {username} is the login name concerned.",
+      "help": "users.intro"
+    },
+    "users.confirm.delete_message": {
+      "text": "Le compte sera fermé et ses sessions déconnectées.",
+      "context": "Main message of the confirmation dialog that deletes an account, stating that the account is closed and its sessions disconnected.",
+      "help": "users.intro"
+    },
+    "users.confirm.delete_consequence_1": {
+      "text": "la personne ne pourra plus se connecter",
+      "context": "First consequence listed in the confirmation dialog that deletes an account.",
+      "help": "users.intro"
+    },
+    "users.confirm.delete_consequence_2": {
+      "text": "les modifications déjà faites restent dans l'historique",
+      "context": "Second consequence listed in the confirmation dialog that deletes an account.",
+      "help": "users.intro"
+    },
+    "users.confirm.delete_consequence_3": {
+      "text": "pour révoquer l'accès sans supprimer, préférez la case « Actif »",
+      "context": "Third consequence listed in the confirmation dialog that deletes an account, suggesting the Active box instead of deletion.",
+      "help": "users.intro"
+    },
+    "users.confirm.delete_button": {
+      "text": "Supprimer le compte",
+      "context": "Confirm button of the dialog that deletes an account.",
+      "help": "users.intro"
+    },
+    "users.confirm.revoke_title": {
+      "text": "Fermer toutes les sessions de {username} ?",
+      "context": "Title of the confirmation dialog that closes all sessions of an account; {username} is the login name concerned.",
+      "help": "users.revoke"
+    },
+    "users.confirm.revoke_message": {
+      "text": "La personne devra se reconnecter sur tous ses appareils.",
+      "context": "Main message of the confirmation dialog that closes all sessions, stating that the person must sign in again.",
+      "help": "users.revoke"
+    },
+    "users.confirm.revoke_button": {
+      "text": "Fermer les sessions",
+      "context": "Confirm button of the dialog that closes all sessions of an account.",
+      "help": "users.revoke"
+    },
+    "users.prompt.new_password_title": {
+      "text": "Nouveau mot de passe pour {username}",
+      "context": "Title of the dialog that sets a new password for an account; {username} is the login name concerned.",
+      "help": "users.reset"
+    },
+    "users.prompt.new_password_message": {
+      "text": "La personne devra le changer à sa prochaine connexion, et toutes ses sessions actuelles seront fermées.",
+      "context": "Main message of the new-password dialog, explaining the forced change at next sign-in and the closing of current sessions.",
+      "help": "users.reset"
+    },
+    "users.prompt.new_password_label": {
+      "text": "Nouveau mot de passe (8 caractères minimum)",
+      "context": "Label of the password input inside the new-password dialog.",
+      "help": "users.reset"
+    },
+    "users.prompt.new_password_placeholder": {
+      "text": "8 caractères minimum",
+      "context": "Placeholder of the password input inside the new-password dialog, restating the minimum length.",
+      "help": "users.reset"
+    },
+    "users.prompt.new_password_button": {
+      "text": "Réinitialiser",
+      "context": "Validate button of the new-password dialog.",
+      "help": "users.reset"
+    },
+    "users.prompt.password_too_short": {
+      "text": "Le mot de passe doit contenir au moins 8 caractères.",
+      "context": "Validation error shown in the new-password dialog when the entered password is shorter than eight characters.",
+      "help": "users.reset"
+    },
+    "error.validation.min_length": {
+      "text": "au moins {count} caractères requis",
+      "context": "Validation error shown under a form field: the value is too short. {count} is the minimum number of characters.",
+      "help": null
+    },
+    "error.validation.max_length": {
+      "text": "{count} caractères maximum",
+      "context": "Validation error shown under a form field: the value is too long. {count} is the maximum number of characters.",
+      "help": null
+    },
+    "error.validation.integer": {
+      "text": "nombre entier attendu",
+      "context": "Validation error shown under a form field: the value must be a whole number.",
+      "help": null
+    },
+    "error.validation.boolean": {
+      "text": "booléen attendu",
+      "context": "Validation error shown under a form field: the value must be a checkbox state.",
+      "help": null
+    },
+    "error.validation.required": {
+      "text": "champ obligatoire",
+      "context": "Validation error shown under a form field that was left empty.",
+      "help": null
+    },
+    "error.insufficient_rights.title": {
+      "text": "Droit insuffisant",
+      "context": "Heading of the block shown instead of a page the current account is not allowed to open.",
+      "help": "roles"
+    },
+    "error.insufficient_rights.body": {
+      "text": "Cette page est réservée aux comptes avec le rôle {role}. Le vôtre ne l'a pas — demandez à un administrateur de vous l'accorder, ou revenez à l'accueil.",
+      "context": "Explanation shown instead of a page the current account is not allowed to open. {role} is the name of the required role.",
+      "help": "roles"
+    },
+    "help.popover.title": {
+      "text": "Aide contextuelle",
+      "context": "Accessible name of the floating panel opened by a '?' button (screen readers).",
+      "help": "app"
+    },
+    "help.popover.no_help": {
+      "text": "Aucune aide disponible pour cet élément.",
+      "context": "Fallback text of the help panel when a help topic is missing.",
+      "help": "app"
+    },
+    "help.popover.technical": {
+      "text": "Détail technique : ",
+      "context": "Prefix of the technical detail line inside a help panel (the detail itself follows).",
+      "help": "simpleMode"
+    },
+    "help.popover.warning": {
+      "text": "Attention : ",
+      "context": "Prefix of the warning line inside a help panel (the warning itself follows).",
+      "help": null
+    },
+    "help.popover.open_guide": {
+      "text": "Ouvrir dans le guide complet →",
+      "context": "Link at the bottom of a help panel that opens the corresponding topic in the help centre.",
+      "help": "glossary"
+    },
+    "help.popover.close": {
+      "text": "Fermer l'aide",
+      "context": "Accessible name of the 'x' button that closes the help panel (screen readers).",
+      "help": null
+    },
+    "help.tip.aria": {
+      "text": "Aide : {title}",
+      "context": "Accessible name of a '?' button (screen readers). {title} is the title of the help topic.",
+      "help": "app"
+    },
+    "dialog.cancel": {
+      "text": "Annuler",
+      "context": "Button that closes a confirmation dialog without applying anything.",
+      "help": null
+    },
+    "dialog.confirm": {
+      "text": "Confirmer",
+      "context": "Button that confirms the action described in a confirmation dialog.",
+      "help": null
+    },
+    "dialog.validate": {
+      "text": "Enregistrer",
+      "context": "Button that saves the value entered in a prompt dialog.",
+      "help": null
+    }
+  },
+  "labels": {
+    "nav.dashboard": {
+      "simple": "Mes œuvres",
+      "tech": "Tableau de bord",
+      "context": "Entrée de navigation principale : la liste des projets de traduction de l'utilisateur."
+    },
+    "nav.import": {
+      "simple": "Ajouter un livre",
+      "tech": "Importer",
+      "context": "Entrée de navigation principale : l'écran d'import (dépôt d'un fichier source)."
+    },
+    "nav.guide": {
+      "simple": "Guide & aide",
+      "tech": "Guide",
+      "context": "Entrée de navigation principale : le centre d'aide (glossaire, parcours, questions fréquentes)."
+    },
+    "nav.system": {
+      "simple": "Système",
+      "tech": "Système",
+      "context": "Entrée de navigation principale : santé des services, budget et sessions."
+    },
+    "nav.users": {
+      "simple": "Comptes",
+      "tech": "Comptes",
+      "context": "Entrée de navigation principale (administrateur) : gestion des comptes utilisateurs."
+    },
+    "stage.ingest": {
+      "simple": "1. Importer le texte",
+      "tech": "Ingestion",
+      "context": "Nom de la première étape du pipeline : lit le fichier source et le découpe en chapitres et paragraphes."
+    },
+    "stage.prepass": {
+      "simple": "2. Préparer le vocabulaire",
+      "tech": "Pré-passe",
+      "context": "Nom de la deuxième étape du pipeline : analyse toute l'œuvre et fixe la traduction des noms et des termes."
+    },
+    "stage.translate": {
+      "simple": "3. Traduire",
+      "tech": "Traduction",
+      "context": "Nom de la troisième étape du pipeline : traduit chaque paragraphe dans la langue cible."
+    },
+    "stage.audit": {
+      "simple": "4. Contrôler la cohérence",
+      "tech": "Audit",
+      "context": "Nom de la quatrième étape du pipeline : relit l'œuvre entière et signale les incohérences."
+    },
+    "stage.bench": {
+      "simple": "5. Mesurer le projet",
+      "tech": "Banc d'essai",
+      "context": "Nom de la cinquième étape : traduit un échantillon pour estimer le coût et la durée de l'œuvre entière."
+    },
+    "stage.export": {
+      "simple": "6. Exporter le livre",
+      "tech": "Export",
+      "context": "Nom de la sixième étape du pipeline : produit le livre EPUB final et le fichier bilingue."
+    },
+    "status.none": {
+      "simple": "pas encore lancée",
+      "tech": "non lancée",
+      "context": "État d'une tâche jamais lancée."
+    },
+    "status.pending": {
+      "simple": "en attente",
+      "tech": "en attente",
+      "context": "État d'une tâche en file, prête à démarrer."
+    },
+    "status.running": {
+      "simple": "en cours",
+      "tech": "en cours",
+      "context": "État d'une tâche en cours d'exécution."
+    },
+    "status.paused": {
+      "simple": "en pause",
+      "tech": "en pause",
+      "context": "État d'une tâche suspendue, reprenable."
+    },
+    "status.done": {
+      "simple": "terminée",
+      "tech": "terminée",
+      "context": "État d'une tâche terminée avec succès."
+    },
+    "status.failed": {
+      "simple": "échec",
+      "tech": "échec",
+      "context": "État d'une tâche interrompue par une erreur, relançable."
+    },
+    "status.canceled": {
+      "simple": "arrêtée",
+      "tech": "arrêtée",
+      "context": "État d'une tâche arrêtée volontairement."
+    },
+    "chapter.ingested": {
+      "simple": "importés",
+      "tech": "ingérés",
+      "context": "État d'un chapitre : le texte a été lu et découpé en paragraphes."
+    },
+    "chapter.translated": {
+      "simple": "traduits",
+      "tech": "traduits",
+      "context": "État d'un chapitre : chaque paragraphe a une traduction."
+    },
+    "chapter.flagged": {
+      "simple": "signalés",
+      "tech": "signalés",
+      "context": "État d'un chapitre : certains paragraphes ont été signalés comme douteux."
+    },
+    "chapter.stale": {
+      "simple": "à refaire",
+      "tech": "à re-traduire",
+      "context": "État d'un chapitre : la traduction ne correspond plus au vocabulaire courant et doit être refaite."
+    },
+    "role.reader": {
+      "simple": "Lecteur",
+      "tech": "reader",
+      "context": "Rôle d'un compte : peut consulter mais ne peut rien modifier."
+    },
+    "role.editor": {
+      "simple": "Éditeur",
+      "tech": "editor",
+      "context": "Rôle d'un compte : peut travailler sur les traductions, hors gestion des comptes."
+    },
+    "role.admin": {
+      "simple": "Administrateur",
+      "tech": "admin",
+      "context": "Rôle d'un compte : accès complet, y compris la gestion des comptes."
+    },
+    "btn.launch": {
+      "simple": "Lancer",
+      "tech": "Lancer",
+      "context": "Bouton qui lance une étape du pipeline."
+    },
+    "btn.rerun": {
+      "simple": "Refaire",
+      "tech": "Relancer",
+      "context": "Bouton qui relance une étape déjà exécutée."
+    },
+    "btn.pause": {
+      "simple": "Mettre en pause",
+      "tech": "Pause",
+      "context": "Bouton qui suspend une tâche en cours."
+    },
+    "btn.resume": {
+      "simple": "Reprendre",
+      "tech": "Reprise",
+      "context": "Bouton qui relance une tâche en pause là où elle s'était arrêtée."
+    },
+    "btn.stop": {
+      "simple": "Arrêter",
+      "tech": "Arrêter",
+      "context": "Bouton qui interrompt définitivement une tâche en cours."
+    },
+    "btn.edit": {
+      "simple": "Corriger",
+      "tech": "Éditer",
+      "context": "Bouton qui ouvre la correction manuelle d'un paragraphe traduit."
+    },
+    "btn.retranslate": {
+      "simple": "Retraduire",
+      "tech": "Re-traduire",
+      "context": "Bouton qui demande au modèle une nouvelle traduction d'un paragraphe."
+    },
+    "btn.accept": {
+      "simple": "Valider",
+      "tech": "Accepter",
+      "context": "Bouton qui marque un paragraphe comme correct."
+    },
+    "btn.flag": {
+      "simple": "À revoir",
+      "tech": "Flaguer",
+      "context": "Bouton qui marque un paragraphe comme douteux."
+    },
+    "btn.export": {
+      "simple": "Télécharger",
+      "tech": "Télécharger",
+      "context": "Lien qui télécharge un fichier produit."
+    },
+    "col.work": {
+      "simple": "Livre",
+      "tech": "Œuvre",
+      "context": "En-tête de colonne : le nom du projet de traduction."
+    },
+    "col.languages": {
+      "simple": "Langues",
+      "tech": "Langues",
+      "context": "En-tête de colonne : langue source et langue cible."
+    },
+    "col.chapters": {
+      "simple": "Chapitres",
+      "tech": "Chapitres",
+      "context": "En-tête de colonne : nombre de chapitres et leur état."
+    },
+    "col.bible": {
+      "simple": "Vocabulaire",
+      "tech": "Bible",
+      "context": "En-tête de colonne : version du vocabulaire de l'œuvre."
+    },
+    "col.cost": {
+      "simple": "Dépense",
+      "tech": "Coût LLM",
+      "context": "En-tête de colonne : argent déjà dépensé en appels au modèle."
+    },
+    "col.jobs": {
+      "simple": "Tâches en cours",
+      "tech": "Jobs actifs",
+      "context": "En-tête de colonne : nombre de tâches actuellement en cours."
+    },
+    "col.status": {
+      "simple": "État",
+      "tech": "Statut",
+      "context": "En-tête de colonne : état d'une tâche."
+    },
+    "col.action": {
+      "simple": "Actions",
+      "tech": "Actions",
+      "context": "En-tête de colonne : actions disponibles sur une ligne."
+    },
+    "col.source": {
+      "simple": "Texte original",
+      "tech": "Source",
+      "context": "En-tête de colonne : le paragraphe original."
+    },
+    "col.translation": {
+      "simple": "Traduction",
+      "tech": "Traduction",
+      "context": "En-tête de colonne : le paragraphe traduit."
+    },
+    "col.qa": {
+      "simple": "Contrôles",
+      "tech": "QA",
+      "context": "En-tête de colonne : les contrôles automatiques passés sur un paragraphe."
+    },
+    "hud.budget": {
+      "simple": "Dépense",
+      "tech": "budget",
+      "context": "Libellé de l'indicateur de dépense affiché dans l'en-tête."
+    },
+    "hud.steps": {
+      "simple": "Étapes",
+      "tech": "Étapes",
+      "context": "Titre de la liste des étapes du pipeline sur la fiche œuvre."
+    },
+    "hud.history": {
+      "simple": "Historique des tâches",
+      "tech": "Historique des jobs",
+      "context": "Titre du tableau listant toutes les tâches lancées pour une œuvre."
+    },
+    "hud.options": {
+      "simple": "Options avancées",
+      "tech": "Options avancées",
+      "context": "Bouton qui affiche les réglages facultatifs des étapes."
+    },
+    "type.character": {
+      "simple": "Personnage",
+      "tech": "character",
+      "context": "Type d'entité du vocabulaire : un personnage du récit."
+    },
+    "type.place": {
+      "simple": "Lieu",
+      "tech": "place",
+      "context": "Type d'entité du vocabulaire : un lieu."
+    },
+    "type.faction": {
+      "simple": "Groupe",
+      "tech": "faction",
+      "context": "Type d'entité du vocabulaire : un groupe, clan ou organisation."
+    },
+    "type.item": {
+      "simple": "Objet",
+      "tech": "item",
+      "context": "Type d'entité du vocabulaire : un objet, une arme ou un artefact."
+    },
+    "type.technique": {
+      "simple": "Technique",
+      "tech": "technique",
+      "context": "Type d'entité du vocabulaire : une technique ou un savoir-faire."
+    },
+    "type.title": {
+      "simple": "Titre",
+      "tech": "title",
+      "context": "Type d'entité du vocabulaire : le titre d'un livre, d'un chapitre ou d'une œuvre."
+    }
+  },
+  "help": {
+    "app": {
+      "title": "À quoi sert cette application",
+      "plain": "Translation Factory transforme un livre écrit dans une langue en une traduction dans une autre langue, avec un travail de relecture et de contrôle à chaque étape. Vous importez un fichier, puis vous suivez le projet étape par étape jusqu'au fichier EPUB final.",
+      "steps": [
+        "Importez votre fichier texte (TXT) ou EPUB.",
+        "Lancez la préparation du vocabulaire (pré-passe) pour fixer les noms et les termes.",
+        "Lancez la traduction.",
+        "Relisez les passages signalés.",
+        "Exportez le résultat."
+      ],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "simpleMode": {
+      "title": "Vocabulaire simplifié",
+      "plain": "Ce bouton change uniquement les mots affichés : les écrans parlent alors en langage courant au lieu des termes techniques. Rien n'est masqué, aucune fonction n'est retirée : les options avancées et les détails techniques restent accessibles dans tous les cas.",
+      "steps": [],
+      "technical": "Bascule purely côté client (état React + `localStorage`), sans effet sur les appels API.",
+      "warning": "",
+      "related": []
+    },
+    "nav": {
+      "title": "Se déplacer dans l'application",
+      "plain": "« Tableau de bord » liste vos œuvres. « Importer » ajoute une nouvelle œuvre. « Guide » explique chaque mot et chaque bouton. « Système » regroupe la santé du service, le budget et vos sessions. « Comptes » (administrateur) gère les utilisateurs.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "roles": {
+      "title": "Les trois rôles",
+      "plain": "Chaque compte a un rôle qui limite ce qu'il peut faire. « Lecteur » regarde seulement. « Éditeur » travaille sur les traductions. « Administrateur » gère en plus les comptes.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "role.reader",
+        "role.editor",
+        "role.admin"
+      ]
+    },
+    "role.reader": {
+      "title": "Rôle Lecteur",
+      "plain": "Vous pouvez consulter les œuvres, la bible, les traductions, les signalements et les exportes, mais vous ne pouvez rien modifier ni lancer d'étape.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "role.editor": {
+      "title": "Rôle Éditeur",
+      "plain": "Vous pouvez tout faire sauf gérer les comptes : importer, lancer les étapes, corriger la bible, retoucher les traductions, invalider, exporter.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "role.admin": {
+      "title": "Rôle Administrateur",
+      "plain": "Vous avez tous les droits de l'éditeur, plus la création et la suppression des comptes, le changement des rôles et la révocation des sessions.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "glossary": {
+      "title": "Glossaire",
+      "plain": "Le glossaire reprend tous les mots techniques de l'application avec une explication courte. Chaque mot technique est aussi cliquable n'importe où dans l'interface.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "pipeline": {
+      "title": "Le parcours d'une œuvre",
+      "plain": "Une œuvre traverse six étapes, toujours dans le même ordre. Chaque étape peut être lancée, mise en pause, arrêtée et relancée depuis la fiche de l'œuvre.",
+      "steps": [
+        "1. Import : le fichier est lu et découpé en chapitres et en segments.",
+        "2. Pré-passe : le vocabulaire de l'œuvre est analysé et fixé dans la « bible ».",
+        "3. Traduction : chaque segment est traduit dans la langue cible.",
+        "4. Audit : la cohérence de l'ensemble est contrôlée.",
+        "5. Évaluation : un échantillon est mesuré et le coût total est estimé.",
+        "6. Export : le livre final (EPUB) et le fichier bilingue (JSONL) sont produits."
+      ],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "stage.ingest",
+        "stage.prepass",
+        "stage.translate",
+        "stage.audit",
+        "stage.bench",
+        "stage.export"
+      ]
+    },
+    "stage.ingest": {
+      "title": "Étape 1 — Importer le texte",
+      "plain": "L'application lit votre fichier, détecte l'encodage, repère les chapitres et découpe le texte en segments (les petits morceaux qui seront traduits). Rien n'est envoyé à un modèle à cette étape : elle est gratuite et instantanée.",
+      "steps": [],
+      "technical": "",
+      "warning": "Relancer cette étape sur une œuvre déjà travaillée remplace le découpage : les traductions et les contrôles associés sont supprimés. Faites-le seulement si le fichier source a changé.",
+      "related": [
+        "import.file",
+        "import.regex",
+        "import.report"
+      ]
+    },
+    "stage.prepass": {
+      "title": "Étape 2 — Pré-passe (préparer le vocabulaire)",
+      "plain": "Un premier passage automatic sur toute l'œuvre sert à repérer les personnages, les lieux, les objets et les termes importants, puis à décider comment les traduire. Le résultat, c'est la « bible » : c'est elle qui garantit qu'un même nom est traduit de la même façon du début à la fin du livre.",
+      "steps": [],
+      "technical": "",
+      "warning": "Cette étape consomme des appels au modèle de langue (donc des euros, mais quelques centimes pour un roman). Relancer la pré-passe crée une nouvelle version de la bible, ce qui invalide les traductions qui dépendent des termes modifiés.",
+      "related": [
+        "bible",
+        "bible.invalidate",
+        "term.llm"
+      ]
+    },
+    "stage.translate": {
+      "title": "Étape 3 — Traduire",
+      "plain": "Le texte est traduit chapitre par chapitre. Pour chaque paragraphe, l'application réutilise la bible (vocabulaire fixé), les résumés des chapitres précédents et le dernier paragraphe déjà traduit, afin que la traduction reste cohérente d'un chapitre à l'autre.",
+      "steps": [],
+      "technical": "",
+      "warning": "C'est l'étape la plus coûteuse. Vous pouvez la mettre en pause à tout moment : le travail déjà fait et déjà payé est conservé.",
+      "related": [
+        "job.pause",
+        "term.llm",
+        "bible"
+      ]
+    },
+    "stage.audit": {
+      "title": "Étape 4 — Audit de cohérence",
+      "plain": "L'audit relit l'œuvre entière et signale les incohérences : un personnage dont le nom change en cours de route, un passage où l'on se tutoie et où l'on vouvoie, un terme traduit de deux façons différentes. L'audit ne modifie rien : il propose.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "audit.findings",
+        "audit.invalidate"
+      ]
+    },
+    "stage.bench": {
+      "title": "Étape 5 — Banc d'essai (mesurer avant de tout lancer)",
+      "plain": "Le banc d'essai traduit un petit échantillon de chapitres et en déduit une estimation du coût et du temps de la traduction complète. C'est l'outil recommandé pour vérifier qu'un projet tient dans le budget avant de le lancer.",
+      "steps": [],
+      "technical": "",
+      "warning": "Un banc d'essai consomme lui aussi des appels au modèle de langue, sur un échantillon seulement.",
+      "related": [
+        "eval.bench",
+        "eval.sample",
+        "term.budget"
+      ]
+    },
+    "stage.export": {
+      "title": "Étape 6 — Exporter le livre",
+      "plain": "L'export reconstruit le livre final au format EPUB (lisible sur une liseuse) à partir des traductions validées, avec une mise en page soignée, plus un fichier JSONL contenant chaque paragraphe dans les deux langues. L'opération est sans risque : elle ne modifie rien au projet.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "export.epub",
+        "export.jsonl",
+        "export.glossary"
+      ]
+    },
+    "job": {
+      "title": "Les tâches (jobs)",
+      "plain": "Chaque lancement d'étape crée une tâche, appelée « job ». Une tâche a un état (en cours, en pause, terminée, en échec…), une progression et un historique : la colonne « Historique des tâches » de la fiche œuvre garde la trace de tous les lancements.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "job.status": {
+      "title": "Les états d'une tâche",
+      "plain": "« Non lancée » · « En attente » (prête à démarrer) · « En cours » · « En pause » · « Terminée » · « Échec » (à relancer) · « Arrêtée ».",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "job.progress": {
+      "title": "La barre de progression",
+      "plain": "Elle indique l'avancement de l'étape en cours. Certaines étapes avancent par chapitre, d'autres par phase (analyse, traduction, vérification) : le libellé sous la barre indique où l'on en est.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "job.pause": {
+      "title": "Mettre en pause",
+      "plain": "La tâche s'arrête à la fin du chapitre en cours, sans jamais couper une traduction au milieu. Tout ce qui a déjà été fait et payé est conservé : la reprise repart exactement où la tâche s'était arrêtée, sans jamais traduire deux fois le même passage.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "job.resume"
+      ]
+    },
+    "job.resume": {
+      "title": "Reprendre",
+      "plain": "La tâche repart là où elle s'était arrêtée. Aucun paragraphe n'est retraduit et aucun double ne peut apparaître.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "job.pause"
+      ]
+    },
+    "job.stop": {
+      "title": "Arrêter",
+      "plain": "L'arrêt est définitif : les requêtes en cours vers le modèle de langue sont abandonnées et rien n'est relancé. La tâche est marquée « arrêtée » et peut être relancée plus tard ; le travail déjà terminé et payé est conservé.",
+      "steps": [],
+      "technical": "",
+      "warning": "Un arrêt abandonne l'appel en cours : son coût peut être perdu sans que le résultat soit utilisable.",
+      "related": [
+        "job.rerun"
+      ]
+    },
+    "job.rerun": {
+      "title": "Relancer une étape déjà faite",
+      "plain": "On relance une étape pour la refaire depuis le début, en ne refaisant que ce qui est nécessaire. L'application vous avertit des conséquences avant de lancer : relancer la pré-passe change le vocabulaire et donc invalide les traductions concernées, relancer la traduction ne refait que les passages signalés comme à refaire.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "stage.prepass",
+        "bible.invalidate"
+      ]
+    },
+    "work.archive": {
+      "title": "Archiver une œuvre",
+      "plain": "L'archivage met l'œuvre de côté : on ne peut plus lancer d'étape, mais tout reste visible et le fichier source est conservé. À utiliser quand un projet est terminé ou qu'on veut le.archive sortir du tableau de bord.",
+      "steps": [],
+      "technical": "",
+      "warning": "Une tâche en cours empêche l'archivage : attendez son terme ou arrêtez-la.",
+      "related": []
+    },
+    "work.purge": {
+      "title": "Supprimer définitivement",
+      "plain": "Suppression définitive d'une œuvre déjà archivée : chapitres, traductions, contrôles, vocabulaire et historique des tâches sont effacés de la base.",
+      "steps": [],
+      "technical": "",
+      "warning": "Opération irréversible. Le journal des actions et le journal des coûts sont conservés, ainsi que les fichiers présents sur le disque.",
+      "related": []
+    },
+    "import.file": {
+      "title": "Fichier source",
+      "plain": "Le texte à traduire, au format TXT (fichier texte) ou EPUB (livre électronique). Taille maximale : 64 Mo. Le fichier reste sur le serveur de l'application ; c'est le texte lui-même qui est envoyé au modèle de langue, jamais votre compte.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "import.report"
+      ]
+    },
+    "import.langs": {
+      "title": "Langues source et cible",
+      "plain": "La langue source est celle de votre texte (détectée automatiquement si vous laissez « auto »), la langue cible celle du livre que vous voulez obtenir.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "import.workId": {
+      "title": "Identifiant d'œuvre",
+      "plain": "Le nom interne de votre projet dans l'application (par exemple « w001 »). Laissez vide et un identifiant sera attribué automatiquement. Utile surtout pour recognize reprendre un projet existant.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "import.regex": {
+      "title": "Règle de titres de chapitre",
+      "plain": "Option pour les fichiers dont les titres de chapitre ne sont pas reconnus automatiquement. C'est une expression régulière, un motif qui décrit la ligne de titre : par exemple « ^Chapitre ([0-9]+) ?(.*)$ » pour une ligne « Chapitre 12 — La chute ». Laisser vide si la détection automatique fonctionne.",
+      "steps": [],
+      "technical": "Deux groupes capturés attendus : le numéro de chapitre, puis le titre (facultatif). La règle est validée côté serveur avant import (couverture, numérotation contiguë).",
+      "warning": "",
+      "related": [
+        "import.suggest",
+        "term.regex"
+      ]
+    },
+    "import.suggest": {
+      "title": "Proposer un découpage (assistant)",
+      "plain": "L'application analyse votre fichier et propose une règle de titres de chapitre toute seule. Le bouton affiche un aperçu (titres reconnus, chapitres manquants, chapitres anormalement longs) : vérifiez cet aperçu avant de lancer l'import.",
+      "steps": [],
+      "technical": "",
+      "warning": "Chaque proposition consomme un appel au modèle de langue (coût très faible).",
+      "related": []
+    },
+    "import.report": {
+      "title": "Rapport d'import",
+      "plain": "Ce que l'application a compris de votre fichier : nombre de chapitres, nombre de paragraphes, encodage utilisé, chapitres vides, doublons ou trous dans la numérotation. Lisez-le : c'est le meilleur moyen de vérifier d'un coup d'œil que le fichier a bien été découpé.",
+      "steps": [],
+      "technical": "",
+      "warning": "Un trou de numérotation (un chapitre manquant) interdit l'import : c'est le signe que le fichier est incomplet ou mal découpé.",
+      "related": []
+    },
+    "bible": {
+      "title": "La bible (vocabulaire de l'œuvre)",
+      "plain": "La bible est la table de correspondance entre le texte d'origine et la traduction : chaque personnage, lieu ou terme important y reçoit une forme de traduction décidée une seule fois pour toute l'œuvre. Elle est versionnée : chaque correction est conservée dans l'historique, jamais écrasée.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "bible.decision",
+        "bible.invalidate",
+        "bible.history"
+      ]
+    },
+    "bible.entity": {
+      "title": "Entité",
+      "plain": "Un élément repéré par l'analyse : un personnage, un lieu, un groupe, un objet, une technique ou un titre. Chaque entité possède des alias (les autres graphies trouvées dans le texte) et une décision de traduction.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "bible.decision": {
+      "title": "Décision de traduction",
+      "plain": "Ce que vous avez décidé pour une entité : la forme exacte à utiliser dans la traduction, la stratégie (garder le nom d'origine, le traduire, transcrire…), la justification, et les chapitres où la décision s'applique.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "bible.targetForm": {
+      "title": "Forme cible",
+      "plain": "La forme exacte que doit prendre le terme dans la traduction, par exemple « Zhang Wei » ou « le Zhang ». C'est le champ le plus important : c'est lui que la traduction reprendra partout dans le livre.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "bible.strategy": {
+      "title": "Stratégie",
+      "plain": "La règle appliquée au terme, librement choisie : « garder tel quel », « translittérer », « traduire », « understandable par le lecteur »… Elle sert de consigne au traducteur automatique et d'explication pour les relecteurs.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "bible.justification": {
+      "title": "Justification",
+      "plain": "Une note expliquant pourquoi cette forme a été retenue (usage établi, cohérence avec le reste de l'œuvre, évolution du personnage…). Elle est conservée et sert aux relectures ultérieures.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "bible.bounds": {
+      "title": "Bornes de chapitres",
+      "plain": "La plage de chapitres où la décision s'applique. Utile quand un personnage change de nom ou de titre au cours du récit : on crée alors une décision par période.",
+      "steps": [],
+      "technical": "Deux champs : « De (chapitre) » et « À (chapitre) », vides = début/fin de l'œuvre.",
+      "warning": "",
+      "related": []
+    },
+    "bible.reason": {
+      "title": "Raison (journal d'audit)",
+      "plain": "Pourquoi vous faites cette modification. Elle est enregistrée avec votre nom et la date dans le journal des actions : utile pour retrouver l'origine d'un changement plus tard.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "bible.invalidate": {
+      "title": "Invalider les traductions dépendantes",
+      "plain": "À cocher quand la correction change le sens ou la forme d'un terme : les traductions qui utilisent ce terme sont alors marquées « à refaire » et la file de re-traduction est mise à jour. Si la correction est purement cosmétique, vous pouvez laisser la case décochée : les traductions existantes restent valides.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "term.stale",
+        "job.rerun"
+      ]
+    },
+    "bible.impact": {
+      "title": "Aperçu d'impact",
+      "plain": "Avant d'enregistrer, ce bouton montre combien de chapitres et de paragraphes seraient remis à refaire. Il n'écrit rien : c'est un simple calcul, parfait pour vérifier avant de valider.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "bible.synonyms": {
+      "title": "Assistant de variantes",
+      "plain": "L'assistant propose d'autres façons de traduire le terme, avec une justification pour chacune. Vous cliquez sur « Utiliser » pour reprendre une proposition dans le champ « Forme cible » : rien n'est enregistré sans votre validation.",
+      "steps": [],
+      "technical": "",
+      "warning": "Chaque proposition est un appel au modèle de langue (coût très faible), et l'appel est journalisé comme toute autre opération.",
+      "related": []
+    },
+    "bible.alias": {
+      "title": "Alias",
+      "plain": "Les autres graphies d'un même nom trouvées dans le texte (« le Vieux Zhang », « Zhang Wei », « l Patriarche »). L'application s'en sert pour reconnaître le personnage partout, même si le texte écrit son nom autrement.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "bible.facts": {
+      "title": "Faits (repères de personnage)",
+      "plain": "Les informations sur un personnage qui ne sont connues du lecteur qu'à partir d'un certain chapitre (il change de nom, il perd un bras, il révèle son identité…). L'application n'en montre que ce qui est déjà révélé dans le texte au moment de traduire.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "bible.address": {
+      "title": "Matrice d'appel (tutoiement / vouvoiement)",
+      "plain": "Pour chaque couple de personnages, la façon dont ils s'adressent la parole : « tu » ou « vous ». On peut fixer des règles différentes selon les chapitres (par exemple avant et après une dispute).",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "bible.relations": {
+      "title": "Relations",
+      "plain": "Les liens entre personnages ou entre entités (« père de », « antagoniste de », « membre de »), avec les passages du texte qui les prouvent. Ces relations sont datées : une relation qui évolue dans le temps est ajoutée, pas réécrite.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "bible.style": {
+      "title": "Guide de style",
+      "plain": "Les consignes de rédaction de la traduction : ton, registre, temps verbaux, traitement des dialogues, de la poésie, des mots difficiles. Elles sont transmises au traducteur et utilisées par le correcteur pour noter le style.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "bible.history": {
+      "title": "Historique et différences",
+      "plain": "Toutes les versions successives d'une décision, avec l'auteur et la date. Les différences entre deux versions sont affichées ligne par ligne (« v3 : Qing → v4 : Qing-Feng »). Rien n'est jamais écrasé.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "review": {
+      "title": "La relecture",
+      "plain": "La relecture affiche chaque paragraphe du texte source à côté de sa traduction, avec les résultats des contrôles automatiques. C'est l'endroit où vous corrigez à la main ce qui cloche.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "review.qa",
+        "review.edit",
+        "review.accept",
+        "review.flag"
+      ]
+    },
+    "review.source": {
+      "title": "Colonne « Source »",
+      "plain": "Le paragraphe original, dans la langue du livre. Cette colonne n'est jamais modifiée.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "review.translation": {
+      "title": "Colonne « Traduction »",
+      "plain": "La traduction proposée, avec sa provenance : numéro de tentative, modèle qui l'a produite, et état (retenue ou signalée).",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "review.attempt": {
+      "title": "Tentative (attempt)",
+      "plain": "Numéro de version de la traduction du paragraphe. La tentative 1 est celle produite automatiquement ; une tentative 2 est une re-traduction ; une tentative 3 peut être votre correction manuelle. Les anciennes versions restent consultables.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "review.qa": {
+      "title": "Contrôles (QA)",
+      "plain": "Les vérifications automatiques passées sur le paragraphe : nombres conservés, noms conformes à la bible, aucun caractère étranger oublié, longueur cohérente, pas de répétition. S'y ajoute éventuellement le verdict du correcteur automatique et sa note.",
+      "steps": [],
+      "technical": "Grille MQM : exactitude, terminologie, fluidité, style.",
+      "warning": "",
+      "related": [
+        "term.qa",
+        "term.judge",
+        "term.mqm"
+      ]
+    },
+    "review.edit": {
+      "title": "Éditer (correction manuelle)",
+      "plain": "Corrigez le texte de la traduction et enregistrez. Votre version est conservée comme une nouvelle tentative, à côté des versions précédentes, avec votre nom et la date. Rien n'est perdu.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "review.retranslate": {
+      "title": "Re-traduire",
+      "plain": "Demander une nouvelle traduction automatique de ce paragraphe, en tenant compte du vocabulaire actuel et du contexte. La version précédente reste consultable.",
+      "steps": [],
+      "technical": "",
+      "warning": "Cet appel consomme du budget (un nouveau passage par le modèle de langue).",
+      "related": []
+    },
+    "review.accept": {
+      "title": "Accepter",
+      "plain": "Marquer ce paragraphe comme bon : il n'est plus signalé et sert de référence lors des contrôles de cohérence.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "review.flag": {
+      "title": "Signaler",
+      "plain": "Marquer ce paragraphe comme douteux : il reste visible dans la liste des signalements pour une relecture ultérieure. C'est un repère de travail, pas une erreur.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "audit": {
+      "title": "L'audit de cohérence",
+      "plain": "L'audit compare l'œuvre entière pour repérer les incohérences de traduction : un nom qui change de forme, un tutoiement qui devient un vouvoiement, un terme traduit de deux façons, un personnage mentionné sans décision de vocabulaire.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "audit.findings": {
+      "title": "Signalements",
+      "plain": "La liste des anomalies repérées, avec le passage concerné. Corrigez-les à la source, c'est-à-dire dans la bible : la correction se répercutera sur tout le livre.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "bible.invalidate"
+      ]
+    },
+    "audit.invalidate": {
+      "title": "Invalider les traductions dépendantes",
+      "plain": "Marquer comme « à refaire » toutes les traductions qui ne sont plus conformes à la bible. À utiliser après avoir corrigé le vocabulaire : les passages concernés seront retraduits au prochain lancement de la traduction.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "term.stale"
+      ]
+    },
+    "audit.costs": {
+      "title": "Coûts des appels au modèle",
+      "plain": "Le montant dépensé, détaillé par rôle (analyse, traduction, correction…). Utile pour savoir quelle étape est la plus coûteuse et ajuster en conséquence.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "term.budget",
+        "term.llm"
+      ]
+    },
+    "audit.config": {
+      "title": "Configuration du modèle de langue",
+      "plain": "Le service de traduction automatique utilisé, ses rôles et son état. Le bouton « Tester » envoie un message minimal pour vérifier que tout fonctionne. La configuration elle-même se règle dans les fichiers du serveur, pas ici.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "eval.bench": {
+      "title": "Banc d'essai",
+      "plain": "Il traduit un échantillon de chapitres et en tire le coût, la durée et le nombre d'appels estimés pour l'œuvre entière. C'est le moyen de vérifier un projet avant de le lancer en entier.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "eval.sample",
+        "eval.probe",
+        "eval.witness"
+      ]
+    },
+    "eval.sample": {
+      "title": "Chapitres testés (taille de l'échantillon)",
+      "plain": "Combien de chapitres sont traduits pendant l'essai. Plus c'est élevé, plus l'estimation est fiable — et plus l'essai coûte cher. Une dizaine de chapitres donne déjà un ordre de grandeur.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "eval.probe": {
+      "title": "Sondes de contamination",
+      "plain": "Un test de « triche » : on vérifie si le modèle se souvient déjà de l'œuvre (certains livres célèbres figurent dans ses données d'entraînement). Si c'est le cas, le modèle pourrait « traduire » de mémoire plutôt que vraiment traduire — le résultat serait flatteur mais sans valeur.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "eval.witness"
+      ]
+    },
+    "eval.witness": {
+      "title": "Œuvre témoin (peu diffusée)",
+      "plain": "À cocher si l'œuvre est peu connue. Dans ce cas, les mesures sont plus fiables, car le modèle ne peut pas connaître le texte d'avance. Recommandé pour au moins une pièce du projet.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "eval.contamination": {
+      "title": "Contamination",
+      "plain": "Le résultat du test de triche : le nombre de sondes, la « chute » de qualité quand on remplace un passage, et le score de reconstitution. Un score de reconstitution élevé signale que le modèle connaissait déjà l'œuvre.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "eval.calibration": {
+      "title": "Calibration du correcteur",
+      "plain": "On compare les verdicts du correcteur automatique à des jugements humains sur un même échantillon, pour vérifier qu'ils sont d'accord. L'outil calcule le seuil de note à partir duquel un paragraphe doit être signalé.",
+      "steps": [],
+      "technical": "L'accord se mesure par le taux de concordance et le kappa de Cohen ; le seuil opérationnel est ajusté à la main (le recalibrage reste une décision humaine).",
+      "warning": "",
+      "related": [
+        "eval.kappa"
+      ]
+    },
+    "eval.kappa": {
+      "title": "Kappa (accord entre jugements)",
+      "plain": "Une mesure comprise entre −1 et 1 qui dit si deux jugements (ici l'humain et la machine) tombent d'accord au-delà du hasard. Au-dessus de 0,6, l'accord est considéré comme bon.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "export.epub": {
+      "title": "Fichier EPUB",
+      "plain": "Le livre final, au format EPUB : il s'ouvre sur une liseuse (Kindle, Kobo, application de lecture) et sur tous les lecteurs. La mise en page respecte les usages de la langue cible (espaces insécables, guillemets français, etc.).",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "term.epub"
+      ]
+    },
+    "export.jsonl": {
+      "title": "Fichier JSONL (bilingue)",
+      "plain": "Un fichier texte avec une ligne par paragraphe, contenant le texte original et sa traduction. Utile pour vérifier la traduction, la réutiliser dans un autre outil ou la comparer ligne à ligne.",
+      "steps": [],
+      "technical": "Format « JSON Lines » : un objet JSON par ligne, lisible par tout tableur.",
+      "warning": "",
+      "related": [
+        "term.jsonl"
+      ]
+    },
+    "export.glossary": {
+      "title": "Glossaire en annexe",
+      "plain": "Ajouter à la fin du livre la liste des termes retenus (nom d'origine → traduction). Pratique pour un lecteur, inutile si le livre doit rester épuré : la case reste donc décochée par défaut.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "export.outputDir": {
+      "title": "Répertoire de sortie",
+      "plain": "Le sous-dossier où déposer les fichiers exportés, dans l'espace de stockage de l'application. Laissez vide pour utiliser le dossier par défaut (« export »).",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "prov.runs": {
+      "title": "Manifestes de run",
+      "plain": "Pour chaque exécution complète, la liste de ce qui a été utilisé : les modèles, la version des consignes, la version du vocabulaire, la configuration et le commit du code. Cela permet de reproduire exactement un résultat.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "prov.calls": {
+      "title": "Journal des appels",
+      "plain": "La liste de tous les appels au modèle de langue : rôle, modèle, nombre de mots traités, coût, durée, état. C'est la source des chiffres de coût affichés ailleurs.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "audit.costs"
+      ]
+    },
+    "prov.payload": {
+      "title": "Brouillon brut",
+      "plain": "Ce que le modèle a renvoyé exactement, avant traitement. Utile pour comprendre un échec ou vérifier qu'une traduction a bien été produite par le modèle et non recopiée.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "sys.health": {
+      "title": "Santé des services",
+      "plain": "Un contrôle rapide que la base de données, l'orchestrateur et le service de traduction répondent correctement. « Hors service » signale un problème d'infrastructure, pas de contenu.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "sys.budget": {
+      "title": "Budget de traduction",
+      "plain": "Le plafond de dépense et le montant déjà consommé. L'application se met d'elle-même en pause à 90 % du plafond et s'arrête à 100 % : aucune étape ne peut plus consommer au-delà. Les boutons Pause / Reprendre / Arrêter pilotent ce comportement manuellement.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "term.budget"
+      ]
+    },
+    "sys.sessions": {
+      "title": "Sessions ouvertes",
+      "plain": "La liste des connexions ouvertes à votre compte, avec la date et l'adresse. Révoquer une session déconnecte immédiatement l'appareil concerné.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "users.intro": {
+      "title": "Gestion des comptes",
+      "plain": "Création des accès de l'équipe, attribution des rôles, désactivation d'un compte, réinitialisation d'un mot de passe et révocation des sessions. Réservé aux administrateurs.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "users.reset": {
+      "title": "Réinitialiser un mot de passe",
+      "plain": "Définir un nouveau mot de passe pour un compte. L'utilisateur sera invité à le changer à sa prochaine connexion, et toutes ses sessions seront fermées.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "users.revoke": {
+      "title": "Révoquer les sessions",
+      "plain": "Fermer toutes les connexions ouvertes d'un compte : la personne devra se reconnecter.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "options.advanced": {
+      "title": "Options avancées",
+      "plain": "Ces réglages modifient le comportement d'une étape (vitesse, chapters ciblés, mode d'exécution). Ils sont facultatifs : sans rien changer, l'application utilise les réglages par défaut, qui conviennent à la plupart des projets.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "faq.cost": {
+      "title": "Combien ça coûte ?",
+      "plain": "Le coût dépend du volume de texte et du modèle utilisé. La façon la plus sûre de le savoir : lancer un banc d'essai sur dix chapitres, lire l'estimation affichée, puis ajuster le budget. Le compteur de dépense de l'en-tête indique en permanence ce qui a été dépensé.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "stage.bench",
+        "sys.budget"
+      ]
+    },
+    "faq.interrupt": {
+      "title": "Puis-je arrêter et reprendre plus tard ?",
+      "plain": "Oui. Une étape peut être mise en pause ou arrêtée à tout moment : le travail déjà fait et déjà payé est conservé, et la reprise ne traduit jamais deux fois le même passage. Vous pouvez aussi fermer le navigateur et revenir plus tard.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "job.pause",
+        "job.resume",
+        "term.idempotence"
+      ]
+    },
+    "faq.mistake": {
+      "title": "Que se passe-t-il si je me trompe ?",
+      "plain": "Rien n'est jamais perdu ni écrasé. Une correction dans le vocabulaire crée une nouvelle version et l'ancienne reste dans l'historique ; une traduction corrigée à la main garde les versions précédentes. Le journal des actions indique qui a fait quoi et quand.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "bible.history",
+        "review.edit"
+      ]
+    },
+    "faq.privacy": {
+      "title": "Que voit le modèle de langue ?",
+      "plain": "Le modèle reçoit le texte à traduire et le contexte nécessaire (vocabulaire, résumés des chapitres voisins). Il ne reçoit ni votre compte, ni vos identifiants, ni le reste de votre vie. Chaque appel est journalisé : modèle utilisé, volume de texte, coût, durée.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "prov.calls",
+        "term.llm"
+      ]
+    },
+    "faq.order": {
+      "title": "Dans quel ordre lancer les étapes ?",
+      "plain": "Toujours le même : importer, préparer le vocabulaire, traduire, contrôler, exporter. L'application indique sur la fiche de l'œuvre ce qu'il reste à faire, et refuse les étapes dans le désordre quand cela n'aurait pas de sens.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "pipeline"
+      ]
+    },
+    "term.bible": {
+      "title": "Bible",
+      "plain": "Le tableau de correspondance entre l'original et la traduction (personnages, lieux, termes). On l'appelle « bible » parce qu'elle fait référence dans tout le projet.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.segment": {
+      "title": "Segment",
+      "plain": "Un morceau de texte, généralement un paragraphe : c'est l'unité traduite et vérifiée.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.chapter": {
+      "title": "Chapitre",
+      "plain": "Une division du livre repérée dans le fichier source. L'ordre et la numérotation sont vérifiés à l'import.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.arc": {
+      "title": "Arc",
+      "plain": "Un groupe de chapitres (une grande partie de l'histoire). L'arc sert d'unité de travail pour la traduction : les chapitres d'un même arc sont traduits en parallèle.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.stale": {
+      "title": "« À refaire » (stale)",
+      "plain": "Une traduction qui ne correspond plus au vocabulaire actuel et doit être refaite. Ces passages sont repris en priorité au prochain lancement de la traduction.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.flag": {
+      "title": "Signalé (flagged)",
+      "plain": "Un paragraphe que le contrôle automatique (ou vous) a marqué comme douteux.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.attempt": {
+      "title": "Tentative",
+      "plain": "Une version de la traduction d'un segment. Chaque nouvelle version porte un numéro croissant.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.qa": {
+      "title": "Contrôles automatiques (QA)",
+      "plain": "La liste de vérifications passées sur chaque paragraphe : nombres, noms, caractères étrangers, longueur, répétitions, ponctuation des dialogues.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.judge": {
+      "title": "Correcteur (juge)",
+      "plain": "Un second modèle de langue, d'une famille différente du traducteur, qui relit la traduction et la note sur quatre axes : exactitude, terminologie, fluidité, style.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.mqm": {
+      "title": "Grille MQM",
+      "plain": "Une grille de notation standardisée utilisée par les correcteurs : chaque problème est classé par type et par gravité, ce qui rend les notes comparables d'un projet à l'autre.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.llm": {
+      "title": "Modèle de langue (LLM)",
+      "plain": "Le moteur de traduction automatique. Il est hébergé à l'extérieur de l'application ; seuls vos textes et le contexte nécessaire lui sont transmis, à chaque appel.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.idempotence": {
+      "title": "Idempotence",
+      "plain": "Le fait qu'une opération relancée ne fasse pas de doublon. Relancer une étape ne traduit jamais deux fois le même paragraphe et ne paie jamais deux fois le même appel.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.hash": {
+      "title": "Empreinte (hash)",
+      "plain": "Une signature calculée à partir du texte, du vocabulaire et de la version des consignes. Si l'empreinte change, la traduction est considérée comme obsolète.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.temporal": {
+      "title": "Mode durable (Temporal)",
+      "plain": "Un mode d'exécution qui survit à un redémarrage du serveur : la traduction reprend automatiquement là où elle s'était arrêtée, sans perte ni doublon.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.artifact": {
+      "title": "Fichier produit (artefact)",
+      "plain": "Un fichier généré par l'application (EPUB, JSONL, export du coût) stocké dans l'espace de l'application.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.prompt": {
+      "title": "Consigne (prompt)",
+      "plain": "Le texte qui explique au modèle comment traduire. Il est versionné : chaque version change les résultats, donc elle est notée dans l'historique.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.jsonl": {
+      "title": "JSONL",
+      "plain": "Un format de fichier texte contenant un objet JSON par ligne (utilisé pour le fichier bilingue).",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.epub": {
+      "title": "EPUB",
+      "plain": "Le format standard des livres électroniques, lisible sur la plupart des liseuses et des logiciels.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.regex": {
+      "title": "Expression régulière",
+      "plain": "Un motif qui décrit la forme d'un texte, utilisé ici pour repérer les lignes de titre de chapitre. C'est un outil technique : l'assistant de découpage peut le proposer pour vous.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.kappa": {
+      "title": "Kappa",
+      "plain": "Mesure d'accord entre deux jugements (humain et automatique), indépendante du hasard. Va de −1 (désaccord total) à 1 (accord parfait).",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.concurrency": {
+      "title": "Traitements en parallèle",
+      "plain": "Combien de chapitres sont traduits en même temps. Plus c'est élevé, plus c'est rapide, mais plus c'est coûteux en appels simultanés (certains fournisseurs limitent cela).",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.budget": {
+      "title": "Budget",
+      "plain": "Le plafond de dépense en euros, avec arrêt automatique. Fixé par le responsable du déploiement.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.commit": {
+      "title": "Version du code",
+      "plain": "L'identifiant de la version du programme utilisée pour une exécution (pour pouvoir la reproduire).",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    }
+  }
+}

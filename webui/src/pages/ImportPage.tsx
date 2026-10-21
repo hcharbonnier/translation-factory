@@ -8,33 +8,28 @@ import {
   type IngestionReport,
   type Job,
 } from "../api";
-import { ErrorNote, HelpField, HelpNote, HelpTip, useT } from "../help";
+import { ErrorNote, HelpField, HelpNote, HelpTip } from "../help";
+import { useI18n } from "../i18n";
 
 const INPUT = "mt-1 block w-full rounded border border-slate-300 px-2 py-1.5 text-sm dark:border-slate-700";
 const BTN_PRIMARY =
   "rounded bg-slate-900 px-3 py-1.5 text-sm text-white hover:bg-slate-700 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white disabled:opacity-40";
 
 const JOB_ACTIVE = new Set(["pending", "running", "paused"]);
-const PHASE_LABELS: Record<string, string> = {
-  parsing: "Analyse du fichier source",
-  building: "Segmentation des chapitres",
-  saving: "Enregistrement",
-  done: "Terminé",
-};
 
 const LANGS = [
-  { value: "", label: "auto (détection)" },
-  { value: "zh-s", label: "chinois simplifié (zh-s)" },
-  { value: "zh-t", label: "chinois traditionnel (zh-t)" },
-  { value: "ja", label: "japonais (ja)" },
-  { value: "ko", label: "coréen (ko)" },
-  { value: "en", label: "anglais (en)" },
-  { value: "fr", label: "français (fr)" },
+  { value: "", key: "import.lang.auto" },
+  { value: "zh-s", key: "import.lang.zh_s" },
+  { value: "zh-t", key: "import.lang.zh_t" },
+  { value: "ja", key: "import.lang.ja" },
+  { value: "ko", key: "import.lang.ko" },
+  { value: "en", key: "import.lang.en" },
+  { value: "fr", key: "import.lang.fr" },
 ];
 
 /** Écran Import (W6.1) : dépôt de fichier, langues, progression, rapport. */
 export function ImportPage() {
-  const t = useT();
+  const { t, label } = useI18n();
   const [file, setFile] = useState<File | null>(null);
   const [sourceLang, setSourceLang] = useState("");
   const [targetLang, setTargetLang] = useState("fr");
@@ -71,7 +66,7 @@ export function ImportPage() {
     },
     onError: (err: unknown) => {
       setJob(null);
-      setError(err instanceof Error ? err.message : "erreur");
+      setError(err instanceof Error ? err.message : t("import.error.generic"));
     },
   });
 
@@ -114,7 +109,7 @@ export function ImportPage() {
         pattern: null,
         examples: [],
         valid: false,
-        reason: err instanceof Error ? err.message : "erreur",
+        reason: err instanceof Error ? err.message : t("import.error.generic"),
         reason_code: "REQUEST_FAILED",
         match_count: 0,
         encoding: null,
@@ -128,28 +123,36 @@ export function ImportPage() {
     },
   });
 
+  // Étape courante de l'ingestion (texte lisible, pas de code technique).
+  const phaseLabel = (phase: string): string => {
+    switch (phase) {
+      case "parsing":
+        return t("import.phase.parsing");
+      case "building":
+        return t("import.phase.building");
+      case "saving":
+        return t("import.phase.saving");
+      case "done":
+        return t("import.phase.done");
+      default:
+        return t("import.phase.start");
+    }
+  };
+
   return (
     <section className="max-w-3xl">
-      <h1 className="mb-1 text-2xl font-semibold">{t("nav.import")}</h1>
-      <p className="mb-4 text-sm text-slate-500 dark:text-slate-400">
-        Déposez votre livre, choisissez les langues, puis lancez l'import. L'application lit le
-        fichier et le découpe en chapitres et paragraphes : cette étape est gratuite et
-        instantanée.
-      </p>
+      <h1 className="mb-1 text-2xl font-semibold">{label("nav.import")}</h1>
+      <p className="mb-4 text-sm text-slate-500 dark:text-slate-400">{t("import.intro")}</p>
 
       <HelpNote topic="import.file" className="mb-4">
-        <p>
-          Après l'import, la fiche de l'œuvre s'ouvre : vous y lancerez la préparation du
-          vocabulaire, puis la traduction. L'import ne consomme aucun appel au service de
-          traduction.
-        </p>
+        <p>{t("import.note.after_import")}</p>
       </HelpNote>
 
       <div className="rounded bg-white p-4 shadow dark:bg-slate-900">
         <HelpField
           topic="import.file"
-          label="Fichier source (TXT ou EPUB)"
-          hint="Le texte du livre à traduire. Formats acceptés : TXT (fichier texte) ou EPUB (liseuse). Taille maximale : 64 Mo."
+          label={t("import.field.file.label")}
+          hint={t("import.field.file.hint")}
         >
           <input
             type="file"
@@ -161,26 +164,26 @@ export function ImportPage() {
         <div className="mt-3 grid grid-cols-2 gap-3">
           <HelpField
             topic="import.langs"
-            label="Langue du texte original"
-            hint="Laissez « auto » si vous ne connaissez pas la langue : l'application la détecte."
+            label={t("import.field.source_lang.label")}
+            hint={t("import.field.source_lang.hint")}
           >
             <select className={INPUT} value={sourceLang} onChange={(e) => setSourceLang(e.target.value)}>
               {LANGS.map((l) => (
                 <option key={l.value} value={l.value}>
-                  {l.label}
+                  {t(l.key)}
                 </option>
               ))}
             </select>
           </HelpField>
           <HelpField
             topic="import.langs"
-            label="Langue de la traduction souhaitée"
-            hint="La langue dans laquelle vous voulez obtenir le livre."
+            label={t("import.field.target_lang.label")}
+            hint={t("import.field.target_lang.hint")}
           >
             <select className={INPUT} value={targetLang} onChange={(e) => setTargetLang(e.target.value)}>
               {LANGS.map((l) => (
                 <option key={l.value} value={l.value}>
-                  {l.label}
+                  {t(l.key)}
                 </option>
               ))}
             </select>
@@ -189,28 +192,28 @@ export function ImportPage() {
         <div className="mt-3">
           <HelpField
             topic="import.workId"
-            label="Identifiant d'œuvre (facultatif)"
-            hint="Le nom interne du projet (par exemple « w001 »). Laissez vide : un identifiant est attribué automatiquement."
+            label={t("import.field.work_id.label")}
+            hint={t("import.field.work_id.hint")}
           >
             <input
               className={INPUT}
               value={workId}
               onChange={(e) => setWorkId(e.target.value)}
-              placeholder="auto si vide"
+              placeholder={t("import.field.work_id.placeholder")}
             />
           </HelpField>
         </div>
         <div className="mt-3">
           <HelpField
             topic="import.regex"
-            label="Règle de titres de chapitre (facultatif)"
-            hint="À remplir seulement si les chapitres ne sont pas reconnus automatiquement. Sans règle, l'application essaie les formats habituels, puis une détection générale, puis un seul chapitre — jamais zéro."
+            label={t("import.field.chapter_regex.label")}
+            hint={t("import.field.chapter_regex.hint")}
           >
             <input
               className={INPUT}
               value={chapterRegex}
               onChange={(e) => setChapterRegex(e.target.value)}
-              placeholder="ex. ^Chapitre ([0-9]+) ?(.*)$"
+              placeholder={t("import.field.chapter_regex.placeholder")}
             />
           </HelpField>
         </div>
@@ -221,11 +224,11 @@ export function ImportPage() {
             disabled={!file || suggestRule.isPending}
             onClick={() => suggestRule.mutate()}
           >
-            {suggestRule.isPending ? "Analyse en cours…" : "Proposer un découpage (assistant)"}
+            {suggestRule.isPending ? t("import.suggest.pending") : t("import.suggest.button")}
             <HelpTip topic="import.suggest" />
           </button>
           <span className="text-xs text-slate-500 dark:text-slate-400">
-            L'assistant propose une règle de titres et affiche un aperçu.
+            {t("import.suggest.hint")}
           </span>
         </div>
         {suggestion && (
@@ -235,13 +238,13 @@ export function ImportPage() {
             }`}
           >
             {suggestion.valid ? (
-              <>
-                Règle retenue ({suggestion.match_count} titres) — remplie dans le champ ci-dessus,
-                à vérifier avant l'import.
-              </>
+              <>{t("import.suggest.accepted", { count: suggestion.match_count })}</>
             ) : (
               <>
-                Règle rejetée [{suggestion.reason_code}] : {suggestion.reason}
+                {t("import.suggest.rejected", {
+                  code: suggestion.reason_code ?? "",
+                  reason: suggestion.reason ?? "",
+                })}
               </>
             )}
             {suggestion.examples.length > 0 && (
@@ -253,18 +256,23 @@ export function ImportPage() {
             )}
             {suggestion.holes.length > 0 && (
               <p className="mt-1 text-red-700 dark:text-red-400">
-                Trous de numérotation : {suggestion.holes.join(", ")}
+                {t("import.suggest.holes", { holes: suggestion.holes.join(", ") })}
               </p>
             )}
             {suggestion.cuts.length > 0 && (
               <details className="mt-1">
                 <summary className="cursor-pointer">
-                  Coupures ({suggestion.cuts.length}) — aperçu de la répartition
+                  {t("import.suggest.cuts", { count: suggestion.cuts.length })}
                 </summary>
                 <ul className="mt-1 list-inside list-disc">
                   {suggestion.cuts.map((cut) => (
                     <li key={`${cut.line}:${cut.number}`}>
-                      ligne {cut.line} — chapitre {cut.number} ({cut.chars} car.) : {cut.text}
+                      {t("import.suggest.cut_item", {
+                        line: cut.line,
+                        chapter: cut.number,
+                        chars: cut.chars,
+                        text: cut.text,
+                      })}
                     </li>
                   ))}
                 </ul>
@@ -272,14 +280,13 @@ export function ImportPage() {
             )}
             {suggestion.long_chapters.length > 0 && (
               <p className="mt-1 text-red-700 dark:text-red-400">
-                Chapitres anormalement longs : {suggestion.long_chapters.join(", ")}
+                {t("import.suggest.long_chapters", { chapters: suggestion.long_chapters.join(", ") })}
               </p>
             )}
             {suggestion.uncovered.length > 0 && (
               <details className="mt-1">
                 <summary className="cursor-pointer">
-                  Candidats non couverts par la règle ({suggestion.uncovered.length}) — faux
-                  négatifs potentiels
+                  {t("import.suggest.uncovered", { count: suggestion.uncovered.length })}
                 </summary>
                 <ul className="mt-1 list-inside list-disc">
                   {suggestion.uncovered.map((line) => (
@@ -290,16 +297,13 @@ export function ImportPage() {
             )}
             {suggestion.warnings.length > 0 && (
               <p className="mt-1 text-amber-700 dark:text-amber-400">
-                Avertissements : {suggestion.warnings.join(", ")}
+                {t("import.suggest.warnings", { warnings: suggestion.warnings.join(", ") })}
               </p>
             )}
           </div>
         )}
         {error && (
-          <ErrorNote
-            className="mt-3"
-            hint="Vérifiez que le fichier est bien en TXT ou EPUB, et qu'il n'est pas protégé par mot de passe."
-          >
+          <ErrorNote className="mt-3" hint={t("import.error.hint")}>
             {error}
           </ErrorNote>
         )}
@@ -309,17 +313,17 @@ export function ImportPage() {
           onClick={() => ingest.mutate()}
         >
           {ingest.isPending
-            ? "Dépôt du fichier…"
+            ? t("import.button.uploading")
             : running
-              ? "Import en cours…"
-              : "Importer le livre"}
+              ? t("import.button.running")
+              : t("import.button.start")}
           <HelpTip topic="stage.ingest" />
         </button>
       </div>
 
       {current && running && (
         <div className="mt-4 rounded bg-white p-4 shadow dark:bg-slate-900">
-          <h2 className="mb-2 font-semibold">Import en cours…</h2>
+          <h2 className="mb-2 font-semibold">{t("import.progress.title")}</h2>
           <div className="h-2 w-full rounded bg-slate-100 dark:bg-slate-800">
             <div
               className="h-2 rounded bg-slate-900 transition-all dark:bg-slate-100"
@@ -331,7 +335,7 @@ export function ImportPage() {
             />
           </div>
           <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">
-            {PHASE_LABELS[current.progress?.phase ?? ""] ?? "Démarrage"}
+            {phaseLabel(current.progress?.phase ?? "")}
             {current.progress?.total
               ? ` — ${current.progress.current ?? 0}/${current.progress.total}`
               : ""}
@@ -341,42 +345,49 @@ export function ImportPage() {
       )}
 
       {current && current.status === "failed" && (
-        <ErrorNote className="mt-4" hint="Corrigez la cause puis relancez l'import.">
-          Import interrompu : {current.error}
+        <ErrorNote className="mt-4" hint={t("import.error.retry_hint")}>
+          {t("import.error.interrupted", { error: current.error ?? "" })}
         </ErrorNote>
       )}
       {current && current.status === "canceled" && (
         <p className="mt-4 rounded bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-950 dark:text-amber-300">
-          Import annulé.
+          {t("import.error.canceled")}
         </p>
       )}
 
       {rep && (
         <div className="mt-4 rounded bg-white p-4 shadow dark:bg-slate-900">
           <h2 className="mb-2 font-semibold">
-            Rapport d'import
+            {t("import.report.title")}
             <HelpTip topic="import.report" />
-            {rep.fatal && <span className="text-red-700 dark:text-red-400"> — fatal</span>}
+            {rep.fatal && <span className="text-red-700 dark:text-red-400"> {t("import.report.fatal")}</span>}
           </h2>
           <p className="mb-2 text-sm whitespace-pre-wrap text-slate-600 dark:text-slate-300">{rep.summary}</p>
           <div className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
-            <div className="rounded bg-slate-50 p-2 dark:bg-slate-800">chapitres : {rep.chapter_count}</div>
-            <div className="rounded bg-slate-50 p-2 dark:bg-slate-800">paragraphes : {rep.segment_count}</div>
-            <div className="rounded bg-slate-50 p-2 dark:bg-slate-800">caractères : {rep.total_chars}</div>
-            <div className="rounded bg-slate-50 p-2 dark:bg-slate-800">tronqués : {rep.truncated.length}</div>
+            <div className="rounded bg-slate-50 p-2 dark:bg-slate-800">
+              {t("import.report.chapters", { count: rep.chapter_count })}
+            </div>
+            <div className="rounded bg-slate-50 p-2 dark:bg-slate-800">
+              {t("import.report.paragraphs", { count: rep.segment_count })}
+            </div>
+            <div className="rounded bg-slate-50 p-2 dark:bg-slate-800">
+              {t("import.report.chars", { count: rep.total_chars })}
+            </div>
+            <div className="rounded bg-slate-50 p-2 dark:bg-slate-800">
+              {t("import.report.truncated", { count: rep.truncated.length })}
+            </div>
           </div>
           {rep.encoding && (
             <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-              encodage : {rep.encoding}
-              {rep.fallback && ` · découpage de repli : ${rep.fallback}`}
-              {rep.renumbered && " · chapitres renumérotés"}
-              {rep.chapter_regex && ` · règle fournie : ${rep.chapter_regex}`}
+              {t("import.report.encoding", { encoding: rep.encoding })}
+              {rep.fallback && ` · ${t("import.report.fallback", { fallback: rep.fallback })}`}
+              {rep.renumbered && ` · ${t("import.report.renumbered")}`}
+              {rep.chapter_regex && ` · ${t("import.report.regex", { regex: rep.chapter_regex })}`}
             </p>
           )}
           {rep.fallback && (
             <HelpNote tone="warning" className="mt-2">
-              Découpage de repli ({rep.fallback}) : aucun titre de chapitre n'a été reconnu
-              automatiquement — vérifier le découpage avant de lancer la traduction.
+              {t("import.report.fallback_note", { fallback: rep.fallback })}
             </HelpNote>
           )}
           {rep.warnings.map((w) => (
@@ -386,24 +397,24 @@ export function ImportPage() {
           ))}
           {rep.holes.length > 0 && (
             <p className="mt-2 text-sm text-red-700 dark:text-red-400">
-              Trous de numérotation : {rep.holes.join(", ")}
+              {t("import.report.holes", { holes: rep.holes.join(", ") })}
             </p>
           )}
           {rep.duplicates.length > 0 && (
             <p className="mt-1 text-sm text-red-700 dark:text-red-400">
-              Doublons : {rep.duplicates.join(", ")}
+              {t("import.report.duplicates", { duplicates: rep.duplicates.join(", ") })}
             </p>
           )}
           {rep.empty.length > 0 && (
             <p className="mt-1 text-sm text-amber-700 dark:text-amber-400">
-              Chapitres vides : {rep.empty.join(", ")}
+              {t("import.report.empty", { chapters: rep.empty.join(", ") })}
             </p>
           )}
           <Link
             className="mt-3 inline-block rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
             to={`/works/${rep.work_id}`}
           >
-            Voir la fiche œuvre ({rep.title ?? rep.work_id})
+            {t("import.report.open_work", { title: rep.title ?? rep.work_id })}
             <HelpTip topic="pipeline" />
           </Link>
         </div>

@@ -280,6 +280,17 @@ Convention : `- [ ]` à faire · `- [x]` fait · `- [~]` en cours · `- [!]` blo
 
 > **Note** : l'aide est *additive* — aucune fonctionnalité n'est retirée ni masquée, y compris en mode guidé. Le contenu d'aide est une constante de compilation du front (invariant 1 : aucune clé de cache ou de routage calculée sur du texte libre côté serveur).
 
+### W8 — Interface multilingue (langue par défaut : l'anglais)
+
+- [x] Format du bundle (`webui/src/i18n/types.ts` + `factory/locales/bundle.py`) : `strings` / `labels` / `help`, chaque chaîne portant son `context` d'usage et le lien vers son aide contextuelle (`help`) — 511 chaînes sur 599 liées à un sujet d'aide — 21/10
+- [x] Sources par parties (`locales/parts/<partie>.<langue>.json`, ~750 clés EN/FR : 599 chaînes, 56 libellés, 110 sujets d'aide) + fusion contrôlée (`npm run i18n:bundle` / `i18n:check`) → `locales/en.json` (source) et `locales/fr.json` — parité des clés, liens d'aide et doublons vérifiés à la fusion — 21/10
+- [x] Runtime front (`webui/src/i18n/`) : `useI18n()` (`t(key, params?)`, `label(key)`, `help(topic)`), sélecteur de langue dans l'en-tête et sur l'écran Système, préférence mémorisée (`localStorage`), bundles `en`/`fr` importés à la compilation — **langue par défaut : l'anglais** — 21/10
+- [x] Tous les écrans migrés vers `t()`/`label()`/`help()` (app shell, connexion, guide, système, tableau de bord, fiche œuvre, import, bible, relecture, audit, évaluation, export, provenance, comptes) — aucune chaîne visible codée en dur ne reste — 21/10
+- [x] Ajout d'une langue par le modèle configuré (rôle `translator`, prompt `prompts/v3/ui_locales.md`) : `POST /api/locales` traduit le bundle source **par lots**, écrit `locales/<code>.json`, journalise chaque appel (`llm_calls`) ; progression suivie (`GET /api/locales/{code}/progress`) ; suppression réservée à l'administrateur, langue source protégée — 21/10
+- [x] Contrats API : liste/lecture des bundles **publiques** (l'écran de connexion choisit sa langue), écriture réservée aux éditeurs+, code de langue validé (pas de traversée de chemin) — 21/10
+- [x] Déploiement : `COPY locales` dans les deux étages du Dockerfile, `FACTORY_LOCALES_DIR` documenté dans `.env.example` — 21/10
+- [x] Tests : `tests/web/test_locales.py` (9 scénarios : liste publique, bundle public, droits, traduction + tracé `llm_calls`/audit, codes normalisés, suppression) — 123 tests `tests/web` verts — 21/10
+
 > **Validation (18/10)** : 628 tests verts (34 tests ajoutés : ingest, familles de bible, évaluation, provenance, budget/système/sessions/archivage), mypy strict et ruff clean, build front vert.
 
 > **Validation (18/10)** : 588 tests verts (W1–W5 : 55 tests web + 7 orchestration + 526 M0–M6), mypy strict et ruff clean, build front vert, migrations 0001→0009 vérifiées sur PostgreSQL 16. Webui complète : authentification/rôles, pilotage du pipeline (pause/reprise/relance + SSE), éditeur de bible versionné avec assistant synonymes tracé, relecture bilingue (édition humaine, re-traduction ciblée), audit/invalidation, export avec téléchargements confinés.

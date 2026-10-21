@@ -9,6 +9,7 @@ import {
   type RelationInfo,
 } from "../api";
 import { HelpField, HelpNote, HelpTip } from "../help";
+import { useI18n } from "../i18n";
 
 export const INPUT = "mt-1 block w-full rounded border border-slate-300 px-2 py-1.5 text-sm dark:border-slate-700";
 export const BTN =
@@ -17,14 +18,17 @@ export const BTN_PRIMARY =
   "rounded bg-slate-900 px-2 py-1 text-xs text-white hover:bg-slate-700 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white disabled:opacity-40";
 
 function ImpactNote({ edit }: { edit: BibleEdit | null }) {
+  const { t } = useI18n();
   if (!edit?.impact) {
     return null;
   }
   return (
     <HelpNote tone="warning" topic="bible.invalidate" className="mt-2">
-      v{edit.row.version} enregistrée · {edit.impact.segment_count} segment(s) invalide(s) sur{" "}
-      {edit.impact.chapter_count} chapitre(s) — ils seront repris au prochain lancement de la
-      traduction.
+      {t("bible.impact.saved", {
+        version: edit.row.version,
+        segments: edit.impact.segment_count,
+        chapters: edit.impact.chapter_count,
+      })}
     </HelpNote>
   );
 }
@@ -53,13 +57,14 @@ export function AliasPanel({
   canEdit: boolean;
 }) {
   const { invalidate } = useFamily(workId, [["bible-entity", workId, entity.id]]);
+  const { t } = useI18n();
   const [error, setError] = useState<string | null>(null);
   const [edit, setEdit] = useState<BibleEdit | null>(null);
   const [form, setForm] = useState({ alias_form: "", from_chapter: "", to_chapter: "" });
   const [editingId, setEditingId] = useState<number | null>(null);
   const [bounds, setBounds] = useState({ from_chapter: "", to_chapter: "" });
 
-  const onError = (err: unknown) => setError(err instanceof Error ? err.message : "erreur");
+  const onError = (err: unknown) => setError(err instanceof Error ? err.message : t("bible.error.generic"));
 
   const add = useMutation({
     mutationFn: () =>
@@ -103,22 +108,19 @@ export function AliasPanel({
   return (
     <div>
       <h3 className="mb-1 text-sm font-semibold">
-        Alias (les autres graphies du nom)
+        {t("bible.alias.title")}
         <HelpTip topic="bible.alias" />
       </h3>
-      <p className="mb-2 text-xs text-slate-500 dark:text-slate-400">
-        Les variantes trouvées dans le texte pour le même personnage ou lieu. L'application s'en
-        sert pour le reconnaître partout, même si le texte l'écrit autrement.
-      </p>
+      <p className="mb-2 text-xs text-slate-500 dark:text-slate-400">{t("bible.alias.intro")}</p>
       {error && <p className="mb-2 rounded bg-red-50 dark:bg-red-950 px-2 py-1 text-xs text-red-700 dark:text-red-400">{error}</p>}
       <table className="w-full text-xs">
         <thead>
           <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-slate-500 dark:text-slate-400">
-            <th className="p-1">Forme</th>
-            <th className="p-1">De</th>
-            <th className="p-1">À</th>
-            <th className="p-1">Fréq.</th>
-            <th className="p-1">Version</th>
+            <th className="p-1">{t("bible.alias.col.form")}</th>
+            <th className="p-1">{t("bible.alias.col.from")}</th>
+            <th className="p-1">{t("bible.alias.col.to")}</th>
+            <th className="p-1">{t("bible.alias.col.frequency")}</th>
+            <th className="p-1">{t("bible.alias.col.version")}</th>
             {canEdit && <th className="p-1"></th>}
           </tr>
         </thead>
@@ -154,10 +156,10 @@ export function AliasPanel({
                           save.mutate({ id: a.id, expected_version: a.version })
                         }
                       >
-                        OK
+                        {t("bible.action.ok")}
                       </button>{" "}
                       <button className={BTN} onClick={() => setEditingId(null)}>
-                        Annuler
+                        {t("bible.action.cancel")}
                       </button>
                     </>
                   ) : (
@@ -171,7 +173,7 @@ export function AliasPanel({
                         });
                       }}
                     >
-                      Bornes…
+                      {t("bible.alias.bounds")}
                     </button>
                   )}
                 </td>
@@ -181,7 +183,7 @@ export function AliasPanel({
           {entity.aliases.length === 0 && (
             <tr>
               <td colSpan={6} className="p-2 text-slate-500 dark:text-slate-400">
-                Aucun alias.
+                {t("bible.alias.empty")}
               </td>
             </tr>
           )}
@@ -191,8 +193,8 @@ export function AliasPanel({
         <div className="mt-2 flex flex-wrap items-end gap-2">
           <HelpField
             topic="bible.alias"
-            label="Nouvelle forme"
-            hint="Une graphie supplémentaire du même nom."
+            label={t("bible.alias.form.label")}
+            hint={t("bible.alias.form.hint")}
           >
             <input
               className={`${INPUT} w-32`}
@@ -202,8 +204,8 @@ export function AliasPanel({
           </HelpField>
           <HelpField
             topic="bible.bounds"
-            label="De"
-            hint="Premier chapitre où cette graphie apparaît (vide = dès le début)."
+            label={t("bible.alias.from.label")}
+            hint={t("bible.alias.from.hint")}
           >
             <input
               className={`${INPUT} w-20`}
@@ -213,8 +215,8 @@ export function AliasPanel({
           </HelpField>
           <HelpField
             topic="bible.bounds"
-            label="À"
-            hint="Dernier chapitre où cette graphie apparaît (vide = jusqu'à la fin)."
+            label={t("bible.alias.to.label")}
+            hint={t("bible.alias.to.hint")}
           >
             <input
               className={`${INPUT} w-20`}
@@ -227,7 +229,7 @@ export function AliasPanel({
             disabled={!form.alias_form.trim() || add.isPending}
             onClick={() => add.mutate()}
           >
-            Ajouter
+            {t("bible.alias.add")}
           </button>
         </div>
       )}
@@ -250,6 +252,7 @@ export function FactPanel({
   canEdit: boolean;
 }) {
   const { invalidate } = useFamily(workId, [["bible-entity", workId, entity.id]]);
+  const { t } = useI18n();
   const [error, setError] = useState<string | null>(null);
   const [edit, setEdit] = useState<BibleEdit | null>(null);
   const [form, setForm] = useState({ fact: "", revealed_at_chapter: "1" });
@@ -257,7 +260,7 @@ export function FactPanel({
     null,
   );
 
-  const onError = (err: unknown) => setError(err instanceof Error ? err.message : "erreur");
+  const onError = (err: unknown) => setError(err instanceof Error ? err.message : t("bible.error.generic"));
 
   const add = useMutation({
     mutationFn: () =>
@@ -300,13 +303,10 @@ export function FactPanel({
   return (
     <div>
       <h3 className="mb-1 text-sm font-semibold">
-        Faits sur le personnage
+        {t("bible.facts.title")}
         <HelpTip topic="bible.facts" />
       </h3>
-      <p className="mb-2 text-xs text-slate-500 dark:text-slate-400">
-        Ce que le lecteur ne sait qu'à partir d'un certain chapitre. L'application ne montre au
-        traducteur que les faits déjà révélés dans le texte.
-      </p>
+      <p className="mb-2 text-xs text-slate-500 dark:text-slate-400">{t("bible.facts.intro")}</p>
       {error && <p className="mb-2 rounded bg-red-50 dark:bg-red-950 px-2 py-1 text-xs text-red-700 dark:text-red-400">{error}</p>}
       <ul className="space-y-1 text-xs">
         {facts.map((f) => (
@@ -320,7 +320,7 @@ export function FactPanel({
                   onChange={(e) => setEditing({ ...editing, fact: e.target.value })}
                 />
                 <label>
-                  Révélé au chapitre{" "}
+                  {t("bible.facts.revealed_at")}{" "}
                   <input
                     className="w-16 rounded border border-slate-300 dark:border-slate-700 px-1"
                     value={editing.chapter}
@@ -332,10 +332,10 @@ export function FactPanel({
                   disabled={save.isPending}
                   onClick={() => save.mutate({ id: f.id, expected_version: f.version })}
                 >
-                  OK
+                  {t("bible.action.ok")}
                 </button>{" "}
                 <button className={BTN} onClick={() => setEditing(null)}>
-                  Annuler
+                  {t("bible.action.cancel")}
                 </button>
               </div>
             ) : (
@@ -343,7 +343,11 @@ export function FactPanel({
                 <div>
                   <div>{f.fact}</div>
                   <div className="text-slate-500 dark:text-slate-400">
-                    chapitre {f.revealed_at_chapter} · v{f.version} · {f.auteur}
+                    {t("bible.facts.meta", {
+                      chapter: f.revealed_at_chapter,
+                      version: f.version,
+                      author: f.auteur,
+                    })}
                   </div>
                 </div>
                 {canEdit && (
@@ -357,29 +361,31 @@ export function FactPanel({
                       })
                     }
                   >
-                    Modifier
+                    {t("bible.facts.edit")}
                   </button>
                 )}
               </div>
             )}
           </li>
         ))}
-        {facts.length === 0 && <li className="text-slate-500 dark:text-slate-400">Aucun fait.</li>}
+        {facts.length === 0 && (
+          <li className="text-slate-500 dark:text-slate-400">{t("bible.facts.empty")}</li>
+        )}
       </ul>
       {canEdit && (
         <div className="mt-2 space-y-1">
           <textarea
             className={`${INPUT} w-full`}
             rows={2}
-            placeholder="Nouveau fait (révélé au chapitre ci-dessous)"
+            placeholder={t("bible.facts.placeholder")}
             value={form.fact}
             onChange={(e) => setForm({ ...form, fact: e.target.value })}
           />
           <div className="flex items-end gap-2">
             <HelpField
               topic="bible.facts"
-              label="Chapitre"
-              hint="Le chapitre où le lecteur découvre ce fait."
+              label={t("bible.facts.chapter.label")}
+              hint={t("bible.facts.chapter.hint")}
             >
               <input
                 className={`${INPUT} w-20`}
@@ -392,7 +398,7 @@ export function FactPanel({
               disabled={!form.fact.trim() || add.isPending}
               onClick={() => add.mutate()}
             >
-              Ajouter le fait
+              {t("bible.facts.add")}
             </button>
           </div>
         </div>
@@ -416,11 +422,12 @@ export function AddressMatrixPanel({
   canEdit: boolean;
 }) {
   const { invalidate } = useFamily(workId);
+  const { t } = useI18n();
   const [error, setError] = useState<string | null>(null);
   const [edit, setEdit] = useState<BibleEdit | null>(null);
   const [form, setForm] = useState({ entity_a: "", entity_b: "", form: "tu" });
 
-  const onError = (err: unknown) => setError(err instanceof Error ? err.message : "erreur");
+  const onError = (err: unknown) => setError(err instanceof Error ? err.message : t("bible.error.generic"));
 
   const patch = useMutation({
     mutationFn: (input: { id: number; expected_version: number; form: string }) =>
@@ -453,35 +460,32 @@ export function AddressMatrixPanel({
     onError,
   });
 
-  const label = (id: string) =>
+  const entityName = (id: string) =>
     entities.find((e) => e.id === id)?.canonical_form ?? id;
 
   return (
     <div>
       <p className="mb-2 text-sm text-slate-500 dark:text-slate-400">
-        Pour chaque couple de personnages, la façon dont ils s'adressent la parole : « tu » ou
-        « vous ». On peut fixer des règles différentes selon les chapitres (par exemple avant et
-        après une dispute). Une édition ajoute une nouvelle version qui prévaut sur la plage
-        chevauchante.
+        {t("bible.address.intro")}
         <HelpTip topic="bible.address" />
       </p>
       {error && <p className="mb-2 rounded bg-red-50 dark:bg-red-950 px-2 py-1 text-xs text-red-700 dark:text-red-400">{error}</p>}
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-slate-500 dark:text-slate-400">
-            <th className="p-2">De</th>
-            <th className="p-2">À</th>
-            <th className="p-2">Forme</th>
-            <th className="p-2">Plage</th>
-            <th className="p-2">Version</th>
+            <th className="p-2">{t("bible.address.col.from")}</th>
+            <th className="p-2">{t("bible.address.col.to")}</th>
+            <th className="p-2">{t("bible.address.col.form")}</th>
+            <th className="p-2">{t("bible.address.col.range")}</th>
+            <th className="p-2">{t("bible.address.col.version")}</th>
             {canEdit && <th className="p-2"></th>}
           </tr>
         </thead>
         <tbody>
           {rules.map((r) => (
             <tr key={r.id} className="border-b border-slate-100 dark:border-slate-800">
-              <td className="p-2">{label(r.entity_a)}</td>
-              <td className="p-2">{label(r.entity_b)}</td>
+              <td className="p-2">{entityName(r.entity_a)}</td>
+              <td className="p-2">{entityName(r.entity_b)}</td>
               <td className="p-2">
                 {canEdit ? (
                   <select
@@ -503,7 +507,10 @@ export function AddressMatrixPanel({
                 )}
               </td>
               <td className="p-2 text-xs text-slate-500 dark:text-slate-400">
-                {r.from_chapter ?? "début"} → {r.to_chapter ?? "fin"}
+                {t("bible.address.range", {
+                  from: r.from_chapter ?? t("bible.address.range_start"),
+                  to: r.to_chapter ?? t("bible.address.range_end"),
+                })}
               </td>
               <td className="p-2 text-xs">
                 v{r.version} · {r.auteur}
@@ -514,7 +521,7 @@ export function AddressMatrixPanel({
           {rules.length === 0 && (
             <tr>
               <td colSpan={6} className="p-4 text-center text-slate-500 dark:text-slate-400">
-                Aucune règle d'appel.
+                {t("bible.address.empty")}
               </td>
             </tr>
           )}
@@ -523,7 +530,7 @@ export function AddressMatrixPanel({
       {canEdit && (
         <div className="mt-3 flex flex-wrap items-end gap-2">
           <label className="text-xs">
-            De
+            {t("bible.address.from")}
             <select
               className={INPUT}
               value={form.entity_a}
@@ -538,7 +545,7 @@ export function AddressMatrixPanel({
             </select>
           </label>
           <label className="text-xs">
-            À
+            {t("bible.address.to")}
             <select
               className={INPUT}
               value={form.entity_b}
@@ -553,7 +560,7 @@ export function AddressMatrixPanel({
             </select>
           </label>
           <label className="text-xs">
-            Forme
+            {t("bible.address.form")}
             <HelpTip topic="bible.address" />
             <select
               className={INPUT}
@@ -569,7 +576,7 @@ export function AddressMatrixPanel({
             disabled={!form.entity_a || !form.entity_b || add.isPending}
             onClick={() => add.mutate()}
           >
-            Ajouter la règle
+            {t("bible.address.add")}
           </button>
         </div>
       )}
@@ -592,6 +599,7 @@ export function RelationsPanel({
   canEdit: boolean;
 }) {
   const { invalidate } = useFamily(workId);
+  const { t } = useI18n();
   const [error, setError] = useState<string | null>(null);
   const [edit, setEdit] = useState<BibleEdit | null>(null);
   const [editing, setEditing] = useState<{ id: number; evidence: string; chapter: string } | null>(
@@ -604,7 +612,7 @@ export function RelationsPanel({
     from_chapter: "",
   });
 
-  const onError = (err: unknown) => setError(err instanceof Error ? err.message : "erreur");
+  const onError = (err: unknown) => setError(err instanceof Error ? err.message : t("bible.error.generic"));
 
   const parseEvidence = (raw: string) =>
     raw
@@ -654,14 +662,12 @@ export function RelationsPanel({
     onError,
   });
 
-  const label = (id: string) => entities.find((e) => e.id === id)?.canonical_form ?? id;
+  const entityName = (id: string) => entities.find((e) => e.id === id)?.canonical_form ?? id;
 
   return (
     <div>
       <p className="mb-2 text-sm text-slate-500 dark:text-slate-400">
-        Les liens entre entités (« père de », « antagoniste de », « membre de »), avec les
-        passages du texte qui les prouvent. Un nouveau libellé coexiste avec les précédents
-        (évolution datée) ; l'édition révise les preuves.
+        {t("bible.relations.intro")}
         <HelpTip topic="bible.relations" />
       </p>
       {error && <p className="mb-2 rounded bg-red-50 dark:bg-red-950 px-2 py-1 text-xs text-red-700 dark:text-red-400">{error}</p>}
@@ -671,11 +677,14 @@ export function RelationsPanel({
             <div className="flex items-start gap-2">
               <div>
                 <strong>
-                  {label(r.subject_id)} → {label(r.object_id)}
+                  {entityName(r.subject_id)} → {entityName(r.object_id)}
                 </strong>{" "}
                 : {r.relation}
                 {r.from_chapter !== null && (
-                  <span className="text-xs text-slate-500 dark:text-slate-400"> (dès le chapitre {r.from_chapter})</span>
+                  <span className="text-xs text-slate-500 dark:text-slate-400">
+                    {" "}
+                    {t("bible.relations.from_chapter", { chapter: r.from_chapter })}
+                  </span>
                 )}
                 <div className="text-xs text-slate-500 dark:text-slate-400">
                   v{r.version} · {r.auteur}
@@ -684,7 +693,7 @@ export function RelationsPanel({
                   <ul className="mt-1 space-y-0.5 text-xs text-slate-600 dark:text-slate-300">
                     {r.evidence.map((e, i) => (
                       <li key={i}>
-                        ch. {e.chapter} — « {e.quote} »
+                        {t("bible.relations.evidence", { chapter: e.chapter, quote: e.quote })}
                       </li>
                     ))}
                   </ul>
@@ -701,7 +710,7 @@ export function RelationsPanel({
                     })
                   }
                 >
-                  Preuves…
+                  {t("bible.relations.evidence_button")}
                 </button>
               )}
             </div>
@@ -710,16 +719,15 @@ export function RelationsPanel({
                 <textarea
                   className={`${INPUT} w-full font-mono text-xs`}
                   rows={3}
-                  placeholder="une preuve par ligne : chapitre | citation"
+                  placeholder={t("bible.relations.evidence_placeholder")}
                   value={editing.evidence}
                   onChange={(e) => setEditing({ ...editing, evidence: e.target.value })}
                 />
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Une preuve par ligne, au format « numéro du chapitre | citation du texte ». Ces
-                  citations justifient la relation.
+                  {t("bible.relations.evidence_help")}
                 </p>
                 <label className="text-xs">
-                  Dès le chapitre{" "}
+                  {t("bible.relations.from_label")}{" "}
                   <input
                     className="w-16 rounded border border-slate-300 dark:border-slate-700 px-1"
                     value={editing.chapter}
@@ -731,21 +739,23 @@ export function RelationsPanel({
                   disabled={save.isPending}
                   onClick={() => save.mutate({ id: r.id, expected_version: r.version })}
                 >
-                  OK
+                  {t("bible.action.ok")}
                 </button>{" "}
                 <button className={BTN} onClick={() => setEditing(null)}>
-                  Annuler
+                  {t("bible.action.cancel")}
                 </button>
               </div>
             )}
           </li>
         ))}
-        {relations.length === 0 && <li className="text-slate-500 dark:text-slate-400">Aucune relation.</li>}
+        {relations.length === 0 && (
+          <li className="text-slate-500 dark:text-slate-400">{t("bible.relations.empty")}</li>
+        )}
       </ul>
       {canEdit && (
         <div className="mt-3 flex flex-wrap items-end gap-2">
           <label className="text-xs">
-            Sujet
+            {t("bible.relations.subject")}
             <select
               className={INPUT}
               value={form.subject_id}
@@ -760,7 +770,7 @@ export function RelationsPanel({
             </select>
           </label>
           <label className="text-xs">
-            Objet
+            {t("bible.relations.object")}
             <select
               className={INPUT}
               value={form.object_id}
@@ -775,7 +785,7 @@ export function RelationsPanel({
             </select>
           </label>
           <label className="text-xs">
-            Libellé
+            {t("bible.relations.relation")}
             <input
               className={`${INPUT} w-32`}
               value={form.relation}
@@ -783,7 +793,7 @@ export function RelationsPanel({
             />
           </label>
           <label className="text-xs">
-            Dès
+            {t("bible.relations.from")}
             <input
               className={`${INPUT} w-20`}
               value={form.from_chapter}
@@ -795,7 +805,7 @@ export function RelationsPanel({
             disabled={!form.subject_id || !form.object_id || !form.relation.trim() || add.isPending}
             onClick={() => add.mutate()}
           >
-            Ajouter
+            {t("bible.relations.add")}
           </button>
         </div>
       )}
@@ -818,6 +828,7 @@ export function StylePanel({
   canEdit: boolean;
 }) {
   const { invalidate } = useFamily(workId);
+  const { t } = useI18n();
   const [error, setError] = useState<string | null>(null);
   const [edit, setEdit] = useState<BibleEdit | null>(null);
   const [text, setText] = useState(() =>
@@ -830,7 +841,7 @@ export function StylePanel({
       try {
         content = JSON.parse(text) as Record<string, unknown>;
       } catch {
-        throw new Error("JSON invalide");
+        throw new Error(t("bible.style.invalid_json"));
       }
       return api<BibleEdit>(`/works/${workId}/bible/style`, {
         method: "PATCH",
@@ -842,15 +853,13 @@ export function StylePanel({
       setError(null);
       invalidate();
     },
-    onError: (err: unknown) => setError(err instanceof Error ? err.message : "erreur"),
+    onError: (err: unknown) => setError(err instanceof Error ? err.message : t("bible.error.generic")),
   });
 
   return (
     <div>
       <p className="mb-2 text-sm text-slate-500 dark:text-slate-400">
-        Les consignes de rédaction de la traduction : ton, registre, temps verbaux, traitement
-        des dialogues, de la poésie, des mots difficiles. Elles sont transmises au traducteur et
-        servent au correcteur pour noter le style. Version {styleVersion ?? 0}.
+        {t("bible.style.intro", { version: styleVersion ?? 0 })}
         <HelpTip topic="bible.style" />
       </p>
       {error && <p className="mb-2 rounded bg-red-50 dark:bg-red-950 px-2 py-1 text-xs text-red-700 dark:text-red-400">{error}</p>}
@@ -866,7 +875,7 @@ export function StylePanel({
           disabled={save.isPending}
           onClick={() => save.mutate()}
         >
-          Enregistrer (nouvelle version)
+          {t("bible.style.save")}
           <HelpTip topic="bible.history" />
         </button>
       )}

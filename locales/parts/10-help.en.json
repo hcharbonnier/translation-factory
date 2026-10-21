@@ -1,0 +1,999 @@
+{
+  "help": {
+    "app": {
+      "title": "What this application is for",
+      "plain": "Translation Factory turns a book written in one language into a translation in another language, with proofreading and checks at every step. You import a file, then you follow the project step by step until you get the final EPUB file.",
+      "steps": [
+        "Import your text file (TXT) or EPUB.",
+        "Run the vocabulary preparation (pre-pass) to fix the names and terms.",
+        "Run the translation.",
+        "Proofread the flagged passages.",
+        "Export the result."
+      ],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "simpleMode": {
+      "title": "Simplified vocabulary",
+      "plain": "This button only changes the words on screen: the screens then speak in plain language instead of technical terms. Nothing is hidden and no feature is removed: advanced options and technical details stay available in every case.",
+      "steps": [],
+      "technical": "Client-side toggle only (React state + `localStorage`), with no effect on the API calls.",
+      "warning": "",
+      "related": []
+    },
+    "nav": {
+      "title": "Moving around the application",
+      "plain": "\"Dashboard\" lists your works. \"Import\" adds a new work. \"Guide\" explains every word and every button. \"System\" gathers the health of the service, the budget and your sessions. \"Accounts\" (administrator) manages users.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "roles": {
+      "title": "The three roles",
+      "plain": "Every account has a role that limits what it can do. \"Reader\" only looks. \"Editor\" works on the translations. \"Administrator\" also manages the accounts.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "role.reader",
+        "role.editor",
+        "role.admin"
+      ]
+    },
+    "role.reader": {
+      "title": "Reader role",
+      "plain": "You can browse works, the glossary, the translations, the flagged paragraphs and the exports, but you cannot change anything or launch a stage.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "role.editor": {
+      "title": "Editor role",
+      "plain": "You can do everything except manage the accounts: import, launch the stages, correct the glossary, adjust the translations, invalidate, export.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "role.admin": {
+      "title": "Administrator role",
+      "plain": "You have all the rights of an editor, plus creating and deleting accounts, changing roles and revoking sessions.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "glossary": {
+      "title": "Glossary",
+      "plain": "The glossary lists every technical term of the application with a short explanation. Every technical term is also clickable anywhere in the interface.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "pipeline": {
+      "title": "How a work goes through the app",
+      "plain": "A work goes through six stages, always in the same order. Each stage can be launched, paused, stopped and relaunched from the work page.",
+      "steps": [
+        "1. Import: the file is read and split into chapters and segments.",
+        "2. Pre-pass: the vocabulary of the work is analysed and fixed in the \"glossary\" (bible).",
+        "3. Translation: every segment is translated into the target language.",
+        "4. Audit: the consistency of the whole is checked.",
+        "5. Evaluation: a sample is measured and the total cost is estimated.",
+        "6. Export: the final book (EPUB) and the bilingual file (JSONL) are produced."
+      ],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "stage.ingest",
+        "stage.prepass",
+        "stage.translate",
+        "stage.audit",
+        "stage.bench",
+        "stage.export"
+      ]
+    },
+    "stage.ingest": {
+      "title": "Step 1 — Import the text",
+      "plain": "The application reads your file, detects the encoding, finds the chapters and splits the text into segments (the small pieces that will be translated). Nothing is sent to a model at this stage: it is free and instant.",
+      "steps": [],
+      "technical": "",
+      "warning": "Running this stage again on a work you have already worked on replaces the split: the translations and the related checks are deleted. Do it only if the source file has changed.",
+      "related": [
+        "import.file",
+        "import.regex",
+        "import.report"
+      ]
+    },
+    "stage.prepass": {
+      "title": "Step 2 — Pre-pass (prepare the vocabulary)",
+      "plain": "A first automatic pass over the whole work finds the characters, the places, the objects and the important terms, then decides how to translate them. The result is the \"glossary\" (bible): it is what makes sure the same name is translated the same way from the beginning to the end of the book.",
+      "steps": [],
+      "technical": "",
+      "warning": "This stage uses calls to the language model (so euros, but a few cents for a novel). Running the pre-pass again creates a new version of the glossary, which invalidates the translations that depend on the changed terms.",
+      "related": [
+        "bible",
+        "bible.invalidate",
+        "term.llm"
+      ]
+    },
+    "stage.translate": {
+      "title": "Step 3 — Translate",
+      "plain": "The text is translated chapter by chapter. For each paragraph, the application reuses the glossary (the fixed vocabulary), the summaries of the previous chapters and the last paragraph already translated, so that the translation stays consistent from one chapter to the next.",
+      "steps": [],
+      "technical": "",
+      "warning": "This is the most expensive stage. You can pause it at any time: the work already done and already paid for is kept.",
+      "related": [
+        "job.pause",
+        "term.llm",
+        "bible"
+      ]
+    },
+    "stage.audit": {
+      "title": "Step 4 — Consistency audit",
+      "plain": "The audit reads the whole work again and reports the inconsistencies: a character whose name changes along the way, a passage that mixes informal and formal address, a term translated in two different ways. The audit changes nothing: it only proposes.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "audit.findings",
+        "audit.invalidate"
+      ]
+    },
+    "stage.bench": {
+      "title": "Step 5 — Benchmark (measure before you start everything)",
+      "plain": "The benchmark translates a small sample of chapters and works out an estimate of the cost and time of the full translation. It is the recommended tool to check that a project fits the budget before you launch it.",
+      "steps": [],
+      "technical": "",
+      "warning": "A benchmark also uses calls to the language model, but only on a sample.",
+      "related": [
+        "eval.bench",
+        "eval.sample",
+        "term.budget"
+      ]
+    },
+    "stage.export": {
+      "title": "Step 6 — Export the book",
+      "plain": "The export rebuilds the final book in EPUB format (readable on an e-reader) from the approved translations, with careful typography, plus a JSONL file containing every paragraph in both languages. The operation is risk-free: it does not change anything in the project.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "export.epub",
+        "export.jsonl",
+        "export.glossary"
+      ]
+    },
+    "job": {
+      "title": "Tasks (jobs)",
+      "plain": "Every stage launch creates a task, called a \"job\". A task has a state (running, paused, finished, failed...), a progress and a history: the \"Task history\" column of the work page keeps a trace of every launch.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "job.status": {
+      "title": "Task states",
+      "plain": "\"Not started\" · \"Waiting\" (ready to start) · \"Running\" · \"Paused\" · \"Finished\" · \"Failed\" (to relaunch) · \"Stopped\".",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "job.progress": {
+      "title": "The progress bar",
+      "plain": "It shows how far the current stage has got. Some stages move forward chapter by chapter, others by phase (analysis, translation, checking): the label under the bar tells you where you are.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "job.pause": {
+      "title": "Pause",
+      "plain": "The task stops at the end of the current chapter, and never cuts a translation in the middle. Everything already done and paid for is kept: resuming picks up exactly where the task stopped, and never translates the same passage twice.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "job.resume"
+      ]
+    },
+    "job.resume": {
+      "title": "Resume",
+      "plain": "The task picks up where it stopped. No paragraph is translated twice and no duplicate can appear.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "job.pause"
+      ]
+    },
+    "job.stop": {
+      "title": "Stop",
+      "plain": "Stopping is final: the requests in flight to the language model are dropped and nothing is relaunched. The task is marked \"stopped\" and can be relaunched later; the work already finished and paid for is kept.",
+      "steps": [],
+      "technical": "",
+      "warning": "Stopping drops the call in progress: its cost may be lost without the result being usable.",
+      "related": [
+        "job.rerun"
+      ]
+    },
+    "job.rerun": {
+      "title": "Relaunch a stage you already ran",
+      "plain": "You relaunch a stage to run it again from the start, only redoing what is needed. The application warns you about the consequences before it starts: relaunching the pre-pass changes the vocabulary and therefore invalidates the affected translations, relaunching the translation only redoes the passages marked as to be redone.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "stage.prepass",
+        "bible.invalidate"
+      ]
+    },
+    "work.archive": {
+      "title": "Archive a work",
+      "plain": "Archiving sets the work aside: no stage can be launched any more, but everything stays visible and the source file is kept. Use it when a project is finished or when you want to take it out of the dashboard.",
+      "steps": [],
+      "technical": "",
+      "warning": "A running task prevents the archiving: wait for it to finish or stop it.",
+      "related": []
+    },
+    "work.purge": {
+      "title": "Delete permanently",
+      "plain": "Permanent deletion of an already archived work: chapters, translations, checks, vocabulary and task history are erased from the database.",
+      "steps": [],
+      "technical": "",
+      "warning": "Irreversible operation. The action log and the cost log are kept, as well as the files still on the disk.",
+      "related": []
+    },
+    "import.file": {
+      "title": "Source file",
+      "plain": "The text to translate, in TXT (text file) or EPUB (e-book) format. Maximum size: 64 MB. The file stays on the application server; the text itself is sent to the language model, never your account.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "import.report"
+      ]
+    },
+    "import.langs": {
+      "title": "Source and target languages",
+      "plain": "The source language is the language of your text (detected automatically if you leave \"auto\"), the target language is the language of the book you want to get.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "import.workId": {
+      "title": "Work identifier",
+      "plain": "The internal name of your project in the application (for example \"w001\"). Leave it empty and an identifier is assigned automatically. Mainly useful to pick up an existing project again.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "import.regex": {
+      "title": "Chapter title rule",
+      "plain": "An option for files whose chapter titles are not detected automatically. It is a regular expression, a pattern that describes the title line: for example \"^Chapitre ([0-9]+) ?(.*)$\" for a line \"Chapitre 12 — La chute\". Leave it empty if the automatic detection works.",
+      "steps": [],
+      "technical": "Two capture groups expected: the chapter number, then the title (optional). The rule is validated on the server before the import (coverage, contiguous numbering).",
+      "warning": "",
+      "related": [
+        "import.suggest",
+        "term.regex"
+      ]
+    },
+    "import.suggest": {
+      "title": "Suggest a split (assistant)",
+      "plain": "The application analyses your file and suggests a chapter title rule on its own. The button shows a preview (titles found, missing chapters, abnormally long chapters): check this preview before you launch the import.",
+      "steps": [],
+      "technical": "",
+      "warning": "Each suggestion uses a call to the language model (very low cost).",
+      "related": []
+    },
+    "import.report": {
+      "title": "Import report",
+      "plain": "What the application understood of your file: number of chapters, number of paragraphs, encoding used, empty chapters, duplicates or gaps in the numbering. Read it: it is the best way to check at a glance that the file was split correctly.",
+      "steps": [],
+      "technical": "",
+      "warning": "A gap in the numbering (a missing chapter) blocks the import: it is the sign that the file is incomplete or badly split.",
+      "related": []
+    },
+    "bible": {
+      "title": "The glossary (the vocabulary of the work)",
+      "plain": "The glossary (bible) is the table that maps the original text to the translation: every character, place or important term gets a translation form that is decided once and for all for the whole work. It is versioned: every correction is kept in the history, never overwritten.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "bible.decision",
+        "bible.invalidate",
+        "bible.history"
+      ]
+    },
+    "bible.entity": {
+      "title": "Entity",
+      "plain": "An item found by the analysis: a character, a place, a group, an object, a technique or a title. Every entity has aliases (the other spellings found in the text) and a translation decision.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "bible.decision": {
+      "title": "Translation decision",
+      "plain": "What you decided for an entity: the exact form to use in the translation, the strategy (keep the original name, translate it, transcribe it...), the justification, and the chapters where the decision applies.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "bible.targetForm": {
+      "title": "Target form",
+      "plain": "The exact form the term must take in the translation, for example \"Zhang Wei\" or \"the Zhang\". It is the most important field: it is the one the translation uses everywhere in the book.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "bible.strategy": {
+      "title": "Strategy",
+      "plain": "The rule applied to the term, freely chosen: \"keep as is\", \"transliterate\", \"translate\", \"understandable to the reader\"... It serves as an instruction to the automatic translator and as an explanation for the proofreaders.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "bible.justification": {
+      "title": "Justification",
+      "plain": "A note explaining why this form was kept (established usage, consistency with the rest of the work, the character development...). It is kept and used in the later reviews.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "bible.bounds": {
+      "title": "Chapter bounds",
+      "plain": "The range of chapters where the decision applies. Useful when a character changes name or title during the story: you then create one decision per period.",
+      "steps": [],
+      "technical": "Two fields: \"From (chapter)\" and \"To (chapter)\", empty = start/end of the work.",
+      "warning": "",
+      "related": []
+    },
+    "bible.reason": {
+      "title": "Reason (audit log)",
+      "plain": "Why you make this change. It is recorded with your name and the date in the action log: useful to trace where a change came from later.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "bible.invalidate": {
+      "title": "Invalidate the dependent translations",
+      "plain": "Tick this when the correction changes the meaning or the form of a term: the translations that use this term are then marked \"to redo\" and the re-translation queue is updated. If the correction is purely cosmetic, you can leave the box unticked: the existing translations stay valid.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "term.stale",
+        "job.rerun"
+      ]
+    },
+    "bible.impact": {
+      "title": "Impact preview",
+      "plain": "Before you save, this button shows how many chapters and paragraphs would be marked for redo. It writes nothing: it is a simple calculation, perfect for checking before you confirm.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "bible.synonyms": {
+      "title": "Variant assistant",
+      "plain": "The assistant suggests other ways to translate the term, with a justification for each one. You click \"Use\" to take a suggestion into the \"Target form\" field: nothing is saved without your approval.",
+      "steps": [],
+      "technical": "",
+      "warning": "Each suggestion is a call to the language model (very low cost), and the call is logged like any other operation.",
+      "related": []
+    },
+    "bible.alias": {
+      "title": "Alias",
+      "plain": "The other spellings of the same name found in the text (\"the Old Zhang\", \"Zhang Wei\", \"the Patriarch\"). The application uses them to recognise the character everywhere, even when the text writes the name differently.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "bible.facts": {
+      "title": "Facts (character landmarks)",
+      "plain": "The information about a character that the reader only knows from a given chapter (they change name, they lose an arm, they reveal their identity...). The application only shows what has already been revealed in the text at the time of the translation.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "bible.address": {
+      "title": "Address matrix (informal / formal)",
+      "plain": "For each pair of characters, the way they address each other: informal \"you\" or formal \"you\". You can set different rules depending on the chapters (for example before and after an argument).",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "bible.relations": {
+      "title": "Relations",
+      "plain": "The links between characters or between entities (\"father of\", \"antagonist of\", \"member of\"), with the passages of the text that prove them. These relations are dated: a relation that changes over time is added, not rewritten.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "bible.style": {
+      "title": "Style guide",
+      "plain": "The writing instructions for the translation: tone, register, verb tenses, how to handle dialogues, poetry and difficult words. They are passed to the translator and used by the checker to score the style.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "bible.history": {
+      "title": "History and differences",
+      "plain": "All the successive versions of a decision, with the author and the date. The differences between two versions are shown line by line (\"v3: Qing → v4: Qing-Feng\"). Nothing is ever overwritten.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "review": {
+      "title": "Proofreading",
+      "plain": "Proofreading shows every paragraph of the source text next to its translation, with the results of the automatic checks. This is where you fix by hand what does not look right.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "review.qa",
+        "review.edit",
+        "review.accept",
+        "review.flag"
+      ]
+    },
+    "review.source": {
+      "title": "\"Source\" column",
+      "plain": "The original paragraph, in the language of the book. This column is never modified.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "review.translation": {
+      "title": "\"Translation\" column",
+      "plain": "The proposed translation, with its provenance: attempt number, the model that produced it, and its state (kept or flagged).",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "review.attempt": {
+      "title": "Attempt",
+      "plain": "The version number of the translation of the paragraph. Attempt 1 is the one produced automatically; attempt 2 is a re-translation; attempt 3 can be your manual correction. The older versions stay available.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "review.qa": {
+      "title": "Checks (QA)",
+      "plain": "The automatic checks run on the paragraph: numbers kept, names matching the glossary, no foreign character left behind, consistent length, no repetition. The automatic checker's verdict and score are added when there is one.",
+      "steps": [],
+      "technical": "MQM grid: accuracy, terminology, fluency, style.",
+      "warning": "",
+      "related": [
+        "term.qa",
+        "term.judge",
+        "term.mqm"
+      ]
+    },
+    "review.edit": {
+      "title": "Edit (manual correction)",
+      "plain": "Fix the text of the translation and save. Your version is kept as a new attempt, next to the previous versions, with your name and the date. Nothing is lost.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "review.retranslate": {
+      "title": "Translate again",
+      "plain": "Ask for a new automatic translation of this paragraph, taking the current vocabulary and the context into account. The previous version stays available.",
+      "steps": [],
+      "technical": "",
+      "warning": "This call uses budget (a new pass through the language model).",
+      "related": []
+    },
+    "review.accept": {
+      "title": "Accept",
+      "plain": "Mark this paragraph as good: it is no longer flagged and serves as a reference during the consistency checks.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "review.flag": {
+      "title": "Flag",
+      "plain": "Mark this paragraph as doubtful: it stays visible in the list of flagged paragraphs for a later review. It is a work marker, not an error.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "audit": {
+      "title": "The consistency audit",
+      "plain": "The audit compares the whole work to find the translation inconsistencies: a name that changes shape, an informal address that becomes formal, a term translated in two ways, a character mentioned without a glossary decision.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "audit.findings": {
+      "title": "Findings",
+      "plain": "The list of the anomalies found, with the passage concerned. Fix them at the source, that is in the glossary: the correction will spread through the whole book.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "bible.invalidate"
+      ]
+    },
+    "audit.invalidate": {
+      "title": "Invalidate the dependent translations",
+      "plain": "Mark as \"to redo\" every translation that no longer matches the glossary. Use it after you corrected the vocabulary: the concerned passages will be retranslated at the next launch of the translation.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "term.stale"
+      ]
+    },
+    "audit.costs": {
+      "title": "Cost of the model calls",
+      "plain": "The amount spent, broken down by role (analysis, translation, checking...). Useful to know which stage is the most expensive and to adjust accordingly.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "term.budget",
+        "term.llm"
+      ]
+    },
+    "audit.config": {
+      "title": "Language model configuration",
+      "plain": "The automatic translation service in use, its roles and its state. The \"Test\" button sends a minimal message to check that everything works. The configuration itself is set in the server files, not here.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "eval.bench": {
+      "title": "Benchmark",
+      "plain": "It translates a sample of chapters and works out the cost, the duration and the estimated number of calls for the whole work. It is the way to check a project before running it in full.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "eval.sample",
+        "eval.probe",
+        "eval.witness"
+      ]
+    },
+    "eval.sample": {
+      "title": "Test chapters (sample size)",
+      "plain": "How many chapters are translated during the test. The higher the number, the more reliable the estimate — and the more expensive the test. Ten chapters or so already give you the right order of magnitude.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "eval.probe": {
+      "title": "Contamination probes",
+      "plain": "A \"cheating\" test: it checks whether the model already remembers the work (some famous books are in its training data). If so, the model might \"translate\" from memory instead of really translating — the result would look good but would be worthless.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "eval.witness"
+      ]
+    },
+    "eval.witness": {
+      "title": "Witness work (little known)",
+      "plain": "Tick this if the work is little known. In that case the measures are more reliable, because the model cannot know the text in advance. Recommended for at least one piece of the project.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "eval.contamination": {
+      "title": "Contamination",
+      "plain": "The result of the cheating test: the number of probes, the \"drop\" in quality when a passage is replaced, and the reconstruction score. A high reconstruction score shows that the model already knew the work.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "eval.calibration": {
+      "title": "Calibration of the checker",
+      "plain": "The automatic checker's verdicts are compared with human judgements on the same sample, to check that they agree. The tool computes the score threshold above which a paragraph must be flagged.",
+      "steps": [],
+      "technical": "The agreement is measured with the agreement rate and Cohen's kappa; the operational threshold is adjusted by hand (the recalibration stays a human decision).",
+      "warning": "",
+      "related": [
+        "eval.kappa"
+      ]
+    },
+    "eval.kappa": {
+      "title": "Kappa (agreement between judgements)",
+      "plain": "A measure between −1 and 1 that says whether two judgements (here the human and the machine) agree beyond chance. Above 0.6, the agreement is considered good.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "export.epub": {
+      "title": "EPUB file",
+      "plain": "The final book, in EPUB format: it opens on an e-reader (Kindle, Kobo, reading app) and on any reader. The layout follows the conventions of the target language (non-breaking spaces, French quotes, etc.).",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "term.epub"
+      ]
+    },
+    "export.jsonl": {
+      "title": "JSONL file (bilingual)",
+      "plain": "A text file with one line per paragraph, containing the original text and its translation. Useful to check the translation, to reuse it in another tool or to compare it line by line.",
+      "steps": [],
+      "technical": "\"JSON Lines\" format: one JSON object per line, readable by any spreadsheet.",
+      "warning": "",
+      "related": [
+        "term.jsonl"
+      ]
+    },
+    "export.glossary": {
+      "title": "Glossary in the appendix",
+      "plain": "Add the list of the chosen terms at the end of the book (original name → translation). Useful for a reader, useless if the book must stay clean: so the box stays unticked by default.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "export.outputDir": {
+      "title": "Output directory",
+      "plain": "The sub-folder where the exported files are placed, in the application storage space. Leave it empty to use the default folder (\"export\").",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "prov.runs": {
+      "title": "Run manifests",
+      "plain": "For each complete run, the list of what was used: the models, the version of the instructions, the version of the vocabulary, the configuration and the code commit. This lets you reproduce a result exactly.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "prov.calls": {
+      "title": "Call log",
+      "plain": "The list of all the calls to the language model: role, model, number of words processed, cost, duration, state. It is the source of the cost figures shown elsewhere.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "audit.costs"
+      ]
+    },
+    "prov.payload": {
+      "title": "Raw draft",
+      "plain": "Exactly what the model returned, before processing. Useful to understand a failure or to check that a translation really came from the model and was not copied.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "sys.health": {
+      "title": "Service health",
+      "plain": "A quick check that the database, the orchestrator and the translation service answer correctly. \"Out of service\" reports an infrastructure problem, not a content problem.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "sys.budget": {
+      "title": "Translation budget",
+      "plain": "The spending cap and the amount already spent. The application pauses itself at 90% of the cap and stops at 100%: no stage can spend beyond that. The Pause / Resume / Stop buttons control this behaviour manually.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "term.budget"
+      ]
+    },
+    "sys.sessions": {
+      "title": "Open sessions",
+      "plain": "The list of the connections open to your account, with the date and the address. Revoking a session immediately disconnects the device concerned.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "users.intro": {
+      "title": "Account management",
+      "plain": "Creating the team logins, assigning the roles, deactivating an account, resetting a password and revoking the sessions. Reserved for administrators.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "users.reset": {
+      "title": "Reset a password",
+      "plain": "Set a new password for an account. The user is asked to change it at their next login, and all their sessions are closed.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "users.revoke": {
+      "title": "Revoke sessions",
+      "plain": "Close all the open connections of an account: the person will have to log in again.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "options.advanced": {
+      "title": "Advanced options",
+      "plain": "These settings change the behaviour of a stage (speed, targeted chapters, run mode). They are optional: without changing anything, the application uses the default settings, which suit most projects.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "faq.cost": {
+      "title": "How much does it cost?",
+      "plain": "The cost depends on the amount of text and the model you use. The safest way to find out: run a benchmark on ten chapters, read the estimate it shows, then adjust the budget. The spend counter in the header always shows what has been spent.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "stage.bench",
+        "sys.budget"
+      ]
+    },
+    "faq.interrupt": {
+      "title": "Can I stop and come back later?",
+      "plain": "Yes. A stage can be paused or stopped at any time: the work already done and already paid for is kept, and resuming never translates the same passage twice. You can also close the browser and come back later.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "job.pause",
+        "job.resume",
+        "term.idempotence"
+      ]
+    },
+    "faq.mistake": {
+      "title": "What happens if I make a mistake?",
+      "plain": "Nothing is ever lost or overwritten. A correction in the vocabulary creates a new version and the old one stays in the history; a translation fixed by hand keeps the previous versions. The action log shows who did what and when.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "bible.history",
+        "review.edit"
+      ]
+    },
+    "faq.privacy": {
+      "title": "What does the language model see?",
+      "plain": "The model receives the text to translate and the context it needs (vocabulary, summaries of the neighbouring chapters). It does not receive your account, your credentials or the rest of your life. Every call is logged: model used, amount of text, cost, duration.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "prov.calls",
+        "term.llm"
+      ]
+    },
+    "faq.order": {
+      "title": "In what order do I run the stages?",
+      "plain": "Always the same: import, prepare the vocabulary, translate, check, export. The application shows on the work page what is left to do, and refuses out-of-order stages when that would not make sense.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": [
+        "pipeline"
+      ]
+    },
+    "term.bible": {
+      "title": "Glossary (bible)",
+      "plain": "The table that maps the original to the translation (characters, places, terms). It is called the \"bible\" because the whole project refers to it.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.segment": {
+      "title": "Segment",
+      "plain": "A piece of text, usually a paragraph: it is the unit that is translated and checked.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.chapter": {
+      "title": "Chapter",
+      "plain": "A division of the book found in the source file. The order and the numbering are checked at the import.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.arc": {
+      "title": "Arc",
+      "plain": "A group of chapters (a large part of the story). The arc is the unit of work for the translation: the chapters of the same arc are translated in parallel.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.stale": {
+      "title": "\"To redo\" (stale)",
+      "plain": "A translation that no longer matches the current vocabulary and has to be redone. These passages are taken up first the next time the translation is launched.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.flag": {
+      "title": "Flagged",
+      "plain": "A paragraph that the automatic check (or you) has marked as doubtful.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.attempt": {
+      "title": "Attempt",
+      "plain": "A version of the translation of a segment. Every new version gets an increasing number.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.qa": {
+      "title": "Automatic checks (QA)",
+      "plain": "The list of the checks run on every paragraph: numbers, names, foreign characters, length, repetitions, dialogue punctuation.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.judge": {
+      "title": "Checker (judge)",
+      "plain": "A second language model, from a different family than the translator, that reads the translation again and scores it on four axes: accuracy, terminology, fluency, style.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.mqm": {
+      "title": "MQM grid",
+      "plain": "A standardised scoring grid used by the checkers: every problem is classified by type and by severity, which makes the scores comparable from one project to another.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.llm": {
+      "title": "Language model (LLM)",
+      "plain": "The engine of the automatic translation. It is hosted outside the application; only your texts and the context they need are transmitted to it, on every call.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.idempotence": {
+      "title": "Idempotence",
+      "plain": "The fact that running an operation again does not create a duplicate. Relaunching a stage never translates the same paragraph twice and never pays twice for the same call.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.hash": {
+      "title": "Hash",
+      "plain": "A signature computed from the text, the vocabulary and the version of the instructions. If the hash changes, the translation is considered out of date.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.temporal": {
+      "title": "Durable mode (Temporal)",
+      "plain": "A way of running that survives a server restart: the translation picks up automatically where it stopped, with no loss and no duplicate.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.artifact": {
+      "title": "Generated file (artefact)",
+      "plain": "A file produced by the application (EPUB, JSONL, cost export) stored in the application storage space.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.prompt": {
+      "title": "Instructions (prompt)",
+      "plain": "The text that tells the model how to translate. It is versioned: every version changes the results, so it is recorded in the history.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.jsonl": {
+      "title": "JSONL",
+      "plain": "A text file format containing one JSON object per line (used for the bilingual file).",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.epub": {
+      "title": "EPUB",
+      "plain": "The standard format for e-books, readable on most e-readers and software.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.regex": {
+      "title": "Regular expression",
+      "plain": "A pattern that describes the shape of a text, used here to find the chapter title lines. It is a technical tool: the split assistant can suggest one for you.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.kappa": {
+      "title": "Kappa",
+      "plain": "A measure of the agreement between two judgements (human and automatic), independent of chance. It goes from −1 (total disagreement) to 1 (perfect agreement).",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.concurrency": {
+      "title": "Parallel processing",
+      "plain": "How many chapters are translated at the same time. The higher the number, the faster it goes, but the more simultaneous calls it costs (some providers limit this).",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.budget": {
+      "title": "Budget",
+      "plain": "The spending cap in euros, with an automatic stop. Set by the person in charge of the deployment.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "term.commit": {
+      "title": "Code version",
+      "plain": "The identifier of the program version used for a run (so that it can be reproduced).",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    }
+  }
+}

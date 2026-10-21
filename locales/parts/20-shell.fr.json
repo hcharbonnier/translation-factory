@@ -1,0 +1,619 @@
+{
+  "strings": {
+    "app.logout": {
+      "text": "Déconnexion",
+      "context": "Button in the header of the application that signs the current user out and sends them back to the login page.",
+      "help": "app"
+    },
+    "app.default_account_notice": {
+      "text": "Compte par défaut (admin/admin) : changez le mot de passe.",
+      "context": "Warning banner in the header, shown to a user who still uses the default password after signing in.",
+      "help": "app"
+    },
+    "app.password_current_placeholder": {
+      "text": "mot de passe actuel",
+      "context": "Placeholder of the first password field of the change-password form in the header banner.",
+      "help": null
+    },
+    "app.password_new_placeholder": {
+      "text": "nouveau (8 car. min)",
+      "context": "Placeholder of the second password field of the change-password form in the header banner.",
+      "help": null
+    },
+    "app.password_change_submit": {
+      "text": "Changer",
+      "context": "Button that submits the change-password form in the header banner.",
+      "help": null
+    },
+    "app.password_changed": {
+      "text": "Mot de passe changé.",
+      "context": "Confirmation message displayed in place of the change-password form once the new password is saved.",
+      "help": null
+    },
+    "app.need_explanation": {
+      "text": "Besoin d'explication ?",
+      "context": "Sentence at the left of the footer that invites the user to read the guide.",
+      "help": "app"
+    },
+    "app.open_guide": {
+      "text": "Ouvrir le guide",
+      "context": "Link in the footer that opens the guide and help page.",
+      "help": "app"
+    },
+    "app.language_selector": {
+      "text": "Langue de l'interface",
+      "context": "Accessible name of the language switcher of the header, a dropdown that changes the language of the whole interface.",
+      "help": null
+    },
+    "app.simple_mode_on": {
+      "text": "Mots simples : oui",
+      "context": "Text of the header toggle button when the interface currently uses plain everyday wording.",
+      "help": "simpleMode"
+    },
+    "app.simple_mode_off": {
+      "text": "Mots simples : non",
+      "context": "Text of the header toggle button when the interface currently uses the technical vocabulary.",
+      "help": "simpleMode"
+    },
+    "app.simple_mode_on_title": {
+      "text": "Les écrans sont affichés en langage courant — cliquer pour le vocabulaire technique",
+      "context": "Tooltip of the header toggle button while the plain wording is active, explaining what the click will do.",
+      "help": "simpleMode"
+    },
+    "app.simple_mode_off_title": {
+      "text": "Cliquer pour afficher les écrans en langage courant",
+      "context": "Tooltip of the header toggle button while the technical vocabulary is active, explaining what the click will do.",
+      "help": "simpleMode"
+    },
+
+    "common.loading": {
+      "text": "Chargement…",
+      "context": "Message shown in place of the content while the application is waiting for data from the server.",
+      "help": null
+    },
+    "common.error": {
+      "text": "erreur",
+      "context": "Fallback message displayed when the server reports a failure without giving any detail.",
+      "help": null
+    },
+    "common.cancel": {
+      "text": "Annuler",
+      "context": "Button that dismisses a small form without saving anything.",
+      "help": null
+    },
+
+    "login.subtitle": {
+      "text": "Espace de traduction : importez un livre, suivez sa traduction, relisez et exportez.",
+      "context": "Introductory sentence under the title of the sign-in page, describing what the application does.",
+      "help": "app"
+    },
+    "login.username": {
+      "text": "Identifiant",
+      "context": "Label of the account name field of the sign-in form.",
+      "help": null
+    },
+    "login.password": {
+      "text": "Mot de passe",
+      "context": "Label of the password field of the sign-in form.",
+      "help": null
+    },
+    "login.submit": {
+      "text": "Se connecter",
+      "context": "Button that submits the sign-in form on the login page.",
+      "help": null
+    },
+    "login.error": {
+      "text": "échec de connexion",
+      "context": "Message displayed above the sign-in button when the server refuses the credentials.",
+      "help": null
+    },
+    "login.first_use_intro": {
+      "text": "Première utilisation ? Le compte par défaut est",
+      "context": "First part of the note under the sign-in form, just before the default account name and password are shown.",
+      "help": "app"
+    },
+    "login.first_use_outro": {
+      "text": ". L'application vous demandera de changer ce mot de passe juste après la connexion.",
+      "context": "Second part of the note under the sign-in form, following the default account name and password; it starts with the full stop that ends the previous sentence.",
+      "help": "app"
+    },
+
+    "guide.title": {
+      "text": "Guide & aide",
+      "context": "Title of the guide and help page.",
+      "help": "app"
+    },
+    "guide.search_label": {
+      "text": "Rechercher",
+      "context": "Label of the search field of the guide page, which filters the help topics.",
+      "help": null
+    },
+    "guide.search_placeholder": {
+      "text": "ex. budget, bible, pause…",
+      "context": "Placeholder of the search field of the guide page, giving examples of words to look for.",
+      "help": null
+    },
+    "guide.intro": {
+      "text": "Ce guide reprend tout ce que l'application peut faire, expliqué sans jargon. Un bouton ? affiché à côté d'un champ ou d'une action ouvre la même explication, directement là où vous en avez besoin.",
+      "context": "Introduction note at the top of the guide page, explaining how the guide and the contextual help are related.",
+      "help": "app"
+    },
+    "guide.first_steps": {
+      "text": "Premiers pas",
+      "context": "Title of the numbered walkthrough of the main stages of a translation project, at the top of the guide page.",
+      "help": "app"
+    },
+    "guide.step1_title": {
+      "text": "1. Importer le fichier",
+      "context": "Title of the first step of the walkthrough on the guide page: getting the source file into the application.",
+      "help": "stage.ingest"
+    },
+    "guide.step1_detail": {
+      "text": "Déposez le livre (TXT ou EPUB) et vérifiez le rapport d'import : chapitres, encodage, numérotation. C'est l'étape la plus rapide, elle ne coûte rien.",
+      "context": "Explanation of the first step of the walkthrough on the guide page: uploading the source file and reading the import report.",
+      "help": "stage.ingest"
+    },
+    "guide.step1_link": {
+      "text": "Ouvrir « Ajouter un livre »",
+      "context": "Link of the first step of the walkthrough on the guide page, opening the import screen.",
+      "help": "stage.ingest"
+    },
+    "guide.step2_title": {
+      "text": "2. Préparer le vocabulaire",
+      "context": "Title of the second step of the walkthrough on the guide page: building the glossary before translating.",
+      "help": "stage.prepass"
+    },
+    "guide.step2_detail": {
+      "text": "L'application analyse l'œuvre et fixe la façon de traduire chaque nom et chaque terme. C'est cette étape qui évite les incohérences d'un bout à l'autre du livre.",
+      "context": "Explanation of the second step of the walkthrough on the guide page: fixing the terminology before translating.",
+      "help": "stage.prepass"
+    },
+    "guide.step3_title": {
+      "text": "3. Traduire",
+      "context": "Title of the third step of the walkthrough on the guide page: translating the chapters.",
+      "help": "stage.translate"
+    },
+    "guide.step3_detail": {
+      "text": "Le texte est traduit chapitre par chapitre, en tenant compte du vocabulaire et des chapitres précédents. Vous pouvez mettre en pause et reprendre à tout moment.",
+      "context": "Explanation of the third step of the walkthrough on the guide page: translating chapter by chapter and pausing if needed.",
+      "help": "stage.translate"
+    },
+    "guide.step4_title": {
+      "text": "4. Relire et contrôler",
+      "context": "Title of the fourth step of the walkthrough on the guide page: reading the flagged passages and auditing the work.",
+      "help": "review"
+    },
+    "guide.step4_detail": {
+      "text": "Parcourez les passages signalés, corrigez à la main ce qui doit l'être, et consultez le rapport d'audit pour les incohérences à l'échelle de l'œuvre.",
+      "context": "Explanation of the fourth step of the walkthrough on the guide page: manual review and consistency audit.",
+      "help": "review"
+    },
+    "guide.step5_title": {
+      "text": "5. Exporter",
+      "context": "Title of the fifth step of the walkthrough on the guide page: downloading the finished book.",
+      "help": "stage.export"
+    },
+    "guide.step5_detail": {
+      "text": "Récupérez le livre final au format EPUB (lisible sur une liseuse) et le fichier bilingue, qui place chaque paragraphe original à côté de sa traduction.",
+      "context": "Explanation of the fifth step of the walkthrough on the guide page: the EPUB book and the bilingual file.",
+      "help": "stage.export"
+    },
+    "guide.work_link": {
+      "text": "Voir la fiche de l'œuvre",
+      "context": "Name of the link that leads to the sheet of a translation project, used by the steps of the walkthrough that are done from there.",
+      "help": null
+    },
+    "guide.work_link_note": {
+      "text": "(depuis la fiche d'une œuvre)",
+      "context": "Note displayed next to the link to the work's sheet in the walkthrough, telling where that link can be found.",
+      "help": null
+    },
+    "guide.results_count": {
+      "text": "{count} sujet(s) correspondent à « {search} ».",
+      "context": "Line displayed above the help topics on the guide page when a search is active, telling how many topics were found.",
+      "help": null
+    },
+    "guide.empty": {
+      "text": "Aucun sujet ne correspond à cette recherche.",
+      "context": "Message displayed on the guide page when the search matches no help topic at all.",
+      "help": null
+    },
+    "guide.technical_details": {
+      "text": "Détail technique",
+      "context": "Summary of the collapsible block that shows the technical part of a help topic on the guide page.",
+      "help": null
+    },
+    "guide.group.general.label": {
+      "text": "Premiers pas",
+      "context": "Title of the first group of help topics on the guide page: what the application is for and how to use it.",
+      "help": "app"
+    },
+    "guide.group.general.intro": {
+      "text": "Les bases : à quoi sert l'application, comment se déplacer, qui peut faire quoi.",
+      "context": "Introduction of the first group of help topics on the guide page.",
+      "help": "app"
+    },
+    "guide.group.pipeline.label": {
+      "text": "Le parcours d'une œuvre",
+      "context": "Title of the group of help topics on the guide page that describes the six stages of a translation project.",
+      "help": "pipeline"
+    },
+    "guide.group.pipeline.intro": {
+      "text": "Les six étapes, dans l'ordre, et ce que chacune permet de faire.",
+      "context": "Introduction of the group of help topics describing the six stages of a translation project.",
+      "help": "pipeline"
+    },
+    "guide.group.bible.label": {
+      "text": "Le vocabulaire de l'œuvre",
+      "context": "Title of the group of help topics on the guide page about fixing the names and the terms of a work.",
+      "help": "bible"
+    },
+    "guide.group.bible.intro": {
+      "text": "Comment fixer les noms et les termes, et ce qui se passe quand on les change.",
+      "context": "Introduction of the group of help topics about the glossary of a work.",
+      "help": "bible"
+    },
+    "guide.group.review.label": {
+      "text": "Relecture et audit",
+      "context": "Title of the group of help topics on the guide page about correcting the translations and spotting inconsistencies.",
+      "help": "review"
+    },
+    "guide.group.review.intro": {
+      "text": "Corriger les traductions et repérer les incohérences.",
+      "context": "Introduction of the group of help topics about the review and the audit.",
+      "help": "review"
+    },
+    "guide.group.evaluation.label": {
+      "text": "Mesurer avant de lancer",
+      "context": "Title of the group of help topics on the guide page about estimating the cost, the duration and the reliability of a project.",
+      "help": "eval.bench"
+    },
+    "guide.group.evaluation.intro": {
+      "text": "Estimer le coût, la durée et la fiabilité d'un projet.",
+      "context": "Introduction of the group of help topics about the evaluation of a project.",
+      "help": "eval.bench"
+    },
+    "guide.group.system.label": {
+      "text": "Suivi, coût et comptes",
+      "context": "Title of the group of help topics on the guide page about the budget, the history, the traceability and the access rights.",
+      "help": "sys.budget"
+    },
+    "guide.group.system.intro": {
+      "text": "Budget, historique, provenance et gestion des accès.",
+      "context": "Introduction of the group of help topics about the system, the budget and the accounts.",
+      "help": "sys.budget"
+    },
+    "guide.group.faq.label": {
+      "text": "Questions fréquentes",
+      "context": "Title of the group of help topics on the guide page that answers the questions asked before a first project.",
+      "help": null
+    },
+    "guide.group.faq.intro": {
+      "text": "Les questions que l'on se pose avant de lancer un premier projet.",
+      "context": "Introduction of the group of frequently asked questions on the guide page.",
+      "help": null
+    },
+    "guide.group.glossary.label": {
+      "text": "Glossaire",
+      "context": "Title of the group of help topics on the guide page that explains the technical words used in the application.",
+      "help": "glossary"
+    },
+    "guide.group.glossary.intro": {
+      "text": "Le sens de chaque mot technique employé dans l'application.",
+      "context": "Introduction of the group of help topics that explain the technical vocabulary.",
+      "help": "glossary"
+    },
+
+    "system.title": {
+      "text": "Système",
+      "context": "Title of the System page (service health, budget, sessions).",
+      "help": "sys.health"
+    },
+    "system.intro": {
+      "text": "Cette page regroupe les réglages de l'ordinateur de production : l'état des services, le plafond de dépense et les connexions ouvertes à votre compte.",
+      "context": "Introduction note at the top of the System page, listing what the page shows.",
+      "help": "sys.health"
+    },
+    "system.services_title": {
+      "text": "État des services",
+      "context": "Title of the first block of the System page, listing the state of the services the application depends on.",
+      "help": "sys.health"
+    },
+    "system.service_ok": {
+      "text": "ok",
+      "context": "Badge next to a service name on the System page, meaning that the service answers normally.",
+      "help": "sys.health"
+    },
+    "system.service_down": {
+      "text": "hors service",
+      "context": "Badge next to a service name on the System page, meaning that the service does not answer.",
+      "help": "sys.health"
+    },
+    "system.budget_title": {
+      "text": "Budget de traduction",
+      "context": "Title of the second block of the System page, about the money spent on translation and its cap.",
+      "help": "sys.budget"
+    },
+    "system.budget_summary": {
+      "text": "{spent} $ consommés sur {limit} $ ({ratio} %) · statut auto : {auto} · opérateur : {operator}",
+      "context": "Summary line of the budget block on the System page, showing the money spent, the cap, the ratio and the two states of the budget.",
+      "help": "sys.budget"
+    },
+    "system.budget_auto_ok": {
+      "text": "dans les clous",
+      "context": "Value of the automatic budget status on the System page, shown while the spending stays under the threshold.",
+      "help": "sys.budget"
+    },
+    "system.budget_auto_pause": {
+      "text": "seuil 90 % atteint",
+      "context": "Value of the automatic budget status on the System page, shown once the spending reaches 90 % of the cap.",
+      "help": "sys.budget"
+    },
+    "system.budget_auto_stop": {
+      "text": "plafond atteint",
+      "context": "Value of the automatic budget status on the System page, shown once the spending reaches the cap.",
+      "help": "sys.budget"
+    },
+    "system.operator_running": {
+      "text": "actif",
+      "context": "Value of the budget operator state on the System page, shown while the translation stages are allowed to run.",
+      "help": "sys.budget"
+    },
+    "system.operator_paused": {
+      "text": "en pause",
+      "context": "Value of the budget operator state on the System page, shown while the translation stages are paused.",
+      "help": "sys.budget"
+    },
+    "system.operator_stopped": {
+      "text": "arrêté",
+      "context": "Value of the budget operator state on the System page, shown while the translation stages are refused.",
+      "help": "sys.budget"
+    },
+    "system.budget.pause": {
+      "text": "Pause",
+      "context": "Button in the budget block of the System page that pauses every stage that calls the translation model.",
+      "help": "sys.budget"
+    },
+    "system.budget.resume": {
+      "text": "Reprendre",
+      "context": "Button in the budget block of the System page that lets the paused stages run again.",
+      "help": "sys.budget"
+    },
+    "system.budget.stop": {
+      "text": "Arrêter",
+      "context": "Button in the budget block of the System page that stops every stage that calls the translation model until you resume it.",
+      "help": "job.stop"
+    },
+    "system.budget_note": {
+      "text": "En pause ou arrêté, les étapes qui consomment le service de traduction (pré-passe, traduction, banc d'essai) sont refusées ; le plafond automatique (100 %) reste appliqué par le serveur.",
+      "context": "Note under the buttons of the budget block on the System page, explaining the effect of pausing or stopping.",
+      "help": "sys.budget"
+    },
+    "system.budget.stop_title": {
+      "text": "Arrêter toutes les étapes en cours ?",
+      "context": "Title of the confirmation dialog shown before stopping all the stages on the System page.",
+      "help": "sys.budget"
+    },
+    "system.budget.stop_message": {
+      "text": "Les étapes qui consomment le service de traduction seront refusées jusqu'à une reprise explicite.",
+      "context": "Main message of the confirmation dialog shown before stopping all the stages on the System page.",
+      "help": "sys.budget"
+    },
+    "system.budget.stop_consequence_1": {
+      "text": "aucune nouvelle étape ne pourra démarrer",
+      "context": "First consequence listed in the confirmation dialog shown before stopping all the stages on the System page.",
+      "help": "sys.budget"
+    },
+    "system.budget.stop_consequence_2": {
+      "text": "les tâches déjà lancées s'arrêtent à la fin de leur unité de travail",
+      "context": "Second consequence listed in the confirmation dialog shown before stopping all the stages on the System page.",
+      "help": "sys.budget"
+    },
+    "system.budget.stop_consequence_3": {
+      "text": "la reprise est possible à tout moment",
+      "context": "Third consequence listed in the confirmation dialog shown before stopping all the stages on the System page.",
+      "help": "sys.budget"
+    },
+    "system.budget.stop_confirm": {
+      "text": "Arrêter",
+      "context": "Button that confirms stopping all the stages in the confirmation dialog of the System page.",
+      "help": "sys.budget"
+    },
+    "system.sessions_title": {
+      "text": "Mes sessions ({username})",
+      "context": "Title of the last block of the System page, listing the connections opened with the account of the user.",
+      "help": "sys.sessions"
+    },
+    "system.sessions.opened_at": {
+      "text": "Ouverte le",
+      "context": "Column header of the sessions table on the System page: the date the session was opened.",
+      "help": "sys.sessions"
+    },
+    "system.sessions.expires_at": {
+      "text": "Expire le",
+      "context": "Column header of the sessions table on the System page: the date the session expires.",
+      "help": "sys.sessions"
+    },
+    "system.sessions.address": {
+      "text": "Adresse",
+      "context": "Column header of the sessions table on the System page: the IP address the session comes from.",
+      "help": "sys.sessions"
+    },
+    "system.sessions.browser": {
+      "text": "Navigateur",
+      "context": "Column header of the sessions table on the System page: the browser and the system used by the session.",
+      "help": "sys.sessions"
+    },
+    "system.sessions.current": {
+      "text": "courante",
+      "context": "Badge next to the session identifier in the sessions table of the System page, marking the session you are using right now.",
+      "help": "sys.sessions"
+    },
+    "system.sessions.close": {
+      "text": "Fermer cette session",
+      "context": "Button in each row of the sessions table on the System page, which signs that device out.",
+      "help": "sys.sessions"
+    },
+    "system.sessions.empty": {
+      "text": "Aucune session.",
+      "context": "Message displayed in the sessions table of the System page when the account has no open session.",
+      "help": "sys.sessions"
+    },
+    "system.sessions.close_title": {
+      "text": "Fermer cette session ?",
+      "context": "Title of the confirmation dialog shown before closing a session on the System page.",
+      "help": "sys.sessions"
+    },
+    "system.sessions.close_message": {
+      "text": "L'appareil concerné sera déconnecté immédiatement et devra se reconnecter. Les autres sessions de votre compte ne sont pas affectées.",
+      "context": "Main message of the confirmation dialog shown before closing a session on the System page.",
+      "help": "sys.sessions"
+    },
+    "system.sessions.close_confirm": {
+      "text": "Fermer la session",
+      "context": "Button that confirms closing a session in the confirmation dialog of the System page.",
+      "help": "sys.sessions"
+    },
+
+    "system.languages_title": {
+      "text": "Langues de l'interface",
+      "context": "Title of the block of the System page that lists the languages the interface is available in.",
+      "help": null
+    },
+    "system.languages_intro": {
+      "text": "L'interface est disponible en plusieurs langues. Une nouvelle langue est traduite par le modèle configuré, lot par lot.",
+      "context": "Introduction note of the languages block of the System page, explaining how a new language is added.",
+      "help": null
+    },
+    "system.languages_selector": {
+      "text": "Langue de l'interface",
+      "context": "Accessible name of the language switcher of the System page, a dropdown that changes the language of the whole interface.",
+      "help": null
+    },
+    "system.languages_language_header": {
+      "text": "Langue",
+      "context": "Column header of the languages table of the System page: the name of the language.",
+      "help": null
+    },
+    "system.languages_code_header": {
+      "text": "Code",
+      "context": "Column header of the languages table of the System page: the short code of the language.",
+      "help": null
+    },
+    "system.languages_origin_header": {
+      "text": "Origine",
+      "context": "Column header of the languages table of the System page: whether the language is the source one or a machine translation.",
+      "help": null
+    },
+    "system.languages_strings_header": {
+      "text": "Chaînes",
+      "context": "Column header of the languages table of the System page: the number of interface strings translated into that language.",
+      "help": null
+    },
+    "system.languages_origin_source": {
+      "text": "originale",
+      "context": "Badge in the languages table of the System page, marking the language the interface was written in.",
+      "help": null
+    },
+    "system.languages_origin_translated": {
+      "text": "traduite",
+      "context": "Badge in the languages table of the System page, marking a language produced by the translation model.",
+      "help": null
+    },
+    "system.languages_current": {
+      "text": "langue actuelle",
+      "context": "Badge in the languages table of the System page, marking the language the interface is currently using.",
+      "help": null
+    },
+    "system.languages_strings": {
+      "text": "{count} chaînes",
+      "context": "Number of translated interface strings of a language, in the languages table of the System page.",
+      "help": null
+    },
+    "system.languages_model": {
+      "text": "traduit par {model}",
+      "context": "Name of the model that produced a translated language, in the languages table of the System page.",
+      "help": null
+    },
+    "system.languages_use": {
+      "text": "Utiliser cette langue",
+      "context": "Button in a row of the languages table of the System page, switching the whole interface to that language.",
+      "help": null
+    },
+    "system.languages_add": {
+      "text": "Ajouter le support d'une autre langue",
+      "context": "Button of the languages block of the System page that opens the form adding a new language.",
+      "help": null
+    },
+    "system.languages_code": {
+      "text": "Code de la langue",
+      "context": "Label of the field where you type the short code of the language to add.",
+      "help": null
+    },
+    "system.languages_code_placeholder": {
+      "text": "ex. de",
+      "context": "Placeholder of the field where you type the short code of the language to add.",
+      "help": null
+    },
+    "system.languages_name": {
+      "text": "Nom de la langue",
+      "context": "Label of the field where you type the name of the language to add, in its own language.",
+      "help": null
+    },
+    "system.languages_name_placeholder": {
+      "text": "ex. Deutsch",
+      "context": "Placeholder of the field where you type the name of the language to add, in its own language.",
+      "help": null
+    },
+    "system.languages_submit": {
+      "text": "Lancer la traduction",
+      "context": "Button of the add-language form of the System page, starting the translation of the interface into the new language.",
+      "help": null
+    },
+    "system.languages_progress": {
+      "text": "{done} / {total} lots traduits",
+      "context": "Progress of the translation of a new interface language, shown in the languages block of the System page.",
+      "help": null
+    },
+    "system.languages_status_running": {
+      "text": "Traduction en cours…",
+      "context": "State of a language whose translation is running, in the languages block of the System page.",
+      "help": null
+    },
+    "system.languages_status_done": {
+      "text": "Traduction terminée",
+      "context": "State of a language whose translation is finished, in the languages block of the System page.",
+      "help": null
+    },
+    "system.languages_status_error": {
+      "text": "Échec de la traduction",
+      "context": "State of a language whose translation failed, in the languages block of the System page.",
+      "help": null
+    },
+    "system.languages_status_interrupted": {
+      "text": "Traduction interrompue — relancez-la",
+      "context": "State of a language whose translation was interrupted (the service restarted), in the languages block of the System page.",
+      "help": null
+    },
+    "system.languages_delete": {
+      "text": "Retirer cette langue",
+      "context": "Button in a row of the languages table of the System page, removing a generated language.",
+      "help": null
+    },
+    "system.languages_delete_title": {
+      "text": "Retirer cette langue ?",
+      "context": "Title of the confirmation dialog shown before removing a generated language.",
+      "help": null
+    },
+    "system.languages_delete_message": {
+      "text": "L'interface reviendra à l'anglais pour les utilisateurs qui avaient choisi cette langue. Vous pourrez la rajouter plus tard.",
+      "context": "Main message of the confirmation dialog shown before removing a generated language.",
+      "help": null
+    },
+    "system.languages_delete_confirm": {
+      "text": "Retirer",
+      "context": "Button that confirms removing a generated language in the confirmation dialog of the System page.",
+      "help": null
+    }
+  }
+}

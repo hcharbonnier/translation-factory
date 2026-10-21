@@ -1,0 +1,579 @@
+{
+  "strings": {
+    "bible.title": {
+      "text": "Work vocabulary",
+      "context": "Heading of the vocabulary (glossary) page of a work, listing the names and terms fixed for the translation.",
+      "help": "bible"
+    },
+    "bible.meta": {
+      "text": "{work_id} · v{version} · {count} entities",
+      "context": "Technical summary next to the heading of the vocabulary page: identifier, version and number of entities.",
+      "help": "bible"
+    },
+    "bible.back_to_work": {
+      "text": "← Work page",
+      "context": "Link next to the heading of the vocabulary page, going back to the page of the work.",
+      "help": "bible"
+    },
+    "bible.intro": {
+      "text": "This page fixes how every name and term of the work is translated. This table is what stops a character from changing name from one chapter to the next. Every correction is kept in the history: nothing is ever overwritten.",
+      "context": "Explanatory note at the top of the vocabulary page telling the user what the page is for.",
+      "help": "bible"
+    },
+    "bible.loading": {
+      "text": "Loading…",
+      "context": "Message shown on the vocabulary page while the glossary is being fetched.",
+      "help": null
+    },
+    "bible.error.prepass_hint": {
+      "text": "The pre-pass must have been run for the vocabulary to exist.",
+      "context": "Advice displayed with the error message of the vocabulary page when no glossary could be loaded.",
+      "help": "bible"
+    },
+    "bible.error.not_found": {
+      "text": "Vocabulary not found.",
+      "context": "Error message of the vocabulary page when the glossary of the work could not be loaded.",
+      "help": "bible"
+    },
+    "bible.error.check_field": {
+      "text": "Check the field in question and try again.",
+      "context": "Advice displayed with the error message of the entity editor of the vocabulary page.",
+      "help": "bible.entity"
+    },
+    "bible.error.generic": {
+      "text": "error",
+      "context": "Fallback message of the vocabulary page when the request failed without a readable error message.",
+      "help": null
+    },
+    "bible.tab.entities": {
+      "text": "Entities",
+      "context": "First tab of the vocabulary page, listing the entities of the work.",
+      "help": "bible.entity"
+    },
+    "bible.tab.address": {
+      "text": "Informal / formal address",
+      "context": "Second tab of the vocabulary page, showing how characters address each other.",
+      "help": "bible.address"
+    },
+    "bible.tab.relations": {
+      "text": "Relations",
+      "context": "Third tab of the vocabulary page, showing the links between entities.",
+      "help": "bible.relations"
+    },
+    "bible.tab.style": {
+      "text": "Style guide",
+      "context": "Fourth tab of the vocabulary page, showing the writing instructions of the translation.",
+      "help": "bible.style"
+    },
+    "bible.filter.type": {
+      "text": "Type:",
+      "context": "Label of the entity type filter dropdown of the vocabulary page.",
+      "help": "bible.entity"
+    },
+    "bible.filter.all": {
+      "text": "all",
+      "context": "Option of the entity type filter dropdown meaning that every type is shown.",
+      "help": "bible.entity"
+    },
+    "bible.col.entity": {
+      "text": "Entity",
+      "context": "Column header of the entity table of the vocabulary page, for the canonical form.",
+      "help": "bible.entity"
+    },
+    "bible.col.type": {
+      "text": "Type",
+      "context": "Column header of the entity table of the vocabulary page, for the type of the entity.",
+      "help": "bible.entity"
+    },
+    "bible.col.frequency": {
+      "text": "Freq.",
+      "context": "Column header of the entity table of the vocabulary page, for the number of occurrences in the text.",
+      "help": "bible.entity"
+    },
+    "bible.col.first_appearance": {
+      "text": "1st occ.",
+      "context": "Column header of the entity table of the vocabulary page, for the chapter of the first occurrence.",
+      "help": "bible.entity"
+    },
+    "bible.col.decision": {
+      "text": "Decision",
+      "context": "Column header of the entity table of the vocabulary page, for the translation decision taken.",
+      "help": "bible.entity"
+    },
+    "bible.empty.type": {
+      "text": "No entity of this type.",
+      "context": "Empty state of the entity table of the vocabulary page when the filter matches nothing.",
+      "help": "bible.entity"
+    },
+    "bible.empty.select": {
+      "text": "Select an entity in the list to see and fix its translation.",
+      "context": "Empty state of the entity editor of the vocabulary page, shown until an entity is selected in the list.",
+      "help": "bible.entity"
+    },
+    "bible.entity.no_decision": {
+      "text": "no decision",
+      "context": "Mention shown in the entity editor header when the entity has no translation decision yet.",
+      "help": "bible.decision"
+    },
+    "bible.entity.aliases": {
+      "text": "aliases: {aliases}",
+      "context": "Line under the entity editor header listing the other spellings of the name.",
+      "help": "bible.alias"
+    },
+    "bible.entity.facts": {
+      "text": "facts: {count}",
+      "context": "Line under the entity editor header giving the number of facts known about the entity.",
+      "help": "bible.facts"
+    },
+    "bible.entity.target_form.label": {
+      "text": "Target form",
+      "context": "Label of the target form field of the entity editor, the exact form to use in the translation.",
+      "help": "bible.targetForm"
+    },
+    "bible.entity.target_form.hint": {
+      "text": "The exact form to use in the translation (e.g. “Zhang Wei”, “the Zhang”). This is the most important field: it is the one reused everywhere in the book.",
+      "context": "Hint shown under the target form field of the entity editor.",
+      "help": "bible.targetForm"
+    },
+    "bible.entity.strategy.label": {
+      "text": "Strategy",
+      "context": "Label of the strategy field of the entity editor, the rule applied to the name.",
+      "help": "bible.strategy"
+    },
+    "bible.entity.strategy.hint": {
+      "text": "The rule applied: keep the original name, transliterate it, translate it… A note the machine and the reviewers will follow.",
+      "context": "Hint shown under the strategy field of the entity editor.",
+      "help": "bible.strategy"
+    },
+    "bible.entity.justification.label": {
+      "text": "Justification",
+      "context": "Label of the justification field of the entity editor, explaining why the form was chosen.",
+      "help": "bible.justification"
+    },
+    "bible.entity.justification.hint": {
+      "text": "Why was this form kept? Kept and shown during later reviews.",
+      "context": "Hint shown under the justification field of the entity editor.",
+      "help": "bible.justification"
+    },
+    "bible.entity.from_chapter.label": {
+      "text": "From (chapter)",
+      "context": "Label of the first validity bound field of the entity editor, the first chapter where the form applies.",
+      "help": "bible.bounds"
+    },
+    "bible.entity.from_chapter.hint": {
+      "text": "First chapter concerned. Empty = from the beginning.",
+      "context": "Hint shown under the first validity bound field of the entity editor.",
+      "help": "bible.bounds"
+    },
+    "bible.entity.to_chapter.label": {
+      "text": "To (chapter)",
+      "context": "Label of the second validity bound field of the entity editor, the last chapter where the form applies.",
+      "help": "bible.bounds"
+    },
+    "bible.entity.to_chapter.hint": {
+      "text": "Last chapter concerned. Empty = until the end.",
+      "context": "Hint shown under the second validity bound field of the entity editor.",
+      "help": "bible.bounds"
+    },
+    "bible.entity.reason.label": {
+      "text": "Reason for the change",
+      "context": "Label of the reason field of the entity editor, explaining the change made.",
+      "help": "bible.reason"
+    },
+    "bible.entity.reason.hint": {
+      "text": "Kept in the activity log with your name and the date. Useful to trace where a change came from later.",
+      "context": "Hint shown under the reason field of the entity editor.",
+      "help": "bible.reason"
+    },
+    "bible.entity.impact_preview": {
+      "text": "Impact preview",
+      "context": "Button of the entity editor showing what the pending change would invalidate, without saving it.",
+      "help": "bible.impact"
+    },
+    "bible.entity.save_with_invalidate": {
+      "text": "Save and invalidate",
+      "context": "Button of the entity editor saving the decision and invalidating the dependent translations.",
+      "help": "bible.invalidate"
+    },
+    "bible.entity.save_without_invalidate": {
+      "text": "Save without invalidating",
+      "context": "Button of the entity editor saving the decision while keeping the existing translations.",
+      "help": "bible.invalidate"
+    },
+    "bible.entity.invalidate_checkbox": {
+      "text": "invalidate the dependent translations",
+      "context": "Checkbox of the entity editor toggling the invalidation of the dependent translations when saving.",
+      "help": "bible.invalidate"
+    },
+    "bible.entity.impact": {
+      "text": "Impact: {chapters} chapter(s), {segments} segment(s) will become",
+      "context": "Beginning of the impact note of the entity editor, giving the number of chapters and segments affected by the change.",
+      "help": "bible.impact"
+    },
+    "bible.entity.impact_chapters": {
+      "text": "— chapters {chapters}",
+      "context": "List of the chapters affected by the change, appended to the impact note of the entity editor.",
+      "help": "bible.impact"
+    },
+    "bible.synonyms.title": {
+      "text": "Variant assistant",
+      "context": "Heading of the variant assistant panel of the entity editor, which proposes alternative forms of the name.",
+      "help": "bible.synonyms"
+    },
+    "bible.synonyms.context.label": {
+      "text": "Context excerpt (optional)",
+      "context": "Label of the context excerpt field of the variant assistant panel.",
+      "help": "bible.synonyms"
+    },
+    "bible.synonyms.context.hint": {
+      "text": "A passage where the term appears: the assistant takes it into account to suggest more suitable variants.",
+      "context": "Hint shown under the context excerpt field of the variant assistant panel.",
+      "help": "bible.synonyms"
+    },
+    "bible.synonyms.context.placeholder": {
+      "text": "Context excerpt (optional)",
+      "context": "Placeholder inside the context excerpt textarea of the variant assistant panel.",
+      "help": "bible.synonyms"
+    },
+    "bible.synonyms.pending": {
+      "text": "Calling the LLM…",
+      "context": "Busy state of the button asking the assistant to suggest variants of the name.",
+      "help": "bible.synonyms"
+    },
+    "bible.synonyms.button": {
+      "text": "Suggest variants",
+      "context": "Button asking the assistant to suggest variants of the name in the entity editor.",
+      "help": "bible.synonyms"
+    },
+    "bible.synonyms.use": {
+      "text": "Use",
+      "context": "Button next to a suggested variant of the name, copying it into the target form field.",
+      "help": "bible.synonyms"
+    },
+    "bible.synonyms.empty": {
+      "text": "No variant suggested.",
+      "context": "Empty state of the variant list of the entity editor when the assistant proposed nothing.",
+      "help": "bible.synonyms"
+    },
+    "bible.history.title": {
+      "text": "Version history",
+      "context": "Heading of the version history panel of the entity editor, listing the past decisions.",
+      "help": "bible.history"
+    },
+    "bible.history.empty": {
+      "text": "No decision for this entity.",
+      "context": "Empty state of the version history panel of the entity editor when the entity has no past decision.",
+      "help": "bible.history"
+    },
+    "bible.history.diffs_title": {
+      "text": "Differences between versions",
+      "context": "Heading of the list of differences between two versions of a decision in the entity editor.",
+      "help": "bible.history"
+    },
+    "bible.history.diff_item": {
+      "text": "v{from_version} → v{to_version}: {changes}",
+      "context": "One line of the differences list of the entity editor, comparing two versions of the decision.",
+      "help": "bible.history"
+    },
+    "bible.history.diff_field": {
+      "text": "{field}: “{from}” → “{to}”",
+      "context": "One changed field inside a difference line of the entity editor, with its old and new value.",
+      "help": "bible.history"
+    },
+    "bible.impact.saved": {
+      "text": "v{version} saved · {segments} segment(s) invalidated across {chapters} chapter(s) — they will be redone the next time the translation starts.",
+      "context": "Note shown after a change was saved in the vocabulary page, telling what was invalidated.",
+      "help": "bible.invalidate"
+    },
+    "bible.alias.title": {
+      "text": "Aliases (other spellings of the name)",
+      "context": "Heading of the alias panel of the entity editor, listing the other spellings of the name.",
+      "help": "bible.alias"
+    },
+    "bible.alias.intro": {
+      "text": "The variants found in the text for the same character or place. The app uses them to recognise it everywhere, even when the text writes it differently.",
+      "context": "Explanatory paragraph of the alias panel of the entity editor.",
+      "help": "bible.alias"
+    },
+    "bible.alias.col.form": {
+      "text": "Form",
+      "context": "Column header of the alias table of the entity editor, for the spelling of the alias.",
+      "help": "bible.alias"
+    },
+    "bible.alias.col.from": {
+      "text": "From",
+      "context": "Column header of the alias table of the entity editor, for the first chapter of the alias.",
+      "help": "bible.alias"
+    },
+    "bible.alias.col.to": {
+      "text": "To",
+      "context": "Column header of the alias table of the entity editor, for the last chapter of the alias.",
+      "help": "bible.alias"
+    },
+    "bible.alias.col.frequency": {
+      "text": "Freq.",
+      "context": "Column header of the alias table of the entity editor, for the number of occurrences of the alias.",
+      "help": "bible.alias"
+    },
+    "bible.alias.col.version": {
+      "text": "Version",
+      "context": "Column header of the alias table of the entity editor, for the version and the author of the alias.",
+      "help": "bible.alias"
+    },
+    "bible.alias.bounds": {
+      "text": "Bounds…",
+      "context": "Button of the alias table opening the edition of the chapter bounds of the alias.",
+      "help": "bible.bounds"
+    },
+    "bible.alias.empty": {
+      "text": "No alias.",
+      "context": "Empty state of the alias table of the entity editor when the entity has no alias.",
+      "help": "bible.alias"
+    },
+    "bible.alias.form.label": {
+      "text": "New form",
+      "context": "Label of the field used to add an alias in the alias panel of the entity editor.",
+      "help": "bible.alias"
+    },
+    "bible.alias.form.hint": {
+      "text": "An additional spelling of the same name.",
+      "context": "Hint shown under the new alias field of the alias panel of the entity editor.",
+      "help": "bible.alias"
+    },
+    "bible.alias.from.label": {
+      "text": "From",
+      "context": "Label of the field giving the first chapter of an alias in the alias panel of the entity editor.",
+      "help": "bible.bounds"
+    },
+    "bible.alias.from.hint": {
+      "text": "First chapter where this spelling appears (empty = from the beginning).",
+      "context": "Hint shown under the first chapter field of the alias panel of the entity editor.",
+      "help": "bible.bounds"
+    },
+    "bible.alias.to.label": {
+      "text": "To",
+      "context": "Label of the field giving the last chapter of an alias in the alias panel of the entity editor.",
+      "help": "bible.bounds"
+    },
+    "bible.alias.to.hint": {
+      "text": "Last chapter where this spelling appears (empty = until the end).",
+      "context": "Hint shown under the last chapter field of the alias panel of the entity editor.",
+      "help": "bible.bounds"
+    },
+    "bible.alias.add": {
+      "text": "Add",
+      "context": "Button adding the alias written in the form of the alias panel of the entity editor.",
+      "help": "bible.alias"
+    },
+    "bible.facts.title": {
+      "text": "Facts about the character",
+      "context": "Heading of the facts panel of the entity editor, listing what is known about the character.",
+      "help": "bible.facts"
+    },
+    "bible.facts.intro": {
+      "text": "What the reader only knows from a given chapter onwards. The app only shows the translator the facts already revealed in the text.",
+      "context": "Explanatory paragraph of the facts panel of the entity editor.",
+      "help": "bible.facts"
+    },
+    "bible.facts.revealed_at": {
+      "text": "Revealed at chapter",
+      "context": "Label of the chapter field of the fact edition form in the facts panel of the entity editor.",
+      "help": "bible.facts"
+    },
+    "bible.facts.meta": {
+      "text": "chapter {chapter} · v{version} · {author}",
+      "context": "Technical line under a fact in the facts panel of the entity editor, giving its chapter, version and author.",
+      "help": "bible.facts"
+    },
+    "bible.facts.edit": {
+      "text": "Edit",
+      "context": "Button opening the edition of a fact in the facts panel of the entity editor.",
+      "help": "bible.facts"
+    },
+    "bible.facts.empty": {
+      "text": "No fact.",
+      "context": "Empty state of the facts list of the entity editor when the entity has no fact.",
+      "help": "bible.facts"
+    },
+    "bible.facts.placeholder": {
+      "text": "New fact (revealed at the chapter below)",
+      "context": "Placeholder inside the textarea used to write a new fact in the facts panel of the entity editor.",
+      "help": "bible.facts"
+    },
+    "bible.facts.chapter.label": {
+      "text": "Chapter",
+      "context": "Label of the chapter field of the new fact form in the facts panel of the entity editor.",
+      "help": "bible.facts"
+    },
+    "bible.facts.chapter.hint": {
+      "text": "The chapter where the reader discovers this fact.",
+      "context": "Hint shown under the chapter field of the new fact form in the facts panel of the entity editor.",
+      "help": "bible.facts"
+    },
+    "bible.facts.add": {
+      "text": "Add the fact",
+      "context": "Button adding the fact written in the form of the facts panel of the entity editor.",
+      "help": "bible.facts"
+    },
+    "bible.address.intro": {
+      "text": "For each pair of characters, the way they address each other: “tu” or “vous”. You can set different rules depending on the chapters (for example before and after a quarrel). An edition adds a new version that takes precedence over the overlapping range.",
+      "context": "Explanatory paragraph at the top of the address matrix tab of the vocabulary page.",
+      "help": "bible.address"
+    },
+    "bible.address.col.from": {
+      "text": "From",
+      "context": "Column header of the address matrix table, for the character who speaks first.",
+      "help": "bible.address"
+    },
+    "bible.address.col.to": {
+      "text": "To",
+      "context": "Column header of the address matrix table, for the character who is addressed.",
+      "help": "bible.address"
+    },
+    "bible.address.col.form": {
+      "text": "Form",
+      "context": "Column header of the address matrix table, for the form of address used.",
+      "help": "bible.address"
+    },
+    "bible.address.col.range": {
+      "text": "Range",
+      "context": "Column header of the address matrix table, for the chapters the rule applies to.",
+      "help": "bible.address"
+    },
+    "bible.address.col.version": {
+      "text": "Version",
+      "context": "Column header of the address matrix table, for the version and the author of the rule.",
+      "help": "bible.address"
+    },
+    "bible.address.range": {
+      "text": "{from} → {to}",
+      "context": "Range of chapters of an address rule, shown between its two bounds.",
+      "help": "bible.address"
+    },
+    "bible.address.range_start": {
+      "text": "start",
+      "context": "Lower bound of the chapter range of an address rule, when it has no starting chapter.",
+      "help": "bible.address"
+    },
+    "bible.address.range_end": {
+      "text": "end",
+      "context": "Upper bound of the chapter range of an address rule, when it has no ending chapter.",
+      "help": "bible.address"
+    },
+    "bible.address.empty": {
+      "text": "No address rule.",
+      "context": "Empty state of the address matrix table when the work has no address rule.",
+      "help": "bible.address"
+    },
+    "bible.address.from": {
+      "text": "From",
+      "context": "Label of the first entity selector of the new address rule form.",
+      "help": "bible.address"
+    },
+    "bible.address.to": {
+      "text": "To",
+      "context": "Label of the second entity selector of the new address rule form.",
+      "help": "bible.address"
+    },
+    "bible.address.form": {
+      "text": "Form",
+      "context": "Label of the form of address selector of the new address rule form.",
+      "help": "bible.address"
+    },
+    "bible.address.add": {
+      "text": "Add the rule",
+      "context": "Button adding the address rule written in the new address rule form.",
+      "help": "bible.address"
+    },
+    "bible.relations.intro": {
+      "text": "The links between entities (“father of”, “antagonist of”, “member of”), with the passages of the text that prove them. A new label coexists with the previous ones (dated evolution); editing revises the evidence.",
+      "context": "Explanatory paragraph at the top of the relations tab of the vocabulary page.",
+      "help": "bible.relations"
+    },
+    "bible.relations.from_chapter": {
+      "text": "(from chapter {chapter})",
+      "context": "Mention appended to a relation of the relations tab, giving the chapter where the relation starts.",
+      "help": "bible.relations"
+    },
+    "bible.relations.evidence": {
+      "text": "ch. {chapter} — “{quote}”",
+      "context": "One piece of evidence of a relation, with the chapter it comes from and the quoted text.",
+      "help": "bible.relations"
+    },
+    "bible.relations.evidence_button": {
+      "text": "Evidence…",
+      "context": "Button opening the edition of the evidence of a relation in the relations tab.",
+      "help": "bible.relations"
+    },
+    "bible.relations.evidence_placeholder": {
+      "text": "one piece of evidence per line: chapter | quote",
+      "context": "Placeholder inside the textarea used to write the evidence of a relation.",
+      "help": "bible.relations"
+    },
+    "bible.relations.evidence_help": {
+      "text": "One piece of evidence per line, in the “chapter number | quote from the text” format. These quotes justify the relation.",
+      "context": "Help text shown under the evidence textarea of a relation being edited.",
+      "help": "bible.relations"
+    },
+    "bible.relations.from_label": {
+      "text": "From chapter",
+      "context": "Label of the chapter field of the relation edition form in the relations tab.",
+      "help": "bible.relations"
+    },
+    "bible.relations.empty": {
+      "text": "No relation.",
+      "context": "Empty state of the relation list of the relations tab when the work has no relation.",
+      "help": "bible.relations"
+    },
+    "bible.relations.subject": {
+      "text": "Subject",
+      "context": "Label of the first entity selector of the new relation form.",
+      "help": "bible.relations"
+    },
+    "bible.relations.object": {
+      "text": "Object",
+      "context": "Label of the second entity selector of the new relation form.",
+      "help": "bible.relations"
+    },
+    "bible.relations.relation": {
+      "text": "Label",
+      "context": "Label of the field giving the wording of a relation in the new relation form.",
+      "help": "bible.relations"
+    },
+    "bible.relations.from": {
+      "text": "From",
+      "context": "Label of the chapter field of the new relation form.",
+      "help": "bible.relations"
+    },
+    "bible.relations.add": {
+      "text": "Add",
+      "context": "Button adding the relation written in the new relation form.",
+      "help": "bible.relations"
+    },
+    "bible.style.intro": {
+      "text": "The writing instructions for the translation: tone, register, verb tenses, how to handle dialogue, poetry and difficult words. They are passed to the translator and used by the reviewer to score the style. Version {version}.",
+      "context": "Explanatory paragraph at the top of the style guide tab of the vocabulary page, giving the version of the guide.",
+      "help": "bible.style"
+    },
+    "bible.style.save": {
+      "text": "Save (new version)",
+      "context": "Button saving the style guide of the work as a new version in the style guide tab.",
+      "help": "bible.history"
+    },
+    "bible.style.invalid_json": {
+      "text": "Invalid JSON",
+      "context": "Error message of the style guide tab when the edited style guide is not valid JSON.",
+      "help": "bible.style"
+    },
+    "bible.action.ok": {
+      "text": "OK",
+      "context": "Button validating an edition in the vocabulary page (alias bounds, fact, relation evidence).",
+      "help": null
+    },
+    "bible.action.cancel": {
+      "text": "Cancel",
+      "context": "Button abandoning an edition in the vocabulary page (alias bounds, fact, relation evidence).",
+      "help": null
+    }
+  }
+}

@@ -16,6 +16,7 @@ import { UsersPage } from "./pages/UsersPage";
 import { WorkPage } from "./pages/WorkPage";
 import { GuidePage } from "./pages/GuidePage";
 import { HelpNote } from "./help";
+import { useI18n } from "./i18n";
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
@@ -31,15 +32,15 @@ function RequireAuth({ children }: { children: ReactNode }) {
 
 function RequireRole({ role, children }: { role: "admin" | "editor"; children: ReactNode }) {
   const { hasRole } = useAuth();
+  const { t, label } = useI18n();
   if (!hasRole(role)) {
     return (
       <div className="p-8">
-        <HelpNote tone="warning" title="Droit insuffisant">
+        <HelpNote tone="warning" title={t("error.insufficient_rights.title")}>
           <p>
-            Cette page est réservée aux{" "}
-            {role === "admin" ? "administrateurs" : "éditeurs"}. Votre compte n'a pas le droit
-            nécessaire — demandez à un administrateur de vous le donner, ou consultez les
-            informations de la page d'accueil.
+            {t("error.insufficient_rights.body", {
+              role: label(role === "admin" ? "role.admin" : "role.editor"),
+            })}
           </p>
         </HelpNote>
       </div>

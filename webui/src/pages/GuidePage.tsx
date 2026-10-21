@@ -7,64 +7,57 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { HelpNote, HelpTip } from "../help";
-import { HELP_GROUPS, HELP_TOPICS, type HelpTopic } from "../help/content";
+import { HELP_GROUPS, HELP_TOPIC_GROUPS } from "../help/content";
+import { useI18n, type BundleHelp } from "../i18n";
 
+/** Les cinq premiers pas : chaque texte vient du bundle d'interface. */
 const QUICK_STEPS: {
-  title: string;
-  detail: string;
+  titleKey: string;
+  detailKey: string;
   to: string;
-  linkLabel: string;
+  linkKey: string;
   topic: string;
 }[] = [
   {
-    title: "1. Importer le fichier",
-    detail:
-      "Déposez le livre (TXT ou EPUB) et vérifiez le rapport d'import : chapitres, encodage, " +
-      "numérotation. C'est l'étape la plus rapide, elle ne coûte rien.",
+    titleKey: "guide.step1_title",
+    detailKey: "guide.step1_detail",
     to: "/import",
-    linkLabel: "Ouvrir « Ajouter un livre »",
+    linkKey: "guide.step1_link",
     topic: "stage.ingest",
   },
   {
-    title: "2. Préparer le vocabulaire",
-    detail:
-      "L'application analyse l'œuvre et fixe la façon de traduire chaque nom et chaque terme. " +
-      "C'est cette étape qui évite les incohérences d'un bout à l'autre du livre.",
+    titleKey: "guide.step2_title",
+    detailKey: "guide.step2_detail",
     to: "",
-    linkLabel: "Voir la fiche de l'œuvre",
+    linkKey: "guide.work_link",
     topic: "stage.prepass",
   },
   {
-    title: "3. Traduire",
-    detail:
-      "Le texte est traduit chapitre par chapitre, en tenant compte du vocabulaire et des " +
-      "chapitres précédents. Vous pouvez mettre en pause et reprendre à tout moment.",
+    titleKey: "guide.step3_title",
+    detailKey: "guide.step3_detail",
     to: "",
-    linkLabel: "Voir la fiche de l'œuvre",
+    linkKey: "guide.work_link",
     topic: "stage.translate",
   },
   {
-    title: "4. Relire et contrôler",
-    detail:
-      "Parcourez les passages signalés, corrigez à la main ce qui doit l'être, et consultez " +
-      "le rapport d'audit pour les incohérences à l'échelle de l'œuvre.",
+    titleKey: "guide.step4_title",
+    detailKey: "guide.step4_detail",
     to: "",
-    linkLabel: "Voir la fiche de l'œuvre",
+    linkKey: "guide.work_link",
     topic: "review",
   },
   {
-    title: "5. Exporter",
-    detail:
-      "Récupérez le livre final au format EPUB (lisible sur une liseuse) et le fichier " +
-      "bilingue, qui place chaque paragraphe original à côté de sa traduction.",
+    titleKey: "guide.step5_title",
+    detailKey: "guide.step5_detail",
     to: "",
-    linkLabel: "Voir la fiche de l'œuvre",
+    linkKey: "guide.work_link",
     topic: "stage.export",
   },
 ];
 
-function topicMatches(topic: HelpTopic, needle: string): boolean {
+function topicMatches(topic: BundleHelp | undefined, needle: string): boolean {
   if (!needle) return true;
+  if (!topic) return false;
   const haystack = [
     topic.title,
     topic.plain,
@@ -76,16 +69,13 @@ function topicMatches(topic: HelpTopic, needle: string): boolean {
   return haystack.includes(needle);
 }
 
-function TopicCard({
-  id,
-  topic,
-  highlight,
-}: {
-  id: string;
-  topic: HelpTopic;
-  highlight: boolean;
-}) {
-  const related = (topic.related ?? []).filter((key) => HELP_TOPICS[key]);
+function TopicCard({ id, highlight }: { id: string; highlight: boolean }) {
+  const { t, help } = useI18n();
+  const topic = help(id);
+  if (!topic) {
+    return null;
+  }
+  const related = (topic.related ?? []).filter((key) => help(key));
   return (
     <section
       id={`topic-${id}`}
@@ -100,7 +90,7 @@ function TopicCard({
         <HelpTip topic={id} />
       </h3>
       <p className="mt-1 text-sm text-slate-700 dark:text-slate-200">{topic.plain}</p>
-      {topic.steps && (
+      {topic.steps && topic.steps.length > 0 && (
         <ol className="mt-2 list-inside list-decimal space-y-0.5 text-sm text-slate-700 dark:text-slate-200">
           {topic.steps.map((step) => (
             <li key={step}>{step}</li>
@@ -115,7 +105,7 @@ function TopicCard({
       {topic.technical && (
         <details className="mt-2">
           <summary className="cursor-pointer text-xs text-slate-500 dark:text-slate-400">
-            Détail technique
+            {t("guide.technical_details")}
           </summary>
           <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">{topic.technical}</p>
         </details>
@@ -128,7 +118,7 @@ function TopicCard({
               href={`#topic-${key}`}
               className="rounded border border-slate-300 px-2 py-0.5 text-xs hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
             >
-              {HELP_TOPICS[key].title}
+              {help(key)?.title ?? key}
             </a>
           ))}
         </div>
@@ -139,6 +129,7 @@ function TopicCard({
 
 export function GuidePage() {
   const location = useLocation();
+  const { t, help } = useI18n();
   const [search, setSearch] = useState("");
   const [highlight, setHighlight] = useState<string | null>(null);
 
@@ -148,11 +139,12 @@ export function GuidePage() {
     () =>
       HELP_GROUPS.map((group) => ({
         group,
-        topics: Object.entries(HELP_TOPICS)
-          .filter(([, topic]) => (topic.group ?? "general") === group.key)
-          .filter(([, topic]) => topicMatches(topic, needle)),
+        topics: Object.keys(HELP_TOPIC_GROUPS)
+          .filter((id) => HELP_TOPIC_GROUPS[id] === group.key)
+          .filter((id) => Boolean(help(id)))
+          .filter((id) => topicMatches(help(id), needle)),
       })).filter((entry) => entry.topics.length > 0),
-    [needle],
+    [needle, help],
   );
 
   const total = byGroup.reduce((sum, entry) => sum + entry.topics.length, 0);
@@ -163,7 +155,7 @@ export function GuidePage() {
   useEffect(() => {
     const apply = () => {
       const hash = window.location.hash.replace(/^#topic-/, "");
-      if (!hash || !HELP_TOPICS[hash]) return;
+      if (!hash || !HELP_TOPIC_GROUPS[hash]) return;
       setHighlight(hash);
       const node = document.getElementById(`topic-${hash}`);
       if (node) {
@@ -178,45 +170,41 @@ export function GuidePage() {
   return (
     <section>
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <h1 className="text-2xl font-semibold">Guide & aide</h1>
+        <h1 className="text-2xl font-semibold">{t("guide.title")}</h1>
         <label className="ml-auto flex items-center gap-2 text-sm">
-          Rechercher
+          {t("guide.search_label")}
           <input
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            placeholder="ex. budget, bible, pause…"
+            placeholder={t("guide.search_placeholder")}
             className="w-56 rounded border border-slate-300 px-2 py-1 dark:border-slate-700"
           />
         </label>
       </div>
 
       <HelpNote topic="app" className="mb-4">
-        <p>
-          Ce guide reprend tout ce que l'application peut faire, expliqué sans jargon. Un bouton{" "}
-          <span className="font-semibold">?</span> affiché à côté d'un champ ou d'une action
-          ouvre la même explication, directement là où vous en avez besoin.
-        </p>
+        <p>{t("guide.intro")}</p>
       </HelpNote>
 
-      <h2 className="mb-2 text-lg font-semibold">Premiers pas</h2>
+      <h2 className="mb-2 text-lg font-semibold">{t("guide.first_steps")}</h2>
       <ol className="mb-6 grid gap-3 md:grid-cols-2">
         {QUICK_STEPS.map((step) => (
-          <li key={step.title} className="rounded bg-white p-4 shadow dark:bg-slate-900">
+          <li key={step.titleKey} className="rounded bg-white p-4 shadow dark:bg-slate-900">
             <p className="flex items-center gap-1 font-semibold">
-              {step.title}
+              {t(step.titleKey)}
               <HelpTip topic={step.topic} />
             </p>
-            <p className="mt-1 text-sm text-slate-700 dark:text-slate-200">{step.detail}</p>
+            <p className="mt-1 text-sm text-slate-700 dark:text-slate-200">{t(step.detailKey)}</p>
             {step.to ? (
               <Link
                 to={step.to}
                 className="mt-2 inline-block text-sm text-blue-700 hover:underline dark:text-blue-400"
               >
-                {step.linkLabel} →
+                {t(step.linkKey)} →
               </Link>
             ) : (
               <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-                {step.linkLabel} (depuis la fiche d'une œuvre)
+                {t(step.linkKey)} {t("guide.work_link_note")}
               </p>
             )}
           </li>
@@ -225,22 +213,17 @@ export function GuidePage() {
 
       {needle && (
         <p className="mb-3 text-sm text-slate-500 dark:text-slate-400">
-          {total} sujet(s) correspondent à « {search} ».
+          {t("guide.results_count", { count: total, search })}
         </p>
       )}
 
       {byGroup.map(({ group, topics }) => (
         <div key={group.key} className="mb-6">
-          <h2 className="mb-1 text-lg font-semibold">{group.label}</h2>
-          <p className="mb-3 text-sm text-slate-500 dark:text-slate-400">{group.intro}</p>
+          <h2 className="mb-1 text-lg font-semibold">{t(group.labelKey)}</h2>
+          <p className="mb-3 text-sm text-slate-500 dark:text-slate-400">{t(group.introKey)}</p>
           <div className="grid gap-3 lg:grid-cols-2">
-            {topics.map(([id, topic]) => (
-              <TopicCard
-                key={id}
-                id={id}
-                topic={topic}
-                highlight={highlight === id}
-              />
+            {topics.map((id) => (
+              <TopicCard key={id} id={id} highlight={highlight === id} />
             ))}
           </div>
         </div>
@@ -248,7 +231,7 @@ export function GuidePage() {
 
       {total === 0 && (
         <p className="rounded bg-white p-6 text-center text-slate-500 shadow dark:bg-slate-900 dark:text-slate-400">
-          Aucun sujet ne correspond à cette recherche.
+          {t("guide.empty")}
         </p>
       )}
     </section>

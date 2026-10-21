@@ -1,0 +1,68 @@
+{
+  "labels": {
+    "nav.dashboard": { "simple": "My books", "tech": "Dashboard", "context": "Main navigation entry: the list of the user's translation projects." },
+    "nav.import": { "simple": "Add a book", "tech": "Import", "context": "Main navigation entry: the import screen (upload a source file)." },
+    "nav.guide": { "simple": "Guide & help", "tech": "Guide", "context": "Main navigation entry: the help centre (glossary, walkthrough, FAQ)." },
+    "nav.system": { "simple": "System", "tech": "System", "context": "Main navigation entry: service health, budget and sessions." },
+    "nav.users": { "simple": "Accounts", "tech": "Accounts", "context": "Main navigation entry (admin only): user accounts management." },
+
+    "stage.ingest": { "simple": "1. Import the text", "tech": "Ingestion", "context": "Name of the first pipeline stage: reads the source file and splits it into chapters and paragraphs." },
+    "stage.prepass": { "simple": "2. Prepare the vocabulary", "tech": "Pre-pass", "context": "Name of the second pipeline stage: analyses the whole work and fixes how names and terms are translated." },
+    "stage.translate": { "simple": "3. Translate", "tech": "Translation", "context": "Name of the third pipeline stage: translates every paragraph into the target language." },
+    "stage.audit": { "simple": "4. Check consistency", "tech": "Audit", "context": "Name of the fourth pipeline stage: re-reads the whole work and reports inconsistencies." },
+    "stage.bench": { "simple": "5. Measure the project", "tech": "Benchmark", "context": "Name of the fifth stage: translates a sample to estimate the cost and duration of the whole work." },
+    "stage.export": { "simple": "6. Export the book", "tech": "Export", "context": "Name of the sixth pipeline stage: produces the final EPUB book and the bilingual file." },
+
+    "status.none": { "simple": "not started yet", "tech": "not started", "context": "State of a job that has never been launched." },
+    "status.pending": { "simple": "waiting", "tech": "pending", "context": "State of a job queued and ready to start." },
+    "status.running": { "simple": "in progress", "tech": "running", "context": "State of a job currently running." },
+    "status.paused": { "simple": "paused", "tech": "paused", "context": "State of a job suspended and resumable." },
+    "status.done": { "simple": "finished", "tech": "done", "context": "State of a job that completed successfully." },
+    "status.failed": { "simple": "failed", "tech": "failed", "context": "State of a job that stopped on an error and can be relaunched." },
+    "status.canceled": { "simple": "stopped", "tech": "cancelled", "context": "State of a job that was stopped on purpose." },
+
+    "chapter.ingested": { "simple": "imported", "tech": "ingested", "context": "Chapter status: the text has been read and split into paragraphs." },
+    "chapter.translated": { "simple": "translated", "tech": "translated", "context": "Chapter status: every paragraph has a translation." },
+    "chapter.flagged": { "simple": "flagged", "tech": "flagged", "context": "Chapter status: some paragraphs were marked as doubtful." },
+    "chapter.stale": { "simple": "to redo", "tech": "to re-translate", "context": "Chapter status: the translation no longer matches the current glossary and must be redone." },
+
+    "role.reader": { "simple": "Reader", "tech": "reader", "context": "Account role: can consult but not modify anything." },
+    "role.editor": { "simple": "Editor", "tech": "editor", "context": "Account role: can work on the translations, except account management." },
+    "role.admin": { "simple": "Administrator", "tech": "admin", "context": "Account role: full access, including account management." },
+
+    "btn.launch": { "simple": "Start", "tech": "Start", "context": "Button that launches a pipeline stage." },
+    "btn.rerun": { "simple": "Redo", "tech": "Relaunch", "context": "Button that runs a stage again." },
+    "btn.pause": { "simple": "Pause", "tech": "Pause", "context": "Button that suspends a running job." },
+    "btn.resume": { "simple": "Resume", "tech": "Resume", "context": "Button that restarts a paused job where it stopped." },
+    "btn.stop": { "simple": "Stop", "tech": "Stop", "context": "Button that aborts a running job for good." },
+    "btn.edit": { "simple": "Fix", "tech": "Edit", "context": "Button that opens the manual correction of a translated paragraph." },
+    "btn.retranslate": { "simple": "Translate again", "tech": "Re-translate", "context": "Button that asks the model for a new translation of a paragraph." },
+    "btn.accept": { "simple": "Accept", "tech": "Accept", "context": "Button that marks a paragraph as good." },
+    "btn.flag": { "simple": "To review", "tech": "Flag", "context": "Button that marks a paragraph as doubtful." },
+    "btn.export": { "simple": "Download", "tech": "Download", "context": "Link that downloads a generated file." },
+
+    "col.work": { "simple": "Book", "tech": "Work", "context": "Table column header: the name of the translation project." },
+    "col.languages": { "simple": "Languages", "tech": "Languages", "context": "Table column header: source language and target language." },
+    "col.chapters": { "simple": "Chapters", "tech": "Chapters", "context": "Table column header: number of chapters and their status." },
+    "col.bible": { "simple": "Vocabulary", "tech": "Glossary", "context": "Table column header: version of the glossary of the work." },
+    "col.cost": { "simple": "Spent", "tech": "LLM cost", "context": "Table column header: money already spent on model calls." },
+    "col.jobs": { "simple": "Running tasks", "tech": "Active jobs", "context": "Table column header: number of tasks currently running." },
+    "col.status": { "simple": "State", "tech": "Status", "context": "Table column header: state of a task." },
+    "col.action": { "simple": "Actions", "tech": "Actions", "context": "Table column header: available actions on a row." },
+    "col.source": { "simple": "Original text", "tech": "Source", "context": "Table column header: the original paragraph." },
+    "col.translation": { "simple": "Translation", "tech": "Translation", "context": "Table column header: the translated paragraph." },
+    "col.qa": { "simple": "Checks", "tech": "QA", "context": "Table column header: the automatic checks run on a paragraph." },
+
+    "hud.budget": { "simple": "Spent", "tech": "budget", "context": "Label of the money-spent indicator shown in the header." },
+    "hud.steps": { "simple": "Steps", "tech": "Steps", "context": "Title of the list of pipeline stages on the work page." },
+    "hud.history": { "simple": "Task history", "tech": "Job history", "context": "Title of the table listing every task that was launched for a work." },
+    "hud.options": { "simple": "Advanced options", "tech": "Advanced options", "context": "Button that shows the optional settings of the stages." },
+
+    "type.character": { "simple": "Character", "tech": "character", "context": "Type of glossary entity: a character of the story." },
+    "type.place": { "simple": "Place", "tech": "place", "context": "Type of glossary entity: a place." },
+    "type.faction": { "simple": "Group", "tech": "faction", "context": "Type of glossary entity: a group, clan or organisation." },
+    "type.item": { "simple": "Object", "tech": "item", "context": "Type of glossary entity: an object, weapon or artefact." },
+    "type.technique": { "simple": "Technique", "tech": "technique", "context": "Type of glossary entity: a technique or skill." },
+    "type.title": { "simple": "Title", "tech": "title", "context": "Type of glossary entity: a book, chapter or work title." }
+  }
+}

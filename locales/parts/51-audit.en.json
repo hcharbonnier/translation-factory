@@ -1,0 +1,209 @@
+{
+  "strings": {
+    "audit.title": {
+      "text": "Consistency audit",
+      "context": "Heading of the audit screen, where the whole work is read again to report inconsistencies.",
+      "help": "audit"
+    },
+    "audit.intro": {
+      "text": "The audit re-reads the whole work and reports inconsistencies. The best way to fix them is through the glossary of the work: the fix then applies everywhere, instead of paragraph by paragraph.",
+      "context": "Explanatory note at the top of the audit screen, explaining what the audit reports and how to fix the inconsistencies it finds.",
+      "help": "audit"
+    },
+    "audit.back_to_work": {
+      "text": "← Work page",
+      "context": "Link next to the heading of the audit screen, going back to the page of the work.",
+      "help": null
+    },
+    "audit.findings.title": {
+      "text": "Findings",
+      "context": "Heading of the table listing the inconsistencies reported by the audit on the audit screen.",
+      "help": "audit.findings"
+    },
+    "audit.findings.type_header": {
+      "text": "Type",
+      "context": "Column header of the findings table on the audit screen: kind of inconsistency reported.",
+      "help": "audit.findings"
+    },
+    "audit.findings.item_header": {
+      "text": "Item concerned",
+      "context": "Column header of the findings table on the audit screen: glossary item the inconsistency is about.",
+      "help": "audit.findings"
+    },
+    "audit.findings.paragraph_header": {
+      "text": "Paragraph",
+      "context": "Column header of the findings table on the audit screen: paragraph the inconsistency was found in.",
+      "help": "audit.findings"
+    },
+    "audit.findings.detail_header": {
+      "text": "Detail",
+      "context": "Column header of the findings table on the audit screen: description of the inconsistency.",
+      "help": "audit.findings"
+    },
+    "audit.findings.empty": {
+      "text": "No findings: the work is consistent.",
+      "context": "Message shown in the findings table of the audit screen when the audit reports no inconsistency.",
+      "help": "audit.findings"
+    },
+    "audit.findings.fix_in_glossary": {
+      "text": "Fix in the glossary",
+      "context": "Link next to the findings table on the audit screen, opening the glossary of the work to correct a term.",
+      "help": "bible"
+    },
+    "audit.invalidate.button": {
+      "text": "Invalidate dependent translations",
+      "context": "Button above the findings table on the audit screen, marking the translations that no longer match the glossary to be done again.",
+      "help": "audit.invalidate"
+    },
+    "audit.invalidate.confirm_title": {
+      "text": "Invalidate all dependent translations?",
+      "context": "Title of the confirmation dialog asking whether the translations depending on the glossary should be invalidated.",
+      "help": "audit.invalidate"
+    },
+    "audit.invalidate.confirm_message": {
+      "text": "Translations that no longer match the glossary are marked \"to redo\" and will be picked up the next time the translation runs.",
+      "context": "Explanation shown in the invalidation confirmation dialog, telling what happens to the translations that no longer match the glossary.",
+      "help": "audit.invalidate"
+    },
+    "audit.invalidate.consequence_keep": {
+      "text": "no text is deleted: the translations stay available",
+      "context": "First consequence listed in the invalidation confirmation dialog: nothing is lost, the translations remain readable.",
+      "help": "audit.invalidate"
+    },
+    "audit.invalidate.consequence_queue": {
+      "text": "the affected chapters go back into the re-translation queue",
+      "context": "Second consequence listed in the invalidation confirmation dialog: the chapters concerned are queued for translation again.",
+      "help": "audit.invalidate"
+    },
+    "audit.invalidate.confirm_button": {
+      "text": "Invalidate",
+      "context": "Button that confirms the invalidation of the dependent translations in the confirmation dialog.",
+      "help": "audit.invalidate"
+    },
+    "audit.invalidation_result": {
+      "text": "Invalidation: {chapters} chapters, {segments} segments marked to redo.",
+      "context": "Result message shown after the invalidation: number of chapters and number of paragraphs marked to be translated again.",
+      "help": "audit.invalidate"
+    },
+    "audit.costs.title": {
+      "text": "Spend per stage",
+      "context": "Heading of the table showing what each stage of the pipeline cost in model calls.",
+      "help": "audit.costs"
+    },
+    "audit.costs.role_header": {
+      "text": "Role",
+      "context": "Column header of the cost table on the audit screen: role of the model that was called.",
+      "help": "audit.costs"
+    },
+    "audit.costs.calls_header": {
+      "text": "Calls",
+      "context": "Column header of the cost table on the audit screen: number of calls made for the role.",
+      "help": "audit.costs"
+    },
+    "audit.costs.input_header": {
+      "text": "Input words",
+      "context": "Column header of the cost table on the audit screen: number of words sent to the model.",
+      "help": "audit.costs"
+    },
+    "audit.costs.output_header": {
+      "text": "Output words",
+      "context": "Column header of the cost table on the audit screen: number of words received from the model.",
+      "help": "audit.costs"
+    },
+    "audit.costs.cost_header": {
+      "text": "Cost",
+      "context": "Column header of the cost table on the audit screen: money spent for the role.",
+      "help": "term.budget"
+    },
+    "audit.costs.total_row": {
+      "text": "Total",
+      "context": "First cell of the total line of the cost table, summing up the calls and the money spent.",
+      "help": "audit.costs"
+    },
+    "audit.config.title": {
+      "text": "Translation service configuration",
+      "context": "Heading of the card describing the configuration of the translation service on the audit screen.",
+      "help": "audit.config"
+    },
+    "audit.config.endpoint": {
+      "text": "Endpoint: {endpoint}",
+      "context": "First item of the configuration summary: address of the translation API used by the service.",
+      "help": "audit.config"
+    },
+    "audit.config.prompts": {
+      "text": "prompts {version}",
+      "context": "Second item of the configuration summary: version of the instructions sent to the models.",
+      "help": "audit.config"
+    },
+    "audit.config.timeout": {
+      "text": "timeout {seconds} s",
+      "context": "Third item of the configuration summary: maximum waiting time of a model call, in seconds.",
+      "help": "audit.config"
+    },
+    "audit.config.batch": {
+      "text": "batch processing {state}.",
+      "context": "Fourth item of the configuration summary: whether the requests are sent as batches.",
+      "help": "audit.config"
+    },
+    "audit.config.batch_on": {
+      "text": "on",
+      "context": "Value of the batch processing item of the configuration summary when batches are enabled.",
+      "help": null
+    },
+    "audit.config.batch_off": {
+      "text": "off",
+      "context": "Value of the batch processing item of the configuration summary when batches are disabled.",
+      "help": null
+    },
+    "audit.config.note_start": {
+      "text": "The configuration is set in the server files (",
+      "context": "Beginning of the sentence telling where the configuration lives; the file names follow between brackets.",
+      "help": "audit.config"
+    },
+    "audit.config.note_end": {
+      "text": "); this page lets you check it, not change it.",
+      "context": "End of the sentence telling where the configuration lives, after the file names; this page only shows it.",
+      "help": "audit.config"
+    },
+    "audit.config.col_role": {
+      "text": "Role",
+      "context": "Column header of the model table on the audit screen: role the model is used for.",
+      "help": "audit.config"
+    },
+    "audit.config.col_model": {
+      "text": "Model",
+      "context": "Column header of the model table on the audit screen: name of the model used for the role.",
+      "help": "audit.config"
+    },
+    "audit.config.col_fallback": {
+      "text": "Fallback",
+      "context": "Column header of the model table on the audit screen: model used when the main one fails.",
+      "help": "audit.config"
+    },
+    "audit.config.col_spec": {
+      "text": "Effective spec",
+      "context": "Column header of the model table on the audit screen: parameters actually applied to the model.",
+      "help": "audit.config"
+    },
+    "audit.config.col_test": {
+      "text": "Test",
+      "context": "Column header of the model table on the audit screen: column holding the button that tests a role.",
+      "help": "audit.config"
+    },
+    "audit.config.test_button": {
+      "text": "Test",
+      "context": "Button that sends a test request to the model of a role to check that it answers.",
+      "help": "audit.config"
+    },
+    "audit.config.test_result": {
+      "text": "ok · {model} · {latency} ms · {cost} $",
+      "context": "Result of a successful test of a role: model that answered, response time and cost of the call.",
+      "help": "audit.config"
+    },
+    "audit.error": {
+      "text": "error",
+      "context": "Generic error message displayed when a request on the audit screen fails for an unknown reason.",
+      "help": null
+    }
+  }
+}

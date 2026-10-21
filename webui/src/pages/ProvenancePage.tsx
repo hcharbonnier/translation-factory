@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useParams } from "react-router-dom";
 import { api, type LlmCallDetail, type LlmCallPage, type RunInfo } from "../api";
 import { HelpNote, HelpTip } from "../help";
+import { useI18n } from "../i18n";
 
 const INPUT = "mt-1 block w-full rounded border border-slate-300 px-2 py-1.5 text-sm dark:border-slate-700";
 const BTN = "rounded border border-slate-300 px-2 py-1 text-xs hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800 disabled:opacity-40";
@@ -10,6 +11,7 @@ const BTN = "rounded border border-slate-300 px-2 py-1 text-xs hover:bg-slate-10
 /** Écran Provenance (W6.3) : manifestes de run + journal d'appels LLM détaillé. */
 export function ProvenancePage() {
   const { workId = "" } = useParams();
+  const { t } = useI18n();
   const [role, setRole] = useState("");
   const [status, setStatus] = useState("");
   const [offset, setOffset] = useState(0);
@@ -35,24 +37,16 @@ export function ProvenancePage() {
 
   return (
     <section>
-      <h1 className="mb-1 text-2xl font-semibold">Provenance</h1>
-      <p className="mb-4 text-sm text-slate-500 dark:text-slate-400">
-        Ce qui a servi à produire la traduction : les modèles, les consignes, la version du
-        vocabulaire et la version du code. Cela permet de reproduire exactement un résultat, et
-        de vérifier qu'une traduction vient bien du modèle.
-      </p>
+      <h1 className="mb-1 text-2xl font-semibold">{t("provenance.title")}</h1>
+      <p className="mb-4 text-sm text-slate-500 dark:text-slate-400">{t("provenance.intro")}</p>
 
       <HelpNote topic="prov.runs" className="mb-4">
-        <p>
-          Cette page est la « mémoire » du projet : chaque appel au service de traduction est
-          journalisé (modèle, volume de texte, coût, durée) et chaque exécution complète est
-          décrite dans un manifeste.
-        </p>
+        <p>{t("provenance.note")}</p>
       </HelpNote>
 
       <div className="mb-6 rounded bg-white p-4 shadow dark:bg-slate-900">
         <h2 className="mb-3 font-semibold">
-          Manifestes d'exécution
+          {t("provenance.runs.title")}
           <HelpTip topic="prov.runs" />
         </h2>
         {runs.data && runs.data.length > 0 ? (
@@ -60,13 +54,13 @@ export function ProvenancePage() {
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-slate-200 text-left text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                  <th className="p-2">Exécution</th>
-                  <th className="p-2">Modèles</th>
-                  <th className="p-2">Consignes</th>
-                  <th className="p-2">Vocabulaire</th>
-                  <th className="p-2">Version du code</th>
-                  <th className="p-2">Configuration</th>
-                  <th className="p-2">État</th>
+                  <th className="p-2">{t("provenance.runs.col_run")}</th>
+                  <th className="p-2">{t("provenance.runs.col_models")}</th>
+                  <th className="p-2">{t("provenance.runs.col_prompts")}</th>
+                  <th className="p-2">{t("provenance.runs.col_bible")}</th>
+                  <th className="p-2">{t("provenance.runs.col_commit")}</th>
+                  <th className="p-2">{t("provenance.runs.col_config")}</th>
+                  <th className="p-2">{t("provenance.runs.col_status")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -93,21 +87,21 @@ export function ProvenancePage() {
             </table>
           </div>
         ) : (
-          <p className="text-sm text-slate-500 dark:text-slate-400">Aucun manifeste pour l'instant.</p>
+          <p className="text-sm text-slate-500 dark:text-slate-400">{t("provenance.runs.empty")}</p>
         )}
       </div>
 
       <div className="rounded bg-white p-4 shadow dark:bg-slate-900">
         <h2 className="mb-3 font-semibold">
-          Journal des appels au service de traduction
+          {t("provenance.calls.title")}
           <HelpTip topic="prov.calls" />
         </h2>
         <div className="mb-3 flex flex-wrap items-end gap-3">
           <label className="text-xs">
-            Rôle
+            {t("provenance.calls.filter_role")}
             <HelpTip topic="term.llm" />
             <select className={`${INPUT} w-36`} value={role} onChange={(e) => { setRole(e.target.value); setOffset(0); }}>
-              <option value="">tous</option>
+              <option value="">{t("provenance.calls.filter_all")}</option>
               <option value="extractor">extractor</option>
               <option value="translator">translator</option>
               <option value="judge">judge</option>
@@ -115,15 +109,17 @@ export function ProvenancePage() {
             </select>
           </label>
           <label className="text-xs">
-            État
+            {t("provenance.calls.filter_status")}
             <select className={`${INPUT} w-32`} value={status} onChange={(e) => { setStatus(e.target.value); setOffset(0); }}>
-              <option value="">tous</option>
+              <option value="">{t("provenance.calls.filter_all")}</option>
               <option value="ok">ok</option>
               <option value="error">error</option>
             </select>
           </label>
           {calls.data && (
-            <span className="pb-2 text-xs text-slate-500 dark:text-slate-400">{calls.data.total} appels</span>
+            <span className="pb-2 text-xs text-slate-500 dark:text-slate-400">
+              {t("provenance.calls.count", { total: calls.data.total })}
+            </span>
           )}
         </div>
         {calls.data && (
@@ -133,16 +129,16 @@ export function ProvenancePage() {
                 <thead>
                   <tr className="border-b border-slate-200 text-left text-slate-500 dark:border-slate-800 dark:text-slate-400">
                     <th className="p-2">#</th>
-                    <th className="p-2">Exécution</th>
-                    <th className="p-2">Rôle</th>
-                    <th className="p-2">Modèle</th>
-                    <th className="p-2">Consignes</th>
-                    <th className="p-2">Vocabulaire</th>
-                    <th className="p-2">Mots traités</th>
-                    <th className="p-2">Coût</th>
-                    <th className="p-2">Durée</th>
-                    <th className="p-2">État</th>
-                    <th className="p-2">Clé</th>
+                    <th className="p-2">{t("provenance.calls.col_run")}</th>
+                    <th className="p-2">{t("provenance.calls.col_role")}</th>
+                    <th className="p-2">{t("provenance.calls.col_model")}</th>
+                    <th className="p-2">{t("provenance.calls.col_prompts")}</th>
+                    <th className="p-2">{t("provenance.calls.col_bible")}</th>
+                    <th className="p-2">{t("provenance.calls.col_words")}</th>
+                    <th className="p-2">{t("provenance.calls.col_cost")}</th>
+                    <th className="p-2">{t("provenance.calls.col_duration")}</th>
+                    <th className="p-2">{t("provenance.calls.col_status")}</th>
+                    <th className="p-2">{t("provenance.calls.col_key")}</th>
                     <th className="p-2"></th>
                   </tr>
                 </thead>
@@ -158,7 +154,7 @@ export function ProvenancePage() {
                   {calls.data.items.length === 0 && (
                     <tr>
                       <td colSpan={12} className="p-4 text-center text-slate-500 dark:text-slate-400">
-                        Aucun appel pour ces filtres.
+                        {t("provenance.calls.empty")}
                       </td>
                     </tr>
                   )}
@@ -171,17 +167,21 @@ export function ProvenancePage() {
                 disabled={offset === 0}
                 onClick={() => setOffset(Math.max(0, offset - limit))}
               >
-                Précédent
+                {t("provenance.calls.prev")}
               </button>
               <button
                 className={BTN}
                 disabled={offset + limit >= calls.data.total}
                 onClick={() => setOffset(offset + limit)}
               >
-                Suivant
+                {t("provenance.calls.next")}
               </button>
               <span className="text-xs text-slate-500 dark:text-slate-400">
-                {offset + 1}–{Math.min(offset + limit, calls.data.total)} sur {calls.data.total}
+                {t("provenance.calls.range", {
+                  from: offset + 1,
+                  to: Math.min(offset + limit, calls.data.total),
+                  total: calls.data.total,
+                })}
               </span>
             </div>
           </>
@@ -200,6 +200,7 @@ function CallRow({
   open: boolean;
   onToggle: () => void;
 }) {
+  const { t } = useI18n();
   const payload = useQuery({
     queryKey: ["llm-payload", call.id],
     queryFn: () => api<Record<string, unknown>>(`/llm-calls/${call.id}/payload`),
@@ -218,21 +219,22 @@ function CallRow({
         <td className="p-2 text-xs">{call.bible_version ?? "—"}</td>
         <td className="p-2 text-xs">
           {call.input_tokens}/{call.output_tokens}
-          {call.cached_tokens > 0 && ` (${call.cached_tokens} en cache)`}
+          {call.cached_tokens > 0 &&
+            ` ${t("provenance.calls.cached", { count: call.cached_tokens })}`}
         </td>
         <td className="p-2 text-xs">{call.cost_usd.toFixed(4)} $</td>
         <td className="p-2 text-xs">{call.latency_ms} ms</td>
         <td className="p-2 text-xs">{call.status}</td>
         <td
           className="p-2 font-mono text-xs text-slate-500 dark:text-slate-400"
-          title="Clé d'idempotence : garantit qu'un même appel n'est jamais payé deux fois."
+          title={t("provenance.calls.key_tooltip")}
         >
           {call.idempotency_key ?? "—"}
         </td>
         <td className="p-2">
           {call.payload_ref && (
             <button className={BTN} onClick={onToggle}>
-              {open ? "Masquer" : "Voir la réponse brute"}
+              {open ? t("provenance.payload.hide") : t("provenance.payload.show")}
               <HelpTip topic="prov.payload" />
             </button>
           )}
@@ -241,15 +243,14 @@ function CallRow({
       {open && (
         <tr className="border-b border-slate-100 dark:border-slate-800">
           <td colSpan={12} className="bg-slate-50 p-3 dark:bg-slate-800">
-            {payload.isLoading && <p className="text-xs text-slate-500 dark:text-slate-400">Chargement…</p>}
+            {payload.isLoading && <p className="text-xs text-slate-500 dark:text-slate-400">{t("provenance.payload.loading")}</p>}
             {payload.isError && (
-              <p className="text-xs text-red-700 dark:text-red-400">Brouillon indisponible (artefact absent).</p>
+              <p className="text-xs text-red-700 dark:text-red-400">{t("provenance.payload.error")}</p>
             )}
             {payload.data && (
               <>
                 <p className="mb-2 text-xs text-slate-500 dark:text-slate-400">
-                  Réponse brute du modèle, telle qu'elle a été reçue (avant traitement). Utile
-                  pour comprendre un échec ou vérifier qu'une traduction a bien été produite.
+                  {t("provenance.payload.description")}
                 </p>
                 <pre className="max-h-80 overflow-auto rounded bg-white p-3 text-xs dark:bg-slate-900">
                   {JSON.stringify(payload.data, null, 2)}

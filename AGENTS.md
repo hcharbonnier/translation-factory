@@ -59,7 +59,7 @@ PostgreSQL (+ pgvector) = source de vérité  ·   stockage objet : artefacts, l
 | Mémoire | PostgreSQL + pgvector | Neo4j et Qdrant seulement si les requêtes de graphe deviennent réellement nécessaires |
 | Observabilité | Langfuse ou OpenTelemetry | Coût, latence et prompts par étape ; log de chaque appel |
 | Coût | API Batch si le fournisseur l'expose | Pas toujours couvert par la couche « OpenAI-compatible » |
-| UI | Web UI de pilotage et de retouche (FastAPI + React/TS/Vite, `webui/`) | Pas d'Open WebUI ; vue bilingue de relecture intégrée (W4) |
+| UI | Web UI de pilotage et de retouche (FastAPI + React/TS/Vite, `webui/`) | Pas d'Open WebUI ; vue bilingue de relecture intégrée (W4) ; interface multilingue (W8) : un bundle JSON par langue (`locales/`), **anglais par défaut et langue source**, traduit par le modèle configuré depuis l'écran Système |
 
 ## Accès LLM (développement et test)
 

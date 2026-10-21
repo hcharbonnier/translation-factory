@@ -1,0 +1,89 @@
+{
+  "strings": {
+    "review.title": {
+      "text": "Review",
+      "context": "Heading of the review screen, where each translated paragraph is checked side by side with the source text.",
+      "help": "review"
+    },
+    "review.intro": {
+      "text": "Each paragraph of the original text is shown next to its translation, along with the automatic checks. Fix by hand what needs fixing: your version is kept alongside the previous ones, and the old one is never lost.",
+      "context": "Explanatory note at the top of the review screen, telling the reader how the side-by-side table works and what happens to a manual correction.",
+      "help": "review"
+    },
+    "review.chapter_label": {
+      "text": "Chapter:",
+      "context": "Label of the chapter selector, next to the heading of the review screen.",
+      "help": "term.chapter"
+    },
+    "review.chapter_option": {
+      "text": "{index} · {status} · {paragraphs} paragraphs",
+      "context": "Entry of the chapter selector on the review screen: chapter number, chapter status and number of paragraphs.",
+      "help": "term.chapter"
+    },
+    "review.back_to_work": {
+      "text": "← Work page",
+      "context": "Link next to the heading of the review screen, going back to the page of the work.",
+      "help": null
+    },
+    "review.empty": {
+      "text": "No paragraph in this chapter.",
+      "context": "Message shown in the table of the review screen when the selected chapter contains no paragraph.",
+      "help": "review"
+    },
+    "review.char_count": {
+      "text": "{count} characters",
+      "context": "Size of the original paragraph, displayed under its text in the source column of the review table.",
+      "help": "term.segment"
+    },
+    "review.translation.not_translated": {
+      "text": "not translated",
+      "context": "Placeholder shown in the translation column of the review table when a paragraph has no translation yet.",
+      "help": "review.translation"
+    },
+    "review.translation.version": {
+      "text": "version {version}",
+      "context": "Line under a translation in the review table: number of the translation attempt the text comes from.",
+      "help": "review.attempt"
+    },
+    "review.status.accepted": {
+      "text": "retained",
+      "context": "Status of a translation kept as good in the review table.",
+      "help": "review.accept"
+    },
+    "review.status.flagged": {
+      "text": "flagged",
+      "context": "Status of a translation marked as doubtful in the review table.",
+      "help": "review.flag"
+    },
+    "review.qa.score": {
+      "text": "score {score}",
+      "context": "Score of an automatic check on a paragraph, shown in the QA column of the review table.",
+      "help": "review.qa"
+    },
+    "review.edit.reason_placeholder": {
+      "text": "reason (audit log)",
+      "context": "Placeholder of the reason field of the manual correction form, explaining that the reason is kept in the audit log.",
+      "help": "review.edit"
+    },
+    "review.edit.version_note": {
+      "text": "Your version is kept as a new attempt; the previous versions stay available.",
+      "context": "Hint shown under the manual correction form of a paragraph, explaining that saving creates a new version without losing the older ones.",
+      "help": "review.edit"
+    },
+    "review.edit.save_button": {
+      "text": "Save (version {version})",
+      "context": "Button that saves your manual correction of a paragraph, showing the number of the version it will create.",
+      "help": "review.edit"
+    },
+    "review.edit.cancel_button": {
+      "text": "Cancel",
+      "context": "Button that closes the manual correction form without saving anything.",
+      "help": null
+    },
+    "review.error": {
+      "text": "error",
+      "context": "Generic error message displayed when a request on the review screen fails for an unknown reason.",
+      "help": null
+    }
+  }
+}

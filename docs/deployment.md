@@ -105,6 +105,25 @@ server {
 }
 ```
 
+## Langues de l'interface
+
+L'interface est multilingue, **anglais par défaut**. Une langue = un fichier
+JSON (`locales/<code>.json`, `FACTORY_LOCALES_DIR`, copié dans l'image) ;
+l'anglais (`locales/en.json`) est la langue source.
+
+- La liste des langues et la lecture des bundles sont **publiques** (l'écran de
+  connexion choisit sa langue avant toute authentification) ; aucun secret n'y figure.
+- Ajout d'une langue depuis **Système → langues de l'interface** (rôle éditeur+) :
+  le bundle source est traduit par le modèle configuré (rôle `translator`),
+  par lots, puis écrit dans `locales/<code>.json`. L'opération dure quelques
+  minutes, coûte quelques appels au modèle (visibles dans le journal de coût)
+  et reprend les appels déjà payés si elle est relancée. La suppression d'une
+  langue générée est réservée à l'administrateur.
+- Les bundles sont **lus/écrits** par le service `web` : le volume
+  `locales/` doit donc être persistant si vous voulez conserver les langues
+  ajoutées entre deux rebuilds de l'image (sinon elles sont écrites dans la
+  couche conteneur et perdues au `--build`).
+
 ## Points de vigilance
 
 - **LLM distant** : aucun composant LLM n'est opéré par ce projet ; `FACTORY_LLM_BASE_URL`

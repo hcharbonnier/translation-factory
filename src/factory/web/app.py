@@ -23,6 +23,7 @@ from factory.web.routers import bible as bible_router
 from factory.web.routers import evaluation as evaluation_router
 from factory.web.routers import ingest as ingest_router
 from factory.web.routers import llm as llm_router
+from factory.web.routers import locales as locales_router
 from factory.web.routers import pipeline as pipeline_router
 from factory.web.routers import provenance as provenance_router
 from factory.web.routers import review as review_router
@@ -180,6 +181,7 @@ def create_app(
     app.include_router(provenance_router.router)
     app.include_router(system_router.router)
     app.include_router(llm_router.router)
+    app.include_router(locales_router.router)
 
     if static_dir is not None and static_dir.is_dir():
         app.mount("/", SpaStaticFiles(directory=static_dir, html=True), name="webui")

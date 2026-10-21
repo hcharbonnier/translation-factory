@@ -1,0 +1,69 @@
+{
+  "meta": { "label": "Français" },
+  "labels": {
+    "nav.dashboard": { "simple": "Mes œuvres", "tech": "Tableau de bord", "context": "Entrée de navigation principale : la liste des projets de traduction de l'utilisateur." },
+    "nav.import": { "simple": "Ajouter un livre", "tech": "Importer", "context": "Entrée de navigation principale : l'écran d'import (dépôt d'un fichier source)." },
+    "nav.guide": { "simple": "Guide & aide", "tech": "Guide", "context": "Entrée de navigation principale : le centre d'aide (glossaire, parcours, questions fréquentes)." },
+    "nav.system": { "simple": "Système", "tech": "Système", "context": "Entrée de navigation principale : santé des services, budget et sessions." },
+    "nav.users": { "simple": "Comptes", "tech": "Comptes", "context": "Entrée de navigation principale (administrateur) : gestion des comptes utilisateurs." },
+
+    "stage.ingest": { "simple": "1. Importer le texte", "tech": "Ingestion", "context": "Nom de la première étape du pipeline : lit le fichier source et le découpe en chapitres et paragraphes." },
+    "stage.prepass": { "simple": "2. Préparer le vocabulaire", "tech": "Pré-passe", "context": "Nom de la deuxième étape du pipeline : analyse toute l'œuvre et fixe la traduction des noms et des termes." },
+    "stage.translate": { "simple": "3. Traduire", "tech": "Traduction", "context": "Nom de la troisième étape du pipeline : traduit chaque paragraphe dans la langue cible." },
+    "stage.audit": { "simple": "4. Contrôler la cohérence", "tech": "Audit", "context": "Nom de la quatrième étape du pipeline : relit l'œuvre entière et signale les incohérences." },
+    "stage.bench": { "simple": "5. Mesurer le projet", "tech": "Banc d'essai", "context": "Nom de la cinquième étape : traduit un échantillon pour estimer le coût et la durée de l'œuvre entière." },
+    "stage.export": { "simple": "6. Exporter le livre", "tech": "Export", "context": "Nom de la sixième étape du pipeline : produit le livre EPUB final et le fichier bilingue." },
+
+    "status.none": { "simple": "pas encore lancée", "tech": "non lancée", "context": "État d'une tâche jamais lancée." },
+    "status.pending": { "simple": "en attente", "tech": "en attente", "context": "État d'une tâche en file, prête à démarrer." },
+    "status.running": { "simple": "en cours", "tech": "en cours", "context": "État d'une tâche en cours d'exécution." },
+    "status.paused": { "simple": "en pause", "tech": "en pause", "context": "État d'une tâche suspendue, reprenable." },
+    "status.done": { "simple": "terminée", "tech": "terminée", "context": "État d'une tâche terminée avec succès." },
+    "status.failed": { "simple": "échec", "tech": "échec", "context": "État d'une tâche interrompue par une erreur, relançable." },
+    "status.canceled": { "simple": "arrêtée", "tech": "arrêtée", "context": "État d'une tâche arrêtée volontairement." },
+
+    "chapter.ingested": { "simple": "importés", "tech": "ingérés", "context": "État d'un chapitre : le texte a été lu et découpé en paragraphes." },
+    "chapter.translated": { "simple": "traduits", "tech": "traduits", "context": "État d'un chapitre : chaque paragraphe a une traduction." },
+    "chapter.flagged": { "simple": "signalés", "tech": "signalés", "context": "État d'un chapitre : certains paragraphes ont été signalés comme douteux." },
+    "chapter.stale": { "simple": "à refaire", "tech": "à re-traduire", "context": "État d'un chapitre : la traduction ne correspond plus au vocabulaire courant et doit être refaite." },
+
+    "role.reader": { "simple": "Lecteur", "tech": "reader", "context": "Rôle d'un compte : peut consulter mais ne peut rien modifier." },
+    "role.editor": { "simple": "Éditeur", "tech": "editor", "context": "Rôle d'un compte : peut travailler sur les traductions, hors gestion des comptes." },
+    "role.admin": { "simple": "Administrateur", "tech": "admin", "context": "Rôle d'un compte : accès complet, y compris la gestion des comptes." },
+
+    "btn.launch": { "simple": "Lancer", "tech": "Lancer", "context": "Bouton qui lance une étape du pipeline." },
+    "btn.rerun": { "simple": "Refaire", "tech": "Relancer", "context": "Bouton qui relance une étape déjà exécutée." },
+    "btn.pause": { "simple": "Mettre en pause", "tech": "Pause", "context": "Bouton qui suspend une tâche en cours." },
+    "btn.resume": { "simple": "Reprendre", "tech": "Reprise", "context": "Bouton qui relance une tâche en pause là où elle s'était arrêtée." },
+    "btn.stop": { "simple": "Arrêter", "tech": "Arrêter", "context": "Bouton qui interrompt définitivement une tâche en cours." },
+    "btn.edit": { "simple": "Corriger", "tech": "Éditer", "context": "Bouton qui ouvre la correction manuelle d'un paragraphe traduit." },
+    "btn.retranslate": { "simple": "Retraduire", "tech": "Re-traduire", "context": "Bouton qui demande au modèle une nouvelle traduction d'un paragraphe." },
+    "btn.accept": { "simple": "Valider", "tech": "Accepter", "context": "Bouton qui marque un paragraphe comme correct." },
+    "btn.flag": { "simple": "À revoir", "tech": "Flaguer", "context": "Bouton qui marque un paragraphe comme douteux." },
+    "btn.export": { "simple": "Télécharger", "tech": "Télécharger", "context": "Lien qui télécharge un fichier produit." },
+
+    "col.work": { "simple": "Livre", "tech": "Œuvre", "context": "En-tête de colonne : le nom du projet de traduction." },
+    "col.languages": { "simple": "Langues", "tech": "Langues", "context": "En-tête de colonne : langue source et langue cible." },
+    "col.chapters": { "simple": "Chapitres", "tech": "Chapitres", "context": "En-tête de colonne : nombre de chapitres et leur état." },
+    "col.bible": { "simple": "Vocabulaire", "tech": "Bible", "context": "En-tête de colonne : version du vocabulaire de l'œuvre." },
+    "col.cost": { "simple": "Dépense", "tech": "Coût LLM", "context": "En-tête de colonne : argent déjà dépensé en appels au modèle." },
+    "col.jobs": { "simple": "Tâches en cours", "tech": "Jobs actifs", "context": "En-tête de colonne : nombre de tâches actuellement en cours." },
+    "col.status": { "simple": "État", "tech": "Statut", "context": "En-tête de colonne : état d'une tâche." },
+    "col.action": { "simple": "Actions", "tech": "Actions", "context": "En-tête de colonne : actions disponibles sur une ligne." },
+    "col.source": { "simple": "Texte original", "tech": "Source", "context": "En-tête de colonne : le paragraphe original." },
+    "col.translation": { "simple": "Traduction", "tech": "Traduction", "context": "En-tête de colonne : le paragraphe traduit." },
+    "col.qa": { "simple": "Contrôles", "tech": "QA", "context": "En-tête de colonne : les contrôles automatiques passés sur un paragraphe." },
+
+    "hud.budget": { "simple": "Dépense", "tech": "budget", "context": "Libellé de l'indicateur de dépense affiché dans l'en-tête." },
+    "hud.steps": { "simple": "Étapes", "tech": "Étapes", "context": "Titre de la liste des étapes du pipeline sur la fiche œuvre." },
+    "hud.history": { "simple": "Historique des tâches", "tech": "Historique des jobs", "context": "Titre du tableau listant toutes les tâches lancées pour une œuvre." },
+    "hud.options": { "simple": "Options avancées", "tech": "Options avancées", "context": "Bouton qui affiche les réglages facultatifs des étapes." },
+
+    "type.character": { "simple": "Personnage", "tech": "character", "context": "Type d'entité du vocabulaire : un personnage du récit." },
+    "type.place": { "simple": "Lieu", "tech": "place", "context": "Type d'entité du vocabulaire : un lieu." },
+    "type.faction": { "simple": "Groupe", "tech": "faction", "context": "Type d'entité du vocabulaire : un groupe, clan ou organisation." },
+    "type.item": { "simple": "Objet", "tech": "item", "context": "Type d'entité du vocabulaire : un objet, une arme ou un artefact." },
+    "type.technique": { "simple": "Technique", "tech": "technique", "context": "Type d'entité du vocabulaire : une technique ou un savoir-faire." },
+    "type.title": { "simple": "Titre", "tech": "title", "context": "Type d'entité du vocabulaire : le titre d'un livre, d'un chapitre ou d'une œuvre." }
+  }
+}

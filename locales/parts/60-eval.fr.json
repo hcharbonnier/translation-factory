@@ -1,0 +1,194 @@
+{
+  "strings": {
+    "eval.title": {
+      "text": "Évaluation",
+      "context": "Heading of the evaluation screen, where the benchmark sample and the judge calibration are run.",
+      "help": "eval.bench"
+    },
+    "eval.subtitle": {
+      "text": "Banc d'essai (échantillon stratifié, sondes de contamination, extrapolation) et calibration du juge sur jeu annoté (accord humain/machine, seuil suggéré).",
+      "context": "Subtitle under the heading of the evaluation screen, summarising what the screen offers: benchmark, contamination probes and judge calibration.",
+      "help": "eval.bench"
+    },
+    "eval.error": {
+      "text": "erreur",
+      "context": "Fallback error message shown on the evaluation screen when a failure has no clearer message from the API.",
+      "help": null
+    },
+    "eval.intro": {
+      "text": "Cette page sert à mesurer avant de se lancer : le banc d'essai traduit un échantillon et en déduit le coût et la durée de l'œuvre entière ; la calibration vérifie que le correcteur automatique est d'accord avec un jugement humain.",
+      "context": "Explanatory note at the top of the evaluation screen, explaining that the benchmark measures cost and duration before committing and that the calibration compares the checker with a human judgement.",
+      "help": "eval.bench"
+    },
+    "eval.bench.title": {
+      "text": "Banc d'essai",
+      "context": "Heading of the benchmark card on the evaluation screen, where a sample of chapters is translated to estimate the full cost.",
+      "help": "stage.bench"
+    },
+    "eval.sample.label": {
+      "text": "Chapitres testés",
+      "context": "Label of the input that sets how many chapters the benchmark translates; shown in the benchmark card on the evaluation screen.",
+      "help": "eval.sample"
+    },
+    "eval.sample.hint": {
+      "text": "Combien de chapitres sont traduits pendant l'essai. Une dizaine donne déjà un ordre de grandeur ; plus c'est élevé, plus l'estimation est fiable (et plus l'essai coûte cher).",
+      "context": "Hint sentence under the chapter-count input of the benchmark card, explaining how the sample size affects reliability and cost.",
+      "help": "eval.sample"
+    },
+    "eval.probe.label": {
+      "text": "Sondes de contamination",
+      "context": "Label of the input that sets how many contamination probes the benchmark runs; shown in the benchmark card on the evaluation screen.",
+      "help": "eval.probe"
+    },
+    "eval.probe.hint": {
+      "text": "Test de « triche » : on vérifie si le modèle connaissait déjà l'œuvre (certains livres figurent dans ses données d'entraînement). Un test de plus = une mesure plus fiable.",
+      "context": "Hint sentence under the contamination-probe input of the benchmark card, explaining the cheating test and why more probes give a more reliable measure.",
+      "help": "eval.probe"
+    },
+    "eval.witness.label": {
+      "text": "Œuvre peu diffusée (témoin)",
+      "context": "Label of the checkbox that marks the work as little known (witness) in the benchmark card on the evaluation screen.",
+      "help": "eval.witness"
+    },
+    "eval.bench.running": {
+      "text": "Banc en cours…",
+      "context": "Label of the start button while a benchmark is already running, in the benchmark card on the evaluation screen.",
+      "help": "stage.bench"
+    },
+    "eval.bench.start": {
+      "text": "Lancer le banc",
+      "context": "Label of the button that starts the benchmark, in the benchmark card on the evaluation screen.",
+      "help": "stage.bench"
+    },
+    "eval.bench.empty": {
+      "text": "Aucun banc d'essai terminé pour l'instant.",
+      "context": "Empty-state text shown in the benchmark card when no benchmark has finished yet.",
+      "help": "eval.bench"
+    },
+    "eval.result.chapters": {
+      "text": "chapitres : {tested}/{total}",
+      "context": "Result line of the benchmark card: how many chapters were tested out of the total; {tested} and {total} are numbers.",
+      "help": "eval.bench"
+    },
+    "eval.result.segments": {
+      "text": "paragraphes : {segments}",
+      "context": "Result line of the benchmark card: how many paragraphs were translated during the benchmark; {segments} is a number.",
+      "help": "eval.bench"
+    },
+    "eval.result.accepted": {
+      "text": "retenus : {accepted}",
+      "context": "Result line of the benchmark card: how many segments were accepted without a flag; {accepted} is a number.",
+      "help": "eval.bench"
+    },
+    "eval.result.flagged": {
+      "text": "à revoir : {flagged}",
+      "context": "Result line of the benchmark card: how many segments were flagged for review; {flagged} is a number.",
+      "help": "eval.bench"
+    },
+    "eval.result.repairs": {
+      "text": "réparations : {repairs}",
+      "context": "Result line of the benchmark card: how many targeted repairs the QA loop made; {repairs} is a number.",
+      "help": "eval.bench"
+    },
+    "eval.result.llm_calls": {
+      "text": "appels au modèle : {calls}",
+      "context": "Result line of the benchmark card: how many calls were made to the language model; {calls} is a number.",
+      "help": "eval.bench"
+    },
+    "eval.result.words": {
+      "text": "mots traités : {input}/{output}",
+      "context": "Result line of the benchmark card: input and output words processed, shown as {input}/{output}.",
+      "help": "eval.bench"
+    },
+    "eval.result.cost": {
+      "text": "coût : {cost} $",
+      "context": "Result line of the benchmark card: what the benchmark actually cost in dollars; {cost} is the amount.",
+      "help": "eval.bench"
+    },
+    "eval.extrapolation": {
+      "text": "Extrapolation pour les {total} chapitres : {cost} $ · {minutes} min · {calls} appels au modèle.",
+      "context": "Summary line under the benchmark results, extrapolating cost, duration and number of model calls for the whole work; {total} is the chapter count, {cost} the estimated dollars, {minutes} the estimated minutes and {calls} the estimated model calls.",
+      "help": "eval.bench"
+    },
+    "eval.contamination.title": {
+      "text": "Contamination (le modèle connaissait-il déjà l'œuvre ?)",
+      "context": "Heading of the contamination block inside the benchmark results, showing whether the model already knew the work.",
+      "help": "eval.contamination"
+    },
+    "eval.contamination.witness_badge": {
+      "text": "témoin",
+      "context": "Small badge shown next to the contamination heading when the work is marked as a witness (little known).",
+      "help": "eval.witness"
+    },
+    "eval.contamination.stats": {
+      "text": "{probed} sondes · chute de qualité {drop} · reconstruction {reconstruction} %",
+      "context": "Statistics line of the contamination block: number of probes, quality drop after substitution and reconstruction score; {probed}, {drop} and {reconstruction} are the measured values.",
+      "help": "eval.contamination"
+    },
+    "eval.contamination.reconstructed_names": {
+      "text": "noms reconstruits : {names}",
+      "context": "Line of the contamination block listing the character names the model managed to reconstruct from memory; {names} is the comma-separated list.",
+      "help": "eval.contamination"
+    },
+    "eval.job_ref": {
+      "text": "tâche #{id}",
+      "context": "Small caption under the benchmark results giving the job number that produced them; {id} is the job identifier.",
+      "help": "job"
+    },
+    "eval.calibration.title": {
+      "text": "Calibration du correcteur",
+      "context": "Heading of the calibration card on the evaluation screen, where the automatic checker is compared with human judgements.",
+      "help": "eval.calibration"
+    },
+    "eval.calibration.intro": {
+      "text": "On compare les verdicts du correcteur automatique à des jugements humains sur un même échantillon, pour vérifier qu'ils sont d'accord. L'outil calcule le seuil de note à partir duquel un paragraphe doit être signalé.",
+      "context": "Explanatory paragraph of the calibration card, describing how the checker's verdicts are compared with human judgements to compute a flagging threshold.",
+      "help": "eval.calibration"
+    },
+    "eval.calibration.format_start": {
+      "text": "Format attendu : un JSONL, c'est-à-dire un paragraphe par ligne, chaque ligne étant un objet JSON avec les champs ",
+      "context": "First part of the format description of the calibration card, before the list of JSON field names; explains the expected JSONL input.",
+      "help": "eval.calibration"
+    },
+    "eval.calibration.format_mid": {
+      "text": " (verdict humain), ",
+      "context": "Middle part of the format description of the calibration card, between the 'human' and 'issues' field names; comments on the human verdict field.",
+      "help": "eval.calibration"
+    },
+    "eval.calibration.format_last": {
+      "text": " et ",
+      "context": "Connector between the last two JSON field names in the format description of the calibration card.",
+      "help": "eval.calibration"
+    },
+    "eval.calibration.format_end": {
+      "text": " (au moins 30 lignes). Aucun appel au modèle n'est fait : la règle existante est rejouée, et le recalibrage reste une décision humaine.",
+      "context": "Last part of the format description of the calibration card, after the 'checks' field name; gives the minimum line count and states that no model call is made.",
+      "help": "eval.calibration"
+    },
+    "eval.calibration.running": {
+      "text": "Calcul…",
+      "context": "Label of the calibrate button while the calibration is computing, in the calibration card on the evaluation screen.",
+      "help": "eval.calibration"
+    },
+    "eval.calibration.button": {
+      "text": "Calibrer",
+      "context": "Label of the button that runs the calibration from the pasted annotations, in the calibration card on the evaluation screen.",
+      "help": "eval.calibration"
+    },
+    "eval.calibration.threshold_label": {
+      "text": "Seuil de signalement suggéré :",
+      "context": "Label shown before the suggested flagging threshold value in the calibration results; the value itself is displayed in bold.",
+      "help": "eval.calibration"
+    },
+    "eval.calibration.threshold_details": {
+      "text": "(seuil en usage : {operational}) · concordance {accuracy} · accord (kappa) {kappa}",
+      "context": "Details line of the calibration results: current threshold, concordance and kappa agreement; {operational}, {accuracy} and {kappa} are the measured values.",
+      "help": "eval.kappa"
+    },
+    "eval.calibration.kappa_undefined": {
+      "text": "indéfini",
+      "context": "Value shown in the calibration results when the kappa agreement cannot be computed.",
+      "help": "eval.kappa"
+    }
+  }
+}

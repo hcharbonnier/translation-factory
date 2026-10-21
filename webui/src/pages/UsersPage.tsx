@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { api, type Role, type User } from "../api";
-import { HelpField, HelpNote, HelpTip, useConfirm, usePrompt, useT } from "../help";
+import { HelpField, HelpNote, HelpTip, useConfirm, usePrompt } from "../help";
+import { useI18n } from "../i18n";
 
 const ROLES: Role[] = ["admin", "editor", "reader"];
 
@@ -13,7 +14,7 @@ const ROLE_TOPIC: Record<Role, string> = {
 
 export function UsersPage() {
   const queryClient = useQueryClient();
-  const t = useT();
+  const { t, label } = useI18n();
   const confirm = useConfirm();
   const prompt = usePrompt();
   const users = useQuery({ queryKey: ["users"], queryFn: () => api<User[]>("/users") });
@@ -38,7 +39,7 @@ export function UsersPage() {
       setError(null);
       void invalidate();
     },
-    onError: (err) => setError(err instanceof Error ? err.message : "erreur"),
+    onError: (err) => setError(err instanceof Error ? err.message : t("users.error")),
   });
 
   const update = useMutation({
@@ -48,20 +49,20 @@ export function UsersPage() {
         body: JSON.stringify(input.body),
       }),
     onSuccess: () => void invalidate(),
-    onError: (err) => setError(err instanceof Error ? err.message : "erreur"),
+    onError: (err) => setError(err instanceof Error ? err.message : t("users.error")),
   });
 
   const remove = useMutation({
     mutationFn: (id: number) => api(`/users/${id}`, { method: "DELETE" }),
     onSuccess: () => void invalidate(),
-    onError: (err) => setError(err instanceof Error ? err.message : "erreur"),
+    onError: (err) => setError(err instanceof Error ? err.message : t("users.error")),
   });
 
   const revoke = useMutation({
     mutationFn: (id: number) =>
       api<{ revoked: number }>(`/users/${id}/revoke-sessions`, { method: "POST" }),
     onSuccess: () => void invalidate(),
-    onError: (err) => setError(err instanceof Error ? err.message : "erreur"),
+    onError: (err) => setError(err instanceof Error ? err.message : t("users.error")),
   });
 
   function submit(event: FormEvent) {
@@ -71,15 +72,15 @@ export function UsersPage() {
 
   async function removeUser(user: User) {
     const ok = await confirm({
-      title: `Supprimer le compte « ${user.username} » ?`,
-      message: "Le compte sera fermé et ses sessions déconnectées.",
+      title: t("users.confirm.delete_title", { username: user.username }),
+      message: t("users.confirm.delete_message"),
       topic: "users.intro",
       consequences: [
-        "la personne ne pourra plus se connecter",
-        "les modifications déjà faites restent dans l'historique",
-        "pour révoquer l'accès sans supprimer, préférez la case « Actif »",
+        t("users.confirm.delete_consequence_1"),
+        t("users.confirm.delete_consequence_2"),
+        t("users.confirm.delete_consequence_3"),
       ],
-      confirmLabel: "Supprimer le compte",
+      confirmLabel: t("users.confirm.delete_button"),
       danger: true,
     });
     if (ok) {
@@ -89,16 +90,14 @@ export function UsersPage() {
 
   async function resetPassword(user: User) {
     const value = await prompt({
-      title: `Nouveau mot de passe pour ${user.username}`,
-      message:
-        "La personne devra le changer à sa prochaine connexion, et toutes ses sessions " +
-        "actuelles seront fermées.",
-      label: "Nouveau mot de passe (8 caractères minimum)",
-      placeholder: "8 caractères minimum",
-      confirmLabel: "Réinitialiser",
+      title: t("users.prompt.new_password_title", { username: user.username }),
+      message: t("users.prompt.new_password_message"),
+      label: t("users.prompt.new_password_label"),
+      placeholder: t("users.prompt.new_password_placeholder"),
+      confirmLabel: t("users.prompt.new_password_button"),
       topic: "users.reset",
       validate: (v) =>
-        v.length >= 8 ? null : "Le mot de passe doit contenir au moins 8 caractères.",
+        v.length >= 8 ? null : t("users.prompt.password_too_short"),
     });
     if (value) {
       update.mutate({ id: user.id, body: { password: value, must_change_password: true } });
@@ -107,10 +106,10 @@ export function UsersPage() {
 
   async function revokeSessions(user: User) {
     const ok = await confirm({
-      title: `Fermer toutes les sessions de ${user.username} ?`,
-      message: "La personne devra se reconnecter sur tous ses appareils.",
+      title: t("users.confirm.revoke_title", { username: user.username }),
+      message: t("users.confirm.revoke_message"),
       topic: "users.revoke",
-      confirmLabel: "Fermer les sessions",
+      confirmLabel: t("users.confirm.revoke_button"),
     });
     if (ok) {
       revoke.mutate(user.id);
@@ -119,20 +118,17 @@ export function UsersPage() {
 
   return (
     <section>
-      <h1 className="mb-4 text-2xl font-semibold">Comptes</h1>
+      <h1 className="mb-4 text-2xl font-semibold">{t("users.title")}</h1>
 
       <HelpNote topic="users.intro" className="mb-4">
-        <p>
-          Créez les accès de l'équipe et attribuez-leur un rôle. Un lecteur regarde seulement ; un
-          éditeur travaille sur les traductions ; un administrateur gère en plus les comptes.
-        </p>
+        <p>{t("users.intro")}</p>
       </HelpNote>
 
       <form onSubmit={submit} className="mb-6 flex flex-wrap items-end gap-3">
         <HelpField
           topic="users.intro"
-          label="Identifiant"
-          hint="Le nom de connexion (3 caractères minimum)."
+          label={t("users.field.username.label")}
+          hint={t("users.field.username.hint")}
         >
           <input
             value={username}
@@ -144,8 +140,8 @@ export function UsersPage() {
         </HelpField>
         <HelpField
           topic="users.reset"
-          label="Mot de passe"
-          hint="8 caractères minimum. La personne devra le changer à sa première connexion."
+          label={t("users.field.password.label")}
+          hint={t("users.field.password.hint")}
         >
           <input
             type="password"
@@ -158,8 +154,8 @@ export function UsersPage() {
         </HelpField>
         <HelpField
           topic="roles"
-          label="Rôle"
-          hint="Le rôle limite ce que la personne peut faire. « Lecteur » : consultation seule. « Éditeur » : travail sur les traductions. « Administrateur » : tout, plus les comptes."
+          label={t("users.field.role.label")}
+          hint={t("users.field.role.hint")}
         >
           <select
             value={role}
@@ -168,7 +164,7 @@ export function UsersPage() {
           >
             {ROLES.map((r) => (
               <option key={r} value={r}>
-                {t(`role.${r}` as "role.reader" | "role.editor" | "role.admin")}
+                {label(`role.${r}`)}
               </option>
             ))}
           </select>
@@ -177,7 +173,7 @@ export function UsersPage() {
           type="submit"
           className="rounded bg-slate-900 px-4 py-2 text-sm text-white hover:bg-slate-700 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
         >
-          Créer le compte
+          {t("users.btn.create")}
         </button>
         {error && <span className="text-sm text-red-700 dark:text-red-400">{error}</span>}
       </form>
@@ -186,17 +182,17 @@ export function UsersPage() {
         <table className="w-full border-collapse rounded bg-white text-sm shadow dark:bg-slate-900">
           <thead>
             <tr className="border-b border-slate-200 text-left text-slate-500 dark:border-slate-800 dark:text-slate-400">
-              <th className="p-3">Identifiant</th>
+              <th className="p-3">{t("users.col.username")}</th>
               <th className="p-3">
-                Rôle
+                {t("users.col.role")}
                 <HelpTip topic="roles" />
               </th>
               <th className="p-3">
-                Actif
+                {t("users.col.active")}
                 <HelpTip topic="users.intro" />
               </th>
-              <th className="p-3">Dernière connexion</th>
-              <th className="p-3">Actions</th>
+              <th className="p-3">{t("users.col.last_login")}</th>
+              <th className="p-3">{t("users.col.actions")}</th>
             </tr>
           </thead>
           <tbody>
@@ -206,7 +202,7 @@ export function UsersPage() {
                   {u.username}
                   {u.must_change_password && (
                     <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-800 dark:bg-amber-900 dark:text-amber-300">
-                      mot de passe à changer
+                      {t("users.badge.must_change_password")}
                     </span>
                   )}
                 </td>
@@ -220,7 +216,7 @@ export function UsersPage() {
                   >
                     {ROLES.map((r) => (
                       <option key={r} value={r}>
-                        {t(`role.${r}` as "role.reader" | "role.editor" | "role.admin")}
+                        {label(`role.${r}`)}
                       </option>
                     ))}
                   </select>
@@ -243,21 +239,21 @@ export function UsersPage() {
                     className="rounded border border-slate-300 px-2 py-1 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
                     onClick={() => void revokeSessions(u)}
                   >
-                    Fermer les sessions
+                    {t("users.btn.revoke_sessions")}
                     <HelpTip topic="users.revoke" />
                   </button>
                   <button
                     className="rounded border border-slate-300 px-2 py-1 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
                     onClick={() => void resetPassword(u)}
                   >
-                    Réinitialiser le mot de passe
+                    {t("users.btn.reset_password")}
                     <HelpTip topic="users.reset" />
                   </button>
                   <button
                     className="rounded border border-red-300 px-2 py-1 text-red-700 hover:bg-red-50 dark:border-red-800 dark:text-red-400 dark:hover:bg-red-950"
                     onClick={() => void removeUser(u)}
                   >
-                    Supprimer
+                    {t("users.btn.delete")}
                     <HelpTip topic="users.intro" />
                   </button>
                 </td>

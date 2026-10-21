@@ -3,7 +3,8 @@ import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, type ChapterInfo, type SegmentInfo } from "../api";
 import { useAuth } from "../auth";
-import { ErrorNote, HelpNote, HelpTip, Term, useT } from "../help";
+import { ErrorNote, HelpNote, HelpTip, Term } from "../help";
+import { useI18n } from "../i18n";
 
 const BTN = "rounded border border-slate-300 px-2 py-1 text-xs hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800";
 const INPUT = "mt-1 block w-full rounded border border-slate-300 px-2 py-1.5 text-sm dark:border-slate-700";
@@ -20,7 +21,7 @@ function SegmentRow({
   canEdit: boolean;
 }) {
   const queryClient = useQueryClient();
-  const t = useT();
+  const { t, label } = useI18n();
   const [editing, setEditing] = useState(false);
   const [texte, setTexte] = useState(segment.translation?.texte ?? "");
   const [reason, setReason] = useState("");
@@ -42,7 +43,7 @@ function SegmentRow({
       setError(null);
       invalidate();
     },
-    onError: (err) => setError(err instanceof Error ? err.message : "erreur"),
+    onError: (err) => setError(err instanceof Error ? err.message : t("review.error")),
   });
 
   const mark = useMutation({
@@ -55,7 +56,7 @@ function SegmentRow({
       setError(null);
       invalidate();
     },
-    onError: (err) => setError(err instanceof Error ? err.message : "erreur"),
+    onError: (err) => setError(err instanceof Error ? err.message : t("review.error")),
   });
 
   const retranslate = useMutation({
@@ -65,7 +66,7 @@ function SegmentRow({
       setError(null);
       invalidate();
     },
-    onError: (err) => setError(err instanceof Error ? err.message : "erreur"),
+    onError: (err) => setError(err instanceof Error ? err.message : t("review.error")),
   });
 
   const tr = segment.translation;
@@ -77,7 +78,7 @@ function SegmentRow({
         {segment.source_text}
         {segment.source_text && (
           <div className="mt-1 text-xs text-slate-400 dark:text-slate-500">
-            {segment.char_count} caractères
+            {t("review.char_count", { count: segment.char_count })}
           </div>
         )}
       </td>
@@ -92,32 +93,47 @@ function SegmentRow({
             />
             <input
               className={INPUT}
-              placeholder="raison (journal d'audit)"
+              placeholder={t("review.edit.reason_placeholder")}
               value={reason}
               onChange={(e) => setReason(e.target.value)}
             />
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Votre version est conservée comme une nouvelle tentative ; les versions précédentes
-              restent consultables.
+              {t("review.edit.version_note")}
             </p>
             <div className="flex gap-2">
               <button className={BTN} onClick={() => edit.mutate()}>
-                Enregistrer (version {segment.history.length + 1})
+                {t("review.edit.save_button", { version: segment.history.length + 1 })}
                 <HelpTip topic="review.edit" />
               </button>
               <button className={BTN} onClick={() => setEditing(false)}>
-                Annuler
+                {t("review.edit.cancel_button")}
               </button>
             </div>
           </div>
         ) : (
           <div>
-            <div>{tr?.texte ?? <span className="text-slate-400 dark:text-slate-500">non traduit</span>}</div>
+            <div>
+              {tr?.texte ?? (
+                <span className="text-slate-400 dark:text-slate-500">
+                  {t("review.translation.not_translated")}
+                </span>
+              )}
+            </div>
             {tr && (
               <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                version {tr.attempt} · {tr.model ?? "—"} ·{" "}
-                <span className={tr.status === "flagged" ? "text-amber-700 dark:text-amber-400" : "text-emerald-700 dark:text-emerald-400"}>
-                  {tr.status === "flagged" ? "signalé" : tr.status === "accepted" ? "retenu" : tr.status}
+                {t("review.translation.version", { version: tr.attempt })} · {tr.model ?? "—"} ·{" "}
+                <span
+                  className={
+                    tr.status === "flagged"
+                      ? "text-amber-700 dark:text-amber-400"
+                      : "text-emerald-700 dark:text-emerald-400"
+                  }
+                >
+                  {tr.status === "flagged"
+                    ? t("review.status.flagged")
+                    : tr.status === "accepted"
+                      ? t("review.status.accepted")
+                      : tr.status}
                 </span>
               </div>
             )}
@@ -128,7 +144,7 @@ function SegmentRow({
         {segment.qa.map((q, i) => (
           <div key={i} className="text-slate-600 dark:text-slate-300">
             {q.kind}
-            {q.score !== null && ` · note ${q.score.toFixed(2)}`}
+            {q.score !== null && ` · ${t("review.qa.score", { score: q.score.toFixed(2) })}`}
             {q.verdict && ` · ${q.verdict}`}
             {q.judge_model && ` · ${q.judge_model}`}
           </div>
@@ -144,19 +160,19 @@ function SegmentRow({
         {canEdit && !editing && (
           <div className="flex flex-wrap gap-1">
             <button className={BTN} onClick={() => setEditing(true)}>
-              {t("btn.edit")}
+              {label("btn.edit")}
               <HelpTip topic="review.edit" />
             </button>
             <button className={BTN} onClick={() => retranslate.mutate()}>
-              {t("btn.retranslate")}
+              {label("btn.retranslate")}
               <HelpTip topic="review.retranslate" />
             </button>
             <button className={BTN} onClick={() => mark.mutate("accepted")}>
-              {t("btn.accept")}
+              {label("btn.accept")}
               <HelpTip topic="review.accept" />
             </button>
             <button className={BTN} onClick={() => mark.mutate("flagged")}>
-              {t("btn.flag")}
+              {label("btn.flag")}
               <HelpTip topic="review.flag" />
             </button>
           </div>
@@ -170,7 +186,7 @@ export function ReviewPage() {
   const { workId = "" } = useParams();
   const { hasRole } = useAuth();
   const canEdit = hasRole("editor");
-  const t = useT();
+  const { t, label } = useI18n();
   const [chapterIndex, setChapterIndex] = useState(1);
 
   const chapters = useQuery({
@@ -185,9 +201,9 @@ export function ReviewPage() {
   return (
     <section>
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <h1 className="text-2xl font-semibold">Relecture</h1>
+        <h1 className="text-2xl font-semibold">{t("review.title")}</h1>
         <label className="text-sm">
-          Chapitre :
+          {t("review.chapter_label")}
           <HelpTip topic="term.chapter" />
           <select
             className="ml-2 rounded border border-slate-300 px-2 py-1 dark:border-slate-700"
@@ -196,22 +212,22 @@ export function ReviewPage() {
           >
             {chapters.data?.map((c) => (
               <option key={c.index} value={c.index}>
-                {c.index} · {c.status} · {c.segment_count} paragraphes
+                {t("review.chapter_option", {
+                  index: c.index,
+                  status: c.status,
+                  paragraphs: c.segment_count,
+                })}
               </option>
             ))}
           </select>
         </label>
         <Link className="ml-auto text-sm text-blue-700 hover:underline dark:text-blue-400" to={`/works/${workId}`}>
-          ← Fiche œuvre
+          {t("review.back_to_work")}
         </Link>
       </div>
 
       <HelpNote topic="review" className="mb-4">
-        <p>
-          Chaque paragraphe du texte original est affiché à côté de sa traduction, avec les
-          contrôles automatiques. Corrigez à la main ce qui doit l'être : votre version est
-          conservée à côté des précédentes, et l'ancienne n'est jamais perdue.
-        </p>
+        <p>{t("review.intro")}</p>
       </HelpNote>
 
       <div className="rounded bg-white p-4 shadow dark:bg-slate-900">
@@ -221,19 +237,19 @@ export function ReviewPage() {
               <tr className="border-b border-slate-200 text-left text-slate-500 dark:border-slate-800 dark:text-slate-400">
                 <th className="p-2">#</th>
                 <th className="p-2">
-                  {t("col.source")}
+                  {label("col.source")}
                   <HelpTip topic="review.source" />
                 </th>
                 <th className="p-2">
-                  {t("col.translation")}
+                  {label("col.translation")}
                   <HelpTip topic="review.translation" />
                 </th>
                 <th className="p-2">
-                  <Term topic="term.qa">{t("col.qa")}</Term>
+                  <Term topic="term.qa">{label("col.qa")}</Term>
                   <HelpTip topic="review.qa" />
                 </th>
                 <th className="p-2">
-                  {t("col.action")}
+                  {label("col.action")}
                   <HelpTip topic="review" />
                 </th>
               </tr>
@@ -251,7 +267,7 @@ export function ReviewPage() {
               {segments.data?.length === 0 && (
                 <tr>
                   <td colSpan={5} className="p-6 text-center text-slate-500 dark:text-slate-400">
-                    Aucun paragraphe dans ce chapitre.
+                    {t("review.empty")}
                   </td>
                 </tr>
               )}

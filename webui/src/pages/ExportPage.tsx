@@ -3,7 +3,8 @@ import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, type Job, type WorkDetail } from "../api";
 import { useAuth } from "../auth";
-import { HelpField, HelpNote, HelpTip, useT } from "../help";
+import { HelpField, HelpNote, HelpTip } from "../help";
+import { useI18n } from "../i18n";
 import { useWorkEvents } from "./DashboardPage";
 
 const BTN_PRIMARY = "rounded bg-slate-900 dark:bg-slate-100 px-3 py-1.5 text-sm text-white dark:text-slate-900 hover:bg-slate-700 dark:hover:bg-white";
@@ -14,7 +15,7 @@ export function ExportPage() {
   const { hasRole } = useAuth();
   const canEdit = hasRole("editor");
   const queryClient = useQueryClient();
-  const t = useT();
+  const { t, label } = useI18n();
   const [message, setMessage] = useState<string | null>(null);
   const [glossary, setGlossary] = useState(true);
   const [outputDir, setOutputDir] = useState("");
@@ -35,10 +36,10 @@ export function ExportPage() {
         }),
       }),
     onSuccess: () => {
-      setMessage("Export lancé : le livre et le fichier bilingue sont en préparation.");
+      setMessage(t("export.started"));
       void queryClient.invalidateQueries({ queryKey: ["work", workId] });
     },
-    onError: (err) => setMessage(err instanceof Error ? err.message : "erreur"),
+    onError: (err) => setMessage(err instanceof Error ? err.message : t("export.error")),
   });
 
   const exportJobs = (work.data?.jobs ?? []).filter((j) => j.stage === "export");
@@ -47,9 +48,9 @@ export function ExportPage() {
   return (
     <section>
       <div className="mb-4 flex items-center gap-3">
-        <h1 className="text-2xl font-semibold">{t("stage.export")}</h1>
+        <h1 className="text-2xl font-semibold">{label("stage.export")}</h1>
         <Link className="ml-auto text-sm text-blue-700 hover:underline dark:text-blue-400" to={`/works/${workId}`}>
-          ← Fiche œuvre
+          {t("export.back_to_work")}
         </Link>
       </div>
 
@@ -60,26 +61,19 @@ export function ExportPage() {
       )}
 
       <HelpNote topic="stage.export" className="mb-4">
-        <p>
-          L'export reconstruit le livre final à partir des traductions validées. Cette opération
-          est sans risque : elle ne modifie rien au projet et peut être relancée autant de fois
-          que nécessaire.
-        </p>
+        <p>{t("export.intro")}</p>
       </HelpNote>
 
       <div className="rounded bg-white p-4 shadow dark:bg-slate-900">
         <div className="mb-3 flex flex-wrap items-center gap-3">
-          <p className="text-sm text-slate-600 dark:text-slate-300">
-            Produit le livre EPUB (lisible sur une liseuse) et le fichier bilingue JSONL (chaque
-            paragraphe original à côté de sa traduction).
-          </p>
+          <p className="text-sm text-slate-600 dark:text-slate-300">{t("export.description")}</p>
           {canEdit && (
             <button
               className={`${BTN_PRIMARY} ml-auto`}
               disabled={exportJob.isPending}
               onClick={() => exportJob.mutate()}
             >
-              {exportJob.isPending ? "Lancement…" : "Lancer l'export"}
+              {exportJob.isPending ? t("export.btn.starting") : t("export.btn.start")}
               <HelpTip topic="stage.export" />
             </button>
           )}
@@ -92,13 +86,13 @@ export function ExportPage() {
                 checked={glossary}
                 onChange={(e) => setGlossary(e.target.checked)}
               />
-              Ajouter le glossaire en annexe
+              {t("export.glossary.label")}
               <HelpTip topic="export.glossary" />
             </label>
             <HelpField
               topic="export.outputDir"
-              label="Répertoire de sortie"
-              hint="Dossier de destination dans l'espace de stockage de l'application. Laissez vide pour le dossier par défaut (« export »)."
+              label={t("export.output_dir.label")}
+              hint={t("export.output_dir.hint")}
             >
               <input
                 className={`${INPUT} ml-2 w-40`}
@@ -113,7 +107,7 @@ export function ExportPage() {
         {lastExport && (
           <div className="rounded border border-slate-200 p-3 text-sm dark:border-slate-800">
             <div className="mb-2">
-              Tâche #{lastExport.id} · {lastExport.status}
+              {t("export.job_ref", { id: lastExport.id, status: lastExport.status })}
               {lastExport.finished_at &&
                 ` · ${new Date(lastExport.finished_at).toLocaleString("fr-FR")}`}
             </div>
@@ -123,19 +117,21 @@ export function ExportPage() {
                   className="text-blue-700 hover:underline dark:text-blue-400"
                   href={`/api/artifacts/${String(lastExport.result.epub_artifact ?? "")}`}
                 >
-                  {t("btn.export")} l'EPUB
+                  {t("export.btn.download_epub")}
                   <HelpTip topic="export.epub" />
                 </a>
                 <a
                   className="text-blue-700 hover:underline dark:text-blue-400"
                   href={`/api/artifacts/${String(lastExport.result.jsonl_artifact ?? "")}`}
                 >
-                  {t("btn.export")} le JSONL
+                  {t("export.btn.download_jsonl")}
                   <HelpTip topic="export.jsonl" />
                 </a>
                 <span className="text-xs text-slate-500 dark:text-slate-400">
-                  {String(lastExport.result.chapter_count ?? "?")} chapitres ·{" "}
-                  {String(lastExport.result.segment_count ?? "?")} paragraphes
+                  {t("export.result_counts", {
+                    chapters: String(lastExport.result.chapter_count ?? "?"),
+                    segments: String(lastExport.result.segment_count ?? "?"),
+                  })}
                 </span>
               </div>
             )}
@@ -146,7 +142,7 @@ export function ExportPage() {
         )}
 
         {!lastExport && (
-          <p className="text-slate-500 dark:text-slate-400">Aucun export pour l'instant.</p>
+          <p className="text-slate-500 dark:text-slate-400">{t("export.empty")}</p>
         )}
       </div>
     </section>

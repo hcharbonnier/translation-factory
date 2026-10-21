@@ -1,0 +1,194 @@
+{
+  "strings": {
+    "provenance.title": {
+      "text": "Provenance",
+      "context": "Heading of the provenance screen, which shows the run manifests and the detailed LLM call log.",
+      "help": "prov.runs"
+    },
+    "provenance.intro": {
+      "text": "What was used to produce the translation: the models, the instructions, the vocabulary version and the code version. This lets you reproduce a result exactly, and check that a translation really comes from the model.",
+      "context": "Subtitle under the heading of the provenance screen, explaining what provenance records and why it matters for reproducibility.",
+      "help": "prov.runs"
+    },
+    "provenance.note": {
+      "text": "This page is the project's “memory”: every call to the translation service is logged (model, volume of text, cost, duration) and every complete run is described in a manifest.",
+      "context": "Explanatory note at the top of the provenance screen, describing the page as the project's memory where every model call is logged and every run described.",
+      "help": "prov.runs"
+    },
+    "provenance.runs.title": {
+      "text": "Run manifests",
+      "context": "Heading of the run manifests table on the provenance screen.",
+      "help": "prov.runs"
+    },
+    "provenance.runs.col_run": {
+      "text": "Run",
+      "context": "Column header of the run manifests table on the provenance screen: identifier of the run.",
+      "help": "prov.runs"
+    },
+    "provenance.runs.col_models": {
+      "text": "Models",
+      "context": "Column header of the run manifests table on the provenance screen: models used for each role.",
+      "help": "prov.runs"
+    },
+    "provenance.runs.col_prompts": {
+      "text": "Instructions",
+      "context": "Column header of the run manifests table on the provenance screen: version of the instructions used.",
+      "help": "prov.runs"
+    },
+    "provenance.runs.col_bible": {
+      "text": "Vocabulary",
+      "context": "Column header of the run manifests table on the provenance screen: version of the vocabulary used.",
+      "help": "prov.runs"
+    },
+    "provenance.runs.col_commit": {
+      "text": "Code version",
+      "context": "Column header of the run manifests table on the provenance screen: code version of the run.",
+      "help": "term.commit"
+    },
+    "provenance.runs.col_config": {
+      "text": "Configuration",
+      "context": "Column header of the run manifests table on the provenance screen: configuration of the run.",
+      "help": "prov.runs"
+    },
+    "provenance.runs.col_status": {
+      "text": "Status",
+      "context": "Column header of the run manifests table on the provenance screen: state of the run.",
+      "help": "prov.runs"
+    },
+    "provenance.runs.empty": {
+      "text": "No manifest yet.",
+      "context": "Empty-state text under the run manifests table when no run has been recorded yet.",
+      "help": "prov.runs"
+    },
+    "provenance.calls.title": {
+      "text": "Translation service call log",
+      "context": "Heading of the call log table on the provenance screen, listing every call to the translation service.",
+      "help": "prov.calls"
+    },
+    "provenance.calls.filter_role": {
+      "text": "Role",
+      "context": "Label of the select that filters the call log by the role of the call (extractor, translator, judge, auditor).",
+      "help": "term.llm"
+    },
+    "provenance.calls.filter_all": {
+      "text": "all",
+      "context": "Option of the call log filter selects that shows the calls of every role or status.",
+      "help": "prov.calls"
+    },
+    "provenance.calls.filter_status": {
+      "text": "Status",
+      "context": "Label of the select that filters the call log by the status of the call.",
+      "help": "prov.calls"
+    },
+    "provenance.calls.count": {
+      "text": "{total} calls",
+      "context": "Count shown next to the call log filters: how many calls match the current filters; {total} is the number of calls.",
+      "help": "prov.calls"
+    },
+    "provenance.calls.col_run": {
+      "text": "Run",
+      "context": "Column header of the call log table on the provenance screen: run the call belongs to.",
+      "help": "prov.calls"
+    },
+    "provenance.calls.col_role": {
+      "text": "Role",
+      "context": "Column header of the call log table on the provenance screen: role of the call.",
+      "help": "prov.calls"
+    },
+    "provenance.calls.col_model": {
+      "text": "Model",
+      "context": "Column header of the call log table on the provenance screen: model that answered the call.",
+      "help": "prov.calls"
+    },
+    "provenance.calls.col_prompts": {
+      "text": "Instructions",
+      "context": "Column header of the call log table on the provenance screen: version of the instructions used by the call.",
+      "help": "prov.calls"
+    },
+    "provenance.calls.col_bible": {
+      "text": "Vocabulary",
+      "context": "Column header of the call log table on the provenance screen: version of the vocabulary used by the call.",
+      "help": "prov.calls"
+    },
+    "provenance.calls.col_words": {
+      "text": "Words processed",
+      "context": "Column header of the call log table on the provenance screen: number of words processed by the call.",
+      "help": "prov.calls"
+    },
+    "provenance.calls.col_cost": {
+      "text": "Cost",
+      "context": "Column header of the call log table on the provenance screen: cost of the call.",
+      "help": "prov.calls"
+    },
+    "provenance.calls.col_duration": {
+      "text": "Duration",
+      "context": "Column header of the call log table on the provenance screen: duration of the call.",
+      "help": "prov.calls"
+    },
+    "provenance.calls.col_status": {
+      "text": "Status",
+      "context": "Column header of the call log table on the provenance screen: state of the call.",
+      "help": "prov.calls"
+    },
+    "provenance.calls.col_key": {
+      "text": "Key",
+      "context": "Column header of the call log table on the provenance screen: idempotence key of the call.",
+      "help": "term.idempotence"
+    },
+    "provenance.calls.empty": {
+      "text": "No call matches these filters.",
+      "context": "Empty-state text in the call log table when no call matches the selected filters.",
+      "help": "prov.calls"
+    },
+    "provenance.calls.prev": {
+      "text": "Previous",
+      "context": "Button that shows the previous page of the call log on the provenance screen.",
+      "help": "prov.calls"
+    },
+    "provenance.calls.next": {
+      "text": "Next",
+      "context": "Button that shows the next page of the call log on the provenance screen.",
+      "help": "prov.calls"
+    },
+    "provenance.calls.range": {
+      "text": "{from}–{to} of {total}",
+      "context": "Pagination caption of the call log: which range of calls is shown out of the total; {from}, {to} and {total} are numbers.",
+      "help": "prov.calls"
+    },
+    "provenance.calls.cached": {
+      "text": "({count} cached)",
+      "context": "Suffix of the word count in the call log when some input words came from the prompt cache; {count} is the number of cached words.",
+      "help": "prov.calls"
+    },
+    "provenance.calls.key_tooltip": {
+      "text": "Idempotence key: it guarantees the same call is never paid for twice.",
+      "context": "Tooltip of the idempotence key cell in the call log, explaining what the key guarantees.",
+      "help": "term.idempotence"
+    },
+    "provenance.payload.show": {
+      "text": "See the raw response",
+      "context": "Button that opens the raw response of a call in the call log on the provenance screen.",
+      "help": "prov.payload"
+    },
+    "provenance.payload.hide": {
+      "text": "Hide",
+      "context": "Button that closes the raw response of a call in the call log on the provenance screen.",
+      "help": "prov.payload"
+    },
+    "provenance.payload.loading": {
+      "text": "Loading…",
+      "context": "Loading text shown while the raw response of a call is being fetched from the call log.",
+      "help": "prov.payload"
+    },
+    "provenance.payload.error": {
+      "text": "Draft unavailable (artefact missing).",
+      "context": "Error text shown in the call log when the raw response cannot be fetched because the artefact is missing.",
+      "help": "term.artifact"
+    },
+    "provenance.payload.description": {
+      "text": "The model's raw response, exactly as received (before processing). Useful to understand a failure or to check that a translation was really produced.",
+      "context": "Description above the raw response viewer in the call log, explaining what the raw response is and what it is useful for.",
+      "help": "prov.payload"
+    }
+  }
+}

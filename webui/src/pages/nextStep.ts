@@ -4,10 +4,15 @@ import type { Work } from "../api";
  *
  * Purement pédagogique : l'application ne bloque jamais une étape, elle se
  * contente de dire dans quel ordre les étapes ont du sens.
+ *
+ * On ne renvoie jamais une phrase construite ici : la clé d'interface et ses
+ * paramètres, que l'appelant traduit via `t()`.
  */
 export interface NextStep {
-  /** Ce qu'il reste à faire, en une phrase. */
-  text: string;
+  /** Clé de la chaîne d'interface : ce qu'il reste à faire. */
+  key: string;
+  /** Paramètres interpolés dans la chaîne (valeurs dynamiques). */
+  params?: Record<string, string | number>;
   /** Sujet d'aide associé. */
   topic: string;
   /** Ton de l'indication. */
@@ -17,14 +22,14 @@ export interface NextStep {
 export function nextStepFor(work: Work): NextStep | null {
   if (work.archived_at) {
     return {
-      text: "Cette œuvre est archivée : elle reste consultable, mais aucune étape ne peut plus être lancée.",
+      key: "dashboard.next.archived",
       topic: "work.archive",
       tone: "info",
     };
   }
   if (work.active_jobs > 0) {
     return {
-      text: "Une étape est en cours : ouvrez la fiche de l'œuvre pour voir où elle en est.",
+      key: "dashboard.next.running",
       topic: "job.progress",
       tone: "info",
     };
@@ -37,35 +42,37 @@ export function nextStepFor(work: Work): NextStep | null {
 
   if (work.bible_version === null) {
     return {
-      text: "Étape 2 : préparez le vocabulaire de l'œuvre (pré-passe) avant de traduire.",
+      key: "dashboard.next.prepass_step",
       topic: "stage.prepass",
       tone: "info",
     };
   }
   if (stale > 0) {
     return {
-      text: `${stale} chapitre(s) sont à refaire (vocabulaire modifié) : relancez la traduction.`,
+      key: "dashboard.next.stale",
+      params: { chapters: stale },
       topic: "term.stale",
       tone: "warning",
     };
   }
   if (flagged > 0) {
     return {
-      text: `${flagged} chapitre(s) contiennent des passages signalés : relisez-les.`,
+      key: "dashboard.next.flagged",
+      params: { chapters: flagged },
       topic: "review",
       tone: "warning",
     };
   }
   if (ingested > 0 && translated === 0) {
     return {
-      text: "Étape 3 : le vocabulaire est prêt, lancez la traduction.",
+      key: "dashboard.next.translate_step",
       topic: "stage.translate",
       tone: "info",
     };
   }
   if (translated > 0) {
     return {
-      text: "Étape 6 : la traduction est en place, vous pouvez exporter le livre.",
+      key: "dashboard.next.export_step",
       topic: "stage.export",
       tone: "success",
     };

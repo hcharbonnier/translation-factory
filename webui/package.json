@@ -5,8 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "build": "npm run i18n:bundle && tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "i18n:bundle": "node scripts/merge-locales.mjs",
+    "i18n:check": "node scripts/merge-locales.mjs --check"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.62.0",

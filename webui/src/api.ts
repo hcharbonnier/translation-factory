@@ -1,3 +1,7 @@
+/** Client API de la webui : appels `/api/*`, erreurs traduites, uploads. */
+
+import { translateNow } from "./i18n";
+
 export type Role = "admin" | "editor" | "reader";
 
 export interface User {
@@ -272,20 +276,24 @@ export class ApiError extends Error {
   }
 }
 
-/** Traduction légère des messages de validation pydantic les plus courants. */
-const VALIDATION_FR: Array<[RegExp, string]> = [
-  [/^String should have at least (\d+) characters$/, "au moins $1 caractères requis"],
-  [/^String should have at most (\d+) characters$/, "au plus $1 caractères autorisés"],
-  [/^Input should be a valid integer$/, "nombre entier attendu"],
-  [/^Input should be a valid boolean$/, "booléen attendu"],
-  [/^Field required$/, "champ obligatoire"],
+/** Traduction des messages de validation pydantic les plus courants.
+ *
+ * Les clés vivent dans le bundle d'interface (section `strings`) : le message
+ * est affiché dans la langue de l'interface, avec ses paramètres.
+ */
+const VALIDATION_PATTERNS: Array<[RegExp, string]> = [
+  [/^String should have at least (\d+) characters$/, "error.validation.min_length"],
+  [/^String should have at most (\d+) characters$/, "error.validation.max_length"],
+  [/^Input should be a valid integer$/, "error.validation.integer"],
+  [/^Input should be a valid boolean$/, "error.validation.boolean"],
+  [/^Field required$/, "error.validation.required"],
 ];
 
 function translateValidation(msg: string): string {
-  for (const [pattern, replacement] of VALIDATION_FR) {
+  for (const [pattern, key] of VALIDATION_PATTERNS) {
     const match = msg.match(pattern);
     if (match) {
-      return replacement.replace("$1", match[1] ?? "");
+      return translateNow(key).replace("{count}", match[1] ?? "");
     }
   }
   return msg;

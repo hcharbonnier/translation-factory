@@ -83,6 +83,10 @@ class Settings(BaseSettings):
     models_file: Path = Path("models.yaml")
     # Archivage d'œuvre (W6.4) : copie du fichier source d'une œuvre archivée.
     archive_dir: Path = Path("archive")
+    # Bundle d'interface : un fichier JSON par langue (`locales/en.json` est la
+    # langue source, l'anglais). Les langues supplémentaires y sont écrites
+    # après traduction par le modèle.
+    locales_dir: Path = Path("locales")
 
     log_level: str = "INFO"
     default_target_language: str = "fr"

@@ -4,6 +4,7 @@ import { useParams } from "react-router-dom";
 import { api, type BenchResult, type Calibration, type Job, type WorkDetail } from "../api";
 import { useAuth } from "../auth";
 import { HelpField, HelpNote, HelpTip } from "../help";
+import { useI18n } from "../i18n";
 import { useWorkEvents } from "./DashboardPage";
 
 const INPUT = "mt-1 block w-full rounded border border-slate-300 dark:border-slate-700 px-2 py-1.5 text-sm";
@@ -16,6 +17,7 @@ export function EvaluationPage() {
   const { hasRole } = useAuth();
   const canEdit = hasRole("editor");
   const queryClient = useQueryClient();
+  const { t } = useI18n();
   const [error, setError] = useState<string | null>(null);
   const [sampleSize, setSampleSize] = useState(10);
   const [probeSize, setProbeSize] = useState(5);
@@ -34,7 +36,7 @@ export function EvaluationPage() {
     retry: false,
   });
 
-  const onError = (err: unknown) => setError(err instanceof Error ? err.message : "erreur");
+  const onError = (err: unknown) => setError(err instanceof Error ? err.message : t("eval.error"));
 
   const startBench = useMutation({
     mutationFn: () =>
@@ -72,32 +74,25 @@ export function EvaluationPage() {
 
   return (
     <section>
-      <h1 className="mb-1 text-2xl font-semibold">Évaluation</h1>
-      <p className="mb-4 text-sm text-slate-500 dark:text-slate-400">
-        Banc d'essai (échantillon stratifié, sondes de contamination, extrapolation) et
-        calibration du juge sur jeu annoté (accord humain/machine, seuil suggéré).
-      </p>
+      <h1 className="mb-1 text-2xl font-semibold">{t("eval.title")}</h1>
+      <p className="mb-4 text-sm text-slate-500 dark:text-slate-400">{t("eval.subtitle")}</p>
       {error && <p className="mb-3 rounded bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-400">{error}</p>}
 
       <HelpNote topic="eval.bench" className="mb-4">
-        <p>
-          Cette page sert à mesurer avant de se lancer : le banc d'essai traduit un échantillon
-          et en déduit le coût et la durée de l'œuvre entière ; la calibration vérifie que le
-          correcteur automatique est d'accord avec un jugement humain.
-        </p>
+        <p>{t("eval.intro")}</p>
       </HelpNote>
 
       <div className="mb-6 rounded bg-white p-4 shadow dark:bg-slate-900">
         <h2 className="mb-3 font-semibold">
-          Banc d'essai
+          {t("eval.bench.title")}
           <HelpTip topic="stage.bench" />
         </h2>
         {canEdit && (
           <div className="mb-3 flex flex-wrap items-end gap-3">
             <HelpField
               topic="eval.sample"
-              label="Chapitres testés"
-              hint="Combien de chapitres sont traduits pendant l'essai. Une dizaine donne déjà un ordre de grandeur ; plus c'est élevé, plus l'estimation est fiable (et plus l'essai coûte cher)."
+              label={t("eval.sample.label")}
+              hint={t("eval.sample.hint")}
             >
               <input
                 type="number"
@@ -110,8 +105,8 @@ export function EvaluationPage() {
             </HelpField>
             <HelpField
               topic="eval.probe"
-              label="Sondes de contamination"
-              hint="Test de « triche » : on vérifie si le modèle connaissait déjà l'œuvre (certains livres figurent dans ses données d'entraînement). Un test de plus = une mesure plus fiable."
+              label={t("eval.probe.label")}
+              hint={t("eval.probe.hint")}
             >
               <input
                 type="number"
@@ -128,7 +123,7 @@ export function EvaluationPage() {
                 checked={isWitness}
                 onChange={(e) => setIsWitness(e.target.checked)}
               />
-              Œuvre peu diffusée (témoin)
+              {t("eval.witness.label")}
               <HelpTip topic="eval.witness" />
             </label>
             <button
@@ -136,65 +131,79 @@ export function EvaluationPage() {
               disabled={startBench.isPending || running}
               onClick={() => startBench.mutate()}
             >
-              {running ? "Banc en cours…" : "Lancer le banc"}
+              {running ? t("eval.bench.running") : t("eval.bench.start")}
               <HelpTip topic="stage.bench" />
             </button>
           </div>
         )}
         {bench.isError && (
-          <p className="text-sm text-slate-500 dark:text-slate-400">Aucun banc d'essai terminé pour l'instant.</p>
+          <p className="text-sm text-slate-500 dark:text-slate-400">{t("eval.bench.empty")}</p>
         )}
         {result && (
           <div>
             <div className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
               <div className="rounded bg-slate-50 p-2 dark:bg-slate-800">
-                chapitres : {result.chapters_tested}/{result.total_chapters}
+                {t("eval.result.chapters", {
+                  tested: result.chapters_tested,
+                  total: result.total_chapters,
+                })}
               </div>
               <div className="rounded bg-slate-50 p-2 dark:bg-slate-800">
-                paragraphes : {result.segments_tested}
+                {t("eval.result.segments", { segments: result.segments_tested })}
               </div>
               <div className="rounded bg-emerald-50 p-2 dark:bg-emerald-950">
-                retenus : {result.accepted}
+                {t("eval.result.accepted", { accepted: result.accepted })}
               </div>
-              <div className="rounded bg-amber-50 p-2 dark:bg-amber-950">à revoir : {result.flagged}</div>
-              <div className="rounded bg-slate-50 p-2 dark:bg-slate-800">
-                réparations : {result.repairs}
-              </div>
-              <div className="rounded bg-slate-50 p-2 dark:bg-slate-800">
-                appels au modèle : {result.llm_calls}
+              <div className="rounded bg-amber-50 p-2 dark:bg-amber-950">
+                {t("eval.result.flagged", { flagged: result.flagged })}
               </div>
               <div className="rounded bg-slate-50 p-2 dark:bg-slate-800">
-                mots traités : {result.input_tokens}/{result.output_tokens}
+                {t("eval.result.repairs", { repairs: result.repairs })}
               </div>
               <div className="rounded bg-slate-50 p-2 dark:bg-slate-800">
-                coût : {result.cost_usd.toFixed(4)} $
+                {t("eval.result.llm_calls", { calls: result.llm_calls })}
+              </div>
+              <div className="rounded bg-slate-50 p-2 dark:bg-slate-800">
+                {t("eval.result.words", {
+                  input: result.input_tokens,
+                  output: result.output_tokens,
+                })}
+              </div>
+              <div className="rounded bg-slate-50 p-2 dark:bg-slate-800">
+                {t("eval.result.cost", { cost: result.cost_usd.toFixed(4) })}
               </div>
             </div>
             <p className="mt-3 text-sm">
-              Extrapolation pour les {result.total_chapters} chapitres :{" "}
-              <strong>{result.est_cost_usd.toFixed(2)} $</strong> ·{" "}
-              {Math.round(result.est_duration_s / 60)} min · {result.est_llm_calls} appels au
-              modèle.
+              {t("eval.extrapolation", {
+                total: result.total_chapters,
+                cost: result.est_cost_usd.toFixed(2),
+                minutes: Math.round(result.est_duration_s / 60),
+                calls: result.est_llm_calls,
+              })}
             </p>
             {result.contamination && (
               <div className="mt-3 rounded border border-slate-200 p-3 text-sm dark:border-slate-800">
                 <h3 className="mb-1 font-medium">
-                  Contamination (le modèle connaissait-il déjà l'œuvre ?)
+                  {t("eval.contamination.title")}
                   <HelpTip topic="eval.contamination" />
                   {result.contamination.is_witness && (
                     <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-800 dark:bg-amber-900 dark:text-amber-300">
-                      témoin
+                      {t("eval.contamination.witness_badge")}
                     </span>
                   )}
                 </h3>
                 <p>
-                  {result.contamination.segments_probed} sondes · chute de qualité{" "}
-                  {result.contamination.substitution_drop.toFixed(2)} · reconstitution{" "}
-                  {(result.contamination.reconstruction_score * 100).toFixed(0)} %
+                  {t("eval.contamination.stats", {
+                    probed: result.contamination.segments_probed,
+                    drop: result.contamination.substitution_drop.toFixed(2),
+                    reconstruction: (result.contamination.reconstruction_score * 100).toFixed(0),
+                  })}
                 </p>
                 {result.contamination.reconstructed_names.length > 0 && (
                   <p className="text-slate-500 dark:text-slate-400">
-                    noms reconstruits : {result.contamination.reconstructed_names.join(", ")}
+                    {t("eval.contamination.reconstructed_names", {
+                      names: result.contamination.reconstructed_names.join(", "),
+                    })}
                   </p>
                 )}
                 {result.contamination.warnings.map((w) => (
@@ -210,7 +219,9 @@ export function EvaluationPage() {
               </p>
             ))}
             {result.job_id !== null && (
-              <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">tâche #{result.job_id}</p>
+              <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+                {t("eval.job_ref", { id: result.job_id })}
+              </p>
             )}
           </div>
         )}
@@ -218,20 +229,18 @@ export function EvaluationPage() {
 
       <div className="rounded bg-white p-4 shadow dark:bg-slate-900">
         <h2 className="mb-3 font-semibold">
-          Calibration du correcteur
+          {t("eval.calibration.title")}
           <HelpTip topic="eval.calibration" />
         </h2>
-        <p className="mb-2 text-sm text-slate-500 dark:text-slate-400">
-          On compare les verdicts du correcteur automatique à des jugements humains sur un même
-          échantillon, pour vérifier qu'ils sont d'accord. L'outil calcule le seuil de note à
-          partir duquel un paragraphe doit être signalé.
-        </p>
+        <p className="mb-2 text-sm text-slate-500 dark:text-slate-400">{t("eval.calibration.intro")}</p>
         <p className="mb-2 text-xs text-slate-500 dark:text-slate-400">
-          Format attendu : un JSONL, c'est-à-dire un paragraphe par ligne, chaque ligne étant un
-          objet JSON avec les champs <code>segment_id</code>, <code>human</code> (verdict
-          humain), <code>issues</code>, <code>confidence</code> et <code>checks</code> (au moins
-          30 lignes). Aucun appel au modèle n'est fait : la règle existante est rejouée, et le
-          recalibrage reste une décision humaine.
+          {t("eval.calibration.format_start")}
+          <code className="font-mono">segment_id</code>, <code className="font-mono">human</code>
+          {t("eval.calibration.format_mid")}
+          <code className="font-mono">issues</code>, <code className="font-mono">confidence</code>
+          {t("eval.calibration.format_last")}
+          <code className="font-mono">checks</code>
+          {t("eval.calibration.format_end")}
         </p>
         {canEdit && (
           <>
@@ -246,19 +255,23 @@ export function EvaluationPage() {
               disabled={!annotations.trim() || runCalibration.isPending}
               onClick={() => runCalibration.mutate()}
             >
-              {runCalibration.isPending ? "Calcul…" : "Calibrer"}
+              {runCalibration.isPending ? t("eval.calibration.running") : t("eval.calibration.button")}
             </button>
           </>
         )}
         {calibration && (
           <div className="mt-3">
             <p className="text-sm">
-              Seuil de signalement suggéré : <strong>{calibration.suggested_threshold.toFixed(2)}</strong>{" "}
-              (seuil en usage : {calibration.operational_threshold.toFixed(2)}) · concordance{" "}
-              {calibration.agreement.accuracy.toFixed(3)} · accord (kappa){" "}
-              {calibration.agreement.kappa === null
-                ? "indéfini"
-                : calibration.agreement.kappa.toFixed(3)}
+              {t("eval.calibration.threshold_label")}{" "}
+              <strong>{calibration.suggested_threshold.toFixed(2)}</strong>{" "}
+              {t("eval.calibration.threshold_details", {
+                operational: calibration.operational_threshold.toFixed(2),
+                accuracy: calibration.agreement.accuracy.toFixed(3),
+                kappa:
+                  calibration.agreement.kappa === null
+                    ? t("eval.calibration.kappa_undefined")
+                    : calibration.agreement.kappa.toFixed(3),
+              })}
               <HelpTip topic="eval.kappa" />
             </p>
             <pre className="mt-2 overflow-auto rounded bg-slate-50 p-3 text-xs dark:bg-slate-800">

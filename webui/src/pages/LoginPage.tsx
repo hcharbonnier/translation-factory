@@ -2,11 +2,13 @@ import { useState, type FormEvent } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth";
 import { HelpNote } from "../help";
+import { useI18n } from "../i18n";
 
 export function LoginPage() {
   const { user, loading, login } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const { t } = useI18n();
   const [username, setUsername] = useState("admin");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -23,7 +25,7 @@ export function LoginPage() {
       const from = (location.state as { from?: string } | null)?.from ?? "/";
       navigate(from, { replace: true });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "échec de connexion");
+      setError(err instanceof Error ? err.message : t("login.error"));
     }
   }
 
@@ -34,11 +36,9 @@ export function LoginPage() {
         className="w-96 rounded-lg bg-white p-8 shadow dark:bg-slate-900"
       >
         <h1 className="mb-1 text-xl font-semibold">translation-factory</h1>
-        <p className="mb-6 text-sm text-slate-500 dark:text-slate-400">
-          Espace de traduction : importez un livre, suivez sa traduction, relisez et exportez.
-        </p>
+        <p className="mb-6 text-sm text-slate-500 dark:text-slate-400">{t("login.subtitle")}</p>
         <label className="mb-3 block text-sm">
-          Identifiant
+          {t("login.username")}
           <input
             value={username}
             onChange={(e) => setUsername(e.target.value)}
@@ -47,7 +47,7 @@ export function LoginPage() {
           />
         </label>
         <label className="mb-4 block text-sm">
-          Mot de passe
+          {t("login.password")}
           <input
             type="password"
             value={password}
@@ -65,13 +65,12 @@ export function LoginPage() {
           type="submit"
           className="w-full rounded bg-slate-900 py-2 text-white hover:bg-slate-700 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
         >
-          Se connecter
+          {t("login.submit")}
         </button>
         <HelpNote tone="info" className="mt-4">
           <p>
-            Première utilisation ? Le compte par défaut est <strong>admin</strong> /{" "}
-            <strong>admin</strong>. L'application vous demandera de changer ce mot de passe
-            juste après la connexion.
+            {t("login.first_use_intro")} <strong>admin</strong> / <strong>admin</strong>
+            {t("login.first_use_outro")}
           </p>
         </HelpNote>
       </form>

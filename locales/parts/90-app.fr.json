@@ -1,0 +1,90 @@
+{
+  "meta": { "label": "Français" },
+  "strings": {
+    "error.validation.min_length": {
+      "text": "au moins {count} caractères requis",
+      "context": "Validation error shown under a form field: the value is too short. {count} is the minimum number of characters.",
+      "help": null
+    },
+    "error.validation.max_length": {
+      "text": "{count} caractères maximum",
+      "context": "Validation error shown under a form field: the value is too long. {count} is the maximum number of characters.",
+      "help": null
+    },
+    "error.validation.integer": {
+      "text": "nombre entier attendu",
+      "context": "Validation error shown under a form field: the value must be a whole number.",
+      "help": null
+    },
+    "error.validation.boolean": {
+      "text": "booléen attendu",
+      "context": "Validation error shown under a form field: the value must be a checkbox state.",
+      "help": null
+    },
+    "error.validation.required": {
+      "text": "champ obligatoire",
+      "context": "Validation error shown under a form field that was left empty.",
+      "help": null
+    },
+    "error.insufficient_rights.title": {
+      "text": "Droit insuffisant",
+      "context": "Heading of the block shown instead of a page the current account is not allowed to open.",
+      "help": "roles"
+    },
+    "error.insufficient_rights.body": {
+      "text": "Cette page est réservée aux comptes avec le rôle {role}. Le vôtre ne l'a pas — demandez à un administrateur de vous l'accorder, ou revenez à l'accueil.",
+      "context": "Explanation shown instead of a page the current account is not allowed to open. {role} is the name of the required role.",
+      "help": "roles"
+    },
+    "help.popover.title": {
+      "text": "Aide contextuelle",
+      "context": "Accessible name of the floating panel opened by a '?' button (screen readers).",
+      "help": "app"
+    },
+    "help.popover.no_help": {
+      "text": "Aucune aide disponible pour cet élément.",
+      "context": "Fallback text of the help panel when a help topic is missing.",
+      "help": "app"
+    },
+    "help.popover.technical": {
+      "text": "Détail technique : ",
+      "context": "Prefix of the technical detail line inside a help panel (the detail itself follows).",
+      "help": "simpleMode"
+    },
+    "help.popover.warning": {
+      "text": "Attention : ",
+      "context": "Prefix of the warning line inside a help panel (the warning itself follows).",
+      "help": null
+    },
+    "help.popover.open_guide": {
+      "text": "Ouvrir dans le guide complet →",
+      "context": "Link at the bottom of a help panel that opens the corresponding topic in the help centre.",
+      "help": "glossary"
+    },
+    "help.popover.close": {
+      "text": "Fermer l'aide",
+      "context": "Accessible name of the 'x' button that closes the help panel (screen readers).",
+      "help": null
+    },
+    "help.tip.aria": {
+      "text": "Aide : {title}",
+      "context": "Accessible name of a '?' button (screen readers). {title} is the title of the help topic.",
+      "help": "app"
+    },
+    "dialog.cancel": {
+      "text": "Annuler",
+      "context": "Button that closes a confirmation dialog without applying anything.",
+      "help": null
+    },
+    "dialog.confirm": {
+      "text": "Confirmer",
+      "context": "Button that confirms the action described in a confirmation dialog.",
+      "help": null
+    },
+    "dialog.validate": {
+      "text": "Enregistrer",
+      "context": "Button that saves the value entered in a prompt dialog.",
+      "help": null
+    }
+  }
+}

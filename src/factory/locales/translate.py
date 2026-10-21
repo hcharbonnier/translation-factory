@@ -1,0 +1,215 @@
+"""Traduction du bundle d'interface par le modèle de langue (rôle `translator`).
+
+La traduction se fait **par lots** : le bundle est aplati en éléments
+(chaînes, libellés, sujets d'aide), puis découpé en invocations bornées. Chaque
+élément porte son contexte d'usage et, pour les libellés d'action, le titre et
+le texte de l'aide contextuelle liée : le modèle sait donc dans quel cas la
+chaîne est employée (invariant 4 : sortie structurée, cl�� sur les IDs).
+
+Chaque appel est tracé (journal `llm_calls` : rôle, modèle, version de prompt,
+coût, latence — invariant 9) et sa clé d'idempotence est calculée sur la
+source, la langue cible et le lot (jamais sur du texte brut — invariant 1) :
+relancer la traduction d'une langue déjà traduite rejoue les appels en cache.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Callable
+from pathlib import Path
+
+from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from factory.db.orm import LlmCall
+from factory.llm.gateway import LlmGateway
+from factory.locales.bundle import (
+    Bundle,
+    TranslationItem,
+    apply_items,
+    bundle_items,
+    chunk_items,
+)
+
+UI_LOCALES_PROMPT_FILE = "ui_locales.md"
+UI_LOCALES_ROLE = "translator"
+
+
+class TranslatedItem(BaseModel):
+    """Élément traduit renvoyé par le modèle."""
+
+    key: str
+    text: str = ""
+    simple: str = ""
+    tech: str = ""
+    title: str = ""
+    plain: str = ""
+    steps: list[str] = Field(default_factory=list)
+    technical: str = ""
+    warning: str = ""
+
+
+class TranslatedChunk(BaseModel):
+    """Lot d'éléments traduits."""
+
+    items: list[TranslatedItem] = Field(default_factory=list)
+
+
+def load_ui_locales_prompt(prompts_dir: str | Path, version: str) -> str:
+    path = Path(prompts_dir) / version / UI_LOCALES_PROMPT_FILE
+    return path.read_text(encoding="utf-8")
+
+
+def bundle_digest(bundle: Bundle) -> str:
+    """Empreinte du contenu du bundle (jamais le texte brut dans une clé)."""
+    payload = json.dumps(
+        {
+            "strings": bundle.model_dump(mode="json")["strings"],
+            "labels": bundle.model_dump(mode="json")["labels"],
+            "help": bundle.model_dump(mode="json")["help"],
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def ui_locales_idempotency_key(
+    target_locale: str, source_digest: str, prompt_version: str, chunk_index: int
+) -> str:
+    """Clé d'idempotence/cache : langue cible + empreinte source + lot."""
+    return f"ui-locales:{target_locale}:{source_digest}:{prompt_version}:c{chunk_index}"
+
+
+def _item_payload(item: TranslationItem) -> dict[str, object]:
+    """Charge utile d'un élément (jamais la clé de traductions du contexte)."""
+    payload: dict[str, object] = {"kind": item.kind, "key": item.key}
+    if item.kind == "string":
+        payload["text"] = item.text
+    elif item.kind == "label":
+        payload["simple"] = item.simple
+        payload["tech"] = item.tech
+    else:
+        payload["title"] = item.title
+        payload["plain"] = item.plain
+        payload["steps"] = item.steps
+        payload["technical"] = item.technical
+        payload["warning"] = item.warning
+    if item.context:
+        payload["context"] = item.context
+    if item.help_title:
+        # Lien explicite libellé → aide contextuelle : le modèle sait dans quel
+        # cas la chaîne est employée.
+        payload["related_help"] = {"title": item.help_title, "plain": item.help_plain}
+    return payload
+
+
+async def translate_chunk(
+    session: AsyncSession,
+    gateway: LlmGateway,
+    *,
+    target_locale: str,
+    target_language: str,
+    source_locale: str,
+    source_digest: str,
+    chunk: list[TranslationItem],
+    chunk_index: int,
+    prompts_dir: str | Path,
+    prompt_version: str,
+) -> tuple[list[TranslatedItem], LlmCall]:
+    """Traduit un lot d'éléments (rôle `translator`)."""
+    system_prompt = load_ui_locales_prompt(prompts_dir, prompt_version)
+    user_payload = {
+        "source_language": source_locale,
+        "target_language": target_language,
+        "target_locale": target_locale,
+        "items": [_item_payload(item) for item in chunk],
+    }
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
+    ]
+    parsed, call = await gateway.complete(
+        session=session,
+        role=UI_LOCALES_ROLE,
+        messages=messages,
+        schema=TranslatedChunk,
+        idempotency_key=ui_locales_idempotency_key(
+            target_locale, source_digest, prompt_version, chunk_index
+        ),
+        prompt_version=prompt_version,
+    )
+    expected = {item.key for item in chunk}
+    returned = {item.key for item in parsed.items}
+    missing = expected - returned
+    if missing:
+        raise ValueError(
+            f"traduction incomplète : {len(missing)} élément(s) absent(s) du lot "
+            f"({', '.join(sorted(missing)[:5])})"
+        )
+    return list(parsed.items), call
+
+
+async def translate_bundle(
+    session: AsyncSession,
+    gateway: LlmGateway,
+    *,
+    source: Bundle,
+    target_locale: str,
+    target_language: str,
+    prompts_dir: str | Path,
+    prompt_version: str,
+    on_progress: Callable[[int, int], None] | None = None,
+) -> tuple[Bundle, list[LlmCall]]:
+    """Traduit l'intégralité du bundle et renvoie le bundle traduit + les appels."""
+    items = bundle_items(source)
+    chunks = chunk_items(items)
+    digest = bundle_digest(source)
+    translated: list[TranslationItem] = []
+    calls: list[LlmCall] = []
+    for index, chunk in enumerate(chunks):
+        results, call = await translate_chunk(
+            session,
+            gateway,
+            target_locale=target_locale,
+            target_language=target_language,
+            source_locale=source.locale,
+            source_digest=digest,
+            chunk=chunk,
+            chunk_index=index,
+            prompts_dir=prompts_dir,
+            prompt_version=prompt_version,
+        )
+        calls.append(call)
+        by_key = {item.key: item for item in results}
+        for item in chunk:
+            result = by_key.get(item.key)
+            if result is None:
+                continue
+            translated.append(
+                TranslationItem(
+                    kind=item.kind,
+                    key=item.key,
+                    text=result.text,
+                    simple=result.simple,
+                    tech=result.tech,
+                    title=result.title,
+                    plain=result.plain,
+                    steps=list(result.steps),
+                    technical=result.technical,
+                    warning=result.warning,
+                    related=list(item.related),
+                    context=item.context,
+                    help_title=item.help_title,
+                    help_plain=item.help_plain,
+                )
+            )
+        if on_progress is not None:
+            on_progress(index + 1, len(chunks))
+    result_bundle = apply_items(source, translated)
+    result_bundle.locale = target_locale
+    result_bundle.label = target_language
+    result_bundle.source_locale = source.locale
+    result_bundle.generator = f"llm:{calls[0].model}" if calls else "llm"
+    return result_bundle, calls

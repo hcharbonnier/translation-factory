@@ -10,14 +10,8 @@ import {
   type Synonyms,
 } from "../api";
 import { useAuth } from "../auth";
-import {
-  ErrorNote,
-  HelpField,
-  HelpNote,
-  HelpTip,
-  useT,
-  type LabelKey,
-} from "../help";
+import { ErrorNote, HelpField, HelpNote, HelpTip } from "../help";
+import { useI18n } from "../i18n";
 import {
   AddressMatrixPanel,
   AliasPanel,
@@ -28,7 +22,7 @@ import {
 
 const TYPES = ["character", "place", "faction", "item", "technique", "title"];
 
-const TYPE_LABEL: Record<string, LabelKey> = {
+const TYPE_LABEL: Record<string, string> = {
   character: "type.character",
   place: "type.place",
   faction: "type.faction",
@@ -63,7 +57,7 @@ function EntityEditor({
   canEdit: boolean;
 }) {
   const queryClient = useQueryClient();
-  const t = useT();
+  const { t, label } = useI18n();
   const [form, setForm] = useState<DecisionForm>({
     target_form: entity.current_decision?.target_form ?? "",
     strategie: entity.current_decision?.strategie ?? "",
@@ -109,7 +103,7 @@ function EntityEditor({
     void queryClient.invalidateQueries({ queryKey: ["bible-entity", workId, entity.id] });
   };
 
-  const onError = (err: unknown) => setError(err instanceof Error ? err.message : "erreur");
+  const onError = (err: unknown) => setError(err instanceof Error ? err.message : t("bible.error.generic"));
 
   const preview = useMutation({
     mutationFn: () =>
@@ -156,16 +150,18 @@ function EntityEditor({
       <h2 className="mb-1 text-lg font-semibold">
         {entity.canonical_form}{" "}
         <span className="text-sm font-normal text-slate-500 dark:text-slate-400">
-          ({TYPE_LABEL[entity.type] ? t(TYPE_LABEL[entity.type]) : entity.type} · v
-          {expectedVersion} · {entity.current_decision?.auteur ?? "sans décision"})
+          ({TYPE_LABEL[entity.type] ? label(TYPE_LABEL[entity.type]) : entity.type} · v
+          {expectedVersion} · {entity.current_decision?.auteur ?? t("bible.entity.no_decision")})
         </span>
       </h2>
       <p className="mb-3 text-xs text-slate-500 dark:text-slate-400">
-        {entity.id} · alias : {entity.aliases.map((a) => a.alias_form).join(", ") || "—"}
-        {detail?.facts?.length ? ` · faits : ${detail.facts.length}` : ""}
+        {entity.id} · {t("bible.entity.aliases", {
+          aliases: entity.aliases.map((a) => a.alias_form).join(", ") || "—",
+        })}
+        {detail?.facts?.length ? ` · ${t("bible.entity.facts", { count: detail.facts.length })}` : ""}
       </p>
       {error && (
-        <ErrorNote className="mb-3" hint="Vérifiez le champ concerné puis réessayez.">
+        <ErrorNote className="mb-3" hint={t("bible.error.check_field")}>
           {error}
         </ErrorNote>
       )}
@@ -174,8 +170,8 @@ function EntityEditor({
         <div className="space-y-3">
           <HelpField
             topic="bible.targetForm"
-            label="Forme cible"
-            hint="La forme exacte à utiliser dans la traduction (ex. « Zhang Wei », « le Zhang »). C'est le champ le plus important : c'est lui qui sera repris partout dans le livre."
+            label={t("bible.entity.target_form.label")}
+            hint={t("bible.entity.target_form.hint")}
           >
             <input
               className={INPUT}
@@ -185,8 +181,8 @@ function EntityEditor({
           </HelpField>
           <HelpField
             topic="bible.strategy"
-            label="Stratégie"
-            hint="La règle appliquée : garder le nom d'origine, le translittérer, le traduire… Une note que la machine et les relecteurs suivront."
+            label={t("bible.entity.strategy.label")}
+            hint={t("bible.entity.strategy.hint")}
           >
             <input
               className={INPUT}
@@ -196,8 +192,8 @@ function EntityEditor({
           </HelpField>
           <HelpField
             topic="bible.justification"
-            label="Justification"
-            hint="Pourquoi cette forme a-t-elle été retenue ? Conservée et affichée lors des relectures ultérieures."
+            label={t("bible.entity.justification.label")}
+            hint={t("bible.entity.justification.hint")}
           >
             <textarea
               className={INPUT}
@@ -209,8 +205,8 @@ function EntityEditor({
           <div className="flex gap-3">
             <HelpField
               topic="bible.bounds"
-              label="De (chapitre)"
-              hint="Premier chapitre concerned. Vide = dès le début."
+              label={t("bible.entity.from_chapter.label")}
+              hint={t("bible.entity.from_chapter.hint")}
             >
               <input
                 className={INPUT}
@@ -220,8 +216,8 @@ function EntityEditor({
             </HelpField>
             <HelpField
               topic="bible.bounds"
-              label="À (chapitre)"
-              hint="Dernier chapitre concerné. Vide = jusqu'à la fin."
+              label={t("bible.entity.to_chapter.label")}
+              hint={t("bible.entity.to_chapter.hint")}
             >
               <input
                 className={INPUT}
@@ -232,8 +228,8 @@ function EntityEditor({
           </div>
           <HelpField
             topic="bible.reason"
-            label="Raison de la modification"
-            hint="Conservée dans le journal des actions avec votre nom et la date. Utile pour retrouver l'origine d'un changement plus tard."
+            label={t("bible.entity.reason.label")}
+            hint={t("bible.entity.reason.hint")}
           >
             <input
               className={INPUT}
@@ -244,11 +240,13 @@ function EntityEditor({
           {canEdit && (
             <div className="flex flex-wrap items-center gap-2">
               <button className={BTN} onClick={() => preview.mutate()}>
-                Aperçu d'impact
+                {t("bible.entity.impact_preview")}
                 <HelpTip topic="bible.impact" />
               </button>
               <button className={BTN_PRIMARY} onClick={() => save.mutate()}>
-                Valider {form.invalidate ? "et invalider" : "sans invalider"}
+                {form.invalidate
+                  ? t("bible.entity.save_with_invalidate")
+                  : t("bible.entity.save_without_invalidate")}
                 <HelpTip topic="bible.invalidate" />
               </button>
               <label className="flex items-center gap-1 text-xs text-slate-600 dark:text-slate-300">
@@ -257,16 +255,23 @@ function EntityEditor({
                   checked={form.invalidate}
                   onChange={(e) => setForm({ ...form, invalidate: e.target.checked })}
                 />
-                invalider les traductions dépendantes
+                {t("bible.entity.invalidate_checkbox")}
                 <HelpTip topic="bible.invalidate" />
               </label>
             </div>
           )}
           {impact && (
             <HelpNote tone="warning" topic="bible.impact">
-              Impact : {impact.chapter_count} chapitre(s), {impact.segment_count} segment(s)
-              passeront <span className="font-mono">stale</span>
-              {impact.stale_chapters.length > 0 && ` — chapitres ${impact.stale_chapters.join(", ")}`}.
+              {t("bible.entity.impact", {
+                chapters: impact.chapter_count,
+                segments: impact.segment_count,
+              })}{" "}
+              <span className="font-mono">stale</span>
+              {impact.stale_chapters.length > 0 &&
+                ` ${t("bible.entity.impact_chapters", {
+                  chapters: impact.stale_chapters.join(", "),
+                })}`}
+              .
             </HelpNote>
           )}
         </div>
@@ -274,18 +279,18 @@ function EntityEditor({
         <div className="space-y-3">
           <div>
             <h3 className="mb-1 text-sm font-semibold">
-              Assistant de variantes
+              {t("bible.synonyms.title")}
               <HelpTip topic="bible.synonyms" />
             </h3>
             <HelpField
               topic="bible.synonyms"
-              label="Extrait de contexte (facultatif)"
-              hint="Un passage où le terme apparaît : l'assistant en tient compte pour proposer des variantes plus adaptées."
+              label={t("bible.synonyms.context.label")}
+              hint={t("bible.synonyms.context.hint")}
             >
               <textarea
                 className={INPUT}
                 rows={3}
-                placeholder="Extrait de contexte (facultatif)"
+                placeholder={t("bible.synonyms.context.placeholder")}
                 value={context}
                 onChange={(e) => setContext(e.target.value)}
               />
@@ -296,7 +301,7 @@ function EntityEditor({
                 disabled={suggest.isPending}
                 onClick={() => suggest.mutate()}
               >
-                {suggest.isPending ? "Appel LLM…" : "Proposer des variantes"}
+                {suggest.isPending ? t("bible.synonyms.pending") : t("bible.synonyms.button")}
                 <HelpTip topic="bible.synonyms" />
               </button>
             )}
@@ -313,13 +318,13 @@ function EntityEditor({
                         className="ml-auto rounded border border-slate-300 px-2 py-0.5 text-xs dark:border-slate-700"
                         onClick={() => setForm({ ...form, target_form: c.form })}
                       >
-                        Utiliser
+                        {t("bible.synonyms.use")}
                       </button>
                     )}
                   </li>
                 ))}
                 {synonyms.candidates.length === 0 && (
-                  <li className="text-slate-500 dark:text-slate-400">Aucune variante proposée.</li>
+                  <li className="text-slate-500 dark:text-slate-400">{t("bible.synonyms.empty")}</li>
                 )}
               </ul>
             )}
@@ -327,7 +332,7 @@ function EntityEditor({
 
           <div>
             <h3 className="mb-1 text-sm font-semibold">
-              Historique des versions
+              {t("bible.history.title")}
               <HelpTip topic="bible.history" />
             </h3>
             <ol className="space-y-2 text-sm">
@@ -343,22 +348,31 @@ function EntityEditor({
                 </li>
               ))}
               {(detail?.decision_history ?? []).length === 0 && (
-                <li className="text-slate-500 dark:text-slate-400">Aucune décision pour cette entité.</li>
+                <li className="text-slate-500 dark:text-slate-400">{t("bible.history.empty")}</li>
               )}
             </ol>
             {(detail?.diffs ?? []).length > 0 && (
               <>
                 <h3 className="mb-1 mt-3 text-sm font-semibold">
-                  Différences entre versions
+                  {t("bible.history.diffs_title")}
                   <HelpTip topic="bible.history" />
                 </h3>
                 <ul className="space-y-1 text-xs">
                   {detail?.diffs.map((d) => (
                     <li key={d.to_version} className="rounded bg-slate-50 p-2 dark:bg-slate-800">
-                      v{d.from_version} → v{d.to_version} :{" "}
-                      {Object.entries(d.changes)
-                        .map(([field, change]) => `${field} : « ${String(change.from)} » → « ${String(change.to)} »`)
-                        .join(" ; ")}
+                      {t("bible.history.diff_item", {
+                        from_version: d.from_version ?? "",
+                        to_version: d.to_version,
+                        changes: Object.entries(d.changes)
+                          .map(([field, change]) =>
+                            t("bible.history.diff_field", {
+                              field,
+                              from: String(change.from),
+                              to: String(change.to),
+                            }),
+                          )
+                          .join(" ; "),
+                      })}
                     </li>
                   ))}
                 </ul>
@@ -378,18 +392,18 @@ function EntityEditor({
 
 type BibleTab = "entites" | "matrice" | "relations" | "style";
 
-const TABS: { key: BibleTab; label: string; topic: string }[] = [
-  { key: "entites", label: "Entités", topic: "bible.entity" },
-  { key: "matrice", label: "Tutoiement / vouvoiement", topic: "bible.address" },
-  { key: "relations", label: "Relations", topic: "bible.relations" },
-  { key: "style", label: "Guide de style", topic: "bible.style" },
+const TABS: { key: BibleTab; labelKey: string; topic: string }[] = [
+  { key: "entites", labelKey: "bible.tab.entities", topic: "bible.entity" },
+  { key: "matrice", labelKey: "bible.tab.address", topic: "bible.address" },
+  { key: "relations", labelKey: "bible.tab.relations", topic: "bible.relations" },
+  { key: "style", labelKey: "bible.tab.style", topic: "bible.style" },
 ];
 
 export function BiblePage() {
   const { workId = "" } = useParams();
   const { hasRole } = useAuth();
   const canEdit = hasRole("editor");
-  const t = useT();
+  const { t, label } = useI18n();
   const [typeFilter, setTypeFilter] = useState("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [tab, setTab] = useState<BibleTab>("entites");
@@ -405,12 +419,12 @@ export function BiblePage() {
   });
 
   if (bible.isLoading) {
-    return <p className="text-slate-500 dark:text-slate-400">Chargement…</p>;
+    return <p className="text-slate-500 dark:text-slate-400">{t("bible.loading")}</p>;
   }
   if (bible.isError || !bible.data) {
     return (
-      <ErrorNote hint="La pré-passe doit avoir été lancée pour que le vocabulaire existe.">
-        Vocabulaire introuvable.
+      <ErrorNote hint={t("bible.error.prepass_hint")}>
+        {t("bible.error.not_found")}
       </ErrorNote>
     );
   }
@@ -423,25 +437,25 @@ export function BiblePage() {
   return (
     <section>
       <div className="mb-4 flex items-center gap-3">
-        <h1 className="text-2xl font-semibold">Vocabulaire de l'œuvre</h1>
+        <h1 className="text-2xl font-semibold">{t("bible.title")}</h1>
         <span className="text-sm text-slate-500 dark:text-slate-400">
-          {bible.data.work_id} · v{bible.data.version} · {bible.data.entities.length} entités
+          {t("bible.meta", {
+            work_id: bible.data.work_id,
+            version: bible.data.version,
+            count: bible.data.entities.length,
+          })}
         </span>
         <Link className="ml-auto text-sm text-blue-700 hover:underline dark:text-blue-400" to={`/works/${workId}`}>
-          ← Fiche œuvre
+          {t("bible.back_to_work")}
         </Link>
       </div>
 
       <HelpNote topic="bible" className="mb-4">
-        <p>
-          Cette page fixe la façon de traduire chaque nom et chaque terme de l'œuvre. C'est ce
-          tableau qui évite qu'un personnage change de nom d'un chapitre à l'autre. Chaque
-          correction est conservée dans l'historique : rien n'est jamais écrasé.
-        </p>
+        <p>{t("bible.intro")}</p>
       </HelpNote>
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
-        {TABS.map(({ key, label, topic }) => (
+        {TABS.map(({ key, labelKey, topic }) => (
           <button
             key={key}
             className={`rounded px-3 py-1.5 text-sm ${
@@ -451,7 +465,7 @@ export function BiblePage() {
             }`}
             onClick={() => setTab(key)}
           >
-            {label}
+            {t(labelKey)}
             <HelpTip topic={topic} />
           </button>
         ))}
@@ -461,17 +475,17 @@ export function BiblePage() {
         <>
           <div className="mb-4 flex items-center gap-2">
             <label className="text-sm">
-              Type :
+              {t("bible.filter.type")}
               <HelpTip topic="bible.entity" />
               <select
                 className="ml-2 rounded border border-slate-300 px-2 py-1 dark:border-slate-700"
                 value={typeFilter}
                 onChange={(e) => setTypeFilter(e.target.value)}
               >
-                <option value="all">tous</option>
+                <option value="all">{t("bible.filter.all")}</option>
                 {TYPES.map((typ) => (
                   <option key={typ} value={typ}>
-                    {TYPE_LABEL[typ] ? t(TYPE_LABEL[typ]) : typ}
+                    {TYPE_LABEL[typ] ? label(TYPE_LABEL[typ]) : typ}
                   </option>
                 ))}
               </select>
@@ -484,11 +498,11 @@ export function BiblePage() {
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-slate-200 text-left text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                      <th className="p-2">Entité</th>
-                      <th className="p-2">Type</th>
-                      <th className="p-2">Fréq.</th>
-                      <th className="p-2">1re app.</th>
-                      <th className="p-2">Décision</th>
+                      <th className="p-2">{t("bible.col.entity")}</th>
+                      <th className="p-2">{t("bible.col.type")}</th>
+                      <th className="p-2">{t("bible.col.frequency")}</th>
+                      <th className="p-2">{t("bible.col.first_appearance")}</th>
+                      <th className="p-2">{t("bible.col.decision")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -502,7 +516,7 @@ export function BiblePage() {
                       >
                         <td className="p-2">{e.canonical_form}</td>
                         <td className="p-2">
-                          {TYPE_LABEL[e.type] ? t(TYPE_LABEL[e.type]) : e.type}
+                          {TYPE_LABEL[e.type] ? label(TYPE_LABEL[e.type]) : e.type}
                         </td>
                         <td className="p-2">{e.frequency}</td>
                         <td className="p-2">{e.first_chapter ?? "—"}</td>
@@ -516,7 +530,7 @@ export function BiblePage() {
                     {entities.length === 0 && (
                       <tr>
                         <td colSpan={5} className="p-4 text-center text-slate-500 dark:text-slate-400">
-                          Aucune entité de ce type.
+                          {t("bible.empty.type")}
                         </td>
                       </tr>
                     )}
@@ -533,7 +547,7 @@ export function BiblePage() {
               />
             ) : (
               <div className="rounded border border-dashed border-slate-300 p-6 text-slate-500 dark:border-slate-700 dark:text-slate-400">
-                Sélectionnez une entité dans la liste pour voir et corriger sa traduction.
+                {t("bible.empty.select")}
               </div>
             )}
           </div>

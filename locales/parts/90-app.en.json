@@ -1,0 +1,89 @@
+{
+  "strings": {
+    "error.validation.min_length": {
+      "text": "at least {count} characters required",
+      "context": "Validation error shown under a form field: the value is too short. {count} is the minimum number of characters.",
+      "help": null
+    },
+    "error.validation.max_length": {
+      "text": "{count} characters maximum",
+      "context": "Validation error shown under a form field: the value is too long. {count} is the maximum number of characters.",
+      "help": null
+    },
+    "error.validation.integer": {
+      "text": "whole number expected",
+      "context": "Validation error shown under a form field: the value must be a whole number.",
+      "help": null
+    },
+    "error.validation.boolean": {
+      "text": "yes/no expected",
+      "context": "Validation error shown under a form field: the value must be a checkbox state.",
+      "help": null
+    },
+    "error.validation.required": {
+      "text": "required field",
+      "context": "Validation error shown under a form field that was left empty.",
+      "help": null
+    },
+    "error.insufficient_rights.title": {
+      "text": "Insufficient rights",
+      "context": "Heading of the block shown instead of a page the current account is not allowed to open.",
+      "help": "roles"
+    },
+    "error.insufficient_rights.body": {
+      "text": "This page is reserved for accounts with the {role} role. Your account does not have it — ask an administrator to grant it, or go back to the home page.",
+      "context": "Explanation shown instead of a page the current account is not allowed to open. {role} is the name of the required role.",
+      "help": "roles"
+    },
+    "help.popover.title": {
+      "text": "Contextual help",
+      "context": "Accessible name of the floating panel opened by a '?' button (screen readers).",
+      "help": "app"
+    },
+    "help.popover.no_help": {
+      "text": "No help available for this item.",
+      "context": "Fallback text of the help panel when a help topic is missing.",
+      "help": "app"
+    },
+    "help.popover.technical": {
+      "text": "Technical detail: ",
+      "context": "Prefix of the technical detail line inside a help panel (the detail itself follows).",
+      "help": "simpleMode"
+    },
+    "help.popover.warning": {
+      "text": "Warning: ",
+      "context": "Prefix of the warning line inside a help panel (the warning itself follows).",
+      "help": null
+    },
+    "help.popover.open_guide": {
+      "text": "Open in the full guide →",
+      "context": "Link at the bottom of a help panel that opens the corresponding topic in the help centre.",
+      "help": "glossary"
+    },
+    "help.popover.close": {
+      "text": "Close help",
+      "context": "Accessible name of the 'x' button that closes the help panel (screen readers).",
+      "help": null
+    },
+    "help.tip.aria": {
+      "text": "Help: {title}",
+      "context": "Accessible name of a '?' button (screen readers). {title} is the title of the help topic.",
+      "help": "app"
+    },
+    "dialog.cancel": {
+      "text": "Cancel",
+      "context": "Button that closes a confirmation dialog without applying anything.",
+      "help": null
+    },
+    "dialog.confirm": {
+      "text": "Confirm",
+      "context": "Button that confirms the action described in a confirmation dialog.",
+      "help": null
+    },
+    "dialog.validate": {
+      "text": "Save",
+      "context": "Button that saves the value entered in a prompt dialog.",
+      "help": null
+    }
+  }
+}

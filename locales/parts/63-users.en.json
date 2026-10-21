@@ -1,0 +1,174 @@
+{
+  "strings": {
+    "users.title": {
+      "text": "Accounts",
+      "context": "Heading of the accounts screen, where administrators create and manage the team logins.",
+      "help": "users.intro"
+    },
+    "users.error": {
+      "text": "error",
+      "context": "Fallback error message shown on the accounts screen when a failure has no clearer message from the API.",
+      "help": null
+    },
+    "users.intro": {
+      "text": "Create the team's logins and give them a role. A reader only looks; an editor works on the translations; an administrator also manages the accounts.",
+      "context": "Explanatory note at the top of the accounts screen, describing the three roles and what each one can do.",
+      "help": "users.intro"
+    },
+    "users.field.username.label": {
+      "text": "Username",
+      "context": "Label of the username input in the account creation form on the accounts screen.",
+      "help": "users.intro"
+    },
+    "users.field.username.hint": {
+      "text": "The login name (3 characters minimum).",
+      "context": "Hint sentence under the username input of the account creation form, giving the minimum length.",
+      "help": "users.intro"
+    },
+    "users.field.password.label": {
+      "text": "Password",
+      "context": "Label of the password input in the account creation form on the accounts screen.",
+      "help": "users.reset"
+    },
+    "users.field.password.hint": {
+      "text": "8 characters minimum. The person will have to change it at their first sign-in.",
+      "context": "Hint sentence under the password input of the account creation form, giving the minimum length and the forced change at first sign-in.",
+      "help": "users.reset"
+    },
+    "users.field.role.label": {
+      "text": "Role",
+      "context": "Label of the role select in the account creation form on the accounts screen.",
+      "help": "roles"
+    },
+    "users.field.role.hint": {
+      "text": "The role limits what the person can do. “Reader”: read-only. “Editor”: works on the translations. “Administrator”: everything, plus the accounts.",
+      "context": "Hint sentence under the role select of the account creation form, summarising what each of the three roles can do.",
+      "help": "roles"
+    },
+    "users.btn.create": {
+      "text": "Create the account",
+      "context": "Submit button of the account creation form on the accounts screen.",
+      "help": "users.intro"
+    },
+    "users.col.username": {
+      "text": "Username",
+      "context": "Column header of the users table on the accounts screen: login name of the account.",
+      "help": "users.intro"
+    },
+    "users.col.role": {
+      "text": "Role",
+      "context": "Column header of the users table on the accounts screen: role of the account.",
+      "help": "roles"
+    },
+    "users.col.active": {
+      "text": "Active",
+      "context": "Column header of the users table on the accounts screen: whether the account can sign in.",
+      "help": "users.intro"
+    },
+    "users.col.last_login": {
+      "text": "Last sign-in",
+      "context": "Column header of the users table on the accounts screen: when the account last signed in.",
+      "help": null
+    },
+    "users.col.actions": {
+      "text": "Actions",
+      "context": "Column header of the users table on the accounts screen: the per-account action buttons.",
+      "help": null
+    },
+    "users.badge.must_change_password": {
+      "text": "password to change",
+      "context": "Badge shown next to a username in the users table when the account must change its password at next sign-in.",
+      "help": "users.reset"
+    },
+    "users.btn.revoke_sessions": {
+      "text": "Close the sessions",
+      "context": "Button of a user row that closes all open sessions of the account.",
+      "help": "users.revoke"
+    },
+    "users.btn.reset_password": {
+      "text": "Reset the password",
+      "context": "Button of a user row that sets a new password for the account.",
+      "help": "users.reset"
+    },
+    "users.btn.delete": {
+      "text": "Delete",
+      "context": "Button of a user row that deletes the account after confirmation.",
+      "help": "users.intro"
+    },
+    "users.confirm.delete_title": {
+      "text": "Delete the account “{username}”?",
+      "context": "Title of the confirmation dialog that deletes an account; {username} is the login name concerned.",
+      "help": "users.intro"
+    },
+    "users.confirm.delete_message": {
+      "text": "The account will be closed and its sessions signed out.",
+      "context": "Main message of the confirmation dialog that deletes an account, stating that the account is closed and its sessions disconnected.",
+      "help": "users.intro"
+    },
+    "users.confirm.delete_consequence_1": {
+      "text": "the person will no longer be able to sign in",
+      "context": "First consequence listed in the confirmation dialog that deletes an account.",
+      "help": "users.intro"
+    },
+    "users.confirm.delete_consequence_2": {
+      "text": "the changes already made stay in the history",
+      "context": "Second consequence listed in the confirmation dialog that deletes an account.",
+      "help": "users.intro"
+    },
+    "users.confirm.delete_consequence_3": {
+      "text": "to revoke access without deleting, prefer the “Active” box",
+      "context": "Third consequence listed in the confirmation dialog that deletes an account, suggesting the Active box instead of deletion.",
+      "help": "users.intro"
+    },
+    "users.confirm.delete_button": {
+      "text": "Delete the account",
+      "context": "Confirm button of the dialog that deletes an account.",
+      "help": "users.intro"
+    },
+    "users.confirm.revoke_title": {
+      "text": "Close all sessions of {username}?",
+      "context": "Title of the confirmation dialog that closes all sessions of an account; {username} is the login name concerned.",
+      "help": "users.revoke"
+    },
+    "users.confirm.revoke_message": {
+      "text": "The person will have to sign in again on all their devices.",
+      "context": "Main message of the confirmation dialog that closes all sessions, stating that the person must sign in again.",
+      "help": "users.revoke"
+    },
+    "users.confirm.revoke_button": {
+      "text": "Close the sessions",
+      "context": "Confirm button of the dialog that closes all sessions of an account.",
+      "help": "users.revoke"
+    },
+    "users.prompt.new_password_title": {
+      "text": "New password for {username}",
+      "context": "Title of the dialog that sets a new password for an account; {username} is the login name concerned.",
+      "help": "users.reset"
+    },
+    "users.prompt.new_password_message": {
+      "text": "The person will have to change it at their next sign-in, and all their current sessions will be closed.",
+      "context": "Main message of the new-password dialog, explaining the forced change at next sign-in and the closing of current sessions.",
+      "help": "users.reset"
+    },
+    "users.prompt.new_password_label": {
+      "text": "New password (8 characters minimum)",
+      "context": "Label of the password input inside the new-password dialog.",
+      "help": "users.reset"
+    },
+    "users.prompt.new_password_placeholder": {
+      "text": "8 characters minimum",
+      "context": "Placeholder of the password input inside the new-password dialog, restating the minimum length.",
+      "help": "users.reset"
+    },
+    "users.prompt.new_password_button": {
+      "text": "Reset",
+      "context": "Validate button of the new-password dialog.",
+      "help": "users.reset"
+    },
+    "users.prompt.password_too_short": {
+      "text": "The password must contain at least 8 characters.",
+      "context": "Validation error shown in the new-password dialog when the entered password is shorter than eight characters.",
+      "help": "users.reset"
+    }
+  }
+}
