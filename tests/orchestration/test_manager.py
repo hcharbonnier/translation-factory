@@ -10,7 +10,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from factory.db.orm import Chapter, Job, LlmCall, Segment, Translation
-from factory.orchestration.manager import InvalidJobState, JobManager, UnknownStage
+from factory.orchestration.manager import (
+    CLI_TRIGGERED_BY,
+    InvalidJobState,
+    JobManager,
+    UnknownStage,
+)
 from factory.orchestration.temporal import TemporalBridge
 
 
@@ -264,6 +269,31 @@ async def test_crash_then_recover_and_rerun_is_idempotent(engine) -> None:
     await asyncio.wait_for(manager.wait(rerun.id), timeout=15)
     assert (await manager.get(rerun.id)).status == "done"
     assert await unit_rows(session_factory, "w-crash") == (5, 5)
+
+
+async def test_recover_does_not_reclaim_cli_jobs(engine) -> None:
+    """`recover()` ne réclame pas les jobs exécutés par la CLI (autre processus).
+
+    Un job CLI peut être en cours : le marquer en échec ferait croire à un arrêt
+    et rouvrirait le verrou « étape déjà en cours » (double exécution). Un job
+    orphelin de ce processus reste lui repris.
+    """
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    await seed_work(session_factory, "w-recover")
+    async with session_factory() as session:
+        cli_job = Job(
+            work_id="w-recover", stage="prepass", status="running", triggered_by=CLI_TRIGGERED_BY
+        )
+        web_job = Job(work_id="w-recover", stage="translate", status="running", triggered_by="admin")
+        session.add_all([cli_job, web_job])
+        await session.commit()
+        cli_id, web_id = cli_job.id, web_job.id
+
+    recovered = await JobManager(session_factory, poll_interval=0.05).recover()
+    assert recovered == [web_id], "seul le job orphelin de ce processus est repris"
+    async with session_factory() as session:
+        assert (await session.get(Job, cli_id)).status == "running"
+        assert (await session.get(Job, web_id)).status == "failed"
 
 
 async def test_state_machine_errors(engine) -> None:

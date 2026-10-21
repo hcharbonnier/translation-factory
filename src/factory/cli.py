@@ -1,4 +1,4 @@
-"""CLI `translate-factory` : ingest | prepass | translate | audit | export | status | cost."""
+﻿"""CLI `translate-factory` : ingest | prepass | translate | audit | export | status | cost."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import asyncio
 import json
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 from sqlalchemy import func, select
@@ -25,9 +25,9 @@ from factory.ingestion.encoding import decode_text
 from factory.ingestion.parser import parse_text
 from factory.ingestion.suggest import build_candidate_payload, build_ruleset, suggest_chapter_rule
 from factory.llm.factory import build_gateway
-from factory.llm.gateway import LlmGateway
 from factory.llm.roles import load_models
-from factory.orchestration.stages import StageContext, run_prepass_stage, run_translate_stage
+from factory.orchestration.manager import CLI_TRIGGERED_BY, JobError, JobManager
+from factory.orchestration.temporal import RealTemporalBridge
 
 app = typer.Typer(help="Pipeline de traduction de web-novels de toute langue source vers toute langue cible.")
 
@@ -197,6 +197,49 @@ def cost() -> None:
     asyncio.run(_with_db(run))
 
 
+async def _run_job(
+    work_id: str,
+    stage: str,
+    params: dict[str, Any],
+    format_result: Callable[[dict[str, Any]], str],
+) -> None:
+    """Lance une étape **comme job** : même suivi que la webui (D-W3).
+
+    La CLI exécutait l'étape en direct : aucun job n'était créé — le run était
+    invisible dans la webui (ni progression, ni arrêt) et échappait au verrou
+    « étape déjà en cours » : un run CLI et un run webui pouvaient tourner en
+    parallèle sur la même œuvre. Tout passe par le gestionnaire : la ligne
+    `jobs` est le suivi partagé des deux interfaces, `triggered_by=cli` trace
+    l'origine (invariant 9) et la webui pilote le job (pause, arrêt, relance).
+    """
+    settings = get_settings()
+    engine = make_engine(settings)
+    await ensure_schema(engine)
+    sessions = make_session_factory(engine)
+    try:
+        manager = JobManager(
+            sessions,
+            settings=settings,
+            temporal=RealTemporalBridge(
+                settings.temporal_address, sessions, arc_concurrency=settings.arc_concurrency
+            ),
+        )
+        try:
+            job = await manager.start(work_id, stage, params=params, triggered_by=CLI_TRIGGERED_BY)
+        except JobError as exc:
+            typer.echo(str(exc))
+            raise typer.Exit(code=1) from exc
+        typer.echo(f"job {job.id} ({stage}) lancé — suivi visible dans la webui")
+        await manager.wait(job.id)
+        job = await manager.get(job.id)
+        if job.status != "done":
+            typer.echo(f"job {job.id} {job.status} : {job.error or 'erreur inconnue'}")
+            raise typer.Exit(code=1)
+        typer.echo(format_result(job.result or {}))
+    finally:
+        await engine.dispose()
+
+
 @app.command()
 def prepass(
     work_id: Annotated[str, typer.Argument(help="ID de l'œuvre à pré-passer")],
@@ -208,45 +251,36 @@ def prepass(
 ) -> None:
     """Pré-passe (M1) : map → reduce → nomenclature → style → revue → gel bible v0.
 
+    Lancée comme **job** : suivi et pilotage depuis la webui (pause, arrêt,
+    relance) — la CLI et la webui partagent la même file.
+
     `--chapters N` restreint la bible aux N premiers chapitres (pilote) : le map, la
     résolution d'entités et la nomenclature ne couvrent que ce bloc, la bible gelée
     ne contient que les termes de ces chapitres.
     """
 
-    async def run() -> None:
-        settings = get_settings()
-        engine = make_engine(settings)
-        await ensure_schema(engine)
-        sessions = make_session_factory(engine)
-        try:
-            models = load_models(settings.models_file)
+    def summary(result: dict[str, Any]) -> str:
+        lines = []
+        if chapters is not None and chapters > 0:
+            lines.append(f"pré-passe restreint : {chapters} chapitres (pilote)")
+        degraded = int(result.get("degraded_folds") or 0)
+        if degraded:
+            lines.append(f"{degraded} résumé(s) borné(s) (sortie hors budget)")
+        lines.append(
+            f"bible v{result['bible_version']} gelée : {result['entity_count']} entités, "
+            f"{result['decision_count']} décisions, "
+            f"{result['collision_count']} collisions résiduelles"
+        )
+        return "\n".join(lines)
 
-            def gateway_factory(run_id: str) -> LlmGateway:
-                return build_gateway(settings, models, sessions, run_id=run_id)
-
-            summary = await run_prepass_stage(
-                StageContext(
-                    work_id=work_id,
-                    params={"concurrency": concurrency, "chapters": chapters or 0},
-                    session_factory=sessions,
-                    settings=settings,
-                    gateway_factory=gateway_factory,
-                )
-            )
-            if chapters is not None and chapters > 0:
-                typer.echo(f"pré-passe restreint : {chapters} chapitres (pilote)")
-            typer.echo(
-                f"bible v{summary['bible_version']} gelée : {summary['entity_count']} entités, "
-                f"{summary['decision_count']} décisions, "
-                f"{summary['collision_count']} collisions résiduelles"
-            )
-        except ValueError as exc:
-            typer.echo(str(exc))
-            raise typer.Exit(code=1) from exc
-        finally:
-            await engine.dispose()
-
-    asyncio.run(run())
+    asyncio.run(
+        _run_job(
+            work_id,
+            "prepass",
+            {"concurrency": concurrency, "chapters": chapters or 0},
+            summary,
+        )
+    )
 
 
 @app.command()
@@ -256,90 +290,21 @@ def translate(
 ) -> None:
     """Traduction (M2/M3) : contexte → scène → traduction → QA → réparation.
 
-    Par défaut : exécution directe (dev/test, sans Temporal). Avec `--temporal` :
-    orchestration durable via le BookWorkflow (reprise, idempotence, budget).
+    Lancée comme **job** : suivi et pilotage depuis la webui. Par défaut :
+    exécution locale. Avec `--temporal` : orchestration durable (BookWorkflow,
+    reprise, idempotence, budget) pilotée par le gestionnaire de jobs.
     """
-    if temporal:
-        asyncio.run(_translate_temporal(work_id))
-        return
 
-    async def run() -> None:
-        settings = get_settings()
-        engine = make_engine(settings)
-        await ensure_schema(engine)
-        sessions = make_session_factory(engine)
-        try:
-            models = load_models(settings.models_file)
-
-            def gateway_factory(run_id: str) -> LlmGateway:
-                return build_gateway(settings, models, sessions, run_id=run_id)
-
-            summary = await run_translate_stage(
-                StageContext(
-                    work_id=work_id,
-                    params={},
-                    session_factory=sessions,
-                    settings=settings,
-                    gateway_factory=gateway_factory,
-                )
-            )
-            typer.echo(
-                f"traduction : {summary['total_segments']} segments, "
-                f"{summary['total_accepted']} acceptés, {summary['total_flagged']} flaggés, "
-                f"{summary['total_repairs']} réparations"
-            )
-        except ValueError as exc:
-            typer.echo(str(exc))
-            raise typer.Exit(code=1) from exc
-        finally:
-            await engine.dispose()
-
-    asyncio.run(run())
-
-
-async def _translate_temporal(work_id: str) -> None:
-    """Démarrage du BookWorkflow via Temporal (M3) : le worker exécute les activités."""
-    from temporalio.client import Client
-
-    from factory.temporal.app import TASK_QUEUE
-    from factory.temporal.book_workflow import ArcInfo, BookWorkflow
-
-    settings = get_settings()
-    engine = make_engine(settings)
-    await ensure_schema(engine)
-    sessions = make_session_factory(engine)
-    try:
-        async with session_scope(sessions) as session:
-            work = await persist.load_work(session, work_id)
-            if work is None:
-                typer.echo(f"œuvre introuvable : {work_id}")
-                raise typer.Exit(code=1)
-            arcs = [
-                ArcInfo(
-                    arc_id=f"{work_id}.a{arc.index:02d}",
-                    arc_index=arc.index,
-                    chapter_indices=[
-                        c.index for c in work.chapters if arc.chapter_start <= c.index <= arc.chapter_end
-                    ],
-                )
-                for arc in work.arcs
-            ]
-        client = await Client.connect(settings.temporal_address)
-        handle = await client.start_workflow(
-            BookWorkflow.run,
-            args=[work_id, arcs, settings.arc_concurrency, False],
-            id=f"book-{work_id}",
-            task_queue=TASK_QUEUE,
+    def summary(result: dict[str, Any]) -> str:
+        return (
+            f"traduction : {result['total_segments']} segments, "
+            f"{result['total_accepted']} acceptés, {result['total_flagged']} flaggés, "
+            f"{result['total_repairs']} réparations"
         )
-        typer.echo(f"workflow démarré : {handle.id} (task queue {TASK_QUEUE})")
-        result = await handle.result()
-        typer.echo(
-            f"traduction : {result.total_segments} segments, "
-            f"{result.total_accepted} acceptés, {result.total_flagged} flaggés, "
-            f"{result.total_repairs} réparations"
-        )
-    finally:
-        await engine.dispose()
+
+    asyncio.run(
+        _run_job(work_id, "translate", {"temporal": True} if temporal else {}, summary)
+    )
 
 
 @app.command()
@@ -351,30 +316,22 @@ def bench(
     ] = False,
     probe_size: Annotated[int, typer.Option(help="Nombre de sondes de contamination")] = 5,
 ) -> None:
-    """Banc d'essai (M2/C2.4) : échantillon stratifié + sondes + extrapolation."""
+    """Banc d'essai (M2/C2.4) : échantillon stratifié + sondes + extrapolation.
 
-    async def run() -> None:
-        settings = get_settings()
-        engine = make_engine(settings)
-        await ensure_schema(engine)
-        sessions = make_session_factory(engine)
-        try:
-            async with session_scope(sessions) as session:
-                models = load_models(settings.models_file)
-                work = await persist.load_work(session, work_id)
-                if work is None:
-                    typer.echo(f"œuvre introuvable : {work_id}")
-                    raise typer.Exit(code=1)
-                gateway = build_gateway(settings, models, sessions, run_id=f"bench-{work_id}")
-                result = await bench_mod.run_bench(
-                    session, sessions, work, gateway, settings, models,
-                    sample_size=sample_size, is_witness=witness, probe_size=probe_size,
-                )
-                typer.echo(result.summary())
-        finally:
-            await engine.dispose()
+    Lancé comme **job** : suivi et pilotage depuis la webui (pause, reprise).
+    """
 
-    asyncio.run(run())
+    def summary(result: dict[str, Any]) -> str:
+        return bench_mod.BenchResult.from_dict(result).summary()
+
+    asyncio.run(
+        _run_job(
+            work_id,
+            "bench",
+            {"sample_size": sample_size, "is_witness": witness, "probe_size": probe_size},
+            summary,
+        )
+    )
 
 
 @app.command()

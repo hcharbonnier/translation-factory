@@ -32,6 +32,14 @@ ACTIVE_STATUSES = ("pending", "running", "paused")
 FINAL_STATUSES = ("done", "failed", "canceled")
 STAGES = tuple(REGISTRY.keys())
 
+# Origine d'un job exécuté **hors** de ce processus (la CLI). Un job lancé par la
+# CLI vit dans le processus CLI et peut être en cours : `recover()` ne le réclame
+# pas — le marquer en échec ferait croire à un arrêt et rouvrirait le verrou
+# « étape déjà en cours » (double exécution). Un job CLI mort reste visible et
+# **arrêtable** depuis la webui (`/jobs/{id}/stop`, drapeau persisté pris en
+# compte au prochain checkpoint du processus CLI).
+CLI_TRIGGERED_BY = "cli"
+
 
 class JobError(Exception):
     pass
@@ -260,7 +268,13 @@ class JobManager:
                     raise
 
     async def recover(self) -> list[int]:
-        """Redémarrage : les jobs orphelins sont marqués en échec (relançables)."""
+        """Redémarrage : les jobs orphelins **de ce processus** sont marqués en échec.
+
+        Un job dont l'exécution vit dans un autre processus n'est pas orphelin :
+        les jobs lancés par la CLI (`CLI_TRIGGERED_BY`) sont ignorés — ils peuvent
+        être en cours. Un job actif dont plus personne ne s'occupe (exécuteur
+        local mort sans `stop`) reste visible et arrêtable depuis la webui.
+        """
         recovered: list[int] = []
         async with self._session_factory() as session:
             rows = (
@@ -270,6 +284,8 @@ class JobManager:
             )
             for row in rows:
                 if row.id in self._tasks:
+                    continue
+                if row.triggered_by == CLI_TRIGGERED_BY:
                     continue
                 row.status = "failed"
                 row.error = "interrompu (redémarrage de l'application)"

@@ -260,6 +260,50 @@ class BenchResult:
             "warnings": self.warnings(),
         }
 
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> BenchResult:
+        """Inverse d'`as_dict()` : relit un bilan persisté (job `bench`, webui/CLI).
+
+        Les `warnings` sont recalculés (champ calculé, jamais stocké) et les
+        tuples du rapport de contamination sont reconvertis depuis les listes JSON.
+        """
+        raw = data.get("contamination")
+        contamination = (
+            None
+            if raw is None
+            else ContaminationReport(
+                segments_probed=int(raw["segments_probed"]),
+                substitution_drop=float(raw["substitution_drop"]),
+                reconstruction_score=float(raw["reconstruction_score"]),
+                reconstructed_names=tuple(raw["reconstructed_names"]),
+                is_witness=bool(raw["is_witness"]),
+                warnings=tuple(raw["warnings"]),
+            )
+        )
+        return cls(
+            work_id=str(data["work_id"]),
+            chapters_tested=int(data["chapters_tested"]),
+            total_chapters=int(data["total_chapters"]),
+            segments_tested=int(data["segments_tested"]),
+            accepted=int(data["accepted"]),
+            flagged=int(data["flagged"]),
+            repairs=int(data["repairs"]),
+            llm_calls=int(data["llm_calls"]),
+            input_tokens=int(data["input_tokens"]),
+            output_tokens=int(data["output_tokens"]),
+            cost_usd=float(data["cost_usd"]),
+            duration_s=float(data["duration_s"]),
+            type_distribution=dict(data["type_distribution"]),
+            strata=dict(data["strata"]),
+            est_cost_usd=float(data["est_cost_usd"]),
+            est_duration_s=float(data["est_duration_s"]),
+            est_llm_calls=int(data["est_llm_calls"]),
+            contamination=contamination,
+            is_witness=bool(data["is_witness"]),
+            probe_llm_calls=int(data["probe_llm_calls"]),
+            probe_cost_usd=float(data["probe_cost_usd"]),
+        )
+
     def summary(self) -> str:
         strata = " · ".join(f"{k}={v}" for k, v in sorted(self.strata.items())) or "vide"
         lines = [

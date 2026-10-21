@@ -19,6 +19,7 @@ from factory.config import Settings
 from factory.context.alias_index import AliasIndex
 from factory.db import orm, persist
 from factory.evaluation import bench
+from factory.evaluation.contamination import ContaminationReport
 from factory.languages import get_profile, pseudonyms_for
 from factory.models.ir import Chapter, Segment, SegmentType, Work, source_hash
 from tests.helpers import build_stub_gateway, default_models, make_transport
@@ -186,6 +187,50 @@ def test_bench_result_warnings_empty_sample() -> None:
         est_llm_calls=0,
     )
     assert result.warnings() == ["aucun chapitre échantillonné : extrapolation non fiable"]
+
+
+def test_bench_result_from_dict_round_trip() -> None:
+    """`from_dict(as_dict())` restitue le bilan (job `bench` relu par la CLI).
+
+    Les tuples du rapport de contamination reviennent de `jobs.result` en listes
+    (JSON) : la relecture les reconvertit ; les `warnings` sont recalculés.
+    """
+    result = bench.BenchResult(
+        work_id="w",
+        chapters_tested=2,
+        total_chapters=3,
+        segments_tested=4,
+        accepted=3,
+        flagged=1,
+        repairs=1,
+        llm_calls=5,
+        input_tokens=100,
+        output_tokens=50,
+        cost_usd=0.25,
+        duration_s=12.5,
+        type_distribution={"dialogue": 3},
+        strata={"dialogue": 3},
+        est_cost_usd=0.5,
+        est_duration_s=25.0,
+        est_llm_calls=10,
+        contamination=ContaminationReport(
+            segments_probed=5,
+            substitution_drop=0.4,
+            reconstruction_score=0.2,
+            reconstructed_names=("林黛玉",),
+            is_witness=True,
+            warnings=("alerte",),
+        ),
+        is_witness=True,
+        probe_llm_calls=2,
+        probe_cost_usd=0.05,
+    )
+    restored = bench.BenchResult.from_dict(result.as_dict())
+    assert restored == result
+    assert restored.summary() == result.summary()
+    assert restored.contamination is not None
+    assert isinstance(restored.contamination.reconstructed_names, tuple)
+    assert isinstance(restored.contamination.warnings, tuple)
 
 
 # ---------------------------------------------------------------------------
