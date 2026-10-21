@@ -169,6 +169,13 @@ commandes `pause`/`stop` de budget (rôle éditeur+).
 4. [x] **W6.4 — Budget, options de stages, archivage** (§4.4, §4.6, §4.7).
 5. [x] **W6.5 — Système** : health, sessions personnelles (§4.7) — l'édition de conf
    reste volontairement hors UI (P3, `.env`/`models.yaml` source de vérité).
+6. [x] **W7 — Aide contextuelle (utilisateur non technique)** : aucune action
+   nouvelle ni retirée (§2 inchangé) ; l'UI devient utilisable sans culture
+   technique — infobulles sur chaque champ/option/action, Guide & aide
+   (`/guide`, glossaire + FAQ + recherche), mode « mots simples » (libellés
+   seulement, fonctions et options avancées intactes), amorçage et colonne
+   « Suite » (ce qu'il reste à faire), dialogues de confirmation qui listent les
+   conséquences. Détail : `docs/plan-webui.md` §8 (W7), `docs/CHECKLIST.md` (M7).
 
 Chaque lot garde les invariants 1–9 : IDs stables, versions append-only, appels LLM
 tracés, invalidation par hash, journal d'audit des modifications humaines.

@@ -2,9 +2,10 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useParams } from "react-router-dom";
 import { api, type LlmCallDetail, type LlmCallPage, type RunInfo } from "../api";
+import { HelpNote, HelpTip } from "../help";
 
-const INPUT = "mt-1 block w-full rounded border border-slate-300 dark:border-slate-700 px-2 py-1.5 text-sm";
-const BTN = "rounded border border-slate-300 dark:border-slate-700 px-2 py-1 text-xs hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40";
+const INPUT = "mt-1 block w-full rounded border border-slate-300 px-2 py-1.5 text-sm dark:border-slate-700";
+const BTN = "rounded border border-slate-300 px-2 py-1 text-xs hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800 disabled:opacity-40";
 
 /** Écran Provenance (W6.3) : manifestes de run + journal d'appels LLM détaillé. */
 export function ProvenancePage() {
@@ -36,57 +37,75 @@ export function ProvenancePage() {
     <section>
       <h1 className="mb-1 text-2xl font-semibold">Provenance</h1>
       <p className="mb-4 text-sm text-slate-500 dark:text-slate-400">
-        Manifestes de run (modèles, prompts, bible, config, commit Git) et journal des appels
-        LLM avec brouillons intermédiaires (invariant 9).
+        Ce qui a servi à produire la traduction : les modèles, les consignes, la version du
+        vocabulaire et la version du code. Cela permet de reproduire exactement un résultat, et
+        de vérifier qu'une traduction vient bien du modèle.
       </p>
 
-      <div className="mb-6 rounded bg-white dark:bg-slate-900 p-4 shadow">
-        <h2 className="mb-3 font-semibold">Manifestes de run</h2>
+      <HelpNote topic="prov.runs" className="mb-4">
+        <p>
+          Cette page est la « mémoire » du projet : chaque appel au service de traduction est
+          journalisé (modèle, volume de texte, coût, durée) et chaque exécution complète est
+          décrite dans un manifeste.
+        </p>
+      </HelpNote>
+
+      <div className="mb-6 rounded bg-white p-4 shadow dark:bg-slate-900">
+        <h2 className="mb-3 font-semibold">
+          Manifestes d'exécution
+          <HelpTip topic="prov.runs" />
+        </h2>
         {runs.data && runs.data.length > 0 ? (
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-slate-500 dark:text-slate-400">
-                <th className="p-2">Run</th>
-                <th className="p-2">Modèles</th>
-                <th className="p-2">Prompts</th>
-                <th className="p-2">Bible</th>
-                <th className="p-2">Commit</th>
-                <th className="p-2">Config</th>
-                <th className="p-2">Statut</th>
-              </tr>
-            </thead>
-            <tbody>
-              {runs.data.map((r) => (
-                <tr key={r.id} className="border-b border-slate-100 dark:border-slate-800 align-top">
-                  <td className="p-2 font-mono text-xs">{r.id}</td>
-                  <td className="p-2 text-xs text-slate-600 dark:text-slate-300">
-                    {r.models
-                      ? Object.entries(r.models)
-                          .map(([k, v]) => `${k}: ${String(v)}`)
-                          .join(" · ")
-                      : "—"}
-                  </td>
-                  <td className="p-2 text-xs">{r.prompts_version ?? "—"}</td>
-                  <td className="p-2 text-xs">{r.bible_version ?? "—"}</td>
-                  <td className="p-2 font-mono text-xs">{r.git_commit ?? "—"}</td>
-                  <td className="p-2 text-xs text-slate-500 dark:text-slate-400">
-                    {r.config ? JSON.stringify(r.config) : "—"}
-                  </td>
-                  <td className="p-2 text-xs">{r.status}</td>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 text-left text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                  <th className="p-2">Exécution</th>
+                  <th className="p-2">Modèles</th>
+                  <th className="p-2">Consignes</th>
+                  <th className="p-2">Vocabulaire</th>
+                  <th className="p-2">Version du code</th>
+                  <th className="p-2">Configuration</th>
+                  <th className="p-2">État</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {runs.data.map((r) => (
+                  <tr key={r.id} className="border-b border-slate-100 align-top dark:border-slate-800">
+                    <td className="p-2 font-mono text-xs">{r.id}</td>
+                    <td className="p-2 text-xs text-slate-600 dark:text-slate-300">
+                      {r.models
+                        ? Object.entries(r.models)
+                            .map(([k, v]) => `${k}: ${String(v)}`)
+                            .join(" · ")
+                        : "—"}
+                    </td>
+                    <td className="p-2 text-xs">{r.prompts_version ?? "—"}</td>
+                    <td className="p-2 text-xs">{r.bible_version ?? "—"}</td>
+                    <td className="p-2 font-mono text-xs">{r.git_commit ?? "—"}</td>
+                    <td className="p-2 text-xs text-slate-500 dark:text-slate-400">
+                      {r.config ? JSON.stringify(r.config) : "—"}
+                    </td>
+                    <td className="p-2 text-xs">{r.status}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         ) : (
           <p className="text-sm text-slate-500 dark:text-slate-400">Aucun manifeste pour l'instant.</p>
         )}
       </div>
 
-      <div className="rounded bg-white dark:bg-slate-900 p-4 shadow">
-        <h2 className="mb-3 font-semibold">Appels LLM</h2>
+      <div className="rounded bg-white p-4 shadow dark:bg-slate-900">
+        <h2 className="mb-3 font-semibold">
+          Journal des appels au service de traduction
+          <HelpTip topic="prov.calls" />
+        </h2>
         <div className="mb-3 flex flex-wrap items-end gap-3">
           <label className="text-xs">
             Rôle
+            <HelpTip topic="term.llm" />
             <select className={`${INPUT} w-36`} value={role} onChange={(e) => { setRole(e.target.value); setOffset(0); }}>
               <option value="">tous</option>
               <option value="extractor">extractor</option>
@@ -96,7 +115,7 @@ export function ProvenancePage() {
             </select>
           </label>
           <label className="text-xs">
-            Statut
+            État
             <select className={`${INPUT} w-32`} value={status} onChange={(e) => { setStatus(e.target.value); setOffset(0); }}>
               <option value="">tous</option>
               <option value="ok">ok</option>
@@ -109,41 +128,43 @@ export function ProvenancePage() {
         </div>
         {calls.data && (
           <>
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-slate-500 dark:text-slate-400">
-                  <th className="p-2">#</th>
-                  <th className="p-2">Run</th>
-                  <th className="p-2">Rôle</th>
-                  <th className="p-2">Modèle</th>
-                  <th className="p-2">Prompts</th>
-                  <th className="p-2">Bible</th>
-                  <th className="p-2">Tokens</th>
-                  <th className="p-2">Coût</th>
-                  <th className="p-2">Latence</th>
-                  <th className="p-2">Statut</th>
-                  <th className="p-2">Clé</th>
-                  <th className="p-2"></th>
-                </tr>
-              </thead>
-              <tbody>
-                {calls.data.items.map((c) => (
-                  <CallRow
-                    key={c.id}
-                    call={c}
-                    open={openPayload === c.id}
-                    onToggle={() => setOpenPayload(openPayload === c.id ? null : c.id)}
-                  />
-                ))}
-                {calls.data.items.length === 0 && (
-                  <tr>
-                    <td colSpan={12} className="p-4 text-center text-slate-500 dark:text-slate-400">
-                      Aucun appel pour ces filtres.
-                    </td>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 text-left text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                    <th className="p-2">#</th>
+                    <th className="p-2">Exécution</th>
+                    <th className="p-2">Rôle</th>
+                    <th className="p-2">Modèle</th>
+                    <th className="p-2">Consignes</th>
+                    <th className="p-2">Vocabulaire</th>
+                    <th className="p-2">Mots traités</th>
+                    <th className="p-2">Coût</th>
+                    <th className="p-2">Durée</th>
+                    <th className="p-2">État</th>
+                    <th className="p-2">Clé</th>
+                    <th className="p-2"></th>
                   </tr>
-                )}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {calls.data.items.map((c) => (
+                    <CallRow
+                      key={c.id}
+                      call={c}
+                      open={openPayload === c.id}
+                      onToggle={() => setOpenPayload(openPayload === c.id ? null : c.id)}
+                    />
+                  ))}
+                  {calls.data.items.length === 0 && (
+                    <tr>
+                      <td colSpan={12} className="p-4 text-center text-slate-500 dark:text-slate-400">
+                        Aucun appel pour ces filtres.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
             <div className="mt-3 flex items-center gap-2 text-sm">
               <button
                 className={BTN}
@@ -202,26 +223,38 @@ function CallRow({
         <td className="p-2 text-xs">{call.cost_usd.toFixed(4)} $</td>
         <td className="p-2 text-xs">{call.latency_ms} ms</td>
         <td className="p-2 text-xs">{call.status}</td>
-        <td className="p-2 font-mono text-xs text-slate-500 dark:text-slate-400">{call.idempotency_key ?? "—"}</td>
+        <td
+          className="p-2 font-mono text-xs text-slate-500 dark:text-slate-400"
+          title="Clé d'idempotence : garantit qu'un même appel n'est jamais payé deux fois."
+        >
+          {call.idempotency_key ?? "—"}
+        </td>
         <td className="p-2">
           {call.payload_ref && (
             <button className={BTN} onClick={onToggle}>
-              {open ? "Masquer" : "Brouillon"}
+              {open ? "Masquer" : "Voir la réponse brute"}
+              <HelpTip topic="prov.payload" />
             </button>
           )}
         </td>
       </tr>
       {open && (
         <tr className="border-b border-slate-100 dark:border-slate-800">
-          <td colSpan={12} className="bg-slate-50 dark:bg-slate-800 p-3">
+          <td colSpan={12} className="bg-slate-50 p-3 dark:bg-slate-800">
             {payload.isLoading && <p className="text-xs text-slate-500 dark:text-slate-400">Chargement…</p>}
             {payload.isError && (
               <p className="text-xs text-red-700 dark:text-red-400">Brouillon indisponible (artefact absent).</p>
             )}
             {payload.data && (
-              <pre className="max-h-80 overflow-auto rounded bg-white dark:bg-slate-900 p-3 text-xs">
-                {JSON.stringify(payload.data, null, 2)}
-              </pre>
+              <>
+                <p className="mb-2 text-xs text-slate-500 dark:text-slate-400">
+                  Réponse brute du modèle, telle qu'elle a été reçue (avant traitement). Utile
+                  pour comprendre un échec ou vérifier qu'une traduction a bien été produite.
+                </p>
+                <pre className="max-h-80 overflow-auto rounded bg-white p-3 text-xs dark:bg-slate-900">
+                  {JSON.stringify(payload.data, null, 2)}
+                </pre>
+              </>
             )}
           </td>
         </tr>

@@ -268,6 +268,18 @@ Convention : `- [ ]` à faire · `- [x]` fait · `- [~]` en cours · `- [!]` blo
 - [x] Page d'erreur 404 de la SPA = `index.html` : toute URL GET/HEAD inconnue hors `/api/` rend le shell de l'app (statut 404 conservé) — deep links, refresh et liens périmés tombent sur le routeur client ; les 404 de l'API restent JSON — 19/10 (`factory/web/app.py` `SpaStaticFiles`, `tests/web/test_static.py`)
 - [ ] W6.5 (P3 volontaire) Édition de la conf depuis l'UI (budget, concurrence, batch, `models.yaml`) — hors périmètre retenu : `.env`/`models.yaml` restent la source de vérité
 
+### W7 — Ergonomie et aide contextuelle (utilisateur non technique)
+
+- [x] Socle d'aide front (`webui/src/help/`) : `content.ts` (≈ 90 sujets : langage courant + complément technique + étapes + avertissement + sujets liés ; ≈ 60 libellés d'interface), `index.tsx` (`HelpTip`, `HelpField`, `HelpNote`, `Term`, `ErrorNote`, `useConfirm`/`usePrompt`) — 21/10
+- [x] Bascule **« Mots simples »** (`SimpleModeProvider` + `useT()`) : reformulation des libellés (étapes, états, rôles, colonnes, boutons) et explication de ligne par étape — **aucune fonction retirée**, options avancées et données brutes toujours accessibles ; préférence en `localStorage`, aucun effet serveur — 21/10
+- [x] Écran **« Guide & aide »** (`/guide`) : démarrage rapide (six étapes), explication longue par écran, glossaire, questions fréquentes, recherche plein texte, lien profond `#topic-<id>` depuis chaque infobulle — 21/10
+- [x] Amorçage : carte « Bienvenue » dismissible sur le tableau de bord + colonne « Suite » (ce qu'il reste à faire, et pourquoi) par œuvre (`webui/src/pages/nextStep.ts`) — 21/10
+- [x] Annotation de **tous les écrans** (import, fiche œuvre, bible, relecture, audit, évaluation, export, provenance, système, comptes) : infobulle « ? » sur chaque champ/option/bouton/colonne, phrase d'explication sous chaque champ, ton guidé — 21/10
+- [x] Actions risquées : `window.confirm` / `window.prompt` remplacés par des dialogues qui listent les conséquences (archivage, purge, invalidation, relance d'étape, suppression de compte, réinitialisation de mot de passe, fermeture de session) — 21/10
+- [x] Build front vert (`tsc --noEmit` + `vite build`) ; aucune modification du contrat API ni du backend — 21/10
+
+> **Note** : l'aide est *additive* — aucune fonctionnalité n'est retirée ni masquée, y compris en mode guidé. Le contenu d'aide est une constante de compilation du front (invariant 1 : aucune clé de cache ou de routage calculée sur du texte libre côté serveur).
+
 > **Validation (18/10)** : 628 tests verts (34 tests ajoutés : ingest, familles de bible, évaluation, provenance, budget/système/sessions/archivage), mypy strict et ruff clean, build front vert.
 
 > **Validation (18/10)** : 588 tests verts (W1–W5 : 55 tests web + 7 orchestration + 526 M0–M6), mypy strict et ruff clean, build front vert, migrations 0001→0009 vérifiées sur PostgreSQL 16. Webui complète : authentification/rôles, pilotage du pipeline (pause/reprise/relance + SSE), éditeur de bible versionné avec assistant synonymes tracé, relecture bilingue (édition humaine, re-traduction ciblée), audit/invalidation, export avec téléchargements confinés.

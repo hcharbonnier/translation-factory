@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useParams } from "react-router-dom";
 import { api, type BenchResult, type Calibration, type Job, type WorkDetail } from "../api";
 import { useAuth } from "../auth";
+import { HelpField, HelpNote, HelpTip } from "../help";
 import { useWorkEvents } from "./DashboardPage";
 
 const INPUT = "mt-1 block w-full rounded border border-slate-300 dark:border-slate-700 px-2 py-1.5 text-sm";
@@ -76,14 +77,28 @@ export function EvaluationPage() {
         Banc d'essai (échantillon stratifié, sondes de contamination, extrapolation) et
         calibration du juge sur jeu annoté (accord humain/machine, seuil suggéré).
       </p>
-      {error && <p className="mb-3 rounded bg-red-50 dark:bg-red-950 px-3 py-2 text-sm text-red-700 dark:text-red-400">{error}</p>}
+      {error && <p className="mb-3 rounded bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-400">{error}</p>}
 
-      <div className="mb-6 rounded bg-white dark:bg-slate-900 p-4 shadow">
-        <h2 className="mb-3 font-semibold">Banc d'essai</h2>
+      <HelpNote topic="eval.bench" className="mb-4">
+        <p>
+          Cette page sert à mesurer avant de se lancer : le banc d'essai traduit un échantillon
+          et en déduit le coût et la durée de l'œuvre entière ; la calibration vérifie que le
+          correcteur automatique est d'accord avec un jugement humain.
+        </p>
+      </HelpNote>
+
+      <div className="mb-6 rounded bg-white p-4 shadow dark:bg-slate-900">
+        <h2 className="mb-3 font-semibold">
+          Banc d'essai
+          <HelpTip topic="stage.bench" />
+        </h2>
         {canEdit && (
           <div className="mb-3 flex flex-wrap items-end gap-3">
-            <label className="text-sm">
-              Chapitres testés
+            <HelpField
+              topic="eval.sample"
+              label="Chapitres testés"
+              hint="Combien de chapitres sont traduits pendant l'essai. Une dizaine donne déjà un ordre de grandeur ; plus c'est élevé, plus l'estimation est fiable (et plus l'essai coûte cher)."
+            >
               <input
                 type="number"
                 min={1}
@@ -92,9 +107,12 @@ export function EvaluationPage() {
                 value={sampleSize}
                 onChange={(e) => setSampleSize(Number(e.target.value))}
               />
-            </label>
-            <label className="text-sm">
-              Sondes
+            </HelpField>
+            <HelpField
+              topic="eval.probe"
+              label="Sondes de contamination"
+              hint="Test de « triche » : on vérifie si le modèle connaissait déjà l'œuvre (certains livres figurent dans ses données d'entraînement). Un test de plus = une mesure plus fiable."
+            >
               <input
                 type="number"
                 min={0}
@@ -103,14 +121,15 @@ export function EvaluationPage() {
                 value={probeSize}
                 onChange={(e) => setProbeSize(Number(e.target.value))}
               />
-            </label>
+            </HelpField>
             <label className="flex items-center gap-2 pb-2 text-sm">
               <input
                 type="checkbox"
                 checked={isWitness}
                 onChange={(e) => setIsWitness(e.target.checked)}
               />
-              Œuvre témoin peu diffusée
+              Œuvre peu diffusée (témoin)
+              <HelpTip topic="eval.witness" />
             </label>
             <button
               className={`${BTN_PRIMARY} mb-0.5`}
@@ -118,6 +137,7 @@ export function EvaluationPage() {
               onClick={() => startBench.mutate()}
             >
               {running ? "Banc en cours…" : "Lancer le banc"}
+              <HelpTip topic="stage.bench" />
             </button>
           </div>
         )}
@@ -127,37 +147,49 @@ export function EvaluationPage() {
         {result && (
           <div>
             <div className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
-              <div className="rounded bg-slate-50 dark:bg-slate-800 p-2">
+              <div className="rounded bg-slate-50 p-2 dark:bg-slate-800">
                 chapitres : {result.chapters_tested}/{result.total_chapters}
               </div>
-              <div className="rounded bg-slate-50 dark:bg-slate-800 p-2">segments : {result.segments_tested}</div>
-              <div className="rounded bg-emerald-50 dark:bg-emerald-950 p-2">acceptés : {result.accepted}</div>
-              <div className="rounded bg-amber-50 dark:bg-amber-950 p-2">flaggés : {result.flagged}</div>
-              <div className="rounded bg-slate-50 dark:bg-slate-800 p-2">réparations : {result.repairs}</div>
-              <div className="rounded bg-slate-50 dark:bg-slate-800 p-2">appels LLM : {result.llm_calls}</div>
-              <div className="rounded bg-slate-50 dark:bg-slate-800 p-2">
-                tokens : {result.input_tokens}/{result.output_tokens}
+              <div className="rounded bg-slate-50 p-2 dark:bg-slate-800">
+                paragraphes : {result.segments_tested}
               </div>
-              <div className="rounded bg-slate-50 dark:bg-slate-800 p-2">coût : {result.cost_usd.toFixed(4)} $</div>
+              <div className="rounded bg-emerald-50 p-2 dark:bg-emerald-950">
+                retenus : {result.accepted}
+              </div>
+              <div className="rounded bg-amber-50 p-2 dark:bg-amber-950">à revoir : {result.flagged}</div>
+              <div className="rounded bg-slate-50 p-2 dark:bg-slate-800">
+                réparations : {result.repairs}
+              </div>
+              <div className="rounded bg-slate-50 p-2 dark:bg-slate-800">
+                appels au modèle : {result.llm_calls}
+              </div>
+              <div className="rounded bg-slate-50 p-2 dark:bg-slate-800">
+                mots traités : {result.input_tokens}/{result.output_tokens}
+              </div>
+              <div className="rounded bg-slate-50 p-2 dark:bg-slate-800">
+                coût : {result.cost_usd.toFixed(4)} $
+              </div>
             </div>
             <p className="mt-3 text-sm">
-              Extrapolation ({result.total_chapters} chapitres) :{" "}
+              Extrapolation pour les {result.total_chapters} chapitres :{" "}
               <strong>{result.est_cost_usd.toFixed(2)} $</strong> ·{" "}
-              {Math.round(result.est_duration_s / 60)} min · {result.est_llm_calls} appels LLM.
+              {Math.round(result.est_duration_s / 60)} min · {result.est_llm_calls} appels au
+              modèle.
             </p>
             {result.contamination && (
-              <div className="mt-3 rounded border border-slate-200 dark:border-slate-800 p-3 text-sm">
+              <div className="mt-3 rounded border border-slate-200 p-3 text-sm dark:border-slate-800">
                 <h3 className="mb-1 font-medium">
-                  Contamination
+                  Contamination (le modèle connaissait-il déjà l'œuvre ?)
+                  <HelpTip topic="eval.contamination" />
                   {result.contamination.is_witness && (
-                    <span className="ml-2 rounded bg-amber-100 dark:bg-amber-900 px-1.5 py-0.5 text-xs text-amber-800 dark:text-amber-300">
+                    <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-800 dark:bg-amber-900 dark:text-amber-300">
                       témoin
                     </span>
                   )}
                 </h3>
                 <p>
-                  {result.contamination.segments_probed} sondes · chute substituée{" "}
-                  {result.contamination.substitution_drop.toFixed(2)} · reconstruction{" "}
+                  {result.contamination.segments_probed} sondes · chute de qualité{" "}
+                  {result.contamination.substitution_drop.toFixed(2)} · reconstitution{" "}
                   {(result.contamination.reconstruction_score * 100).toFixed(0)} %
                 </p>
                 {result.contamination.reconstructed_names.length > 0 && (
@@ -178,18 +210,28 @@ export function EvaluationPage() {
               </p>
             ))}
             {result.job_id !== null && (
-              <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">job #{result.job_id}</p>
+              <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">tâche #{result.job_id}</p>
             )}
           </div>
         )}
       </div>
 
-      <div className="rounded bg-white dark:bg-slate-900 p-4 shadow">
-        <h2 className="mb-3 font-semibold">Calibration du juge</h2>
+      <div className="rounded bg-white p-4 shadow dark:bg-slate-900">
+        <h2 className="mb-3 font-semibold">
+          Calibration du correcteur
+          <HelpTip topic="eval.calibration" />
+        </h2>
         <p className="mb-2 text-sm text-slate-500 dark:text-slate-400">
-          Jeu annoté JSONL (≥ 30 segments, une ligne par segment :{" "}
-          <code>segment_id, human, issues, confidence, checks</code>). Aucun appel LLM : la
-          règle opérationnelle est rejouée ; le recalibrage reste manuel.
+          On compare les verdicts du correcteur automatique à des jugements humains sur un même
+          échantillon, pour vérifier qu'ils sont d'accord. L'outil calcule le seuil de note à
+          partir duquel un paragraphe doit être signalé.
+        </p>
+        <p className="mb-2 text-xs text-slate-500 dark:text-slate-400">
+          Format attendu : un JSONL, c'est-à-dire un paragraphe par ligne, chaque ligne étant un
+          objet JSON avec les champs <code>segment_id</code>, <code>human</code> (verdict
+          humain), <code>issues</code>, <code>confidence</code> et <code>checks</code> (au moins
+          30 lignes). Aucun appel au modèle n'est fait : la règle existante est rejouée, et le
+          recalibrage reste une décision humaine.
         </p>
         {canEdit && (
           <>
@@ -211,14 +253,15 @@ export function EvaluationPage() {
         {calibration && (
           <div className="mt-3">
             <p className="text-sm">
-              Seuil suggéré : <strong>{calibration.suggested_threshold.toFixed(2)}</strong> (opérationnel :{" "}
-              {calibration.operational_threshold.toFixed(2)}) · exactitude{" "}
-              {calibration.agreement.accuracy.toFixed(3)} · kappa{" "}
+              Seuil de signalement suggéré : <strong>{calibration.suggested_threshold.toFixed(2)}</strong>{" "}
+              (seuil en usage : {calibration.operational_threshold.toFixed(2)}) · concordance{" "}
+              {calibration.agreement.accuracy.toFixed(3)} · accord (kappa){" "}
               {calibration.agreement.kappa === null
                 ? "indéfini"
                 : calibration.agreement.kappa.toFixed(3)}
+              <HelpTip topic="eval.kappa" />
             </p>
-            <pre className="mt-2 overflow-auto rounded bg-slate-50 dark:bg-slate-800 p-3 text-xs">
+            <pre className="mt-2 overflow-auto rounded bg-slate-50 p-3 text-xs dark:bg-slate-800">
               {calibration.report}
             </pre>
           </div>

@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import App from "./App";
 import { AuthProvider } from "./auth";
+import { ConfirmProvider, PromptProvider, SimpleModeProvider } from "./help";
 import "./styles.css";
 
 const queryClient = new QueryClient();
@@ -12,9 +13,15 @@ createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
-        <AuthProvider>
-          <App />
-        </AuthProvider>
+        <SimpleModeProvider>
+          <ConfirmProvider>
+            <PromptProvider>
+              <AuthProvider>
+                <App />
+              </AuthProvider>
+            </PromptProvider>
+          </ConfirmProvider>
+        </SimpleModeProvider>
       </BrowserRouter>
     </QueryClientProvider>
   </StrictMode>,

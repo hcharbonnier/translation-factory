@@ -1,7 +1,9 @@
 import { useState, type FormEvent, type ReactNode } from "react";
-import { NavLink, useNavigate } from "react-router-dom";
+import { NavLink, Link, useNavigate } from "react-router-dom";
 import { api, type User } from "../api";
 import { useAuth } from "../auth";
+import { HelpTip, useT } from "../help";
+import { SimpleModeToggle } from "./SimpleModeToggle";
 import { ThemeToggle } from "./ThemeToggle";
 
 const NAV_LINK =
@@ -62,33 +64,40 @@ function PasswordChangeForm() {
 export function AppShell({ children }: { children: ReactNode }) {
   const { user, logout, hasRole } = useAuth();
   const navigate = useNavigate();
+  const t = useT();
 
   return (
     <div className="min-h-screen bg-slate-100 dark:bg-slate-950">
-      <header className="flex items-center gap-4 bg-white dark:bg-slate-900 px-6 py-3 shadow">
-        <span className="text-lg font-semibold">translation-factory</span>
-        <nav className="flex gap-2">
+      <header className="flex flex-wrap items-center gap-4 bg-white dark:bg-slate-900 px-6 py-3 shadow">
+        <Link to="/" className="text-lg font-semibold">
+          translation-factory
+        </Link>
+        <nav className="flex flex-wrap gap-2">
           <NavLink to="/" className={NAV_LINK} end>
-            Tableau de bord
+            {t("nav.dashboard")}
           </NavLink>
           {hasRole("editor") && (
             <NavLink to="/import" className={NAV_LINK}>
-              Importer
+              {t("nav.import")}
             </NavLink>
           )}
+          <NavLink to="/guide" className={NAV_LINK}>
+            {t("nav.guide")}
+          </NavLink>
           <NavLink to="/system" className={NAV_LINK}>
-            Système
+            {t("nav.system")}
           </NavLink>
           {hasRole("admin") && (
             <NavLink to="/users" className={NAV_LINK}>
-              Comptes
+              {t("nav.users")}
             </NavLink>
           )}
         </nav>
-        <div className="ml-auto flex items-center gap-3">
+        <div className="ml-auto flex flex-wrap items-center gap-3">
           <span className="text-sm text-slate-600 dark:text-slate-300">
             {user?.username} · {user?.role}
           </span>
+          <SimpleModeToggle />
           <ThemeToggle />
           <button
             className="rounded border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-sm hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -109,6 +118,15 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       )}
       <main className="mx-auto max-w-6xl p-6">{children}</main>
+      <footer className="mx-auto max-w-6xl px-6 pb-8 text-xs text-slate-400 dark:text-slate-500">
+        <span className="inline-flex items-center gap-1">
+          Besoin d'explication ?
+          <HelpTip topic="app" />
+          <Link to="/guide" className="text-blue-700 hover:underline dark:text-blue-400">
+            Ouvrir le guide
+          </Link>
+        </span>
+      </footer>
     </div>
   );
 }

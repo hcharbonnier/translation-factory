@@ -8,22 +8,24 @@ import {
   type FactInfo,
   type RelationInfo,
 } from "../api";
+import { HelpField, HelpNote, HelpTip } from "../help";
 
-export const INPUT = "mt-1 block w-full rounded border border-slate-300 dark:border-slate-700 px-2 py-1.5 text-sm";
+export const INPUT = "mt-1 block w-full rounded border border-slate-300 px-2 py-1.5 text-sm dark:border-slate-700";
 export const BTN =
-  "rounded border border-slate-300 dark:border-slate-700 px-2 py-1 text-xs hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40";
+  "rounded border border-slate-300 px-2 py-1 text-xs hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800 disabled:opacity-40";
 export const BTN_PRIMARY =
-  "rounded bg-slate-900 dark:bg-slate-100 px-2 py-1 text-xs text-white dark:text-slate-900 hover:bg-slate-700 dark:hover:bg-white disabled:opacity-40";
+  "rounded bg-slate-900 px-2 py-1 text-xs text-white hover:bg-slate-700 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white disabled:opacity-40";
 
 function ImpactNote({ edit }: { edit: BibleEdit | null }) {
   if (!edit?.impact) {
     return null;
   }
   return (
-    <p className="mt-2 rounded bg-amber-50 dark:bg-amber-950 px-2 py-1 text-xs text-amber-900 dark:text-amber-200">
+    <HelpNote tone="warning" topic="bible.invalidate" className="mt-2">
       v{edit.row.version} enregistrée · {edit.impact.segment_count} segment(s) invalide(s) sur{" "}
-      {edit.impact.chapter_count} chapitre(s)
-    </p>
+      {edit.impact.chapter_count} chapitre(s) — ils seront repris au prochain lancement de la
+      traduction.
+    </HelpNote>
   );
 }
 
@@ -100,7 +102,14 @@ export function AliasPanel({
 
   return (
     <div>
-      <h3 className="mb-1 text-sm font-semibold">Alias (versionnés, append-only)</h3>
+      <h3 className="mb-1 text-sm font-semibold">
+        Alias (les autres graphies du nom)
+        <HelpTip topic="bible.alias" />
+      </h3>
+      <p className="mb-2 text-xs text-slate-500 dark:text-slate-400">
+        Les variantes trouvées dans le texte pour le même personnage ou lieu. L'application s'en
+        sert pour le reconnaître partout, même si le texte l'écrit autrement.
+      </p>
       {error && <p className="mb-2 rounded bg-red-50 dark:bg-red-950 px-2 py-1 text-xs text-red-700 dark:text-red-400">{error}</p>}
       <table className="w-full text-xs">
         <thead>
@@ -180,30 +189,39 @@ export function AliasPanel({
       </table>
       {canEdit && (
         <div className="mt-2 flex flex-wrap items-end gap-2">
-          <label className="text-xs">
-            Nouvelle forme
+          <HelpField
+            topic="bible.alias"
+            label="Nouvelle forme"
+            hint="Une graphie supplémentaire du même nom."
+          >
             <input
               className={`${INPUT} w-32`}
               value={form.alias_form}
               onChange={(e) => setForm({ ...form, alias_form: e.target.value })}
             />
-          </label>
-          <label className="text-xs">
-            De
+          </HelpField>
+          <HelpField
+            topic="bible.bounds"
+            label="De"
+            hint="Premier chapitre où cette graphie apparaît (vide = dès le début)."
+          >
             <input
               className={`${INPUT} w-20`}
               value={form.from_chapter}
               onChange={(e) => setForm({ ...form, from_chapter: e.target.value })}
             />
-          </label>
-          <label className="text-xs">
-            À
+          </HelpField>
+          <HelpField
+            topic="bible.bounds"
+            label="À"
+            hint="Dernier chapitre où cette graphie apparaît (vide = jusqu'à la fin)."
+          >
             <input
               className={`${INPUT} w-20`}
               value={form.to_chapter}
               onChange={(e) => setForm({ ...form, to_chapter: e.target.value })}
             />
-          </label>
+          </HelpField>
           <button
             className={BTN_PRIMARY}
             disabled={!form.alias_form.trim() || add.isPending}
@@ -281,7 +299,14 @@ export function FactPanel({
 
   return (
     <div>
-      <h3 className="mb-1 text-sm font-semibold">Faits personnages (à date, versionnés)</h3>
+      <h3 className="mb-1 text-sm font-semibold">
+        Faits sur le personnage
+        <HelpTip topic="bible.facts" />
+      </h3>
+      <p className="mb-2 text-xs text-slate-500 dark:text-slate-400">
+        Ce que le lecteur ne sait qu'à partir d'un certain chapitre. L'application ne montre au
+        traducteur que les faits déjà révélés dans le texte.
+      </p>
       {error && <p className="mb-2 rounded bg-red-50 dark:bg-red-950 px-2 py-1 text-xs text-red-700 dark:text-red-400">{error}</p>}
       <ul className="space-y-1 text-xs">
         {facts.map((f) => (
@@ -351,14 +376,17 @@ export function FactPanel({
             onChange={(e) => setForm({ ...form, fact: e.target.value })}
           />
           <div className="flex items-end gap-2">
-            <label className="text-xs">
-              Chapitre
+            <HelpField
+              topic="bible.facts"
+              label="Chapitre"
+              hint="Le chapitre où le lecteur découvre ce fait."
+            >
               <input
                 className={`${INPUT} w-20`}
                 value={form.revealed_at_chapter}
                 onChange={(e) => setForm({ ...form, revealed_at_chapter: e.target.value })}
               />
-            </label>
+            </HelpField>
             <button
               className={BTN_PRIMARY}
               disabled={!form.fact.trim() || add.isPending}
@@ -431,8 +459,11 @@ export function AddressMatrixPanel({
   return (
     <div>
       <p className="mb-2 text-sm text-slate-500 dark:text-slate-400">
-        Tu/vous par couple, borné par plage de chapitres. Une édition ajoute une nouvelle version
-        qui prévaut sur la plage chevauchante.
+        Pour chaque couple de personnages, la façon dont ils s'adressent la parole : « tu » ou
+        « vous ». On peut fixer des règles différentes selon les chapitres (par exemple avant et
+        après une dispute). Une édition ajoute une nouvelle version qui prévaut sur la plage
+        chevauchante.
+        <HelpTip topic="bible.address" />
       </p>
       {error && <p className="mb-2 rounded bg-red-50 dark:bg-red-950 px-2 py-1 text-xs text-red-700 dark:text-red-400">{error}</p>}
       <table className="w-full text-sm">
@@ -523,6 +554,7 @@ export function AddressMatrixPanel({
           </label>
           <label className="text-xs">
             Forme
+            <HelpTip topic="bible.address" />
             <select
               className={INPUT}
               value={form.form}
@@ -627,8 +659,10 @@ export function RelationsPanel({
   return (
     <div>
       <p className="mb-2 text-sm text-slate-500 dark:text-slate-400">
-        Relations entre entités, versionnées par libellé. Un libellé nouveau coexiste avec les
-        précédents (évolution datée) ; l'édition révise les preuves.
+        Les liens entre entités (« père de », « antagoniste de », « membre de »), avec les
+        passages du texte qui les prouvent. Un nouveau libellé coexiste avec les précédents
+        (évolution datée) ; l'édition révise les preuves.
+        <HelpTip topic="bible.relations" />
       </p>
       {error && <p className="mb-2 rounded bg-red-50 dark:bg-red-950 px-2 py-1 text-xs text-red-700 dark:text-red-400">{error}</p>}
       <ul className="space-y-2 text-sm">
@@ -680,6 +714,10 @@ export function RelationsPanel({
                   value={editing.evidence}
                   onChange={(e) => setEditing({ ...editing, evidence: e.target.value })}
                 />
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Une preuve par ligne, au format « numéro du chapitre | citation du texte ». Ces
+                  citations justifient la relation.
+                </p>
                 <label className="text-xs">
                   Dès le chapitre{" "}
                   <input
@@ -810,7 +848,10 @@ export function StylePanel({
   return (
     <div>
       <p className="mb-2 text-sm text-slate-500 dark:text-slate-400">
-        Contenu du guide de style (JSON), versionné par œuvre — v{styleVersion ?? 0}.
+        Les consignes de rédaction de la traduction : ton, registre, temps verbaux, traitement
+        des dialogues, de la poésie, des mots difficiles. Elles sont transmises au traducteur et
+        servent au correcteur pour noter le style. Version {styleVersion ?? 0}.
+        <HelpTip topic="bible.style" />
       </p>
       {error && <p className="mb-2 rounded bg-red-50 dark:bg-red-950 px-2 py-1 text-xs text-red-700 dark:text-red-400">{error}</p>}
       <textarea
@@ -826,6 +867,7 @@ export function StylePanel({
           onClick={() => save.mutate()}
         >
           Enregistrer (nouvelle version)
+          <HelpTip topic="bible.history" />
         </button>
       )}
       <ImpactNote edit={edit} />

@@ -14,6 +14,8 @@ import { ReviewPage } from "./pages/ReviewPage";
 import { SystemPage } from "./pages/SystemPage";
 import { UsersPage } from "./pages/UsersPage";
 import { WorkPage } from "./pages/WorkPage";
+import { GuidePage } from "./pages/GuidePage";
+import { HelpNote } from "./help";
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
@@ -30,7 +32,18 @@ function RequireAuth({ children }: { children: ReactNode }) {
 function RequireRole({ role, children }: { role: "admin" | "editor"; children: ReactNode }) {
   const { hasRole } = useAuth();
   if (!hasRole(role)) {
-    return <p className="p-8 text-red-700 dark:text-red-400">Droit insuffisant.</p>;
+    return (
+      <div className="p-8">
+        <HelpNote tone="warning" title="Droit insuffisant">
+          <p>
+            Cette page est réservée aux{" "}
+            {role === "admin" ? "administrateurs" : "éditeurs"}. Votre compte n'a pas le droit
+            nécessaire — demandez à un administrateur de vous le donner, ou consultez les
+            informations de la page d'accueil.
+          </p>
+        </HelpNote>
+      </div>
+    );
   }
   return <>{children}</>;
 }
@@ -62,6 +75,14 @@ export default function App() {
         element={
           <RequireAuth>
             <SystemPage />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/guide"
+        element={
+          <RequireAuth>
+            <GuidePage />
           </RequireAuth>
         }
       />

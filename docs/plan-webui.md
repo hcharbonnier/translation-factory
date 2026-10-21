@@ -100,6 +100,9 @@ Adaptations minimales sans casser l'existant :
 
 ## 4. Écrans
 
+0. **Guide & aide** (`/guide`) — aide contextuelle : parcours « premiers pas », explication de
+   chaque étape, glossaire des mots techniques, questions fréquentes. Recherche plein texte et
+   lien profond (`#topic-<id>`) depuis les infobulles (voir §8, W7).
 1. **Connexion** — formulaire login, gestion du changement de mot de passe.
 2. **Tableau de bord** — œuvres, état d'avancement par étape, coût cumulé (`llm_calls`), budget consommé, jobs en cours/pausés/en échec.
 3. **Fiche œuvre / pipeline** — timeline des étapes avec actions : lancer, **mettre en pause**, **reprendre**, arrêter, **relancer une étape déjà faite** (avec avertissement des conséquences d'invalidation). Progression en direct (SSE) par arc/chapitre.
@@ -218,6 +221,43 @@ Sémantique pause/arrêt/reprise/relance :
 - Revue sécurité applicative (en-têtes, tailles, sessions, journal d'audit), seeds et migration de rôles.
 - Mise à jour `AGENTS.md` (ligne UI du tableau de stack), `docs/CHECKLIST.md` (nouveau jalon **M7 — Web UI**), `docker-compose.yml` (service `web`), exemple de config reverse proxy (Caddy/nginx) en annexe.
 - Tests end-to-end légers (parcours login → pause → retouche bible → reprise).
+
+### W7 — Ergonomie et aide contextuelle (utilisateur non technique)
+
+Objectif : rendre la webui utilisable **sans culture technique**, **sans retirer aucune
+fonctionnalité**. L'aide est *additive* : rien n'est masqué, les options avancées et les
+détails techniques restent accessibles en permanence.
+
+Livrable front (aucun changement de contrat API) :
+
+- **Socle d'aide** (`webui/src/help/`) :
+  - `content.ts` — source unique de vérité : ~90 sujets (langage courant + complément technique
+    + étapes + avertissement + sujets liés) et ~60 libellés d'interface ;
+  - `index.tsx` — composants : `HelpTip` (bouton « ? » au survol/au clic, panneau flottant
+    positionné en `fixed`, navigation clavier, `Échap` pour fermer), `HelpField` (libellé +
+    infobulle + phrase d'explication), `HelpNote` (encadré d'explication), `Term` (mot technique
+    cliquable), `ErrorNote` (erreur + conseil d'action), `useConfirm` / `usePrompt` (dialogues
+    explicatifs qui remplacent `window.confirm` / `window.prompt`) ;
+  - `SimpleModeProvider` + `useT()` — bascule **« Mots simples »** : elle ne change que la
+    formulation des libellés (étapes, états, rôles, colonnes, boutons) et l'affichage des
+    explications de ligne ; les options avancées, les identifiants, les données brutes et les
+    journalisations restent accessibles dans les deux modes. Préférence mémorisée en
+    `localStorage` (aucun effet serveur).
+- **Écran « Guide & aide »** (`/guide`) : démarrage rapide (les six étapes), explication longue
+  de chaque étape et de chaque écran, glossaire, questions fréquentes, recherche plein texte,
+  lien profond depuis chaque infobulle (`/guide#topic-<id>`).
+- **Amorçage** : carte « Bienvenue » (dismissible, `localStorage`) sur le tableau de bord et
+  colonne « Suite » qui indique, pour chaque œuvre, **ce qu'il reste à faire** et pourquoi
+  (`webui/src/pages/nextStep.ts`).
+- **Annotations de tous les écrans** : chaque champ, option, bouton, colonne et message
+  d'erreur porte une explication contextuelle ; les conséquences d'une action risquée
+  (archivage, purge, invalidation, relance d'étape, suppression de compte) sont détaillées
+  *avant* confirmation, avec la liste des effets.
+
+Contraintes tenues : le contenu d'aide est une constante de compilation du front (invariant 1 :
+aucune clé de cache ou de routage calculée sur du texte libre côté serveur) ; aucune action
+existante n'est retirée ni désactivée ; le pipeline reste exécutable sans personne dans la
+boucle (invariant 5).
 
 ## 9. Points d'attention
 
