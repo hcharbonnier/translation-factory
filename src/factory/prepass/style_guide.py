@@ -49,13 +49,69 @@ def _register_distribution(extractions: dict[int, ChapterExtraction]) -> dict[st
     return dict(counter.most_common())
 
 
+#: Version du format d'entrée du rédacteur du guide de style (clés d'idempotence).
+#:
+#: Comme `MAP_INPUT_VERSION` : le prompt et son échantillon sont construits en
+#: code, sans fichier versionné — sans cette version, changer l'échantillonnage
+#: ne changerait pas les clés et le cache servirait un guide produit par un autre
+#: format d'entrée (invariant 6).
+#:
+#: - `1` = 3 extraits, les 3 premiers chapitres (biais de début d'œuvre) ;
+#: - `2` = échantillon stratifié par registre dominant, réparti sur l'œuvre (R15).
+STYLE_INPUT_VERSION = 2
+
+#: Nombre maximal d'extraits (résumés de chapitre) fournis au rédacteur du guide.
+#: R15 : 3 extraits (les 3 premiers chapitres) ne couvrent ni la distribution des
+#: registres ni la longueur de l'œuvre — le guide était rédigé sur un échantillon
+#: biaisé.
+STYLE_SAMPLE_LIMIT = 12
+
+
+def _spread(values: list[int], take: int) -> list[int]:
+    """`take` valeurs réparties régulièrement sur `values` (début et fin inclus)."""
+    if take >= len(values):
+        return list(values)
+    if take <= 1:
+        return [values[0]] if values else []
+    step = (len(values) - 1) / (take - 1)
+    return [values[round(i * step)] for i in range(take)]
+
+
+def sample_chapters(
+    extractions: dict[int, ChapterExtraction], limit: int = STYLE_SAMPLE_LIMIT
+) -> list[int]:
+    """Échantillon de chapitres pour le guide de style (R15) : stratifié, réparti, déterministe.
+
+    Stratifié par registre dominant (le guide doit couvrir tous les registres de
+    l'œuvre), réparti dans chaque strate (début, milieu, fin — pas seulement les
+    premiers chapitres), complété au besoin par une répartition régulière sur
+    l'ensemble. Toujours trié croissant, jamais plus de `limit` chapitres.
+    """
+    by_register: dict[str, list[int]] = {}
+    for idx in sorted(extractions):
+        by_register.setdefault(extractions[idx].register_info.dominant, []).append(idx)
+    registers = sorted(by_register, key=lambda r: (-len(by_register[r]), r))
+    if not registers or limit <= 0:
+        return []
+    picked: set[int] = set()
+    per_register = max(1, limit // len(registers))
+    for register in registers:
+        for idx in _spread(by_register[register], per_register):
+            if len(picked) < limit:
+                picked.add(idx)
+    if len(picked) < limit:
+        remaining = [idx for idx in sorted(extractions) if idx not in picked]
+        picked.update(_spread(remaining, limit - len(picked)))
+    return sorted(picked)
+
+
 def build_style_messages(
     work: Work, extractions: dict[int, ChapterExtraction]
 ) -> list[dict[str, str]]:
     dist = _register_distribution(extractions)
     samples = [
         f"Chapitre {idx} (registre {extractions[idx].register_info.dominant}) : {extractions[idx].summary}"
-        for idx in sorted(extractions)[:3]
+        for idx in sample_chapters(extractions)
     ]
     user = (
         f"Œuvre : {work.title}\n"
@@ -87,14 +143,16 @@ async def build_style_guide(
     troncature (la trace peut boucler : w009, 21/10). C'est un *appel
     différent*, il porte donc sa propre clé d'idempotence (invariant 6).
     """
-    key = idempotency_key("style", work.id, prompt_version, model)
+    key = idempotency_key("style", work.id, f"in{STYLE_INPUT_VERSION}", prompt_version, model)
     messages = build_style_messages(work, extractions)
     replays = (
         [
             CallPlan(
                 role="analyst",
                 messages=messages,
-                key=idempotency_key("style", work.id, prompt_version, model_plain),
+                key=idempotency_key(
+                    "style", work.id, f"in{STYLE_INPUT_VERSION}", prompt_version, model_plain
+                ),
                 thinking=False,
             )
         ]

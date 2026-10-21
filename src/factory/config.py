@@ -93,7 +93,11 @@ class Settings(BaseSettings):
 
     @property
     def prompts_version(self) -> str:
-        return "v3"
+        # Version figée des prompts (`prompts/{version}/`). Changer de version
+        # change les clés d'idempotence : les résultats des anciennes versions ne
+        # sont pas réutilisés (invariant 6) — c'est la voie normale pour éditer
+        # un prompt (jamais une édition silencieuse de la version courante).
+        return "v4"
 
 
 @lru_cache

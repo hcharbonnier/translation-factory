@@ -210,7 +210,7 @@ async def test_translate_locale_writes_bundle_and_logs_calls(harness: LocalesHar
             calls = list((await session.execute(select(LlmCall))).scalars())
         assert calls, "aucun appel LLM journalisé"
         assert {call.role for call in calls} == {"translator"}
-        assert {call.prompt_version for call in calls} == {"v3"}
+        assert {call.prompt_version for call in calls} == {"v4"}
         assert all(call.status == "ok" for call in calls)
 
         # Journal d'audit.

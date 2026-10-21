@@ -1,6 +1,9 @@
 # Rapport — schémas JSON et contexte des requêtes LLM
 
-**Date** : 21/10/2026 · **Statut** : **analyse rendue + correctifs implémentés** (§11)
+**Date** : 21/10/2026 · **Statut** : **analyse rendue + correctifs implémentés**
+(§11) + **vérification en profondeur au code et au backend** (§12 : état point
+par point F1–F15 / R0–R15, verdicts, nouveaux constats N1–N4) + **points
+restants implémentés** (§12.4 : R7, R11, R12, R13, R15 — prompts `v4`).
 **Périmètre** : `src/factory/llm/` (passerelle, schémas stricts), `src/factory/context/`
 (assemblage), `src/factory/models/` (modèles de sortie), tous les sites d'appel LLM
 (`prepass`, `translation`, `qa`, `audit`, `evaluation`, `web`).
@@ -15,6 +18,12 @@ correctif (§3.3, §11).
 ---
 
 ## 0. Verdict
+
+> **Lecture** : les §0–§7 datent du **premier audit** (état mesuré *avant*
+> correctifs) ; les mesures restent valides, mais plusieurs constats
+> opérationnels (plafonds de sortie, transport, modèles du backend) ont depuis
+> été levés. L'**état courant** est en §11–§12 ; les verdicts « à corriger /
+> assumé / sans objet » sont en §12.2–§12.5.
 
 **Sur la complexity du schéma *envoyé au modèle* : l'hypothèse ne tient pas, et
 elle est mesurée. Sur la complexité du JSON que le modèle doit *générer* : le
@@ -603,24 +612,38 @@ qui le porte** (F13) et l'absence de plafond (F12, F14).
 
 ---
 
-## 7. Constat opérationnel : `models.yaml` ne décrit pas le backend actuel
+## 7. Constat opérationnel : `models.yaml` vs backend — **résolu** (re-vérifié le 21/10)
 
-Vérification directe sur `http://192.168.0.131:8080/v1` (21/10) :
+**Au premier audit** : le modèle écrivain de `models.yaml` (Nemotron 30B) ne se
+chargeait pas sur le backend —
 
 ```
 POST /chat/completions  model=NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL
 → HTTP 500 : "allocating 23959.68 MiB on device 0: cudaMalloc failed: out of memory"
 ```
 
-Le modèle **écrivain de `models.yaml` (v4) ne se charge pas** sur le backend
-actuel — il demande 23,4 Go de VRAM. Les rôles `analyst`, `translator`,
-`reviewer` et `council` sont donc **inutilisables en l'état**. Les 275 appels
-journalisés ont tous été servis par `gemma-4-26b-a4b-it`,
-`unsloth/qwen3.8-27b` et `lfm2.5-8b-a1b` — c'est-à-dire des modèles qui ne sont
-plus dans `models.yaml`. La configuration effective et la configuration déclarée
-divergent.
+— et les 275 appels journalisés avaient été servis par `gemma-4-26b-a4b-it`,
+`unsloth/qwen3.8-27b` et `lfm2.5-8b-a1b` : configuration effective et
+configuration déclarée divergaient.
 
-Corollaire mesuré : le chat template Qwen3 **refuse `reasoning_effort: "mid"`**
+**Re-vérification (21/10, soir — §12.1)** : `GET /v1/models` sert désormais
+`NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL` **et** les modèles des rôles
+(`gemma-4-26b-a4b-it`, `lfm2.5-8b-a1b`, `unsloth/qwen3.8-27b`…). Sonde de
+complétion réelle : **640 ms**, `finish_reason=stop`, réponse présente. Le
+constat OOM est **tombé** (équipement) : **R4 est clos**, les rôles `analyst`,
+`translator`, `reviewer` et `council` sont servis.
+
+**Nuance mesurée (N1, §12.3)** : Nemotron est un modèle de raisonnement — sous
+`response_format: json_schema`, il place le JSON dans `reasoning` et laisse
+`content` vide (vérifié sur un schéma `TranslationOutput`). L'état actuel le
+couvre : `llm/adapter.py:message_candidates` tente `tool_calls` → `content` →
+`reasoning` (§11.5). Avec un `max_tokens` trop bas, tout le budget part en
+`reasoning` → `finish_reason=length` → sortie structurée tronquée **refusée**
+puis rejouée (§11.2) — comportement correct, mais les plafonds des rôles
+Nemotron (§11.4) doivent rester au-dessus de la trace de raisonnement mesurée.
+
+Corollaire mesuré, toujours valable : le chat template Qwen3 **refuse
+`reasoning_effort: "mid"`**
 (`Supported types are xhigh (default), medium, and low`). La passerelle
 mappe correctement `mid → medium` (`llm/gateway.py:86`), mais tout appelant
 qui contourne `LlmGateway` (bancs d'essai, webui) doit respecter ce mapping.
@@ -629,8 +652,12 @@ qui contourne `LlmGateway` (bancs d'essai, webui) doit respecter ce mapping.
 
 ## 8. Recommandations
 
-> **État au 21/10** : **R0** (transport), **R2** (lotissement du juge), **R5** (plafonds de sortie) et **R10** (garde-fou anti-boucle) sont **implémentés** et vérifiés sur le backend réel — voir §11.
-> Les autres restent ouverts (§11.8).
+> **État au 21/10 (vérifié au code et au backend — §12, puis implémenté)** :
+> **R0–R3, R5, R6, R9, R10** implémentés et vérifiés (§11) ; **R4** clos (§7) ;
+> **R7, R11, R12, R13, R15** implémentés en seconde passe (§12.4 : prompts `v4`
+> avec fragment de contraintes partagé, `CONTEXT_RENDER_VERSION`,
+> `STYLE_INPUT_VERSION`, préfixe-scène). **R8** (F5) volontairement non corrigé
+> (assumé, §11.8) ; **R14** couvert par R12. Détails : §12.2–§12.6.
 
 
 
@@ -697,7 +724,7 @@ Protocole proposé (identique à celui du §3, reproductible) :
 
 | Mesure | Indicateur | Cible |
 |---|---|---|
-| **Taux de plantage du juge** | `llm_calls` en `status="error"` sur le rôle `judge` | **0** ; aujourd'hui : 100 % (HTTP 500) |
+| **Taux de plantage du juge** | `llm_calls` en `status="error"` sur le rôle `judge` | **0** ; avant correctif : 100 % (HTTP 500) — **atteint** (§11.6) |
 | Latence par chapitre (bout en bout) | s/chapitre | ÷ 2 après R0+R2+R3 |
 | Tokens de sortie par rôle | `llm_calls.output_tokens` | conseil < 20 % du total |
 | Couverture du canal risques | `segment_risks` non vide après R1 | > 0 ; `is_hard_window` vrai sur ≥ 5 % des fenêtres |
@@ -822,6 +849,8 @@ nécessaire sur ce backend).
 ### 11.7 Tests
 
 848 tests passent (821 avant, 27 ajoutés) ; `ruff` et `mypy --strict` propres.
+**Re-vérifié le 21/10** : suite complète verte jusqu'à **919 tests** après la
+seconde passe de correctifs — chiffre courant en §12.6.
 
 | Fichier | Couverture |
 |---|---|
@@ -854,10 +883,163 @@ réel** :
   sur ~110 tokens. Conditionner le noyau à la fenêtre rendrait le préfixe
   dépendant de la fenêtre, au prix de la propriété de préfixe stable — pour un
   gain négligeable.
-- **§7** — `models.yaml` décrit un modèle écrivain (Nemotron 30B) qui ne se
-  charge pas sur le backend actuel (OOM) : c'est un choix d'équipement, pas un
-  défaut de code ; les rôles sans modèle chargeable (`analyst`, `translator`,
-  `reviewer`, `council`) restent à aligner sur ce que le backend sert.
+- **§7** — au moment de ce passage, le modèle écrivain (Nemotron 30B) ne se
+  chargeait pas sur le backend (OOM) : choix d'équipement, pas défaut de code.
+  **Depuis résolu** — voir la re-vérification en §7 et §12.2.
+
+L'état complet (F1–F15, R0–R15) et les verdicts « à corriger / assumé /
+sans objet » sont en **§12**.
+
+## 12. Vérification en profondeur : état au code et au backend (21/10, second audit)
+
+Chaque défaut F1–F15 et chaque recommandation R0–R15 a été revérifié **au code
+source** (sites d'appel, prompts, `models.yaml`, clés d'idempotence) et, pour le
+§7, **au backend réel** (sondes `GET /v1/models` et complétions), puis la suite
+de tests a été rejouée. Ce qui suit remplace les mentions « reste ouvert »
+antérieures.
+
+### 12.1 Méthode
+
+1. **Relecture code** de chaque site cité au §4 (`prepass`, `translation`,
+   `qa`, `context`, `llm`, prompts) : présence réelle du correctif, pas
+   seulement sa mention.
+2. **Sondes backend réelles** (clé lue dans `.env`, jamais journalisée) :
+   `GET /v1/models` ; complétion Nemotron simple ; complétion Nemotron avec
+   `response_format: json_schema` (localisation du JSON : `content` vs
+   `reasoning`) ; inspection de `usage` (F8).
+3. **Suite de tests complète** + `ruff` + `mypy --strict`.
+
+### 12.2 État point par point
+
+| Point | État vérifié (21/10) | Preuve | Verdict |
+|---|---|---|---|
+| **F1** canal risques mort | **corrigé** | `prepass/map.py:_chapter_text` préfixe `[segment_id]` ; `MAP_INPUT_VERSION = 2` dans la clé ; `reduce.strip_segment_id_prefix` | acquis |
+| **F2** contraintes absentes de la réparation | **corrigé (v4)** | `prompts/v4/translate-constraints.md` : fragment de contraintes partagé, inclus par `translate.md` **et** `repair.md` (`expand_constraints`, `translator.py`) — les deux prompts ne peuvent plus dériver | acquis |
+| **F3** juge sans guide de style | **corrigé** | `qa/judge.build_judge_messages` : `context.style_guide` + résumé d'œuvre | acquis |
+| **F4** alias absents de l'analyse de scène | **corrigé** | `assembler._block_entities` : `— alias : …` | acquis |
+| **F5** noyau de bible top-50 global | **non corrigé, volontaire** | `CORE_DECISION_LIMIT = 50` inchangé | **assumé — ne pas corriger** |
+| **F6** conseil un désaccord par appel | **corrigé** | `prepass/review.COUNCIL_CHUNK = 15`, `CouncilBatchDecision`, `council.thinking: false` | acquis |
+| **F7** résumé d'arc hors `context_hash` | **corrigé** | `_context_hash` : `arc_summary` (ref, version) **+** `work_summary` (ref, version) | acquis |
+| **F8** préfixe re-payé sans cache | **toujours d'actualité** | re-mesuré : `usage` = `{prompt_tokens, completion_tokens, total_tokens}`, sans `prompt_tokens_details` | **contrainte backend — ne pas « corriger »** |
+| **F9** guide de style en repr Python | **corrigé** | `assembler._block_style_guide` : sections par champ, `register_by_scene` en lignes (`_style_field_lines`) — plus de repr de dict ; `CONTEXT_RENDER_VERSION = 2` dans l'empreinte (N3) | acquis |
+| **F10** l'analyse de scène reçoit le guide de style | **corrigé** | `AssembledContext.scene_prefix` (résumé d'œuvre + noyau de bible, sans guide) utilisé par `scene.build_scene_messages` — ~1 370 tok retirés de l'appel scène (R12, couvre R14) | acquis |
+| **F11** fenêtre du juge non bornée | **corrigé** | `qa/judge.JUDGE_BATCH_SIZE = 25`, `judge_batches`, `slice_context` | acquis |
+| **F12** aucun plafond de sortie | **corrigé** | `max_token` sur tous les rôles (`models.yaml`) | acquis |
+| **F13** transport `tools` incompatible | **corrigé** | `output_mode` par rôle, repli `auto` mémorisé, `output_mode` dans le `spec` (invalidation, invariant 6) | acquis |
+| **F14** listes de sortie non bornées | **sans objet** | `strict_json_schema` n'émet toujours pas de `maxItems`, mais le backend l'ignore (§3.3 cas C) ; les bornes réelles sont R2 (lots) + R5 (`max_token`) | **ne pas corriger** |
+| **F15** verdict faux silencieux | **corrigé** | `sanitize_judge_result` (dédoublonnage `(segment_id, category, severity)`, `MAX_ISSUES_PER_PASS = 200`) + refus des sorties structurées tronquées (`finish_reason = length`) | acquis |
+| **§7 / R4** OOM du modèle écrivain | **résolu (équipement)** | `GET /v1/models` le sert ; sonde réelle : 640 ms, `stop` (§7) | **clos** |
+| **R11** prose JSON dans les prompts | **corrigé (v4)** | forme JSON retirée de `prompts/v4/translate.md`, `repair.md`, `judge.md` et des messages code (`translator.build_translate_messages`, `repair.build_repair_messages`) — la contrainte « un objet par segment » reste, la forme non | acquis |
+
+### 12.3 Nouveaux constats
+
+**N1 — Nemotron (rôles `analyst` / `translator` / `reviewer` / `council`) livre
+le JSON dans `reasoning`.** Mesuré : `response_format: json_schema` → `content`
+vide, JSON complet dans `reasoning` (`{"translations": [...]}`),
+`finish_reason=stop`. L'état actuel le couvre : `llm/adapter.py` (`message_candidates`,
+`select_json_content`) tente `tool_calls` → `content` → `reasoning` et retient
+le premier champ exploitable (§11.5). **Risque résiduel** : `max_tokens` inclut
+la trace de raisonnement — un plafond trop bas fait partir le budget en
+`reasoning` (mesuré avec `max_tokens=16` : `content` vide, `finish_reason=length`)
+→ troncature refusée puis rejouée (§11.2). Comportement correct, mais les
+plafonds des rôles Nemotron (§11.4) doivent rester au-dessus de la trace
+mesurée.
+
+**N2 — `prompt_version` est une chaîne de configuration, sans digest de
+contenu.** `prompt_version = settings.prompts_version` entre dans
+`_context_hash` et les clés d'idempotence, mais **le texte des prompts n'est pas
+haché** : éditer `prompts/v3/*.md` en place ne ré-invalidae rien — les résultats
+en cache restent servis (invariant 6). *Traité* : les correctifs de prompt
+(R7, R11) sont livrés en **`prompts/v4`** avec `prompts_version = "v4"` — le
+bump de version change les clés et re-traite (la voie prévue) ; v1–v3 restent
+figés et intacts. Un digest de contenu par fichier resterait plus fin (par
+prompt), mais la convention « tout changement de texte porte une version »
+suffit à garantir l'invariant.
+
+**N3 — le rendu des blocs du contexte n'était pas versionné.** `MAP_INPUT_VERSION`
+couvre le format d'entrée du map, mais rien de tel n'existait pour le rendu
+`_block_*` de l'assembler : corriger F9 (structure du guide de style) changeait
+le prompt **sans** changer `context_hash` → mêmes résultats obsolètes servis.
+*Traité* : `CONTEXT_RENDER_VERSION = 2` entre dans `_context_hash`
+(`assembler.py`) — tout changement de rendu invalide et re-traite (invariant 6).
+
+**N4 — la boucle de réparation relance un sweep complet du juge… mais le cache
+déjà limite la facture aux lots touchés.** `translation/pipeline.py` (boucle
+`while True`) re-exécute `judge_window` sur tout le chapitre après chaque ronde
+de réparation, alors que la réparation ne touche que quelques segments.
+Revérifié : la clé d'une passe inclut l'empreinte des traductions **du lot**
+(`judge_key`, `qa/judge.py`) et la passerelle sert les clés en cache
+(`find_llm_call`) — un lot inchangé ne re-paie **aucun appel LLM** au sweep
+suivant. Le re-sweep complet ne coûte donc que les lots réellement modifiés,
+sans code supplémentaire. *Vérifié par test* :
+`test_rejudge_after_repair_reuses_cached_unchanged_batches` (réparation d'un
+segment → 3 nouveaux appels pour le lot touché, 0 pour les autres).
+Corrigé : l'estimation « ÷4 par code supplémentaire » était fausse — le cache
+d'idempotence le fait déjà.
+
+### 12.4 Ce qui devait être corrigé — implémenté (21/10, suite)
+
+1. **R7 / F2** (P1, qualité) — **fait** : fragment de contraintes partagé
+   `prompts/v4/translate-constraints.md` (termes de bible, matrice d'appel,
+   balisage inline, guillemets droits, rythme, pas de note de traducteur),
+   inclus par `translate.md` **et**
+   `repair.md` via `__TRANSLATE_CONSTRAINTS__` (`expand_constraints`,
+   `translator.py`) — un seul texte, donc plus de dérive possible entre les deux
+   prompts. Les contraintes de sortie propres à chaque passe (« un objet par
+   segment », « un objet par segment corrigé ») restent dans chaque prompt.
+2. **R11** (P2) — **fait** : la description en prose de la forme JSON est
+   retirée de `prompts/v4/translate.md`, `repair.md`, `judge.md` et des messages
+   code (`translator.build_translate_messages`, `repair.build_repair_messages`)
+   ; restent les contraintes sémantiques (un objet par segment, aucun omis) et
+   « Réponds UNIQUEMENT avec le JSON ». Les marqueurs de rôle servant aux stubs
+   de test (« traducteur littéraire », « correcteur bilingue », « Réparation
+   ciblée », « Analyse de scène ») sont conservés.
+3. **R13 / F9** (P2) — **fait** : `assembler._block_style_guide` rend le guide
+   en sections (`voice` → « voix », `register_by_scene` → lignes
+   `  - dialogue : …`, champs vides omis, champs inconnus en fin, ordre
+   alphabétique déterministe) — plus de repr Python de dict. **Condition N3
+   remplie** : `CONTEXT_RENDER_VERSION = 2` entre dans `_context_hash` (comme
+   `MAP_INPUT_VERSION` pour le map) — un changement de rendu invalide et
+   re-traite (invariant 6).
+4. **R12 / F10** (P2) — **fait** : `AssembledContext.scene_prefix` (résumé
+   d'œuvre + noyau de bible, **sans** guide de style) alimente
+   `scene.build_scene_messages` — ~1 370 tok retirés de l'appel scène (−15 %).
+   R14 est couvert : le préfixe-scène et le préfixe-traduction sont deux
+   compositions distinctes des mêmes blocs (`_block_scene_prefix` /
+   `_block_prefix`).
+5. **R15** (P2) — **fait** : `style_guide.sample_chapters` — échantillon
+   stratifié par registre dominant, réparti dans chaque strate (début, milieu,
+   fin), plafonné à 12 extraits (contre les 3 premiers chapitres) et
+   déterministe. `STYLE_INPUT_VERSION = 2` entre dans les clés d'idempotence du
+   guide (le prompt étant construit en code, comme `FOLD_PROMPT_VERSION`).
+6. **N4** (P2) — **sans objet (vérifié)** : le cache d'idempotence borne déjà le
+   re-sweep aux lots touchés (§12.3) — test ajouté, aucun code en plus.
+
+**Non corrigé, volontairement** : F5/R8 (assumé, §11.8), F14 (sans objet), F8
+(contrainte backend) — §12.5.
+
+### 12.5 Ce qu'il ne faut pas (re)corriger
+
+- **F5** — assumé : le top-50 global est le filet de sécurité de la
+  terminologie ; le conditionner à la fenêtre casserait la propriété de préfixe
+  stable pour ~110 tokens de gain (§11.8).
+- **F14** — sans objet : `maxItems` est ignoré par le backend (mesuré, §3.3) ;
+  les bornes réelles sont déjà en place (R2 + R5).
+- **F8** — contrainte de backend : tant que `usage` ne porte pas
+  `prompt_tokens_details`, le caching de préfixe est inutilisable **et**
+  invérifiable ; ne pas ajouter de complexité pour le simuler.
+- **§7 / R4** — résolu par l'équipement ; configuration déclarée et
+  configuration servie réalignées (vérifié au backend).
+
+### 12.6 Validation (21/10)
+
+| Mesure | Résultat |
+|---|---|
+| `pytest tests` | **921 passés, 1 ignoré** (dont 19 tests des correctifs : `test_prompt_v4`, `test_context_render`, `test_style_guide`, cache du re-judge, clé de scène) |
+| `ruff check src tests scripts` | propre |
+| `mypy --strict src` | propre (123 fichiers) |
+| Sondes backend | Nemotron servi (640 ms, `stop`) ; `json_schema` valide via `reasoning` (N1) ; `usage` sans `prompt_tokens_details` (F8) |
+| Invalidations | bump `prompts_version = "v4"` (clés re-calculées, v1–v3 figés) ; `CONTEXT_RENDER_VERSION = 2` dans l'empreinte ; `STYLE_INPUT_VERSION = 2` dans les clés du guide |
 
 ## Annexe A — Reproduction des mesures
 

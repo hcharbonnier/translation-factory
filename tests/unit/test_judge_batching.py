@@ -164,6 +164,58 @@ async def test_judge_window_single_batch_keeps_one_call_per_pass(
     assert len(outcome.passes) == 3
 
 
+async def test_rejudge_after_repair_reuses_cached_unchanged_batches(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Après une réparation, seuls les lots touchés sont re-jugés (N4).
+
+    La clé d'une passe inclut l'empreinte des traductions **du lot** : un lot
+    inchangé partage sa clé avec la passe précédente et est servi depuis le cache
+    d'idempotence, sans appel LLM — le re-sweep complet du chapitre ne re-paie
+    que les lots réellement modifiés.
+    """
+    bodies: list[dict] = []
+
+    def handler(model: str, body: dict) -> str:
+        bodies.append(body)
+        return json.dumps({"issues": [], "confidence": 0.9, "notes": None})
+
+    ctx = _context(5)
+    translations = {s.id: "trad" for s in ctx.window.segments}
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    await judge_mod.judge_window(
+        gateway,
+        session,
+        ctx,
+        translations,
+        judge_prompt="PROMPT",
+        prompt_version="v1",
+        judge_model="m/judge",
+        passes=3,
+        batch_size=2,
+    )
+    # 5 segments / lot de 2 = 3 lots × 3 passes = 9 appels.
+    assert len(bodies) == 9
+
+    # Réparation d'un segment du premier lot → re-sweep complet de la fenêtre,
+    # mais seul le lot 0 (3 passes) doit re-payer un appel LLM.
+    repaired = dict(translations)
+    repaired["w1.c0002.p00000"] = "trad corrigé"
+    outcome = await judge_mod.judge_window(
+        gateway,
+        session,
+        ctx,
+        repaired,
+        judge_prompt="PROMPT",
+        prompt_version="v1",
+        judge_model="m/judge",
+        passes=3,
+        batch_size=2,
+    )
+    assert len(bodies) == 12, "seul le lot touché est re-jugé ; les autres sont en cache"
+    assert len(outcome.passes) == 9, "l'agrégation couvre toujours toute la fenêtre"
+
+
 # --- sortie tronquée -----------------------------------------------------------
 
 

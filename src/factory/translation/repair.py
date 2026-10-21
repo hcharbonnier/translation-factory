@@ -27,6 +27,7 @@ from factory.languages import get_profile
 from factory.llm.gateway import LlmGateway, idempotency_key
 from factory.models.qa import DeterministicCheck, QaIssue
 from factory.models.translation import TranslationOutput
+from factory.translation.translator import expand_constraints
 
 REPAIR_PROMPT_FILE = "repair.md"
 
@@ -35,8 +36,15 @@ MAX_REPAIR_ATTEMPTS = 2
 
 
 def load_repair_prompt(prompts_dir: str | Path, version: str) -> str:
+    """Prompt de réparation, fragment de contraintes inclus (F2, R7).
+
+    Le fragment `__TRANSLATE_CONSTRAINTS__` est partagé avec `translate.md` : la
+    réparation porte les **mêmes** contraintes (balisage inline, guillemets
+    droits, rythme) que la passe de traduction — sans elles, elle réintroduisait
+    des défauts qu'une seconde ronde devait ensuite corriger.
+    """
     path = Path(prompts_dir) / version / REPAIR_PROMPT_FILE
-    return path.read_text(encoding="utf-8")
+    return expand_constraints(path.read_text(encoding="utf-8"), prompts_dir, version)
 
 
 def _issues_digest(failed_ids: list[str], issues: list[QaIssue], failures: list[DeterministicCheck]) -> str:
@@ -155,8 +163,7 @@ def build_repair_messages(
     parts.append("")
     parts.append(
         f"Langue de sortie : {target_name}.\n"
-        "Corrige UNIQUEMENT les segments listés. Réponds UNIQUEMENT en JSON de la forme :\n"
-        '{ "translations": [ { "id": "<segment_id>", "target": "<traduction corrigée>" } ] }'
+        "Corrige UNIQUEMENT les segments listés. Réponds UNIQUEMENT avec le JSON."
     )
     return [{"role": "system", "content": repair_prompt}, {"role": "user", "content": "\n".join(parts)}]
 

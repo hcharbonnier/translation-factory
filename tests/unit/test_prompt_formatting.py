@@ -29,14 +29,16 @@ def test_format_prompts_strips_politeness_for_en() -> None:
     _, translate, _, _ = _format_prompts(*prompts, "zh-s", "en")
     assert translate == ""
 
-def test_v3_prompts_declare_output_language() -> None:
+def test_versioned_prompts_declare_output_language() -> None:
     """Chaque template de prompt déclare la langue de sortie (F.3, toute paire)."""
     import pathlib
 
-    prompts_dir = pathlib.Path(__file__).resolve().parents[2] / "prompts" / "v3"
-    for name in ("translate.md", "judge.md", "scene.md", "repair.md", "extract.md"):
-        content = (prompts_dir / name).read_text(encoding="utf-8")
-        assert "Langue de sortie" in content, f"{name} doit déclarer la langue de sortie"
+    prompts_root = pathlib.Path(__file__).resolve().parents[2] / "prompts"
+    for version in ("v3", "v4"):
+        prompts_dir = prompts_root / version
+        for name in ("translate.md", "judge.md", "scene.md", "repair.md", "extract.md"):
+            content = (prompts_dir / name).read_text(encoding="utf-8")
+            assert "Langue de sortie" in content, f"{version}/{name} doit déclarer la langue de sortie"
 
 
 def test_python_prompts_declare_output_language() -> None:

@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.context.alias_index import AliasIndex
 from factory.context.assembler import Continuity, Window, assemble_context
-from factory.models.bible import Bible
+from factory.models.bible import Bible, StyleGuide
 from factory.models.ir import Segment
 from factory.models.translation import SceneAnalysis
 from factory.translation import scene as scene_mod
@@ -45,6 +45,89 @@ def test_scene_messages_include_context() -> None:
     assert messages[0] == {"role": "system", "content": "PROMPT_SCÈNE"}
     assert "FENÊTRE SOURCE" in messages[1]["content"]
     assert "林黛玉说话。" in messages[1]["content"]
+
+
+def test_scene_messages_exclude_style_guide() -> None:
+    """R12/F10 : l'analyse de scène ne reçoit pas le guide de style (~1 370 tok)."""
+    from factory.models.bible import StyleGuide
+
+    seg = Segment(
+        id="w1.c0002.p00001",
+        chapter_index=2,
+        index=1,
+        source_text="林黛玉说话。",
+        source_hash="h" * 64,
+        char_count=6,
+    )
+    window = Window(work_id="w1", chapter_index=2, segments=(seg,))
+    bible = Bible(
+        work_id="w1",
+        version=1,
+        style_guide=StyleGuide(work_id="w1", version=1, content={"voice": "3e personne"}),
+    )
+    ctx = assemble_context(
+        window=window,
+        bible=bible,
+        alias_index=AliasIndex([]),
+        arc=None,
+        arc_summary=None,
+        continuity=Continuity(),
+        translator_model="m/translator",
+        prompt_version="v1",
+    )
+    user = scene_mod.build_scene_messages(ctx, "PROMPT_SCÈNE")[1]["content"]
+    assert "GUIDE DE STYLE" not in user
+    assert "NOYAU DE LA BIBLE" in user
+
+
+def _context_variant(source_hash: str = "h" * 64, style_version: int | None = None) -> object:
+    seg = Segment(
+        id="w1.c0002.p00001",
+        chapter_index=2,
+        index=1,
+        source_text="林黛玉说话。",
+        source_hash=source_hash,
+        char_count=6,
+    )
+    window = Window(work_id="w1", chapter_index=2, segments=(seg,))
+    bible = Bible(work_id="w1", version=style_version if style_version is not None else 1)
+    if style_version is not None:
+        bible = Bible(
+            work_id="w1",
+            version=style_version,
+            style_guide=StyleGuide(
+                work_id="w1", version=style_version, content={"voice": f"voix {style_version}"}
+            ),
+        )
+    return assemble_context(
+        window=window,
+        bible=bible,
+        alias_index=AliasIndex([]),
+        arc=None,
+        arc_summary=None,
+        continuity=Continuity(),
+        translator_model="m/translator",
+        prompt_version="v1",
+    )
+
+
+def test_scene_key_stable_under_style_edit() -> None:
+    """Une retouche de guide de style ne re-paie pas l'analyse de scène.
+
+    Le préfixe-scène ne porte pas le guide (R12/F10) : l'empreinte scène ignore
+    donc sa version, alors que le `context_hash` (traduction) change bien.
+    """
+    a = _context_variant(style_version=1)
+    b = _context_variant(style_version=2)
+    assert a.context_hash != b.context_hash, "la traduction est invalidée (guide dans le préfixe stable)"
+    assert scene_mod.scene_key(a, "m/analyst") == scene_mod.scene_key(b, "m/analyst")
+
+
+def test_scene_key_changes_with_window() -> None:
+    """Garde-fou symétrique : un changement de fenêtre change la clé de scène."""
+    a = _context_variant(source_hash="a" * 64)
+    b = _context_variant(source_hash="b" * 64)
+    assert scene_mod.scene_key(a, "m/analyst") != scene_mod.scene_key(b, "m/analyst")
 
 
 def test_scene_to_text() -> None:

@@ -2,7 +2,8 @@
 
 Étape en amont de la traduction (invariant 4 : analyse de scène avant traduction).
 N'utilise que le contexte assemblé (fiches à date : rien de non révélé n'est divulgué).
-Idempotent : clé sur le `context_hash` + modèle analyste + version de prompt.
+Idempotent : clé sur l'empreinte scène (`scene_hash`, qui porte la version de
+prompt) + modèle analyste.
 """
 
 from __future__ import annotations
@@ -24,13 +25,22 @@ def load_scene_prompt(prompts_dir: str | Path, version: str) -> str:
 
 
 def scene_key(context: AssembledContext, analyst_model: str) -> str:
-    """Clé d'idempotence de l'analyse de scène (context_hash + modèle analyste)."""
-    return idempotency_key("scene", context.context_hash, analyst_model)
+    """Clé d'idempotence de l'analyse de scène (empreinte scène + modèle analyste).
+
+    L'empreinte `AssembledContext.scene_hash` couvre les entrées **réelles** du
+    message de scène (R12/F10 : sans le guide de style) — une retouche de style
+    ne doit pas re-payer l'analyse pour un message identique. Le modèle traducteur
+    n'entre pas dans la clé : l'appel est porté par le modèle analyste, lié ici.
+    """
+    return idempotency_key("scene", context.scene_hash, analyst_model)
 
 
 def build_scene_messages(context: AssembledContext, scene_prompt: str) -> list[dict[str, str]]:
+    # R12/F10 : l'analyse de scène reçoit le préfixe-scène (sans guide de style)
+    # — le style est l'affaire du traducteur et du juge. Le guide (~1 370 tok)
+    # représentait 15 % de l'entrée de l'appel sans jamais y être utile.
     user = (
-        f"{context.stable_prefix}\n\n{context.variable_blocks}\n\n"
+        f"{context.scene_prefix}\n\n{context.variable_blocks}\n\n"
         "Analyse la scène de la fenêtre source (bloc FENÊTRE SOURCE) et réponds en JSON."
     )
     return [{"role": "system", "content": scene_prompt}, {"role": "user", "content": user}]

@@ -17,14 +17,16 @@ l'empreinte restent identiques à l'ancien format).
 
 Le `context_hash` est calculé sur les blocs 1–5 + version de prompt + config de
 rôle, en s'appuyant uniquement sur des IDs et des versions (invariant 1 : jamais
-de texte brut dans une clé de cache).
+de texte brut dans une clé de cache). L'empreinte scène (`scene_hash`) couvre les
+entrées **réelles** du message de scène (R12/F10 : sans le guide de style, sans
+le modèle traducteur).
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 from factory.context.alias_index import AliasIndex
@@ -43,6 +45,21 @@ from factory.models.ir import Arc, Segment, SegmentType
 
 CORE_DECISION_LIMIT = 50
 LAST_LINES_LIMIT = 3
+
+#: Version du **rendu** des blocs du contexte (`_block_*`).
+#:
+#: Les clés d'idempotence portent des IDs et des versions (invariant 1) : le
+#: `context_hash` couvre les *entrées* des blocs, pas la façon de les rendre.
+#: Comme `prepass.map.MAP_INPUT_VERSION` pour l'entrée du map, cette version
+#: entre dans l'empreinte : un changement de rendu change le prompt, il doit
+#: donc changer les clés et re-traiter (invariant 6), pas servir des résultats
+#: produits par l'ancien format.
+#:
+#: - `1` = rendu historique (guide de style en repr Python de dict ; préfixe de
+#:   scène identique au préfixe de traduction) ;
+#: - `2` = guide de style structuré (sections, `register_by_scene` en lignes —
+#:   F9/R13) et préfixe-scène sans guide de style (F10/R12).
+CONTEXT_RENDER_VERSION = 2
 
 #: Budget du résumé de l'œuvre dans le préfixe stable (caractères).
 #:
@@ -162,6 +179,17 @@ class AssembledContext:
     #: Résumé de l'œuvre (tronqué au budget du préfixe) : le juge le reçoit pour
     #: noter la cohérence avec la diégèse globale.
     work_summary: str = ""
+    #: Préfixe de l'analyse de scène : identique au préfixe stable **moins le
+    #: guide de style** (R12/F10 : le style est l'affaire du traducteur et du
+    #: juge, pas de l'analyste de scène).
+    scene_prefix: str = ""
+    #: Empreinte des **entrées réelles** du message de scène (clé de
+    #: `translation.scene.scene_key`) : mêmes refs/versions que le
+    #: `context_hash`, moins le guide de style (absent du préfixe-scène) et moins
+    #: le modèle traducteur (l'appel est identifié par le modèle analyste). Sans
+    #: cette empreinte dédiée, une retouche de style changeait la clé de scène et
+    #: re-payait l'analyse pour un message identique.
+    scene_hash: str = ""
 
     @property
     def stable_prefix(self) -> str:
@@ -314,6 +342,36 @@ def effective_translator(
     return escalate_effort(cfg)
 
 
+#: Champs du guide de style (`StyleGuideContent`), dans l'ordre de rendu, avec
+#: leur libellé. Les champs inconnus (évolution future du modèle) sont rendus
+#: ensuite, par ordre alphabétique.
+_STYLE_GUIDE_FIELDS: tuple[tuple[str, str], ...] = (
+    ("voice", "voix"),
+    ("tense", "temps"),
+    ("register_by_scene", "registres par scène"),
+    ("chengyu", "chengyu"),
+    ("poetry", "poésie"),
+    ("onomatopoeia", "onomatopées"),
+    ("system_messages", "messages système"),
+)
+
+
+def _style_field_lines(label: str, value: object) -> list[str]:
+    """Rendu d'un champ du guide de style : section pour un mapping, ligne sinon.
+
+    R13/F9 : `register_by_scene` est un `dict[str, str]` — l'ancien rendu
+    `f"{key}: {value}"` l'injectait en repr Python (`{'dialogue': '…'}`), illisible
+    pour le modèle. Chaque sous-clé devient une ligne.
+    """
+    if isinstance(value, dict):
+        lines = [f"{label} :"]
+        for sub_key in sorted(value):
+            if value[sub_key]:
+                lines.append(f"  - {sub_key} : {value[sub_key]}")
+        return lines if len(lines) > 1 else []
+    return [f"{label} : {value}"]
+
+
 def _block_style_guide(bible: Bible) -> str:
     """Bloc « guide de style » : voix, temps, registres, conventions.
 
@@ -322,11 +380,18 @@ def _block_style_guide(bible: Bible) -> str:
     évaluable (le juge ne recevait que les entités et la fenêtre).
     """
     parts = ["== GUIDE DE STYLE =="]
-    if bible.style_guide is not None:
-        for key, value in bible.style_guide.content.items():
-            parts.append(f"{key}: {value}")
-    else:
+    content = dict(bible.style_guide.content) if bible.style_guide is not None else {}
+    if not content:
         parts.append("(aucun guide de style)")
+        return "\n".join(parts)
+    known = {key for key, _ in _STYLE_GUIDE_FIELDS}
+    for key, label in _STYLE_GUIDE_FIELDS:
+        value = content.get(key)
+        if value:
+            parts.extend(_style_field_lines(label, value))
+    for key in sorted(content):
+        if key not in known and content[key]:
+            parts.extend(_style_field_lines(key, content[key]))
     return "\n".join(parts)
 
 
@@ -381,17 +446,28 @@ def _block_work_summary(work_summary: WorkSummary) -> str:
     return "\n".join(parts)
 
 
+def _block_scene_prefix(bible: Bible, work_summary: WorkSummary) -> str:
+    """Préfixe de l'analyse de scène : résumé de l'œuvre + noyau de bible.
+
+    Identique au préfixe stable **moins le guide de style** (R12/F10) : le
+    prompt de scène demande locuteurs, registre, implicites, références et
+    risques — pas de style. Retirer le guide (~1 370 tok) allège l'appel de
+    ~15 % sans rien retirer d'utile à l'analyste.
+    """
+    parts = []
+    if work_summary.text:
+        parts.append(_block_work_summary(work_summary))
+    parts.append(_block_core_decisions(bible))
+    return "\n\n".join(parts)
+
+
 def _block_prefix(bible: Bible, work_summary: WorkSummary) -> str:
     """Préfixe stable : guide de style + résumé de l'œuvre + noyau de la bible.
 
     Sans résumé d'œuvre, la section est omise : le préfixe reste identique à
     l'ancien format (et l'empreinte du contexte inchangée, invariant 6).
     """
-    parts = [_block_style_guide(bible)]
-    if work_summary.text:
-        parts.append(_block_work_summary(work_summary))
-    parts.append(_block_core_decisions(bible))
-    return "\n\n".join(parts)
+    return "\n\n".join([_block_style_guide(bible), _block_scene_prefix(bible, work_summary)])
 
 
 def _block_arc(arc: Arc | None, arc_summary: str | None) -> str:
@@ -517,10 +593,15 @@ def slice_context(context: AssembledContext, segment_ids: Sequence[str]) -> Asse
         bible_version=context.bible_version,
         style_guide=context.style_guide,
         work_summary=context.work_summary,
+        scene_prefix=context.scene_prefix,
+        # Même régime que le `context_hash` : l'empreinte reste celle de la
+        # fenêtre complète (l'analyse de scène ne tourne que sur des fenêtres
+        # entières, jamais sur un lot).
+        scene_hash=context.scene_hash,
     )
 
 
-def _context_hash(
+def _context_hashes(
     *,
     window: Window,
     present: list[str],
@@ -535,8 +616,10 @@ def _context_hash(
     bible_version: int,
     prompt_version: str,
     translator_model: str,
-) -> str:
-    """Empreinte du contexte sur les blocs 1–5 + version de prompt + config de rôle.
+) -> tuple[str, str]:
+    """Empreintes du contexte : `(context_hash, scene_hash)`.
+
+    `context_hash` : blocs 1–5 + version de prompt + config de rôle.
 
     Calculée uniquement sur des IDs et des versions (invariant 1). Les refs des
     relations (subject, object, version + empreintes des citations révélées),
@@ -546,6 +629,20 @@ def _context_hash(
     de risque, de relation, de fait, de matrice ou de résumé ne ré-invalidait
     pas (trou invariant 6). Les citations sont hachées (sha256), jamais mises en
     clair dans la clé.
+
+    `context_render` porte la **version de rendu** des blocs
+    (`CONTEXT_RENDER_VERSION`) : les entrées sont couvertes par les refs, pas la
+    façon de les rendre — un changement de format de bloc doit re-traiter, comme
+    un changement d'entrée (invariant 6).
+
+    `scene_hash` couvre les **entrées réelles du message de scène** (R12/F10) :
+    mêmes refs, mais **sans le guide de style** (absent du préfixe-scène — la
+    version agrégée de la bible la maxe, elle est remplacée par la composante
+    décisions + faits) et **sans le modèle traducteur** (l'appel de scène est
+    identifié par le modèle analyste dans `scene_key`). Sinon une retouche de
+    style changeait la clé de scène et re-payait l'analyse pour un message
+    identique. Le modèle traducteur et la version agrégée restent couverts par
+    `context_hash` (le préfixe stable porte le guide de style).
     """
     fact_versions: dict[str, int] = {}
     for f in facts:
@@ -593,7 +690,7 @@ def _context_hash(
         ),
         key=lambda r: r["id"],
     )
-    payload = {
+    refs = {
         "work_id": window.work_id,
         "chapter_index": window.chapter_index,
         "window": [s.source_hash for s in window.segments],
@@ -620,10 +717,32 @@ def _context_hash(
             if work_summary.text
             else {}
         ),
+    }
+    context_payload = {
+        **refs,
         "bible_version": bible_version,
         "prompt_version": prompt_version,
         "translator_model": translator_model,
+        "context_render": CONTEXT_RENDER_VERSION,
     }
+    # Composante décisions + faits de la version de bible (hors guide de style) :
+    # même régime que la version agrégée de `db.persist.load_bible`, moins le
+    # style — couvre le noyau de bible du préfixe-scène sans le guide.
+    data_version = max(
+        max((d.version for d in decisions.values()), default=0),
+        max((f.version for f in facts), default=0),
+    )
+    scene_payload = {
+        "kind": "scene",
+        **refs,
+        "bible_data_version": data_version,
+        "prompt_version": prompt_version,
+        "context_render": CONTEXT_RENDER_VERSION,
+    }
+    return _digest(context_payload), _digest(scene_payload)
+
+
+def _digest(payload: Mapping[str, object]) -> str:
     return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
 
 
@@ -658,7 +777,7 @@ def assemble_context(
         _block_continuity(continuity),
         _block_window(window),
     ]
-    context_hash = _context_hash(
+    context_hash, scene_hash = _context_hashes(
         window=window,
         present=present,
         decisions=decisions,
@@ -685,4 +804,6 @@ def assemble_context(
         bible_version=bible.version,
         style_guide=_block_style_guide(bible),
         work_summary=_clip_summary(work_sum.text or "") if work_sum.text else "",
+        scene_prefix=_block_scene_prefix(bible, work_sum),
+        scene_hash=scene_hash,
     )
