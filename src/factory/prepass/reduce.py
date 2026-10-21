@@ -119,11 +119,48 @@ def _compact(form: str) -> str:
     return re.sub(r"[\s']+", "", form).casefold()
 
 
+#: Préfixe d'identifiant de segment dans l'entrée du map : `[w001.c0002.p00012]`.
+_SEGMENT_ID_PREFIX = re.compile(r"^\[[^\[\]\n]{1,120}\]\s*")
+
+
+def strip_segment_id_prefix(form: str) -> str:
+    """Retire le préfixe d'identifiant de segment d'une forme extraite.
+
+    L'entrée du map préfixe chaque segment par son identifiant (pour que le
+    modèle puisse désigner un segment à risque) ; le modèle peut rendre ce
+    préfixe dans une forme d'entité. Or la forme doit être une **sous-chaîne
+    exacte du texte source** : conservée telle quelle, elle ne serait jamais
+    trouvée par l'index Aho-Corasick et l'entité disparaîtrait du contexte.
+
+    Le retrait est déterministe et borné : un seul préfixe en tête, `[` … `]`
+    sans crochet ni saut de ligne à l'intérieur.
+    """
+    return _SEGMENT_ID_PREFIX.sub("", form).strip()
+
+
+def _canonical_of(canonical_by_key: dict[str, str], form: str) -> str | None:
+    """Forme canonique d'une forme extraite (préfixe d'ID de segment retiré).
+
+    L'entrée du map préfixe chaque segment par son identifiant ; le modèle peut
+    rendre ce préfixe dans une forme d'entité, de fait, de relation ou de
+    forme d'appel. Sans retrait, la forme ne serait plus une sous-chaîne du
+    texte source et l'index Aho-Corasick ne la trouverait jamais.
+    """
+    return canonical_by_key.get(_compact(strip_segment_id_prefix(form)))
+
+
 def _collect_mentions(extractions: dict[int, ChapterExtraction]) -> list[_Mention]:
     mentions: list[_Mention] = []
     for chapter_index in sorted(extractions):
         for ent in extractions[chapter_index].entities:
-            mentions.append(_Mention(form=ent.form, type=ent.type, chapter=chapter_index, role=ent.role))
+            mentions.append(
+                _Mention(
+                    form=strip_segment_id_prefix(ent.form),
+                    type=ent.type,
+                    chapter=chapter_index,
+                    role=ent.role,
+                )
+            )
     return mentions
 
 
@@ -580,7 +617,7 @@ async def persist_facts(
         next_version[f.entity_id] = max(next_version.get(f.entity_id, 0), f.version) + 1
     for chapter_index in sorted(extractions):
         for fact in extractions[chapter_index].facts:
-            canonical = canonical_by_key.get(_compact(fact.entity))
+            canonical = _canonical_of(canonical_by_key, fact.entity)
             if canonical is None or canonical not in eid_by_canonical:
                 continue
             eid = eid_by_canonical[canonical]
@@ -630,8 +667,8 @@ async def persist_address_rules(
     per_chapter: dict[tuple[str, str], dict[int, str]] = {}
     for chapter_index in sorted(extractions):
         for addr in extractions[chapter_index].address_forms:
-            a = canonical_by_key.get(_compact(addr.subject))
-            b = canonical_by_key.get(_compact(addr.object))
+            a = _canonical_of(canonical_by_key, addr.subject)
+            b = _canonical_of(canonical_by_key, addr.object)
             if a is None or b is None or a == b:
                 continue
             key = (eid_by_canonical[a], eid_by_canonical[b])
@@ -736,8 +773,8 @@ async def persist_relations(
     observed: dict[tuple[str, str], dict[str, _RelObs]] = {}
     for chapter_index in sorted(extractions):
         for rel in extractions[chapter_index].relations:
-            a = canonical_by_key.get(_compact(rel.subject))
-            b = canonical_by_key.get(_compact(rel.object))
+            a = _canonical_of(canonical_by_key, rel.subject)
+            b = _canonical_of(canonical_by_key, rel.object)
             if a is None or b is None or a == b:
                 continue
             key = (eid_by_canonical[a], eid_by_canonical[b])

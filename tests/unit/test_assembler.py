@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from factory.context.alias_index import AliasIndex
 from factory.context.assembler import (
+    ArcSummary,
     Continuity,
     Window,
     assemble_context,
@@ -81,7 +82,7 @@ def test_five_blocks_built() -> None:
         bible=_bible(),
         alias_index=_index(),
         arc=Arc(index=1, chapter_start=1, chapter_end=10),
-        arc_summary="arc résumé",
+        arc_summary=ArcSummary(ref="w1.a00", version=1, text="arc résumé"),
         continuity=Continuity(prev_summary_text="résumé ch1"),
         translator_model="m/translator",
         prompt_version="v1",

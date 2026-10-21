@@ -130,6 +130,29 @@ class CouncilDecision(BaseModel):
     justification: str | None = None
 
 
+class CouncilVerdict(CouncilDecision):
+    """Arbitrage du conseil pour **un** désaccord, dans un lot.
+
+    L'`entity_id` rattache la décision à son désaccord (jamais par l'ordre
+    d'apparition dans la réponse).
+    """
+
+    entity_id: str
+
+
+class CouncilBatchDecision(BaseModel):
+    """Arbitrage du conseil sur un **lot** de désaccords (rôle `council`).
+
+    Un appel par désaccord coûtait 84 % des tokens de sortie du projet (225
+    appels mesurés, ~1 900 tokens de sortie pour ~540 d'entrée) : le conseil
+    arbitre désormais plusieurs désaccords par appel. Une entrée par désaccord,
+    identifiée par `entity_id` — la décision est rattachée à son désaccord par
+    cet identifiant, jamais par l'ordre d'apparition.
+    """
+
+    decisions: list[CouncilVerdict] = Field(default_factory=list)
+
+
 class TypeResolution(BaseModel):
     """Résolution d'un conflit de type sur une même forme (rôle `analyst`).
 

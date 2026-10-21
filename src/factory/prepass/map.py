@@ -30,6 +30,14 @@ ProgressFn = Callable[[dict[str, Any]], Awaitable[None]]
 
 EXTRACT_PROMPT_FILE = "extract.md"
 
+#: Version du format d'entrée du map.
+#:
+#: `2` = chaque segment est préfixé par son identifiant (`[segment_id] texte`).
+#: La version entre dans la clé d'idempotence : changer la **forme** de l'entrée
+#: rejoue l'extraction (invariant 1 — les clés portent des IDs et des versions,
+#: jamais du texte brut ; ici, la version du format).
+MAP_INPUT_VERSION = 2
+
 
 def load_extract_prompt(prompts_dir: str | Path, version: str) -> str | None:
     """Prompt système d'extraction depuis `prompts/{version}/extract.md` (None si absent).
@@ -108,7 +116,16 @@ def build_system_prompt(source_language: str = "zh-s", target_language: str = "f
 
 
 def _chapter_text(chapter: Chapter) -> str:
-    return "\n".join(seg.source_text for seg in chapter.segments)
+    """Texte du chapitre, chaque segment préfixé par son identifiant.
+
+    Les identifiants sont **nécessaires** : le schéma de sortie demande
+    `risks[].segment_id`, et le prompt annonce depuis v3 « un chapitre (texte
+    normalisé, segments avec IDs) ». Sans eux, le modèle inventait des
+    identifiants (`seg-1`, `seg-001`) et `persist_risks` rejetait **toutes** les
+    notes de risque : le canal « risques » était mort, donc l'escalade d'effort
+    C2.2 et le juge renforcé ne se déclenchaient jamais.
+    """
+    return "\n".join(f"[{seg.id}] {seg.source_text}" for seg in chapter.segments)
 
 
 def build_map_messages(
@@ -135,9 +152,20 @@ def build_map_messages(
 
 
 def _map_key(work: Work, chapter: Chapter, prompt_version: str, model: str) -> str:
-    """Clé d'idempotence de l'extraction d'un chapitre, sur IDs/versions (invariant 1)."""
+    """Clé d'idempotence de l'extraction d'un chapitre, sur IDs/versions (invariant 1).
+
+    Le format de l'entrée (`MAP_INPUT_VERSION`) y figure : un préfixe d'ID
+    ajouté aux segments change la demande adressée au modèle, donc son
+    extraction doit être rejouée, pas servie depuis le cache.
+    """
     return idempotency_key(
-        "map", work.id, f"c{chapter.index:04d}", chapter_hash(chapter), prompt_version, model
+        "map",
+        work.id,
+        f"c{chapter.index:04d}",
+        chapter_hash(chapter),
+        f"in{MAP_INPUT_VERSION}",
+        prompt_version,
+        model,
     )
 
 

@@ -67,6 +67,32 @@ class Continuity:
     last_translated: tuple[tuple[str, str], ...] = field(default_factory=tuple)  # (segment_id, fr)
 
 
+@dataclass(frozen=True)
+class ArcSummary:
+    """Résumé d'arc : texte + référence + version (pour l'empreinte du contexte).
+
+    Le résumé d'arc est injecté dans le prompt de **chaque** chapitre de l'arc :
+    sa version doit donc figurer dans le `context_hash` — sans elle, une
+    correction du résumé ne ré-invalidait pas les traductions de l'arc (trou
+    de l'invariant 6, comme celui du résumé de chapitre).
+    """
+
+    ref: str | None = None
+    version: int | None = None
+    text: str | None = None
+
+
+def arc_summary_for(bible: Bible, work_id: str, arc: Arc | None) -> ArcSummary:
+    """Résumé d'arc depuis la bible (`scope="arc"`, ref `{work_id}.a{index:02d}`)."""
+    if arc is None:
+        return ArcSummary()
+    arc_id = f"{work_id}.a{arc.index:02d}"
+    for s in bible.summaries:
+        if s.scope == "arc" and s.ref_id == arc_id:
+            return ArcSummary(ref=s.ref_id, version=s.version, text=s.text)
+    return ArcSummary()
+
+
 @dataclass
 class AssembledContext:
     work_id: str
@@ -78,6 +104,9 @@ class AssembledContext:
     translator_model: str
     prompt_version: str
     bible_version: int
+    #: Bloc « guide de style » seul (hors noyau de bible) : le juge le reçoit,
+    #: il note l'axe `style` de la grille MQM.
+    style_guide: str = ""
 
     @property
     def stable_prefix(self) -> str:
@@ -94,6 +123,26 @@ def _entity_by_id(bible: Bible) -> dict[str, Entity]:
 
 def _decision_by_entity(bible: Bible) -> dict[str, TermDecision]:
     return {d.entity_id: d for d in bible.decisions}
+
+
+def _aliases_by_entity(bible: Bible) -> dict[str, list[str]]:
+    """Alias d'une entité, dans l'ordre d'apparition de la table d'alias.
+
+    La forme canonique est en première position (c'est la forme de référence),
+    les autres alias suivent.
+    """
+    by_entity: dict[str, list[str]] = {}
+    for alias in bible.aliases:
+        forms = by_entity.setdefault(alias.entity_id, [])
+        if alias.alias_form not in forms:
+            forms.append(alias.alias_form)
+    canonical = {e.id: e.canonical_form for e in bible.entities}
+    for eid, forms in by_entity.items():
+        head = canonical.get(eid)
+        if head is not None and head in forms:
+            forms.remove(head)
+            forms.insert(0, head)
+    return by_entity
 
 
 def _core_decisions(bible: Bible, limit: int = CORE_DECISION_LIMIT) -> list[TermDecision]:
@@ -210,15 +259,25 @@ def effective_translator(
     return escalate_effort(cfg)
 
 
-def _block_prefix(bible: Bible) -> str:
+def _block_style_guide(bible: Bible) -> str:
+    """Bloc « guide de style » : voix, temps, registres, conventions.
+
+    Isolé du noyau de bible pour être transmis au **juge**, qui note l'axe
+    `style` de la grille MQM : sans référentiel, cet axe n'était pas
+    évaluable (le juge ne recevait que les entités et la fenêtre).
+    """
     parts = ["== GUIDE DE STYLE =="]
     if bible.style_guide is not None:
         for key, value in bible.style_guide.content.items():
             parts.append(f"{key}: {value}")
     else:
         parts.append("(aucun guide de style)")
-    parts.append("")
-    parts.append("== NOYAU DE LA BIBLE (terminologie obligatoire) ==")
+    return "\n".join(parts)
+
+
+def _block_core_decisions(bible: Bible) -> str:
+    """Bloc « noyau de la bible » : terminologie obligatoire (entités fréquentes)."""
+    parts = ["== NOYAU DE LA BIBLE (terminologie obligatoire) =="]
     entities = _entity_by_id(bible)
     decisions = _core_decisions(bible)
     if decisions:
@@ -230,6 +289,11 @@ def _block_prefix(bible: Bible) -> str:
     else:
         parts.append("(aucune décision)")
     return "\n".join(parts)
+
+
+def _block_prefix(bible: Bible) -> str:
+    """Préfixe stable : guide de style + noyau de la bible."""
+    return f"{_block_style_guide(bible)}\n\n{_block_core_decisions(bible)}"
 
 
 def _block_arc(arc: Arc | None, arc_summary: str | None) -> str:
@@ -252,6 +316,7 @@ def _block_entities(
 ) -> str:
     entities = _entity_by_id(bible)
     decisions = _decision_by_entity(bible)
+    aliases_by_entity = _aliases_by_entity(bible)
     parts = ["== ENTITÉS PRÉSENTES (terminologie obligatoire) =="]
     if present:
         for eid in present:
@@ -260,7 +325,14 @@ def _block_entities(
             etype = ent.type.value if ent is not None else "?"
             dec = decisions.get(eid)
             fr = dec.target_form if dec is not None else "(non décidé)"
-            parts.append(f"- {label} → {fr} ({etype})")
+            # Les alias sont les formes **réellement présentes dans le texte** ;
+            # la forme canonique n'en est qu'une. Sans eux, l'analyse de scène ne
+            # peut pas produire l'`entity` « alias exact » que son schéma exige,
+            # et le traducteur ne peut pas relier la forme du texte à la
+            # décision de terminologie.
+            forms = aliases_by_entity.get(eid, [])
+            alias_part = f" — alias : {', '.join(forms)}" if forms else ""
+            parts.append(f"- {label} → {fr} ({etype}){alias_part}")
             for fact in _facts_a_date(bible, eid, chapter_index):
                 parts.append(f"    fait : {fact}")
     else:
@@ -345,6 +417,7 @@ def slice_context(context: AssembledContext, segment_ids: Sequence[str]) -> Asse
         translator_model=context.translator_model,
         prompt_version=context.prompt_version,
         bible_version=context.bible_version,
+        style_guide=context.style_guide,
     )
 
 
@@ -358,19 +431,20 @@ def _context_hash(
     relations: list[EntityRelation],
     risks: list[SegmentRisk],
     continuity: Continuity,
+    arc_summary: ArcSummary,
     bible_version: int,
     prompt_version: str,
     translator_model: str,
 ) -> str:
-    """Empreinte du contexte sur les blocs 3–5 + version de prompt + config de rôle.
+    """Empreinte du contexte sur les blocs 1–5 + version de prompt + config de rôle.
 
     Calculée uniquement sur des IDs et des versions (invariant 1). Les refs des
     relations (subject, object, version + empreintes des citations révélées),
-    des risques (segment_id, version), des faits (version max par entité à date)
-    et des plages d'appel (bornes de chapitres) sont incluses : sans elles, un
-    changement de risque, de relation, de fait ou de matrice ne ré-invaliderait
-    pas (trou invariant 6). Les citations sont hachées (sha256), jamais mises en
-    clair dans la clé.
+    des risques (segment_id, version), des faits (version max par entité à date),
+    des plages d'appel (bornes de chapitres) et du **résumé d'arc** (ref,
+    version) sont incluses : sans elles, un changement de risque, de relation,
+    de fait, de matrice ou de résumé d'arc ne ré-invalidait pas (trou invariant
+    6). Les citations sont hachées (sha256), jamais mises en clair dans la clé.
     """
     fact_versions: dict[str, int] = {}
     for f in facts:
@@ -432,6 +506,11 @@ def _context_hash(
             else None
         ),
         "last_translated": last_refs,
+        "arc_summary": (
+            {"ref": arc_summary.ref, "v": arc_summary.version}
+            if arc_summary.ref is not None
+            else None
+        ),
         "bible_version": bible_version,
         "prompt_version": prompt_version,
         "translator_model": translator_model,
@@ -445,7 +524,7 @@ def assemble_context(
     bible: Bible,
     alias_index: AliasIndex,
     arc: Arc | None,
-    arc_summary: str | None,
+    arc_summary: ArcSummary | None,
     continuity: Continuity,
     translator_model: str,
     prompt_version: str,
@@ -457,10 +536,11 @@ def assemble_context(
     address_rules = _address_rules_a_date(bible, set(present), window.chapter_index)
     relations = _relations_a_date(bible, set(present), window.chapter_index)
     risks = window_risk_notes(window, bible)
+    arc_sum = arc_summary if arc_summary is not None else ArcSummary()
 
     blocks = [
         _block_prefix(bible),
-        _block_arc(arc, arc_summary),
+        _block_arc(arc, arc_sum.text),
         _block_entities(bible, present, window.chapter_index, relations, risks),
         _block_continuity(continuity),
         _block_window(window),
@@ -474,6 +554,7 @@ def assemble_context(
         relations=relations,
         risks=risks,
         continuity=continuity,
+        arc_summary=arc_sum,
         bible_version=bible.version,
         prompt_version=prompt_version,
         translator_model=translator_model,
@@ -488,4 +569,5 @@ def assemble_context(
         translator_model=translator_model,
         prompt_version=prompt_version,
         bible_version=bible.version,
+        style_guide=_block_style_guide(bible),
     )

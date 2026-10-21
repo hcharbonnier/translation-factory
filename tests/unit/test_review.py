@@ -2,10 +2,35 @@
 
 from __future__ import annotations
 
+import json
+
 from factory.models.bible import EntityType
 from factory.prepass.nomenclature import NomenclatureDecision
 from factory.prepass.reduce import ResolvedEntity
 from factory.prepass.review import detect_collisions
+
+
+def _council_stub(
+    body: dict, target_of: dict[str, str], justification: str = "choix du conseil"
+) -> str:
+    """Réponse du conseil pour un lot de désaccords (une décision par désaccord).
+
+    Le lot est lu dans la requête : le stub répond pour chaque `entity_id`
+    transmis, comme le ferait le modèle.
+    """
+    payload = json.loads(body["messages"][1]["content"].split(":\n", 1)[1])
+    return json.dumps(
+        {
+            "decisions": [
+                {
+                    "entity_id": item["entity_id"],
+                    "target_form": target_of.get(item["entity_id"], item["entity_id"]),
+                    "justification": justification,
+                }
+                for item in payload
+            ]
+        }
+    )
 
 
 def _dec(zh: str, fr: str) -> NomenclatureDecision:
@@ -108,7 +133,7 @@ async def test_review_disagreement_routes_to_council(session, tmp_path) -> None:
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
         if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
-            return '{"target_form": "Jia corrige", "justification": "choix du conseil"}'
+            return _council_stub(body, {"w1.e1": "Jia corrige"})
         return (
             '{"verdicts": [{"entity_id": "w1.e1", "agree": false, '
             '"proposed_target_form": "Jia bis", "reason": "ambigu"}]}'
@@ -150,7 +175,7 @@ async def test_review_idempotent_no_duplicate_correction(session, tmp_path) -> N
     def handler(model: str, body: dict) -> str:
         system = body["messages"][0]["content"]
         if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
-            return '{"target_form": "Jia corrige", "justification": "choix"}'
+            return _council_stub(body, {"w1.e1": "Jia corrige"}, "choix")
         return (
             '{"verdicts": [{"entity_id": "w1.e1", "agree": false, '
             '"proposed_target_form": "Jia bis", "reason": "ambigu"}]}'
@@ -278,8 +303,19 @@ async def test_review_parallel_chunks_and_council_keep_order(
         system = body["messages"][0]["content"]
         user = body["messages"][1]["content"]
         if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
-            ent = user.split("Entité : ")[1].splitlines()[0]
-            return json.dumps({"target_form": f"C-{ent[-4:]}", "justification": "ok"})
+            payload = json.loads(user.split("Désaccords à trancher :\n")[1])
+            return json.dumps(
+                {
+                    "decisions": [
+                        {
+                            "entity_id": item["entity_id"],
+                            "target_form": f"C-{item['entity_id'][-4:]}",
+                            "justification": "ok",
+                        }
+                        for item in payload
+                    ]
+                }
+            )
         payload = json.loads(user.split("Décisions à relire :\n")[1])
         ent = payload[0]["entity_id"]
         return json.dumps(

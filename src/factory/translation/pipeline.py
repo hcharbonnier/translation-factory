@@ -19,8 +19,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from factory.config import Settings
 from factory.context.alias_index import AliasIndex
 from factory.context.assembler import (
+    ArcSummary,
     Continuity,
     Window,
+    arc_summary_for,
     assemble_context,
     effective_translator,
     is_hard_window,
@@ -173,20 +175,17 @@ def _arc_groups(work: Work, chapters: list[Chapter]) -> list[list[Chapter]]:
     return [groups[key] for key in order]
 
 
-def _arc_summary(bible: Bible, work: Work, chapter_index: int) -> str | None:
+def _arc_summary(bible: Bible, work: Work, chapter_index: int) -> ArcSummary:
     """Résumé d'arc depuis la bible (`scope="arc"`, ref `{work_id}.a{index:02d}`).
 
     L'arc est résolu depuis l'œuvre réelle (ses arcs sont consommés tels quels) —
-    pas depuis une reconstruction, qui laisserait le bloc ARC vide.
+    pas depuis une reconstruction, qui laisserait le bloc ARC vide. La version
+    du résumé est conservée : elle figure dans l'empreinte du contexte, donc
+    une correction du résumé d'arc ré-invalidates les traductions de l'arc
+    (invariant 6).
     """
     arc = _arc_for(work, chapter_index)
-    if arc is None:
-        return None
-    arc_id = f"{work.id}.a{arc.index:02d}"
-    for s in bible.summaries:
-        if s.scope == "arc" and s.ref_id == arc_id:
-            return s.text
-    return None
+    return arc_summary_for(bible, work.id, arc)
 
 
 async def _prev_summary(

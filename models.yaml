@@ -157,10 +157,15 @@ roles:
   council:
     model: NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL
 #    fallback: gemma-4-26b-a4b-it
-    thinking: true
-    reasoning_effort: xhigh
-    effort_ladder: [low, mid, xhigh]    # échelle Nemotron : à calibrer sur le backend (gate)
-    max_token: 16384                   # trace `xhigh` mesurée ≤ 11 290 tokens
+    thinking: false                   # mesuré : avec la pensée, l'arbitrage entre deux
+                                      # formes cibles **boucle** (la trace répète le même
+                                      # segment : 157 s, 8 192 tokens, JSON invalide —
+                                      # identique avant et après le lotissement). Sans
+                                      # trace : 2,4 s, sortie valide, justification
+                                      # argumentée. Le conseil tranche une forme cible :
+                                      # ce n'est pas une tâche de raisonnement long, et
+                                      # sa trace était 84 % de la sortie du projet.
+    max_token: 16384
     output_mode: auto
   chapter_rule_generator:
     model: NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL          # propose une regex de titres (E8 v1.1, hors

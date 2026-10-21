@@ -1,6 +1,6 @@
 # Rapport — schémas JSON et contexte des requêtes LLM
 
-**Date** : 21/10/2026 · **Statut** : **analyse rendue + correctif implémenté** (§11)
+**Date** : 21/10/2026 · **Statut** : **analyse rendue + correctifs implémentés** (§11)
 **Périmètre** : `src/factory/llm/` (passerelle, schémas stricts), `src/factory/context/`
 (assemblage), `src/factory/models/` (modèles de sortie), tous les sites d'appel LLM
 (`prepass`, `translation`, `qa`, `audit`, `evaluation`, `web`).
@@ -831,21 +831,33 @@ nécessaire sur ce backend).
 | `tests/unit/test_roles.py` | chargement/validation de `output_mode`, présence dans le `spec` |
 | `tests/unit/test_batch.py` | parité du transport sur la voie batch |
 
-### 11.8 Ce qui n'est **pas** implémenté
+### 11.8 Points ouverts — corrigés après le premier correctif
 
-Ces points du rapport restent ouverts (ils ne sont pas la cause du plantage) :
+Un second passage a corrigé les points restés ouverts, **vérifiés sur le backend
+réel** :
 
-- **F1** — le canal « risques » est mort (l'extracteur ne reçoit pas les IDs de
-  segment) : l'escalade d'effort C2.2 et le juge renforcé à 10 passes restent
-  inopérants.
-- **F3** — le juge ne reçoit pas le guide de style (il note l'axe `style` sans
-  référentiel).
+| Point | Correctif | Vérification |
+|---|---|---|
+| **F1** — le canal « risques » était mort (l'extracteur ne recevait pas les IDs de segment) | `prepass/map.py` préfixe chaque segment par `[segment_id]` ; le format entre dans la clé d'idempotence (`MAP_INPUT_VERSION`) ; les formes rendues avec le préfixe sont normalisées (`strip_segment_id_prefix`) | **3/3 notes de risque retenues** par `persist_risks` (avant : 0/3) ; les IDs sont réels (`w001.c0002.p00018`…) → l'escalade C2.2 et le juge renforcé redeviennent atteignables |
+| **F3** — le juge notait l'axe `style` sans référentiel | le guide de style est isolé (`_block_style_guide`) et transmis au juge | le prompt du juge contient le guide de style |
+| **F4** — l'analyse de scène devait produire un « alias exact » qu'elle ne voyait pas | le bloc « ENTITÉS PRÉSENTES » porte les alias (`— alias : …`) | alias présents dans le bloc |
+| **F6** — le conseil tranchait les désaccords un par un (225 appels, 84 % de la sortie du projet) | arbitrage **par lots** de 15 (`CouncilBatchDecision`), chaque désaccord décrit par sa forme canonique, son type et la forme de la nomenclature (le conseil ne pouvait pas trancher sur un identifiant haché) | **3 désaccords en 1 appel**, 6 s, décisions argumentées ; désaccord sans décision → repli sur la proposition du relecteur |
+| **F6 (suite)** — la trace de raisonnement du conseil **bouclait** (157 s, 8 192 tokens, JSON invalide — identique avant le lotissement) | `council.thinking: false` : arbitrer une forme cible n'est pas une tâche de raisonnement long | sans trace : 2,4 s, sortie valide |
+| **F7** — le résumé d'arc n'entrait pas dans le `context_hash` | `ArcSummary` (ref, version, texte) ; la version entre dans l'empreinte | une correction du résumé d'arc change l'empreinte → les traductions de l'arc sont invalidées (invariant 6) |
+
+**Reste ouvert (assumé, documenté) :**
+
 - **F5** — le noyau de bible envoie 41 décisions sur 50 sans rapport avec la
-  fenêtre.
-- **F6** — le conseil tranche toujours les désaccords un par un (225 appels).
-- **F7** — le résumé d'arc n'entre pas dans le `context_hash`.
+  fenêtre. **Non corrigé, volontairement** : les 41 décisions absentes de la
+  fenêtre sont le *filet de sécurité* de la terminologie (l'index d'alias rate
+  des noms), et la duplication avec le bloc « entités présentes » ne porte que
+  sur ~110 tokens. Conditionner le noyau à la fenêtre rendrait le préfixe
+  dépendant de la fenêtre, au prix de la propriété de préfixe stable — pour un
+  gain négligeable.
 - **§7** — `models.yaml` décrit un modèle écrivain (Nemotron 30B) qui ne se
-  charge pas sur le backend actuel (OOM) : l'alignement reste à faire.
+  charge pas sur le backend actuel (OOM) : c'est un choix d'équipement, pas un
+  défaut de code ; les rôles sans modèle chargeable (`analyst`, `translator`,
+  `reviewer`, `council`) restent à aligner sur ce que le backend sert.
 
 ## Annexe A — Reproduction des mesures
 

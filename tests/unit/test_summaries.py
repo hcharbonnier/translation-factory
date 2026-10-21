@@ -238,8 +238,8 @@ def test_arc_summary_consumer_reads_stored_ref() -> None:
             )
         ],
     )
-    assert _arc_summary(bible, work, 1) == "Résumé de l'arc 0."
-    assert _arc_summary(bible, work, 3) is None
+    assert _arc_summary(bible, work, 1).text == "Résumé de l'arc 0."
+    assert _arc_summary(bible, work, 3).text is None
 
 
 def test_fold_call_count_matches_chunking() -> None:

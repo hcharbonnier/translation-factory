@@ -13,7 +13,13 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.context.alias_index import AliasIndex
-from factory.context.assembler import Continuity, Window, assemble_context, effective_translator
+from factory.context.assembler import (
+    Continuity,
+    Window,
+    arc_summary_for,
+    assemble_context,
+    effective_translator,
+)
 from factory.db import persist
 from factory.db.orm import Chapter, Segment, Translation
 from factory.llm.roles import RoleConfig
@@ -97,13 +103,7 @@ async def _recompute_hash(
         return None
     window = Window(work_id=work.id, chapter_index=chapter_index, segments=tuple(chapter.segments))
     arc = next((a for a in work.arcs if a.chapter_start <= chapter_index <= a.chapter_end), None)
-    arc_sum: str | None = None
-    if arc is not None:
-        arc_id = f"{work.id}.a{arc.index:02d}"
-        for s in bible.summaries:
-            if s.scope == "arc" and s.ref_id == arc_id:
-                arc_sum = s.text
-                break
+    arc_sum = arc_summary_for(bible, work.id, arc)
     prev_ref, prev_version, prev_text = await _prev_summary(bible, work.id, chapter_index)
     last_translated = await _last_translated(session, work.id, chapter_index, LAST_LINES_LIMIT)
     continuity = Continuity(

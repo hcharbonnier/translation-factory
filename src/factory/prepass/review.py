@@ -26,7 +26,7 @@ from factory.languages import get_profile
 from factory.llm.gateway import LlmGateway, idempotency_key
 from factory.llm.parallel import DEFAULT_PHASE_CONCURRENCY, fan_out, unit_limit, unit_session
 from factory.models.ir import Work
-from factory.models.prepass import CouncilDecision, ReviewResult, ReviewVerdict
+from factory.models.prepass import CouncilBatchDecision, CouncilVerdict, ReviewResult, ReviewVerdict
 from factory.prepass.nomenclature import NomenclatureDecision
 from factory.prepass.reduce import entity_id
 
@@ -35,6 +35,10 @@ TOP_N = 200
 # pour rester sous le timeout de la passerelle — au-delà d'un seul lot de 200
 # décisions, la génération dépassait les 20 min et l'appel tombait en timeout.
 JUDGE_CHUNK = 40
+# Taille d'un lot d'arbitrage du conseil : un appel par désaccord représentait
+# 84 % des tokens de sortie du projet (225 appels, ~1 900 tokens de sortie pour
+# ~540 d'entrée) ; par lot, le même travail coûte ~1/15 des appels.
+COUNCIL_CHUNK = 15
 
 # Palier de progression de la revue : événement `{phase, current, total, message}`.
 ReviewProgressFn = Callable[[dict[str, Any]], Awaitable[None]]
@@ -79,6 +83,19 @@ def _council_system_prompt(source_language: str = "zh-s", target_language: str =
         f"sur la forme cible d'un terme (œuvre en {src}, cible {tgt}). Tranche de manière "
         f"définitive et justifie. Langue de sortie : la justification est rédigée en {tgt}. "
         "Réponds UNIQUEMENT en JSON conforme au schéma."
+    )
+
+
+def _council_batch_system_prompt(source_language: str = "zh-s", target_language: str = "fr") -> str:
+    """Prompt système du conseil pour un **lot** de désaccords."""
+    src = get_profile(source_language).name
+    tgt = get_profile(target_language).name
+    return (
+        f"Tu es un conseil de traduction. Plusieurs désaccords opposent la nomenclature et le "
+        f"relecteur sur la forme cible d'un terme (œuvre en {src}, cible {tgt}). Tranche "
+        "**chaque** désaccord de manière définitive et justifie. Langue de sortie : les "
+        f"justifications sont rédigées en {tgt}. Réponds UNIQUEMENT en JSON conforme au "
+        "schéma : une décision par désaccord, avec le même `entity_id` que celui du désaccord."
     )
 
 
@@ -169,23 +186,65 @@ async def review_decisions(
     await _review_report(progress, 0, len(disagreements), "arbitrage des désaccords")
     done = 0
 
-    async def _one(verdict: ReviewVerdict) -> Correction:
+    # Contexte des entités en désaccord (forme canonique, type, forme de la
+    # nomenclature) : le conseil tranche une forme cible, il ne peut pas le faire
+    # sur un identifiant haché.
+    context_by_entity = {
+        entity_id(work.id, d.entity.canonical_form): {
+            "canonical_form": d.entity.canonical_form,
+            "type": d.entity.type.value,
+            "target_form": d.target_form,
+        }
+        for d in top
+    }
+
+    # Arbitrage par lots : un appel par désaccord coûtait 84 % des tokens de
+    # sortie du projet (225 appels mesurés, ~1 900 tokens de sortie pour ~540
+    # d'entrée). Le conseil tranche désormais COUNCIL_CHUNK désaccords par appel ;
+    # la décision est rattachée à son désaccord par `entity_id`, jamais par
+    # l'ordre d'apparition.
+    async def _one(indexed: tuple[int, list[ReviewVerdict]]) -> list[Correction]:
         nonlocal done
+        lot, chunk = indexed
         async with unit_session(session_factory, session) as s:
-            final = await _council(gateway, s, work, verdict, prompt_version, council_model)
+            decisions = await _council_batch(
+                gateway, s, work, chunk, prompt_version, council_model, context_by_entity
+            )
             await s.commit()
         done += 1
-        await _review_report(progress, done, len(disagreements), f"désaccord : {verdict.entity_id}")
-        return Correction(
-            entity_id=verdict.entity_id,
-            target_form=final.target_form,
-            justification=final.justification or verdict.reason or "tranché par le conseil",
-            auteur="council",
+        await _review_report(
+            progress, done, len(disagreements), f"lot {lot + 1}/{len(chunks)} — {len(chunk)} désaccord(s)"
         )
+        return [
+            Correction(
+                entity_id=verdict.entity_id,
+                target_form=(
+                    decisions[verdict.entity_id].target_form
+                    if verdict.entity_id in decisions
+                    else (verdict.proposed_target_form or "")
+                ),
+                justification=(
+                    (decisions[verdict.entity_id].justification or verdict.reason)
+                    if verdict.entity_id in decisions
+                    else verdict.reason
+                )
+                or "tranché par le conseil",
+                auteur="council",
+            )
+            for verdict in chunk
+        ]
 
+    chunks = [
+        disagreements[i : i + COUNCIL_CHUNK] for i in range(0, len(disagreements), COUNCIL_CHUNK)
+    ]
     # Désaccords indépendants : arbitrage en parallèle, corrections rendues
     # dans l'ordre des verdicts (jamais à l'arrivée).
-    corrections = await fan_out(disagreements, _one, limit=unit_limit(session_factory, concurrency))
+    grouped = await fan_out(
+        list(enumerate(chunks)), _one, limit=unit_limit(session_factory, concurrency)
+    )
+    corrections: list[Correction] = []
+    for chunk_corrections in grouped:
+        corrections.extend(chunk_corrections)
 
     await _review_report(progress, 0, 1, "persistance des corrections")
     await persist_corrections(session, work, corrections)
@@ -283,36 +342,59 @@ async def _review(
     return ReviewResult(verdicts=verdicts)
 
 
-async def _council(
+async def _council_batch(
     gateway: LlmGateway,
     session: AsyncSession,
     work: Work,
-    verdict: ReviewVerdict,
+    verdicts: list[ReviewVerdict],
     prompt_version: str,
     model: str,
-) -> CouncilDecision:
-    user = (
-        f"Entité : {verdict.entity_id}\n"
-        f"Proposition du relecteur : {verdict.proposed_target_form}\n"
-        f"Motif : {verdict.reason}"
-    )
-    key = idempotency_key("review-council", work.id, verdict.entity_id, prompt_version, model)
+    context_by_entity: dict[str, dict[str, str]] | None = None,
+) -> dict[str, CouncilVerdict]:
+    """Arbitre un lot de désaccords en un appel ; renvoie les décisions par `entity_id`.
+
+    Chaque désaccord est décrit par sa forme **canonique** (source), son type et
+    la forme cible de la nomenclature, pas seulement par un identifiant haché :
+    le conseil ne peut pas trancher « quelle forme cible choisir » sans savoir
+    de quelle forme il s'agit. Un désaccord sans décision dans la réponse n'en
+    reçoit pas : la proposition du relecteur fait alors foi (dégradation sûre,
+    jamais d'entité perdue).
+    """
+    context_by_entity = context_by_entity or {}
+    payload = []
+    for v in verdicts:
+        context = context_by_entity.get(v.entity_id, {})
+        payload.append(
+            {
+                "entity_id": v.entity_id,
+                "canonical_form": context.get("canonical_form", ""),
+                "type": context.get("type", ""),
+                "nomenclature_target_form": context.get("target_form", ""),
+                "proposed_target_form": v.proposed_target_form,
+                "reason": v.reason,
+            }
+        )
+    user = f"Désaccords à trancher :\n{json.dumps(payload, ensure_ascii=False)}"
+    digest = hashlib.sha256(
+        json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    ).hexdigest()
+    key = idempotency_key("review-council", work.id, digest, prompt_version, model)
     decision, _call = await gateway.complete(
         session=session,
         role="council",
         messages=[
             {
                 "role": "system",
-                "content": _council_system_prompt(work.source_language, work.target_language),
+                "content": _council_batch_system_prompt(work.source_language, work.target_language),
             },
             {"role": "user", "content": user},
         ],
-        schema=CouncilDecision,
+        schema=CouncilBatchDecision,
         idempotency_key=key,
         prompt_version=prompt_version,
         temperature=0.0,
     )
-    return decision
+    return {d.entity_id: d for d in decision.decisions}
 
 
 async def persist_corrections(
