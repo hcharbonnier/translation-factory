@@ -34,7 +34,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db.orm import LlmCall
-from factory.llm.adapter import message_content
+from factory.llm.adapter import message_candidates, message_content, select_json_content
 from factory.llm.artifacts import ArtifactStore
 from factory.llm.budget import Budget
 from factory.llm.gateway import (
@@ -42,6 +42,7 @@ from factory.llm.gateway import (
     Usage,
     estimate_cost,
     find_llm_call,
+    json_schema_for,
     log_llm_call,
     parse_content,
     parse_usage,
@@ -83,17 +84,24 @@ def _request_line(
     req: BatchRequest,
     *,
     tool: dict[str, Any] | None = None,
+    response_format: dict[str, Any] | None = None,
     json_mode: bool,
     reasoning: dict[str, Any] | None = None,
     max_tokens: int | None = None,
 ) -> dict[str, Any]:
     """Une ligne d'entrée du JSONL du lot (`custom_id` = clé d'idempotence).
 
-    Même construction de corps que la voie synchrone (`_call_model`) : un schéma
-    implique le function calling (`tools` + `tool_choice`, indépendant de
-    `json_mode`), sans schéma `response_format: json_object` si actif. `max_tokens` :
-    valeur explicite de la requête, sinon réglage `max_token` du rôle ; `None` →
-    aucun plafond.
+    Même construction de corps que la voie synchrone (`_call_model`) : le
+    transport de la sortie structurée est celui du rôle (`output_mode`) —
+    `response_format: json_schema` (même schéma strict, aucun *tool call*
+    requis) ou function calling (`tools` + `tool_choice`, indépendant de
+    `json_mode`) ; sans schéma, `response_format: json_object` si actif.
+    `max_tokens` : valeur explicite de la requête, sinon réglage `max_token` du
+    rôle ; `None` → aucun plafond.
+
+    Le lot est hors-ligne : pas de repli de transport en cours de route (un
+    backend qui refuse `response_format` fait échouer la requête du lot, que
+    l'appelant reprend par la voie synchrone).
     """
     body: dict[str, Any] = {
         "model": model,
@@ -102,7 +110,9 @@ def _request_line(
     }
     if max_tokens is not None:
         body["max_tokens"] = max_tokens
-    if tool is not None:
+    if response_format is not None:
+        body["response_format"] = response_format
+    elif tool is not None:
         body["tools"] = [tool]
         body["tool_choice"] = {
             "type": "function",
@@ -149,7 +159,13 @@ def _read_response(
         err = body.get("error") or response.get("error") or line.get("error")
         return None, "", usage, _format_error(err, f"HTTP {status_code}")
     message = body["choices"][0]["message"]
-    raw = message_content(message)
+    # Même extraction que la voie synchrone (symétrie, invariant 9) : en sortie
+    # structurée, on retient le premier champ *exploitable* parmi les arguments du
+    # *tool call*, `content` et `reasoning`.
+    if req.schema is not None:
+        raw = select_json_content(message_candidates(message))
+    else:
+        raw = message_content(message)
     if not raw or not raw.strip():
         return None, "", usage, "réponse vide"
     try:
@@ -233,6 +249,12 @@ class BatchClient:
                     if not pending:
                         break
                     reasoning = reasoning_params(role_cfg)
+                    # Transport de la sortie structurée : même réglage de rôle que la
+                    # voie synchrone (`output_mode`), même schéma strict.
+                    use_json_schema = (
+                        req.schema is not None
+                        and role_cfg.output_mode in ("json_schema", "auto")
+                    )
                     # Plafond de sortie : valeur explicite de la requête prioritaire, puis
                     # réglage `max_token` du rôle ; sinon aucun `max_tokens` dans la requête
                     # (même résolution que la voie synchrone, invariant 9).
@@ -241,6 +263,11 @@ class BatchClient:
                             model,
                             req,
                             tool=tool_for(req.schema, role) if req.schema is not None else None,
+                            response_format=(
+                                json_schema_for(req.schema, role)
+                                if use_json_schema and req.schema is not None
+                                else None
+                            ),
                             json_mode=self.json_mode,
                             reasoning=reasoning,
                             max_tokens=(

@@ -60,13 +60,29 @@
 #                                       du rôle, envoyé comme `max_tokens` au
 #                                       backend ; absent = aucun plafond dans
 #                                       la requête.
+#   output_mode: tool_call|json_schema|auto
+#                                       transport de la sortie structurée :
+#                                       `tool_call` = function calling (`tools` +
+#                                       `tool_choice`) ; `json_schema` = réponse
+#                                       JSON contrainte (`response_format:
+#                                       json_schema`) ; `auto` = `json_schema`
+#                                       d'abord, repli sur `tool_call` si le
+#                                       backend refuse le champ `response_format`.
+#                                       Les deux transports portent le MÊME schéma
+#                                       strict — ils ne s'équivalent pas : un
+#                                       modèle qui ne sait pas émettre de *tool
+#                                       call* écrit l'appel en texte, boucle sans
+#                                       s'arrêter et sature le contexte du backend
+#                                       (« Context size has been exceeded »,
+#                                       mesuré sur `judge`). `auto` est le mode
+#                                       retenu : robuste sur les deux familles.
 #   - Sans ces clés : aucun paramètre envoyé (défaut du modèle).
 #   - `reasoning_effort` sans `thinking` vaut `thinking: true` ;
 #     `thinking: false` + `reasoning_effort` est refusé au chargement.
-#   - Changer `thinking`/`reasoning_effort`/`max_token` change l'identifiant
-#     effectif du rôle (clés d'idempotence, `context_hash`, manifeste) → les
-#     résultats du rôle sont invalidés et re-traités, comme dans un build
-#     (invariant 6).
+#   - Changer `thinking`/`reasoning_effort`/`max_token`/`output_mode` change
+#     l'identifiant effectif du rôle (clés d'idempotence, `context_hash`,
+#     manifeste) → les résultats du rôle sont invalidés et re-traités, comme
+#     dans un build (invariant 6).
 # Tarifs par modèle (USD par million de tokens entrées / sorties) : base du calcul
 # de coût journalisé dans `llm_calls.cost_usd`, du plafond de budget et de
 # l'extrapolation du banc d'essai. Levier de coût uniquement — il n'entre dans
@@ -76,19 +92,21 @@
 # fournisseur avant le pilote 100 chapitres (rapport d'audit SOTA, C1.3).
 pricing:
   gemma-4-26b-a4b-it: {input_per_mtok: 0.10, output_per_mtok: 0.30}
-  Index-Translate-9B.Q4_K_M: {input_per_mtok: 0.10, output_per_mtok: 0.30}
+  lfm2.5-8b-a1b: {input_per_mtok: 0.10, output_per_mtok: 0.30}
   NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL: {input_per_mtok: 0.15, output_per_mtok: 0.60}
   unsloth/qwen3.8-27b: {input_per_mtok: 0.15, output_per_mtok: 0.60}
   index-translate-35b-a3b-preview: {input_per_mtok: 0.20, output_per_mtok: 0.60}
   lfm2.5-24b-a2b: {input_per_mtok: 0.15, output_per_mtok: 0.60}
 
-version: 4
+version: 5
 roles:
   # Extrait le corpus (pré-passe) : phase unique, avant la traduction — son poids
   # n'est jamais chargé en même temps que l'écrivain et le juge.
   extractor:
     model: gemma-4-26b-a4b-it          # couverture large, MoE rapide pour le volume
     thinking: false
+    max_token: 8192                   # sortie mesurée ≤ 5 751 tokens (chapitre) : garde-fou
+    output_mode: auto
   # « Écrivain » : analyse de scène + traduction + réparation (O7). Un seul poids
   # pour les trois étapes : la basculation de modèle n'a lieu qu'entre
   # l'écrivain et le juge.
@@ -98,23 +116,33 @@ roles:
     thinking: true
     reasoning_effort: mid
     effort_ladder: [low, mid, xhigh]    # échelle Nemotron : à calibrer sur le backend (gate)
+    max_token: 16384                   # sortie + trace de raisonnement : garde-fou
+    output_mode: auto
   translator:
     model: NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL   # même poids que l'analyse de scène : cohérence scène ↔ traduction
 #    fallback: lfm2.5-24b-a2b        # jamais un Gemma ici : le juge est Gemma
-                                     # (invariant 5 — biais d'auto-préférence)
+                                      # (invariant 5 — biais d'auto-préférence)
     thinking: true
     reasoning_effort: mid
     effort_ladder: [low, mid, xhigh]    # échelle Nemotron : à calibrer sur le backend (gate)
+    max_token: 32768                   # un chapitre = 88 segments ≈ 5 400 tokens de traduction
+    output_mode: auto
   # Juge QA de la traduction : petit modèle dédié à la traduction, famille
   # distincte de l'écrivain (invariant 5). Volume dominant du pipeline
   # (3–10 passes par fenêtre) → il doit être rapide ; sa qualité se calibre sur
   # le jeu annoté (POST /api/calibrate) avant d'être adopté.
   judge:
-    model: Index-Translate-9B.Q4_K_M  # famille gemma ≠ nvidia (écrivain) — invariant 5
+    model: lfm2.5-8b-a1b  # famille gemma ≠ nvidia (écrivain) — invariant 5
 #    fallback: lfm2.5-24b-a2b
     thinking: false                    # 4B sans raisonnement (O8) : Gemma n'expose pas
                                        # l'effort, `enable_thinking` serait ignoré — le
                                        # `spec` ne doit pas annoncer une pensée inexistante
+    max_token: 16384                   # sortie saine mesurée : 59–865 tokens (88 segments) ;
+                                       # le juge est loté à 25 segments (sortie ≈ 11 000 tokens).
+                                       # Plafond de sécurité : ce modèle ne sait pas émettre
+                                       # de *tool call* et peut boucler jusqu'à saturer le
+                                       # contexte (invariant 4 — la sortie doit être fiable).
+    output_mode: auto                  # `json_schema` : ce modèle s'arrête de lui-même
   # Relecture de la nomenclature (pré-passe) : l'étape qui « mérite le plus gros
   # investissement de QA » (AGENTS.md) — hors du rôle `judge` (petit modèle), sur
   # l'écrivain. Les désaccords sont tranchés par `council`.
@@ -124,15 +152,20 @@ roles:
     thinking: true
     reasoning_effort: mid
     effort_ladder: [low, mid, xhigh]    # échelle Nemotron : à calibrer sur le backend (gate)
+    max_token: 16384
+    output_mode: auto
   council:
     model: NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL
 #    fallback: gemma-4-26b-a4b-it
     thinking: true
     reasoning_effort: xhigh
     effort_ladder: [low, mid, xhigh]    # échelle Nemotron : à calibrer sur le backend (gate)
+    max_token: 16384                   # trace `xhigh` mesurée ≤ 11 290 tokens
+    output_mode: auto
   chapter_rule_generator:
     model: NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL          # propose une regex de titres (E8 v1.1, hors
 #    fallback: lfm2.5-24b-a2b           # ingestion — jamais de segmentation par LLM,
     thinking: false                    # la règle est revalidée mécaniquement avant
     max_token: 512                     # usage ; le modèle est un réglage, pas une
-                                       # décision d'architecture (mesures au corpus)
+                                      # décision d'architecture (mesures au corpus)
+    output_mode: auto

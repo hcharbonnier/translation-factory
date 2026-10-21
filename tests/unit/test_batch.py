@@ -101,6 +101,37 @@ async def test_batch_builds_jsonl(session: AsyncSession, tmp_path: Path) -> None
     }
 
 
+async def test_batch_uses_role_output_mode(session: AsyncSession, tmp_path: Path) -> None:
+    """Parité sync (invariant 9) : le lot porte le transport de sortie du rôle.
+
+    `json_schema` : le schéma strict part dans `response_format` (aucun *tool
+    call* requis) ; `tool_call` : comportement historique.
+    """
+    captured: list[dict] = []
+
+    def handler(line: dict) -> dict:
+        captured.append(line)
+        return ok_batch_line(line["custom_id"], '{"a": 1}')
+
+    models = ModelsConfig(
+        version=1,
+        roles={"extractor": RoleConfig(model="m/e", output_mode="json_schema")},
+    )
+    client = build_batch_client(tmp_path, make_batch_transport(handler), models=models)
+    await client.run(
+        session=session,
+        role="extractor",
+        requests=[
+            BatchRequest(idempotency_key="k1", messages=_messages(), schema=A, prompt_version="v1")
+        ],
+    )
+    body = captured[0]["body"]
+    assert "tools" not in body
+    response_format = body["response_format"]
+    assert response_format["type"] == "json_schema"
+    assert response_format["json_schema"]["schema"]["required"] == ["a"]
+
+
 async def test_batch_idempotency_skips_done(session: AsyncSession, tmp_path: Path) -> None:
     artifacts = ArtifactStore(tmp_path)
     sha = artifacts.store({"parsed": {"a": 42}, "raw": '{"a": 42}'})

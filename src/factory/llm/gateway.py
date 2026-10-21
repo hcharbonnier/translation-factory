@@ -29,12 +29,18 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db.orm import LlmCall
-from factory.llm.adapter import NoJsonError, extract_json, message_content
+from factory.llm.adapter import (
+    NoJsonError,
+    extract_json,
+    message_candidates,
+    message_content,
+    select_json_content,
+)
 from factory.llm.affinity import Limiter, ModelAffinityGate
 from factory.llm.artifacts import ArtifactStore
 from factory.llm.budget import Budget
 from factory.llm.roles import REASONING_EFFORTS, ModelPrice, ModelsConfig, RoleConfig
-from factory.llm.structured import build_tool
+from factory.llm.structured import build_json_schema_response, build_tool
 
 if TYPE_CHECKING:
     from factory.llm.batch import BatchClient
@@ -48,6 +54,17 @@ class LlmError(RuntimeError):
 
 class LlmResponseError(LlmError):
     """Réponse vide, tronquée ou non conforme au schéma (tentative bornée)."""
+
+
+class JsonSchemaUnsupported(LlmResponseError):
+    """Le backend refuse le champ `response_format: json_schema`.
+
+    Dégradation de **livraison**, pas de contrat : la passerelle repasse alors sur
+    le transport function calling (`tools` + `tool_choice`) pour le reste du run.
+    Un backend qui ne connaît pas `response_format` n'est pas un backend cassé —
+    mais un modèle qui ne sait pas émettre de *tool call* l'est (il écrit l'appel
+    en texte, boucle sans s'arrêter et sature le contexte).
+    """
 
 
 @dataclass(frozen=True)
@@ -67,6 +84,10 @@ Transport = Callable[[str, dict[str, Any]], Awaitable[tuple[str, Usage, int]]]
 # à chaque appel.
 _TOOL_CACHE: dict[tuple[type[BaseModel], str], dict[str, Any]] = {}
 
+# Cache de `response_format` (json_schema) par (schéma, rôle) — même clé, même
+# raisonnement : la génération du schéma strict est pure.
+_JSON_SCHEMA_CACHE: dict[tuple[type[BaseModel], str], dict[str, Any]] = {}
+
 
 def tool_for(schema: type[BaseModel], role: str) -> dict[str, Any]:
     key = (schema, role)
@@ -77,9 +98,58 @@ def tool_for(schema: type[BaseModel], role: str) -> dict[str, Any]:
     return tool
 
 
+def json_schema_for(schema: type[BaseModel], role: str) -> dict[str, Any]:
+    """Champ `response_format` (json_schema) d'un rôle — même schéma strict que le tool."""
+    key = (schema, role)
+    response = _JSON_SCHEMA_CACHE.get(key)
+    if response is None:
+        response = build_json_schema_response(schema, role)
+        _JSON_SCHEMA_CACHE[key] = response
+    return response
+
+
 def idempotency_key(*parts: str) -> str:
     """Clé d'idempotence stable calculée sur des IDs et versions (jamais de texte brut)."""
     return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()
+
+
+def _is_unsupported_json_schema(status: int, text: str) -> bool:
+    """Le backend refuse-t-il le champ `response_format: json_schema` ?
+
+    Réponse 4xx **et** corps mentionnant le champ (`response_format`) ou le type
+    de réponse (`json_schema`). Un 5xx n'est jamais un refus de champ : il signale
+    une panne du backend — ou un débordement de contexte (« context size has been
+    exceeded ») — pas une dégradation de transport.
+    """
+    if status not in (400, 404, 405, 415, 422):
+        return False
+    lowered = text.lower()
+    return "response_format" in lowered or "json_schema" in lowered
+
+
+def _schema_present(body: dict[str, Any]) -> bool:
+    """Le corps porte-t-il une sortie **contrainte par un schéma** ?
+
+    `tools` (function calling) ou `response_format: json_schema` : le décodeur est
+    contraint, la sortie doit être un JSON conforme. Le mode `json_object` (chemin
+    texte) n'est pas contraint : le JSON y est libre.
+    """
+    if "tools" in body:
+        return True
+    response_format = body.get("response_format")
+    return isinstance(response_format, dict) and response_format.get("type") == "json_schema"
+
+
+def _response_content(message: dict[str, Any], *, structured: bool) -> str:
+    """Contenu exploitable d'un message assistant (voie HTTP).
+
+    Sortie structurée : on retient le premier champ *exploitable* (arguments du
+    *tool call*, `content`, `reasoning`) — pas le premier présent. Sortie texte :
+    le premier champ non vide.
+    """
+    if structured:
+        return select_json_content(message_candidates(message))
+    return message_content(message)
 
 
 # « mid » est le libellé de models.yaml normalisé vers la valeur du chat template.
@@ -324,6 +394,12 @@ class LlmGateway:
         # Client batch optionnel (rattaché par `build_gateway` quand `batch_enabled`) :
         # même set de dépendances (modèles, artefacts, budget, base_url, run_id, json_mode).
         self.batch: BatchClient | None = None
+        # Transport de la sortie structurée : `json_schema` par défaut, `tool_call` après
+        # un refus du backend (dégradation de livraison mémorisée pour le run).
+        self._json_schema_supported: bool | None = None
+        # Le repli automatique (`auto` → `tool_call`) est armé par `_complete` avant
+        # chaque appel : il ne concerne que les rôles en mode `auto`.
+        self._auto_tool_fallback = False
 
     @property
     def limiter(self) -> Limiter | None:
@@ -487,9 +563,16 @@ class LlmGateway:
             max_tokens = role_cfg.max_token
 
         last_error: Exception | None = None
-        # Sortie structurée : un schéma implique le function calling (tools), qui contraint
-        # le décodeur au schéma (invariant 4). Sans schéma (texte), `json_object` si actif.
+        # Sortie structurée : le transport est un réglage du rôle (`output_mode`).
+        # - `tool_call` : function calling (`tools` + `tool_choice`) — l'instance
+        #   valide revient dans `tool_calls[0].function.arguments` ;
+        # - `json_schema` : réponse JSON contrainte (`response_format: json_schema`) —
+        #   même schéma strict, mais aucun *tool call` requis (invariant 4) ;
+        # - `auto` : `json_schema` d'abord, repli sur `tool_call` si le backend
+        #   refuse le champ (dégradation de livraison, pas de contrat).
         tool = tool_for(schema, role) if schema is not None else None
+        response_format = self._structured_response_format(schema, role, role_cfg)
+        self._auto_tool_fallback = role_cfg.output_mode == "auto"
         total_attempts = len(models_to_try) * max_attempts
         attempt_index = 0
         for model in models_to_try:
@@ -500,7 +583,7 @@ class LlmGateway:
                 try:
                     content, usage, latency_ms = await self._call_model(
                         model, messages, tool=tool, temperature=temperature, max_tokens=max_tokens,
-                        reasoning=reasoning,
+                        reasoning=reasoning, response_format=response_format,
                     )
                     parsed = parse_content(content, schema)
                 except asyncio.CancelledError:
@@ -597,13 +680,20 @@ class LlmGateway:
         temperature: float,
         max_tokens: int | None,
         reasoning: dict[str, Any] | None = None,
+        response_format: dict[str, Any] | None = None,
     ) -> tuple[str, Usage, int]:
         body: dict[str, Any] = {"model": model, "messages": messages, "temperature": temperature}
         if max_tokens is not None:
             body["max_tokens"] = max_tokens
-        if tool is not None:
-            # Sortie structurée par function calling : le décodeur est contraint au schéma,
-            # l'instance valide revient dans `tool_calls[0].function.arguments`.
+        if response_format is not None:
+            # Sortie structurée par réponse JSON contrainte : le backend contraint le
+            # décodeur au même schéma strict et rend le JSON dans `content`. N'exige
+            # aucun *tool call* — un modèle qui ne sait pas en émettre écrit l'appel
+            # en texte, boucle sans s'arrêter et sature le contexte du backend.
+            body["response_format"] = response_format
+        elif tool is not None:
+            # Sortie structurée par function calling : l'instance valide revient dans
+            # `tool_calls[0].function.arguments`.
             body["tools"] = [tool]
             body["tool_choice"] = {
                 "type": "function",
@@ -615,20 +705,72 @@ class LlmGateway:
         # Gestion du raisonnement du rôle (thinking/reasoning_effort) : leviers par requête.
         body.update(reasoning or {})
 
+        structured = _schema_present(body)
         if self._limiter is None:
-            return await self._send_request(model, body)
+            return await self._dispatch(model, body, tool=tool, structured=structured)
         # File d'attente : au plus N requêtes en vol vers le backend, les autres
         # patientent ici ; chaque tentative (repli inclus) passe par la file.
         # Porte d'affinité : la place est demandée **pour ce modèle** — les
         # requêtes d'un même modèle se suivent (O2), avec une borne d'équité
-        # (l'autre modèle n'attend jamais plus de `batch` requêtes).
+        # (l'autre modèle n'attend jamais plus que `batch` requêtes).
         if isinstance(self._limiter, ModelAffinityGate):
             async with self._limiter.slot(model):
-                return await self._send_request(model, body)
+                return await self._dispatch(model, body, tool=tool, structured=structured)
         async with self._limiter:
-            return await self._send_request(model, body)
+            return await self._dispatch(model, body, tool=tool, structured=structured)
 
-    async def _send_request(self, model: str, body: dict[str, Any]) -> tuple[str, Usage, int]:
+    async def _dispatch(
+        self,
+        model: str,
+        body: dict[str, Any],
+        *,
+        tool: dict[str, Any] | None,
+        structured: bool,
+    ) -> tuple[str, Usage, int]:
+        """Envoie la requête, avec repli de transport si le backend refuse le champ.
+
+        Repli `auto` : un backend qui ne connaît pas `response_format: json_schema`
+        le signale en 4xx ; on repasse alors sur le function calling (`tools` +
+        `tool_choice`) pour le reste du run. Dégradation de **livraison** : le
+        contrat (schéma strict, requête) ne change pas, seule la façon dont le
+        backend la rend change. Le repli est mémorisé (`_json_schema_supported`)
+        pour ne pas re-tester un backend qui a déjà refusé.
+        """
+        try:
+            return await self._send_request(model, body, structured=structured)
+        except JsonSchemaUnsupported:
+            if tool is None or "response_format" not in body or not self._auto_tool_fallback:
+                raise
+            self._json_schema_supported = False
+            fallback_body = dict(body)
+            fallback_body.pop("response_format", None)
+            fallback_body["tools"] = [tool]
+            fallback_body["tool_choice"] = {
+                "type": "function",
+                "function": {"name": tool["function"]["name"]},
+            }
+            return await self._send_request(model, fallback_body, structured=structured)
+
+    def _structured_response_format(
+        self, schema: type[BaseModel] | None, role: str, role_cfg: RoleConfig
+    ) -> dict[str, Any] | None:
+        """Champ `response_format` du rôle, ou `None` si le transport est le function calling.
+
+        `output_mode` décide du transport de la sortie structurée (invariant 4) :
+        `json_schema` porte le schéma strict par `response_format`, `tool_call` par
+        `tools`, `auto` tente `json_schema` et se replie sur `tool_call`. Un backend
+        qui a déjà refusé le champ (`_json_schema_supported is False`) n'est plus
+        re-testé.
+        """
+        if schema is None or role_cfg.output_mode == "tool_call":
+            return None
+        if role_cfg.output_mode == "auto" and self._json_schema_supported is False:
+            return None
+        return json_schema_for(schema, role)
+
+    async def _send_request(
+        self, model: str, body: dict[str, Any], *, structured: bool = False
+    ) -> tuple[str, Usage, int]:
         """Émission d'une requête (transport injectable ou httpx) et parsing.
 
         Appelée sous le limiteur de concurrence éventuel : le chronomètre démarre
@@ -646,6 +788,8 @@ class LlmGateway:
         resp = await client.post("/chat/completions", json=body)
         latency_ms = int((time.perf_counter() - start) * 1000)
         if resp.status_code >= 400:
+            if _is_unsupported_json_schema(resp.status_code, resp.text):
+                raise JsonSchemaUnsupported(f"HTTP {resp.status_code} : {resp.text[:500]}")
             raise LlmResponseError(f"HTTP {resp.status_code} : {resp.text[:500]}")
         try:
             data = resp.json()
@@ -660,9 +804,20 @@ class LlmGateway:
         message = first.get("message") if isinstance(first, dict) else None
         if not isinstance(message, dict):
             raise LlmResponseError(f"réponse sans message : {str(data)[:300]}")
-        # Extracteur partagé (adapter.message_content) : tool_calls, content, reasoning —
-        # même parsing que la voie batch (symétrie, invariant 9).
-        content = message_content(message)
+        # Sortie **tronquée** : le plafond `max_tokens` a été atteint au milieu de
+        # la génération. En sortie structurée, la réponse est alors incomplète :
+        # la « sauver » (extraction du premier objet JSON équilibré) produirait un
+        # verdict faux, silencieusement accepté. Elle est donc refusée : la
+        # tentative est journalisée puis rejouée (repli de modèle inclus).
+        if structured and first.get("finish_reason") == "length":
+            raise LlmResponseError(
+                "réponse structurée tronquée (plafond max_tokens atteint) : "
+                "la sortie n'est pas une instance complète du schéma"
+            )
+        # Extracteur partagé (adapter) : tool_calls, content, reasoning — même
+        # parsing que la voie batch (symétrie, invariant 9). En sortie structurée,
+        # on retient le premier champ *exploitable*, pas le premier présent.
+        content = _response_content(message, structured=structured)
         if not content or not content.strip():
             raise LlmResponseError("réponse vide")
         return content, parse_usage(data.get("usage")), latency_ms

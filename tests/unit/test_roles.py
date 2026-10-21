@@ -330,6 +330,66 @@ def test_effort_ladder_default_ladder_targets_high() -> None:
         assert escalate_effort(cfg)[1] == target, f"effort {current!r} → {target!r}"
 
 
+def test_output_mode_loaded_or_default(tmp_path) -> None:
+    """`output_mode` : chargé depuis models.yaml, défaut `tool_call` (historique)."""
+    path = tmp_path / "models.yaml"
+    path.write_text(
+        """
+version: 1
+roles:
+  judge:
+    model: m/j
+    output_mode: json_schema
+  translator:
+    model: m/t
+""",
+        encoding="utf-8",
+    )
+    cfg = load_models(path)
+    assert cfg.get("judge").output_mode == "json_schema"
+    assert cfg.get("translator").output_mode == "tool_call"
+
+
+@pytest.mark.parametrize("mode", ["tool_call", "json_schema", "auto"])
+def test_output_mode_validated(tmp_path, mode: str) -> None:
+    path = tmp_path / "models.yaml"
+    path.write_text(
+        f"""
+version: 1
+roles:
+  judge:
+    model: m/j
+    output_mode: {mode}
+""",
+        encoding="utf-8",
+    )
+    assert load_models(path).get("judge").output_mode == mode
+
+
+def test_invalid_output_mode_rejected(tmp_path) -> None:
+    path = tmp_path / "models.yaml"
+    path.write_text(
+        """
+version: 1
+roles:
+  judge:
+    model: m/j
+    output_mode: jsonobject
+""",
+        encoding="utf-8",
+    )
+    with pytest.raises(RoleConfigError, match="output_mode"):
+        load_models(path)
+
+
+def test_output_mode_in_spec() -> None:
+    """Invariant 6 : changer le transport de sortie change le spec -> clé différente."""
+    assert RoleConfig(model="m/x").spec == "m/x"
+    assert RoleConfig(model="m/x", output_mode="tool_call").spec == "m/x"
+    assert RoleConfig(model="m/x", output_mode="json_schema").spec == "m/x|output:json_schema"
+    assert RoleConfig(model="m/x", output_mode="auto").spec == "m/x|output:auto"
+
+
 def test_effort_ladder_not_in_spec() -> None:
     """Le ladder ne change pas la requête : absent du spec (invariant 6)."""
     plain = RoleConfig(model="m/x", thinking=True, reasoning_effort="mid")

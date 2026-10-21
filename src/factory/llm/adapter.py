@@ -52,6 +52,34 @@ def message_content(message: dict[str, Any]) -> str:
     return normalize_message(message)
 
 
+def message_candidates(message: dict[str, Any]) -> list[str]:
+    """Contenus textuels candidats d'un message assistant, du plus fiable au moins fiable.
+
+    Un message peut porter la même information à plusieurs endroits : arguments
+    du *tool call* (transport `tools`), `content` (transport `response_format`),
+    `reasoning` / `reasoning_content` (certains modèles y logent le JSON et
+    laissent `content` vide). Le structured output essaie chaque candidat jusqu'à
+    ce qu'un seul soit conforme au schéma : une sortie tronquée dans le champ
+    principal ne doit pas faire échouer l'appel quand un autre champ porte la
+    réponse complète.
+    """
+    candidates: list[str] = []
+    tool_calls = message.get("tool_calls") or []
+    if isinstance(tool_calls, list):
+        for call in tool_calls:
+            args = _tool_arguments(call)
+            if args:
+                candidates.append(args)
+    content = message.get("content")
+    if isinstance(content, str) and content.strip():
+        candidates.append(content)
+    for key in ("reasoning", "reasoning_content"):
+        reasoning = message.get(key)
+        if isinstance(reasoning, str) and reasoning.strip():
+            candidates.append(reasoning)
+    return candidates
+
+
 def _tool_arguments(call: Any) -> str | None:
     """Arguments JSON d'un tool call ; `None` si l'entrée est malformée ou vide.
 
@@ -70,6 +98,24 @@ def _tool_arguments(call: Any) -> str | None:
     if isinstance(args, str) and args.strip():
         return args
     return None
+
+
+def select_json_content(candidates: list[str]) -> str:
+    """Premier candidat qui porte un objet JSON exploitable ; sinon le premier non vide.
+
+    Règle partagée par la voie synchrone et la voie batch (symétrie, invariant 9) :
+    pour une sortie structurée, on ne retient pas le premier champ *présent* mais
+    le premier champ *exploitable*. Une sortie tronquée dans le champ principal
+    (arguments de *tool call* coupés, `content` sans objet complet) ne fait donc
+    pas échouer l'appel quand un autre champ porte la réponse complète.
+    """
+    for candidate in candidates:
+        try:
+            extract_json(candidate)
+        except NoJsonError:
+            continue
+        return candidate
+    return candidates[0] if candidates else ""
 
 
 def extract_json(text: str) -> Any:

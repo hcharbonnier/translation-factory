@@ -23,6 +23,12 @@ Amorces : au moins une par passe du mode renforcé (`JUDGE_PASSES_REINFORCED`),
 sans modulo redondant (des passes jumelles gonfleraient la majorité). Le
 décompte de passes est défini une seule fois — `qa.judge` — et importé par
 `config.Settings` (source unique).
+
+Garde-fou anti-boucle : la sortie d'une passe est bornée
+(`sanitize_judge_result`) — une génération dégénérée qui répète la même issue
+des dizaines de fois est un artefact, pas un signal ; sans ce garde-fou, une
+sortie tronquée est « salvage » par l'adaptateur et produit un **verdict
+faux** silencieusement accepté.
 """
 
 from __future__ import annotations
@@ -36,7 +42,7 @@ from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from factory.context.assembler import AssembledContext
+from factory.context.assembler import AssembledContext, slice_context
 from factory.languages import get_profile
 from factory.llm.gateway import LlmGateway, idempotency_key
 from factory.llm.parallel import DEFAULT_PHASE_CONCURRENCY, fan_out, unit_limit, unit_session
@@ -147,7 +153,7 @@ def aggregate_judge_results(results: Sequence[JudgeResult]) -> JudgeResult:
     pas plus qu'une passe qui la signale une fois. Deux passes qui décrivent le
     même défaut avec des mots différents votent pour la même issue, et la
     description retenue est celle de la première passe signante (déterministe).
-    La confiance agrégée est la médiane des confiances ; `notes` conserve les
+    La confiance agrégée est la médiane des confidences ; `notes` conserve les
     notes uniques des passes, dans l'ordre.
     """
     if not results:
@@ -176,6 +182,45 @@ def aggregate_judge_results(results: Sequence[JudgeResult]) -> JudgeResult:
     )
 
 
+#: Garde-fou anti-boucle sur la sortie d'une passe de juge (invariant 5).
+#:
+#: Une passe qui répète la même issue des dizaines de fois est un artefact de
+#: génération, pas un signal de QA : mesuré sur le rôle `judge`, une génération
+#: dégénérée émet le même bloc JSON en boucle jusqu'à saturer le contexte du
+#: backend. Sans garde-fou, la sortie tronquée est « salvage » par
+#: `adapter.extract_json` et le pipeline accepte un **verdict faux** (0 défaut,
+#: confiance 1.0) — plus coûteux qu'un plantage, car invisible.
+#:
+#: La déduplication est sans perte pour l'agrégation : la clé de vote est
+#: `(segment_id, category, severity)` et une répétition dans une passe ne compte
+#: déjà qu'un vote (`aggregate_judge_results`).
+MAX_ISSUES_PER_PASS = 200
+
+
+def sanitize_judge_result(result: JudgeResult) -> tuple[JudgeResult, int]:
+    """Borne la sortie d'une passe de juge (garde-fou anti-boucle).
+
+    Dédoublonne les issues par clé de vote `(segment_id, category, severity)` —
+    la première description est conservée, comme le fait l'agrégation — puis
+    plafonne le nombre d'issues. Retourne `(résultat borné, issues retirées)` ;
+    un nombre retiré > 0 signale une passe dégénérée.
+    """
+    seen: set[tuple[str, QaCategory, QaSeverity]] = set()
+    kept: list[QaIssue] = []
+    for issue in result.issues:
+        key = (issue.segment_id, issue.category, issue.severity)
+        if key in seen:
+            continue
+        seen.add(key)
+        kept.append(issue)
+        if len(kept) >= MAX_ISSUES_PER_PASS:
+            break
+    dropped = len(result.issues) - len(kept)
+    if dropped == 0:
+        return result, 0
+    return result.model_copy(update={"issues": kept}), dropped
+
+
 @dataclass(frozen=True)
 class JudgePass:
     """Provenance d'une passe de juge : spec épinglé, clé, confiance, issues."""
@@ -185,6 +230,10 @@ class JudgePass:
     idempotency_key: str
     confidence: float
     issue_count: int
+    #: Issues retirées par le garde-fou anti-boucle (> 0 = passe dégénérée).
+    dropped_issues: int = 0
+    #: Index du lot de segments jugé (0 = fenêtre entière, sans lotissement).
+    batch_index: int = 0
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -196,6 +245,35 @@ class JudgeOutcome:
 
     result: JudgeResult
     passes: list[JudgePass]
+
+
+#: Taille d'un lot de segments jugé par passe.
+#:
+#: La sortie du juge croît **linéairement** avec la fenêtre : mesuré sur le
+#: chapitre 2 (88 segments), une passe produit jusqu'à **39 000 tokens** de
+#: sortie et 645 issues (une description de 9 551 caractères) — 293 s par passe.
+#: Le décodeur du backend **ignore** `maxItems` et `maxLength` : la seule borne
+#: possible est la taille de la fenêtre. Un lot de 25 segments rend la sortie
+#: prévisible (≈ 11 000 tokens) et borne le travail de réparation (les segments
+#: signalés, donc re-traduits, sont ceux du lot).
+#:
+#: Le lotissement ne change pas le verdict : chaque lot est jugé indépendamment
+#: (mêmes amorces, même majorité) et les résultats sont concaténés. La clé
+#: d'idempotence d'une passe inclut l'empreinte des traductions du lot : un
+#: découpage différent ⇒ des clés différentes ⇒ re-jugement (invariant 6).
+JUDGE_BATCH_SIZE = 25
+
+
+def judge_batches(segment_ids: Sequence[str], batch_size: int = JUDGE_BATCH_SIZE) -> list[list[str]]:
+    """Découpe les segments d'une fenêtre en lots de `batch_size` (ordre conservé).
+
+    Une fenêtre plus courte qu'un lot donne un seul lot : le comportement est
+    identique à celui d'avant le lotissement.
+    """
+    if batch_size < 1:
+        raise ValueError("batch_size doit être >= 1")
+    ids = list(segment_ids)
+    return [ids[i : i + batch_size] for i in range(0, len(ids), batch_size)] or [[]]
 
 
 async def judge_window(
@@ -212,6 +290,7 @@ async def judge_window(
     bible_version: int | None = None,
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     concurrency: int = DEFAULT_PHASE_CONCURRENCY,
+    batch_size: int = JUDGE_BATCH_SIZE,
 ) -> JudgeOutcome:
     """Juge la fenêtre en N passes indépendantes agrégées (C2.1).
 
@@ -224,6 +303,12 @@ async def judge_window(
     Les passes sont indépendantes (clé par passe) : elles tournent en
     parallèle, les résultats sont agrégés dans l'ordre des passes (jamais à
     l'arrivée) — votes majoritaires et score médian inchangés.
+
+    La fenêtre est **lotie** (`batch_size` segments par lot) : la sortie du juge
+    croît linéairement avec la fenêtre (39 000 tokens mesurés sur 88 segments) et
+    le backend n'applique ni `maxItems` ni `maxLength` — la seule borne est la
+    taille de la fenêtre. Chaque lot est jugé indépendamment (mêmes amorces,
+    même majorité), puis les résultats sont concaténés.
     """
     if passes < 1:
         raise ValueError("passes doit être >= 1")
@@ -232,15 +317,20 @@ async def judge_window(
             f"passes={passes} > {len(_JUDGE_SEEDS)} amorces : chaque passe exige un angle distinct"
         )
 
-    async def _one(pass_index: int) -> tuple[JudgeResult, JudgePass]:
-        key = judge_key(context, translations, judge_model, pass_index, passes=passes)
+    async def _one(pass_index: int, batch_index: int, batch: Sequence[str]) -> tuple[JudgeResult, JudgePass]:
+        # Contexte et traductions restreints au lot : le juge ne voit que les
+        # segments du lot (source + candidat), comme avant pour la fenêtre
+        # entière quand elle tient dans un lot.
+        batch_context = slice_context(context, batch)
+        batch_translations = {sid: translations[sid] for sid in batch if sid in translations}
+        key = judge_key(batch_context, batch_translations, judge_model, pass_index, passes=passes)
         async with unit_session(session_factory, session) as s:
             result, _call = await gateway.complete(
                 session=s,
                 role="judge",
                 messages=build_judge_messages(
-                    context,
-                    translations,
+                    batch_context,
+                    batch_translations,
                     judge_prompt,
                     pass_index=pass_index,
                     passes=passes,
@@ -254,16 +344,27 @@ async def judge_window(
             )
             # Au fil de l'eau : la passe (et son cache idempotent) survit à un arrêt.
             await s.commit()
-        return result, JudgePass(
+        # Garde-fou anti-boucle : une passe dégénérée (même issue répétée) est
+        # bornée avant d'entrer dans l'agrégation et la réparation.
+        bounded, dropped = sanitize_judge_result(result)
+        return bounded, JudgePass(
             index=pass_index,
             judge_model=judge_model,
             idempotency_key=key,
-            confidence=result.confidence,
-            issue_count=len(result.issues),
+            confidence=bounded.confidence,
+            issue_count=len(bounded.issues),
+            dropped_issues=dropped,
+            batch_index=batch_index,
         )
 
+    batches = judge_batches(context.window.segment_ids, batch_size)
+    tasks = [
+        (pass_index, batch_index, batch)
+        for batch_index, batch in enumerate(batches)
+        for pass_index in range(passes)
+    ]
     outcomes = await fan_out(
-        list(range(passes)), _one, limit=unit_limit(session_factory, concurrency)
+        tasks, lambda task: _one(*task), limit=unit_limit(session_factory, concurrency)
     )
     results = [result for result, _p in outcomes]
     provenance = [p for _result, p in outcomes]

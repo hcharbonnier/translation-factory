@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from factory.context.alias_index import AliasIndex
@@ -310,6 +311,41 @@ def _block_window(window: Window) -> str:
     for seg in window.segments:
         parts.append(f"[{seg.id}] {seg.source_text}")
     return "\n".join(parts)
+
+
+def slice_context(context: AssembledContext, segment_ids: Sequence[str]) -> AssembledContext:
+    """Restreint le contexte à un sous-ensemble de segments (lot de travail).
+
+    Le contexte parent est réutilisé tel quel — préfixe stable, arc, entités
+    présentes, continuité : ils décrivent l'œuvre et la fenêtre, pas le lot — ;
+    seule la **fenêtre source** est restreinte aux segments demandés (dans
+    l'ordre du contexte parent).
+
+    Le `context_hash` reste celui de la fenêtre complète : il couvre le source
+    et la bible, donc toute modification de l'un ou l'autre change la clé
+    d'idempotence. Les limites du lot sont elles aussi couvertes : la clé d'une
+    passe de juge inclut l'empreinte des traductions du lot (invariant 1).
+    """
+    wanted = list(segment_ids)
+    kept = tuple(seg for seg in context.window.segments if seg.id in set(wanted))
+    window = Window(
+        work_id=context.window.work_id,
+        chapter_index=context.window.chapter_index,
+        segments=kept,
+    )
+    blocks = list(context.blocks)
+    blocks[4] = _block_window(window)
+    return AssembledContext(
+        work_id=context.work_id,
+        chapter_index=context.chapter_index,
+        window=window,
+        blocks=blocks,
+        context_hash=context.context_hash,
+        present_entity_ids=list(context.present_entity_ids),
+        translator_model=context.translator_model,
+        prompt_version=context.prompt_version,
+        bible_version=context.bible_version,
+    )
 
 
 def _context_hash(

@@ -12,7 +12,15 @@ Gestion du raisonnement (modèles hybrides type Qwen3), par rôle :
   l'avant-dernier palier puis le dernier. La famille Qwen3 (chat templates
   low/medium/xhigh, « high » parfois refusé) utilise `[low, mid, xhigh]` ;
 - `max_token: <entier > 0>` — plafond de tokens de sortie des appels du rôle
-  (champ `max_tokens` de la requête) ; absent : aucun plafond envoyé au backend.
+  (champ `max_tokens` de la requête) ; absent : aucun plafond envoyé au backend ;
+- `output_mode: tool_call | json_schema | auto` — transport de la sortie
+  structurée : function calling (`tools` + `tool_choice`) ou réponse JSON
+  contrainte (`response_format: json_schema`), même schéma strict dans les deux
+  cas. `auto` tente `json_schema` et se replie sur `tool_call` si le backend
+  refuse le champ `response_format`. Défaut : `tool_call` (historique) — un
+  modèle qui ne sait pas émettre de *tool call* écrit l'appel en texte, **boucle
+  sans s'arrêter** et sature le contexte du backend (invariant 4 : la sortie
+  structurée doit être *fiable*, pas seulement contrainte).
 
 Contrainte d'invariant (non bloquante) : le rôle `judge` devrait être d'une
 famille de modèles différente du rôle `translator` (biais d'auto-préférence).
@@ -32,6 +40,21 @@ from typing import Any
 import yaml
 
 REASONING_EFFORTS: tuple[str, ...] = ("low", "mid", "high", "xhigh")
+
+#: Transports de sortie structurée (invariant 4 : « sortie structurée en JSON schema »).
+#:
+#: - `tool_call` — function calling (`tools` + `tool_choice`) : la réponse revient dans
+#:   `tool_calls[*].function.arguments`. Exige que le modèle sache émettre un *tool call*.
+#: - `json_schema` — réponse JSON contrainte (`response_format: json_schema`) : le backend
+#:   contraint le décodeur au **même** schéma strict et rend le JSON dans `content`.
+#:   N'exige aucun *tool call* — un modèle qui écrit l'appel en texte et boucle sans
+#:   s'arrêter (mesuré sur le rôle `judge`) reste utilisable.
+#: - `auto` — `json_schema` d'abord, repli automatique sur `tool_call` si le backend
+#:   refuse le champ `response_format` (dégradation de livraison, pas de contrat).
+OUTPUT_MODES: tuple[str, ...] = ("tool_call", "json_schema", "auto")
+
+#: Transport par défaut : function calling (comportement historique).
+DEFAULT_OUTPUT_MODE = "tool_call"
 
 # Échelle d'escalade par défaut (comportement historique de `escalate_effort`) :
 # une fenêtre difficile vise `high`, puis `xhigh`. Configurable par rôle via
@@ -65,20 +88,27 @@ class RoleConfig:
     reasoning_effort: str | None = None
     max_token: int | None = None
     effort_ladder: tuple[str, ...] = DEFAULT_EFFORT_LADDER
+    output_mode: str = DEFAULT_OUTPUT_MODE
 
     @property
     def spec(self) -> str:
         """Identifiant effectif du rôle : modèle + réglages de comportement.
 
         Pour les clés d'idempotence et la provenance (invariant 6) : changer
-        `thinking`/`reasoning_effort`/`max_token` change l'identifiant → les
-        segments déjà traités par le rôle sont invalidés et re-traités, comme
+        `thinking`/`reasoning_effort`/`max_token`/`output_mode` change l'identifiant
+        → les segments déjà traités par le rôle sont invalidés et re-traités, comme
         dans un build. Sans réglage : identique à `model` (rétro-compatibilité).
 
         Chaque composant ne figure que s'il change la requête : `thinking:on`
-        quand il est posé (ou qu'un `reasoning_effort` l'implique), jamais pour
-        un rôle qui n'envoie aucun levier de raisonnement. `effort_ladder` est
+        quand il est posé (ou qu'un `reasoning_effort` l'implique), jamais pour un
+        rôle qui n'envoie aucun levier de raisonnement. `effort_ladder` est
         exclu : il pilote l'escalade des fenêtres difficiles, pas la requête.
+
+        `output_mode` n'est mentionné que s'il diffère du défaut (`tool_call`) :
+        le transport de la sortie structurée fait partie du contrat de la requête
+        (même schéma, contrainte de décodage différente). Le repli automatique
+        `auto → tool_call`, lui, est une dégradation de livraison (comme le
+        timeout) : il n'entre pas dans le `spec`.
         """
         parts = [self.model]
         if self.thinking is not None or self.reasoning_effort is not None:
@@ -87,6 +117,8 @@ class RoleConfig:
             parts.append(f"effort:{self.reasoning_effort}")
         if self.max_token is not None:
             parts.append(f"max_token:{self.max_token}")
+        if self.output_mode != DEFAULT_OUTPUT_MODE:
+            parts.append(f"output:{self.output_mode}")
         return "|".join(parts)
 
 
@@ -333,6 +365,12 @@ def _load_role(name: str, raw: dict[Any, Any]) -> RoleConfig:
         and (isinstance(max_token, bool) or not isinstance(max_token, int) or max_token <= 0)
     ):
         raise RoleConfigError(f"rôle `{name}` : `max_token` doit être un entier > 0")
+    output_mode = raw.get("output_mode", DEFAULT_OUTPUT_MODE)
+    if not isinstance(output_mode, str) or output_mode not in OUTPUT_MODES:
+        raise RoleConfigError(
+            f"rôle `{name}` : `output_mode` invalide : {output_mode!r} "
+            f"(attendu : {', '.join(OUTPUT_MODES)})"
+        )
     return RoleConfig(
         model=str(raw["model"]),
         fallback=raw.get("fallback"),
@@ -340,6 +378,7 @@ def _load_role(name: str, raw: dict[Any, Any]) -> RoleConfig:
         reasoning_effort=effort,
         max_token=max_token,
         effort_ladder=_load_effort_ladder(name, raw.get("effort_ladder")),
+        output_mode=output_mode,
     )
 
 
