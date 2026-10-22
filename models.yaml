@@ -1,7 +1,7 @@
 # Rôles LLM → modèles (versionné ; référencé par le manifeste de run)
 # Contrainte : judge doit être d'une famille de modèles différente de translator.
 #
-# Architecture retenue (rapport `docs/rapport-regroupement-modeles.md`, O6+O7+O8) :
+# Architecture retenue (rapport `docs/rapport.md` §6, options O6+O7+O8) :
 #   - « écrivain » = un seul gros modèle quantifié pour la scène, la traduction et
 #     la réparation (O7) — la phase de traduction n'alterne donc plus entre deux
 #     poids : la seule alternance restante est écrivain ↔ juge ;

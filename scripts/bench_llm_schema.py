@@ -1,6 +1,6 @@
 """Banc d'essai A/B : effet du schéma JSON (function calling) sur la latence.
 
-Rapport : `docs/rapport-schemas-et-contexte-llm.md` (§3, §10).
+Rapport : `docs/rapport.md` (§7).
 
 Trois variantes sur la **même** fenêtre, répétitions entrelacées
 (A, B, C, A, B, C…) pour neutraliser la dérive de charge du GPU :

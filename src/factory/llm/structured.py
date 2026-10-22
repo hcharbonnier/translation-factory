@@ -17,7 +17,7 @@ Les deux sont contraignants ; ils ne s'équivalent pas. Un modèle qui ne sait p
 émettre de *tool call* produit un texte qui **boucle** et ne s'arrête jamais : sans
 plafond de tokens, la génération défile jusqu'à saturer le contexte et le backend
 renvoie une erreur « context size exceeded » (mesuré sur le rôle `judge` — voir
-`docs/rapport-schemas-et-contexte-llm.md` §3.3). Le transport ``json_schema`` ne
+`docs/rapport.md` §7). Le transport ``json_schema`` ne
 dépend d'aucun ``tool call`` : le modèle s'arrête de lui-même. C'est pourquoi le
 mode de transport est un réglage **par rôle** (`output_mode`, `models.yaml`) et non
 une constante du code.

@@ -3,7 +3,7 @@
 Un modèle qui ne sait pas émettre de *tool call* écrit l'appel en texte, boucle
 sans s'arrêter et sature le contexte du backend (« Context size has been
 exceeded ») — c'est le mode de plantage du rôle `judge` (rapport
-`docs/rapport-schemas-et-contexte-llm.md` §3.3). Le transport de la sortie est
+`docs/rapport.md` §7). Le transport de la sortie est
 donc un réglage **par rôle** : `tool_call`, `json_schema` (même schéma strict,
 aucun *tool call* requis) ou `auto` (repli automatique).
 """

@@ -1,0 +1,345 @@
+# Rapport consolidé — état technique, décisions et points ouverts
+
+**translation-factory** · état au **22/10/2026** · fusion de six rapports d'analyse et de
+trois checklists (voir §11 Sources). Ce document est **le** rapport du projet :
+il remplace les rapports `rapport-audit-sota`, `rapport-multilingue`,
+`rapport-parallelisation-llm`, `rapport-parite-webui`, `rapport-regroupement-modeles`,
+`rapport-schemas-et-contexte-llm` et les checklists `CHECKLIST-sota`,
+`CHECKLIST-multilingue` (absorbés puis supprimés). L'état d'avancement case par case
+est porté par `docs/CHECKLIST.md` (checklist unique).
+
+**Note de méthode** : chaque affirmation des rapports sources a été revérifiée contre
+le code et les tests le 22/10/2026. Un statut « fait » signifie code **et** test
+présents ; un statut « mesuré » exige une exécution que la consolidation n'a pas
+rejouée (marquée « mesure non rejouée »). Compteur de non-régression **unique** :
+**964 tests verts** (1 skip), `mypy --strict` et `ruff` propres, build webui
+(`tsc` + `vite`) et `i18n:check` verts — 22/10.
+
+---
+
+## 1. Synthèse par domaine
+
+| Domaine | État | Ce qui reste |
+|---|---|---|
+| Ingestion TXT/EPUB multilingue | **Fait** (encodage déterministe, replis « jamais 0 chapitre », codes de langue locaux, volumes, assistant LLM de règle `chapter_regex`) | — |
+| Pré-passe / bible | **Fait** (map-reduce, réduction + validations LLM, nomenclature, guide de style, résumés arc/œuvre, relecture `reviewer` + conseil loté, gel versionné) | résolution (et non seul signalement) des collisions résiduelles |
+| Traduction / QA | **Fait** (analyse de scène, traduction segmentée, juge MQM multi-passes, réparation ciblée bornée, routage accepted/flagged) | refine source-ancré (C3.1) |
+| Orchestration / reprise | **Fait** (Temporal + `JobManager`, pause/reprise, **arrêt dur**, retry avec backoff, crash recovery, pipeline complet incrémental) | harmoniser la reprise CLI vs Temporal (§4) |
+| Parallélisme LLM | **Fait** (`fan_out` partout, `FACTORY_LLM_PHASE_CONCURRENCY`, stabilisation M4) | mesures d'impact (§4) |
+| Export / typographie | **Fait** (EPUB reconstruit, JSONL bilingue, glossaire, typographie par profil de langue) | — |
+| Webui (W1–W8) | **Fait** (auth, pilotage, bible éditable, relecture, audit, export, évaluation, provenance, budget, système, aide, i18n EN/FR) | édition de conf : hors UI **assumé** |
+| Séries littéraires | **MVP fait** (P0–P5 : relations, héritage de lexique, résumé lu à travers, webui) | hors MVP : audit de dérive inter-ouvrages, contexte série dans les prompts (`v5`) |
+| Modèles LLM / coûts | **Fait** (regroupement O1–O8, porte d'affinité, prix réels, budget, remise batch) | gates hardware et calibration (§6) |
+| Schémas de sortie / contexte | **Fait** (F1–F15 traités ou assumés, prompts `v4`, `output_mode`) | mesures de validation chiffrées (§7) |
+| SOTA avancé | **À faire** (C3.1–C3.4, QE de triage) | voir §3 |
+| Protocole humain (M6) | **Outillage prêt** (bench stratifié, sondes, calibration κ, manifestes, brouillons) | exécution opérateur (§10) |
+
+---
+
+## 2. Acquis — ce qui ne doit pas être remis en cause
+
+1. **IDs stables, jamais de texte brut** : toute clé de cache / d'idempotence est calculée
+   sur IDs + versions (`translation_key`, `repair_key`, `judge_key`, `scene_key`,
+   `_map_key`, `_inputs_digest`, `_context_hashes`). Exception assumée : `reduce-alias` /
+   `reduce-type` sur formes compactes (sémantique du document d'origine).
+2. **La bible décide avant la traduction** (pré-passe corpus, ordre de fréquence), régime
+   **append-only** versionné (`auteur`, `supersedes_id`), décisions héritées jamais
+   re-tranchées.
+3. **Contexte déterministe** : matching exact Aho-Corasick (`AliasIndex`), fiches à date,
+   résumés hiérarchiques, préfixe stable (prompt caching).
+4. **Traduction directe source→cible**, sans pivot ; analyse de scène amont, sortie
+   structurée JSON stricte (deux transports équivalents, §7).
+5. **Juge d'une autre famille de modèles que le traducteur** (`family_conflicts`,
+   règle de famille générale couvrant les noms dérivés) ; jamais de jugement ni de
+   réparation par le traducteur.
+6. **Invalidation comme dans un build** : `context_hash` sur IDs/versions ; un changement
+   de bible, de prompt, de modèle ou de contexte marque `stale` et re-traduit.
+7. **Export typographique déterministe** par profil de langue ; reconstruction EPUB
+   depuis l'IR.
+8. **Parallélisme hybride** : bible gelée → arcs en parallèle → audit → re-traduction ciblée.
+9. **Provenance complète** : `llm_calls` (erreurs, annulations, troncatures incluses),
+   manifestes `runs`, payloads content-addressés consultables (webui Provenance).
+
+Bancs et outils de mesure versionnés : `scripts/bench_llm_schema.py`,
+`scripts/bench_judge_output.py`, `evaluation/bench.py`, `evaluation/calibration.py`,
+`evaluation/contamination.py`.
+
+---
+
+## 3. Audit SOTA — écarts, corrections faites, reste
+
+### 3.1 Écarts initiaux (18/10) — état
+
+| Écart | Objet | État |
+|---|---|---|
+| A1 | audit déterministe sans QA, pas de juge MQM | **Acquis** depuis M2 |
+| A2 | aucune métrique littéraire | **Reste** (C3.3) |
+| A3 | réparation aspecifiée | **Acquis** (`repair_window`, 2 tentatives max) |
+| A4 | pas de calibration du juge | **Acquis** (outillage) — mesure opérateur ouverte |
+| A5 | QE (quota quality/effort) absent | **Reste** (P2 différé) |
+| B5 | bench 20 segments, revue pré-passe TOP_N=200 non revue | **Résiduel** : bench stratifié + contamination acquis ; revue au-delà de 200 et **résolution** des collisions résiduelles restent à traiter |
+| C1 | style-langue visible par traducteur | **Acquis** (contexte assemblé en amont) |
+| C2 | pas de refine source-ancré | **Reste** (C3.1) |
+| C3 | glossaire non diffusé dans la traduction | **Acquis** (noyau de bible top-50, §7 F5) |
+| C4 | pas d'exemplaires de style dans le prompt | **Reste** (C3.2) |
+| D1 | QA réactif, pas de dérive de style | **Acquis** pour la dérive de termes (`check_term_variants`) — mesure de dérive stylistique = suivi continu |
+| D2 | pas d'audit par arc | **Acquis** (`audit/arc_audit.py`) |
+| D3 | pas d'enrichissement fin d'arc des fiches | **Reste** (C3.4) |
+| E | erreurs LLM opaques | **Acquis** (journal détaillé + erreurs commitées) |
+| F | coût non sorti du budget | **Acquis** (prix `models.yaml`, `estimate_cost`, CLI `cost`) |
+
+### 3.2 Corrections C1 (P0) — **faites** (18/10)
+
+C1.1 résolution d'alias/fusion d'entités (variants + validation LLM bornée, plafond 100) ·
+C1.2 résumés d'arc/œuvre (map-reduce plié, borné, réparé) · C1.3 coûts réels + budget
+(prix par modèle, paliers 90 %/100 %) · C1.4 journalisation des échecs LLM ·
+C1.5 contrôle mécanique des termes flexionné (frontières de mot, CJK par classes,
+`preferred` repli) · C1.6 matrice d'appel automatique (formes d'appel extraites —
+champ `address_forms` dans `prompts/v3|v4/extract.json` **et non v2**, erreur de
+référence du rapport source corrigée ici).
+
+### 3.3 Corrections C2 (P1) — **faites** (18/10), mesures ouvertes
+
+C2.1 juge MQM multi-passes (majorité/médiane, mode renforcé) + outil de calibration
+(`factory calibrate`, `POST /api/calibrate`, κ de Cohen, seuil suggéré) — **la mesure
+d'accord reste à produire** (§10) ; C2.2 routage adaptatif (escalade d'effort sur
+fenêtres à enjeu, réparation pilotée par signalement, matrice d'appel) ; C2.3 détection
+d'omission (médiane de fenêtre, par profil source) ; C2.4 bench stratifié (`STRATA`,
+quotas) + **piège de contamination** (pseudonymes, masque de nom, témoin marqué).
+
+### 3.4 SOTA avancé C3 (P2) — **à faire**
+
+- **C3.1 Refine source-ancré** : passe de « polish » contrôlé par extrait source
+  (`translation/refine.py`), réservée aux fenêtres à enjeu, sortie structurée versionnée.
+- **C3.2 Exemplaires de style** : 2–4 paires source→cible en démonstration (bloc 4bis),
+  choisies par similarité de registre, **absentes du `context_hash`** (pas d'invalidation).
+- **C3.3 Métriques littéraires** : littéralité/diversité (façon FastKASSIM), métrique
+  QA-based (façon TREQA, corrélation à mesurer vs humain), protocole BWS/ESA pour les
+  préférences humaines, seuil de péremption « dérive stylistique ».
+- **C3.4 Enrichissement fin d'arc des fiches** : activité légère de mise à jour des
+  `character_facts` (`revealed_at_chapter`) en fin d'arc, append-only + `invalidate_stale`.
+- **QE de triage** (cascade quality/effort) : différé, en amont de C3.1.
+
+---
+
+## 4. Parallélisme des appels LLM — fait, mesures ouvertes
+
+**Constat d'origine** (20/10) : `FACTORY_LLM_MAX_CONCURRENCY` ne fait que **plafonner**
+les requêtes en vol ; les boucles séquentielles ne le saturaient jamais. D'où la
+distinction désormais en place : `FACTORY_LLM_MAX_CONCURRENCY` **plafonne**,
+`FACTORY_LLM_PHASE_CONCURRENCY` (défaut 4, `Settings.llm_phase_concurrency`) **lance**.
+
+**Fait** : helper unique `factory/llm/parallel.py` (`fan_out` — résultats **dans l'ordre
+des unités**, `unit_session` — session DB par unité, `unit_limit`) branché sur les dix
+sites identifiés : lots de relecture du juge, arbitrage conseil, validations de
+variantes/types, pliages d'arcs et de lots, passes du juge MQM (÷3 à ÷10), sondes de
+contamination, arcs de `run_translation`, vagues de `retranslate_segments`. Correctifs
+révélés : journaux `llm_calls` non commités, **deadlock SQLite** (commits aux frontières
+d'étape), sursignature des traductions d'un contexte précédent (une seule ligne finale
+par segment), pool de connexions dimensionné (`db/engine.py`). **Stabilisation M4** :
+les œuvres multi-arcs clôturent chaque run sur un **point fixe** — un re-run complet ne
+re-traduit plus rien (`test_run_translation_multi_arc_reaches_fixed_point`). Les
+dépendances (continuité N-1→N, rondes de réparation, pliage final) restent
+séquentielles **volontairement**.
+
+**Vigilance** : la reprise est **plus stricte** en chemin CLI/manager (point fixe) qu'en
+chemin Temporal (`BookWorkflow` laisse la staleness résiduelle à l'audit/invalidation et
+peut re-traduire ses coutures à chaque run) — à harmoniser si le chemin durable redevient
+le chemin principal.
+
+**Mesures d'impact non encore produites** : latence par chapitre ÷2 (R0+R2+R3), tokens
+d'entrée 36 200 → < 25 000 par chapitre, couverture du canal risques (> 0 ; fenêtres à
+enjeu ≥ 5 %), part du conseil < 20 % de la sortie totale, compteur de bascules de
+modèles (§6).
+
+---
+
+## 5. Multilingue — état et décisions
+
+**Fait** : `factory/languages.py` est le seul lieu des règles linguistiques (profils
+`zh-s`, `zh-t`, `ja`, `fr`, `en` + repli `other`, `normalize_language_code`,
+détection par script dominant) ; politesse en texte libre (pas d'énumération fermée) ;
+nomenclature **identité** hors zh (pinyin/hépburn conditionnels) ; typographie par
+profil (identité hors fr) ; résiduel et bornes de ratio **par paire** (`RATIO_BOUNDS`,
+repli 0,5–3,0) ; ingestion : encodage déterministe (BOM → UTF-8 strict →
+charset-normalizer borné), replis « jamais 0 chapitre » (TXT **et** EPUB), codes de
+langue locaux (`en_US` → `en`), volumes (`volume_rules`) ; export : `DC:language`, `lang=`,
+libellés de chapitre/glossaire par langue cible ; extension **japonais** (hepburn,
+kana, revue des lectures).
+
+**Décisions** : aucune pivot intermédiaire ; les libellés d'export (`_CHAPTER_LABEL`,
+`_GLOSSARY_LABEL` dans `export/epub.py`) sont un **catalogue d'export**, pas une règle
+linguistique — exemption tranchée à la règle « rien de codé en dur hors `languages.py` ».
+
+**Ouverts** : fumée E2E non-chinoise (EN→FR puis FR→EN) ; re-pilote de coût par paire et
+calibration `RATIO_BOUNDS` sur ja→fr (R8) ; translittérations dédiées arabe/cyrillique
+(R4) ; mise en forme éditoriale par profil (R5) ; attestation de cohérence des données
+post-migration `0004` sur PostgreSQL (R1).
+
+---
+
+## 6. Modèles LLM, regroupement et coûts
+
+**Configuration retenue** (`models.yaml` **version 6**) : un **écrivain** unique
+(`NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL` : scène, traduction, réparation,
+conseil, extraction) et un **juge petit dédié sans raisonnement** —
+**`lfm2.5-8b-a1b`** (famille `lfm` ≠ `nvidia`, invariant 5 tenu). Rôles auxiliaires :
+`reviewer` (relecture de nomenclature, repli `judge`), `summarizer` (pliage, thinking
+coupé), `chapter_rule_generator`. Règle de **famille générale** (la famille de base
+apparaît dans le nom dérivé) + garde-fous `family_conflicts` sur `judge`/`translator`
+**et** `reviewer`/`analyst`. Prix réels par modèle (`pricing`), remise batch ×0.5,
+budget (`FACTORY_BUDGET_USD`, pause 90 %/arrêt 100 %, état opérateur persistant).
+
+**Options du regroupement** : O1 sondes de contamination en deux vagues — **fait** ·
+O2 porte d'affinité modèle bornée en équité (`llm/affinity.py`, batch = 8, pas de
+blocage en tête de file) — **fait** · O3 endpoint par modèle — **exclu** (réexamen
+seulement si les autres leviers ne suffisent pas) · O4 QA groupée par lot de fenêtres —
+**différé** (après mesure du pilote) · O5 règle consignée dans `models.yaml` — **fait** ·
+O6 deux poids résidents permanents — **config faite**, résidence GPU à vérifier ·
+O7 écrivain unique — **fait** (variante « rôle scène » non retenue) · O8 juge petit
+dédié — **fait dans le principe**, calibration ouverte.
+
+**Gates ouverts** : VRAM effective (24 Go serré, 32–48 Go confortable) et maintien des
+deux poids + KV caches sur le backend ; acceptation du template Nemotron
+(`metadata.enable_thinking`, échelle `effort_ladder`) ; calibration du juge ; métrique
+d'impact « nombre de bascules » (non outillée).
+
+**Alerte à ne pas perdre** : changer le modèle de l'écrivain change le `spec` du rôle,
+donc les clés d'idempotence → **tout le corpus traduit est invalidé et re-traduit**.
+Comportement voulu (invariant 6) mais à annoncer avant le pilote 100 chapitres.
+
+---
+
+## 7. Schémas de sortie et contexte LLM (prompts `v4`)
+
+**Défauts traités** : F1 canal risques mort (IDs de segment préfixés, `MAP_INPUT_VERSION=2`,
+mesuré 3/3 notes retenues) · F2 contraintes de traduction absentes de `repair.md`
+(fragment partagé `translate-constraints.md`) · F3 juge sans guide de style (guide +
+résumé d'œuvre + résumé de série) · F4 alias absents de l'analyse de scène ·
+F6 conseil un désaccord par appel (→ lots de 15, thinking coupé) · F7 résumé d'arc hors
+`context_hash` (→ `arc_summary` + `work_summary` dans les empreintes) · F9 guide de style
+en repr Python (`CONTEXT_RENDER_VERSION = 2`) · F10 guide injecté dans la scène
+(→ `scene_prefix`, −1 370 tok, `scene_hash` propre) · F11 fenêtre du juge non bornée
+(`JUDGE_BATCH_SIZE = 25`) · F12 aucun plafond de sortie (`max_token` par rôle) ·
+F13 transport `tools` incompatible (`output_mode: tool_call|json_schema|auto`, repli
+mémorisé, dans le `spec`) · F15 verdicts faux silencieux (dé-doublonnage, plafond 200,
+refus des sorties tronquées `LlmTruncatedError` + réparation).
+
+**Volontairement non corrigés** : F5 noyau de bible top-50 global (assumé) · F8 préfixe
+re-payé sans cache (contrainte backend : ne jamais simuler, surveiller
+`prompt_tokens_details`) · F14 `maxItems` ignorés par le décodeur (sans objet).
+
+**Recommandations** : R0–R7, R9–R15 implémentées (détail : F ci-dessus) ; R8 (conditionner
+le noyau de bible à la fenêtre) = F5 assumé. Écarts d'implémentation assumés : lots de
+conseil 15 + thinking coupé (R3 proposait 20–40 + effort réduit), plafonds de sortie
+au-dessus des tailles mesurées (R5).
+
+**Versions actuelles** : `prompts_version = "v4"` (v1–v3 figés — chaque bump invalide
+les clés, invariant 6), `CONTEXT_RENDER_VERSION = 2`, `MAP_INPUT_VERSION = 2`,
+`STYLE_INPUT_VERSION = 3` (ajout du guide hérité de série).
+
+**Mesures de validation à produire** (protocole du rapport source §10) : latence/chapitre
+÷2, tokens d'entrée < 25 000, canal risques > 0, part du conseil < 20 %.
+
+---
+
+## 8. Webui — parité des actions
+
+Toutes les actions métier sont pilotables depuis la webui (inventaire mis à jour le
+22/10, au-delà du rapport de parité d'origine) : import d'œuvre asynchrone (upload
+TXT/EPUB, `chapter_regex`, rapport d'ingestion), pilotage du pipeline (pause/reprise/
+arrêt dur/relance, SSE, progression fine, options avancées), **pipeline complet en un
+clic** (22/10 : enchaînement incrémental, arrêt à la première erreur, « Arrêter et
+lancer » sur job actif), bible éditable complète (5 familles, régime versionné, verrou
+optimiste, invalidation), relecture bilingue (édition humaine, re-traduction ciblée),
+audit/invalidation, export + téléchargements confinés, évaluation (bench, sondes,
+calibration), provenance (journal d'appels, payloads, manifestes de run), budget
+(badges, pause/resume/stop), séries (relations, héritage), archivage/purge, comptes et
+sessions, santé système, aide contextuelle intégrale (mode « mots simples », guide,
+dialogues de conséquences), interface multilingue EN/FR + ajout de langues par le modèle.
+
+**Hors UI assumé** : modification de la conf LLM (`.env`/`models.yaml` restent la source
+de vérité — consultation et test par rôle seulement) ; monitoring fin du worker Temporal
+(affaire de déploiement ; `/api/system/health` couvre DB, pont Temporal, endpoint LLM).
+
+---
+
+## 9. Contradictions tranchées par cette fusion
+
+| # | Contradiction | Arbitrage |
+|---|---|---|
+| 1 | Modèle du juge : `translategemma-4b` (20/10) vs `lfm2.5-8b-a1b` (21/10) | **`lfm2.5-8b-a1b`** (état actuel) ; les commentaires `models.yaml` mentionnant « gemma »/« 4B » sont à corriger |
+| 2 | Compteurs de tests : 179 / 237 / 430 / 628 / 710 / 750 / 766 / 791 / 921 | Instantanés datés ; **un seul compteur faisant foi : 964 (22/10)** |
+| 3 | Version de prompts : `v2` (multilingue) vs `v3` (sota) | **`v4`** (actuel) ; historique v1→v4 = autant d'invalidations |
+| 4 | `address_forms` annoncé dans `prompts/v2/extract.json` | Faux : champ dans `v3`/`v4` uniquement — corrigé |
+| 5 | Étape 5 « tests QA » cochée et non cochée (multilingue) | **Fait** (`test_cjk_residual_*`, `test_ratio_calibrated_*`, `test_tu_vous_*`) |
+| 6 | `A4` bornes 0,4–4,0 vs `RATIO_BOUNDS` 0,5–3,0 | Bornes **recalibrées par paire** (`A4`), repli 0,5–3,0 (`RATIO_BOUNDS`) |
+| 7 | Audit : « seuls typographie et politeness pilotés par profil » | Faux dès le 16/10 (résiduels, ratios, nomenclature, titres…) — généralisation actée |
+| 8 | Stratification « segment-à-segment » (audit) vs « fenêtre contiguë » (bench) | **Fenêtre contiguë assumée** pour préserver la continuité (invariant 3) |
+| 9 | `entity_id` « inchangé » (multilingue) vs hachage compact (C1.1) | Hachage compact **introduit par C1.1** (18/10), donc inchangé *depuis* — pas de contradiction |
+| 10 | « Rien de codé en dur hors `languages.py` » vs libellés EPUB | **Exemption tranchée** : catalogue d'export, pas règle linguistique |
+| 11 | Parité webui : tableau « manques » vs §8 « W6 exécuté » | Le tableau décrivait l'**avant** ; aplani ici (§8) |
+| 12 | `models.yaml` `version: 4` (20/10) vs `5` (21/10) | **`version: 6`** (actuelle) |
+| 13 | Comptes de tests du rapport d'audit « 179 » présentés comme couvrant M2 | Ne couvrent que M0–M1 ; M2 ajouté le même jour — confusion levée |
+
+---
+
+## 10. Points ouverts consolidés
+
+### A. Code
+
+1. C3.1 refine source-ancré · 2. C3.2 exemplaires de style · 3. C3.3 métriques
+littéraires + seuil de péremption · 4. C3.4 enrichissement fin d'arc des fiches ·
+5. QE de triage (cascade qualité/effort) · 6. B5 résiduel : revue de nomenclature
+au-delà de `TOP_N=200` et **résolution** (pas seul signalement) des collisions
+résiduelles · 7. Mesures de validation chiffrées (§4 et §7) · 8. Métrique de bascules
+de modèles · 9. Harmonisation de la reprise CLI (point fixe) vs Temporal ·
+10. Séries hors MVP : audit de dérive inter-ouvrages, « contexte série » dans les
+prompts (`v5`), vue groupe, export glossaire hérité · 11. Correctifs de doc/code
+mineurs : commentaires `models.yaml` (« gemma », « 4B »).
+
+### B. Étapes opérateur (hors code — un seul endroit)
+
+1. **Calibration du juge** : jeu annoté ≥ 30 segments (objectif 200), aveugle, sur une
+œuvre **témoin peu diffusée** → `factory calibrate` / `POST /api/calibrate` →
+ajuster `CONFIDENCE_THRESHOLD`.
+2. **Pilote de coût 100 chapitres** (`bench --witness`, tarifs réels) → extrapolation à
+l'échelle ; **annoncer l'invalidation/re-traduction complète** avant (changement de `spec`).
+3. **Fumée E2E non-chinoise** : EN→FR puis FR→EN.
+4. **Re-pilote de coût par paire** (R8) + calibration `RATIO_BOUNDS` sur ja→fr.
+5. **Attestation R1** : cohérence des données existantes après migration `0004` sur PostgreSQL.
+6. **Sauvegarde** : `pg_dump` planifié + test de restauration.
+7. **Gates hardware** : VRAM, résidence des deux poids + KV caches, template Nemotron.
+
+### C. Suivi continu (à cocher à chaque jalon)
+
+Dérive stylistique sur échantillons relus · bornes de ratio par paire · translittérations
+(R4) · typographie éditoriale par profil (R5) · limites de débit fournisseur (RPM/TPM,
+backoff, repli) · modèle épinglé dans le manifeste, alerte sur changement en cours de
+run · qualité de la pré-passe (collisions résiduelles = 0) · points assumés à ne pas
+réouvrir sans raison : F5 (noyau top-50 global), F8 (cache préfixe = contrainte
+backend), F14 (sans objet), O3/O4 (différés volontairement).
+
+---
+
+## 11. Sources fusionnées (historique)
+
+| Document | Date | Contenu apporté | Destin |
+|---|---|---|---|
+| `rapport-audit-sota.md` | 18/10 | écarts A–F vs SOTA, plan C1–C3, « ne pas y toucher » | §2, §3 |
+| `rapport-multilingue.md` | 16/10 | généralisation source→cible, décisions politeness/nomenclature/typo | §5 |
+| `rapport-parallelisation-llm.md` | 20/10 | inventaire des boucles, `fan_out`, stabilisation M4 | §4 |
+| `rapport-parite-webui.md` | 18/10 | parité CLI↔webui, phasage W6–W7 | §8 |
+| `rapport-regroupement-modeles.md` | 20/10 | options O1–O8, porte d'affinité, configuration écrivain/juge | §6 |
+| `rapport-schemas-et-contexte-llm.md` | 21/10 | défauts F1–F15, recommandations R0–R15, N1–N4, mesures | §7 |
+| `CHECKLIST-sota.md` | 18/10 | suivi C1–C3 + correctifs mineurs | `CHECKLIST.md` |
+| `CHECKLIST-multilingue.md` | 16/10 | étapes 1–7 + extension ja + risques R1–R8 | `CHECKLIST.md` |
+| `CHECKLIST.md` (journal) | 15–22/10 | jalons M0–M7, W1–W8, séries, incidents | `CHECKLIST.md` |
+| `STATUS_M1/M2/M3.md` | 15/10 | notes de reprise par jalon | absorbées |
+| `STATUS_AUDIT.md` | 18/10 | note de reprise audit SOTA | absorbée |
+| `STATUS_multilingue.md` | 16/10 | note de reprise multilingue | absorbée |
+
+Rapports et checklists sources **supprimés** après fusion (22/10) ; les références de
+code et de doc pointent désormais vers ce fichier. Restent inchangés (documents de
+conception, non fusionnés) : `architecture.md`, `implementation-plan.md`, `plan-webui.md`,
+`plan-ingestion-txt.md`, `deployment.md`.

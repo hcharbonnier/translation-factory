@@ -1,6 +1,6 @@
 """Reproduction du plantage du juge et validation du correctif R0.
 
-Rapport : `docs/rapport-schemas-et-contexte-llm.md` (§3.3, F13).
+Rapport : `docs/rapport.md` (§7, F13).
 
 Constat mesuré : sur ce backend, le modèle juge (`lfm2.5-8b-a1b`) **ne produit
 pas de `tool_call`**. Il écrit l'appel d'outil en texte brut, en boucle, et ne

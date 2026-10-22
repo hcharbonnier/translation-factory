@@ -25,10 +25,10 @@ PostgreSQL (+ pgvector) = source de vérité  ·   stockage objet : artefacts, l
 
 - `docs/architecture.md` — architecture complète (décisions D1–D14, modèle de données, phases, risques, jalons).
 - `docs/implementation-plan.md` — plan d'implémentation SOTA (structure du dépôt, stack versionnée, workflows, détail par phase, tests).
-- `docs/CHECKLIST.md` — checklist d'avancement par jalon M0–M7, à mettre à jour à chaque étape.
+- `docs/CHECKLIST.md` — checklist d'avancement **consolidée** (état unique, à mettre à jour à chaque étape).
+- `docs/rapport.md` — **rapport consolidé** : état technique, décisions acquises, contradictions tranchées, points ouverts (fusion des anciens rapports d'analyse, supprimés).
 - `docs/plan-webui.md` — web UI de pilotage et de retouche (décisions D-W1–D-W4, écrans, jalons W1–W5).
-- `docs/rapport-parite-webui.md` — inventaire des actions manquantes dans la webui (phasage W6).
-- `docs/rapport-regroupement-modeles.md` — regroupement des appels LLM par modèle (coût des bascules pour modèles locaux, options O1–O5).
+- `docs/plan-ingestion-txt.md` — ingestion TXT multilingue (encodage déterministe, replis « jamais 0 chapitre », assistant de règle de chapitres).
 - `docs/deployment.md` — déploiement (reverse proxy, durcissement, service `web`).
 
 ## Invariants de conception (ne jamais violer)

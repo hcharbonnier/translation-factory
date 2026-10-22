@@ -259,7 +259,7 @@ def family_conflicts(models: ModelsConfig) -> list[FamilyConflict]:
 
     Le second garde-fou n'est pas bloquant : le regroupement O7 (un seul
     « écrivain » pour la scène, la traduction **et** la relecture) est un choix
-    documenté (`docs/rapport-regroupement-modeles.md`) ; l'avertissement rend
+    documenté (`docs/rapport.md` §6) ; l'avertissement rend
     la limite visible sans contredire ce choix.
     """
     conflicts: list[FamilyConflict] = []
@@ -293,7 +293,7 @@ def family_conflicts(models: ModelsConfig) -> list[FamilyConflict]:
                     f"relecteur ({reviewer.model}) et analyste ({analyst.model}) partagent la "
                     "même famille de modèles — la relecture de la nomenclature relit les "
                     "décisions produites par le même modèle (auto-relecture de la bible) ; "
-                    "choix documenté dans docs/rapport-regroupement-modeles.md, garde-fou "
+                    "choix documenté dans docs/rapport.md §6, garde-fou "
                     "signalé pour que la limite reste visible"
                 ),
             )
