@@ -96,6 +96,13 @@ async def test_llm_jobs_refused_while_budget_paused(harness: Harness) -> None:
         assert refused.status_code == 409
         assert "budget" in refused.json()["detail"]
 
+        # Le pipeline complet enchaîne des étapes LLM : même refus.
+        refused_pipeline = await client.post(
+            "/api/works/w1/jobs", headers=headers, json={"stage": "pipeline", "params": {}}
+        )
+        assert refused_pipeline.status_code == 409
+        assert "budget" in refused_pipeline.json()["detail"]
+
         # Les étapes sans LLM restent pilotables.
         export = await client.post(
             "/api/works/w1/jobs", headers=headers, json={"stage": "export", "params": {}}

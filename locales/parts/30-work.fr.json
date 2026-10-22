@@ -156,8 +156,48 @@
       "help": "work.archive"
     },
     "work.pipeline_help": {
-      "text": "Les six étapes se lancent depuis cette page, dans l'ordre. Une étape déjà terminée peut être refaite : l'application vous explique alors ce que cela implique avant de lancer.",
+      "text": "Les six étapes se lancent depuis cette page, dans l'ordre. « Lancer tout le pipeline » enchaîne les étapes restantes d'un seul coup et s'arrête à la première erreur : ce qui est déjà fait et toujours valide n'est jamais refait. Une étape déjà terminée peut être refaite : l'application vous explique alors ce que cela implique avant de lancer.",
       "context": "Explanatory note displayed above the list of pipeline steps on the work page.",
+      "help": "pipeline"
+    },
+    "work.pipeline.what": {
+      "text": "Enchaîne les étapes restantes — vocabulaire, traduction, contrôle de cohérence, export — dans une seule tâche qui s'arrête à la première erreur. Les étapes déjà faites et toujours valides sont sautées.",
+      "context": "Short explanation of the full pipeline row of the work page, also shown as the message of the confirmation dialog before launching it.",
+      "help": "pipeline"
+    },
+    "work.pipeline.consequence_1": {
+      "text": "les étapes s'exécutent dans l'ordre en une seule tâche : import (uniquement si l'œuvre n'a pas encore de chapitres), vocabulaire, traduction, contrôle de cohérence, export",
+      "context": "First consequence listed in the confirmation dialog before running the whole pipeline.",
+      "help": "pipeline"
+    },
+    "work.pipeline.consequence_2": {
+      "text": "l'exécution s'arrête à la première étape en échec : l'erreur est affichée sur la tâche et les étapes suivantes ne démarrent pas",
+      "context": "Second consequence listed in the confirmation dialog before running the whole pipeline (fail-fast behaviour).",
+      "help": "pipeline"
+    },
+    "work.pipeline.consequence_3": {
+      "text": "l'import n'est jamais rejoué sur une œuvre qui a déjà des chapitres (ré-ingérer détruirait les traductions)",
+      "context": "Third consequence listed in the confirmation dialog before running the whole pipeline: the destructive ingest stage is conditional.",
+      "help": "stage.ingest"
+    },
+    "work.pipeline.consequence_4": {
+      "text": "les étapes déjà faites et toujours valides sont sautées : une traduction terminée n'est jamais refaite et le vocabulaire n'est pas re-dérivé — seules celles qui restent s'exécutent",
+      "context": "Fourth consequence listed in the confirmation dialog before running the whole pipeline: the run is incremental.",
+      "help": "pipeline"
+    },
+    "work.pipeline.consequence_5": {
+      "text": "la tâche peut être mise en pause ou arrêtée comme une autre ; le travail déjà terminé est conservé",
+      "context": "Fifth consequence listed in the confirmation dialog before running the whole pipeline.",
+      "help": "job"
+    },
+    "work.pipeline.consequence_temporal": {
+      "text": "le mode durable ne s'applique pas à un enchaînement : la traduction s'exécute dans le serveur web (lancer l'étape Traduction seule pour l'utiliser)",
+      "context": "Extra consequence shown in the confirmation dialog when the durable (Temporal) option is checked, which the full pipeline does not use.",
+      "help": "term.temporal"
+    },
+    "work.btn.pipeline": {
+      "text": "Lancer tout le pipeline",
+      "context": "Button label of the full pipeline row on the work page: starts every remaining step in one go.",
       "help": "pipeline"
     },
     "work.summary.chapters": {

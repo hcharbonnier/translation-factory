@@ -1,4 +1,4 @@
-"""W2 : API de pilotage — œuvres, jobs, pause/reprise/relance, SSE."""
+"""W2 : API de pilotage — œuvres, jobs, pause/reprise/relance, SSE, pipeline complet."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from factory.db.orm import Chapter
 from factory.db.orm import Work as WorkRow
 from factory.orchestration.manager import JobManager
+from factory.orchestration.stages import run_pipeline_stage
 from factory.web.app import create_app
 from tests.web.conftest import login, make_user
 
@@ -46,7 +47,14 @@ async def harness(engine) -> PipelineHarness:
 
     manager = JobManager(
         session_factory,
-        runners={"prepass": fake_stage, "export": fake_stage},
+        runners={
+            "pipeline": run_pipeline_stage,
+            "ingest": fake_stage,
+            "prepass": fake_stage,
+            "translate": fake_stage,
+            "audit": fake_stage,
+            "export": fake_stage,
+        },
         poll_interval=0.05,
     )
     app = create_app(session_factory, cookie_secure=False, orchestrator=manager)
@@ -154,6 +162,63 @@ async def test_job_stop_rerun_and_state_errors(harness: PipelineHarness) -> None
 
         missing = await client.post("/api/jobs/9999/pause", headers=headers)
         assert missing.status_code == 404
+
+
+async def test_full_pipeline_over_api(harness: PipelineHarness) -> None:
+    """Un seul job `pipeline` enchaîne les étapes de production (œuvre déjà importée)."""
+    client = harness.client()
+    async with client:
+        headers = await login(client, "admin", "admin")
+        created = await client.post(
+            "/api/works/w1/jobs",
+            headers=headers,
+            json={"stage": "pipeline", "params": {"prepass": {"units": 1}, "export": {"units": 1}}},
+        )
+        assert created.status_code == 201
+        job = created.json()
+        assert job["stage"] == "pipeline"
+        await asyncio.wait_for(harness.manager.wait(job["id"]), timeout=15)
+
+        final = next(
+            j for j in (await client.get("/api/works/w1/jobs")).json() if j["id"] == job["id"]
+        )
+        assert final["status"] == "done"
+        assert final["result"]["steps"] == 4
+        assert final["result"]["completed"] == "prepass → translate → audit → export"
+        assert final["result"]["skipped"] == "ingest"
+        detail = (await client.get("/api/works/w1")).json()
+        assert detail["stages"]["pipeline"] == "done"
+
+
+async def test_pipeline_refused_while_a_stage_is_running(harness: PipelineHarness) -> None:
+    client = harness.client()
+    async with client:
+        headers = await login(client, "admin", "admin")
+        created = await client.post(
+            "/api/works/w1/jobs",
+            headers=headers,
+            json={"stage": "prepass", "params": {"units": 1, "hold": True}},
+        )
+        job_id = created.json()["id"]
+        await asyncio.wait_for(harness.events["held"].wait(), timeout=15)
+
+        refused = await client.post(
+            "/api/works/w1/jobs", headers=headers, json={"stage": "pipeline", "params": {}}
+        )
+        assert refused.status_code == 409
+        assert "pipeline" in refused.json()["detail"]
+
+        stopped = await client.post(f"/api/jobs/{job_id}/stop", headers=headers)
+        assert stopped.status_code == 200
+        harness.events["release"].set()
+        await asyncio.wait_for(harness.manager.wait(job_id), timeout=15)
+        harness.events["held"].clear()
+
+        allowed = await client.post(
+            "/api/works/w1/jobs", headers=headers, json={"stage": "pipeline", "params": {}}
+        )
+        assert allowed.status_code == 201
+        await asyncio.wait_for(harness.manager.wait(allowed.json()["id"]), timeout=15)
 
 
 async def test_reader_cannot_mutate_jobs(harness: PipelineHarness) -> None:

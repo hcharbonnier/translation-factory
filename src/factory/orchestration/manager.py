@@ -25,7 +25,13 @@ from factory.llm.gateway import LlmGateway
 from factory.llm.roles import load_models
 from factory.orchestration.errors import JobCanceled
 from factory.orchestration.events import EventBus
-from factory.orchestration.stages import REGISTRY, GatewayFactory, StageContext, StageRunner
+from factory.orchestration.stages import (
+    PIPELINE_STAGES,
+    REGISTRY,
+    GatewayFactory,
+    StageContext,
+    StageRunner,
+)
 from factory.orchestration.temporal import TemporalBridge
 
 ACTIVE_STATUSES = ("pending", "running", "paused")
@@ -159,9 +165,27 @@ class JobManager:
     ) -> Job:
         if stage not in self._runners:
             raise UnknownStage(f"étape inconnue : {stage}")
-        for job in await self.list_jobs(work_id):
-            if job.stage == stage and job.status in ACTIVE_STATUSES:
+        active = [job for job in await self.list_jobs(work_id) if job.status in ACTIVE_STATUSES]
+        for job in active:
+            if job.stage == stage:
                 raise InvalidJobState(f"étape `{stage}` déjà en cours (job {job.id})")
+        # Le pipeline complet enchaîne les étapes de production : jamais deux
+        # exécutions concurrentes d'une même étape sur la même œuvre (double
+        # coût LLM, écritures concurrentes).
+        if stage == "pipeline":
+            for job in active:
+                if job.stage in PIPELINE_STAGES:
+                    raise InvalidJobState(
+                        f"étape `{job.stage}` déjà en cours (job {job.id}) : "
+                        "le pipeline complet attend sa fin ou son arrêt"
+                    )
+        elif stage in PIPELINE_STAGES:
+            for job in active:
+                if job.stage == "pipeline":
+                    raise InvalidJobState(
+                        f"pipeline complet en cours (job {job.id}) : "
+                        "attendre sa fin ou l'arrêter"
+                    )
         async with self._session_factory() as session:
             job = Job(
                 work_id=work_id,
@@ -341,6 +365,7 @@ class JobManager:
                 checkpoint=gate.wait,
                 progress=gate.progress,
                 job_id=job_id,
+                runners=self._runners,
             )
             summary = await self._runners[stage](ctx)
             await self._finish(job_id, "done", result=summary)

@@ -24,7 +24,9 @@ BUDGET_ACTIONS: dict[str, str] = {
     "budget.resume": "running",
     "budget.stop": "stopped",
 }
-LLM_STAGES = frozenset({"prepass", "translate", "bench"})
+# Étapes refusées hors budget `running` : `pipeline` (enchaînement complet) est
+# inclus car il déclenche des étapes consommatrices de LLM (pré-passe, traduction).
+LLM_STAGES = frozenset({"prepass", "translate", "bench", "pipeline"})
 
 
 async def operator_state(session: AsyncSession) -> tuple[str, datetime | None]:

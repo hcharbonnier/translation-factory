@@ -25,6 +25,13 @@ const STAGES: {
   consequenceKey: string;
 }[] = [
   {
+    key: "pipeline",
+    labelKey: "stage.pipeline",
+    topic: "pipeline",
+    whatKey: "work.pipeline.what",
+    consequenceKey: "work.pipeline.consequence_1",
+  },
+  {
     key: "ingest",
     labelKey: "stage.ingest",
     topic: "stage.ingest",
@@ -86,6 +93,16 @@ const PHASE_KEYS: Record<string, string> = {
   done: "work.phase.done",
 };
 
+/** Phases du pipeline complet : le nom de l'étape en cours (`stage.*`). */
+const PHASE_STAGE_LABELS: Record<string, string> = {
+  pipeline: "stage.pipeline",
+  ingest: "stage.ingest",
+  prepass: "stage.prepass",
+  translate: "stage.translate",
+  audit: "stage.audit",
+  export: "stage.export",
+};
+
 function statusClass(status: string): string {
   if (status === "done") return "bg-emerald-100 dark:bg-emerald-900 text-emerald-800 dark:text-emerald-300";
   if (status === "running") return "bg-blue-100 dark:bg-blue-900 text-blue-800 dark:text-blue-300";
@@ -110,13 +127,20 @@ function parseChapters(raw: string): number[] | undefined {
 
 /** Barre de progression d'un job (W6) : `{phase, current, total, message}`. */
 function JobProgressBar({ progress }: { progress: JobProgress }) {
-  const { t } = useI18n();
+  const { t, label } = useI18n();
   const { phase, current, total, message } = progress;
   const ratio =
     typeof current === "number" && typeof total === "number" && total > 0
       ? Math.min(1, current / total)
       : null;
   const phaseKey = phase ? PHASE_KEYS[phase] : undefined;
+  const phaseText = phase
+    ? phaseKey
+      ? t(phaseKey)
+      : PHASE_STAGE_LABELS[phase]
+        ? label(PHASE_STAGE_LABELS[phase])
+        : phase
+    : "";
   return (
     <div className="flex min-w-44 flex-col gap-1">
       {ratio !== null && (
@@ -128,7 +152,7 @@ function JobProgressBar({ progress }: { progress: JobProgress }) {
         </div>
       )}
       <span className="text-xs text-slate-500 dark:text-slate-400">
-        {phase ? `${phaseKey ? t(phaseKey) : phase} ` : ""}
+        {phase ? `${phaseText} ` : ""}
         {typeof current === "number" && typeof total === "number" ? `${current}/${total}` : ""}
         {message ? ` · ${message}` : ""}
       </span>
@@ -279,7 +303,42 @@ export function WorkPage() {
         params.output_dir = outputDir.trim();
       }
     }
+    if (stageKey === "pipeline") {
+      // Enchaînement complet : chaque étape reçoit **ses** options (jamais de
+      // mélange — `chapters` ne veut pas dire la même chose partout). Le mode
+      // durable ne s'applique pas à l'enchaînement : signalé avant lancement.
+      const nested: Record<string, unknown> = {};
+      const pre = paramsFor("prepass");
+      const tr = paramsFor("translate");
+      delete tr.temporal;
+      const ex = paramsFor("export");
+      if (Object.keys(pre).length > 0) nested.prepass = pre;
+      if (Object.keys(tr).length > 0) nested.translate = tr;
+      if (Object.keys(ex).length > 0) nested.export = ex;
+      return nested;
+    }
     return params;
+  }
+
+  /** Conséquences annoncées avant un lancement (dialogue de confirmation). */
+  function consequencesFor(
+    stageKey: string,
+    stage?: { consequenceKey: string },
+  ): string[] {
+    if (stageKey === "pipeline") {
+      const items = [
+        t("work.pipeline.consequence_1"),
+        t("work.pipeline.consequence_2"),
+        t("work.pipeline.consequence_3"),
+        t("work.pipeline.consequence_4"),
+        t("work.pipeline.consequence_5"),
+      ];
+      if (temporal) {
+        items.push(t("work.pipeline.consequence_temporal"));
+      }
+      return items;
+    }
+    return stage ? [t(stage.consequenceKey)] : [];
   }
 
   async function launch(stageKey: string) {
@@ -288,15 +347,16 @@ export function WorkPage() {
       return;
     }
     const stage = STAGES.find((s) => s.key === stageKey);
-    if (stageKey === "ingest") {
-      // Seule étape destructrice au lancement : avertissement avant exécution.
+    if (stageKey === "ingest" || stageKey === "pipeline") {
+      // Étapes à conséquences : avertissement avant exécution (ingest est
+      // destructrice ; le pipeline enchaîne tout jusqu'à la première erreur).
       const ok = await confirm({
         title: t("work.confirm.launch_title", {
           stage: label(stage?.labelKey ?? "stage.ingest"),
         }),
         message: stage ? t(stage.whatKey) : undefined,
-        topic: "stage.ingest",
-        consequences: stage ? [t(stage.consequenceKey)] : [],
+        topic: stageKey === "ingest" ? "stage.ingest" : "pipeline",
+        consequences: consequencesFor(stageKey, stage),
         confirmLabel: t("work.confirm.launch"),
       });
       if (!ok) {
@@ -314,7 +374,7 @@ export function WorkPage() {
       }),
       message: stage ? t(stage.whatKey) : undefined,
       topic: "job.rerun",
-      consequences: stage ? [t(stage.consequenceKey)] : [],
+      consequences: consequencesFor(job.stage, stage),
       confirmLabel: t("work.confirm.rerun"),
     });
     if (ok) {
@@ -622,7 +682,7 @@ export function WorkPage() {
                 {job?.result && (
                   <span className="text-xs text-slate-500 dark:text-slate-400">
                     {Object.entries(job.result)
-                      .filter(([k]) => k !== "work_id")
+                      .filter(([k, v]) => k !== "work_id" && (typeof v !== "object" || v === null))
                       .slice(0, 4)
                       .map(([k, v]) => `${k}: ${String(v)}`)
                       .join(" · ")}
@@ -632,7 +692,11 @@ export function WorkPage() {
                   <span className="ml-auto flex flex-wrap gap-2">
                     {(status === "none" || status === "failed" || status === "canceled") && (
                       <button className={BTN_PRIMARY} onClick={() => void launch(key)} disabled={archived && key !== "bench"}>
-                        {key === "bench" ? t("work.btn.open") : label("btn.launch")}
+                        {key === "pipeline"
+                          ? t("work.btn.pipeline")
+                          : key === "bench"
+                            ? t("work.btn.open")
+                            : label("btn.launch")}
                         <HelpTip topic={key === "bench" ? "stage.bench" : "job"} />
                       </button>
                     )}

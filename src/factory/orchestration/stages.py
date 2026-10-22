@@ -8,8 +8,10 @@ la CLI et la webui passent par ces mêmes fonctions.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +23,7 @@ from factory.db import persist
 from factory.llm.artifacts import artifact_id
 from factory.llm.gateway import LlmGateway
 from factory.llm.roles import load_models
+from factory.orchestration.errors import JobCanceled
 
 Checkpoint = Callable[[], Awaitable[None]]
 ProgressFn = Callable[[dict[str, Any]], Awaitable[None]]
@@ -53,6 +56,9 @@ class StageContext:
     checkpoint: Checkpoint = _noop_checkpoint
     progress: ProgressFn = _noop_progress
     job_id: int | None = None
+    # Registre d'étapes du gestionnaire : le pipeline complet enchaîne **ces**
+    # exécutables (pas le registre global) — les tests injectent leurs fakes.
+    runners: dict[str, StageRunner] | None = None
 
 
 @dataclass
@@ -274,6 +280,198 @@ async def run_translate_stage(ctx: StageContext) -> dict[str, Any]:
     }
 
 
+def _export_params_key(params: dict[str, Any]) -> str:
+    """Clé des options d'export qui engagent la sortie (glossaire, répertoire)."""
+    glossary = bool(params.get("glossary", True))
+    output = str(params.get("output_dir") or "")
+    return f"glossary={int(glossary)}|output={output}"
+
+
+def _naive_utc(value: datetime | None) -> datetime | None:
+    """Comparaison d'horodatages stockés (SQLite naïfs, PostgreSQL UTC)."""
+    if value is None:
+        return None
+    return value.replace(tzinfo=None) if value.tzinfo is not None else value
+
+
+# Traductions finales : ce que l'audit et l'export considèrent comme « traduit ».
+FINAL_TRANSLATION_STATUSES = ("accepted", "flagged")
+
+
+async def _work_inputs_stamp(
+    session: AsyncSession, work_id: str, *, params_key: str = ""
+) -> str:
+    """Empreinte des entrées de l'audit et de l'export (« déjà fait » vs « à refaire »).
+
+    Invariant 9 : les tables de données sont **append-only** — compter les
+    lignes (plus `works.ingested_at`, qui change à chaque remplacement d'IR)
+    distingue exactement « aucune entrée changée » de « entrées modifiées ».
+    `params_key` embarque les options qui engagent la sortie : une exportation
+    demandée avec d'autres options n'est jamais « déjà faite ».
+    """
+    from sqlalchemy import func, select
+
+    from factory.db.orm import (
+        AddressRule,
+        Alias,
+        Chapter,
+        CharacterFact,
+        Entity,
+        EntityRelation,
+        Segment,
+        SegmentTerm,
+        StyleGuide,
+        TermDecision,
+        Translation,
+    )
+    from factory.db.orm import (
+        Work as WorkRow,
+    )
+
+    segments = (
+        select(Segment.id).join(Chapter, Segment.chapter_id == Chapter.id).where(Chapter.work_id == work_id)
+    )
+
+    def _via_entity(model: Any, link: Any) -> Any:
+        return select(model.id).join(Entity, link == Entity.id).where(Entity.work_id == work_id)
+
+    scoped: list[Any] = [
+        select(Entity.id).where(Entity.work_id == work_id),
+        _via_entity(Alias, Alias.entity_id),
+        _via_entity(TermDecision, TermDecision.entity_id),
+        _via_entity(CharacterFact, CharacterFact.entity_id),
+        _via_entity(EntityRelation, EntityRelation.subject_id),
+        _via_entity(AddressRule, AddressRule.entity_a),
+        select(StyleGuide.id).where(StyleGuide.work_id == work_id),
+        segments,
+        select(SegmentTerm.id).where(SegmentTerm.segment_id.in_(segments)),
+        select(Translation.id).where(Translation.segment_id.in_(segments)),
+    ]
+    parts: list[str] = []
+    for stmt in scoped:
+        count = (
+            await session.execute(select(func.count()).select_from(stmt.subquery()))
+        ).scalar_one()
+        parts.append(str(int(count)))
+    max_translation_id = (
+        await session.execute(select(func.max(Translation.id)).where(Translation.segment_id.in_(segments)))
+    ).scalar_one_or_none()
+    parts.append(str(int(max_translation_id or 0)))
+    ingested_at = (
+        await session.execute(select(WorkRow.ingested_at).where(WorkRow.id == work_id))
+    ).scalar_one_or_none()
+    parts.append(str(_naive_utc(ingested_at)))
+    return f"v1:{'|'.join(parts)}|{params_key}"
+
+
+async def _last_inputs_stamp(session: AsyncSession, work_id: str, stage: str) -> str | None:
+    """Dernière empreinte enregistrée par une exécution réussie de `stage`.
+
+    Lue dans `jobs.result` (résumé du runner, exécution seule ou dans un
+    pipeline) : c'est la trace de « ce qui a déjà été fait ».
+    """
+    from sqlalchemy import select
+
+    from factory.db.orm import Job
+
+    rows = (
+        (
+            await session.execute(
+                select(Job).where(Job.work_id == work_id, Job.status == "done").order_by(Job.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    best: str | None = None
+    for job in rows:
+        result = job.result or {}
+        if job.stage == stage:
+            stamp = result.get("inputs")
+        elif job.stage == "pipeline":
+            entry = (result.get("results") or {}).get(stage)
+            stamp = entry.get("inputs") if isinstance(entry, dict) else None
+        else:
+            continue
+        if isinstance(stamp, str):
+            best = stamp
+    return best
+
+
+async def _prepass_frozen_after(
+    session: AsyncSession, work_id: str, ingested_at: datetime | None
+) -> bool:
+    """La pré-passe est-elle déjà gelée pour l'IR courante (manifeste `prepass-<œuvre>`) ?
+
+    Le gel (`_freeze`) ne se produit qu'en fin de pré-passe réussie : une
+    pré-passe interrompue n'a pas de manifeste et sera reprise, pas refaite.
+    Un manifeste antérieur au remplacement d'IR (`works.ingested_at`) ne couvre
+    plus le texte courant : la pré-passe redevient à faire.
+    """
+    from sqlalchemy import or_, select
+
+    from factory.db.orm import Run
+
+    rows = (
+        (
+            await session.execute(
+                select(Run).where(
+                    or_(
+                        Run.id == f"prepass-{work_id}",
+                        Run.id.like(f"prepass-{work_id}#%"),
+                    ),
+                    Run.status == "frozen",
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    threshold = _naive_utc(ingested_at)
+    for run in rows:
+        finished = _naive_utc(run.finished_at)
+        if finished is not None and (threshold is None or finished >= threshold):
+            return True
+    return False
+
+
+async def _translation_pending(session: AsyncSession, work_id: str) -> bool:
+    """Reste-t-il du travail de traduction ? (même sélection que `run_translation`).
+
+    Oui s'il existe un chapitre `ingested`/`stale` ou un segment sans traduction
+    finale (`accepted`/`flagged`) — sinon l'étape tournerait pour rien : ses
+    clés d'idempotence sauteraient tout.
+    """
+    from sqlalchemy import and_, func, select
+
+    from factory.db.orm import Chapter, Segment, Translation
+
+    todo = (
+        await session.execute(
+            select(func.count(Chapter.id)).where(
+                Chapter.work_id == work_id, Chapter.status.in_(("ingested", "stale"))
+            )
+        )
+    ).scalar_one()
+    if todo:
+        return True
+    missing = (
+        await session.execute(
+            select(func.count(Segment.id))
+            .join(Chapter, Segment.chapter_id == Chapter.id)
+            .outerjoin(
+                Translation,
+                and_(
+                    Translation.segment_id == Segment.id,
+                    Translation.status.in_(FINAL_TRANSLATION_STATUSES),
+                ),
+            )
+            .where(Chapter.work_id == work_id, Translation.id.is_(None))
+        )
+    ).scalar_one()
+    return int(missing) > 0
+
+
 async def run_audit_stage(ctx: StageContext) -> dict[str, Any]:
     """Audit de cohérence par œuvre (déterministe, sans LLM — M4).
 
@@ -287,6 +485,9 @@ async def run_audit_stage(ctx: StageContext) -> dict[str, Any]:
         if bible is None:
             raise ValueError(f"bible introuvable pour l'œuvre {ctx.work_id} (pré-passe requis)")
         alias_index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
+        # Empreinte des entrées calculée **avant** l'audit : elle sert de trace
+        # de validité au pipeline complet (voir `_last_inputs_stamp`).
+        inputs = await _work_inputs_stamp(session, ctx.work_id)
         result = await arc_audit.audit_work(
             session, ctx.work_id, bible, alias_index, progress=ctx.progress
         )
@@ -297,6 +498,7 @@ async def run_audit_stage(ctx: StageContext) -> dict[str, Any]:
         "segments_checked": result.segments_checked,
         "findings": len(result.findings),
         "finding_kinds": sorted({f.kind for f in result.findings}),
+        "inputs": inputs,
     }
 
 
@@ -323,6 +525,11 @@ async def run_export_stage(ctx: StageContext) -> dict[str, Any]:
         output_dir = artifacts_dir / "export"
     glossary = bool(ctx.params.get("glossary", True))
     async with ctx.session_factory() as session:
+        # Trace de validité (« déjà fait et toujours valide ») : les options
+        # qui engagent la sortie font partie de l'empreinte.
+        inputs = await _work_inputs_stamp(
+            session, ctx.work_id, params_key=_export_params_key(ctx.params)
+        )
         result = await epub_mod.build_epub(
             session, ctx.work_id, output_dir, glossary=glossary, progress=ctx.progress
         )
@@ -336,6 +543,7 @@ async def run_export_stage(ctx: StageContext) -> dict[str, Any]:
         "jsonl_artifact": artifact_id(result.jsonl_path, settings.artifacts_dir),
         "chapter_count": result.chapter_count,
         "segment_count": result.segment_count,
+        "inputs": inputs,
     }
 
 
@@ -375,6 +583,144 @@ async def run_bench_stage(ctx: StageContext) -> dict[str, Any]:
 
 StageRunner = Callable[[StageContext], Awaitable[dict[str, Any]]]
 
+# Ordre de production du pipeline complet (`stage.pipeline`) : `bench` en est
+# hors chaîne (évaluation, pas production). `ingest` n'est enchaîné que si
+# l'œuvre n'a encore aucun chapitre (voir `run_pipeline_stage`).
+PIPELINE_STAGES: tuple[str, ...] = ("ingest", "prepass", "translate", "audit", "export")
+
+
+async def run_pipeline_stage(ctx: StageContext) -> dict[str, Any]:
+    """Pipeline complet : enchaîne les étapes de production, **s'arrête à la première erreur**.
+
+    Chaque étape tourne dans l'ordre (`PIPELINE_STAGES`) via son exécutable
+    habituel ; la pause/arrêt coopératifs sont honorés entre deux étapes **et**
+    à l'intérieur de chacune (checkpoints des pipelines). Une étape en échec
+    interrompt la chaîne : l'erreur est reportée sur le job avec le nom de
+    l'étape fautive, les étapes suivantes ne démarrent pas.
+
+    **Jamais de reprise à zéro** : une étape déjà faite et toujours valide est
+    *sautée* (mentionnée dans `skipped` du bilan) — seul ce qui reste s'exécute.
+    - `ingest` : sautée dès que l'œuvre a des chapitres (la re-ingestion
+      **remplace** l'IR et détruit les traductions, jamais automatique) ;
+    - `prepass` : sautée si la bible est déjà gelée pour l'IR courante
+      (manifeste `prepass-<œuvre>`, `_prepass_frozen_after`) ;
+    - `translate` : sautée s'il ne reste rien à traduire (`_translation_pending`,
+      même sélection que `run_translation`) — une traduction finale n'est
+      jamais refaite, seul un segment `stale` ou manquant est retouché ;
+    - `audit` / `export` : sautées si leurs entrées n'ont pas changé depuis leur
+      dernière exécution réussie (`_work_inputs_stamp` / `_last_inputs_stamp`).
+
+    params :
+    - `<étape>` : dict de paramètres transmis à cette étape seule
+      (`{"translate": {"force": true}, "export": {"glossary": false}}`) ;
+    - `force` (relance) : propagé à `translate` **et** neutralise tous les
+      sauts — la chaîne ré-exécute alors chaque étape (hors `ingest`) ;
+    - `translate.force` / `translate.only_chapters` : imposent l'exécution de
+      `translate` même sans travail en attente.
+
+    Le mode durable (`translate` → `temporal`) ne s'applique pas à un
+    enchaînement local : il faut lancer l'étape `translate` seule pour l'activer
+    (refus explicite, jamais de repli silencieux).
+    """
+    runners = ctx.runners if ctx.runners is not None else REGISTRY
+    options: dict[str, dict[str, Any]] = {
+        stage: dict(ctx.params[stage])
+        for stage in PIPELINE_STAGES
+        if isinstance(ctx.params.get(stage), dict)
+    }
+    if options.get("translate", {}).get("temporal"):
+        raise ValueError(
+            "pipeline complet : le mode durable (`temporal`) ne s'applique pas à un "
+            "enchaînement — lancer l'étape `translate` seule pour l'activer"
+        )
+    translate_options = dict(options.get("translate", {}))
+    force_all = bool(ctx.params.get("force"))
+    if force_all:
+        translate_options.setdefault("force", True)
+
+    from sqlalchemy import func, select
+
+    from factory.db.orm import Chapter
+    from factory.db.orm import Work as WorkRow
+
+    async with ctx.session_factory() as session:
+        chapter_count = int(
+            (
+                await session.execute(
+                    select(func.count(Chapter.id)).where(Chapter.work_id == ctx.work_id)
+                )
+            ).scalar_one()
+        )
+        ingested_at = (
+            await session.execute(
+                select(WorkRow.ingested_at).where(WorkRow.id == ctx.work_id)
+            )
+        ).scalar_one_or_none()
+    planned = [
+        stage for stage in PIPELINE_STAGES if stage != "ingest" or chapter_count == 0
+    ]
+    missing = [stage for stage in planned if stage not in runners]
+    if missing:
+        raise ValueError(f"étape(s) indisponible(s) dans le pipeline : {', '.join(missing)}")
+
+    async def _already_done(stage: str) -> str | None:
+        """Raison du saut si l'étape est déjà faite et toujours valide, sinon `None`."""
+        if force_all:
+            return None
+        if stage == "prepass":
+            async with ctx.session_factory() as session:
+                frozen = await _prepass_frozen_after(session, ctx.work_id, ingested_at)
+            return "déjà fait et valide" if frozen else None
+        if stage == "translate":
+            if translate_options.get("force") or translate_options.get("only_chapters"):
+                return None
+            async with ctx.session_factory() as session:
+                pending = await _translation_pending(session, ctx.work_id)
+            return None if pending else "toutes les traductions sont à jour"
+        if stage in ("audit", "export"):
+            key = _export_params_key(options.get("export", {})) if stage == "export" else ""
+            async with ctx.session_factory() as session:
+                current = await _work_inputs_stamp(session, ctx.work_id, params_key=key)
+                last = await _last_inputs_stamp(session, ctx.work_id, stage)
+            return "aucune entrée changée depuis la dernière exécution" if last == current else None
+        return None
+
+    results: dict[str, Any] = {}
+    executed: list[str] = []
+    skipped: list[str] = ["ingest"] if chapter_count > 0 else []
+    for index, stage in enumerate(planned, start=1):
+        await ctx.checkpoint()
+        reason = await _already_done(stage)
+        if reason is not None:
+            skipped.append(stage)
+            await _report(ctx, stage, index, len(planned), f"sautée — {reason}")
+            continue
+        await _report(ctx, stage, index, len(planned))
+        sub_ctx = replace(
+            ctx,
+            params=translate_options if stage == "translate" else dict(options.get(stage, {})),
+        )
+        try:
+            results[stage] = await runners[stage](sub_ctx)
+        except (JobCanceled, asyncio.CancelledError):
+            raise
+        except Exception as exc:  # noqa: BLE001 — l'échec d'une étape interrompt la chaîne
+            message = str(exc) or exc.__class__.__name__
+            raise RuntimeError(f"pipeline interrompu à l'étape `{stage}` : {message}") from exc
+        executed.append(stage)
+    await _report(ctx, "done", len(planned), len(planned))
+    summary: dict[str, Any] = {
+        "work_id": ctx.work_id,
+        "steps": len(executed),
+        "results": results,
+    }
+    if executed:
+        summary["completed"] = " → ".join(executed)
+    if skipped:
+        summary["skipped"] = ", ".join(skipped)
+    return summary
+
+
 REGISTRY: dict[str, StageRunner] = {
     "ingest": run_ingest_stage,
     "prepass": run_prepass_stage,
@@ -382,4 +728,5 @@ REGISTRY: dict[str, StageRunner] = {
     "audit": run_audit_stage,
     "export": run_export_stage,
     "bench": run_bench_stage,
+    "pipeline": run_pipeline_stage,
 }

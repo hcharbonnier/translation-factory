@@ -156,8 +156,48 @@
       "help": "work.archive"
     },
     "work.pipeline_help": {
-      "text": "The six steps are started from this page, in order. A step that is already finished can be run again: the application then explains what it implies before starting it.",
+      "text": "The six steps are started from this page, in order. \"Run the whole pipeline\" chains the remaining steps in one go and stops at the first error: what is already done and still valid is never redone. A step that is already finished can be run again: the application then explains what it implies before starting it.",
       "context": "Explanatory note displayed above the list of pipeline steps on the work page.",
+      "help": "pipeline"
+    },
+    "work.pipeline.what": {
+      "text": "Runs only the remaining steps, in order — vocabulary, translation, consistency check, export — in a single task that stops at the first error. Steps already done and still valid are skipped.",
+      "context": "Short explanation of the full pipeline row of the work page, also shown as the message of the confirmation dialog before launching it.",
+      "help": "pipeline"
+    },
+    "work.pipeline.consequence_1": {
+      "text": "the steps run in order in a single task: import (only if the work has no chapters yet), vocabulary, translation, consistency check, export",
+      "context": "First consequence listed in the confirmation dialog before running the whole pipeline.",
+      "help": "pipeline"
+    },
+    "work.pipeline.consequence_2": {
+      "text": "the run stops at the first failing step: the error is shown on the task and the next steps do not start",
+      "context": "Second consequence listed in the confirmation dialog before running the whole pipeline (fail-fast behaviour).",
+      "help": "pipeline"
+    },
+    "work.pipeline.consequence_3": {
+      "text": "import is never replayed on a work that already has chapters (re-importing destroys the translations)",
+      "context": "Third consequence listed in the confirmation dialog before running the whole pipeline: the destructive ingest stage is conditional.",
+      "help": "stage.ingest"
+    },
+    "work.pipeline.consequence_4": {
+      "text": "steps already done and still valid are skipped: a finished translation is never redone and the vocabulary is not re-derived — only what remains runs",
+      "context": "Fourth consequence listed in the confirmation dialog before running the whole pipeline: the run is incremental.",
+      "help": "pipeline"
+    },
+    "work.pipeline.consequence_5": {
+      "text": "the task can be paused or stopped like any other; the work already finished is kept",
+      "context": "Fifth consequence listed in the confirmation dialog before running the whole pipeline.",
+      "help": "job"
+    },
+    "work.pipeline.consequence_temporal": {
+      "text": "durable mode does not apply to a chained run: the translation runs inside the web server (run the translation step alone to use it)",
+      "context": "Extra consequence shown in the confirmation dialog when the durable (Temporal) option is checked, which the full pipeline does not use.",
+      "help": "term.temporal"
+    },
+    "work.btn.pipeline": {
+      "text": "Run the whole pipeline",
+      "context": "Button label of the full pipeline row on the work page: starts every remaining step in one go.",
       "help": "pipeline"
     },
     "work.summary.chapters": {
