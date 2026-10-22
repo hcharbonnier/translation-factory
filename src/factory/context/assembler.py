@@ -179,6 +179,9 @@ class AssembledContext:
     #: Résumé de l'œuvre (tronqué au budget du préfixe) : le juge le reçoit pour
     #: noter la cohérence avec la diégèse globale.
     work_summary: str = ""
+    #: Série littéraire : résumé de l'œuvre de référence (tronqué) — le juge le
+    #: reçoit pour noter la cohérence de suite / d'univers.
+    prior_work_summary: str = ""
     #: Préfixe de l'analyse de scène : identique au préfixe stable **moins le
     #: guide de style** (R12/F10 : le style est l'affaire du traducteur et du
     #: juge, pas de l'analyste de scène).
@@ -446,6 +449,24 @@ def _block_work_summary(work_summary: WorkSummary) -> str:
     return "\n".join(parts)
 
 
+def _block_prior_work_summary(bible: Bible) -> str:
+    """Bloc « série » : résumé de l'œuvre de référence (lu à travers, jamais copié).
+
+    Série littéraire : en `sequel`, c'est la continuité directe (résumé du tome
+    précédent) ; en `same_universe`, un contexte d'univers. Constant sur l'œuvre
+    → préfixe stable. Libellé selon la nature de la relation.
+    """
+    summary = bible.prior_summary
+    if summary is None or not summary.text:
+        return ""
+    label = (
+        "RÉSUMÉ DE L'ŒUVRE PRÉCÉDENTE"
+        if bible.prior_kind is not None and bible.prior_kind.value == "sequel"
+        else "CONTEXTE DU MÊME UNIVERS"
+    )
+    return "\n".join([f"== {label} ==", _clip_summary(summary.text)])
+
+
 def _block_scene_prefix(bible: Bible, work_summary: WorkSummary) -> str:
     """Préfixe de l'analyse de scène : résumé de l'œuvre + noyau de bible.
 
@@ -455,6 +476,9 @@ def _block_scene_prefix(bible: Bible, work_summary: WorkSummary) -> str:
     ~15 % sans rien retirer d'utile à l'analyste.
     """
     parts = []
+    prior = _block_prior_work_summary(bible)
+    if prior:
+        parts.append(prior)
     if work_summary.text:
         parts.append(_block_work_summary(work_summary))
     parts.append(_block_core_decisions(bible))
@@ -542,9 +566,17 @@ def _block_entities(
     return "\n".join(parts)
 
 
-def _block_continuity(continuity: Continuity) -> str:
+def _block_continuity(continuity: Continuity, prior_text: str | None = None) -> str:
     parts = ["== CONTINUITÉ =="]
-    parts.append(f"Résumé du chapitre précédent : {continuity.prev_summary_text or '(début de l œuvre)'}")
+    if continuity.prev_summary_text:
+        parts.append(f"Résumé du chapitre précédent : {continuity.prev_summary_text}")
+    elif prior_text:
+        # Série littéraire : en chapitre 1 d'une suite (ou début d'arc sans
+        # résumé local), la continuité vient de l'œuvre précédente — le début
+        # n'est jamais nu (invariant 3).
+        parts.append(f"Résumé de l'œuvre précédente : {prior_text}")
+    else:
+        parts.append("Résumé du chapitre précédent : (début de l œuvre)")
     if continuity.last_translated:
         parts.append("Dernières lignes traduites (verbatim) :")
         for seg_id, fr in continuity.last_translated:
@@ -593,6 +625,7 @@ def slice_context(context: AssembledContext, segment_ids: Sequence[str]) -> Asse
         bible_version=context.bible_version,
         style_guide=context.style_guide,
         work_summary=context.work_summary,
+        prior_work_summary=context.prior_work_summary,
         scene_prefix=context.scene_prefix,
         # Même régime que le `context_hash` : l'empreinte reste celle de la
         # fenêtre complète (l'analyse de scène ne tourne que sur des fenêtres
@@ -613,6 +646,8 @@ def _context_hashes(
     continuity: Continuity,
     arc_summary: ArcSummary,
     work_summary: WorkSummary,
+    prior_summary: WorkSummary,
+    prior_kind: str | None,
     bible_version: int,
     prompt_version: str,
     translator_model: str,
@@ -717,6 +752,20 @@ def _context_hashes(
             if work_summary.text
             else {}
         ),
+        # Série littéraire : résumé de l'œuvre de référence (lu à travers). Même
+        # régime — et la nature de la relation entre dans la clé : le libellé du
+        # bloc et la continuité du chapitre 1 en dépendent.
+        **(
+            {
+                "prior_work": {
+                    "ref": prior_summary.ref,
+                    "v": prior_summary.version,
+                    "kind": prior_kind,
+                }
+            }
+            if prior_summary.text
+            else {}
+        ),
     }
     context_payload = {
         **refs,
@@ -769,12 +818,24 @@ def assemble_context(
     # invalidation) passent par `assemble_context` — la parité de l'empreinte est
     # structurelle, pas conventionnelle.
     work_sum = work_summary_for(bible, window.work_id)
+    # Série littéraire : résumé de l'œuvre de référence, lu à travers par
+    # `load_bible` (jamais copié) — même troncature que le préfixe.
+    prior_sum = (
+        WorkSummary(
+            ref=bible.prior_summary.ref_id,
+            version=bible.prior_summary.version,
+            text=_clip_summary(bible.prior_summary.text),
+        )
+        if bible.prior_summary is not None and bible.prior_summary.text
+        else WorkSummary()
+    )
+    prior_kind = bible.prior_kind.value if bible.prior_kind is not None else None
 
     blocks = [
         _block_prefix(bible, work_sum),
         _block_arc(arc, arc_sum.text),
         _block_entities(bible, present, window.chapter_index, relations, risks),
-        _block_continuity(continuity),
+        _block_continuity(continuity, prior_sum.text),
         _block_window(window),
     ]
     context_hash, scene_hash = _context_hashes(
@@ -788,6 +849,8 @@ def assemble_context(
         continuity=continuity,
         arc_summary=arc_sum,
         work_summary=work_sum,
+        prior_summary=prior_sum,
+        prior_kind=prior_kind,
         bible_version=bible.version,
         prompt_version=prompt_version,
         translator_model=translator_model,
@@ -804,6 +867,7 @@ def assemble_context(
         bible_version=bible.version,
         style_guide=_block_style_guide(bible),
         work_summary=_clip_summary(work_sum.text or "") if work_sum.text else "",
+        prior_work_summary=prior_sum.text or "",
         scene_prefix=_block_scene_prefix(bible, work_sum),
         scene_hash=scene_hash,
     )

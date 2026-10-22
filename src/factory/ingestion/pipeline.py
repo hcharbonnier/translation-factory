@@ -19,6 +19,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from factory.bible import inherit as inherit_mod
 from factory.db import persist
 from factory.db.orm import Work as WorkRow
 from factory.ingestion import arcs as arcs_mod
@@ -27,6 +28,7 @@ from factory.ingestion.encoding import decode_text
 from factory.ingestion.parser import ParsedWork, parse_epub, parse_text
 from factory.ingestion.segmenter import attach_author_notes, segment_chapter
 from factory.models.ir import Work
+from factory.models.relations import RelationKind
 
 WORK_ID_PREFIX = "w"
 
@@ -113,6 +115,8 @@ async def ingest_file(
     target_lang: str | None = None,
     chapter_regex: str | None = None,
     progress: ProgressFn | None = None,
+    relation: RelationKind | None = None,
+    related_work_id: str | None = None,
 ) -> tuple[Work, report.IngestionReport]:
     """Ingestion complète d'un fichier TXT ou EPUB, avec persistance.
 
@@ -126,6 +130,11 @@ async def ingest_file(
     ``progress`` (optionnel) émet les phases `{phase, current, total, message}`
     (`parsing` → `building` → `saving` → `done`) ; décodage et parse tournent
     dans un thread pour laisser l'event loop servir les requêtes en cours.
+    ``relation`` / ``related_work_id`` (série littéraire) déclarent l'œuvre comme
+    ``sequel`` / ``same_universe`` / ``prequel`` de ``related_work_id`` : la
+    relation est validée avant persistance (langue cible identique, pas de
+    cycle — D7) puis enregistrée dans ``work_relations`` ; l'héritage de la
+    bible a lieu au pré-passe (`factory.bible.inherit`).
     """
     path = Path(path)
     raw_bytes = path.read_bytes()
@@ -173,6 +182,19 @@ async def ingest_file(
     )
     work.source_sha256 = source_sha256
 
+    if relation is not None:
+        if related_work_id is None:
+            raise inherit_mod.RelationError("related_work_id est requis avec une relation de série")
+        decode_warnings.extend(
+            await inherit_mod.validate_relation(
+                session,
+                work.id,
+                related_work_id,
+                relation,
+                child_languages=(work.source_language, work.target_language),
+            )
+        )
+
     rep = report.build_report(
         work_id,
         work.chapters,
@@ -186,6 +208,8 @@ async def ingest_file(
 
     await _notify(progress, {"phase": "saving", "current": 0, "total": 0, "message": "enregistrement"})
     await persist.save_work(session, work)
+    if relation is not None and related_work_id is not None:
+        await persist.add_work_relation(session, work.id, related_work_id, relation)
     await _notify(
         progress,
         {

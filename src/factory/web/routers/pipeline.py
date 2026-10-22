@@ -20,10 +20,19 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from factory.bible.inherit import (
+    RelationError,
+    declare_relation,
+    invalidate_context_change,
+    refresh_and_invalidate,
+    remove_relation,
+)
 from factory.db import persist
 from factory.db.orm import Chapter, Entity, LlmCall, TermDecision, utcnow
 from factory.db.orm import Job as JobRow
 from factory.db.orm import Work as WorkRow
+from factory.db.orm import WorkRelation as WorkRelationRow
+from factory.models.relations import RelationKind, WorkRelation
 from factory.orchestration.manager import (
     STAGES,
     InvalidJobState,
@@ -34,6 +43,8 @@ from factory.orchestration.manager import (
 from factory.web import audit, budgetstate
 from factory.web.deps import AuthContext, get_auth, get_session, require_csrf, require_role
 from factory.web.schemas import (
+    InheritanceRefreshOut,
+    InheritanceReportOut,
     JobCreateRequest,
     JobOut,
     RerunRequest,
@@ -42,6 +53,8 @@ from factory.web.schemas import (
     WorkDetailOut,
     WorkOut,
     WorkPurgeOut,
+    WorkRelationCreate,
+    WorkRelationOut,
 )
 
 router = APIRouter(prefix="/api", tags=["pipeline"])
@@ -97,12 +110,69 @@ async def _work_state(session: AsyncSession, work: WorkRow) -> dict[str, Any]:
     }
 
 
+async def _relation_out(session: AsyncSession, relation: WorkRelation) -> WorkRelationOut:
+    parent = await session.get(WorkRow, relation.related_work_id)
+    return WorkRelationOut(
+        id=relation.id,
+        work_id=relation.work_id,
+        related_work_id=relation.related_work_id,
+        kind=relation.kind.value,
+        related_title=parent.title if parent is not None else None,
+    )
+
+
+async def _relations_by_work(
+    session: AsyncSession, work_ids: list[str]
+) -> dict[str, list[WorkRelationOut]]:
+    """Relations de toutes les œuvres demandées en **deux** requêtes (pas de N+1)."""
+    if not work_ids:
+        return {}
+    rows = (
+        (
+            await session.execute(
+                select(WorkRelationRow)
+                .where(WorkRelationRow.work_id.in_(work_ids))
+                .order_by(WorkRelationRow.kind, WorkRelationRow.related_work_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    parent_ids = sorted({r.related_work_id for r in rows})
+    titles: dict[str, str] = {}
+    if parent_ids:
+        titles = dict(
+            (
+                await session.execute(
+                    select(WorkRow.id, WorkRow.title).where(WorkRow.id.in_(parent_ids))
+                )
+            ).all()
+        )
+    out: dict[str, list[WorkRelationOut]] = {}
+    for row in rows:
+        out.setdefault(row.work_id, []).append(
+            WorkRelationOut(
+                id=row.id,
+                work_id=row.work_id,
+                related_work_id=row.related_work_id,
+                kind=row.kind,
+                related_title=titles.get(row.related_work_id),
+            )
+        )
+    return out
+
+
+async def _relations_out(session: AsyncSession, work_id: str) -> list[WorkRelationOut]:
+    return (await _relations_by_work(session, [work_id])).get(work_id, [])
+
+
 @router.get("/works", response_model=list[WorkOut])
 async def list_works(auth: Viewer, session: DbSession) -> list[WorkOut]:
     del auth
     works = (
         (await session.execute(select(WorkRow).order_by(WorkRow.ingested_at.desc()))).scalars().all()
     )
+    relations_by_work = await _relations_by_work(session, [w.id for w in works])
     result: list[WorkOut] = []
     for work in works:
         state = await _work_state(session, work)
@@ -126,6 +196,7 @@ async def list_works(auth: Viewer, session: DbSession) -> list[WorkOut]:
                 bible_version=state["bible_version"],
                 active_jobs=int(active),
                 archived_at=work.archived_at,
+                relations=relations_by_work.get(work.id, []),
             )
         )
     return result
@@ -155,8 +226,148 @@ async def get_work(
         bible_version=state["bible_version"],
         active_jobs=sum(1 for j in jobs if j.status in ("pending", "running", "paused")),
         archived_at=work.archived_at,
+        relations=await _relations_out(session, work.id),
         jobs=jobs,
         stages=stages,
+    )
+
+
+@router.get("/works/{work_id}/relations", response_model=list[WorkRelationOut])
+async def list_relations(work_id: str, auth: Viewer, session: DbSession) -> list[WorkRelationOut]:
+    """Relations de série déclarées par l'œuvre (suite / même univers / préquelle)."""
+    del auth
+    work = await session.get(WorkRow, work_id)
+    if work is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="œuvre introuvable")
+    return await _relations_out(session, work_id)
+
+
+@router.post(
+    "/works/{work_id}/relations",
+    response_model=WorkRelationOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_csrf)],
+)
+async def create_relation(
+    work_id: str,
+    payload: WorkRelationCreate,
+    request: Request,
+    auth: EditorUser,
+    session: DbSession,
+) -> WorkRelationOut:
+    """Déclare une relation de série (idempotent) — validée D7 (cycle, langue cible).
+
+    La relation change le contexte effectif (résumé lu à travers par
+    `load_bible`) : les empreintes sont recalculées et les chapitres périmés
+    marqués `stale` (invariant 6), même sans copie de lexique.
+    """
+    work = await session.get(WorkRow, work_id)
+    if work is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="œuvre introuvable")
+    try:
+        relation, _warnings = await declare_relation(
+            session, work_id, payload.related_work_id, RelationKind(payload.kind)
+        )
+    except RelationError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    stale = await invalidate_context_change(
+        session, work_id, request.app.state.orchestrator.settings
+    )
+    audit.record(
+        session,
+        action="work.relation.add",
+        user_id=auth.user.id,
+        entity_type="work",
+        entity_id=work_id,
+        detail={"related_work_id": payload.related_work_id, "kind": payload.kind, "stale_chapters": stale},
+    )
+    await session.commit()
+    return await _relation_out(session, relation)
+
+
+@router.delete(
+    "/works/{work_id}/relations/{kind}/{related_work_id}",
+    dependencies=[Depends(require_csrf)],
+)
+async def delete_relation(
+    work_id: str,
+    kind: str,
+    related_work_id: str,
+    request: Request,
+    auth: EditorUser,
+    session: DbSession,
+) -> dict[str, bool]:
+    """Retire une relation de série (le lexique déjà hérité est conservé).
+
+    Le résumé lu à travers disparaît du contexte : invalidation des chapitres
+    périmés, même si les lignes héritées restent en place.
+    """
+    try:
+        relation_kind = RelationKind(kind)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"nature de relation inconnue : {kind}",
+        ) from exc
+    removed = await remove_relation(session, work_id, related_work_id, relation_kind)
+    if not removed:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="relation introuvable")
+    stale = await invalidate_context_change(
+        session, work_id, request.app.state.orchestrator.settings
+    )
+    audit.record(
+        session,
+        action="work.relation.remove",
+        user_id=auth.user.id,
+        entity_type="work",
+        entity_id=work_id,
+        detail={"related_work_id": related_work_id, "kind": kind, "stale_chapters": stale},
+    )
+    await session.commit()
+    return {"removed": True}
+
+
+@router.post(
+    "/works/{work_id}/inheritance/refresh",
+    response_model=InheritanceRefreshOut,
+    dependencies=[Depends(require_csrf)],
+)
+async def refresh_work_inheritance(
+    work_id: str,
+    request: Request,
+    auth: EditorUser,
+    session: DbSession,
+) -> InheritanceRefreshOut:
+    """Propage le lexique des œuvres de référence non encore hérité (D6).
+
+    Copie idempotente (une divergence locale `human` n'est jamais écrasée) puis
+    recalcul des empreintes et marquage `stale` des chapitres dont le contexte
+    hérité a changé (invariant 6) — **sans** condition sur les lignes copiées :
+    un changement du seul résumé du parent (lu à travers) entre dans le
+    `context_hash` et doit invalider.
+    """
+    work = await session.get(WorkRow, work_id)
+    if work is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="œuvre introuvable")
+    outcome, stale = await refresh_and_invalidate(
+        session, work_id, request.app.state.orchestrator.settings
+    )
+    copied = sum(
+        r.entities + r.aliases + r.decisions + r.facts + r.relations + r.address_rules + r.style_versions
+        for r in outcome.reports
+    )
+    audit.record(
+        session,
+        action="work.inheritance.refresh",
+        user_id=auth.user.id,
+        entity_type="work",
+        entity_id=work_id,
+        detail={"copied": copied, "stale_chapters": stale},
+    )
+    await session.commit()
+    return InheritanceRefreshOut(
+        reports=[InheritanceReportOut(**r.as_dict()) for r in outcome.reports],
+        stale_chapters=stale,
     )
 
 
@@ -165,7 +376,6 @@ async def list_jobs(work_id: str, request: Request, auth: Viewer) -> list[JobOut
     del auth
     manager = _orchestrator(request)
     return [JobOut.model_validate(j) for j in await manager.list_jobs(work_id)]
-
 
 @router.post(
     "/works/{work_id}/jobs",
@@ -380,6 +590,16 @@ async def purge_work(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"impossible de supprimer : {active} job(s) actif(s)",
+        )
+    dependents = await persist.work_dependents(session, work_id)
+    if dependents:
+        links = ", ".join(f"{r.work_id} ({r.kind.value})" for r in dependents)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"impossible de supprimer : {len(dependents)} œuvre(s) héritent de celle-ci "
+                f"({links}) — retirer d'abord leurs relations"
+            ),
         )
     deleted = await persist.purge_work(session, work_id)
     audit.record(

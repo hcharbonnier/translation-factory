@@ -994,6 +994,22 @@
       "technical": "",
       "warning": "",
       "related": []
+    },
+    "import.series": {
+      "title": "Série littéraire (suite ou même univers)",
+      "plain": "Ces options déclarent que le livre importé s'inscrit dans une série : la suite directe d'un livre déjà traduit ici, un livre du même univers, ou une préquelle. Le vocabulaire déjà décidé pour l'œuvre de référence (noms, termes, tutoiement, style) est repris tel quel, et le résumé de l'œuvre précédente guide la traduction pour rester cohérent d'un tome à l'autre.",
+      "steps": [
+        "Choisissez la relation : suite, même univers, ou préquelle.",
+        "Choisissez l'œuvre de référence dans la liste.",
+        "Importez le fichier : le vocabulaire sera hérité lors de la préparation du vocabulaire."
+      ],
+      "technical": "Copie matérielle des familles de bible (`auteur=\"inherited\"`, provenance `origin_work_id`/`origin_ref_id`) — chaque tome peut diverger localement ; les résumés sont lus à travers et entrent dans l'empreinte de contexte (invalidation, invariant 6).",
+      "warning": "La langue cible doit être identique à celle de l'œuvre de référence. Une préquelle n'hérite ni des faits ni du résumé (anachronisme) ; « même univers » n'hérite pas des faits par défaut (risque de spoiler).",
+      "related": [
+        "import.file",
+        "stage.prepass",
+        "bible"
+      ]
     }
   }
 }

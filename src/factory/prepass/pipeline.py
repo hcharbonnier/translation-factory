@@ -65,6 +65,7 @@ async def run_prepass(
     concurrency: int | None = None,
     checkpoint: Callable[[], Awaitable[None]] | None = None,
     progress: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+    inherit: bool = True,
 ) -> PrepassResult:
     """Pré-passe complète. `checkpoint` (D-W3) : pause coopérative entre unités
     (chaque chapitre du map, puis chaque phase) — jamais en plein milieu d'une unité.
@@ -134,6 +135,28 @@ async def run_prepass(
     summarizer_role = "summarizer" if "summarizer" in models.roles else "analyst"
     summarizer_model = models.get(summarizer_role).spec
     run_id = _run_id(work)
+
+    # 0. Héritage inter-œuvres (série littéraire) : copie idempotente du lexique
+    # de l'œuvre de référence (alias, décisions, faits, matrice, guide) avant
+    # extraction — `reduce` préserve les entités héritées de l'élagage et
+    # `persist_decisions` ne re-tranche pas une décision déjà héritée : la
+    # continuité du lexique entre tomes est garantie (D2/D3, invariant 2).
+    if inherit:
+        from factory.bible.inherit import refresh_inheritance
+
+        inheritance = await refresh_inheritance(session, work.id)
+        if inheritance.reports:
+            await session.commit()
+            await _report(
+                "héritage",
+                1,
+                1,
+                ", ".join(
+                    f"{r.kind.value} de {r.related_work_id} "
+                    f"({r.entities} entités, {r.decisions} décisions)"
+                    for r in inheritance.reports
+                ),
+            )
 
     # 1. Map : extraction structurée par chapitre (parallélisée, ou par lot si batch).
     # Prompt système versionné (`prompts/{version}/extract.md`) : un changement de
@@ -240,6 +263,24 @@ async def run_prepass(
     await _report("nomenclature", 0, 1, "décisions terminologiques")
     decisions = nomenclature.build_decisions(entities, work.source_language)
     await nomenclature.persist_decisions(session, work, decisions)
+    # Une décision déjà **héritée** d'une œuvre de série n'est jamais re-lue :
+    # la relecture (review → council) ne révise que le local — le lexique du
+    # tome précédent décide (invariant 2), la divergence est un acte humain.
+    inherited_eids = set(
+        (
+            await session.execute(
+                select(TermDecision.entity_id)
+                .join(Entity, TermDecision.entity_id == Entity.id)
+                .where(Entity.work_id == work.id, TermDecision.auteur == "inherited")
+            )
+        ).scalars()
+    )
+    if inherited_eids:
+        decisions = [
+            d
+            for d in decisions
+            if reduce_mod.entity_id(work.id, d.entity.canonical_form) not in inherited_eids
+        ]
     await _report("nomenclature", 1, 1)
     await session.commit()
 

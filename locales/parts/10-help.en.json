@@ -994,6 +994,22 @@
       "technical": "",
       "warning": "",
       "related": []
+    },
+    "import.series": {
+      "title": "Literary series (sequel or same universe)",
+      "plain": "These options declare that the imported book belongs to a series: the direct sequel of a book already translated here, a book in the same universe, or a prequel. The vocabulary already decided for the reference work (names, terms, address forms, style) is reused as is, and the summary of the previous work guides the translation to stay consistent from one volume to the next.",
+      "steps": [
+        "Choose the relation: sequel, same universe, or prequel.",
+        "Choose the reference work in the list.",
+        "Import the file: the vocabulary will be inherited during the vocabulary preparation step."
+      ],
+      "technical": "Physical copy of the bible families (`auteur=\"inherited\"`, provenance `origin_work_id`/`origin_ref_id`) — each volume can diverge locally; summaries are read through and enter the context fingerprint (invalidation, invariant 6).",
+      "warning": "The target language must match the reference work. A prequel inherits neither facts nor the summary (anachronism); 'same universe' does not inherit facts by default (spoiler risk).",
+      "related": [
+        "import.file",
+        "stage.prepass",
+        "bible"
+      ]
     }
   }
 }

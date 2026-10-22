@@ -17,6 +17,11 @@ export const BTN =
 export const BTN_PRIMARY =
   "rounded bg-slate-900 px-2 py-1 text-xs text-white hover:bg-slate-700 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white disabled:opacity-40";
 
+/** Libellé d'auteur de ligne : `inherited` = hérité d'une œuvre de série. */
+export function auteurLabel(t: (key: string) => string, auteur: string): string {
+  return auteur === "inherited" ? t("bible.auteur.inherited") : auteur;
+}
+
 function ImpactNote({ edit }: { edit: BibleEdit | null }) {
   const { t } = useI18n();
   if (!edit?.impact) {
@@ -142,7 +147,7 @@ export function AliasPanel({
               </td>
               <td className="p-1">{a.frequency}</td>
               <td className="p-1">
-                v{a.version} · {a.auteur}
+                v{a.version} · {auteurLabel(t, a.auteur)}
               </td>
               {canEdit && (
                 <td className="p-1 text-right">
@@ -513,7 +518,7 @@ export function AddressMatrixPanel({
                 })}
               </td>
               <td className="p-2 text-xs">
-                v{r.version} · {r.auteur}
+                v{r.version} · {auteurLabel(t, r.auteur)}
               </td>
               {canEdit && <td className="p-2"></td>}
             </tr>
@@ -687,7 +692,7 @@ export function RelationsPanel({
                   </span>
                 )}
                 <div className="text-xs text-slate-500 dark:text-slate-400">
-                  v{r.version} · {r.auteur}
+                  v{r.version} · {auteurLabel(t, r.auteur)}
                 </div>
                 {r.evidence.length > 0 && (
                   <ul className="mt-1 space-y-0.5 text-xs text-slate-600 dark:text-slate-300">

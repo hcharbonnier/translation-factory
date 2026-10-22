@@ -102,7 +102,7 @@ def _filter_chapters(work: Any, wanted: set[int]) -> Any:
 
 async def run_ingest_stage(ctx: StageContext) -> dict[str, Any]:
     """Ingestion d'un fichier source (params : `path`, `work_id`, `source_lang`,
-    `target_lang`, `chapter_regex`).
+    `target_lang`, `chapter_regex`, `relation`, `related_work_id`).
 
     `path` facultatif : défaut sur le fichier source déjà enregistré de l'œuvre
     (`works.source_file` — cas webui après un import par upload) ; avec un
@@ -111,9 +111,13 @@ async def run_ingest_stage(ctx: StageContext) -> dict[str, Any]:
     **remplace** l'IR (chapitres/segments recréés, traductions et QA des
     segments supprimées). La progression est diffusée par `ingest_file`
     (`parsing` → `building` → `saving` → `done`).
+    `relation` / `related_work_id` (série littéraire) : déclaration
+    `sequel`/`same_universe`/`prequel` vers l'œuvre de référence, validée puis
+    enregistrée dans `work_relations` (D1/D7).
     """
     from factory.db.orm import Work as WorkRow
     from factory.ingestion import pipeline as ingest_pipeline
+    from factory.models.relations import RelationKind
 
     target_work_id = ctx.params.get("work_id") or ctx.work_id
     async with ctx.session_factory() as session:
@@ -135,6 +139,8 @@ async def run_ingest_stage(ctx: StageContext) -> dict[str, Any]:
             # Re-ingestion : les langues enregistrées de l'œuvre font foi.
             source_lang = work_row.source_language if work_row else None
             target_lang = work_row.target_language if work_row else None
+        relation_raw = ctx.params.get("relation") or None
+        relation = RelationKind(str(relation_raw)) if relation_raw else None
         work, report = await ingest_pipeline.ingest_file(
             session,
             Path(path),
@@ -143,6 +149,8 @@ async def run_ingest_stage(ctx: StageContext) -> dict[str, Any]:
             target_lang,
             ctx.params.get("chapter_regex") or None,
             progress=ctx.progress,
+            relation=relation,
+            related_work_id=(ctx.params.get("related_work_id") or None),
         )
         await session.commit()
     # Le rapport complet (provenance : encodage, repli, règle fournie) est porté
@@ -160,7 +168,11 @@ async def run_ingest_stage(ctx: StageContext) -> dict[str, Any]:
 
 
 async def run_prepass_stage(ctx: StageContext) -> dict[str, Any]:
-    """Pré-passe corpus (params : `concurrency`, `chapters` pour le pilote)."""
+    """Pré-passe corpus (params : `concurrency`, `chapters` pour le pilote,
+    `no_inherit` pour ignorer l'héritage de série).
+
+    Série littéraire : sauf `no_inherit`, le lexique de l'œuvre de référence
+    déclarée (`work_relations`) est hérité avant extraction (idempotent)."""
     from factory.prepass import pipeline as prepass_pipeline
 
     settings = ctx.settings
@@ -183,6 +195,7 @@ async def run_prepass_stage(ctx: StageContext) -> dict[str, Any]:
             ),
             checkpoint=ctx.checkpoint,
             progress=ctx.progress,
+            inherit=not bool(ctx.params.get("no_inherit")),
         )
         await session.commit()
     return {

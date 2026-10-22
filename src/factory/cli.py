@@ -65,17 +65,59 @@ def ingest(
             )
         ),
     ] = None,
+    relation: Annotated[
+        str | None,
+        typer.Option(
+            "--relation",
+            help="Relation de série (avec --of) : sequel | same_universe | prequel",
+        ),
+    ] = None,
+    related_work_id: Annotated[
+        str | None,
+        typer.Option("--of", help="ID de l'œuvre de référence (série littéraire)"),
+    ] = None,
 ) -> None:
-    """Ingeste une œuvre (M0) : parser, normalisation, nettoyage, segmentation, arcs."""
+    """Ingeste une œuvre (M0) : parser, normalisation, nettoyage, segmentation, arcs.
+
+    Avec `--relation sequel|same_universe|prequel --of <work_id>`, l'œuvre est
+    déclarée suite / même univers / préquelle de l'œuvre de référence : la
+    relation est validée (langue cible identique, pas de cycle) puis enregistrée ;
+    le pré-passe héritera de son lexique et de son résumé (continuité de série).
+    """
+    from factory.bible.inherit import RelationError
+    from factory.models.relations import RelationKind
 
     target_lang = target_lang or get_settings().default_target_language
+    kind: RelationKind | None = None
+    if relation is not None:
+        try:
+            kind = RelationKind(relation)
+        except ValueError as exc:
+            raise typer.BadParameter(
+                f"relation inconnue : {relation} (sequel | same_universe | prequel)"
+            ) from exc
+    if kind is not None and not related_work_id:
+        raise typer.BadParameter("--of est requis avec --relation")
 
     async def run(session: AsyncSession) -> None:
-        work, rep = await pipeline.ingest_file(
-            session, path, work_id, source_lang, target_lang, chapter_regex
-        )
+        try:
+            work, rep = await pipeline.ingest_file(
+                session,
+                path,
+                work_id,
+                source_lang,
+                target_lang,
+                chapter_regex,
+                relation=kind,
+                related_work_id=related_work_id,
+            )
+        except RelationError as exc:
+            typer.secho(f"relation refusée : {exc}", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1) from exc
         typer.echo(rep.summary())
         typer.echo(f"ingéré : {work.id} ({work.title})")
+        if kind is not None and related_work_id is not None:
+            typer.echo(f"relation : {kind.value} de {related_work_id}")
 
     asyncio.run(_with_db(run))
 
@@ -171,16 +213,109 @@ def suggest_chapter_rules(
 
 @app.command()
 def status() -> None:
-    """État de la base : œuvres, chapitres, segments."""
+    """État de la base : œuvres, chapitres, segments, relations de série."""
 
     async def run(session: AsyncSession) -> None:
         works = (await session.execute(select(WorkRow))).scalars().all()
         n_segments = (await session.execute(select(func.count(Segment.id)))).scalar_one()
         typer.echo(f"œuvres : {len(works)} · segments : {n_segments}")
         for w in works:
-            typer.echo(f"  {w.id}  {w.title}  ({w.source_language}→{w.target_language})")
+            relations = await persist.list_work_relations(session, w.id)
+            suffix = ""
+            if relations:
+                links = ", ".join(f"{r.kind.value} de {r.related_work_id}" for r in relations)
+                suffix = f"  ·  série : {links}"
+            typer.echo(f"  {w.id}  {w.title}  ({w.source_language}→{w.target_language}){suffix}")
 
     asyncio.run(_with_db(run))
+
+
+@app.command()
+def series(
+    work_id: Annotated[
+        str | None, typer.Argument(help="ID d'une œuvre (défaut : toutes les relations)")
+    ] = None,
+) -> None:
+    """Relations de série : sequel (suite) | same_universe | prequel (préquelle)."""
+
+    async def run(session: AsyncSession) -> None:
+        if work_id is not None:
+            relations = await persist.list_work_relations(session, work_id)
+            dependents = await persist.work_dependents(session, work_id)
+            if not relations and not dependents:
+                typer.echo(f"aucune relation pour {work_id}")
+                return
+            for r in relations:
+                typer.echo(f"  {work_id} —{r.kind.value}→ {r.related_work_id}")
+            for r in dependents:
+                typer.echo(f"  {r.work_id} —{r.kind.value}→ {work_id}")
+            return
+        works = (await session.execute(select(WorkRow.id))).scalars().all()
+        total = 0
+        for wid in works:
+            for r in await persist.list_work_relations(session, wid):
+                typer.echo(f"  {r.work_id} —{r.kind.value}→ {r.related_work_id}")
+                total += 1
+        if not total:
+            typer.echo("aucune relation de série")
+
+    asyncio.run(_with_db(run))
+
+
+inherit_app = typer.Typer(help="Héritage inter-œuvres (série littéraire).")
+app.add_typer(inherit_app, name="inherit")
+
+
+@inherit_app.command("refresh")
+def inherit_refresh(
+    work_id: Annotated[str, typer.Argument(help="ID de l'œuvre à resynchroniser")],
+    invalidate: Annotated[
+        bool,
+        typer.Option(help="Marquer stale les chapitres périmés après propagation"),
+    ] = True,
+) -> None:
+    """Propage les versions du lexique de référence non encore héritées (D6).
+
+    Rejoue la copie pour chaque relation déclarée (idempotent), puis — sauf
+    `--no-invalidate` — recalcule les empreintes et marque stale les chapitres
+    dont le contexte hérité a changé (invariant 6) — sans condition sur les
+    lignes copiées : le résumé lu à travers entre dans le `context_hash`.
+    Même routine que l'écran webui (`refresh_and_invalidate`).
+    """
+
+    async def run() -> None:
+        from factory.bible.inherit import refresh_and_invalidate, refresh_inheritance
+
+        settings = get_settings()
+        engine = make_engine(settings)
+        await ensure_schema(engine)
+        sessions = make_session_factory(engine)
+        try:
+            async with session_scope(sessions) as session:
+                if invalidate:
+                    outcome, stale = await refresh_and_invalidate(session, work_id, settings)
+                else:
+                    outcome, stale = await refresh_inheritance(session, work_id), []
+                if not outcome.reports:
+                    typer.echo(f"aucune relation de série pour {work_id}")
+                    return
+                for rep in outcome.reports:
+                    typer.echo(
+                        f"  héritage {rep.kind.value} de {rep.related_work_id} : "
+                        f"{rep.entities} entités, {rep.aliases} alias, {rep.decisions} décisions, "
+                        f"{rep.facts} faits, {rep.relations} relations, "
+                        f"{rep.address_rules} appels, {rep.style_versions} style · "
+                        f"{rep.skipped} sautés, {rep.diverged} divergents"
+                    )
+                if invalidate:
+                    msg = f"invalidation : {len(stale)} chapitres stale"
+                    if stale:
+                        msg += f" {stale[:10]}{'…' if len(stale) > 10 else ''}"
+                    typer.echo(msg)
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
 
 
 @app.command()
@@ -248,6 +383,12 @@ def prepass(
         int | None,
         typer.Option(help="Limiter le pré-passe aux N premiers chapitres (pilote ; défaut : tous)"),
     ] = None,
+    no_inherit: Annotated[
+        bool,
+        typer.Option(
+            help="Ne pas hériter du lexique de l'œuvre de série (relation déclarée)"
+        ),
+    ] = False,
 ) -> None:
     """Pré-passe (M1) : map → reduce → nomenclature → style → revue → gel bible v0.
 
@@ -257,6 +398,10 @@ def prepass(
     `--chapters N` restreint la bible aux N premiers chapitres (pilote) : le map, la
     résolution d'entités et la nomenclature ne couvrent que ce bloc, la bible gelée
     ne contient que les termes de ces chapitres.
+
+    Série littéraire : si l'œuvre déclare une relation (`ingest --relation`), le
+    lexique de l'œuvre de référence est d'abord hérité (alias, décisions, faits,
+    matrice, guide de style) — `--no-inherit` désactive la copie.
     """
 
     def summary(result: dict[str, Any]) -> str:
@@ -277,7 +422,11 @@ def prepass(
         _run_job(
             work_id,
             "prepass",
-            {"concurrency": concurrency, "chapters": chapters or 0},
+            {
+                "concurrency": concurrency,
+                "chapters": chapters or 0,
+                "no_inherit": no_inherit,
+            },
             summary,
         )
     )

@@ -181,6 +181,21 @@ export function DashboardPage() {
                         {t("dashboard.archived")}
                       </span>
                     )}
+                    {w.relations.map((rel) => (
+                      <span
+                        key={`${rel.kind}:${rel.related_work_id}`}
+                        className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                      >
+                        {t(`work.series.kind.${rel.kind}`)}{" "}
+                        <Link
+                          className="underline"
+                          to={`/works/${rel.related_work_id}`}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {rel.related_work_id}
+                        </Link>
+                      </span>
+                    ))}
                     <div className="text-xs text-slate-400 dark:text-slate-500">{w.id}</div>
                   </td>
                   <td className="p-3">

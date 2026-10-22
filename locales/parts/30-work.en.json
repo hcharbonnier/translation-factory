@@ -120,7 +120,6 @@
       "context": "Next-step hint of the dashboard table when the translation is finished and the book can be exported.",
       "help": "stage.export"
     },
-
     "work.loading": {
       "text": "Loading…",
       "context": "Message shown while the page of a work is loading.",
@@ -505,6 +504,36 @@
       "text": "No job for now.",
       "context": "Empty-state message displayed in the job history table when no job was ever launched.",
       "help": "job"
+    },
+    "work.series.title": {
+      "text": "Literary series",
+      "context": "Heading of the series panel on the work page, listing the declared sequel / same-universe / prequel relations.",
+      "help": "import.series"
+    },
+    "work.series.kind.sequel": {
+      "text": "Sequel of",
+      "context": "Series relation line on the work page: the work is the direct sequel of the linked work.",
+      "help": "import.series"
+    },
+    "work.series.kind.same_universe": {
+      "text": "Same universe as",
+      "context": "Series relation line on the work page: the work shares the universe of the linked work but is not a sequel.",
+      "help": "import.series"
+    },
+    "work.series.kind.prequel": {
+      "text": "Prequel of",
+      "context": "Series relation line on the work page: the work happens before the linked work.",
+      "help": "import.series"
+    },
+    "work.series.refresh": {
+      "text": "Refresh inheritance",
+      "context": "Button of the series panel on the work page, re-copying the vocabulary updates from the reference work and invalidating stale chapters.",
+      "help": "import.series"
+    },
+    "work.series.refreshed": {
+      "text": "Inheritance refreshed: {copies} row(s) copied, {stale} chapter(s) to re-translate.",
+      "context": "Result line after refreshing the series inheritance, with the number of copied rows and stale chapters.",
+      "help": "import.series"
     }
   }
 }

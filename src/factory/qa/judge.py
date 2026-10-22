@@ -133,12 +133,17 @@ def build_judge_messages(
     constater un écart de registre que par rapport à un référentiel — sans lui,
     cet axe n'était pas évaluable. Il reçoit aussi le **résumé de l'œuvre**
     (quand la bible en porte un) : sans la diégèse globale, il ne peut noter la
-    cohérence d'un segment qu'avec la fenêtre sous les yeux.
+    cohérence d'un segment qu'avec la fenêtre sous les yeux. Série littéraire :
+    le **résumé de l'œuvre précédente** lui parvient de même, pour noter la
+    cohérence de suite (continuité du lexique et de la diégèse d'un tome à
+    l'autre).
     """
     window_block = context.blocks[4]
     entities_block = context.blocks[2]
     style_block = context.style_guide
     head_blocks = [style_block]
+    if context.prior_work_summary:
+        head_blocks.append(f"== SÉRIE (ŒUVRE PRÉCÉDENTE) ==\n{context.prior_work_summary}")
     if context.work_summary:
         head_blocks.append(f"== RÉSUMÉ DE L'ŒUVRE ==\n{context.work_summary}")
     head_blocks.append(entities_block)

@@ -104,6 +104,46 @@ class RerunRequest(BaseModel):
     force: bool = False
 
 
+class WorkRelationOut(BaseModel):
+    """Relation de série déclarée par une œuvre (suite / même univers / préquelle)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int | None = None
+    work_id: str
+    related_work_id: str
+    kind: str  # sequel | same_universe | prequel
+    related_title: str | None = None
+
+
+class WorkRelationCreate(BaseModel):
+    related_work_id: str = Field(min_length=1, max_length=32)
+    kind: Literal["sequel", "same_universe", "prequel"]
+
+
+class InheritanceReportOut(BaseModel):
+    """Rapport d'héritage d'une relation (ce qui est copié, sauté, divergé)."""
+
+    related_work_id: str
+    kind: str  # sequel | same_universe | prequel
+    entities: int = 0
+    aliases: int = 0
+    decisions: int = 0
+    facts: int = 0
+    relations: int = 0
+    address_rules: int = 0
+    style_versions: int = 0
+    skipped: int = 0
+    diverged: int = 0
+    summary_ref: str | None = None
+    summary_version: int | None = None
+
+
+class InheritanceRefreshOut(BaseModel):
+    reports: list[InheritanceReportOut] = Field(default_factory=list)
+    stale_chapters: list[int] = Field(default_factory=list)
+
+
 class WorkOut(BaseModel):
     id: str
     title: str
@@ -115,6 +155,7 @@ class WorkOut(BaseModel):
     bible_version: int | None = None
     active_jobs: int
     archived_at: datetime | None = None
+    relations: list[WorkRelationOut] = Field(default_factory=list)
 
 
 class WorkDetailOut(WorkOut):

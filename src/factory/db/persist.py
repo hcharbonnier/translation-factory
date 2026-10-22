@@ -26,6 +26,7 @@ from factory.db.orm import Summary as SummaryRow
 from factory.db.orm import TermDecision as TermDecisionRow
 from factory.db.orm import Translation as TranslationRow
 from factory.db.orm import Work as WorkRow
+from factory.db.orm import WorkRelation as WorkRelationRow
 from factory.db.orm import utcnow
 from factory.models.bible import (
     AddressRule,
@@ -43,6 +44,7 @@ from factory.models.bible import (
 )
 from factory.models.ir import Arc, Chapter, Segment, SegmentType
 from factory.models.ir import Work as WorkIR
+from factory.models.relations import RelationKind, WorkRelation
 
 
 async def load_work(session: AsyncSession, work_id: str) -> WorkIR | None:
@@ -168,11 +170,62 @@ async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
         for r in risk_rows
     ]
 
+    # Série littéraire : résumé de l'œuvre de référence **lu à travers** (jamais
+    # copié) — `sequel` en priorité, puis `same_universe` ; une préquelle n'hérite
+    # d'aucun résumé (anachronique, profil D3).
+    prior_summary: Summary | None = None
+    prior_kind: RelationKind | None = None
+    work_rel_rows = sorted(
+        (
+            await session.execute(
+                select(WorkRelationRow).where(WorkRelationRow.work_id == work_id)
+            )
+        )
+        .scalars()
+        .all(),
+        key=lambda r: (0 if r.kind == RelationKind.SEQUEL.value else 1, r.related_work_id),
+    )
+    for rel in work_rel_rows:
+        kind = RelationKind(rel.kind)
+        if kind is RelationKind.PREQUEL:
+            continue
+        parent_row = (
+            (
+                await session.execute(
+                    select(SummaryRow)
+                    .where(
+                        SummaryRow.work_id == rel.related_work_id,
+                        SummaryRow.scope == "work",
+                        SummaryRow.ref_id == rel.related_work_id,
+                    )
+                    .order_by(SummaryRow.version.desc())
+                )
+            )
+            .scalars()
+            .first()
+        )
+        if parent_row is not None:
+            prior_summary = Summary(
+                work_id=rel.related_work_id,
+                scope="work",
+                ref_id=parent_row.ref_id,
+                text=parent_row.text,
+                version=parent_row.version,
+            )
+            prior_kind = kind
+            break
+
     entity_rows = (
         (await session.execute(select(EntityRow).where(EntityRow.work_id == work_id))).scalars().all()
     )
     if not entity_rows:
-        return Bible(work_id=work_id, version=0, risks=risks)
+        return Bible(
+            work_id=work_id,
+            version=0,
+            risks=risks,
+            prior_summary=prior_summary,
+            prior_kind=prior_kind,
+        )
 
     entity_ids = [e.id for e in entity_rows]
     alias_rows = (
@@ -295,6 +348,8 @@ async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
                 canonical_form=e.canonical_form,
                 first_chapter=e.first_chapter,
                 revealed_at_chapter=e.revealed_at_chapter,
+                origin_work_id=e.origin_work_id,
+                origin_ref_id=e.origin_ref_id,
             )
             for e in entity_rows
         ],
@@ -308,6 +363,8 @@ async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
                 frequency=a.frequency,
                 version=a.version,
                 auteur=a.auteur,
+                origin_work_id=a.origin_work_id,
+                origin_ref_id=a.origin_ref_id,
             )
             for a in latest_alias.values()
         ],
@@ -322,6 +379,8 @@ async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
                 valid_to_chapter=d.valid_to_chapter,
                 version=d.version,
                 auteur=d.auteur,
+                origin_work_id=d.origin_work_id,
+                origin_ref_id=d.origin_ref_id,
             )
             for d in latest_decision.values()
         ],
@@ -334,6 +393,8 @@ async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
                 version=f.version,
                 auteur=f.auteur,
                 supersedes_id=f.supersedes_id,
+                origin_work_id=f.origin_work_id,
+                origin_ref_id=f.origin_ref_id,
             )
             for f in current_facts
         ],
@@ -347,6 +408,8 @@ async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
                 to_chapter=r.to_chapter,
                 version=r.version,
                 auteur=r.auteur,
+                origin_work_id=r.origin_work_id,
+                origin_ref_id=r.origin_ref_id,
             )
             for r in address_rows
         ],
@@ -360,6 +423,8 @@ async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
                 from_chapter=r.from_chapter,
                 version=r.version,
                 auteur=r.auteur,
+                origin_work_id=r.origin_work_id,
+                origin_ref_id=r.origin_ref_id,
             )
             for r in relation_rows
         ],
@@ -370,6 +435,8 @@ async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
                 version=style_row.version,
                 content=dict(style_row.content),
                 auteur=style_row.auteur,
+                origin_work_id=style_row.origin_work_id,
+                origin_ref_id=style_row.origin_ref_id,
             )
             if style_row is not None
             else None
@@ -378,6 +445,8 @@ async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
             Summary(work_id=work_id, scope=s.scope, ref_id=s.ref_id, text=s.text, version=s.version)
             for s in latest_summary.values()
         ],
+        prior_summary=prior_summary,
+        prior_kind=prior_kind,
     )
 
 
@@ -473,6 +542,102 @@ async def save_work(session: AsyncSession, work: WorkIR) -> None:
     await session.commit()
 
 
+# --- Relations entre œuvres (série littéraire) ---------------------------------
+
+
+def _relation_row_to_model(r: WorkRelationRow) -> WorkRelation:
+    return WorkRelation(
+        id=r.id,
+        work_id=r.work_id,
+        related_work_id=r.related_work_id,
+        kind=RelationKind(r.kind),
+    )
+
+
+async def list_work_relations(session: AsyncSession, work_id: str) -> list[WorkRelation]:
+    """Relations déclarées **par** `work_id` (sens direct), triées par nature puis cible."""
+    rows = (
+        (
+            await session.execute(
+                select(WorkRelationRow)
+                .where(WorkRelationRow.work_id == work_id)
+                .order_by(WorkRelationRow.kind, WorkRelationRow.related_work_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [_relation_row_to_model(r) for r in rows]
+
+
+async def get_work_relation(
+    session: AsyncSession, work_id: str, related_work_id: str, kind: RelationKind
+) -> WorkRelation | None:
+    row = (
+        await session.execute(
+            select(WorkRelationRow).where(
+                WorkRelationRow.work_id == work_id,
+                WorkRelationRow.related_work_id == related_work_id,
+                WorkRelationRow.kind == kind.value,
+            )
+        )
+    ).scalar_one_or_none()
+    return _relation_row_to_model(row) if row is not None else None
+
+
+async def add_work_relation(
+    session: AsyncSession, work_id: str, related_work_id: str, kind: RelationKind
+) -> WorkRelation:
+    """Ajoute la relation si elle n'existe pas déjà (idempotent) et commit."""
+    existing = await get_work_relation(session, work_id, related_work_id, kind)
+    if existing is not None:
+        return existing
+    row = WorkRelationRow(
+        work_id=work_id, related_work_id=related_work_id, kind=kind.value, created_at=utcnow()
+    )
+    session.add(row)
+    await session.commit()
+    return _relation_row_to_model(row)
+
+
+async def remove_work_relation(
+    session: AsyncSession, work_id: str, related_work_id: str, kind: RelationKind
+) -> bool:
+    """Supprime la relation ; `True` si une ligne a effectivement disparu."""
+    result = cast(
+        "CursorResult[Any]",
+        await session.execute(
+            delete(WorkRelationRow).where(
+                WorkRelationRow.work_id == work_id,
+                WorkRelationRow.related_work_id == related_work_id,
+                WorkRelationRow.kind == kind.value,
+            )
+        ),
+    )
+    await session.commit()
+    return bool(result.rowcount)
+
+
+async def work_dependents(session: AsyncSession, work_id: str) -> list[WorkRelation]:
+    """Relations d'**autres** œuvres qui pointent vers `work_id` (enfants à charge).
+
+    Purger `work_id` orphelinerait ces œuvres : l'appelant doit refuser (ou
+    exiger `force`, qui coupe les liens).
+    """
+    rows = (
+        (
+            await session.execute(
+                select(WorkRelationRow)
+                .where(WorkRelationRow.related_work_id == work_id)
+                .order_by(WorkRelationRow.work_id, WorkRelationRow.kind)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [_relation_row_to_model(r) for r in rows if r.work_id != work_id]
+
+
 # Journaux conservés par `purge_work` : append-only, hors périmètre de l'œuvre.
 PURGE_KEPT_TABLES = ("audit_log", "llm_calls", "runs")
 
@@ -482,7 +647,9 @@ async def purge_work(session: AsyncSession, work_id: str) -> dict[str, int]:
 
     Réservé aux œuvres **archivées** — l'appelant vérifie l'état, refuse un job
     actif et trace la purge. Suppression ordonnée (FK stricte, enfants d'abord) :
-    IR (`segments`, `chapitres`, `arcs`), dépendances des segments (traductions,
+    relations inter-œuvres (`work_relations`, les deux sens — l'appelant refuse
+    une purge qui orphelinerait une œuvre fille, `work_dependents`), IR
+    (`segments`, `chapitres`, `arcs`), dépendances des segments (traductions,
     QA, risques, termes), bible (`entities` + alias, décisions, faits, relations,
     matrice d'adressage), résumés, style guide, `jobs` (résultats de bench
     inclus), puis la fiche `works`. Renvoie le compte supprimé par table.
@@ -499,6 +666,15 @@ async def purge_work(session: AsyncSession, work_id: str) -> dict[str, int]:
     entity_ids = select(EntityRow.id).where(EntityRow.work_id == work_id)
 
     statements: tuple[tuple[str, Delete], ...] = (
+        (
+            "work_relations",
+            delete(WorkRelationRow).where(
+                or_(
+                    WorkRelationRow.work_id == work_id,
+                    WorkRelationRow.related_work_id == work_id,
+                )
+            ),
+        ),
         (
             "qa_results",
             delete(QaResultRow).where(QaResultRow.translation_id.in_(translation_ids)),

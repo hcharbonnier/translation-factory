@@ -6,7 +6,9 @@ une nouvelle version si le contenu change. Le schéma JSON est dérivé du modè
 
 from __future__ import annotations
 
+import json
 from collections import Counter
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -57,8 +59,10 @@ def _register_distribution(extractions: dict[int, ChapterExtraction]) -> dict[st
 #: format d'entrée (invariant 6).
 #:
 #: - `1` = 3 extraits, les 3 premiers chapitres (biais de début d'œuvre) ;
-#: - `2` = échantillon stratifié par registre dominant, réparti sur l'œuvre (R15).
-STYLE_INPUT_VERSION = 2
+#: - `2` = échantillon stratifié par registre dominant, réparti sur l'œuvre (R15) ;
+#: - `3` = + guide hérité d'une œuvre de série en entrée (enrichissement plutôt
+#:   que réécriture — la base stylistique est celle de la série, invariant 2).
+STYLE_INPUT_VERSION = 3
 
 #: Nombre maximal d'extraits (résumés de chapitre) fournis au rédacteur du guide.
 #: R15 : 3 extraits (les 3 premiers chapitres) ne couvrent ni la distribution des
@@ -106,7 +110,9 @@ def sample_chapters(
 
 
 def build_style_messages(
-    work: Work, extractions: dict[int, ChapterExtraction]
+    work: Work,
+    extractions: dict[int, ChapterExtraction],
+    inherited_content: dict[str, Any] | None = None,
 ) -> list[dict[str, str]]:
     dist = _register_distribution(extractions)
     samples = [
@@ -118,6 +124,16 @@ def build_style_messages(
         f"Distribution des registres : {dist}\n"
         f"Extraits :\n" + "\n".join(samples)
     )
+    if inherited_content:
+        # Série littéraire : le guide de l'œuvre de référence est la **base** —
+        # on l'enrichit et on l'adapte à ce tome, on ne le réécrit pas.
+        user = (
+            "Guide de style hérité de l'œuvre précédente de la série "
+            "(à conserver tel quel sauf adaptation à ce tome) :\n"
+            + json.dumps(inherited_content, ensure_ascii=False, sort_keys=True)
+            + "\n\n"
+            + user
+        )
     return [
         {
             "role": "system",
@@ -125,6 +141,22 @@ def build_style_messages(
         },
         {"role": "user", "content": user},
     ]
+
+
+async def inherited_style_content(session: AsyncSession, work_id: str) -> dict[str, Any] | None:
+    """Dernier guide **hérité** de l'œuvre (copie d'une œuvre de série), si présent."""
+    row = (
+        (
+            await session.execute(
+                select(StyleGuide)
+                .where(StyleGuide.work_id == work_id, StyleGuide.auteur == "inherited")
+                .order_by(StyleGuide.version.desc())
+            )
+        )
+        .scalars()
+        .first()
+    )
+    return dict(row.content) if row is not None else None
 
 
 async def build_style_guide(
@@ -144,7 +176,9 @@ async def build_style_guide(
     différent*, il porte donc sa propre clé d'idempotence (invariant 6).
     """
     key = idempotency_key("style", work.id, f"in{STYLE_INPUT_VERSION}", prompt_version, model)
-    messages = build_style_messages(work, extractions)
+    messages = build_style_messages(
+        work, extractions, inherited_content=await inherited_style_content(session, work.id)
+    )
     replays = (
         [
             CallPlan(

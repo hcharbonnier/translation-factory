@@ -574,6 +574,11 @@
       "text": "Annuler",
       "context": "Button abandoning an edition in the vocabulary page (alias bounds, fact, relation evidence).",
       "help": null
+    },
+    "bible.auteur.inherited": {
+      "text": "hérité",
+      "context": "Provenance badge on bible rows copied from the reference work of the literary series.",
+      "help": "import.series"
     }
   }
 }

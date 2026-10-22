@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-10-21T12:27:40.467Z",
+  "generated_at": "2026-10-21T22:42:09.650Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -1120,6 +1120,36 @@
       "context": "Empty-state message displayed in the job history table when no job was ever launched.",
       "help": "job"
     },
+    "work.series.title": {
+      "text": "Literary series",
+      "context": "Heading of the series panel on the work page, listing the declared sequel / same-universe / prequel relations.",
+      "help": "import.series"
+    },
+    "work.series.kind.sequel": {
+      "text": "Sequel of",
+      "context": "Series relation line on the work page: the work is the direct sequel of the linked work.",
+      "help": "import.series"
+    },
+    "work.series.kind.same_universe": {
+      "text": "Same universe as",
+      "context": "Series relation line on the work page: the work shares the universe of the linked work but is not a sequel.",
+      "help": "import.series"
+    },
+    "work.series.kind.prequel": {
+      "text": "Prequel of",
+      "context": "Series relation line on the work page: the work happens before the linked work.",
+      "help": "import.series"
+    },
+    "work.series.refresh": {
+      "text": "Refresh inheritance",
+      "context": "Button of the series panel on the work page, re-copying the vocabulary updates from the reference work and invalidating stale chapters.",
+      "help": "import.series"
+    },
+    "work.series.refreshed": {
+      "text": "Inheritance refreshed: {copies} row(s) copied, {stale} chapter(s) to re-translate.",
+      "context": "Result line after refreshing the series inheritance, with the number of copied rows and stale chapters.",
+      "help": "import.series"
+    },
     "import.intro": {
       "text": "Drop your book, choose the languages, then start the import. The app reads the file and splits it into chapters and paragraphs: this step is free and instant.",
       "context": "Introductory paragraph under the heading of the import screen, explaining what the import does.",
@@ -1424,6 +1454,56 @@
       "text": "Open the work page ({title})",
       "context": "Link at the end of the import report opening the page of the imported work, with its title.",
       "help": "pipeline"
+    },
+    "import.field.relation.label": {
+      "text": "Literary series (optional)",
+      "context": "Label of the literary-series selector of the import form, declaring the imported work as a sequel, a same-universe work or a prequel.",
+      "help": "import.series"
+    },
+    "import.field.relation.hint": {
+      "text": "If this book continues a work already translated here, declare the relation: the vocabulary, the address matrix and the style of the reference work will be inherited automatically.",
+      "context": "Hint shown under the literary-series selector of the import form.",
+      "help": "import.series"
+    },
+    "import.relation.none": {
+      "text": "None (standalone work)",
+      "context": "First option of the literary-series selector: the work is standalone, it inherits nothing.",
+      "help": "import.series"
+    },
+    "import.relation.sequel": {
+      "text": "Direct sequel of a work",
+      "context": "Option of the literary-series selector: the work is the direct sequel of an existing work (next volume).",
+      "help": "import.series"
+    },
+    "import.relation.same_universe": {
+      "text": "Same universe, but not a sequel",
+      "context": "Option of the literary-series selector: the work shares the universe of an existing work but is not a sequel (spin-off).",
+      "help": "import.series"
+    },
+    "import.relation.prequel": {
+      "text": "Prequel (before a work)",
+      "context": "Option of the literary-series selector: the work happens before an existing work; only the shared terminology is inherited.",
+      "help": "import.series"
+    },
+    "import.field.related_work.label": {
+      "text": "Reference work",
+      "context": "Label of the reference-work selector of the import form, shown once a series relation is chosen.",
+      "help": "import.series"
+    },
+    "import.field.related_work.hint": {
+      "text": "The book whose vocabulary will be inherited (already decided terms, names, address forms, style guide).",
+      "context": "Hint shown under the reference-work selector of the import form.",
+      "help": "import.series"
+    },
+    "import.field.related_work.placeholder": {
+      "text": "Choose a work…",
+      "context": "Placeholder option of the reference-work selector before any work is chosen.",
+      "help": "import.series"
+    },
+    "import.relation.target_mismatch": {
+      "text": "Warning: the reference work is translated into {parent}, but you requested {target}. Vocabulary inheritance requires the same target language — the import will be refused.",
+      "context": "Warning shown when the chosen reference work has a different target language from the one requested for the import.",
+      "help": "import.series"
     },
     "bible.title": {
       "text": "Work vocabulary",
@@ -1999,6 +2079,11 @@
       "text": "Cancel",
       "context": "Button abandoning an edition in the vocabulary page (alias bounds, fact, relation evidence).",
       "help": null
+    },
+    "bible.auteur.inherited": {
+      "text": "inherited",
+      "context": "Provenance badge on bible rows copied from the reference work of the literary series.",
+      "help": "import.series"
     },
     "review.title": {
       "text": "Review",
@@ -4278,6 +4363,22 @@
       "technical": "",
       "warning": "",
       "related": []
+    },
+    "import.series": {
+      "title": "Literary series (sequel or same universe)",
+      "plain": "These options declare that the imported book belongs to a series: the direct sequel of a book already translated here, a book in the same universe, or a prequel. The vocabulary already decided for the reference work (names, terms, address forms, style) is reused as is, and the summary of the previous work guides the translation to stay consistent from one volume to the next.",
+      "steps": [
+        "Choose the relation: sequel, same universe, or prequel.",
+        "Choose the reference work in the list.",
+        "Import the file: the vocabulary will be inherited during the vocabulary preparation step."
+      ],
+      "technical": "Physical copy of the bible families (`auteur=\"inherited\"`, provenance `origin_work_id`/`origin_ref_id`) — each volume can diverge locally; summaries are read through and enter the context fingerprint (invalidation, invariant 6).",
+      "warning": "The target language must match the reference work. A prequel inherits neither facts nor the summary (anachronism); 'same universe' does not inherit facts by default (spoiler risk).",
+      "related": [
+        "import.file",
+        "stage.prepass",
+        "bible"
+      ]
     }
   }
 }

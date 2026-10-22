@@ -46,6 +46,37 @@ export interface Job {
   finished_at: string | null;
 }
 
+export type RelationKind = "sequel" | "same_universe" | "prequel";
+
+export interface WorkRelation {
+  id: number | null;
+  work_id: string;
+  related_work_id: string;
+  kind: RelationKind;
+  related_title: string | null;
+}
+
+export interface InheritanceReport {
+  related_work_id: string;
+  kind: RelationKind;
+  entities: number;
+  aliases: number;
+  decisions: number;
+  facts: number;
+  relations: number;
+  address_rules: number;
+  style_versions: number;
+  skipped: number;
+  diverged: number;
+  summary_ref: string | null;
+  summary_version: number | null;
+}
+
+export interface InheritanceRefresh {
+  reports: InheritanceReport[];
+  stale_chapters: number[];
+}
+
 export interface Work {
   id: string;
   title: string;
@@ -57,6 +88,7 @@ export interface Work {
   bible_version: number | null;
   active_jobs: number;
   archived_at: string | null;
+  relations: WorkRelation[];
 }
 
 export interface WorkDetail extends Work {

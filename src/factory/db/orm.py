@@ -56,6 +56,28 @@ class Work(Base):
     chapters: Mapped[list[Chapter]] = relationship(back_populates="work")
 
 
+class WorkRelation(Base):
+    """Relation entre œuvres (série littéraire) : suite, même univers, préquelle.
+
+    `work_id` déclare sa relation à `related_work_id` : `sequel` (suite directe),
+    `same_universe` (même univers, pas une suite) ou `prequel`. Une œuvre peut
+    porter plusieurs relations ; la chaîne des `sequel` ordonne une série
+    (tome 1 → tome 2 → …). Contraintes applicatives : jamais d'auto-lien,
+    acyclicité des `sequel` (`factory.bible.inherit`).
+    """
+
+    __tablename__ = "work_relations"
+    __table_args__ = (
+        UniqueConstraint("work_id", "related_work_id", "kind", name="uq_work_relation_triple"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    work_id: Mapped[str] = mapped_column(ForeignKey("works.id"), index=True)
+    related_work_id: Mapped[str] = mapped_column(ForeignKey("works.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class Arc(Base):
     __tablename__ = "arcs"
 
@@ -109,6 +131,12 @@ class Entity(Base):
     canonical_form: Mapped[str] = mapped_column(String(256))
     first_chapter: Mapped[int | None] = mapped_column(Integer)
     revealed_at_chapter: Mapped[int | None] = mapped_column(Integer)
+    # Héritage inter-œuvres (série, WorkRelation) : ligne copiée depuis la bible
+    # d'une œuvre antérieure (`auteur="inherited"`). Pas de FK — comme
+    # `supersedes_id`, la provenance survit à la purge de la source ; l'intégrité
+    # est portée par le code (append-only, jamais de suppression de ligne).
+    origin_work_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    origin_ref_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     aliases: Mapped[list[Alias]] = relationship(back_populates="entity")
     decisions: Mapped[list[TermDecision]] = relationship(back_populates="entity")
@@ -127,6 +155,9 @@ class Alias(Base):
     # nouvelle ligne pour (entity_id, alias_form) — append-only.
     version: Mapped[int] = mapped_column(Integer, default=1)
     auteur: Mapped[str] = mapped_column(String(16), default="prepass")
+    # Héritage inter-œuvres (série) — cf. `Entity.origin_work_id`.
+    origin_work_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    origin_ref_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     entity: Mapped[Entity] = relationship(back_populates="aliases")
 
@@ -147,6 +178,9 @@ class TermDecision(Base):
     version: Mapped[int] = mapped_column(Integer, default=1)
     auteur: Mapped[str] = mapped_column(String(32), default="nomenclature")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Héritage inter-œuvres (série) — cf. `Entity.origin_work_id`.
+    origin_work_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    origin_ref_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     entity: Mapped[Entity] = relationship(back_populates="decisions")
 
@@ -168,6 +202,9 @@ class CharacterFact(Base):
     # suppression de ligne).
     supersedes_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Héritage inter-œuvres (série) — cf. `Entity.origin_work_id`.
+    origin_work_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    origin_ref_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
 class EntityRelation(Base):
@@ -186,6 +223,9 @@ class EntityRelation(Base):
     # Provenance : prepass (extraction) | human (webui). Append-only, invariant 9.
     auteur: Mapped[str] = mapped_column(String(16), default="prepass")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Héritage inter-œuvres (série) — cf. `Entity.origin_work_id`.
+    origin_work_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    origin_ref_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
 class SegmentRisk(Base):
@@ -220,6 +260,9 @@ class AddressRule(Base):
     # Provenance : prepass (extraction) | human (webui). Append-only, invariant 9.
     auteur: Mapped[str] = mapped_column(String(16), default="prepass")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Héritage inter-œuvres (série) — cf. `Entity.origin_work_id`.
+    origin_work_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    origin_ref_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
 class StyleGuide(Base):
@@ -233,6 +276,9 @@ class StyleGuide(Base):
     # Provenance : prepass (extraction) | human (webui). Append-only, invariant 9.
     auteur: Mapped[str] = mapped_column(String(16), default="prepass")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Héritage inter-œuvres (série) — cf. `Entity.origin_work_id`.
+    origin_work_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    origin_ref_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
 class Summary(Base):

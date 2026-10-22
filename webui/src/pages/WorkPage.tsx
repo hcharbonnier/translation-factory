@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   api,
+  type InheritanceRefresh,
   type Job,
   type JobProgress,
   type WorkArchive,
@@ -153,6 +154,7 @@ export function WorkPage() {
   const [onlyChapters, setOnlyChapters] = useState("");
   const [glossary, setGlossary] = useState(true);
   const [outputDir, setOutputDir] = useState("");
+  const [inheritResult, setInheritResult] = useState<InheritanceRefresh | null>(null);
   useWorkEvents(workId);
 
   const work = useQuery({
@@ -214,6 +216,22 @@ export function WorkPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["works"] });
       navigate("/");
+    },
+    onError,
+  });
+
+  // Série littéraire : reprise de l'héritage du lexique de l'œuvre de référence
+  // (copie idempotente, puis invalidation des chapitres périmés).
+  const refreshInheritance = useMutation({
+    mutationFn: () =>
+      api<InheritanceRefresh>(`/works/${workId}/inheritance/refresh`, {
+        method: "POST",
+        body: JSON.stringify({}),
+      }),
+    onSuccess: (data) => {
+      setError(null);
+      setInheritResult(data);
+      invalidate();
     },
     onError,
   });
@@ -401,6 +419,52 @@ export function WorkPage() {
         })}{" "}
         · {detail.cost_usd.toFixed(4)} $
       </p>
+      {detail.relations.length > 0 && (
+        <div className="mb-4 rounded bg-white p-4 shadow dark:bg-slate-900">
+          <h2 className="mb-1 font-semibold">
+            {t("work.series.title")}
+            <HelpTip topic="import.series" />
+          </h2>
+          <ul className="mb-2 text-sm text-slate-600 dark:text-slate-300">
+            {detail.relations.map((rel) => (
+              <li key={`${rel.kind}:${rel.related_work_id}`}>
+                {t(`work.series.kind.${rel.kind}`)}{" "}
+                <Link className="underline" to={`/works/${rel.related_work_id}`}>
+                  {rel.related_title || rel.related_work_id}
+                </Link>
+              </li>
+            ))}
+          </ul>
+          {canEdit && (
+            <button
+              className={BTN}
+              disabled={refreshInheritance.isPending}
+              onClick={() => refreshInheritance.mutate()}
+            >
+              {t("work.series.refresh")}
+            </button>
+          )}
+          {inheritResult && (
+            <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+              {t("work.series.refreshed", {
+                copies: inheritResult.reports
+                  .map(
+                    (r) =>
+                      r.entities +
+                      r.aliases +
+                      r.decisions +
+                      r.facts +
+                      r.relations +
+                      r.address_rules +
+                      r.style_versions,
+                  )
+                  .reduce((a, b) => a + b, 0),
+                stale: inheritResult.stale_chapters.length,
+              })}
+            </p>
+          )}
+        </div>
+      )}
       {error && (
         <ErrorNote className="mb-3" hint={t("work.error.hint")}>
           {error}

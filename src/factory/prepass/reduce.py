@@ -544,12 +544,28 @@ async def persist_entities(
     élagage, un changement de dérivation d'ID ou une décision de fusion modifiée
     laisse des doublons fantômes dans `load_bible`. Le journal de gel (`runs`)
     reste lui append-only (invariant 9).
+
+    **Héritage de série** : les entités copiées depuis une œuvre de référence
+    (`origin_work_id`) sont hors périmètre de l'élagage et ne sont jamais
+    re-écrites — la re-dérivation d'un tome ne supprime ni ne mutile le lexique
+    hérité (append-only, invariant 9) ; au pire elle cesse de le re-dériver, il
+    reste servi tel quel. Leurs alias `human`/`inherited` survivent à la
+    reconstruction de la projection `prepass`, comme les éditions webui.
     """
     derived_ids = {entity_id(work.id, ent.canonical_form) for ent in entities}
-    existing_ids = (
-        (await session.execute(select(Entity.id).where(Entity.work_id == work.id))).scalars().all()
+    existing_rows = (
+        (
+            await session.execute(
+                select(Entity.id, Entity.origin_work_id).where(Entity.work_id == work.id)
+            )
+        )
+        .all()
     )
-    stale_ids = [eid for eid in existing_ids if eid not in derived_ids]
+    inherited_ids = {eid for eid, origin in existing_rows if origin is not None}
+    existing_ids = [eid for eid, _origin in existing_rows]
+    stale_ids = [
+        eid for eid in existing_ids if eid not in derived_ids and eid not in inherited_ids
+    ]
     if stale_ids:
         for model in (Alias, CharacterFact, TermDecision, SegmentTerm):
             await session.execute(delete(model).where(model.entity_id.in_(stale_ids)))
@@ -573,14 +589,30 @@ async def persist_entities(
     if existing_ids:
         keep_ids = [eid for eid in existing_ids if eid in derived_ids]
         if keep_ids:
-            # Les alias édités depuis la webui (`auteur="human"`) sont conservés :
-            # seule la projection dérivée du pré-passe est re-construite (même
-            # régime que les lignes `human` de la matrice d'appel).
+            # Les alias édités depuis la webui (`auteur="human"`) et les alias
+            # hérités d'une série (`auteur="inherited"`) sont conservés : seule la
+            # projection dérivée du pré-passe est re-construite (même régime que
+            # les lignes `human` de la matrice d'appel).
             await session.execute(
-                delete(Alias).where(Alias.entity_id.in_(keep_ids), Alias.auteur != "human")
+                delete(Alias).where(Alias.entity_id.in_(keep_ids), Alias.auteur == "prepass")
             )
         await session.flush()
 
+    eid_list = [entity_id(work.id, ent.canonical_form) for ent in entities]
+    protected_forms = {
+        (a.entity_id, a.alias_form)
+        for a in (
+            (
+                await session.execute(
+                    select(Alias).where(
+                        Alias.entity_id.in_(eid_list), Alias.auteur.in_(("human", "inherited"))
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    }
     for ent in entities:
         eid = entity_id(work.id, ent.canonical_form)
         existing = await session.get(Entity, eid)
@@ -595,12 +627,14 @@ async def persist_entities(
                     revealed_at_chapter=ent.revealed_at_chapter,
                 )
             )
-        else:
+        elif existing.origin_work_id is None:
             existing.type = ent.type.value
             existing.canonical_form = ent.canonical_form
             existing.first_chapter = ent.first_chapter
             existing.revealed_at_chapter = ent.revealed_at_chapter
         for form, chapters in ent.aliases.items():
+            if (eid, form) in protected_forms:
+                continue
             session.add(
                 Alias(
                     entity_id=eid,
@@ -711,19 +745,21 @@ async def persist_address_rules(
     written = 0
     for (eid_a, eid_b), by_chapter in sorted(per_chapter.items()):
         ranges = _form_ranges(by_chapter)
-        existing = (
+        pair_rows = (
             (
                 await session.execute(
-                    select(AddressRule).where(
-                        AddressRule.entity_a == eid_a,
-                        AddressRule.entity_b == eid_b,
-                        AddressRule.auteur == "prepass",
-                    ).order_by(AddressRule.version)
+                    select(AddressRule)
+                    .where(AddressRule.entity_a == eid_a, AddressRule.entity_b == eid_b)
+                    .order_by(AddressRule.version)
                 )
             )
             .scalars()
             .all()
         )
+        # Seule la projection `prepass` est re-dérivée ; les lignes `human` et
+        # `inherited` survivent — et leurs numéros de version restent réservés
+        # (contrainte unique (entity_a, entity_b, version)).
+        existing = [r for r in pair_rows if r.auteur == "prepass"]
         current = [(r.form, r.from_chapter, r.to_chapter) for r in existing]
         if current == ranges:
             continue
@@ -735,7 +771,8 @@ async def persist_address_rules(
                     AddressRule.auteur == "prepass",
                 )
             )
-        for version, (form, from_chapter, to_chapter) in enumerate(ranges, start=1):
+        start = max((r.version for r in pair_rows), default=0) + 1
+        for version, (form, from_chapter, to_chapter) in enumerate(ranges, start=start):
             session.add(
                 AddressRule(
                     entity_a=eid_a,

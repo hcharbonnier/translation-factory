@@ -18,6 +18,7 @@ import {
   FactPanel,
   RelationsPanel,
   StylePanel,
+  auteurLabel,
 } from "./BibleFamilies";
 
 const TYPES = ["character", "place", "faction", "item", "technique", "title"];
@@ -342,7 +343,9 @@ function EntityEditor({
                     <span className="font-medium">
                       v{v.version} · {v.target_form}
                     </span>
-                    <span className="text-xs text-slate-500 dark:text-slate-400">{v.auteur}</span>
+                    <span className="text-xs text-slate-500 dark:text-slate-400">
+                      {auteurLabel(t, v.auteur)}
+                    </span>
                   </div>
                   {v.justification && <div className="text-xs text-slate-500 dark:text-slate-400">{v.justification}</div>}
                 </li>

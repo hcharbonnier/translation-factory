@@ -26,6 +26,7 @@ from factory.ingestion.encoding import decode_text
 from factory.ingestion.pipeline import next_work_id
 from factory.ingestion.suggest import suggest_chapter_rule
 from factory.llm.gateway import LlmError
+from factory.models.relations import RelationKind
 from factory.orchestration.manager import InvalidJobState, JobError, JobManager
 from factory.web import audit
 from factory.web.deps import AuthContext, get_auth, get_session, require_csrf, require_role
@@ -86,6 +87,13 @@ async def ingest_work(
     chapter_regex: Annotated[
         str | None, Form(description="règle de titres de chapitre (regex, groupes numéro/titre)")
     ] = None,
+    relation: Annotated[
+        str | None,
+        Form(description="relation de série (avec related_work_id) : sequel | same_universe | prequel"),
+    ] = None,
+    related_work_id: Annotated[
+        str | None, Form(description="ID de l'œuvre de référence (série littéraire)")
+    ] = None,
 ) -> JobOut:
     """Importe une œuvre depuis un fichier (dépôt de fichier de l'écran Import) — **asynchrone**.
 
@@ -100,6 +108,11 @@ async def ingest_work(
     l'utilisateur — groupes ``(numéro, titre)`` — validée **à la réception**
     (grammaire autorisée) puis compilée par le parser ; elle remplace les
     patterns du profil et est reportée en provenance.
+
+    ``relation`` / ``related_work_id`` (série littéraire) : déclare l'œuvre
+    comme ``sequel`` / ``same_universe`` / ``prequel`` de l'œuvre de référence —
+    validé à la réception (nature, existence, langue cible) puis vérifié à
+    l'ingestion (cycle, langues réelles) ; le pré-passe héritera du lexique.
     """
     settings = request.app.state.orchestrator.settings
     if work_id is not None and not WORK_ID_PATTERN.match(work_id):
@@ -112,6 +125,52 @@ async def ingest_work(
             compile_chapter_regex(chapter_regex)
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    relation_kind: RelationKind | None = None
+    if relation:
+        try:
+            relation_kind = RelationKind(relation)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"nature de relation inconnue : {relation} (sequel | same_universe | prequel)",
+            ) from exc
+    if relation_kind is not None:
+        if not related_work_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="related_work_id est requis avec une relation de série",
+            )
+        parent = await session.get(WorkRow, related_work_id)
+        if parent is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"œuvre de référence inconnue : {related_work_id}",
+            )
+        if parent.archived_at is not None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"œuvre de référence archivée : {related_work_id}",
+            )
+        # Même résolution que `ingest_file` (`target_lang or "fr"`) et que la
+        # fiche provisoire créée plus bas : la réception et l'exécution du job
+        # (validation d'autorité dans `validate_relation`) doivent accepter et
+        # refuser les mêmes déclarations.
+        wanted_target = target_lang or "fr"
+        if parent.target_language != wanted_target:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    f"langue cible différente ({wanted_target} ≠ {parent.target_language}) : "
+                    "l'héritage du lexique exige la même cible"
+                ),
+            )
+    elif related_work_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="related_work_id sans relation : préciser sequel | same_universe | prequel",
+        )
+
     filename = Path(file.filename or "upload.txt").name
     suffix = Path(filename).suffix.lower()
     if suffix not in ALLOWED_SUFFIXES:
@@ -164,6 +223,8 @@ async def ingest_work(
                 "source_lang": source_lang or None,
                 "target_lang": target_lang or None,
                 "chapter_regex": chapter_regex or None,
+                "relation": relation_kind.value if relation_kind is not None else None,
+                "related_work_id": related_work_id or None,
             },
             triggered_by=auth.user.username,
         )

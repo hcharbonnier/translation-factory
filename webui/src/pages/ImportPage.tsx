@@ -7,6 +7,8 @@ import {
   type ChapterRuleSuggestion,
   type IngestionReport,
   type Job,
+  type RelationKind,
+  type Work,
 } from "../api";
 import { ErrorNote, HelpField, HelpNote, HelpTip } from "../help";
 import { useI18n } from "../i18n";
@@ -35,9 +37,19 @@ export function ImportPage() {
   const [targetLang, setTargetLang] = useState("fr");
   const [workId, setWorkId] = useState("");
   const [chapterRegex, setChapterRegex] = useState("");
+  const [relation, setRelation] = useState<"" | RelationKind>("");
+  const [relatedWorkId, setRelatedWorkId] = useState("");
   const [suggestion, setSuggestion] = useState<ChapterRuleSuggestion | null>(null);
   const [job, setJob] = useState<Job | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // Série littéraire : liste des œuvres existantes pour choisir l'œuvre de
+  // référence (suite / même univers / préquelle).
+  const worksQuery = useQuery({
+    queryKey: ["works"],
+    queryFn: () => api<Work[]>("/works"),
+  });
+  const parentWork = worksQuery.data?.find((w) => w.id === relatedWorkId);
 
   const ingest = useMutation({
     mutationFn: () => {
@@ -56,6 +68,10 @@ export function ImportPage() {
       }
       if (chapterRegex.trim()) {
         form.append("chapter_regex", chapterRegex.trim());
+      }
+      if (relation && relatedWorkId) {
+        form.append("relation", relation);
+        form.append("related_work_id", relatedWorkId);
       }
       // Import asynchrone (202) : le job créé pilote la progression.
       return apiUpload<Job>("/works/ingest", form);
@@ -217,6 +233,59 @@ export function ImportPage() {
             />
           </HelpField>
         </div>
+        <div className="mt-3">
+          <HelpField
+            topic="import.series"
+            label={t("import.field.relation.label")}
+            hint={t("import.field.relation.hint")}
+          >
+            <select
+              className={INPUT}
+              value={relation}
+              onChange={(e) => {
+                setRelation(e.target.value as "" | RelationKind);
+                if (!e.target.value) {
+                  setRelatedWorkId("");
+                }
+              }}
+            >
+              <option value="">{t("import.relation.none")}</option>
+              <option value="sequel">{t("import.relation.sequel")}</option>
+              <option value="same_universe">{t("import.relation.same_universe")}</option>
+              <option value="prequel">{t("import.relation.prequel")}</option>
+            </select>
+          </HelpField>
+        </div>
+        {relation && (
+          <div className="mt-3">
+            <HelpField
+              topic="import.series"
+              label={t("import.field.related_work.label")}
+              hint={t("import.field.related_work.hint")}
+            >
+              <select
+                className={INPUT}
+                value={relatedWorkId}
+                onChange={(e) => setRelatedWorkId(e.target.value)}
+              >
+                <option value="">{t("import.field.related_work.placeholder")}</option>
+                {(worksQuery.data ?? []).map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.id} · {w.title}
+                  </option>
+                ))}
+              </select>
+            </HelpField>
+            {parentWork && parentWork.target_language !== targetLang && (
+              <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
+                {t("import.relation.target_mismatch", {
+                  parent: parentWork.target_language,
+                  target: targetLang,
+                })}
+              </p>
+            )}
+          </div>
+        )}
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <button
             type="button"

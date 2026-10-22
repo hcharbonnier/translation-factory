@@ -34,7 +34,7 @@ PostgreSQL (+ pgvector) = source de vérité  ·   stockage objet : artefacts, l
 ## Invariants de conception (ne jamais violer)
 
 1. **IDs stables, jamais de texte brut.** Tout segment, entité et terme est adressé par un ID stable généré à l'ingestion. Aucune requête, prompt ni clé de cache ne s'appuie sur du texte brut.
-2. **La bible décide avant la traduction.** Les traductions des termes clés sont fixées par le pré-passe corpus (map-reduce sur toute l'œuvre, par ordre de fréquence), pas par le chapitre 1. La bible est versionnée, enrichie en continu (nouveaux termes, évolution des personnages/relations) avec un journal de décisions.
+2. **La bible décide avant la traduction.** Les traductions des termes clés sont fixées par le pré-passe corpus (map-reduce sur toute l'œuvre, par ordre de fréquence), pas par le chapitre 1. La bible est versionnée, enrichie en continu (nouveaux termes, évolution des personnages/relations) avec un journal de décisions. Dans une **série littéraire** (`work_relations` : `sequel` / `same_universe` / `prequel`), la bible d'un tome est pré-amorcée par **copie** depuis la bible de l'œuvre de référence (`auteur="inherited"`, provenance `origin_work_id`/`origin_ref_id`) — les décisions héritées ne sont jamais re-tranchées, une divergence locale est assumée et jamais écrasée ; les résumés sont **lus à travers** (jamais copiés) et le résumé de l'œuvre précédente entre dans le `context_hash`.
 3. **Contexte déterministe, pas de RAG magique.**
    - Détection des termes/personnages par matching exact sur la table d'alias (Aho-Corasick) — plus fiable que le vectoriel pour les noms propres.
    - Fiches personnages **à date** : on ne divulgue au traducteur que ce qui est déjà révélé dans le récit.

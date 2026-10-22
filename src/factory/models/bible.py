@@ -7,6 +7,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from factory.models.relations import RelationKind
+
 
 class EntityType(StrEnum):
     CHARACTER = "character"
@@ -24,6 +26,11 @@ class Entity(BaseModel):
     canonical_form: str
     first_chapter: int | None = None
     revealed_at_chapter: int | None = None
+    # Héritage inter-œuvres (série) : ligne copiée depuis une œuvre antérieure
+    # (`auteur="inherited"`) — `origin_ref_id` = ID de la ligne source. Même
+    # régime sur toutes les familles de la bible.
+    origin_work_id: str | None = None
+    origin_ref_id: str | None = None
 
 
 class Alias(BaseModel):
@@ -37,7 +44,9 @@ class Alias(BaseModel):
     to_chapter: int | None = None
     frequency: int = 0
     version: int = 1
-    auteur: str = "prepass"  # prepass (dérivation) | human (webui)
+    auteur: str = "prepass"  # prepass (dérivation) | human (webui) | inherited
+    origin_work_id: str | None = None
+    origin_ref_id: str | None = None
 
 
 class TermDecision(BaseModel):
@@ -51,7 +60,9 @@ class TermDecision(BaseModel):
     valid_from_chapter: int | None = None
     valid_to_chapter: int | None = None
     version: int = 1
-    auteur: str = "nomenclature"  # nomenclature | review | council | human
+    auteur: str = "nomenclature"  # nomenclature | review | council | human | inherited
+    origin_work_id: str | None = None
+    origin_ref_id: str | None = None
 
 
 class CharacterFact(BaseModel):
@@ -62,8 +73,10 @@ class CharacterFact(BaseModel):
     fact: str
     revealed_at_chapter: int
     version: int = 1
-    auteur: str = "prepass"  # prepass (extraction) | human (webui)
+    auteur: str = "prepass"  # prepass (extraction) | human (webui) | inherited
     supersedes_id: int | None = None
+    origin_work_id: str | None = None
+    origin_ref_id: str | None = None
 
 
 class AddressRule(BaseModel):
@@ -80,7 +93,9 @@ class AddressRule(BaseModel):
     from_chapter: int | None = None
     to_chapter: int | None = None
     version: int = 1
-    auteur: str = "prepass"  # prepass (extraction) | human (webui)
+    auteur: str = "prepass"  # prepass (extraction) | human (webui) | inherited
+    origin_work_id: str | None = None
+    origin_ref_id: str | None = None
 
 
 class RelationEvidence(BaseModel):
@@ -109,7 +124,9 @@ class EntityRelation(BaseModel):
     evidence: list[RelationEvidence] = Field(default_factory=list)
     from_chapter: int | None = None
     version: int = 1
-    auteur: str = "prepass"  # prepass (extraction) | human (webui)
+    auteur: str = "prepass"  # prepass (extraction) | human (webui) | inherited
+    origin_work_id: str | None = None
+    origin_ref_id: str | None = None
 
 
 class SegmentRisk(BaseModel):
@@ -130,7 +147,9 @@ class StyleGuide(BaseModel):
     work_id: str
     version: int = 1
     content: dict[str, Any] = Field(default_factory=dict)
-    auteur: str = "prepass"  # prepass (extraction) | human (webui)
+    auteur: str = "prepass"  # prepass (extraction) | human (webui) | inherited
+    origin_work_id: str | None = None
+    origin_ref_id: str | None = None
 
 
 class Summary(BaseModel):
@@ -155,3 +174,9 @@ class Bible(BaseModel):
     risks: list[SegmentRisk] = Field(default_factory=list)
     style_guide: StyleGuide | None = None
     summaries: list[Summary] = Field(default_factory=list)
+    #: Série littéraire : résumé d'œuvre de la source de lecture (relation
+    #: `sequel`/`same_universe`), **lu à travers** par `load_bible` (jamais copié).
+    #: `ref_id` = ID de l'œuvre de référence ; `prior_kind` porte la nature de la
+    #: relation (le bloc de contexte change de libellé : continuité vs univers).
+    prior_summary: Summary | None = None
+    prior_kind: RelationKind | None = None

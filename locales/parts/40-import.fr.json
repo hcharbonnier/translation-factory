@@ -304,6 +304,56 @@
       "text": "Voir la fiche œuvre ({title})",
       "context": "Link at the end of the import report opening the page of the imported work, with its title.",
       "help": "pipeline"
+    },
+    "import.field.relation.label": {
+      "text": "Série littéraire (facultatif)",
+      "context": "Label of the literary-series selector of the import form, declaring the imported work as a sequel, a same-universe work or a prequel.",
+      "help": "import.series"
+    },
+    "import.field.relation.hint": {
+      "text": "Si ce livre continue une œuvre déjà traduite ici, déclarez la relation : le vocabulaire, la matrice d'appel et le style de l'œuvre de référence seront repris automatiquement.",
+      "context": "Hint shown under the literary-series selector of the import form.",
+      "help": "import.series"
+    },
+    "import.relation.none": {
+      "text": "Aucune (œuvre indépendante)",
+      "context": "First option of the literary-series selector: the work is standalone, it inherits nothing.",
+      "help": "import.series"
+    },
+    "import.relation.sequel": {
+      "text": "Suite directe d'une œuvre",
+      "context": "Option of the literary-series selector: the work is the direct sequel of an existing work (next volume).",
+      "help": "import.series"
+    },
+    "import.relation.same_universe": {
+      "text": "Même univers, mais pas une suite",
+      "context": "Option of the literary-series selector: the work shares the universe of an existing work but is not a sequel (spin-off).",
+      "help": "import.series"
+    },
+    "import.relation.prequel": {
+      "text": "Préquelle (avant une œuvre)",
+      "context": "Option of the literary-series selector: the work happens before an existing work; only the shared terminology is inherited.",
+      "help": "import.series"
+    },
+    "import.field.related_work.label": {
+      "text": "Œuvre de référence",
+      "context": "Label of the reference-work selector of the import form, shown once a series relation is chosen.",
+      "help": "import.series"
+    },
+    "import.field.related_work.hint": {
+      "text": "Le livre dont le vocabulaire sera hérité (terminologie déjà décidée, noms, tutoiement, guide de style).",
+      "context": "Hint shown under the reference-work selector of the import form.",
+      "help": "import.series"
+    },
+    "import.field.related_work.placeholder": {
+      "text": "Choisir une œuvre…",
+      "context": "Placeholder option of the reference-work selector before any work is chosen.",
+      "help": "import.series"
+    },
+    "import.relation.target_mismatch": {
+      "text": "Attention : l'œuvre de référence est traduite en {parent}, alors que vous demandez {target}. L'héritage du vocabulaire exige la même langue cible — l'import sera refusé.",
+      "context": "Warning shown when the chosen reference work has a different target language from the one requested for the import.",
+      "help": "import.series"
     }
   }
 }
