@@ -352,10 +352,7 @@ async def refresh_work_inheritance(
     outcome, stale = await refresh_and_invalidate(
         session, work_id, request.app.state.orchestrator.settings
     )
-    copied = sum(
-        r.entities + r.aliases + r.decisions + r.facts + r.relations + r.address_rules + r.style_versions
-        for r in outcome.reports
-    )
+    copied = outcome.copied
     audit.record(
         session,
         action="work.inheritance.refresh",
@@ -367,6 +364,7 @@ async def refresh_work_inheritance(
     await session.commit()
     return InheritanceRefreshOut(
         reports=[InheritanceReportOut(**r.as_dict()) for r in outcome.reports],
+        copied=copied,
         stale_chapters=stale,
     )
 

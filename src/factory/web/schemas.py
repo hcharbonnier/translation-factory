@@ -141,6 +141,7 @@ class InheritanceReportOut(BaseModel):
 
 class InheritanceRefreshOut(BaseModel):
     reports: list[InheritanceReportOut] = Field(default_factory=list)
+    copied: int = 0
     stale_chapters: list[int] = Field(default_factory=list)
 
 

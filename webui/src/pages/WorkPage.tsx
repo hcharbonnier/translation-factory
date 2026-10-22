@@ -447,18 +447,7 @@ export function WorkPage() {
           {inheritResult && (
             <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
               {t("work.series.refreshed", {
-                copies: inheritResult.reports
-                  .map(
-                    (r) =>
-                      r.entities +
-                      r.aliases +
-                      r.decisions +
-                      r.facts +
-                      r.relations +
-                      r.address_rules +
-                      r.style_versions,
-                  )
-                  .reduce((a, b) => a + b, 0),
+                copies: inheritResult.copied,
                 stale: inheritResult.stale_chapters.length,
               })}
             </p>

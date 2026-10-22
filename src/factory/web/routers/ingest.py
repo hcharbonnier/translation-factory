@@ -18,12 +18,13 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from factory.bible.inherit import RelationError, validate_relation
 from factory.db import persist
 from factory.db.orm import Work as WorkRow
 from factory.ingestion import report as report_mod
 from factory.ingestion.chapter_rules import compile_chapter_regex
 from factory.ingestion.encoding import decode_text
-from factory.ingestion.pipeline import next_work_id
+from factory.ingestion.pipeline import next_work_id, resolve_target_lang
 from factory.ingestion.suggest import suggest_chapter_rule
 from factory.llm.gateway import LlmError
 from factory.models.relations import RelationKind
@@ -110,9 +111,11 @@ async def ingest_work(
     patterns du profil et est reportée en provenance.
 
     ``relation`` / ``related_work_id`` (série littéraire) : déclare l'œuvre
-    comme ``sequel`` / ``same_universe`` / ``prequel`` de l'œuvre de référence —
-    validé à la réception (nature, existence, langue cible) puis vérifié à
-    l'ingestion (cycle, langues réelles) ; le pré-passe héritera du lexique.
+    comme ``sequel`` / ``same_universe`` / ``prequel`` de l'œuvre de référence.
+    La déclaration est validée **à la réception** par la même autorité qu'à
+    l'exécution du job (`validate_relation` : existence, archive, langue cible,
+    auto-lien, prédécesseur `sequel` unique, cycle) puis re-vérifiée à
+    l'ingestion ; le pré-passe héritera du lexique.
     """
     settings = request.app.state.orchestrator.settings
     if work_id is not None and not WORK_ID_PATTERN.match(work_id):
@@ -141,35 +144,42 @@ async def ingest_work(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="related_work_id est requis avec une relation de série",
             )
+    elif related_work_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="related_work_id sans relation : préciser sequel | same_universe | prequel",
+        )
+
+    if work_id is None:
+        existing = (await session.execute(select(WorkRow.id))).scalars().all()
+        work_id = next_work_id(list(existing))
+
+    # Délégation à `validate_relation` — la même autorité qu'à l'exécution du
+    # job (re-vérifiée dans `ingest_file`) : la réception et l'ingestion doivent
+    # accepter et refuser les mêmes déclarations (auto-lien, prédécesseur
+    # `sequel` unique, cycle, langue cible — résolution identique à `ingest_file`
+    # via `resolve_target_lang`). La fiche enfant n'existe pas encore : langues
+    # passées explicitement.
+    if relation_kind is not None and related_work_id is not None:
         parent = await session.get(WorkRow, related_work_id)
         if parent is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"œuvre de référence inconnue : {related_work_id}",
             )
-        if parent.archived_at is not None:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"œuvre de référence archivée : {related_work_id}",
-            )
-        # Même résolution que `ingest_file` (`target_lang or "fr"`) et que la
-        # fiche provisoire créée plus bas : la réception et l'exécution du job
-        # (validation d'autorité dans `validate_relation`) doivent accepter et
-        # refuser les mêmes déclarations.
-        wanted_target = target_lang or "fr"
-        if parent.target_language != wanted_target:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=(
-                    f"langue cible différente ({wanted_target} ≠ {parent.target_language}) : "
-                    "l'héritage du lexique exige la même cible"
+        try:
+            await validate_relation(
+                session,
+                work_id,
+                related_work_id,
+                relation_kind,
+                child_languages=(
+                    source_lang or parent.source_language,
+                    resolve_target_lang(target_lang),
                 ),
             )
-    elif related_work_id:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="related_work_id sans relation : préciser sequel | same_universe | prequel",
-        )
+        except RelationError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     filename = Path(file.filename or "upload.txt").name
     suffix = Path(filename).suffix.lower()
@@ -194,9 +204,6 @@ async def ingest_work(
     stored = uploads_dir / f"{uuid.uuid4().hex[:12]}{suffix}"
     stored.write_bytes(raw)
 
-    if work_id is None:
-        existing = (await session.execute(select(WorkRow.id))).scalars().all()
-        work_id = next_work_id(list(existing))
     # Fiche œuvre à la réception (FK `jobs.work_id`) : titre/langues provisoires,
     # remplacés par `persist.save_work` à la fin de l'ingestion. Commise avant le
     # job : le gestionnaire ouvre sa propre session.
@@ -206,7 +213,7 @@ async def ingest_work(
                 id=work_id,
                 title=Path(filename).stem,
                 source_language=source_lang or "zh-s",
-                target_language=target_lang or "fr",
+                target_language=resolve_target_lang(target_lang),
                 source_file=str(stored),
             )
         )

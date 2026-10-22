@@ -50,7 +50,7 @@ from factory.db.orm import StyleGuide as StyleGuideRow
 from factory.db.orm import TermDecision as TermDecisionRow
 from factory.db.orm import Work as WorkRow
 from factory.db.orm import WorkRelation as WorkRelationRow
-from factory.models.bible import Bible
+from factory.models.bible import AddressRule, Bible, EntityRelation
 from factory.models.relations import SEQUENCE_KINDS, RelationKind, WorkRelation
 from factory.prepass.reduce import entity_id as mint_entity_id
 
@@ -133,12 +133,30 @@ class InheritanceReport:
             "summary_version": self.summary_version,
         }
 
+    @property
+    def copied(self) -> int:
+        """Total des lignes effectivement copiées (toutes familles confondues)."""
+        return (
+            self.entities
+            + self.aliases
+            + self.decisions
+            + self.facts
+            + self.relations
+            + self.address_rules
+            + self.style_versions
+        )
+
 
 @dataclass
 class InheritanceOutcome:
     """Ensemble des rapports d'héritage d'une œuvre (une entrée par relation)."""
 
     reports: list[InheritanceReport] = field(default_factory=list)
+
+    @property
+    def copied(self) -> int:
+        """Total des lignes copiées, toutes relations confondues."""
+        return sum(r.copied for r in self.reports)
 
 
 # --- Relations : validation et déclaration -------------------------------------
@@ -524,21 +542,44 @@ async def _copy_relations(
         if child_ids
         else []
     )
-    inherited_keys = {
-        (row.subject_id, row.object_id, row.relation) for row in rows if row.auteur == INHERITED_AUTHOR
-    }
+    # Dernière version côté enfant par (subject, object, libellé) — même régime
+    # que `_copy_decisions` : une divergence `human` n'est jamais écrasée
+    # (invariant 2), et la re-copie est repérée par sa provenance.
+    latest: dict[tuple[str, str, str], EntityRelationRow] = {}
     max_version: dict[tuple[str, str], int] = {}
     for row in rows:
-        key = (row.subject_id, row.object_id)
-        max_version[key] = max(max_version.get(key, 0), int(row.version))
+        key = (row.subject_id, row.object_id, row.relation)
+        prev = latest.get(key)
+        if prev is None or (int(row.version), row.id) >= (int(prev.version), prev.id):
+            latest[key] = row
+        pair = (row.subject_id, row.object_id)
+        max_version[pair] = max(max_version.get(pair, 0), int(row.version))
+    # Dernière version côté parent (`load_bible` expose toutes les révisions,
+    # append-only) : seul l'état courant de la relation est hérité (D6).
+    parent_latest: dict[tuple[str, str, str], EntityRelation] = {}
     for relation in parent.relations:
+        key = (relation.subject_id, relation.object_id, relation.relation)
+        prev_parent = parent_latest.get(key)
+        if prev_parent is None or (int(relation.version), relation.id or 0) >= (
+            int(prev_parent.version),
+            prev_parent.id or 0,
+        ):
+            parent_latest[key] = relation
+    for relation in parent_latest.values():
         subject = id_map.get(relation.subject_id)
         obj = id_map.get(relation.object_id)
         if subject is None or obj is None:
             continue
-        if (subject, obj, relation.relation) in inherited_keys:
-            report.skipped += 1
-            continue
+        source_ref = str(relation.id) if relation.id is not None else None
+        key = (subject, obj, relation.relation)
+        existing = latest.get(key)
+        if existing is not None:
+            if existing.auteur == "human":
+                report.diverged += 1
+                continue
+            if source_ref is not None and existing.origin_ref_id == source_ref:
+                report.skipped += 1
+                continue
         pair = (subject, obj)
         next_version = max_version.get(pair, 0) + 1
         evidence = [
@@ -554,10 +595,9 @@ async def _copy_relations(
                 version=next_version,
                 auteur=INHERITED_AUTHOR,
                 origin_work_id=relation.origin_work_id or parent.work_id,
-                origin_ref_id=str(relation.id) if relation.id is not None else None,
+                origin_ref_id=source_ref,
             )
         )
-        inherited_keys.add((subject, obj, relation.relation))
         max_version[pair] = next_version
         report.relations += 1
 
@@ -575,21 +615,44 @@ async def _copy_address_rules(
         if child_ids
         else []
     )
-    inherited_keys = {
-        (row.entity_a, row.entity_b, row.form) for row in rows if row.auteur == INHERITED_AUTHOR
-    }
+    # Dernière version côté enfant par (entity_a, entity_b, form) — même régime
+    # que `_copy_decisions` : une divergence `human` n'est jamais écrasée
+    # (invariant 2), et la re-copie est repérée par sa provenance.
+    latest: dict[tuple[str, str, str], AddressRuleRow] = {}
     max_version: dict[tuple[str, str], int] = {}
     for row in rows:
-        key = (row.entity_a, row.entity_b)
-        max_version[key] = max(max_version.get(key, 0), int(row.version))
+        key = (row.entity_a, row.entity_b, row.form)
+        prev = latest.get(key)
+        if prev is None or (int(row.version), row.id) >= (int(prev.version), prev.id):
+            latest[key] = row
+        pair = (row.entity_a, row.entity_b)
+        max_version[pair] = max(max_version.get(pair, 0), int(row.version))
+    # Dernière version côté parent (`load_bible` expose toutes les révisions,
+    # append-only) : seul l'état courant de la règle est hérité (D6).
+    parent_latest: dict[tuple[str, str, str], AddressRule] = {}
     for rule in parent.address_rules:
+        key = (rule.entity_a, rule.entity_b, rule.form)
+        prev_parent = parent_latest.get(key)
+        if prev_parent is None or (int(rule.version), rule.id or 0) >= (
+            int(prev_parent.version),
+            prev_parent.id or 0,
+        ):
+            parent_latest[key] = rule
+    for rule in parent_latest.values():
         entity_a = id_map.get(rule.entity_a)
         entity_b = id_map.get(rule.entity_b)
         if entity_a is None or entity_b is None:
             continue
-        if (entity_a, entity_b, rule.form) in inherited_keys:
-            report.skipped += 1
-            continue
+        source_ref = str(rule.id) if rule.id is not None else None
+        key = (entity_a, entity_b, rule.form)
+        existing = latest.get(key)
+        if existing is not None:
+            if existing.auteur == "human":
+                report.diverged += 1
+                continue
+            if source_ref is not None and existing.origin_ref_id == source_ref:
+                report.skipped += 1
+                continue
         pair = (entity_a, entity_b)
         next_version = max_version.get(pair, 0) + 1
         session.add(
@@ -602,10 +665,9 @@ async def _copy_address_rules(
                 version=next_version,
                 auteur=INHERITED_AUTHOR,
                 origin_work_id=rule.origin_work_id or parent.work_id,
-                origin_ref_id=str(rule.id),
+                origin_ref_id=source_ref,
             )
         )
-        inherited_keys.add((entity_a, entity_b, rule.form))
         max_version[pair] = next_version
         report.address_rules += 1
 
@@ -662,8 +724,10 @@ async def inherit_bible(
     """Copie le lexique du parent vers l'enfant selon le profil de la relation.
 
     Idempotent : une ligne déjà copiée (même `origin_ref_id`) est sautée ; une
-    divergence locale (`auteur="human"`) est respectée et comptée. Commit en
-    fin de copie (frontière d'étape, invariant SQLite).
+    divergence locale (`auteur="human"`) est respectée et comptée. `flush` en
+    fin de copie — les lignes sont visibles dans la transaction courante ;
+    c'est l'appelant qui commit, **après** l'invalidation des chapitres périmés
+    (invariant 6 : copie et invalidation dans la même transaction).
     """
     child_id, parent_id = relation.work_id, relation.related_work_id
     profile = PROFILES[relation.kind]
@@ -696,7 +760,7 @@ async def inherit_bible(
                 report.summary_version = summary.version
                 break
 
-    await session.commit()
+    await session.flush()
     return report
 
 

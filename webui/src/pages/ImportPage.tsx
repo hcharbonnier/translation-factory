@@ -69,9 +69,13 @@ export function ImportPage() {
       if (chapterRegex.trim()) {
         form.append("chapter_regex", chapterRegex.trim());
       }
-      if (relation && relatedWorkId) {
+      // La relation est toujours transmise : sans œuvre de référence, le
+      // serveur refuse (400) au lieu d'importer une œuvre autonome en silence.
+      if (relation) {
         form.append("relation", relation);
-        form.append("related_work_id", relatedWorkId);
+        if (relatedWorkId) {
+          form.append("related_work_id", relatedWorkId);
+        }
       }
       // Import asynchrone (202) : le job créé pilote la progression.
       return apiUpload<Job>("/works/ingest", form);

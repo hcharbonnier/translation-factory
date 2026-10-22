@@ -78,6 +78,7 @@ export const HELP_TOPIC_GROUPS: Record<string, HelpGroup["key"]> = {
   "import.workId": "general",
   "import.regex": "general",
   "import.suggest": "general",
+  "import.series": "general",
   "import.report": "general",
   "export.epub": "general",
   "export.jsonl": "general",

@@ -134,11 +134,12 @@ async def find_stale_chapters(
     translator_cfg: RoleConfig,
     prompt_version: str,
 ) -> list[int]:
-    """Retourne les indices de chapitres dont le `context_hash` a changé."""
-    work = await persist.load_work(session, work_id)
-    if work is None:
-        return []
+    """Retourne les indices de chapitres dont le `context_hash` a changé.
 
+    La file des chapitres traduits est sondée **avant** tout chargement : sans
+    traduction finale, rien à comparer, et le roman entier ne paie jamais le
+    voyage en mémoire (R7) — seuls les chapitres recomputés sont chargés.
+    """
     rows = (
         (
             await session.execute(
@@ -156,6 +157,12 @@ async def find_stale_chapters(
         .scalars()
         .all()
     )
+    if not rows:
+        return []
+
+    work = await persist.load_work(session, work_id, chapter_indices=set(rows))
+    if work is None:
+        return []
 
     stale: list[int] = []
     for chapter_index in rows:

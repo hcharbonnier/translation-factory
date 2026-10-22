@@ -47,8 +47,17 @@ from factory.models.ir import Work as WorkIR
 from factory.models.relations import RelationKind, WorkRelation
 
 
-async def load_work(session: AsyncSession, work_id: str) -> WorkIR | None:
-    """Reconstruit l'IR d'une œuvre depuis la base (arcs, chapitres, segments)."""
+async def load_work(
+    session: AsyncSession,
+    work_id: str,
+    *,
+    chapter_indices: set[int] | None = None,
+) -> WorkIR | None:
+    """Reconstruit l'IR d'une œuvre depuis la base (arcs, chapitres, segments).
+
+    `chapter_indices` restreint le chargement aux chapitres demandés (segments
+    inclus) : l'invalidation ne paie pas le roman entier en mémoire (R7).
+    """
     work_row = await session.get(WorkRow, work_id)
     if work_row is None:
         return None
@@ -57,14 +66,11 @@ async def load_work(session: AsyncSession, work_id: str) -> WorkIR | None:
         .scalars()
         .all()
     )
+    chapter_query = select(ChapterRow).where(ChapterRow.work_id == work_id)
+    if chapter_indices is not None:
+        chapter_query = chapter_query.where(ChapterRow.index.in_(sorted(chapter_indices)))
     chapters = (
-        (
-            await session.execute(
-                select(ChapterRow).where(ChapterRow.work_id == work_id).order_by(ChapterRow.index)
-            )
-        )
-        .scalars()
-        .all()
+        (await session.execute(chapter_query.order_by(ChapterRow.index))).scalars().all()
     )
     work = WorkIR(
         id=work_row.id,
@@ -588,7 +594,11 @@ async def get_work_relation(
 async def add_work_relation(
     session: AsyncSession, work_id: str, related_work_id: str, kind: RelationKind
 ) -> WorkRelation:
-    """Ajoute la relation si elle n'existe pas déjà (idempotent) et commit."""
+    """Ajoute la relation si elle n'existe pas déjà (idempotent) ; `flush` seulement.
+
+    Pas de commit ici : l'ajout doit être atomique avec l'invalidation des
+    chapitres périmés qui suit (invariant 6) — c'est l'appelant qui commit.
+    """
     existing = await get_work_relation(session, work_id, related_work_id, kind)
     if existing is not None:
         return existing
@@ -596,14 +606,18 @@ async def add_work_relation(
         work_id=work_id, related_work_id=related_work_id, kind=kind.value, created_at=utcnow()
     )
     session.add(row)
-    await session.commit()
+    await session.flush()
     return _relation_row_to_model(row)
 
 
 async def remove_work_relation(
     session: AsyncSession, work_id: str, related_work_id: str, kind: RelationKind
 ) -> bool:
-    """Supprime la relation ; `True` si une ligne a effectivement disparu."""
+    """Supprime la relation ; `True` si une ligne a effectivement disparu.
+
+    `flush` seulement : la suppression doit être atomique avec l'invalidation
+    des chapitres périmés qui suit (invariant 6) — c'est l'appelant qui commit.
+    """
     result = cast(
         "CursorResult[Any]",
         await session.execute(
@@ -614,7 +628,7 @@ async def remove_work_relation(
             )
         ),
     )
-    await session.commit()
+    await session.flush()
     return bool(result.rowcount)
 
 

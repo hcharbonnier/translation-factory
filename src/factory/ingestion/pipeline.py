@@ -50,6 +50,16 @@ def next_work_id(existing_ids: list[str]) -> str:
     return f"{WORK_ID_PREFIX}{max_n + 1:03d}"
 
 
+#: Repli de langue cible partagé par toutes les couches (réception web, job,
+#: fiche provisoire) — une seule résolution, jamais copiée à la main.
+DEFAULT_TARGET_LANG = "fr"
+
+
+def resolve_target_lang(target_lang: str | None) -> str:
+    """Langue cible effective : la valeur fournie, sinon le repli commun."""
+    return target_lang or DEFAULT_TARGET_LANG
+
+
 async def build_ir(
     parsed: ParsedWork,
     work_id: str,
@@ -139,7 +149,7 @@ async def ingest_file(
     path = Path(path)
     raw_bytes = path.read_bytes()
     source_sha256 = hashlib.sha256(raw_bytes).hexdigest()
-    tgt = target_lang or "fr"
+    tgt = resolve_target_lang(target_lang)
     await _notify(progress, {"phase": "parsing", "current": 0, "total": 0, "message": path.name})
 
     if path.suffix.lower() == ".epub":

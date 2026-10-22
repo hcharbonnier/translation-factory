@@ -74,6 +74,7 @@ export interface InheritanceReport {
 
 export interface InheritanceRefresh {
   reports: InheritanceReport[];
+  copied: number;
   stale_chapters: number[];
 }
 
