@@ -34,9 +34,16 @@ from factory.orchestration.stages import (
 )
 from factory.orchestration.temporal import TemporalBridge
 
-ACTIVE_STATUSES = ("pending", "running", "paused")
+ACTIVE_STATUSES = ("pending", "running", "paused", "stopping")
 FINAL_STATUSES = ("done", "failed", "canceled")
 STAGES = tuple(REGISTRY.keys())
+
+# Arrêt **demandé** d'un job exécuté par un autre processus : le drapeau est
+# persisté, l'exécutant s'y soumet à son prochain point de contrôle. L'état
+# reste actif (le verrou est conservé) jusqu'à cette prise d'effet — sinon un
+# lancement suivant s'exécuterait en parallèle de l'ancien processus. Un second
+# `stop(force=True)` ferme la ligne (processus exécutant mort).
+STOPPING_STATUS = "stopping"
 
 # Origine d'un job exécuté **hors** de ce processus (la CLI). Un job lancé par la
 # CLI vit dans le processus CLI et peut être en cours : `recover()` ne le réclame
@@ -155,6 +162,51 @@ class JobManager:
 
     # ------------------------------------------------------------- cycle de vie
 
+    def _lock_conflicts(self, stage: str, active: list[Job]) -> list[Job]:
+        """Jobs actifs qui verrouillent le lancement de `stage` (D-W3).
+
+        Le pipeline complet enchaîne les étapes de production : jamais deux
+        exécutions concurrentes d'une même étape sur la même œuvre (double
+        coût LLM, écritures concurrentes), ni le pipeline à côté d'une étape
+        qu'il va lui-même exécuter.
+        """
+        conflicts = [job for job in active if job.stage == stage]
+        if stage == "pipeline":
+            conflicts += [job for job in active if job.stage in PIPELINE_STAGES]
+        elif stage in PIPELINE_STAGES:
+            conflicts += [job for job in active if job.stage == "pipeline"]
+        return conflicts
+
+    async def lock_conflicts_for(self, work_id: str, stage: str) -> list[Job]:
+        """Tous les jobs actifs qui verrouillent le lancement de `stage`.
+
+        Source de vérité unique du verrou : l'interface prépare ses dialogues
+        ici (et non par des listes dupliquées côté client).
+        """
+        if stage not in self._runners:
+            raise UnknownStage(f"étape inconnue : {stage}")
+        active = [job for job in await self.list_jobs(work_id) if job.status in ACTIVE_STATUSES]
+        return self._lock_conflicts(stage, active)
+
+    def is_hard_stoppable(self, job_id: int) -> bool:
+        """Un job de ce processus est arrêté en dur ; un job externe, coopératif."""
+        return job_id in self._tasks
+
+    def _raise_locked(self, stage: str, conflicts: list[Job]) -> None:
+        for job in conflicts:
+            if job.stage == stage:
+                raise InvalidJobState(f"étape `{stage}` déjà en cours (job {job.id})")
+        job = conflicts[0]
+        if stage == "pipeline":
+            raise InvalidJobState(
+                f"étape `{job.stage}` déjà en cours (job {job.id}) : "
+                "le pipeline complet attend sa fin ou son arrêt"
+            )
+        raise InvalidJobState(
+            f"pipeline complet en cours (job {job.id}) : "
+            "attendre sa fin ou l'arrêter"
+        )
+
     async def start(
         self,
         work_id: str,
@@ -162,30 +214,57 @@ class JobManager:
         *,
         params: dict[str, Any] | None = None,
         triggered_by: str | None = None,
+        stop_active: bool = False,
+        stop_job_ids: list[int] | None = None,
     ) -> Job:
+        """Lance une étape ; `stop_active` arrête d'abord les jobs conflictuels.
+
+        `stop_active` (opt-in, confirmé par l'interface) : les jobs actifs qui
+        verrouillent le lancement sont **arrêtés** (arrêt dur, comme `stop()`) et
+        l'étape démarre ensuite — le travail déjà fait et payé est conservé et
+        repris (idempotence, invariant 6), seul l'appel LLM en vol est perdu.
+
+        L'arrêt n'est autorisé que sur les jobs **confirmés** (`stop_job_ids`,
+        l'ensemble exact des conflits vus par l'opérateur) : un job conflictuel
+        apparu entre-temps n'est jamais arrêté sans confirmation — refus explicite
+        **avant** tout arrêt, rien n'est arrêté ni lancé. Un job exécuté par un
+        autre processus (la CLI) ne peut pas être arrêté en dur : son arrêt est
+        coopératif (prochain point de contrôle) et il garde le verrou — même
+        refus sans effet de bord.
+        """
         if stage not in self._runners:
             raise UnknownStage(f"étape inconnue : {stage}")
         active = [job for job in await self.list_jobs(work_id) if job.status in ACTIVE_STATUSES]
-        for job in active:
-            if job.stage == stage:
-                raise InvalidJobState(f"étape `{stage}` déjà en cours (job {job.id})")
-        # Le pipeline complet enchaîne les étapes de production : jamais deux
-        # exécutions concurrentes d'une même étape sur la même œuvre (double
-        # coût LLM, écritures concurrentes).
-        if stage == "pipeline":
-            for job in active:
-                if job.stage in PIPELINE_STAGES:
+        conflicts = self._lock_conflicts(stage, active)
+        if conflicts:
+            if not stop_active:
+                self._raise_locked(stage, conflicts)
+            confirmed = set(stop_job_ids or ())
+            if not confirmed:
+                raise InvalidJobState(
+                    "stop_job_ids requis avec stop_active : confirmez les jobs à arrêter"
+                )
+            unconfirmed = [job for job in conflicts if job.id not in confirmed]
+            if unconfirmed:
+                listed = ", ".join(f"{job.id} ({job.stage})" for job in unconfirmed)
+                raise InvalidJobState(
+                    f"job(s) conflictuel(s) non confirmé(s) : {listed} — "
+                    "revalidez l'arrêt et le lancement"
+                )
+            for job in conflicts:
+                if not self.is_hard_stoppable(job.id):
                     raise InvalidJobState(
-                        f"étape `{job.stage}` déjà en cours (job {job.id}) : "
-                        "le pipeline complet attend sa fin ou son arrêt"
+                        f"job {job.id} ({job.stage}) exécuté par un autre processus : "
+                        "son arrêt est coopératif — arrêtez-le et attendez son "
+                        "point de contrôle avant de relancer"
                     )
-        elif stage in PIPELINE_STAGES:
-            for job in active:
-                if job.stage == "pipeline":
-                    raise InvalidJobState(
-                        f"pipeline complet en cours (job {job.id}) : "
-                        "attendre sa fin ou l'arrêter"
-                    )
+            for job in conflicts:
+                try:
+                    await self.stop(job.id)
+                except InvalidJobState:
+                    # Terminé entre l'instantané et son arrêt : rien à arrêter.
+                    # On continue — jamais d'arrêt partiel suivi d'un échec.
+                    continue
         async with self._session_factory() as session:
             job = Job(
                 work_id=work_id,
@@ -226,7 +305,7 @@ class JobManager:
         await self._emit(job.work_id, {"kind": "job.resumed", "job_id": job_id, "stage": job.stage})
         return await self.get(job_id)
 
-    async def stop(self, job_id: int) -> Job:
+    async def stop(self, job_id: int, *, force: bool = False) -> Job:
         """Arrêt **dur** d'une étape : le travail en cours est interrompu.
 
         La pause est coopérative (aucune unité de travail n'est coupée en plein
@@ -238,21 +317,35 @@ class JobManager:
           vol sont interrompues ;
         - mode durable : le workflow Temporal est annulé — Temporal annule les
           activités en cours, donc leurs requêtes LLM ;
-        - job lancé par un autre processus : le drapeau persisté est pris en
-          compte au prochain checkpoint (arrêt coopératif, entre deux unités).
+        - job lancé par un autre processus : **arrêt demandé** (`stopping`) —
+          l'exécutant s'y soumet à son prochain point de contrôle et pose
+          l'état final. Le verrou est conservé jusqu'à cette prise d'effet :
+          un lancement suivant s'exécute sinon en parallèle de l'ancien
+          processus (écritures concurrentes). Un second arrêt avec `force`
+          ferme la ligne immédiatement (processus exécutant mort).
 
         Le travail déjà validé (chapitres finalisés) est conservé : la reprise
         repart de la première unité non finalisée (idempotence, invariant 6).
         """
         job = await self.get(job_id)
+        if job.status == STOPPING_STATUS:
+            if not force:
+                raise InvalidJobState(
+                    f"arrêt déjà demandé (job {job_id}) : effectif à son prochain "
+                    "point de contrôle — `force` pour fermer la ligne sans attendre"
+                )
+            await self._update(job_id, status="canceled", finished=True)
+            await self._emit(job.work_id, {"kind": "job.stopped", "job_id": job_id, "stage": job.stage})
+            return await self.get(job_id)
         if job.status not in ACTIVE_STATUSES:
             raise InvalidJobState(f"job {job_id} déjà terminé ({job.status})")
-        await self._update(job_id, status="canceled")
         if self._uses_temporal(job.stage, job.params) and self._temporal is not None:
+            await self._update(job_id, status="canceled")
             await self._temporal.stop(self._workflow_id(job))
         else:
             task = self._tasks.get(job_id)
             if task is not None:
+                await self._update(job_id, status="canceled")
                 task.cancel()
                 # La tâche pose elle-même l'état final (`canceled` + `finished_at`)
                 # — sauf si elle n'a jamais démarré : on ferme alors la ligne.
@@ -260,11 +353,21 @@ class JobManager:
                 if task.done():
                     await self._update(job_id, status="canceled", finished=True)
             else:
-                await self._update(job_id, status="canceled", finished=True)
+                # Exécution dans un autre processus (CLI, autre worker) : seul
+                # l'exécutant peut confirmer la fin — le verrou reste posé.
+                await self._update(job_id, status=STOPPING_STATUS)
         await self._emit(job.work_id, {"kind": "job.stopped", "job_id": job_id, "stage": job.stage})
         return await self.get(job_id)
 
-    async def rerun(self, job_id: int, *, force: bool = False, triggered_by: str | None = None) -> Job:
+    async def rerun(
+        self,
+        job_id: int,
+        *,
+        force: bool = False,
+        triggered_by: str | None = None,
+        stop_active: bool = False,
+        stop_job_ids: list[int] | None = None,
+    ) -> Job:
         job = await self.get(job_id)
         if job.status in ACTIVE_STATUSES:
             raise InvalidJobState(f"job {job_id} encore en cours ({job.status})")
@@ -272,7 +375,12 @@ class JobManager:
         if force:
             params["force"] = True
         return await self.start(
-            job.work_id, job.stage, params=params, triggered_by=triggered_by
+            job.work_id,
+            job.stage,
+            params=params,
+            triggered_by=triggered_by,
+            stop_active=stop_active,
+            stop_job_ids=stop_job_ids,
         )
 
     async def wait(self, job_id: int) -> None:
@@ -578,7 +686,9 @@ class _Gate:
     async def wait(self) -> None:
         while True:
             status = await self._status()
-            if status == "canceled":
+            # `stopping` : arrêt demandé par un autre processus — l'exécutant s'y
+            # soumet ici, à son point de contrôle, et pose l'état final.
+            if status in ("canceled", STOPPING_STATUS):
                 raise JobCanceled()
             if status != "paused":
                 self.units += 1

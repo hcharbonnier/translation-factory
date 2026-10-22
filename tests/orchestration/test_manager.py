@@ -232,6 +232,286 @@ async def test_stop_aborts_in_flight_request_and_launches_no_more(engine) -> Non
     assert not final.error
 
 
+async def test_stop_active_stops_conflicting_job_and_starts(engine) -> None:
+    """`stop_active` (« arrêter et lancer ») : le job conflictuel est arrêté, la nouvelle exécution part.
+
+    Le travail déjà fait est conservé (idempotence, invariant 6) : les unités
+    finalisées ne sont pas refaites en doublon, seul l'appel en vol est perdu.
+    """
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    await seed_work(session_factory, "w-takeover")
+    entered = [asyncio.Event() for _ in range(4)]
+    executed: list[int] = []
+    held, release = asyncio.Event(), asyncio.Event()
+    manager = JobManager(
+        session_factory,
+        runners={
+            "prepass": make_idempotent_stage(
+                entered, executed, hold_at=1, held=held, release=release
+            )
+        },
+        poll_interval=0.05,
+    )
+
+    first = await manager.start("w-takeover", "prepass", params={"units": 4})
+    await asyncio.wait_for(held.wait(), timeout=15)
+
+    second = await manager.start(
+        "w-takeover", "prepass", params={"units": 4}, stop_active=True, stop_job_ids=[first.id]
+    )
+    assert second.id != first.id
+    assert (await manager.get(first.id)).status == "canceled"
+    release.set()
+    await asyncio.wait_for(manager.wait(second.id), timeout=15)
+
+    assert (await manager.get(second.id)).status == "done"
+    assert executed == [0, 1, 0, 1, 2, 3], "la reprise retouche les unités déjà finalisées"
+    assert await unit_rows(session_factory, "w-takeover") == (4, 4)
+
+
+async def test_stop_active_refuses_external_job_and_stops_nothing(engine) -> None:
+    """Un job exécuté par un autre processus (CLI) garde le verrou : refus explicite.
+
+    Son arrêt est coopératif (prochain point de contrôle) : le démarrage derrière
+    l'arrêt laisserait deux exécutions écrire en parallèle. Refus **avant** tout
+    arrêt — rien n'est tué, rien n'est lancé.
+    """
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    await seed_work(session_factory, "w-ext")
+    async with session_factory() as session:
+        cli_job = Job(
+            work_id="w-ext",
+            stage="prepass",
+            status="running",
+            params={},
+            triggered_by=CLI_TRIGGERED_BY,
+        )
+        session.add(cli_job)
+        await session.commit()
+        await session.refresh(cli_job)
+        cli_id = cli_job.id
+
+    started: list[int] = []
+
+    async def stage(ctx: Any) -> dict[str, Any]:
+        del ctx
+        started.append(1)
+        return {}
+
+    manager = JobManager(session_factory, runners={"prepass": stage}, poll_interval=0.05)
+    with pytest.raises(InvalidJobState, match="autre processus"):
+        await manager.start(
+            "w-ext", "prepass", params={}, stop_active=True, stop_job_ids=[cli_id]
+        )
+
+    async with session_factory() as session:
+        row = await session.get(Job, cli_id)
+        assert row is not None
+        assert row.status == "running", "le job externe ne doit pas être arrêté"
+    assert started == []
+
+
+def _hold_stage(held: asyncio.Event, release: asyncio.Event) -> Any:
+    """Étape tenue à l'entrée : l'arrêt (annulation de tâche) la termine."""
+
+    async def stage(ctx: Any) -> dict[str, Any]:
+        del ctx
+        held.set()
+        await release.wait()
+        return {}
+
+    return stage
+
+
+async def test_stop_active_stops_every_confirmed_conflict(engine) -> None:
+    """`stop_active` arrête **tous** les conflits confirmés — pas seulement le premier.
+
+    Deux étapes de production peuvent tourner ensemble (prepass + translate) :
+    lancer `pipeline` les verrouille toutes les deux.
+    """
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    await seed_work(session_factory, "w-multi")
+    held_a, held_b = asyncio.Event(), asyncio.Event()
+    release = asyncio.Event()  # jamais levé : les arrêts coupent l'attente
+
+    async def quick(ctx: Any) -> dict[str, Any]:
+        del ctx
+        return {}
+
+    manager = JobManager(
+        session_factory,
+        runners={
+            "prepass": _hold_stage(held_a, release),
+            "translate": _hold_stage(held_b, release),
+            "pipeline": quick,
+        },
+        poll_interval=0.05,
+    )
+    first = await manager.start("w-multi", "prepass", params={})
+    second = await manager.start("w-multi", "translate", params={})
+    await asyncio.wait_for(held_a.wait(), timeout=15)
+    await asyncio.wait_for(held_b.wait(), timeout=15)
+
+    job = await manager.start(
+        "w-multi",
+        "pipeline",
+        params={},
+        stop_active=True,
+        stop_job_ids=[first.id, second.id],
+    )
+    await asyncio.wait_for(manager.wait(job.id), timeout=15)
+    assert (await manager.get(job.id)).status == "done"
+    assert (await manager.get(first.id)).status == "canceled"
+    assert (await manager.get(second.id)).status == "canceled"
+
+
+async def test_stop_active_refuses_unconfirmed_conflicts(engine) -> None:
+    """L'arrêt est lié aux jobs **confirmés** (`stop_job_ids`) : jamais d'arrêt silencieux.
+
+    Un conflit apparu entre l'affichage et la confirmation (ou non nommé dans le
+    dialogue) n'est pas arrêté — refus explicite **avant** tout arrêt.
+    """
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    await seed_work(session_factory, "w-bind")
+    held_a, held_b = asyncio.Event(), asyncio.Event()
+    release = asyncio.Event()
+
+    async def quick(ctx: Any) -> dict[str, Any]:
+        del ctx
+        return {}
+
+    manager = JobManager(
+        session_factory,
+        runners={
+            "prepass": _hold_stage(held_a, release),
+            "translate": _hold_stage(held_b, release),
+            "pipeline": quick,
+        },
+        poll_interval=0.05,
+    )
+    first = await manager.start("w-bind", "prepass", params={})
+    second = await manager.start("w-bind", "translate", params={})
+    await asyncio.wait_for(held_a.wait(), timeout=15)
+    await asyncio.wait_for(held_b.wait(), timeout=15)
+
+    with pytest.raises(InvalidJobState, match="stop_job_ids"):
+        await manager.start("w-bind", "pipeline", params={}, stop_active=True)
+    with pytest.raises(InvalidJobState, match="non confirmé"):
+        await manager.start(
+            "w-bind", "pipeline", params={}, stop_active=True, stop_job_ids=[first.id]
+        )
+
+    assert (await manager.get(first.id)).status == "running", "rien n'a été arrêté"
+    assert (await manager.get(second.id)).status == "running", "rien n'a été arrêté"
+
+    for job_id in (first.id, second.id):
+        await manager.stop(job_id)
+        await asyncio.wait_for(manager.wait(job_id), timeout=15)
+
+
+async def test_stop_active_skips_conflict_finished_before_its_stop(
+    engine, monkeypatch
+) -> None:
+    """Un conflit terminé pendant la prise de contrôle ne fait pas échouer le lancement.
+
+    Le contrat tout-ou-rien porte **avant** le premier arrêt ; passé ce point,
+    un conflit déjà terminé est sauté — jamais d'arrêts partiels suivis d'un
+    échec du lancement.
+    """
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    await seed_work(session_factory, "w-race")
+    entered = [asyncio.Event() for _ in range(2)]
+    executed: list[int] = []
+    held, release = asyncio.Event(), asyncio.Event()
+    manager = JobManager(
+        session_factory,
+        runners={
+            "prepass": make_idempotent_stage(
+                entered, executed, hold_at=0, held=held, release=release
+            )
+        },
+        poll_interval=0.05,
+    )
+    conflicted = await manager.start("w-race", "prepass", params={"units": 2})
+    await asyncio.wait_for(held.wait(), timeout=15)
+
+    real_stop = manager.stop
+    finished_early = False
+
+    async def flaky_stop(job_id: int, *, force: bool = False) -> Job:
+        nonlocal finished_early
+        if job_id == conflicted.id and not finished_early:
+            finished_early = True
+            # « Fini » juste avant son arrêt : `stop` lèverait InvalidJobState.
+            async with session_factory() as session:
+                row = await session.get(Job, job_id)
+                assert row is not None
+                row.status = "done"
+                await session.commit()
+            raise InvalidJobState(f"job {job_id} déjà terminé")
+        return await real_stop(job_id, force=force)
+
+    monkeypatch.setattr(manager, "stop", flaky_stop)
+    replacement = await manager.start(
+        "w-race", "prepass", params={"units": 2}, stop_active=True, stop_job_ids=[conflicted.id]
+    )
+    release.set()
+    await asyncio.wait_for(manager.wait(replacement.id), timeout=15)
+    await asyncio.wait_for(manager.wait(conflicted.id), timeout=15)
+    assert (await manager.get(replacement.id)).status == "done"
+
+
+async def test_external_stop_is_two_phase_and_holds_the_lock(engine) -> None:
+    """Arrêt d'un job d'un autre processus : demande (`stopping`), verrou gardé.
+
+    La prise d'effet (prochain point de contrôle de l'exécutant) libère seule le
+    verrou — sinon le lancement suivant écrirait en parallèle de l'ancien
+    processus. Un second arrêt avec `force` ferme la ligne (processus mort).
+    """
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    await seed_work(session_factory, "w-2phase")
+    async with session_factory() as session:
+        cli_job = Job(
+            work_id="w-2phase",
+            stage="prepass",
+            status="running",
+            params={},
+            triggered_by=CLI_TRIGGERED_BY,
+        )
+        session.add(cli_job)
+        await session.commit()
+        await session.refresh(cli_job)
+        cli_id = cli_job.id
+
+    async def quick(ctx: Any) -> dict[str, Any]:
+        del ctx
+        return {}
+
+    manager = JobManager(session_factory, runners={"prepass": quick}, poll_interval=0.05)
+
+    stopping = await manager.stop(cli_id)
+    assert stopping.status == "stopping"
+    assert stopping.finished_at is None, "la fin n'est pas posée tant que l'exécutant n'a pas pris en compte"
+
+    with pytest.raises(InvalidJobState, match="autre processus"):
+        await manager.start(
+            "w-2phase", "prepass", params={}, stop_active=True, stop_job_ids=[cli_id]
+        )
+    with pytest.raises(InvalidJobState, match="en cours"):
+        await manager.start("w-2phase", "prepass", params={})
+
+    with pytest.raises(InvalidJobState, match="déjà demandé"):
+        await manager.stop(cli_id)
+
+    forced = await manager.stop(cli_id, force=True)
+    assert forced.status == "canceled"
+    assert forced.finished_at is not None
+
+    started = await manager.start("w-2phase", "prepass", params={})
+    await asyncio.wait_for(manager.wait(started.id), timeout=15)
+    assert (await manager.get(started.id)).status == "done"
+
+
 async def test_crash_then_recover_and_rerun_is_idempotent(engine) -> None:
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-crash")
@@ -482,11 +762,14 @@ async def test_progress_persisted_and_emitted(engine) -> None:
     assert kinds[1]["current"] == 3
 
 
-async def test_gate_raises_job_canceled(engine) -> None:
+@pytest.mark.parametrize("flag", ["canceled", "stopping"])
+async def test_gate_raises_job_canceled(engine, flag: str) -> None:
     """Arrêt coopératif : le drapeau persisté est pris en compte à l'unité suivante.
 
     Cas du job lancé par un autre processus (pas de tâche locale à annuler) :
-    c'est la lecture du statut qui arrête l'étape, entre deux unités.
+    c'est la lecture du statut qui arrête l'étape, entre deux unités. `stopping`
+    est le drapeau posé par un arrêt demandé depuis un autre processus ; l'étape
+    pose ensuite l'état final `canceled`.
     """
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-gate")
@@ -505,7 +788,7 @@ async def test_gate_raises_job_canceled(engine) -> None:
     async with session_factory() as session:
         row = await session.get(Job, job.id)
         assert row is not None
-        row.status = "canceled"
+        row.status = flag
         await session.commit()
     release.set()
     await asyncio.wait_for(manager.wait(job.id), timeout=15)

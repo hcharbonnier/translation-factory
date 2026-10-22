@@ -17,7 +17,7 @@ const INPUT = "mt-1 block w-full rounded border border-slate-300 px-2 py-1.5 tex
 const BTN_PRIMARY =
   "rounded bg-slate-900 px-3 py-1.5 text-sm text-white hover:bg-slate-700 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white disabled:opacity-40";
 
-const JOB_ACTIVE = new Set(["pending", "running", "paused"]);
+const JOB_ACTIVE = new Set(["pending", "running", "paused", "stopping"]);
 
 const LANGS = [
   { value: "", key: "import.lang.auto" },

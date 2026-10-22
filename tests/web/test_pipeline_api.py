@@ -221,6 +221,154 @@ async def test_pipeline_refused_while_a_stage_is_running(harness: PipelineHarnes
         await asyncio.wait_for(harness.manager.wait(allowed.json()["id"]), timeout=15)
 
 
+async def test_stop_active_stops_running_stage_and_launches_pipeline(
+    harness: PipelineHarness,
+) -> None:
+    """« Arrêter et lancer » (`stop_active`) : le job en cours est arrêté, le pipeline part."""
+    client = harness.client()
+    async with client:
+        headers = await login(client, "admin", "admin")
+        created = await client.post(
+            "/api/works/w1/jobs",
+            headers=headers,
+            json={"stage": "prepass", "params": {"units": 1, "hold": True}},
+        )
+        job_id = created.json()["id"]
+        await asyncio.wait_for(harness.events["held"].wait(), timeout=15)
+
+        refused = await client.post(
+            "/api/works/w1/jobs", headers=headers, json={"stage": "pipeline", "params": {}}
+        )
+        assert refused.status_code == 409
+
+        takeover = await client.post(
+            "/api/works/w1/jobs",
+            headers=headers,
+            json={
+                "stage": "pipeline",
+                "params": {},
+                "stop_active": True,
+                "stop_job_ids": [job_id],
+            },
+        )
+        assert takeover.status_code == 201
+        new_id = takeover.json()["id"]
+        await asyncio.wait_for(harness.manager.wait(job_id), timeout=15)
+        await asyncio.wait_for(harness.manager.wait(new_id), timeout=15)
+
+        jobs = (await client.get("/api/works/w1/jobs")).json()
+        assert next(j for j in jobs if j["id"] == job_id)["status"] == "canceled"
+        assert next(j for j in jobs if j["id"] == new_id)["status"] == "done"
+
+
+async def test_job_conflicts_endpoint_reports_the_full_lock(
+    harness: PipelineHarness,
+) -> None:
+    """La liste des conflits vient du serveur : tous les jobs, avec leur arrêtabilité."""
+    client = harness.client()
+    async with client:
+        headers = await login(client, "admin", "admin")
+        created = await client.post(
+            "/api/works/w1/jobs",
+            headers=headers,
+            json={"stage": "prepass", "params": {"units": 1, "hold": True}},
+        )
+        job_id = created.json()["id"]
+        await asyncio.wait_for(harness.events["held"].wait(), timeout=15)
+
+        for stage in ("pipeline", "prepass"):
+            conflicts = (
+                await client.get(f"/api/works/w1/jobs/conflicts?stage={stage}", headers=headers)
+            ).json()
+            assert [c["id"] for c in conflicts] == [job_id]
+            assert conflicts[0]["stage"] == "prepass"
+            assert conflicts[0]["hard_stoppable"] is True
+
+        # `export` ne partage pas le verrou avec `prepass`.
+        assert (
+            await client.get("/api/works/w1/jobs/conflicts?stage=export", headers=headers)
+        ).json() == []
+
+        bad = await client.get("/api/works/w1/jobs/conflicts?stage=inconnue", headers=headers)
+        assert bad.status_code == 400
+
+        stopped = await client.post(f"/api/jobs/{job_id}/stop", headers=headers)
+        assert stopped.status_code == 200
+        harness.events["release"].set()
+        await asyncio.wait_for(harness.manager.wait(job_id), timeout=15)
+
+
+async def test_stop_active_refuses_unconfirmed_conflicts_over_api(
+    harness: PipelineHarness,
+) -> None:
+    """`stop_job_ids` lie l'arrêt aux jobs confirmés : refus avant tout arrêt sinon."""
+    client = harness.client()
+    async with client:
+        headers = await login(client, "admin", "admin")
+        first = (
+            await client.post(
+                "/api/works/w1/jobs",
+                headers=headers,
+                json={"stage": "prepass", "params": {"units": 1, "hold": True}},
+            )
+        ).json()
+        await asyncio.wait_for(harness.events["held"].wait(), timeout=15)
+        second = (
+            await client.post(
+                "/api/works/w1/jobs",
+                headers=headers,
+                json={"stage": "translate", "params": {"units": 1, "hold": True}},
+            )
+        ).json()
+        await asyncio.wait_for(harness.events["held"].wait(), timeout=15)
+
+        missing = await client.post(
+            "/api/works/w1/jobs",
+            headers=headers,
+            json={"stage": "pipeline", "params": {}, "stop_active": True},
+        )
+        assert missing.status_code == 409
+        assert "stop_job_ids" in missing.json()["detail"]
+
+        partial = await client.post(
+            "/api/works/w1/jobs",
+            headers=headers,
+            json={
+                "stage": "pipeline",
+                "params": {},
+                "stop_active": True,
+                "stop_job_ids": [first["id"]],
+            },
+        )
+        assert partial.status_code == 409
+        assert "non confirmé" in partial.json()["detail"]
+
+        jobs = (await client.get("/api/works/w1/jobs")).json()
+        assert next(j for j in jobs if j["id"] == first["id"])["status"] == "running"
+        assert next(j for j in jobs if j["id"] == second["id"])["status"] == "running"
+
+        takeover = await client.post(
+            "/api/works/w1/jobs",
+            headers=headers,
+            json={
+                "stage": "pipeline",
+                "params": {},
+                "stop_active": True,
+                "stop_job_ids": [first["id"], second["id"]],
+            },
+        )
+        assert takeover.status_code == 201
+        new_id = takeover.json()["id"]
+        await asyncio.wait_for(harness.manager.wait(first["id"]), timeout=15)
+        await asyncio.wait_for(harness.manager.wait(second["id"]), timeout=15)
+        await asyncio.wait_for(harness.manager.wait(new_id), timeout=15)
+
+        jobs = (await client.get("/api/works/w1/jobs")).json()
+        assert next(j for j in jobs if j["id"] == first["id"])["status"] == "canceled"
+        assert next(j for j in jobs if j["id"] == second["id"])["status"] == "canceled"
+        assert next(j for j in jobs if j["id"] == new_id)["status"] == "done"
+
+
 async def test_reader_cannot_mutate_jobs(harness: PipelineHarness) -> None:
     await make_user(harness.app, "reader1", "readerpass1", "reader")
     client = harness.client()

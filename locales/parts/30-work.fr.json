@@ -365,6 +365,91 @@
       "context": "Label of the confirmation button in the dialog that asks to run a pipeline step again.",
       "help": "job.rerun"
     },
+    "work.confirm.stop_launch_title": {
+      "text": "Arrêter « {running} » et lancer « {stage} » ?",
+      "context": "Title of the confirmation dialog when starting a step would interrupt a running job: names the job's step and the step to start.",
+      "help": "job"
+    },
+    "work.confirm.stop_launch": {
+      "text": "Arrêter et lancer",
+      "context": "Label of the confirmation button that stops the running job and starts the requested step.",
+      "help": "job"
+    },
+    "work.confirm.stop_launch_consequence_1": {
+      "text": "« {running} » est arrêtée : le travail déjà fait et payé est conservé et repris là où il s'était arrêté",
+      "context": "First bullet of the consequences list when starting a step will stop a running job.",
+      "help": "job"
+    },
+    "work.confirm.stop_launch_consequence_2": {
+      "text": "l'appel LLM en vol est abandonné : son coût peut être perdu sans que le résultat soit utilisable",
+      "context": "Second bullet of the consequences list when starting a step will stop a running job.",
+      "help": "job"
+    },
+    "work.confirm.stop_launch_consequence_3": {
+      "text": "« {stage} » démarre juste après l'arrêt",
+      "context": "Third bullet of the consequences list when starting a step will stop a running job.",
+      "help": "job"
+    },
+    "work.confirm.external_title": {
+      "text": "Jobs hors de cette application : {running}",
+      "context": "Title of the dialog shown when conflicting jobs run outside the web application (CLI) — names every conflicting job.",
+      "help": "job"
+    },
+    "work.confirm.external_message": {
+      "text": "Ces jobs s'exécutent dans un autre processus (CLI) : leur arrêt est coopératif et ne prend effet qu'à leur prochain point de contrôle. Rien ne peut être lancé tant qu'ils ne sont pas réellement arrêtés.",
+      "context": "Main explanation of the dialog shown when conflicting jobs run outside the web application (CLI).",
+      "help": "job"
+    },
+    "work.confirm.external_consequence_1": {
+      "text": "demander l'arrêt de « {running} » (job {job}) : rien n'est lancé à sa place, le travail déjà fait est conservé",
+      "context": "One bullet per conflicting job started outside the web application (CLI): asking for its cooperative stop.",
+      "help": "job"
+    },
+    "work.confirm.external_stopping_consequence": {
+      "text": "l'arrêt de « {running} » (job {job}) est déjà demandé : il prend effet à son prochain point de contrôle",
+      "context": "One bullet per conflicting job whose stop has already been requested (state 'stopping').",
+      "help": "job"
+    },
+    "work.confirm.external_consequence_2": {
+      "text": "lancer « {stage} » ensuite, une fois les jobs réellement arrêtés",
+      "context": "Last bullet of the consequences list in the dialog shown for jobs started outside the web application (CLI).",
+      "help": "job"
+    },
+    "work.confirm.external_stop": {
+      "text": "Demander l'arrêt",
+      "context": "Label of the confirmation button that requests the cooperative stop of the external jobs, without starting anything else.",
+      "help": "job"
+    },
+    "work.confirm.external_ack": {
+      "text": "Compris",
+      "context": "Label of the dialog button when the stops are already requested and there is nothing left to do but wait.",
+      "help": "job"
+    },
+    "work.confirm.force_stop_title": {
+      "text": "Forcer la fin du job {job} ?",
+      "context": "Title of the dialog that closes a 'stopping' job without waiting for the process that runs it.",
+      "help": "job.stop"
+    },
+    "work.confirm.force_stop_message": {
+      "text": "Son arrêt est demandé mais pas encore effectif : le processus qui l'exécute la prend en compte à son prochain point de contrôle.",
+      "context": "Main explanation of the force-stop dialog of a job in 'stopping' state.",
+      "help": "job.stop"
+    },
+    "work.confirm.force_stop_consequence_1": {
+      "text": "si le processus est toujours vivant, il peut continuer à écrire jusqu'à son prochain point de contrôle",
+      "context": "First bullet of the consequences list in the force-stop dialog.",
+      "help": "job.stop"
+    },
+    "work.confirm.force_stop_consequence_2": {
+      "text": "le verrou d'exécution est libéré immédiatement : une nouvelle étape peut alors tourner en parallèle de ce processus",
+      "context": "Second bullet of the consequences list in the force-stop dialog.",
+      "help": "job.stop"
+    },
+    "work.confirm.force_stop": {
+      "text": "Forcer la fin",
+      "context": "Label of the confirmation button of the force-stop dialog.",
+      "help": "job.stop"
+    },
     "work.confirm.archive_title": {
       "text": "Archiver cette œuvre ?",
       "context": "Title of the confirmation dialog opened before archiving a work on the work page.",
@@ -513,6 +598,11 @@
     "work.tip.stop": {
       "text": "Arrêt : les requêtes LLM en cours sont abandonnées et rien n'est relancé.",
       "context": "Tooltip of the stop button of a running or paused job on the work page.",
+      "help": "job.stop"
+    },
+    "work.tip.force_stop": {
+      "text": "Forcer la fin d'un job en arrêt : le verrou est libéré même si son processus n'a pas encore pris en compte l'arrêt.",
+      "context": "Tooltip of the force-stop button of a job whose stop has been requested but is not effective yet.",
       "help": "job.stop"
     },
     "work.history.stage": {

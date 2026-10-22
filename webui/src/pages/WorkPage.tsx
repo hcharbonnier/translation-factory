@@ -5,6 +5,7 @@ import {
   api,
   type InheritanceRefresh,
   type Job,
+  type JobConflict,
   type JobProgress,
   type WorkArchive,
   type WorkDetail,
@@ -80,6 +81,7 @@ const STATUS_KEY: Record<string, string> = {
   pending: "status.pending",
   running: "status.running",
   paused: "status.paused",
+  stopping: "status.stopping",
   done: "status.done",
   failed: "status.failed",
   canceled: "status.canceled",
@@ -107,6 +109,7 @@ function statusClass(status: string): string {
   if (status === "done") return "bg-emerald-100 dark:bg-emerald-900 text-emerald-800 dark:text-emerald-300";
   if (status === "running") return "bg-blue-100 dark:bg-blue-900 text-blue-800 dark:text-blue-300";
   if (status === "paused") return "bg-amber-100 dark:bg-amber-900 text-amber-800 dark:text-amber-300";
+  if (status === "stopping") return "bg-amber-100 dark:bg-amber-900 text-amber-800 dark:text-amber-300";
   if (status === "failed") return "bg-red-100 dark:bg-red-900 text-red-800 dark:text-red-300";
   return "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300";
 }
@@ -123,6 +126,13 @@ function parseChapters(raw: string): number[] | undefined {
     .map((s) => Number(s.trim()))
     .filter((n) => Number.isFinite(n) && n > 0);
   return values.length > 0 ? values : undefined;
+}
+
+/** Jobs actifs qui verrouillent le lancement de `stage` — calculés par le serveur
+ * (source de vérité unique : statuts actifs, étapes du pipeline, appartenance
+ * des tâches). Le client ne duplique aucune de ces listes. */
+function fetchConflicts(workId: string, stage: string): Promise<JobConflict[]> {
+  return api<JobConflict[]>(`/works/${workId}/jobs/conflicts?stage=${encodeURIComponent(stage)}`);
 }
 
 /** Barre de progression d'un job (W6) : `{phase, current, total, message}`. */
@@ -194,10 +204,20 @@ export function WorkPage() {
   const onError = (err: unknown) => setError(err instanceof Error ? err.message : t("work.error"));
 
   const createJob = useMutation({
-    mutationFn: (input: { stage: string; params?: Record<string, unknown> }) =>
+    mutationFn: (input: {
+      stage: string;
+      params?: Record<string, unknown>;
+      stopActive?: boolean;
+      stopJobIds?: number[];
+    }) =>
       api<Job>(`/works/${workId}/jobs`, {
         method: "POST",
-        body: JSON.stringify({ stage: input.stage, params: input.params ?? {} }),
+        body: JSON.stringify({
+          stage: input.stage,
+          params: input.params ?? {},
+          stop_active: input.stopActive ?? false,
+          stop_job_ids: input.stopJobIds ?? null,
+        }),
       }),
     onSuccess: () => {
       setError(null);
@@ -207,10 +227,20 @@ export function WorkPage() {
   });
 
   const act = useMutation({
-    mutationFn: (input: { jobId: number; action: string; force?: boolean }) =>
+    mutationFn: (input: {
+      jobId: number;
+      action: string;
+      force?: boolean;
+      stopActive?: boolean;
+      stopJobIds?: number[];
+    }) =>
       api<Job>(`/jobs/${input.jobId}/${input.action}`, {
         method: "POST",
-        body: JSON.stringify({ force: input.force ?? false }),
+        body: JSON.stringify({
+          force: input.force ?? false,
+          stop_active: input.stopActive ?? false,
+          stop_job_ids: input.stopJobIds ?? null,
+        }),
       }),
     onSuccess: () => {
       setError(null);
@@ -341,44 +371,180 @@ export function WorkPage() {
     return stage ? [t(stage.consequenceKey)] : [];
   }
 
+  function stageLabelOf(stageKey: string): string {
+    const found = STAGES.find((s) => s.key === stageKey);
+    return found ? label(found.labelKey) : stageKey;
+  }
+
+  /** Conséquences d'un « arrêter et lancer » : une ligne par job interrompu. */
+  function stopConsequences(conflicts: JobConflict[], stageKey: string): string[] {
+    return [
+      ...conflicts.map((c) =>
+        t("work.confirm.stop_launch_consequence_1", { running: stageLabelOf(c.stage) }),
+      ),
+      t("work.confirm.stop_launch_consequence_2"),
+      t("work.confirm.stop_launch_consequence_3", { stage: stageLabelOf(stageKey) }),
+    ];
+  }
+
+  function conflictNames(conflicts: JobConflict[]): string {
+    return conflicts.map((c) => stageLabelOf(c.stage)).join(", ");
+  }
+
+  /** Jobs exécutés par un autre processus (CLI) : arrêt coopératif, sans relance. */
+  async function offerExternalStop(conflicts: JobConflict[], stageKey: string) {
+    const toStop = conflicts.filter((c) => c.status !== "stopping");
+    const stopping = conflicts.filter((c) => c.status === "stopping");
+    const ok = await confirm({
+      title: t("work.confirm.external_title", { running: conflictNames(conflicts) }),
+      message: t("work.confirm.external_message"),
+      topic: "job",
+      consequences: [
+        ...toStop.map((c) =>
+          t("work.confirm.external_consequence_1", {
+            running: stageLabelOf(c.stage),
+            job: c.id,
+          }),
+        ),
+        ...stopping.map((c) =>
+          t("work.confirm.external_stopping_consequence", {
+            running: stageLabelOf(c.stage),
+            job: c.id,
+          }),
+        ),
+        t("work.confirm.external_consequence_2", { stage: stageLabelOf(stageKey) }),
+      ],
+      confirmLabel:
+        toStop.length > 0 ? t("work.confirm.external_stop") : t("work.confirm.external_ack"),
+      danger: toStop.length > 0,
+    });
+    if (ok) {
+      for (const c of toStop) {
+        act.mutate({ jobId: c.id, action: "stop" });
+      }
+    }
+  }
+
+  /** Fermeture forcée d'un job `stopping` (processus exécutant mort). */
+  async function forceStop(job: Job) {
+    const ok = await confirm({
+      title: t("work.confirm.force_stop_title", { job: job.id }),
+      message: t("work.confirm.force_stop_message"),
+      topic: "job",
+      consequences: [
+        t("work.confirm.force_stop_consequence_1"),
+        t("work.confirm.force_stop_consequence_2"),
+      ],
+      confirmLabel: t("work.confirm.force_stop"),
+      danger: true,
+    });
+    if (ok) {
+      act.mutate({ jobId: job.id, action: "stop", force: true });
+    }
+  }
+
+  /** Conflits côté serveur (source de vérité) — `null` en cas d'erreur API. */
+  async function conflictsFor(stageKey: string): Promise<JobConflict[] | null> {
+    try {
+      return await fetchConflicts(workId, stageKey);
+    } catch (err) {
+      onError(err);
+      return null;
+    }
+  }
+
   async function launch(stageKey: string) {
     if (stageKey === "bench") {
       navigate(`/works/${workId}/eval`);
       return;
     }
     const stage = STAGES.find((s) => s.key === stageKey);
-    if (stageKey === "ingest" || stageKey === "pipeline") {
+    const conflicts = await conflictsFor(stageKey);
+    if (conflicts === null) {
+      return;
+    }
+    const external = conflicts.filter((c) => !c.hard_stoppable);
+    if (external.length > 0) {
+      await offerExternalStop(external, stageKey);
+      return;
+    }
+    const takeover = conflicts.length > 0;
+    if (stageKey === "ingest" || stageKey === "pipeline" || takeover) {
       // Étapes à conséquences : avertissement avant exécution (ingest est
       // destructrice ; le pipeline enchaîne tout jusqu'à la première erreur).
+      // Chaque job actif interrompu au lancement est nommé — l'arrêt ne vise
+      // que les jobs confirmés (`stop_job_ids`), jamais un conflit apparu
+      // entre-temps.
+      const consequences = consequencesFor(stageKey, stage);
+      if (takeover) {
+        consequences.push(...stopConsequences(conflicts, stageKey));
+      }
       const ok = await confirm({
-        title: t("work.confirm.launch_title", {
-          stage: label(stage?.labelKey ?? "stage.ingest"),
-        }),
+        title: takeover
+          ? t("work.confirm.stop_launch_title", {
+              running: conflictNames(conflicts),
+              stage: stageLabelOf(stageKey),
+            })
+          : t("work.confirm.launch_title", {
+              stage: label(stage?.labelKey ?? "stage.ingest"),
+            }),
         message: stage ? t(stage.whatKey) : undefined,
-        topic: stageKey === "ingest" ? "stage.ingest" : "pipeline",
-        consequences: consequencesFor(stageKey, stage),
-        confirmLabel: t("work.confirm.launch"),
+        topic: stage?.topic,
+        consequences,
+        confirmLabel: takeover ? t("work.confirm.stop_launch") : t("work.confirm.launch"),
+        danger: takeover,
       });
       if (!ok) {
         return;
       }
     }
-    createJob.mutate({ stage: stageKey, params: paramsFor(stageKey) });
+    createJob.mutate({
+      stage: stageKey,
+      params: paramsFor(stageKey),
+      stopActive: takeover,
+      stopJobIds: takeover ? conflicts.map((c) => c.id) : undefined,
+    });
   }
 
   async function relaunch(job: Job) {
     const stage = STAGES.find((s) => s.key === job.stage);
+    const conflicts = await conflictsFor(job.stage);
+    if (conflicts === null) {
+      return;
+    }
+    const external = conflicts.filter((c) => !c.hard_stoppable);
+    if (external.length > 0) {
+      await offerExternalStop(external, job.stage);
+      return;
+    }
+    const takeover = conflicts.length > 0;
+    const consequences = consequencesFor(job.stage, stage);
+    if (takeover) {
+      consequences.push(...stopConsequences(conflicts, job.stage));
+    }
     const ok = await confirm({
-      title: t("work.confirm.rerun_title", {
-        stage: stage ? label(stage.labelKey) : job.stage,
-      }),
+      title: takeover
+        ? t("work.confirm.stop_launch_title", {
+            running: conflictNames(conflicts),
+            stage: stageLabelOf(job.stage),
+          })
+        : t("work.confirm.rerun_title", {
+            stage: stage ? label(stage.labelKey) : job.stage,
+          }),
       message: stage ? t(stage.whatKey) : undefined,
       topic: "job.rerun",
-      consequences: consequencesFor(job.stage, stage),
-      confirmLabel: t("work.confirm.rerun"),
+      consequences,
+      confirmLabel: takeover ? t("work.confirm.stop_launch") : t("work.confirm.rerun"),
+      danger: takeover,
     });
     if (ok) {
-      act.mutate({ jobId: job.id, action: "rerun", force: false });
+      act.mutate({
+        jobId: job.id,
+        action: "rerun",
+        force: false,
+        stopActive: takeover,
+        stopJobIds: takeover ? conflicts.map((c) => c.id) : undefined,
+      });
     }
   }
 
@@ -741,6 +907,16 @@ export function WorkPage() {
                           <HelpTip topic="job.stop" />
                         </button>
                       </>
+                    )}
+                    {status === "stopping" && job && (
+                      <button
+                        className={BTN_DANGER}
+                        title={t("work.tip.force_stop")}
+                        onClick={() => void forceStop(job)}
+                      >
+                        {label("btn.force_stop")}
+                        <HelpTip topic="job.stop" />
+                      </button>
                     )}
                   </span>
                 )}

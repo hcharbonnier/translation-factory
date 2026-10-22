@@ -34,6 +34,7 @@ from factory.db.orm import Work as WorkRow
 from factory.db.orm import WorkRelation as WorkRelationRow
 from factory.models.relations import RelationKind, WorkRelation
 from factory.orchestration.manager import (
+    ACTIVE_STATUSES,
     STAGES,
     InvalidJobState,
     JobError,
@@ -45,10 +46,12 @@ from factory.web.deps import AuthContext, get_auth, get_session, require_csrf, r
 from factory.web.schemas import (
     InheritanceRefreshOut,
     InheritanceReportOut,
+    JobConflictOut,
     JobCreateRequest,
     JobOut,
     RerunRequest,
     Role,
+    StopRequest,
     WorkArchiveOut,
     WorkDetailOut,
     WorkOut,
@@ -180,7 +183,7 @@ async def list_works(auth: Viewer, session: DbSession) -> list[WorkOut]:
             await session.execute(
                 select(func.count(JobRow.id)).where(
                     JobRow.work_id == work.id,
-                    JobRow.status.in_(("pending", "running", "paused")),
+                    JobRow.status.in_(ACTIVE_STATUSES),
                 )
             )
         ).scalar_one()
@@ -375,6 +378,35 @@ async def list_jobs(work_id: str, request: Request, auth: Viewer) -> list[JobOut
     manager = _orchestrator(request)
     return [JobOut.model_validate(j) for j in await manager.list_jobs(work_id)]
 
+
+@router.get("/works/{work_id}/jobs/conflicts", response_model=list[JobConflictOut])
+async def job_conflicts(
+    work_id: str, stage: str, request: Request, auth: Viewer
+) -> list[JobConflictOut]:
+    """Jobs actifs qui verrouillent le lancement de `stage` (source de vérité).
+
+    L'interface construit ses dialogues « arrêter et lancer » depuis cette
+    liste — jamais depuis des constantes dupliquées côté client — et renvoie
+    les ids confirmés dans `stop_job_ids`.
+    """
+    del auth
+    manager = _orchestrator(request)
+    try:
+        conflicts = await manager.lock_conflicts_for(work_id, stage)
+    except JobError as exc:
+        raise _http_error(exc) from exc
+    return [
+        JobConflictOut(
+            id=job.id,
+            stage=job.stage,
+            status=job.status,
+            triggered_by=job.triggered_by,
+            hard_stoppable=manager.is_hard_stoppable(job.id),
+        )
+        for job in conflicts
+    ]
+
+
 @router.post(
     "/works/{work_id}/jobs",
     response_model=JobOut,
@@ -410,6 +442,8 @@ async def create_job(
             payload.stage,
             params=payload.params,
             triggered_by=auth.user.username,
+            stop_active=payload.stop_active,
+            stop_job_ids=payload.stop_job_ids,
         )
     except JobError as exc:
         raise _http_error(exc) from exc
@@ -432,6 +466,8 @@ async def _job_action(
     action: str,
     *,
     force: bool = False,
+    stop_active: bool = False,
+    stop_job_ids: list[int] | None = None,
 ) -> JobOut:
     manager = _orchestrator(request)
     try:
@@ -440,9 +476,15 @@ async def _job_action(
         elif action == "resume":
             job = await manager.resume(job_id)
         elif action == "stop":
-            job = await manager.stop(job_id)
+            job = await manager.stop(job_id, force=force)
         else:
-            job = await manager.rerun(job_id, force=force, triggered_by=auth.user.username)
+            job = await manager.rerun(
+                job_id,
+                force=force,
+                triggered_by=auth.user.username,
+                stop_active=stop_active,
+                stop_job_ids=stop_job_ids,
+            )
     except JobError as exc:
         raise _http_error(exc) from exc
     audit.record(
@@ -466,8 +508,16 @@ async def resume_job(job_id: int, request: Request, auth: EditorUser, session: D
 
 
 @router.post("/jobs/{job_id}/stop", dependencies=[Depends(require_csrf)])
-async def stop_job(job_id: int, request: Request, auth: EditorUser, session: DbSession) -> JobOut:
-    return await _job_action(request, session, auth, job_id, "stop")
+async def stop_job(
+    job_id: int,
+    request: Request,
+    auth: EditorUser,
+    session: DbSession,
+    payload: StopRequest | None = None,
+) -> JobOut:
+    return await _job_action(
+        request, session, auth, job_id, "stop", force=bool(payload and payload.force)
+    )
 
 
 @router.post("/jobs/{job_id}/rerun", dependencies=[Depends(require_csrf)])
@@ -478,7 +528,16 @@ async def rerun_job(
     auth: EditorUser,
     session: DbSession,
 ) -> JobOut:
-    return await _job_action(request, session, auth, job_id, "rerun", force=payload.force)
+    return await _job_action(
+        request,
+        session,
+        auth,
+        job_id,
+        "rerun",
+        force=payload.force,
+        stop_active=payload.stop_active,
+        stop_job_ids=payload.stop_job_ids,
+    )
 
 
 ARCHIVE_CONSEQUENCES = [

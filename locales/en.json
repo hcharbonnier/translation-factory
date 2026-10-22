@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-10-22T11:47:27.641Z",
+  "generated_at": "2026-10-22T17:24:06.708Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -980,6 +980,91 @@
       "context": "Label of the confirmation button in the dialog that asks to run a pipeline step again.",
       "help": "job.rerun"
     },
+    "work.confirm.stop_launch_title": {
+      "text": "Stop \"{running}\" and start \"{stage}\"?",
+      "context": "Title of the confirmation dialog when starting a step would interrupt a running job: names the job's step and the step to start.",
+      "help": "job"
+    },
+    "work.confirm.stop_launch": {
+      "text": "Stop and start",
+      "context": "Label of the confirmation button that stops the running job and starts the requested step.",
+      "help": "job"
+    },
+    "work.confirm.stop_launch_consequence_1": {
+      "text": "\"{running}\" is stopped: work already done and paid for is kept and resumed where it left off",
+      "context": "First bullet of the consequences list when starting a step will stop a running job.",
+      "help": "job"
+    },
+    "work.confirm.stop_launch_consequence_2": {
+      "text": "the in-flight LLM call is dropped: its cost may be lost without the result being usable",
+      "context": "Second bullet of the consequences list when starting a step will stop a running job.",
+      "help": "job"
+    },
+    "work.confirm.stop_launch_consequence_3": {
+      "text": "\"{stage}\" starts right after the stop",
+      "context": "Third bullet of the consequences list when starting a step will stop a running job.",
+      "help": "job"
+    },
+    "work.confirm.external_title": {
+      "text": "Jobs outside this application: {running}",
+      "context": "Title of the dialog shown when conflicting jobs run outside the web application (CLI) — names every conflicting job.",
+      "help": "job"
+    },
+    "work.confirm.external_message": {
+      "text": "These jobs run in another process (CLI): their stop is cooperative and only takes effect at their next checkpoint. Nothing can be launched until they have actually stopped.",
+      "context": "Main explanation of the dialog shown when conflicting jobs run outside the web application (CLI).",
+      "help": "job"
+    },
+    "work.confirm.external_consequence_1": {
+      "text": "request the stop of \"{running}\" (job {job}): nothing is started in its place, work already done is kept",
+      "context": "One bullet per conflicting job started outside the web application (CLI): asking for its cooperative stop.",
+      "help": "job"
+    },
+    "work.confirm.external_stopping_consequence": {
+      "text": "the stop of \"{running}\" (job {job}) is already requested: it takes effect at its next checkpoint",
+      "context": "One bullet per conflicting job whose stop has already been requested (state 'stopping').",
+      "help": "job"
+    },
+    "work.confirm.external_consequence_2": {
+      "text": "then start \"{stage}\" once the jobs have actually stopped",
+      "context": "Last bullet of the consequences list in the dialog shown for jobs started outside the web application (CLI).",
+      "help": "job"
+    },
+    "work.confirm.external_stop": {
+      "text": "Request the stop",
+      "context": "Label of the confirmation button that requests the cooperative stop of the external jobs, without starting anything else.",
+      "help": "job"
+    },
+    "work.confirm.external_ack": {
+      "text": "Understood",
+      "context": "Label of the dialog button when the stops are already requested and there is nothing left to do but wait.",
+      "help": "job"
+    },
+    "work.confirm.force_stop_title": {
+      "text": "Force the end of job {job}?",
+      "context": "Title of the dialog that closes a 'stopping' job without waiting for the process that runs it.",
+      "help": "job.stop"
+    },
+    "work.confirm.force_stop_message": {
+      "text": "Its stop has been requested but is not yet effective: the process that runs it acknowledges the request at its next checkpoint.",
+      "context": "Main explanation of the force-stop dialog of a job in 'stopping' state.",
+      "help": "job.stop"
+    },
+    "work.confirm.force_stop_consequence_1": {
+      "text": "if the process is still alive, it may keep writing until its next checkpoint",
+      "context": "First bullet of the consequences list in the force-stop dialog.",
+      "help": "job.stop"
+    },
+    "work.confirm.force_stop_consequence_2": {
+      "text": "the execution lock is released right away: a new step can then run in parallel with that process",
+      "context": "Second bullet of the consequences list in the force-stop dialog.",
+      "help": "job.stop"
+    },
+    "work.confirm.force_stop": {
+      "text": "Force the end",
+      "context": "Label of the confirmation button of the force-stop dialog.",
+      "help": "job.stop"
+    },
     "work.confirm.archive_title": {
       "text": "Archive this work?",
       "context": "Title of the confirmation dialog opened before archiving a work on the work page.",
@@ -1128,6 +1213,11 @@
     "work.tip.stop": {
       "text": "Stop: the LLM requests in progress are abandoned and nothing is relaunched.",
       "context": "Tooltip of the stop button of a running or paused job on the work page.",
+      "help": "job.stop"
+    },
+    "work.tip.force_stop": {
+      "text": "Force the end of a stopping job: the lock is released even if its process has not acknowledged the stop yet.",
+      "context": "Tooltip of the force-stop button of a job whose stop has been requested but is not effective yet.",
       "help": "job.stop"
     },
     "work.history.stage": {
@@ -3207,6 +3297,11 @@
       "tech": "paused",
       "context": "State of a job suspended and resumable."
     },
+    "status.stopping": {
+      "simple": "stopping",
+      "tech": "stopping",
+      "context": "State of a job whose stop has been requested but is not effective yet (it finishes at its next checkpoint)."
+    },
     "status.done": {
       "simple": "finished",
       "tech": "done",
@@ -3281,6 +3376,11 @@
       "simple": "Stop",
       "tech": "Stop",
       "context": "Button that aborts a running job for good."
+    },
+    "btn.force_stop": {
+      "simple": "Force stop",
+      "tech": "Force stop",
+      "context": "Button that closes a stopping job right away, without waiting for the process that runs it."
     },
     "btn.edit": {
       "simple": "Fix",

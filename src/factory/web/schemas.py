@@ -98,10 +98,36 @@ class JobOut(BaseModel):
 class JobCreateRequest(BaseModel):
     stage: str = Field(min_length=1, max_length=32)
     params: dict[str, Any] | None = None
+    # Arrêt explicite des jobs actifs conflictuels avant le lancement (confirmé
+    # par l'interface) — refus si l'un d'eux tourne dans un autre processus.
+    stop_active: bool = False
+    # Jobs **confirmés** par l'opérateur (l'ensemble des conflits affichés) :
+    # un conflit apparu entre-temps n'est jamais arrêté sans confirmation.
+    stop_job_ids: list[int] | None = Field(default=None, max_length=50)
 
 
 class RerunRequest(BaseModel):
     force: bool = False
+    stop_active: bool = False
+    stop_job_ids: list[int] | None = Field(default=None, max_length=50)
+
+
+class StopRequest(BaseModel):
+    """Arrêt : `force` ferme une ligne `stopping` sans attendre l'exécutant."""
+
+    force: bool = False
+
+
+class JobConflictOut(BaseModel):
+    """Job actif qui verrouille le lancement d'une étape (dialogue « arrêter et lancer »)."""
+
+    id: int
+    stage: str
+    status: str
+    triggered_by: str | None = None
+    # Faux : exécuté par un autre processus — arrêt coopératif, jamais de
+    # reprise en force derrière (le verrou est conservé jusqu'à prise d'effet).
+    hard_stoppable: bool
 
 
 class WorkRelationOut(BaseModel):

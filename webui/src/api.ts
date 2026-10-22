@@ -46,6 +46,16 @@ export interface Job {
   finished_at: string | null;
 }
 
+/** Job actif qui verrouille le lancement d'une étape (dialogue « arrêter et lancer »). */
+export interface JobConflict {
+  id: number;
+  stage: string;
+  status: string;
+  triggered_by: string | null;
+  /** Faux : exécuté par un autre processus — arrêt coopératif, verrou conservé. */
+  hard_stoppable: boolean;
+}
+
 export type RelationKind = "sequel" | "same_universe" | "prequel";
 
 export interface WorkRelation {
