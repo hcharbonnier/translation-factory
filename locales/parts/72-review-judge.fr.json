@@ -1,0 +1,64 @@
+{
+  "strings": {
+    "review.edit.propose_button": {
+      "text": "Proposer et faire évaluer",
+      "context": "Bouton principal du formulaire d'édition manuelle sur la page de relecture : enregistre la proposition en brouillon et la soumet au juge avant toute acceptation définitive."
+    },
+    "review.status.draft": {
+      "text": "à valider",
+      "context": "Puce de statut d'une traduction qui est une proposition manuelle évaluée par le juge mais pas encore acceptée."
+    },
+    "review.draft.title": {
+      "text": "Proposition manuelle — évaluée par le juge",
+      "context": "Titre du bloc d'évaluation affiché sur une proposition manuelle en attente dans la page de relecture."
+    },
+    "review.draft.pending": {
+      "text": "Pas encore acceptée : acceptez-la pour la rendre définitive, signalez-la, ou modifiez-la.",
+      "context": "Explication sous le bloc d'évaluation d'une proposition manuelle en attente dans la page de relecture."
+    },
+    "review.draft.verdict": {
+      "text": "Verdict du juge",
+      "context": "Libellé précédant le verdict du juge sur une proposition manuelle (à retenir / à surveiller / à corriger)."
+    },
+    "review.draft.verdict.accepted": {
+      "text": "à retenir",
+      "context": "Verdict du juge sur une proposition manuelle sans défaut significatif (décision de routage accepted)."
+    },
+    "review.draft.verdict.flagged": {
+      "text": "à surveiller",
+      "context": "Verdict du juge sur une proposition manuelle avec des réserves mineures (décision de routage flagged)."
+    },
+    "review.draft.verdict.repair": {
+      "text": "à corriger",
+      "context": "Verdict du juge sur une proposition manuelle avec un défaut objectif (décision de routage repair)."
+    },
+    "review.draft.confidence": {
+      "text": "confiance {value}",
+      "context": "Score de confiance du juge sur une proposition manuelle. Paramètre : valeur numérique entre 0 et 1."
+    },
+    "review.draft.issues": {
+      "text": "Défauts signalés",
+      "context": "Titre de la liste des défauts du juge sur une proposition manuelle dans la page de relecture."
+    },
+    "review.draft.no_issues": {
+      "text": "Aucun défaut signalé.",
+      "context": "Affiché lorsque le juge n'a signalé aucun défaut sur une proposition manuelle dans la page de relecture."
+    },
+    "review.draft.checks": {
+      "text": "Contrôles déterministes",
+      "context": "Titre du récapitulatif des contrôles QA déterministes sur une proposition manuelle dans la page de relecture."
+    },
+    "review.draft.checks_ok": {
+      "text": "tous les contrôles passent",
+      "context": "Affiché lorsque tous les contrôles QA déterministes passent sur une proposition manuelle dans la page de relecture."
+    },
+    "review.draft.evaluating": {
+      "text": "Évaluation en cours… (contrôles déterministes + juge)",
+      "context": "Affiché pendant le jugement de la proposition manuelle hors requête, avant tout verdict sur le brouillon."
+    },
+    "review.draft.reject_button": {
+      "text": "Écarter la proposition",
+      "context": "Bouton qui écarte la proposition manuelle en attente et fait revenir la finale précédente."
+    }
+  }
+}

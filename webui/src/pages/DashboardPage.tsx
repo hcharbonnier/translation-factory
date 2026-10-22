@@ -1,45 +1,26 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+/** Tableau de bord : la liste des œuvres, avec pour chacune l'état du
+ * pipeline (répartition des chapitres) et l'action suivante recommandée. */
+
+import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { Link } from "react-router-dom";
-import { api, type Budget, type Work } from "../api";
+import { api, type Work } from "../api";
 import { useAuth } from "../auth";
 import { HelpNote, HelpTip } from "../help";
 import { useI18n } from "../i18n";
 import { nextStepFor } from "./nextStep";
-
-/** Libellés des statuts de chapitre (`chapters.status`, W6 fine). */
-const CHAPTER_STATUS_KEY: Record<string, string> = {
-  ingested: "chapter.ingested",
-  translated: "chapter.translated",
-  flagged: "chapter.flagged",
-  stale: "chapter.stale",
-};
+import {
+  Button,
+  CHAPTER_STATUS_KEY,
+  Chip,
+  EmptyState,
+  PageHeader,
+  StatusPill,
+  chapterStatusDot,
+  cn,
+} from "../ui";
 
 const ONBOARDING_KEY = "onboarding_dismissed";
-
-/** Badge « budget consommé » (W6.4) — tableau de bord et fiche œuvre. */
-export function BudgetBadge() {
-  const budget = useQuery({ queryKey: ["budget"], queryFn: () => api<Budget>("/budget") });
-  const { t, label } = useI18n();
-  if (!budget.data) {
-    return null;
-  }
-  const { spent_usd, limit_usd, operator_state, auto_status } = budget.data;
-  const warn = operator_state !== "running" || auto_status !== "ok";
-  return (
-    <span
-      className={`rounded px-2 py-1 text-xs ${
-        warn ? "bg-amber-100 dark:bg-amber-900 text-amber-900 dark:text-amber-200" : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
-      }`}
-      title={t("dashboard.budget.title", { limit: limit_usd.toFixed(2), status: auto_status })}
-    >
-      {label("hud.budget")} : {spent_usd.toFixed(4)} $
-      {operator_state !== "running" &&
-        ` · ${operator_state === "paused" ? t("dashboard.budget.paused") : t("dashboard.budget.stopped")}`}
-      <HelpTip topic="sys.budget" />
-    </span>
-  );
-}
 
 /** Carte « premiers pas » : le parcours minimal, une fois pour toutes. */
 function Onboarding() {
@@ -65,8 +46,8 @@ function Onboarding() {
   ];
 
   return (
-    <HelpNote title={t("dashboard.onboarding.title")} topic="app" className="mb-4">
-      <ol className="mt-1 list-inside list-decimal space-y-1">
+    <HelpNote title={t("dashboard.onboarding.title")} topic="app" className="mb-5">
+      <ol className="mt-1.5 list-inside list-decimal space-y-1">
         {steps.map((step) => (
           <li key={step.key}>
             {t(step.key)}
@@ -74,7 +55,7 @@ function Onboarding() {
             {step.to && (
               <Link
                 to={step.to}
-                className="ml-1 text-blue-700 hover:underline dark:text-blue-400"
+                className="ml-1.5 font-medium text-accent hover:underline"
               >
                 → {label("nav.import")}
               </Link>
@@ -83,16 +64,16 @@ function Onboarding() {
         ))}
       </ol>
       <p className="mt-2 text-xs">{t("dashboard.onboarding.footer")}</p>
-      <div className="mt-2 flex gap-3">
+      <div className="mt-3 flex gap-2">
         <Link
           to="/guide"
-          className="rounded border border-slate-300 px-2 py-1 text-xs hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+          className="inline-flex items-center rounded-control border border-line-strong bg-surface px-2.5 py-1 text-xs font-medium text-ink hover:bg-surface-3"
         >
           {t("dashboard.onboarding.open_guide")}
         </Link>
-        <button
-          type="button"
-          className="rounded border border-slate-300 px-2 py-1 text-xs hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+        <Button
+          size="sm"
+          variant="ghost"
           onClick={() => {
             try {
               localStorage.setItem(ONBOARDING_KEY, "1");
@@ -103,9 +84,118 @@ function Onboarding() {
           }}
         >
           {t("dashboard.onboarding.hide")}
-        </button>
+        </Button>
       </div>
     </HelpNote>
+  );
+}
+
+/** Barre de répartition des chapitres (traduits / à revoir / à refaire…). */
+function ChapterBar({ work }: { work: Work }) {
+  const { t, label } = useI18n();
+  const entries = Object.entries(work.chapter_status);
+  const total = entries.reduce((sum, [, n]) => sum + n, 0);
+  if (total === 0) {
+    return <span className="text-xs text-ink-mute">—</span>;
+  }
+  return (
+    <div className="space-y-1.5">
+      <div className="flex h-1.5 w-full overflow-hidden rounded-pill bg-surface-3">
+        {entries.map(([status, n]) => (
+          <span
+            key={status}
+            title={`${CHAPTER_STATUS_KEY[status] ? label(CHAPTER_STATUS_KEY[status]) : status} : ${n}`}
+            className={cn("h-full", chapterStatusDot(status))}
+            style={{ width: `${Math.round((n / total) * 100)}%` }}
+          />
+        ))}
+      </div>
+      <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-ink-mute">
+        <span className="font-medium text-ink-soft">
+          {t("work.summary.chapters", { count: work.chapter_count })}
+        </span>
+        {entries.map(([status, n]) => (
+          <span key={status} className="inline-flex items-center gap-1">
+            <span className={cn("size-1.5 rounded-full", chapterStatusDot(status))} />
+            {CHAPTER_STATUS_KEY[status] ? label(CHAPTER_STATUS_KEY[status]) : status} : {n}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function WorkRow({ work }: { work: Work }) {
+  const { t } = useI18n();
+  const next = nextStepFor(work);
+  return (
+    <article className="rounded-card border border-line bg-surface shadow-card transition-shadow hover:shadow-pop">
+      <div className="flex flex-wrap items-start gap-x-6 gap-y-3 px-5 py-4">
+        <div className="min-w-0 flex-1 basis-64">
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              to={`/works/${work.id}`}
+              className="text-base font-semibold text-ink hover:text-accent hover:underline"
+            >
+              {work.title}
+            </Link>
+            {work.archived_at && <Chip>{t("dashboard.archived")}</Chip>}
+            {work.relations.map((rel) => (
+              <Chip key={`${rel.kind}:${rel.related_work_id}`} tone="accent">
+                {t(`work.series.kind.${rel.kind}`)}{" "}
+                <Link
+                  className="underline"
+                  to={`/works/${rel.related_work_id}`}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  {rel.related_work_id}
+                </Link>
+              </Chip>
+            ))}
+          </div>
+          <p className="mt-1 text-xs text-ink-mute">
+            <span className="ui-mono">{work.id}</span>
+            {" · "}
+            {work.source_language} → {work.target_language}
+            {" · "}
+            {t("work.summary.glossary", {
+              version: work.bible_version ? `v${work.bible_version}` : "—",
+            })}
+            {" · "}
+            {work.cost_usd.toFixed(4)} $
+          </p>
+          <div className="mt-2.5 max-w-xl">
+            <ChapterBar work={work} />
+          </div>
+        </div>
+
+        <div className="flex shrink-0 flex-col items-start gap-2 sm:items-end">
+          {work.active_jobs > 0 ? (
+            <StatusPill
+              status="running"
+              label={t("work.summary.active_jobs", { count: work.active_jobs })}
+            />
+          ) : (
+            <span className="text-xs text-ink-mute">{t("dashboard.idle_jobs")}</span>
+          )}
+          {next ? (
+            <HelpNote tone={next.tone} topic={next.topic} className="max-w-56 text-xs">
+              {t(next.key, next.params)}
+            </HelpNote>
+          ) : (
+            <span className="text-xs text-ink-mute">—</span>
+          )}
+          {next?.key === "dashboard.next.flagged" && (
+            <Link
+              className="text-xs font-medium text-accent hover:underline"
+              to={`/works/${work.id}/review`}
+            >
+              → {t("work.link.review")}
+            </Link>
+          )}
+        </div>
+      </div>
+    </article>
   );
 }
 
@@ -117,15 +207,9 @@ export function DashboardPage() {
 
   return (
     <section>
-      <div className="mb-4 flex flex-wrap items-center gap-3">
-        <h1 className="text-2xl font-semibold">{label("nav.dashboard")}</h1>
-        <span className="ml-auto">
-          <BudgetBadge />
-        </span>
-      </div>
-      <p className="mb-4 text-slate-700 dark:text-slate-200">
+      <PageHeader title={label("nav.dashboard")}>
         {t("dashboard.welcome", { username: user?.username ?? "", role })}
-      </p>
+      </PageHeader>
 
       <Onboarding />
 
@@ -133,125 +217,15 @@ export function DashboardPage() {
         <p>{t("dashboard.table.help")}</p>
       </HelpNote>
 
-      <div className="overflow-x-auto">
-        <table className="w-full border-collapse rounded bg-white dark:bg-slate-900 text-sm shadow">
-          <thead>
-            <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-slate-500 dark:text-slate-400">
-              <th className="p-3">
-                {label("col.work")}
-                <HelpTip topic="stage.ingest" />
-              </th>
-              <th className="p-3">
-                {label("col.languages")}
-                <HelpTip topic="import.langs" />
-              </th>
-              <th className="p-3">
-                {label("col.chapters")}
-                <HelpTip topic="term.chapter" />
-              </th>
-              <th className="p-3">
-                {label("col.bible")}
-                <HelpTip topic="bible" />
-              </th>
-              <th className="p-3">
-                {label("col.cost")}
-                <HelpTip topic="audit.costs" />
-              </th>
-              <th className="p-3">
-                {label("col.jobs")}
-                <HelpTip topic="job" />
-              </th>
-              <th className="p-3">{t("dashboard.col.next")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {works.data?.map((w) => {
-              const next = nextStepFor(w);
-              return (
-                <tr key={w.id} className="border-b border-slate-100 dark:border-slate-800 align-top">
-                  <td className="p-3">
-                    <Link
-                      className="text-blue-700 dark:text-blue-400 hover:underline"
-                      to={`/works/${w.id}`}
-                    >
-                      {w.title}
-                    </Link>
-                    {w.archived_at && (
-                      <span className="ml-2 rounded bg-slate-200 px-1.5 py-0.5 text-xs text-slate-600 dark:bg-slate-700 dark:text-slate-300">
-                        {t("dashboard.archived")}
-                      </span>
-                    )}
-                    {w.relations.map((rel) => (
-                      <span
-                        key={`${rel.kind}:${rel.related_work_id}`}
-                        className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300"
-                      >
-                        {t(`work.series.kind.${rel.kind}`)}{" "}
-                        <Link
-                          className="underline"
-                          to={`/works/${rel.related_work_id}`}
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          {rel.related_work_id}
-                        </Link>
-                      </span>
-                    ))}
-                    <div className="text-xs text-slate-400 dark:text-slate-500">{w.id}</div>
-                  </td>
-                  <td className="p-3">
-                    {w.source_language} → {w.target_language}
-                  </td>
-                  <td className="p-3">
-                    {w.chapter_count}
-                    <span className="ml-2 text-xs text-slate-500 dark:text-slate-400">
-                      {Object.entries(w.chapter_status)
-                        .map(([s, n]) => {
-                          const key = CHAPTER_STATUS_KEY[s];
-                          return `${key ? label(key) : s} : ${n}`;
-                        })
-                        .join(" · ")}
-                    </span>
-                  </td>
-                  <td className="p-3">{w.bible_version ? `v${w.bible_version}` : "—"}</td>
-                  <td className="p-3">{w.cost_usd.toFixed(4)} $</td>
-                  <td className="p-3">{w.active_jobs}</td>
-                  <td className="p-3 text-xs">
-                    {next ? (
-                      <HelpNote tone={next.tone} topic={next.topic}>
-                        {t(next.key, next.params)}
-                      </HelpNote>
-                    ) : (
-                      <span className="text-slate-400 dark:text-slate-500">—</span>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-            {works.data?.length === 0 && (
-              <tr>
-                <td colSpan={7} className="p-6 text-center text-slate-500 dark:text-slate-400">
-                  {t("dashboard.empty")}
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+      {works.data && works.data.length > 0 && (
+        <div className="space-y-3">
+          {works.data.map((w) => (
+            <WorkRow key={w.id} work={w} />
+          ))}
+        </div>
+      )}
+
+      {works.data?.length === 0 && <EmptyState title={t("dashboard.empty")} />}
     </section>
   );
-}
-
-/** Rafraîchit les vues à chaque événement SSE de l'œuvre. */
-export function useWorkEvents(workId: string) {
-  const queryClient = useQueryClient();
-  useEffect(() => {
-    const source = new EventSource(`/api/works/${workId}/events`);
-    const refresh = () => {
-      void queryClient.invalidateQueries({ queryKey: ["work", workId] });
-      void queryClient.invalidateQueries({ queryKey: ["works"] });
-      void queryClient.invalidateQueries({ queryKey: ["budget"] });
-    };
-    source.onmessage = refresh;
-    return () => source.close();
-  }, [workId, queryClient]);
 }

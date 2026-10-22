@@ -1,8 +1,18 @@
+/** Fiche œuvre — vue pipeline unifiée.
+ *
+ * Le pipeline **est** l'objet principal : chaque étape est une carte qui porte
+ * à la fois l'état de l'étape, le job qui l'exécute (progression, erreurs,
+ * résultat), ses commandes contextuelles et son historique. Plus aucun
+ * mélange « statut à gauche / boutons à droite » ni tableau de jobs séparé :
+ * l'historique complet reste disponible, en disclosure, en bas de page.
+ */
+
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   api,
+  workQueryKey,
   type InheritanceRefresh,
   type Job,
   type JobConflict,
@@ -12,9 +22,35 @@ import {
   type WorkPurge,
 } from "../api";
 import { useAuth } from "../auth";
-import { ErrorNote, HelpNote, HelpTip, Term, useConfirm, useSimpleMode } from "../help";
+import { WorkLayout, useStatusLabel } from "../components/WorkLayout";
+import { ErrorNote, HelpTip, Term, useConfirm, useSimpleMode } from "../help";
 import { useI18n } from "../i18n";
-import { BudgetBadge, useWorkEvents } from "./DashboardPage";
+import {
+  Button,
+  CHAPTER_STATUS_KEY,
+  Checkbox,
+  Chip,
+  Collapsible,
+  Disclosure,
+  Field,
+  Panel,
+  Progress,
+  Stat,
+  StatGrid,
+  Table,
+  TD,
+  TH,
+  TR,
+  TEmpty,
+  TextInput,
+  buttonClass,
+  chapterStatusTone,
+  cn,
+  statusTone,
+  toneSurface,
+} from "../ui";
+
+// ------------------------------------------------------------- étapes
 
 const STAGES: {
   key: string;
@@ -25,13 +61,6 @@ const STAGES: {
   /** Clé de la conséquence annoncée avant un lancement. */
   consequenceKey: string;
 }[] = [
-  {
-    key: "pipeline",
-    labelKey: "stage.pipeline",
-    topic: "pipeline",
-    whatKey: "work.pipeline.what",
-    consequenceKey: "work.pipeline.consequence_1",
-  },
   {
     key: "ingest",
     labelKey: "stage.ingest",
@@ -76,17 +105,6 @@ const STAGES: {
   },
 ];
 
-const STATUS_KEY: Record<string, string> = {
-  none: "status.none",
-  pending: "status.pending",
-  running: "status.running",
-  paused: "status.paused",
-  stopping: "status.stopping",
-  done: "status.done",
-  failed: "status.failed",
-  canceled: "status.canceled",
-};
-
 /** Libellés des phases de progression (`jobs.progress.phase`, W6 fine). */
 const PHASE_KEYS: Record<string, string> = {
   parsing: "work.phase.parsing",
@@ -105,21 +123,6 @@ const PHASE_STAGE_LABELS: Record<string, string> = {
   export: "stage.export",
 };
 
-function statusClass(status: string): string {
-  if (status === "done") return "bg-emerald-100 dark:bg-emerald-900 text-emerald-800 dark:text-emerald-300";
-  if (status === "running") return "bg-blue-100 dark:bg-blue-900 text-blue-800 dark:text-blue-300";
-  if (status === "paused") return "bg-amber-100 dark:bg-amber-900 text-amber-800 dark:text-amber-300";
-  if (status === "stopping") return "bg-amber-100 dark:bg-amber-900 text-amber-800 dark:text-amber-300";
-  if (status === "failed") return "bg-red-100 dark:bg-red-900 text-red-800 dark:text-red-300";
-  return "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300";
-}
-
-const BTN =
-  "rounded border border-slate-300 dark:border-slate-700 px-2 py-1 text-xs hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40";
-const BTN_PRIMARY = "rounded bg-slate-900 dark:bg-slate-100 px-2 py-1 text-xs text-white dark:text-slate-900 hover:bg-slate-700 dark:hover:bg-white";
-const BTN_DANGER = "rounded border border-red-300 dark:border-red-800 px-2 py-1 text-xs text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950";
-const INPUT = "rounded border border-slate-300 dark:border-slate-700 px-2 py-1 text-xs";
-
 function parseChapters(raw: string): number[] | undefined {
   const values = raw
     .split(",")
@@ -135,8 +138,8 @@ function fetchConflicts(workId: string, stage: string): Promise<JobConflict[]> {
   return api<JobConflict[]>(`/works/${workId}/jobs/conflicts?stage=${encodeURIComponent(stage)}`);
 }
 
-/** Barre de progression d'un job (W6) : `{phase, current, total, message}`. */
-function JobProgressBar({ progress }: { progress: JobProgress }) {
+/** Progression d'un job (W6) : `{phase, current, total, message}`. */
+function JobProgressBlock({ progress }: { progress: JobProgress }) {
   const { t, label } = useI18n();
   const { phase, current, total, message } = progress;
   const ratio =
@@ -152,23 +155,38 @@ function JobProgressBar({ progress }: { progress: JobProgress }) {
         : phase
     : "";
   return (
-    <div className="flex min-w-44 flex-col gap-1">
-      {ratio !== null && (
-        <div className="h-2 w-44 rounded bg-slate-100 dark:bg-slate-800">
-          <div
-            className="h-2 rounded bg-blue-500 transition-all"
-            style={{ width: `${Math.round(ratio * 100)}%` }}
-          />
-        </div>
-      )}
-      <span className="text-xs text-slate-500 dark:text-slate-400">
+    <div className="space-y-1.5">
+      <Progress value={ratio} />
+      <p className="text-xs text-ink-mute">
         {phase ? `${phaseText} ` : ""}
         {typeof current === "number" && typeof total === "number" ? `${current}/${total}` : ""}
         {message ? ` · ${message}` : ""}
-      </span>
+      </p>
     </div>
   );
 }
+
+/** Résultat d'un job sous forme de puces « clé : valeur ». */
+function JobResultChips({ result }: { result: Record<string, unknown> }) {
+  const entries = Object.entries(result)
+    .filter(([k, v]) => k !== "work_id" && (typeof v !== "object" || v === null))
+    .slice(0, 4);
+  if (entries.length === 0) {
+    return null;
+  }
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {entries.map(([k, v]) => (
+        <Chip key={k} title={`${k}: ${String(v)}`}>
+          <span className="text-ink-mute">{k}</span>
+          <span className="font-semibold">{String(v)}</span>
+        </Chip>
+      ))}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------- page
 
 export function WorkPage() {
   const { workId = "" } = useParams();
@@ -179,8 +197,8 @@ export function WorkPage() {
   const { t, label, locale } = useI18n();
   const { simple } = useSimpleMode();
   const confirm = useConfirm();
+  const statusLabel = useStatusLabel();
   const [error, setError] = useState<string | null>(null);
-  const [showOptions, setShowOptions] = useState(false);
   const [temporal, setTemporal] = useState(false);
   const [prepassConcurrency, setPrepassConcurrency] = useState("");
   const [prepassChapters, setPrepassChapters] = useState("");
@@ -189,15 +207,14 @@ export function WorkPage() {
   const [glossary, setGlossary] = useState(true);
   const [outputDir, setOutputDir] = useState("");
   const [inheritResult, setInheritResult] = useState<InheritanceRefresh | null>(null);
-  useWorkEvents(workId);
 
   const work = useQuery({
-    queryKey: ["work", workId],
+    queryKey: workQueryKey(workId),
     queryFn: () => api<WorkDetail>(`/works/${workId}`),
   });
 
   const invalidate = () => {
-    void queryClient.invalidateQueries({ queryKey: ["work", workId] });
+    void queryClient.invalidateQueries({ queryKey: workQueryKey(workId) });
     void queryClient.invalidateQueries({ queryKey: ["works"] });
   };
 
@@ -291,15 +308,19 @@ export function WorkPage() {
   });
 
   if (work.isLoading) {
-    return <p className="text-slate-500 dark:text-slate-400">{t("work.loading")}</p>;
+    return <p className="text-sm text-ink-mute">{t("work.loading")}</p>;
   }
   if (work.isError || !work.data) {
-    return (
-      <ErrorNote hint={t("work.not_found.hint")}>{t("work.not_found")}</ErrorNote>
-    );
+    return <ErrorNote hint={t("work.not_found.hint")}>{t("work.not_found")}</ErrorNote>;
   }
 
   const detail = work.data;
+  const jobsByStage = new Map<string, Job[]>();
+  for (const job of detail.jobs) {
+    const list = jobsByStage.get(job.stage) ?? [];
+    list.push(job);
+    jobsByStage.set(job.stage, list);
+  }
   const latestByStage = new Map(detail.jobs.map((j) => [j.stage, j]));
   const archived = detail.archived_at !== null;
 
@@ -372,6 +393,9 @@ export function WorkPage() {
   }
 
   function stageLabelOf(stageKey: string): string {
+    if (stageKey === "pipeline") {
+      return label("stage.pipeline");
+    }
     const found = STAGES.find((s) => s.key === stageKey);
     return found ? label(found.labelKey) : stageKey;
   }
@@ -488,8 +512,8 @@ export function WorkPage() {
           : t("work.confirm.launch_title", {
               stage: label(stage?.labelKey ?? "stage.ingest"),
             }),
-        message: stage ? t(stage.whatKey) : undefined,
-        topic: stage?.topic,
+        message: stage ? t(stage.whatKey) : t("work.pipeline.what"),
+        topic: stage?.topic ?? "pipeline",
         consequences,
         confirmLabel: takeover ? t("work.confirm.stop_launch") : t("work.confirm.launch"),
         danger: takeover,
@@ -584,407 +608,572 @@ export function WorkPage() {
     }
   }
 
-  return (
-    <section>
-      <div className="mb-1 flex flex-wrap items-center gap-3">
-        <h1 className="text-2xl font-semibold">{detail.title}</h1>
-        {archived && (
-          <span className="rounded bg-slate-200 px-2 py-1 text-xs text-slate-600 dark:bg-slate-700 dark:text-slate-300">{t("work.archived")}</span>
+  /** Options avancées d'une étape (uniquement dans le dépliant de l'étape). */
+  function stageOptions(stageKey: string) {
+    if (!canEdit) {
+      return null;
+    }
+    if (stageKey === "prepass") {
+      return (
+        <div className="space-y-3">
+          <Field
+            label={t("work.opt.concurrency")}
+            hint={t("work.opt.concurrency_hint")}
+            aside={<HelpTip topic="term.concurrency" />}
+          >
+            <TextInput
+              className="w-24"
+              value={prepassConcurrency}
+              onChange={(e) => setPrepassConcurrency(e.target.value)}
+              placeholder={t("work.opt.default_placeholder")}
+            />
+          </Field>
+          <Field
+            label={t("work.opt.prepass_chapters")}
+            hint={t("work.opt.chapters_hint")}
+            aside={<HelpTip topic="stage.prepass" />}
+          >
+            <TextInput
+              className="w-40"
+              value={prepassChapters}
+              onChange={(e) => setPrepassChapters(e.target.value)}
+              placeholder={t("work.opt.chapters_placeholder")}
+            />
+          </Field>
+        </div>
+      );
+    }
+    if (stageKey === "translate") {
+      return (
+        <div className="space-y-3">
+          <Checkbox
+            checked={temporal}
+            onChange={(e) => setTemporal(e.target.checked)}
+            label={
+              <span>
+                <Term topic="term.temporal">{t("work.opt.temporal_durable")}</Term>{" "}
+                {t("work.opt.temporal_note")}
+                <HelpTip topic="term.temporal" />
+              </span>
+            }
+          />
+          <Checkbox
+            checked={translateForce}
+            onChange={(e) => setTranslateForce(e.target.checked)}
+            label={
+              <span>
+                {t("work.opt.force")}
+                <HelpTip topic="term.attempt" />
+              </span>
+            }
+          />
+          <Field
+            label={t("work.opt.translate_chapters")}
+            hint={t("work.opt.only_chapters_hint")}
+            aside={<HelpTip topic="stage.translate" />}
+          >
+            <TextInput
+              className="w-40"
+              value={onlyChapters}
+              onChange={(e) => setOnlyChapters(e.target.value)}
+              placeholder={t("work.opt.only_chapters_placeholder")}
+            />
+          </Field>
+        </div>
+      );
+    }
+    if (stageKey === "export") {
+      return (
+        <div className="space-y-3">
+          <Checkbox
+            checked={glossary}
+            onChange={(e) => setGlossary(e.target.checked)}
+            label={
+              <span>
+                {t("work.opt.glossary")}
+                <HelpTip topic="export.glossary" />
+              </span>
+            }
+          />
+          <Field
+            label={t("work.opt.output_dir")}
+            hint={t("work.opt.output_dir_hint")}
+            aside={<HelpTip topic="export.outputDir" />}
+          >
+            <TextInput
+              className="w-48"
+              value={outputDir}
+              onChange={(e) => setOutputDir(e.target.value)}
+              placeholder="export"
+            />
+          </Field>
+        </div>
+      );
+    }
+    return null;
+  }
+
+  /** Commandes contextuelles d'une carte d'étape (selon l'état du job). */
+  function stageActions(stageKey: string, job: Job | undefined, status: string) {
+    if (!canEdit) {
+      return null;
+    }
+    return (
+      <>
+        {(status === "none" || status === "failed" || status === "canceled") && (
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={() => void launch(stageKey)}
+            disabled={archived && stageKey !== "bench"}
+          >
+            {stageKey === "bench" ? t("work.btn.open") : label("btn.launch")}
+            <HelpTip topic={stageKey === "bench" ? "stage.bench" : "job"} />
+          </Button>
         )}
-        <Link
-          className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
-          to={`/works/${workId}/bible`}
-        >
-          {t("work.link.vocabulary")}
-          <HelpTip topic="bible" />
-        </Link>
-        <Link
-          className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
-          to={`/works/${workId}/review`}
-        >
-          {t("work.link.review")}
-          <HelpTip topic="review" />
-        </Link>
-        <Link
-          className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
-          to={`/works/${workId}/audit`}
-        >
-          {t("work.link.audit")}
-          <HelpTip topic="audit" />
-        </Link>
-        <Link
-          className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
-          to={`/works/${workId}/eval`}
-        >
-          {t("work.link.eval")}
-          <HelpTip topic="stage.bench" />
-        </Link>
-        <Link
-          className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
-          to={`/works/${workId}/provenance`}
-        >
-          {t("work.link.provenance")}
-          <HelpTip topic="prov.runs" />
-        </Link>
-        <Link
-          className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
-          to={`/works/${workId}/export`}
-        >
-          {t("work.link.export")}
-          <HelpTip topic="stage.export" />
-        </Link>
-        <span className="ml-auto">
-          <BudgetBadge />
-        </span>
-      </div>
-      <p className="mb-4 text-sm text-slate-500 dark:text-slate-400">
-        {detail.id} · {detail.source_language} → {detail.target_language} ·{" "}
-        {t("work.summary.chapters", { count: detail.chapter_count })} ·{" "}
-        {t("work.summary.glossary", {
-          version: detail.bible_version ? `v${detail.bible_version}` : "—",
-        })}{" "}
-        · {detail.cost_usd.toFixed(4)} $
-      </p>
+        {status === "done" && job && (
+          <Button size="sm" onClick={() => void relaunch(job)} disabled={archived}>
+            {label("btn.rerun")}…
+            <HelpTip topic="job.rerun" />
+          </Button>
+        )}
+        {status === "running" && job && (
+          <>
+            <Button
+              size="sm"
+              title={t("work.tip.pause")}
+              onClick={() => act.mutate({ jobId: job.id, action: "pause" })}
+            >
+              {label("btn.pause")}
+              <HelpTip topic="job.pause" />
+            </Button>
+            <Button
+              size="sm"
+              title={t("work.tip.stop")}
+              onClick={() => act.mutate({ jobId: job.id, action: "stop" })}
+            >
+              {label("btn.stop")}
+              <HelpTip topic="job.stop" />
+            </Button>
+          </>
+        )}
+        {status === "paused" && job && (
+          <>
+            <Button size="sm" onClick={() => act.mutate({ jobId: job.id, action: "resume" })}>
+              {label("btn.resume")}
+              <HelpTip topic="job.resume" />
+            </Button>
+            <Button
+              size="sm"
+              title={t("work.tip.stop")}
+              onClick={() => act.mutate({ jobId: job.id, action: "stop" })}
+            >
+              {label("btn.stop")}
+              <HelpTip topic="job.stop" />
+            </Button>
+          </>
+        )}
+        {status === "stopping" && job && (
+          <Button
+            variant="quiet"
+            size="sm"
+            title={t("work.tip.force_stop")}
+            onClick={() => void forceStop(job)}
+          >
+            {label("btn.force_stop")}
+            <HelpTip topic="job.stop" />
+          </Button>
+        )}
+      </>
+    );
+  }
+
+  const pipelineJob = latestByStage.get("pipeline");
+  const pipelineStatus = pipelineJob?.status ?? "none";
+
+  return (
+    <WorkLayout>
       {detail.relations.length > 0 && (
-        <div className="mb-4 rounded bg-white p-4 shadow dark:bg-slate-900">
-          <h2 className="mb-1 font-semibold">
-            {t("work.series.title")}
-            <HelpTip topic="import.series" />
-          </h2>
-          <ul className="mb-2 text-sm text-slate-600 dark:text-slate-300">
+        <Panel
+          className="mb-4"
+          title={
+            <span className="flex items-center gap-1">
+              {t("work.series.title")}
+              <HelpTip topic="import.series" />
+            </span>
+          }
+          actions={
+            canEdit && (
+              <Button
+                size="sm"
+                disabled={refreshInheritance.isPending}
+                onClick={() => refreshInheritance.mutate()}
+              >
+                {t("work.series.refresh")}
+              </Button>
+            )
+          }
+        >
+          <ul className="space-y-1 text-sm text-ink-soft">
             {detail.relations.map((rel) => (
               <li key={`${rel.kind}:${rel.related_work_id}`}>
                 {t(`work.series.kind.${rel.kind}`)}{" "}
-                <Link className="underline" to={`/works/${rel.related_work_id}`}>
+                <Link className="font-medium text-accent hover:underline" to={`/works/${rel.related_work_id}`}>
                   {rel.related_title || rel.related_work_id}
                 </Link>
               </li>
             ))}
           </ul>
-          {canEdit && (
-            <button
-              className={BTN}
-              disabled={refreshInheritance.isPending}
-              onClick={() => refreshInheritance.mutate()}
-            >
-              {t("work.series.refresh")}
-            </button>
-          )}
           {inheritResult && (
-            <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+            <p className="mt-2 text-xs text-ink-mute">
               {t("work.series.refreshed", {
                 copies: inheritResult.copied,
                 stale: inheritResult.stale_chapters.length,
               })}
             </p>
           )}
-        </div>
+        </Panel>
       )}
+
       {error && (
-        <ErrorNote className="mb-3" hint={t("work.error.hint")}>
+        <ErrorNote className="mb-4" hint={t("work.error.hint")}>
           {error}
         </ErrorNote>
       )}
 
-      <HelpNote topic="pipeline" className="mb-4">
-        <p>{t("work.pipeline_help")}</p>
-      </HelpNote>
-
-      <div className="mb-6 rounded bg-white p-4 shadow dark:bg-slate-900">
-        <div className="mb-3 flex flex-wrap items-center gap-3">
-          <h2 className="font-semibold">{label("hud.steps")}</h2>
-          {canEdit && (
-            <>
-              <button
-                className="ml-auto text-xs text-blue-700 hover:underline dark:text-blue-400"
-                onClick={() => setShowOptions(!showOptions)}
-              >
-                {showOptions ? t("work.options.hide") : `${label("hud.options")}…`}
-                <HelpTip topic="options.advanced" />
-              </button>
-              {archived ? (
-                <>
-                  <span className="text-xs text-slate-500 dark:text-slate-400">{t("work.archived_hint")}</span>
-                  <button className={BTN_DANGER} onClick={() => void purgeWork()} disabled={purge.isPending}>
-                    {purge.isPending ? t("work.btn.purge_pending") : t("work.btn.purge")}
-                  </button>
-                </>
-              ) : (
-                <button className={BTN_DANGER} onClick={() => void archiveWork()}>
-                  {t("work.btn.archive")}
-                </button>
-              )}
-            </>
-          )}
-        </div>
-
-        {canEdit && showOptions && (
-          <div className="mb-4 grid gap-4 rounded border border-slate-200 p-3 text-xs dark:border-slate-800">
-            <div className="space-y-2">
-              <div className="font-semibold text-slate-600 dark:text-slate-300">
-                {label("stage.prepass")}
-                <HelpTip topic="stage.prepass" />
+      {/* Enchaînement complet : le « grand bouton », distinct des étapes */}
+      <Panel
+        className="mb-5 border-accent/35"
+        bodyClassName="bg-accent-soft/50 rounded-card"
+      >
+        <div className="flex flex-wrap items-start gap-4">
+          <div className="min-w-0 flex-1">
+            <h2 className="flex items-center gap-1.5 text-sm font-semibold text-ink">
+              {label("stage.pipeline")}
+              <HelpTip topic="pipeline" />
+            </h2>
+            <p className="mt-1 max-w-2xl text-sm leading-relaxed text-ink-soft">
+              {t("work.pipeline_help")}
+            </p>
+            {(pipelineStatus === "running" || pipelineStatus === "paused") && pipelineJob?.progress && (
+              <div className="mt-3 max-w-md">
+                <JobProgressBlock progress={pipelineJob.progress} />
               </div>
-              <label className="block">
-                {t("work.opt.concurrency")}
-                <HelpTip topic="term.concurrency" />
-                <input
-                  className={`${INPUT} ml-2 w-16`}
-                  value={prepassConcurrency}
-                  onChange={(e) => setPrepassConcurrency(e.target.value)}
-                  placeholder={t("work.opt.default_placeholder")}
-                />
-                <span className="mt-1 block text-slate-500 dark:text-slate-400">
-                  {t("work.opt.concurrency_hint")}
-                </span>
-              </label>
-              <label className="block">
-                {t("work.opt.prepass_chapters")}
-                <HelpTip topic="stage.prepass" />
-                <input
-                  className={`${INPUT} ml-2 w-32`}
-                  value={prepassChapters}
-                  onChange={(e) => setPrepassChapters(e.target.value)}
-                  placeholder={t("work.opt.chapters_placeholder")}
-                />
-                <span className="mt-1 block text-slate-500 dark:text-slate-400">
-                  {t("work.opt.chapters_hint")}
-                </span>
-              </label>
-            </div>
-            <div className="space-y-2">
-              <div className="font-semibold text-slate-600 dark:text-slate-300">
-                {label("stage.translate")}
-                <HelpTip topic="stage.translate" />
-              </div>
-              <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={temporal}
-                  onChange={(e) => setTemporal(e.target.checked)}
-                />
-                <Term topic="term.temporal">{t("work.opt.temporal_durable")}</Term>{" "}
-                {t("work.opt.temporal_note")}
-                <HelpTip topic="term.temporal" />
-              </label>
-              <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={translateForce}
-                  onChange={(e) => setTranslateForce(e.target.checked)}
-                />
-                {t("work.opt.force")}
-                <HelpTip topic="term.attempt" />
-              </label>
-              <label className="block">
-                {t("work.opt.translate_chapters")}
-                <HelpTip topic="stage.translate" />
-                <input
-                  className={`${INPUT} ml-2 w-32`}
-                  value={onlyChapters}
-                  onChange={(e) => setOnlyChapters(e.target.value)}
-                  placeholder={t("work.opt.only_chapters_placeholder")}
-                />
-                <span className="mt-1 block text-slate-500 dark:text-slate-400">
-                  {t("work.opt.only_chapters_hint")}
-                </span>
-              </label>
-            </div>
-            <div className="space-y-2">
-              <div className="font-semibold text-slate-600 dark:text-slate-300">
-                {label("stage.export")}
-                <HelpTip topic="stage.export" />
-              </div>
-              <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={glossary}
-                  onChange={(e) => setGlossary(e.target.checked)}
-                />
-                {t("work.opt.glossary")}
-                <HelpTip topic="export.glossary" />
-              </label>
-              <label className="block">
-                {t("work.opt.output_dir")}
-                <HelpTip topic="export.outputDir" />
-                <input
-                  className={`${INPUT} ml-2 w-32`}
-                  value={outputDir}
-                  onChange={(e) => setOutputDir(e.target.value)}
-                  placeholder="export"
-                />
-                <span className="mt-1 block text-slate-500 dark:text-slate-400">
-                  {t("work.opt.output_dir_hint")}
-                </span>
-              </label>
-            </div>
+            )}
+            {pipelineJob?.error && (
+              <p className="mt-2 text-xs text-danger">{pipelineJob.error}</p>
+            )}
           </div>
-        )}
+          <div className="flex flex-col items-end gap-2">
+            {pipelineJob && (
+              <span className="flex items-center gap-2">
+                <span className="text-xs text-ink-mute">#{pipelineJob.id}</span>
+                <Chip tone={statusTone(pipelineStatus)}>
+                  {statusLabel(pipelineStatus)}
+                </Chip>
+              </span>
+            )}
+            {canEdit &&
+              (pipelineStatus === "running" || pipelineStatus === "paused" ? (
+                <div className="flex gap-2">
+                  {pipelineStatus === "paused" ? (
+                    <Button
+                      size="sm"
+                      onClick={() =>
+                        pipelineJob && act.mutate({ jobId: pipelineJob.id, action: "resume" })
+                      }
+                    >
+                      {label("btn.resume")}
+                    </Button>
+                  ) : (
+                    <Button
+                      size="sm"
+                      onClick={() =>
+                        pipelineJob && act.mutate({ jobId: pipelineJob.id, action: "pause" })
+                      }
+                    >
+                      {label("btn.pause")}
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    onClick={() =>
+                      pipelineJob && act.mutate({ jobId: pipelineJob.id, action: "stop" })
+                    }
+                  >
+                    {label("btn.stop")}
+                  </Button>
+                </div>
+              ) : pipelineStatus === "stopping" && pipelineJob ? (
+                <Button variant="quiet" size="sm" onClick={() => void forceStop(pipelineJob)}>
+                  {label("btn.force_stop")}
+                </Button>
+              ) : (
+                <Button
+                  variant="primary"
+                  size="lg"
+                  onClick={() => void launch("pipeline")}
+                  disabled={archived}
+                >
+                  {t("work.btn.pipeline")}
+                  <HelpTip topic="job" />
+                </Button>
+              ))}
+          </div>
+        </div>
+      </Panel>
 
-        <ol className="space-y-3">
-          {STAGES.map(({ key, labelKey, topic, whatKey }) => {
-            const job = latestByStage.get(key);
-            const status = job?.status ?? "none";
-            return (
-              <li key={key} className="flex flex-wrap items-start gap-3 border-b border-slate-100 pb-3 dark:border-slate-800">
-                <span className="w-44">
-                  <span className="font-medium">
+      {/* Rail des étapes : l'état de l'étape ET celui de son job, ensemble */}
+      <ol className="mb-5 space-y-3">
+        {STAGES.map(({ key, labelKey, topic, whatKey }, index) => {
+          const job = latestByStage.get(key);
+          const status = job?.status ?? "none";
+          const runs = jobsByStage.get(key) ?? [];
+          const previousRuns = runs.slice(0, -1).reverse();
+          const options = stageOptions(key);
+          return (
+            <li key={key} className="flex gap-3.5">
+              {/* Marqueur + connecteur */}
+              <div className="flex flex-col items-center">
+                <span
+                  className={cn(
+                    "flex size-8 shrink-0 items-center justify-center rounded-full border text-xs font-semibold",
+                    toneSurface(statusTone(status)),
+                  )}
+                >
+                  {status === "done" ? "✓" : index + 1}
+                </span>
+                {index < STAGES.length - 1 && (
+                  <span className="mt-1 w-px flex-1 bg-line" aria-hidden="true" />
+                )}
+              </div>
+
+              {/* Carte d'étape */}
+              <div className="min-w-0 flex-1 rounded-card border border-line bg-surface shadow-card">
+                <header className="flex flex-wrap items-center gap-2.5 px-4 py-3">
+                  <h3 className="flex items-center gap-1.5 text-sm font-semibold text-ink">
                     {label(labelKey)}
                     <HelpTip topic={topic} />
-                  </span>
-                  {simple && (
-                    <span className="mt-0.5 block text-xs text-slate-500 dark:text-slate-400">
-                      {t(whatKey)}
+                  </h3>
+                  <Chip tone={statusTone(status)}>
+                    {statusLabel(status)}
+                  </Chip>
+                  {job && (
+                    <span className="text-xs text-ink-mute">
+                      <span className="ui-mono">#{job.id}</span>
+                      {job.started_at && (
+                        <> · {t("work.history.start")} {new Date(job.started_at).toLocaleString(locale)}</>
+                      )}
+                      {job.triggered_by && <> · {t("work.history.by")} {job.triggered_by}</>}
                     </span>
                   )}
-                </span>
-                <span className={`rounded px-2 py-0.5 text-xs ${statusClass(status)}`}>
-                  {STATUS_KEY[status] ? label(STATUS_KEY[status]) : status}
-                </span>
-                {job?.progress && (status === "running" || status === "paused") && (
-                  <JobProgressBar progress={job.progress} />
-                )}
-                {job?.error && <span className="text-xs text-red-700 dark:text-red-400">{job.error}</span>}
-                {job?.result && (
-                  <span className="text-xs text-slate-500 dark:text-slate-400">
-                    {Object.entries(job.result)
-                      .filter(([k, v]) => k !== "work_id" && (typeof v !== "object" || v === null))
-                      .slice(0, 4)
-                      .map(([k, v]) => `${k}: ${String(v)}`)
-                      .join(" · ")}
-                  </span>
-                )}
-                {canEdit && (
-                  <span className="ml-auto flex flex-wrap gap-2">
-                    {(status === "none" || status === "failed" || status === "canceled") && (
-                      <button className={BTN_PRIMARY} onClick={() => void launch(key)} disabled={archived && key !== "bench"}>
-                        {key === "pipeline"
-                          ? t("work.btn.pipeline")
-                          : key === "bench"
-                            ? t("work.btn.open")
-                            : label("btn.launch")}
-                        <HelpTip topic={key === "bench" ? "stage.bench" : "job"} />
-                      </button>
-                    )}
-                    {status === "done" && job && (
-                      <button className={BTN} onClick={() => void relaunch(job)} disabled={archived}>
-                        {label("btn.rerun")}…
-                        <HelpTip topic="job.rerun" />
-                      </button>
-                    )}
-                    {status === "running" && job && (
-                      <>
-                        <button
-                          className={BTN}
-                          title={t("work.tip.pause")}
-                          onClick={() => act.mutate({ jobId: job.id, action: "pause" })}
-                        >
-                          {label("btn.pause")}
-                          <HelpTip topic="job.pause" />
-                        </button>
-                        <button
-                          className={BTN}
-                          title={t("work.tip.stop")}
-                          onClick={() => act.mutate({ jobId: job.id, action: "stop" })}
-                        >
-                          {label("btn.stop")}
-                          <HelpTip topic="job.stop" />
-                        </button>
-                      </>
-                    )}
-                    {status === "paused" && job && (
-                      <>
-                        <button className={BTN} onClick={() => act.mutate({ jobId: job.id, action: "resume" })}>
-                          {label("btn.resume")}
-                          <HelpTip topic="job.resume" />
-                        </button>
-                        <button
-                          className={BTN}
-                          title={t("work.tip.stop")}
-                          onClick={() => act.mutate({ jobId: job.id, action: "stop" })}
-                        >
-                          {label("btn.stop")}
-                          <HelpTip topic="job.stop" />
-                        </button>
-                      </>
-                    )}
-                    {status === "stopping" && job && (
-                      <button
-                        className={BTN_DANGER}
-                        title={t("work.tip.force_stop")}
-                        onClick={() => void forceStop(job)}
-                      >
-                        {label("btn.force_stop")}
-                        <HelpTip topic="job.stop" />
-                      </button>
-                    )}
-                  </span>
-                )}
-              </li>
-            );
-          })}
-        </ol>
-      </div>
+                  <div className="ml-auto flex flex-wrap items-center gap-2">
+                    {stageActions(key, job, status)}
+                  </div>
+                </header>
 
-      <div className="rounded bg-white p-4 shadow dark:bg-slate-900">
-        <h2 className="mb-3 font-semibold">
-          {label("hud.history")}
-          <HelpTip topic="job" />
-        </h2>
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 text-left text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                <th className="p-2">#</th>
-                <th className="p-2">{t("work.history.stage")}</th>
-                <th className="p-2">{label("col.status")}</th>
-                <th className="p-2">{t("work.history.by")}</th>
-                <th className="p-2">{t("work.history.start")}</th>
-                <th className="p-2">{t("work.history.end")}</th>
-                <th className="p-2">{t("work.history.result")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {[...detail.jobs].reverse().map((job) => (
-                <tr key={job.id} className="border-b border-slate-100 dark:border-slate-800">
-                  <td className="p-2">{job.id}</td>
-                  <td className="p-2">{job.stage}</td>
-                  <td className="p-2">
-                    <span className={`rounded px-2 py-0.5 text-xs ${statusClass(job.status)}`}>
-                      {STATUS_KEY[job.status] ? label(STATUS_KEY[job.status]) : job.status}
-                    </span>
-                  </td>
-                  <td className="p-2">{job.triggered_by ?? "—"}</td>
-                  <td className="p-2 text-xs text-slate-500 dark:text-slate-400">
-                    {job.started_at ? new Date(job.started_at).toLocaleString(locale) : "—"}
-                  </td>
-                  <td className="p-2 text-xs text-slate-500 dark:text-slate-400">
-                    {job.finished_at ? new Date(job.finished_at).toLocaleString(locale) : "—"}
-                  </td>
-                  <td className="p-2 text-xs text-slate-500 dark:text-slate-400">
-                    {job.status === "running" || job.status === "paused" ? (
-                      job.progress ? (
-                        <JobProgressBar progress={job.progress} />
-                      ) : (
-                        "…"
-                      )
+                <div className="space-y-3 px-4 pb-3.5">
+                  {simple && <p className="text-xs text-ink-mute">{t(whatKey)}</p>}
+
+                  {(status === "running" || status === "paused") && job?.progress && (
+                    <JobProgressBlock progress={job.progress} />
+                  )}
+
+                  {job?.error && <p className="text-xs text-danger">{job.error}</p>}
+
+                  {job?.result && <JobResultChips result={job.result} />}
+
+                  {(options !== null || previousRuns.length > 0 || job?.result) && (
+                    <Disclosure
+                      summary={
+                        options !== null
+                          ? t("work.details.options_and_history")
+                          : t("work.details.history")
+                      }
+                    >
+                      <div className="space-y-4">
+                        {options !== null && (
+                          <div>
+                            <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-ink-soft">
+                              {label("hud.options")}
+                              <HelpTip topic="options.advanced" />
+                            </div>
+                            {options}
+                          </div>
+                        )}
+
+                        {previousRuns.length > 0 && (
+                          <div>
+                            <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-ink-soft">
+                              {label("hud.history")}
+                              <HelpTip topic="job" />
+                            </div>
+                            <Table>
+                              <thead>
+                                <tr>
+                                  <TH>#</TH>
+                                  <TH>{label("col.status")}</TH>
+                                  <TH>{t("work.history.by")}</TH>
+                                  <TH>{t("work.history.start")}</TH>
+                                  <TH>{t("work.history.end")}</TH>
+                                  <TH>{t("work.history.result")}</TH>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {previousRuns.map((run) => (
+                                  <TR key={run.id}>
+                                    <TD className="ui-mono">{run.id}</TD>
+                                    <TD>
+                                      <Chip>{statusLabel(run.status)}</Chip>
+                                    </TD>
+                                    <TD className="text-xs text-ink-mute">{run.triggered_by ?? "—"}</TD>
+                                    <TD className="text-xs text-ink-mute">
+                                      {run.started_at
+                                        ? new Date(run.started_at).toLocaleString(locale)
+                                        : "—"}
+                                    </TD>
+                                    <TD className="text-xs text-ink-mute">
+                                      {run.finished_at
+                                        ? new Date(run.finished_at).toLocaleString(locale)
+                                        : "—"}
+                                    </TD>
+                                    <TD className="text-xs text-ink-mute">
+                                      {run.error ??
+                                        (run.result
+                                          ? Object.entries(run.result)
+                                              .filter(
+                                                ([k, v]) => k !== "work_id" && (typeof v !== "object" || v === null),
+                                              )
+                                              .slice(0, 4)
+                                              .map(([k, v]) => `${k}: ${String(v)}`)
+                                              .join(" · ")
+                                          : "—")}
+                                    </TD>
+                                  </TR>
+                                ))}
+                              </tbody>
+                            </Table>
+                          </div>
+                        )}
+                      </div>
+                    </Disclosure>
+                  )}
+                </div>
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+
+      {/* Synthèse des chapitres (état global de l'œuvre) */}
+      {Object.keys(detail.chapter_status).length > 0 && (
+        <Panel
+          className="mb-5"
+          title={label("col.chapters")}
+          actions={
+            (detail.chapter_status.flagged ?? 0) > 0 && (
+              <Link className={buttonClass("secondary", "sm")} to={`/works/${workId}/review`}>
+                {t("work.link.review")}
+                <HelpTip topic="review" />
+              </Link>
+            )
+          }
+        >
+          <StatGrid>
+            {Object.entries(detail.chapter_status).map(([status, count]) => {
+              const key = CHAPTER_STATUS_KEY[status];
+              return (
+                <Stat
+                  key={status}
+                  label={key ? label(key) : status}
+                  value={count}
+                  tone={chapterStatusTone(status)}
+                />
+              );
+            })}
+          </StatGrid>
+        </Panel>
+      )}
+
+      {/* Historique complet (toutes étapes confondues) */}
+      <Collapsible
+        className="mb-5"
+        summary={
+          <span className="flex items-center gap-1.5">
+            {label("hud.history")}
+            <HelpTip topic="job" />
+          </span>
+        }
+      >
+        <Table>
+          <thead>
+            <tr>
+              <TH>#</TH>
+              <TH>{t("work.history.stage")}</TH>
+              <TH>{label("col.status")}</TH>
+              <TH>{t("work.history.by")}</TH>
+              <TH>{t("work.history.start")}</TH>
+              <TH>{t("work.history.end")}</TH>
+              <TH>{t("work.history.result")}</TH>
+            </tr>
+          </thead>
+          <tbody>
+            {[...detail.jobs].reverse().map((job) => (
+              <TR key={job.id}>
+                <TD className="ui-mono">{job.id}</TD>
+                <TD>{stageLabelOf(job.stage)}</TD>
+                <TD>
+                  <Chip>{statusLabel(job.status)}</Chip>
+                </TD>
+                <TD className="text-xs text-ink-mute">{job.triggered_by ?? "—"}</TD>
+                <TD className="text-xs text-ink-mute">
+                  {job.started_at ? new Date(job.started_at).toLocaleString(locale) : "—"}
+                </TD>
+                <TD className="text-xs text-ink-mute">
+                  {job.finished_at ? new Date(job.finished_at).toLocaleString(locale) : "—"}
+                </TD>
+                <TD className="text-xs text-ink-mute">
+                  {job.status === "running" || job.status === "paused" ? (
+                    job.progress ? (
+                      <div className="min-w-44">
+                        <JobProgressBlock progress={job.progress} />
+                      </div>
                     ) : (
-                      (job.error ?? (job.result ? JSON.stringify(job.result) : "—"))
-                    )}
-                  </td>
-                </tr>
-              ))}
-              {detail.jobs.length === 0 && (
-                <tr>
-                  <td colSpan={7} className="p-4 text-center text-slate-500 dark:text-slate-400">
-                    {t("work.history.empty")}
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </section>
+                      "…"
+                    )
+                  ) : (
+                    (job.error ?? (job.result ? JSON.stringify(job.result) : "—"))
+                  )}
+                </TD>
+              </TR>
+            ))}
+            {detail.jobs.length === 0 && (
+              <TEmpty colSpan={7}>{t("work.history.empty")}</TEmpty>
+            )}
+          </tbody>
+        </Table>
+      </Collapsible>
+
+      {/* Cycle de vie de l'œuvre */}
+      {canEdit && (
+        <Panel
+          title={t("work.lifecycle.title")}
+          description={archived ? t("work.archived_hint") : undefined}
+          actions={
+            archived ? (
+              <Button variant="quiet" size="sm" onClick={() => void purgeWork()} disabled={purge.isPending}>
+                {purge.isPending ? t("work.btn.purge_pending") : t("work.btn.purge")}
+              </Button>
+            ) : (
+              <Button variant="quiet" size="sm" onClick={() => void archiveWork()}>
+                {t("work.btn.archive")}
+              </Button>
+            )
+          }
+        >
+          <p className="text-xs text-ink-mute">{t("work.lifecycle.help")}</p>
+        </Panel>
+      )}
+    </WorkLayout>
   );
 }

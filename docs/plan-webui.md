@@ -98,6 +98,11 @@ Adaptations minimales sans casser l'existant :
 - `term_decisions` / `style_guide` : édition humaine = nouvelle version, `auteur="human"` (le schéma le prévoit déjà) ;
 - `chapters.status` : valeurs effectives documentées (`ingested → prepassed → translating → translated → audited → exported`, plus `stale` via l'invalidation).
 
+> **Note (22/10)** : les maquettes d'écrans de cette section ont été supersédées
+> par la refonte UI/UX livrée — voir `docs/rapport-ui.md` (design system, shell à
+> rail latéral, vue pipeline unifiée). Les jalons W1–W8 restent la référence
+> fonctionnelle.
+
 ## 4. Écrans
 
 0. **Guide & aide** (`/guide`) — aide contextuelle : parcours « premiers pas », explication de

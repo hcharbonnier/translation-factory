@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-10-22T17:24:06.708Z",
+  "generated_at": "2026-10-22T21:06:06.070Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -685,11 +685,6 @@
       "context": "Explanatory note displayed above the table of translation projects on the dashboard.",
       "help": "app"
     },
-    "dashboard.col.next": {
-      "text": "Next",
-      "context": "Last column header of the dashboard table: what remains to be done for that work.",
-      "help": null
-    },
     "dashboard.archived": {
       "text": "archived",
       "context": "Badge shown next to the title of an archived work in the dashboard table.",
@@ -934,11 +929,6 @@
       "text": "done",
       "context": "Phase name shown in the progress bar of a job that reached its final step.",
       "help": "job.progress"
-    },
-    "work.options.hide": {
-      "text": "Hide the options",
-      "context": "Button label on the work page that hides the advanced options of the steps.",
-      "help": "options.advanced"
     },
     "work.btn.open": {
       "text": "Open…",
@@ -1635,19 +1625,9 @@
       "context": "Warning shown when the chosen reference work has a different target language from the one requested for the import.",
       "help": "import.series"
     },
-    "bible.title": {
-      "text": "Work vocabulary",
-      "context": "Heading of the vocabulary (glossary) page of a work, listing the names and terms fixed for the translation.",
-      "help": "bible"
-    },
     "bible.meta": {
       "text": "{work_id} · v{version} · {count} entities",
       "context": "Technical summary next to the heading of the vocabulary page: identifier, version and number of entities.",
-      "help": "bible"
-    },
-    "bible.back_to_work": {
-      "text": "← Work page",
-      "context": "Link next to the heading of the vocabulary page, going back to the page of the work.",
       "help": "bible"
     },
     "bible.intro": {
@@ -2235,11 +2215,6 @@
       "context": "Entry of the chapter selector on the review screen: chapter number, chapter status and number of paragraphs.",
       "help": "term.chapter"
     },
-    "review.back_to_work": {
-      "text": "← Work page",
-      "context": "Link next to the heading of the review screen, going back to the page of the work.",
-      "help": null
-    },
     "review.empty": {
       "text": "No paragraph in this chapter.",
       "context": "Message shown in the table of the review screen when the selected chapter contains no paragraph.",
@@ -2285,11 +2260,6 @@
       "context": "Hint shown under the manual correction form of a paragraph, explaining that saving creates a new version without losing the older ones.",
       "help": "review.edit"
     },
-    "review.edit.save_button": {
-      "text": "Save (version {version})",
-      "context": "Button that saves your manual correction of a paragraph, showing the number of the version it will create.",
-      "help": "review.edit"
-    },
     "review.edit.cancel_button": {
       "text": "Cancel",
       "context": "Button that closes the manual correction form without saving anything.",
@@ -2300,20 +2270,10 @@
       "context": "Generic error message displayed when a request on the review screen fails for an unknown reason.",
       "help": null
     },
-    "audit.title": {
-      "text": "Consistency audit",
-      "context": "Heading of the audit screen, where the whole work is read again to report inconsistencies.",
-      "help": "audit"
-    },
     "audit.intro": {
       "text": "The audit re-reads the whole work and reports inconsistencies. The best way to fix them is through the glossary of the work: the fix then applies everywhere, instead of paragraph by paragraph.",
       "context": "Explanatory note at the top of the audit screen, explaining what the audit reports and how to fix the inconsistencies it finds.",
       "help": "audit"
-    },
-    "audit.back_to_work": {
-      "text": "← Work page",
-      "context": "Link next to the heading of the audit screen, going back to the page of the work.",
-      "help": null
     },
     "audit.findings.title": {
       "text": "Findings",
@@ -2505,11 +2465,6 @@
       "context": "Generic error message displayed when a request on the audit screen fails for an unknown reason.",
       "help": null
     },
-    "eval.title": {
-      "text": "Evaluation",
-      "context": "Heading of the evaluation screen, where the benchmark sample and the judge calibration are run.",
-      "help": "eval.bench"
-    },
     "eval.subtitle": {
       "text": "Benchmark (stratified sample, contamination probes, extrapolation) and judge calibration on an annotated set (human/machine agreement, suggested threshold).",
       "context": "Subtitle under the heading of the evaluation screen, summarising what the screen offers: benchmark, contamination probes and judge calibration.",
@@ -2695,11 +2650,6 @@
       "context": "Value shown in the calibration results when the kappa agreement cannot be computed.",
       "help": "eval.kappa"
     },
-    "export.back_to_work": {
-      "text": "← Work page",
-      "context": "Link next to the heading of the export screen, going back to the page of the work.",
-      "help": null
-    },
     "export.error": {
       "text": "error",
       "context": "Fallback error message shown on the export screen when a failure has no clearer message from the API.",
@@ -2769,11 +2719,6 @@
       "text": "No export yet.",
       "context": "Empty-state text shown on the export screen when the work has never been exported.",
       "help": "stage.export"
-    },
-    "provenance.title": {
-      "text": "Provenance",
-      "context": "Heading of the provenance screen, which shows the run manifests and the detailed LLM call log.",
-      "help": "prov.runs"
     },
     "provenance.intro": {
       "text": "What was used to produce the translation: the models, the instructions, the vocabulary version and the code version. This lets you reproduce a result exactly, and check that a translation really comes from the model.",
@@ -3130,6 +3075,158 @@
       "context": "Validation error shown in the new-password dialog when the entered password is shorter than eight characters.",
       "help": "users.reset"
     },
+    "nav.section.library": {
+      "text": "Library",
+      "context": "Sidebar group header above the main navigation entries (works list and import)."
+    },
+    "nav.section.reference": {
+      "text": "Reference",
+      "context": "Sidebar group header above the help/guide entry."
+    },
+    "nav.section.operations": {
+      "text": "Operations",
+      "context": "Sidebar group header above the system and accounts entries."
+    },
+    "work.tab.nav_aria": {
+      "text": "Work sections",
+      "context": "Accessibility label of the tab bar that navigates between the pages of one work (pipeline, vocabulary, review...)."
+    },
+    "work.summary.active_jobs": {
+      "text": "{count} running tasks",
+      "context": "Badge shown in the work header when background tasks are running. Parameter: count of tasks."
+    },
+    "work.details.options_and_history": {
+      "text": "Options and previous runs",
+      "context": "Disclosure label on a pipeline stage card, opening the stage options and its past job runs."
+    },
+    "work.details.history": {
+      "text": "Previous runs",
+      "context": "Disclosure label on a pipeline stage card when the stage has no options, listing its past job runs."
+    },
+    "work.lifecycle.title": {
+      "text": "Work lifecycle",
+      "context": "Panel title at the bottom of the work page, grouping archive and delete actions."
+    },
+    "work.lifecycle.help": {
+      "text": "Archiving hides the work from the active list and stops its tasks. Once archived, the work can be deleted permanently (all its data is purged from the database).",
+      "context": "Explanation under the archive/delete buttons of the work page."
+    },
+    "dashboard.idle_jobs": {
+      "text": "no running task",
+      "context": "Shown on a work card of the dashboard when no task is currently running for that work."
+    },
+    "review.context.button": {
+      "text": "Context",
+      "context": "Button on a segment row of the review page: opens the panel showing the expressions of the passage and where they are used in the work."
+    },
+    "review.context.expressions": {
+      "text": "Expressions in this passage",
+      "context": "Title of the expression list inside the review context panel. Each expression is clickable to show its usage context."
+    },
+    "review.context.expressions_empty": {
+      "text": "No known expression in this passage.",
+      "context": "Shown in the review context panel when the passage contains no known entity/alias from the glossary."
+    },
+    "review.context.search_label": {
+      "text": "Expression",
+      "context": "Label of the free-text field used to look up any expression in the work."
+    },
+    "review.context.search_hint": {
+      "text": "Type any expression to see where it appears in the work.",
+      "context": "Placeholder of the free-text expression lookup field in the review context panel."
+    },
+    "review.context.search_button": {
+      "text": "Search usages",
+      "context": "Button submitting the free-text expression lookup in the review context panel."
+    },
+    "review.context.usages": {
+      "text": "{count} occurrences in the work",
+      "context": "Heading of the usage list in the review context panel. Parameter: number of occurrences found."
+    },
+    "review.context.here": {
+      "text": "current passage",
+      "context": "Badge marking the occurrence that is the segment currently being reviewed in the usage list."
+    },
+    "review.context.empty": {
+      "text": "No occurrence found.",
+      "context": "Shown in the review context panel when the expression appears nowhere else in the work."
+    },
+    "review.context.loading": {
+      "text": "Loading…",
+      "context": "Shown in the review context panel while expressions or usages are being fetched."
+    },
+    "review.context.error": {
+      "text": "Unable to load the usage context.",
+      "context": "Error message of the review context panel when the usage query fails."
+    },
+    "review.context.usage_ref": {
+      "text": "ch. {chapter} · #{index}",
+      "context": "Location of an occurrence in the usage list: chapter number and paragraph number. Parameters: chapter, index."
+    },
+    "review.context.more": {
+      "text": "Load more",
+      "context": "Button fetching the next page of occurrences in the usage list of the review context panel."
+    },
+    "review.edit.propose_button": {
+      "text": "Propose and get it evaluated",
+      "context": "Primary button of the manual edit form on the review page: saves the proposal as a draft and submits it to the judge before any final acceptance."
+    },
+    "review.status.draft": {
+      "text": "to validate",
+      "context": "Status chip of a translation that is a manual proposal evaluated by the judge but not yet accepted."
+    },
+    "review.draft.title": {
+      "text": "Manual proposal — evaluated by the judge",
+      "context": "Title of the evaluation block shown on a pending manual proposal in the review page."
+    },
+    "review.draft.pending": {
+      "text": "Not accepted yet: accept it to make it definitive, flag it, or edit it again.",
+      "context": "Explanation under the evaluation block of a pending manual proposal in the review page."
+    },
+    "review.draft.verdict": {
+      "text": "Judge verdict",
+      "context": "Label before the judge verdict of a manual proposal (worth keeping / worth watching / needs fixing)."
+    },
+    "review.draft.verdict.accepted": {
+      "text": "worth keeping",
+      "context": "Judge verdict of a manual proposal with no significant defect (routing decision accepted)."
+    },
+    "review.draft.verdict.flagged": {
+      "text": "worth watching",
+      "context": "Judge verdict of a manual proposal with minor concerns (routing decision flagged)."
+    },
+    "review.draft.verdict.repair": {
+      "text": "needs fixing",
+      "context": "Judge verdict of a manual proposal with an objective defect (routing decision repair)."
+    },
+    "review.draft.confidence": {
+      "text": "confidence {value}",
+      "context": "Judge confidence score of a manual proposal. Parameter: numeric value between 0 and 1."
+    },
+    "review.draft.issues": {
+      "text": "Defects noted",
+      "context": "Heading of the judge defect list on a manual proposal in the review page."
+    },
+    "review.draft.no_issues": {
+      "text": "No defect noted.",
+      "context": "Shown when the judge noted no defect on a manual proposal in the review page."
+    },
+    "review.draft.checks": {
+      "text": "Deterministic checks",
+      "context": "Heading of the deterministic QA checks summary on a manual proposal in the review page."
+    },
+    "review.draft.checks_ok": {
+      "text": "all checks pass",
+      "context": "Shown when every deterministic QA check passes on a manual proposal in the review page."
+    },
+    "review.draft.evaluating": {
+      "text": "Evaluation in progress… (deterministic checks + judge)",
+      "context": "Shown while the manual proposal is being judged outside the request, before any verdict lands on the draft."
+    },
+    "review.draft.reject_button": {
+      "text": "Discard proposal",
+      "context": "Button that discards the pending manual proposal and brings back the previous final translation."
+    },
     "error.validation.min_length": {
       "text": "at least {count} characters required",
       "context": "Validation error shown under a form field: the value is too short. {count} is the minimum number of characters.",
@@ -3407,35 +3504,10 @@
       "tech": "Download",
       "context": "Link that downloads a generated file."
     },
-    "col.work": {
-      "simple": "Book",
-      "tech": "Work",
-      "context": "Table column header: the name of the translation project."
-    },
-    "col.languages": {
-      "simple": "Languages",
-      "tech": "Languages",
-      "context": "Table column header: source language and target language."
-    },
     "col.chapters": {
       "simple": "Chapters",
       "tech": "Chapters",
       "context": "Table column header: number of chapters and their status."
-    },
-    "col.bible": {
-      "simple": "Vocabulary",
-      "tech": "Glossary",
-      "context": "Table column header: version of the glossary of the work."
-    },
-    "col.cost": {
-      "simple": "Spent",
-      "tech": "LLM cost",
-      "context": "Table column header: money already spent on model calls."
-    },
-    "col.jobs": {
-      "simple": "Running tasks",
-      "tech": "Active jobs",
-      "context": "Table column header: number of tasks currently running."
     },
     "col.status": {
       "simple": "State",
@@ -3466,11 +3538,6 @@
       "simple": "Spent",
       "tech": "budget",
       "context": "Label of the money-spent indicator shown in the header."
-    },
-    "hud.steps": {
-      "simple": "Steps",
-      "tech": "Steps",
-      "context": "Title of the list of pipeline stages on the work page."
     },
     "hud.history": {
       "simple": "Task history",
@@ -3511,6 +3578,11 @@
       "simple": "Title",
       "tech": "title",
       "context": "Type of glossary entity: a book, chapter or work title."
+    },
+    "work.tab.pipeline": {
+      "simple": "Steps",
+      "tech": "Pipeline",
+      "context": "Name of the first tab of a work page: the unified pipeline view (stage status, jobs and commands)."
     }
   },
   "help": {

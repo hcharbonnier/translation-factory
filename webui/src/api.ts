@@ -230,6 +230,38 @@ export interface ChapterInfo {
   status: string;
 }
 
+/** Expression (entité de la bible) détectée dans un segment source. */
+export interface ExpressionInfo {
+  entity_id: string | null;
+  canonical_form: string | null;
+  form: string;
+  occurrences: number;
+  target_form: string | null;
+  decision_version: number | null;
+  auteur: string | null;
+}
+
+/** Une occurrence d'une expression dans l'œuvre, avec sa traduction finale. */
+export interface ExpressionUsage {
+  segment_id: string;
+  chapter_index: number;
+  segment_index: number;
+  source_text: string;
+  translation_text: string | null;
+  translation_status: string | null;
+  flagged: boolean;
+}
+
+/** Contexte d'utilisation d'une expression dans l'œuvre. */
+export interface ExpressionUsages {
+  expression: string;
+  entity: ExpressionInfo | null;
+  total: number;
+  limit: number;
+  offset: number;
+  items: ExpressionUsage[];
+}
+
 export interface TranslationInfo {
   id: number;
   attempt: number;
@@ -259,6 +291,17 @@ export interface SegmentInfo {
   translation: TranslationInfo | null;
   history: TranslationInfo[];
   qa: QaResultInfo[];
+}
+
+/** État d'une proposition (brouillon) : évaluée ou en attente du juge. */
+export interface ProposalStatus {
+  segment_id: string;
+  evaluated: boolean;
+}
+
+/** Clef de requête partagée de la fiche œuvre (évite les doubles appels). */
+export function workQueryKey(workId: string) {
+  return ["work", workId] as const;
 }
 
 export interface AuditFinding {

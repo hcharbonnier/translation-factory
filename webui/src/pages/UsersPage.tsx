@@ -1,8 +1,23 @@
+/** Administration des comptes (admin) : création, rôles, sessions, suppression. */
+
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { api, type Role, type User } from "../api";
 import { HelpField, HelpNote, HelpTip, useConfirm, usePrompt } from "../help";
 import { useI18n } from "../i18n";
+import {
+  Button,
+  Chip,
+  PageHeader,
+  Panel,
+  Select,
+  Table,
+  TD,
+  TH,
+  TR,
+  TextInput,
+  Toolbar,
+} from "../ui";
 
 const ROLES: Role[] = ["admin", "editor", "reader"];
 
@@ -14,7 +29,7 @@ const ROLE_TOPIC: Record<Role, string> = {
 
 export function UsersPage() {
   const queryClient = useQueryClient();
-  const { t, label } = useI18n();
+  const { t, label, locale } = useI18n();
   const confirm = useConfirm();
   const prompt = usePrompt();
   const users = useQuery({ queryKey: ["users"], queryFn: () => api<User[]>("/users") });
@@ -43,7 +58,13 @@ export function UsersPage() {
   });
 
   const update = useMutation({
-    mutationFn: (input: { id: number; body: Partial<Pick<User, "role" | "is_active">> & { password?: string; must_change_password?: boolean } }) =>
+    mutationFn: (input: {
+      id: number;
+      body: Partial<Pick<User, "role" | "is_active">> & {
+        password?: string;
+        must_change_password?: boolean;
+      };
+    }) =>
       api<User>(`/users/${input.id}`, {
         method: "PATCH",
         body: JSON.stringify(input.body),
@@ -96,8 +117,7 @@ export function UsersPage() {
       placeholder: t("users.prompt.new_password_placeholder"),
       confirmLabel: t("users.prompt.new_password_button"),
       topic: "users.reset",
-      validate: (v) =>
-        v.length >= 8 ? null : t("users.prompt.password_too_short"),
+      validate: (v) => (v.length >= 8 ? null : t("users.prompt.password_too_short")),
     });
     if (value) {
       update.mutate({ id: user.id, body: { password: value, must_change_password: true } });
@@ -118,150 +138,149 @@ export function UsersPage() {
 
   return (
     <section>
-      <h1 className="mb-4 text-2xl font-semibold">{t("users.title")}</h1>
+      <PageHeader title={t("users.title")} />
 
-      <HelpNote topic="users.intro" className="mb-4">
+      <HelpNote topic="users.intro" className="mb-5">
         <p>{t("users.intro")}</p>
       </HelpNote>
 
-      <form onSubmit={submit} className="mb-6 flex flex-wrap items-end gap-3">
-        <HelpField
-          topic="users.intro"
-          label={t("users.field.username.label")}
-          hint={t("users.field.username.hint")}
-        >
-          <input
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            className="mt-1 block w-40 rounded border border-slate-300 px-2 py-1.5 dark:border-slate-700"
-            required
-            minLength={3}
-          />
-        </HelpField>
-        <HelpField
-          topic="users.reset"
-          label={t("users.field.password.label")}
-          hint={t("users.field.password.hint")}
-        >
-          <input
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className="mt-1 block w-40 rounded border border-slate-300 px-2 py-1.5 dark:border-slate-700"
-            required
-            minLength={8}
-          />
-        </HelpField>
-        <HelpField
-          topic="roles"
-          label={t("users.field.role.label")}
-          hint={t("users.field.role.hint")}
-        >
-          <select
-            value={role}
-            onChange={(e) => setRole(e.target.value as Role)}
-            className="mt-1 block w-44 rounded border border-slate-300 px-2 py-1.5 dark:border-slate-700"
+      <Panel className="mb-5" title={t("users.btn.create")}>
+        <form onSubmit={submit} className="flex flex-wrap items-end gap-3.5">
+          <HelpField
+            topic="users.intro"
+            label={t("users.field.username.label")}
+            hint={t("users.field.username.hint")}
           >
-            {ROLES.map((r) => (
-              <option key={r} value={r}>
-                {label(`role.${r}`)}
-              </option>
-            ))}
-          </select>
-        </HelpField>
-        <button
-          type="submit"
-          className="rounded bg-slate-900 px-4 py-2 text-sm text-white hover:bg-slate-700 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
-        >
-          {t("users.btn.create")}
-        </button>
-        {error && <span className="text-sm text-red-700 dark:text-red-400">{error}</span>}
-      </form>
+            <TextInput
+              className="mt-1 w-44"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              required
+              minLength={3}
+            />
+          </HelpField>
+          <HelpField
+            topic="users.reset"
+            label={t("users.field.password.label")}
+            hint={t("users.field.password.hint")}
+          >
+            <TextInput
+              type="password"
+              className="mt-1 w-44"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+              minLength={8}
+            />
+          </HelpField>
+          <HelpField
+            topic="roles"
+            label={t("users.field.role.label")}
+            hint={t("users.field.role.hint")}
+          >
+            <Select
+              className="mt-1 w-48"
+              value={role}
+              onChange={(e) => setRole(e.target.value as Role)}
+            >
+              {ROLES.map((r) => (
+                <option key={r} value={r}>
+                  {label(`role.${r}`)}
+                </option>
+              ))}
+            </Select>
+          </HelpField>
+          <Button type="submit" variant="primary" busy={create.isPending}>
+            {t("users.btn.create")}
+          </Button>
+          {error && <span className="text-sm text-danger">{error}</span>}
+        </form>
+      </Panel>
 
-      <div className="overflow-x-auto">
-        <table className="w-full border-collapse rounded bg-white text-sm shadow dark:bg-slate-900">
+      <Panel padded={false}>
+        <Table>
           <thead>
-            <tr className="border-b border-slate-200 text-left text-slate-500 dark:border-slate-800 dark:text-slate-400">
-              <th className="p-3">{t("users.col.username")}</th>
-              <th className="p-3">
-                {t("users.col.role")}
-                <HelpTip topic="roles" />
-              </th>
-              <th className="p-3">
-                {t("users.col.active")}
-                <HelpTip topic="users.intro" />
-              </th>
-              <th className="p-3">{t("users.col.last_login")}</th>
-              <th className="p-3">{t("users.col.actions")}</th>
+            <tr>
+              <TH>{t("users.col.username")}</TH>
+              <TH>
+                <span className="flex items-center gap-1">
+                  {t("users.col.role")}
+                  <HelpTip topic="roles" />
+                </span>
+              </TH>
+              <TH>
+                <span className="flex items-center gap-1">
+                  {t("users.col.active")}
+                  <HelpTip topic="users.intro" />
+                </span>
+              </TH>
+              <TH>{t("users.col.last_login")}</TH>
+              <TH>{t("users.col.actions")}</TH>
             </tr>
           </thead>
           <tbody>
             {users.data?.map((u) => (
-              <tr key={u.id} className="border-b border-slate-100 dark:border-slate-800">
-                <td className="p-3">
-                  {u.username}
-                  {u.must_change_password && (
-                    <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-800 dark:bg-amber-900 dark:text-amber-300">
-                      {t("users.badge.must_change_password")}
-                    </span>
-                  )}
-                </td>
-                <td className="p-3">
-                  <select
-                    value={u.role}
-                    onChange={(e) =>
-                      update.mutate({ id: u.id, body: { role: e.target.value as Role } })
-                    }
-                    className="rounded border border-slate-300 px-1.5 py-1 dark:border-slate-700"
-                  >
-                    {ROLES.map((r) => (
-                      <option key={r} value={r}>
-                        {label(`role.${r}`)}
-                      </option>
-                    ))}
-                  </select>
-                  <HelpTip topic={ROLE_TOPIC[u.role]} />
-                </td>
-                <td className="p-3">
+              <TR key={u.id}>
+                <TD>
+                  <span className="flex items-center gap-2">
+                    <span className="font-medium">{u.username}</span>
+                    {u.must_change_password && (
+                      <Chip tone="warn">{t("users.badge.must_change_password")}</Chip>
+                    )}
+                  </span>
+                </TD>
+                <TD>
+                  <span className="flex items-center gap-1">
+                    <Select
+                      className="w-36"
+                      value={u.role}
+                      onChange={(e) =>
+                        update.mutate({ id: u.id, body: { role: e.target.value as Role } })
+                      }
+                    >
+                      {ROLES.map((r) => (
+                        <option key={r} value={r}>
+                          {label(`role.${r}`)}
+                        </option>
+                      ))}
+                    </Select>
+                    <HelpTip topic={ROLE_TOPIC[u.role]} />
+                  </span>
+                </TD>
+                <TD>
                   <input
                     type="checkbox"
+                    className="size-4 cursor-pointer accent-[var(--color-accent)]"
                     checked={u.is_active}
                     onChange={(e) =>
                       update.mutate({ id: u.id, body: { is_active: e.target.checked } })
                     }
                   />
-                </td>
-                <td className="p-3 text-slate-500 dark:text-slate-400">
-                  {u.last_login_at ? new Date(u.last_login_at).toLocaleString("fr-FR") : "—"}
-                </td>
-                <td className="flex flex-wrap gap-2 p-3">
-                  <button
-                    className="rounded border border-slate-300 px-2 py-1 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
-                    onClick={() => void revokeSessions(u)}
-                  >
-                    {t("users.btn.revoke_sessions")}
-                    <HelpTip topic="users.revoke" />
-                  </button>
-                  <button
-                    className="rounded border border-slate-300 px-2 py-1 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
-                    onClick={() => void resetPassword(u)}
-                  >
-                    {t("users.btn.reset_password")}
-                    <HelpTip topic="users.reset" />
-                  </button>
-                  <button
-                    className="rounded border border-red-300 px-2 py-1 text-red-700 hover:bg-red-50 dark:border-red-800 dark:text-red-400 dark:hover:bg-red-950"
-                    onClick={() => void removeUser(u)}
-                  >
-                    {t("users.btn.delete")}
-                    <HelpTip topic="users.intro" />
-                  </button>
-                </td>
-              </tr>
+                </TD>
+                <TD className="text-xs text-ink-mute">
+                  {u.last_login_at ? new Date(u.last_login_at).toLocaleString(locale) : "—"}
+                </TD>
+                <TD>
+                  <Toolbar>
+                    <Button size="sm" onClick={() => void revokeSessions(u)}>
+                      {t("users.btn.revoke_sessions")}
+                      <HelpTip topic="users.revoke" />
+                    </Button>
+                    <Button size="sm" onClick={() => void resetPassword(u)}>
+                      {t("users.btn.reset_password")}
+                      <HelpTip topic="users.reset" />
+                    </Button>
+                    <Button size="sm" variant="quiet" onClick={() => void removeUser(u)}>
+                      {t("users.btn.delete")}
+                      <HelpTip topic="users.intro" />
+                    </Button>
+                  </Toolbar>
+                </TD>
+              </TR>
             ))}
           </tbody>
-        </table>
-      </div>
+        </Table>
+      </Panel>
     </section>
   );
 }

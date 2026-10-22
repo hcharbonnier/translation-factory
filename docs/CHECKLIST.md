@@ -150,6 +150,20 @@ présents (vérifiés le 22/10). Compteur de non-régression faisant foi :
       ajout de langue par le modèle configuré, `POST /api/locales`) — 21/10
 - [x] Séries en webui : import avec relation, badges, encart série + actualisation
       d'héritage — 21/10
+- [x] **W9 Refonte UI/UX** : design system (jetons + composants), shell à rail latéral,
+      fiche œuvre = vue pipeline unifiée (étapes + jobs + commandes fusionnés),
+      parité 100 % des fonctionnalités — docs/rapport-ui.md — 22/10
+- [x] Relecture des chapitres flaggés : `chapters.status` resynchronisé après édition/
+      marquage humain (le drapeau ne s'effaçait qu'à la prochaine traduction), entrées
+      directes (badge d'onglet Relecture, encart « Suite », panneau chapitres, chapitre
+      flaggué ouvert par défaut) — 22/10
+- [x] Contexte d'utilisation en relecture : expressions du passage (entités + décision
+      de terminologie), occurrences dans l'œuvre par entité (index `segment_terms`, repli
+      source) ou par texte libre, traduction finale incluse — `GET /expression-usages` — 22/10
+- [x] Relecture en deux temps : la proposition manuelle devient un **brouillon** soumis
+      au juge (déterministe + MQM, issues/confiance/score consultables), l'acceptation
+      définitive est une promotion explicite (`evaluate=true` puis `status=accepted|flagged`)
+      — 22/10
 - [ ] (P3 volontaire) Édition de la conf depuis l'UI — **non retenu** : `.env`/
       `models.yaml` restent la source de vérité
 

@@ -45,12 +45,7 @@
     "btn.flag": { "simple": "À revoir", "tech": "Flaguer", "context": "Bouton qui marque un paragraphe comme douteux." },
     "btn.export": { "simple": "Télécharger", "tech": "Télécharger", "context": "Lien qui télécharge un fichier produit." },
 
-    "col.work": { "simple": "Livre", "tech": "Œuvre", "context": "En-tête de colonne : le nom du projet de traduction." },
-    "col.languages": { "simple": "Langues", "tech": "Langues", "context": "En-tête de colonne : langue source et langue cible." },
     "col.chapters": { "simple": "Chapitres", "tech": "Chapitres", "context": "En-tête de colonne : nombre de chapitres et leur état." },
-    "col.bible": { "simple": "Vocabulaire", "tech": "Bible", "context": "En-tête de colonne : version du vocabulaire de l'œuvre." },
-    "col.cost": { "simple": "Dépense", "tech": "Coût LLM", "context": "En-tête de colonne : argent déjà dépensé en appels au modèle." },
-    "col.jobs": { "simple": "Tâches en cours", "tech": "Jobs actifs", "context": "En-tête de colonne : nombre de tâches actuellement en cours." },
     "col.status": { "simple": "État", "tech": "Statut", "context": "En-tête de colonne : état d'une tâche." },
     "col.action": { "simple": "Actions", "tech": "Actions", "context": "En-tête de colonne : actions disponibles sur une ligne." },
     "col.source": { "simple": "Texte original", "tech": "Source", "context": "En-tête de colonne : le paragraphe original." },
@@ -58,7 +53,6 @@
     "col.qa": { "simple": "Contrôles", "tech": "QA", "context": "En-tête de colonne : les contrôles automatiques passés sur un paragraphe." },
 
     "hud.budget": { "simple": "Dépense", "tech": "budget", "context": "Libellé de l'indicateur de dépense affiché dans l'en-tête." },
-    "hud.steps": { "simple": "Étapes", "tech": "Étapes", "context": "Titre de la liste des étapes du pipeline sur la fiche œuvre." },
     "hud.history": { "simple": "Historique des tâches", "tech": "Historique des jobs", "context": "Titre du tableau listant toutes les tâches lancées pour une œuvre." },
     "hud.options": { "simple": "Options avancées", "tech": "Options avancées", "context": "Bouton qui affiche les réglages facultatifs des étapes." },
 

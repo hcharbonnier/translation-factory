@@ -79,44 +79,42 @@ function TopicCard({ id, highlight }: { id: string; highlight: boolean }) {
   return (
     <section
       id={`topic-${id}`}
-      className={`scroll-mt-24 rounded border bg-white p-4 shadow dark:bg-slate-900 ${
-        highlight
-          ? "border-blue-400 ring-2 ring-blue-200 dark:border-blue-500 dark:ring-blue-900"
-          : "border-slate-200 dark:border-slate-800"
+      className={`scroll-mt-24 rounded-card border bg-surface p-5 shadow-card ${
+        highlight ? "border-accent ring-2 ring-accent/25" : "border-line"
       }`}
     >
-      <h3 className="flex items-center gap-1 text-base font-semibold">
+      <h3 className="flex items-center gap-1 text-base font-semibold text-ink">
         {topic.title}
         <HelpTip topic={id} />
       </h3>
-      <p className="mt-1 text-sm text-slate-700 dark:text-slate-200">{topic.plain}</p>
+      <p className="mt-1.5 text-sm leading-relaxed text-ink-soft">{topic.plain}</p>
       {topic.steps && topic.steps.length > 0 && (
-        <ol className="mt-2 list-inside list-decimal space-y-0.5 text-sm text-slate-700 dark:text-slate-200">
+        <ol className="mt-2.5 list-inside list-decimal space-y-1 text-sm text-ink-soft">
           {topic.steps.map((step) => (
             <li key={step}>{step}</li>
           ))}
         </ol>
       )}
       {topic.warning && (
-        <HelpNote tone="warning" className="mt-2">
+        <HelpNote tone="warning" className="mt-2.5">
           {topic.warning}
         </HelpNote>
       )}
       {topic.technical && (
-        <details className="mt-2">
-          <summary className="cursor-pointer text-xs text-slate-500 dark:text-slate-400">
+        <details className="mt-2.5">
+          <summary className="cursor-pointer text-xs font-medium text-ink-mute">
             {t("guide.technical_details")}
           </summary>
-          <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">{topic.technical}</p>
+          <p className="mt-1 text-xs text-ink-soft">{topic.technical}</p>
         </details>
       )}
       {related.length > 0 && (
-        <div className="mt-2 flex flex-wrap gap-1">
+        <div className="mt-3 flex flex-wrap gap-1">
           {related.map((key) => (
             <a
               key={key}
               href={`#topic-${key}`}
-              className="rounded border border-slate-300 px-2 py-0.5 text-xs hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+              className="rounded-pill border border-line-strong bg-surface px-2 py-0.5 text-xs text-ink-soft hover:bg-surface-3 hover:text-ink"
             >
               {help(key)?.title ?? key}
             </a>
@@ -170,40 +168,40 @@ export function GuidePage() {
   return (
     <section>
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <h1 className="text-2xl font-semibold">{t("guide.title")}</h1>
-        <label className="ml-auto flex items-center gap-2 text-sm">
+        <h1 className="text-xl font-semibold tracking-tight text-ink">{t("guide.title")}</h1>
+        <label className="ml-auto flex items-center gap-2 text-sm text-ink-soft">
           {t("guide.search_label")}
           <input
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             placeholder={t("guide.search_placeholder")}
-            className="w-56 rounded border border-slate-300 px-2 py-1 dark:border-slate-700"
+            className="w-64 rounded-control border border-line-strong bg-surface px-2.5 py-1.5 text-sm text-ink placeholder:text-ink-mute focus:border-accent"
           />
         </label>
       </div>
 
-      <HelpNote topic="app" className="mb-4">
+      <HelpNote topic="app" className="mb-5">
         <p>{t("guide.intro")}</p>
       </HelpNote>
 
-      <h2 className="mb-2 text-lg font-semibold">{t("guide.first_steps")}</h2>
-      <ol className="mb-6 grid gap-3 md:grid-cols-2">
+      <h2 className="mb-2.5 text-base font-semibold text-ink">{t("guide.first_steps")}</h2>
+      <ol className="mb-7 grid gap-3 md:grid-cols-2">
         {QUICK_STEPS.map((step) => (
-          <li key={step.titleKey} className="rounded bg-white p-4 shadow dark:bg-slate-900">
-            <p className="flex items-center gap-1 font-semibold">
+          <li key={step.titleKey} className="rounded-card border border-line bg-surface p-4 shadow-card">
+            <p className="flex items-center gap-1 font-semibold text-ink">
               {t(step.titleKey)}
               <HelpTip topic={step.topic} />
             </p>
-            <p className="mt-1 text-sm text-slate-700 dark:text-slate-200">{t(step.detailKey)}</p>
+            <p className="mt-1 text-sm leading-relaxed text-ink-soft">{t(step.detailKey)}</p>
             {step.to ? (
               <Link
                 to={step.to}
-                className="mt-2 inline-block text-sm text-blue-700 hover:underline dark:text-blue-400"
+                className="mt-2.5 inline-block text-sm font-medium text-accent hover:underline"
               >
                 {t(step.linkKey)} →
               </Link>
             ) : (
-              <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+              <p className="mt-2.5 text-xs text-ink-mute">
                 {t(step.linkKey)} {t("guide.work_link_note")}
               </p>
             )}
@@ -212,15 +210,15 @@ export function GuidePage() {
       </ol>
 
       {needle && (
-        <p className="mb-3 text-sm text-slate-500 dark:text-slate-400">
+        <p className="mb-3 text-sm text-ink-mute">
           {t("guide.results_count", { count: total, search })}
         </p>
       )}
 
       {byGroup.map(({ group, topics }) => (
-        <div key={group.key} className="mb-6">
-          <h2 className="mb-1 text-lg font-semibold">{t(group.labelKey)}</h2>
-          <p className="mb-3 text-sm text-slate-500 dark:text-slate-400">{t(group.introKey)}</p>
+        <div key={group.key} className="mb-7">
+          <h2 className="mb-1 text-base font-semibold text-ink">{t(group.labelKey)}</h2>
+          <p className="mb-3 text-sm text-ink-mute">{t(group.introKey)}</p>
           <div className="grid gap-3 lg:grid-cols-2">
             {topics.map((id) => (
               <TopicCard key={id} id={id} highlight={highlight === id} />
@@ -230,7 +228,7 @@ export function GuidePage() {
       ))}
 
       {total === 0 && (
-        <p className="rounded bg-white p-6 text-center text-slate-500 shadow dark:bg-slate-900 dark:text-slate-400">
+        <p className="rounded-card border border-line bg-surface p-8 text-center text-sm text-ink-mute shadow-card">
           {t("guide.empty")}
         </p>
       )}

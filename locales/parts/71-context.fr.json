@@ -1,0 +1,56 @@
+{
+  "strings": {
+    "review.context.button": {
+      "text": "Contexte",
+      "context": "Bouton sur une ligne de segment de la page de relecture : ouvre le panneau des expressions du passage et de leurs utilisations dans l'œuvre."
+    },
+    "review.context.expressions": {
+      "text": "Expressions de ce passage",
+      "context": "Titre de la liste d'expressions dans le panneau de contexte de relecture. Chaque expression est cliquable pour afficher son contexte d'utilisation."
+    },
+    "review.context.expressions_empty": {
+      "text": "Aucune expression connue dans ce passage.",
+      "context": "Affiché dans le panneau de contexte de relecture lorsque le passage ne contient aucune entité/alias connu du lexique."
+    },
+    "review.context.search_label": {
+      "text": "Expression",
+      "context": "Libellé du champ de texte libre permettant de rechercher une expression quelconque dans l'œuvre."
+    },
+    "review.context.search_hint": {
+      "text": "Saisissez une expression pour voir où elle apparaît dans l'œuvre.",
+      "context": "Texte d'aide du champ de recherche d'expression dans le panneau de contexte de relecture."
+    },
+    "review.context.search_button": {
+      "text": "Chercher les usages",
+      "context": "Bouton de soumission de la recherche d'expression dans le panneau de contexte de relecture."
+    },
+    "review.context.usages": {
+      "text": "{count} occurrences dans l'œuvre",
+      "context": "Titre de la liste d'usages dans le panneau de contexte de relecture. Paramètre : nombre d'occurrences trouvées."
+    },
+    "review.context.here": {
+      "text": "passage courant",
+      "context": "Badge marquant l'occurrence qui correspond au segment en cours de relecture dans la liste des usages."
+    },
+    "review.context.empty": {
+      "text": "Aucune occurrence trouvée.",
+      "context": "Affiché dans le panneau de contexte de relecture lorsque l'expression n'apparaît nulle part dans l'œuvre."
+    },
+    "review.context.loading": {
+      "text": "Chargement…",
+      "context": "Affiché dans le panneau de contexte de relecture pendant le chargement des expressions ou des usages."
+    },
+    "review.context.error": {
+      "text": "Impossible de charger le contexte d'utilisation.",
+      "context": "Message d'erreur du panneau de contexte de relecture lorsque la requête d'usages échoue."
+    },
+    "review.context.usage_ref": {
+      "text": "ch. {chapter} · nº {index}",
+      "context": "Localisation d'une occurrence dans la liste des usages : numéro de chapitre et numéro de paragraphe. Paramètres : chapter, index."
+    },
+    "review.context.more": {
+      "text": "Afficher la suite",
+      "context": "Bouton qui charge la page suivante d'occurrences dans la liste des usages du panneau de contexte."
+    }
+  }
+}

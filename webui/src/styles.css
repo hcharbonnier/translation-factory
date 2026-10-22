@@ -2,19 +2,135 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* ------------------------------------------------------------------
+   Jeton de design (tokens). Les utilitaires Tailwind lisent ces
+   variables (`bg-surface`, `text-ink-soft`, `border-line`, …) : le mode
+   sombre se contente de redéfinir les variables dans `.dark`, sans
+   dupliquer les classes dans les composants.
+   ------------------------------------------------------------------ */
+
+@theme {
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue",
+    Arial, sans-serif;
+  --font-mono:
+    ui-monospace, "Cascadia Code", "Source Code Pro", Menlo, Consolas, monospace;
+
+  /* Surfaces */
+  --color-canvas: #f2f4f9;
+  --color-surface: #ffffff;
+  --color-surface-2: #f8fafc;
+  --color-surface-3: #eef1f7;
+
+  /* Traits */
+  --color-line: #e3e7f0;
+  --color-line-strong: #c9d0e0;
+
+  /* Textes */
+  --color-ink: #182033;
+  --color-ink-soft: #4c566c;
+  --color-ink-mute: #78829b;
+
+  /* Accent */
+  --color-accent: #4338ca;
+  --color-accent-ink: #3730a3;
+  --color-accent-soft: #eef1ff;
+  --color-on-accent: #ffffff;
+
+  /* États */
+  --color-ok: #047857;
+  --color-ok-soft: #d9f2e7;
+  --color-run: #1d4ed8;
+  --color-run-soft: #dce7fd;
+  --color-warn: #b45309;
+  --color-warn-soft: #fbeed7;
+  --color-danger: #b91c1c;
+  --color-danger-soft: #fbdede;
+  --color-idle: #64748b;
+  --color-idle-soft: #e9edf4;
+
+  /* Rayons et ombres */
+  --radius-card: 12px;
+  --radius-control: 8px;
+  --radius-pill: 999px;
+  --shadow-card: 0 1px 2px rgb(15 23 42 / 0.05), 0 8px 24px -16px rgb(15 23 42 / 0.12);
+  --shadow-pop: 0 4px 12px rgb(15 23 42 / 0.12), 0 16px 40px -12px rgb(15 23 42 / 0.22);
+}
+
 :root {
   color-scheme: light;
 }
 
 .dark {
   color-scheme: dark;
-  color: #e2e8f0;
+
+  --color-canvas: #0b0f17;
+  --color-surface: #121826;
+  --color-surface-2: #161e2e;
+  --color-surface-3: #1d2637;
+
+  --color-line: #253048;
+  --color-line-strong: #35425e;
+
+  --color-ink: #e9eef8;
+  --color-ink-soft: #a7b2c8;
+  --color-ink-mute: #7c879e;
+
+  --color-accent: #8b9cff;
+  --color-accent-ink: #b4c0ff;
+  --color-accent-soft: #1c2440;
+  --color-on-accent: #0b0f17;
+
+  --color-ok: #4ade9c;
+  --color-ok-soft: #12291f;
+  --color-run: #7aa7ff;
+  --color-run-soft: #14243f;
+  --color-warn: #f0b354;
+  --color-warn-soft: #2d2312;
+  --color-danger: #f08080;
+  --color-danger-soft: #33191c;
+  --color-idle: #94a1b8;
+  --color-idle-soft: #1b2333;
+
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px -16px rgb(0 0 0 / 0.5);
+  --shadow-pop: 0 4px 12px rgb(0 0 0 / 0.45), 0 16px 40px -12px rgb(0 0 0 / 0.6);
+
+  color: var(--color-ink);
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
 }
 
 body {
-  background-color: #f1f5f9;
+  background-color: var(--color-canvas);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
-.dark body {
-  background-color: #020617;
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: var(--color-accent-soft);
+  color: var(--color-accent-ink);
+}
+
+/* Fine numérotation des identifiants et extraits techniques */
+.ui-mono {
+  font-family: var(--font-mono);
+  font-size: 0.78em;
+  letter-spacing: 0.01em;
+}
+
+/* Barres de défilement discrètes pour les panneaux internes */
+.ui-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line-strong) transparent;
 }

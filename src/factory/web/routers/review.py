@@ -3,19 +3,26 @@
 from __future__ import annotations
 
 import base64
+import logging
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from fastapi.responses import FileResponse
-from sqlalchemy import func, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import ColumnElement, func, or_, select, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.audit import arc_audit, invalidation
+from factory.bible.edit import alias_index_of
+from factory.config import Settings
+from factory.context.alias_index import AliasIndex
 from factory.db import persist
-from factory.db.orm import Chapter, LlmCall, QaResult, Segment, Translation
+from factory.db.orm import Chapter, Entity, LlmCall, QaResult, Segment, SegmentTerm, Translation
 from factory.llm.artifacts import artifact_id
-from factory.llm.roles import load_models
+from factory.llm.gateway import LlmGateway
+from factory.llm.roles import ModelsConfig, load_models
+from factory.models.bible import Bible
 from factory.orchestration.manager import JobManager
 from factory.translation import pipeline as translation_pipeline
 from factory.web import audit as audit_log
@@ -26,10 +33,14 @@ from factory.web.schemas import (
     ChapterOut,
     ChapterRetranslateRequest,
     ExportRequest,
+    ExpressionOut,
+    ExpressionUsageOut,
+    ExpressionUsagesOut,
     InvalidateOut,
     JobOut,
     LlmCallsOut,
     LlmRoleCostOut,
+    ProposalStatusOut,
     QaOut,
     Role,
     SegmentEditRequest,
@@ -43,7 +54,12 @@ Viewer = Annotated[AuthContext, Depends(get_auth)]
 EditorUser = Annotated[AuthContext, Depends(require_role(Role.EDITOR))]
 DbSession = Annotated[AsyncSession, Depends(get_session)]
 
-FINAL_STATUSES = ("accepted", "flagged")
+#: Statuts ouverts/finaux : ensemble unique défini par la persistance
+#: (`persist.OPEN_STATUSES`) — jamais réécrit ici (invariant 9).
+FINAL_STATUSES = persist.FINAL_STATUSES
+OPEN_STATUSES = persist.OPEN_STATUSES
+
+logger = logging.getLogger(__name__)
 
 
 def _manager(request: Request) -> JobManager:
@@ -53,6 +69,35 @@ def _manager(request: Request) -> JobManager:
 
 def _translation_out(row: Translation) -> TranslationOut:
     return TranslationOut.model_validate(row)
+
+
+def _current_translation(rows: Sequence[Translation]) -> Translation | None:
+    """Traduction courante : la proposition en attente (brouillon) si elle existe,
+    sinon la plus haute tentative finale, puis la plus récente.
+
+    Le brouillon est repêché où qu'il soit dans l'ordre : une finale insérée en
+    parallèle (re-traduction, tentative plus haute) ne peut pas le rendre
+    invisible et le laisser orphelin (invariant 9).
+    """
+    if not rows:
+        return None
+    draft = next((r for r in rows if r.status == "draft"), None)
+    if draft is not None:
+        return draft
+    finals = [r for r in rows if r.status in FINAL_STATUSES]
+    return finals[0] if finals else rows[0]
+
+
+async def _has_judge_qa(session: AsyncSession, translation_id: int) -> bool:
+    """Le brouillon a-t-il été évalué (verdict du juge présent) ?"""
+    count = (
+        await session.execute(
+            select(func.count())
+            .select_from(QaResult)
+            .where(QaResult.translation_id == translation_id, QaResult.kind == "judge")
+        )
+    ).scalar_one()
+    return int(count) > 0
 
 
 @router.get("/works/{work_id}/chapters", response_model=list[ChapterOut])
@@ -106,8 +151,7 @@ async def list_segments(
             .scalars()
             .all()
         )
-        finals = [r for r in rows if r.status in FINAL_STATUSES]
-        current = finals[0] if finals else (rows[0] if rows else None)
+        current = _current_translation(rows)
         qa_rows: list[QaOut] = []
         if current is not None:
             qa = (
@@ -135,6 +179,316 @@ async def list_segments(
     return result
 
 
+@router.get(
+    "/works/{work_id}/chapters/{chapter_index}/proposals",
+    response_model=list[ProposalStatusOut],
+)
+async def chapter_proposals(
+    work_id: str,
+    chapter_index: int,
+    auth: Viewer,
+    session: DbSession,
+) -> list[ProposalStatusOut]:
+    """Sonde légère : propositions (brouillons) du chapitre et leur évaluation.
+
+    La relecture interroge ceci pour attendre le verdict du juge au lieu de
+    recharger la vue bilingue entière (segments + historique + QA) en boucle.
+    """
+    del auth
+    chapter_id = f"{work_id}.c{chapter_index:04d}"
+    rows = (
+        await session.execute(
+            select(Translation.id, Translation.segment_id)
+            .join(Segment, Translation.segment_id == Segment.id)
+            .where(Segment.chapter_id == chapter_id, Translation.status == "draft")
+            .order_by(Translation.segment_id, Translation.id)
+        )
+    ).all()
+    if not rows:
+        return []
+    evaluated_ids = set(
+        (
+            await session.execute(
+                select(QaResult.translation_id).where(
+                    QaResult.translation_id.in_([r.id for r in rows]),
+                    QaResult.kind == "judge",
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [
+        ProposalStatusOut(segment_id=str(r.segment_id), evaluated=int(r.id) in evaluated_ids)
+        for r in rows
+    ]
+
+
+async def _bible_or_empty(session: AsyncSession, work_id: str) -> tuple[Bible, AliasIndex]:
+    """Bible courante de l'œuvre (vide si la pré-passe n'a pas encore tournée).
+
+    Chargement allégé (entités, alias, décisions) : le matching d'expressions n'a
+    pas besoin des résumés, faits et règles d'appel de `load_bible`.
+    """
+    bible = await persist.load_bible_terms(session, work_id)
+    if bible is None:
+        empty = Bible(work_id=work_id, version=0)
+        return empty, alias_index_of(empty)
+    return bible, alias_index_of(bible)
+
+
+def _expression_out(bible: Bible, entity_id: str, form: str, occurrences: int) -> ExpressionOut:
+    entity = next((e for e in bible.entities if e.id == entity_id), None)
+    decision = next((d for d in bible.decisions if d.entity_id == entity_id), None)
+    return ExpressionOut(
+        entity_id=entity_id,
+        canonical_form=entity.canonical_form if entity is not None else None,
+        form=form,
+        occurrences=occurrences,
+        target_form=decision.target_form if decision is not None else None,
+        decision_version=decision.version if decision is not None else None,
+        auteur=decision.auteur if decision is not None else None,
+    )
+
+
+def _expressions_out(bible: Bible, index: AliasIndex, text: str) -> list[ExpressionOut]:
+    """Expressions détectées dans `text` (matching exact, invariant 3), par première apparition."""
+    grouped: dict[tuple[str, str], int] = {}
+    order: list[tuple[str, str]] = []
+    for match in index.detect(text):
+        key = (match.entity_id, match.form)
+        if key not in grouped:
+            grouped[key] = 0
+            order.append(key)
+        grouped[key] += 1
+    return [
+        _expression_out(bible, entity_id, form, grouped[(entity_id, form)])
+        for entity_id, form in order
+    ]
+
+
+def _resolve_expression(bible: Bible, text: str) -> ExpressionOut | None:
+    """Résout une expression texte vers l'entité de la bible (alias exact ou forme canonique)."""
+    alias = next((a for a in bible.aliases if a.alias_form == text), None)
+    if alias is not None:
+        return _expression_out(bible, alias.entity_id, alias.alias_form, 1)
+    entity = next((e for e in bible.entities if e.canonical_form == text), None)
+    if entity is not None:
+        return _expression_out(bible, entity.id, entity.canonical_form, 1)
+    return None
+
+
+@router.get(
+    "/works/{work_id}/segments/{segment_id}/expressions",
+    response_model=list[ExpressionOut],
+)
+async def segment_expressions(
+    work_id: str,
+    segment_id: str,
+    auth: Viewer,
+    session: DbSession,
+) -> list[ExpressionOut]:
+    """Expressions du segment source + décision de terminologie courante (relecture)."""
+    seg, chapter = await _segment_or_404(session, segment_id)
+    if chapter.work_id != work_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="segment introuvable")
+    del auth
+    bible, index = await _bible_or_empty(session, work_id)
+    return _expressions_out(bible, index, seg.source_text)
+
+
+_MAX_SCAN_FORMS = 32
+
+
+async def _usage_page(
+    session: AsyncSession,
+    work_id: str,
+    criterion: ColumnElement[bool],
+    *,
+    keep: Callable[[str], bool] | None,
+    limit: int,
+    offset: int,
+) -> tuple[list[ExpressionUsageOut], int]:
+    """Page d'occurrences (ordre stable chapitre/segment) et total exact.
+
+    Le préfiltre SQL reste large (sous-chaîne) ; c'est `keep` qui tranche avec le
+    matching exact des expressions — jamais la casse approximative du `LIKE` ni
+    une occurrence attribuée à une autre entité. Le filtre s'applique **avant**
+    la fenêtre `offset`/`limit` et avant le comptage : le total n'annonce que
+    des occurrences réelles et une page ne peut pas revenir trouée tant qu'il en
+    reste. Balayage par lots pour borner la mémoire ; le tri par fenêtre ne
+    porte que sur les segments de l'œuvre.
+    """
+    work_segments = (
+        select(Segment.id).join(Chapter, Segment.chapter_id == Chapter.id).where(Chapter.work_id == work_id)
+    )
+    current_tr = (
+        select(
+            Translation.segment_id,
+            Translation.texte,
+            Translation.status,
+            func.row_number()
+            .over(
+                partition_by=Translation.segment_id,
+                order_by=(Translation.attempt.desc(), Translation.id.desc()),
+            )
+            .label("rn"),
+        )
+        .where(Translation.status.in_(FINAL_STATUSES), Translation.segment_id.in_(work_segments))
+        .subquery()
+    )
+    latest_tr = (
+        select(
+            current_tr.c.segment_id.label("tr_segment_id"),
+            current_tr.c.texte.label("tr_texte"),
+            current_tr.c.status.label("tr_status"),
+        )
+        .where(current_tr.c.rn == 1)
+        .subquery()
+    )
+    base = (
+        select(
+            Segment.id.label("segment_id"),
+            Segment.index.label("segment_index"),
+            Segment.source_text.label("source_text"),
+            Chapter.index.label("chapter_index"),
+            latest_tr.c.tr_texte.label("tr_texte"),
+            latest_tr.c.tr_status.label("tr_status"),
+        )
+        .select_from(Segment)
+        .join(Chapter, Segment.chapter_id == Chapter.id)
+        .outerjoin(latest_tr, latest_tr.c.tr_segment_id == Segment.id)
+        .where(Chapter.work_id == work_id, criterion)
+        .order_by(Chapter.index, Segment.index)
+    )
+    items: list[ExpressionUsageOut] = []
+    total = 0
+    scanned = 0
+    batch_size = max(limit, 200)
+    while True:
+        rows = (await session.execute(base.limit(batch_size).offset(scanned))).all()
+        if not rows:
+            break
+        scanned += len(rows)
+        for row in rows:
+            source_text = str(row.source_text)
+            if keep is not None and not keep(source_text):
+                continue
+            total += 1
+            if total <= offset or len(items) >= limit:
+                continue
+            items.append(
+                ExpressionUsageOut(
+                    segment_id=str(row.segment_id),
+                    chapter_index=int(row.chapter_index),
+                    segment_index=int(row.segment_index),
+                    source_text=source_text,
+                    translation_text=row.tr_texte if row.tr_texte is not None else None,
+                    translation_status=row.tr_status if row.tr_status is not None else None,
+                    flagged=bool(row.tr_status == "flagged"),
+                )
+            )
+        if len(rows) < batch_size:
+            break
+    return items, total
+
+
+@router.get("/works/{work_id}/expression-usages", response_model=ExpressionUsagesOut)
+async def expression_usages(
+    work_id: str,
+    auth: Viewer,
+    session: DbSession,
+    entity_id: str | None = None,
+    q: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> ExpressionUsagesOut:
+    """Contexte d'utilisation d'une expression dans l'œuvre (relecture W9).
+
+    - `entity_id` : segments où un alias de l'entité apparaît (index
+      `segment_terms`, repli sur le texte source si l'index est vide) ;
+    - `q` : segments dont la source contient l'expression (texte libre).
+
+    Résultats plafonnés (`limit`, `offset`) dans un ordre stable (chapitre,
+    segment). Le matching reste celui de `segment_expressions` (alias
+    Aho-Corasick) : la liste des usages et la liste des expressions d'un segment
+    ne peuvent pas diverger.
+    """
+    del auth
+    if not entity_id and not (q and q.strip()):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="`entity_id` ou `q` requis",
+        )
+    limit = max(1, min(int(limit), 200))
+    offset = max(0, int(offset))
+    bible, index = await _bible_or_empty(session, work_id)
+
+    entity_out: ExpressionOut | None = None
+    items: list[ExpressionUsageOut]
+    total: int
+    if entity_id:
+        entity_out = _expression_out(bible, entity_id, entity_id, 1)
+        expression_text = entity_out.canonical_form or entity_id
+        indexed = (
+            await session.execute(
+                select(SegmentTerm.segment_id).where(SegmentTerm.entity_id == entity_id).limit(1)
+            )
+        ).first()
+        if indexed is not None:
+            criterion: ColumnElement[bool] = Segment.id.in_(
+                select(SegmentTerm.segment_id).where(SegmentTerm.entity_id == entity_id)
+            )
+            items, total = await _usage_page(
+                session, work_id, criterion, keep=None, limit=limit, offset=offset
+            )
+        else:
+            # Index `segment_terms` vide (chapitre non traduit, édition d'alias) :
+            # repli déterministe sur le texte source — préfiltre borné aux formes
+            # les plus fréquentes, puis attribution exacte par l'automate.
+            forms = [
+                form
+                for form, _ in sorted(
+                    ((a.alias_form, a.frequency) for a in bible.aliases if a.entity_id == entity_id),
+                    key=lambda item: (-item[1], item[0]),
+                )[:_MAX_SCAN_FORMS]
+            ]
+            if forms:
+                criterion = or_(
+                    *(Segment.source_text.contains(form, autoescape=True) for form in forms)
+                )
+                items, total = await _usage_page(
+                    session,
+                    work_id,
+                    criterion,
+                    keep=lambda text: entity_id in index.entities_in(text),
+                    limit=limit,
+                    offset=offset,
+                )
+            else:
+                items, total = [], 0
+    else:
+        expression_text = (q or "").strip()
+        entity_out = _resolve_expression(bible, expression_text)
+        criterion = Segment.source_text.contains(expression_text, autoescape=True)
+        items, total = await _usage_page(
+            session,
+            work_id,
+            criterion,
+            keep=lambda text: expression_text in text,
+            limit=limit,
+            offset=offset,
+        )
+    return ExpressionUsagesOut(
+        expression=expression_text,
+        entity=entity_out,
+        total=total,
+        limit=limit,
+        offset=offset,
+        items=items,
+    )
+
+
 async def _segment_or_404(session: AsyncSession, segment_id: str) -> tuple[Segment, Chapter]:
     seg = await session.get(Segment, segment_id)
     if seg is None:
@@ -145,6 +499,61 @@ async def _segment_or_404(session: AsyncSession, segment_id: str) -> tuple[Segme
     return seg, chapter
 
 
+async def _evaluate_proposal(
+    *,
+    session_factory: async_sessionmaker[AsyncSession],
+    settings: Settings,
+    models: ModelsConfig,
+    gateway: LlmGateway,
+    work_id: str,
+    chapter_index: int,
+    segment_id: str,
+    texte: str,
+    translation_id: int,
+) -> None:
+    """Évalue une proposition hors requête HTTP (déterministe + juge).
+
+    Les verdicts atterrissent dans `qa_results` sur le brouillon ; toute panne
+    **ou annulation** (arrêt du service pendant l'évaluation) révoque celui-ci
+    (jamais de proposition orpheline promouvable) et reste journalisée côté
+    serveur. Si l'annulation empêche la révocation, `revoke_unevaluated_drafts`
+    (au démarrage) replie les brouillons restés sans verdict.
+    """
+    try:
+        async with session_factory() as eval_session:
+            work = await persist.load_work(eval_session, work_id, chapter_indices={chapter_index})
+            if work is None:
+                raise ValueError(f"œuvre introuvable : {work_id}")
+            await translation_pipeline.evaluate_candidate(
+                eval_session,
+                session_factory,
+                work,
+                gateway,
+                settings,
+                models,
+                segment_id=segment_id,
+                texte=texte,
+                translation_id=translation_id,
+            )
+            await eval_session.commit()
+    except BaseException:
+        logger.exception(
+            "évaluation de la proposition %s (segment %s) échouée", translation_id, segment_id
+        )
+        try:
+            async with session_factory() as revoke_session:
+                await revoke_session.execute(
+                    update(Translation)
+                    .where(Translation.id == translation_id, Translation.status == "draft")
+                    .values(status="superseded")
+                )
+                await revoke_session.commit()
+        except BaseException:
+            # Révocation annulée elle aussi (arrêt en cours) : le balayage de
+            # démarrage (`revoke_unevaluated_drafts`) s'en charge.
+            logger.exception("révocation de la proposition %s impossible", translation_id)
+
+
 @router.patch(
     "/segments/{segment_id}",
     response_model=SegmentOut,
@@ -153,11 +562,42 @@ async def _segment_or_404(session: AsyncSession, segment_id: str) -> tuple[Segme
 async def edit_segment(
     segment_id: str,
     payload: SegmentEditRequest,
+    request: Request,
     auth: EditorUser,
     session: DbSession,
+    background_tasks: BackgroundTasks,
 ) -> SegmentOut:
-    """Édition humaine (`attempt = max + 1`, `model="human"`) ou marquage accepté/flaggué."""
-    _seg, _chapter = await _segment_or_404(session, segment_id)
+    """Édition humaine (`attempt = max + 1`, `model="human"`) ou marquage de la traduction courante.
+
+    Relecture en deux temps (W9) : `texte` + `evaluate=true` crée une
+    **proposition** (`status="draft"`) soumise au juge (déterministe + MQM,
+    famille différente du traducteur), puis `status="accepted"|"flagged"`
+    **promeut** la proposition — l'ancienne finale est remplacée. La promotion
+    exige un verdict ; `status="rejected"` écarte la proposition. L'évaluation
+    tourne hors requête : la réponse n'attend jamais les appels LLM. Sans
+    `evaluate`, l'édition reste directe (acceptée d'emblée).
+    """
+    if payload.evaluate and payload.texte is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="`evaluate` requiert `texte`",
+        )
+    if payload.evaluate and payload.status is not None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="`status` incompatible avec `evaluate` : la promotion est une requête séparée",
+        )
+    if payload.status == "rejected" and payload.texte is not None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="`rejected` n'écarte qu'une proposition existante",
+        )
+    if payload.texte is None and payload.status is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="ni `texte` ni `status` fourni",
+        )
+    _seg, chapter = await _segment_or_404(session, segment_id)
     rows = (
         (
             await session.execute(
@@ -170,43 +610,113 @@ async def edit_segment(
         .all()
     )
     if payload.texte is not None:
+        texte = payload.texte
         previous = rows[0] if rows else None
-        attempt = (rows[0].attempt if rows else 0) + 1
-        await session.execute(
-            update(Translation)
-            .where(Translation.segment_id == segment_id, Translation.status.in_(FINAL_STATUSES))
-            .values(status="superseded")
-        )
-        session.add(
-            Translation(
-                segment_id=segment_id,
-                attempt=attempt,
-                texte=payload.texte,
-                context_hash=previous.context_hash if previous is not None else "",
-                idempotency_key=f"human:{segment_id}:{attempt}",
-                model="human",
-                prompt_version=previous.prompt_version if previous is not None else None,
-                bible_version=previous.bible_version if previous is not None else None,
-                status=payload.status or "accepted",
+        if payload.evaluate:
+            # Pré-passe requise (le juge a besoin de la terminologie) : sonde
+            # légère sur les entités — jamais un chargement complet de bible.
+            entity_count = (
+                await session.execute(
+                    select(func.count()).select_from(Entity).where(Entity.work_id == chapter.work_id)
+                )
+            ).scalar_one()
+            if int(entity_count) == 0:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"bible introuvable pour l'œuvre {chapter.work_id} (pré-passe requis)",
+                )
+        # Une proposition ne remplace rien : seule une proposition précédente est
+        # supplantée (la finale reste courante jusqu'à la promotion). Une édition
+        # directe remplace au contraire chaque ligne ouverte (invariant 9).
+        if payload.evaluate:
+            await session.execute(
+                update(Translation)
+                .where(Translation.segment_id == segment_id, Translation.status == "draft")
+                .values(status="superseded")
             )
-        )
-        await session.flush()
+        else:
+            await persist.supersede_open_translations(session, segment_id)
+        attempt = await persist.next_attempt(session, [segment_id])
         audit_log.record(
             session,
             action="segment.edit",
             user_id=auth.user.id,
             entity_type="segment",
             entity_id=segment_id,
-            detail={"attempt": attempt, "reason": payload.reason},
+            detail={
+                "attempt": attempt,
+                "reason": payload.reason,
+                "evaluate": payload.evaluate,
+            },
         )
+        draft = Translation(
+            segment_id=segment_id,
+            attempt=attempt,
+            texte=texte,
+            context_hash=previous.context_hash if previous is not None else "",
+            idempotency_key=f"human:{segment_id}:{attempt}",
+            model="human",
+            prompt_version=previous.prompt_version if previous is not None else None,
+            bible_version=previous.bible_version if previous is not None else None,
+            status="draft" if payload.evaluate else (payload.status or "accepted"),
+        )
+        session.add(draft)
+        await session.flush()
+        if payload.evaluate:
+            # Le brouillon est committé avec la requête ; le juge tourne ensuite
+            # hors requête (passes en sessions parallèles, coût journalisé) et
+            # écrit ses verdicts sur cette même ligne.
+            manager = _manager(request)
+            settings = manager.settings
+            models = load_models(settings.models_file)
+            gateway = manager.gateway(f"review-{chapter.work_id}")
+            background_tasks.add_task(
+                _evaluate_proposal,
+                session_factory=request.app.state.session_factory,
+                settings=settings,
+                models=models,
+                gateway=gateway,
+                work_id=chapter.work_id,
+                chapter_index=chapter.index,
+                segment_id=segment_id,
+                texte=texte,
+                translation_id=draft.id,
+            )
     elif payload.status is not None:
-        target = next((r for r in rows if r.status in FINAL_STATUSES), None)
-        if target is None:
+        current = _current_translation(rows)
+        if current is None or current.status not in OPEN_STATUSES:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="aucune traduction finale à marquer",
             )
-        target.status = payload.status
+        if payload.status == "rejected":
+            if current.status != "draft":
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="aucune proposition en attente à écarter",
+                )
+            current.status = "superseded"
+        elif current.status == "draft":
+            if not await _has_judge_qa(session, current.id):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="proposition non évaluée : verdict du juge absent",
+                )
+            # Remplacement atomique : finales et autres brouillons insérés en
+            # parallèle ne survivent pas à la promotion (une seule ligne
+            # courante, invariant 9).
+            await session.execute(
+                update(Translation)
+                .where(
+                    Translation.segment_id == segment_id,
+                    Translation.status.in_(OPEN_STATUSES),
+                    Translation.id != current.id,
+                )
+                .values(status="superseded")
+            )
+            current.status = payload.status
+        else:
+            current.status = payload.status
         audit_log.record(
             session,
             action="segment.mark",
@@ -215,14 +725,16 @@ async def edit_segment(
             entity_id=segment_id,
             detail={"status": payload.status, "reason": payload.reason},
         )
-    else:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="ni `texte` ni `status` fourni",
-        )
     await session.flush()
+    # La relecture fait partie de l'état réel du chapitre : un chapitre `flagged`
+    # repasse `translated` dès que ses segments flaggués sont acceptés (W9).
+    await translation_pipeline.sync_chapter_status(session, chapter.work_id, chapter.index)
     await session.commit()
-    return await segment_view(session, segment_id)
+    out = await segment_view(session, segment_id)
+    # Transaction de lecture libérée avant la tâche de fond : son écriture ne
+    # doit jamais attendre un verrou détenu par la session de la requête.
+    await session.commit()
+    return out
 
 
 async def segment_view(session: AsyncSession, segment_id: str) -> SegmentOut:
@@ -239,8 +751,7 @@ async def segment_view(session: AsyncSession, segment_id: str) -> SegmentOut:
         .scalars()
         .all()
     )
-    finals = [r for r in rows if r.status in FINAL_STATUSES]
-    current = finals[0] if finals else (rows[0] if rows else None)
+    current = _current_translation(rows)
     qa_rows: list[QaOut] = []
     if current is not None:
         qa = (

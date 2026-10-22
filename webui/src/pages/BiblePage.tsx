@@ -1,6 +1,8 @@
+/** Éditeur de bible (lexique) : entités, décisions de terminologie, annexes. */
+
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 import {
   api,
   type BibleData,
@@ -10,6 +12,7 @@ import {
   type Synonyms,
 } from "../api";
 import { useAuth } from "../auth";
+import { WorkLayout } from "../components/WorkLayout";
 import { ErrorNote, HelpField, HelpNote, HelpTip } from "../help";
 import { useI18n } from "../i18n";
 import {
@@ -20,6 +23,24 @@ import {
   StylePanel,
   auteurLabel,
 } from "./BibleFamilies";
+import {
+  Button,
+  Checkbox,
+  Chip,
+  EmptyState,
+  Panel,
+  Select,
+  Table,
+  Tabs,
+  TD,
+  TextArea,
+  TextInput,
+  TH,
+  TR,
+  TEmpty,
+  Toolbar,
+  cn,
+} from "../ui";
 
 const TYPES = ["character", "place", "faction", "item", "technique", "title"];
 
@@ -31,10 +52,6 @@ const TYPE_LABEL: Record<string, string> = {
   technique: "type.technique",
   title: "type.title",
 };
-
-const INPUT = "mt-1 block w-full rounded border border-slate-300 px-2 py-1.5 text-sm dark:border-slate-700";
-const BTN = "rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800";
-const BTN_PRIMARY = "rounded bg-slate-900 px-3 py-1.5 text-sm text-white hover:bg-slate-700 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white";
 
 interface DecisionForm {
   target_form: string;
@@ -147,35 +164,45 @@ function EntityEditor({
   });
 
   return (
-    <div className="rounded bg-white p-4 shadow dark:bg-slate-900">
-      <h2 className="mb-1 text-lg font-semibold">
-        {entity.canonical_form}{" "}
-        <span className="text-sm font-normal text-slate-500 dark:text-slate-400">
-          ({TYPE_LABEL[entity.type] ? label(TYPE_LABEL[entity.type]) : entity.type} · v
-          {expectedVersion} · {entity.current_decision?.auteur ?? t("bible.entity.no_decision")})
+    <Panel
+      title={
+        <span className="flex flex-wrap items-center gap-2">
+          <span className="text-base">{entity.canonical_form}</span>
+          <Chip>{TYPE_LABEL[entity.type] ? label(TYPE_LABEL[entity.type]) : entity.type}</Chip>
+          <Chip tone="accent">v{expectedVersion}</Chip>
+          <Chip tone="neutral">
+            {entity.current_decision?.auteur ?? t("bible.entity.no_decision")}
+          </Chip>
         </span>
-      </h2>
-      <p className="mb-3 text-xs text-slate-500 dark:text-slate-400">
-        {entity.id} · {t("bible.entity.aliases", {
-          aliases: entity.aliases.map((a) => a.alias_form).join(", ") || "—",
-        })}
-        {detail?.facts?.length ? ` · ${t("bible.entity.facts", { count: detail.facts.length })}` : ""}
-      </p>
+      }
+      description={
+        <span>
+          <span className="ui-mono">{entity.id}</span>
+          {" · "}
+          {t("bible.entity.aliases", {
+            aliases: entity.aliases.map((a) => a.alias_form).join(", ") || "—",
+          })}
+          {detail?.facts?.length
+            ? ` · ${t("bible.entity.facts", { count: detail.facts.length })}`
+            : ""}
+        </span>
+      }
+    >
       {error && (
         <ErrorNote className="mb-3" hint={t("bible.error.check_field")}>
           {error}
         </ErrorNote>
       )}
 
-      <div className="grid gap-4 md:grid-cols-2">
-        <div className="space-y-3">
+      <div className="grid gap-5 lg:grid-cols-2">
+        <div className="space-y-3.5">
           <HelpField
             topic="bible.targetForm"
             label={t("bible.entity.target_form.label")}
             hint={t("bible.entity.target_form.hint")}
           >
-            <input
-              className={INPUT}
+            <TextInput
+              className="mt-1"
               value={form.target_form}
               onChange={(e) => setForm({ ...form, target_form: e.target.value })}
             />
@@ -185,8 +212,8 @@ function EntityEditor({
             label={t("bible.entity.strategy.label")}
             hint={t("bible.entity.strategy.hint")}
           >
-            <input
-              className={INPUT}
+            <TextInput
+              className="mt-1"
               value={form.strategie}
               onChange={(e) => setForm({ ...form, strategie: e.target.value })}
             />
@@ -196,8 +223,8 @@ function EntityEditor({
             label={t("bible.entity.justification.label")}
             hint={t("bible.entity.justification.hint")}
           >
-            <textarea
-              className={INPUT}
+            <TextArea
+              className="mt-1 font-sans text-sm"
               rows={3}
               value={form.justification}
               onChange={(e) => setForm({ ...form, justification: e.target.value })}
@@ -209,8 +236,8 @@ function EntityEditor({
               label={t("bible.entity.from_chapter.label")}
               hint={t("bible.entity.from_chapter.hint")}
             >
-              <input
-                className={INPUT}
+              <TextInput
+                className="mt-1"
                 value={form.valid_from_chapter}
                 onChange={(e) => setForm({ ...form, valid_from_chapter: e.target.value })}
               />
@@ -220,8 +247,8 @@ function EntityEditor({
               label={t("bible.entity.to_chapter.label")}
               hint={t("bible.entity.to_chapter.hint")}
             >
-              <input
-                className={INPUT}
+              <TextInput
+                className="mt-1"
                 value={form.valid_to_chapter}
                 onChange={(e) => setForm({ ...form, valid_to_chapter: e.target.value })}
               />
@@ -232,34 +259,39 @@ function EntityEditor({
             label={t("bible.entity.reason.label")}
             hint={t("bible.entity.reason.hint")}
           >
-            <input
-              className={INPUT}
+            <TextInput
+              className="mt-1"
               value={form.reason}
               onChange={(e) => setForm({ ...form, reason: e.target.value })}
             />
           </HelpField>
           {canEdit && (
-            <div className="flex flex-wrap items-center gap-2">
-              <button className={BTN} onClick={() => preview.mutate()}>
+            <Toolbar>
+              <Button busy={preview.isPending} onClick={() => preview.mutate()}>
                 {t("bible.entity.impact_preview")}
                 <HelpTip topic="bible.impact" />
-              </button>
-              <button className={BTN_PRIMARY} onClick={() => save.mutate()}>
+              </Button>
+              <Button
+                variant="primary"
+                busy={save.isPending}
+                onClick={() => save.mutate()}
+              >
                 {form.invalidate
                   ? t("bible.entity.save_with_invalidate")
                   : t("bible.entity.save_without_invalidate")}
                 <HelpTip topic="bible.invalidate" />
-              </button>
-              <label className="flex items-center gap-1 text-xs text-slate-600 dark:text-slate-300">
-                <input
-                  type="checkbox"
-                  checked={form.invalidate}
-                  onChange={(e) => setForm({ ...form, invalidate: e.target.checked })}
-                />
-                {t("bible.entity.invalidate_checkbox")}
-                <HelpTip topic="bible.invalidate" />
-              </label>
-            </div>
+              </Button>
+              <Checkbox
+                checked={form.invalidate}
+                onChange={(e) => setForm({ ...form, invalidate: e.target.checked })}
+                label={
+                  <span>
+                    {t("bible.entity.invalidate_checkbox")}
+                    <HelpTip topic="bible.invalidate" />
+                  </span>
+                }
+              />
+            </Toolbar>
           )}
           {impact && (
             <HelpNote tone="warning" topic="bible.impact">
@@ -267,7 +299,7 @@ function EntityEditor({
                 chapters: impact.chapter_count,
                 segments: impact.segment_count,
               })}{" "}
-              <span className="font-mono">stale</span>
+              <span className="ui-mono text-[11px]">stale</span>
               {impact.stale_chapters.length > 0 &&
                 ` ${t("bible.entity.impact_chapters", {
                   chapters: impact.stale_chapters.join(", "),
@@ -277,9 +309,9 @@ function EntityEditor({
           )}
         </div>
 
-        <div className="space-y-3">
+        <div className="space-y-5">
           <div>
-            <h3 className="mb-1 text-sm font-semibold">
+            <h3 className="mb-2 flex items-center gap-1 text-sm font-semibold text-ink">
               {t("bible.synonyms.title")}
               <HelpTip topic="bible.synonyms" />
             </h3>
@@ -288,8 +320,8 @@ function EntityEditor({
               label={t("bible.synonyms.context.label")}
               hint={t("bible.synonyms.context.hint")}
             >
-              <textarea
-                className={INPUT}
+              <TextArea
+                className="mt-1 font-sans text-sm"
                 rows={3}
                 placeholder={t("bible.synonyms.context.placeholder")}
                 value={context}
@@ -297,72 +329,82 @@ function EntityEditor({
               />
             </HelpField>
             {canEdit && (
-              <button
-                className={`${BTN} mt-2`}
-                disabled={suggest.isPending}
+              <Button
+                className="mt-2"
+                busy={suggest.isPending}
                 onClick={() => suggest.mutate()}
               >
                 {suggest.isPending ? t("bible.synonyms.pending") : t("bible.synonyms.button")}
                 <HelpTip topic="bible.synonyms" />
-              </button>
+              </Button>
             )}
             {synonyms && (
-              <ul className="mt-2 space-y-1 text-sm">
+              <ul className="mt-2.5 space-y-1.5">
                 {synonyms.candidates.map((c) => (
-                  <li key={c.form} className="flex items-start gap-2 rounded border border-slate-200 p-2 dark:border-slate-800">
+                  <li
+                    key={c.form}
+                    className="flex items-start gap-2 rounded-control border border-line bg-surface-2 px-3 py-2"
+                  >
                     <div>
-                      <div className="font-medium">{c.form}</div>
-                      <div className="text-xs text-slate-500 dark:text-slate-400">{c.justification}</div>
+                      <div className="text-sm font-medium text-ink">{c.form}</div>
+                      <div className="text-xs text-ink-mute">{c.justification}</div>
                     </div>
                     {canEdit && (
-                      <button
-                        className="ml-auto rounded border border-slate-300 px-2 py-0.5 text-xs dark:border-slate-700"
+                      <Button
+                        size="sm"
+                        className="ml-auto"
                         onClick={() => setForm({ ...form, target_form: c.form })}
                       >
                         {t("bible.synonyms.use")}
-                      </button>
+                      </Button>
                     )}
                   </li>
                 ))}
                 {synonyms.candidates.length === 0 && (
-                  <li className="text-slate-500 dark:text-slate-400">{t("bible.synonyms.empty")}</li>
+                  <li className="text-sm text-ink-mute">{t("bible.synonyms.empty")}</li>
                 )}
               </ul>
             )}
           </div>
 
           <div>
-            <h3 className="mb-1 text-sm font-semibold">
+            <h3 className="mb-2 flex items-center gap-1 text-sm font-semibold text-ink">
               {t("bible.history.title")}
               <HelpTip topic="bible.history" />
             </h3>
-            <ol className="space-y-2 text-sm">
+            <ol className="space-y-1.5">
               {(detail?.decision_history ?? []).map((v) => (
-                <li key={v.version} className="rounded border border-slate-200 p-2 dark:border-slate-800">
-                  <div className="flex justify-between">
-                    <span className="font-medium">
+                <li
+                  key={v.version}
+                  className="rounded-control border border-line bg-surface-2 px-3 py-2"
+                >
+                  <div className="flex justify-between gap-2">
+                    <span className="text-sm font-medium text-ink">
                       v{v.version} · {v.target_form}
                     </span>
-                    <span className="text-xs text-slate-500 dark:text-slate-400">
-                      {auteurLabel(t, v.auteur)}
-                    </span>
+                    <span className="text-xs text-ink-mute">{auteurLabel(t, v.auteur)}</span>
                   </div>
-                  {v.justification && <div className="text-xs text-slate-500 dark:text-slate-400">{v.justification}</div>}
+                  {v.justification && (
+                    <div className="mt-0.5 text-xs text-ink-mute">{v.justification}</div>
+                  )}
                 </li>
               ))}
               {(detail?.decision_history ?? []).length === 0 && (
-                <li className="text-slate-500 dark:text-slate-400">{t("bible.history.empty")}</li>
+                <li className="text-sm text-ink-mute">{t("bible.history.empty")}</li>
               )}
             </ol>
             {(detail?.diffs ?? []).length > 0 && (
               <>
-                <h3 className="mb-1 mt-3 text-sm font-semibold">
+                <h3 className="mb-2 mt-4 flex items-center gap-1 text-sm font-semibold text-ink">
                   {t("bible.history.diffs_title")}
                   <HelpTip topic="bible.history" />
                 </h3>
-                <ul className="space-y-1 text-xs">
+                <ul className="space-y-1.5">
                   {detail?.diffs.map((d) => (
-                    <li key={d.to_version} className="rounded bg-slate-50 p-2 dark:bg-slate-800">
+                    <li
+                      key={d.to_version}
+                      className="rounded-control bg-surface-3 px-3 py-2 text-xs text-ink-soft"
+                    >
                       {t("bible.history.diff_item", {
                         from_version: d.from_version ?? "",
                         to_version: d.to_version,
@@ -385,11 +427,11 @@ function EntityEditor({
         </div>
       </div>
 
-      <div className="mt-4 grid gap-4 border-t border-slate-100 pt-4 md:grid-cols-2 dark:border-slate-800">
+      <div className="mt-5 grid gap-5 border-t border-line pt-5 lg:grid-cols-2">
         <AliasPanel workId={workId} entity={entity} canEdit={canEdit} />
         <FactPanel workId={workId} entity={entity} facts={detail?.facts ?? []} canEdit={canEdit} />
       </div>
-    </div>
+    </Panel>
   );
 }
 
@@ -422,66 +464,62 @@ export function BiblePage() {
   });
 
   if (bible.isLoading) {
-    return <p className="text-slate-500 dark:text-slate-400">{t("bible.loading")}</p>;
+    return (
+      <WorkLayout>
+        <p className="text-sm text-ink-mute">{t("bible.loading")}</p>
+      </WorkLayout>
+    );
   }
   if (bible.isError || !bible.data) {
     return (
-      <ErrorNote hint={t("bible.error.prepass_hint")}>
-        {t("bible.error.not_found")}
-      </ErrorNote>
+      <WorkLayout>
+        <ErrorNote hint={t("bible.error.prepass_hint")}>{t("bible.error.not_found")}</ErrorNote>
+      </WorkLayout>
     );
   }
 
-  const entities = bible.data.entities.filter(
-    (e) => typeFilter === "all" || e.type === typeFilter,
-  );
+  const entities = bible.data.entities.filter((e) => typeFilter === "all" || e.type === typeFilter);
   const selected = bible.data.entities.find((e) => e.id === selectedId) ?? null;
 
   return (
-    <section>
-      <div className="mb-4 flex items-center gap-3">
-        <h1 className="text-2xl font-semibold">{t("bible.title")}</h1>
-        <span className="text-sm text-slate-500 dark:text-slate-400">
-          {t("bible.meta", {
-            work_id: bible.data.work_id,
-            version: bible.data.version,
-            count: bible.data.entities.length,
-          })}
-        </span>
-        <Link className="ml-auto text-sm text-blue-700 hover:underline dark:text-blue-400" to={`/works/${workId}`}>
-          {t("bible.back_to_work")}
-        </Link>
-      </div>
+    <WorkLayout>
+      <p className="mb-4 text-sm text-ink-soft">
+        {t("bible.meta", {
+          work_id: bible.data.work_id,
+          version: bible.data.version,
+          count: bible.data.entities.length,
+        })}
+      </p>
 
-      <HelpNote topic="bible" className="mb-4">
+      <HelpNote topic="bible" className="mb-5">
         <p>{t("bible.intro")}</p>
       </HelpNote>
 
-      <div className="mb-4 flex flex-wrap items-center gap-2">
-        {TABS.map(({ key, labelKey, topic }) => (
-          <button
-            key={key}
-            className={`rounded px-3 py-1.5 text-sm ${
-              tab === key
-                ? "bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900"
-                : "border border-slate-300 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
-            }`}
-            onClick={() => setTab(key)}
-          >
-            {t(labelKey)}
-            <HelpTip topic={topic} />
-          </button>
-        ))}
-      </div>
+      <Tabs
+        className="mb-5"
+        value={tab}
+        onChange={(key) => setTab(key as BibleTab)}
+        items={TABS.map(({ key, labelKey }) => ({
+          key,
+          label: (
+            <span className="flex items-center gap-1">
+              {t(labelKey)}
+              <HelpTip topic={TABS.find((x) => x.key === key)?.topic ?? "bible"} />
+            </span>
+          ),
+        }))}
+      />
 
       {tab === "entites" && (
         <>
-          <div className="mb-4 flex items-center gap-2">
-            <label className="text-sm">
-              {t("bible.filter.type")}
-              <HelpTip topic="bible.entity" />
-              <select
-                className="ml-2 rounded border border-slate-300 px-2 py-1 dark:border-slate-700"
+          <Toolbar className="mb-4">
+            <label className="flex items-center gap-2 text-sm text-ink-soft">
+              <span className="flex items-center gap-1">
+                {t("bible.filter.type")}
+                <HelpTip topic="bible.entity" />
+              </span>
+              <Select
+                className="w-44"
                 value={typeFilter}
                 onChange={(e) => setTypeFilter(e.target.value)}
               >
@@ -491,56 +529,55 @@ export function BiblePage() {
                     {TYPE_LABEL[typ] ? label(TYPE_LABEL[typ]) : typ}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
-          </div>
+          </Toolbar>
 
           <div className="grid gap-4 lg:grid-cols-2">
-            <div className="rounded bg-white p-4 shadow dark:bg-slate-900">
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-left text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                      <th className="p-2">{t("bible.col.entity")}</th>
-                      <th className="p-2">{t("bible.col.type")}</th>
-                      <th className="p-2">{t("bible.col.frequency")}</th>
-                      <th className="p-2">{t("bible.col.first_appearance")}</th>
-                      <th className="p-2">{t("bible.col.decision")}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {entities.map((e) => (
-                      <tr
-                        key={e.id}
-                        className={`cursor-pointer border-b border-slate-100 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800 ${
-                          e.id === selectedId ? "bg-blue-50 dark:bg-blue-950" : ""
-                        }`}
-                        onClick={() => setSelectedId(e.id)}
-                      >
-                        <td className="p-2">{e.canonical_form}</td>
-                        <td className="p-2">
-                          {TYPE_LABEL[e.type] ? label(TYPE_LABEL[e.type]) : e.type}
-                        </td>
-                        <td className="p-2">{e.frequency}</td>
-                        <td className="p-2">{e.first_chapter ?? "—"}</td>
-                        <td className="p-2">
-                          {e.current_decision
-                            ? `v${e.current_decision.version} · ${e.current_decision.target_form}`
-                            : "—"}
-                        </td>
-                      </tr>
-                    ))}
-                    {entities.length === 0 && (
-                      <tr>
-                        <td colSpan={5} className="p-4 text-center text-slate-500 dark:text-slate-400">
-                          {t("bible.empty.type")}
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+            <Panel padded={false} className="self-start">
+              <Table>
+                <thead>
+                  <tr>
+                    <TH>{t("bible.col.entity")}</TH>
+                    <TH>{t("bible.col.type")}</TH>
+                    <TH>{t("bible.col.frequency")}</TH>
+                    <TH>{t("bible.col.first_appearance")}</TH>
+                    <TH>{t("bible.col.decision")}</TH>
+                  </tr>
+                </thead>
+                <tbody>
+                  {entities.map((e) => (
+                    <TR
+                      key={e.id}
+                      className={cn(
+                        "cursor-pointer",
+                        e.id === selectedId && "bg-accent-soft hover:bg-accent-soft",
+                      )}
+                      onClick={() => setSelectedId(e.id)}
+                    >
+                      <TD className="font-medium">{e.canonical_form}</TD>
+                      <TD className="text-xs text-ink-soft">
+                        {TYPE_LABEL[e.type] ? label(TYPE_LABEL[e.type]) : e.type}
+                      </TD>
+                      <TD className="tabular-nums">{e.frequency}</TD>
+                      <TD className="tabular-nums">{e.first_chapter ?? "—"}</TD>
+                      <TD>
+                        {e.current_decision ? (
+                          <Chip tone="accent">
+                            v{e.current_decision.version} · {e.current_decision.target_form}
+                          </Chip>
+                        ) : (
+                          "—"
+                        )}
+                      </TD>
+                    </TR>
+                  ))}
+                  {entities.length === 0 && (
+                    <TEmpty colSpan={5}>{t("bible.empty.type")}</TEmpty>
+                  )}
+                </tbody>
+              </Table>
+            </Panel>
             {selected ? (
               <EntityEditor
                 workId={workId}
@@ -549,44 +586,42 @@ export function BiblePage() {
                 canEdit={canEdit}
               />
             ) : (
-              <div className="rounded border border-dashed border-slate-300 p-6 text-slate-500 dark:border-slate-700 dark:text-slate-400">
-                {t("bible.empty.select")}
-              </div>
+              <EmptyState className="self-start">{t("bible.empty.select")}</EmptyState>
             )}
           </div>
         </>
       )}
 
       {tab === "matrice" && (
-        <div className="rounded bg-white p-4 shadow dark:bg-slate-900">
+        <Panel>
           <AddressMatrixPanel
             workId={workId}
             rules={bible.data.address_rules}
             entities={bible.data.entities}
             canEdit={canEdit}
           />
-        </div>
+        </Panel>
       )}
       {tab === "relations" && (
-        <div className="rounded bg-white p-4 shadow dark:bg-slate-900">
+        <Panel>
           <RelationsPanel
             workId={workId}
             relations={bible.data.relations}
             entities={bible.data.entities}
             canEdit={canEdit}
           />
-        </div>
+        </Panel>
       )}
       {tab === "style" && (
-        <div className="rounded bg-white p-4 shadow dark:bg-slate-900">
+        <Panel>
           <StylePanel
             workId={workId}
             styleGuide={bible.data.style_guide}
             styleVersion={bible.data.style_version}
             canEdit={canEdit}
           />
-        </div>
+        </Panel>
       )}
-    </section>
+    </WorkLayout>
   );
 }

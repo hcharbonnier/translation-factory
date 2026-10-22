@@ -70,11 +70,6 @@
       "context": "Explanatory note displayed above the table of translation projects on the dashboard.",
       "help": "app"
     },
-    "dashboard.col.next": {
-      "text": "Suite",
-      "context": "Last column header of the dashboard table: what remains to be done for that work.",
-      "help": null
-    },
     "dashboard.archived": {
       "text": "archivée",
       "context": "Badge shown next to the title of an archived work in the dashboard table.",
@@ -319,11 +314,6 @@
       "text": "terminé",
       "context": "Phase name shown in the progress bar of a job that reached its final step.",
       "help": "job.progress"
-    },
-    "work.options.hide": {
-      "text": "Masquer les options",
-      "context": "Button label on the work page that hides the advanced options of the steps.",
-      "help": "options.advanced"
     },
     "work.btn.open": {
       "text": "Ouvrir…",

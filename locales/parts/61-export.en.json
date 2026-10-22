@@ -1,10 +1,5 @@
 {
   "strings": {
-    "export.back_to_work": {
-      "text": "← Work page",
-      "context": "Link next to the heading of the export screen, going back to the page of the work.",
-      "help": null
-    },
     "export.error": {
       "text": "error",
       "context": "Fallback error message shown on the export screen when a failure has no clearer message from the API.",

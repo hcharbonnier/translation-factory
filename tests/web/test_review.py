@@ -14,7 +14,7 @@ from factory.config import Settings
 from factory.db import persist
 from factory.db.orm import Alias as AliasRow
 from factory.db.orm import Entity as EntityRow
-from factory.db.orm import LlmCall, QaResult, Translation
+from factory.db.orm import LlmCall, QaResult, SegmentTerm, Translation
 from factory.db.orm import TermDecision as TermDecisionRow
 from factory.models.ir import Arc, Chapter, Segment, SegmentType, Work, source_hash
 from factory.orchestration.manager import JobManager
@@ -251,6 +251,262 @@ async def test_mark_accepted_flagged(harness: ReviewHarness) -> None:
             f"/api/segments/{SEGMENTS[1]}", headers=headers, json={"reason": "sans action"}
         )
         assert none.status_code == 400
+
+
+async def test_mark_resyncs_chapter_status(harness: ReviewHarness) -> None:
+    """Le drapeau suit la relecture : `chapters.status` reflète l'état des segments.
+
+    Un chapitre `flagged` repasse `translated` dès que ses segments flaggés sont
+    acceptés — sinon le badge ne s'effaçait qu'à la prochaine traduction.
+    """
+    client = harness.client()
+    async with client:
+        headers = await login(client, "admin", "admin")
+
+        marked = await client.patch(
+            f"/api/segments/{SEGMENTS[0]}", headers=headers, json={"status": "flagged"}
+        )
+        assert marked.status_code == 200
+        chapters = (await client.get("/api/works/w1/chapters")).json()
+        assert next(c for c in chapters if c["index"] == 1)["status"] == "flagged"
+
+        accepted = await client.patch(
+            f"/api/segments/{SEGMENTS[0]}", headers=headers, json={"status": "accepted"}
+        )
+        assert accepted.status_code == 200
+        chapters = (await client.get("/api/works/w1/chapters")).json()
+        assert next(c for c in chapters if c["index"] == 1)["status"] == "translated"
+
+
+async def test_segment_expressions(harness: ReviewHarness) -> None:
+    """Chaque segment expose ses expressions (entités) + décision de terminologie."""
+    client = harness.client()
+    async with client:
+        await login(client, "admin", "admin")
+        expressions = (
+            await client.get(f"/api/works/w1/segments/{SEGMENTS[0]}/expressions")
+        ).json()
+        assert [e["form"] for e in expressions] == ["林黛玉"]
+        expr = expressions[0]
+        assert expr["entity_id"] == "e1"
+        assert expr["canonical_form"] == "林黛玉"
+        assert expr["target_form"] == "Lin Daiyu"
+        assert expr["decision_version"] == 1
+        assert expr["occurrences"] == 1
+
+        empty = (await client.get(f"/api/works/w1/segments/{SEGMENTS[1]}/expressions")).json()
+        assert empty == []
+
+
+async def test_expression_usages_context(harness: ReviewHarness) -> None:
+    """Le contexte d'utilisation liste les occurrences dans l'œuvre, traduction incluse."""
+    client = harness.client()
+    async with client:
+        headers = await login(client, "admin", "admin")
+
+        # Requête texte : index `segment_terms` vide → repli sur le source.
+        usages = (await client.get("/api/works/w1/expression-usages?q=林黛玉")).json()
+        assert usages["expression"] == "林黛玉"
+        assert usages["total"] == 1
+        assert usages["entity"]["target_form"] == "Lin Daiyu"
+        item = usages["items"][0]
+        assert item["segment_id"] == SEGMENTS[0]
+        assert item["chapter_index"] == 1
+        assert item["source_text"] == "林黛玉醒来。"
+        assert item["translation_text"] == "traduction 0"
+        assert item["translation_status"] == "accepted"
+        assert item["flagged"] is False
+
+        # Par entité : voie indexée (`segment_terms`).
+        async with harness.session_factory() as session:
+            session.add(
+                SegmentTerm(
+                    segment_id=SEGMENTS[0], entity_id="e1", decision_version=1, occurrence_count=1
+                )
+            )
+            await session.commit()
+        by_entity = (await client.get("/api/works/w1/expression-usages?entity_id=e1")).json()
+        assert by_entity["total"] == 1
+        assert by_entity["items"][0]["segment_id"] == SEGMENTS[0]
+
+        # Un segment flaggué se signale dans le contexte d'utilisation.
+        await client.patch(
+            f"/api/segments/{SEGMENTS[0]}", headers=headers, json={"status": "flagged"}
+        )
+        flagged = (await client.get("/api/works/w1/expression-usages?q=林黛玉")).json()
+        assert flagged["items"][0]["translation_status"] == "flagged"
+        assert flagged["items"][0]["flagged"] is True
+
+        # Sans critère : refus explicite.
+        bad = await client.get("/api/works/w1/expression-usages")
+        assert bad.status_code == 400
+
+
+async def test_manual_proposal_judged_before_acceptance(harness: ReviewHarness) -> None:
+    """Deux temps (W9) : la proposition manuelle est jugée avant toute acceptation.
+
+    `evaluate=true` crée un brouillon évalué (déterministe + juge, issues
+    consultables) sans toucher à la finale ; l'acceptation promeut ensuite le
+    brouillon (l'ancienne finale est remplacée — invariant 9).
+    """
+    client = harness.client()
+    async with client:
+        headers = await login(client, "admin", "admin")
+
+        # 1. Proposition soumise au juge — la réponse n'attend pas les appels LLM.
+        proposed = await client.patch(
+            f"/api/segments/{SEGMENTS[0]}",
+            headers=headers,
+            json={"texte": "Lin Daiyu s'éveilla.", "reason": "relecture", "evaluate": True},
+        )
+        assert proposed.status_code == 200
+        body = proposed.json()
+        assert body["translation"]["status"] == "draft"
+        assert body["translation"]["model"] == "human"
+        assert body["qa"] == []
+
+        # L'évaluation hors requête a tourné : les verdicts sont sur le brouillon.
+        evaluated = (await client.get("/api/works/w1/chapters/1/segments")).json()[0]
+        kinds = {q["kind"] for q in evaluated["qa"]}
+        assert kinds == {"deterministic", "judge"}
+        judge = next(q for q in evaluated["qa"] if q["kind"] == "judge")
+        assert judge["judge_model"]  # provenance du juge épinglée (invariant 9)
+        assert judge["score"] is not None
+        assert isinstance(judge["checks"]["issues"], list)
+        assert "confidence" in judge["checks"]
+        det = next(q for q in evaluated["qa"] if q["kind"] == "deterministic")
+        assert isinstance(det["checks"], list) and len(det["checks"]) > 0
+
+        # Rien n'est définitif : l'ancienne finale est conservée.
+        async with harness.session_factory() as session:
+            rows = (
+                (
+                    await session.execute(
+                        select(Translation)
+                        .where(Translation.segment_id == SEGMENTS[0])
+                        .order_by(Translation.attempt)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        assert [(r.attempt, r.model, r.status) for r in rows] == [
+            (1, "m", "accepted"),
+            (2, "human", "draft"),
+        ]
+
+        # 2. Acceptation définitive : promotion du brouillon.
+        accepted = await client.patch(
+            f"/api/segments/{SEGMENTS[0]}", headers=headers, json={"status": "accepted"}
+        )
+        assert accepted.status_code == 200
+        body = accepted.json()
+        assert body["translation"]["status"] == "accepted"
+        assert body["translation"]["model"] == "human"
+        assert body["translation"]["texte"] == "Lin Daiyu s'éveilla."
+
+        async with harness.session_factory() as session:
+            rows = (
+                (
+                    await session.execute(
+                        select(Translation)
+                        .where(Translation.segment_id == SEGMENTS[0])
+                        .order_by(Translation.attempt)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            calls = (await session.execute(select(LlmCall))).scalars().all()
+        assert [(r.attempt, r.model, r.status) for r in rows] == [
+            (1, "m", "superseded"),
+            (2, "human", "accepted"),
+        ]
+        # L'évaluation a bien coûté des appels LLM, journalisés (rôle juge).
+        assert any(c.role == "judge" for c in calls)
+
+
+async def test_proposal_lifecycle_guards(harness: ReviewHarness) -> None:
+    """Le cycle de la proposition est verrouillé (W9) : jamais de promotion à l'aveugle.
+
+    `evaluate` + `status` est refusé (la promotion est une requête séparée) ; une
+    proposition sans verdict du juge ne peut pas être promue ; `rejected`
+    l'écarte et laisse la finale précédente en place ; re-proposer supplante le
+    brouillon précédent (jamais deux propositions ouvertes).
+    """
+    client = harness.client()
+    async with client:
+        headers = await login(client, "admin", "admin")
+
+        refused = await client.patch(
+            f"/api/segments/{SEGMENTS[0]}",
+            headers=headers,
+            json={"texte": "x", "evaluate": True, "status": "accepted"},
+        )
+        assert refused.status_code == 400
+        also = await client.patch(
+            f"/api/segments/{SEGMENTS[0]}",
+            headers=headers,
+            json={"texte": "x", "status": "rejected"},
+        )
+        assert also.status_code == 400
+
+        # Brouillon sans verdict (évaluation non terminée) : promotion impossible.
+        async with harness.session_factory() as session:
+            session.add(
+                Translation(
+                    segment_id=SEGMENTS[0],
+                    attempt=2,
+                    texte="proposition non évaluée",
+                    context_hash="hash-obsolette",
+                    idempotency_key=f"human:{SEGMENTS[0]}:2",
+                    model="human",
+                    status="draft",
+                )
+            )
+            await session.commit()
+
+        blocked = await client.patch(
+            f"/api/segments/{SEGMENTS[0]}", headers=headers, json={"status": "accepted"}
+        )
+        assert blocked.status_code == 409
+
+        # Rejet explicite : la proposition est écartée, la finale reste courante.
+        rejected = await client.patch(
+            f"/api/segments/{SEGMENTS[0]}", headers=headers, json={"status": "rejected"}
+        )
+        assert rejected.status_code == 200
+        body = rejected.json()
+        assert body["translation"]["texte"] == "traduction 0"
+        assert body["translation"]["status"] == "accepted"
+
+        # Re-proposer : le brouillon précédent est supplanté, jamais orphelin.
+        for texte in ("proposition 1", "proposition 2"):
+            proposed = await client.patch(
+                f"/api/segments/{SEGMENTS[0]}",
+                headers=headers,
+                json={"texte": texte, "evaluate": True},
+            )
+            assert proposed.status_code == 200
+
+        async with harness.session_factory() as session:
+            rows = (
+                (
+                    await session.execute(
+                        select(Translation)
+                        .where(Translation.segment_id == SEGMENTS[0])
+                        .order_by(Translation.attempt)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        assert [(r.attempt, r.status) for r in rows] == [
+            (1, "accepted"),
+            (2, "superseded"),
+            (3, "superseded"),
+            (4, "draft"),
+        ]
 
 
 async def test_retranslate_segment_targeted(harness: ReviewHarness) -> None:

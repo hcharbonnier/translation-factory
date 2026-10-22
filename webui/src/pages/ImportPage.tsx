@@ -1,3 +1,5 @@
+/** Écran Import (W6.1) : dépôt de fichier, langues, progression, rapport. */
+
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -12,10 +14,17 @@ import {
 } from "../api";
 import { ErrorNote, HelpField, HelpNote, HelpTip } from "../help";
 import { useI18n } from "../i18n";
-
-const INPUT = "mt-1 block w-full rounded border border-slate-300 px-2 py-1.5 text-sm dark:border-slate-700";
-const BTN_PRIMARY =
-  "rounded bg-slate-900 px-3 py-1.5 text-sm text-white hover:bg-slate-700 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white disabled:opacity-40";
+import {
+  Button,
+  Disclosure,
+  Field,
+  PageHeader,
+  Panel,
+  Progress,
+  Select,
+  TextInput,
+  buttonClass,
+} from "../ui";
 
 const JOB_ACTIVE = new Set(["pending", "running", "paused", "stopping"]);
 
@@ -29,9 +38,105 @@ const LANGS = [
   { value: "fr", key: "import.lang.fr" },
 ];
 
-/** Écran Import (W6.1) : dépôt de fichier, langues, progression, rapport. */
+/** Étape courante de l'ingestion (texte lisible, pas de code technique). */
+function usePhaseLabel() {
+  const { t } = useI18n();
+  return (phase: string): string => {
+    switch (phase) {
+      case "parsing":
+        return t("import.phase.parsing");
+      case "building":
+        return t("import.phase.building");
+      case "saving":
+        return t("import.phase.saving");
+      case "done":
+        return t("import.phase.done");
+      default:
+        return t("import.phase.start");
+    }
+  };
+}
+
+function SuggestionBox({ suggestion }: { suggestion: ChapterRuleSuggestion }) {
+  const { t } = useI18n();
+  return (
+    <div
+      className={`mt-3 rounded-control border px-3.5 py-2.5 text-xs ${
+        suggestion.valid
+          ? "border-ok/25 bg-ok-soft text-ok"
+          : "border-warn/25 bg-warn-soft text-warn"
+      }`}
+    >
+      {suggestion.valid ? (
+        <>{t("import.suggest.accepted", { count: suggestion.match_count })}</>
+      ) : (
+        <>
+          {t("import.suggest.rejected", {
+            code: suggestion.reason_code ?? "",
+            reason: suggestion.reason ?? "",
+          })}
+        </>
+      )}
+      {suggestion.examples.length > 0 && (
+        <ul className="mt-1.5 list-inside list-disc">
+          {suggestion.examples.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      )}
+      {suggestion.holes.length > 0 && (
+        <p className="mt-1.5 text-danger">
+          {t("import.suggest.holes", { holes: suggestion.holes.join(", ") })}
+        </p>
+      )}
+      {suggestion.cuts.length > 0 && (
+        <Disclosure
+          className="mt-1.5 border-0 bg-transparent"
+          summary={t("import.suggest.cuts", { count: suggestion.cuts.length })}
+        >
+          <ul className="list-inside list-disc">
+            {suggestion.cuts.map((cut) => (
+              <li key={`${cut.line}:${cut.number}`}>
+                {t("import.suggest.cut_item", {
+                  line: cut.line,
+                  chapter: cut.number,
+                  chars: cut.chars,
+                  text: cut.text,
+                })}
+              </li>
+            ))}
+          </ul>
+        </Disclosure>
+      )}
+      {suggestion.long_chapters.length > 0 && (
+        <p className="mt-1.5 text-danger">
+          {t("import.suggest.long_chapters", { chapters: suggestion.long_chapters.join(", ") })}
+        </p>
+      )}
+      {suggestion.uncovered.length > 0 && (
+        <Disclosure
+          className="mt-1.5 border-0 bg-transparent"
+          summary={t("import.suggest.uncovered", { count: suggestion.uncovered.length })}
+        >
+          <ul className="list-inside list-disc">
+            {suggestion.uncovered.map((line) => (
+              <li key={line}>? {line}</li>
+            ))}
+          </ul>
+        </Disclosure>
+      )}
+      {suggestion.warnings.length > 0 && (
+        <p className="mt-1.5 text-warn">
+          {t("import.suggest.warnings", { warnings: suggestion.warnings.join(", ") })}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function ImportPage() {
   const { t, label } = useI18n();
+  const phaseLabel = usePhaseLabel();
   const [file, setFile] = useState<File | null>(null);
   const [sourceLang, setSourceLang] = useState("");
   const [targetLang, setTargetLang] = useState("fr");
@@ -143,108 +248,125 @@ export function ImportPage() {
     },
   });
 
-  // Étape courante de l'ingestion (texte lisible, pas de code technique).
-  const phaseLabel = (phase: string): string => {
-    switch (phase) {
-      case "parsing":
-        return t("import.phase.parsing");
-      case "building":
-        return t("import.phase.building");
-      case "saving":
-        return t("import.phase.saving");
-      case "done":
-        return t("import.phase.done");
-      default:
-        return t("import.phase.start");
-    }
-  };
-
   return (
     <section className="max-w-3xl">
-      <h1 className="mb-1 text-2xl font-semibold">{label("nav.import")}</h1>
-      <p className="mb-4 text-sm text-slate-500 dark:text-slate-400">{t("import.intro")}</p>
+      <PageHeader title={label("nav.import")}>{t("import.intro")}</PageHeader>
 
-      <HelpNote topic="import.file" className="mb-4">
+      <HelpNote topic="import.file" className="mb-5">
         <p>{t("import.note.after_import")}</p>
       </HelpNote>
 
-      <div className="rounded bg-white p-4 shadow dark:bg-slate-900">
-        <HelpField
-          topic="import.file"
-          label={t("import.field.file.label")}
-          hint={t("import.field.file.hint")}
-        >
+      <Panel className="mb-5">
+        {/* 1. Fichier source */}
+        <div className="border-b border-line pb-4">
+          <div className="mb-1.5 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-ink-mute">
+            1 · {t("import.field.file.label")}
+            <HelpTip topic="import.file" />
+          </div>
           <input
             type="file"
             accept=".txt,.epub"
-            className={INPUT}
+            className="block w-full cursor-pointer rounded-control border border-line-strong bg-surface-2 px-2.5 py-1.5 text-sm text-ink file:mr-3 file:rounded-control file:border-0 file:bg-surface-3 file:px-3 file:py-1 file:text-xs file:font-medium"
             onChange={(e) => setFile(e.target.files?.[0] ?? null)}
           />
-        </HelpField>
-        <div className="mt-3 grid grid-cols-2 gap-3">
-          <HelpField
-            topic="import.langs"
-            label={t("import.field.source_lang.label")}
-            hint={t("import.field.source_lang.hint")}
-          >
-            <select className={INPUT} value={sourceLang} onChange={(e) => setSourceLang(e.target.value)}>
-              {LANGS.map((l) => (
-                <option key={l.value} value={l.value}>
-                  {t(l.key)}
-                </option>
-              ))}
-            </select>
-          </HelpField>
-          <HelpField
-            topic="import.langs"
-            label={t("import.field.target_lang.label")}
-            hint={t("import.field.target_lang.hint")}
-          >
-            <select className={INPUT} value={targetLang} onChange={(e) => setTargetLang(e.target.value)}>
-              {LANGS.map((l) => (
-                <option key={l.value} value={l.value}>
-                  {t(l.key)}
-                </option>
-              ))}
-            </select>
-          </HelpField>
+          <p className="mt-1 text-xs text-ink-mute">{t("import.field.file.hint")}</p>
         </div>
-        <div className="mt-3">
-          <HelpField
-            topic="import.workId"
-            label={t("import.field.work_id.label")}
-            hint={t("import.field.work_id.hint")}
-          >
-            <input
-              className={INPUT}
-              value={workId}
-              onChange={(e) => setWorkId(e.target.value)}
-              placeholder={t("import.field.work_id.placeholder")}
-            />
-          </HelpField>
+
+        {/* 2. Langues et identité */}
+        <div className="border-b border-line py-4">
+          <div className="mb-3 text-xs font-semibold uppercase tracking-wide text-ink-mute">
+            2 · {t("import.field.source_lang.label")} / {t("import.field.target_lang.label")}
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <HelpField
+              topic="import.langs"
+              label={t("import.field.source_lang.label")}
+              hint={t("import.field.source_lang.hint")}
+            >
+              <Select
+                className="mt-1"
+                value={sourceLang}
+                onChange={(e) => setSourceLang(e.target.value)}
+              >
+                {LANGS.map((l) => (
+                  <option key={l.value} value={l.value}>
+                    {t(l.key)}
+                  </option>
+                ))}
+              </Select>
+            </HelpField>
+            <HelpField
+              topic="import.langs"
+              label={t("import.field.target_lang.label")}
+              hint={t("import.field.target_lang.hint")}
+            >
+              <Select
+                className="mt-1"
+                value={targetLang}
+                onChange={(e) => setTargetLang(e.target.value)}
+              >
+                {LANGS.map((l) => (
+                  <option key={l.value} value={l.value}>
+                    {t(l.key)}
+                  </option>
+                ))}
+              </Select>
+            </HelpField>
+          </div>
+          <div className="mt-4">
+            <HelpField
+              topic="import.workId"
+              label={t("import.field.work_id.label")}
+              hint={t("import.field.work_id.hint")}
+            >
+              <TextInput
+                className="mt-1"
+                value={workId}
+                onChange={(e) => setWorkId(e.target.value)}
+                placeholder={t("import.field.work_id.placeholder")}
+              />
+            </HelpField>
+          </div>
         </div>
-        <div className="mt-3">
+
+        {/* 3. Règle de chapitrage */}
+        <div className="border-b border-line py-4">
           <HelpField
             topic="import.regex"
             label={t("import.field.chapter_regex.label")}
             hint={t("import.field.chapter_regex.hint")}
           >
-            <input
-              className={INPUT}
+            <TextInput
+              className="mt-1"
               value={chapterRegex}
               onChange={(e) => setChapterRegex(e.target.value)}
               placeholder={t("import.field.chapter_regex.placeholder")}
             />
           </HelpField>
+          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              busy={suggestRule.isPending}
+              disabled={!file}
+              onClick={() => suggestRule.mutate()}
+            >
+              {suggestRule.isPending ? t("import.suggest.pending") : t("import.suggest.button")}
+              <HelpTip topic="import.suggest" />
+            </Button>
+            <span className="text-xs text-ink-mute">{t("import.suggest.hint")}</span>
+          </div>
+          {suggestion && <SuggestionBox suggestion={suggestion} />}
         </div>
-        <div className="mt-3">
+
+        {/* 4. Série littéraire */}
+        <div className="py-4">
           <HelpField
             topic="import.series"
             label={t("import.field.relation.label")}
             hint={t("import.field.relation.hint")}
           >
-            <select
-              className={INPUT}
+            <Select
+              className="mt-1"
               value={relation}
               onChange={(e) => {
                 setRelation(e.target.value as "" | RelationKind);
@@ -257,201 +379,130 @@ export function ImportPage() {
               <option value="sequel">{t("import.relation.sequel")}</option>
               <option value="same_universe">{t("import.relation.same_universe")}</option>
               <option value="prequel">{t("import.relation.prequel")}</option>
-            </select>
+            </Select>
           </HelpField>
-        </div>
-        {relation && (
-          <div className="mt-3">
-            <HelpField
-              topic="import.series"
-              label={t("import.field.related_work.label")}
-              hint={t("import.field.related_work.hint")}
-            >
-              <select
-                className={INPUT}
-                value={relatedWorkId}
-                onChange={(e) => setRelatedWorkId(e.target.value)}
+          {relation && (
+            <div className="mt-3">
+              <HelpField
+                topic="import.series"
+                label={t("import.field.related_work.label")}
+                hint={t("import.field.related_work.hint")}
               >
-                <option value="">{t("import.field.related_work.placeholder")}</option>
-                {(worksQuery.data ?? []).map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.id} · {w.title}
-                  </option>
-                ))}
-              </select>
-            </HelpField>
-            {parentWork && parentWork.target_language !== targetLang && (
-              <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
-                {t("import.relation.target_mismatch", {
-                  parent: parentWork.target_language,
-                  target: targetLang,
-                })}
-              </p>
-            )}
-          </div>
-        )}
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:hover:bg-slate-800"
-            disabled={!file || suggestRule.isPending}
-            onClick={() => suggestRule.mutate()}
-          >
-            {suggestRule.isPending ? t("import.suggest.pending") : t("import.suggest.button")}
-            <HelpTip topic="import.suggest" />
-          </button>
-          <span className="text-xs text-slate-500 dark:text-slate-400">
-            {t("import.suggest.hint")}
-          </span>
+                <Select
+                  className="mt-1"
+                  value={relatedWorkId}
+                  onChange={(e) => setRelatedWorkId(e.target.value)}
+                >
+                  <option value="">{t("import.field.related_work.placeholder")}</option>
+                  {(worksQuery.data ?? []).map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.id} · {w.title}
+                    </option>
+                  ))}
+                </Select>
+              </HelpField>
+              {parentWork && parentWork.target_language !== targetLang && (
+                <p className="mt-1.5 text-xs text-warn">
+                  {t("import.relation.target_mismatch", {
+                    parent: parentWork.target_language,
+                    target: targetLang,
+                  })}
+                </p>
+              )}
+            </div>
+          )}
         </div>
-        {suggestion && (
-          <div
-            className={`mt-2 rounded px-3 py-2 text-xs ${
-              suggestion.valid ? "bg-emerald-50 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300" : "bg-amber-50 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
-            }`}
-          >
-            {suggestion.valid ? (
-              <>{t("import.suggest.accepted", { count: suggestion.match_count })}</>
-            ) : (
-              <>
-                {t("import.suggest.rejected", {
-                  code: suggestion.reason_code ?? "",
-                  reason: suggestion.reason ?? "",
-                })}
-              </>
-            )}
-            {suggestion.examples.length > 0 && (
-              <ul className="mt-1 list-inside list-disc">
-                {suggestion.examples.map((line) => (
-                  <li key={line}>{line}</li>
-                ))}
-              </ul>
-            )}
-            {suggestion.holes.length > 0 && (
-              <p className="mt-1 text-red-700 dark:text-red-400">
-                {t("import.suggest.holes", { holes: suggestion.holes.join(", ") })}
-              </p>
-            )}
-            {suggestion.cuts.length > 0 && (
-              <details className="mt-1">
-                <summary className="cursor-pointer">
-                  {t("import.suggest.cuts", { count: suggestion.cuts.length })}
-                </summary>
-                <ul className="mt-1 list-inside list-disc">
-                  {suggestion.cuts.map((cut) => (
-                    <li key={`${cut.line}:${cut.number}`}>
-                      {t("import.suggest.cut_item", {
-                        line: cut.line,
-                        chapter: cut.number,
-                        chars: cut.chars,
-                        text: cut.text,
-                      })}
-                    </li>
-                  ))}
-                </ul>
-              </details>
-            )}
-            {suggestion.long_chapters.length > 0 && (
-              <p className="mt-1 text-red-700 dark:text-red-400">
-                {t("import.suggest.long_chapters", { chapters: suggestion.long_chapters.join(", ") })}
-              </p>
-            )}
-            {suggestion.uncovered.length > 0 && (
-              <details className="mt-1">
-                <summary className="cursor-pointer">
-                  {t("import.suggest.uncovered", { count: suggestion.uncovered.length })}
-                </summary>
-                <ul className="mt-1 list-inside list-disc">
-                  {suggestion.uncovered.map((line) => (
-                    <li key={line}>? {line}</li>
-                  ))}
-                </ul>
-              </details>
-            )}
-            {suggestion.warnings.length > 0 && (
-              <p className="mt-1 text-amber-700 dark:text-amber-400">
-                {t("import.suggest.warnings", { warnings: suggestion.warnings.join(", ") })}
-              </p>
-            )}
-          </div>
-        )}
+
         {error && (
-          <ErrorNote className="mt-3" hint={t("import.error.hint")}>
+          <ErrorNote className="mb-4" hint={t("import.error.hint")}>
             {error}
           </ErrorNote>
         )}
-        <button
-          className={`${BTN_PRIMARY} mt-4`}
-          disabled={!file || ingest.isPending || running}
-          onClick={() => ingest.mutate()}
-        >
-          {ingest.isPending
-            ? t("import.button.uploading")
-            : running
-              ? t("import.button.running")
-              : t("import.button.start")}
-          <HelpTip topic="stage.ingest" />
-        </button>
-      </div>
 
-      {current && running && (
-        <div className="mt-4 rounded bg-white p-4 shadow dark:bg-slate-900">
-          <h2 className="mb-2 font-semibold">{t("import.progress.title")}</h2>
-          <div className="h-2 w-full rounded bg-slate-100 dark:bg-slate-800">
-            <div
-              className="h-2 rounded bg-slate-900 transition-all dark:bg-slate-100"
-              style={{
-                width: current.progress?.total
-                  ? `${Math.round(((current.progress.current ?? 0) / current.progress.total) * 100)}%`
-                  : "5%",
-              }}
-            />
-          </div>
-          <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">
+        <div className="flex items-center gap-3 border-t border-line pt-4">
+          <Button
+            variant="primary"
+            busy={ingest.isPending}
+            disabled={!file || running}
+            onClick={() => ingest.mutate()}
+          >
+            {ingest.isPending
+              ? t("import.button.uploading")
+              : running
+                ? t("import.button.running")
+                : t("import.button.start")}
+            <HelpTip topic="stage.ingest" />
+          </Button>
+          <Field
+            label={<span className="sr-only">{t("import.progress.title")}</span>}
+            className="flex-1"
+          >
+            {running ? (
+              <Progress
+                value={
+                  current?.progress?.total
+                    ? (current.progress.current ?? 0) / current.progress.total
+                    : null
+                }
+              />
+            ) : null}
+          </Field>
+        </div>
+        {current && running && (
+          <p className="mt-2 text-xs text-ink-mute">
             {phaseLabel(current.progress?.phase ?? "")}
             {current.progress?.total
               ? ` — ${current.progress.current ?? 0}/${current.progress.total}`
               : ""}
             {current.progress?.message ? ` · ${current.progress.message}` : ""}
           </p>
-        </div>
-      )}
+        )}
+      </Panel>
 
       {current && current.status === "failed" && (
-        <ErrorNote className="mt-4" hint={t("import.error.retry_hint")}>
+        <ErrorNote className="mb-4" hint={t("import.error.retry_hint")}>
           {t("import.error.interrupted", { error: current.error ?? "" })}
         </ErrorNote>
       )}
       {current && current.status === "canceled" && (
-        <p className="mt-4 rounded bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-950 dark:text-amber-300">
+        <HelpNote tone="warning" className="mb-4">
           {t("import.error.canceled")}
-        </p>
+        </HelpNote>
       )}
 
       {rep && (
-        <div className="mt-4 rounded bg-white p-4 shadow dark:bg-slate-900">
-          <h2 className="mb-2 font-semibold">
-            {t("import.report.title")}
-            <HelpTip topic="import.report" />
-            {rep.fatal && <span className="text-red-700 dark:text-red-400"> {t("import.report.fatal")}</span>}
-          </h2>
-          <p className="mb-2 text-sm whitespace-pre-wrap text-slate-600 dark:text-slate-300">{rep.summary}</p>
-          <div className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
-            <div className="rounded bg-slate-50 p-2 dark:bg-slate-800">
+        <Panel
+          title={
+            <span className="flex items-center gap-1.5">
+              {t("import.report.title")}
+              <HelpTip topic="import.report" />
+              {rep.fatal && <span className="text-danger">{t("import.report.fatal")}</span>}
+            </span>
+          }
+          actions={
+            <Link className={buttonClass("secondary", "sm")} to={`/works/${rep.work_id}`}>
+              {t("import.report.open_work", { title: rep.title ?? rep.work_id })}
+              <HelpTip topic="pipeline" />
+            </Link>
+          }
+        >
+          <p className="mb-3 text-sm whitespace-pre-wrap text-ink-soft">{rep.summary}</p>
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            <div className="rounded-card border border-line bg-surface-2 px-3.5 py-2.5 text-sm text-ink">
               {t("import.report.chapters", { count: rep.chapter_count })}
             </div>
-            <div className="rounded bg-slate-50 p-2 dark:bg-slate-800">
+            <div className="rounded-card border border-line bg-surface-2 px-3.5 py-2.5 text-sm text-ink">
               {t("import.report.paragraphs", { count: rep.segment_count })}
             </div>
-            <div className="rounded bg-slate-50 p-2 dark:bg-slate-800">
+            <div className="rounded-card border border-line bg-surface-2 px-3.5 py-2.5 text-sm text-ink">
               {t("import.report.chars", { count: rep.total_chars })}
             </div>
-            <div className="rounded bg-slate-50 p-2 dark:bg-slate-800">
+            <div className="rounded-card border border-line bg-surface-2 px-3.5 py-2.5 text-sm text-ink">
               {t("import.report.truncated", { count: rep.truncated.length })}
             </div>
           </div>
           {rep.encoding && (
-            <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+            <p className="mt-2.5 text-xs text-ink-mute">
               {t("import.report.encoding", { encoding: rep.encoding })}
               {rep.fallback && ` · ${t("import.report.fallback", { fallback: rep.fallback })}`}
               {rep.renumbered && ` · ${t("import.report.renumbered")}`}
@@ -459,38 +510,31 @@ export function ImportPage() {
             </p>
           )}
           {rep.fallback && (
-            <HelpNote tone="warning" className="mt-2">
+            <HelpNote tone="warning" className="mt-2.5">
               {t("import.report.fallback_note", { fallback: rep.fallback })}
             </HelpNote>
           )}
           {rep.warnings.map((w) => (
-            <p key={w} className="mt-1 text-xs text-amber-700 dark:text-amber-400">
+            <p key={w} className="mt-1 text-xs text-warn">
               {w}
             </p>
           ))}
           {rep.holes.length > 0 && (
-            <p className="mt-2 text-sm text-red-700 dark:text-red-400">
+            <p className="mt-2.5 text-sm text-danger">
               {t("import.report.holes", { holes: rep.holes.join(", ") })}
             </p>
           )}
           {rep.duplicates.length > 0 && (
-            <p className="mt-1 text-sm text-red-700 dark:text-red-400">
+            <p className="mt-1 text-sm text-danger">
               {t("import.report.duplicates", { duplicates: rep.duplicates.join(", ") })}
             </p>
           )}
           {rep.empty.length > 0 && (
-            <p className="mt-1 text-sm text-amber-700 dark:text-amber-400">
+            <p className="mt-1 text-sm text-warn">
               {t("import.report.empty", { chapters: rep.empty.join(", ") })}
             </p>
           )}
-          <Link
-            className="mt-3 inline-block rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
-            to={`/works/${rep.work_id}`}
-          >
-            {t("import.report.open_work", { title: rep.title ?? rep.work_id })}
-            <HelpTip topic="pipeline" />
-          </Link>
-        </div>
+        </Panel>
       )}
     </section>
   );

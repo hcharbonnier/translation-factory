@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class Role(StrEnum):
@@ -309,6 +310,17 @@ class QaOut(BaseModel):
     verdict: str | None = None
     judge_model: str | None = None
 
+    @field_validator("checks", mode="before")
+    @classmethod
+    def _parse_checks(cls, value: Any) -> Any:
+        """`qa_results.checks` est stocké en JSON texte : on le renvoie objet."""
+        if isinstance(value, str):
+            try:
+                return json.loads(value)
+            except json.JSONDecodeError:
+                return value
+        return value
+
 
 class SegmentOut(BaseModel):
     id: str
@@ -319,6 +331,17 @@ class SegmentOut(BaseModel):
     translation: TranslationOut | None = None
     history: list[TranslationOut] = []
     qa: list[QaOut] = []
+
+
+class ProposalStatusOut(BaseModel):
+    """État d'une proposition (brouillon) : évaluée ou en attente du juge.
+
+    Sonde légère pour la relecture — la vue bilingue n'est pas rechargée en
+    boucle pendant l'évaluation hors requête.
+    """
+
+    segment_id: str
+    evaluated: bool
 
 
 class ChapterOut(BaseModel):
@@ -332,10 +355,49 @@ class ChapterOut(BaseModel):
     status: str
 
 
+class ExpressionOut(BaseModel):
+    """Expression (entité de la bible) détectée dans un segment source (W9)."""
+
+    entity_id: str | None = None
+    canonical_form: str | None = None
+    form: str
+    occurrences: int = 1
+    target_form: str | None = None
+    decision_version: int | None = None
+    auteur: str | None = None
+
+
+class ExpressionUsageOut(BaseModel):
+    """Une occurrence de l'expression dans l'œuvre, avec sa traduction finale."""
+
+    segment_id: str
+    chapter_index: int
+    segment_index: int
+    source_text: str
+    translation_text: str | None = None
+    translation_status: str | None = None
+    flagged: bool = False
+
+
+class ExpressionUsagesOut(BaseModel):
+    """Contexte d'utilisation d'une expression dans l'œuvre (relecture)."""
+
+    expression: str
+    entity: ExpressionOut | None = None
+    total: int
+    limit: int
+    offset: int
+    items: list[ExpressionUsageOut] = []
+
+
 class SegmentEditRequest(BaseModel):
     texte: str | None = Field(default=None, min_length=1)
-    status: Literal["accepted", "flagged"] | None = None
+    #: `rejected` n'écarte qu'une proposition en attente (jamais de texte).
+    status: Literal["accepted", "flagged", "rejected"] | None = None
     reason: str | None = Field(default=None, max_length=512)
+    #: Relecture en deux temps : la proposition est créée en `draft` et soumise
+    #: au juge (déterministe + MQM) avant toute acceptation définitive.
+    evaluate: bool = False
 
 
 class ChapterRetranslateRequest(BaseModel):

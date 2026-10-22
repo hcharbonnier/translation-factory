@@ -1,28 +1,39 @@
+/** Export : déclenchement EPUB + JSONL, téléchargement des artefacts. */
+
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link, useParams } from "react-router-dom";
-import { api, type Job, type WorkDetail } from "../api";
+import { useParams } from "react-router-dom";
+import { api, workQueryKey, type Job, type WorkDetail } from "../api";
 import { useAuth } from "../auth";
+import { WorkLayout } from "../components/WorkLayout";
 import { HelpField, HelpNote, HelpTip } from "../help";
 import { useI18n } from "../i18n";
-import { useWorkEvents } from "./DashboardPage";
+import { Button, Checkbox, Chip, EmptyState, Panel, TextInput, cn } from "../ui";
 
-const BTN_PRIMARY = "rounded bg-slate-900 dark:bg-slate-100 px-3 py-1.5 text-sm text-white dark:text-slate-900 hover:bg-slate-700 dark:hover:bg-white";
-const INPUT = "mt-1 block w-full rounded border border-slate-300 dark:border-slate-700 px-2 py-1.5 text-sm";
+function DownloadLink({ children, topic, href }: { children: string; topic: string; href: string }) {
+  return (
+    <a
+      className="inline-flex items-center gap-1 rounded-control border border-line-strong bg-surface px-3 py-1.5 text-sm font-medium text-ink hover:bg-surface-3"
+      href={href}
+    >
+      {children}
+      <HelpTip topic={topic} />
+    </a>
+  );
+}
 
 export function ExportPage() {
   const { workId = "" } = useParams();
   const { hasRole } = useAuth();
   const canEdit = hasRole("editor");
   const queryClient = useQueryClient();
-  const { t, label } = useI18n();
+  const { t, locale } = useI18n();
   const [message, setMessage] = useState<string | null>(null);
   const [glossary, setGlossary] = useState(true);
   const [outputDir, setOutputDir] = useState("");
-  useWorkEvents(workId);
 
   const work = useQuery({
-    queryKey: ["work", workId],
+    queryKey: workQueryKey(workId),
     queryFn: () => api<WorkDetail>(`/works/${workId}`),
   });
 
@@ -37,7 +48,7 @@ export function ExportPage() {
       }),
     onSuccess: () => {
       setMessage(t("export.started"));
-      void queryClient.invalidateQueries({ queryKey: ["work", workId] });
+      void queryClient.invalidateQueries({ queryKey: workQueryKey(workId) });
     },
     onError: (err) => setMessage(err instanceof Error ? err.message : t("export.error")),
   });
@@ -46,56 +57,52 @@ export function ExportPage() {
   const lastExport = exportJobs[exportJobs.length - 1];
 
   return (
-    <section>
-      <div className="mb-4 flex items-center gap-3">
-        <h1 className="text-2xl font-semibold">{label("stage.export")}</h1>
-        <Link className="ml-auto text-sm text-blue-700 hover:underline dark:text-blue-400" to={`/works/${workId}`}>
-          {t("export.back_to_work")}
-        </Link>
-      </div>
-
+    <WorkLayout>
       {message && (
         <HelpNote tone="warning" className="mb-4">
           {message}
         </HelpNote>
       )}
 
-      <HelpNote topic="stage.export" className="mb-4">
+      <HelpNote topic="stage.export" className="mb-5">
         <p>{t("export.intro")}</p>
       </HelpNote>
 
-      <div className="rounded bg-white p-4 shadow dark:bg-slate-900">
-        <div className="mb-3 flex flex-wrap items-center gap-3">
-          <p className="text-sm text-slate-600 dark:text-slate-300">{t("export.description")}</p>
-          {canEdit && (
-            <button
-              className={`${BTN_PRIMARY} ml-auto`}
-              disabled={exportJob.isPending}
+      <Panel
+        title={t("export.description")}
+        actions={
+          canEdit && (
+            <Button
+              variant="primary"
+              busy={exportJob.isPending}
               onClick={() => exportJob.mutate()}
             >
               {exportJob.isPending ? t("export.btn.starting") : t("export.btn.start")}
               <HelpTip topic="stage.export" />
-            </button>
-          )}
-        </div>
+            </Button>
+          )
+        }
+      >
         {canEdit && (
-          <div className="mb-3 flex flex-wrap items-end gap-4 text-sm">
-            <label className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={glossary}
-                onChange={(e) => setGlossary(e.target.checked)}
-              />
-              {t("export.glossary.label")}
-              <HelpTip topic="export.glossary" />
-            </label>
+          <div className="mb-4 flex flex-wrap items-end gap-5">
+            <Checkbox
+              checked={glossary}
+              onChange={(e) => setGlossary(e.target.checked)}
+              label={
+                <span>
+                  {t("export.glossary.label")}
+                  <HelpTip topic="export.glossary" />
+                </span>
+              }
+            />
             <HelpField
               topic="export.outputDir"
               label={t("export.output_dir.label")}
               hint={t("export.output_dir.hint")}
+              className="w-56"
             >
-              <input
-                className={`${INPUT} ml-2 w-40`}
+              <TextInput
+                className="mt-1"
                 value={outputDir}
                 onChange={(e) => setOutputDir(e.target.value)}
                 placeholder="export"
@@ -104,30 +111,33 @@ export function ExportPage() {
           </div>
         )}
 
-        {lastExport && (
-          <div className="rounded border border-slate-200 p-3 text-sm dark:border-slate-800">
-            <div className="mb-2">
-              {t("export.job_ref", { id: lastExport.id, status: lastExport.status })}
-              {lastExport.finished_at &&
-                ` · ${new Date(lastExport.finished_at).toLocaleString("fr-FR")}`}
+        {lastExport ? (
+          <div className="rounded-card border border-line bg-surface-2 px-4 py-3.5">
+            <div className="flex flex-wrap items-center gap-2.5 text-sm text-ink">
+              <Chip tone={lastExport.status === "done" ? "ok" : lastExport.status === "failed" ? "danger" : "run"}>
+                {t("export.job_ref", { id: lastExport.id, status: lastExport.status })}
+              </Chip>
+              {lastExport.finished_at && (
+                <span className="text-xs text-ink-mute">
+                  {new Date(lastExport.finished_at).toLocaleString(locale)}
+                </span>
+              )}
             </div>
             {lastExport.result && (
-              <div className="flex flex-wrap gap-3">
-                <a
-                  className="text-blue-700 hover:underline dark:text-blue-400"
+              <div className="mt-3 flex flex-wrap items-center gap-3">
+                <DownloadLink
+                  topic="export.epub"
                   href={`/api/artifacts/${String(lastExport.result.epub_artifact ?? "")}`}
                 >
                   {t("export.btn.download_epub")}
-                  <HelpTip topic="export.epub" />
-                </a>
-                <a
-                  className="text-blue-700 hover:underline dark:text-blue-400"
+                </DownloadLink>
+                <DownloadLink
+                  topic="export.jsonl"
                   href={`/api/artifacts/${String(lastExport.result.jsonl_artifact ?? "")}`}
                 >
                   {t("export.btn.download_jsonl")}
-                  <HelpTip topic="export.jsonl" />
-                </a>
-                <span className="text-xs text-slate-500 dark:text-slate-400">
+                </DownloadLink>
+                <span className="text-xs text-ink-mute">
                   {t("export.result_counts", {
                     chapters: String(lastExport.result.chapter_count ?? "?"),
                     segments: String(lastExport.result.segment_count ?? "?"),
@@ -135,16 +145,12 @@ export function ExportPage() {
                 </span>
               </div>
             )}
-            {lastExport.error && (
-              <p className="text-xs text-red-700 dark:text-red-400">{lastExport.error}</p>
-            )}
+            {lastExport.error && <p className="mt-2 text-xs text-danger">{lastExport.error}</p>}
           </div>
+        ) : (
+          <EmptyState className={cn("mt-1")}>{t("export.empty")}</EmptyState>
         )}
-
-        {!lastExport && (
-          <p className="text-slate-500 dark:text-slate-400">{t("export.empty")}</p>
-        )}
-      </div>
-    </section>
+      </Panel>
+    </WorkLayout>
   );
 }

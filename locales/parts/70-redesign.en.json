@@ -1,0 +1,51 @@
+{
+  "strings": {
+    "nav.section.library": {
+      "text": "Library",
+      "context": "Sidebar group header above the main navigation entries (works list and import)."
+    },
+    "nav.section.reference": {
+      "text": "Reference",
+      "context": "Sidebar group header above the help/guide entry."
+    },
+    "nav.section.operations": {
+      "text": "Operations",
+      "context": "Sidebar group header above the system and accounts entries."
+    },
+    "work.tab.nav_aria": {
+      "text": "Work sections",
+      "context": "Accessibility label of the tab bar that navigates between the pages of one work (pipeline, vocabulary, review...)."
+    },
+    "work.summary.active_jobs": {
+      "text": "{count} running tasks",
+      "context": "Badge shown in the work header when background tasks are running. Parameter: count of tasks."
+    },
+    "work.details.options_and_history": {
+      "text": "Options and previous runs",
+      "context": "Disclosure label on a pipeline stage card, opening the stage options and its past job runs."
+    },
+    "work.details.history": {
+      "text": "Previous runs",
+      "context": "Disclosure label on a pipeline stage card when the stage has no options, listing its past job runs."
+    },
+    "work.lifecycle.title": {
+      "text": "Work lifecycle",
+      "context": "Panel title at the bottom of the work page, grouping archive and delete actions."
+    },
+    "work.lifecycle.help": {
+      "text": "Archiving hides the work from the active list and stops its tasks. Once archived, the work can be deleted permanently (all its data is purged from the database).",
+      "context": "Explanation under the archive/delete buttons of the work page."
+    },
+    "dashboard.idle_jobs": {
+      "text": "no running task",
+      "context": "Shown on a work card of the dashboard when no task is currently running for that work."
+    }
+  },
+  "labels": {
+    "work.tab.pipeline": {
+      "simple": "Steps",
+      "tech": "Pipeline",
+      "context": "Name of the first tab of a work page: the unified pipeline view (stage status, jobs and commands)."
+    }
+  }
+}

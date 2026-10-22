@@ -1,18 +1,8 @@
 {
   "strings": {
-    "bible.title": {
-      "text": "Work vocabulary",
-      "context": "Heading of the vocabulary (glossary) page of a work, listing the names and terms fixed for the translation.",
-      "help": "bible"
-    },
     "bible.meta": {
       "text": "{work_id} · v{version} · {count} entities",
       "context": "Technical summary next to the heading of the vocabulary page: identifier, version and number of entities.",
-      "help": "bible"
-    },
-    "bible.back_to_work": {
-      "text": "← Work page",
-      "context": "Link next to the heading of the vocabulary page, going back to the page of the work.",
       "help": "bible"
     },
     "bible.intro": {

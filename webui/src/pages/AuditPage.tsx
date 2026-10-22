@@ -1,3 +1,5 @@
+/** Audit de cohérence : signalements, coûts LLM, configuration des rôles. */
+
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
@@ -9,11 +11,10 @@ import {
   type LlmTestResult,
 } from "../api";
 import { useAuth } from "../auth";
+import { WorkLayout } from "../components/WorkLayout";
 import { HelpNote, HelpTip, useConfirm } from "../help";
 import { useI18n } from "../i18n";
-
-const BTN = "rounded border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-sm hover:bg-slate-100 dark:hover:bg-slate-800";
-const BTN_PRIMARY = "rounded bg-slate-900 dark:bg-slate-100 px-3 py-1.5 text-sm text-white dark:text-slate-900 hover:bg-slate-700 dark:hover:bg-white";
+import { Button, Panel, Table, TD, TH, TR, TEmpty, Toolbar, buttonClass, cn } from "../ui";
 
 function LlmConfigCard() {
   const { hasRole } = useAuth();
@@ -51,62 +52,72 @@ function LlmConfigCard() {
   }
 
   return (
-    <div className="mb-6 rounded bg-white p-4 shadow dark:bg-slate-900">
-      <h2 className="mb-1 font-semibold">
-        {t("audit.config.title")}
-        <HelpTip topic="audit.config" />
-      </h2>
-      <p className="mb-3 text-xs text-slate-500 dark:text-slate-400">
-        {t("audit.config.endpoint", { endpoint: config.data?.base_url ?? "—" })} ·{" "}
-        {t("audit.config.prompts", { version: config.data?.prompts_version ?? "—" })} ·{" "}
-        {t("audit.config.timeout", { seconds: config.data?.timeout_s ?? "—" })} ·{" "}
-        {t("audit.config.batch", {
-          state: config.data?.batch_enabled
-            ? t("audit.config.batch_on")
-            : t("audit.config.batch_off"),
-        })}{" "}
-        {t("audit.config.note_start")}
-        <code className="font-mono">.env</code> /{" "}
-        <code className="font-mono">models.yaml</code>
-        {t("audit.config.note_end")}
-      </p>
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="border-b border-slate-200 text-left text-slate-500 dark:border-slate-800 dark:text-slate-400">
-              <th className="p-2">{t("audit.config.col_role")}</th>
-              <th className="p-2">{t("audit.config.col_model")}</th>
-              <th className="p-2">{t("audit.config.col_fallback")}</th>
-              <th className="p-2">{t("audit.config.col_spec")}</th>
-              <th className="p-2">{t("audit.config.col_test")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {config.data?.roles.map((r) => {
-              const result = results[r.role];
-              return (
-                <tr key={r.role} className="border-b border-slate-100 dark:border-slate-800">
-                  <td className="p-2">
+    <Panel
+      title={
+        <span className="flex items-center gap-1">
+          {t("audit.config.title")}
+          <HelpTip topic="audit.config" />
+        </span>
+      }
+      description={
+        <span>
+          {t("audit.config.endpoint", { endpoint: config.data?.base_url ?? "—" })} ·{" "}
+          {t("audit.config.prompts", { version: config.data?.prompts_version ?? "—" })} ·{" "}
+          {t("audit.config.timeout", { seconds: config.data?.timeout_s ?? "—" })} ·{" "}
+          {t("audit.config.batch", {
+            state: config.data?.batch_enabled
+              ? t("audit.config.batch_on")
+              : t("audit.config.batch_off"),
+          })}{" "}
+          {t("audit.config.note_start")}
+          <code className="ui-mono text-[11px]">.env</code> /{" "}
+          <code className="ui-mono text-[11px]">models.yaml</code>
+          {t("audit.config.note_end")}
+        </span>
+      }
+    >
+      <Table>
+        <thead>
+          <tr>
+            <TH>{t("audit.config.col_role")}</TH>
+            <TH>{t("audit.config.col_model")}</TH>
+            <TH>{t("audit.config.col_fallback")}</TH>
+            <TH>{t("audit.config.col_spec")}</TH>
+            <TH>{t("audit.config.col_test")}</TH>
+          </tr>
+        </thead>
+        <tbody>
+          {config.data?.roles.map((r) => {
+            const result = results[r.role];
+            return (
+              <TR key={r.role}>
+                <TD>
+                  <span className="flex items-center gap-1 font-medium">
                     {r.role}
                     <HelpTip topic="term.llm" />
-                  </td>
-                  <td className="p-2">{r.model}</td>
-                  <td className="p-2">{r.fallback ?? "—"}</td>
-                  <td className="p-2 text-xs text-slate-500 dark:text-slate-400">{r.spec}</td>
-                  <td className="p-2">
+                  </span>
+                </TD>
+                <TD className="ui-mono">{r.model}</TD>
+                <TD className="text-xs text-ink-mute">{r.fallback ?? "—"}</TD>
+                <TD className="text-xs text-ink-mute">{r.spec}</TD>
+                <TD>
+                  <Toolbar>
                     {canEdit && (
-                      <button
-                        className={BTN}
-                        disabled={result === "pending"}
+                      <Button
+                        size="sm"
+                        busy={result === "pending"}
                         onClick={() => void testRole(r.role)}
                       >
                         {result === "pending" ? "…" : t("audit.config.test_button")}
                         <HelpTip topic="audit.config" />
-                      </button>
+                      </Button>
                     )}
                     {result && result !== "pending" && (
                       <span
-                        className={`ml-2 text-xs ${result.ok ? "text-emerald-700 dark:text-emerald-400" : "text-red-700 dark:text-red-400"}`}
+                        className={cn(
+                          "text-xs",
+                          result.ok ? "text-ok" : "text-danger",
+                        )}
                       >
                         {result.ok
                           ? t("audit.config.test_result", {
@@ -117,14 +128,14 @@ function LlmConfigCard() {
                           : result.error}
                       </span>
                     )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-    </div>
+                  </Toolbar>
+                </TD>
+              </TR>
+            );
+          })}
+        </tbody>
+      </Table>
+    </Panel>
   );
 }
 
@@ -180,115 +191,112 @@ export function AuditPage() {
   }
 
   return (
-    <section>
-      <div className="mb-4 flex items-center gap-3">
-        <h1 className="text-2xl font-semibold">{t("audit.title")}</h1>
-        <Link className="ml-auto text-sm text-blue-700 dark:text-blue-400 hover:underline" to={`/works/${workId}`}>
-          {t("audit.back_to_work")}
-        </Link>
-      </div>
-
+    <WorkLayout>
       {message && (
         <HelpNote tone="warning" className="mb-4">
           {message}
         </HelpNote>
       )}
 
-      <HelpNote topic="audit" className="mb-4">
+      <HelpNote topic="audit" className="mb-5">
         <p>{t("audit.intro")}</p>
       </HelpNote>
 
-      <div className="mb-6 rounded bg-white p-4 shadow dark:bg-slate-900">
-        <div className="mb-3 flex flex-wrap items-center gap-3">
-          <h2 className="font-semibold">
+      <Panel
+        className="mb-5"
+        title={
+          <span className="flex items-center gap-1">
             {t("audit.findings.title")}
             <HelpTip topic="audit.findings" />
-          </h2>
-          {canEdit && (
-            <button className={`${BTN} ml-auto`} onClick={() => void invalidateAll()}>
-              {t("audit.invalidate.button")}
-              <HelpTip topic="audit.invalidate" />
-            </button>
-          )}
-          {canEdit && (
-            <Link className={BTN_PRIMARY} to={`/works/${workId}/bible`}>
-              {t("audit.findings.fix_in_glossary")}
-              <HelpTip topic="bible" />
-            </Link>
-          )}
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 text-left text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                <th className="p-2">{t("audit.findings.type_header")}</th>
-                <th className="p-2">{t("audit.findings.item_header")}</th>
-                <th className="p-2">{t("audit.findings.paragraph_header")}</th>
-                <th className="p-2">{t("audit.findings.detail_header")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {findings.data?.map((f, i) => (
-                <tr key={i} className="border-b border-slate-100 dark:border-slate-800">
-                  <td className="p-2">{f.kind}</td>
-                  <td className="p-2">{f.entity_id ?? "—"}</td>
-                  <td className="p-2 text-xs">{f.segment_id ?? "—"}</td>
-                  <td className="p-2 text-xs text-slate-500 dark:text-slate-400">{f.details}</td>
-                </tr>
-              ))}
-              {findings.data?.length === 0 && (
-                <tr>
-                  <td colSpan={4} className="p-6 text-center text-slate-500 dark:text-slate-400">
-                    {t("audit.findings.empty")}
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+          </span>
+        }
+        actions={
+          canEdit && (
+            <>
+              <Button size="sm" onClick={() => void invalidateAll()}>
+                {t("audit.invalidate.button")}
+                <HelpTip topic="audit.invalidate" />
+              </Button>
+              <Link className={buttonClass("primary", "sm")} to={`/works/${workId}/bible`}>
+                {t("audit.findings.fix_in_glossary")}
+                <HelpTip topic="bible" />
+              </Link>
+            </>
+          )
+        }
+      >
+        <Table>
+          <thead>
+            <tr>
+              <TH>{t("audit.findings.type_header")}</TH>
+              <TH>{t("audit.findings.item_header")}</TH>
+              <TH>{t("audit.findings.paragraph_header")}</TH>
+              <TH>{t("audit.findings.detail_header")}</TH>
+            </tr>
+          </thead>
+          <tbody>
+            {findings.data?.map((f, i) => (
+              <TR key={i}>
+                <TD>
+                  <span className="font-medium">{f.kind}</span>
+                </TD>
+                <TD className="ui-mono text-xs">{f.entity_id ?? "—"}</TD>
+                <TD className="ui-mono text-xs">{f.segment_id ?? "—"}</TD>
+                <TD className="text-xs text-ink-mute">{f.details}</TD>
+              </TR>
+            ))}
+            {findings.data?.length === 0 && (
+              <TEmpty colSpan={4}>{t("audit.findings.empty")}</TEmpty>
+            )}
+          </tbody>
+        </Table>
+      </Panel>
 
-      <div className="mb-6 rounded bg-white p-4 shadow dark:bg-slate-900">
-        <h2 className="mb-3 font-semibold">
-          {t("audit.costs.title")}
-          <HelpTip topic="audit.costs" />
-        </h2>
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 text-left text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                <th className="p-2">{t("audit.costs.role_header")}</th>
-                <th className="p-2">{t("audit.costs.calls_header")}</th>
-                <th className="p-2">{t("audit.costs.input_header")}</th>
-                <th className="p-2">{t("audit.costs.output_header")}</th>
-                <th className="p-2">{t("audit.costs.cost_header")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {costs.data?.by_role.map((r) => (
-                <tr key={r.role} className="border-b border-slate-100 dark:border-slate-800">
-                  <td className="p-2">{r.role}</td>
-                  <td className="p-2">{r.calls}</td>
-                  <td className="p-2">{r.input_tokens}</td>
-                  <td className="p-2">{r.output_tokens}</td>
-                  <td className="p-2">{r.cost_usd.toFixed(4)} $</td>
-                </tr>
-              ))}
-            </tbody>
-            <tfoot>
-              <tr className="font-semibold">
-                <td className="p-2">{t("audit.costs.total_row")}</td>
-                <td className="p-2">{costs.data?.total_calls ?? 0}</td>
-                <td className="p-2">—</td>
-                <td className="p-2">—</td>
-                <td className="p-2">{(costs.data?.total_cost_usd ?? 0).toFixed(4)} $</td>
-              </tr>
-            </tfoot>
-          </table>
-        </div>
-      </div>
+      <Panel
+        className="mb-5"
+        title={
+          <span className="flex items-center gap-1">
+            {t("audit.costs.title")}
+            <HelpTip topic="audit.costs" />
+          </span>
+        }
+      >
+        <Table>
+          <thead>
+            <tr>
+              <TH>{t("audit.costs.role_header")}</TH>
+              <TH>{t("audit.costs.calls_header")}</TH>
+              <TH>{t("audit.costs.input_header")}</TH>
+              <TH>{t("audit.costs.output_header")}</TH>
+              <TH>{t("audit.costs.cost_header")}</TH>
+            </tr>
+          </thead>
+          <tbody>
+            {costs.data?.by_role.map((r) => (
+              <TR key={r.role}>
+                <TD>{r.role}</TD>
+                <TD className="tabular-nums">{r.calls}</TD>
+                <TD className="tabular-nums">{r.input_tokens}</TD>
+                <TD className="tabular-nums">{r.output_tokens}</TD>
+                <TD className="tabular-nums">{r.cost_usd.toFixed(4)} $</TD>
+              </TR>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr className="border-t border-line-strong text-sm font-semibold text-ink">
+              <td className="px-3 py-2.5">{t("audit.costs.total_row")}</td>
+              <td className="px-3 py-2.5 tabular-nums">{costs.data?.total_calls ?? 0}</td>
+              <td className="px-3 py-2.5">—</td>
+              <td className="px-3 py-2.5">—</td>
+              <td className="px-3 py-2.5 tabular-nums">
+                {(costs.data?.total_cost_usd ?? 0).toFixed(4)} $
+              </td>
+            </tr>
+          </tfoot>
+        </Table>
+      </Panel>
 
       <LlmConfigCard />
-    </section>
+    </WorkLayout>
   );
 }

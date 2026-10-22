@@ -28,6 +28,8 @@ PostgreSQL (+ pgvector) = source de vérité  ·   stockage objet : artefacts, l
 - `docs/CHECKLIST.md` — checklist d'avancement **consolidée** (état unique, à mettre à jour à chaque étape).
 - `docs/rapport.md` — **rapport consolidé** : état technique, décisions acquises, contradictions tranchées, points ouverts (fusion des anciens rapports d'analyse, supprimés).
 - `docs/plan-webui.md` — web UI de pilotage et de retouche (décisions D-W1–D-W4, écrans, jalons W1–W5).
+- `docs/rapport-ui.md` — refonte UI/UX de la webui (design system, vue pipeline unifiée,
+  parité 100 %) : fait foi pour la structure des écrans, devant la §4 de `plan-webui.md`.
 - `docs/plan-ingestion-txt.md` — ingestion TXT multilingue (encodage déterministe, replis « jamais 0 chapitre », assistant de règle de chapitres).
 - `docs/deployment.md` — déploiement (reverse proxy, durcissement, service `web`).
 

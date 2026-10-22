@@ -15,6 +15,7 @@ from starlette.responses import FileResponse
 from starlette.staticfiles import StaticFiles
 from starlette.types import Scope
 
+from factory.db import persist
 from factory.db.orm import User as UserRow
 from factory.orchestration.manager import JobManager
 from factory.web import audit
@@ -126,6 +127,12 @@ def create_app(
         recovered = await app.state.orchestrator.recover()
         if recovered:
             app.state.logger_jobs_recovered = recovered
+        # Évaluations de propositions interrompues par l'arrêt : les brouillons
+        # restés sans verdict ne sont plus promouvables — repliés ici (jamais de
+        # proposition orpheline promouvable).
+        async with app.state.session_factory() as session:
+            app.state.proposals_revoked = await persist.revoke_unevaluated_drafts(session)
+            await session.commit()
         yield
 
     app = FastAPI(title="translation-factory", lifespan=lifespan)

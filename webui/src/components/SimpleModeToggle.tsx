@@ -12,10 +12,10 @@ export function SimpleModeToggle() {
         onClick={() => setSimple(!simple)}
         aria-pressed={simple}
         title={simple ? t("app.simple_mode_on_title") : t("app.simple_mode_off_title")}
-        className={`rounded border px-3 py-1.5 text-sm ${
+        className={`rounded-control border px-2.5 py-1.5 text-xs font-medium transition-colors ${
           simple
-            ? "border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900"
-            : "border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+            ? "border-accent bg-accent text-on-accent"
+            : "border-line-strong bg-surface text-ink-soft hover:bg-surface-3 hover:text-ink"
         }`}
       >
         {simple ? t("app.simple_mode_on") : t("app.simple_mode_off")}

@@ -44,12 +44,7 @@
     "btn.flag": { "simple": "To review", "tech": "Flag", "context": "Button that marks a paragraph as doubtful." },
     "btn.export": { "simple": "Download", "tech": "Download", "context": "Link that downloads a generated file." },
 
-    "col.work": { "simple": "Book", "tech": "Work", "context": "Table column header: the name of the translation project." },
-    "col.languages": { "simple": "Languages", "tech": "Languages", "context": "Table column header: source language and target language." },
     "col.chapters": { "simple": "Chapters", "tech": "Chapters", "context": "Table column header: number of chapters and their status." },
-    "col.bible": { "simple": "Vocabulary", "tech": "Glossary", "context": "Table column header: version of the glossary of the work." },
-    "col.cost": { "simple": "Spent", "tech": "LLM cost", "context": "Table column header: money already spent on model calls." },
-    "col.jobs": { "simple": "Running tasks", "tech": "Active jobs", "context": "Table column header: number of tasks currently running." },
     "col.status": { "simple": "State", "tech": "Status", "context": "Table column header: state of a task." },
     "col.action": { "simple": "Actions", "tech": "Actions", "context": "Table column header: available actions on a row." },
     "col.source": { "simple": "Original text", "tech": "Source", "context": "Table column header: the original paragraph." },
@@ -57,7 +52,6 @@
     "col.qa": { "simple": "Checks", "tech": "QA", "context": "Table column header: the automatic checks run on a paragraph." },
 
     "hud.budget": { "simple": "Spent", "tech": "budget", "context": "Label of the money-spent indicator shown in the header." },
-    "hud.steps": { "simple": "Steps", "tech": "Steps", "context": "Title of the list of pipeline stages on the work page." },
     "hud.history": { "simple": "Task history", "tech": "Job history", "context": "Title of the table listing every task that was launched for a work." },
     "hud.options": { "simple": "Advanced options", "tech": "Advanced options", "context": "Button that shows the optional settings of the stages." },
 

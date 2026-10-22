@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterable
 from typing import Any, cast
 
-from sqlalchemy import CursorResult, Delete, delete, or_, select
+from sqlalchemy import CursorResult, Delete, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db.orm import AddressRule as AddressRuleRow
@@ -139,6 +140,55 @@ def _parse_evidence(raw: str | None, from_chapter: int | None) -> list[RelationE
         if isinstance(chapter, int) and isinstance(quote, str) and quote:
             out.append(RelationEvidence(chapter=chapter, quote=quote))
     return out
+
+
+#: Lignes finales d'une traduction (invariant 9 : une seule ligne courante).
+FINAL_STATUSES = ("accepted", "flagged")
+#: Lignes ouvertes : finales **et** proposition en attente. Ensemble unique
+#: partagé par tous les call sites de remplacement (invariant 9).
+OPEN_STATUSES = (*FINAL_STATUSES, "draft")
+
+
+def _latest_term_rows(
+    decision_rows: Iterable[TermDecisionRow], alias_rows: Iterable[AliasRow]
+) -> tuple[dict[str, TermDecisionRow], dict[tuple[str, str], AliasRow]]:
+    """Dernière décision par entité, dernier alias par (entité, forme).
+
+    Règle unique partagée par `load_bible` et `load_bible_terms` (aucune dérive
+    possible entre les deux chargements) : append-only, la plus haute version
+    gagne ; égalité de version → ligne `human`, puis la plus récente.
+    """
+    latest_decision: dict[str, TermDecisionRow] = {}
+    for d in decision_rows:
+        cur = latest_decision.get(d.entity_id)
+        if cur is None or d.version > cur.version:
+            latest_decision[d.entity_id] = d
+    latest_alias: dict[tuple[str, str], AliasRow] = {}
+    for a in alias_rows:
+        key = (a.entity_id, a.alias_form)
+        cur_alias = latest_alias.get(key)
+        if cur_alias is None or (a.version, a.auteur == "human", a.id) > (
+            cur_alias.version,
+            cur_alias.auteur == "human",
+            cur_alias.id,
+        ):
+            latest_alias[key] = a
+    return latest_decision, latest_alias
+
+
+def _bible_version(
+    latest_decision: dict[str, TermDecisionRow],
+    style_version: int | None,
+    fact_versions: Iterable[int],
+) -> int:
+    """Version de bible : max des versions de décisions, du guide de style et des
+    faits (même notion que `prepass.pipeline._bible_version` — un enrichissement
+    de fait doit faire bouger la version, sinon aucune invalidation).
+    """
+    version = max((d.version for d in latest_decision.values()), default=0)
+    if style_version is not None:
+        version = max(version, style_version)
+    return max(version, max(fact_versions, default=0))
 
 
 async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
@@ -301,26 +351,7 @@ async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
         .all()
     )
 
-    # Dernière décision par entité (append-only : la plus haute version).
-    latest_decision: dict[str, TermDecisionRow] = {}
-    for d in decision_rows:
-        cur = latest_decision.get(d.entity_id)
-        if cur is None or d.version > cur.version:
-            latest_decision[d.entity_id] = d
-
-    # Dernier alias par (entité, forme) : les éditions webui (W6) sont
-    # append-only, une nouvelle version remplace la précédente dans la vue.
-    # Égalité de version → ligne `human` gagne, puis la plus récente.
-    latest_alias: dict[tuple[str, str], AliasRow] = {}
-    for a in alias_rows:
-        key = (a.entity_id, a.alias_form)
-        cur_alias = latest_alias.get(key)
-        if cur_alias is None or (a.version, a.auteur == "human", a.id) > (
-            cur_alias.version,
-            cur_alias.auteur == "human",
-            cur_alias.id,
-        ):
-            latest_alias[key] = a
+    latest_decision, latest_alias = _latest_term_rows(decision_rows, alias_rows)
 
     # Faits courants : les lignes remplacées par une édition (`supersedes_id`)
     # sortent de la vue (l'historique reste en base, append-only).
@@ -335,13 +366,11 @@ async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
         if cur_summary is None or s.version > cur_summary.version:
             latest_summary[key] = s
 
-    # Version de bible : max des versions de décisions, du guide de style et des
-    # faits (même notion que `prepass.pipeline._bible_version` — un enrichissement
-    # de fait doit faire bouger la version, sinon aucune invalidation).
-    bible_version = max((d.version for d in latest_decision.values()), default=0)
-    if style_row is not None:
-        bible_version = max(bible_version, style_row.version)
-    bible_version = max(bible_version, max((f.version for f in current_facts), default=0))
+    bible_version = _bible_version(
+        latest_decision,
+        style_row.version if style_row is not None else None,
+        (f.version for f in current_facts),
+    )
 
     return Bible(
         work_id=work_id,
@@ -454,6 +483,167 @@ async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
         prior_summary=prior_summary,
         prior_kind=prior_kind,
     )
+
+
+async def load_bible_terms(session: AsyncSession, work_id: str) -> Bible | None:
+    """Bible allégée : entités, alias et dernières décisions de terminologie.
+
+    Suffisante au matching d'expressions (`web.routers.review`) — qui n'a pas
+    besoin des résumés, faits et règles d'appel que charge `load_bible`. Retourne
+    `None` si l'œuvre est absente.
+    """
+    work_row = await session.get(WorkRow, work_id)
+    if work_row is None:
+        return None
+    entity_rows = (
+        (await session.execute(select(EntityRow).where(EntityRow.work_id == work_id))).scalars().all()
+    )
+    if not entity_rows:
+        return Bible(work_id=work_id, version=0)
+    entity_ids = [e.id for e in entity_rows]
+    alias_rows = (
+        (await session.execute(select(AliasRow).where(AliasRow.entity_id.in_(entity_ids)))).scalars().all()
+    )
+    decision_rows = (
+        (await session.execute(select(TermDecisionRow).where(TermDecisionRow.entity_id.in_(entity_ids))))
+        .scalars()
+        .all()
+    )
+
+    latest_decision, latest_alias = _latest_term_rows(decision_rows, alias_rows)
+
+    # Même notion de version que `load_bible` : le guide de style et les faits
+    # participent (agrégats seuls, sans charger les lignes).
+    style_version = (
+        (
+            await session.execute(
+                select(StyleGuideRow.version)
+                .where(StyleGuideRow.work_id == work_id)
+                .order_by(StyleGuideRow.version.desc())
+                .limit(1)
+            )
+        )
+        .scalars()
+        .first()
+    )
+    superseded_fact_ids = select(CharacterFactRow.supersedes_id).where(
+        CharacterFactRow.supersedes_id.is_not(None)
+    )
+    fact_version = (
+        await session.execute(
+            select(func.max(CharacterFactRow.version)).where(
+                CharacterFactRow.entity_id.in_(entity_ids),
+                CharacterFactRow.id.notin_(superseded_fact_ids),
+            )
+        )
+    ).scalar_one_or_none()
+    bible_version = _bible_version(
+        latest_decision, style_version, [fact_version] if fact_version is not None else []
+    )
+
+    return Bible(
+        work_id=work_id,
+        version=bible_version,
+        entities=[
+            Entity(
+                id=e.id,
+                work_id=work_id,
+                type=EntityType(e.type),
+                canonical_form=e.canonical_form,
+                first_chapter=e.first_chapter,
+                revealed_at_chapter=e.revealed_at_chapter,
+                origin_work_id=e.origin_work_id,
+                origin_ref_id=e.origin_ref_id,
+            )
+            for e in entity_rows
+        ],
+        aliases=[
+            Alias(
+                id=a.id,
+                entity_id=a.entity_id,
+                alias_form=a.alias_form,
+                from_chapter=a.from_chapter,
+                to_chapter=a.to_chapter,
+                frequency=a.frequency,
+                version=a.version,
+                auteur=a.auteur,
+                origin_work_id=a.origin_work_id,
+                origin_ref_id=a.origin_ref_id,
+            )
+            for a in latest_alias.values()
+        ],
+        decisions=[
+            TermDecision(
+                id=str(d.id),
+                entity_id=d.entity_id,
+                target_form=d.target_form,
+                strategie=d.strategie,
+                justification=d.justification,
+                valid_from_chapter=d.valid_from_chapter,
+                valid_to_chapter=d.valid_to_chapter,
+                version=d.version,
+                auteur=d.auteur,
+                origin_work_id=d.origin_work_id,
+                origin_ref_id=d.origin_ref_id,
+            )
+            for d in latest_decision.values()
+        ],
+    )
+
+
+async def next_attempt(session: AsyncSession, segment_ids: list[str]) -> int:
+    """Prochaine tentative d'un ensemble de segments : `max(attempt) + 1`.
+
+    Règle unique partagée par l'édition humaine et la re-traduction, calculée
+    sur **toutes** les lignes (brouillons compris) : deux numéros de version ne
+    peuvent jamais coexister pour un même segment.
+    """
+    if not segment_ids:
+        return 1
+    current = (
+        await session.execute(
+            select(func.max(TranslationRow.attempt)).where(TranslationRow.segment_id.in_(segment_ids))
+        )
+    ).scalar()
+    return int(current or 0) + 1
+
+
+async def supersede_open_translations(session: AsyncSession, segment_id: str) -> None:
+    """Supplante chaque ligne ouverte d'un segment (finales **et** brouillons).
+
+    Une seule ligne courante par segment (invariant 9) : les lignes remplacées
+    restent consultables avec `status="superseded"` (provenance intacte).
+    """
+    await session.execute(
+        update(TranslationRow)
+        .where(
+            TranslationRow.segment_id == segment_id,
+            TranslationRow.status.in_(OPEN_STATUSES),
+        )
+        .values(status="superseded")
+    )
+
+
+async def revoke_unevaluated_drafts(session: AsyncSession) -> int:
+    """Révoque les propositions orphelines : brouillons sans verdict du juge.
+
+    Un redémarrage interrompt les évaluations en vol (tâches de fond) ; ces
+    brouillons ne sont plus promouvables (verdict exigé) — on les replie en
+    `superseded`, comme une panne d'évaluation (jamais de proposition orpheline
+    promouvable). Retourne le nombre de lignes révoquées.
+    """
+    judged = select(QaResultRow.translation_id).where(
+        QaResultRow.kind == "judge", QaResultRow.translation_id.is_not(None)
+    )
+    result = cast(
+        "CursorResult[Any]",
+        await session.execute(
+            update(TranslationRow)
+            .where(TranslationRow.status == "draft", TranslationRow.id.notin_(judged))
+            .values(status="superseded")
+        ),
+    )
+    return int(result.rowcount or 0)
 
 
 async def save_work(session: AsyncSession, work: WorkIR) -> None:

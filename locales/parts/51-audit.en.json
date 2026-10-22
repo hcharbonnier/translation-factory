@@ -1,19 +1,9 @@
 {
   "strings": {
-    "audit.title": {
-      "text": "Consistency audit",
-      "context": "Heading of the audit screen, where the whole work is read again to report inconsistencies.",
-      "help": "audit"
-    },
     "audit.intro": {
       "text": "The audit re-reads the whole work and reports inconsistencies. The best way to fix them is through the glossary of the work: the fix then applies everywhere, instead of paragraph by paragraph.",
       "context": "Explanatory note at the top of the audit screen, explaining what the audit reports and how to fix the inconsistencies it finds.",
       "help": "audit"
-    },
-    "audit.back_to_work": {
-      "text": "← Work page",
-      "context": "Link next to the heading of the audit screen, going back to the page of the work.",
-      "help": null
     },
     "audit.findings.title": {
       "text": "Findings",

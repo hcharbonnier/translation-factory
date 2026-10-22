@@ -1,13 +1,128 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
-import { Link, useParams } from "react-router-dom";
-import { api, type ChapterInfo, type SegmentInfo } from "../api";
+/** Relecture bilingue : source / traduction / QA, par chapitre et par segment. */
+
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import { useParams } from "react-router-dom";
+import {
+  api,
+  type ChapterInfo,
+  type ExpressionInfo,
+  type ExpressionUsages,
+  type ProposalStatus,
+  type QaResultInfo,
+  type SegmentInfo,
+} from "../api";
 import { useAuth } from "../auth";
+import { WorkLayout } from "../components/WorkLayout";
 import { ErrorNote, HelpNote, HelpTip, Term } from "../help";
 import { useI18n } from "../i18n";
+import {
+  Button,
+  Chip,
+  Panel,
+  Select,
+  Table,
+  TD,
+  TH,
+  TR,
+  TEmpty,
+  TextArea,
+  TextInput,
+  Toolbar,
+  cn,
+} from "../ui";
 
-const BTN = "rounded border border-slate-300 px-2 py-1 text-xs hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800";
-const INPUT = "mt-1 block w-full rounded border border-slate-300 px-2 py-1.5 text-sm dark:border-slate-700";
+/** Expression recherchée dans l'œuvre (entité de la bible ou texte libre). */
+type ExpressionLookup =
+  | { kind: "entity"; id: string; label: string }
+  | { kind: "text"; q: string; label: string };
+
+/** Évaluation du juge sur une proposition manuelle (brouillon en attente).
+ *
+ * Charge utile enrichie côté relecture : issues agrégées du juge + confiance
+ * (`qa_results.checks`), contrôles déterministes. Le verdict est consultatif —
+ * c'est l'humain qui accepte ou signale ensuite.
+ */
+function ProposalEvaluation({ qa }: { qa: QaResultInfo[] }) {
+  const { t } = useI18n();
+  const judge = qa.find((q) => q.kind === "judge");
+  const deterministic = qa.find((q) => q.kind === "deterministic");
+  const judgeChecks = (judge?.checks ?? {}) as {
+    issues?: Array<{ category: string; severity: string; description: string }>;
+    confidence?: number;
+    notes?: string | null;
+  };
+  const checks = (deterministic?.checks ?? []) as Array<{
+    name: string;
+    passed: boolean;
+    details?: string | null;
+  }>;
+  const failed = checks.filter((c) => !c.passed);
+  if (qa.length === 0) {
+    return (
+      <div className="mt-2.5 rounded-control border border-warn/30 bg-warn-soft/50 px-3 py-2 text-xs leading-relaxed">
+        <p className="flex items-center gap-1 font-semibold text-warn">
+          {t("review.draft.title")}
+          <HelpTip topic="review.qa" />
+        </p>
+        <p className="mt-0.5 text-ink-soft">{t("review.draft.evaluating")}</p>
+      </div>
+    );
+  }
+  const verdictKey =
+    judge?.verdict === "accepted"
+      ? "review.draft.verdict.accepted"
+      : judge?.verdict === "flagged"
+        ? "review.draft.verdict.flagged"
+        : "review.draft.verdict.repair";
+  return (
+    <div className="mt-2.5 rounded-control border border-warn/30 bg-warn-soft/50 px-3 py-2 text-xs leading-relaxed">
+      <p className="flex items-center gap-1 font-semibold text-warn">
+        {t("review.draft.title")}
+        <HelpTip topic="review.qa" />
+      </p>
+      <p className="mt-0.5 text-ink-soft">{t("review.draft.pending")}</p>
+      {judge && (
+        <p className="mt-1.5 text-ink">
+          {t("review.draft.verdict")} : <strong>{t(verdictKey)}</strong>
+          {judge.score !== null && (
+            <> · {t("review.qa.score", { score: judge.score.toFixed(2) })}</>
+          )}
+          {typeof judgeChecks.confidence === "number" && (
+            <> · {t("review.draft.confidence", { value: judgeChecks.confidence.toFixed(2) })}</>
+          )}
+          {judge.judge_model && (
+            <span className="ui-mono text-ink-mute"> · {judge.judge_model}</span>
+          )}
+        </p>
+      )}
+      <div className="mt-1">
+        <span className="font-medium text-ink-soft">{t("review.draft.issues")}</span>
+        {(judgeChecks.issues ?? []).length === 0 ? (
+          <span className="text-ink-mute"> {t("review.draft.no_issues")}</span>
+        ) : (
+          <ul className="mt-0.5 space-y-0.5">
+            {(judgeChecks.issues ?? []).map((issue, i) => (
+              <li key={i} className="text-ink-soft">
+                {issue.category} · {issue.severity} — {issue.description}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {deterministic && (
+        <p className="mt-1 text-ink-mute">
+          {t("review.draft.checks")} :{" "}
+          {checks.length === 0
+            ? "—"
+            : failed.length === 0
+              ? t("review.draft.checks_ok")
+              : failed.map((c) => `${c.name}${c.details ? ` (${c.details})` : ""}`).join(" · ")}
+        </p>
+      )}
+    </div>
+  );
+}
 
 function SegmentRow({
   workId,
@@ -27,16 +142,24 @@ function SegmentRow({
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
 
-  const invalidate = () =>
-    queryClient.invalidateQueries({
+  const invalidate = () => {
+    void queryClient.invalidateQueries({
       queryKey: ["segments", workId, chapterIndex],
     });
+    // La sonde de propositions pilote l'attente du verdict : la relancer aussi.
+    void queryClient.invalidateQueries({
+      queryKey: ["proposals", workId, chapterIndex],
+    });
+  };
 
-  const edit = useMutation({
+  // Relecture en deux temps (option A) : la proposition manuelle est soumise au
+  // juge (déterministe + MQM) et reste un brouillon **tant qu'elle n'est pas
+  // acceptée** — l'utilisateur évalue sa qualité avant toute décision.
+  const propose = useMutation({
     mutationFn: () =>
       api<SegmentInfo>(`/segments/${segment.id}`, {
         method: "PATCH",
-        body: JSON.stringify({ texte, reason: reason || null }),
+        body: JSON.stringify({ texte, reason: reason || null, evaluate: true }),
       }),
     onSuccess: () => {
       setEditing(false);
@@ -47,7 +170,7 @@ function SegmentRow({
   });
 
   const mark = useMutation({
-    mutationFn: (status: "accepted" | "flagged") =>
+    mutationFn: (status: "accepted" | "flagged" | "rejected") =>
       api<SegmentInfo>(`/segments/${segment.id}`, {
         method: "PATCH",
         body: JSON.stringify({ status }),
@@ -69,212 +192,446 @@ function SegmentRow({
     onError: (err) => setError(err instanceof Error ? err.message : t("review.error")),
   });
 
+  // Contexte d'utilisation : expressions du passage + occurrences dans l'œuvre.
+  const [contextOpen, setContextOpen] = useState(false);
+  const [lookup, setLookup] = useState<ExpressionLookup | null>(null);
+  const [search, setSearch] = useState("");
+
+  const expressions = useQuery({
+    queryKey: ["expressions", segment.id],
+    queryFn: () => api<ExpressionInfo[]>(`/works/${workId}/segments/${segment.id}/expressions`),
+    enabled: contextOpen,
+  });
+
+  // Contexte d'utilisation paginé : `limit`/`offset` demandés, `total` annoncé
+  // par le serveur (« load more » par offset).
+  const usages = useInfiniteQuery({
+    queryKey: ["expression-usages", workId, lookup?.kind ?? "", lookup?.label ?? ""],
+    queryFn: ({ pageParam }) => {
+      const params = new URLSearchParams({ limit: "50", offset: String(pageParam) });
+      if (lookup?.kind === "entity") {
+        params.set("entity_id", lookup.id);
+      } else if (lookup?.kind === "text") {
+        params.set("q", lookup.q);
+      }
+      return api<ExpressionUsages>(`/works/${workId}/expression-usages?${params.toString()}`);
+    },
+    initialPageParam: 0,
+    getNextPageParam: (last) =>
+      last.offset + last.items.length < last.total ? last.offset + last.limit : undefined,
+    enabled: contextOpen && lookup !== null,
+  });
+  const usageItems = usages.data?.pages.flatMap((page) => page.items) ?? [];
+  const usageTotal = usages.data?.pages[0]?.total ?? 0;
+  const usageExpression = usages.data?.pages[0]?.expression ?? lookup?.label ?? "";
+  const usageTarget = usages.data?.pages[0]?.entity?.target_form ?? null;
+
   const tr = segment.translation;
+  const flagged = tr?.status === "flagged";
+  const pending = tr?.status === "draft";
 
   return (
-    <tr className="border-b border-slate-100 align-top dark:border-slate-800">
-      <td className="p-2 text-xs text-slate-400 dark:text-slate-500">{segment.index + 1}</td>
-      <td className="p-2">
-        {segment.source_text}
+    <>
+      <TR className={flagged ? "bg-warn-soft/40 hover:bg-warn-soft/60" : undefined}>
+      <TD className="ui-mono text-xs text-ink-mute">{segment.index + 1}</TD>
+      <TD className="max-w-md">
+        <p className="leading-relaxed">{segment.source_text}</p>
         {segment.source_text && (
-          <div className="mt-1 text-xs text-slate-400 dark:text-slate-500">
+          <div className="mt-1 text-xs text-ink-mute">
             {t("review.char_count", { count: segment.char_count })}
           </div>
         )}
-      </td>
-      <td className="p-2">
+      </TD>
+      <TD className="max-w-md">
         {editing ? (
           <div className="space-y-2">
-            <textarea
-              className={INPUT}
+            <TextArea
               rows={3}
               value={texte}
               onChange={(e) => setTexte(e.target.value)}
+              className="font-sans text-sm"
             />
-            <input
-              className={INPUT}
+            <TextInput
               placeholder={t("review.edit.reason_placeholder")}
               value={reason}
               onChange={(e) => setReason(e.target.value)}
             />
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              {t("review.edit.version_note")}
-            </p>
-            <div className="flex gap-2">
-              <button className={BTN} onClick={() => edit.mutate()}>
-                {t("review.edit.save_button", { version: segment.history.length + 1 })}
+            <p className="text-xs text-ink-mute">{t("review.edit.version_note")}</p>
+            <Toolbar>
+              <Button
+                size="sm"
+                variant="primary"
+                busy={propose.isPending}
+                onClick={() => propose.mutate()}
+              >
+                {t("review.edit.propose_button")}
                 <HelpTip topic="review.edit" />
-              </button>
-              <button className={BTN} onClick={() => setEditing(false)}>
+              </Button>
+              <Button size="sm" onClick={() => setEditing(false)}>
                 {t("review.edit.cancel_button")}
-              </button>
-            </div>
+              </Button>
+            </Toolbar>
           </div>
         ) : (
           <div>
-            <div>
-              {tr?.texte ?? (
-                <span className="text-slate-400 dark:text-slate-500">
-                  {t("review.translation.not_translated")}
-                </span>
-              )}
-            </div>
+            <p className="leading-relaxed">
+              {tr?.texte ?? <span className="text-ink-mute">{t("review.translation.not_translated")}</span>}
+            </p>
             {tr && (
-              <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                {t("review.translation.version", { version: tr.attempt })} · {tr.model ?? "—"} ·{" "}
-                <span
-                  className={
-                    tr.status === "flagged"
-                      ? "text-amber-700 dark:text-amber-400"
-                      : "text-emerald-700 dark:text-emerald-400"
-                  }
-                >
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-ink-mute">
+                <Chip>{t("review.translation.version", { version: tr.attempt })}</Chip>
+                <Chip>{tr.model ?? "—"}</Chip>
+                <Chip tone={tr.status === "flagged" || tr.status === "draft" ? "warn" : "ok"}>
                   {tr.status === "flagged"
                     ? t("review.status.flagged")
-                    : tr.status === "accepted"
-                      ? t("review.status.accepted")
-                      : tr.status}
-                </span>
+                    : tr.status === "draft"
+                      ? t("review.status.draft")
+                      : tr.status === "accepted"
+                        ? t("review.status.accepted")
+                        : tr.status}
+                </Chip>
               </div>
             )}
+            {pending && <ProposalEvaluation qa={segment.qa} />}
           </div>
         )}
-      </td>
-      <td className="p-2 text-xs">
+      </TD>
+      <TD className="text-xs">
         {segment.qa.map((q, i) => (
-          <div key={i} className="text-slate-600 dark:text-slate-300">
+          <div key={i} className="text-ink-soft">
             {q.kind}
             {q.score !== null && ` · ${t("review.qa.score", { score: q.score.toFixed(2) })}`}
             {q.verdict && ` · ${q.verdict}`}
             {q.judge_model && ` · ${q.judge_model}`}
           </div>
         ))}
-        {segment.qa.length === 0 && <span className="text-slate-400 dark:text-slate-500">—</span>}
-      </td>
-      <td className="p-2">
+        {segment.qa.length === 0 && <span className="text-ink-mute">—</span>}
+      </TD>
+      <TD>
         {error && (
-          <div className="mb-1">
+          <div className="mb-1.5">
             <ErrorNote>{error}</ErrorNote>
           </div>
         )}
         {canEdit && !editing && (
-          <div className="flex flex-wrap gap-1">
-            <button className={BTN} onClick={() => setEditing(true)}>
+          <Toolbar>
+            <Button size="sm" onClick={() => setEditing(true)}>
               {label("btn.edit")}
               <HelpTip topic="review.edit" />
-            </button>
-            <button className={BTN} onClick={() => retranslate.mutate()}>
-              {label("btn.retranslate")}
-              <HelpTip topic="review.retranslate" />
-            </button>
-            <button className={BTN} onClick={() => mark.mutate("accepted")}>
+            </Button>
+            {!pending && (
+              <Button size="sm" busy={retranslate.isPending} onClick={() => retranslate.mutate()}>
+                {label("btn.retranslate")}
+                <HelpTip topic="review.retranslate" />
+              </Button>
+            )}
+            <Button
+              size="sm"
+              busy={mark.isPending}
+              disabled={pending && segment.qa.length === 0}
+              onClick={() => mark.mutate("accepted")}
+            >
               {label("btn.accept")}
               <HelpTip topic="review.accept" />
-            </button>
-            <button className={BTN} onClick={() => mark.mutate("flagged")}>
+            </Button>
+            <Button
+              size="sm"
+              busy={mark.isPending}
+              disabled={pending && segment.qa.length === 0}
+              onClick={() => mark.mutate("flagged")}
+            >
               {label("btn.flag")}
               <HelpTip topic="review.flag" />
-            </button>
-          </div>
+            </Button>
+            {pending && (
+              <Button
+                size="sm"
+                variant="quiet"
+                busy={mark.isPending}
+                onClick={() => mark.mutate("rejected")}
+              >
+                {t("review.draft.reject_button")}
+              </Button>
+            )}
+          </Toolbar>
         )}
-      </td>
-    </tr>
+        <Toolbar className={canEdit && !editing ? "mt-1.5" : undefined}>
+          <Button
+            size="sm"
+            variant={contextOpen ? "secondary" : "ghost"}
+            onClick={() => setContextOpen(!contextOpen)}
+          >
+            {t("review.context.button")}
+            <HelpTip topic="review" />
+          </Button>
+        </Toolbar>
+      </TD>
+      </TR>
+      {contextOpen && (
+        <tr className="border-b border-line">
+          <td colSpan={5} className="bg-surface-2 px-3 py-3">
+            <div className="space-y-3.5">
+              <div>
+                <div className="mb-1.5 flex items-center gap-1 text-xs font-semibold text-ink-soft">
+                  {t("review.context.expressions")}
+                  <HelpTip topic="review" />
+                </div>
+                {expressions.isLoading && (
+                  <p className="text-xs text-ink-mute">{t("review.context.loading")}</p>
+                )}
+                {expressions.data && expressions.data.length === 0 && (
+                  <p className="text-xs text-ink-mute">{t("review.context.expressions_empty")}</p>
+                )}
+                <div className="flex flex-wrap gap-1.5">
+                  {(expressions.data ?? []).map((expr) => {
+                    const active = lookup?.kind === "entity" && lookup.id === expr.entity_id;
+                    return (
+                      <button
+                        key={`${expr.entity_id}:${expr.form}`}
+                        type="button"
+                        disabled={!expr.entity_id}
+                        onClick={() =>
+                          expr.entity_id &&
+                          setLookup({ kind: "entity", id: expr.entity_id, label: expr.form })
+                        }
+                        title={`${expr.canonical_form ?? ""} ${expr.auteur ?? ""} v${expr.decision_version ?? 0}`}
+                        className={cn(
+                          "rounded-pill border px-2.5 py-1 text-xs",
+                          active
+                            ? "border-accent bg-accent-soft text-accent-ink"
+                            : "border-line-strong bg-surface text-ink hover:bg-surface-3",
+                        )}
+                      >
+                        <span className="font-medium">{expr.form}</span>
+                        {expr.target_form && (
+                          <span className="text-ink-mute"> → {expr.target_form}</span>
+                        )}
+                        {expr.occurrences > 1 && (
+                          <span className="text-ink-mute"> ×{expr.occurrences}</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <form
+                className="flex flex-wrap items-center gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const q = search.trim();
+                  if (q) {
+                    setLookup({ kind: "text", q, label: q });
+                  }
+                }}
+              >
+                <TextInput
+                  className="w-64"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder={t("review.context.search_hint")}
+                  aria-label={t("review.context.search_label")}
+                />
+                <Button size="sm" type="submit">
+                  {t("review.context.search_button")}
+                </Button>
+              </form>
+
+              {lookup && (
+                <div>
+                  <div className="mb-1.5 text-xs font-semibold text-ink-soft">
+                    {t("review.context.usages", { count: usageTotal })} ·{" "}
+                    <span className="ui-mono">{usageExpression}</span>
+                    {usageTarget && <span className="text-ink-mute"> → {usageTarget}</span>}
+                  </div>
+                  {usages.isLoading && (
+                    <p className="text-xs text-ink-mute">{t("review.context.loading")}</p>
+                  )}
+                  {usages.isError && (
+                    <p className="text-xs text-danger">{t("review.context.error")}</p>
+                  )}
+                  {usageItems.length === 0 && !usages.isLoading && (
+                    <p className="text-xs text-ink-mute">{t("review.context.empty")}</p>
+                  )}
+                  <ul className="space-y-1.5">
+                    {usageItems.map((usage) => (
+                      <li
+                        key={usage.segment_id}
+                        className={cn(
+                          "rounded-control border px-3 py-2",
+                          usage.segment_id === segment.id
+                            ? "border-accent/40 bg-accent-soft/50"
+                            : "border-line bg-surface",
+                        )}
+                      >
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-ink-mute">
+                          <span className="ui-mono">
+                            {t("review.context.usage_ref", {
+                              chapter: usage.chapter_index,
+                              index: usage.segment_index + 1,
+                            })}
+                          </span>
+                          {usage.segment_id === segment.id && (
+                            <Chip tone="accent">{t("review.context.here")}</Chip>
+                          )}
+                          {usage.translation_status && (
+                            <Chip tone={usage.flagged ? "warn" : "ok"}>
+                              {usage.flagged
+                                ? t("review.status.flagged")
+                                : t("review.status.accepted")}
+                            </Chip>
+                          )}
+                        </div>
+                        <p className="mt-1 text-xs leading-relaxed text-ink">{usage.source_text}</p>
+                        <p className="mt-0.5 text-xs leading-relaxed text-ink-soft">
+                          {usage.translation_text ?? t("review.translation.not_translated")}
+                        </p>
+                      </li>
+                    ))}
+                  </ul>
+                  {usages.hasNextPage && (
+                    <div className="mt-2">
+                      <Button
+                        size="sm"
+                        variant="quiet"
+                        busy={usages.isFetchingNextPage}
+                        onClick={() => usages.fetchNextPage()}
+                      >
+                        {t("review.context.more")}
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </td>
+        </tr>
+      )}
+    </>
   );
 }
 
 export function ReviewPage() {
   const { workId = "" } = useParams();
+  const queryClient = useQueryClient();
   const { hasRole } = useAuth();
   const canEdit = hasRole("editor");
   const { t, label } = useI18n();
-  const [chapterIndex, setChapterIndex] = useState(1);
+  // Sélection explicite de l'utilisateur, sinon le premier chapitre à relire
+  // (flaggué), sinon le chapitre 1.
+  const [chapterIndex, setChapterIndex] = useState<number | null>(null);
 
   const chapters = useQuery({
     queryKey: ["chapters", workId],
     queryFn: () => api<ChapterInfo[]>(`/works/${workId}/chapters`),
   });
+  const activeChapter =
+    chapterIndex ?? chapters.data?.find((c) => c.status === "flagged")?.index ?? 1;
   const segments = useQuery({
-    queryKey: ["segments", workId, chapterIndex],
-    queryFn: () => api<SegmentInfo[]>(`/works/${workId}/chapters/${chapterIndex}/segments`),
+    queryKey: ["segments", workId, activeChapter],
+    queryFn: () => api<SegmentInfo[]>(`/works/${workId}/chapters/${activeChapter}/segments`),
   });
+  // Proposition en cours d'évaluation hors requête : sonde légère (jamais la
+  // vue bilingue entière) jusqu'au verdict du juge.
+  const proposals = useQuery({
+    queryKey: ["proposals", workId, activeChapter],
+    queryFn: () =>
+      api<ProposalStatus[]>(`/works/${workId}/chapters/${activeChapter}/proposals`),
+    refetchInterval: (query) =>
+      query.state.data?.some((p) => !p.evaluated) ? 2500 : false,
+  });
+  // Dès qu'un verdict tombe sur une proposition suivie, la vue bilingue se
+  // recharge — une seule fois par verdict.
+  const evaluatedRef = useRef<Map<string, boolean>>(new Map());
+  useEffect(() => {
+    const prev = evaluatedRef.current;
+    const landed =
+      prev.size > 0 &&
+      (proposals.data ?? []).some((p) => prev.get(p.segment_id) === false && p.evaluated);
+    evaluatedRef.current = new Map(
+      (proposals.data ?? []).map((p) => [p.segment_id, p.evaluated]),
+    );
+    if (landed) {
+      void queryClient.invalidateQueries({ queryKey: ["segments", workId, activeChapter] });
+    }
+  }, [proposals.data, queryClient, workId, activeChapter]);
 
   return (
-    <section>
-      <div className="mb-4 flex flex-wrap items-center gap-3">
-        <h1 className="text-2xl font-semibold">{t("review.title")}</h1>
-        <label className="text-sm">
-          {t("review.chapter_label")}
-          <HelpTip topic="term.chapter" />
-          <select
-            className="ml-2 rounded border border-slate-300 px-2 py-1 dark:border-slate-700"
-            value={chapterIndex}
-            onChange={(e) => setChapterIndex(Number(e.target.value))}
-          >
-            {chapters.data?.map((c) => (
-              <option key={c.index} value={c.index}>
-                {t("review.chapter_option", {
-                  index: c.index,
-                  status: c.status,
-                  paragraphs: c.segment_count,
-                })}
-              </option>
-            ))}
-          </select>
-        </label>
-        <Link className="ml-auto text-sm text-blue-700 hover:underline dark:text-blue-400" to={`/works/${workId}`}>
-          {t("review.back_to_work")}
-        </Link>
-      </div>
-
-      <HelpNote topic="review" className="mb-4">
+    <WorkLayout>
+      <HelpNote topic="review" className="mb-5">
         <p>{t("review.intro")}</p>
       </HelpNote>
 
-      <div className="rounded bg-white p-4 shadow dark:bg-slate-900">
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 text-left text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                <th className="p-2">#</th>
-                <th className="p-2">
+      <Panel
+        title={t("review.title")}
+        actions={
+          <label className="flex items-center gap-2 text-sm text-ink-soft">
+            <span className="flex items-center gap-1">
+              {t("review.chapter_label")}
+              <HelpTip topic="term.chapter" />
+            </span>
+            <Select
+              className="w-64"
+              value={activeChapter}
+              onChange={(e) => setChapterIndex(Number(e.target.value))}
+            >
+              {chapters.data?.map((c) => (
+                <option key={c.index} value={c.index}>
+                  {t("review.chapter_option", {
+                    index: c.index,
+                    status: c.status,
+                    paragraphs: c.segment_count,
+                  })}
+                </option>
+              ))}
+            </Select>
+          </label>
+        }
+      >
+        <Table>
+          <thead>
+            <tr>
+              <TH>#</TH>
+              <TH>
+                <span className="flex items-center gap-1">
                   {label("col.source")}
                   <HelpTip topic="review.source" />
-                </th>
-                <th className="p-2">
+                </span>
+              </TH>
+              <TH>
+                <span className="flex items-center gap-1">
                   {label("col.translation")}
                   <HelpTip topic="review.translation" />
-                </th>
-                <th className="p-2">
+                </span>
+              </TH>
+              <TH>
+                <span className="flex items-center gap-1">
                   <Term topic="term.qa">{label("col.qa")}</Term>
                   <HelpTip topic="review.qa" />
-                </th>
-                <th className="p-2">
+                </span>
+              </TH>
+              <TH>
+                <span className="flex items-center gap-1">
                   {label("col.action")}
                   <HelpTip topic="review" />
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {segments.data?.map((s) => (
-                <SegmentRow
-                  key={s.id}
-                  workId={workId}
-                  chapterIndex={chapterIndex}
-                  segment={s}
-                  canEdit={canEdit}
-                />
-              ))}
-              {segments.data?.length === 0 && (
-                <tr>
-                  <td colSpan={5} className="p-6 text-center text-slate-500 dark:text-slate-400">
-                    {t("review.empty")}
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </section>
+                </span>
+              </TH>
+            </tr>
+          </thead>
+          <tbody>
+            {segments.data?.map((s) => (
+              <SegmentRow
+                key={s.id}
+                workId={workId}
+                chapterIndex={activeChapter}
+                segment={s}
+                canEdit={canEdit}
+              />
+            ))}
+            {segments.data?.length === 0 && <TEmpty colSpan={5}>{t("review.empty")}</TEmpty>}
+          </tbody>
+        </Table>
+      </Panel>
+    </WorkLayout>
   );
 }

@@ -258,6 +258,13 @@ calibration), provenance (journal d'appels, payloads, manifestes de run), budget
 sessions, santé système, aide contextuelle intégrale (mode « mots simples », guide,
 dialogues de conséquences), interface multilingue EN/FR + ajout de langues par le modèle.
 
+**Refonte UI/UX (W9, 22/10)** : la webui a été repensée de bout en bout (design
+system à jetons, shell à rail latéral, onglets par œuvre, fiche œuvre = vue pipeline
+unifiée où chaque étape porte son job et ses commandes), **sans perte de fonctionnalité**
+(inventaire exhaustif, déplacements listés). Décisions, diagnostic et écran par écran :
+`docs/rapport-ui.md`. Les descriptions d'écrans de `docs/plan-webui.md` §4 sont
+supersédées par ce rapport ; les jalons W1–W8 restent la référence fonctionnelle.
+
 **Hors UI assumé** : modification de la conf LLM (`.env`/`models.yaml` restent la source
 de vérité — consultation et test par rôle seulement) ; monitoring fin du worker Temporal
 (affaire de déploiement ; `/api/system/health` couvre DB, pont Temporal, endpoint LLM).

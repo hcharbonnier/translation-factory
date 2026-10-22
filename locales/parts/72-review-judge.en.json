@@ -1,0 +1,64 @@
+{
+  "strings": {
+    "review.edit.propose_button": {
+      "text": "Propose and get it evaluated",
+      "context": "Primary button of the manual edit form on the review page: saves the proposal as a draft and submits it to the judge before any final acceptance."
+    },
+    "review.status.draft": {
+      "text": "to validate",
+      "context": "Status chip of a translation that is a manual proposal evaluated by the judge but not yet accepted."
+    },
+    "review.draft.title": {
+      "text": "Manual proposal — evaluated by the judge",
+      "context": "Title of the evaluation block shown on a pending manual proposal in the review page."
+    },
+    "review.draft.pending": {
+      "text": "Not accepted yet: accept it to make it definitive, flag it, or edit it again.",
+      "context": "Explanation under the evaluation block of a pending manual proposal in the review page."
+    },
+    "review.draft.verdict": {
+      "text": "Judge verdict",
+      "context": "Label before the judge verdict of a manual proposal (worth keeping / worth watching / needs fixing)."
+    },
+    "review.draft.verdict.accepted": {
+      "text": "worth keeping",
+      "context": "Judge verdict of a manual proposal with no significant defect (routing decision accepted)."
+    },
+    "review.draft.verdict.flagged": {
+      "text": "worth watching",
+      "context": "Judge verdict of a manual proposal with minor concerns (routing decision flagged)."
+    },
+    "review.draft.verdict.repair": {
+      "text": "needs fixing",
+      "context": "Judge verdict of a manual proposal with an objective defect (routing decision repair)."
+    },
+    "review.draft.confidence": {
+      "text": "confidence {value}",
+      "context": "Judge confidence score of a manual proposal. Parameter: numeric value between 0 and 1."
+    },
+    "review.draft.issues": {
+      "text": "Defects noted",
+      "context": "Heading of the judge defect list on a manual proposal in the review page."
+    },
+    "review.draft.no_issues": {
+      "text": "No defect noted.",
+      "context": "Shown when the judge noted no defect on a manual proposal in the review page."
+    },
+    "review.draft.checks": {
+      "text": "Deterministic checks",
+      "context": "Heading of the deterministic QA checks summary on a manual proposal in the review page."
+    },
+    "review.draft.checks_ok": {
+      "text": "all checks pass",
+      "context": "Shown when every deterministic QA check passes on a manual proposal in the review page."
+    },
+    "review.draft.evaluating": {
+      "text": "Evaluation in progress… (deterministic checks + judge)",
+      "context": "Shown while the manual proposal is being judged outside the request, before any verdict lands on the draft."
+    },
+    "review.draft.reject_button": {
+      "text": "Discard proposal",
+      "context": "Button that discards the pending manual proposal and brings back the previous final translation."
+    }
+  }
+}

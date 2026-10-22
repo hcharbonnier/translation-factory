@@ -1,18 +1,8 @@
 {
   "strings": {
-    "bible.title": {
-      "text": "Vocabulaire de l'œuvre",
-      "context": "Heading of the vocabulary (glossary) page of a work, listing the names and terms fixed for the translation.",
-      "help": "bible"
-    },
     "bible.meta": {
       "text": "{work_id} · v{version} · {count} entités",
       "context": "Technical summary next to the heading of the vocabulary page: identifier, version and number of entities.",
-      "help": "bible"
-    },
-    "bible.back_to_work": {
-      "text": "← Fiche œuvre",
-      "context": "Link next to the heading of the vocabulary page, going back to the page of the work.",
       "help": "bible"
     },
     "bible.intro": {

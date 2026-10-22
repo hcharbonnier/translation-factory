@@ -2,7 +2,7 @@
   "locale": "fr",
   "label": "Français",
   "source_locale": "",
-  "generated_at": "2026-10-22T17:24:06.720Z",
+  "generated_at": "2026-10-22T21:06:06.079Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -685,11 +685,6 @@
       "context": "Explanatory note displayed above the table of translation projects on the dashboard.",
       "help": "app"
     },
-    "dashboard.col.next": {
-      "text": "Suite",
-      "context": "Last column header of the dashboard table: what remains to be done for that work.",
-      "help": null
-    },
     "dashboard.archived": {
       "text": "archivée",
       "context": "Badge shown next to the title of an archived work in the dashboard table.",
@@ -934,11 +929,6 @@
       "text": "terminé",
       "context": "Phase name shown in the progress bar of a job that reached its final step.",
       "help": "job.progress"
-    },
-    "work.options.hide": {
-      "text": "Masquer les options",
-      "context": "Button label on the work page that hides the advanced options of the steps.",
-      "help": "options.advanced"
     },
     "work.btn.open": {
       "text": "Ouvrir…",
@@ -1635,19 +1625,9 @@
       "context": "Warning shown when the chosen reference work has a different target language from the one requested for the import.",
       "help": "import.series"
     },
-    "bible.title": {
-      "text": "Vocabulaire de l'œuvre",
-      "context": "Heading of the vocabulary (glossary) page of a work, listing the names and terms fixed for the translation.",
-      "help": "bible"
-    },
     "bible.meta": {
       "text": "{work_id} · v{version} · {count} entités",
       "context": "Technical summary next to the heading of the vocabulary page: identifier, version and number of entities.",
-      "help": "bible"
-    },
-    "bible.back_to_work": {
-      "text": "← Fiche œuvre",
-      "context": "Link next to the heading of the vocabulary page, going back to the page of the work.",
       "help": "bible"
     },
     "bible.intro": {
@@ -2235,11 +2215,6 @@
       "context": "Entry of the chapter selector on the review screen: chapter number, chapter status and number of paragraphs.",
       "help": "term.chapter"
     },
-    "review.back_to_work": {
-      "text": "← Fiche œuvre",
-      "context": "Link next to the heading of the review screen, going back to the page of the work.",
-      "help": null
-    },
     "review.empty": {
       "text": "Aucun paragraphe dans ce chapitre.",
       "context": "Message shown in the table of the review screen when the selected chapter contains no paragraph.",
@@ -2285,11 +2260,6 @@
       "context": "Hint shown under the manual correction form of a paragraph, explaining that saving creates a new version without losing the older ones.",
       "help": "review.edit"
     },
-    "review.edit.save_button": {
-      "text": "Enregistrer (version {version})",
-      "context": "Button that saves your manual correction of a paragraph, showing the number of the version it will create.",
-      "help": "review.edit"
-    },
     "review.edit.cancel_button": {
       "text": "Annuler",
       "context": "Button that closes the manual correction form without saving anything.",
@@ -2300,20 +2270,10 @@
       "context": "Generic error message displayed when a request on the review screen fails for an unknown reason.",
       "help": null
     },
-    "audit.title": {
-      "text": "Audit de cohérence",
-      "context": "Heading of the audit screen, where the whole work is read again to report inconsistencies.",
-      "help": "audit"
-    },
     "audit.intro": {
       "text": "L'audit relit l'œuvre entière et signale les incohérences. Le meilleur moyen de les corriger est de passer par le vocabulaire de l'œuvre : la correction se répercutera partout, au lieu d'être faite paragraphe par paragraphe.",
       "context": "Explanatory note at the top of the audit screen, explaining what the audit reports and how to fix the inconsistencies it finds.",
       "help": "audit"
-    },
-    "audit.back_to_work": {
-      "text": "← Fiche œuvre",
-      "context": "Link next to the heading of the audit screen, going back to the page of the work.",
-      "help": null
     },
     "audit.findings.title": {
       "text": "Signalements",
@@ -2505,11 +2465,6 @@
       "context": "Generic error message displayed when a request on the audit screen fails for an unknown reason.",
       "help": null
     },
-    "eval.title": {
-      "text": "Évaluation",
-      "context": "Heading of the evaluation screen, where the benchmark sample and the judge calibration are run.",
-      "help": "eval.bench"
-    },
     "eval.subtitle": {
       "text": "Banc d'essai (échantillon stratifié, sondes de contamination, extrapolation) et calibration du juge sur jeu annoté (accord humain/machine, seuil suggéré).",
       "context": "Subtitle under the heading of the evaluation screen, summarising what the screen offers: benchmark, contamination probes and judge calibration.",
@@ -2695,11 +2650,6 @@
       "context": "Value shown in the calibration results when the kappa agreement cannot be computed.",
       "help": "eval.kappa"
     },
-    "export.back_to_work": {
-      "text": "← Fiche œuvre",
-      "context": "Link next to the heading of the export screen, going back to the page of the work.",
-      "help": null
-    },
     "export.error": {
       "text": "erreur",
       "context": "Fallback error message shown on the export screen when a failure has no clearer message from the API.",
@@ -2769,11 +2719,6 @@
       "text": "Aucun export pour l'instant.",
       "context": "Empty-state text shown on the export screen when the work has never been exported.",
       "help": "stage.export"
-    },
-    "provenance.title": {
-      "text": "Provenance",
-      "context": "Heading of the provenance screen, which shows the run manifests and the detailed LLM call log.",
-      "help": "prov.runs"
     },
     "provenance.intro": {
       "text": "Ce qui a servi à produire la traduction : les modèles, les consignes, la version du vocabulaire et la version du code. Cela permet de reproduire exactement un résultat, et de vérifier qu'une traduction vient bien du modèle.",
@@ -3130,6 +3075,158 @@
       "context": "Validation error shown in the new-password dialog when the entered password is shorter than eight characters.",
       "help": "users.reset"
     },
+    "nav.section.library": {
+      "text": "Bibliothèque",
+      "context": "En-tête de groupe du rail latéral, au-dessus des entrées de navigation principales (liste des œuvres et import)."
+    },
+    "nav.section.reference": {
+      "text": "Référence",
+      "context": "En-tête de groupe du rail latéral, au-dessus de l'entrée aide / guide."
+    },
+    "nav.section.operations": {
+      "text": "Exploitation",
+      "context": "En-tête de groupe du rail latéral, au-dessus des entrées système et comptes."
+    },
+    "work.tab.nav_aria": {
+      "text": "Sections de l'œuvre",
+      "context": "Libellé d'accessibilité de la barre d'onglets qui navigue entre les pages d'une œuvre (pipeline, lexique, relecture…)."
+    },
+    "work.summary.active_jobs": {
+      "text": "{count} tâches en cours",
+      "context": "Badge affiché dans l'en-tête d'une œuvre lorsque des tâches tournent en arrière-plan. Paramètre : nombre de tâches."
+    },
+    "work.details.options_and_history": {
+      "text": "Options et exécutions précédentes",
+      "context": "Libellé du dépliant d'une carte d'étape du pipeline : ouvre les options de l'étape et ses exécutions passées."
+    },
+    "work.details.history": {
+      "text": "Exécutions précédentes",
+      "context": "Libellé du dépliant d'une carte d'étape sans options, listant ses exécutions passées."
+    },
+    "work.lifecycle.title": {
+      "text": "Cycle de vie de l'œuvre",
+      "context": "Titre du panneau en bas de la fiche œuvre, qui regroupe les actions d'archivage et de suppression."
+    },
+    "work.lifecycle.help": {
+      "text": "L'archivage retire l'œuvre de la liste active et arrête ses tâches. Une fois archivée, l'œuvre peut être supprimée définitivement (toutes ses données sont purgées de la base).",
+      "context": "Explication sous les boutons archiver / supprimer de la fiche œuvre."
+    },
+    "dashboard.idle_jobs": {
+      "text": "aucune tâche en cours",
+      "context": "Affiché sur une carte d'œuvre du tableau de bord lorsqu'aucune tâche n'est en cours pour cette œuvre."
+    },
+    "review.context.button": {
+      "text": "Contexte",
+      "context": "Bouton sur une ligne de segment de la page de relecture : ouvre le panneau des expressions du passage et de leurs utilisations dans l'œuvre."
+    },
+    "review.context.expressions": {
+      "text": "Expressions de ce passage",
+      "context": "Titre de la liste d'expressions dans le panneau de contexte de relecture. Chaque expression est cliquable pour afficher son contexte d'utilisation."
+    },
+    "review.context.expressions_empty": {
+      "text": "Aucune expression connue dans ce passage.",
+      "context": "Affiché dans le panneau de contexte de relecture lorsque le passage ne contient aucune entité/alias connu du lexique."
+    },
+    "review.context.search_label": {
+      "text": "Expression",
+      "context": "Libellé du champ de texte libre permettant de rechercher une expression quelconque dans l'œuvre."
+    },
+    "review.context.search_hint": {
+      "text": "Saisissez une expression pour voir où elle apparaît dans l'œuvre.",
+      "context": "Texte d'aide du champ de recherche d'expression dans le panneau de contexte de relecture."
+    },
+    "review.context.search_button": {
+      "text": "Chercher les usages",
+      "context": "Bouton de soumission de la recherche d'expression dans le panneau de contexte de relecture."
+    },
+    "review.context.usages": {
+      "text": "{count} occurrences dans l'œuvre",
+      "context": "Titre de la liste d'usages dans le panneau de contexte de relecture. Paramètre : nombre d'occurrences trouvées."
+    },
+    "review.context.here": {
+      "text": "passage courant",
+      "context": "Badge marquant l'occurrence qui correspond au segment en cours de relecture dans la liste des usages."
+    },
+    "review.context.empty": {
+      "text": "Aucune occurrence trouvée.",
+      "context": "Affiché dans le panneau de contexte de relecture lorsque l'expression n'apparaît nulle part dans l'œuvre."
+    },
+    "review.context.loading": {
+      "text": "Chargement…",
+      "context": "Affiché dans le panneau de contexte de relecture pendant le chargement des expressions ou des usages."
+    },
+    "review.context.error": {
+      "text": "Impossible de charger le contexte d'utilisation.",
+      "context": "Message d'erreur du panneau de contexte de relecture lorsque la requête d'usages échoue."
+    },
+    "review.context.usage_ref": {
+      "text": "ch. {chapter} · nº {index}",
+      "context": "Localisation d'une occurrence dans la liste des usages : numéro de chapitre et numéro de paragraphe. Paramètres : chapter, index."
+    },
+    "review.context.more": {
+      "text": "Afficher la suite",
+      "context": "Bouton qui charge la page suivante d'occurrences dans la liste des usages du panneau de contexte."
+    },
+    "review.edit.propose_button": {
+      "text": "Proposer et faire évaluer",
+      "context": "Bouton principal du formulaire d'édition manuelle sur la page de relecture : enregistre la proposition en brouillon et la soumet au juge avant toute acceptation définitive."
+    },
+    "review.status.draft": {
+      "text": "à valider",
+      "context": "Puce de statut d'une traduction qui est une proposition manuelle évaluée par le juge mais pas encore acceptée."
+    },
+    "review.draft.title": {
+      "text": "Proposition manuelle — évaluée par le juge",
+      "context": "Titre du bloc d'évaluation affiché sur une proposition manuelle en attente dans la page de relecture."
+    },
+    "review.draft.pending": {
+      "text": "Pas encore acceptée : acceptez-la pour la rendre définitive, signalez-la, ou modifiez-la.",
+      "context": "Explication sous le bloc d'évaluation d'une proposition manuelle en attente dans la page de relecture."
+    },
+    "review.draft.verdict": {
+      "text": "Verdict du juge",
+      "context": "Libellé précédant le verdict du juge sur une proposition manuelle (à retenir / à surveiller / à corriger)."
+    },
+    "review.draft.verdict.accepted": {
+      "text": "à retenir",
+      "context": "Verdict du juge sur une proposition manuelle sans défaut significatif (décision de routage accepted)."
+    },
+    "review.draft.verdict.flagged": {
+      "text": "à surveiller",
+      "context": "Verdict du juge sur une proposition manuelle avec des réserves mineures (décision de routage flagged)."
+    },
+    "review.draft.verdict.repair": {
+      "text": "à corriger",
+      "context": "Verdict du juge sur une proposition manuelle avec un défaut objectif (décision de routage repair)."
+    },
+    "review.draft.confidence": {
+      "text": "confiance {value}",
+      "context": "Score de confiance du juge sur une proposition manuelle. Paramètre : valeur numérique entre 0 et 1."
+    },
+    "review.draft.issues": {
+      "text": "Défauts signalés",
+      "context": "Titre de la liste des défauts du juge sur une proposition manuelle dans la page de relecture."
+    },
+    "review.draft.no_issues": {
+      "text": "Aucun défaut signalé.",
+      "context": "Affiché lorsque le juge n'a signalé aucun défaut sur une proposition manuelle dans la page de relecture."
+    },
+    "review.draft.checks": {
+      "text": "Contrôles déterministes",
+      "context": "Titre du récapitulatif des contrôles QA déterministes sur une proposition manuelle dans la page de relecture."
+    },
+    "review.draft.checks_ok": {
+      "text": "tous les contrôles passent",
+      "context": "Affiché lorsque tous les contrôles QA déterministes passent sur une proposition manuelle dans la page de relecture."
+    },
+    "review.draft.evaluating": {
+      "text": "Évaluation en cours… (contrôles déterministes + juge)",
+      "context": "Affiché pendant le jugement de la proposition manuelle hors requête, avant tout verdict sur le brouillon."
+    },
+    "review.draft.reject_button": {
+      "text": "Écarter la proposition",
+      "context": "Bouton qui écarte la proposition manuelle en attente et fait revenir la finale précédente."
+    },
     "error.validation.min_length": {
       "text": "au moins {count} caractères requis",
       "context": "Validation error shown under a form field: the value is too short. {count} is the minimum number of characters.",
@@ -3407,35 +3504,10 @@
       "tech": "Télécharger",
       "context": "Lien qui télécharge un fichier produit."
     },
-    "col.work": {
-      "simple": "Livre",
-      "tech": "Œuvre",
-      "context": "En-tête de colonne : le nom du projet de traduction."
-    },
-    "col.languages": {
-      "simple": "Langues",
-      "tech": "Langues",
-      "context": "En-tête de colonne : langue source et langue cible."
-    },
     "col.chapters": {
       "simple": "Chapitres",
       "tech": "Chapitres",
       "context": "En-tête de colonne : nombre de chapitres et leur état."
-    },
-    "col.bible": {
-      "simple": "Vocabulaire",
-      "tech": "Bible",
-      "context": "En-tête de colonne : version du vocabulaire de l'œuvre."
-    },
-    "col.cost": {
-      "simple": "Dépense",
-      "tech": "Coût LLM",
-      "context": "En-tête de colonne : argent déjà dépensé en appels au modèle."
-    },
-    "col.jobs": {
-      "simple": "Tâches en cours",
-      "tech": "Jobs actifs",
-      "context": "En-tête de colonne : nombre de tâches actuellement en cours."
     },
     "col.status": {
       "simple": "État",
@@ -3466,11 +3538,6 @@
       "simple": "Dépense",
       "tech": "budget",
       "context": "Libellé de l'indicateur de dépense affiché dans l'en-tête."
-    },
-    "hud.steps": {
-      "simple": "Étapes",
-      "tech": "Étapes",
-      "context": "Titre de la liste des étapes du pipeline sur la fiche œuvre."
     },
     "hud.history": {
       "simple": "Historique des tâches",
@@ -3511,6 +3578,11 @@
       "simple": "Titre",
       "tech": "title",
       "context": "Type d'entité du vocabulaire : le titre d'un livre, d'un chapitre ou d'une œuvre."
+    },
+    "work.tab.pipeline": {
+      "simple": "Étapes",
+      "tech": "Pipeline",
+      "context": "Nom du premier onglet de la fiche œuvre : la vue pipeline unifiée (état des étapes, jobs et commandes)."
     }
   },
   "help": {

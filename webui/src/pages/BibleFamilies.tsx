@@ -11,11 +11,12 @@ import {
 import { HelpField, HelpNote, HelpTip } from "../help";
 import { useI18n } from "../i18n";
 
-export const INPUT = "mt-1 block w-full rounded border border-slate-300 px-2 py-1.5 text-sm dark:border-slate-700";
+export const INPUT =
+  "mt-1 block w-full rounded-control border border-line-strong bg-surface px-2.5 py-1.5 text-sm text-ink placeholder:text-ink-mute focus:border-accent";
 export const BTN =
-  "rounded border border-slate-300 px-2 py-1 text-xs hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800 disabled:opacity-40";
+  "inline-flex items-center gap-1 rounded-control border border-line-strong bg-surface px-2.5 py-1 text-xs font-medium text-ink hover:bg-surface-3 disabled:opacity-45";
 export const BTN_PRIMARY =
-  "rounded bg-slate-900 px-2 py-1 text-xs text-white hover:bg-slate-700 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white disabled:opacity-40";
+  "inline-flex items-center gap-1 rounded-control bg-accent px-2.5 py-1 text-xs font-medium text-on-accent hover:bg-accent-ink disabled:opacity-45";
 
 /** Libellé d'auteur de ligne : `inherited` = hérité d'une œuvre de série. */
 export function auteurLabel(t: (key: string) => string, auteur: string): string {
@@ -116,11 +117,11 @@ export function AliasPanel({
         {t("bible.alias.title")}
         <HelpTip topic="bible.alias" />
       </h3>
-      <p className="mb-2 text-xs text-slate-500 dark:text-slate-400">{t("bible.alias.intro")}</p>
-      {error && <p className="mb-2 rounded bg-red-50 dark:bg-red-950 px-2 py-1 text-xs text-red-700 dark:text-red-400">{error}</p>}
+      <p className="mb-2 text-xs text-ink-mute">{t("bible.alias.intro")}</p>
+      {error && <p className="mb-2 rounded bg-danger-soft px-2 py-1 text-xs text-danger">{error}</p>}
       <table className="w-full text-xs">
         <thead>
-          <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-slate-500 dark:text-slate-400">
+          <tr className="border-b border-line text-left text-ink-mute">
             <th className="p-1">{t("bible.alias.col.form")}</th>
             <th className="p-1">{t("bible.alias.col.from")}</th>
             <th className="p-1">{t("bible.alias.col.to")}</th>
@@ -131,13 +132,13 @@ export function AliasPanel({
         </thead>
         <tbody>
           {entity.aliases.map((a) => (
-            <tr key={`${a.alias_form}-${a.version}`} className="border-b border-slate-100 dark:border-slate-800">
+            <tr key={`${a.alias_form}-${a.version}`} className="border-b border-line">
               <td className="p-1">{a.alias_form}</td>
               <td className="p-1">{a.from_chapter ?? "—"}</td>
               <td className="p-1">
                 {editingId === a.id ? (
                   <input
-                    className="w-16 rounded border border-slate-300 dark:border-slate-700 px-1"
+                    className="w-16 rounded border border-line-strong px-1"
                     value={bounds.to_chapter}
                     onChange={(e) => setBounds({ ...bounds, to_chapter: e.target.value })}
                   />
@@ -187,7 +188,7 @@ export function AliasPanel({
           ))}
           {entity.aliases.length === 0 && (
             <tr>
-              <td colSpan={6} className="p-2 text-slate-500 dark:text-slate-400">
+              <td colSpan={6} className="p-2 text-ink-mute">
                 {t("bible.alias.empty")}
               </td>
             </tr>
@@ -311,11 +312,11 @@ export function FactPanel({
         {t("bible.facts.title")}
         <HelpTip topic="bible.facts" />
       </h3>
-      <p className="mb-2 text-xs text-slate-500 dark:text-slate-400">{t("bible.facts.intro")}</p>
-      {error && <p className="mb-2 rounded bg-red-50 dark:bg-red-950 px-2 py-1 text-xs text-red-700 dark:text-red-400">{error}</p>}
+      <p className="mb-2 text-xs text-ink-mute">{t("bible.facts.intro")}</p>
+      {error && <p className="mb-2 rounded bg-danger-soft px-2 py-1 text-xs text-danger">{error}</p>}
       <ul className="space-y-1 text-xs">
         {facts.map((f) => (
-          <li key={f.id} className="rounded border border-slate-200 dark:border-slate-800 p-2">
+          <li key={f.id} className="rounded border border-line p-2">
             {editing?.id === f.id ? (
               <div className="space-y-1">
                 <textarea
@@ -327,7 +328,7 @@ export function FactPanel({
                 <label>
                   {t("bible.facts.revealed_at")}{" "}
                   <input
-                    className="w-16 rounded border border-slate-300 dark:border-slate-700 px-1"
+                    className="w-16 rounded border border-line-strong px-1"
                     value={editing.chapter}
                     onChange={(e) => setEditing({ ...editing, chapter: e.target.value })}
                   />
@@ -347,7 +348,7 @@ export function FactPanel({
               <div className="flex items-start gap-2">
                 <div>
                   <div>{f.fact}</div>
-                  <div className="text-slate-500 dark:text-slate-400">
+                  <div className="text-ink-mute">
                     {t("bible.facts.meta", {
                       chapter: f.revealed_at_chapter,
                       version: f.version,
@@ -374,7 +375,7 @@ export function FactPanel({
           </li>
         ))}
         {facts.length === 0 && (
-          <li className="text-slate-500 dark:text-slate-400">{t("bible.facts.empty")}</li>
+          <li className="text-ink-mute">{t("bible.facts.empty")}</li>
         )}
       </ul>
       {canEdit && (
@@ -470,14 +471,14 @@ export function AddressMatrixPanel({
 
   return (
     <div>
-      <p className="mb-2 text-sm text-slate-500 dark:text-slate-400">
+      <p className="mb-2 text-sm text-ink-mute">
         {t("bible.address.intro")}
         <HelpTip topic="bible.address" />
       </p>
-      {error && <p className="mb-2 rounded bg-red-50 dark:bg-red-950 px-2 py-1 text-xs text-red-700 dark:text-red-400">{error}</p>}
+      {error && <p className="mb-2 rounded bg-danger-soft px-2 py-1 text-xs text-danger">{error}</p>}
       <table className="w-full text-sm">
         <thead>
-          <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-slate-500 dark:text-slate-400">
+          <tr className="border-b border-line text-left text-ink-mute">
             <th className="p-2">{t("bible.address.col.from")}</th>
             <th className="p-2">{t("bible.address.col.to")}</th>
             <th className="p-2">{t("bible.address.col.form")}</th>
@@ -488,13 +489,13 @@ export function AddressMatrixPanel({
         </thead>
         <tbody>
           {rules.map((r) => (
-            <tr key={r.id} className="border-b border-slate-100 dark:border-slate-800">
+            <tr key={r.id} className="border-b border-line">
               <td className="p-2">{entityName(r.entity_a)}</td>
               <td className="p-2">{entityName(r.entity_b)}</td>
               <td className="p-2">
                 {canEdit ? (
                   <select
-                    className="rounded border border-slate-300 dark:border-slate-700 px-1 py-0.5"
+                    className="rounded border border-line-strong px-1 py-0.5"
                     value={r.form}
                     onChange={(e) =>
                       patch.mutate({
@@ -511,7 +512,7 @@ export function AddressMatrixPanel({
                   r.form
                 )}
               </td>
-              <td className="p-2 text-xs text-slate-500 dark:text-slate-400">
+              <td className="p-2 text-xs text-ink-mute">
                 {t("bible.address.range", {
                   from: r.from_chapter ?? t("bible.address.range_start"),
                   to: r.to_chapter ?? t("bible.address.range_end"),
@@ -525,7 +526,7 @@ export function AddressMatrixPanel({
           ))}
           {rules.length === 0 && (
             <tr>
-              <td colSpan={6} className="p-4 text-center text-slate-500 dark:text-slate-400">
+              <td colSpan={6} className="p-4 text-center text-ink-mute">
                 {t("bible.address.empty")}
               </td>
             </tr>
@@ -671,14 +672,14 @@ export function RelationsPanel({
 
   return (
     <div>
-      <p className="mb-2 text-sm text-slate-500 dark:text-slate-400">
+      <p className="mb-2 text-sm text-ink-mute">
         {t("bible.relations.intro")}
         <HelpTip topic="bible.relations" />
       </p>
-      {error && <p className="mb-2 rounded bg-red-50 dark:bg-red-950 px-2 py-1 text-xs text-red-700 dark:text-red-400">{error}</p>}
+      {error && <p className="mb-2 rounded bg-danger-soft px-2 py-1 text-xs text-danger">{error}</p>}
       <ul className="space-y-2 text-sm">
         {relations.map((r) => (
-          <li key={r.id} className="rounded border border-slate-200 dark:border-slate-800 p-2">
+          <li key={r.id} className="rounded border border-line p-2">
             <div className="flex items-start gap-2">
               <div>
                 <strong>
@@ -686,16 +687,16 @@ export function RelationsPanel({
                 </strong>{" "}
                 : {r.relation}
                 {r.from_chapter !== null && (
-                  <span className="text-xs text-slate-500 dark:text-slate-400">
+                  <span className="text-xs text-ink-mute">
                     {" "}
                     {t("bible.relations.from_chapter", { chapter: r.from_chapter })}
                   </span>
                 )}
-                <div className="text-xs text-slate-500 dark:text-slate-400">
+                <div className="text-xs text-ink-mute">
                   v{r.version} · {auteurLabel(t, r.auteur)}
                 </div>
                 {r.evidence.length > 0 && (
-                  <ul className="mt-1 space-y-0.5 text-xs text-slate-600 dark:text-slate-300">
+                  <ul className="mt-1 space-y-0.5 text-xs text-ink-soft">
                     {r.evidence.map((e, i) => (
                       <li key={i}>
                         {t("bible.relations.evidence", { chapter: e.chapter, quote: e.quote })}
@@ -728,13 +729,13 @@ export function RelationsPanel({
                   value={editing.evidence}
                   onChange={(e) => setEditing({ ...editing, evidence: e.target.value })}
                 />
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+                <p className="text-xs text-ink-mute">
                   {t("bible.relations.evidence_help")}
                 </p>
                 <label className="text-xs">
                   {t("bible.relations.from_label")}{" "}
                   <input
-                    className="w-16 rounded border border-slate-300 dark:border-slate-700 px-1"
+                    className="w-16 rounded border border-line-strong px-1"
                     value={editing.chapter}
                     onChange={(e) => setEditing({ ...editing, chapter: e.target.value })}
                   />
@@ -754,7 +755,7 @@ export function RelationsPanel({
           </li>
         ))}
         {relations.length === 0 && (
-          <li className="text-slate-500 dark:text-slate-400">{t("bible.relations.empty")}</li>
+          <li className="text-ink-mute">{t("bible.relations.empty")}</li>
         )}
       </ul>
       {canEdit && (
@@ -863,11 +864,11 @@ export function StylePanel({
 
   return (
     <div>
-      <p className="mb-2 text-sm text-slate-500 dark:text-slate-400">
+      <p className="mb-2 text-sm text-ink-mute">
         {t("bible.style.intro", { version: styleVersion ?? 0 })}
         <HelpTip topic="bible.style" />
       </p>
-      {error && <p className="mb-2 rounded bg-red-50 dark:bg-red-950 px-2 py-1 text-xs text-red-700 dark:text-red-400">{error}</p>}
+      {error && <p className="mb-2 rounded bg-danger-soft px-2 py-1 text-xs text-danger">{error}</p>}
       <textarea
         className={`${INPUT} h-64 w-full font-mono text-xs`}
         value={text}

@@ -1,10 +1,5 @@
 {
   "strings": {
-    "eval.title": {
-      "text": "Évaluation",
-      "context": "Heading of the evaluation screen, where the benchmark sample and the judge calibration are run.",
-      "help": "eval.bench"
-    },
     "eval.subtitle": {
       "text": "Banc d'essai (échantillon stratifié, sondes de contamination, extrapolation) et calibration du juge sur jeu annoté (accord humain/machine, seuil suggéré).",
       "context": "Subtitle under the heading of the evaluation screen, summarising what the screen offers: benchmark, contamination probes and judge calibration.",

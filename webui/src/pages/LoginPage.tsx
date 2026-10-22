@@ -3,6 +3,7 @@ import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth";
 import { HelpNote } from "../help";
 import { useI18n } from "../i18n";
+import { Button, TextInput } from "../ui";
 
 export function LoginPage() {
   const { user, loading, login } = useAuth();
@@ -30,44 +31,52 @@ export function LoginPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-100 dark:bg-slate-950 p-4">
+    <div className="flex min-h-screen items-center justify-center bg-canvas p-4">
       <form
         onSubmit={(e) => void submit(e)}
-        className="w-96 rounded-lg bg-white p-8 shadow dark:bg-slate-900"
+        className="w-full max-w-sm rounded-card border border-line bg-surface p-8 shadow-card"
       >
-        <h1 className="mb-1 text-xl font-semibold">translation-factory</h1>
-        <p className="mb-6 text-sm text-slate-500 dark:text-slate-400">{t("login.subtitle")}</p>
-        <label className="mb-3 block text-sm">
+        <div className="mb-6 flex items-center gap-2.5">
+          <span className="flex size-9 items-center justify-center rounded-control bg-accent text-sm font-bold text-on-accent">
+            tf
+          </span>
+          <div>
+            <h1 className="text-base font-semibold tracking-tight text-ink">translation-factory</h1>
+            <p className="text-xs text-ink-mute">{t("login.subtitle")}</p>
+          </div>
+        </div>
+
+        <label className="mb-3.5 block text-xs font-medium text-ink-soft">
           {t("login.username")}
-          <input
+          <TextInput
+            className="mt-1.5"
             value={username}
             onChange={(e) => setUsername(e.target.value)}
             autoComplete="username"
-            className="mt-1 w-full rounded border border-slate-300 px-2 py-1.5 dark:border-slate-700"
           />
         </label>
-        <label className="mb-4 block text-sm">
+        <label className="mb-4 block text-xs font-medium text-ink-soft">
           {t("login.password")}
-          <input
+          <TextInput
             type="password"
+            className="mt-1.5"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             autoComplete="current-password"
-            className="mt-1 w-full rounded border border-slate-300 px-2 py-1.5 dark:border-slate-700"
           />
         </label>
+
         {error && (
-          <p className="mb-3 rounded bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-400">
+          <p className="mb-3.5 rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
             {error}
           </p>
         )}
-        <button
-          type="submit"
-          className="w-full rounded bg-slate-900 py-2 text-white hover:bg-slate-700 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
-        >
+
+        <Button type="submit" variant="primary" size="lg" className="w-full">
           {t("login.submit")}
-        </button>
-        <HelpNote tone="info" className="mt-4">
+        </Button>
+
+        <HelpNote tone="info" className="mt-5">
           <p>
             {t("login.first_use_intro")} <strong>admin</strong> / <strong>admin</strong>
             {t("login.first_use_outro")}

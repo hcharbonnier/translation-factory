@@ -1,0 +1,56 @@
+{
+  "strings": {
+    "review.context.button": {
+      "text": "Context",
+      "context": "Button on a segment row of the review page: opens the panel showing the expressions of the passage and where they are used in the work."
+    },
+    "review.context.expressions": {
+      "text": "Expressions in this passage",
+      "context": "Title of the expression list inside the review context panel. Each expression is clickable to show its usage context."
+    },
+    "review.context.expressions_empty": {
+      "text": "No known expression in this passage.",
+      "context": "Shown in the review context panel when the passage contains no known entity/alias from the glossary."
+    },
+    "review.context.search_label": {
+      "text": "Expression",
+      "context": "Label of the free-text field used to look up any expression in the work."
+    },
+    "review.context.search_hint": {
+      "text": "Type any expression to see where it appears in the work.",
+      "context": "Placeholder of the free-text expression lookup field in the review context panel."
+    },
+    "review.context.search_button": {
+      "text": "Search usages",
+      "context": "Button submitting the free-text expression lookup in the review context panel."
+    },
+    "review.context.usages": {
+      "text": "{count} occurrences in the work",
+      "context": "Heading of the usage list in the review context panel. Parameter: number of occurrences found."
+    },
+    "review.context.here": {
+      "text": "current passage",
+      "context": "Badge marking the occurrence that is the segment currently being reviewed in the usage list."
+    },
+    "review.context.empty": {
+      "text": "No occurrence found.",
+      "context": "Shown in the review context panel when the expression appears nowhere else in the work."
+    },
+    "review.context.loading": {
+      "text": "Loading…",
+      "context": "Shown in the review context panel while expressions or usages are being fetched."
+    },
+    "review.context.error": {
+      "text": "Unable to load the usage context.",
+      "context": "Error message of the review context panel when the usage query fails."
+    },
+    "review.context.usage_ref": {
+      "text": "ch. {chapter} · #{index}",
+      "context": "Location of an occurrence in the usage list: chapter number and paragraph number. Parameters: chapter, index."
+    },
+    "review.context.more": {
+      "text": "Load more",
+      "context": "Button fetching the next page of occurrences in the usage list of the review context panel."
+    }
+  }
+}

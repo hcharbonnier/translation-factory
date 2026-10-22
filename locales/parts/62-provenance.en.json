@@ -1,10 +1,5 @@
 {
   "strings": {
-    "provenance.title": {
-      "text": "Provenance",
-      "context": "Heading of the provenance screen, which shows the run manifests and the detailed LLM call log.",
-      "help": "prov.runs"
-    },
     "provenance.intro": {
       "text": "What was used to produce the translation: the models, the instructions, the vocabulary version and the code version. This lets you reproduce a result exactly, and check that a translation really comes from the model.",
       "context": "Subtitle under the heading of the provenance screen, explaining what provenance records and why it matters for reproducibility.",

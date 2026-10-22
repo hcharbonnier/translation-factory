@@ -97,24 +97,24 @@ function PopoverBody({
   }
   const related = (content.related ?? []).filter((id) => help(id));
   return (
-    <div className="space-y-2">
-      <p className="text-sm font-semibold">{content.title}</p>
-      <p className="text-sm text-slate-700 dark:text-slate-200">{content.plain}</p>
+    <div className="space-y-2.5">
+      <p className="pr-6 text-sm font-semibold text-ink">{content.title}</p>
+      <p className="text-sm leading-relaxed text-ink-soft">{content.plain}</p>
       {content.steps && content.steps.length > 0 && (
-        <ol className="list-inside list-decimal space-y-0.5 text-sm text-slate-700 dark:text-slate-200">
+        <ol className="list-inside list-decimal space-y-1 text-sm text-ink-soft">
           {content.steps.map((step) => (
             <li key={step}>{step}</li>
           ))}
         </ol>
       )}
       {content.technical && (
-        <p className="rounded bg-slate-50 px-2 py-1 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-          <span className="font-semibold">{t("help.popover.technical")}</span>
+        <p className="rounded-control bg-surface-3 px-2.5 py-1.5 text-xs text-ink-soft">
+          <span className="font-semibold text-ink">{t("help.popover.technical")}</span>
           {content.technical}
         </p>
       )}
       {content.warning && (
-        <p className="rounded bg-amber-50 px-2 py-1 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+        <p className="rounded-control bg-warn-soft px-2.5 py-1.5 text-xs text-warn">
           <span className="font-semibold">{t("help.popover.warning")}</span>
           {content.warning}
         </p>
@@ -125,7 +125,7 @@ function PopoverBody({
             <button
               key={id}
               type="button"
-              className="rounded border border-slate-300 px-2 py-0.5 text-xs hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+              className="rounded-pill border border-line-strong bg-surface px-2 py-0.5 text-xs text-ink-soft hover:bg-surface-3 hover:text-ink"
               onClick={(event) => {
                 event.preventDefault();
                 event.stopPropagation();
@@ -139,7 +139,7 @@ function PopoverBody({
       )}
       <Link
         to={`/guide#topic-${topic}`}
-        className="inline-block pt-1 text-xs text-blue-700 hover:underline dark:text-blue-400"
+        className="inline-block pt-1 text-xs font-medium text-accent hover:underline"
         onClick={(event) => {
           event.stopPropagation();
           onClose();
@@ -171,7 +171,7 @@ function Popover({ topic, onClose, onEnter, onLeave, rect }: PopoverProps) {
     <div
       role="dialog"
       aria-label={t("help.popover.title")}
-      className="z-50 rounded-lg border border-slate-300 bg-white p-3 text-left shadow-lg dark:border-slate-700 dark:bg-slate-900"
+      className="z-50 rounded-card border border-line bg-surface p-4 text-left shadow-pop"
       style={positionStyle(rect)}
       onMouseEnter={onEnter}
       onMouseLeave={onLeave}
@@ -180,7 +180,7 @@ function Popover({ topic, onClose, onEnter, onLeave, rect }: PopoverProps) {
       <PopoverBody topic={current} onPick={setCurrent} onClose={onClose} />
       <button
         type="button"
-        className="absolute right-2 top-2 rounded px-1 text-xs text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+        className="absolute right-2 top-2 rounded-control px-1.5 py-0.5 text-xs text-ink-mute hover:bg-surface-3 hover:text-ink"
         onClick={(event) => {
           event.stopPropagation();
           onClose();
@@ -291,7 +291,7 @@ export function HelpTip({ topic, label = "?", className, title }: HelpTipProps) 
         title={title ?? content.title}
         aria-label={t("help.tip.aria", { title: content.title })}
         aria-expanded={open}
-        className={`ml-1 inline-flex h-5 w-5 items-center justify-center rounded-full border border-slate-400 bg-slate-100 text-[11px] font-semibold leading-none text-slate-600 hover:border-slate-700 hover:bg-slate-200 hover:text-slate-900 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-slate-300 dark:hover:bg-slate-700 dark:hover:text-white ${className ?? ""}`}
+        className={`ml-1 inline-flex size-5 items-center justify-center rounded-full border border-line-strong bg-surface-2 text-[11px] font-semibold leading-none text-ink-mute hover:border-accent hover:bg-accent-soft hover:text-accent ${className ?? ""}`}
         onMouseEnter={show}
         onMouseLeave={hide}
         onFocus={show}
@@ -361,7 +361,7 @@ export function Term({
         type="button"
         ref={triggerRef}
         title={content.title}
-        className={`cursor-help border-b border-dotted border-slate-400 text-left hover:border-slate-700 dark:border-slate-500 dark:hover:border-slate-200 ${className ?? ""}`}
+        className={`cursor-help border-b border-dotted border-line-strong text-left text-ink hover:border-accent hover:text-accent ${className ?? ""}`}
         onMouseEnter={show}
         onMouseLeave={hide}
         onFocus={show}
@@ -414,14 +414,12 @@ export interface HelpFieldProps {
 export function HelpField({ topic, label, hint, children, className }: HelpFieldProps) {
   return (
     <label className={`block text-sm ${className ?? ""}`}>
-      <span className="inline-flex items-baseline gap-0.5">
+      <span className="inline-flex items-baseline gap-0.5 text-xs font-medium text-ink-soft">
         <span>{label}</span>
         {topic && <HelpTip topic={topic} />}
       </span>
       {children}
-      {hint && (
-        <span className="mt-1 block text-xs text-slate-500 dark:text-slate-400">{hint}</span>
-      )}
+      {hint && <span className="mt-1 block text-xs text-ink-mute">{hint}</span>}
     </label>
   );
 }
@@ -429,13 +427,10 @@ export function HelpField({ topic, label, hint, children, className }: HelpField
 export type NoteTone = "info" | "warning" | "danger" | "success";
 
 const NOTE_CLASS: Record<NoteTone, string> = {
-  info: "bg-sky-50 text-sky-900 dark:bg-sky-950 dark:text-sky-200 border-sky-200 dark:border-sky-900",
-  warning:
-    "bg-amber-50 text-amber-900 dark:bg-amber-950 dark:text-amber-200 border-amber-200 dark:border-amber-900",
-  danger:
-    "bg-red-50 text-red-800 dark:bg-red-950 dark:text-red-300 border-red-200 dark:border-red-900",
-  success:
-    "bg-emerald-50 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200 border-emerald-200 dark:border-emerald-900",
+  info: "border-run/25 bg-run-soft text-run",
+  warning: "border-warn/25 bg-warn-soft text-warn",
+  danger: "border-danger/25 bg-danger-soft text-danger",
+  success: "border-ok/25 bg-ok-soft text-ok",
 };
 
 /** Encadré d'explication (aide de page, avertissement, conséquence). */
@@ -453,7 +448,7 @@ export function HelpNote({
   className?: string;
 }) {
   return (
-    <div className={`rounded border px-3 py-2 text-sm ${NOTE_CLASS[tone]} ${className ?? ""}`}>
+    <div className={`rounded-control border px-3.5 py-2.5 text-sm leading-relaxed ${NOTE_CLASS[tone]} ${className ?? ""}`}>
       {title && (
         <p className="font-semibold">
           <span>{title}</span>
@@ -479,7 +474,7 @@ export function ErrorNote({
 }) {
   return (
     <div
-      className={`rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-300 ${className ?? ""}`}
+      className={`rounded-control border border-danger/30 bg-danger-soft px-3.5 py-2.5 text-sm text-danger ${className ?? ""}`}
     >
       <p className="font-semibold">
         {children}
@@ -578,34 +573,34 @@ function ConfirmDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
       onClick={onCancel}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="w-full max-w-lg rounded-lg bg-white p-5 shadow-xl dark:bg-slate-900"
+        className="w-full max-w-lg rounded-card border border-line bg-surface p-6 shadow-pop"
         onClick={(event) => event.stopPropagation()}
       >
-        <h2 id={titleId} className="flex items-center gap-1 text-lg font-semibold">
+        <h2 id={titleId} className="flex items-center gap-1 text-base font-semibold text-ink">
           {options.title}
           {options.topic && <HelpTip topic={options.topic} />}
         </h2>
         {options.message && (
-          <p className="mt-2 text-sm text-slate-700 dark:text-slate-200">{options.message}</p>
+          <p className="mt-2 text-sm leading-relaxed text-ink-soft">{options.message}</p>
         )}
         {options.consequences && options.consequences.length > 0 && (
-          <ul className="mt-3 list-inside list-disc space-y-1 rounded bg-slate-50 p-3 text-sm text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+          <ul className="mt-3.5 list-inside list-disc space-y-1 rounded-control bg-surface-2 p-3.5 text-sm text-ink-soft">
             {options.consequences.map((item) => (
               <li key={item}>{item}</li>
             ))}
           </ul>
         )}
-        <div className="mt-5 flex justify-end gap-2">
+        <div className="mt-6 flex justify-end gap-2">
           <button
             type="button"
-            className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+            className="rounded-control border border-line-strong bg-surface px-3.5 py-1.5 text-sm font-medium text-ink hover:bg-surface-3"
             onClick={onCancel}
           >
             {options.cancelLabel ?? t("dialog.cancel")}
@@ -613,10 +608,8 @@ function ConfirmDialog({
           <button
             type="button"
             ref={confirmRef}
-            className={`rounded px-3 py-1.5 text-sm text-white ${
-              options.danger
-                ? "bg-red-700 hover:bg-red-800"
-                : "bg-slate-900 hover:bg-slate-700 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+            className={`rounded-control px-3.5 py-1.5 text-sm font-medium text-white ${
+              options.danger ? "bg-danger hover:opacity-90" : "bg-accent text-on-accent hover:bg-accent-ink"
             }`}
             onClick={onConfirm}
           >
@@ -728,7 +721,7 @@ function PromptDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
       onClick={onCancel}
     >
       <form
@@ -736,17 +729,17 @@ function PromptDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="w-full max-w-md rounded-lg bg-white p-5 shadow-xl dark:bg-slate-900"
+        className="w-full max-w-md rounded-card border border-line bg-surface p-6 shadow-pop"
         onClick={(event) => event.stopPropagation()}
       >
-        <h2 id={titleId} className="flex items-center gap-1 text-lg font-semibold">
+        <h2 id={titleId} className="flex items-center gap-1 text-base font-semibold text-ink">
           {options.title}
           {options.topic && <HelpTip topic={options.topic} />}
         </h2>
         {options.message && (
-          <p className="mt-2 text-sm text-slate-700 dark:text-slate-200">{options.message}</p>
+          <p className="mt-2 text-sm leading-relaxed text-ink-soft">{options.message}</p>
         )}
-        <label className="mt-4 block text-sm">
+        <label className="mt-4 block text-xs font-medium text-ink-soft">
           {options.label}
           <input
             ref={inputRef}
@@ -757,21 +750,21 @@ function PromptDialog({
               setValue(event.target.value);
               setError(null);
             }}
-            className="mt-1 w-full rounded border border-slate-300 px-2 py-1.5 dark:border-slate-700"
+            className="mt-1.5 w-full rounded-control border border-line-strong bg-surface px-2.5 py-1.5 text-sm text-ink placeholder:text-ink-mute focus:border-accent"
           />
         </label>
-        {error && <p className="mt-2 text-sm text-red-700 dark:text-red-400">{error}</p>}
-        <div className="mt-5 flex justify-end gap-2">
+        {error && <p className="mt-2 text-sm text-danger">{error}</p>}
+        <div className="mt-6 flex justify-end gap-2">
           <button
             type="button"
-            className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+            className="rounded-control border border-line-strong bg-surface px-3.5 py-1.5 text-sm font-medium text-ink hover:bg-surface-3"
             onClick={onCancel}
           >
             {options.cancelLabel ?? t("dialog.cancel")}
           </button>
           <button
             type="submit"
-            className="rounded bg-slate-900 px-3 py-1.5 text-sm text-white hover:bg-slate-700 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+            className="rounded-control bg-accent px-3.5 py-1.5 text-sm font-medium text-on-accent hover:bg-accent-ink"
           >
             {options.confirmLabel ?? t("dialog.validate")}
           </button>

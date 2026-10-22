@@ -20,11 +20,6 @@
       "context": "Entry of the chapter selector on the review screen: chapter number, chapter status and number of paragraphs.",
       "help": "term.chapter"
     },
-    "review.back_to_work": {
-      "text": "← Work page",
-      "context": "Link next to the heading of the review screen, going back to the page of the work.",
-      "help": null
-    },
     "review.empty": {
       "text": "No paragraph in this chapter.",
       "context": "Message shown in the table of the review screen when the selected chapter contains no paragraph.",
@@ -68,11 +63,6 @@
     "review.edit.version_note": {
       "text": "Your version is kept as a new attempt; the previous versions stay available.",
       "context": "Hint shown under the manual correction form of a paragraph, explaining that saving creates a new version without losing the older ones.",
-      "help": "review.edit"
-    },
-    "review.edit.save_button": {
-      "text": "Save (version {version})",
-      "context": "Button that saves your manual correction of a paragraph, showing the number of the version it will create.",
       "help": "review.edit"
     },
     "review.edit.cancel_button": {

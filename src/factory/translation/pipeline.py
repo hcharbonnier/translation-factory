@@ -20,6 +20,7 @@ from factory.config import Settings
 from factory.context.alias_index import AliasIndex
 from factory.context.assembler import (
     ArcSummary,
+    AssembledContext,
     Continuity,
     Window,
     arc_summary_for,
@@ -45,7 +46,10 @@ from factory.translation import repair as repair_mod
 from factory.translation import scene as scene_mod
 from factory.translation import translator as translator_mod
 
-FINAL_STATUSES = ("accepted", "flagged")
+#: Statuts ouverts/finaux : ensemble unique défini par la persistance
+#: (`persist.OPEN_STATUSES`) — jamais réécrit ici (invariant 9).
+FINAL_STATUSES = persist.FINAL_STATUSES
+OPEN_STATUSES = persist.OPEN_STATUSES
 
 # Sous-événements de progression intra-chapitre (W6 fine) : `(phase, message)`.
 # L'échelle `current`/`total` reste celle de l'étape appelante (chapitres) — le
@@ -306,6 +310,162 @@ async def _persist_translation(
     return row
 
 
+async def _build_window_context(
+    session: AsyncSession,
+    work: Work,
+    bible: Bible,
+    alias_index: AliasIndex,
+    window: Window,
+    *,
+    translator_cfg: RoleConfig,
+    prompt_version: str,
+    effort_window: Window | None = None,
+) -> tuple[AssembledContext, RoleConfig, str | None]:
+    """Assemble le contexte d'une fenêtre (continuité, arc, modèle effectif).
+
+    Assemblage unique partagé par la traduction et l'évaluation d'une
+    proposition manuelle. `effort_window` porte le calcul de difficulté (C2.2)
+    quand la fenêtre jugée diffère de la fenêtre réellement traduite : la
+    difficulté se décide sur le chapitre entier, jamais sur le seul segment
+    candidat (le spec effectif entre dans `context_hash`, invariant 6).
+    """
+    arc = _arc_for(work, window.chapter_index)
+    arc_sum = _arc_summary(bible, work, window.chapter_index)
+    prev_ref, prev_version, prev_text = await _prev_summary(bible, work.id, window.chapter_index)
+    last_translated = await _last_translated(session, work.id, window.chapter_index, 3)
+    continuity = Continuity(
+        prev_summary_ref=prev_ref,
+        prev_summary_version=prev_version,
+        prev_summary_text=prev_text,
+        last_translated=tuple(last_translated),
+    )
+    # C2.2 : signal de difficulté décidé AVANT l'assemblage — le spec effectif
+    # (escaladé ou non) entre dans `context_hash` et les clés d'idempotence, la
+    # clé diffère donc de la passe basse (invariant 6).
+    eff_cfg, translator_effort = effective_translator(
+        translator_cfg, effort_window or window, bible
+    )
+    translator_model = eff_cfg.spec
+    context = assemble_context(
+        window=window,
+        bible=bible,
+        alias_index=alias_index,
+        arc=arc,
+        arc_summary=arc_sum,
+        continuity=continuity,
+        translator_model=translator_model,
+        prompt_version=prompt_version,
+    )
+    return context, eff_cfg, translator_effort
+
+
+async def evaluate_candidate(
+    session: AsyncSession,
+    session_factory: async_sessionmaker[AsyncSession],
+    work: Work,
+    gateway: LlmGateway,
+    settings: Settings,
+    models: ModelsConfig,
+    *,
+    segment_id: str,
+    texte: str,
+    translation_id: int,
+) -> tuple[list[DeterministicCheck], JudgeResult | None, RoutingDecision]:
+    """Évalue une proposition de traduction (relecture humaine) **sans la finaliser** (W9).
+
+    QA complet sur le seul segment proposé : contrôles déterministes + juge
+    multi-pass (rôle `judge`, famille différente du traducteur — invariant 5).
+    Le contexte est celui de la fenêtre réelle du chapitre (continuité, arc,
+    bible) ; les résultats sont journalisés sur la ligne `translations`
+    concernée (`qa_results`, issues du juge incluses). Le verdict est
+    consultatif : c'est l'humain qui accepte ou signale ensuite.
+    """
+    bible = await persist.load_bible(session, work.id)
+    if bible is None:
+        raise ValueError(f"bible introuvable pour l'œuvre {work.id} (pré-passe requis)")
+    alias_index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
+
+    chapter = next(
+        (c for c in work.chapters if any(s.id == segment_id for s in c.segments)), None
+    )
+    if chapter is None:
+        raise ValueError(f"segment introuvable : {segment_id}")
+    seg = next(s for s in chapter.segments if s.id == segment_id)
+
+    window = Window(work_id=work.id, chapter_index=chapter.index, segments=(seg,))
+    chapter_window = Window(
+        work_id=work.id, chapter_index=chapter.index, segments=tuple(chapter.segments)
+    )
+    # Contexte de la fenêtre réelle du chapitre : continuité et arc partagés ;
+    # la difficulté (et l'escalade de modèle) se décide sur le chapitre entier.
+    context, _eff_cfg, _effort = await _build_window_context(
+        session,
+        work,
+        bible,
+        alias_index,
+        window,
+        translator_cfg=models.get("translator"),
+        prompt_version=settings.prompts_version,
+        effort_window=chapter_window,
+    )
+
+    translations = {seg.id: texte}
+    checks = deterministic.run_deterministic_checks(
+        window,
+        translations,
+        bible,
+        alias_index,
+        source_language=work.source_language,
+        target_language=work.target_language,
+    )
+    _, _, _, judge_prompt = _format_prompts(
+        "",
+        "",
+        judge_mod.load_judge_prompt(settings.prompts_dir, settings.prompts_version),
+        "",
+        work.source_language,
+        work.target_language,
+    )
+    judge_model = models.get("judge").spec
+    judge_outcome = await judge_mod.judge_window(
+        gateway,
+        session,
+        context,
+        translations,
+        judge_prompt=judge_prompt,
+        prompt_version=settings.prompts_version,
+        judge_model=judge_model,
+        passes=settings.judge_passes,
+        target_language=work.target_language,
+        bible_version=bible.version,
+        session_factory=session_factory,
+        concurrency=settings.llm_phase_concurrency,
+    )
+    decision = routing.route(checks, judge_outcome.result)
+
+    await _persist_qa(
+        session,
+        translation_id=translation_id,
+        kind="deterministic",
+        checks=checks,
+        score=None,
+        verdict=decision.value,
+        judge_model=None,
+    )
+    await _persist_qa(
+        session,
+        translation_id=translation_id,
+        kind="judge",
+        checks=None,
+        score=routing.score(judge_outcome.result),
+        verdict=decision.value,
+        judge_model=judge_model,
+        judge_passes=[p.to_dict() for p in judge_outcome.passes],
+        judge_result=judge_outcome.result,
+    )
+    return checks, judge_outcome.result, decision
+
+
 async def _persist_qa(
     session: AsyncSession,
     *,
@@ -316,18 +476,34 @@ async def _persist_qa(
     verdict: str | None,
     judge_model: str | None,
     judge_passes: list[dict[str, object]] | None = None,
+    judge_result: JudgeResult | None = None,
 ) -> None:
     """Journalise le résultat QA ; côté juge, `judge_passes` épingle la provenance
-    de chaque passe (spec du modèle + clé + confiance — invariant 9)."""
+    de chaque passe (spec du modèle + clé + confiance — invariant 9).
+
+    `judge_result` (relecture) enrichit la charge avec les issues agrégées du
+    juge : sans elles, l'humain ne peut pas évaluer la qualité d'une proposition.
+    """
+    if checks is not None:
+        payload = json.dumps([c.model_dump() for c in checks])
+    elif judge_passes is not None or judge_result is not None:
+        # Enveloppe unique pour le juge : passes + issues agrégées + confiance —
+        # un seul schéma pour les lecteurs de provenance et l'écran de relecture.
+        payload = json.dumps(
+            {
+                "passes": judge_passes or [],
+                "issues": [i.model_dump() for i in judge_result.issues] if judge_result else [],
+                "confidence": judge_result.confidence if judge_result else None,
+                "notes": judge_result.notes if judge_result else None,
+            }
+        )
+    else:
+        payload = None
     session.add(
         QaResult(
             translation_id=translation_id,
             kind=kind,
-            checks=(
-                json.dumps([c.model_dump() for c in checks])
-                if checks is not None
-                else (json.dumps(judge_passes) if judge_passes else None)
-            ),
+            checks=payload,
             score=score,
             verdict=verdict,
             judge_model=judge_model,
@@ -336,7 +512,7 @@ async def _persist_qa(
     await session.flush()
 
 
-async def _sync_chapter_status(session: AsyncSession, work_id: str, chapter_index: int) -> str:
+async def sync_chapter_status(session: AsyncSession, work_id: str, chapter_index: int) -> str:
     """Refixe `chapters.status` sur l'état réel des traductions du chapitre (W6).
 
     Valeurs : `ingested` (aucune traduction finale) → `translated` / `flagged`
@@ -434,31 +610,16 @@ async def _translate_chapter(
         chapter_index=chapter.index,
         segments=tuple(chapter.segments),
     )
-    arc = _arc_for(work, chapter.index)
-    arc_sum = _arc_summary(bible, work, chapter.index)
-    prev_ref, prev_version, prev_text = await _prev_summary(bible, work.id, chapter.index)
-    last_translated = await _last_translated(session, work.id, chapter.index, 3)
-    continuity = Continuity(
-        prev_summary_ref=prev_ref,
-        prev_summary_version=prev_version,
-        prev_summary_text=prev_text,
-        last_translated=tuple(last_translated),
-    )
-    # C2.2 : signal de difficulté décidé AVANT l'assemblage — le spec effectif
-    # (escaladé ou non) entre dans `context_hash` et les clés d'idempotence, la
-    # clé diffère donc de la passe basse (invariant 6).
-    eff_cfg, translator_effort = effective_translator(translator_cfg, window, bible)
-    translator_model = eff_cfg.spec
-    context = assemble_context(
-        window=window,
-        bible=bible,
-        alias_index=alias_index,
-        arc=arc,
-        arc_summary=arc_sum,
-        continuity=continuity,
-        translator_model=translator_model,
+    context, eff_cfg, translator_effort = await _build_window_context(
+        session,
+        work,
+        bible,
+        alias_index,
+        window,
+        translator_cfg=translator_cfg,
         prompt_version=prompt_version,
     )
+    translator_model = eff_cfg.spec
 
     # M4 : persiste les dépendances segment↔entité (invariant 6 : invalidation).
     decisions_map: dict[str, TermDecision] = {d.entity_id: d for d in bible.decisions}
@@ -474,7 +635,7 @@ async def _translate_chapter(
     if await _is_finalized(session, context.context_hash, len(window.segments)):
         result.skipped = True
         await _sub_emit(sub, "traduction", "déjà finalisé (saut)")
-        await _sync_chapter_status(session, work.id, chapter.index)
+        await sync_chapter_status(session, work.id, chapter.index)
         return result
 
     # 1. Analyse de scène.
@@ -596,14 +757,14 @@ async def _translate_chapter(
         sub, "qa", f"verdict {final_status} · {len(window.segments)} segment(s)"
     )
     await _sub_emit(sub, "traduction", "finalisation")
-    # Une seule ligne finale par segment (invariant 9) : les traductions d'un
-    # contexte précédent (couture M4, invalidation, reprise) sont conservées
-    # mais ne sont plus finales.
+    # Une seule ligne courante par segment (invariant 9) : finales **et**
+    # brouillons d'un contexte précédent (couture M4, invalidation, reprise,
+    # proposition humaine en attente) sont conservés mais supplantés.
     await session.execute(
         update(Translation)
         .where(
             Translation.segment_id.in_(window.segment_ids),
-            Translation.status.in_(FINAL_STATUSES),
+            Translation.status.in_(OPEN_STATUSES),
         )
         .values(status="superseded")
     )
@@ -643,13 +804,14 @@ async def _translate_chapter(
         session, translation_id=final_row_id, kind="judge",
         checks=None, score=final_score, verdict=final_status, judge_model=judge_model,
         judge_passes=[p.to_dict() for p in judge_outcome.passes] if judge_outcome else None,
+        judge_result=judge_result,
     )
 
     if final_status == "accepted":
         result.accepted = len(window.segment_ids)
     else:
         result.flagged = len(window.segment_ids)
-    await _sync_chapter_status(session, work.id, chapter.index)
+    await sync_chapter_status(session, work.id, chapter.index)
     return result
 
 
@@ -891,7 +1053,6 @@ async def retranslate_segments(
                 prompt_version=prompt_version,
             )
             translations: dict[str, str] = {}
-            attempts: dict[str, int] = {}
             for seg in chapter.segments:
                 row = (
                     (
@@ -901,15 +1062,16 @@ async def retranslate_segments(
                                 Translation.segment_id == seg.id,
                                 Translation.status.in_(FINAL_STATUSES),
                             )
-                            .order_by(Translation.attempt.desc())
+                            .order_by(Translation.attempt.desc(), Translation.id.desc())
                         )
                     )
                     .scalars()
                     .first()
                 )
                 translations[seg.id] = row.texte if row is not None else seg.source_text
-                attempts[seg.id] = row.attempt if row is not None else 0
-            attempt = 1 + max((attempts[sid] for sid in chapter_targets), default=0)
+            # Numérotation sur **toutes** les lignes (brouillons compris) : règle
+            # unique partagée avec l'édition humaine (`persist.next_attempt`).
+            attempt = await persist.next_attempt(session, chapter_targets)
 
             if progress is not None:
                 await progress(
@@ -945,16 +1107,9 @@ async def retranslate_segments(
                 key = repair_mod.repair_row_key(
                     context, chapter_targets, [], [], attempt, translator_model, seg_id
                 )
-                # Une seule ligne finale par segment : les tentatives précédentes
-                # sont conservées mais ne sont plus finales (invariant 9).
-                await session.execute(
-                    update(Translation)
-                    .where(
-                        Translation.segment_id == seg_id,
-                        Translation.status.in_(FINAL_STATUSES),
-                    )
-                    .values(status="superseded")
-                )
+                # Une seule ligne courante par segment : finales **et** brouillons
+                # précédents restent consultables mais sont supplantés (invariant 9).
+                await persist.supersede_open_translations(session, seg_id)
                 await _persist_translation(
                     session,
                     segment_id=seg_id,
@@ -968,7 +1123,7 @@ async def retranslate_segments(
                     status="accepted",
                 )
                 done[seg_id] = texte
-            await _sync_chapter_status(session, work.id, chapter.index)
+            await sync_chapter_status(session, work.id, chapter.index)
             await session.commit()
         completed_chapters += 1
         if progress is not None:

@@ -95,7 +95,7 @@ export function ThemeToggle() {
       onClick={toggle}
       aria-label={dark ? "Activer le mode clair" : "Activer le mode sombre"}
       title={dark ? "Mode clair" : "Mode sombre"}
-      className="rounded border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-sm hover:bg-slate-100 dark:hover:bg-slate-800"
+      className="inline-flex size-8 items-center justify-center rounded-control border border-line-strong bg-surface text-ink-soft transition-colors hover:bg-surface-3 hover:text-ink"
     >
       {dark ? <SunIcon /> : <MoonIcon />}
     </button>
