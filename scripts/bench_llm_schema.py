@@ -35,6 +35,8 @@ import httpx
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
+from factory.llm.gateway import reasoning_params  # noqa: E402
+from factory.llm.roles import RoleConfig  # noqa: E402
 from factory.llm.structured import build_tool  # noqa: E402
 from factory.models.translation import TranslationOutput  # noqa: E402
 
@@ -110,7 +112,9 @@ def build_body(variant: str, model: str, user: str, tool: dict) -> dict:
         "model": model,
         "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}],
         "temperature": 0.2,
-        "metadata": {"enable_thinking": "false"},
+        # Mêmes leviers que la production (`reasoning_params`) : `metadata` pour
+        # l'inférence locale, `reasoning` pour OpenRouter.
+        **reasoning_params(RoleConfig(model=model, thinking=False)),
     }
     if variant == "A":
         body["tools"] = [tool]

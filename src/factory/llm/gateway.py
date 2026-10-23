@@ -108,6 +108,21 @@ class JsonSchemaUnsupported(LlmResponseError):
     """
 
 
+class ReasoningMandatory(LlmResponseError):
+    """Le backend **exige** le raisonnement et refuse qu'on le coupe.
+
+    Certains endpoints l'imposent (mesuré sur OpenRouter : `minimax/minimax-m3.1-flash`,
+    `z-ai/glm-5.3` → 400 « Reasoning is mandatory for this endpoint and cannot be
+    disabled »). Un rôle configuré en `thinking: false` (le repli « sans trace » de
+    l'`analyst`, le `judge`…) ne peut donc pas être servi sur ces modèles.
+
+    Le refus est **structurel** : rejouer la requête à l'identique échouerait de
+    même. La passeuse relâche alors le levier — elle renvoie la requête **avec**
+    le raisonnement, plutôt que de faire échouer l'appel — et le signale
+    (invariant 9 : la ligne journalisée porte la trace de la dégradation).
+    """
+
+
 @dataclass(frozen=True)
 class Usage:
     input_tokens: int = 0
@@ -168,6 +183,54 @@ def _is_unsupported_json_schema(status: int, text: str) -> bool:
     return "response_format" in lowered or "json_schema" in lowered
 
 
+def _is_mandatory_reasoning(status: int, text: str) -> bool:
+    """Le backend refuse-t-il de **couper** le raisonnement demandé ?
+
+    Certains endpoints l'exigent (mesuré sur OpenRouter : `minimax/minimax-m3.1-flash`,
+    `z-ai/glm-5.3` → 400 « Reasoning is mandatory for this endpoint and cannot be
+    disabled »). Un rôle en `thinking: false` (le repli « sans trace » de
+    l'`analyst`, le `judge`…) ne peut donc pas être servi sur ces modèles : le
+    refus est **structurel**, pas transitoire — rejouer la même requête échouerait
+    à l'identique.
+
+    Le signal est le refus explicite du backend (« reasoning is mandatory »,
+    « cannot be disabled »), pas le seul code HTTP : un 400 est aussi le refus
+    d'un schéma JSON ou d'un champ inconnu.
+    """
+    if status not in (400, 409, 422):
+        return False
+    lowered = text.lower()
+    return "reasoning is mandatory" in lowered or "cannot be disabled" in lowered
+
+
+def _relax_reasoning(body: dict[str, Any]) -> dict[str, Any] | None:
+    """Requête dont le levier de raisonnement est relâché (le backend l'exige).
+
+    Retire la **coupure** de la pensée (`reasoning.enabled: false`) et l'aligne
+    sur le vocabulaire de l'inférence locale (`metadata.enable_thinking`), que
+    tous les backends d'inférence comprennent. L'effort demandé est conservé :
+    seul le veto « pas de pensée » est levé.
+
+    `None` si la requête ne demandait pas de couper la pensée : le refus du
+    backend ne serait alors pas imputable à ce levier (le cas est remonté tel
+    quel).
+    """
+    reasoning = body.get("reasoning")
+    if not isinstance(reasoning, dict) or reasoning.get("enabled") is not False:
+        return None
+    relaxed = dict(body)
+    relaxed_reasoning = {k: v for k, v in reasoning.items() if k != "enabled"}
+    if relaxed_reasoning:
+        relaxed["reasoning"] = relaxed_reasoning
+    else:
+        relaxed.pop("reasoning", None)
+    metadata = body.get("metadata")
+    relaxed["metadata"] = (
+        {**metadata, "enable_thinking": "true"} if isinstance(metadata, dict) else metadata
+    )
+    return relaxed
+
+
 def _schema_present(body: dict[str, Any]) -> bool:
     """Le corps porte-t-il une sortie **contrainte par un schéma** ?
 
@@ -196,29 +259,51 @@ def _response_content(message: dict[str, Any], *, structured: bool) -> str:
 # « mid » est le libellé de models.yaml normalisé vers la valeur du chat template.
 _WIRE_EFFORTS = {"low": "low", "mid": "medium", "high": "high", "xhigh": "xhigh"}
 
+#: Vocabulaire OpenRouter de l'effort de raisonnement (`reasoning.effort`).
+#: `mid` → `medium` (le backend ne connaît pas « mid ») ; `xhigh` passe tel quel
+#: (valeur native des chat templates Qwen3 **et** d'OpenRouter).
+_WIRE_EFFORTS_OPENROUTER = dict(_WIRE_EFFORTS)
+
 
 def reasoning_params(role: RoleConfig) -> dict[str, Any]:
     """Paramètres de requête OpenAI-compatible gérant le raisonnement du rôle.
 
-    Leviers par requête (chat completions) :
-    - `thinking` → `metadata.enable_thinking` ("true"/"false"), bascule prioritaire
-      du backend — vérifiée opérante aussi en présence de `tools` (function calling),
-      où certains backends réactivent sinon la pensée ;
-    - `reasoning_effort` → envoyé UNIQUEMENT s'il est posé dans models.yaml ; sinon
-      le champ est absent de la requête et le backend choisit seul son niveau
-      (valeur par défaut du modèle quand la pensée est activée). Normalisation au
-      passage : « mid » → `medium` ; « xhigh » passe tel quel — valeur native des
-      chat templates Qwen3.
+    Les leviers sont émis dans **deux vocabulaires**, car les backends ne parlent
+    pas la même langue (mesuré sur le backend courant et sur l'inférence locale) :
 
-    Un backend qui ne connaît pas ces champs les ignore ; un rôle sans réglage
-    n'envoie aucun paramètre (comportement inchangé).
+    - `metadata.enable_thinking` ("true"/"false") — convention de l'inférence
+      locale (vLLM/SGLang/llama.cpp via le chat template du modèle) ;
+    - `reasoning` (objet unifié OpenRouter) — `{"enabled": bool}` pour la
+      bascule, `{"effort": "low|medium|high|xhigh"}` pour le niveau.
+
+    Le **même** couple est envoyé dans les deux cas : un backend qui ignore un
+    champ inconnu (vLLM, SGLang, llama.cpp, OpenRouter sur `metadata`) ne perd
+    rien, et celui qui ne connaît qu'un des deux vocabulages obtient le levier
+    voulu. Sans ce doublage, `thinking: false` était **sans effet** sur
+    OpenRouter : `metadata.enable_thinking` y est ignoré et le modèle garde son
+    raisonnement par défaut (`qwen/qwen3.8-flash` : `default_enabled: true`),
+    d'où des tokens de pensée non budgétés sur le rôle `judge` (mesuré : 122
+    tokens de raisonnement pour 11 tokens de contenu sur un appel de juge).
+
+    - `thinking` → bascule prioritaire des deux côtés ;
+    - `reasoning_effort` → envoyé UNIQUEMENT s'il est posé dans models.yaml ;
+      sinon le champ est absent de la requête et le backend choisit seul son
+      niveau (valeur par défaut du modèle quand la pensée est activée).
+
+    Un rôle sans réglage n'envoie aucun paramètre (comportement inchangé).
     """
     if role.thinking is None and role.reasoning_effort is None:
         return {}
     state = "false" if role.thinking is False else "true"
-    params: dict[str, Any] = {"metadata": {"enable_thinking": state}}
+    reasoning: dict[str, Any] = {"enabled": state == "true"}
+    params: dict[str, Any] = {
+        "metadata": {"enable_thinking": state},
+        "reasoning": reasoning,
+    }
     if role.reasoning_effort is not None:
-        params["reasoning_effort"] = _WIRE_EFFORTS[role.reasoning_effort]
+        effort = _WIRE_EFFORTS[role.reasoning_effort]
+        params["reasoning_effort"] = effort
+        reasoning["effort"] = _WIRE_EFFORTS_OPENROUTER[role.reasoning_effort]
     return params
 
 
@@ -471,6 +556,11 @@ class LlmGateway:
         # Le repli automatique (`auto` → `tool_call`) est armé par `_complete` avant
         # chaque appel : il ne concerne que les rôles en mode `auto`.
         self._auto_tool_fallback = False
+        # Modèles dont le backend **exige** le raisonnement (400 « Reasoning is
+        # mandatory ») : le levier « coupe la pensée » n'y est plus envoyé, la
+        # requête est servie avec le raisonnement (dégradation de livraison
+        # assumée). Mémorisé par modèle pour ne pas re-tester à chaque appel.
+        self._reasoning_mandatory: set[str] = set()
 
     @property
     def limiter(self) -> Limiter | None:
@@ -884,6 +974,13 @@ class LlmGateway:
             body["response_format"] = {"type": "json_object"}
         # Gestion du raisonnement du rôle (thinking/reasoning_effort) : leviers par requête.
         body.update(reasoning or {})
+        if model in self._reasoning_mandatory:
+            # Modèle connu comme exigeant le raisonnement : on n'insiste plus avec
+            # le levier « coupe la pensée » (le backend le refuse), la requête est
+            # servie telle quelle, avec la pensée.
+            relaxed = _relax_reasoning(body)
+            if relaxed is not None:
+                body = relaxed
 
         structured = _schema_present(body)
         if self._limiter is None:
@@ -915,6 +1012,15 @@ class LlmGateway:
         contrat (schéma strict, requête) ne change pas, seule la façon dont le
         backend la rend change. Le repli est mémorisé (`_json_schema_supported`)
         pour ne pas re-tester un backend qui a déjà refusé.
+
+        Repli « raisonnement obligatoire » : certains endpoints **exigent** le
+        raisonnement et refusent qu'on le coupe (400 « Reasoning is mandatory »).
+        La requête est alors rejouée **avec** le raisonnement : le contenu rendu
+        est conforme au schéma, mais la trace de pensée réapparaît (tokens
+        supplémentaires, coût). C'est une dégradation de livraison assumée —
+        l'alternative (échec de l'appel) condamnerait le rôle sur ce modèle. Le
+        refus est mémorisé pour le modèle (`_reasoning_mandatory`) : les
+        requêtes suivantes n'insistent plus.
         """
         try:
             return await self._send_request(model, body, structured=structured)
@@ -930,6 +1036,18 @@ class LlmGateway:
                 "function": {"name": tool["function"]["name"]},
             }
             return await self._send_request(model, fallback_body, structured=structured)
+        except ReasoningMandatory:
+            relaxed = _relax_reasoning(body)
+            if relaxed is None:
+                raise
+            self._reasoning_mandatory.add(model)
+            warnings.warn(
+                f"modèle `{model}` : le raisonnement est obligatoire (le backend refuse "
+                "qu'on le coupe) — la requête est servie avec le raisonnement, "
+                "la trace de pensée revient donc dans l'usage",
+                stacklevel=2,
+            )
+            return await self._send_request(model, relaxed, structured=structured)
 
     def _structured_response_format(
         self, schema: type[BaseModel] | None, role: str, role_cfg: RoleConfig
@@ -970,6 +1088,8 @@ class LlmGateway:
         if resp.status_code >= 400:
             if _is_unsupported_json_schema(resp.status_code, resp.text):
                 raise JsonSchemaUnsupported(f"HTTP {resp.status_code} : {resp.text[:500]}")
+            if _is_mandatory_reasoning(resp.status_code, resp.text):
+                raise ReasoningMandatory(f"HTTP {resp.status_code} : {resp.text[:500]}")
             raise LlmResponseError(f"HTTP {resp.status_code} : {resp.text[:500]}")
         try:
             data = resp.json()

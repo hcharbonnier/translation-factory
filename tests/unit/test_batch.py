@@ -291,6 +291,10 @@ async def test_batch_reasoning_in_body(session: AsyncSession, tmp_path: Path) ->
     assert "reasoning_effort" not in body_off, "aucun effort non configuré dans la requête"
     assert body_on["reasoning_effort"] == "medium"
     assert body_on["metadata"] == {"enable_thinking": "true"}
+    # Vocabulaire unifié (OpenRouter) : la voie lot porte les mêmes leviers que la
+    # voie synchrone (symétrie, invariant 9).
+    assert body_off["reasoning"] == {"enabled": False}
+    assert body_on["reasoning"] == {"enabled": True, "effort": "medium"}
 
 
 async def test_batch_max_token_from_role(session: AsyncSession, tmp_path: Path) -> None:

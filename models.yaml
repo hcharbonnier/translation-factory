@@ -29,8 +29,7 @@
 # Gestion du raisonnement (modèles hybrides type Qwen3), par rôle :
 #   thinking: true|false                pensée activée / coupée pour les appels
 #                                       du rôle (s'applique au modèle principal
-#                                       ET au repli ; bascule envoyée en
-#                                       `metadata.enable_thinking`) ;
+#                                       ET au repli) ;
 #   reasoning_effort: low|mid|high|xhigh effort de raisonnement, envoyé
 #                                       UNIQUEMENT s'il est posé — sinon le
 #                                       champ est absent de la requête et le
@@ -40,6 +39,19 @@
 #                                       acceptent nativement low/medium/xhigh —
 #                                       « high » peut y être refusé, le
 #                                       conserver pour d'autres backends.
+#                                       Les leviers partent dans DEUX vocabulaires
+#                                       (les backends ne parlent pas la même
+#                                       langue) : `metadata.enable_thinking` pour
+#                                       l'inférence locale (vLLM/SGLang/llama.cpp)
+#                                       et `reasoning` (objet unifié OpenRouter :
+#                                       `enabled` + `effort`) pour OpenRouter.
+#                                       Un backend qui ignore un champ inconnu ne
+#                                       perd rien ; `thinking: false` est ainsi
+#                                       réellement opérant sur les deux
+#                                       (mesuré : sur OpenRouter, `metadata` seul
+#                                       est ignoré et le juge produisait 122
+#                                       tokens de raisonnement pour 11 tokens de
+#                                       contenu ; avec `reasoning` : 0).
 #   effort_ladder: [paliers…]           échelle d'escalade des fenêtres
 #                                       difficiles (escalate_effort) : liste
 #                                       strictement croissante d'au moins 2
@@ -176,9 +188,11 @@ roles:
   judge:
     model: qwen/qwen3.8-flash  # famille gemma ≠ nvidia (écrivain) — invariant 5
 #    fallback: lfm2.5-24b-a2b
-    thinking: false                    # 4B sans raisonnement (O8) : Gemma n'expose pas
-                                       # l'effort, `enable_thinking` serait ignoré — le
-                                       # `spec` ne doit pas annoncer une pensée inexistante
+    thinking: false                    # 4B sans raisonnement (O8) : le modèle n'expose
+                                       # pas l'effort, `enable_thinking` serait ignoré —
+                                       # le `spec` ne doit pas annoncer une pensée
+                                       # inexistante. Le judge's `reasoning_tokens` doit
+                                       # rester à 0 (gate de coût).
     #max_token: 16384                   # sortie saine mesurée : 59–865 tokens (88 segments) ;
                                        # le juge est loté à 25 segments (sortie ≈ 11 000 tokens).
                                        # Plafond de sécurité : ce modèle ne sait pas émettre

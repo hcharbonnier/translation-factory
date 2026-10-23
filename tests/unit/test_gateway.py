@@ -349,6 +349,129 @@ async def test_reasoning_sent_per_role(session: AsyncSession, tmp_path: Path) ->
     assert "reasoning_effort" not in unset and "metadata" not in unset
 
 
+async def test_reasoning_sent_in_both_vocabularies(session: AsyncSession, tmp_path: Path) -> None:
+    """Les leviers de raisonnement partent dans les **deux** vocabulaires.
+
+    `metadata.enable_thinking` est le vocabulaire de l'inférence locale
+    (vLLM/SGLang/llama.cpp) ; `reasoning` est le vocabulaire unifié d'OpenRouter,
+    seul à coupe la pensée sur ce backend (mesuré : 122 tokens de raisonnement
+    quand `metadata.enable_thinking` seul est envoyé, 0 avec `reasoning`).
+    """
+    bodies: list[dict] = []
+
+    def handler(model: str, body: dict) -> str:
+        bodies.append(body)
+        return '{"a": 1}'
+
+    models = ModelsConfig(
+        version=1,
+        roles={
+            "extractor": RoleConfig(model="m/extractor", thinking=False),
+            "translator": RoleConfig(model="m/translator", thinking=True, reasoning_effort="mid"),
+        },
+    )
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path, models=models)
+    for i, role in enumerate(("extractor", "translator")):
+        await gateway.complete(
+            session=session, role=role, messages=_messages(), schema=A, idempotency_key=f"k{i}"
+        )
+    off, on_medium = bodies[0], bodies[1]
+    # Vocabulaire OpenRouter : la bascule est portée par `reasoning.enabled`.
+    assert off.get("reasoning") == {"enabled": False}
+    assert on_medium.get("reasoning") == {"enabled": True, "effort": "medium"}
+    # Vocabulaire de l'inférence locale : conservé tel quel.
+    assert off.get("metadata") == {"enable_thinking": "false"}
+    assert on_medium.get("metadata") == {"enable_thinking": "true"}
+    # L'effort de premier niveau reste émis (compatibilité des backends qui le lisent).
+    assert on_medium.get("reasoning_effort") == "medium"
+
+
+async def test_reasoning_relaxed_when_backend_mandates_it(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Un backend qui **exige** le raisonnement voit la requête relâchée, pas un échec.
+
+    Certains endpoints refusent qu'on coupe la pensée (OpenRouter : « Reasoning is
+    mandatory for this endpoint and cannot be disabled »). La requête est alors
+    rejouée **avec** le raisonnement : le contenu est rendu, la trace revient dans
+    l'usage. L'échec de l'appel serait, lui, fatal au rôle sur ce modèle.
+    """
+    bodies: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        if len(bodies) == 1:
+            return httpx.Response(
+                400,
+                json={
+                    "error": {
+                        "message": "Reasoning is mandatory for this endpoint and cannot be disabled."
+                    }
+                },
+            )
+        return httpx.Response(200, json=_completion_body())
+
+    models = ModelsConfig(
+        version=1,
+        roles={"judge": RoleConfig(model="m/judge", thinking=False)},
+    )
+    client = httpx.AsyncClient(base_url="http://stub", transport=httpx.MockTransport(handler))
+    gateway = LlmGateway(
+        models=models,
+        artifacts=ArtifactStore(tmp_path),
+        budget=Budget(limit_usd=1000.0, run_id=None),
+        base_url="http://stub",
+        client=client,
+    )
+    result, _call = await gateway.complete(
+        session=session, role="judge", messages=_messages(), schema=A, idempotency_key="k1"
+    )
+    assert result.a == 1
+    assert bodies[0]["reasoning"] == {"enabled": False}, "la première tentative coupe la pensée"
+    assert "reasoning" not in bodies[1] or bodies[1]["reasoning"].get("enabled") is not False
+    assert bodies[1]["metadata"]["enable_thinking"] == "true", "la pensée est rétablie"
+
+
+async def test_reasoning_not_disabled_again_after_mandatory(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Un modèle connu comme exigeant le raisonnement n'est plus sollicité pour couper.
+
+    Le refus est structurel : le mémoriser évite de re-tester (et de payer) le
+    refus à chaque appel.
+    """
+    bodies: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        if len(bodies) == 1:
+            return httpx.Response(
+                400,
+                json={"error": {"message": "Reasoning is mandatory for this endpoint."}},
+            )
+        return httpx.Response(200, json=_completion_body())
+
+    models = ModelsConfig(
+        version=1,
+        roles={"judge": RoleConfig(model="m/judge", thinking=False)},
+    )
+    client = httpx.AsyncClient(base_url="http://stub", transport=httpx.MockTransport(handler))
+    gateway = LlmGateway(
+        models=models,
+        artifacts=ArtifactStore(tmp_path),
+        budget=Budget(limit_usd=1000.0, run_id=None),
+        base_url="http://stub",
+        client=client,
+    )
+    for key in ("k1", "k2"):
+        await gateway.complete(
+            session=session, role="judge", messages=_messages(), schema=A, idempotency_key=key
+        )
+    assert len(bodies) == 3, "un refus, puis deux requêtes servies sans nouveau refus"
+    assert bodies[1]["metadata"]["enable_thinking"] == "true"
+    assert bodies[2]["metadata"]["enable_thinking"] == "true"
+
+
 async def test_reasoning_applies_to_fallback_model(session: AsyncSession, tmp_path: Path) -> None:
     """Le raisonnement est porté par le rôle : il s'applique aussi au repli."""
 

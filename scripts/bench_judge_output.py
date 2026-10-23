@@ -34,6 +34,8 @@ import httpx
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
+from factory.llm.gateway import reasoning_params  # noqa: E402
+from factory.llm.roles import RoleConfig  # noqa: E402
 from factory.llm.structured import build_tool, strict_json_schema  # noqa: E402
 from factory.models.qa import JudgeResult  # noqa: E402
 
@@ -107,7 +109,9 @@ def main() -> int:
         "model": args.model,
         "messages": [{"role": "system", "content": judge_prompt}, {"role": "user", "content": user}],
         "temperature": 0.0,
-        "metadata": {"enable_thinking": "false"},
+        # Mêmes leviers que la production (`reasoning_params`) : `metadata` pour
+        # l'inférence locale, `reasoning` pour OpenRouter.
+        **reasoning_params(RoleConfig(model=args.model, thinking=False)),
     }
     cases = {
         "A tools + tool_choice (état actuel, sans max_tokens)": {

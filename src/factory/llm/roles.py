@@ -22,6 +22,14 @@ Gestion du raisonnement (modèles hybrides type Qwen3), par rôle :
   sans s'arrêter** et sature le contexte du backend (invariant 4 : la sortie
   structurée doit être *fiable*, pas seulement contrainte).
 
+Ces réglages sont **portés par le rôle**, pas par le backend : la passerelle
+les émet dans les deux vocabulaires de raisonnement (voir
+`gateway.reasoning_params`) — `metadata.enable_thinking` pour l'inférence
+locale, `reasoning` (objet unifié) pour OpenRouter — afin que `thinking: false`
+soit réellement opérant quel que soit le backend. Un endpoint qui **exige** le
+raisonnement (OpenRouter : « Reasoning is mandatory ») voit la requête relâchée
+plutôt que l'appel échouer (dégradation de livraison, `gateway.ReasoningMandatory`).
+
 Contrainte d'invariant (non bloquante) : le rôle `judge` devrait être d'une
 famille de modèles différente du rôle `translator` (biais d'auto-préférence).
 Un conflit ne lève pas d'erreur — la passerelle émet un avertissement CLI

@@ -204,6 +204,20 @@ deux poids + KV caches sur le backend ; acceptation du template Nemotron
 (`metadata.enable_thinking`, échelle `effort_ladder`) ; calibration du juge ; métrique
 d'impact « nombre de bascules » (non outillée).
 
+**Vocabulaire de raisonnement — deux dialects, un seul réglage** (23/10) : la bascule
+`thinking: false` n'était envoyée qu'en `metadata.enable_thinking`, convention de
+l'inférence locale (vLLM/SGLang/llama.cpp). **OpenRouter ignore ce champ** : le
+juge (`qwen/qwen3.8-flash`, `default_enabled: true`) gardait son raisonnement —
+mesuré **122 tokens de raisonnement pour 11 tokens de contenu** par appel de juge,
+soit une trace non budgétée sur le rôle le plus sollicité du pipeline. Le backend
+OpenRouter parle l'autre dialecte (`reasoning` : `enabled` + `effort`). La
+passerelle émet désormais **les deux** (un backend qui ignore un champ inconnu ne
+perd rien) : `thinking: false` est enfin opérant sur les deux backends, mesuré à
+**0 token de raisonnement** côté OpenRouter, inchangeé côté local. Corollaire
+découvert au passage : certains endpoints OpenRouter **exigent** le raisonnement
+(« Reasoning is mandatory », 400) — la passeuse relâche alors la requête plutôt que
+de faire échouer l'appel (dégradation de livraison mémorisée par modèle).
+
 **Alerte à ne pas perdre** : changer le modèle de l'écrivain change le `spec` du rôle,
 donc les clés d'idempotence → **tout le corpus traduit est invalidé et re-traduit**.
 Comportement voulu (invariant 6) mais à annoncer avant le pilote 100 chapitres.
