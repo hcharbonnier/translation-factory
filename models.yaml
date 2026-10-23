@@ -91,35 +91,35 @@
 # Valeurs : estimations amorties (GPU local), à calibrer sur le tarif réel du
 # fournisseur avant le pilote 100 chapitres (rapport d'audit SOTA, C1.3).
 pricing:
-  gemma-4-26b-a4b-it: {input_per_mtok: 0.10, output_per_mtok: 0.30}
-  lfm2.5-8b-a1b: {input_per_mtok: 0.10, output_per_mtok: 0.30}
-  NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL: {input_per_mtok: 0.15, output_per_mtok: 0.60}
-  unsloth/qwen3.8-27b: {input_per_mtok: 0.15, output_per_mtok: 0.60}
-  index-translate-35b-a3b-preview: {input_per_mtok: 0.20, output_per_mtok: 0.60}
-  lfm2.5-24b-a2b: {input_per_mtok: 0.15, output_per_mtok: 0.60}
+  deepseek/deepseek-v4.1-flash-1017: {input_per_mtok: 0.07, output_per_mtok: 0.50}
+  qwen/qwen3.8-flash: {input_per_mtok: 0.15, output_per_mtok: 0.47}
+  xiaomi/mimo-v2.6-pro: {input_per_mtok: 0.387, output_per_mtok: 0.783}
+  z-ai/glm-5.3-flash: {input_per_mtok: 0.0052, output_per_mtok: 0.01985}
+  minimax/minimax-m3.1-flash: {input_per_mtok: 0.10, output_per_mtok: 0.55}
+  
 
 # version : révision du fichier (manifeste de run). 7 (22/10) = ajout du rôle
 # `second_chance_translator` — les autres `spec` sont inchangés : aucune clé
 # d'idempotence existante n'est invalidée (invariant 6).
-version: 7
+version: 8
 roles:
   # Extrait le corpus (pré-passe) : phase unique, avant la traduction — son poids
   # n'est jamais chargé en même temps que l'écrivain et le juge.
   extractor:
-    model: gemma-4-26b-a4b-it          # couverture large, MoE rapide pour le volume
+    model: deepseek/deepseek-v4.1-flash-1017          # couverture large, MoE rapide pour le volume
     thinking: false
-    max_token: 8192                   # sortie mesurée ≤ 5 751 tokens (chapitre) : garde-fou
+    # max_token: 8192                   # sortie mesurée ≤ 5 751 tokens (chapitre) : garde-fou
     output_mode: auto
   # « Écrivain » : analyse de scène + traduction + réparation (O7). Un seul poids
   # pour les trois étapes : la basculation de modèle n'a lieu qu'entre
   # l'écrivain et le juge.
   analyst:
-    model: NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL   # meilleur raisonnement pour l'analyse de scène
-#    fallback: gemma-4-26b-a4b-it
+    model: minimax/minimax-m3.1-flash   # meilleur raisonnement pour l'analyse de scène
+#    fallback: deepseek/deepseek-v4.1-flash-1017
     thinking: true
     reasoning_effort: mid
     effort_ladder: [low, mid, xhigh]    # échelle Nemotron : à calibrer sur le backend (gate)
-    max_token: 16384                   # sortie + trace de raisonnement : garde-fou
+    # max_token: 16384                   # sortie + trace de raisonnement : garde-fou
     output_mode: auto
   # Pliage des résumés (pré-passe : chapitre → arc → œuvre). Rôle distinct de
   # l'`analyst` : la synthèse n'a pas besoin d'une trace de raisonnement, et
@@ -130,18 +130,18 @@ roles:
   # `council` (arbitrage qui boucle) : la trace n'était pas la réponse, elle
   # était le budget.
   summarizer:
-    model: NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL   # même poids que l'écrivain (O7)
+    model: xiaomi/mimo-v2.6-pro   # même poids que l'écrivain (O7)
     thinking: false
-    max_token: 8192                    # sortie mesurée : 154–3 200 tokens (résumé d'arc)
+    # max_token: 8192                    # sortie mesurée : 154–3 200 tokens (résumé d'arc)
     output_mode: auto
   translator:
-    model: NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL   # même poids que l'analyse de scène : cohérence scène ↔ traduction
+    model: xiaomi/mimo-v2.6-pro   # même poids que l'analyse de scène : cohérence scène ↔ traduction
 #    fallback: lfm2.5-24b-a2b        # jamais un Gemma ici : le juge est Gemma
                                       # (invariant 5 — biais d'auto-préférence)
     thinking: true
     reasoning_effort: mid
     effort_ladder: [low, mid, xhigh]    # échelle Nemotron : à calibrer sur le backend (gate)
-    max_token: 32768                   # un chapitre = 88 segments ≈ 5 400 tokens de traduction
+    # max_token: 32768                   # un chapitre = 88 segments ≈ 5 400 tokens de traduction
     output_mode: auto
   # Seconde chance sur les segments flaggés (décision de conception, `docs/rapport.md`
   # §6) : tentative de re-traduction **guidée** (issues du juge + checks, mécanique
@@ -161,25 +161,25 @@ roles:
   #     sa famille ; une seconde chance de la famille de l'écrivain ne « seconde »
   #     rien).
   # Candidats de famille tiers à documenter (≠ Nemotron écrivain ≠ lfm2.5 juge) :
-  # `index-translate-35b-a3b-preview`, `unsloth/qwen3.8-27b`.
+  # `index-translate-35b-a3b-preview`, `z-ai/glm-5.3-flash`.
   second_chance_translator:
-    model: unsloth/qwen3.8-27b          # famille qwen ≠ nvidia (écrivain) ≠ lfm (juge)
+    model: z-ai/glm-5.3          # famille qwen ≠ nvidia (écrivain) ≠ lfm (juge)
     thinking: true
     reasoning_effort: mid
     effort_ladder: [low, mid, xhigh]    # échelle Qwen3 : jamais « high » (refusé par certains chat templates)
-    max_token: 32768
+    #max_token: 32768
     output_mode: auto
   # Juge QA de la traduction : petit modèle dédié à la traduction, famille
   # distincte de l'écrivain (invariant 5). Volume dominant du pipeline
   # (3–10 passes par fenêtre) → il doit être rapide ; sa qualité se calibre sur
   # le jeu annoté (POST /api/calibrate) avant d'être adopté.
   judge:
-    model: lfm2.5-8b-a1b  # famille gemma ≠ nvidia (écrivain) — invariant 5
+    model: qwen/qwen3.8-flash  # famille gemma ≠ nvidia (écrivain) — invariant 5
 #    fallback: lfm2.5-24b-a2b
     thinking: false                    # 4B sans raisonnement (O8) : Gemma n'expose pas
                                        # l'effort, `enable_thinking` serait ignoré — le
                                        # `spec` ne doit pas annoncer une pensée inexistante
-    max_token: 16384                   # sortie saine mesurée : 59–865 tokens (88 segments) ;
+    #max_token: 16384                   # sortie saine mesurée : 59–865 tokens (88 segments) ;
                                        # le juge est loté à 25 segments (sortie ≈ 11 000 tokens).
                                        # Plafond de sécurité : ce modèle ne sait pas émettre
                                        # de *tool call* et peut boucler jusqu'à saturer le
@@ -189,16 +189,16 @@ roles:
   # investissement de QA » (AGENTS.md) — hors du rôle `judge` (petit modèle), sur
   # l'écrivain. Les désaccords sont tranchés par `council`.
   reviewer:
-    model: NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL
-#    fallback: gemma-4-26b-a4b-it
+    model: xiaomi/mimo-v2.6-pro
+#    fallback: deepseek/deepseek-v4.1-flash-1017
     thinking: true
     reasoning_effort: mid
     effort_ladder: [low, mid, xhigh]    # échelle Nemotron : à calibrer sur le backend (gate)
-    max_token: 16384
+    #max_token: 16384
     output_mode: auto
   council:
-    model: NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL
-#    fallback: gemma-4-26b-a4b-it
+    model: xiaomi/mimo-v2.6-pro
+#    fallback: deepseek/deepseek-v4.1-flash-1017
     thinking: false                   # mesuré : avec la pensée, l'arbitrage entre deux
                                       # formes cibles **boucle** (la trace répète le même
                                       # segment : 157 s, 8 192 tokens, JSON invalide —
@@ -207,12 +207,12 @@ roles:
                                       # argumentée. Le conseil tranche une forme cible :
                                       # ce n'est pas une tâche de raisonnement long, et
                                       # sa trace était 84 % de la sortie du projet.
-    max_token: 16384
+    #max_token: 16384
     output_mode: auto
   chapter_rule_generator:
-    model: NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL          # propose une regex de titres (E8 v1.1, hors
+    model: xiaomi/mimo-v2.6-pro          # propose une regex de titres (E8 v1.1, hors
 #    fallback: lfm2.5-24b-a2b           # ingestion — jamais de segmentation par LLM,
     thinking: false                    # la règle est revalidée mécaniquement avant
-    max_token: 512                     # usage ; le modèle est un réglage, pas une
+    #max_token: 512                     # usage ; le modèle est un réglage, pas une
                                       # décision d'architecture (mesures au corpus)
     output_mode: auto
