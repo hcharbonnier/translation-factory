@@ -37,16 +37,37 @@ type ExpressionLookup =
   | { kind: "entity"; id: string; label: string }
   | { kind: "text"; q: string; label: string };
 
+/** Clé de libellé du verdict consultatif du juge (worth keeping / …). */
+function verdictLabelKey(verdict: string | null | undefined) {
+  return verdict === "accepted"
+    ? "review.draft.verdict.accepted"
+    : verdict === "flagged"
+      ? "review.draft.verdict.flagged"
+      : "review.draft.verdict.repair";
+}
+
 /** Évaluation du juge sur une proposition manuelle (brouillon en attente).
  *
  * Charge utile enrichie côté relecture : issues agrégées du juge + confiance
  * (`qa_results.checks`), contrôles déterministes. Le verdict est consultatif —
- * c'est l'humain qui accepte ou signale ensuite.
+ * c'est l'humain qui accepte ou signale ensuite. `originalQa` porte la QA de la
+ * traduction remplacée (même protocole de notation) : les deux scores sont
+ * comparables.
  */
-function ProposalEvaluation({ qa }: { qa: QaResultInfo[] }) {
+function ProposalEvaluation({
+  qa,
+  originalQa,
+}: {
+  qa: QaResultInfo[];
+  originalQa: QaResultInfo[];
+}) {
   const { t } = useI18n();
   const judge = qa.find((q) => q.kind === "judge");
   const deterministic = qa.find((q) => q.kind === "deterministic");
+  const originalJudge = originalQa.find((q) => q.kind === "judge");
+  const delta =
+    judge?.score != null && originalJudge?.score != null ? judge.score - originalJudge.score : null;
+  const deltaText = delta === null ? "" : `${delta >= 0 ? "+" : ""}${delta.toFixed(2)}`;
   const judgeChecks = (judge?.checks ?? {}) as {
     issues?: Array<{ category: string; severity: string; description: string }>;
     confidence?: number;
@@ -66,15 +87,16 @@ function ProposalEvaluation({ qa }: { qa: QaResultInfo[] }) {
           <HelpTip topic="review.qa" />
         </p>
         <p className="mt-0.5 text-ink-soft">{t("review.draft.evaluating")}</p>
+        {originalJudge?.score != null && (
+          <p className="mt-1 text-ink">
+            {t("review.draft.compare.title")} — {t("review.draft.compare.original")} :{" "}
+            <strong>{originalJudge.score.toFixed(2)}</strong>
+            {originalJudge.verdict && <> · {t(verdictLabelKey(originalJudge.verdict))}</>}
+          </p>
+        )}
       </div>
     );
   }
-  const verdictKey =
-    judge?.verdict === "accepted"
-      ? "review.draft.verdict.accepted"
-      : judge?.verdict === "flagged"
-        ? "review.draft.verdict.flagged"
-        : "review.draft.verdict.repair";
   return (
     <div className="mt-2.5 rounded-control border border-warn/30 bg-warn-soft/50 px-3 py-2 text-xs leading-relaxed">
       <p className="flex items-center gap-1 font-semibold text-warn">
@@ -84,7 +106,7 @@ function ProposalEvaluation({ qa }: { qa: QaResultInfo[] }) {
       <p className="mt-0.5 text-ink-soft">{t("review.draft.pending")}</p>
       {judge && (
         <p className="mt-1.5 text-ink">
-          {t("review.draft.verdict")} : <strong>{t(verdictKey)}</strong>
+          {t("review.draft.verdict")} : <strong>{t(verdictLabelKey(judge.verdict))}</strong>
           {judge.score !== null && (
             <> · {t("review.qa.score", { score: judge.score.toFixed(2) })}</>
           )}
@@ -93,6 +115,23 @@ function ProposalEvaluation({ qa }: { qa: QaResultInfo[] }) {
           )}
           {judge.judge_model && (
             <span className="ui-mono text-ink-mute"> · {judge.judge_model}</span>
+          )}
+        </p>
+      )}
+      {originalJudge?.score != null && (
+        <p className="mt-1.5 text-ink">
+          <span className="font-medium text-ink-soft">{t("review.draft.compare.title")}</span>{" "}
+          {t("review.draft.compare.original")} : <strong>{originalJudge.score.toFixed(2)}</strong>
+          {originalJudge.verdict && <> · {t(verdictLabelKey(originalJudge.verdict))}</>}
+          {judge?.score != null && delta !== null && (
+            <>
+              {" → "}
+              {t("review.draft.compare.proposal")} : <strong>{judge.score.toFixed(2)}</strong>
+              {judge.verdict && <> · {t(verdictLabelKey(judge.verdict))}</>}{" "}
+              <span className={delta >= 0 ? "text-ok" : "text-danger"}>
+                {t("review.draft.compare.delta", { delta: deltaText })}
+              </span>
+            </>
           )}
         </p>
       )}
@@ -292,7 +331,7 @@ function SegmentRow({
                 </Chip>
               </div>
             )}
-            {pending && <ProposalEvaluation qa={segment.qa} />}
+            {pending && <ProposalEvaluation qa={segment.qa} originalQa={segment.original_qa ?? []} />}
           </div>
         )}
       </TD>

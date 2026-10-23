@@ -616,6 +616,41 @@ def test_second_chance_translator_fallback_rejected(tmp_path) -> None:
         load_models(p)
 
 
+def test_second_chance_fallback_as_translator_model_rejected(tmp_path) -> None:
+    """`fallback` du rôle = modèle du traducteur → rejeté (le repli retomberait
+    sur le traducteur : plus une seconde chance, provenance ambiguë)."""
+    p = tmp_path / "models.yaml"
+    p.write_text(
+        _SECOND_CHANGE_BASE
+        + "  second_chance_translator:\n"
+        "    model: unsloth/qwen3.8-27b\n"
+        "    fallback: NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(RoleConfigError, match="retombe sur le traducteur"):
+        load_models(p)
+
+
+def test_second_chance_fallback_as_translator_fallback_rejected(tmp_path) -> None:
+    """`fallback` du rôle = repli de disponibilité du traducteur → rejeté (jamais
+    un vote de qualité, et racines de spec non disjointes pour la provenance)."""
+    p = tmp_path / "models.yaml"
+    p.write_text(
+        "roles:\n"
+        "  translator:\n"
+        "    model: NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL\n"
+        "    fallback: openai/gpt-5\n"
+        "  judge:\n"
+        "    model: lfm2.5-8b-a1b\n"
+        "  second_chance_translator:\n"
+        "    model: unsloth/qwen3.8-27b\n"
+        "    fallback: openai/gpt-5\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(RoleConfigError, match="repli de disponibilité"):
+        load_models(p)
+
+
 def test_second_chance_judge_family_rejected(tmp_path) -> None:
     """Famille(`model`) = famille du juge → rejeté (biais d'auto-préférence, invariant 5)."""
     p = tmp_path / "models.yaml"

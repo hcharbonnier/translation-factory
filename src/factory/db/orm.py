@@ -345,7 +345,9 @@ class LlmCall(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     run_id: Mapped[str | None] = mapped_column(String(64), index=True)
-    role: Mapped[str] = mapped_column(String(32))
+    # Filtre par rôle (stats de traduction, journal de provenance) : indexé —
+    # la table croît à chaque appel LLM (migration 0014).
+    role: Mapped[str] = mapped_column(String(32), index=True)
     model: Mapped[str] = mapped_column(String(256))
     prompt_version: Mapped[str | None] = mapped_column(String(32))
     # Version de bible effective au moment de l'appel (invariant 2/9) ;

@@ -172,6 +172,33 @@ class InheritanceRefreshOut(BaseModel):
     stale_chapters: list[int] = Field(default_factory=list)
 
 
+class TranslationStatsOut(BaseModel):
+    """Statistiques de traduction publiée par œuvre (ablation, `docs/rapport.md` §6).
+
+    Périmètre : lignes **courantes** publiées (`accepted`/`flagged`, une par
+    segment). Le producteur d'une ligne est classé par spec : `second_chance`
+    (specs du rôle `second_chance_translator` réellement journalisées dans
+    `llm_calls` sur les runs de l'œuvre), `human` (édition manuelle), sinon
+    `translator` (les réparations portent la spec du traducteur : même rôle).
+    « Flaggés originaux » (`flagged_original`) = lignes traducteur encore
+    flaggées + segments publiés par la seconde chance (elle ne tourne que sur
+    des fenêtres flaggées) ; `second_chance_repair_pct` est le rapport
+    `second_chance_repaired / flagged_original`, servi tel quel pour que les
+    consommateurs n'en redéfinissent jamais le dénominateur.
+    """
+
+    performed: int = 0
+    flagged: int = 0
+    flagged_pct: float = 0.0
+    translator_performed: int = 0
+    translator_flagged: int = 0
+    translator_flagged_pct: float = 0.0
+    second_chance_used: int = 0
+    second_chance_repaired: int = 0
+    flagged_original: int = 0
+    second_chance_repair_pct: float = 0.0
+
+
 class WorkOut(BaseModel):
     id: str
     title: str
@@ -184,6 +211,7 @@ class WorkOut(BaseModel):
     active_jobs: int
     archived_at: datetime | None = None
     relations: list[WorkRelationOut] = Field(default_factory=list)
+    translations: TranslationStatsOut = Field(default_factory=TranslationStatsOut)
 
 
 class WorkDetailOut(WorkOut):
@@ -331,6 +359,9 @@ class SegmentOut(BaseModel):
     translation: TranslationOut | None = None
     history: list[TranslationOut] = []
     qa: list[QaOut] = []
+    #: QA de la traduction **remplacée** par une proposition en attente (ligne
+    #: finale précédente) : sert à la comparaison des scores en relecture.
+    original_qa: list[QaOut] = []
 
 
 class ProposalStatusOut(BaseModel):

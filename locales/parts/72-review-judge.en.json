@@ -59,6 +59,22 @@
     "review.draft.reject_button": {
       "text": "Discard proposal",
       "context": "Button that discards the pending manual proposal and brings back the previous final translation."
+    },
+    "review.draft.compare.title": {
+      "text": "Score comparison",
+      "context": "Heading of the original-versus-proposal score comparison on a pending manual proposal in the review page."
+    },
+    "review.draft.compare.original": {
+      "text": "original",
+      "context": "Label of the original translation's score in the comparison line of the review page."
+    },
+    "review.draft.compare.proposal": {
+      "text": "proposal",
+      "context": "Label of the manual proposal's score in the comparison line of the review page."
+    },
+    "review.draft.compare.delta": {
+      "text": "change {delta}",
+      "context": "Score difference between the manual proposal and the original translation. Parameter: signed numeric delta."
     }
   }
 }

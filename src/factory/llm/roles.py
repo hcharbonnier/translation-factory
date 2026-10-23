@@ -456,6 +456,9 @@ def _validate_second_chance(roles: dict[str, RoleConfig]) -> None:
       modèle, pas un rejeu de la même traduction ;
     - `model` ≠ repli de disponibilité du traducteur : le fallback n'est jamais
       un vote de qualité — ne jamais l'utiliser comme seconde chance ;
+    - `fallback` ≠ modèle **et** ≠ repli du traducteur : un repli qui retombe
+      sur un modèle du traducteur n'est plus une seconde chance et rend la
+      provenance ambiguë (`llm_calls.model` sert à classer les lignes publiées) ;
     - famille(`model`) ≠ famille(juge) **et** ≠ famille(traducteur) — via
       `_same_family`/`_model_family` (invariant 5 : biais d'auto-préférence du
       juge ; une seconde chance de la famille de l'écrivain ne « seconde » rien).
@@ -479,6 +482,21 @@ def _validate_second_chance(roles: dict[str, RoleConfig]) -> None:
             raise RoleConfigError(
                 f"rôle `{SECOND_CHANCE_ROLE}` : `model` = repli de disponibilité du traducteur "
                 f"({second.model}) — le fallback n'est jamais un vote de qualité"
+            )
+        if second.fallback is not None and _same_model_name(second.fallback, translator.model):
+            raise RoleConfigError(
+                f"rôle `{SECOND_CHANCE_ROLE}` : `fallback` = modèle du traducteur "
+                f"({second.fallback}) — un repli qui retombe sur le traducteur n'est pas "
+                f"une seconde chance"
+            )
+        if (
+            second.fallback is not None
+            and translator.fallback is not None
+            and _same_model_name(second.fallback, translator.fallback)
+        ):
+            raise RoleConfigError(
+                f"rôle `{SECOND_CHANCE_ROLE}` : `fallback` = repli de disponibilité du traducteur "
+                f"({second.fallback}) — le fallback n'est jamais un vote de qualité"
             )
         if _same_family(_second_chance_family(second.model), _second_chance_family(translator.model)):
             raise RoleConfigError(

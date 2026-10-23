@@ -88,6 +88,43 @@ def _current_translation(rows: Sequence[Translation]) -> Translation | None:
     return finals[0] if finals else rows[0]
 
 
+def _baseline_translation(rows: Sequence[Translation]) -> Translation | None:
+    """Traduction **remplacée** par une proposition : la ligne finale ouverte,
+    sinon la plus haute tentative non-brouillon (l'historique supplanté).
+
+    Les brouillons sont exclus : la proposition courante ne peut pas être sa
+    propre référence de comparaison.
+    """
+    candidates = [r for r in rows if r.status != "draft"]
+    finals = [r for r in candidates if r.status in FINAL_STATUSES]
+    return finals[0] if finals else (candidates[0] if candidates else None)
+
+
+async def _qa_outs(session: AsyncSession, translation_id: int) -> list[QaOut]:
+    qa = (
+        (await session.execute(select(QaResult).where(QaResult.translation_id == translation_id)))
+        .scalars()
+        .all()
+    )
+    return [QaOut.model_validate(q) for q in qa]
+
+
+async def _original_qa_out(
+    session: AsyncSession, rows: Sequence[Translation], current: Translation
+) -> list[QaOut]:
+    """QA de la ligne **remplacée** par la proposition courante (comparaison).
+
+    Vide hors proposition en attente : la comparaison des scores n'existe que
+    pour un brouillon, contre la ligne qu'il remplacera à la promotion.
+    """
+    if current.status != "draft":
+        return []
+    baseline = _baseline_translation(rows)
+    if baseline is None or baseline.id == current.id:
+        return []
+    return await _qa_outs(session, baseline.id)
+
+
 async def _has_judge_qa(session: AsyncSession, translation_id: int) -> bool:
     """Le brouillon a-t-il été évalué (verdict du juge présent) ?"""
     count = (
@@ -153,17 +190,10 @@ async def list_segments(
         )
         current = _current_translation(rows)
         qa_rows: list[QaOut] = []
+        original_qa: list[QaOut] = []
         if current is not None:
-            qa = (
-                (
-                    await session.execute(
-                        select(QaResult).where(QaResult.translation_id == current.id)
-                    )
-                )
-                .scalars()
-                .all()
-            )
-            qa_rows = [QaOut.model_validate(q) for q in qa]
+            qa_rows = await _qa_outs(session, current.id)
+            original_qa = await _original_qa_out(session, rows, current)
         result.append(
             SegmentOut(
                 id=seg.id,
@@ -174,6 +204,7 @@ async def list_segments(
                 translation=_translation_out(current) if current is not None else None,
                 history=[_translation_out(r) for r in rows],
                 qa=qa_rows,
+                original_qa=original_qa,
             )
         )
     return result
@@ -499,6 +530,67 @@ async def _segment_or_404(session: AsyncSession, segment_id: str) -> tuple[Segme
     return seg, chapter
 
 
+async def _evaluate_baseline_if_needed(
+    *,
+    session_factory: async_sessionmaker[AsyncSession],
+    settings: Settings,
+    models: ModelsConfig,
+    gateway: LlmGateway,
+    work_id: str,
+    chapter_index: int,
+    segment_id: str,
+    exclude_id: int,
+) -> None:
+    """Évalue — best effort — le texte original remplacé par une proposition.
+
+    Même protocole que la proposition (`evaluate_candidate` : déterministe +
+    juge, même grille) : les deux scores sont comparables en relecture
+    (`SegmentOut.original_qa`). Évaluation sautée quand la ligne remplacée a
+    déjà un verdict du juge (jamais de double évaluation). Une panne ici
+    n'empêche jamais l'évaluation de la proposition et ne révoque rien ;
+    l'**annulation**, elle, remonte à l'appelant : `_evaluate_proposal` révoque
+    alors le brouillon et ne lance aucun appel LLM derrière l'annulation.
+    """
+    try:
+        async with session_factory() as lookup:
+            rows = (
+                (
+                    await lookup.execute(
+                        select(Translation)
+                        .where(Translation.segment_id == segment_id)
+                        .order_by(Translation.attempt.desc(), Translation.id.desc())
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            baseline = _baseline_translation([r for r in rows if r.id != exclude_id])
+            if baseline is None or await _has_judge_qa(lookup, baseline.id):
+                return
+            texte, baseline_id = baseline.texte, baseline.id
+        async with session_factory() as eval_session:
+            work = await persist.load_work(eval_session, work_id, chapter_indices={chapter_index})
+            if work is None:
+                return
+            await translation_pipeline.evaluate_candidate(
+                eval_session,
+                session_factory,
+                work,
+                gateway,
+                settings,
+                models,
+                segment_id=segment_id,
+                texte=texte,
+                translation_id=baseline_id,
+            )
+            await eval_session.commit()
+    except Exception:
+        logger.exception(
+            "évaluation du texte original (segment %s) impossible — comparaison absente",
+            segment_id,
+        )
+
+
 async def _evaluate_proposal(
     *,
     session_factory: async_sessionmaker[AsyncSession],
@@ -518,8 +610,25 @@ async def _evaluate_proposal(
     (jamais de proposition orpheline promouvable) et reste journalisée côté
     serveur. Si l'annulation empêche la révocation, `revoke_unevaluated_drafts`
     (au démarrage) replie les brouillons restés sans verdict.
+
+    Le texte original remplacé est évalué **d'abord** (même protocole) : quand
+    le verdict de la proposition apparaît — la sonde `proposals` déclenche un
+    rechargement — la comparaison des scores est déjà en base. Son évaluation
+    n'avale que ses propres fautes (`Exception`) : une annulation pendant cette
+    phase remonte au présent bloc et déclenche la même révocation — jamais
+    d'appel LLM derrière une annulation.
     """
     try:
+        await _evaluate_baseline_if_needed(
+            session_factory=session_factory,
+            settings=settings,
+            models=models,
+            gateway=gateway,
+            work_id=work_id,
+            chapter_index=chapter_index,
+            segment_id=segment_id,
+            exclude_id=translation_id,
+        )
         async with session_factory() as eval_session:
             work = await persist.load_work(eval_session, work_id, chapter_indices={chapter_index})
             if work is None:
@@ -753,11 +862,10 @@ async def segment_view(session: AsyncSession, segment_id: str) -> SegmentOut:
     )
     current = _current_translation(rows)
     qa_rows: list[QaOut] = []
+    original_qa: list[QaOut] = []
     if current is not None:
-        qa = (
-            await session.execute(select(QaResult).where(QaResult.translation_id == current.id))
-        ).scalars().all()
-        qa_rows = [QaOut.model_validate(q) for q in qa]
+        qa_rows = await _qa_outs(session, current.id)
+        original_qa = await _original_qa_out(session, rows, current)
     return SegmentOut(
         id=seg.id,
         index=seg.index,
@@ -767,6 +875,7 @@ async def segment_view(session: AsyncSession, segment_id: str) -> SegmentOut:
         translation=_translation_out(current) if current is not None else None,
         history=[_translation_out(r) for r in rows],
         qa=qa_rows,
+        original_qa=original_qa,
     )
 
 

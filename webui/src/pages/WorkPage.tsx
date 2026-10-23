@@ -22,6 +22,7 @@ import {
   type WorkPurge,
 } from "../api";
 import { useAuth } from "../auth";
+import { TranslationStatsGrid } from "../components/TranslationStatsGrid";
 import { WorkLayout, useStatusLabel } from "../components/WorkLayout";
 import { ErrorNote, HelpTip, Term, useConfirm, useSimpleMode } from "../help";
 import { useI18n } from "../i18n";
@@ -1092,6 +1093,14 @@ export function WorkPage() {
               );
             })}
           </StatGrid>
+        </Panel>
+      )}
+
+      {/* Traductions publiées : flaggés, taux du traducteur, réparations
+          (seconde chance) — les compteurs d'ablation de docs/rapport.md §6. */}
+      {(detail.translations?.performed ?? 0) > 0 && (
+        <Panel className="mb-5" title={t("work.translations.title")}>
+          <TranslationStatsGrid stats={detail.translations} />
         </Panel>
       )}
 

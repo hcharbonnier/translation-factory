@@ -28,10 +28,11 @@ from factory.bible.inherit import (
     remove_relation,
 )
 from factory.db import persist
-from factory.db.orm import Chapter, Entity, LlmCall, TermDecision, utcnow
+from factory.db.orm import Chapter, Entity, LlmCall, Segment, TermDecision, Translation, utcnow
 from factory.db.orm import Job as JobRow
 from factory.db.orm import Work as WorkRow
 from factory.db.orm import WorkRelation as WorkRelationRow
+from factory.llm.roles import SECOND_CHANCE_ROLE
 from factory.models.relations import RelationKind, WorkRelation
 from factory.orchestration.manager import (
     ACTIVE_STATUSES,
@@ -52,6 +53,7 @@ from factory.web.schemas import (
     RerunRequest,
     Role,
     StopRequest,
+    TranslationStatsOut,
     WorkArchiveOut,
     WorkDetailOut,
     WorkOut,
@@ -78,6 +80,86 @@ def _http_error(exc: JobError) -> HTTPException:
     if isinstance(exc, InvalidJobState):
         return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
     return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+
+
+async def _translation_stats(session: AsyncSession, work_id: str) -> TranslationStatsOut:
+    """Statistiques de traduction publiée (ablation, `docs/rapport.md` §6).
+
+    Périmètre : lignes **courantes** publiées (`accepted`/`flagged`, une par
+    segment — invariant 9). Le producteur est classé par spec : `second_chance`
+    pour les specs du rôle `second_chance_translator` réellement journalisées
+    dans `llm_calls` **sur les runs de l'œuvre** (`translate-`/`retranslate-`,
+    jamais l'historique global : un modèle de seconde chance utilisé ailleurs
+    ne requalifie pas les lignes du traducteur — les lignes portent la spec,
+    les appels le nom nu, comparaison sur la racine avant `|`), `human`, sinon
+    `translator` (les réparations portent la spec du traducteur : même rôle).
+    Les racines de spec doivent rester disjointes entre rôles :
+    `_validate_second_chance` refuse tout recouvrement de modèles (repli
+    compris) au chargement de `models.yaml`. « Flaggés originaux » = lignes
+    traducteur encore flaggées + segments publiés par la seconde chance (elle
+    ne tourne que sur des fenêtres flaggées) ; « réparés » = dont la ligne
+    finale est acceptée.
+    """
+    counts = (
+        (
+            await session.execute(
+                select(Translation.model, Translation.status, func.count(Translation.id))
+                .join(Segment, Translation.segment_id == Segment.id)
+                .join(Chapter, Segment.chapter_id == Chapter.id)
+                .where(Chapter.work_id == work_id, Translation.status.in_(persist.FINAL_STATUSES))
+                .group_by(Translation.model, Translation.status)
+            )
+        )
+        .all()
+    )
+    sc_roots = {
+        str(model).split("|", 1)[0]
+        for model in (
+            await session.execute(
+                select(func.distinct(LlmCall.model)).where(
+                    LlmCall.role == SECOND_CHANCE_ROLE,
+                    LlmCall.run_id.in_((f"translate-{work_id}", f"retranslate-{work_id}")),
+                )
+            )
+        ).scalars()
+        if model
+    }
+    performed = flagged = translator_done = translator_flagged = 0
+    sc_used = sc_repaired = 0
+    for model, row_status, raw in counts:
+        n = int(raw)
+        is_flagged = row_status == "flagged"
+        performed += n
+        if is_flagged:
+            flagged += n
+        root = (model or "").split("|", 1)[0]
+        if root == "human":
+            continue
+        if root in sc_roots:
+            sc_used += n
+            if row_status == "accepted":
+                sc_repaired += n
+            continue
+        translator_done += n
+        if is_flagged:
+            translator_flagged += n
+    flagged_original = translator_flagged + sc_used
+    return TranslationStatsOut(
+        performed=performed,
+        flagged=flagged,
+        flagged_pct=(100.0 * flagged / performed) if performed else 0.0,
+        translator_performed=translator_done,
+        translator_flagged=translator_flagged,
+        translator_flagged_pct=(
+            (100.0 * translator_flagged / translator_done) if translator_done else 0.0
+        ),
+        second_chance_used=sc_used,
+        second_chance_repaired=sc_repaired,
+        flagged_original=flagged_original,
+        second_chance_repair_pct=(
+            (100.0 * sc_repaired / flagged_original) if flagged_original else 0.0
+        ),
+    )
 
 
 async def _work_state(session: AsyncSession, work: WorkRow) -> dict[str, Any]:
@@ -110,6 +192,7 @@ async def _work_state(session: AsyncSession, work: WorkRow) -> dict[str, Any]:
         "chapter_status": {str(s): int(n) for s, n in chapters},
         "cost_usd": float(cost or 0.0),
         "bible_version": int(bible_version) if bible_version else None,
+        "translations": await _translation_stats(session, work.id),
     }
 
 
@@ -200,6 +283,7 @@ async def list_works(auth: Viewer, session: DbSession) -> list[WorkOut]:
                 active_jobs=int(active),
                 archived_at=work.archived_at,
                 relations=relations_by_work.get(work.id, []),
+                translations=state["translations"],
             )
         )
     return result
@@ -230,6 +314,7 @@ async def get_work(
         active_jobs=sum(1 for j in jobs if j.status in ("pending", "running", "paused")),
         archived_at=work.archived_at,
         relations=await _relations_out(session, work.id),
+        translations=state["translations"],
         jobs=jobs,
         stages=stages,
     )

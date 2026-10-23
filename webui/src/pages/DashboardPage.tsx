@@ -4,8 +4,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { api, type Work } from "../api";
+import { api, type TranslationStats, type Work } from "../api";
 import { useAuth } from "../auth";
+import { TranslationStatsGrid } from "../components/TranslationStatsGrid";
 import { HelpNote, HelpTip } from "../help";
 import { useI18n } from "../i18n";
 import { nextStepFor } from "./nextStep";
@@ -15,12 +16,54 @@ import {
   Chip,
   EmptyState,
   PageHeader,
+  Panel,
   StatusPill,
   chapterStatusDot,
   cn,
 } from "../ui";
 
 const ONBOARDING_KEY = "onboarding_dismissed";
+
+/** Agrège les statistiques de traduction de toutes les œuvres listées.
+ *
+ * Les pourcentages sont recalculés sur les **totaux** (jamais une moyenne de
+ * pourcentages) : le tableau de bord parle du corpus entier. Les dénominateurs
+ * viennent de l'API (`flagged_original`) : aucun client ne redéfinit la
+ * sémantique des taux.
+ */
+function aggregateTranslations(works: Work[]): TranslationStats {
+  const total: TranslationStats = {
+    performed: 0,
+    flagged: 0,
+    flagged_pct: 0,
+    translator_performed: 0,
+    translator_flagged: 0,
+    translator_flagged_pct: 0,
+    second_chance_used: 0,
+    second_chance_repaired: 0,
+    flagged_original: 0,
+    second_chance_repair_pct: 0,
+  };
+  for (const w of works) {
+    const s = w.translations;
+    if (!s) continue;
+    total.performed += s.performed;
+    total.flagged += s.flagged;
+    total.translator_performed += s.translator_performed;
+    total.translator_flagged += s.translator_flagged;
+    total.second_chance_used += s.second_chance_used;
+    total.second_chance_repaired += s.second_chance_repaired;
+    total.flagged_original += s.flagged_original;
+  }
+  total.flagged_pct = total.performed ? (100 * total.flagged) / total.performed : 0;
+  total.translator_flagged_pct = total.translator_performed
+    ? (100 * total.translator_flagged) / total.translator_performed
+    : 0;
+  total.second_chance_repair_pct = total.flagged_original
+    ? (100 * total.second_chance_repaired) / total.flagged_original
+    : 0;
+  return total;
+}
 
 /** Carte « premiers pas » : le parcours minimal, une fois pour toutes. */
 function Onboarding() {
@@ -163,6 +206,14 @@ function WorkRow({ work }: { work: Work }) {
             })}
             {" · "}
             {work.cost_usd.toFixed(4)} $
+            {(work.translations?.performed ?? 0) > 0 && (
+              <>
+                {" · "}
+                {t("work.summary.flagged_pct", {
+                  pct: (work.translations?.flagged_pct ?? 0).toFixed(1),
+                })}
+              </>
+            )}
           </p>
           <div className="mt-2.5 max-w-xl">
             <ChapterBar work={work} />
@@ -216,6 +267,12 @@ export function DashboardPage() {
       <HelpNote topic="app" className="mb-4">
         <p>{t("dashboard.table.help")}</p>
       </HelpNote>
+
+      {works.data && works.data.some((w) => (w.translations?.performed ?? 0) > 0) && (
+        <Panel className="mb-4" title={t("work.translations.title")}>
+          <TranslationStatsGrid stats={aggregateTranslations(works.data)} />
+        </Panel>
+      )}
 
       {works.data && works.data.length > 0 && (
         <div className="space-y-3">

@@ -426,6 +426,63 @@ async def test_manual_proposal_judged_before_acceptance(harness: ReviewHarness) 
         assert any(c.role == "judge" for c in calls)
 
 
+async def test_original_score_comparison_on_proposal(harness: ReviewHarness) -> None:
+    """Le score original est comparable à celui de la proposition (même protocole).
+
+    La ligne remplacée sans verdict reçoit la même évaluation (déterministe +
+    juge) que la proposition : `original_qa` expose la même grille de scores.
+    Une ligne déjà évaluée est réutilisée telle quelle — jamais ré-évaluée.
+    """
+    client = harness.client()
+    async with client:
+        headers = await login(client, "admin", "admin")
+
+        # SEGMENTS[1] : la ligne remplacée n'a aucune QA → elle est évaluée
+        # (best effort) avant la proposition, pour rendre la comparaison juste.
+        proposed = await client.patch(
+            f"/api/segments/{SEGMENTS[1]}",
+            headers=headers,
+            json={"texte": "Il arriva à Luoyang.", "reason": "relecture", "evaluate": True},
+        )
+        assert proposed.status_code == 200
+        evaluated = (await client.get("/api/works/w1/chapters/2/segments")).json()[0]
+        assert evaluated["translation"]["status"] == "draft"
+        original = next(q for q in evaluated["original_qa"] if q["kind"] == "judge")
+        judge = next(q for q in evaluated["qa"] if q["kind"] == "judge")
+        assert original["score"] is not None
+        assert original["judge_model"]
+        assert judge["score"] is not None
+
+        # SEGMENTS[0] : la ligne remplacée porte déjà un verdict épinglé (0.9),
+        # visible dès la réponse de la proposition et jamais ré-évalué.
+        proposed0 = await client.patch(
+            f"/api/segments/{SEGMENTS[0]}",
+            headers=headers,
+            json={"texte": "Lin Daiyu s'éveilla.", "reason": "relecture", "evaluate": True},
+        )
+        assert proposed0.status_code == 200
+        seeded = next(q for q in proposed0.json()["original_qa"] if q["kind"] == "judge")
+        assert seeded["score"] == 0.9
+        async with harness.session_factory() as session:
+            baseline = (
+                (
+                    await session.execute(
+                        select(Translation).where(
+                            Translation.segment_id == SEGMENTS[0], Translation.model == "m"
+                        )
+                    )
+                )
+                .scalars()
+                .one()
+            )
+            qa_rows = (
+                (await session.execute(select(QaResult).where(QaResult.translation_id == baseline.id)))
+                .scalars()
+                .all()
+            )
+        assert len(qa_rows) == 2
+
+
 async def test_proposal_lifecycle_guards(harness: ReviewHarness) -> None:
     """Le cycle de la proposition est verrouillé (W9) : jamais de promotion à l'aveugle.
 

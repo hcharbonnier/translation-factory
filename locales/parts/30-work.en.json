@@ -654,6 +654,42 @@
       "text": "Inheritance refreshed: {copies} row(s) copied, {stale} chapter(s) to re-translate.",
       "context": "Result line after refreshing the series inheritance, with the number of copied rows and stale chapters.",
       "help": "import.series"
+    },
+    "work.translations.title": {
+      "text": "Published translations",
+      "context": "Title of the translation quality statistics panel (dashboard and work page): published segments, flagged rate, second-chance repairs."
+    },
+    "work.translations.performed": {
+      "text": "published segments",
+      "context": "Label of the published translation count in the translation statistics panel."
+    },
+    "work.translations.flagged_pct": {
+      "text": "flagged rate",
+      "context": "Label of the overall flagged percentage in the translation statistics panel."
+    },
+    "work.translations.flagged_hint": {
+      "text": "{flagged} of {performed} segments",
+      "context": "Hint under the flagged rate: flagged over published segments. Parameters: flagged count, performed count."
+    },
+    "work.translations.translator_pct": {
+      "text": "translator flagged rate",
+      "context": "Label of the translator model's flagged percentage in the translation statistics panel."
+    },
+    "work.translations.translator_hint": {
+      "text": "{flagged} of {performed} translator segments",
+      "context": "Hint under the translator flagged rate. Parameters: flagged count, translator performed count."
+    },
+    "work.translations.second_chance_pct": {
+      "text": "repaired by second chance",
+      "context": "Label of the second-chance repair percentage in the translation statistics panel."
+    },
+    "work.translations.second_chance_hint": {
+      "text": "{repaired} of {flagged} originally flagged",
+      "context": "Hint under the second-chance repair rate: segments republished as accepted over originally flagged segments. Parameters: repaired count, originally flagged count."
+    },
+    "work.summary.flagged_pct": {
+      "text": "{pct} % flagged",
+      "context": "Compact flagged percentage shown in the work row meta line of the dashboard. Parameter: percentage value."
     }
   }
 }

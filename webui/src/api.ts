@@ -88,6 +88,21 @@ export interface InheritanceRefresh {
   stale_chapters: number[];
 }
 
+/** Statistiques de traduction publiée (ablation) : flaggés et seconde chance. */
+export interface TranslationStats {
+  performed: number;
+  flagged: number;
+  flagged_pct: number;
+  translator_performed: number;
+  translator_flagged: number;
+  translator_flagged_pct: number;
+  second_chance_used: number;
+  second_chance_repaired: number;
+  /** Dénominateur « flaggés originaux » (servi par l'API : jamais redéfini côté client). */
+  flagged_original: number;
+  second_chance_repair_pct: number;
+}
+
 export interface Work {
   id: string;
   title: string;
@@ -100,6 +115,7 @@ export interface Work {
   active_jobs: number;
   archived_at: string | null;
   relations: WorkRelation[];
+  translations: TranslationStats;
 }
 
 export interface WorkDetail extends Work {
@@ -291,6 +307,8 @@ export interface SegmentInfo {
   translation: TranslationInfo | null;
   history: TranslationInfo[];
   qa: QaResultInfo[];
+  /** QA de la traduction remplacée par une proposition en attente (comparaison). */
+  original_qa: QaResultInfo[];
 }
 
 /** État d'une proposition (brouillon) : évaluée ou en attente du juge. */

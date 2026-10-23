@@ -2,7 +2,7 @@
   "locale": "fr",
   "label": "Français",
   "source_locale": "",
-  "generated_at": "2026-10-22T21:06:06.079Z",
+  "generated_at": "2026-10-23T07:59:20.761Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -1269,6 +1269,42 @@
       "text": "Héritage actualisé : {copies} ligne(s) reprise(s), {stale} chapitre(s) à re-traduire.",
       "context": "Result line after refreshing the series inheritance, with the number of copied rows and stale chapters.",
       "help": "import.series"
+    },
+    "work.translations.title": {
+      "text": "Traductions publiées",
+      "context": "Title of the translation quality statistics panel (dashboard and work page): published segments, flagged rate, second-chance repairs."
+    },
+    "work.translations.performed": {
+      "text": "segments publiés",
+      "context": "Label of the published translation count in the translation statistics panel."
+    },
+    "work.translations.flagged_pct": {
+      "text": "taux de signalés",
+      "context": "Label of the overall flagged percentage in the translation statistics panel."
+    },
+    "work.translations.flagged_hint": {
+      "text": "{flagged} sur {performed} segments",
+      "context": "Hint under the flagged rate: flagged over published segments. Parameters: flagged count, performed count."
+    },
+    "work.translations.translator_pct": {
+      "text": "taux signalés (traducteur)",
+      "context": "Label of the translator model's flagged percentage in the translation statistics panel."
+    },
+    "work.translations.translator_hint": {
+      "text": "{flagged} sur {performed} segments du traducteur",
+      "context": "Hint under the translator flagged rate. Parameters: flagged count, translator performed count."
+    },
+    "work.translations.second_chance_pct": {
+      "text": "réparés (seconde chance)",
+      "context": "Label of the second-chance repair percentage in the translation statistics panel."
+    },
+    "work.translations.second_chance_hint": {
+      "text": "{repaired} sur {flagged} flaggés originaux",
+      "context": "Hint under the second-chance repair rate: segments republished as accepted over originally flagged segments. Parameters: repaired count, originally flagged count."
+    },
+    "work.summary.flagged_pct": {
+      "text": "{pct} % signalés",
+      "context": "Compact flagged percentage shown in the work row meta line of the dashboard. Parameter: percentage value."
     },
     "import.intro": {
       "text": "Déposez votre livre, choisissez les langues, puis lancez l'import. L'application lit le fichier et le découpe en chapitres et paragraphes : cette étape est gratuite et instantanée.",
@@ -3226,6 +3262,22 @@
     "review.draft.reject_button": {
       "text": "Écarter la proposition",
       "context": "Bouton qui écarte la proposition manuelle en attente et fait revenir la finale précédente."
+    },
+    "review.draft.compare.title": {
+      "text": "Comparaison des scores",
+      "context": "Heading of the original-versus-proposal score comparison on a pending manual proposal in the review page."
+    },
+    "review.draft.compare.original": {
+      "text": "original",
+      "context": "Label of the original translation's score in the comparison line of the review page."
+    },
+    "review.draft.compare.proposal": {
+      "text": "proposition",
+      "context": "Label of the manual proposal's score in the comparison line of the review page."
+    },
+    "review.draft.compare.delta": {
+      "text": "écart {delta}",
+      "context": "Score difference between the manual proposal and the original translation. Parameter: signed numeric delta."
     },
     "error.validation.min_length": {
       "text": "au moins {count} caractères requis",
