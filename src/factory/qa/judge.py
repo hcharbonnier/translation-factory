@@ -201,6 +201,36 @@ def aggregate_judge_results(results: Sequence[JudgeResult]) -> JudgeResult:
     )
 
 
+def merge_judge_results(results: Sequence[JudgeResult]) -> JudgeResult:
+    """Fusionne les résultats (déjà agrégés) de chaque lot d'une fenêtre lotie.
+
+    Chaque lot a été jugé indépendamment (mêmes amorces, même majorité) et
+    agrégé pour lui-même par `aggregate_judge_results` : ici on **concatène**
+    les issues survivantes (dédoublonnées par clé de vote — un segment
+    n'appartient qu'à un lot, mais on reste prudent) et on recombine la
+    confiance (médiane des confiances de lot) et les notes, dans l'ordre des
+    lots. Une fenêtre d'un seul lot donne donc un résultat identique à
+    l'agrégation historique.
+    """
+    if not results:
+        return JudgeResult()
+    seen: set[tuple[str, QaCategory, QaSeverity]] = set()
+    issues: list[QaIssue] = []
+    for res in results:
+        for issue in res.issues:
+            key = (issue.segment_id, issue.category, issue.severity)
+            if key in seen:
+                continue
+            seen.add(key)
+            issues.append(issue)
+    notes = "; ".join(dict.fromkeys(r.notes for r in results if r.notes))
+    return JudgeResult(
+        issues=issues,
+        confidence=float(statistics.median(r.confidence for r in results)),
+        notes=notes or None,
+    )
+
+
 #: Garde-fou anti-boucle sur la sortie d'une passe de juge (invariant 5).
 #:
 #: Une passe qui répète la même issue des dizaines de fois est un artefact de
@@ -385,6 +415,15 @@ async def judge_window(
     outcomes = await fan_out(
         tasks, lambda task: _one(*task), limit=unit_limit(session_factory, concurrency)
     )
-    results = [result for result, _p in outcomes]
     provenance = [p for _result, p in outcomes]
-    return JudgeOutcome(result=aggregate_judge_results(results), passes=provenance)
+    # Agrégation **par lot** (C2.1) : la majorité d'une issue se décide sur les
+    # P passes du lot qui contient son segment. Aplatir les B×P résultats avant
+    # d'agréger gonflerait la majorité à (B×P)/2 et, dès B≥2, aucune issue ne
+    # pourrait plus l'atteindre (une issue n'est émise que par les passes de son
+    # propre lot) : le juge se tairait sur tous les chapitres > 25 segments et
+    # un segment défectueux serait accepté faute d'issue.
+    by_batch: dict[int, list[JudgeResult]] = {}
+    for result, p in outcomes:
+        by_batch.setdefault(p.batch_index, []).append(result)
+    aggregated = [aggregate_judge_results(by_batch[i]) for i in range(len(batches))]
+    return JudgeOutcome(result=merge_judge_results(aggregated), passes=provenance)

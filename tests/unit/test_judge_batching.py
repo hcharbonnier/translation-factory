@@ -93,25 +93,30 @@ def test_slice_context_restricts_source_block() -> None:
 async def test_judge_window_batches_calls(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """La fenêtre est lotie : un appel par (lot × passe), et les issues sont agrégées."""
+    """La fenêtre est lotie : un appel par (lot × passe), issues agrégées par lot.
+
+    Une issue n'est émise que par les passes du lot qui contient son segment : la
+    majorité doit se décider sur les P passes de ce lot, pas sur le total B×P — sinon,
+    dès qu'il y a plus d'un lot, aucune issue ne peut atteindre la majorité et le
+    juge se tait (bug d'agrégation).
+    """
+    target = "w1.c0002.p00000"
     bodies: list[dict] = []
 
     def handler(model: str, body: dict) -> str:
         bodies.append(body)
-        return json.dumps(
-            {
-                "issues": [
-                    {
-                        "segment_id": "w1.c0002.p00000",
-                        "category": "accuracy",
-                        "severity": "major",
-                        "description": "défaut",
-                    }
-                ],
-                "confidence": 0.5,
-                "notes": None,
-            }
-        )
+        user = body["messages"][1]["content"]
+        issues = []
+        if target in user:
+            issues = [
+                {
+                    "segment_id": target,
+                    "category": "accuracy",
+                    "severity": "major",
+                    "description": "défaut",
+                }
+            ]
+        return json.dumps({"issues": issues, "confidence": 0.5, "notes": None})
 
     ctx = _context(5)
     translations = {s.id: "trad" for s in ctx.window.segments}
@@ -131,9 +136,10 @@ async def test_judge_window_batches_calls(
     assert len(bodies) == 9
     assert len(outcome.passes) == 9
     assert {p.batch_index for p in outcome.passes} == {0, 1, 2}
-    # L'issue est signalée par les 3 passes de chaque lot → elle survit à la
-    # majorité dans chaque lot et se retrouve agrégée.
+    # L'issue n'est signalée que par les 3 passes du lot 0 (le seul contenant
+    # `target`) : la majorité se calcule sur ces 3 passes, elle survit donc.
     assert len(outcome.result.issues) == 1
+    assert outcome.result.issues[0].segment_id == target
 
 
 async def test_judge_window_single_batch_keeps_one_call_per_pass(
