@@ -147,7 +147,14 @@ l'anglais (`locales/en.json`) est la langue source.
 - **Variables `FACTORY_*`** : `docker-compose.yml` transmet **explicitement** chaque
   réglage aux conteneurs (`FACTORY_LLM_BASE_URL`/`_API_KEY`/`_TIMEOUT`,
   `FACTORY_LLM_MAX_CONCURRENCY`, `FACTORY_BUDGET_USD`, `FACTORY_BATCH`,
-  `FACTORY_ARC_CONCURRENCY`). Le fichier `.env` de l'hôte n'est **pas** injecté tel quel :
-  toute nouvelle variable `FACTORY_*` doit être ajoutée au bloc `environment` des
-  services, sinon les conteneurs tournent avec la valeur par défaut (cas de
-  `FACTORY_LLM_MAX_CONCURRENCY`, ignoré avant W6 — plafond de concurrence LLM).
+  `FACTORY_ARC_CONCURRENCY`, `FACTORY_LOG_LEVEL`). Le fichier `.env` de l'hôte
+  n'est **pas** injecté tel quel : toute nouvelle variable `FACTORY_*` doit être
+  ajoutée au bloc `environment` des services, sinon les conteneurs tournent avec
+  la valeur par défaut (cas de `FACTORY_LLM_MAX_CONCURRENCY`, ignoré avant W6 —
+  plafond de concurrence LLM).
+- **Logs** : `web`, `worker` et `migrate` branchent la racine `logging` sur la
+  console standard (`factory/logging.py`, niveau `FACTORY_LOG_LEVEL`, `INFO` par
+  défaut) et uvicorn tourne sans configuration propre (`log_config=None`) — avec
+  `PYTHONUNBUFFERED=1`, `docker compose logs -f web worker` (ou
+  `scripts/deploy.sh --logs`) montre les logs applicatifs, Temporal, alembic et
+  l'accès HTTP au fil de l'eau.

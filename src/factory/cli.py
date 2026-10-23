@@ -26,6 +26,7 @@ from factory.ingestion.parser import parse_text
 from factory.ingestion.suggest import build_candidate_payload, build_ruleset, suggest_chapter_rule
 from factory.llm.factory import build_gateway
 from factory.llm.roles import load_models
+from factory.logging import configure_logging
 from factory.orchestration.manager import CLI_TRIGGERED_BY, JobError, JobManager
 from factory.orchestration.temporal import RealTemporalBridge
 
@@ -593,6 +594,7 @@ def worker() -> None:
     """Lance le worker Temporal (M3) : poll le task queue, exécute les activités."""
     from factory.temporal.app import run_worker
 
+    configure_logging(get_settings().log_level)
     asyncio.run(run_worker())
 
 
@@ -604,6 +606,7 @@ def migrate() -> None:
     services `web` et `worker` font la même chose au démarrage.
     """
     settings = get_settings()
+    configure_logging(settings.log_level)
     engine = make_engine(settings)
     if engine.url.get_backend_name() == "sqlite":
         asyncio.run(ensure_schema(engine))
@@ -630,6 +633,7 @@ def web(
     from factory.web.app import create_app
 
     settings = get_settings()
+    configure_logging(settings.log_level)
     engine = make_engine(settings)
     # SQLite (dev) : create_all. PostgreSQL : Alembic — une base en retard est
     # mise à jour au démarrage (idempotent), plus jamais source de 500.
@@ -651,7 +655,8 @@ def web(
         orchestrator=manager,
     )
     typer.echo(f"webui : http://{host}:{port}")
-    uvicorn.run(web_app, host=host, port=port)
+    # `log_config=None` : uvicorn laisse la racine (stdout) gérer ses logs.
+    uvicorn.run(web_app, host=host, port=port, log_config=None)
 
 
 @app.command()

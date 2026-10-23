@@ -1,4 +1,4 @@
-# Checklist d'avancement — état consolidé au 22/10/2026
+# Checklist d'avancement — état consolidé au 23/10/2026
 
 Checklist **unique** du projet : elle remplace et absorbe `CHECKLIST.md` (journal
 M0–M7/W1–W8), `CHECKLIST-sota.md` et `CHECKLIST-multilingue.md` (fondus le 22/10).
@@ -6,12 +6,15 @@ Le détail des décisions, correctifs et contradictions est dans `docs/rapport.m
 cette page ne porte que l'**état**.
 
 Convention : `- [x]` fait · `- [ ]` à faire · `- [!]` alerte. Preuve = code + test
-présents (vérifiés le 22/10). Compteur de non-régression faisant foi :
-**998 tests verts** (1 skip) · `mypy --strict` · `ruff` · build webui + `i18n:check` — 22/10.
+présents (vérifiés le 23/10). Compteur de non-régression faisant foi :
+**1019 tests verts** (1 skip) · `mypy --strict` · `ruff` · build webui + `i18n:check` — 23/10.
 
 ## 0. Transversal (permanent)
 
-- [x] Non-régression : 998 tests verts, mypy strict, ruff, build front — 22/10
+- [x] Non-régression : 1019 tests verts, mypy strict, ruff, build front — 23/10
+- [x] Logs du backend sur la console (stdout) des conteneurs : `configure_logging`
+      (`factory/logging.py`, niveau `FACTORY_LOG_LEVEL`), `PYTHONUNBUFFERED=1`,
+      uvicorn sans configuration propre (`log_config=None`) — 23/10
 - [x] Invariants 1–9 tenus : clés d'idempotence sur IDs/versions (`translation_key`,
       `repair_key`, `judge_key`, `scene_key`, `_map_key`, `_inputs_digest`,
       `_context_hashes`), bible append-only versionnée, `llm_calls` complets (erreurs,

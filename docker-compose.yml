@@ -60,6 +60,9 @@ services:
       FACTORY_BUDGET_USD: ${FACTORY_BUDGET_USD:-100}
       FACTORY_BATCH: ${FACTORY_BATCH:-0}
       FACTORY_ARC_CONCURRENCY: ${FACTORY_ARC_CONCURRENCY:-2}
+      # Niveau des logs applicatifs vers la console du conteneur (stdout) :
+      # transmis explicitement, le `.env` de l'hôte n'est pas injecté tel quel.
+      FACTORY_LOG_LEVEL: ${FACTORY_LOG_LEVEL:-INFO}
     depends_on:
       - temporal
       - postgres
@@ -84,6 +87,9 @@ services:
       FACTORY_BUDGET_USD: ${FACTORY_BUDGET_USD:-100}
       FACTORY_BATCH: ${FACTORY_BATCH:-0}
       FACTORY_ARC_CONCURRENCY: ${FACTORY_ARC_CONCURRENCY:-2}
+      # Niveau des logs applicatifs vers la console du conteneur (stdout) :
+      # transmis explicitement, le `.env` de l'hôte n'est pas injecté tel quel.
+      FACTORY_LOG_LEVEL: ${FACTORY_LOG_LEVEL:-INFO}
     depends_on:
       - postgres
     volumes:
@@ -107,6 +113,9 @@ services:
       FACTORY_BUDGET_USD: ${FACTORY_BUDGET_USD:-100}
       FACTORY_BATCH: ${FACTORY_BATCH:-0}
       FACTORY_ARC_CONCURRENCY: ${FACTORY_ARC_CONCURRENCY:-2}
+      # Niveau des logs applicatifs vers la console du conteneur (stdout) :
+      # transmis explicitement, le `.env` de l'hôte n'est pas injecté tel quel.
+      FACTORY_LOG_LEVEL: ${FACTORY_LOG_LEVEL:-INFO}
     # Exposé uniquement pour le dev : en production, derrière le reverse proxy
     # (TLS, rate limiting) — voir docs/deployment.md.
     ports:

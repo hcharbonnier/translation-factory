@@ -24,6 +24,9 @@ COPY src/factory/db/migrations ./src/factory/db/migrations
 COPY --from=webui /src/webui/dist ./webui/dist
 
 ENV FACTORY_ARTIFACTS_DIR=/data/artifacts
+# Sorties non tamponnées : les logs atteignent la console du conteneur en direct
+# (sinon stdout reste bloqué en tampon et `docker logs` ne montre rien avant).
+ENV PYTHONUNBUFFERED=1
 
 EXPOSE 8000
 
