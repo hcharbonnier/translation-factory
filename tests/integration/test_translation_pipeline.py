@@ -18,17 +18,21 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from factory.config import Settings
+from factory.context.alias_index import AliasIndex
 from factory.db import persist
 from factory.db.orm import Arc as ArcRow
 from factory.db.orm import Base, LlmCall, QaResult, Segment, SegmentRisk, Translation
 from factory.db.orm import Chapter as ChapterRow
 from factory.ingestion import pipeline
 from factory.llm.gateway import Usage, idempotency_key
-from factory.llm.roles import escalate_effort
+from factory.llm.roles import escalate_effort, without_thinking
 from factory.models.qa import DeterministicCheck, QaCategory, QaIssue, QaSeverity
 from factory.prepass import pipeline as prepass_pipeline
+from factory.qa import judge as judge_mod
 from factory.translation import pipeline as translation_pipeline
 from factory.translation import repair as repair_mod
+from factory.translation import scene as scene_mod
+from factory.translation import translator as translator_mod
 from tests.helpers import build_stub_gateway, default_models, make_transport
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -114,7 +118,14 @@ def _handler(model: str, body: dict) -> str:
 
 
 def _settings() -> Settings:
-    return Settings(prompts_dir=REPO_ROOT / "prompts", artifacts_dir=REPO_ROOT / "artifacts")
+    # `second_chance=False` **explicite** : le gate doit être fermé pour les tests
+    # de base même si `FACTORY_SECOND_CHANCE=1` traîne dans `.env` (les tests de
+    # seconde chance arment le gate via `_sc_settings()`).
+    return Settings(
+        second_chance=False,
+        prompts_dir=REPO_ROOT / "prompts",
+        artifacts_dir=REPO_ROOT / "artifacts",
+    )
 
 
 @pytest.fixture
@@ -1188,3 +1199,573 @@ async def test_second_chance_gate_off_is_a_noop(file_engine, tmp_path: Path) -> 
             (await session.execute(select(LlmCall).where(LlmCall.role == SC_ROLE))).scalars().all()
         )
         assert calls == []
+
+
+# ---------------------------------------------------------------------------
+# Garde anti-écrasement de la phase différée : un segment n'est rééligible que
+# si sa ligne publiée par la passe de traduction est toujours sa ligne courante
+# `flagged`, sans brouillon en attente — une édition humaine gagne toujours.
+# ---------------------------------------------------------------------------
+
+
+async def _sc_guard_run(
+    session_factory, tmp_path: Path, interject, handler=None
+) -> translation_pipeline.ChapterResult:
+    """(1) passe de traduction d'un chapitre (gate ouvert) collectant le candidat
+    de seconde chance, (2) `interject(session_factory, candidate)` avant la phase
+    (édition humaine simulée), (3) exécution directe de la phase différée."""
+    settings = _sc_settings()
+    models = default_models()
+    queue: list = []
+    async with session_factory() as session:
+        work = await persist.load_work(session, "w1")
+        assert work is not None
+        bible = await persist.load_bible(session, work.id)
+        assert bible is not None
+        alias_index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
+        prompt_version = settings.prompts_version
+        scene_prompt, translate_prompt, judge_prompt, repair_prompt = (
+            translation_pipeline._format_prompts(
+                scene_mod.load_scene_prompt(settings.prompts_dir, prompt_version),
+                translator_mod.load_translate_prompt(settings.prompts_dir, prompt_version),
+                judge_mod.load_judge_prompt(settings.prompts_dir, prompt_version),
+                repair_mod.load_repair_prompt(settings.prompts_dir, prompt_version),
+                work.source_language,
+                work.target_language,
+            )
+        )
+        gateway = build_stub_gateway(
+            session,
+            make_transport(handler or _second_chance_handler(judge_flags_sc=False)),
+            tmp_path / "art", run_id="translate-w1",
+        )
+        chapter = min(work.chapters, key=lambda c: c.index)
+        result = await translation_pipeline._translate_chapter(
+            session, work, bible, alias_index, chapter,
+            gateway=gateway, settings=settings, prompt_version=prompt_version,
+            analyst_model=models.get("analyst").spec,
+            analyst_model_plain=without_thinking(models.get("analyst")).spec,
+            translator_cfg=models.get("translator"),
+            judge_model=models.get("judge").spec,
+            scene_prompt=scene_prompt, translate_prompt=translate_prompt,
+            judge_prompt=judge_prompt, repair_prompt=repair_prompt,
+            second_chance_cfg=translation_pipeline._second_chance_cfg(models, settings),
+            sc_queue=queue,
+            session_factory=session_factory,
+        )
+        await session.commit()
+
+    assert len(queue) == 1, "la fenêtre flaggée doit être en file pour la seconde chance"
+    candidate = queue[0]
+    assert candidate.sc_targets
+    await interject(session_factory, candidate)
+
+    await translation_pipeline._run_second_chance_phase(
+        queue,
+        session_factory=session_factory,
+        work=work,
+        bible=bible,
+        alias_index=alias_index,
+        gateway=gateway,
+        settings=settings,
+        judge_model=models.get("judge").spec,
+        judge_prompt=judge_prompt,
+        repair_prompt=repair_prompt,
+        prompt_version=prompt_version,
+    )
+    return result
+
+
+async def _previous_final_row(session_factory, segment_id: str):
+    async with session_factory() as session:
+        previous = (
+            (
+                await session.execute(
+                    select(Translation)
+                    .where(
+                        Translation.segment_id == segment_id,
+                        Translation.status.in_(("accepted", "flagged")),
+                    )
+                    .order_by(Translation.attempt.desc(), Translation.id.desc())
+                )
+            )
+            .scalars()
+            .first()
+        )
+        assert previous is not None
+        return previous
+
+
+async def _human_edit(session_factory, candidate) -> str:
+    """Édition humaine directe (`review.edit_segment`) : la ligne `human`
+    supplante la ligne publiée et devient la ligne courante `accepted`."""
+    return await _apply_human_edit(session_factory, candidate.sc_targets[0])
+
+
+async def _apply_human_edit(session_factory, seg_id: str) -> str:
+    previous = await _previous_final_row(session_factory, seg_id)
+    async with session_factory() as session:
+        await persist.supersede_open_translations(session, seg_id)
+        attempt = await persist.next_attempt(session, [seg_id])
+        session.add(
+            Translation(
+                segment_id=seg_id,
+                attempt=attempt,
+                texte="Retouche humaine.",
+                context_hash=previous.context_hash,
+                idempotency_key=f"human:{seg_id}:{attempt}",
+                model="human",
+                prompt_version=previous.prompt_version,
+                bible_version=previous.bible_version,
+                status="accepted",
+            )
+        )
+        await session.commit()
+    return seg_id
+
+
+async def _human_draft(session_factory, candidate) -> str:
+    """Proposition humaine en attente (`review.edit_segment`, `evaluate=true`) :
+    une ligne `draft` est ajoutée mais la ligne publiée reste courante."""
+    seg_id = candidate.sc_targets[0]
+    previous = await _previous_final_row(session_factory, seg_id)
+    async with session_factory() as session:
+        attempt = await persist.next_attempt(session, [seg_id])
+        session.add(
+            Translation(
+                segment_id=seg_id,
+                attempt=attempt,
+                texte="Proposition humaine.",
+                context_hash=previous.context_hash,
+                idempotency_key=f"human:{seg_id}:{attempt}",
+                model="human",
+                prompt_version=previous.prompt_version,
+                bible_version=previous.bible_version,
+                status="draft",
+            )
+        )
+        await session.commit()
+    return seg_id
+
+
+async def test_second_chance_guard_respects_human_edit(file_engine, tmp_path: Path) -> None:
+    """Garde : une retouche humaine rend le segment inéligible — aucune ligne de
+    seconde chance pour lui, la ligne humaine survit ; les segments intacts sont
+    traités normalement (une tentative par fenêtre)."""
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    await _ingest_and_prepass(session_factory, tmp_path)
+
+    touched_ids: list[str] = []
+    captured: list = []
+
+    async def interject(session_factory_, candidate) -> None:
+        captured.append(candidate)
+        touched_ids.append(await _human_edit(session_factory_, candidate))
+
+    result = await _sc_guard_run(session_factory, tmp_path, interject)
+    seg_touched = touched_ids[0]
+    seg_free = [s for s in captured[0].sc_targets if s != seg_touched]
+    assert seg_free, "au moins un segment intact dans la fenêtre"
+    seg_free = seg_free[0]
+    assert result.second_chance_attempts == 1
+    assert result.second_chance_used == 1
+
+    async with session_factory() as session:
+        rows = (await session.execute(select(Translation))).scalars().all()
+
+        # Le segment édité par un humain : jamais re-traduit, jamais réécrit.
+        assert [t for t in rows if t.segment_id == seg_touched and t.model == SC_MODEL] == []
+        touched_rows = [t for t in rows if t.segment_id == seg_touched]
+        human_rows = [t for t in touched_rows if t.model == "human"]
+        assert len(human_rows) == 1
+        assert human_rows[0].status == "accepted", "la retouche humaine survit"
+        latest = max(touched_rows, key=lambda t: (t.attempt, t.id))
+        assert latest.id == human_rows[0].id, "la ligne humaine reste la ligne courante"
+
+        # Le segment intact est bien pris en charge par la seconde chance.
+        sc_rows = [t for t in rows if t.segment_id == seg_free and t.model == SC_MODEL]
+        assert len(sc_rows) == 1
+        assert sc_rows[0].status == "accepted"
+        assert sc_rows[0].attempt == 2
+
+
+async def test_second_chance_guard_respects_pending_draft(file_engine, tmp_path: Path) -> None:
+    """Garde : un brouillon humain en attente rend le segment inéligible — ni
+    re-traduction ni réécriture ; la proposition et la ligne publiée restent
+    intactes, les segments intacts sont traités normalement."""
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    await _ingest_and_prepass(session_factory, tmp_path)
+
+    touched_ids: list[str] = []
+    captured: list = []
+
+    async def interject(session_factory_, candidate) -> None:
+        captured.append(candidate)
+        touched_ids.append(await _human_draft(session_factory_, candidate))
+
+    result = await _sc_guard_run(session_factory, tmp_path, interject)
+    seg_touched = touched_ids[0]
+    seg_free = [s for s in captured[0].sc_targets if s != seg_touched]
+    assert seg_free, "au moins un segment intact dans la fenêtre"
+    seg_free = seg_free[0]
+    assert result.second_chance_attempts == 1
+    assert result.second_chance_used == 1
+
+    async with session_factory() as session:
+        rows = (await session.execute(select(Translation))).scalars().all()
+
+        # Le segment à proposition en attente : jamais re-traduit, jamais réécrit.
+        assert [t for t in rows if t.segment_id == seg_touched and t.model == SC_MODEL] == []
+        touched_rows = [t for t in rows if t.segment_id == seg_touched]
+        draft_rows = [t for t in touched_rows if t.status == "draft"]
+        assert len(draft_rows) == 1, "la proposition humaine en attente survit"
+        assert [
+            t for t in touched_rows if t.status == "flagged"
+        ], "la ligne publiée flaggée n'est pas réécrite par la phase"
+
+        # Le segment intact est bien pris en charge par la seconde chance.
+        sc_rows = [t for t in rows if t.segment_id == seg_free and t.model == SC_MODEL]
+        assert len(sc_rows) == 1
+        assert sc_rows[0].status == "accepted"
+        assert sc_rows[0].attempt == 2
+
+
+async def test_second_chance_calls_are_batched_at_end_of_run(file_engine, tmp_path: Path) -> None:
+    """Les appels de la seconde chance sont groupés en fin de run : aucun appel
+    du rôle dédié n'est journalisé avant le dernier appel de traduction du run."""
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    await _ingest_and_prepass(session_factory, tmp_path)
+
+    async with session_factory() as session:
+        work = await persist.load_work(session, "w1")
+        assert work is not None
+        gateway = build_stub_gateway(
+            session,
+            make_transport(_second_chance_handler(judge_flags_sc=True)),
+            tmp_path / "art",
+            run_id="translate-w1",
+        )
+        result = await translation_pipeline.run_translation(
+            session, session_factory, work, gateway, _sc_settings(), default_models()
+        )
+        await session.commit()
+
+        assert result.total_second_chance_attempts == 2  # une tentative par fenêtre (2 chapitres)
+        calls = (
+            (
+                await session.execute(select(LlmCall).where(LlmCall.run_id == "translate-w1"))
+            )
+            .scalars()
+            .all()
+        )
+        translate_ids = sorted(c.id for c in calls if c.role == "translator")
+        sc_ids = sorted(c.id for c in calls if c.role == SC_ROLE)
+        assert translate_ids, "appels de traduction attendus"
+        assert len(sc_ids) == 2, "une tentative de seconde chance par fenêtre"
+        assert min(sc_ids) > max(translate_ids), (
+            "les appels de seconde chance sont groupés en fin de run, "
+            "jamais intercalés avec les appels de traduction"
+        )
+
+
+# ---------------------------------------------------------------------------
+# Correctifs de la phase différée : visibilité des lignes publiées, garde par
+# ID épinglé, re-vérification à l'écriture, reprise d'un run interrompu, et
+# une seule paire QA par ligne publiée.
+# ---------------------------------------------------------------------------
+
+
+async def test_translate_chapter_second_chance_sees_committed_rows(
+    file_engine, tmp_path: Path
+) -> None:
+    """La finalisation est engagée avant la phase différée : avec
+    `session_factory` (chemin Temporal), la garde doit voir les lignes publiées
+    depuis les sessions de la phase — sinon elle lit un état vide, abandonne
+    tout et la seconde_chance ne tourne jamais (silencieusement)."""
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    await _ingest_and_prepass(session_factory, tmp_path)
+
+    async with session_factory() as session:
+        work = await persist.load_work(session, "w1")
+        assert work is not None
+        chapter_index = min(work.chapters, key=lambda c: c.index).index
+        gateway = build_stub_gateway(
+            session, make_transport(_second_chance_handler(judge_flags_sc=False)),
+            tmp_path / "art", run_id="translate-w1",
+        )
+        result = await translation_pipeline.translate_chapter(
+            session, "w1", chapter_index,
+            gateway=gateway, settings=_sc_settings(), models=default_models(),
+            session_factory=session_factory,
+        )
+        await session.commit()
+
+    assert result.second_chance_attempts == 1
+    assert result.second_chance_used == result.segment_count
+    async with session_factory() as session:
+        rows = (
+            (await session.execute(select(Translation).where(Translation.model == SC_MODEL)))
+            .scalars()
+            .all()
+        )
+    assert rows, "la phase doit voir les lignes publiées et traiter la fenêtre"
+    assert all(t.status == "accepted" for t in rows)
+
+
+async def test_second_chance_guard_ignores_superseded_history(
+    file_engine, tmp_path: Path
+) -> None:
+    """La garde identifie la ligne courante par son **ID épinglé** : une ligne
+    supplantée à tentative plus haute (réparation, ancienne seconde chance) ne
+    doit pas la faire échouer — sinon la fenêtre est abandonnée silencieusement
+    dès qu'un historique de tentatives existe."""
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    await _ingest_and_prepass(session_factory, tmp_path)
+
+    captured: list = []
+    seeded: list[str] = []
+
+    async def interject(session_factory_, candidate) -> None:
+        captured.append(candidate)
+        seg_id = candidate.sc_targets[0]
+        previous = await _previous_final_row(session_factory_, seg_id)
+        async with session_factory_() as session:
+            session.add(
+                Translation(
+                    segment_id=seg_id,
+                    attempt=previous.attempt + 8,
+                    texte="Ancienne tentative supplantée.",
+                    context_hash=previous.context_hash,
+                    idempotency_key=f"stale:{seg_id}",
+                    model=SC_MODEL,
+                    prompt_version=previous.prompt_version,
+                    bible_version=previous.bible_version,
+                    status="superseded",
+                )
+            )
+            await session.commit()
+        seeded.append(seg_id)
+
+    result = await _sc_guard_run(session_factory, tmp_path, interject)
+    seg_seeded = seeded[0]
+    assert result.second_chance_attempts == 1
+    assert result.second_chance_used == len(captured[0].sc_targets)
+
+    async with session_factory() as session:
+        rows = (await session.execute(select(Translation))).scalars().all()
+    sc_rows = [
+        t for t in rows
+        if t.segment_id == seg_seeded and t.model == SC_MODEL and t.status == "accepted"
+    ]
+    assert len(sc_rows) == 1, "l'historique supplanté ne doit pas faire échouer la garde"
+
+
+async def test_second_chance_guard_rechecked_before_writes(
+    file_engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """La garde est **re-vérifiée à l'écriture** : une édition humaine survenue
+    pendant l'appel de re-traduction (fenêtre TOCTOU entre la première
+    vérification et les écritures) exclut le segment — jamais contre une
+    décision humaine, jamais de ligne de seconde chance pour lui."""
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    await _ingest_and_prepass(session_factory, tmp_path)
+
+    edited: list[str] = []
+    captured: list = []
+    original_repair = repair_mod.repair_window
+
+    async def repair_with_human_edit(*args, **kwargs):
+        failed_ids = args[4]
+        if not edited and kwargs.get("key_namespace") == "second_chance" and failed_ids:
+            edited.append(await _apply_human_edit(session_factory, sorted(failed_ids)[0]))
+        return await original_repair(*args, **kwargs)
+
+    monkeypatch.setattr(repair_mod, "repair_window", repair_with_human_edit)
+
+    async def interject(session_factory_, candidate) -> None:
+        captured.append(candidate)
+
+    result = await _sc_guard_run(session_factory, tmp_path, interject)
+    seg_edited = edited[0]
+    seg_free = [s for s in captured[0].sc_targets if s != seg_edited][0]
+    assert result.second_chance_attempts == 1
+    assert result.second_chance_used == 1
+
+    async with session_factory() as session:
+        rows = (await session.execute(select(Translation))).scalars().all()
+    # Le segment édité pendant l'appel : jamais écrit par la phase.
+    assert [t for t in rows if t.segment_id == seg_edited and t.model == SC_MODEL] == []
+    human_rows = [t for t in rows if t.segment_id == seg_edited and t.model == "human"]
+    assert len(human_rows) == 1 and human_rows[0].status == "accepted"
+    # Le segment intact est pris en charge normalement.
+    sc_rows = [t for t in rows if t.segment_id == seg_free and t.model == SC_MODEL]
+    assert len(sc_rows) == 1 and sc_rows[0].status == "accepted"
+
+
+async def test_second_chance_recovers_candidate_after_lost_run(
+    file_engine, tmp_path: Path
+) -> None:
+    """Reprise : la file d'un run interrompu meurt avec lui — un passage
+    ultérieur saute le chapitre « déjà finalisé » mais **re-collecte** la
+    fenêtre `flagged` sans tentative persistée (une tentative par fenêtre,
+    jamais deux)."""
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    await _ingest_and_prepass(session_factory, tmp_path)
+    settings = _sc_settings()
+    models = default_models()
+
+    # (1) passe de traduction : le candidat est collecté dans une file… perdue
+    # avec le run interrompu (jamais traitée).
+    async with session_factory() as session:
+        work = await persist.load_work(session, "w1")
+        assert work is not None
+        bible = await persist.load_bible(session, work.id)
+        assert bible is not None
+        alias_index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
+        prompt_version = settings.prompts_version
+        scene_prompt, translate_prompt, judge_prompt, repair_prompt = (
+            translation_pipeline._format_prompts(
+                scene_mod.load_scene_prompt(settings.prompts_dir, prompt_version),
+                translator_mod.load_translate_prompt(settings.prompts_dir, prompt_version),
+                judge_mod.load_judge_prompt(settings.prompts_dir, prompt_version),
+                repair_mod.load_repair_prompt(settings.prompts_dir, prompt_version),
+                work.source_language,
+                work.target_language,
+            )
+        )
+        gateway = build_stub_gateway(
+            session, make_transport(_second_chance_handler(judge_flags_sc=False)),
+            tmp_path / "art", run_id="translate-w1",
+        )
+        chapter = min(work.chapters, key=lambda c: c.index)
+        await translation_pipeline._translate_chapter(
+            session, work, bible, alias_index, chapter,
+            gateway=gateway, settings=settings, prompt_version=prompt_version,
+            analyst_model=models.get("analyst").spec,
+            analyst_model_plain=without_thinking(models.get("analyst")).spec,
+            translator_cfg=models.get("translator"),
+            judge_model=models.get("judge").spec,
+            scene_prompt=scene_prompt, translate_prompt=translate_prompt,
+            judge_prompt=judge_prompt, repair_prompt=repair_prompt,
+            second_chance_cfg=translation_pipeline._second_chance_cfg(models, settings),
+            sc_queue=[],  # la file meurt avec le run interrompu
+            session_factory=session_factory,
+        )
+        await session.commit()
+        chapter_index = chapter.index
+
+    # (2) reprise : le chapitre est sauté (déjà finalisé) mais la fenêtre due
+    # est re-collectée et la phase différée tourne.
+    async with session_factory() as session:
+        gateway = build_stub_gateway(
+            session, make_transport(_second_chance_handler(judge_flags_sc=False)),
+            tmp_path / "art", run_id="translate-w1-bis",
+        )
+        result = await translation_pipeline.translate_chapter(
+            session, "w1", chapter_index,
+            gateway=gateway, settings=settings, models=default_models(),
+            session_factory=session_factory,
+        )
+        await session.commit()
+
+    assert result.skipped, "chapitre déjà finalisé : sauté"
+    assert result.second_chance_attempts == 1, "la fenêtre due est re-collectée puis traitée"
+    async with session_factory() as session:
+        rows = (
+            (await session.execute(select(Translation).where(Translation.model == SC_MODEL)))
+            .scalars()
+            .all()
+        )
+    assert rows and all(t.status == "accepted" for t in rows)
+
+    # (3) bornage : un second passage ne re-collecte rien (tentative persistée).
+    async with session_factory() as session:
+        gateway = build_stub_gateway(
+            session, make_transport(_second_chance_handler(judge_flags_sc=False)),
+            tmp_path / "art", run_id="translate-w1-ter",
+        )
+        again = await translation_pipeline.translate_chapter(
+            session, "w1", chapter_index,
+            gateway=gateway, settings=settings, models=default_models(),
+            session_factory=session_factory,
+        )
+        await session.commit()
+    assert again.skipped
+    assert again.second_chance_attempts == 0
+
+
+async def test_second_chance_replaces_pre_sc_qa_on_republished_row(
+    file_engine, tmp_path: Path
+) -> None:
+    """Publication SC : une ligne re-publiée **à l'identique** (ancre de la QA
+    de fenêtre, hors cibles) ne porte jamais deux paires QA de même nature —
+    la paire post-SC remplace la paire pré-SC (le verdict décrit le texte
+    courant)."""
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    await _ingest_and_prepass(session_factory, tmp_path)
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        user = body["messages"][1]["content"]
+        if model == SC_MODEL and "Réparation ciblée" in system:
+            pairs = re.findall(r"\[(w1\.c\d+\.p\d+)\] source : (.+)", user)
+            return json.dumps(
+                {"translations": [{"id": sid, "target": _sc_text(src)} for sid, src in pairs]},
+                ensure_ascii=False,
+            )
+        if "traducteur littéraire" in system:
+            window_block = user.split("== FENÊTRE SOURCE")[1]
+            translations = [
+                {"id": m.group(1), "target": _base_text(m.group(2).strip())}
+                for m in re.finditer(r"\[(w1\.c\d+\.p\d+)\]\s*(.+)", window_block)
+            ]
+            return json.dumps({"translations": translations}, ensure_ascii=False)
+        if "correcteur bilingue" in system:
+            if "Sc " in user:
+                return json.dumps(
+                    {"issues": [], "confidence": 0.95, "notes": "ok"}, ensure_ascii=False
+                )
+            # Un seul défaut `minor` sur le **dernier** segment de la fenêtre :
+            # cibles = ce segment seul, l'ancre (premier segment) est re-publiée
+            # à l'identique par la sélection.
+            candidate_block = user.split("== TRADUCTION CANDIDATE ==")[1]
+            seg_ids = re.findall(r"\[(w1\.c\d+\.p\d+)\]", candidate_block)
+            return json.dumps(
+                {
+                    "issues": [
+                        {
+                            "segment_id": seg_ids[-1],
+                            "category": "fluency",
+                            "severity": "minor",
+                            "description": "test",
+                        }
+                    ],
+                    "confidence": 0.35,
+                    "notes": "ok",
+                },
+                ensure_ascii=False,
+            )
+        return _handler(model, body)
+
+    captured: list = []
+
+    async def interject(session_factory_, candidate) -> None:
+        captured.append(candidate)
+
+    result = await _sc_guard_run(session_factory, tmp_path, interject, handler=handler)
+    anchor = captured[0].window.segment_ids[0]
+    assert anchor not in captured[0].sc_targets, "l'ancre doit être hors cibles"
+    assert result.second_chance_used == 1
+
+    async with session_factory() as session:
+        rows = (await session.execute(select(Translation))).scalars().all()
+        qa_rows = (await session.execute(select(QaResult))).scalars().all()
+
+    anchor_rows = [
+        t for t in rows if t.segment_id == anchor and t.status in ("accepted", "flagged")
+    ]
+    assert len(anchor_rows) == 1
+    anchor_qa = [q for q in qa_rows if q.translation_id == anchor_rows[0].id]
+    kinds = sorted(q.kind for q in anchor_qa)
+    assert kinds == ["deterministic", "judge"], "une seule paire QA par ligne et par nature"
+    assert all(q.verdict == "accepted" for q in anchor_qa), "le verdict décrit le texte courant"

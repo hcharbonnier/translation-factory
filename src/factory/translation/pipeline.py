@@ -10,10 +10,11 @@ from __future__ import annotations
 
 import json
 from collections.abc import Awaitable, Callable
+from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
-from sqlalchemy import func, select, update
+from sqlalchemy import CursorResult, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.config import Settings
@@ -44,7 +45,7 @@ from factory.llm.roles import (
 from factory.models.bible import Bible, TermDecision
 from factory.models.ir import Arc, Chapter, Work
 from factory.models.ir import Segment as IrSegment
-from factory.models.qa import DeterministicCheck, JudgeResult, RoutingDecision
+from factory.models.qa import DeterministicCheck, JudgeResult, QaIssue, RoutingDecision
 from factory.models.translation import SceneAnalysis
 from factory.qa import deterministic, routing
 from factory.qa import judge as judge_mod
@@ -138,6 +139,36 @@ class _AttemptRecord:
     attempt: int
     model: str
     texte: str
+
+
+@dataclass
+class _SecondChanceCandidate:
+    """Candidat de seconde chance différée, collecté en fin de `_translate_chapter`.
+
+    Matériel figé au moment de la traduction (contexte, fenêtre, QA pré-réparation)
+    pour être rejoué tel quel par `_run_second_chance_phase` en fin de run :
+    une tentative par fenêtre, clés `second_chance_key` / `second_chance_row_key`
+    calculées sur ce matériel (invariant 6). `initial_rows` couvre tous les
+    segments de la fenêtre (lignes publiées par l'étape 5) et `published_row_ids`
+    épingle leurs IDs de ligne — le garde anti-écrasement de la phase les
+    re-vérifie avant toute écriture (invariant 9).
+    """
+
+    chapter_result: ChapterResult
+    chapter_index: int
+    context: AssembledContext
+    window: Window
+    sc_targets: list[str]
+    issues: list[QaIssue]
+    checks: list[DeterministicCheck]
+    translations: dict[str, str]
+    initial_rows: dict[str, _AttemptRecord]
+    published_row_ids: dict[str, int]
+    baseline_decision: RoutingDecision
+    baseline_score: float
+    judge_passes: int
+    repair_round: int
+    sc_model: str
 
 
 @dataclass
@@ -638,6 +669,7 @@ async def _translate_chapter(
     judge_prompt: str,
     repair_prompt: str,
     second_chance_cfg: RoleConfig | None = None,
+    sc_queue: list[_SecondChanceCandidate] | None = None,
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     sub: ChapterSubProgress | None = None,
 ) -> ChapterResult:
@@ -672,6 +704,16 @@ async def _translate_chapter(
         result.skipped = True
         await _sub_emit(sub, "traduction", "déjà finalisé (saut)")
         await sync_chapter_status(session, work.id, chapter.index)
+        # Reprise : la fenêtre finalisée `flagged` sans tentative persistée reste
+        # due (la file d'un run interrompu est perdue avec lui) — re-collecte si
+        # le gate est ouvert (invariant 6 : une tentative par fenêtre, jamais deux).
+        if sc_queue is not None and second_chance_cfg is not None:
+            await _recover_sc_candidate(
+                session, window, context,
+                second_chance_cfg=second_chance_cfg,
+                sc_queue=sc_queue,
+                chapter_result=result,
+            )
         return result
 
     # 1. Analyse de scène.
@@ -781,108 +823,18 @@ async def _translate_chapter(
         # (les passes du juge tournent sur leurs propres sessions).
         await session.commit()
 
-    # 4. Seconde chance (gate : rôle `SECOND_CHANCE_ROLE` configuré **et** réglage
-    # `settings.second_chance`) : quand la sortie de boucle serait « flagged »
-    # (décision FLAGGED **ou** REPAIR épuisé), une — et une seule — tentative de
-    # re-traduction **guidée** avec le modèle dédié, sur les segments concernés
-    # uniquement (issues du juge ∪ suspects des contrôles ; la fenêtre entière
-    # seulement sans signal de segment), puis re-QA complet (mêmes deux étages,
-    # passes renforcées si la fenêtre est « hard » — même règle que le flux
-    # normal). Sélection du meilleur candidat, jamais contre le verdict du juge
-    # (`routing.is_better`) : ordre `accepted` > `flagged` > `repair`, à décision
-    # égale le `routing.score()` le plus haut, à stricte égalité le candidat
-    # initial est conservé et le flag est publié comme avant (le flag reste une
-    # donnée de comparaison, invariant 5 ; l'écran de relecture humaine reste la
-    # sécurité).
-    sc_records: dict[str, _AttemptRecord] = {}
-    sc_checks: list[DeterministicCheck] = []
-    sc_judge: JudgeResult | None = None
-    sc_outcome: judge_mod.JudgeOutcome | None = None
-    sc_decision = decision
-    sc_score = 0.0
-    sc_selected = False
-    if second_chance_cfg is not None and decision != RoutingDecision.ACCEPTED:
-        window_ids = set(window.segment_ids)
-        failed_set = {
-            i.segment_id for i in (judge_result.issues if judge_result else [])
-            if i.segment_id in window_ids
-        } | {
-            sid for c in checks if not c.passed for sid in c.segment_ids if sid in window_ids
-        }
-        sc_targets = sorted(failed_set) if failed_set else list(window.segment_ids)
-        sc_model = second_chance_cfg.spec
-        # `attempt = max + 1` (règle `persist.next_attempt`, toutes lignes
-        # comprises) en intégrant les tentatives en vol de ce run (initiale = 1,
-        # rondes de réparation 1..`MAX_REPAIR_ATTEMPTS`).
-        sc_attempt = max(
-            await persist.next_attempt(session, sc_targets),
-            max(1, repair_round) + 1,
-        )
-        result.second_chance_attempts = 1
-        await _sub_emit(sub, "qa", f"seconde chance · {len(sc_targets)} segment(s)")
-        sc_texts = await repair_mod.repair_window(
-            gateway, session, context, window, sc_targets, translations,
-            (judge_result.issues if judge_result else []), checks,
-            repair_prompt=repair_prompt, prompt_version=prompt_version,
-            translator_model=sc_model, attempt=sc_attempt,
-            target_language=work.target_language,
-            bible_version=bible.version,
-            role=SECOND_CHANCE_ROLE,
-            key_namespace="second_chance",
-        )
-        sc_target_set = set(sc_targets)
-        for seg_id, texte in sc_texts.items():
-            if seg_id not in sc_target_set:
-                continue  # la seconde chance ne touche que les segments concernés
-            sc_records[seg_id] = _AttemptRecord(
-                idempotency_key=repair_mod.second_chance_row_key(
-                    context, sc_targets, (judge_result.issues if judge_result else []),
-                    checks, sc_attempt, sc_model, seg_id,
-                ),
-                attempt=sc_attempt,
-                model=sc_model,
-                texte=texte,
-            )
-        # Re-QA complet de la fenêtre candidate (invariant 5 : deux étages).
-        # Frontière d'étape : libère les écritures de la tentative avant le juge
-        # (ses passes tournent sur leurs propres sessions — verrous SQLite).
-        await session.commit()
-        sc_translations = {**translations, **{s: r.texte for s, r in sc_records.items()}}
-        sc_checks = deterministic.run_deterministic_checks(
-            window, sc_translations, bible, alias_index,
-            source_language=work.source_language, target_language=work.target_language,
-        )
-        sc_outcome = await judge_mod.judge_window(
-            gateway, session, context, sc_translations,
-            judge_prompt=judge_prompt, prompt_version=prompt_version, judge_model=judge_model,
-            passes=judge_passes, target_language=work.target_language,
-            bible_version=bible.version,
-            session_factory=session_factory,
-            concurrency=settings.llm_phase_concurrency,
-        )
-        sc_judge = sc_outcome.result
-        sc_decision = routing.route(sc_checks, sc_judge)
-        sc_score = routing.score(sc_judge)
-        if routing.is_better(sc_decision, sc_score, decision, routing.score(judge_result)):
-            # Le candidat de seconde chance l'emporte : il devient le candidat
-            # publié (statut, QA persistée, lignes de traduction).
-            sc_selected = True
-            translations = sc_translations
-            checks = sc_checks
-            judge_result = sc_judge
-            judge_outcome = sc_outcome
-            decision = sc_decision
+    # 4. Seconde chance : mécanisme différé — le candidat éligible (sortie de
+    # boucle « flagged », gate ouvert) est collecté en fin de fonction et traité
+    # en fin de run par `_run_second_chance_phase` (lot continu du modèle dédié,
+    # invariant 8). Ici, le candidat initial **est** l'état publié.
 
     # 5. Finalisation : statut accepté / flaggé, persistance des traductions + QA.
     # Invariant 9 : chaque ligne porte le spec qui l'a réellement produite — les
-    # segments ni réparés ni retenus de la seconde chance gardent leur ligne
-    # initiale (`translation_row_key`, modèle traducteur, tentative 1, écrite si
-    # absente) ; les segments réparés sont persistés sous la clé de la ronde qui
-    # a produit leur texte final (modèle de réparation, tentative de la ronde) ;
-    # les segments retenus de la seconde chance, sous `second_chance_row_key`
-    # (modèle dédié, `attempt = max + 1`). Une tentative de seconde chance
-    # **écartée** par la sélection reste conservée : même clé, statut
-    # `superseded` (jamais publiée, lisible pour l'ablation) avec son re-QA.
+    # segments ni réparés gardent leur ligne initiale (`translation_row_key`,
+    # modèle traducteur, tentative 1, écrite si absente) ; les segments réparés
+    # sont persistés sous la clé de la ronde qui a produit leur texte final
+    # (modèle de réparation, tentative de la ronde). Les lignes de seconde
+    # chance (retenues ou écartées) sont persistées par la phase différée.
     final_status = "accepted" if decision == RoutingDecision.ACCEPTED else "flagged"
     final_score = routing.score(judge_result)
     await _sub_emit(
@@ -901,33 +853,37 @@ async def _translate_chapter(
         .values(status="superseded")
     )
     published: dict[str, _AttemptRecord] = dict(repaired_rows)
-    if sc_selected:
-        published.update(sc_records)
+    # Provenance complète pour la phase de seconde chance différée : l'équivalent
+    # `_AttemptRecord` de chaque ligne persistée (clé, modèle, tentative, texte)
+    # et son ID de ligne (matériel du garde anti-écrasement).
+    initial_rows: dict[str, _AttemptRecord] = {}
+    published_row_ids: dict[str, int] = {}
     final_row_id = 0
     for seg_id in window.segment_ids:
         record = published.get(seg_id)
         if record is None:
-            row_key = translator_mod.translation_row_key(context, analyst_model, translator_model, seg_id)
-            row_model = translator_model
-            row_attempt = 1
-            row_texte = translations.get(seg_id, "")
-        else:
-            row_key = record.idempotency_key
-            row_model = record.model
-            row_attempt = record.attempt
-            row_texte = record.texte
+            record = _AttemptRecord(
+                idempotency_key=translator_mod.translation_row_key(
+                    context, analyst_model, translator_model, seg_id
+                ),
+                attempt=1,
+                model=translator_model,
+                texte=translations.get(seg_id, ""),
+            )
         row = await _persist_translation(
             session,
             segment_id=seg_id,
-            attempt=row_attempt,
-            texte=row_texte,
+            attempt=record.attempt,
+            texte=record.texte,
             context_hash=context.context_hash,
-            idempotency_key=row_key,
-            model=row_model,
+            idempotency_key=record.idempotency_key,
+            model=record.model,
             prompt_version=prompt_version,
             bible_version=bible.version,
             status=final_status,
         )
+        initial_rows[seg_id] = record
+        published_row_ids[seg_id] = row.id
         if seg_id == window.segment_ids[0]:
             final_row_id = row.id
 
@@ -942,47 +898,483 @@ async def _translate_chapter(
         judge_result=judge_result,
     )
 
-    if sc_records and not sc_selected:
-        # Tentative de seconde chance écartée : la ligne est conservée (jamais
-        # publiée, `superseded`) et son re-QA lui est rattaché — provenance
-        # complète pour l'ablation (invariant 9).
-        sc_row_id = 0
-        for seg_id in sorted(sc_records):
-            rec = sc_records[seg_id]
-            row = await _persist_translation(
-                session,
-                segment_id=seg_id,
-                attempt=rec.attempt,
-                texte=rec.texte,
-                context_hash=context.context_hash,
-                idempotency_key=rec.idempotency_key,
-                model=rec.model,
-                prompt_version=prompt_version,
-                bible_version=bible.version,
-                status="superseded",
-            )
-            if sc_row_id == 0:
-                sc_row_id = row.id
-        if sc_row_id:
-            await _persist_qa(
-                session, translation_id=sc_row_id, kind="deterministic",
-                checks=sc_checks, score=None, verdict=sc_decision.value, judge_model=None,
-            )
-            await _persist_qa(
-                session, translation_id=sc_row_id, kind="judge",
-                checks=None, score=sc_score, verdict=sc_decision.value, judge_model=judge_model,
-                judge_passes=[p.to_dict() for p in sc_outcome.passes] if sc_outcome else None,
-                judge_result=sc_judge,
-            )
-
     if final_status == "accepted":
         result.accepted = len(window.segment_ids)
     else:
         result.flagged = len(window.segment_ids)
-    if sc_selected:
-        result.second_chance_used = len(sc_records)
     await sync_chapter_status(session, work.id, chapter.index)
+
+    if sc_queue is not None and second_chance_cfg is not None and final_status == "flagged":
+        # Collecte du candidat de seconde chance (gate ouvert, sortie « flagged ») :
+        # cibles = issues du juge ∪ suspects des contrôles, la fenêtre entière
+        # seulement sans signal de segment ; le reste du matériel est figé ici
+        # pour la phase différée (clés calculées sur ce QA pré-réparation).
+        sc_targets = _sc_targets(
+            window, list(judge_result.issues) if judge_result else [], list(checks)
+        )
+        sc_queue.append(
+            _SecondChanceCandidate(
+                chapter_result=result,
+                chapter_index=chapter.index,
+                context=context,
+                window=window,
+                sc_targets=sc_targets,
+                issues=list(judge_result.issues) if judge_result else [],
+                checks=list(checks),
+                translations=dict(translations),
+                initial_rows=dict(initial_rows),
+                published_row_ids=dict(published_row_ids),
+                baseline_decision=decision,
+                baseline_score=routing.score(judge_result),
+                judge_passes=judge_passes,
+                repair_round=repair_round,
+                sc_model=second_chance_cfg.spec,
+            )
+        )
     return result
+
+
+def _sc_targets(
+    window: Window,
+    issues: list[QaIssue],
+    checks: list[DeterministicCheck],
+) -> list[str]:
+    """Cibles d'une tentative de seconde chance : issues du juge ∪ suspects des
+    contrôles déterministes, la fenêtre entière seulement sans signal de segment."""
+    window_ids = set(window.segment_ids)
+    failed_set = {
+        i.segment_id for i in issues if i.segment_id in window_ids
+    } | {
+        sid for c in checks if not c.passed for sid in c.segment_ids if sid in window_ids
+    }
+    return sorted(failed_set) if failed_set else list(window.segment_ids)
+
+
+async def _writable_segments(
+    sc_session: AsyncSession, candidate: _SecondChanceCandidate
+) -> list[str]:
+    """Garde anti-écrasement : segments dont la ligne publiée est **toujours** la
+    ligne courante `flagged`, sans aucune autre ligne ouverte (brouillon humain
+    compris).
+
+    La ligne courante se vérifie par son **ID épinglé** (`published_row_ids`),
+    jamais par la tentative la plus haute : l'historique supplanté peut porter
+    des tentatives plus hautes (réparations, anciennes secondes chances) que la
+    ligne publiée courante (invariant 9).
+    """
+    writable: list[str] = []
+    for seg_id in candidate.window.segment_ids:
+        pinned_id = candidate.published_row_ids.get(seg_id)
+        if pinned_id is None:
+            continue
+        pinned = (
+            (await sc_session.execute(select(Translation).where(Translation.id == pinned_id)))
+            .scalars()
+            .first()
+        )
+        if pinned is None or pinned.status != "flagged":
+            continue
+        other = (
+            await sc_session.execute(
+                select(Translation.id)
+                .where(
+                    Translation.segment_id == seg_id,
+                    Translation.status.in_(OPEN_STATUSES),
+                    Translation.id != pinned_id,
+                )
+                .limit(1)
+            )
+        ).first()
+        if other is not None:
+            continue  # édition ou proposition humaine en attente
+        writable.append(seg_id)
+    return writable
+
+
+async def _recover_sc_candidate(
+    session: AsyncSession,
+    window: Window,
+    context: AssembledContext,
+    *,
+    second_chance_cfg: RoleConfig,
+    sc_queue: list[_SecondChanceCandidate],
+    chapter_result: ChapterResult,
+) -> bool:
+    """Re-collecte un candidat de seconde chance pour une fenêtre finalisée.
+
+    Reprise après pause ou panne : la file en mémoire meurt avec le run, mais
+    une fenêtre `flagged` reste **due** tant qu'aucune tentative n'a été
+    persistée (ligne du modèle dédié) — une tentative par fenêtre, jamais deux
+    (invariant 9). Le matériel figé est relu depuis la base : lignes publiées
+    courantes, QA rattaché à la ligne d'ancrage (contrôles + issues du juge) ;
+    le contexte est celui assemblé pour le chapitre (identique à la passe de
+    traduction, invariant 6). Une édition ou un brouillon humain rend la
+    fenêtre inéligible (jamais contre une décision humaine).
+    """
+    if any(c.chapter_index == window.chapter_index for c in sc_queue):
+        return False  # déjà collecté par ce run (la couture re-voit les chapitres)
+    rows = (
+        (
+            await session.execute(
+                select(Translation).where(Translation.segment_id.in_(window.segment_ids))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    current: dict[str, Translation] = {}
+    for row in rows:
+        if row.model == second_chance_cfg.spec:
+            return False  # tentative déjà persistée pour cette fenêtre
+        if row.status in OPEN_STATUSES:
+            if row.segment_id in current or row.status != "flagged":
+                return False  # ligne non flaggée ou édition/brouillon en attente
+            current[row.segment_id] = row
+    if set(current) != set(window.segment_ids):
+        return False
+
+    # Matériel QA figé relu depuis la paire rattachée à la ligne d'ancrage
+    # (`_persist_qa` : un paire par nature par fenêtre).
+    anchor_id = current[window.segment_ids[0]].id
+    qa_rows = (
+        (
+            await session.execute(
+                select(QaResult)
+                .where(QaResult.translation_id == anchor_id)
+                .order_by(QaResult.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    checks: list[DeterministicCheck] = []
+    judge = JudgeResult()
+    judge_passes = judge_mod.JUDGE_PASSES_DEFAULT
+    for qa in qa_rows:
+        if qa.kind == "deterministic" and qa.checks:
+            checks = [DeterministicCheck.model_validate(c) for c in json.loads(qa.checks)]
+        elif qa.kind == "judge" and qa.checks:
+            payload = json.loads(qa.checks)
+            judge = JudgeResult(
+                issues=[QaIssue.model_validate(i) for i in payload.get("issues", [])],
+                confidence=float(payload.get("confidence") or 0.0),
+                notes=payload.get("notes"),
+            )
+            passes = len(payload.get("passes") or [])
+            if passes >= 1:
+                judge_passes = passes
+    sc_targets = _sc_targets(window, list(judge.issues), checks)
+    sc_queue.append(
+        _SecondChanceCandidate(
+            chapter_result=chapter_result,
+            chapter_index=window.chapter_index,
+            context=context,
+            window=window,
+            sc_targets=sc_targets,
+            issues=list(judge.issues),
+            checks=checks,
+            translations={seg: current[seg].texte for seg in window.segment_ids},
+            initial_rows={
+                seg: _AttemptRecord(
+                    idempotency_key=current[seg].idempotency_key,
+                    attempt=current[seg].attempt,
+                    model=current[seg].model or "",
+                    texte=current[seg].texte,
+                )
+                for seg in window.segment_ids
+            },
+            published_row_ids={seg: current[seg].id for seg in window.segment_ids},
+            baseline_decision=routing.route(checks, judge),
+            baseline_score=routing.score(judge),
+            judge_passes=judge_passes,
+            repair_round=0,
+            sc_model=second_chance_cfg.spec,
+        )
+    )
+    return True
+
+
+async def _run_second_chance_phase(
+    candidates: list[_SecondChanceCandidate],
+    *,
+    session_factory: async_sessionmaker[AsyncSession] | None,
+    work: Work,
+    bible: Bible,
+    alias_index: AliasIndex,
+    gateway: LlmGateway,
+    settings: Settings,
+    judge_model: str,
+    judge_prompt: str,
+    repair_prompt: str,
+    prompt_version: str,
+    session: AsyncSession | None = None,
+    checkpoint: Callable[[], Awaitable[None]] | None = None,
+    progress: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+) -> None:
+    """Phase de seconde chance différée et groupée (invariant 8 : après la
+    traduction, avant l'audit de cohérence par arc).
+
+    Un seul lot continu du modèle dédié (évite le ping-pong traducteur ↔
+    seconde chance) ; une — et une seule — tentative par fenêtre et par run ;
+    garde anti-écrasement : un segment n'est rééligible que si la ligne publiée
+    est toujours sa ligne courante `flagged`, sans brouillon en attente
+    (décision humaine ou nouvelle tentative = abandon silencieux) ; le contexte
+    est celui de la traduction (figé à la collecte). Sélection du meilleur
+    candidat par `routing.is_better`, jamais contre le verdict du juge — le
+    candidat de seconde chance écarté reste conservé `superseded` avec son
+    re-QA (provenance pour l'ablation, invariant 9).
+
+    `session_factory` ouvre une session de travail par candidat ; sans factory,
+    la session d'appel `session` est reprise (repli mono-chapitre).
+    """
+    ordered = sorted(candidates, key=lambda c: c.chapter_index)
+    total = len(ordered)
+    for i, candidate in enumerate(ordered, start=1):
+        if checkpoint is not None:
+            await checkpoint()
+        async with AsyncExitStack() as stack:
+            sc_session: AsyncSession | None
+            if session_factory is not None:
+                sc_session = await stack.enter_async_context(session_factory())
+            else:
+                sc_session = session
+            if sc_session is None:
+                raise ValueError("session_factory ou session requis pour la seconde chance")
+
+            # Garde anti-écrasement : la ligne publiée doit être toujours la
+            # ligne courante `flagged`, sans proposition humaine en attente —
+            # vérifiée avant **toute** écriture de la phase (invariant 9) : un
+            # segment édité (humain ou brouillon) est abandonné silencieusement.
+            # Re-vérifiée à l'écriture (voir plus bas) : les appels LLM sont
+            # longs, une édition peut survenir entre les deux.
+            writable = await _writable_segments(sc_session, candidate)
+            writable_set = set(writable)
+            # Cibles éligibles : `sc_targets` ∩ segments réécrivables (dans
+            # l'ordre de `sc_targets`) — le même matériel filtré alimente la clé
+            # d'appel et les clés de ligne.
+            eligible = [seg_id for seg_id in candidate.sc_targets if seg_id in writable_set]
+
+            if eligible:
+                # Matériel de clé filtré aux segments éligibles : `failed_ids`
+                # et issues entrent dans `second_chance_key` (via le digest) ;
+                # les contrôles sont filtrés par `segment_ids`, leur digest
+                # n'utilisant que les noms des contrôles en échec.
+                eligible_set = set(eligible)
+                issues_f = [iss for iss in candidate.issues if iss.segment_id in eligible_set]
+                checks_f = [
+                    c for c in candidate.checks if not c.segment_ids or set(c.segment_ids) & eligible_set
+                ]
+                # `attempt = max + 1` (règle `persist.next_attempt`, toutes
+                # lignes comprises) en intégrant les tentatives en vol de ce run.
+                sc_attempt = max(
+                    await persist.next_attempt(sc_session, eligible),
+                    max(1, candidate.repair_round) + 1,
+                )
+                sc_texts = await repair_mod.repair_window(
+                    gateway, sc_session, candidate.context, candidate.window,
+                    eligible, candidate.translations, issues_f, checks_f,
+                    repair_prompt=repair_prompt, prompt_version=prompt_version,
+                    translator_model=candidate.sc_model, attempt=sc_attempt,
+                    target_language=work.target_language,
+                    bible_version=bible.version,
+                    role=SECOND_CHANCE_ROLE,
+                    key_namespace="second_chance",
+                )
+                sc_records: dict[str, _AttemptRecord] = {}
+                for seg_id, texte in sc_texts.items():
+                    if seg_id not in eligible_set:
+                        continue  # la seconde chance ne touche que les segments concernés
+                    sc_records[seg_id] = _AttemptRecord(
+                        idempotency_key=repair_mod.second_chance_row_key(
+                            candidate.context, eligible, issues_f, checks_f,
+                            sc_attempt, candidate.sc_model, seg_id,
+                        ),
+                        attempt=sc_attempt,
+                        model=candidate.sc_model,
+                        texte=texte,
+                    )
+                # Frontière d'étape : libère les écritures de la tentative avant
+                # le re-QA (les passes du juge tournent sur leurs sessions).
+                await sc_session.commit()
+                sc_translations = {
+                    **candidate.translations,
+                    **{s: r.texte for s, r in sc_records.items()},
+                }
+                sc_checks = deterministic.run_deterministic_checks(
+                    candidate.window, sc_translations, bible, alias_index,
+                    source_language=work.source_language, target_language=work.target_language,
+                )
+                sc_outcome = await judge_mod.judge_window(
+                    gateway, sc_session, candidate.context, sc_translations,
+                    judge_prompt=judge_prompt, prompt_version=prompt_version,
+                    judge_model=judge_model,
+                    passes=candidate.judge_passes, target_language=work.target_language,
+                    bible_version=bible.version,
+                    session_factory=session_factory,
+                    concurrency=settings.llm_phase_concurrency,
+                )
+                sc_judge = sc_outcome.result
+                sc_decision = routing.route(sc_checks, sc_judge)
+                sc_score = routing.score(sc_judge)
+                sc_selected = routing.is_better(
+                    sc_decision, sc_score, candidate.baseline_decision, candidate.baseline_score
+                )
+                # Tentative exécutée, quelle que soit la sélection.
+                candidate.chapter_result.second_chance_attempts += 1
+
+                # Garde anti-écrasement **re-vérifiée à l'écriture** : depuis la
+                # première vérification, deux appels LLM longs se sont écoulés —
+                # une édition ou un brouillon humain survenu pendant l'appel
+                # exclut le segment de toute écriture (TOCTOU).
+                writable = await _writable_segments(sc_session, candidate)
+                writable_set = set(writable)
+
+                if sc_selected:
+                    # Le candidat de seconde chance l'emporte : il devient le
+                    # candidat publié (statut, QA persistée, lignes de traduction).
+                    # La garde s'applique à toute écriture : un segment édité
+                    # n'est jamais supplanté ni réécrit (invariant 9) — et seule
+                    # la ligne **épinglée** est supplantée, jamais une ligne
+                    # humaine qui aurait été publiée entre-temps.
+                    published = dict(candidate.initial_rows)
+                    published.update(sc_records)
+                    final_status = (
+                        "accepted" if sc_decision == RoutingDecision.ACCEPTED else "flagged"
+                    )
+                    final_row_id = 0
+                    for seg_id in candidate.window.segment_ids:
+                        if seg_id not in writable_set:
+                            continue  # garde : segment édité, jamais réécrit
+                        superseded = cast(
+                            "CursorResult[Any]",
+                            await sc_session.execute(
+                                update(Translation)
+                                .where(
+                                    Translation.id == candidate.published_row_ids[seg_id],
+                                    Translation.status == "flagged",
+                                )
+                                .values(status="superseded")
+                            ),
+                        )
+                        if superseded.rowcount != 1:
+                            continue  # édition concurrente pendant la phase : abandon
+                        record = published[seg_id]
+                        row = await _persist_translation(
+                            sc_session,
+                            segment_id=seg_id,
+                            attempt=record.attempt,
+                            texte=record.texte,
+                            context_hash=candidate.context.context_hash,
+                            idempotency_key=record.idempotency_key,
+                            model=record.model,
+                            prompt_version=prompt_version,
+                            bible_version=bible.version,
+                            status=final_status,
+                        )
+                        if final_row_id == 0:
+                            final_row_id = row.id
+                    if final_row_id:
+                        # Une seule paire QA par ligne et par nature : la ligne
+                        # re-publiée à l'identique portait déjà la paire pré-SC
+                        # (verdict contradictoire sur un même texte) — elle est
+                        # remplacée, le verdict décrit le texte courant.
+                        await sc_session.execute(
+                            delete(QaResult).where(
+                                QaResult.translation_id == final_row_id,
+                                QaResult.kind.in_(("deterministic", "judge")),
+                            )
+                        )
+                        await _persist_qa(
+                            sc_session, translation_id=final_row_id, kind="deterministic",
+                            checks=sc_checks, score=None, verdict=final_status, judge_model=None,
+                        )
+                        await _persist_qa(
+                            sc_session, translation_id=final_row_id, kind="judge",
+                            checks=None, score=sc_score, verdict=final_status, judge_model=judge_model,
+                            judge_passes=[p.to_dict() for p in sc_outcome.passes],
+                            judge_result=sc_judge,
+                        )
+                    candidate.chapter_result.second_chance_used = sum(
+                        1 for s in sc_records if s in writable_set
+                    )
+                elif sc_records:
+                    # Tentative de seconde chance écartée : la ligne est conservée
+                    # (jamais publiée, `superseded`) et son re-QA lui est rattaché —
+                    # provenance complète pour l'ablation (invariant 9).
+                    sc_row_id = 0
+                    for seg_id in sorted(sc_records):
+                        if seg_id not in writable_set:
+                            continue  # garde : segment édité, aucune écriture
+                        rec = sc_records[seg_id]
+                        row = await _persist_translation(
+                            sc_session,
+                            segment_id=seg_id,
+                            attempt=rec.attempt,
+                            texte=rec.texte,
+                            context_hash=candidate.context.context_hash,
+                            idempotency_key=rec.idempotency_key,
+                            model=rec.model,
+                            prompt_version=prompt_version,
+                            bible_version=bible.version,
+                            status="superseded",
+                        )
+                        if sc_row_id == 0:
+                            sc_row_id = row.id
+                    if sc_row_id:
+                        await _persist_qa(
+                            sc_session, translation_id=sc_row_id, kind="deterministic",
+                            checks=sc_checks, score=None, verdict=sc_decision.value,
+                            judge_model=None,
+                        )
+                        await _persist_qa(
+                            sc_session, translation_id=sc_row_id, kind="judge",
+                            checks=None, score=sc_score, verdict=sc_decision.value,
+                            judge_model=judge_model,
+                            judge_passes=[p.to_dict() for p in sc_outcome.passes],
+                            judge_result=sc_judge,
+                        )
+                # Recomptage par segment de l'état final réellement laissé en
+                # base : verdict publié pour les lignes écrites par la phase,
+                # statut courant inchangé pour les segments gardés par la garde
+                # (jamais contre une édition humaine).
+                final_rows = (
+                    (
+                        await sc_session.execute(
+                            select(Translation).where(
+                                Translation.segment_id.in_(candidate.window.segment_ids),
+                                Translation.status.in_(FINAL_STATUSES),
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                latest_final: dict[str, tuple[int, int, str]] = {}
+                for row in final_rows:
+                    key = (row.attempt, row.id)
+                    if row.segment_id not in latest_final or key > latest_final[row.segment_id][:2]:
+                        latest_final[row.segment_id] = (row.attempt, row.id, row.status)
+                chapter_result = candidate.chapter_result
+                chapter_result.accepted = 0
+                chapter_result.flagged = 0
+                for seg_id in candidate.window.segment_ids:
+                    state = latest_final.get(seg_id, (0, 0, "flagged"))[2]
+                    if state == "accepted":
+                        chapter_result.accepted += 1
+                    else:
+                        chapter_result.flagged += 1
+                await sync_chapter_status(sc_session, work.id, candidate.chapter_index)
+                await sc_session.commit()
+
+        if progress is not None:
+            await progress(
+                {
+                    "phase": "qa",
+                    "current": i,
+                    "total": total,
+                    "message": f"seconde chance · chapitre {candidate.chapter_index}",
+                }
+            )
 
 
 async def run_translation(
@@ -1004,12 +1396,17 @@ async def run_translation(
     `progress` (W6) : `{phase, current, total, message}` après chaque chapitre —
     phases émises : `traduction` (un palier par chapitre traduit), puis
     `couture` (stabilisation M4, un palier par chapitre vérifié, œuvres
-    multi-arcs uniquement). Progression fine intra-chapitre : `traduction`
+    multi-arcs uniquement), puis `qa` (seconde chance différée, un palier par
+    candidat traité). Progression fine intra-chapitre : `traduction`
     (scène, passe, finalisation) et `qa` (juge, réparation, verdict) — le
     message porte le chapitre et la sous-étape, l'échelle reste les chapitres.
 
     Arcs en parallèle (invariant 8) ; avec plusieurs arcs, une **stabilisation
-    M4** séquentielle clôt le run sur un point fixe (voir ci-dessous).
+    M4** séquentielle clôt le run sur un point fixe (voir ci-dessous). La
+    **seconde chance** est groupée en fin de run : un seul lot continu du modèle
+    dédié (pas de ping-pong traducteur ↔ seconde chance), une tentative par
+    fenêtre, contexte figé au moment de la traduction (le traducteur voit l'état
+    pré-seconde-chance du chapitre précédent — dérive assumée).
     """
     bible = await persist.load_bible(session, work.id)
     if bible is None:
@@ -1040,6 +1437,9 @@ async def run_translation(
     result = TranslationResult(work_id=work.id)
     by_index: dict[int, ChapterResult] = {}
     done = 0
+    # Candidats de seconde chance collectés par les chapitres, traités en fin de
+    # run par `_run_second_chance_phase` (lot continu du modèle dédié).
+    sc_queue: list[_SecondChanceCandidate] = []
 
     def _chapter_sub(
         chapter: Chapter, *, counter: int | None = None, prefix: str = ""
@@ -1072,6 +1472,7 @@ async def run_translation(
                     scene_prompt=scene_prompt, translate_prompt=translate_prompt,
                     judge_prompt=judge_prompt, repair_prompt=repair_prompt,
                     second_chance_cfg=second_chance_cfg,
+                    sc_queue=sc_queue,
                     session_factory=session_factory,
                     sub=_chapter_sub(chapter),
                 )
@@ -1121,6 +1522,7 @@ async def run_translation(
                     scene_prompt=scene_prompt, translate_prompt=translate_prompt,
                     judge_prompt=judge_prompt, repair_prompt=repair_prompt,
                     second_chance_cfg=second_chance_cfg,
+                    sc_queue=sc_queue,
                     session_factory=session_factory,
                     sub=_chapter_sub(chapter, counter=stab_done - 1, prefix="couture · "),
                 )
@@ -1144,6 +1546,27 @@ async def run_translation(
                         "message": f"chapitre {chapter.index}",
                     }
                 )
+
+    # Seconde chance différée : un seul lot continu du modèle dédié, en fin de
+    # run (invariant 8 : après la traduction, avant l'audit de cohérence par
+    # arc). Les candidats portent leur propre `ChapterResult` : un candidat
+    # périmé par la couture ne mute jamais le résultat remplacé, et le garde
+    # anti-écrasement le saute (ses `published_row_ids` ne correspondent plus).
+    await _run_second_chance_phase(
+        sc_queue,
+        session_factory=session_factory,
+        work=work,
+        bible=bible,
+        alias_index=alias_index,
+        gateway=gateway,
+        settings=settings,
+        judge_model=judge_model,
+        judge_prompt=judge_prompt,
+        repair_prompt=repair_prompt,
+        prompt_version=prompt_version,
+        checkpoint=checkpoint,
+        progress=progress,
+    )
 
     result.chapters.extend(by_index[index] for index in sorted(by_index))
     return result
@@ -1339,10 +1762,15 @@ async def translate_chapter(
     et chaque appel LLM est dédupliqué par clé d'idempotence (invariant 6).
     Charge l'œuvre et la bible par appel (activité sans état) ; commit « au fil
     de l'eau » aux frontières d'étape (termes de segment, scène, traduction,
-    réparation) — aucune transaction d'écriture ne reste ouverte pendant un
-    appel LLM ni un fan-out parallèle (verrous SQLite) — la finalisation reste
-    à la main du scope de session de l'appelant. `session_factory` (optionnel)
-    ouvre les sessions parallèles des passes du juge.
+    réparation, finalisation) — aucune transaction d'écriture ne reste ouverte
+    pendant un appel LLM ni un fan-out parallèle (verrous SQLite).
+    `session_factory` (optionnel) ouvre les sessions parallèles des passes du
+    juge. La seconde
+    chance est différée puis traitée juste après le chapitre (≤ 1 candidat) :
+    équivalent temporel de l'ancien comportement en ligne pour un appel
+    mono-chapitre — la finalisation est **engagée** avant la phase différée,
+    dont les sessions ne voient pas les écritures non committées (garde
+    anti-écrasement comprise).
     """
     work = await persist.load_work(session, work_id)
     if work is None:
@@ -1364,15 +1792,39 @@ async def translate_chapter(
         work.source_language,
         work.target_language,
     )
-    return await _translate_chapter(
+    judge_model = models.get("judge").spec
+    sc_queue: list[_SecondChanceCandidate] = []
+    result = await _translate_chapter(
         session, work, bible, alias_index, chapter,
         gateway=gateway, settings=settings, prompt_version=prompt_version,
         analyst_model=models.get("analyst").spec,
         analyst_model_plain=without_thinking(models.get("analyst")).spec,
         translator_cfg=models.get("translator"),
-        judge_model=models.get("judge").spec,
+        judge_model=judge_model,
         scene_prompt=scene_prompt, translate_prompt=translate_prompt,
         judge_prompt=judge_prompt, repair_prompt=repair_prompt,
         second_chance_cfg=_second_chance_cfg(models, settings),
+        sc_queue=sc_queue,
         session_factory=session_factory,
     )
+    # Frontière d'étape : la finalisation doit être engagée avant la phase
+    # différée — ses sessions ne voient pas les écritures non committées de la
+    # session appelante (la garde anti-écrasement lirait un état périmé et
+    # abandonnerait tout), et un verrou SQLite ouvert pendant ses appels LLM
+    # est un deadlock (cf. la discipline de commit plus haut).
+    await session.commit()
+    await _run_second_chance_phase(
+        sc_queue,
+        session_factory=session_factory,
+        session=session,
+        work=work,
+        bible=bible,
+        alias_index=alias_index,
+        gateway=gateway,
+        settings=settings,
+        judge_model=judge_model,
+        judge_prompt=judge_prompt,
+        repair_prompt=repair_prompt,
+        prompt_version=prompt_version,
+    )
+    return result

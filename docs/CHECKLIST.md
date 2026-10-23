@@ -179,7 +179,7 @@ présents (vérifiés le 22/10). Compteur de non-régression faisant foi :
       d'extraction (`v5`), vue « série » groupée, table `universes`, export glossaire
       marquant l'hérité
 
-## 8. Modèles, coûts, schémas de sortie — terminé + gates (20–22/10)
+## 8. Modèles, coûts, schémas de sortie — terminé + gates (20–23/10)
 
 - [x] Regroupement par modèle (`rapport.md` §6) : écrivain Nemotron UD-Q4_K_XL unique,
       juge **`lfm2.5-8b-a1b`** dédié sans raisonnement (famille ≠ écrivain),
@@ -208,6 +208,18 @@ présents (vérifiés le 22/10). Compteur de non-régression faisant foi :
       `tests/unit/test_routing.py`,
       `tests/integration/test_translation_pipeline.py` (rescue `attempt=2`, statu
       quo + bornage, gate off)
+- [x] **Seconde chance différée et groupée** (`rapport.md` §6) : les candidats (gate
+      ouvert + fenêtre flaggée) sont collectés par `_translate_chapter` puis traités
+      en un **lot contigu** en fin de run (`_run_second_chance_phase`, après les
+      fenêtres et la couture, avant l'audit ; wrapper mono-chapitre `translate_chapter`
+      inchangé en pratique) — pas d'alternance traducteur ↔ modèle de seconde chance ;
+      **garde anti-écrasement** (la ligne publiée par la passe de traduction doit être
+      la ligne courante, encore `flagged`, sans brouillon humain — une édition ou
+      proposition humaine gagne toujours) ; sémantique et clés inchangées (une
+      tentative par fenêtre par run, `routing.is_better`, `second_chance_key`/
+      `second_chance_row_key`, compteurs d'ablation) ; continuité N-1 du traducteur =
+      état **pré-SC** du chapitre précédent (assumé) — 23/10 · preuve :
+      `tests/integration/test_translation_pipeline.py`
 - [ ] Gates : VRAM/résidence des deux poids + KV caches ; template Nemotron
       (`metadata.enable_thinking`, `effort_ladder`) ; calibration du juge ; métrique de
       bascules ; mesures de validation chiffrées (`rapport.md` §4 et §7)

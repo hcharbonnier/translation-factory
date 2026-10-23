@@ -453,14 +453,21 @@ async def _prepass_frozen_after(
     return False
 
 
-async def _translation_pending(session: AsyncSession, work_id: str) -> bool:
+async def _translation_pending(
+    session: AsyncSession, work_id: str, *, second_chance_model: str | None = None
+) -> bool:
     """Reste-t-il du travail de traduction ? (même sélection que `run_translation`).
 
     Oui s'il existe un chapitre `ingested`/`stale` ou un segment sans traduction
     finale (`accepted`/`flagged`) — sinon l'étape tournerait pour rien : ses
     clés d'idempotence sauteraient tout.
+
+    `second_chance_model` (gate de seconde chance ouvert) : une fenêtre finalisée
+    `flagged` sans aucune ligne du modèle dédié reste **due** (la phase différée
+    d'un run interrompu n'a pas eu lieu) — sans ce signal, l'étape serait sautée
+    et la tentative perdue (invariant 9 : une tentative par fenêtre, jamais deux).
     """
-    from sqlalchemy import and_, func, select
+    from sqlalchemy import and_, exists, func, not_, select
 
     from factory.db.orm import Chapter, Segment, Translation
 
@@ -487,7 +494,43 @@ async def _translation_pending(session: AsyncSession, work_id: str) -> bool:
             .where(Chapter.work_id == work_id, Translation.id.is_(None))
         )
     ).scalar_one()
-    return int(missing) > 0
+    if int(missing) > 0:
+        return True
+    if second_chance_model:
+        # Chapitre dont toutes les lignes courantes sont `flagged`, sans ligne du
+        # modèle de seconde chance : la fenêtre reste due. Une édition ou un
+        # brouillon humain (ligne ouverte non flaggée) la retire de la file.
+        has_flagged = (
+            select(Translation.id)
+            .join(Segment, Segment.id == Translation.segment_id)
+            .where(Segment.chapter_id == Chapter.id, Translation.status == "flagged")
+        )
+        has_other_open = (
+            select(Translation.id)
+            .join(Segment, Segment.id == Translation.segment_id)
+            .where(
+                Segment.chapter_id == Chapter.id,
+                Translation.status.in_(persist.OPEN_STATUSES),
+                Translation.status != "flagged",
+            )
+        )
+        has_sc = (
+            select(Translation.id)
+            .join(Segment, Segment.id == Translation.segment_id)
+            .where(Segment.chapter_id == Chapter.id, Translation.model == second_chance_model)
+        )
+        pending_sc = (
+            await session.execute(
+                select(func.count(Chapter.id)).where(
+                    Chapter.work_id == work_id,
+                    exists(has_flagged),
+                    not_(exists(has_other_open)),
+                    not_(exists(has_sc)),
+                )
+            )
+        ).scalar_one()
+        return int(pending_sc) > 0
+    return False
 
 
 async def run_audit_stage(ctx: StageContext) -> dict[str, Any]:
@@ -692,8 +735,15 @@ async def run_pipeline_stage(ctx: StageContext) -> dict[str, Any]:
         if stage == "translate":
             if translate_options.get("force") or translate_options.get("only_chapters"):
                 return None
+            from factory.translation import pipeline as translation_pipeline
+
+            sc_cfg = translation_pipeline._second_chance_cfg(
+                load_models(ctx.settings.models_file), ctx.settings
+            )
             async with ctx.session_factory() as session:
-                pending = await _translation_pending(session, ctx.work_id)
+                pending = await _translation_pending(
+                    session, ctx.work_id, second_chance_model=sc_cfg.spec if sc_cfg else None
+                )
             return None if pending else "toutes les traductions sont à jour"
         if stage in ("audit", "export"):
             key = _export_params_key(options.get("export", {})) if stage == "export" else ""

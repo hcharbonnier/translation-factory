@@ -212,8 +212,9 @@ Comportement voulu (invariant 6) mais à annoncer avant le pilote 100 chapitres.
 quand le routage QA d'une fenêtre aboutirait à `flagged` (confiance < seuil, > 3
 défauts mineurs, ou `MAX_REPAIR_ATTEMPTS` épuisé), une — et une seule — tentative de
 re-traduction **guidée** (issues du juge + checks, mécanique ciblée de
-`translation/repair.py`, jamais une réécriture libre) est offerte avec un modèle
-dédié plus fort — **`unsloth/qwen3.8-27b`** (famille `qwen` ≠ `nvidia` écrivain ≠
+`translation/repair.py`, jamais une réécriture libre) est offerte (exécution
+**différée** et groupée en fin de run, voir ci-dessous) avec un modèle dédié
+plus fort — **`unsloth/qwen3.8-27b`** (famille `qwen` ≠ `nvidia` écrivain ≠
 `lfm` juge ; candidats tiers documentés : `index-translate-35b-a3b-preview`) — puis
 **re-QA complet** (deux étages, passes renforcées si la fenêtre est « hard », même
 règle que le flux normal). On garde le **meilleur** candidat, jamais contre le verdict
@@ -223,6 +224,17 @@ n'améliore rien, le candidat initial est conservé et le flag est publié comme
 le flag reste une donnée de comparaison (invariant 5) et l'écran de relecture humaine
 reste la sécurité (flux en deux temps inchangé).
 
+- **Exécution différée et groupée** (23/10) : les fenêtres éligibles (gate ouvert +
+  fenêtre flaggée) sont collectées pendant la traduction puis traitées en fin de run
+  (`_run_second_chance_phase`, après les fenêtres et la couture, avant l'audit de
+  cohérence) — un seul **lot contigu** du modèle dédié, qui n'est plus intercalé
+  fenêtre par fenêtre avec le traducteur (évite les alternances de modèles, hot-swap).
+  Une **garde anti-écrasement** s'applique avant toute écriture de la phase : un
+  segment n'est traité que si la ligne finale publiée par la passe de traduction est
+  toujours la ligne courante, encore `flagged`, sans brouillon humain en attente —
+  une édition ou proposition humaine gagne toujours. Comportement assumé : le
+  traducteur voit désormais l'état **pré-seconde chance** du chapitre précédent en
+  continuité N-1 (avant, la tentative de N-1 était déjà appliquée).
 - **Gate, jamais un défaut** : le rôle configuré **et** `FACTORY_SECOND_CHANCE=1`
   (`settings.second_chance`, off par défaut) — objectif : ablation A/B mesurable
   avant toute activation par défaut.

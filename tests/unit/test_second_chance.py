@@ -70,7 +70,8 @@ def _issue() -> list[QaIssue]:
 # ---------------------------------------------------------------------------
 
 
-def test_second_chance_setting_off_by_default() -> None:
+def test_second_chance_setting_off_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("FACTORY_SECOND_CHANCE", raising=False)
     assert Settings(_env_file=None).second_chance is False
 
 
