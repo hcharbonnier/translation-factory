@@ -12,12 +12,18 @@ Idempotent : clé sur le `context_hash` + segments fautifs + défauts + tentativ
 description libre du juge (texte LLM, non déterministe d'une passe à l'autre) ;
 la clé de ligne de persistance dérive du **même matériel pré-réparation** que la
 clé d'appel, plus l'ID du segment (invariant 1 et invariant 6).
+
+La même mécanique sert la tentative de **seconde chance** des segments flaggés
+(`repair_window(role=SECOND_CHANCE_ROLE, key_namespace="second_chance")`) :
+même ciblage par les issues, mais modèle dédié (`models.yaml`
+`second_chance_translator`) et clés `second_chance_key` / `second_chance_row_key`.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -72,6 +78,35 @@ def _issues_digest(failed_ids: list[str], issues: list[QaIssue], failures: list[
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def _attempt_key(
+    namespace: str,
+    context: AssembledContext,
+    failed_ids: list[str],
+    issues: list[QaIssue],
+    failures: list[DeterministicCheck],
+    attempt: int,
+    translator_model: str,
+    segment_id: str | None = None,
+) -> str:
+    """Clé d'idempotence d'une tentative guidée (réparation **ou** seconde chance).
+
+    `namespace` sépare les deux mécanismes (`"repair"` / `"second_chance"`) :
+    le même matériel de défauts traité par le traducteur puis par le modèle de
+    seconde chance produit deux clés distinctes (et deux lignes `translations`).
+    Avec `segment_id`, la clé devient une clé de ligne (par segment).
+    """
+    parts = [
+        namespace,
+        context.context_hash,
+        _issues_digest(failed_ids, issues, failures),
+        str(attempt),
+        translator_model,
+    ]
+    if segment_id is not None:
+        parts.append(segment_id)
+    return idempotency_key(*parts)
+
+
 def repair_key(
     context: AssembledContext,
     failed_ids: list[str],
@@ -86,13 +121,7 @@ def repair_key(
     la ronde : la clé de ligne (`repair_row_key`) en dérive, plus l'ID du
     segment — jamais le QA post-réparation.
     """
-    return idempotency_key(
-        "repair",
-        context.context_hash,
-        _issues_digest(failed_ids, issues, failures),
-        str(attempt),
-        translator_model,
-    )
+    return _attempt_key("repair", context, failed_ids, issues, failures, attempt, translator_model)
 
 
 def repair_row_key(
@@ -110,14 +139,75 @@ def repair_row_key(
     l'appel partagent les mêmes entrées pré-réparation, un rejeu divergent
     persiste donc le texte issu de l'appel mis en cache.
     """
-    return idempotency_key(
-        "repair",
-        context.context_hash,
-        _issues_digest(failed_ids, issues, failures),
-        str(attempt),
-        translator_model,
-        segment_id,
+    return _attempt_key(
+        "repair", context, failed_ids, issues, failures, attempt, translator_model, segment_id
     )
+
+
+def second_chance_key(
+    context: AssembledContext,
+    failed_ids: list[str],
+    issues: list[QaIssue],
+    failures: list[DeterministicCheck],
+    attempt: int,
+    translator_model: str,
+) -> str:
+    """Clé d'idempotence de la tentative de seconde chance (appel LLM, par fenêtre).
+
+    Comme `repair_key`, mais dans le namespace `second_chance` : le spec du rôle
+    dédié (`second_chance_translator`) et l'index de tentative entrent dans la
+    clé (invariant 6) — un même matériel de défauts re-traduit par le modèle de
+    seconde chance est un **autre** appel, jamais un rejeu de la réparation.
+    """
+    return _attempt_key(
+        "second_chance", context, failed_ids, issues, failures, attempt, translator_model
+    )
+
+
+def second_chance_row_key(
+    context: AssembledContext,
+    failed_ids: list[str],
+    issues: list[QaIssue],
+    failures: list[DeterministicCheck],
+    attempt: int,
+    translator_model: str,
+    segment_id: str,
+) -> str:
+    """Clé d'idempotence d'une ligne de seconde chance (par segment, UNIQUE en base).
+
+    Matériel de la clé d'appel (`second_chance_key`) + `segment_id` : la ligne
+    porte le spec qui l'a réellement produite (invariant 9) et l'index de
+    tentative (`attempt = max + 1`, `persist.next_attempt`).
+    """
+    return _attempt_key(
+        "second_chance", context, failed_ids, issues, failures, attempt, translator_model, segment_id
+    )
+
+
+#: Construction des clés d'appel par namespace : `repair_window` passe par l'API
+#: publique (`repair_key` / `second_chance_key`), jamais `_attempt_key`
+#: directement — le contrat de clés épinglé par les tests est celui exécuté en
+#: production. Un namespace inconnu est une erreur (jamais un repli silencieux).
+_ATTEMPT_KEY_BUILDERS: dict[str, Callable[..., str]] = {
+    "repair": repair_key,
+    "second_chance": second_chance_key,
+}
+
+
+def attempt_key_for(
+    key_namespace: str,
+    context: AssembledContext,
+    failed_ids: list[str],
+    issues: list[QaIssue],
+    failures: list[DeterministicCheck],
+    attempt: int,
+    translator_model: str,
+) -> str:
+    """Clé d'appel d'une tentative guidée, déléguée au constructeur public du namespace."""
+    builder = _ATTEMPT_KEY_BUILDERS.get(key_namespace)
+    if builder is None:
+        raise ValueError(f"namespace de clé inconnu : {key_namespace!r}")
+    return builder(context, failed_ids, issues, failures, attempt, translator_model)
 
 
 def build_repair_messages(
@@ -185,17 +275,27 @@ async def repair_window(
     reasoning_effort: str | None = None,
     target_language: str = "fr",
     bible_version: int | None = None,
+    role: str = "translator",
+    key_namespace: str = "repair",
 ) -> dict[str, str]:
     """Répare les segments fautifs ; retourne {segment_id: texte corrigé}.
 
-    `attempt` : numéro de la ronde de réparation (1..`MAX_REPAIR_ATTEMPTS`).
-    `reasoning_effort` porte l'escalade d'effort (C2.2) : fenêtre difficile
-    et/ou `scene.risk_segments` — déjà reflétée par `translator_model` (spec
-    effectif) dans `repair_key`.
+    Tentative **guidée**, jamais une réécriture libre : les issues du juge et
+    les checks déterministes ciblent les segments à retraduire. `attempt` : le
+    numéro de tentative (rondes de réparation 1..`MAX_REPAIR_ATTEMPTS`, ou
+    l'index `max + 1` de la seconde chance). `reasoning_effort` porte l'escalade
+    d'effort (C2.2) : fenêtre difficile et/ou `scene.risk_segments` — déjà
+    reflétée par `translator_model` (spec effectif) dans la clé.
+
+    `role` / `key_namespace` réutilisent la même mécanique pour la seconde
+    chance (`role=SECOND_CHANCE_ROLE`, `key_namespace="second_chance"`) : le
+    rôle est journalisé tel quel dans `llm_calls` (invariant 9) et la clé
+    d'idempotence reste dans son namespace (`second_chance_key`), avec le spec
+    du rôle dédié et l'index de tentative (invariant 6).
     """
     output, _call = await gateway.complete(
         session=session,
-        role="translator",
+        role=role,
         messages=build_repair_messages(
             context,
             window,
@@ -207,7 +307,9 @@ async def repair_window(
             target_language=target_language,
         ),
         schema=TranslationOutput,
-        idempotency_key=repair_key(context, failed_ids, issues, failures, attempt, translator_model),
+        idempotency_key=attempt_key_for(
+            key_namespace, context, failed_ids, issues, failures, attempt, translator_model
+        ),
         prompt_version=prompt_version,
         temperature=0.2,
         reasoning_effort=reasoning_effort,

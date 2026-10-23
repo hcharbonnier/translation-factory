@@ -63,6 +63,14 @@ class Settings(BaseSettings):
     batch_enabled: bool = Field(default=False, validation_alias="FACTORY_BATCH")
     arc_concurrency: int = 2
 
+    # Seconde chance sur les segments flaggés (décision de conception,
+    # `docs/rapport.md` §6) : gate A/B, **off par défaut**. Le mécanisme ne
+    # s'active que si ce réglage est posé (`FACTORY_SECOND_CHANCE=1`) **et** que
+    # le rôle `second_chance_translator` est configuré dans `models.yaml` —
+    # objectif : ablation mesurable (taux de flaggés résolus sans humain, coût
+    # par segment accepté) avant toute activation par défaut.
+    second_chance: bool = False
+
     # Juge multi-pass (C2.1) : passes indépendantes agrégées (majorité des
     # issues, score médian). Source unique des décomptes : les constantes de
     # `qa.judge` (`JUDGE_PASSES_DEFAULT` / `JUDGE_PASSES_REINFORCED`), importées

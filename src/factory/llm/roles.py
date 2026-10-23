@@ -39,6 +39,14 @@ from typing import Any
 
 import yaml
 
+#: Rôle de la « seconde chance » : re-traduction guidée des segments flaggés avec
+#: un modèle dédié, plus fort, avant publication (décision de conception,
+#: `docs/rapport.md` §6). Court, sans collision avec `reviewer` (relecture de la
+#: nomenclature de pré-passe). Son `spec` entre dans les clés d'idempotence
+#: `second_chance_key` (`translation/repair.py`) et il est journalisé tel quel
+#: dans `llm_calls.role`.
+SECOND_CHANCE_ROLE = "second_chance_translator"
+
 REASONING_EFFORTS: tuple[str, ...] = ("low", "mid", "high", "xhigh")
 
 #: Transports de sortie structurée (invariant 4 : « sortie structurée en JSON schema »).
@@ -238,6 +246,39 @@ def _same_family(first: str, second: str) -> bool:
     return len(short) >= _MIN_FAMILY_LEN and short in long
 
 
+#: Préfixes de marque retirés avant comparaison : le même modèle peut être
+#: orthographié différemment selon les backends (`NVIDIA-Nemotron-…`,
+#: `nemotron-…`, `nvidia/nemotron-…`) — `_model_family` n'en extrait que le
+#: premier jeton alphabétique (`nvidia` vs `nemotron`) et la comparaison brute
+#: des noms ne voit pas l'égalité, ce qui laissait passer en force les
+#: contraintes bloquantes de la seconde chance.
+_VENDOR_PREFIXES: tuple[str, ...] = ("nvidia-",)
+
+
+def _normalized_model_name(model: str) -> str:
+    """Nom de modèle normalisé : préfixe fournisseur retiré, puis préfixes de
+    marque connus retirés, en minuscules (`NVIDIA-Nemotron-3.5-…` et
+    `nemotron-3.5-…` partagent la même racine)."""
+    name = model.rsplit("/", 1)[-1].lower()
+    for prefix in _VENDOR_PREFIXES:
+        if name.startswith(prefix):
+            name = name[len(prefix) :]
+            break
+    return name
+
+
+def _same_model_name(first: str, second: str) -> bool:
+    """Deux écritures désignent-elles le même modèle ? (égalité stricte ou racine normalisée)"""
+    return first == second or _normalized_model_name(first) == _normalized_model_name(second)
+
+
+def _second_chance_family(model: str) -> str:
+    """Famille d'un modèle pour les contraintes de seconde chance : la
+    normalisation retire les préfixes de marque avant d'extraire la famille
+    (`NVIDIA-Nemotron-…` → famille `nemotron`, comme `nemotron-…`)."""
+    return _model_family(_normalized_model_name(model))
+
+
 @dataclass(frozen=True)
 class FamilyConflict:
     """Conflit de famille détecté par le garde-fou (invariant 5)."""
@@ -291,10 +332,84 @@ def family_conflicts(models: ModelsConfig) -> list[FamilyConflict]:
                 kind="reviewer-analyst",
                 message=(
                     f"relecteur ({reviewer.model}) et analyste ({analyst.model}) partagent la "
-                    "même famille de modèles — la relecture de la nomenclature relit les "
+                    "même famille de modèles : la relecture de la nomenclature relit les "
                     "décisions produites par le même modèle (auto-relecture de la bible) ; "
                     "choix documenté dans docs/rapport.md §6, garde-fou "
                     "signalé pour que la limite reste visible"
+                ),
+            )
+        )
+    conflicts.extend(_second_chance_conflicts(models))
+    return conflicts
+
+
+def _second_chance_conflicts(models: ModelsConfig) -> list[FamilyConflict]:
+    """Vérifications du rôle de seconde chance (`SECOND_CHANCE_ROLE`).
+
+    Contraintes de conception (seconde chance sur les segments flaggés) :
+    `model` ≠ modèle du traducteur, `model` ≠ repli de disponibilité du
+    traducteur (le fallback n'est jamais un vote de qualité), et famille du
+    modèle ≠ famille du juge **et** ≠ famille du traducteur (invariant 5 — biais
+    d'auto-préférence ; une seconde chance de la famille de l'écrivain ne
+    « seconde » rien).
+
+    Même régime que les autres garde-fous de cette fonction : **rapporté** (les
+    modèles effectifs — après la surcharge dev/test du fichier `.env` — peuvent
+    diverger de la config versionnée sans être bloqués). Sur la config
+    versionnée, ces mêmes contraintes sont **bloquantes** au chargement
+    (`load_models` → `RoleConfigError`) : le rôle est nouveau, aucune
+    compatibilité n'est cassée.
+    """
+    second = models.roles.get(SECOND_CHANCE_ROLE)
+    if second is None:
+        return []
+    conflicts: list[FamilyConflict] = []
+    translator = models.roles.get("translator")
+    if translator is not None:
+        if _same_model_name(second.model, translator.model):
+            conflicts.append(
+                FamilyConflict(
+                    kind="second-change-translator",
+                    message=(
+                        f"seconde chance ({second.model}) = modèle du traducteur : ce n'est pas "
+                        "une seconde chance mais un rejeu de la même traduction"
+                    ),
+                )
+            )
+        if translator.fallback is not None and _same_model_name(second.model, translator.fallback):
+            conflicts.append(
+                FamilyConflict(
+                    kind="second-change-fallback",
+                    message=(
+                        f"seconde chance ({second.model}) = repli de disponibilité du traducteur : "
+                        "le fallback n'est jamais un vote de qualité, ne pas l'utiliser "
+                        "comme seconde chance"
+                    ),
+                )
+            )
+        if _same_family(_second_chance_family(second.model), _second_chance_family(translator.model)):
+            conflicts.append(
+                FamilyConflict(
+                    kind="second-change-translator-family",
+                    message=(
+                        f"seconde chance ({second.model}) et traducteur ({translator.model}) "
+                        "partagent la même famille de modèles : la seconde chance ne « seconde » "
+                        "rien — viser une famille tiers (ex. index-translate-35b-a3b-preview, "
+                        "unsloth/qwen3.8-27b)"
+                    ),
+                )
+            )
+    judge = models.roles.get("judge")
+    if judge is not None and _same_family(
+        _second_chance_family(second.model), _second_chance_family(judge.model)
+    ):
+        conflicts.append(
+            FamilyConflict(
+                kind="second-change-judge",
+                message=(
+                    f"seconde chance ({second.model}) et juge ({judge.model}) partagent la même "
+                    "famille de modèles : le juge évalue la sortie de la seconde chance (biais "
+                    "d'auto-préférence, invariant 5)"
                 ),
             )
         )
@@ -325,8 +440,59 @@ def load_models(path: str | Path) -> ModelsConfig:
         if not isinstance(raw, dict) or "model" not in raw:
             raise RoleConfigError(f"rôle `{name}` : `model` manquant")
         roles[str(name)] = _load_role(str(name), raw)
+    _validate_second_chance(roles)
     prices = _load_prices(data.get("pricing"))
     return ModelsConfig(version=int(data.get("version", 1)), roles=roles, prices=prices)
+
+
+def _validate_second_chance(roles: dict[str, RoleConfig]) -> None:
+    """Contraintes du rôle de seconde chance : bloquantes au chargement (config versionnée).
+
+    Rôle absent → aucune vérification (le mécanisme de seconde chance est un
+    gate, jamais un défaut). Rôle présent → chaque violation est une erreur de
+    configuration `RoleConfigError` :
+
+    - `model` ≠ modèle du traducteur : la seconde chance doit être un AUTRE
+      modèle, pas un rejeu de la même traduction ;
+    - `model` ≠ repli de disponibilité du traducteur : le fallback n'est jamais
+      un vote de qualité — ne jamais l'utiliser comme seconde chance ;
+    - famille(`model`) ≠ famille(juge) **et** ≠ famille(traducteur) — via
+      `_same_family`/`_model_family` (invariant 5 : biais d'auto-préférence du
+      juge ; une seconde chance de la famille de l'écrivain ne « seconde » rien).
+
+    Le rôle étant nouveau, bloquer ici ne casse aucune compatibilité ; les mêmes
+    contrôles restent **rapportés** par `family_conflicts` pour les configs en
+    mémoire (dev/test, surcharge du fichier `.env`). Candidats de famille tiers :
+    `index-translate-35b-a3b-preview`, `unsloth/qwen3.8-27b`.
+    """
+    second = roles.get(SECOND_CHANCE_ROLE)
+    if second is None:
+        return
+    translator = roles.get("translator")
+    if translator is not None:
+        if _same_model_name(second.model, translator.model):
+            raise RoleConfigError(
+                f"rôle `{SECOND_CHANCE_ROLE}` : `model` = modèle du traducteur "
+                f"({second.model}) — la seconde chance doit être un autre modèle"
+            )
+        if translator.fallback is not None and _same_model_name(second.model, translator.fallback):
+            raise RoleConfigError(
+                f"rôle `{SECOND_CHANCE_ROLE}` : `model` = repli de disponibilité du traducteur "
+                f"({second.model}) — le fallback n'est jamais un vote de qualité"
+            )
+        if _same_family(_second_chance_family(second.model), _second_chance_family(translator.model)):
+            raise RoleConfigError(
+                f"rôle `{SECOND_CHANCE_ROLE}` : famille de `model` ({second.model}) = famille du "
+                f"traducteur ({translator.model}) — viser une famille tiers"
+            )
+    judge = roles.get("judge")
+    if judge is not None and _same_family(
+        _second_chance_family(second.model), _second_chance_family(judge.model)
+    ):
+        raise RoleConfigError(
+            f"rôle `{SECOND_CHANCE_ROLE}` : famille de `model` ({second.model}) = famille du juge "
+            f"({judge.model}) — biais d'auto-préférence (invariant 5)"
+        )
 
 
 def _load_prices(raw: Any) -> dict[str, ModelPrice]:

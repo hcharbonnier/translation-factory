@@ -28,6 +28,11 @@ def default_models() -> ModelsConfig:
         "chapter_rule_generator": RoleConfig(model="anthropic/claude-sonnet-4-5"),
         # Relecture de la nomenclature (pré-passe) : rôle distinct du `judge`.
         "reviewer": RoleConfig(model="anthropic/claude-opus-4-1", fallback="openai/gpt-5"),
+        # Seconde chance (segments flaggés) : modèle tiers, famille distincte du
+        # traducteur (`claude`) et du juge (`gpt`) — contraintes de `load_models`.
+        # Gate fermé par défaut (`Settings.second_chance`) : inerte en test sauf
+        # expérience explicite.
+        "second_chance_translator": RoleConfig(model="unsloth/qwen3.8-27b"),
     }
     prices = {cfg.model: _STUB_PRICE for cfg in roles.values()}
     prices.update({cfg.fallback: _STUB_PRICE for cfg in roles.values() if cfg.fallback})

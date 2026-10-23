@@ -98,7 +98,10 @@ pricing:
   index-translate-35b-a3b-preview: {input_per_mtok: 0.20, output_per_mtok: 0.60}
   lfm2.5-24b-a2b: {input_per_mtok: 0.15, output_per_mtok: 0.60}
 
-version: 6
+# version : révision du fichier (manifeste de run). 7 (22/10) = ajout du rôle
+# `second_chance_translator` — les autres `spec` sont inchangés : aucune clé
+# d'idempotence existante n'est invalidée (invariant 6).
+version: 7
 roles:
   # Extrait le corpus (pré-passe) : phase unique, avant la traduction — son poids
   # n'est jamais chargé en même temps que l'écrivain et le juge.
@@ -139,6 +142,32 @@ roles:
     reasoning_effort: mid
     effort_ladder: [low, mid, xhigh]    # échelle Nemotron : à calibrer sur le backend (gate)
     max_token: 32768                   # un chapitre = 88 segments ≈ 5 400 tokens de traduction
+    output_mode: auto
+  # Seconde chance sur les segments flaggés (décision de conception, `docs/rapport.md`
+  # §6) : tentative de re-traduction **guidée** (issues du juge + checks, mécanique
+  # ciblée de `translation/repair.py`) avec un modèle dédié plus fort, avant
+  # publication — pour réduire le nombre de segments renvoyés au relecteur humain.
+  # Gate : le mécanisme ne s'active que si ce rôle est configuré ET que le réglage
+  # `FACTORY_SECOND_CHANCE=1` est posé (ablation A/B mesurable avant toute
+  # activation par défaut).
+  # Contraintes validées au chargement (`factory/llm/roles.py`) :
+  #   - `model` ≠ `roles.translator.model` : la seconde chance doit être un AUTRE
+  #     modèle, pas un rejeu de la même traduction ;
+  #   - `model` ≠ `roles.translator.fallback` : le fallback est un repli de
+  #     **disponibilité**, jamais un vote de qualité — ne jamais l'utiliser comme
+  #     seconde chance ;
+  #   - famille(`model`) ≠ famille(`roles.judge.model`) ET ≠ famille(`roles.translator.model`)
+  #     (invariant 5 : le juge qui évalue la seconde chance ne doit pas partager
+  #     sa famille ; une seconde chance de la famille de l'écrivain ne « seconde »
+  #     rien).
+  # Candidats de famille tiers à documenter (≠ Nemotron écrivain ≠ lfm2.5 juge) :
+  # `index-translate-35b-a3b-preview`, `unsloth/qwen3.8-27b`.
+  second_chance_translator:
+    model: unsloth/qwen3.8-27b          # famille qwen ≠ nvidia (écrivain) ≠ lfm (juge)
+    thinking: true
+    reasoning_effort: mid
+    effort_ladder: [low, mid, xhigh]    # échelle Qwen3 : jamais « high » (refusé par certains chat templates)
+    max_token: 32768
     output_mode: auto
   # Juge QA de la traduction : petit modèle dédié à la traduction, famille
   # distincte de l'écrivain (invariant 5). Volume dominant du pipeline

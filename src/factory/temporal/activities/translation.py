@@ -19,8 +19,10 @@ from temporalio import activity
 from temporalio.common import RetryPolicy
 
 from factory.db.engine import session_scope
-from factory.db.orm import Chapter, Segment, Translation
+from factory.db.orm import Chapter, LlmCall, Segment, Translation
 from factory.llm.budget import Budget
+from factory.llm.gateway import role_usage
+from factory.llm.roles import SECOND_CHANCE_ROLE
 from factory.temporal.deps import get_deps
 from factory.translation.pipeline import ChapterResult, translate_chapter
 
@@ -70,6 +72,13 @@ class BookSummary:
     total_accepted: int
     total_flagged: int
     total_repairs: int
+    # Seconde chance (segments flaggés) : segments dont le texte publié vient de
+    # la tentative dédiée (`used` = publication courante), tentatives exécutées
+    # et coût du rôle `second_chance_translator` (cumul des appels des passes arc
+    # et couture, journalisés dans `llm_calls`, invariant 9).
+    second_chance_used: int = 0
+    second_chance_attempts: int = 0
+    second_chance_cost_usd: float = 0.0
 
 
 @activity.defn
@@ -105,10 +114,55 @@ async def summarize_activity(work_id: str) -> BookSummary:
             )
             .scalar_one()
         )
+        # Seconde chance : un seul périmètre pour les trois compteurs (ablation,
+        # `docs/rapport.md` §6) — les appels des passes arc (`translate-{work_id}`)
+        # **et** couture (`seam-{work_id}`), et les lignes finales produites par
+        # l'un des specs réellement journalisés sous le rôle dédié (jamais le
+        # spec courant seul, qui omettrait les publications d'une configuration
+        # antérieure). `used` = publication courante ; `attempts`/`cost` =
+        # cumul des appels du travail — `used > 0` implique `attempts > 0`.
+        second = deps.models.roles.get(SECOND_CHANCE_ROLE)
+        second_used = 0
+        second_attempts = 0
+        second_cost_usd = 0.0
+        if second is not None:
+            sc_run_ids = [f"translate-{work_id}", f"seam-{work_id}"]
+            sc_specs = set(
+                (
+                    await session.execute(
+                        select(func.distinct(LlmCall.model)).where(
+                            LlmCall.run_id.in_(sc_run_ids), LlmCall.role == SECOND_CHANCE_ROLE
+                        )
+                    )
+                ).scalars()
+            )
+            sc_specs.add(second.spec)
+            second_used = (
+                (
+                    await session.execute(
+                        select(func.count(func.distinct(Translation.segment_id)))
+                        .select_from(Translation)
+                        .join(Segment, Translation.segment_id == Segment.id)
+                        .join(Chapter, Segment.chapter_id == Chapter.id)
+                        .where(
+                            Chapter.work_id == work_id,
+                            Translation.status.in_(FINAL_STATUSES),
+                            Translation.model.in_(sc_specs),
+                        )
+                    )
+                )
+                .scalar_one()
+            )
+            second_attempts, second_cost_usd = await role_usage(
+                session, run_id=sc_run_ids, role=SECOND_CHANCE_ROLE
+            )
         return BookSummary(
             work_id=work_id,
             total_segments=total,
             total_accepted=accepted,
             total_flagged=total - accepted,
             total_repairs=repairs,
+            second_chance_used=second_used,
+            second_chance_attempts=second_attempts,
+            second_chance_cost_usd=second_cost_usd,
         )

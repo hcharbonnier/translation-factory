@@ -5,6 +5,7 @@ import pytest
 from factory.llm.roles import (
     DEFAULT_EFFORT_LADDER,
     REASONING_EFFORTS,
+    ModelsConfig,
     RoleConfig,
     RoleConfigError,
     escalate_effort,
@@ -555,3 +556,177 @@ def test_invariant5_conflict_comes_first(tmp_path) -> None:
     cfg = load_models(p)
     conflicts = family_conflicts(cfg)
     assert [c.kind for c in conflicts] == ["judge-translator", "reviewer-analyst"], conflicts
+
+
+# ---------------------------------------------------------------------------
+# Rôle de seconde chance (`second_chance_translator`) : contraintes validées au
+# chargement (config versionnée) — modèle ≠ traducteur, ≠ repli du traducteur,
+# famille ≠ juge et ≠ traducteur (invariant 5, décision de conception §6).
+# ---------------------------------------------------------------------------
+
+_SECOND_CHANGE_BASE = (
+    "roles:\n"
+    "  translator:\n"
+    "    model: NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL\n"
+    "  judge:\n"
+    "    model: lfm2.5-8b-a1b\n"
+)
+
+
+def test_second_chance_valid_third_family_loads(tmp_path) -> None:
+    """Famille tiers (qwen ≠ Nemotron écrivain ≠ lfm juge) : chargée sans erreur."""
+    p = tmp_path / "models.yaml"
+    p.write_text(
+        _SECOND_CHANGE_BASE + "  second_chance_translator:\n" "    model: unsloth/qwen3.8-27b\n",
+        encoding="utf-8",
+    )
+    cfg = load_models(p)
+    assert cfg.get("second_chance_translator").model == "unsloth/qwen3.8-27b"
+    assert family_conflicts(cfg) == []
+
+
+def test_second_chance_same_model_as_translator_rejected(tmp_path) -> None:
+    """`model` = modèle du traducteur → rejeté (ce serait un rejeu, pas une seconde chance)."""
+    p = tmp_path / "models.yaml"
+    p.write_text(
+        _SECOND_CHANGE_BASE
+        + "  second_chance_translator:\n"
+        "    model: NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(RoleConfigError, match="second_chance_translator"):
+        load_models(p)
+
+
+def test_second_chance_translator_fallback_rejected(tmp_path) -> None:
+    """`model` = repli de disponibilité du traducteur → rejeté (jamais un vote de qualité)."""
+    p = tmp_path / "models.yaml"
+    p.write_text(
+        "roles:\n"
+        "  translator:\n"
+        "    model: NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL\n"
+        "    fallback: unsloth/qwen3.8-27b\n"
+        "  judge:\n"
+        "    model: lfm2.5-8b-a1b\n"
+        "  second_chance_translator:\n"
+        "    model: unsloth/qwen3.8-27b\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(RoleConfigError, match="repli de disponibilité"):
+        load_models(p)
+
+
+def test_second_chance_judge_family_rejected(tmp_path) -> None:
+    """Famille(`model`) = famille du juge → rejeté (biais d'auto-préférence, invariant 5)."""
+    p = tmp_path / "models.yaml"
+    p.write_text(
+        "roles:\n"
+        "  translator:\n"
+        "    model: NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL\n"
+        "  judge:\n"
+        "    model: lfm2.5-8b-a1b\n"
+        "  second_chance_translator:\n"
+        "    model: lfm2.5-24b-a2b\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(RoleConfigError, match="famille du juge"):
+        load_models(p)
+
+
+def test_second_chance_translator_family_rejected(tmp_path) -> None:
+    """Famille(`model`) = famille du traducteur → rejeté (la seconde chance ne « seconde » rien)."""
+    p = tmp_path / "models.yaml"
+    p.write_text(
+        _SECOND_CHANGE_BASE + "  second_chance_translator:\n" "    model: nvidia-nemotron-y\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(RoleConfigError, match="famille du traducteur"):
+        load_models(p)
+
+
+def test_second_chance_role_absent_no_checks(tmp_path) -> None:
+    """Rôle absent : aucune vérification — le mécanisme est un gate, jamais un défaut."""
+    p = tmp_path / "models.yaml"
+    p.write_text(_SECOND_CHANGE_BASE, encoding="utf-8")
+    assert "second_chance_translator" not in load_models(p).roles
+
+
+def test_second_chance_conflicts_reported_in_memory() -> None:
+    """Configs en mémoire (dev/test) : les mêmes contraintes sont **rapportées**
+    par `family_conflicts` (régime avertissement — la surcharge `.env` peut
+    regrouper tous les rôles sur un seul modèle sans être bloquée)."""
+    cfg = ModelsConfig(
+        version=1,
+        roles={
+            "translator": RoleConfig(model="a/writer", fallback="b/backup"),
+            "judge": RoleConfig(model="c/judge"),
+            "second_chance_translator": RoleConfig(model="a/writer"),
+        },
+    )
+    kinds = [c.kind for c in family_conflicts(cfg)]
+    assert "second-change-translator" in kinds
+    assert "second-change-translator-family" in kinds
+
+    cfg = ModelsConfig(
+        version=1,
+        roles={
+            "translator": RoleConfig(model="a/writer", fallback="b/backup"),
+            "judge": RoleConfig(model="c/judge"),
+            "second_chance_translator": RoleConfig(model="b/backup"),
+        },
+    )
+    kinds = [c.kind for c in family_conflicts(cfg)]
+    assert "second-change-fallback" in kinds
+
+    cfg = ModelsConfig(
+        version=1,
+        roles={
+            "translator": RoleConfig(model="a/writer"),
+            "judge": RoleConfig(model="c/judge"),
+            "second_chance_translator": RoleConfig(model="c/judge2"),
+        },
+    )
+    kinds = [c.kind for c in family_conflicts(cfg)]
+    assert "second-change-judge" in kinds
+
+
+def test_second_chance_same_model_bare_spelling_rejected(tmp_path) -> None:
+    """Le même modèle orthographié sans préfixe de marque (`nemotron-…` au lieu de
+    `NVIDIA-Nemotron-…`) est rejeté comme rejeu du traducteur : la racine
+    normalisée départage les orthographes de backend."""
+    p = tmp_path / "models.yaml"
+    p.write_text(
+        _SECOND_CHANGE_BASE
+        + "  second_chance_translator:\n"
+        "    model: nemotron-3.5-lightning-30b-a3b-ud-q4_k_xl\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(RoleConfigError, match="modèle du traducteur"):
+        load_models(p)
+
+
+def test_second_chance_family_bare_spelling_rejected(tmp_path) -> None:
+    """Famille du traducteur sous une orthographe sans préfixe de marque : rejetée
+    (`nemotron-…` et `NVIDIA-Nemotron-…` partagent la famille `nemotron`)."""
+    p = tmp_path / "models.yaml"
+    p.write_text(
+        _SECOND_CHANGE_BASE + "  second_chance_translator:\n" "    model: nemotron-3.5-other-7b\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(RoleConfigError, match="famille du traducteur"):
+        load_models(p)
+
+
+def test_second_chance_conflicts_normalized_names() -> None:
+    """Configs en mémoire : les orthographes normalisées déclenchent les mêmes signaux."""
+    cfg = ModelsConfig(
+        version=1,
+        roles={
+            "translator": RoleConfig(model="NVIDIA-Nemotron-x"),
+            "judge": RoleConfig(model="c/judge"),
+            "second_chance_translator": RoleConfig(model="nemotron-x"),
+        },
+    )
+    kinds = [c.kind for c in family_conflicts(cfg)]
+    assert "second-change-translator" in kinds
+    assert "second-change-translator-family" in kinds

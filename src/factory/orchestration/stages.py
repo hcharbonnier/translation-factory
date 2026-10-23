@@ -21,8 +21,8 @@ from factory.config import Settings
 from factory.context.alias_index import AliasIndex
 from factory.db import persist
 from factory.llm.artifacts import artifact_id
-from factory.llm.gateway import LlmGateway
-from factory.llm.roles import load_models
+from factory.llm.gateway import LlmGateway, role_usage
+from factory.llm.roles import SECOND_CHANCE_ROLE, load_models
 from factory.orchestration.errors import JobCanceled
 
 Checkpoint = Callable[[], Awaitable[None]]
@@ -257,8 +257,19 @@ async def run_translate_stage(ctx: StageContext) -> dict[str, Any]:
                 "total_accepted": summary["segments"],
                 "total_flagged": 0,
                 "total_repairs": 0,
+                "second_chance_used": 0,
+                "second_chance_attempts": 0,
+                "second_chance_cost_usd": 0.0,
                 "missing": summary["missing"],
             }
+        # Coût de la seconde chance du **présent** job : delta sur le run partagé
+        # `translate-{work_id}` — les appels des jobs précédents du même travail
+        # ne doivent pas gonfler le coût au détriment des compteurs par job
+        # (`second_chance_used` / `second_chance_attempts`), sinon les trois
+        # champs d'ablation se contredisent sur une reprise ou un re-run.
+        _sc_calls_before, sc_cost_before = await role_usage(
+            session, run_id=f"translate-{ctx.work_id}", role=SECOND_CHANCE_ROLE
+        )
         result = await translation_pipeline.run_translation(
             session,
             ctx.session_factory,
@@ -269,6 +280,10 @@ async def run_translate_stage(ctx: StageContext) -> dict[str, Any]:
             checkpoint=ctx.checkpoint,
             progress=ctx.progress,
         )
+        _sc_calls, sc_cost_after = await role_usage(
+            session, run_id=f"translate-{ctx.work_id}", role=SECOND_CHANCE_ROLE
+        )
+        sc_cost_usd = sc_cost_after - sc_cost_before
         await session.commit()
     return {
         "work_id": result.work_id,
@@ -277,6 +292,9 @@ async def run_translate_stage(ctx: StageContext) -> dict[str, Any]:
         "total_accepted": result.total_accepted,
         "total_flagged": result.total_flagged,
         "total_repairs": result.total_repairs,
+        "second_chance_used": result.total_second_chance,
+        "second_chance_attempts": result.total_second_chance_attempts,
+        "second_chance_cost_usd": sc_cost_usd,
     }
 
 

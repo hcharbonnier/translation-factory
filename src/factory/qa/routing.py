@@ -49,8 +49,38 @@ def route(
 
 
 def score(judge: JudgeResult | None) -> float:
-    """Score de confiance 0–1 : confiance du juge pénalisée par la gravité des défauts."""
+    """Score de confiance 0→1 : confiance du juge pénalisée par la gravité des défauts."""
     if judge is None:
         return 1.0
     penalty = sum(_SEVERITY_WEIGHT[i.severity] for i in judge.issues)
     return max(0.0, min(1.0, judge.confidence - penalty * 0.1))
+
+
+#: Rang d'ordre de préférence entre deux candidats de traduction d'une fenêtre :
+#: `accepted` > `flagged` > `repair` (un verdict qui demande encore une réparation
+#: est le pire des trois : il n'est même pas publiable en l'état).
+_DECISION_RANK: dict[RoutingDecision, int] = {
+    RoutingDecision.REPAIR: 0,
+    RoutingDecision.FLAGGED: 1,
+    RoutingDecision.ACCEPTED: 2,
+}
+
+
+def is_better(
+    decision: RoutingDecision,
+    candidate_score: float,
+    baseline: RoutingDecision,
+    baseline_score: float,
+) -> bool:
+    """Un candidat est-il meilleur que le candidat de référence (seconde chance) ?
+
+    Règle de sélection : on garde le **meilleur** candidat, jamais contre le
+    verdict du juge. Ordre : `accepted` > `flagged` > `repair` ; à décision
+    égale, `score()` le plus haut. À stricte égalité, `False` : le candidat de
+    référence (le premier traduit) est conservé — la seconde chance n'est
+    retenue que si elle **améliore** quelque chose (statu quo sinon).
+    """
+    rank = _DECISION_RANK[decision] - _DECISION_RANK[baseline]
+    if rank != 0:
+        return rank > 0
+    return candidate_score > baseline_score

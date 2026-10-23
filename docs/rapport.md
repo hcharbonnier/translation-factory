@@ -180,7 +180,7 @@ post-migration `0004` sur PostgreSQL (R1).
 
 ## 6. Modèles LLM, regroupement et coûts
 
-**Configuration retenue** (`models.yaml` **version 6**) : un **écrivain** unique
+**Configuration retenue** (`models.yaml` **version 7** — la version 6 + le rôle de seconde chance ci-dessous) : un **écrivain** unique
 (`NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL` : scène, traduction, réparation,
 conseil, extraction) et un **juge petit dédié sans raisonnement** —
 **`lfm2.5-8b-a1b`** (famille `lfm` ≠ `nvidia`, invariant 5 tenu). Rôles auxiliaires :
@@ -207,6 +207,46 @@ d'impact « nombre de bascules » (non outillée).
 **Alerte à ne pas perdre** : changer le modèle de l'écrivain change le `spec` du rôle,
 donc les clés d'idempotence → **tout le corpus traduit est invalidé et re-traduit**.
 Comportement voulu (invariant 6) mais à annoncer avant le pilote 100 chapitres.
+
+**Seconde chance sur les segments flaggés** (22/10, rôle `second_chance_translator`) :
+quand le routage QA d'une fenêtre aboutirait à `flagged` (confiance < seuil, > 3
+défauts mineurs, ou `MAX_REPAIR_ATTEMPTS` épuisé), une — et une seule — tentative de
+re-traduction **guidée** (issues du juge + checks, mécanique ciblée de
+`translation/repair.py`, jamais une réécriture libre) est offerte avec un modèle
+dédié plus fort — **`unsloth/qwen3.8-27b`** (famille `qwen` ≠ `nvidia` écrivain ≠
+`lfm` juge ; candidats tiers documentés : `index-translate-35b-a3b-preview`) — puis
+**re-QA complet** (deux étages, passes renforcées si la fenêtre est « hard », même
+règle que le flux normal). On garde le **meilleur** candidat, jamais contre le verdict
+du juge (`routing.is_better` : `accepted` > `flagged` > `repair`, à décision égale le
+`routing.score()` le plus haut, à stricte égalité statu quo) : si la seconde chance
+n'améliore rien, le candidat initial est conservé et le flag est publié comme avant —
+le flag reste une donnée de comparaison (invariant 5) et l'écran de relecture humaine
+reste la sécurité (flux en deux temps inchangé).
+
+- **Gate, jamais un défaut** : le rôle configuré **et** `FACTORY_SECOND_CHANCE=1`
+  (`settings.second_chance`, off par défaut) — objectif : ablation A/B mesurable
+  avant toute activation par défaut.
+- **Contraintes validées au chargement** (`load_models` → `RoleConfigError`) : modèle
+  ≠ modèle du traducteur ; ≠ repli de disponibilité du traducteur (le fallback est un
+  repli de disponibilité, jamais un vote de qualité) ; famille ≠ famille du juge **et**
+  ≠ famille du traducteur (invariant 5 — biais d'auto-préférence). Les mêmes contrôles
+  sont **rapportés** par `family_conflicts` (régime avertissement) pour les configs
+  en mémoire — la surcharge dev/test du fichier `.env` reste tolérée.
+- **Provenance** (invariant 9) : chaque appel est journalisé sous le rôle dédié dans
+  `llm_calls` ; chaque tentative est une ligne `translations` (clés
+  `second_chance_key` / `second_chance_row_key`, `attempt = max + 1` comme l'édition
+  humaine, lignes précédentes conservées) — la tentative **écartée** est conservée
+  `superseded`, jamais publiée, avec son re-QA rattaché.
+- **Compteurs** : `second_chance_used` (segments dont le texte publié vient de la
+  tentative), tentatives (au plus une par fenêtre) et coût du rôle, visibles dans les
+  résultats de job (`orchestration/stages.py`), le banc d'essai (`evaluation/bench.py`)
+  et `BookSummary` — pour l'extrapolation de coût du pilote.
+- **Avant adoption (ablation)** : rejouer la **calibration du juge**
+  (`POST /api/calibrate`) sur des sorties du modèle de seconde chance (les fenêtres
+  sauvées changent la distribution des candidats notés) ; puis mesurer en A/B
+  (`FACTORY_SECOND_CHANCE` 0/1) : **taux de flaggés résolus sans humain**, **coût par
+  segment accepté**, **score MQM en aveugle** (relecture humaine en aveugle, grille
+  identique — protocole §8, piège de contamination §9).
 
 ---
 

@@ -29,8 +29,8 @@ from factory.context.alias_index import AliasIndex
 from factory.db import persist
 from factory.db.orm import LlmCall
 from factory.evaluation.contamination import ContaminationReport, run_contamination_probe
-from factory.llm.gateway import LlmGateway
-from factory.llm.roles import ModelsConfig
+from factory.llm.gateway import LlmGateway, role_usage
+from factory.llm.roles import SECOND_CHANCE_ROLE, ModelsConfig
 from factory.models.ir import Chapter, Segment, SegmentType, Work
 from factory.translation import pipeline as translation_pipeline
 
@@ -215,6 +215,13 @@ class BenchResult:
     # ni dans l'extrapolation (pilote de coût M2).
     probe_llm_calls: int = 0
     probe_cost_usd: float = 0.0
+    # Seconde chance (segments flaggés) : segments dont le texte publié vient de
+    # la tentative dédiée, tentatives exécutées et coût du rôle
+    # (`second_chance_translator`, déjà compris dans `cost_usd`) — visibles pour
+    # l'extrapolation de coût et l'ablation A/B (`FACTORY_SECOND_CHANCE`).
+    second_chance_used: int = 0
+    second_chance_attempts: int = 0
+    second_chance_cost_usd: float = 0.0
 
     def warnings(self) -> list[str]:
         out = [] if self.contamination is None else list(self.contamination.warnings)
@@ -257,6 +264,9 @@ class BenchResult:
             "is_witness": self.is_witness,
             "probe_llm_calls": self.probe_llm_calls,
             "probe_cost_usd": self.probe_cost_usd,
+            "second_chance_used": self.second_chance_used,
+            "second_chance_attempts": self.second_chance_attempts,
+            "second_chance_cost_usd": self.second_chance_cost_usd,
             "warnings": self.warnings(),
         }
 
@@ -302,6 +312,11 @@ class BenchResult:
             is_witness=bool(data["is_witness"]),
             probe_llm_calls=int(data["probe_llm_calls"]),
             probe_cost_usd=float(data["probe_cost_usd"]),
+            # Rétro-compatible : les bilans persistés avant la seconde chance
+            # n'ont pas ces clés (défaut 0, jamais de KeyError à la relecture).
+            second_chance_used=int(data.get("second_chance_used", 0)),
+            second_chance_attempts=int(data.get("second_chance_attempts", 0)),
+            second_chance_cost_usd=float(data.get("second_chance_cost_usd", 0.0)),
         )
 
     def summary(self) -> str:
@@ -317,6 +332,12 @@ class BenchResult:
             f"  extrapolation ({self.total_chapters} chap.) : "
             f"{self.est_llm_calls} appels, {self.est_cost_usd:.4f} USD, {self.est_duration_s:.0f}s",
         ]
+        if self.second_chance_attempts:
+            lines.append(
+                f"  seconde chance : {self.second_chance_used} segment(s) retenus, "
+                f"{self.second_chance_attempts} tentative(s), "
+                f"{self.second_chance_cost_usd:.4f} USD"
+            )
         if self.contamination is not None:
             lines.append("  " + self.contamination.summary().replace("\n", "\n  "))
             lines.append(
@@ -390,6 +411,12 @@ async def run_bench(
             type_dist[seg.type.value] += 1
 
     start = time.perf_counter()
+    # Coût de la seconde chance de **ce** bilan : delta sur le run partagé
+    # `bench-{work_id}` — un bilan re-exécuté ne reporte que ses propres appels
+    # (les trois champs d'ablation couvrent le même périmètre).
+    _sc_llm_calls_before, sc_cost_before = await role_usage(
+        session, run_id=gateway.run_id or "", role=SECOND_CHANCE_ROLE
+    )
     result = await translation_pipeline.run_translation(
         session, session_factory, sampled, gateway, settings, models, progress=progress
     )
@@ -397,6 +424,12 @@ async def run_bench(
     # Stats du banc seules : les sondes qui suivent ne doivent pas polluer
     # `cost_usd` ni l'extrapolation (pilote de coût M2).
     llm_calls, input_tokens, output_tokens, cost_usd = await _llm_stats(session, gateway.run_id or "")
+    # Rôle dédié journalisé dans `llm_calls` (invariant 9) — déjà compris dans
+    # `cost_usd`, isolé pour l'ablation.
+    _sc_llm_calls, sc_cost_after = await role_usage(
+        session, run_id=gateway.run_id or "", role=SECOND_CHANCE_ROLE
+    )
+    sc_cost_usd = sc_cost_after - sc_cost_before
 
     contamination = None
     probe_llm_calls = 0
@@ -451,4 +484,7 @@ async def run_bench(
         is_witness=is_witness,
         probe_llm_calls=probe_llm_calls,
         probe_cost_usd=probe_cost_usd,
+        second_chance_used=result.total_second_chance,
+        second_chance_attempts=result.total_second_chance_attempts,
+        second_chance_cost_usd=sc_cost_usd,
     )

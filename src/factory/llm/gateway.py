@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 import httpx
 from pydantic import BaseModel, ValidationError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db.orm import LlmCall
@@ -372,6 +372,36 @@ async def find_llm_call(session: AsyncSession, idempotency_key: str) -> LlmCall 
         if row.status == "ok":
             return row
     return rows[0] if rows else None
+
+
+async def role_usage(
+    session: AsyncSession, *, run_id: str | Sequence[str], role: str
+) -> tuple[int, float]:
+    """Appels distincts et coût (USD) d'un rôle dans un ou plusieurs runs — lecture `llm_calls`.
+
+    Compteur d'ablation (seconde chance, décision de conception `docs/rapport.md`
+    §6) : le nombre d'appels est compté sur les clés d'idempotence **distinctes**
+    (une tentative = une clé, les retries et le repli de disponibilité partagent
+    la clé), le coût somme toutes les lignes du rôle — invariant 9 : chaque appel
+    est journalisé avec son rôle et son coût.
+
+    `run_id` accepte une séquence de runs : un même travail journalise ses
+    appels de seconde chance sous `translate-{work_id}` (passe arc) **et**
+    `seam-{work_id}` (couture M4) — les trois compteurs d'ablation doivent
+    couvrir la même population.
+    """
+    run_clause = (
+        LlmCall.run_id == run_id if isinstance(run_id, str) else LlmCall.run_id.in_(run_id)
+    )
+    row = (
+        await session.execute(
+            select(
+                func.count(func.distinct(LlmCall.idempotency_key)),
+                func.coalesce(func.sum(LlmCall.cost_usd), 0.0),
+            ).where(run_clause, LlmCall.role == role)
+        )
+    ).one()
+    return int(row[0]), float(row[1])
 
 
 class LlmGateway:

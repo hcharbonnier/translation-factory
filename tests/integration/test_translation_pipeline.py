@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from factory.config import Settings
 from factory.db import persist
 from factory.db.orm import Arc as ArcRow
-from factory.db.orm import Base, QaResult, Segment, SegmentRisk, Translation
+from factory.db.orm import Base, LlmCall, QaResult, Segment, SegmentRisk, Translation
 from factory.db.orm import Chapter as ChapterRow
 from factory.ingestion import pipeline
 from factory.llm.gateway import Usage, idempotency_key
@@ -977,3 +977,214 @@ async def test_qa_progress_reports_repair_rounds(file_engine, tmp_path: Path) ->
             (await session.execute(select(ChapterRow.index, ChapterRow.status))).all()
         )
         assert statuses == {1: "flagged", 2: "flagged"}
+
+
+# ---------------------------------------------------------------------------
+# Seconde chance sur les segments flaggés (gate `settings.second_chance`) :
+# tentative de re-traduction guidée avec le modèle dédié, re-QA complet,
+# sélection du meilleur candidat (jamais contre le verdict du juge) — puis
+# publication ou statu quo, avec provenance complète (invariant 9).
+# ---------------------------------------------------------------------------
+
+SC_MODEL = "unsloth/qwen3.8-27b"
+SC_ROLE = "second_chance_translator"
+
+
+def _sc_settings() -> Settings:
+    return Settings(
+        second_chance=True,
+        prompts_dir=REPO_ROOT / "prompts",
+        artifacts_dir=REPO_ROOT / "artifacts",
+    )
+
+
+def _base_text(source: str) -> str:
+    """Traduction initiale stub : termes de bible respectés (contrôle `names`)."""
+    if "林黛玉" in source:
+        return "Lin Daiyu."
+    if "洛阳城" in source:
+        return "Luoyang (ville)."
+    return "Il vint."
+
+
+def _sc_text(source: str) -> str:
+    """Re-traduction de seconde chance : même contenu, marqueur `Sc`."""
+    return "Sc " + _base_text(source)
+
+
+def _second_chance_handler(*, judge_flags_sc: bool):
+    """Handler avec seconde chance : le juge flaggue (confiance basse) les
+    traductions initiales et — sauf `judge_flags_sc` — valide les re-traductions
+    du modèle dédié (marqueur `Sc` dans le texte)."""
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        user = body["messages"][1]["content"]
+        # Tentative de seconde chance : même prompt de réparation ciblée, rôle
+        # (modèle) dédié — ciblage par les IDs de segments du message.
+        if model == SC_MODEL and "Réparation ciblée" in system:
+            pairs = re.findall(r"\[(w1\.c\d+\.p\d+)\] source : (.+)", user)
+            return json.dumps(
+                {"translations": [{"id": sid, "target": _sc_text(src)} for sid, src in pairs]},
+                ensure_ascii=False,
+            )
+        # Traduction initiale : dispatchée ici — le prompt de traduction cite
+        # « guide de style » (préfixe stable) et `_handler` répondrait avec le
+        # JSON du guide de style.
+        if "traducteur littéraire" in system:
+            window_block = user.split("== FENÊTRE SOURCE")[1]
+            translations = [
+                {"id": m.group(1), "target": _base_text(m.group(2).strip())}
+                for m in re.finditer(r"\[(w1\.c\d+\.p\d+)\]\s*(.+)", window_block)
+            ]
+            return json.dumps({"translations": translations}, ensure_ascii=False)
+        if "correcteur bilingue" in system:
+            flagged = judge_flags_sc or "Sc " not in user
+            confidence = 0.35 if flagged else 0.95
+            return json.dumps(
+                {"issues": [], "confidence": confidence, "notes": "ok"}, ensure_ascii=False
+            )
+        return _handler(model, body)
+
+    return handler
+
+
+async def test_second_chance_rescues_flagged_window(file_engine, tmp_path: Path) -> None:
+    """Fenêtre flaggée → seconde chance → `accepted` publié avec `attempt=2` et le
+    modèle dédié ; compteurs et provenance (`llm_calls` rôle dédié, lignes
+    `translations`) à l'appui."""
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    await _ingest_and_prepass(session_factory, tmp_path)
+
+    async with session_factory() as session:
+        work = await persist.load_work(session, "w1")
+        assert work is not None
+        gateway = build_stub_gateway(
+            session,
+            make_transport(_second_chance_handler(judge_flags_sc=False)),
+            tmp_path / "art",
+            run_id="translate-w1",
+        )
+        result = await translation_pipeline.run_translation(
+            session, session_factory, work, gateway, _sc_settings(), default_models()
+        )
+        await session.commit()
+
+        # Le candidat de seconde chance (accepted) l'emporte sur le candidat
+        # initial (flagged) : publié, compté.
+        assert result.total_accepted == result.total_segments == 4
+        assert result.total_flagged == 0
+        assert result.total_second_chance == 4
+        assert result.total_second_chance_attempts == 2  # une tentative par fenêtre (2 chapitres)
+        assert result.total_repairs == 0
+
+        rows = (await session.execute(select(Translation))).scalars().all()
+        final = [t for t in rows if t.status in ("accepted", "flagged")]
+        assert len(final) == 4
+        for t in final:
+            assert t.model == SC_MODEL, "ligne publiée = spec du modèle de seconde chance"
+            assert t.attempt == 2, "tentative = max + 1 (lignes précédentes conservées)"
+            assert t.status == "accepted"
+            assert t.idempotency_key
+
+        # Provenance : chaque appel de la seconde chance est journalisé sous le
+        # rôle dédié (invariant 9).
+        calls = (
+            (await session.execute(select(LlmCall).where(LlmCall.role == SC_ROLE))).scalars().all()
+        )
+        assert len(calls) == 2, "une tentative de seconde chance par fenêtre"
+        assert all(c.model == SC_MODEL and c.idempotency_key for c in calls)
+
+
+async def test_second_chance_keeps_initial_candidate_when_still_flagged(
+    file_engine, tmp_path: Path
+) -> None:
+    """Seconde chance sans amélioration : le candidat initial est conservé et le
+    flag est publié comme avant — la tentative écartée reste lisible (bornage à
+    une seule tentative, provenance conservée)."""
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    await _ingest_and_prepass(session_factory, tmp_path)
+
+    async with session_factory() as session:
+        work = await persist.load_work(session, "w1")
+        assert work is not None
+        gateway = build_stub_gateway(
+            session,
+            make_transport(_second_chance_handler(judge_flags_sc=True)),
+            tmp_path / "art",
+            run_id="translate-w1",
+        )
+        result = await translation_pipeline.run_translation(
+            session, session_factory, work, gateway, _sc_settings(), default_models()
+        )
+        await session.commit()
+
+        # Toujours flaggé des deux côtés, scores égaux → statu quo (jamais
+        # contre le verdict du juge, jamais de rejeu du candidat initial).
+        assert result.total_flagged == result.total_segments == 4
+        assert result.total_second_chance == 0
+        assert result.total_second_chance_attempts == 2  # bornage : une tentative par fenêtre
+
+        rows = (await session.execute(select(Translation))).scalars().all()
+        final = [t for t in rows if t.status in ("accepted", "flagged")]
+        assert len(final) == 4
+        for t in final:
+            assert t.model == "anthropic/claude-opus-4-1", "candidat initial conservé"
+            assert t.attempt == 1
+            assert t.status == "flagged"
+        # La tentative écartée est conservée, jamais publiée (invariant 9).
+        discarded = [t for t in rows if t.model == SC_MODEL]
+        assert len(discarded) == 4
+        assert all(t.status == "superseded" and t.attempt == 2 for t in discarded)
+
+        # Bornage : une seule tentative de seconde chance par fenêtre (2 chapitres).
+        calls = (
+            (await session.execute(select(LlmCall).where(LlmCall.role == SC_ROLE))).scalars().all()
+        )
+        assert len(calls) == 2
+
+        # Le re-QA de la tentative écartée est rattaché à sa ligne (provenance).
+        qa_on_discarded = (
+            (
+                await session.execute(
+                    select(QaResult)
+                    .join(Translation, QaResult.translation_id == Translation.id)
+                    .where(Translation.model == SC_MODEL, QaResult.kind == "judge")
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert qa_on_discarded
+
+
+async def test_second_chance_gate_off_is_a_noop(file_engine, tmp_path: Path) -> None:
+    """Gate fermé (défaut) : comportement inchangé — aucune tentative, aucun
+    compteur, aucune ligne sous le modèle dédié."""
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    await _ingest_and_prepass(session_factory, tmp_path)
+
+    async with session_factory() as session:
+        work = await persist.load_work(session, "w1")
+        assert work is not None
+        gateway = build_stub_gateway(
+            session,
+            make_transport(_second_chance_handler(judge_flags_sc=False)),
+            tmp_path / "art",
+            run_id="translate-w1",
+        )
+        result = await translation_pipeline.run_translation(
+            session, session_factory, work, gateway, _settings(), default_models()
+        )
+        await session.commit()
+
+        assert result.total_flagged == result.total_segments == 4
+        assert result.total_second_chance == 0
+        assert result.total_second_chance_attempts == 0
+
+        rows = (await session.execute(select(Translation))).scalars().all()
+        assert [t for t in rows if t.model == SC_MODEL] == []
+        calls = (
+            (await session.execute(select(LlmCall).where(LlmCall.role == SC_ROLE))).scalars().all()
+        )
+        assert calls == []

@@ -7,11 +7,11 @@ cette page ne porte que l'**état**.
 
 Convention : `- [x]` fait · `- [ ]` à faire · `- [!]` alerte. Preuve = code + test
 présents (vérifiés le 22/10). Compteur de non-régression faisant foi :
-**964 tests verts** (1 skip) · `mypy --strict` · `ruff` · build webui + `i18n:check` — 22/10.
+**998 tests verts** (1 skip) · `mypy --strict` · `ruff` · build webui + `i18n:check` — 22/10.
 
 ## 0. Transversal (permanent)
 
-- [x] Non-régression : 964 tests verts, mypy strict, ruff, build front — 22/10
+- [x] Non-régression : 998 tests verts, mypy strict, ruff, build front — 22/10
 - [x] Invariants 1–9 tenus : clés d'idempotence sur IDs/versions (`translation_key`,
       `repair_key`, `judge_key`, `scene_key`, `_map_key`, `_inputs_digest`,
       `_context_hashes`), bible append-only versionnée, `llm_calls` complets (erreurs,
@@ -194,9 +194,27 @@ présents (vérifiés le 22/10). Compteur de non-régression faisant foi :
       `STYLE_INPUT_VERSION=3` — 21/10
 - [!] **Invalidation par changement de `spec`** : changer le modèle de l'écrivain
       re-traduit tout le corpus (invariant 6) — **à annoncer avant le pilote**
+- [x] **Seconde chance sur les segments flaggés** (`rapport.md` §6) : rôle
+      `second_chance_translator` (`unsloth/qwen3.8-27b`, famille `qwen` ≠ `nvidia`
+      écrivain ≠ `lfm` juge, `models.yaml` **version 7**), contraintes **bloquantes
+      au chargement** (modèle ≠ traducteur, ≠ repli du traducteur, famille ≠ juge et
+      ≠ traducteur ; aussi rapportées par `family_conflicts`), gate
+      `FACTORY_SECOND_CHANCE` **off par défaut** (ablation A/B), tentative guidée
+      unique (`repair_window` + clés `second_chance_*`, `attempt = max + 1`),
+      re-QA complet, sélection `routing.is_better` (`accepted` > `flagged` > `repair`,
+      score, statu quo), tentative écartée conservée `superseded`, compteurs
+      `second_chance_used`/tentatives/coûts (stages, bench, `BookSummary`) — 22/10 ·
+      preuve : `tests/unit/test_second_chance.py`, `tests/unit/test_roles.py`,
+      `tests/unit/test_routing.py`,
+      `tests/integration/test_translation_pipeline.py` (rescue `attempt=2`, statu
+      quo + bornage, gate off)
 - [ ] Gates : VRAM/résidence des deux poids + KV caches ; template Nemotron
       (`metadata.enable_thinking`, `effort_ladder`) ; calibration du juge ; métrique de
       bascules ; mesures de validation chiffrées (`rapport.md` §4 et §7)
+- [ ] **Seconde chance — avant activation par défaut** : A/B avec
+      `FACTORY_SECOND_CHANCE=1` (taux de flaggés résolus sans humain, coût par
+      segment accepté, score MQM en aveugle) + recalibration du juge
+      (`POST /api/calibrate`) sur des sorties du modèle de seconde chance
 
 ## 9. Étapes opérateur / hors code — ouvertes (un seul endroit)
 

@@ -76,3 +76,57 @@ def test_score_penalized_by_issues() -> None:
 
 def test_score_none_judge_is_one() -> None:
     assert routing.score(None) == 1.0
+
+
+# ---------------------------------------------------------------------------
+# Sélection entre deux candidats d'une fenêtre (seconde chance) : on garde le
+# meilleur candidat, jamais contre le verdict du juge (ordre accepted > flagged
+# > repair ; à décision égale, le score le plus haut ; sinon statu quo).
+# ---------------------------------------------------------------------------
+
+
+def test_is_better_decision_outranks_score() -> None:
+    """Un `accepted` l'emporte sur un `flagged` même avec un score inférieur."""
+    assert routing.is_better(
+        RoutingDecision.ACCEPTED, 0.4, RoutingDecision.FLAGGED, 0.95
+    )
+    assert not routing.is_better(
+        RoutingDecision.FLAGGED, 0.95, RoutingDecision.ACCEPTED, 0.4
+    )
+
+
+def test_is_better_never_against_the_judge() -> None:
+    """Jamais contre le verdict du juge : un score plus haut ne rattrape pas une
+    décision moins bonne."""
+    assert not routing.is_better(
+        RoutingDecision.REPAIR, 1.0, RoutingDecision.FLAGGED, 0.2
+    )
+    assert not routing.is_better(
+        RoutingDecision.FLAGGED, 1.0, RoutingDecision.ACCEPTED, 0.2
+    )
+    assert routing.is_better(
+        RoutingDecision.FLAGGED, 0.2, RoutingDecision.REPAIR, 1.0
+    )
+
+
+def test_is_better_same_decision_higher_score() -> None:
+    """À décision égale : le `routing.score()` le plus haut l'emporte."""
+    assert routing.is_better(
+        RoutingDecision.FLAGGED, 0.7, RoutingDecision.FLAGGED, 0.6
+    )
+    assert not routing.is_better(
+        RoutingDecision.FLAGGED, 0.6, RoutingDecision.FLAGGED, 0.7
+    )
+
+
+def test_is_better_tie_keeps_baseline() -> None:
+    """À stricte égalité : statu quo — le candidat initial est conservé."""
+    assert not routing.is_better(
+        RoutingDecision.FLAGGED, 0.5, RoutingDecision.FLAGGED, 0.5
+    )
+    assert not routing.is_better(
+        RoutingDecision.ACCEPTED, 1.0, RoutingDecision.ACCEPTED, 1.0
+    )
+    assert not routing.is_better(
+        RoutingDecision.REPAIR, 0.3, RoutingDecision.REPAIR, 0.3
+    )
