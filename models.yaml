@@ -101,7 +101,7 @@
 # aucune clé d'idempotence ni dans le `context_hash` (invariant 6).
 # Modèle absent de cette section -> coût 0.0 + avertissement (dev/test).
 # Valeurs : estimations amorties (GPU local), à calibrer sur le tarif réel du
-# fournisseur avant le pilote 100 chapitres (rapport d'audit SOTA, C1.3).
+# fournisseur avant le pilote 20 chapitres (rapport d'audit SOTA, C1.3).
 pricing:
   deepseek/deepseek-v4.1-flash-1017: {input_per_mtok: 0.07, output_per_mtok: 0.50}
   qwen/qwen3.8-flash: {input_per_mtok: 0.15, output_per_mtok: 0.47}

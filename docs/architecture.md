@@ -247,7 +247,7 @@ Robustesse : repli de modèle (fallback) configuré par rôle, détection des r�
 • Chaque appel est journalisé dans llm_calls : rôle, modèle, version de prompt, tokens (entrée, sortie, cachés, de raisonnement), latence, coût, clé d'idempotence, charge utile archivée.
 • Tableaux de bord (Grafana en phase 2, requêtes SQL d'abord) : coût par phase, par arc et par chapitre ; taux de réparation ; taux de segments flagged ; taux de succès du cache ; latence.
 • Modèle de budget (à calibrer sur le pilote) : tokens traités ≈ source × [pré-passe ~1,2 + traduction (source + contexte ~0,5 + sortie ~1,5) + juge ~2,5 + réparations ~15 %]. Soit un ordre de grandeur de 8 à 10 fois le volume source, dont la majorité en entrées cacheables. Le chiffre réel dépend des tarifs et du taux de cache et doit sortir du pilote, pas de cette estimation.
-• Pilote obligatoire : 100 chapitres de bout en bout avant toute montée en charge, avec extrapolation de coût et de durée.
+• Pilote obligatoire : 20 chapitres de bout en bout avant toute montée en charge, avec extrapolation de coût et de durée.
 14. Évaluation et préparation à la comparaison humaine
 • Manifeste de run : modèles, prompts, versions de bible, configuration, commit Git. Toute traduction est reproductible et attribuable.
 • Brouillons conservés : traduction initiale, réparations, version finale, pour mener des ablations (valeur de la pré-passe, de la scène, du juge, de la réparation).
@@ -299,10 +299,10 @@ M0
 Schéma Postgres, ingestion, IR, rapport d'anomalies
 3 œuvres ingérées sans perte, tests d'alignement verts
 M1
-Pré-passe sur 100 chapitres, bible v0, revue croisée
+Pré-passe sur 20 chapitres, bible v0, revue croisée
 Collisions résolues, décisions justifiées
 M2
-Traduction, QA déterministe, juge, réparation sur ces 100 chapitres
+Traduction, QA déterministe, juge, réparation sur ces 20 chapitres
 Banc d'essai passé, coût et durée extrapolés
 M3
 Temporal complet, idempotence, reprise sur crash, budget

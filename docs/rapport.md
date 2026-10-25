@@ -220,7 +220,7 @@ de faire échouer l'appel (dégradation de livraison mémorisée par modèle).
 
 **Alerte à ne pas perdre** : changer le modèle de l'écrivain change le `spec` du rôle,
 donc les clés d'idempotence → **tout le corpus traduit est invalidé et re-traduit**.
-Comportement voulu (invariant 6) mais à annoncer avant le pilote 100 chapitres.
+Comportement voulu (invariant 6) mais à annoncer avant le pilote 20 chapitres.
 
 **Seconde chance sur les segments flaggés** (22/10, rôle `second_chance_translator`) :
 quand le routage QA d'une fenêtre aboutirait à `flagged` (confiance < seuil, > 3
@@ -376,7 +376,7 @@ mineurs : commentaires `models.yaml` (« gemma », « 4B »).
 1. **Calibration du juge** : jeu annoté ≥ 30 segments (objectif 200), aveugle, sur une
 œuvre **témoin peu diffusée** → `factory calibrate` / `POST /api/calibrate` →
 ajuster `CONFIDENCE_THRESHOLD`.
-2. **Pilote de coût 100 chapitres** (`bench --witness`, tarifs réels) → extrapolation à
+2. **Pilote de coût 20 chapitres** (`bench --witness`, tarifs réels) → extrapolation à
 l'échelle ; **annoncer l'invalidation/re-traduction complète** avant (changement de `spec`).
 3. **Fumée E2E non-chinoise** : EN→FR puis FR→EN.
 4. **Re-pilote de coût par paire** (R8) + calibration `RATIO_BOUNDS` sur ja→fr.

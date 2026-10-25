@@ -75,7 +75,7 @@ Pour la phase de développement et de test, la passerelle LLM est configurée de
 
 ## Risques à traiter tôt
 
-- **Coût** : pilote de 100 chapitres pour extrapoler au tarif réel, avant toute mise à l'échelle.
+- **Coût** : pilote de 20 chapitres pour extrapoler au tarif réel, avant toute mise à l'échelle.
 - **Dérive stylistique** sur le long cours : mesurer par échantillons relus à intervalles réguliers.
 - **Qualité de la pré-passe** : une mauvaise décision de terme se propage partout — cette étape mérite le plus gros investissement de QA.
 - **Biais du juge LLM** : calibrer sur un petit jeu annoté humainement.
@@ -83,8 +83,8 @@ Pour la phase de développement et de test, la passerelle LLM est configurée de
 ## Feuille de route
 
 1. Ingestion et schéma de base de données.
-2. Pré-passe et bible sur 100 chapitres.
-3. Traduction, QA et métriques sur ces 100 chapitres, avec pilote de coût.
+2. Pré-passe et bible sur 20 chapitres.
+3. Traduction, QA et métriques sur ces 20 chapitres, avec pilote de coût.
 4. Orchestration durable et parallélisme par arc.
 5. Audit de cohérence et invalidation.
 6. Export et protocole de comparaison humaine.

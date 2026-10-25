@@ -236,7 +236,7 @@ présents (vérifiés le 23/10). Compteur de non-régression faisant foi :
 - [ ] Calibration du juge : jeu annoté ≥ 30 segments (objectif 200), aveugle, œuvre
       témoin peu diffusée → `factory calibrate` / `POST /api/calibrate` → ajuster
       `CONFIDENCE_THRESHOLD` (couvre A4, C2.1, M6 « relecture en aveugle »)
-- [ ] Pilote de coût **100 chapitres** (`bench --witness`, tarifs réels, coût/durée
+- [ ] Pilote de coût **20 chapitres** (`bench --witness`, tarifs réels, coût/durée
       réels) → extrapolation à l'échelle (couvre M2/M4 « critères corpus »)
 - [ ] Fumée E2E non-chinoise : EN→FR puis FR→EN
 - [ ] Re-pilote de coût par paire (R8) + calibration `RATIO_BOUNDS` sur ja→fr

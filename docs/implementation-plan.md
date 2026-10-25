@@ -219,7 +219,7 @@ Pour chaque nouvelle paire de langues, un pilote sur une œuvre peu diffusée (p
 | Jalon | Livrables | Critère de sortie |
 |---|---|---|
 | M0 | Schéma Postgres, ingestion, IR, rapport d'anomalies | 3 œuvres ingérées sans perte, tests d'alignement verts |
-| M1 | Pré-passe 100 chapitres, bible v0, revue croisée | Collisions résolues, décisions justifiées |
+| M1 | Pré-passe 20 chapitres, bible v0, revue croisée | Collisions résolues, décisions justifiées |
 | M2 | Traduction, QA déterministe, juge, réparation (100 chap.) | Banc d'essai passé, coût et durée extrapolés |
 | M3 | Temporal complet, idempotence, reprise, budget | Test de coupure en plein run sans doublon |
 | M4 | Parallélisme par arc, couture, audit, invalidation | Run complet sur une œuvre 1 000+ chapitres |
