@@ -430,6 +430,8 @@ export interface LlmModelInfo {
   backend_id: string;
   model_name: string;
   source: string;
+  /** Ajouté à l'instance (choix de l'admin) vs simple candidat de catalogue. */
+  active: boolean;
   context_window: number | null;
   supports_structured_output: boolean | null;
   reasoning_options: { type: string; values?: string[]; min?: number; max?: number } | null;
@@ -437,13 +439,18 @@ export interface LlmModelInfo {
   reasoning_effort: string | null;
   reasoning_budget: number | null;
   fetched_at: string | null;
-  /** Carte du SDK (registre `model_cost`) : contexte et coûts, lecture seule. */
+  /** Carte du SDK (registre `model_cost`) : contexte, coûts et paliers, lecture seule. */
   sdk_card: {
     context_window: number | null;
     max_output_tokens: number | null;
     input_cost_per_mtok: number | null;
     output_cost_per_mtok: number | null;
     litellm_provider: string | null;
+    /** Paliers d'effort connus du SDK pour ce modèle (D-M16). */
+    reasoning_effort_levels: string[] | null;
+    default_reasoning_effort: string | null;
+    supports_response_schema: boolean | null;
+    supports_native_structured_output: boolean | null;
   } | null;
   /** Métadonnées publiées par le provider (listing) : prix indicatifs, lecture seule. */
   published_card: {
@@ -457,6 +464,7 @@ export interface LlmModelInfo {
 export interface LlmModelInput {
   model_name: string;
   source?: string;
+  active?: boolean;
   context_window?: number | null;
   supports_structured_output?: boolean | null;
   reasoning_options?: LlmModelInfo["reasoning_options"];
@@ -467,17 +475,27 @@ export interface LlmModelInput {
 
 export interface LlmModelsRefresh {
   backend_id: string;
+  /** Modèles listés par le fournisseur (candidats). */
   models: string[];
-  added: number;
+  /** Nouveaux candidats enregistrés — rien n'est ajouté sans choix explicite. */
+  discovered: number;
   latency_ms: number;
 }
 
-/** Catalogue enregistré (tous backends) — alimente le sélecteur « backend - modèle ». */
+/** Suppression d'un modèle — `unassigned_roles` : rôles désassignés (avertissement). */
+export interface LlmModelDelete {
+  model_name: string;
+  unassigned_roles: string[];
+}
+
+/** Modèles ajoutés à l'instance (tous backends) — alimente le sélecteur « backend - modèle ». */
 export interface LlmCatalogModel {
   model_name: string;
   source: string;
   backend_id: string;
   known: boolean;
+  /** Disponibilité effective de la sortie structurée (publiée, sinon carte SDK). */
+  supports_structured_output: boolean | null;
 }
 
 export interface LlmCatalog {

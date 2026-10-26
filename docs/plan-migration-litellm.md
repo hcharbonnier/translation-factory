@@ -152,7 +152,7 @@ Faisable, avec trois renforcements issus de la revue du 24/10 :
 | **D-M16** | Le profil de thinking d'un modèle reprend la forme `reasoning_options` (`{"type":"effort","values":[…]}`, `{"type":"toggle"}`, `{"type":"budget_tokens"}`) ; `RoleConfig` gagne `reasoning_budget: int\|None` | couvre effort / toggle / budget sans vocabulaire maison ; valeurs acceptées = celles que le provider publie |
 | **D-M17** | **Le modèle de repli (`fallback`) est supprimé** (annexe 1) : on veut la certitude du modèle utilisé ; un échec reste un échec | retries (natifs du SDK) mais **jamais** de bascule de modèle ; la provenance dit toujours exactement quel modèle a produit quoi |
 | **D-M18** | **Pas d'épinglage de version de modèle** : une nouvelle version = un modèle différent (nouvel id fournisseur) = `spec` différente = invalidation correcte | pas de mécanisme de version à gérer ; la sémantique existante suffit |
-| **D-M19** | Renommage des backends **autorisé** (l'id stable porte le `spec`) ; suppression d'un modèle affecté à un rôle = **409 avec message explicite** ; l'historique de configuration est **consultable, sans restore** | pas de restore : la base est la vérité courante, l'historique sert à l'audit |
+| **D-M19** | Renommage des backends **autorisé** (l'id stable porte le `spec`) ; suppression d'un modèle = **autorisée avec avertissement**, les affectations des rôles concernés sont **retirées avec lui** (révision du 26/10 : réponse `unassigned_roles`, journal — le rôle redevient « à assigner ») ; suppression d'un backend = refusée (409) **tant que des modèles ajoutés y sont enregistrés** (les candidats de catalogue partent avec lui, cache de relevé) et les affectations orphelines partent aussi ; l'historique de configuration est **consultable, sans restore** | pas de restore : la base est la vérité courante, l'historique sert à l'audit ; jamais d'affectation fantôme pointant vers du vide |
 | **D-M20** | Escalade (`effort_ladder`) : conservée **uniquement pour les profils à efforts** ; un modèle `toggle` ou `budget` n'escalade pas (budget fixé par l'admin) | une seule mécanique d'escalade = simple et robuste ; une échelle « budget » parallèle n'est pas justifiée aujourd'hui |
 | **D-M21** | **Params de thinking maison supprimés** (double vocabulaire, `_WIRE_EFFORTS*`) : la compatibilité multi-modèles est **nativement gérée par le SDK**. Pour un modèle local ou un cas spécifique, l'admin ajoute lui-même les **en-têtes** (clé/valeur) du backend — la configuration propre à chaque modèle est de sa responsabilité | plus de workaround de compatibilité dans le code ; le SDK mappe les leviers (`reasoning_effort`, `thinking`, budget) vers chaque provider |
 | **D-M22** | **Pas de surcharge de prix** : le coût vient de la carte du SDK ; un modèle hors carte ou local est compté à **0 $** | coût des modèles locaux assumé à 0 ; pas de colonne de prix à maintenir ; le budget reste borné sur le coût réellement facturé |
@@ -455,12 +455,12 @@ lecture à `reader`.
 | `GET` | `/api/llm/backends` | liste (jamais de clé) |
 | `POST` | `/api/llm/backends` | création (`name`, `provider`, `protocol`, `base_url`, `api_key`?, …) |
 | `PATCH` | `/api/llm/backends/{id}` | modification, **renommage autorisé** (D-M19) |
-| `DELETE` | `/api/llm/backends/{id}` | **refusée** si un rôle l'utilise (409, message explicite) |
+| `DELETE` | `/api/llm/backends/{id}` | **refusée** tant que des **modèles ajoutés** y sont enregistrés (409, liste explicite) ; les candidats de catalogue et les affectations de rôles orphelines sont retirés avec le backend (révision D-M19, 26/10) |
 | `POST` | `/api/llm/backends/{id}/test` | test de connectivité + capabilities (journalisé) |
 | `GET` | `/api/llm/backends/{id}/models` | modèles enregistrés + cache |
 | `POST` | `/api/llm/backends/{id}/models/refresh` | interroge le registre/fournisseur |
 | `POST` | `/api/llm/backends/{id}/models` | **ajout manuel** d'un modèle |
-| `DELETE` | `/api/llm/backends/{id}/models/{model_name}` | **refusée** si le modèle est affecté à un rôle (409, message explicite — D-M19) |
+| `DELETE` | `/api/llm/backends/{id}/models/{model_name}` | **autorisée même affectée à des rôles** — avertissement : réponse `{model_name, unassigned_roles}` (affectations **retirées** avec le modèle, rôle « à assigner »), 404 si modèle inconnu (révision D-M19, 26/10) |
 
 ### 6.2 Rôles
 

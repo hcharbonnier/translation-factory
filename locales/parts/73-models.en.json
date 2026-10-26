@@ -150,6 +150,16 @@
       "context": "Form label: the write-only API key of the backend.",
       "help": "models.backends"
     },
+    "models.backends.form.edit_title": {
+      "text": "Edit the backend",
+      "context": "Panel title when editing an existing backend (form doubles as add/edit).",
+      "help": "models.backends"
+    },
+    "models.backends.form.edit_keep": {
+      "text": "Left blank, the current value is kept (API key and custom headers are never displayed).",
+      "context": "Hint on the API key field while editing a backend.",
+      "help": "models.backends"
+    },
     "models.backends.form.api_key_hint": {
       "text": "Write-only: it is encrypted, never displayed again. Leave empty to keep the current one.",
       "context": "Hint under the API key input explaining write-only storage.",
@@ -201,7 +211,7 @@
       "help": "models.backends"
     },
     "models.backends.delete_message": {
-      "text": "Its models disappear from the catalogue. Roles still pointing to it must be reassigned first.",
+      "text": "Deletion is refused while added models remain — delete them first. Catalogue candidates leave with it, as do the remaining role assignments.",
       "context": "Confirmation dialog message when deleting a backend.",
       "help": "models.backends"
     },
@@ -216,8 +226,43 @@
       "help": "models.backends"
     },
     "models.models.empty": {
-      "text": "No model registered yet. Reload the provider's list, or add one by hand.",
-      "context": "Empty state of the model list.",
+      "text": "No model added yet. Add one from the provider catalogue below, or type its identifier by hand.",
+      "context": "Empty state of the added-models list.",
+      "help": "models.thinking"
+    },
+    "models.models.added_title": {
+      "text": "Models",
+      "context": "Title of the first panel of the Models tab: the models chosen for this instance.",
+      "help": "models.thinking"
+    },
+    "models.models.added_hint": {
+      "text": "Only these models are offered on the Roles screen. Add or remove models below.",
+      "context": "Hint under the added-models panel title.",
+      "help": "models.thinking"
+    },
+    "models.models.catalog_title": {
+      "text": "Provider catalogue",
+      "context": "Title of the second panel of the Models tab: the models the selected backend lists.",
+      "help": "models.thinking"
+    },
+    "models.models.catalog_hint": {
+      "text": "Listed by the provider. Nothing joins the instance without your choice: use Add to make a model available to roles.",
+      "context": "Hint under the provider catalogue panel title.",
+      "help": "models.thinking"
+    },
+    "models.models.catalog_empty": {
+      "text": "No provider model known yet. Refresh the provider list to discover its models.",
+      "context": "Empty state of the provider catalogue when no refresh has run.",
+      "help": "models.thinking"
+    },
+    "models.models.catalog_empty_filtered": {
+      "text": "No provider model matches the filter.",
+      "context": "Empty state of the provider catalogue when the keyword filter excludes everything.",
+      "help": "models.thinking"
+    },
+    "models.models.catalog_result": {
+      "text": "{count} models listed by the provider in {ms} ms.",
+      "context": "Result line after refreshing the provider catalogue; {count} is a count, {ms} a latency.",
       "help": "models.thinking"
     },
     "models.models.col.model": {
@@ -225,9 +270,9 @@
       "context": "Table column: the provider model identifier.",
       "help": null
     },
-    "models.models.col.source": {
-      "text": "Source",
-      "context": "Table column: where the model entry comes from (provider listing, catalogue, manual).",
+    "models.models.col.provider": {
+      "text": "Provider",
+      "context": "Table column: the provider that serves the model (SDK card, backend as fallback).",
       "help": null
     },
     "models.models.col.context": {
@@ -282,7 +327,42 @@
     },
     "models.models.form.effort": {
       "text": "Effort",
-      "context": "Form label: the reasoning effort level, chosen among the values the provider publishes.",
+      "context": "Label of the reasoning effort field.",
+      "help": "models.thinking"
+    },
+    "models.models.form.effort_hint": {
+      "text": "Values known by the LiteLLM SDK for this model.",
+      "context": "Hint shown when the reasoning effort field becomes a pick list of known values.",
+      "help": "models.thinking"
+    },
+    "models.models.form.section_context": {
+      "text": "Context and structured output",
+      "context": "Heading of the context / structured output section of the model dialog.",
+      "help": "models.thinking"
+    },
+    "models.models.form.section_thinking": {
+      "text": "Thinking",
+      "context": "Heading of the thinking section of the model dialog.",
+      "help": "models.thinking"
+    },
+    "models.models.form.identity": {
+      "text": "Identity",
+      "context": "Heading of the identity section of the model dialog.",
+      "help": "models.thinking"
+    },
+    "models.models.form.profile": {
+      "text": "Published thinking profile (read-only)",
+      "context": "Label before the published thinking profile summary in the model dialog.",
+      "help": "models.thinking"
+    },
+    "models.models.form.cost": {
+      "text": "Cost and metadata (read-only)",
+      "context": "Heading of the cost / metadata section of the model dialog.",
+      "help": "models.thinking"
+    },
+    "models.models.form.fetched": {
+      "text": "Last fetched: {date}",
+      "context": "Fetch date of the published metadata in the model dialog; {date} is a formatted date.",
       "help": "models.thinking"
     },
     "models.models.form.budget": {
@@ -356,9 +436,19 @@
       "help": "models.thinking"
     },
     "models.models.delete_message": {
-      "text": "Roles still using it must be reassigned first — the deletion is refused while it is in use.",
-      "context": "Confirmation dialog message when removing a model.",
+      "text": "The model and its configuration are removed. It is no longer offered on the Roles screen.",
+      "context": "Confirmation dialog message when removing a model that no role uses.",
       "help": "models.thinking"
+    },
+    "models.models.delete_used_message": {
+      "text": "This model is still assigned to roles. Deletion is allowed: the model and its role assignments are removed together — those roles become unassigned.",
+      "context": "Warning in the confirmation dialog when removing a model still assigned to roles.",
+      "help": "models.roles"
+    },
+    "models.models.delete_used_roles": {
+      "text": "Roles unassigned by this deletion: {roles}",
+      "context": "Consequence line listing the roles still assigned to the removed model; {roles} is a comma-separated role list.",
+      "help": "models.roles"
     },
     "models.roles.intro": {
       "text": "Each job gets the model that fits it. A guide card above each role explains what the job needs — the choice stays yours.",
@@ -381,7 +471,7 @@
       "help": "models.roles"
     },
     "models.roles.field.model_pick_hint": {
-      "text": "All registered models, listed as “backend name - model name”.",
+      "text": "Only the models added on the Models screen, listed as “backend name - model name”.",
       "context": "Hint under the model picker of a role card (single dropdown across all backends).",
       "help": "models.roles"
     },
@@ -413,11 +503,6 @@
     "models.roles.spec": {
       "text": "Effective identifier (spec): {spec}",
       "context": "Line showing the identity key of the role used for caching and provenance.",
-      "help": "models.impact"
-    },
-    "models.roles.impact_button": {
-      "text": "Preview impact",
-      "context": "Button opening the invalidation radius preview before saving a role change.",
       "help": "models.impact"
     },
     "models.roles.impact_title": {
@@ -949,7 +1034,11 @@
         "Review the app settings (budget, judge passes, folders)."
       ],
       "technical": "The database is the single source of truth; runs pin the configuration version they used. The JSON export contains no secret.",
-      "related": ["models.backends", "models.roles", "models.settings"]
+      "related": [
+        "models.backends",
+        "models.roles",
+        "models.settings"
+      ]
     },
     "models.backends": {
       "title": "Backends and API keys",
@@ -962,7 +1051,10 @@
       ],
       "technical": "Deleting a backend is refused while a role still points to it (409). Keys are encrypted at rest with the FACTORY_SECRET_KEY master key; rotation re-encrypts without touching translations.",
       "warning": "Losing the master key makes stored keys unreadable: they must be typed again.",
-      "related": ["models.overview", "models.thinking"]
+      "related": [
+        "models.overview",
+        "models.thinking"
+      ]
     },
     "models.roles": {
       "title": "Roles: which model does each job",
@@ -974,7 +1066,11 @@
         "Preview the impact before saving: changing a model re-translates what that role produced."
       ],
       "technical": "A role's identity (spec) is its backend, its model and its behaviour settings; changing it invalidates the segments the role produced, like a build. Role changes are refused until a backend exists.",
-      "related": ["models.overview", "models.impact", "models.thinking"]
+      "related": [
+        "models.overview",
+        "models.impact",
+        "models.thinking"
+      ]
     },
     "models.thinking": {
       "title": "Thinking (reasoning)",
@@ -986,7 +1082,9 @@
         "Use the effort ladder only on effort-type models."
       ],
       "technical": "The chosen values are sent as-is to the SDK, which maps them onto each provider's own parameters. A model that requires reasoning sees the request relaxed rather than failing.",
-      "related": ["models.roles"]
+      "related": [
+        "models.roles"
+      ]
     },
     "models.impact": {
       "title": "What a change invalidates",
@@ -998,7 +1096,9 @@
       ],
       "technical": "The invalidation key is the role spec: backend id, model, thinking, effort or budget, output cap and transport. Re-running stays optional; out-of-date steps are marked, never auto-relaunched.",
       "warning": "Changing the translator affects the whole translated corpus.",
-      "related": ["models.roles"]
+      "related": [
+        "models.roles"
+      ]
     },
     "models.settings": {
       "title": "Application settings",
@@ -1009,7 +1109,9 @@
         "Restart the worker for settings marked as needing it."
       ],
       "technical": "Settings live in the app_settings table with a typed schema (type, default, bounds). The dev/test override forces every role onto one model and shows a banner.",
-      "related": ["models.overview"]
+      "related": [
+        "models.overview"
+      ]
     }
   }
 }

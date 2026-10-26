@@ -2,7 +2,7 @@
   "locale": "fr",
   "label": "Français",
   "source_locale": "",
-  "generated_at": "2026-10-26T03:03:46.117Z",
+  "generated_at": "2026-10-26T12:46:39.317Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -3404,6 +3404,16 @@
       "context": "Libellé de champ : la clé API du backend, en écriture seule.",
       "help": "models.backends"
     },
+    "models.backends.form.edit_title": {
+      "text": "Modifier le backend",
+      "context": "Titre du panneau en édition d'un backend existant (le formulaire sert à l'ajout et à l'édition).",
+      "help": "models.backends"
+    },
+    "models.backends.form.edit_keep": {
+      "text": "Laisser vide pour conserver la valeur actuelle (clé API et en-têtes ne sont jamais affichés).",
+      "context": "Aide sur le champ clé API en édition d'un backend.",
+      "help": "models.backends"
+    },
     "models.backends.form.api_key_hint": {
       "text": "Écriture seule : chiffrée, jamais réaffichée. Laisser vide pour conserver la clé actuelle.",
       "context": "Aide sous le champ de clé API expliquant le stockage en écriture seule.",
@@ -3455,7 +3465,7 @@
       "help": "models.backends"
     },
     "models.backends.delete_message": {
-      "text": "Ses modèles disparaissent du catalogue. Les rôles qui pointent encore dessus doivent d'abord être réaffectés.",
+      "text": "La suppression est refusée tant qu'il reste des modèles ajoutés — supprimez-les d'abord. Les candidats de catalogue partent avec le backend, ainsi que les affectations de rôles restantes.",
       "context": "Message du dialogue de confirmation de suppression d'un backend.",
       "help": "models.backends"
     },
@@ -3470,8 +3480,43 @@
       "help": "models.backends"
     },
     "models.models.empty": {
-      "text": "Aucun modèle enregistré. Rechargez la liste du fournisseur, ou ajoutez-en un à la main.",
-      "context": "État vide de la liste des modèles.",
+      "text": "Aucun modèle ajouté. Ajoutez-en depuis le catalogue du fournisseur ci-dessous, ou saisissez son identifiant à la main.",
+      "context": "État vide de la liste des modèles ajoutés.",
+      "help": "models.thinking"
+    },
+    "models.models.added_title": {
+      "text": "Modèles",
+      "context": "Titre du premier panneau de l'onglet Modèles : les modèles choisis pour cette instance.",
+      "help": "models.thinking"
+    },
+    "models.models.added_hint": {
+      "text": "Seuls ces modèles sont proposés sur l'écran Rôles. Ajoutez ou retirez des modèles ci-dessous.",
+      "context": "Aide sous le titre du panneau des modèles ajoutés.",
+      "help": "models.thinking"
+    },
+    "models.models.catalog_title": {
+      "text": "Catalogue du fournisseur",
+      "context": "Titre du deuxième panneau de l'onglet Modèles : les modèles que le backend sélectionné expose.",
+      "help": "models.thinking"
+    },
+    "models.models.catalog_hint": {
+      "text": "Listés par le fournisseur. Rien ne rejoint l'instance sans votre choix : utilisez Ajouter pour rendre un modèle disponible aux rôles.",
+      "context": "Aide sous le titre du panneau du catalogue du fournisseur.",
+      "help": "models.thinking"
+    },
+    "models.models.catalog_empty": {
+      "text": "Aucun modèle fournisseur connu. Interrogez la liste du fournisseur pour découvrir ses modèles.",
+      "context": "État vide du catalogue du fournisseur tant qu'aucun relevé n'a été lancé.",
+      "help": "models.thinking"
+    },
+    "models.models.catalog_empty_filtered": {
+      "text": "Aucun modèle fournisseur ne correspond au filtre.",
+      "context": "État vide du catalogue du fournisseur quand le filtre exclut tout.",
+      "help": "models.thinking"
+    },
+    "models.models.catalog_result": {
+      "text": "{count} modèles listés par le fournisseur en {ms} ms.",
+      "context": "Ligne de résultat après un relevé du catalogue du fournisseur ; {count} est un décompte, {ms} une latence.",
       "help": "models.thinking"
     },
     "models.models.col.model": {
@@ -3479,9 +3524,9 @@
       "context": "Colonne du tableau : l'identifiant fournisseur du modèle.",
       "help": null
     },
-    "models.models.col.source": {
-      "text": "Source",
-      "context": "Colonne du tableau : d'où vient l'entrée de modèle (listing fournisseur, catalogue, manuel).",
+    "models.models.col.provider": {
+      "text": "Fournisseur",
+      "context": "Colonne du tableau : le fournisseur qui sert le modèle (carte SDK, repli sur le backend).",
       "help": null
     },
     "models.models.col.context": {
@@ -3536,7 +3581,42 @@
     },
     "models.models.form.effort": {
       "text": "Effort",
-      "context": "Libellé de champ : le niveau d'effort de raisonnement, choisi parmi les valeurs que le provider publie.",
+      "context": "Libellé du champ effort de raisonnement.",
+      "help": "models.thinking"
+    },
+    "models.models.form.effort_hint": {
+      "text": "Valeurs connues du SDK LiteLLM pour ce modèle.",
+      "context": "Aide affichée quand le champ effort devient une liste de valeurs connues.",
+      "help": "models.thinking"
+    },
+    "models.models.form.section_context": {
+      "text": "Contexte et sortie structurée",
+      "context": "Titre de la section contexte / sortie structurée du dialogue de modèle.",
+      "help": "models.thinking"
+    },
+    "models.models.form.section_thinking": {
+      "text": "Raisonnement (thinking)",
+      "context": "Titre de la section thinking du dialogue de modèle.",
+      "help": "models.thinking"
+    },
+    "models.models.form.identity": {
+      "text": "Identité",
+      "context": "Titre de la section identité du dialogue de modèle.",
+      "help": "models.thinking"
+    },
+    "models.models.form.profile": {
+      "text": "Profil de thinking publié (lecture seule)",
+      "context": "Libellé avant le résumé du profil de thinking publié dans le dialogue de modèle.",
+      "help": "models.thinking"
+    },
+    "models.models.form.cost": {
+      "text": "Coûts et métadonnées (lecture seule)",
+      "context": "Titre de la section coûts / métadonnées du dialogue de modèle.",
+      "help": "models.thinking"
+    },
+    "models.models.form.fetched": {
+      "text": "Dernier relevé : {date}",
+      "context": "Date de relevé des métadonnées publiées dans le dialogue de modèle ; {date} est une date formatée.",
       "help": "models.thinking"
     },
     "models.models.form.budget": {
@@ -3610,9 +3690,19 @@
       "help": "models.thinking"
     },
     "models.models.delete_message": {
-      "text": "Les rôles qui l'utilisent encore doivent d'abord être réaffectés — la suppression est refusée tant qu'il est utilisé.",
-      "context": "Message du dialogue de confirmation de retrait d'un modèle.",
+      "text": "Le modèle et sa configuration sont supprimés. Il n'est plus proposé sur l'écran Rôles.",
+      "context": "Message du dialogue de confirmation de retrait d'un modèle qu'aucun rôle n'utilise.",
       "help": "models.thinking"
+    },
+    "models.models.delete_used_message": {
+      "text": "Ce modèle est encore assigné à des rôles. La suppression est autorisée : le modèle et ses affectations sont retirés ensemble — ces rôles redeviennent à assigner.",
+      "context": "Avertissement du dialogue de confirmation quand le modèle est encore assigné à des rôles.",
+      "help": "models.roles"
+    },
+    "models.models.delete_used_roles": {
+      "text": "Rôles désassignés par cette suppression : {roles}",
+      "context": "Ligne de conséquence listant les rôles encore assignés au modèle retiré ; {roles} est une liste de rôles séparés par des virgules.",
+      "help": "models.roles"
     },
     "models.roles.intro": {
       "text": "Chaque travail reçoit le modèle qui lui convient. Une carte-guide au-dessus de chaque rôle explique ce dont le travail a besoin — le choix reste le vôtre.",
@@ -3635,7 +3725,7 @@
       "help": "models.roles"
     },
     "models.roles.field.model_pick_hint": {
-      "text": "Tous les modèles enregistrés, listés sous la forme « nom backend - nom modèle ».",
+      "text": "Uniquement les modèles ajoutés sur l'écran Modèles, listés sous la forme « nom backend - nom modèle ».",
       "context": "Aide sous le sélecteur de modèle d'une carte de rôle (liste unique sur tous les backends).",
       "help": "models.roles"
     },
@@ -3667,11 +3757,6 @@
     "models.roles.spec": {
       "text": "Identifiant effectif (spec) : {spec}",
       "context": "Ligne montrant la clé d'identité du rôle utilisée pour le cache et la provenance.",
-      "help": "models.impact"
-    },
-    "models.roles.impact_button": {
-      "text": "Prévisualiser l'impact",
-      "context": "Bouton ouvrant l'aperçu du rayon d'invalidation avant d'enregistrer un changement de rôle.",
       "help": "models.impact"
     },
     "models.roles.impact_title": {

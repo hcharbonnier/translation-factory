@@ -96,6 +96,46 @@ def test_enrich_fields_without_any_source_stays_empty() -> None:
     assert fields["raw"] is None
 
 
+def test_apply_effort_values_publishes_the_sdk_levels() -> None:
+    """Quand le SDK connaît les paliers, ils deviennent la liste publiée (D-M16)."""
+    assert catalog.apply_effort_values(None, ["low", "high", "max"]) == {
+        "type": "effort",
+        "values": ["low", "high", "max"],
+    }
+    assert catalog.apply_effort_values({"type": "effort"}, ["low", "high"]) == {
+        "type": "effort",
+        "values": ["low", "high"],
+    }
+    # Profils sans palier d'effort : inchangés (pas de levier d'effort).
+    assert catalog.apply_effort_values({"type": "toggle"}, ["low"]) == {"type": "toggle"}
+    # Sans palier connu : le profil reste tel quel.
+    assert catalog.apply_effort_values({"type": "effort", "values": ["a"]}, []) == {
+        "type": "effort",
+        "values": ["a"],
+    }
+
+
+def test_enrich_fields_folds_the_sdk_effort_levels() -> None:
+    sdk = {
+        "reasoning_effort_levels": ["low", "high", "max"],
+        "supports_response_schema": True,
+    }
+    fields = catalog.enrich_fields(details=None, dev=None, sdk=sdk)
+    assert fields["reasoning_options"] == {"type": "effort", "values": ["low", "high", "max"]}
+    assert fields["supports_structured_output"] is True
+    assert fields["raw"]["sdk"]["reasoning_effort_levels"] == ["low", "high", "max"]
+    # Le SDK prime sur les valeurs publiées par models.dev : c'est la liste
+    # exacte des paliers qu'il acceptera.
+    dev = {"reasoning_options": [{"type": "effort", "values": ["low", "medium"]}]}
+    assert catalog.enrich_fields(details=None, dev=dev, sdk=sdk)["reasoning_options"] == {
+        "type": "effort",
+        "values": ["low", "high", "max"],
+    }
+    assert catalog.sdk_structured_support(sdk) is True
+    assert catalog.sdk_structured_support({"supports_response_schema": False}) is None
+    assert catalog.sdk_structured_support(None) is None
+
+
 def test_published_card_converts_prices_to_per_token() -> None:
     """Prix affichés depuis les sources publiées — info, pas facturation (D-M22)."""
     raw = {

@@ -12,6 +12,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import litellm
 import pytest
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -29,6 +30,7 @@ from factory.llm.client import (
     ReasoningMandatory,
     Usage,
     _sdk_failure_callback,
+    _wire_model,
     parse_completion,
     sdk_cost,
     thinking_params,
@@ -108,9 +110,13 @@ async def test_sdk_params_carry_provider_base_key_and_headers(
     )
     assert len(seen) == 1
     params = seen[0]
-    assert params["model"] == "m/e"
+    assert params["model"] == "openai/m/e", "routage OpenAI-compatible forcé (`_wire_model`)"
     assert params["api_base"] == "https://openrouter.ai/api/v1"
     assert params["api_key"] == "sk-live-abcdefgh1234"
+    assert MASTER not in str(params), (
+        "la clé maîtresse (FACTORY_SECRET_KEY) ne sert qu'au chiffrement : "
+        "les appels portent la clé API du backend, jamais la clé maîtresse"
+    )
     assert params["num_retries"] == 1, "max_attempts=2 par défaut → 1 retry SDK"
     assert params["temperature"] == 0.0
     assert params["tools"], "output_mode tool_call par défaut"
@@ -120,6 +126,48 @@ async def test_sdk_params_carry_provider_base_key_and_headers(
 def _sealed_key(api_key: str) -> dict[str, Any]:
     token, cipher = sec.encrypt(api_key)
     return {"api_key_enc": token, "key_hint": sec.hint(api_key), "key_cipher_id": cipher}
+
+
+async def test_sdk_model_keeps_unknown_provider_ids_verbatim(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Un id hors provider SDK part via la voie OpenAI-compatible, **tel quel**.
+
+    Sans le préfixe `openai/`, le SDK déduit le provider du nom et lève
+    « LLM Provider NOT provided » avant d'appeler (`xiaomi/mimo-v2.6-flash`) ;
+    le préfixe est retiré par le SDK : l'id reste intact côté endpoint.
+    """
+    seen: list[dict[str, Any]] = []
+
+    async def fake_acompletion(**kwargs: Any) -> _FakeResponse:
+        seen.append(kwargs)
+        return _FakeResponse(_chat())
+
+    monkeypatch.setattr("factory.llm.client.litellm.acompletion", fake_acompletion)
+    models = ModelsConfig(
+        version=1,
+        roles={"extractor": RoleConfig(model="xiaomi/mimo-v2.6-flash")},
+    )
+    gateway = build_stub_gateway(session, never_called(), str(tmp_path), models=models)
+    gateway._transport = None
+    await gateway.complete(
+        session=session, role="extractor", messages=_messages(), schema=A, idempotency_key="k1"
+    )
+    assert seen[0]["model"] == "openai/xiaomi/mimo-v2.6-flash"
+
+
+def test_wire_model_resolves_in_the_pinned_sdk() -> None:
+    """Contrat avec le SDK épinglé : le préfixe route vers la voie
+    OpenAI-compatible et l'identifiant sort tel quel (segment initial compris)."""
+    from litellm import get_llm_provider
+
+    model, provider, _, _ = get_llm_provider(
+        _wire_model("xiaomi/mimo-v2.6-flash"), api_base="http://localhost:8000/v1"
+    )
+    assert provider == "openai"
+    assert model == "xiaomi/mimo-v2.6-flash"
+    model, provider, _, _ = get_llm_provider(_wire_model("openai/gpt-4o"))
+    assert (model, provider) == ("openai/gpt-4o", "openai")
 
 
 async def test_connection_for_fails_loud_on_unreadable_key(
@@ -221,10 +269,70 @@ async def test_thinking_levers_reach_the_sdk(
     await gateway.complete(
         session=session, role="extractor", messages=_messages(), schema=A, idempotency_key="k1"
     )
-    assert seen[0]["thinking"] == {"type": "disabled"}
+    # Le levier part **tel quel** dans le corps (`extra_body`) : le provider
+    # openai refuse `thinking` comme paramètre SDK (UnsupportedParamsError).
+    assert seen[0]["extra_body"]["thinking"] == {"type": "disabled"}
+    assert "thinking" not in seen[0], "levier porté par extra_body, pas comme paramètre"
+    assert seen[0]["_skip_mcp_handler"] is True, "pont MCP du SDK désactivé (dépendance absente)"
     assert "reasoning" not in seen[0] and "enable_thinking" not in str(seen[0]), (
         "plus de dialecte maison (D-M21)"
     )
+
+
+def test_auth_report_names_the_credentials_sent() -> None:
+    """Un refus d'auth dit **ce qui part** : empreinte seule, jamais la clé (D-M11)."""
+    from factory.llm.client import BackendConn, _auth_report
+
+    report = _auth_report(BackendConn(name="xiaomi", api_key="sk-live-abcdefgh1234"))
+    assert "empreinte" in report
+    assert "sk-live" not in report, "la clé ne fuit jamais dans un message"
+    assert "xiaomi" in report
+    assert "aucune clé API" in _auth_report(BackendConn(name="sans-cle"))
+    override = _auth_report(
+        BackendConn(name="x", api_key="sk-1", extra_headers={"Authorization": ""})
+    )
+    assert "remplace la clé API" in override, (
+        "un en-tête Authorization personnalisé écrase la clé : le signaler"
+    )
+
+
+async def test_auth_failure_surfaces_the_credentials_report(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Un 401 côté endpoint devient un message qui dit ce qui a été envoyé."""
+
+    async def fail(**kwargs: Any) -> _FakeResponse:
+        del kwargs
+        raise litellm.AuthenticationError(
+            message="Missing Authentication header", llm_provider="openai", model="m/e"
+        )
+
+    monkeypatch.setattr("factory.llm.client.litellm.acompletion", fail)
+    row = LlmBackend(
+        id="bk_0223456789ab",
+        name="xiaomi",
+        provider="custom",
+        base_url="https://llm.example.com/v1",
+        protocol="openai_chat",
+        **_sealed_key("sk-live-abcdefgh1234"),
+    )
+    session.add(row)
+    await session.flush()
+    models = ModelsConfig(
+        version=1,
+        roles={
+            "extractor": RoleConfig(model="xiaomi/mimo-v2.6-flash", backend_id="bk_0223456789ab")
+        },
+    )
+    gateway = build_stub_gateway(session, never_called(), str(tmp_path), models=models)
+    gateway._transport = None
+    with pytest.raises(LlmResponseError, match="empreinte") as excinfo:
+        await gateway.complete(
+            session=session, role="extractor", messages=_messages(), schema=A, idempotency_key="k1"
+        )
+    message = str(excinfo.value)
+    assert "xiaomi" in message
+    assert "sk-live" not in message, "la clé ne fuit jamais dans un message"
 
 
 # --- coût SDK (D-M22) --------------------------------------------------------

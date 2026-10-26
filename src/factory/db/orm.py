@@ -491,6 +491,9 @@ class LlmBackend(Base):
 class LlmModel(Base):
     """Modèle enregistré sur un backend (choisi et configuré par l'admin, D-M6/D-M7).
 
+    `active` distingue le modèle **ajouté à l'instance** (choix de l'admin :
+    saisie manuelle ou ajout depuis le catalogue) du simple candidat découvert
+    par un relevé de catalogue — seul un modèle `active` est proposé aux rôles.
     Le profil de thinking (`reasoning_options`, D-M16) reprend les options que le
     provider publie ; le mode actif (`thinking` / `reasoning_effort` /
     `reasoning_budget`) est le choix de l'admin. Pas de colonne de prix (D-M22) :
@@ -508,6 +511,8 @@ class LlmModel(Base):
     )
     model_name: Mapped[str] = mapped_column(String(256))
     source: Mapped[str] = mapped_column(String(16))  # provider | manual | catalog
+    #: Ajouté à l'instance (choix de l'admin) vs candidat découvert au relevé.
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
     context_window: Mapped[int | None] = mapped_column(Integer, nullable=True)
     supports_structured_output: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     reasoning_options: Mapped[dict[str, Any] | None] = mapped_column(JsonType)

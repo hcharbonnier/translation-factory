@@ -27,7 +27,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db.orm import (
@@ -487,19 +487,33 @@ async def update_backend(
 
 async def delete_backend(
     session: AsyncSession, backend_id: str, user_id: int | None = None, bump: bool = True
-) -> None:
-    """Suppression — **refusée** si un rôle utilise le backend (409, D-M19)."""
+) -> list[str]:
+    """Suppression — **refusée tant que des modèles ajoutés y sont enregistrés** (409).
+
+    La garde porte sur les modèles **ajoutés** (`active`, pas sur les rôles) :
+    les candidats de catalogue (relevé fournisseur, jamais ajoutés) ne sont
+    qu'un cache et partent **avec** le backend (FK `llm_models.backend_id`) ;
+    les affectations orphelines (modèle jamais enregistré) sont retirées aussi
+    — jamais d'affectation sans backend — et retournées pour l'avertissement.
+    """
     backend = await get_backend(session, backend_id)
-    users = list(await session.scalars(select(LlmRole.role).where(LlmRole.backend_id == backend_id)))
-    if users:
+    models = await list_models(session, backend_id, active=True)
+    if models:
+        shown = ", ".join(model.model_name for model in models[:5])
+        if len(models) > 5:
+            shown += ", …"
         raise ConflictError(
-            f"backend {backend.name} encore affecté aux rôles : {', '.join(users)} "
-            "(réaffecter ces rôles avant suppression)"
+            f"backend {backend.name} encore utilisé par {len(models)} modèle(s) ajouté(s) : "
+            f"{shown} (supprimer ces modèles d'abord)"
         )
+    # Candidats de catalogue = cache de relevé : ils meurent avec le backend.
+    await session.execute(delete(LlmModel).where(LlmModel.backend_id == backend_id))
+    users = await _drop_role_assignments(session, backend_id=backend_id)
     await session.delete(backend)
     await session.flush()
     if bump:
         await bump_config_version(session, changed_by=user_id, reason=f"backend:deleted:{backend_id}")
+    return users
 
 
 async def _backend_by_name(session: AsyncSession, name: str) -> LlmBackend | None:
@@ -511,10 +525,16 @@ async def _backend_by_name(session: AsyncSession, name: str) -> LlmBackend | Non
 # ---------------------------------------------------------------------------
 
 
-async def list_models(session: AsyncSession, backend_id: str | None = None) -> list[LlmModel]:
+async def list_models(
+    session: AsyncSession, backend_id: str | None = None, *, active: bool | None = None
+) -> list[LlmModel]:
+    """Modèles enregistrés — `active=True` ne renvoie que les modèles **ajoutés**
+    à l'instance (choix de l'admin), jamais les simples candidats de catalogue."""
     stmt = select(LlmModel).order_by(LlmModel.model_name)
     if backend_id is not None:
         stmt = stmt.where(LlmModel.backend_id == backend_id)
+    if active is not None:
+        stmt = stmt.where(LlmModel.active == active)
     return list(await session.scalars(stmt))
 
 
@@ -537,6 +557,7 @@ async def upsert_model(
     *,
     model_name: str,
     source: Any = _UNSET,
+    active: Any = _UNSET,
     context_window: Any = _UNSET,
     supports_structured_output: Any = _UNSET,
     reasoning_options: Any = _UNSET,
@@ -555,19 +576,24 @@ async def upsert_model(
     Mise à jour **partielle** : un champ absent conserve sa valeur courante,
     la validation porte sur les valeurs **effectives** (après fusion). La
     provenance (`raw`, `fetched_at`) et les métadonnées découvertes ne sont
-    jamais effacées par une mise à jour qui ne les mentionne pas.
+    jamais effacées par une mise à jour qui ne les mentionne pas. `active`
+    marque l'ajout à l'instance : absent à la création, le modèle est ajouté
+    (actif) ; un relevé de catalogue crée lui des candidats inactifs.
     """
     await get_backend(session, backend_id)
     _check_non_empty("model_name", model_name, max_len=256)
     row = await get_model(session, backend_id, model_name)
     if row is None:
-        row = LlmModel(backend_id=backend_id, model_name=model_name, source="manual")
+        # Création via l'API = ajout **à l'instance** : le modèle est actif
+        # (choix de l'admin). Seul un relevé de catalogue crée des candidats.
+        row = LlmModel(backend_id=backend_id, model_name=model_name, source="manual", active=True)
         session.add(row)
 
     def effective(field: str, provided: Any) -> Any:
         return getattr(row, field) if provided is _UNSET else provided
 
     eff_source = effective("source", source)
+    eff_active = effective("active", active)
     eff_context_window = effective("context_window", context_window)
     eff_structured = effective("supports_structured_output", supports_structured_output)
     eff_options = effective("reasoning_options", reasoning_options)
@@ -576,10 +602,13 @@ async def upsert_model(
     eff_budget = effective("reasoning_budget", reasoning_budget)
     if eff_source not in MODEL_SOURCES:
         raise ConfigError(f"source inconnue : {eff_source} (attendu : {', '.join(MODEL_SOURCES)})")
+    if not isinstance(eff_active, bool):
+        raise ConfigError("active : booléen attendu")
     if eff_context_window is not None and (isinstance(eff_context_window, bool) or eff_context_window <= 0):
         raise ConfigError("context_window : entier > 0 attendu")
     _check_thinking(eff_options, eff_thinking, eff_effort, eff_budget)
     row.source = eff_source
+    row.active = eff_active
     row.context_window = eff_context_window
     row.supports_structured_output = eff_structured
     row.reasoning_options = eff_options
@@ -606,27 +635,26 @@ async def delete_model(
     model_name: str,
     user_id: int | None = None,
     bump: bool = True,
-) -> None:
-    """Suppression — **refusée** si le modèle est affecté à un rôle (409, D-M19)."""
+) -> list[str]:
+    """Suppression — **autorisée même assignée à des rôles**, avec avertissement.
+
+    Les affectations des rôles concernés sont **retirées avec le modèle** (le
+    rôle redevient « à assigner », jamais une assignation fantôme) et leurs
+    noms sont retournés pour que l'avertissement parte à chaque couche (UI,
+    audit). La suppression reste un choix de l'admin : elle n'est jamais
+    refusée, elle est signalée.
+    """
     row = await get_model(session, backend_id, model_name)
     if row is None:
         raise NotFoundError(f"modèle inconnu : {model_name}")
-    users = list(
-        await session.scalars(
-            select(LlmRole.role).where(LlmRole.backend_id == backend_id, LlmRole.model == model_name)
-        )
-    )
-    if users:
-        raise ConflictError(
-            f"modèle {model_name} encore affecté aux rôles : {', '.join(users)} "
-            "(réaffecter ces rôles avant suppression)"
-        )
+    users = await _drop_role_assignments(session, backend_id=backend_id, model=model_name)
     await session.delete(row)
     await session.flush()
     if bump:
         await bump_config_version(
             session, changed_by=user_id, reason=f"model:deleted:{backend_id}:{model_name}"
         )
+    return users
 
 
 def _check_thinking(
@@ -794,6 +822,27 @@ def _check_effort_ladder(
 async def load_roles(session: AsyncSession) -> dict[str, LlmRole]:
     rows = await session.scalars(select(LlmRole).order_by(LlmRole.role))
     return {row.role: row for row in rows}
+
+
+async def _drop_role_assignments(
+    session: AsyncSession, *, backend_id: str, model: str | None = None
+) -> list[str]:
+    """Retire les affectations de rôles — noms triés, pour l'avertissement.
+
+    Une affectation ne survit jamais à la disparition de son modèle ou de son
+    backend : le rôle redevient **à assigner** (visible, D-M29), jamais une
+    assignation fantôme pointant vers du vide. La suppression est immédiate
+    (contrainte FK `llm_roles.backend_id`) avant celle du backend parent.
+    """
+    criteria = [LlmRole.backend_id == backend_id]
+    if model is not None:
+        criteria.append(LlmRole.model == model)
+    rows = list(
+        await session.scalars(select(LlmRole).where(*criteria).order_by(LlmRole.role))
+    )
+    if rows:
+        await session.execute(delete(LlmRole).where(*criteria))
+    return [row.role for row in rows]
 
 
 async def load_models_config(session: AsyncSession) -> ModelsConfig:
@@ -979,6 +1028,7 @@ async def config_snapshot(session: AsyncSession) -> dict[str, Any]:
             "backend_id": row.backend_id,
             "model_name": row.model_name,
             "source": row.source,
+            "active": row.active,
             "context_window": row.context_window,
             "supports_structured_output": row.supports_structured_output,
             "reasoning_options": row.reasoning_options,
@@ -1096,6 +1146,17 @@ def _check_headers(extra_headers: dict[str, str] | None) -> None:
     for key, value in extra_headers.items():
         if not isinstance(key, str) or not key.strip() or not isinstance(value, str):
             raise ConfigError("extra_headers : paires chaîne/chaîne non vides attendues")
+        if not value.strip():
+            # Un en-tête vide écrase silencieusement la valeur calculée par le
+            # SDK : `Authorization: ` vide remplace la clé API et la requête
+            # part **non authentifiée** (le endpoint répond 401, sans dire
+            # pourquoi) — jamais d'en-tête fantôme.
+            hint = (
+                " (il écrase la clé API du backend : l'appel partirait non authentifié)"
+                if key.strip().lower() == "authorization"
+                else ""
+            )
+            raise ConfigError(f"extra_headers : « {key} » sans valeur{hint}")
 
 
 def _check_timeout(timeout_s: float) -> None:

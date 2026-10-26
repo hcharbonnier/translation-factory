@@ -131,6 +131,46 @@ def _dict_at(container: dict[str, Any], key: str) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def effort_levels(sdk: dict[str, Any] | None) -> list[str]:
+    """Paliers d'effort que le SDK connaît pour le modèle (carte `model_cost`).
+
+    `reasoning_effort_levels` est la liste exacte des valeurs acceptées par le
+    SDK : c'est elle qui alimente le choix à l'écran (D-M16). Vide = inconnu.
+    """
+    values = (sdk or {}).get("reasoning_effort_levels")
+    if not isinstance(values, list):
+        return []
+    return [str(item) for item in values]
+
+
+def apply_effort_values(
+    reasoning_options: dict[str, Any] | None, levels: list[str]
+) -> dict[str, Any] | None:
+    """Publie les valeurs d'effort **connues du SDK** dans le profil (D-M16).
+
+    Quand le SDK connaît les paliers, ils deviennent la liste de valeurs du
+    profil `effort` (choix possibles à l'écran + domaine validé) ; un profil
+    `toggle` / `budget_tokens` est laissé tel quel — ces modèles n'ont pas de
+    palier d'effort. Sans palier connu, le profil reste inchangé.
+    """
+    if not levels:
+        return reasoning_options
+    if reasoning_options is None:
+        return {"type": "effort", "values": list(levels)}
+    if reasoning_options.get("type") == "effort":
+        merged = dict(reasoning_options)
+        merged["values"] = list(levels)
+        return merged
+    return reasoning_options
+
+
+def sdk_structured_support(sdk: dict[str, Any] | None) -> bool | None:
+    """Sortie structurée : `True` si le SDK la sait supportée, sinon inconnu."""
+    if sdk and (sdk.get("supports_response_schema") or sdk.get("supports_native_structured_output")):
+        return True
+    return None
+
+
 def models_dev_card(
     data: dict[str, Any], model_name: str, *, bucket: str | None = None
 ) -> dict[str, Any] | None:
@@ -174,24 +214,34 @@ async def fetch_models_dev(*, timeout_s: float = 15.0) -> dict[str, Any]:
 
 
 def enrich_fields(
-    *, details: dict[str, Any] | None, dev: dict[str, Any] | None
+    *,
+    details: dict[str, Any] | None,
+    dev: dict[str, Any] | None,
+    sdk: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Colonnes de `llm_models` dérivées des métadonnées publiées (best effort).
 
     Priorité : `models.dev` (profils complets avec valeurs, prix, contexte) puis
-    listing fournisseur (paramètres publiés). Ce qui n'est pas publié reste
-    `None` — jamais deviné. `raw` conserve les deux sources telles quelles
+    listing fournisseur (paramètres publiés) ; les **valeurs d'effort** connues
+    du SDK (`reasoning_effort_levels`, D-M16) priment sur toute autre source —
+    c'est la liste exacte des paliers qu'il acceptera. Ce qui n'est pas publié
+    reste `None` — jamais deviné. `raw` conserve les sources telles quelles
     (provenance, invariant 9).
     """
     listing = details or {}
     dev = dev or {}
     dev_limit = _dict_at(dev, "limit")
+    levels = effort_levels(sdk)
 
-    options = dev_reasoning_options(dev) or derive_reasoning_options(listing)
+    options = apply_effort_values(
+        dev_reasoning_options(dev) or derive_reasoning_options(listing), levels
+    )
     context = listing.get("context_length") or dev_limit.get("context")
     structured = dev.get("structured_output")
     if not isinstance(structured, bool):
         structured = derive_structured_output(listing)
+    if not isinstance(structured, bool):
+        structured = sdk_structured_support(sdk)
 
     raw: dict[str, Any] = {}
     if listing:
@@ -201,6 +251,8 @@ def enrich_fields(
             key: dev.get(key)
             for key in ("reasoning_options", "limit", "cost", "structured_output")
         }
+    if levels:
+        raw["sdk"] = {"reasoning_effort_levels": levels}
     return {
         "context_window": context if isinstance(context, int) and context > 0 else None,
         "supports_structured_output": structured,

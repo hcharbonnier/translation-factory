@@ -264,3 +264,162 @@ leur adresse de service Ã©ditable â€” paramÃ¨tre de dÃ©ploiement, comme la clÃ©.
 - [x] Page Rôles : sélecteur unique « nom backend - nom modèle » sur le
       catalogue enregistré (tous backends) — le couple backend/modèle ne se
       choisit plus séparément.
+
+## 15. Correctifs du 26/10 — édition modèle, paliers SDK, défaut rôles ?
+
+- [x] **Édition d'un modèle dans un layout dédié** : le formulaire en grille au
+      bas de la page est remplacé par un **dialogue sectionné** (Identité ·
+      Contexte et sortie structurée · Thinking · Coûts en lecture seule) —
+      ajout et édition partagent ce dialogue (bouton « Ajouter un modèle » dans
+      l'en-tête de la liste, comme la page Backends)
+- [x] **Thinking effort = liste de chaînes** quand le SDK LiteLLM connaît les
+      paliers du modèle (`reasoning_effort_levels`, carte `model_cost`) : le
+      champ devient une liste de sélection, les paliers deviennent les valeurs
+      publiées (`catalog.apply_effort_values`, D-M16) et donc le domaine validé
+      (`_check_thinking`) ; à défaut les valeurs déjà publiées, sinon saisie
+      libre (§7.2). Complétion au refresh uniquement sur **case vide**
+      (profil `effort` sans valeurs, admin non exprimé)
+- [x] **Rôles : défaut « Structured output » = `json_schema`** quand le modèle
+      le permet (disponibilité effective publiée ou carte SDK, exposée par
+      `GET /api/llm/catalog`) ; un réglage explicite de l'admin n'est jamais
+      écrasé (`outputTouched`)
+- [x] Tests : `test_apply_effort_values_publishes_the_sdk_levels`,
+      `test_enrich_fields_folds_the_sdk_effort_levels` ; `i18n:check` +
+      build webui + suite verts
+
+*Retouches après revue opérateur (26/10) :* titre « Modèles » (ex-« Modèles
+ajoutés ») ; colonne **Fournisseur** (carte SDK, repli provider du backend) à
+la place de « Source » ; le dialogue de modèle ne propose plus de réglage de
+provider (le modèle reste lié à son backend) ; clés `models.models.form.*`
+manquantes ajoutées (`identity`, `profile`, `cost`, `fetched`) — audit littéral
+`t()`/`label()`/`topic=` désormais **0 clé absente** ; page Rôles : bouton
+**Enregistrer** explicite (variant primaire) qui déclenche l'aperçu d'impact
+puis la confirmation — la clé `models.roles.impact_button` (« Prévisualiser
+l'impact ») est supprimée.
+
+## 16. Suppression d'un modèle assigné : avertissement, pas refus ?
+
+Révision de **D-M19** (26/10) : supprimer un modèle encore affecté à des rôles
+est **autorisé**, avec avertissement partout — jamais de retrait silencieux.
+
+- [x] `DELETE /api/llm/backends/{id}/models/{model}` : 200 avec
+      `{model_name, used_by_roles}` (rôles encore affectés, triés) au lieu du
+      409 ; l'**affectation est conservée** (`_role_config` tolère un modèle
+      absent : la configuration du modèle disparaît, pas l'appel) ; le journal
+      d'audit porte `used_by_roles` ; 404 si modèle inconnu
+- [x] Page Modèles : le dialogue de confirmation liste les rôles concernés
+      (avertissement, suppression possible) ; non assigné = message simple ;
+      suppression = rafraîchissement du catalogue et de la page Rôles
+- [x] Le refus 409 reste valable pour la suppression d'un **backend** utilisé
+      (inchangé)
+- [x] Tests : `test_delete_model_allowed_when_assigned` (config_store),
+      scénario assigné/réaffecté dans `test_backend_name_conflict_and_used_deletion`
+
+## 19. Suppressions : les affectations meurent avec leur modèle / backend ?
+
+Révision de **§16** (26/10, retour opérateur) : des affectations conservées
+après la suppression de leur modèle devenaient des **assignations fantômes**
+qui bloquaient la suppression du backend (« encore affecté aux rôles » alors
+qu'aucun modèle ne restait).
+
+- [x] **Suppression d'un modèle** : les affectations des rôles concernés sont
+      **retirées avec lui** — le rôle redevient « à assigner » (visible, D-M29) ;
+      réponse `{model_name, unassigned_roles}` (ex-`used_by_roles`), audit
+      identique ; la suppression reste autorisée avec avertissement
+- [x] **Suppression d'un backend** : la garde porte sur les **modèles**
+      enregistrés (409 listant les modèles), plus sur les rôles ; sans modèle,
+      le backend part et les affectations orphelines (modèle jamais enregistré)
+      sont retirées avec lui (contrainte FK `llm_roles.backend_id`, suppression
+      immédiate avant le backend)
+- [x] Tests : `test_delete_model_allowed_when_assigned`,
+      `test_delete_backend_refused_while_models_remain`,
+      `test_delete_backend_clears_orphan_role_assignments` ; scénario web complet
+      dans `test_backend_name_conflict_and_used_deletion`
+
+## 20. Édition de backend, garde sur les modèles ajoutés, credentials ?
+
+- [x] **Édition d'un backend** (clé API comprise) : bouton **Modifier** par
+      ligne ? le formulaire sert à l'ajout et à l'édition (`PATCH`) ; clé API et
+      en-têtes **jamais réaffichés** (D-M11) — un champ vide conserve la valeur
+      courante ; bouton Annuler, titre « Modifier le backend »
+- [x] **Suppression d'un backend** : la garde porte sur les modèles **ajoutés**
+      (`active`) — les centaines de candidats d'un relevé fournisseur
+      n'annoncent plus « 465 modèle(s) » et **meurent avec le backend** (cache
+      de relevé, FK `llm_models.backend_id`) ; message « modèle(s) ajouté(s) »
+- [x] **Credentials des appels** (vérification demandée) : les appels portent la
+      **clé API du backend** (`connection_for` déchiffre `api_key_enc` ?
+      `params["api_key"]` — prouvé sur le fil par les sondes) ; la clé
+      maîtresse `FACTORY_SECRET_KEY` ne sert qu'au chiffrement Fernet
+      (`factory.llm.secrets`) et ne sort jamais de ce module — piné par
+      `test_sdk_params_carry_provider_base_key_and_headers`
+- [x] Tests : `test_delete_backend_purges_catalog_candidates` ; i18n
+      (`edit_title`/`edit_keep`) + tsc + build + audit verts
+
+## 17. Routage SDK des identifiants hors provider ?
+
+Correctif (26/10, trouvé en test réel) : tout appel passait le nom de modèle
+**nu** au SDK — LiteLLM tente alors d'en déduire le provider, lève
+« LLM Provider NOT provided » avant d'appeler pour un identifiant qu'il ne
+connaît pas (`xiaomi/mimo-v2.6-flash`), et routerait un nom à préfixe connu
+(`anthropic/claude-…`) vers le provider natif au lieu de notre passerelle.
+
+- [x] `client._wire_model` : les appels partent avec le préfixe `openai/` —
+      la voie OpenAI-compatible de nos backends (`base_url`, D-M5) ; le SDK
+      retire exactement ce préfixe, l'identifiant enregistré arrive **tel quel**
+      côté endpoint (segment initial compris : `openai/gpt-4o` reste
+      `openai/gpt-4o` sur le fil). Point d'étranglement unique
+      (`_send_request`) : chat **et** Responses, coût et journalisation
+      restent sur le nom enregistré
+- [x] Tests : `test_sdk_model_keeps_unknown_provider_ids_verbatim` +
+      `test_wire_model_resolves_in_the_pinned_sdk` (contrat avec le SDK épinglé :
+      résolution `openai` + identifiant verbatim)
+
+## 18. Frontière SDK : auth diagnostiquée, leviers et tools réparés ?
+
+Investigation (26/10, « Missing Authentication header ») : sondes locales
+serveur-mock — les deux voies SDK (`acompletion` **et** `aresponses`) envoient
+bord à bord l'en-tête `Authorization` dès qu'une clé est configurée ; la chaîne
+de persistance des clés est saine. Trois défauts réels corrigés, et le refus
+d'auth dit désormais **ce qui partait** (cause réelle : `extra_headers` porte
+un `Authorization` qui écrase la clé API — reproduit à l'identique).
+
+- [x] **Diagnostic d'auth** : un 401 / refus de credentials devient
+      « authentification refusée — clé API envoyée (empreinte `sk-…`) / aucune
+      clé configurée / en-tête `Authorization` personnalisé présent (il remplace
+      la clé API) », backend nommé ; la clé ne fuit jamais (D-M11)
+- [x] **`extra_headers` sans valeur refusés** (config) : `Authorization: ` vide
+      écrasait silencieusement la clé API et la requête partait non authentifiée
+- [x] **Levier `thinking` (kill-switch / budget, D-M21)** : le provider openai
+      du SDK refuse ce paramètre (`UnsupportedParamsError`) — il part
+      **tel quel** via `extra_body` dans le corps de requête (annexe 1c)
+- [x] **Pont MCP du SDK** : dès qu'il voit des `tools`, le SDK importe son pont
+      MCP (dépendance `mcp` absente ? tout appel `tool_call` cassé) —
+      `_skip_mcp_handler` désactive ce pont (jamais d'outils MCP ici)
+- [x] Tests : `test_auth_report_names_the_credentials_sent`,
+      `test_auth_failure_surfaces_the_credentials_report`,
+      `test_backend_headers_refuse_empty_values`, leviers en `extra_body`
+
+## 14. Correctif du 26/10 — modèles ajoutés vs candidats de catalogue ?
+
+Décision : un modèle n'entre dans l'instance — et dans le sélecteur de la page
+Rôles — que par un **choix explicite** de l'admin. Le relevé de catalogue
+(`POST …/models/refresh`) n'importe plus tout le backend : il enregistre les
+modèles du fournisseur comme **candidats inactifs** (`llm_models.active`,
+migration `0018`) qui nourrissent l'écran « Modèles » ; l'ajout se fait bouton
+par bouton (« Ajouter ») ou par saisie manuelle.
+
+- [x] Colonne `llm_models.active` (migration `0018`) : ajout via l'API = actif,
+      candidat de relevé = inactif ; historique : les saisies manuelles
+      (`source = 'manual'`) restent actives, les imports de masse (`'provider'`)
+      deviennent des candidats
+- [x] `GET /api/llm/catalog` (sélecteur Rôles) ne renvoie que les modèles
+      **ajoutés** — un modèle jamais ajouté n'est jamais listé ; le rafraîchissement
+      ne bump plus la `config_version` (découvrir un candidat n'est pas un
+      changement de configuration)
+- [x] Page Modèles : **« Modèles ajoutés » en premier** (boutons Modifier /
+      Supprimer par ligne, comme la page Backends), puis « Catalogue du
+      fournisseur » (candidats, bouton **Ajouter**, filtre, relevé), puis le
+      formulaire d'ajout/édition
+- [x] Tests : `test_backend_test_and_model_refresh` (candidats inactifs +
+      activation) et `test_model_active_marks_instance_membership` ;
+      `i18n:check` + build webui verts

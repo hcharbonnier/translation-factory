@@ -25,14 +25,40 @@ def make_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession
     return async_sessionmaker(engine, expire_on_commit=False)
 
 
+#: Colonnes ajoutées par les migrations Alembic, rejouées en dev SQLite
+#: (`create_all` ne modifie pas les tables déjà présentes : une base dev en
+#: retard casserait chaque requête, cf. incident `works.archived_at`).
+#: Une migration qui ajoute une colonne doit être rejouée ici —
+#: (table, colonne, DDL, correctifs de données) ; idempotent.
+SQLITE_COLUMN_PATCHES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
+    (
+        "llm_models",
+        "active",
+        "ALTER TABLE llm_models ADD COLUMN active BOOLEAN NOT NULL DEFAULT 0",
+        # Même contrat que la migration `0018` : seules les saisies manuelles
+        # étaient des choix explicites de l'admin.
+        ("UPDATE llm_models SET active = 1 WHERE source = 'manual'",),
+    ),
+)
+
+
 async def ensure_schema(engine: AsyncEngine) -> None:
     """Crée le schéma s'il est absent (convenance dev SQLite).
 
     En production (PostgreSQL), le schéma est géré par Alembic (`alembic upgrade head`).
     """
-    if engine.url.get_backend_name() == "sqlite":
-        async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+    if engine.url.get_backend_name() != "sqlite":
+        return
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+        for table, column, ddl, fixes in SQLITE_COLUMN_PATCHES:
+            result = await conn.exec_driver_sql(f'PRAGMA table_info("{table}")')
+            existing = {row["name"] for row in result.mappings()}
+            if column in existing:
+                continue
+            await conn.exec_driver_sql(ddl)
+            for fix in fixes:
+                await conn.exec_driver_sql(fix)
 
 
 @asynccontextmanager

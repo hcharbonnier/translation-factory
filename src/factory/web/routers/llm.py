@@ -35,6 +35,7 @@ from factory.web.schemas import (
     LlmConfigOut,
     LlmTestOut,
     LlmTestRequest,
+    ModelDeleteOut,
     ModelOut,
     ModelsRefreshOut,
     ModelUpsertRequest,
@@ -118,6 +119,7 @@ async def _enrich_missing(
         dev=catalog_mod.models_dev_card(
             dev_data, model_name, bucket=catalog_mod.provider_of(backend_row.base_url)
         ),
+        sdk=catalog_mod.model_card(model_name),
     )
     updates: dict[str, Any] = {}
     for field in ("context_window", "supports_structured_output", "raw"):
@@ -136,6 +138,7 @@ def _model_out(row: Any) -> ModelOut:
         backend_id=row.backend_id,
         model_name=row.model_name,
         source=row.source,
+        active=row.active,
         context_window=row.context_window,
         supports_structured_output=row.supports_structured_output,
         reasoning_options=row.reasoning_options,
@@ -305,9 +308,14 @@ async def update_backend(
     dependencies=[Depends(require_csrf)],
 )
 async def delete_backend(backend_id: str, auth: AdminUser, session: DbSession) -> None:
+    """Suppression — refusée (409) tant que des **modèles** y sont enregistrés.
+
+    Les affectations orphelines (modèle jamais enregistré) sont retirées avec
+    le backend et tracées au journal.
+    """
     try:
         row = await cs.get_backend(session, backend_id)
-        await cs.delete_backend(session, backend_id, user_id=auth.user.id)
+        unassigned = await cs.delete_backend(session, backend_id, user_id=auth.user.id)
     except cs.ConfigError as exc:
         raise _http_error(exc) from exc
     audit.record(
@@ -316,7 +324,7 @@ async def delete_backend(backend_id: str, auth: AdminUser, session: DbSession) -
         user_id=auth.user.id,
         entity_type="llm_backend",
         entity_id=backend_id,
-        detail={"name": row.name},
+        detail={"name": row.name, "unassigned_roles": unassigned},
     )
 
 
@@ -407,6 +415,7 @@ async def upsert_model(
             field: getattr(payload, field)
             for field in (
                 "source",
+                "active",
                 "context_window",
                 "supports_structured_output",
                 "reasoning_options",
@@ -447,14 +456,20 @@ async def upsert_model(
 
 @router.delete(
     "/backends/{backend_id}/models/{model_name:path}",
-    status_code=status.HTTP_204_NO_CONTENT,
+    response_model=ModelDeleteOut,
     dependencies=[Depends(require_csrf)],
 )
 async def delete_model(
     backend_id: str, model_name: str, auth: AdminUser, session: DbSession
-) -> None:
+) -> ModelDeleteOut:
+    """Suppression — **autorisée même assignée à des rôles** (avertissement).
+
+    Les affectations des rôles concernés sont retirées avec le modèle ;
+    `unassigned_roles` les liste (rôle à re-assigner, jamais une assignation
+    fantôme).
+    """
     try:
-        await cs.delete_model(session, backend_id, model_name, user_id=auth.user.id)
+        unassigned = await cs.delete_model(session, backend_id, model_name, user_id=auth.user.id)
     except cs.ConfigError as exc:
         raise _http_error(exc) from exc
     audit.record(
@@ -463,10 +478,18 @@ async def delete_model(
         user_id=auth.user.id,
         entity_type="llm_model",
         entity_id=f"{backend_id}:{model_name}",
+        detail={"unassigned_roles": unassigned},
     )
+    return ModelDeleteOut(model_name=model_name, unassigned_roles=unassigned)
 
 
 async def _refresh_models(session: AsyncSession, row: Any, user_id: int) -> ModelsRefreshOut:
+    """Relevé du catalogue fournisseur : enregistre des **candidats**, pas des ajouts.
+
+    Les modèles inconnus sont mémorisés inactifs (`active=False`, cache de
+    catalogue) — ils nourrissent l'écran « Modèles » sans rejoindre la sélection
+    des rôles tant que l'admin ne les a pas ajoutés (choix explicite, §7.2).
+    """
     listing = await catalog_mod.fetch_provider_models(
         row, api_key=_decrypt_key(row), timeout_s=min(row.timeout_s, 30.0)
     )
@@ -487,12 +510,15 @@ async def _refresh_models(session: AsyncSession, row: Any, user_id: int) -> Mode
         enriched = catalog_mod.enrich_fields(
             details=details.get(name),
             dev=catalog_mod.models_dev_card(dev_data, name, bucket=bucket),
+            sdk=catalog_mod.model_card(name),
         )
         session.add(
             LlmModel(
                 backend_id=row.id,
                 model_name=name,
                 source="provider",
+                # Candidat : découvert au relevé, pas encore ajouté à l'instance.
+                active=False,
                 fetched_at=utcnow(),
                 **enriched,
             )
@@ -511,29 +537,51 @@ async def _refresh_models(session: AsyncSession, row: Any, user_id: int) -> Mode
             if getattr(model, field) is None and enriched.get(field) is not None:
                 setattr(model, field, enriched[field])
                 changed = True
-        if (
-            model.reasoning_options is None
-            and enriched.get("reasoning_options") is not None
-            and model.reasoning_effort is None
-            and model.reasoning_budget is None
-        ):
-            # `reasoning_options` restreint les valeurs acceptées (D-M16) : ne
-            # pas le poser sur un modèle dont l'admin a déjà exprimé un réglage.
-            model.reasoning_options = enriched["reasoning_options"]
-            options_backfilled = True
-            changed = True
+        if model.reasoning_effort is None and model.reasoning_budget is None:
+            if (
+                model.reasoning_options is None
+                and enriched.get("reasoning_options") is not None
+            ):
+                # `reasoning_options` restreint les valeurs acceptées (D-M16) :
+                # ne pas le poser sur un modèle dont l'admin a déjà exprimé un
+                # réglage.
+                model.reasoning_options = enriched["reasoning_options"]
+                options_backfilled = True
+                changed = True
+            else:
+                # Profil `effort` sans valeurs : compléter par les paliers que
+                # le SDK connaît (D-M16) — case vide seulement, jamais une
+                # valeur connue ni un choix de l'admin.
+                options = model.reasoning_options
+                if (
+                    isinstance(options, dict)
+                    and options.get("type") == "effort"
+                    and not options.get("values")
+                ):
+                    merged = catalog_mod.apply_effort_values(
+                        options, catalog_mod.effort_levels(catalog_mod.model_card(name))
+                    )
+                    if merged != options:
+                        model.reasoning_options = merged
+                        options_backfilled = True
+                        changed = True
         if changed:
             model.fetched_at = utcnow()
     await session.flush()
-    added = len(added_names)
-    # `reasoning_options` change la résolution des rôles (escalade, D-M20) :
-    # c'est un changement de configuration, il compte (D-M4).
-    if added or options_backfilled:
+    discovered = len(added_names)
+    # Des candidats découverts ne changent pas la configuration en vigueur
+    # (aucun rôle n'y touche) ; seul un remplissage de `reasoning_options` le
+    # fait — il change la résolution des rôles (escalade, D-M20) et compte
+    # donc comme un changement de configuration (D-M4).
+    if options_backfilled:
         await cs.bump_config_version(
             session, changed_by=user_id, reason=f"catalog:refreshed:{row.id}"
         )
     return ModelsRefreshOut(
-        backend_id=row.id, models=listing["models"], added=added, latency_ms=listing["latency_ms"]
+        backend_id=row.id,
+        models=listing["models"],
+        discovered=discovered,
+        latency_ms=listing["latency_ms"],
     )
 
 
@@ -545,6 +593,11 @@ async def _refresh_models(session: AsyncSession, row: Any, user_id: int) -> Mode
 async def refresh_backend_models(
     backend_id: str, auth: AdminUser, session: DbSession
 ) -> ModelsRefreshOut:
+    """Relevé du catalogue du backend — candidats enregistrés **inactifs**.
+
+    Rien n'est ajouté à l'instance ici : l'ajout est un choix explicite de
+    l'admin (écran « Modèles »), seul chemin vers la sélection des rôles.
+    """
     try:
         row = await cs.get_backend(session, backend_id)
         return await _refresh_models(session, row, auth.user.id)
@@ -839,19 +892,31 @@ async def save_setting(
 
 @router.get("/catalog", response_model=CatalogOut)
 async def get_catalog(auth: Viewer, session: DbSession) -> CatalogOut:
+    """Modèles **ajoutés** à l'instance, tous backends — alimente le sélecteur
+    de la page Rôles. Un modèle jamais ajouté (simple candidat de catalogue)
+    n'y figure pas : la sélection ne choisit que parmi des choix de l'admin.
+
+    `supports_structured_output` porte la disponibilité **effective** de la
+    sortie structurée : publiée par le listing / le registre, sinon carte du
+    SDK (D-M16) — la page Rôles en dépend pour son défaut `json_schema`.
+    """
     del auth
-    rows = await cs.list_models(session)
-    return CatalogOut(
-        models=[
+    rows = await cs.list_models(session, active=True)
+    out: list[CatalogModelOut] = []
+    for row in rows:
+        supported = row.supports_structured_output
+        if supported is None:
+            supported = catalog_mod.sdk_structured_support(catalog_mod.model_card(row.model_name))
+        out.append(
             CatalogModelOut(
                 model_name=row.model_name,
                 source=row.source,
                 backend_id=row.backend_id,
                 known=True,
+                supports_structured_output=supported,
             )
-            for row in rows
-        ],
-    )
+        )
+    return CatalogOut(models=out)
 
 
 @router.post(

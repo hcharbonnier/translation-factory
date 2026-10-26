@@ -8,7 +8,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 import {
   api,
   type LlmBackendInfo,
@@ -19,6 +19,7 @@ import {
   type LlmConfigVersions,
   type LlmModelInfo,
   type LlmModelInput,
+  type LlmModelDelete,
   type LlmModelsRefresh,
   type LlmProviderPreset,
   type LlmRoleAssignment,
@@ -144,7 +145,7 @@ function BackendsTab({
     queryKey: ["llm-provider-presets"],
     queryFn: () => api<LlmProviderPreset[]>("/llm/provider-presets"),
   });
-  const [form, setForm] = useState<LlmBackendInput & { headers_text: string }>({
+  const blankForm = (): LlmBackendInput & { headers_text: string } => ({
     name: "",
     provider: "openai_compatible",
     protocol: "openai_chat",
@@ -155,6 +156,9 @@ function BackendsTab({
     max_concurrency: 0,
     enabled: true,
   });
+  const [form, setForm] = useState(blankForm);
+  /** Backend en cours d'édition (`null` = création). */
+  const [editing, setEditing] = useState<string | null>(null);
   const activePreset =
     presets.data?.find((p) => p.id === form.provider) ?? null;
   const isCustom = !activePreset || activePreset.kind === "custom";
@@ -170,7 +174,23 @@ function BackendsTab({
         body: JSON.stringify(body),
       }),
     onSuccess: () => {
-      setForm({ ...form, name: "", base_url: "", api_key: "", headers_text: "" });
+      setForm(blankForm());
+      onError(null);
+      void invalidate();
+    },
+    onError: (err) => onError(err instanceof Error ? err.message : t("models.error")),
+  });
+
+  /** Édition : PATCH — un champ vide conserve la valeur courante (clé, en-têtes). */
+  const saveEdit = useMutation({
+    mutationFn: (input: { id: string; body: LlmBackendInput }) =>
+      api<LlmBackendInfo>(`/llm/backends/${input.id}`, {
+        method: "PATCH",
+        body: JSON.stringify(input.body),
+      }),
+    onSuccess: () => {
+      setForm(blankForm());
+      setEditing(null);
       onError(null);
       void invalidate();
     },
@@ -222,7 +242,7 @@ function BackendsTab({
       return;
     }
     const headers = Object.keys(parsed).length ? parsed : null;
-    save.mutate({
+    const body: LlmBackendInput = {
       name: form.name,
       provider: form.provider,
       protocol: activePreset?.protocols[0] ?? form.protocol,
@@ -232,7 +252,34 @@ function BackendsTab({
       timeout_s: form.timeout_s,
       max_concurrency: form.max_concurrency,
       enabled: form.enabled,
+    };
+    if (editing) {
+      saveEdit.mutate({ id: editing, body });
+    } else {
+      save.mutate(body);
+    }
+  }
+
+  /** Édition : le formulaire se remplit ; clé et en-têtes restent vides (conservés). */
+  function startEdit(backend: LlmBackendInfo) {
+    setEditing(backend.id);
+    setForm({
+      name: backend.name,
+      provider: backend.provider,
+      protocol: backend.protocol,
+      base_url: backend.base_url,
+      api_key: "",
+      headers_text: "",
+      timeout_s: backend.timeout_s,
+      max_concurrency: backend.max_concurrency,
+      enabled: backend.enabled,
     });
+    onError(null);
+  }
+
+  function cancelEdit() {
+    setEditing(null);
+    setForm(blankForm());
   }
 
   async function testBackend(backend: LlmBackendInfo) {
@@ -308,6 +355,11 @@ function BackendsTab({
                     <TD>
                       <Toolbar>
                         {canWrite && (
+                          <Button size="sm" variant="secondary" onClick={() => startEdit(backend)}>
+                            {label("models.action.edit")}
+                          </Button>
+                        )}
+                        {canWrite && (
                           <Button
                             size="sm"
                             variant="secondary"
@@ -363,7 +415,13 @@ function BackendsTab({
       </Panel>
 
       {canWrite && (
-        <Panel title={label("models.action.add_backend")}>
+        <Panel
+          title={
+            editing
+              ? t("models.backends.form.edit_title")
+              : label("models.action.add_backend")
+          }
+        >
           <form onSubmit={submit} className="grid gap-3.5 sm:grid-cols-2">
             <HelpField
               topic="models.backends"
@@ -453,7 +511,11 @@ function BackendsTab({
             <HelpField
               topic="models.backends"
               label={t("models.backends.form.api_key")}
-              hint={t("models.backends.form.api_key_hint")}
+              hint={
+                editing
+                  ? t("models.backends.form.edit_keep")
+                  : t("models.backends.form.api_key_hint")
+              }
             >
               <TextInput
                 type="password"
@@ -483,10 +545,15 @@ function BackendsTab({
               checked={form.enabled ?? true}
               onChange={(e) => setForm({ ...form, enabled: e.target.checked })}
             />
-            <div className="sm:col-span-2">
-              <Button type="submit" busy={save.isPending}>
+            <div className="flex gap-2 sm:col-span-2">
+              <Button type="submit" busy={save.isPending || saveEdit.isPending}>
                 {label("models.action.save")}
               </Button>
+              {editing && (
+                <Button type="button" variant="secondary" onClick={cancelEdit}>
+                  {label("models.action.cancel")}
+                </Button>
+              )}
             </div>
           </form>
         </Panel>
@@ -496,6 +563,299 @@ function BackendsTab({
 }
 
 // -------------------------------------------------------------------- modèles
+
+type Translate = ReturnType<typeof useI18n>["t"];
+
+function modelProfileLine(t: Translate, model: LlmModelInfo): string {
+  const options = model.reasoning_options;
+  if (!options) return t("models.models.profile_none");
+  if (options.type === "effort") {
+    const values = options.values ?? [];
+    return values.length > 0
+      ? t("models.models.profile_effort", { values: values.join(", ") })
+      : t("models.models.profile_effort_unlisted");
+  }
+  if (options.type === "toggle") return t("models.models.profile_toggle");
+  return t("models.models.profile_budget", { min: options.min ?? 0, max: options.max ?? 0 });
+}
+
+// Coût : carte du SDK, en lecture seule (D-M22) — hors carte / local = 0 $.
+// Repli sur les prix **publiés** par le provider (information, pas la
+// facturation : le budget reste sur la carte du SDK).
+function modelCostLine(t: Translate, model: LlmModelInfo): string {
+  const perM = (value: number | null) =>
+    value === null ? "—" : `$${(value * 1_000_000).toFixed(2)}/Mtok`;
+  const card = model.sdk_card;
+  const published = model.published_card;
+  if (card) return `${perM(card.input_cost_per_mtok)} in · ${perM(card.output_cost_per_mtok)} out`;
+  if (published) {
+    return t("models.models.cost_published", {
+      prices: `${perM(published.input_cost_per_mtok)} in · ${perM(published.output_cost_per_mtok)} out`,
+    });
+  }
+  return t("models.models.cost_off_card");
+}
+
+function modelThinkingLine(t: Translate, model: LlmModelInfo): string {
+  const mode =
+    model.thinking === null
+      ? "—"
+      : model.thinking
+        ? t("models.models.form.thinking_on")
+        : t("models.models.form.thinking_off");
+  return model.reasoning_effort ? `${mode} · ${model.reasoning_effort}` : mode;
+}
+
+/** Ligne de tableau : profil publié + coût. */
+function profileLine(t: Translate, model: LlmModelInfo): string {
+  return `${modelProfileLine(t, model)} · ${modelCostLine(t, model)}`;
+}
+
+/**
+ * Édition / ajout d'un modèle — layout **dédié** (dialogue sectionné) : le
+ * formulaire en grille au bas de la page était illisible (trop de champs à
+ * plat, métadonnées et choix mélangés).
+ */
+function ModelEditDialog({
+  model,
+  saving,
+  onSubmit,
+  onCancel,
+}: {
+  model: LlmModelInfo | null;
+  saving: boolean;
+  onSubmit: (body: LlmModelInput) => void;
+  onCancel: () => void;
+}) {
+  const { t, label } = useI18n();
+  const titleId = useId();
+  const [form, setForm] = useState<LlmModelInput>(() => ({
+    model_name: model?.model_name ?? "",
+    source: model?.source ?? "manual",
+    context_window: model?.context_window ?? null,
+    supports_structured_output: model?.supports_structured_output ?? null,
+    thinking: model?.thinking ?? null,
+    reasoning_effort: model?.reasoning_effort ?? null,
+    reasoning_budget: model?.reasoning_budget ?? null,
+  }));
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onCancel();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onCancel]);
+
+  const published = model?.reasoning_options ?? null;
+  const profileType = published?.type ?? null;
+  // Le thinking effort est une **liste de chaînes** quand le SDK LiteLLM
+  // connaît les paliers du modèle (D-M16) ; à défaut, les valeurs déjà
+  // publiées ; sans liste, la saisie reste libre (§7.2).
+  const sdkLevels = model?.sdk_card?.reasoning_effort_levels ?? [];
+  const publishedValues = published?.type === "effort" ? (published.values ?? []) : [];
+  const effortOptions = sdkLevels.length > 0 ? sdkLevels : publishedValues;
+  const showEffort = profileType === null || profileType === "effort";
+  const showBudget = profileType === null || profileType === "budget_tokens";
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    const body: LlmModelInput = { ...form, source: form.source ?? "manual" };
+    // Le domaine de valeurs publié couvre la liste proposée : renvoyer le
+    // profil avec les paliers exacts validés (D-M7/D-M16).
+    if (form.reasoning_effort && effortOptions.length > 0 && showEffort) {
+      body.reasoning_options =
+        profileType === "effort" && published
+          ? { ...published, values: effortOptions }
+          : { type: "effort", values: effortOptions };
+    }
+    onSubmit(body);
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/45 p-4"
+      onClick={onCancel}
+    >
+      <form
+        onSubmit={submit}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="my-6 w-full max-w-2xl rounded-card border border-line bg-surface shadow-pop"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <header className="flex flex-wrap items-center gap-2.5 border-b border-line px-6 py-4">
+          <h2 id={titleId} className="text-base font-semibold text-ink">
+            {model ? t("models.models.form.edit_title") : label("models.action.add_model")}
+          </h2>
+          {model && <Chip className="ui-mono text-xs">{model.model_name}</Chip>}
+        </header>
+
+        <div className="space-y-5 px-6 py-5">
+          <section className="space-y-3">
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-mute">
+              {t("models.models.form.identity")}
+            </h3>
+            {/* Le modèle est lié au fournisseur avec lequel il a été ajouté :
+                pas de réglage de provider ici. */}
+            <HelpField
+              topic="models.thinking"
+              label={t("models.models.form.model")}
+              hint={t("models.models.form.model_hint")}
+            >
+              <TextInput
+                value={form.model_name}
+                onChange={(e) => setForm({ ...form, model_name: e.target.value })}
+                required
+                disabled={model !== null}
+              />
+            </HelpField>
+          </section>
+
+          <section className="space-y-3">
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-mute">
+              {t("models.models.form.section_context")}
+            </h3>
+            <div className="grid gap-3.5 sm:grid-cols-2">
+              <Field label={t("models.models.form.context")}>
+                <TextInput
+                  type="number"
+                  min={1}
+                  value={form.context_window ?? ""}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      context_window: e.target.value ? Number(e.target.value) : null,
+                    })
+                  }
+                />
+              </Field>
+              <Checkbox
+                className="self-end pb-1"
+                label={t("models.models.form.structured")}
+                checked={form.supports_structured_output === true}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    supports_structured_output: e.target.checked ? true : null,
+                  })
+                }
+              />
+            </div>
+          </section>
+
+          <section className="space-y-3">
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-mute">
+              {t("models.models.form.section_thinking")}
+            </h3>
+            <div className="grid gap-3.5 sm:grid-cols-2">
+              <HelpField topic="models.thinking" label={t("models.models.form.thinking")}>
+                <Select
+                  value={
+                    form.thinking === null || form.thinking === undefined
+                      ? ""
+                      : form.thinking
+                        ? "on"
+                        : "off"
+                  }
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      thinking: e.target.value === "" ? null : e.target.value === "on",
+                    })
+                  }
+                >
+                  <option value="">—</option>
+                  <option value="on">{t("models.models.form.thinking_on")}</option>
+                  <option value="off">{t("models.models.form.thinking_off")}</option>
+                </Select>
+              </HelpField>
+              {showEffort && (
+                <HelpField
+                  topic="models.thinking"
+                  label={t("models.models.form.effort")}
+                  hint={effortOptions.length > 0 ? t("models.models.form.effort_hint") : undefined}
+                >
+                  {effortOptions.length > 0 ? (
+                    <Select
+                      value={form.reasoning_effort ?? ""}
+                      onChange={(e) =>
+                        setForm({ ...form, reasoning_effort: e.target.value || null })
+                      }
+                    >
+                      <option value="">—</option>
+                      {effortOptions.map((value) => (
+                        <option key={value} value={value}>
+                          {value}
+                        </option>
+                      ))}
+                      {form.reasoning_effort && !effortOptions.includes(form.reasoning_effort) && (
+                        <option value={form.reasoning_effort}>{form.reasoning_effort}</option>
+                      )}
+                    </Select>
+                  ) : (
+                    <TextInput
+                      value={form.reasoning_effort ?? ""}
+                      onChange={(e) =>
+                        setForm({ ...form, reasoning_effort: e.target.value || null })
+                      }
+                    />
+                  )}
+                </HelpField>
+              )}
+              {showBudget && (
+                <HelpField topic="models.thinking" label={t("models.models.form.budget")}>
+                  <TextInput
+                    type="number"
+                    min={published?.type === "budget_tokens" ? published.min ?? 1 : 1}
+                    max={published?.type === "budget_tokens" ? published.max : undefined}
+                    value={form.reasoning_budget ?? ""}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        reasoning_budget: e.target.value ? Number(e.target.value) : null,
+                      })
+                    }
+                  />
+                </HelpField>
+              )}
+            </div>
+            {model && (
+              <p className="text-xs text-ink-mute">
+                <span className="font-medium text-ink-soft">{t("models.models.form.profile")}</span>{" "}
+                {modelProfileLine(t, model)}
+              </p>
+            )}
+          </section>
+
+          {model && (
+            <section className="space-y-1.5">
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-mute">
+                {t("models.models.form.cost")}
+              </h3>
+              <p className="text-xs text-ink-mute">{modelCostLine(t, model)}</p>
+              <p className="text-xs text-ink-mute">
+                {t("models.models.form.fetched", {
+                  date: model.fetched_at ? new Date(model.fetched_at).toLocaleString() : "—",
+                })}
+              </p>
+            </section>
+          )}
+        </div>
+
+        <footer className="flex justify-end gap-2 border-t border-line px-6 py-4">
+          <Button type="button" variant="secondary" onClick={onCancel}>
+            {label("models.action.cancel")}
+          </Button>
+          <Button type="submit" busy={saving}>
+            {label("models.action.save")}
+          </Button>
+        </footer>
+      </form>
+    </div>
+  );
+}
 
 function ModelsTab({
   canWrite,
@@ -518,13 +878,13 @@ function ModelsTab({
     queryFn: () => api<LlmModelInfo[]>(`/llm/backends/${activeBackend}/models`),
     enabled: Boolean(activeBackend),
   });
-  const [form, setForm] = useState<LlmModelInput>({
-    model_name: "",
-    source: "manual",
-  });
-  const [published, setPublished] = useState<LlmModelInfo["reasoning_options"]>(null);
-  const [editing, setEditing] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
+  const [catalogFilter, setCatalogFilter] = useState("");
+  const [refreshResult, setRefreshResult] = useState<LlmModelsRefresh | null>(null);
+  /** Dialogue d'édition / d'ajout (layout dédié) — `null` = fermé. */
+  const [dialog, setDialog] = useState<
+    { mode: "add" } | { mode: "edit"; model: LlmModelInfo } | null
+  >(null);
 
   /** Mots saisis → tous doivent apparaître (ET), casse et accents ignorés. */
   function matchesWords(model: LlmModelInfo, words: string[]): boolean {
@@ -534,16 +894,25 @@ function ModelsTab({
     return words.every((word) => haystack.includes(norm(word)));
   }
 
-  // Modèles ajoutés à la main d'abord (§7.2 : la sélection se fait parmi eux),
-  // puis alphabétique ; le filtre réduit la liste affichée.
-  const visibleModels = (models.data ?? [])
-    .filter((model) =>
-      matchesWords(model, filter.split(/\s+/).filter(Boolean)),
-    )
-    .sort((a, b) => {
-      const rank = (m: LlmModelInfo) => (m.source === "manual" ? 0 : 1);
-      return rank(a) - rank(b) || a.model_name.localeCompare(b.model_name);
-    });
+  const matches = (model: LlmModelInfo, raw: string) =>
+    matchesWords(model, raw.split(/\s+/).filter(Boolean));
+
+  // Modèles **ajoutés** à l'instance, affichés en premier (§7.2 : la sélection
+  // des rôles ne choisit que parmi eux) ; le filtre réduit la liste affichée.
+  const addedModels = (models.data ?? [])
+    .filter((model) => model.active && matches(model, filter))
+    .sort((a, b) => a.model_name.localeCompare(b.model_name));
+  // Candidats découverts au relevé du fournisseur : enregistrés, mais jamais
+  // ajoutés — ils n'entrent dans l'instance que par un choix explicite.
+  const candidates = (models.data ?? [])
+    .filter((model) => !model.active && matches(model, catalogFilter))
+    .sort((a, b) => a.model_name.localeCompare(b.model_name));
+
+  /** Fournisseur du modèle : carte du SDK, repli sur le provider du backend. */
+  const providerName = (model: LlmModelInfo): string =>
+    model.sdk_card?.litellm_provider ??
+    (backends.data ?? []).find((backend) => backend.id === model.backend_id)?.provider ??
+    "—";
 
   const invalidate = () =>
     queryClient.invalidateQueries({ queryKey: ["llm-models"] });
@@ -555,9 +924,7 @@ function ModelsTab({
         body: JSON.stringify(body),
       }),
     onSuccess: () => {
-      setForm({ model_name: "", source: "manual" });
-      setPublished(null);
-      setEditing(null);
+      setDialog(null);
       onError(null);
       void invalidate();
     },
@@ -569,61 +936,72 @@ function ModelsTab({
       api<LlmModelsRefresh>(`/llm/backends/${activeBackend}/models/refresh`, {
         method: "POST",
       }),
-    onSuccess: () => void invalidate(),
+    onSuccess: (result) => {
+      setRefreshResult(result);
+      onError(null);
+      void invalidate();
+    },
+    onError: (err) => onError(err instanceof Error ? err.message : t("models.error")),
+  });
+
+  /** Ajout à l'instance : le candidat devient choisi, proposé aux rôles. */
+  const activate = useMutation({
+    mutationFn: (name: string) =>
+      api<LlmModelInfo>(`/llm/backends/${activeBackend}/models`, {
+        method: "POST",
+        body: JSON.stringify({ model_name: name, active: true }),
+      }),
+    onSuccess: () => {
+      onError(null);
+      void invalidate();
+    },
     onError: (err) => onError(err instanceof Error ? err.message : t("models.error")),
   });
 
   const remove = useMutation({
     mutationFn: (name: string) =>
-      api(`/llm/backends/${activeBackend}/models/${name}`, { method: "DELETE" }),
-    onSuccess: () => void invalidate(),
+      api<LlmModelDelete>(`/llm/backends/${activeBackend}/models/${name}`, {
+        method: "DELETE",
+      }),
+    onSuccess: () => {
+      // Le catalogue (sélecteur de rôles) et les affectations suivent la
+      // suppression : la page Rôles est rafraîchie aussi.
+      void invalidate();
+      void queryClient.invalidateQueries({ queryKey: ["llm-catalog"] });
+      void queryClient.invalidateQueries({ queryKey: ["llm-roles"] });
+    },
     onError: (err) => onError(err instanceof Error ? err.message : t("models.error")),
   });
 
-  function profileLine(model: LlmModelInfo): string {
-    const options = model.reasoning_options;
-    const parts: string[] = [];
-    if (!options) {
-      parts.push(t("models.models.profile_none"));
-    } else if (options.type === "effort") {
-      const values = options.values ?? [];
-      parts.push(
-        values.length > 0
-          ? t("models.models.profile_effort", { values: values.join(", ") })
-          : t("models.models.profile_effort_unlisted"),
-      );
-    } else if (options.type === "toggle") {
-      parts.push(t("models.models.profile_toggle"));
-    } else {
-      parts.push(
-        t("models.models.profile_budget", { min: options.min ?? 0, max: options.max ?? 0 }),
-      );
-    }
-    // Coût : carte du SDK, en lecture seule (D-M22) — hors carte / local = 0 $.
-    // Repli sur les prix **publiés** par le provider (information, pas la
-    // facturation : le budget reste sur la carte du SDK).
-    const perM = (value: number | null) =>
-      value === null ? "—" : `$${(value * 1_000_000).toFixed(2)}/Mtok`;
-    const card = model.sdk_card;
-    const published = model.published_card;
-    if (card) {
-      parts.push(`${perM(card.input_cost_per_mtok)} in · ${perM(card.output_cost_per_mtok)} out`);
-    } else if (published) {
-      parts.push(
-        t("models.models.cost_published", {
-          prices: `${perM(published.input_cost_per_mtok)} in · ${perM(published.output_cost_per_mtok)} out`,
-        }),
-      );
-    } else {
-      parts.push(t("models.models.cost_off_card"));
-    }
-    return parts.join(" · ");
-  }
-
   async function deleteModel(model: LlmModelInfo) {
+    // Avertissement si le modèle est encore assigné à des rôles : la
+    // suppression reste possible, mais l'affectation est conservée et la
+    // configuration du modèle disparaît.
+    let usedBy: string[] = [];
+    try {
+      usedBy = (
+        await api<LlmRoleAssignment[]>("/llm/roles")
+      )
+        .filter(
+          (role) =>
+            role.assigned &&
+            role.backend_id === model.backend_id &&
+            role.model === model.model_name,
+        )
+        .map((role) => role.role);
+    } catch {
+      // Aperçu best-effort : la suppression reste possible sans lui.
+    }
     const ok = await confirm({
       title: t("models.models.delete_title", { name: model.model_name }),
-      message: t("models.models.delete_message"),
+      message:
+        usedBy.length > 0
+          ? t("models.models.delete_used_message")
+          : t("models.models.delete_message"),
+      consequences:
+        usedBy.length > 0
+          ? [t("models.models.delete_used_roles", { roles: usedBy.join(", ") })]
+          : [],
       topic: "models.thinking",
       confirmLabel: label("models.action.delete"),
       danger: true,
@@ -631,36 +1009,25 @@ function ModelsTab({
     if (ok) remove.mutate(model.model_name);
   }
 
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    save.mutate(form);
-  }
-
-  /** Édition : le thinking se choisit **parmi les options publiées** (D-M7). */
-  function startEdit(model: LlmModelInfo) {
-    setPublished(model.reasoning_options);
-    setEditing(model.model_name);
-    setForm({
-      model_name: model.model_name,
-      source: model.source,
-      context_window: model.context_window,
-      supports_structured_output: model.supports_structured_output,
-      thinking: model.thinking,
-      reasoning_effort: model.reasoning_effort,
-      reasoning_budget: model.reasoning_budget,
-    });
+  /** Édition : dialogue dédié, thinking choisi **parmi les paliers** (D-M7). */
+  function openEdit(model: LlmModelInfo) {
+    setDialog({ mode: "edit", model });
     onError(null);
-  }
-
-  function cancelEdit() {
-    setEditing(null);
-    setPublished(null);
-    setForm({ model_name: "", source: "manual" });
   }
 
   return (
     <>
-      <Panel className="mb-5" title={t("models.models.title")}>
+      <Panel
+        className="mb-5"
+        title={t("models.models.added_title")}
+        actions={
+          canWrite && (
+            <Button onClick={() => setDialog({ mode: "add" })}>
+              {label("models.action.add_model")}
+            </Button>
+          )
+        }
+      >
         <div className="mb-3 flex flex-wrap items-end gap-3">
           <Field label={t("models.models.select_backend")} className="grow">
             <Select
@@ -674,30 +1041,22 @@ function ModelsTab({
               ))}
             </Select>
           </Field>
-          {canWrite && (
-            <Button
-              variant="secondary"
-              busy={refresh.isPending}
-              onClick={() => refresh.mutate()}
-            >
-              {label("models.action.refresh")}
-            </Button>
-          )}
+          <Field
+            label={t("models.models.filter_label")}
+            hint={t("models.models.filter_hint")}
+            className="grow"
+          >
+            <TextInput
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              placeholder={t("models.models.filter_placeholder")}
+            />
+          </Field>
         </div>
-        <Field
-          label={t("models.models.filter_label")}
-          hint={t("models.models.filter_hint")}
-          className="mb-3"
-        >
-          <TextInput
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            placeholder={t("models.models.filter_placeholder")}
-          />
-        </Field>
-        {visibleModels.length === 0 ? (
+        <p className="mb-3 text-xs text-ink-mute">{t("models.models.added_hint")}</p>
+        {addedModels.length === 0 ? (
           <p className="text-sm text-ink-mute">
-            {models.data?.length
+            {(models.data ?? []).some((model) => model.active)
               ? t("models.models.empty_filtered")
               : t("models.models.empty")}
           </p>
@@ -706,7 +1065,7 @@ function ModelsTab({
             <thead>
               <tr>
                 <TH>{t("models.models.col.model")}</TH>
-                <TH>{t("models.models.col.source")}</TH>
+                <TH>{t("models.models.col.provider")}</TH>
                 <TH>{t("models.models.col.context")}</TH>
                 <TH>{t("models.models.col.thinking")}</TH>
                 <TH>{t("models.models.col.budget")}</TH>
@@ -714,25 +1073,18 @@ function ModelsTab({
               </tr>
             </thead>
             <tbody>
-              {visibleModels.map((model) => (
+              {addedModels.map((model) => (
                 <TR key={model.model_name}>
                   <TD className="ui-mono text-xs">{model.model_name}</TD>
-                  <TD className="text-xs">{model.source}</TD>
+                  <TD className="text-xs">{providerName(model)}</TD>
                   <TD className="text-xs">{model.context_window ?? "—"}</TD>
-                  <TD className="text-xs">
-                    {model.thinking === null
-                      ? "—"
-                      : model.thinking
-                        ? t("models.models.form.thinking_on")
-                        : t("models.models.form.thinking_off")}
-                    {model.reasoning_effort ? ` · ${model.reasoning_effort}` : ""}
-                  </TD>
+                  <TD className="text-xs">{modelThinkingLine(t, model)}</TD>
                   <TD className="text-xs">{model.reasoning_budget ?? "—"}</TD>
                   <TD>
-                    <p className="text-xs text-ink-mute">{profileLine(model)}</p>
+                    <p className="text-xs text-ink-mute">{profileLine(t, model)}</p>
                     {canWrite && (
                       <Toolbar>
-                        <Button size="sm" variant="secondary" onClick={() => startEdit(model)}>
+                        <Button size="sm" variant="secondary" onClick={() => openEdit(model)}>
                           {label("models.action.edit")}
                         </Button>
                         <Button
@@ -752,129 +1104,94 @@ function ModelsTab({
         )}
       </Panel>
 
-      {canWrite && (
-        <Panel
-          title={
-            editing
-              ? t("models.models.form.edit_title")
-              : label("models.action.add_model")
-          }
-        >
-          <form onSubmit={submit} className="grid gap-3.5 sm:grid-cols-2">
-            <HelpField
-              topic="models.thinking"
-              label={t("models.models.form.model")}
-              hint={t("models.models.form.model_hint")}
-            >
-              <TextInput
-                value={form.model_name}
-                onChange={(e) => setForm({ ...form, model_name: e.target.value })}
-                required
-                disabled={editing !== null}
-              />
-            </HelpField>
-            <Field label={t("models.models.form.context")}>
-              <TextInput
-                type="number"
-                min={1}
-                value={form.context_window ?? ""}
-                onChange={(e) =>
-                  setForm({
-                    ...form,
-                    context_window: e.target.value ? Number(e.target.value) : null,
-                  })
-                }
-              />
-            </Field>
-            <HelpField
-              topic="models.thinking"
-              label={t("models.models.form.thinking")}
-            >
-              <Select
-                value={
-                  form.thinking === null || form.thinking === undefined
-                    ? ""
-                    : form.thinking
-                      ? "on"
-                      : "off"
-                }
-                onChange={(e) =>
-                  setForm({
-                    ...form,
-                    thinking: e.target.value === "" ? null : e.target.value === "on",
-                  })
-                }
-              >
-                <option value="">—</option>
-                <option value="on">{t("models.models.form.thinking_on")}</option>
-                <option value="off">{t("models.models.form.thinking_off")}</option>
-              </Select>
-            </HelpField>
-            <HelpField topic="models.thinking" label={t("models.models.form.effort")}>
-              {published?.type === "effort" && (published.values ?? []).length > 0 ? (
-                <Select
-                  value={form.reasoning_effort ?? ""}
-                  onChange={(e) =>
-                    setForm({ ...form, reasoning_effort: e.target.value || null })
-                  }
-                >
-                  <option value="">—</option>
-                  {(published.values ?? []).map((value) => (
-                    <option key={value} value={value}>
-                      {value}
-                    </option>
-                  ))}
-                </Select>
-              ) : (
-                <TextInput
-                  value={form.reasoning_effort ?? ""}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      reasoning_effort: e.target.value || null,
-                    })
-                  }
-                />
-              )}
-            </HelpField>
-            {published?.type !== "effort" && (
-              <HelpField topic="models.thinking" label={t("models.models.form.budget")}>
-                <TextInput
-                  type="number"
-                  min={published?.type === "budget_tokens" ? published.min ?? 1 : 1}
-                  max={published?.type === "budget_tokens" ? published.max : undefined}
-                  value={form.reasoning_budget ?? ""}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      reasoning_budget: e.target.value ? Number(e.target.value) : null,
-                    })
-                  }
-                />
-              </HelpField>
-            )}
-            <Checkbox
-              label={t("models.models.form.structured")}
-              checked={form.supports_structured_output === true}
-              onChange={(e) =>
-                setForm({
-                  ...form,
-                  supports_structured_output: e.target.checked ? true : null,
-                })
-              }
+      <Panel className="mb-5" title={t("models.models.catalog_title")}>
+        <div className="mb-3 flex flex-wrap items-end gap-3">
+          <Field
+            label={t("models.models.filter_label")}
+            hint={t("models.models.filter_hint")}
+            className="grow"
+          >
+            <TextInput
+              value={catalogFilter}
+              onChange={(e) => setCatalogFilter(e.target.value)}
+              placeholder={t("models.models.filter_placeholder")}
             />
-            <div className="flex gap-2 sm:col-span-2">
-              <Button type="submit" busy={save.isPending}>
-                {editing ? label("models.action.save") : label("models.action.add")}
-              </Button>
-              {editing && (
-                <Button type="button" variant="secondary" onClick={cancelEdit}>
-                  {label("models.action.cancel")}
-                </Button>
-              )}
-            </div>
-          </form>
-        </Panel>
+          </Field>
+          {canWrite && (
+            <Button
+              variant="secondary"
+              busy={refresh.isPending}
+              onClick={() => refresh.mutate()}
+            >
+              {label("models.action.refresh")}
+            </Button>
+          )}
+        </div>
+        <p className="mb-3 text-xs text-ink-mute">{t("models.models.catalog_hint")}</p>
+        {refreshResult && (
+          <p className="mb-3 text-xs">
+            {t("models.models.catalog_result", {
+              count: refreshResult.models.length,
+              ms: refreshResult.latency_ms,
+            })}
+          </p>
+        )}
+        {candidates.length === 0 ? (
+          <p className="text-sm text-ink-mute">
+            {(models.data ?? []).some((model) => !model.active)
+              ? t("models.models.catalog_empty_filtered")
+              : t("models.models.catalog_empty")}
+          </p>
+        ) : (
+          <Table>
+            <thead>
+              <tr>
+                <TH>{t("models.models.col.model")}</TH>
+                <TH>{t("models.models.col.context")}</TH>
+                <TH>{t("models.models.col.thinking")}</TH>
+                <TH>{t("models.models.col.budget")}</TH>
+                <TH />
+              </tr>
+            </thead>
+            <tbody>
+              {candidates.map((model) => (
+                <TR key={model.model_name}>
+                  <TD className="ui-mono text-xs">{model.model_name}</TD>
+                  <TD className="text-xs">{model.context_window ?? "—"}</TD>
+                  <TD className="text-xs">{modelThinkingLine(t, model)}</TD>
+                  <TD className="text-xs">{model.reasoning_budget ?? "—"}</TD>
+                  <TD>
+                    <p className="text-xs text-ink-mute">{profileLine(t, model)}</p>
+                    {canWrite && (
+                      <Toolbar>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          busy={
+                            activate.isPending &&
+                            activate.variables === model.model_name
+                          }
+                          onClick={() => activate.mutate(model.model_name)}
+                        >
+                          {label("models.action.add")}
+                        </Button>
+                      </Toolbar>
+                    )}
+                  </TD>
+                </TR>
+              ))}
+            </tbody>
+          </Table>
+        )}
+      </Panel>
+
+      {dialog && (
+        <ModelEditDialog
+          model={dialog.mode === "edit" ? dialog.model : null}
+          saving={save.isPending}
+          onSubmit={(body) => save.mutate(body)}
+          onCancel={() => setDialog(null)}
+        />
       )}
     </>
   );
@@ -976,8 +1293,9 @@ function RoleCard({
 }) {
   const { t, label } = useI18n();
   const queryClient = useQueryClient();
-  // Catalogue enregistré **tous backends** : un seul choix « backend - modèle »
-  // (D-M14 : la page Rôles ne choisit que parmi des objets déjà validés).
+  // Modèles **ajoutés** à l'instance, tous backends : un seul choix
+  // « backend - modèle » (D-M14 : la page Rôles ne choisit que parmi des
+  // objets déjà validés — un modèle jamais ajouté n'est pas listé).
   const catalog = useQuery({
     queryKey: ["llm-catalog"],
     queryFn: () => api<LlmCatalog>("/llm/catalog"),
@@ -1000,6 +1318,17 @@ function RoleCard({
     output_mode: role.output_mode,
     reason: "",
   });
+  // Le défaut de sortie structurée suit le modèle choisi ; un réglage explicite
+  // de l'admin ne se laisse plus écraser (`outputTouched`).
+  const [outputTouched, setOutputTouched] = useState(role.assigned);
+  const defaultOutputMode = (backendId: string, model: string) => {
+    const entry = (catalog.data?.models ?? []).find(
+      (candidate) => candidate.backend_id === backendId && candidate.model_name === model,
+    );
+    // `json_schema` quand le modèle le permet (disponibilité publiée ou carte
+    // du SDK) ; sinon la valeur du rôle (D-M9).
+    return entry?.supports_structured_output ? "json_schema" : role.output_mode;
+  };
   const choices = (catalog.data?.models ?? [])
     .map((entry) => ({
       value: `${entry.backend_id}:${entry.model_name}`,
@@ -1116,9 +1445,16 @@ function RoleCard({
         >
           <Select
             value={currentValue}
-            onChange={(e) =>
-              setForm({ ...form, ...decodeChoice(e.target.value) })
-            }
+            onChange={(e) => {
+              const choice = decodeChoice(e.target.value);
+              setForm({
+                ...form,
+                ...choice,
+                output_mode: outputTouched
+                  ? form.output_mode
+                  : defaultOutputMode(choice.backend_id, choice.model),
+              });
+            }}
             disabled={!canWrite}
             required
           >
@@ -1153,7 +1489,10 @@ function RoleCard({
         <Field label={t("models.roles.field.output_mode")}>
           <Select
             value={form.output_mode}
-            onChange={(e) => setForm({ ...form, output_mode: e.target.value })}
+            onChange={(e) => {
+              setOutputTouched(true);
+              setForm({ ...form, output_mode: e.target.value });
+            }}
             disabled={!canWrite}
           >
             {OUTPUT_MODES.map((mode) => (
@@ -1165,8 +1504,8 @@ function RoleCard({
         </Field>
         <Toolbar className="items-end">
           {canWrite && (
-            <Button type="submit" busy={save.isPending}>
-              {t("models.roles.impact_button")}
+            <Button type="submit" variant="primary" busy={save.isPending}>
+              {label("models.action.save")}
             </Button>
           )}
           {canWrite && (

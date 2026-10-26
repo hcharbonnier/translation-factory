@@ -590,6 +590,9 @@ class ModelOut(BaseModel):
     backend_id: str
     model_name: str
     source: str
+    # Ajouté à l'instance (choix de l'admin) vs candidat découvert au relevé de
+    # catalogue — seuls les modèles `active` sont proposés aux rôles.
+    active: bool = True
     context_window: int | None = None
     supports_structured_output: bool | None = None
     reasoning_options: dict[str, Any] | None = None
@@ -609,6 +612,10 @@ class ModelOut(BaseModel):
 class ModelUpsertRequest(BaseModel):
     model_name: str = Field(min_length=1, max_length=256)
     source: str = Field(default="manual", max_length=16)
+    # Présent dans la requête = changé ; absent = valeur conservée (création :
+    # ajout à l'instance, donc actif). `false` retire le modèle de la sélection
+    # des rôles sans l'effacer.
+    active: bool = True
     context_window: int | None = Field(default=None, gt=0)
     supports_structured_output: bool | None = None
     reasoning_options: dict[str, Any] | None = None
@@ -618,10 +625,28 @@ class ModelUpsertRequest(BaseModel):
 
 
 class ModelsRefreshOut(BaseModel):
+    """Relevé du catalogue fournisseur — enregistre des **candidats** inactifs.
+
+    `discovered` compte les nouveaux candidats enregistrés ; ils ne rejoignent
+    l'instance (et la sélection des rôles) qu'après un ajout explicite.
+    """
+
     backend_id: str
     models: list[str]
-    added: int
+    discovered: int
     latency_ms: int
+
+
+class ModelDeleteOut(BaseModel):
+    """Suppression d'un modèle — `unassigned_roles` liste les rôles désassignés.
+
+    Avertissement : la suppression reste **autorisée** ; les affectations des
+    rôles concernés sont retirées avec le modèle (ils redeviennent « à
+    assigner ») et sont signalées ici, côté UI comme côté audit.
+    """
+
+    model_name: str
+    unassigned_roles: list[str]
 
 
 class RoleAssignmentOut(BaseModel):
@@ -690,6 +715,9 @@ class CatalogModelOut(BaseModel):
     source: str
     backend_id: str
     known: bool
+    # Disponibilité effective de la sortie structurée (publiée, sinon carte du
+    # SDK) — la page Rôles en dépend pour son défaut `json_schema` (D-M16).
+    supports_structured_output: bool | None = None
 
 
 class CatalogOut(BaseModel):

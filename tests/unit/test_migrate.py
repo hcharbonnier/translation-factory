@@ -40,6 +40,83 @@ def test_upgrade_delegates_to_alembic_head(tmp_path: Path) -> None:
     assert upgrade.call_args.args[1] == "head"
 
 
+def test_ensure_schema_completes_missing_columns_dev_sqlite(tmp_path: Path) -> None:
+    """Dev SQLite : `create_all` ne modifie pas les tables existantes — la colonne
+    de la migration `0018` (`llm_models.active`) doit être rejouée avec son
+    correctif de données (les saisies manuelles sont des choix d'admin)."""
+    import asyncio
+
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from factory.db.engine import ensure_schema
+
+    db = tmp_path / "dev.db"
+    setup = create_engine(f"sqlite:///{db}", future=True)
+    try:
+        with setup.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE TABLE llm_models ("
+                    " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                    " backend_id VARCHAR(64) NOT NULL,"
+                    " model_name VARCHAR(256) NOT NULL,"
+                    " source VARCHAR(16) NOT NULL,"
+                    " context_window INTEGER,"
+                    " supports_structured_output BOOLEAN,"
+                    " reasoning_options JSON,"
+                    " thinking BOOLEAN,"
+                    " reasoning_effort VARCHAR(16),"
+                    " reasoning_budget INTEGER,"
+                    " raw JSON,"
+                    " fetched_at DATETIME)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO llm_models (backend_id, model_name, source) "
+                    "VALUES ('b', 'm/manual', 'manual')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO llm_models (backend_id, model_name, source) "
+                    "VALUES ('b', 'm/auto', 'provider')"
+                )
+            )
+    finally:
+        setup.dispose()
+
+    async def run() -> None:
+        engine = create_async_engine(f"sqlite+aiosqlite:///{db}")
+        try:
+            await ensure_schema(engine)
+        finally:
+            await engine.dispose()
+
+    def read_state() -> tuple[set[str], dict[str, int]]:
+        check = create_engine(f"sqlite:///{db}", future=True)
+        try:
+            with check.connect() as conn:
+                columns = {
+                    row[1] for row in conn.exec_driver_sql("PRAGMA table_info(llm_models)")
+                }
+                states = {
+                    row[0]: row[1]
+                    for row in conn.exec_driver_sql("SELECT model_name, active FROM llm_models")
+                }
+            return columns, states
+        finally:
+            check.dispose()
+
+    asyncio.run(run())
+    columns, states = read_state()
+    assert "active" in columns
+    assert states == {"m/manual": 1, "m/auto": 0}, "la migration 0018 est rejouée telle quelle"
+    # Idempotence : rejouer le complément ne casse rien.
+    asyncio.run(run())
+    assert read_state() == (columns, states)
+
+
 def _psycopg_url(url: str) -> str:
     return url.replace("postgresql://", "postgresql+psycopg://")
 

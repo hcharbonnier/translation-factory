@@ -189,6 +189,24 @@ async def test_backend_extra_headers_sealed_and_redacted(session: AsyncSession) 
     assert updated.extra_headers is None
 
 
+async def test_backend_headers_refuse_empty_values(session: AsyncSession) -> None:
+    """Un en-tête sans valeur écraserait silencieusement la valeur calculée :
+    `Authorization: ` vide remplace la clé API et l'appel part non authentifié
+    (le endpoint répond alors « Missing Authentication header »)."""
+    with pytest.raises(cs.ConfigError, match="écrase la clé API"):
+        await cs.create_backend(
+            session,
+            name="hdr-empty",
+            provider="p",
+            base_url="u",
+            extra_headers={"Authorization": ""},
+        )
+    with pytest.raises(cs.ConfigError, match="sans valeur"):
+        await cs.create_backend(
+            session, name="hdr-blank", provider="p", base_url="u", extra_headers={"X-A": " "}
+        )
+
+
 async def test_backend_headers_without_master_key_refused(
     session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -229,17 +247,41 @@ async def test_update_backend_rename_and_key(session: AsyncSession) -> None:
     assert cleared.api_key_enc is None and cleared.key_hint is None
 
 
-async def test_delete_backend_refused_when_used(session: AsyncSession) -> None:
+async def test_delete_backend_refused_while_models_remain(session: AsyncSession) -> None:
+    """La garde porte sur les modèles **ajoutés** du backend, pas sur les rôles."""
     backend = await cs.create_backend(session, name="b", provider="p", base_url="u")
-    await cs.save_role(session, "translator", backend_id=backend.id, model="m/t")
-    with pytest.raises(cs.ConflictError, match="encore affecté"):
+    await cs.upsert_model(session, backend.id, model_name="m/1")
+    with pytest.raises(cs.ConflictError, match="ajouté"):
         await cs.delete_backend(session, backend.id)
     assert await cs.get_backend(session, backend.id) is not None
 
 
+async def test_delete_backend_purges_catalog_candidates(session: AsyncSession) -> None:
+    """Seuls les modèles **ajoutés** bloquent : les candidats de catalogue
+    (relevé fournisseur, jamais ajoutés) ne sont qu'un cache et partent avec
+    le backend."""
+    backend = await cs.create_backend(session, name="b", provider="p", base_url="u")
+    await cs.upsert_model(session, backend.id, model_name="m/candidat", active=False)
+    await cs.upsert_model(session, backend.id, model_name="m/autre", active=False)
+    assert await cs.delete_backend(session, backend.id) == []
+    assert await cs.list_models(session, backend.id) == [], "les candidats meurent avec le backend"
+
+
+async def test_delete_backend_clears_orphan_role_assignments(session: AsyncSession) -> None:
+    """Sans modèle enregistré, le backend part ; les affectations orphelines
+    (modèle jamais enregistré) sont retirées avec lui, jamais laissées fantômes."""
+    backend = await cs.create_backend(session, name="b", provider="p", base_url="u")
+    await cs.save_role(session, "translator", backend_id=backend.id, model="m/jamais-enregistré")
+    unassigned = await cs.delete_backend(session, backend.id)
+    assert unassigned == ["translator"]
+    assert "translator" not in await cs.load_roles(session)
+    with pytest.raises(cs.NotFoundError):
+        await cs.get_backend(session, backend.id)
+
+
 async def test_delete_backend_ok(session: AsyncSession) -> None:
     backend = await cs.create_backend(session, name="b", provider="p", base_url="u")
-    await cs.delete_backend(session, backend.id)
+    assert await cs.delete_backend(session, backend.id) == []
     with pytest.raises(cs.NotFoundError):
         await cs.get_backend(session, backend.id)
 
@@ -350,14 +392,24 @@ async def test_model_manual_without_metadata(session: AsyncSession) -> None:
     assert row.reasoning_effort == "whatever"
 
 
-async def test_delete_model_refused_when_assigned(session: AsyncSession) -> None:
+async def test_delete_model_allowed_when_assigned(session: AsyncSession) -> None:
+    """Un modèle assigné reste supprimable — avec avertissement (rôles retournés).
+
+    Les affectations meurent **avec** le modèle : le rôle redevient « à
+    assigner » (jamais une assignation fantôme) et la suppression n'est jamais
+    refusée, elle est signalée.
+    """
     backend = await _backend(session)
     await cs.upsert_model(session, backend.id, model_name="m/1")
     await cs.save_role(session, "judge", backend_id=backend.id, model="m/1")
-    with pytest.raises(cs.ConflictError, match="encore affecté"):
-        await cs.delete_model(session, backend.id, "m/1")
-    await cs.save_role(session, "judge", backend_id=backend.id, model="m/2")
-    await cs.delete_model(session, backend.id, "m/1")
+    unassigned = await cs.delete_model(session, backend.id, "m/1")
+    assert unassigned == ["judge"], "l'avertissement porte les rôles désassignés"
+    assert await cs.get_model(session, backend.id, "m/1") is None
+    assert "judge" not in await cs.load_roles(session), "l'affectation meurt avec le modèle"
+    assert not await cs.config_ready(session)
+    # Sans affectation : liste vide.
+    await cs.upsert_model(session, backend.id, model_name="m/2")
+    assert await cs.delete_model(session, backend.id, "m/2") == []
 
 
 # ---------------------------------------------------------------------------
@@ -609,6 +661,21 @@ async def test_upsert_model_preserves_provenance_on_partial_update(session: Asyn
     row = await cs.upsert_model(session, backend.id, model_name="m/1", reasoning_options=None)
     assert row.reasoning_options is None
     assert row.raw == raw_before, "la provenance reste, même après effacement d'un réglage"
+
+
+async def test_model_active_marks_instance_membership(session: AsyncSession) -> None:
+    """`active` distingue le modèle ajouté à l'instance du candidat de catalogue :
+    seul un modèle actif alimente le sélecteur de la page Rôles."""
+    backend = await _backend(session)
+    row = await cs.upsert_model(session, backend.id, model_name="m/added")
+    assert row.active is True, "un ajout via l'API rejoint l'instance"
+    await cs.upsert_model(session, backend.id, model_name="m/candidate", active=False)
+    assert {m.model_name for m in await cs.list_models(session, active=True)} == {"m/added"}
+    assert {m.model_name for m in await cs.list_models(session, active=False)} == {"m/candidate"}
+    assert len(await cs.list_models(session)) == 2
+    # Retiré de l'instance sans effacer la ligne (métadonnées conservées).
+    row = await cs.upsert_model(session, backend.id, model_name="m/added", active=False)
+    assert row.active is False
 
 
 async def test_effort_ladder_ordering_shared_with_yaml(session: AsyncSession) -> None:

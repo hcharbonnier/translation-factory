@@ -182,14 +182,22 @@ async def test_backend_name_conflict_and_used_deletion(harness: LlmHarness) -> N
 
         conflict = await client.delete(f"/api/llm/backends/{backend['id']}", headers=headers)
         assert conflict.status_code == 409
-        assert "translator" in conflict.json()["detail"]
+        assert "m/t" in conflict.json()["detail"], "la garde porte sur les modèles"
 
-        model_conflict = await client.delete(
+        # Suppression autorisée avec avertissement : les affectations des rôles
+        # concernés sont retirées avec le modèle (rôle « à assigner »).
+        deleted = await client.delete(
             f"/api/llm/backends/{backend['id']}/models/m/t", headers=headers
         )
-        assert model_conflict.status_code == 409
+        assert deleted.status_code == 200
+        assert deleted.json() == {"model_name": "m/t", "unassigned_roles": ["translator"]}
+        roles = {
+            r["role"]: r for r in (await client.get("/api/llm/roles", headers=headers)).json()
+        }
+        assert roles["translator"]["assigned"] is False, "l'affectation meurt avec le modèle"
 
-        # Réaffecter puis supprimer (D-M19 : 409 explicite tant qu'utilisé).
+        # Réaffecter : l'identifiant supprimé n'est pas rétabli ; une seconde
+        # suppression renvoie un 404 explicite.
         await client.put(
             "/api/llm/roles/translator",
             headers=headers,
@@ -197,11 +205,17 @@ async def test_backend_name_conflict_and_used_deletion(harness: LlmHarness) -> N
         )
         assert (
             await client.delete(f"/api/llm/backends/{backend['id']}/models/m/t", headers=headers)
-        ).status_code == 204
+        ).status_code == 404
+        # Le backend n'a plus de modèle enregistré : suppression possible, les
+        # affectations orphelines (modèle jamais enregistré) partent avec lui.
         assert (
             await client.delete(f"/api/llm/backends/{backend['id']}", headers=headers)
-        ).status_code == 409
-        second = (await client.get("/api/llm/backends", headers=headers)).json()[1]
+        ).status_code == 204
+        roles = {
+            r["role"]: r for r in (await client.get("/api/llm/roles", headers=headers)).json()
+        }
+        assert roles["translator"]["assigned"] is False
+        second = (await client.get("/api/llm/backends", headers=headers)).json()[0]
         assert (
             await client.delete(f"/api/llm/backends/{second['id']}", headers=headers)
         ).status_code == 204
@@ -286,13 +300,27 @@ async def test_backend_test_and_model_refresh(
             f"/api/llm/backends/{backend['id']}/models/refresh", headers=headers
         )
         assert refreshed.status_code == 200
-        assert refreshed.json()["added"] == 2
+        assert refreshed.json()["discovered"] == 2
         listed = (await client.get(f"/api/llm/backends/{backend['id']}/models", headers=headers)).json()
         assert {m["model_name"] for m in listed} == {"m/a", "m/b"}
         assert all(m["source"] == "provider" for m in listed)
+        assert all(m["active"] is False for m in listed)
 
+        # Découverts ≠ ajoutés : tant qu'ils ne sont pas choisis, ils ne
+        # rejoignent pas le catalogue (sélecteur de la page Rôles).
         catalog = (await client.get("/api/llm/catalog", headers=headers)).json()
-        assert {m["model_name"] for m in catalog["models"]} == {"m/a", "m/b"}
+        assert catalog["models"] == []
+
+        # Ajout explicite : le modèle rejoint l'instance, l'autre reste candidat.
+        activated = await client.post(
+            f"/api/llm/backends/{backend['id']}/models",
+            headers=headers,
+            json={"model_name": "m/a", "active": True},
+        )
+        assert activated.status_code == 200, activated.text
+        assert activated.json()["active"] is True
+        catalog = (await client.get("/api/llm/catalog", headers=headers)).json()
+        assert {m["model_name"] for m in catalog["models"]} == {"m/a"}
 
 
 # -------------------------------------------------------------------- rôles

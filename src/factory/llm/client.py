@@ -71,21 +71,30 @@ def litellm_version() -> str:
 
 
 def sdk_model_card(model_name: str) -> dict[str, Any] | None:
-    """Carte du SDK pour un modèle (`model_cost`) : contexte, coûts — ou `None`.
+    """Carte du SDK pour un modèle (`model_cost`) : contexte, coûts, paliers — ou `None`.
 
     Hors carte (modèle local, récent…) : `None`, et le coût est compté à **0 $**
-    (D-M22). C'est la seule lecture du registre — `litellm` n'est importé que
-    par ce module (garde-fou §5.5-1).
+    (D-M22). `reasoning_effort_levels` reprend les paliers d'effort que le SDK
+    connaît pour le modèle (liste de chaînes, D-M16) — source des choix
+    proposés à l'écran et du domaine validé. C'est la seule lecture du registre
+    — `litellm` n'est importé que par ce module (garde-fou §5.5-1).
     """
     entry = litellm.model_cost.get(model_name)
     if not isinstance(entry, dict):
         return None
+    levels = entry.get("reasoning_effort_levels")
     return {
         "context_window": entry.get("max_input_tokens") or entry.get("max_tokens"),
         "max_output_tokens": entry.get("max_output_tokens"),
         "input_cost_per_mtok": entry.get("input_cost_per_token"),
         "output_cost_per_mtok": entry.get("output_cost_per_token"),
         "litellm_provider": entry.get("litellm_provider"),
+        "reasoning_effort_levels": (
+            [str(item) for item in levels] if isinstance(levels, list) and levels else None
+        ),
+        "default_reasoning_effort": entry.get("default_reasoning_effort"),
+        "supports_response_schema": entry.get("supports_response_schema"),
+        "supports_native_structured_output": entry.get("supports_native_structured_output"),
     }
 
 
@@ -328,6 +337,58 @@ def _uses_responses_api(conn: BackendConn) -> bool:
     if conn.protocol:
         return conn.protocol == "openai_responses"
     return "responses" in (conn.provider or "") or conn.base_url.endswith("/responses")
+
+
+def _wire_model(model: str) -> str:
+    """Identifiant côté SDK : forcer la voie OpenAI-compatible (`openai/…`).
+
+    Nos backends sont des passerelles OpenAI-compatible (`base_url`, D-M5) :
+    l'identifiant enregistré doit partir **tel quel** vers cet endpoint. Sans
+    préfixe, le SDK tente d'en déduire le provider depuis le nom — un modèle
+    qu'il ne connaît pas (`xiaomi/mimo-v2.6-flash`) lève « LLM Provider NOT
+    provided » **avant** d'appeler, et un nom à préfixe connu
+    (`anthropic/claude-…`) partirait vers le provider natif au lieu de notre
+    passerelle. Le SDK retire exactement le préfixe `openai/` avant l'envoi :
+    l'identifiant reste intact, segment initial compris (un id `openai/gpt-4o`
+    sur un backend maison reste `openai/gpt-4o` sur le fil).
+    """
+    return f"openai/{model}"
+
+
+def _is_auth_failure(exc: Exception) -> bool:
+    """Échec d'authentification : refus de credentials ou 401 côté endpoint."""
+    name = type(exc).__name__
+    text = str(exc)
+    return (
+        "Authentication" in name
+        or "Missing Authentication" in text
+        or "invalid api key" in text.lower()
+        or "invalid_api_key" in text.lower()
+        or "unauthorized" in text.lower()
+    )
+
+
+def _auth_report(target: BackendConn) -> str:
+    """Dit **exactement** quel matériel d'authentification a été envoyé.
+
+    Empreinte seule, jamais la clé (D-M11). Un en-tête personnalisé
+    `Authorization` **remplace** la clé API calculée par le SDK — le signaler
+    évite de chercher la panne côté endpoint (« Missing Authentication header »
+    avec une clé pourtant configurée).
+    """
+    from factory.llm import secrets as _sec
+
+    if target.api_key:
+        sent = f"clé API du backend envoyée (empreinte {_sec.hint(target.api_key)})"
+    else:
+        sent = "aucune clé API configurée sur le backend"
+    auth_headers = sorted(
+        key for key in (target.extra_headers or {}) if key.strip().lower() == "authorization"
+    )
+    if auth_headers:
+        sent += f" ; en-tête personnalisé « {auth_headers[0]} » envoyé (il remplace la clé API)"
+    who = f" « {target.name} »" if target.name else ""
+    return f"{sent} — backend{who}, vérifiez la clé et le format attendu sur l'écran Backends"
 
 
 def _responses_output_text(data: dict[str, Any], *, structured: bool) -> str:
@@ -685,6 +746,8 @@ class BackendConn:
     # rattaché (tests, chemins directs) : l'heuristique provider/base_url
     # s'applique alors.
     protocol: str = ""
+    # Nom du backend (diagnostics d'erreur uniquement, jamais la clé).
+    name: str = ""
 
 
 class LlmGateway:
@@ -808,6 +871,7 @@ class LlmGateway:
             api_key=api_key,
             extra_headers=extra_headers,
             timeout_s=row.timeout_s,
+            name=row.name,
         )
         self._conn_cache[backend_id] = conn
         return conn
@@ -1277,7 +1341,9 @@ class LlmGateway:
 
         target = conn or self._default_conn
         params: dict[str, Any] = {
-            "model": model,
+            # Routage forcé OpenAI-compatible : l'identifiant enregistré part
+            # tel quel vers `base_url` (`_wire_model`).
+            "model": _wire_model(model),
             "messages": body.get("messages", []),
             "temperature": body.get("temperature", 0.0),
             "num_retries": max(0, max_attempts - 1),
@@ -1289,6 +1355,11 @@ class LlmGateway:
             params["api_key"] = target.api_key
         if target.extra_headers:
             params["extra_headers"] = dict(target.extra_headers)
+        # Le SDK importe son pont MCP dès qu'il voit des `tools` (dépendance
+        # `mcp` optionnelle, absente d'ici) : nous n'utilisons jamais d'outils
+        # MCP — le pont est désactivé pour ne pas faire échouer tout appel en
+        # `output_mode: tool_call`.
+        params["_skip_mcp_handler"] = True
         metadata = body.get("metadata")
         if metadata is not None:
             params["metadata"] = metadata
@@ -1297,11 +1368,16 @@ class LlmGateway:
             "response_format",
             "tools",
             "tool_choice",
-            "thinking",
             "reasoning_effort",
         ):
             if key in body:
                 params[key] = body[key]
+        if body.get("thinking") is not None:
+            # `thinking` (kill-switch / budget, D-M21) n'est pas un paramètre
+            # « supporté » du provider openai — le SDK refuserait la requête
+            # (UnsupportedParamsError) alors que nos passerelles l'attendent
+            # dans le corps. `extra_body` le porte **tel quel** (annexe 1c).
+            params.setdefault("extra_body", {})["thinking"] = body["thinking"]
 
         start = time.perf_counter()
         try:
@@ -1312,7 +1388,12 @@ class LlmGateway:
                 response = await litellm.acompletion(**params)
         except Exception as exc:  # noqa: BLE001 — normalisé ci-dessous, jamais tu
             latency_ms = int((time.perf_counter() - start) * 1000)
-            raise self._sdk_error(exc, latency_ms=latency_ms) from exc
+            error = self._sdk_error(exc, latency_ms=latency_ms)
+            if _is_auth_failure(exc):
+                raise LlmResponseError(
+                    f"SDK : authentification refusée par le endpoint — {_auth_report(target)}"
+                ) from exc
+            raise error from exc
         latency_ms = int((time.perf_counter() - start) * 1000)
         data = response.model_dump(mode="json") if hasattr(response, "model_dump") else (
             dict(response) if isinstance(response, dict) else {}
