@@ -98,7 +98,27 @@ présents (vérifiés le 23/10). Compteur de non-régression faisant foi :
       `invalidate_stale`)
 - [ ] QE de triage (cascade qualité/effort) — différé, en amont de C3.1
 - [ ] B5 résiduel : revue de nomenclature au-delà de `TOP_N=200` et résolution (pas seul
-      signalement) des collisions résiduelles
+      signalement) des collisions résiduelles — **repris par la section 4bis (N3)**
+
+## 4bis. Nommage des entités — proposé 26/10 (`docs/plan-nommage-entites.md`)
+
+Problème : sur source latine (ex. en→fr), 100 % des décisions v1 sont un repli
+« identité » persisté comme terminologie obligatoire ; revue limitée au top 200.
+
+- [ ] N1 `decide()` sans repli identité (`target_form=None`), `persist_decisions`
+      n'écrit que les décisions tranchées ; test `strategie == "identité"` réécrit
+- [ ] N5 colonne `term_decisions.confidence` (migration `0020`), `auteur="namer"`,
+      manifeste de run enrichi
+- [ ] N2 rôle `namer` (optionnel, repli `analyst`), `prepass/naming.py`, schémas
+      `NamingDecision`/`NamingBatch`, `prompts/v5/namer.md`, carte-guide
+- [ ] N3 revue à couverture complète, payload enrichi, critères explicites,
+      `needs_council` (routage par risque), résolution des collisions
+- [ ] N4 cohérence des entités composées (`prepass/composition.py`, pur)
+- [ ] N7 commande `rename-entities` (aperçu d'impact, append-only, idempotente)
+- [ ] N6 webui : colonnes stratégie/confiance, filtre « non décidé », actions en masse
+- [ ] N8/N9 docs (architecture §6, rapport, AGENTS) + `prompts_version = "v5"`
+- [ ] Évaluation : jeu annoté multi-paires, œuvre peu diffusée, ablation (a)→(d),
+      seuils fixés avant mesure
 
 ## 5. Orchestration, reprise, parallélisme — terminé (16–22/10)
 

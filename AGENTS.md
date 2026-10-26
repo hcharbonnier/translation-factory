@@ -31,6 +31,7 @@ PostgreSQL (+ pgvector) = source de vérité  ·   stockage objet : artefacts, l
 - `docs/rapport-ui.md` — refonte UI/UX de la webui (design system, vue pipeline unifiée,
   parité 100 %) : fait foi pour la structure des écrans, devant la §4 de `plan-webui.md`.
 - `docs/plan-ingestion-txt.md` — ingestion TXT multilingue (encodage déterministe, replis « jamais 0 chapitre », assistant de règle de chapitres).
+- `docs/plan-nommage-entites.md` — nommage des entités (fin du repli « identité » persisté comme décision, rôle `namer`, revue complète à routage par risque, cohérence des entités composées) : proposé, suivi dans `docs/CHECKLIST.md` §4bis.
 - `docs/plan-migration-litellm.md` — migration de la configuration LLM vers l'écosystème LiteLLM SDK (base de vérité, admin webui, suppressions assumées) : fait foi pour la couche LLM ; suivi dans `docs/CHECKLIST-migration-litellm.md`.
 - `docs/deployment.md` — déploiement (reverse proxy, durcissement, service `web`).
 
