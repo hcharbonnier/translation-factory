@@ -140,6 +140,11 @@
       "context": "Advice displayed under an error message on the work page.",
       "help": "job.status"
     },
+    "work.err.chapters_invalid": {
+      "text": "Liste de chapitres invalide : {entries}. Corrigez le champ « chapitres » (exemple : 1,2,5).",
+      "context": "Error shown on the work page when the chapter filter contains invalid entries: the run is refused instead of silently covering the whole work.",
+      "help": null
+    },
     "work.archived": {
       "text": "archivée",
       "context": "Badge shown next to the title of the work on the work page when the work is archived.",

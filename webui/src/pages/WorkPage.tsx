@@ -27,6 +27,13 @@ import { TranslationStatsGrid } from "../components/TranslationStatsGrid";
 import { WorkLayout, useStatusLabel } from "../components/WorkLayout";
 import { ErrorNote, HelpNote, HelpTip, Term, useConfirm, useSimpleMode } from "../help";
 import { useI18n } from "../i18n";
+import { ChaptersParseError, parseChapters } from "./chapters";
+import {
+  createJobRequest,
+  jobActionRequest,
+  type CreateJobInput,
+  type JobActionInput,
+} from "./jobRequests";
 import {
   Button,
   CHAPTER_STATUS_KEY,
@@ -125,14 +132,6 @@ const PHASE_STAGE_LABELS: Record<string, string> = {
   export: "stage.export",
 };
 
-function parseChapters(raw: string): number[] | undefined {
-  const values = raw
-    .split(",")
-    .map((s) => Number(s.trim()))
-    .filter((n) => Number.isFinite(n) && n > 0);
-  return values.length > 0 ? values : undefined;
-}
-
 /** Jobs actifs qui verrouillent le lancement de `stage` — calculés par le serveur
  * (source de vérité unique : statuts actifs, étapes du pipeline, appartenance
  * des tâches). Le client ne duplique aucune de ces listes. */
@@ -229,21 +228,10 @@ export function WorkPage() {
   const onError = (err: unknown) => setError(err instanceof Error ? err.message : t("work.error"));
 
   const createJob = useMutation({
-    mutationFn: (input: {
-      stage: string;
-      params?: Record<string, unknown>;
-      stopActive?: boolean;
-      stopJobIds?: number[];
-    }) =>
-      api<Job>(`/works/${workId}/jobs`, {
-        method: "POST",
-        body: JSON.stringify({
-          stage: input.stage,
-          params: input.params ?? {},
-          stop_active: input.stopActive ?? false,
-          stop_job_ids: input.stopJobIds ?? null,
-        }),
-      }),
+    mutationFn: (input: CreateJobInput) => {
+      const request = createJobRequest(workId, input);
+      return api<Job>(request.path, request.options);
+    },
     onSuccess: () => {
       setError(null);
       invalidate();
@@ -252,21 +240,10 @@ export function WorkPage() {
   });
 
   const act = useMutation({
-    mutationFn: (input: {
-      jobId: number;
-      action: string;
-      force?: boolean;
-      stopActive?: boolean;
-      stopJobIds?: number[];
-    }) =>
-      api<Job>(`/jobs/${input.jobId}/${input.action}`, {
-        method: "POST",
-        body: JSON.stringify({
-          force: input.force ?? false,
-          stop_active: input.stopActive ?? false,
-          stop_job_ids: input.stopJobIds ?? null,
-        }),
-      }),
+    mutationFn: (input: JobActionInput) => {
+      const request = jobActionRequest(input);
+      return api<Job>(request.path, request.options);
+    },
     onSuccess: () => {
       setError(null);
       invalidate();
@@ -490,6 +467,19 @@ export function WorkPage() {
       navigate(`/works/${workId}/eval`);
       return;
     }
+    let params: Record<string, unknown>;
+    try {
+      params = paramsFor(stageKey);
+    } catch (err) {
+      // Saisie « chapitres » invalide (BF-14) : le lancement est bloqué avec un
+      // message, la portée n'est jamais élargie silencieusement.
+      if (err instanceof ChaptersParseError) {
+        setError(t("work.err.chapters_invalid", { entries: err.entries.join(", ") }));
+      } else {
+        onError(err);
+      }
+      return;
+    }
     const stage = STAGES.find((s) => s.key === stageKey);
     const conflicts = await conflictsFor(stageKey);
     if (conflicts === null) {
@@ -532,7 +522,7 @@ export function WorkPage() {
     }
     createJob.mutate({
       stage: stageKey,
-      params: paramsFor(stageKey),
+      params,
       stopActive: takeover,
       stopJobIds: takeover ? conflicts.map((c) => c.id) : undefined,
     });
@@ -740,10 +730,23 @@ export function WorkPage() {
           </Button>
         )}
         {status === "done" && job && (
-          <Button size="sm" onClick={() => void relaunch(job)} disabled={archived}>
-            {label("btn.rerun")}…
-            <HelpTip topic="job.rerun" />
-          </Button>
+          <>
+            {/* Deux chemins distincts (BF-08) : « Lancer » exécute avec les
+                options **affichées** ; « Refaire (mêmes paramètres) » rejoue le
+                job terminé avec **ses** paramètres d'origine (rerun). */}
+            <Button
+              size="sm"
+              onClick={() => void launch(stageKey)}
+              disabled={archived && stageKey !== "bench"}
+            >
+              {stageKey === "bench" ? t("work.btn.open") : label("btn.launch")}
+              <HelpTip topic={stageKey === "bench" ? "stage.bench" : "job"} />
+            </Button>
+            <Button size="sm" onClick={() => void relaunch(job)} disabled={archived}>
+              {label("btn.rerun_params")}…
+              <HelpTip topic="job.rerun" />
+            </Button>
+          </>
         )}
         {status === "running" && job && (
           <>

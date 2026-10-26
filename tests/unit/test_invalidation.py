@@ -328,3 +328,91 @@ async def test_hard_window_stale_when_stored_with_base_spec(db) -> None:
     async with db() as session:
         stale = await find_stale_chapters(session, "w1", bible, index, cfg, "v1")
     assert stale == [1], "passe basse stockée sur fenêtre dure → stale"
+
+
+async def test_stale_detects_mixed_hashes_in_chapter(db) -> None:
+    """BF-11 : des hash mixtes dans un chapitre sont détectés.
+
+    Scénario : re-traduction ciblée d'un seul segment sous un hash nouveau (avec
+    `attempt` supérieur) laissant son frère à l'ancien hash — l'invalidation
+    compare **tous** les hash courants du chapitre, pas seulement le plus récent
+    (lequel masquait les segments obsolètes).
+    """
+    from factory.context.assembler import Continuity, Window, assemble_context
+    from factory.db.orm import Translation
+
+    work = Work(
+        id="w1",
+        title="Test",
+        chapters=[
+            Chapter(
+                index=1,
+                segments=[
+                    Segment(
+                        id="w1.c0001.p00001", chapter_index=1, index=0,
+                        source_text="林黛玉醒来。",
+                        source_hash=source_hash("林黛玉醒来。"),
+                        char_count=6, type=SegmentType.NARRATION,
+                    ),
+                    Segment(
+                        id="w1.c0001.p00002", chapter_index=1, index=1,
+                        source_text="他睁开眼睛。",
+                        source_hash=source_hash("他睁开眼睛。"),
+                        char_count=6, type=SegmentType.NARRATION,
+                    ),
+                ],
+            ),
+        ],
+        arcs=[Arc(index=0, chapter_start=1, chapter_end=1)],
+    )
+    async with db() as session:
+        await persist.save_work(session, work)
+
+    bible = _make_bible()
+    index = AliasIndex([("林黛玉", "e1")])
+    cfg = RoleConfig(model="model-x")
+    window = Window(work_id="w1", chapter_index=1, segments=tuple(work.chapters[0].segments))
+    context = assemble_context(
+        window=window,
+        bible=bible,
+        alias_index=index,
+        arc=work.arcs[0],
+        arc_summary=None,
+        continuity=Continuity(),
+        translator_model=cfg.spec,
+        prompt_version="v1",
+    )
+    async with db() as session:
+        # Le frère aîné garde l'ancien hash (non re-traduit).
+        session.add(
+            Translation(
+                segment_id="w1.c0001.p00001",
+                attempt=1,
+                texte="ancienne",
+                context_hash="hash-perime",
+                idempotency_key="k-old",
+                model="model-x",
+                prompt_version="v1",
+                bible_version=1,
+                status="accepted",
+            )
+        )
+        # Re-traduction ciblée : hash recomputé, `attempt` supérieur.
+        session.add(
+            Translation(
+                segment_id="w1.c0001.p00002",
+                attempt=2,
+                texte="nouvelle",
+                context_hash=context.context_hash,
+                idempotency_key="k-new",
+                model="model-x",
+                prompt_version="v1",
+                bible_version=1,
+                status="accepted",
+            )
+        )
+        await session.commit()
+
+    async with db() as session:
+        stale = await find_stale_chapters(session, "w1", bible, index, cfg, "v1")
+    assert stale == [1], "un segment frère à l'ancien hash rend le chapitre périmé"

@@ -326,8 +326,8 @@ def _hold_stage(held: asyncio.Event, release: asyncio.Event) -> Any:
 async def test_stop_active_stops_every_confirmed_conflict(engine) -> None:
     """`stop_active` arrête **tous** les conflits confirmés — pas seulement le premier.
 
-    Deux étapes de production peuvent tourner ensemble (prepass + translate) :
-    lancer `pipeline` les verrouille toutes les deux.
+    Deux étapes compatibles de la matrice (audit + translate, paire sûre) peuvent
+    tourner ensemble : lancer `pipeline` les verrouille toutes les deux.
     """
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-multi")
@@ -341,13 +341,13 @@ async def test_stop_active_stops_every_confirmed_conflict(engine) -> None:
     manager = JobManager(
         session_factory,
         runners={
-            "prepass": _hold_stage(held_a, release),
+            "audit": _hold_stage(held_a, release),
             "translate": _hold_stage(held_b, release),
             "pipeline": quick,
         },
         poll_interval=0.05,
     )
-    first = await manager.start("w-multi", "prepass", params={})
+    first = await manager.start("w-multi", "audit", params={})
     second = await manager.start("w-multi", "translate", params={})
     await asyncio.wait_for(held_a.wait(), timeout=15)
     await asyncio.wait_for(held_b.wait(), timeout=15)
@@ -383,13 +383,13 @@ async def test_stop_active_refuses_unconfirmed_conflicts(engine) -> None:
     manager = JobManager(
         session_factory,
         runners={
-            "prepass": _hold_stage(held_a, release),
+            "audit": _hold_stage(held_a, release),
             "translate": _hold_stage(held_b, release),
             "pipeline": quick,
         },
         poll_interval=0.05,
     )
-    first = await manager.start("w-bind", "prepass", params={})
+    first = await manager.start("w-bind", "audit", params={})
     second = await manager.start("w-bind", "translate", params={})
     await asyncio.wait_for(held_a.wait(), timeout=15)
     await asyncio.wait_for(held_b.wait(), timeout=15)
@@ -794,3 +794,178 @@ async def test_gate_raises_job_canceled(engine, flag: str) -> None:
     await asyncio.wait_for(manager.wait(job.id), timeout=15)
     assert (await manager.get(job.id)).status == "canceled"
     assert executed == [0]  # l'unité 1 n'a jamais commencé
+
+
+# --------------------------------------- BF-05 : matrice de conflits + verrou atomique
+
+
+async def test_conflict_matrix_refuses_unsafe_stage_pairs(engine) -> None:
+    """BF-05 : pré-passe+traduction et traduction+export sont incompatibles.
+
+    La matrice de dépendances est explicite et sûre : par défaut tout est
+    incompatible (doubles exécutions, bible en cours de modification pendant une
+    traduction, export d'un état partiellement traduit). Seules les paires sûres
+    autour de `audit` (lecture seule) tournent ensemble.
+    """
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    await seed_work(session_factory, "w-matrix")
+    held, release = asyncio.Event(), asyncio.Event()
+    manager = JobManager(
+        session_factory,
+        runners={
+            "prepass": _hold_stage(held, release),
+            "translate": _hold_stage(held, release),
+            "export": _hold_stage(held, release),
+            "audit": _hold_stage(held, release),
+        },
+        poll_interval=0.05,
+    )
+    prepass_job = await manager.start("w-matrix", "prepass", params={})
+    await asyncio.wait_for(held.wait(), timeout=15)
+
+    # Traduction pendant une pré-passe : la bible est en cours de modification.
+    with pytest.raises(InvalidJobState, match="incompatible"):
+        await manager.start("w-matrix", "translate", params={})
+    # Export pendant une pré-passe : glossaire figé, pas d'état partiel.
+    with pytest.raises(InvalidJobState, match="incompatible"):
+        await manager.start("w-matrix", "export", params={})
+    # Deux lancements de la même étape : un seul job accepté.
+    with pytest.raises(InvalidJobState, match="déjà en cours"):
+        await manager.start("w-matrix", "prepass", params={})
+    # Paire sûre : l'audit (lecture seule) partage la matrice avec la pré-passe.
+    audit_job = await manager.start("w-matrix", "audit", params={})
+
+    await manager.stop(audit_job.id)
+    await manager.stop(prepass_job.id)
+    release.set()
+    await asyncio.wait_for(manager.wait(audit_job.id), timeout=15)
+    await asyncio.wait_for(manager.wait(prepass_job.id), timeout=15)
+
+
+async def test_conflict_matrix_refuses_translate_during_export(engine) -> None:
+    """BF-05 : `translate` et `export` ne tournent jamais ensemble."""
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    await seed_work(session_factory, "w-matrix2")
+    held, release = asyncio.Event(), asyncio.Event()
+    manager = JobManager(
+        session_factory,
+        runners={
+            "export": _hold_stage(held, release),
+            "translate": _hold_stage(held, release),
+        },
+        poll_interval=0.05,
+    )
+    export_job = await manager.start("w-matrix2", "export", params={})
+    await asyncio.wait_for(held.wait(), timeout=15)
+    with pytest.raises(InvalidJobState, match="incompatible"):
+        await manager.start("w-matrix2", "translate", params={})
+    await manager.stop(export_job.id)
+    release.set()
+    await asyncio.wait_for(manager.wait(export_job.id), timeout=15)
+
+
+async def test_two_managers_same_db_accept_a_single_job(engine) -> None:
+    """BF-05 : deux managers partageant la base — un seul job accepté.
+
+    L'acquisition est **atomique** (verrou de ligne dans la transaction de
+    création) : le second lancement voit le job du premier et est refusé — jamais
+    deux exécutions concurrentes, même entre processus distincts.
+    """
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    await seed_work(session_factory, "w-atomic")
+    held, release = asyncio.Event(), asyncio.Event()
+    runner = _hold_stage(held, release)
+    m1 = JobManager(session_factory, runners={"translate": runner}, poll_interval=0.05)
+    m2 = JobManager(session_factory, runners={"translate": runner}, poll_interval=0.05)
+
+    results = await asyncio.gather(
+        m1.start("w-atomic", "translate", params={}),
+        m2.start("w-atomic", "translate", params={}),
+        return_exceptions=True,
+    )
+    accepted = [r for r in results if isinstance(r, Job)]
+    refused = [r for r in results if isinstance(r, InvalidJobState)]
+    assert len(accepted) == 1, results
+    assert len(refused) == 1, results
+
+    release.set()
+    owner = m1 if not isinstance(results[0], Exception) else m2
+    await asyncio.wait_for(owner.wait(accepted[0].id), timeout=15)
+    assert (await m1.get(accepted[0].id)).status == "done"
+
+
+# ------------------------------------------- BF-07 : finalisation vs état demandé
+
+
+async def test_finalization_honors_pending_pause(engine) -> None:
+    """BF-07 : jamais un `done` qui écrase une pause en fin d'étape.
+
+    La pause est demandée pendant la dernière unité : la finalisation revérifie
+    l'état demandé et laisse le job `paused` (jamais `done`). `resume()` relance
+    l'étape — idempotente, elle ne refait rien — qui pose alors `done`.
+    """
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    await seed_work(session_factory, "w-pause-end")
+    held, release = asyncio.Event(), asyncio.Event()
+    runs: list[int] = []
+
+    async def stage(ctx: Any) -> dict[str, Any]:
+        del ctx
+        runs.append(1)
+        held.set()
+        await release.wait()
+        return {"units": 1}
+
+    manager = JobManager(session_factory, runners={"audit": stage}, poll_interval=0.05)
+    job = await manager.start("w-pause-end", "audit", params={})
+    await asyncio.wait_for(held.wait(), timeout=15)
+    await manager.pause(job.id)
+    release.set()
+    # L'étape se termine pendant la pause : le job reste `paused`.
+    await asyncio.sleep(0.3)
+    paused = await manager.get(job.id)
+    assert paused.status == "paused"
+    assert paused.result is None, "jamais de bilan `done` posé sur une pause en cours"
+
+    resumed = await manager.resume(job.id)
+    assert resumed.status == "running"
+    await asyncio.wait_for(manager.wait(job.id), timeout=15)
+    assert (await manager.get(job.id)).status == "done"
+    assert len(runs) == 2, "la reprise relance l'étape (idempotente) qui pose `done`"
+
+
+async def test_done_cannot_overwrite_concurrent_pause(engine, monkeypatch) -> None:
+    """BF-07 : la pause peut arriver après la revérification, jamais après `done`.
+
+    Le point d'injection est exactement l'appel de finalisation : la pause est
+    commitée avant le `UPDATE ... WHERE status='running'`. Celui-ci doit alors
+    refuser la transition et laisser le job en pause, sans bilan de succès.
+    """
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    await seed_work(session_factory, "w-pause-race")
+
+    async def quick(ctx: Any) -> dict[str, Any]:
+        del ctx
+        return {"ok": True}
+
+    manager = JobManager(session_factory, runners={"audit": quick}, poll_interval=0.05)
+    original_finish = manager._finish_done
+
+    async def pause_before_finish(job_id: int, result: dict[str, Any]) -> Any:
+        paused = await manager.pause(job_id)
+        assert paused.status == "paused"
+        return await original_finish(job_id, result)
+
+    monkeypatch.setattr(manager, "_finish_done", pause_before_finish)
+    job = await manager.start("w-pause-race", "audit", params={})
+    await asyncio.wait_for(manager.wait(job.id), timeout=15)
+
+    paused = await manager.get(job.id)
+    assert paused.status == "paused"
+    assert paused.result is None
+
+    # La reprise n'injecte plus de pause : l'étape idempotente peut finir.
+    monkeypatch.setattr(manager, "_finish_done", original_finish)
+    await manager.resume(job.id)
+    await asyncio.wait_for(manager.wait(job.id), timeout=15)
+    assert (await manager.get(job.id)).status == "done"

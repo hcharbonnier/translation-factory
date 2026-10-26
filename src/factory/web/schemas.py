@@ -439,6 +439,11 @@ class SegmentEditRequest(BaseModel):
     #: Relecture en deux temps : la proposition est créée en `draft` et soumise
     #: au juge (déterministe + MQM) avant toute acceptation définitive.
     evaluate: bool = False
+    #: Verrou optimiste (BF-12) : identifiant de la traduction affichée par
+    #: l'utilisateur. Fourni, il doit être celui de la ligne courante — sinon
+    #: conflit (409) **avant** toute supersession : jamais d'écrasement
+    #: silencieux d'une version plus récente (re-traduction, édition concurrente).
+    expected_translation_id: int | None = None
 
 
 class ChapterRetranslateRequest(BaseModel):

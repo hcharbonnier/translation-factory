@@ -178,8 +178,28 @@ function SegmentRow({
   const { t, label } = useI18n();
   const [editing, setEditing] = useState(false);
   const [texte, setTexte] = useState(segment.translation?.texte ?? "");
+  // Verrou optimiste (BF-12) : identifiant de la ligne **affichée** quand
+  // l'édition s'ouvre — le serveur refuse (409) toute écriture qui ne
+  // remplacerait pas cette ligne, jamais d'écrasement silencieux.
+  const [baseId, setBaseId] = useState<number | null>(segment.translation?.id ?? null);
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
+
+  // Synchronisation (BF-12) : après une re-traduction ou une édition
+  // concurrente, l'éditeur fermé montre la ligne courante — jamais l'ancien
+  // texte figé à l'initialisation du composant.
+  useEffect(() => {
+    if (!editing) {
+      setTexte(segment.translation?.texte ?? "");
+      setBaseId(segment.translation?.id ?? null);
+    }
+  }, [editing, segment.translation?.id, segment.translation?.texte]);
+
+  function startEditing() {
+    setTexte(segment.translation?.texte ?? "");
+    setBaseId(segment.translation?.id ?? null);
+    setEditing(true);
+  }
 
   const invalidate = () => {
     void queryClient.invalidateQueries({
@@ -198,7 +218,12 @@ function SegmentRow({
     mutationFn: () =>
       api<SegmentInfo>(`/segments/${segment.id}`, {
         method: "PATCH",
-        body: JSON.stringify({ texte, reason: reason || null, evaluate: true }),
+        body: JSON.stringify({
+          texte,
+          reason: reason || null,
+          evaluate: true,
+          expected_translation_id: baseId,
+        }),
       }),
     onSuccess: () => {
       setEditing(false);
@@ -212,7 +237,10 @@ function SegmentRow({
     mutationFn: (status: "accepted" | "flagged" | "rejected") =>
       api<SegmentInfo>(`/segments/${segment.id}`, {
         method: "PATCH",
-        body: JSON.stringify({ status }),
+        body: JSON.stringify({
+          status,
+          expected_translation_id: segment.translation?.id ?? null,
+        }),
       }),
     onSuccess: () => {
       setError(null);
@@ -354,7 +382,7 @@ function SegmentRow({
         )}
         {canEdit && !editing && (
           <Toolbar>
-            <Button size="sm" onClick={() => setEditing(true)}>
+            <Button size="sm" onClick={startEditing}>
               {label("btn.edit")}
               <HelpTip topic="review.edit" />
             </Button>

@@ -12,21 +12,22 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, func, select, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.config import Settings, get_settings
-from factory.db.orm import Chapter, Job, Segment, Translation, utcnow
+from factory.db.orm import Chapter, Job, Segment, Translation, Work, utcnow
 from factory.llm.affinity import Limiter, ModelAffinityGate
 from factory.llm.client import LlmGateway
 from factory.llm.config_store import effective_models, effective_settings
 from factory.llm.factory import build_gateway
+from factory.orchestration import guards
 from factory.orchestration.errors import JobCanceled
 from factory.orchestration.events import EventBus
 from factory.orchestration.stages import (
-    PIPELINE_STAGES,
     REGISTRY,
     GatewayFactory,
     StageContext,
@@ -37,6 +38,24 @@ from factory.orchestration.temporal import TemporalBridge
 ACTIVE_STATUSES = ("pending", "running", "paused", "stopping")
 FINAL_STATUSES = ("done", "failed", "canceled")
 STAGES = tuple(REGISTRY.keys())
+
+# Dépendances entre étapes (BF-05) : fermeture symétrique des **incompatibilités**.
+# Tout ce qui n'est pas déclaré compatible est incompatible — deux exécutions
+# concurrentes sur une même œuvre sont donc refusées par défaut (doubles
+# exécutions, bible en cours de modification pendant une traduction, export d'un
+# état partiellement traduit). Paires explicitement sûres, seules déclarées
+# compatibles : `audit` (lecture seule, résultats dans son propre job) avec
+# `prepass`, `translate`, `export` ou `bench`. Une étape inconnue est traitée
+# comme incompatible avec tout.
+STAGE_CONFLICTS: dict[str, frozenset[str]] = {
+    "ingest": frozenset({"ingest", "prepass", "translate", "audit", "export", "bench", "pipeline"}),
+    "prepass": frozenset({"ingest", "prepass", "translate", "export", "bench", "pipeline"}),
+    "translate": frozenset({"ingest", "prepass", "translate", "export", "bench", "pipeline"}),
+    "audit": frozenset({"ingest", "audit", "pipeline"}),
+    "export": frozenset({"ingest", "prepass", "translate", "export", "bench", "pipeline"}),
+    "bench": frozenset({"ingest", "prepass", "translate", "export", "bench", "pipeline"}),
+    "pipeline": frozenset({"ingest", "prepass", "translate", "audit", "export", "bench", "pipeline"}),
+}
 
 # Arrêt **demandé** d'un job exécuté par un autre processus : le drapeau est
 # persisté, l'exécutant s'y soumet à son prochain point de contrôle. L'état
@@ -162,18 +181,20 @@ class JobManager:
     # ------------------------------------------------------------- cycle de vie
 
     def _lock_conflicts(self, stage: str, active: list[Job]) -> list[Job]:
-        """Jobs actifs qui verrouillent le lancement de `stage` (D-W3).
+        """Jobs actifs qui verrouillent le lancement de `stage` (BF-05).
 
-        Le pipeline complet enchaîne les étapes de production : jamais deux
-        exécutions concurrentes d'une même étape sur la même œuvre (double
-        coût LLM, écritures concurrentes), ni le pipeline à côté d'une étape
-        qu'il va lui-même exécuter.
+        Matrice de dépendances `STAGE_CONFLICTS` : une étape incompatible avec
+        `stage` (ou inconnue) la verrouille ; une étape déclarée compatible
+        (paires sûres autour de `audit`, lecture seule) ne la verrouille pas.
         """
-        conflicts = [job for job in active if job.stage == stage]
-        if stage == "pipeline":
-            conflicts += [job for job in active if job.stage in PIPELINE_STAGES]
-        elif stage in PIPELINE_STAGES:
-            conflicts += [job for job in active if job.stage == "pipeline"]
+        conflicts: list[Job] = []
+        for job in active:
+            incompatible = STAGE_CONFLICTS.get(stage)
+            if incompatible is None or job.stage not in STAGE_CONFLICTS:
+                # Étape inconnue de part ou d'autre : par défaut, conflit.
+                conflicts.append(job)
+            elif job.stage in incompatible:
+                conflicts.append(job)
         return conflicts
 
     async def lock_conflicts_for(self, work_id: str, stage: str) -> list[Job]:
@@ -196,15 +217,112 @@ class JobManager:
             if job.stage == stage:
                 raise InvalidJobState(f"étape `{stage}` déjà en cours (job {job.id})")
         job = conflicts[0]
-        if stage == "pipeline":
-            raise InvalidJobState(
-                f"étape `{job.stage}` déjà en cours (job {job.id}) : "
-                "le pipeline complet attend sa fin ou son arrêt"
-            )
         raise InvalidJobState(
-            f"pipeline complet en cours (job {job.id}) : "
-            "attendre sa fin ou l'arrêter"
+            f"étape `{job.stage}` déjà en cours (job {job.id}) : "
+            f"elle est incompatible avec `{stage}` sur cette œuvre — attendre sa fin "
+            "ou l'arrêter"
         )
+
+    async def ensure_launch_allowed(
+        self, session: AsyncSession, work_id: str, stage: str
+    ) -> None:
+        """Garde d'exécution centralisée (BF-06) : archivage, budget, jobs actifs.
+
+        Appliquée par `start()` **et** par tout point d'entrée qui écrit des
+        traductions hors d'un job (relecture, exports directs) : les mêmes
+        règles quel que soit le bouton utilisé dans l'UI.
+        """
+        work_row = await session.get(Work, work_id)
+        if work_row is None:
+            raise JobError(f"œuvre introuvable : {work_id}")
+        if work_row.archived_at is not None:
+            raise InvalidJobState(
+                f"œuvre archivée : aucune étape sur `{work_id}` (ré-importer pour relancer)"
+            )
+        if stage in guards.LLM_STAGES:
+            budget_state, _ = await guards.operator_state(session)
+            if budget_state != "running":
+                raise InvalidJobState(
+                    f"budget en état `{budget_state}` : reprendre le budget avant de lancer"
+                )
+        active_rows = (
+            (
+                await session.execute(
+                    select(Job).where(
+                        Job.work_id == work_id, Job.status.in_(ACTIVE_STATUSES)
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        conflicts = self._lock_conflicts(stage, list(active_rows))
+        if conflicts:
+            self._raise_locked(stage, conflicts)
+
+    async def _create_job_locked(
+        self,
+        work_id: str,
+        stage: str,
+        params: dict[str, Any] | None,
+        triggered_by: str | None,
+    ) -> int:
+        """Crée le job dans la section critique atomique (BF-05).
+
+        Le verrou de ligne sur `works` (`job_lock_seq` incrémenté) est pris
+        **avant** toute lecture des jobs actifs, dans la même transaction que
+        l'insertion : deux processus qui créent un job pour la même œuvre sont
+        sérialisés par la base, le second voit le job du premier et se voit
+        refuser le sien — jamais deux exécutions concurrentes, même entre
+        managers ou processus distincts partageant la base.
+        """
+        async with self._session_factory() as session:
+            locked = cast(
+                "CursorResult[Any]",
+                await session.execute(
+                    update(Work)
+                    .where(Work.id == work_id)
+                    .values(job_lock_seq=Work.job_lock_seq + 1)
+                ),
+            )
+            if locked.rowcount:
+                work_row = await session.get(Work, work_id)
+                if work_row is not None and work_row.archived_at is not None:
+                    raise InvalidJobState(
+                        f"œuvre archivée : aucune étape sur `{work_id}` "
+                        "(ré-importer pour relancer)"
+                    )
+                if stage in guards.LLM_STAGES:
+                    budget_state, _ = await guards.operator_state(session)
+                    if budget_state != "running":
+                        raise InvalidJobState(
+                            f"budget en état `{budget_state}` : "
+                            "reprendre le budget avant de lancer"
+                        )
+            # Œuvre absente : rien à verrouiller — le job est quand même créé
+            # pour que l'échec soit tracé par le job lui-même (comportement CLI).
+            # Les conflits, eux, restent contrôlés avant insertion (BF-05).
+            active = (
+                (await session.execute(
+                    select(Job).where(Job.work_id == work_id, Job.status.in_(ACTIVE_STATUSES))
+                ))
+                .scalars()
+                .all()
+            )
+            conflicts = self._lock_conflicts(stage, list(active))
+            if conflicts:
+                self._raise_locked(stage, conflicts)
+            job = Job(
+                work_id=work_id,
+                stage=stage,
+                status="pending",
+                params=dict(params or {}),
+                triggered_by=triggered_by,
+            )
+            session.add(job)
+            await session.commit()
+            await session.refresh(job)
+            return job.id
 
     async def start(
         self,
@@ -230,77 +348,73 @@ class JobManager:
         autre processus (la CLI) ne peut pas être arrêté en dur : son arrêt est
         coopératif (prochain point de contrôle) et il garde le verrou — même
         refus sans effet de bord.
+
+        La création du job passe par `_create_job_locked` : contrôle des gardes
+        (archivage, budget) et des conflits **dans la même transaction** que
+        l'insertion (BF-05/BF-06).
         """
         if stage not in self._runners:
             raise UnknownStage(f"étape inconnue : {stage}")
-        active = [job for job in await self.list_jobs(work_id) if job.status in ACTIVE_STATUSES]
-        conflicts = self._lock_conflicts(stage, active)
-        if conflicts:
-            if not stop_active:
-                self._raise_locked(stage, conflicts)
-            confirmed = set(stop_job_ids or ())
-            if not confirmed:
-                raise InvalidJobState(
-                    "stop_job_ids requis avec stop_active : confirmez les jobs à arrêter"
-                )
-            unconfirmed = [job for job in conflicts if job.id not in confirmed]
-            if unconfirmed:
-                listed = ", ".join(f"{job.id} ({job.stage})" for job in unconfirmed)
-                raise InvalidJobState(
-                    f"job(s) conflictuel(s) non confirmé(s) : {listed} — "
-                    "revalidez l'arrêt et le lancement"
-                )
-            for job in conflicts:
-                if not self.is_hard_stoppable(job.id):
+        if stop_active:
+            # La prise de contrôle se joue hors verrou (elle arrête des jobs —
+            # plusieurs transactions) ; la création recontrôle ensuite les
+            # conflits dans sa propre section critique.
+            active = [job for job in await self.list_jobs(work_id) if job.status in ACTIVE_STATUSES]
+            conflicts = self._lock_conflicts(stage, active)
+            if conflicts:
+                confirmed = set(stop_job_ids or ())
+                if not confirmed:
                     raise InvalidJobState(
-                        f"job {job.id} ({job.stage}) exécuté par un autre processus : "
-                        "son arrêt est coopératif — arrêtez-le et attendez son "
-                        "point de contrôle avant de relancer"
+                        "stop_job_ids requis avec stop_active : confirmez les jobs à arrêter"
                     )
-            for job in conflicts:
-                try:
-                    await self.stop(job.id)
-                except InvalidJobState:
-                    # Terminé entre l'instantané et son arrêt : rien à arrêter.
-                    # On continue — jamais d'arrêt partiel suivi d'un échec.
-                    continue
-        async with self._session_factory() as session:
-            job = Job(
-                work_id=work_id,
-                stage=stage,
-                status="pending",
-                params=dict(params or {}),
-                triggered_by=triggered_by,
-            )
-            session.add(job)
-            await session.commit()
-            await session.refresh(job)
-            job_id = job.id
-        if self._uses_temporal(stage, job.params):
-            task = asyncio.create_task(self._run_temporal(job_id))
-        else:
-            task = asyncio.create_task(self._run_local(job_id))
-        self._tasks[job_id] = task
+                unconfirmed = [job for job in conflicts if job.id not in confirmed]
+                if unconfirmed:
+                    listed = ", ".join(f"{job.id} ({job.stage})" for job in unconfirmed)
+                    raise InvalidJobState(
+                        f"job(s) conflictuel(s) non confirmé(s) : {listed} — "
+                        "revalidez l'arrêt et le lancement"
+                    )
+                for job in conflicts:
+                    if not self.is_hard_stoppable(job.id):
+                        raise InvalidJobState(
+                            f"job {job.id} ({job.stage}) exécuté par un autre processus : "
+                            "son arrêt est coopératif — arrêtez-le et attendez son "
+                            "point de contrôle avant de relancer"
+                        )
+                for job in conflicts:
+                    try:
+                        await self.stop(job.id)
+                    except InvalidJobState:
+                        # Terminé entre l'instantané et son arrêt : rien à arrêter.
+                        # On continue — jamais d'arrêt partiel suivi d'un échec.
+                        continue
+        job_id = await self._create_job_locked(work_id, stage, params, triggered_by)
+        job = await self.get(job_id)
+        self._launch(job)
         await self._emit(work_id, {"kind": "job.created", "job_id": job_id, "stage": stage})
         return await self.get(job_id)
 
     async def pause(self, job_id: int) -> Job:
-        job = await self.get(job_id)
-        if job.status != "running":
-            raise InvalidJobState(f"job {job_id} non en cours ({job.status})")
-        await self._update(job_id, status="paused")
+        # Transition conditionnelle : si `done` a été commité entre la lecture et
+        # cette requête, la pause échoue au lieu de réouvrir un job terminé. Dans
+        # l'autre sens, `_finish_done` ne peut plus écraser ce `paused` (BF-07).
+        job = await self._transition_status(job_id, "paused", expected=("running",))
         if self._uses_temporal(job.stage, job.params) and self._temporal is not None:
             await self._temporal.pause(self._workflow_id(job))
         await self._emit(job.work_id, {"kind": "job.paused", "job_id": job_id, "stage": job.stage})
         return await self.get(job_id)
 
     async def resume(self, job_id: int) -> Job:
-        job = await self.get(job_id)
-        if job.status != "paused":
-            raise InvalidJobState(f"job {job_id} non en pause ({job.status})")
-        await self._update(job_id, status="running")
+        # Un seul repreneur peut franchir `paused → running` : deux requêtes
+        # concurrentes ne doivent jamais lancer deux tâches locales.
+        job = await self._transition_status(job_id, "running", expected=("paused",))
         if self._uses_temporal(job.stage, job.params) and self._temporal is not None:
             await self._temporal.resume(self._workflow_id(job))
+        elif job_id not in self._tasks:
+            # L'étape s'est terminée pendant la pause (fin de la dernière unité,
+            # BF-07) : la reprise relance l'étape — idempotente, elle ne refait
+            # aucune unité déjà finalisée et pose `done`.
+            self._launch_local(job_id)
         await self._emit(job.work_id, {"kind": "job.resumed", "job_id": job_id, "stage": job.stage})
         return await self.get(job_id)
 
@@ -352,9 +466,15 @@ class JobManager:
                 if task.done():
                     await self._update(job_id, status="canceled", finished=True)
             else:
-                # Exécution dans un autre processus (CLI, autre worker) : seul
-                # l'exécutant peut confirmer la fin — le verrou reste posé.
-                await self._update(job_id, status=STOPPING_STATUS)
+                if job.triggered_by != CLI_TRIGGERED_BY:
+                    # Pas de tâche locale pour un job de ce processus : l'étape est
+                    # déjà hors exécution (pause en fin d'étape, BF-07) — fermeture
+                    # directe, personne ne prendrait le relais pour confirmer.
+                    await self._update(job_id, status="canceled", finished=True)
+                else:
+                    # Exécution dans un autre processus (CLI) : seul l'exécutant
+                    # peut confirmer la fin — le verrou reste posé.
+                    await self._update(job_id, status=STOPPING_STATUS)
         await self._emit(job.work_id, {"kind": "job.stopped", "job_id": job_id, "stage": job.stage})
         return await self.get(job_id)
 
@@ -433,6 +553,19 @@ class JobManager:
     def _workflow_id(self, job: Job) -> str:
         return str(job.workflow_id or f"book-{job.work_id}")
 
+    def _launch(self, job: Job) -> None:
+        """Démarre la tâche d'exécution (locale ou durable) du job créé."""
+        if self._uses_temporal(job.stage, job.params):
+            task = asyncio.create_task(self._run_temporal(job.id))
+        else:
+            task = asyncio.create_task(self._run_local(job.id))
+        self._tasks[job.id] = task
+
+    def _launch_local(self, job_id: int) -> None:
+        """Relance l'exécution locale d'un job (reprise après pause, BF-07)."""
+        task = asyncio.create_task(self._run_local(job_id))
+        self._tasks[job_id] = task
+
     async def gateway(self, run_id: str) -> LlmGateway:
         """Passerelle du run : config de rôles **résolue à la construction**.
 
@@ -492,7 +625,25 @@ class JobManager:
                 runners=self._runners,
             )
             summary = await self._runners[stage](ctx)
-            await self._finish(job_id, "done", result=summary)
+            # Finalisation (BF-07) : l'état demandé pendant la dernière unité fait
+            # foi — jamais un `done` qui écraserait un arrêt ou une pause en cours.
+            current = (await self.get(job_id)).status
+            if current in ("canceled", STOPPING_STATUS):
+                await self._finish(job_id, "canceled")
+                await self._emit(
+                    work_id, {"kind": "job.canceled", "job_id": job_id, "stage": stage}
+                )
+                return
+            if current == "paused":
+                # La pause est arrivée alors que la dernière unité se terminait :
+                # le job reste `paused` — `resume()` relancera l'étape (idempotente,
+                # rien n'est refait) qui posera `done`.
+                return
+            finished = await self._finish_done(job_id, summary)
+            if finished is None:
+                # Une pause/annulation a gagné la transition atomique : son état
+                # et ses événements restent inchangés, aucun `job.done` n'est émis.
+                return
             await self._emit(
                 work_id,
                 {"kind": "job.done", "job_id": job_id, "stage": stage, "result": summary},
@@ -552,7 +703,9 @@ class JobManager:
                 summary = await self._temporal.result(workflow_id)
             finally:
                 watcher.cancel()
-            await self._finish(job_id, "done", result=summary)
+            finished = await self._finish_done(job_id, summary)
+            if finished is None:
+                return
             await self._emit(
                 work_id,
                 {"kind": "job.done", "job_id": job_id, "stage": stage, "result": summary},
@@ -627,6 +780,58 @@ class JobManager:
             return
 
     # --------------------------------------------------------------- persistance
+
+    async def _transition_status(self, job_id: int, status: str, *, expected: tuple[str, ...]) -> Job:
+        """Transition SQL conditionnelle, sans lecture/écriture concurrente.
+
+        Le filtre sur l'état source est appliqué dans le `UPDATE` lui-même :
+        deux contrôleurs ne peuvent donc pas valider la même transition sur la
+        base d'un état déjà périmé (BF-07/BF-12).
+        """
+        async with self._session_factory() as session:
+            changed = cast(
+                "CursorResult[Any]",
+                await session.execute(
+                    update(Job)
+                    .where(Job.id == job_id, Job.status.in_(expected))
+                    .values(status=status)
+                ),
+            )
+            await session.commit()
+            if changed.rowcount != 1:
+                current = await session.get(Job, job_id)
+                if current is None:
+                    raise JobError(f"job introuvable : {job_id}")
+                raise InvalidJobState(
+                    f"transition {expected} → {status} refusée pour job {job_id} "
+                    f"(état courant : {current.status})"
+                )
+        return await self.get(job_id)
+
+    async def _finish_done(self, job_id: int, result: dict[str, Any]) -> Job | None:
+        """Passe à `done` uniquement si le job est toujours `running`.
+
+        Une pause ou un arrêt commité après la dernière unité fait donc foi ;
+        aucun bilan de succès n'est écrit sur cet état demandé (BF-07).
+        """
+        async with self._session_factory() as session:
+            changed = cast(
+                "CursorResult[Any]",
+                await session.execute(
+                    update(Job)
+                    .where(Job.id == job_id, Job.status == "running")
+                    .values(
+                        status="done",
+                        result=result,
+                        error=None,
+                        finished_at=utcnow(),
+                    )
+                ),
+            )
+            await session.commit()
+            if changed.rowcount != 1:
+                return None
+        return await self.get(job_id)
 
     async def _update(
         self,

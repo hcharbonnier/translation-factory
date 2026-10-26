@@ -35,6 +35,7 @@
 
     "btn.launch": { "simple": "Lancer", "tech": "Lancer", "context": "Bouton qui lance une étape du pipeline." },
     "btn.rerun": { "simple": "Refaire", "tech": "Relancer", "context": "Bouton qui relance une étape déjà exécutée." },
+    "btn.rerun_params": { "simple": "Refaire (mêmes paramètres)", "tech": "Relancer (paramètres d'origine)", "context": "Bouton qui relance une étape terminée avec les paramètres de son exécution d'origine (et non ceux affichés à l'écran)." },
     "btn.pause": { "simple": "Mettre en pause", "tech": "Pause", "context": "Bouton qui suspend une tâche en cours." },
     "btn.resume": { "simple": "Reprendre", "tech": "Reprise", "context": "Bouton qui relance une tâche en pause là où elle s'était arrêtée." },
     "btn.stop": { "simple": "Arrêter", "tech": "Arrêter", "context": "Bouton qui interrompt définitivement une tâche en cours." },

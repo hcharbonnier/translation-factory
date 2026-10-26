@@ -2,7 +2,7 @@
   "locale": "fr",
   "label": "Français",
   "source_locale": "",
-  "generated_at": "2026-10-26T12:46:39.317Z",
+  "generated_at": "2026-10-26T18:58:47.312Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -754,6 +754,11 @@
       "text": "Vérifiez l'état de l'étape, puis réessayez.",
       "context": "Advice displayed under an error message on the work page.",
       "help": "job.status"
+    },
+    "work.err.chapters_invalid": {
+      "text": "Liste de chapitres invalide : {entries}. Corrigez le champ « chapitres » (exemple : 1,2,5).",
+      "context": "Error shown on the work page when the chapter filter contains invalid entries: the run is refused instead of silently covering the whole work.",
+      "help": null
     },
     "work.archived": {
       "text": "archivée",
@@ -4425,6 +4430,11 @@
       "simple": "Refaire",
       "tech": "Relancer",
       "context": "Bouton qui relance une étape déjà exécutée."
+    },
+    "btn.rerun_params": {
+      "simple": "Refaire (mêmes paramètres)",
+      "tech": "Relancer (paramètres d'origine)",
+      "context": "Bouton qui relance une étape terminée avec les paramètres de son exécution d'origine (et non ceux affichés à l'écran)."
     },
     "btn.pause": {
       "simple": "Mettre en pause",

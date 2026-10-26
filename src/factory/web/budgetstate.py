@@ -10,41 +10,22 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.config import Settings
-from factory.db.orm import AuditLog, LlmCall
+from factory.db.orm import LlmCall
+from factory.orchestration.guards import BUDGET_ACTIONS, LLM_STAGES, operator_state
 from factory.web.schemas import BudgetOut
 
-BUDGET_ACTIONS: dict[str, str] = {
-    "budget.pause": "paused",
-    "budget.resume": "running",
-    "budget.stop": "stopped",
-}
-# Étapes refusées hors budget `running` : `pipeline` (enchaînement complet) est
-# inclus car il déclenche des étapes consommatrices de LLM (pré-passe, traduction).
-LLM_STAGES = frozenset({"prepass", "translate", "bench", "pipeline"})
-
-
-async def operator_state(session: AsyncSession) -> tuple[str, datetime | None]:
-    """État opérateur du budget : dernière commande journalisée (`running` par défaut)."""
-    row = (
-        (
-            await session.execute(
-                select(AuditLog)
-                .where(AuditLog.action.in_(tuple(BUDGET_ACTIONS)))
-                .order_by(AuditLog.id.desc())
-            )
-        )
-        .scalars()
-        .first()
-    )
-    if row is None:
-        return "running", None
-    return BUDGET_ACTIONS.get(row.action, "running"), row.created_at
+__all__ = [
+    "BUDGET_ACTIONS",
+    "LLM_STAGES",
+    "auto_status",
+    "budget_out",
+    "operator_state",
+    "spent_usd",
+]
 
 
 async def spent_usd(session: AsyncSession) -> float:

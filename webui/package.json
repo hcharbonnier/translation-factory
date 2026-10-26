@@ -8,7 +8,8 @@
     "build": "npm run i18n:bundle && tsc --noEmit && vite build",
     "preview": "vite preview",
     "i18n:bundle": "node scripts/merge-locales.mjs",
-    "i18n:check": "node scripts/merge-locales.mjs --check"
+    "i18n:check": "node scripts/merge-locales.mjs --check",
+    "test:pure": "node --experimental-strip-types scripts/test-pure.mjs"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.62.0",

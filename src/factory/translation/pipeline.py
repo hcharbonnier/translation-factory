@@ -1599,7 +1599,7 @@ async def retranslate_segments(
 
     alias_index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
     prompt_version = settings.prompts_version
-    _, _, _, repair_prompt = _format_prompts(
+    _, _, judge_prompt, repair_prompt = _format_prompts(
         scene_mod.load_scene_prompt(settings.prompts_dir, prompt_version),
         translator_mod.load_translate_prompt(settings.prompts_dir, prompt_version),
         judge_mod.load_judge_prompt(settings.prompts_dir, prompt_version),
@@ -1608,6 +1608,7 @@ async def retranslate_segments(
         work.target_language,
     )
     translator_cfg = models.get("translator")
+    judge_model = models.get("judge").spec
 
     targets = set(segment_ids)
     chapters = sorted(work.chapters, key=lambda c: c.index)
@@ -1626,9 +1627,11 @@ async def retranslate_segments(
         wave_of[chapter.index] = wave
     done: dict[str, str] = {}
     completed_chapters = 0
+    accepted_count = 0
+    flagged_count = 0
 
     async def _one(chapter: Chapter) -> None:
-        nonlocal completed_chapters
+        nonlocal completed_chapters, accepted_count, flagged_count
         chapter_targets = sorted(s.id for s in chapter.segments if s.id in targets)
         if checkpoint is not None:
             await checkpoint()
@@ -1706,15 +1709,49 @@ async def retranslate_segments(
                 target_language=work.target_language,
                 bible_version=bible.version,
             )
+            # Frontière d'étape : libère les écritures avant la ronde de QA
+            # (les passes du juge tournent sur leurs propres sessions).
+            await session.commit()
+            # QA de publication (BF-04) : **toute** nouvelle traduction machine
+            # traverse les contrôles déterministes et le juge de la passe normale,
+            # avec le même routage — jamais un `accepted` automatique. La
+            # fenêtre entière est évaluée (les segments non ciblés portent leur
+            # texte courant) ; verdict `REPAIR` publié `flagged` : la reprise
+            # ciblée est déjà une réparation, la retouche revient à l'humain.
+            window_texts = dict(translations)
             for seg_id in chapter_targets:
-                texte = repaired.get(seg_id, translations[seg_id])
+                window_texts[seg_id] = repaired.get(seg_id, translations[seg_id])
+            checks = deterministic.run_deterministic_checks(
+                window, window_texts, bible, alias_index,
+                source_language=work.source_language, target_language=work.target_language,
+            )
+            judge_passes = (
+                settings.judge_passes_reinforced
+                if is_hard_window(window, bible)
+                else settings.judge_passes
+            )
+            judge_outcome = await judge_mod.judge_window(
+                gateway, session, context, window_texts,
+                judge_prompt=judge_prompt, prompt_version=prompt_version, judge_model=judge_model,
+                passes=judge_passes, target_language=work.target_language,
+                bible_version=bible.version,
+                session_factory=session_factory,
+                concurrency=settings.llm_phase_concurrency,
+            )
+            judge_result = judge_outcome.result
+            decision = routing.route(checks, judge_result)
+            publish_status = "accepted" if decision == RoutingDecision.ACCEPTED else "flagged"
+            final_score = routing.score(judge_result)
+            published_rows: list[int] = []
+            for seg_id in chapter_targets:
+                texte = window_texts[seg_id]
                 key = repair_mod.repair_row_key(
                     context, chapter_targets, [], [], attempt, translator_model, seg_id
                 )
                 # Une seule ligne courante par segment : finales **et** brouillons
                 # précédents restent consultables mais sont supplantés (invariant 9).
                 await persist.supersede_open_translations(session, seg_id)
-                await _persist_translation(
+                row = await _persist_translation(
                     session,
                     segment_id=seg_id,
                     attempt=attempt,
@@ -1724,9 +1761,29 @@ async def retranslate_segments(
                     model=translator_model,
                     prompt_version=prompt_version,
                     bible_version=bible.version,
-                    status="accepted",
+                    status=publish_status,
                 )
+                published_rows.append(row.id)
                 done[seg_id] = texte
+                if publish_status == "accepted":
+                    accepted_count += 1
+                else:
+                    flagged_count += 1
+            # QA ancrée sur la première ligne publiée (même convention que la
+            # passe normale : une paire par nature et par publication de fenêtre ;
+            # la relecture résout la QA partagée par hash de contexte).
+            if published_rows:
+                await _persist_qa(
+                    session, translation_id=published_rows[0], kind="deterministic",
+                    checks=checks, score=None, verdict=publish_status, judge_model=None,
+                )
+                await _persist_qa(
+                    session, translation_id=published_rows[0], kind="judge",
+                    checks=None, score=final_score, verdict=publish_status,
+                    judge_model=judge_model,
+                    judge_passes=[p.to_dict() for p in judge_outcome.passes],
+                    judge_result=judge_result,
+                )
             await sync_chapter_status(session, work.id, chapter.index)
             await session.commit()
         completed_chapters += 1
@@ -1743,7 +1800,13 @@ async def retranslate_segments(
     for wave_chapters in waves:
         await fan_out(wave_chapters, _one, limit=max(1, settings.llm_phase_concurrency))
     missing = sorted(targets - set(done))
-    return {"work_id": work.id, "segments": len(done), "missing": missing}
+    return {
+        "work_id": work.id,
+        "segments": len(done),
+        "accepted": accepted_count,
+        "flagged": flagged_count,
+        "missing": missing,
+    }
 
 
 async def translate_chapter(

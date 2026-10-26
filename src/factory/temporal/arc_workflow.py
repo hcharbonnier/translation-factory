@@ -17,12 +17,14 @@ from factory.translation.pipeline import ChapterResult
 @workflow.defn
 class ArcWorkflow:
     @workflow.run
-    async def run(self, work_id: str, arc_index: int, chapter_indices: list[int]) -> list[ChapterResult]:
+    async def run(
+        self, work_id: str, arc_index: int, chapter_indices: list[int], force: bool = False
+    ) -> list[ChapterResult]:
         results: list[ChapterResult] = []
         for chapter_index in chapter_indices:
             result = await workflow.execute_child_workflow(
                 ChapterWorkflow.run,
-                args=[work_id, chapter_index],
+                args=[work_id, chapter_index, force],
                 id=f"{work_id}.a{arc_index:02d}.c{chapter_index:04d}",
             )
             results.append(result)

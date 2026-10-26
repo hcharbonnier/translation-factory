@@ -1,13 +1,15 @@
 # Rapport de bug fixes — pipeline de traduction de la Webui
 
-**Date de l'analyse : 26/10/2026**
-**Périmètre :** front React de la Webui, API FastAPI, `JobManager`, pipeline local de
-traduction, relecture, invalidation, export et workflows Temporal.
-**Méthode :** revue statique du code et des tests. Aucun test n'a été exécuté pendant
-cette analyse et aucun correctif n'a encore été appliqué.
-**Statut :** 15 anomalies identifiées, toutes **à corriger**. Les priorités et critères
-de correction ci-dessous constituent le plan de bug fixes, pas un constat de correctifs
-déjà réalisés.
+- **Date de l'analyse :** 26/10/2026
+- **Date des correctifs :** 26/10/2026
+- **Périmètre :** front React de la Webui, API FastAPI, `JobManager`, pipeline local de
+  traduction, relecture, invalidation, export et workflows Temporal.
+- **Méthode :** revue statique du code et des tests, puis correction complète avec
+  tests de non-régression (§7).
+- **Statut :** 15 anomalies identifiées — **15 corrigées**, chacune couverte par un
+  test qui échoue sur le comportement décrit et passe après correction. Le plan de
+  correction ci-dessous (priorités, critères) est conservé comme trace ; les
+  correctifs appliqués sont résumés en §7.
 
 ---
 
@@ -461,8 +463,9 @@ sous-ensemble voulu.
 **Critère de correction.** Le parsing doit être strict : toute entrée invalide bloque le
 lancement avec un message, sans transformation en absence de filtre.
 
-**Tests de non-régression.** Vérifier `abc`, `1,abc` et une saisie vide : aucune entrée
-mal formée ne doit créer de job ni modifier silencieusement la portée demandée.
+**Tests de non-régression.** Vérifier `abc`, `1,abc`, les entrées vides (`,,`, `1,,2`,
+`1,`) et une saisie entièrement blanche : aucune entrée mal formée ne doit créer de job
+ni modifier silencieusement la portée demandée.
 
 ---
 
@@ -490,8 +493,8 @@ partagés.
 **Tests de non-régression.**
 
 - une re-traduction depuis la relecture augmente le coût de l'œuvre du montant journalisé ;
-- une couture Temporal est incluse ;
-- les appels déjà comptés dans `translate-*` ne sont pas comptés une seconde fois.
+- les runs `prepass-*`, `translate-*`, `seam-*`, `retranslate-*` et `review-*` sont inclus ;
+- `bench-*` et les autres œuvres sont exclus, sans double comptage des appels `translate-*`.
 
 ---
 
@@ -528,3 +531,38 @@ publier sans QA ou corrompre l'état courant :
   que le code, sans affaiblir les autres assertions.
 - La suite Python, les tests Webui, le typage et le build sont exécutés avant de passer
   une entrée de « à corriger » à « corrigé ».
+
+---
+
+## 7. Correctifs appliqués (26/10/2026)
+
+| ID | Correctif | Tests de non-régression |
+|---|---|---|
+| BF-01 | `BookWorkflow` : pause honorée aux frontières de lot (`gate=False` compris), avant **chaque couture** et avant les activités finales ; l'état de pause est porté par `continue-as-new`. | `tests/integration/test_book_workflow.py::test_pause_between_batches_stops_new_arcs`, `test_pause_between_seams_blocks_the_next_activity` (Temporal réel, pause pendant la première couture). |
+| BF-02 | `build_arcs` filtre les arcs par `only_chapters`/`chapters` (mêmes options que le mode local) et refuse un périmètre vide ; `force` est porté jusqu'à `translate_chapter_activity` qui re-traduit via `retranslate_segments` (QA et routage compris). Les arcs arrivant en `dict` (désérialisation sans types) sont renormalisés. | `tests/unit/test_temporal_scope.py` (4 tests), `test_only_chapters_scope_limits_activities`, `test_force_retranslates_finalized_chapters`. |
+| BF-03 | Le gel de pré-passe enregistre sa **couverture** (`runs.coverage`, migration 0019) ; `_prepass_frozen_after` exige une couverture qui couvre le périmètre traduit par le run demandé — un manifeste sans couverture (ancien) ou partiel n'est jamais « déjà fait ». `chapters` accepte entier **ou** liste d'index. | `test_pipeline_rejects_partial_prepass_coverage`, `test_pipeline_accepts_coverage_matching_restricted_run`. |
+| BF-04 | `retranslate_segments` fait traverser à toute publication machine les contrôles déterministes + le juge (passes de la passe normale) et le routage : `accepted` seulement si `RoutingDecision.ACCEPTED`, sinon `flagged` ; QA persistée sur la ligne publiée ; les compteurs `accepted`/`flagged` remplacent `total_flagged: 0`. | `test_retranslate_segment_targeted` (corrigé : 4 appels tracés, QA visible), `test_retranslate_with_judge_issue_is_flagged` (juge bloquant → `flagged`). |
+| BF-05 | Matrice de dépendances explicite (`STAGE_CONFLICTS`) : paires dangereuses refusées (pré-passe↔traduction, traduction↔export, doubles exécutions…), paires sûres déclarées autour d'`audit` ; acquisition **atomique** du verrou (incrémentation de `works.job_lock_seq` dans la transaction de création, migration 0019) entre processus. | `test_conflict_matrix_refuses_unsafe_stage_pairs`, `test_conflict_matrix_refuses_translate_during_export`, `test_two_managers_same_db_accept_a_single_job`, `test_pipeline_refused_while_a_stage_is_running` (API), `test_job_conflicts_endpoint_reports_the_full_lock` (alignée). |
+| BF-06 | Re-traductions segment/chapitre exécutées comme de vrais jobs `translate` (`segment_ids` borné) : verrou détenu pendant toute l'opération, archivage/budget/conflits appliqués atomiquement par `start()` ; éditions et invalidation sérialisées par le verrou de travail. | `test_retranslate_holds_job_lock_until_completion` (LLM bloqué → second job refusé), `test_retranslate_refused_while_a_job_is_active`, `test_retranslate_refused_on_archived_work` (dont proposition), `test_retranslate_refused_while_budget_paused`. |
+| BF-07 | Checkpoints sur ingestion/audit/export/bench ; transitions `paused`/`running` conditionnelles et finalisation atomique `UPDATE ... WHERE status='running'` (`_finish_done`) : une pause ou un arrêt concurrent ne peut plus être écrasé par `done` ; reprise idempotente. | `test_stage_checkpoints.py`, `test_finalization_honors_pending_pause`, `test_done_cannot_overwrite_concurrent_pause` (pause injectée après la revérification). |
+| BF-08 | « Lancer » utilise les options affichées ; « Refaire (mêmes paramètres) » rejoue l'original. Construction des deux requêtes extraite dans `jobRequests.ts` pour tester le contrat sans runner React. | `webui/scripts/test-pure.mjs` (options nouvelles vs rerun sans substitution) et `tests/web/test_pipeline_api.py::test_job_stop_rerun_and_state_errors` (reprise serveur des paramètres d'origine). |
+| BF-09 | Définition serveur unique des statuts actifs (`ACTIVE_STATUSES`, inclut `stopping`) pour les verrous, l'affichage, l'archivage et la purge. | `test_stopping_job_blocks_archive_and_purge`. |
+| BF-10 | QA résolue sur la **plus récente publication** de la fenêtre (`attempt`, puis `id`), pas sur la première ancre : après re-traduction ciblée, tous les segments et les propositions sœurs utilisent le verdict courant ; brouillons/éditions humaines conservent leur QA propre. | `test_window_qa_shared_with_every_segment`, `test_targeted_retranslation_replaces_window_qa_for_every_segment`, `test_proposal_on_sibling_reuses_window_qa`. |
+| BF-11 | `find_stale_chapters` compare **tous** les hash courants du chapitre au hash recomputé (plus seulement celui de la ligne la plus récente). | `test_stale_detects_mixed_hashes_in_chapter`. |
+| BF-12 | Verrou de travail acquis avant lecture de la ligne courante et conservé jusqu'au commit, en plus de `expected_translation_id` : deux éditions concurrentes ne peuvent plus franchir toutes deux le contrôle ; l'éditeur React se resynchronise. | `test_edit_with_stale_expected_translation_conflicts`, `test_concurrent_edits_with_same_expected_id_only_one_wins` (un 200, un 409, une seule ligne ouverte). |
+| BF-13 | `nextStepFor` recommande la traduction dès que des chapitres sont `ingested`, même après un run partiel (priorités stale/flag conservées). | `webui/scripts/test-pure.mjs` (`npm run test:pure`). |
+| BF-14 | `parseChapters` strict sur les valeurs non entières **et les entrées vides** : `,,`, `1,,2`, `1,`, etc. sont refusés ; seule une saisie entièrement blanche signifie l'absence de filtre. | `webui/scripts/test-pure.mjs` (valeurs invalides, entrées vides et listes valides). |
+| BF-15 | Périmètre unique des runs de production : `prepass-`/`translate-`/`seam-`/`retranslate-`/`review-`, sans compter `bench` ni les autres œuvres. Les nouveaux jobs de relecture utilisent `translate-*`, les anciens `retranslate-*` restent comptés. | `tests/web/test_review.py::test_llm_costs_endpoint` (re-traduction réelle + les cinq familles de runs, exclusions et total exact). |
+
+### Vérifications de clôture
+
+- Suite Python complète (`pytest tests`) : **1064 réussites, 1 test ignoré** — dont
+  les tests Temporal réels (`tests/integration`), les gardes validées depuis l'API
+  et le manager.
+- Webui : `npm run test:pure`, `npm run i18n:check`, `npm run build` (typecheck
+  `tsc --noEmit` + build) — verts.
+- `mypy src --strict` : aucun problème dans 137 fichiers ; `ruff check .` : propre ;
+  `git diff --check` (CRLF pris en compte) : propre.
+- Tests existants qui entérinaient des comportements fautifs corrigés en même
+  temps : `test_retranslate_segment_targeted` (QA contournée), les tests de
+  verrou alignés sur la nouvelle matrice, `seed_frozen_prepass` (couverture).

@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-10-26T12:46:39.306Z",
+  "generated_at": "2026-10-26T18:58:47.300Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -754,6 +754,11 @@
       "text": "Check the state of the step, then try again.",
       "context": "Advice displayed under an error message on the work page.",
       "help": "job.status"
+    },
+    "work.err.chapters_invalid": {
+      "text": "Invalid chapter list: {entries}. Fix the \"chapters\" field (example: 1,2,5).",
+      "context": "Error shown on the work page when the chapter filter contains invalid entries: the run is refused instead of silently covering the whole work.",
+      "help": null
     },
     "work.archived": {
       "text": "archived",
@@ -4425,6 +4430,11 @@
       "simple": "Redo",
       "tech": "Relaunch",
       "context": "Button that runs a stage again."
+    },
+    "btn.rerun_params": {
+      "simple": "Redo (same settings)",
+      "tech": "Relaunch (original settings)",
+      "context": "Button that runs a finished stage again with the settings of its original run (not the ones currently shown on screen)."
     },
     "btn.pause": {
       "simple": "Pause",

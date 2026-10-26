@@ -35,9 +35,21 @@ SQLITE_COLUMN_PATCHES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
         "llm_models",
         "active",
         "ALTER TABLE llm_models ADD COLUMN active BOOLEAN NOT NULL DEFAULT 0",
-        # Même contrat que la migration `0018` : seules les saisies manuelles
-        # étaient des choix explicites de l'admin.
+        # MÃªme contrat que la migration `0018` : seules les saisies manuelles
+        # Ã©taient des choix explicites de l'admin.
         ("UPDATE llm_models SET active = 1 WHERE source = 'manual'",),
+    ),
+    (
+        "works",
+        "job_lock_seq",
+        "ALTER TABLE works ADD COLUMN job_lock_seq INTEGER NOT NULL DEFAULT 0",
+        (),
+    ),
+    (
+        "runs",
+        "coverage",
+        "ALTER TABLE runs ADD COLUMN coverage JSON",
+        (),
     ),
 )
 

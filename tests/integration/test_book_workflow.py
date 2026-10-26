@@ -362,7 +362,8 @@ async def test_activity_idempotent_on_retry(temporal_env) -> None:
     flaky_state: dict[str, bool] = {"failed": False}
 
     @activity.defn(name="translate_chapter_activity")
-    async def flaky_translate(work_id: str, chapter_index: int) -> ChapterResult:
+    async def flaky_translate(work_id: str, chapter_index: int, force: bool = False) -> ChapterResult:
+        del force
         deps = get_deps()
         async with session_scope(deps.sessions) as session:
             gateway = await deps.gateway_factory(f"translate-{work_id}")
@@ -427,3 +428,218 @@ async def test_budget_stop_signal(db_setup) -> None:
         assert await _final_count(session_factory, "w1") == 2
     finally:
         await env.shutdown()
+
+
+async def _wait_until_paused(handle: WorkflowHandle) -> None:
+    for _ in range(200):
+        try:
+            state = cast(dict[str, object], await handle.query("state"))
+            if state.get("paused"):
+                return
+        except Exception:
+            pass
+        await asyncio.sleep(0.05)
+    raise TimeoutError("pause non prise en compte par le workflow")
+
+
+async def test_pause_between_batches_stops_new_arcs(db_setup) -> None:
+    """BF-01 : pause entre deux lots (`gate=False`) — aucun nouveau lot ne démarre.
+
+    Le signal est envoyé **pendant** le lot 1 ; à la frontière de lot, la pause
+    bloque tout : aucune activité supplémentaire n'est lancée avant `resume`
+    (assertion sur les activités réellement exécutées, pas seulement les signaux
+    émis — l'ancien comportement continuait à traduire et facturer).
+    """
+    tmp_path, session_factory = db_setup
+    counter: dict[str, int] = {"n": 0}
+    _init_deps(session_factory, tmp_path, counter)
+    env = await WorkflowEnvironment.start_local()
+    try:
+        starts: list[int] = []
+        first_started = asyncio.Event()
+        release_first = asyncio.Event()
+
+        @activity.defn(name="translate_chapter_activity")
+        async def counting_translate(
+            work_id: str, chapter_index: int, force: bool = False
+        ) -> ChapterResult:
+            del force
+            starts.append(chapter_index)
+            if chapter_index == 1:
+                first_started.set()
+                await release_first.wait()
+            deps = get_deps()
+            async with session_scope(deps.sessions) as session:
+                gateway = await deps.gateway_factory(f"translate-{work_id}")
+                return await translate_chapter(
+                    session, work_id, chapter_index,
+                    gateway=gateway, settings=deps.settings, models=gateway.models,
+                    session_factory=deps.sessions,
+                )
+
+        worker = _make_worker(
+            env.client,
+            [counting_translate, budget_status_activity, summarize_activity,
+             seam_activity, arc_audit_activity, invalidate_activity],
+        )
+        async with worker:
+            arcs = [
+                ArcInfo(arc_id="w1.a00", arc_index=0, chapter_indices=[1]),
+                ArcInfo(arc_id="w1.a01", arc_index=1, chapter_indices=[2]),
+                ArcInfo(arc_id="w1.a02", arc_index=2, chapter_indices=[3]),
+            ]
+            handle = await env.client.start_workflow(
+                BookWorkflow.run,
+                args=["w1", arcs, 1, False, 0],
+                id="book-w1",
+                task_queue=TASK_QUEUE,
+            )
+            await asyncio.wait_for(first_started.wait(), timeout=30)
+            await handle.signal("pause")
+            await _wait_until_paused(handle)
+            release_first.set()
+
+            # Frontière de lot : la pause bloque — aucun chapitre suivant ne démarre.
+            await asyncio.sleep(1.0)
+            assert starts == [1], "aucun nouveau lot d'arcs pendant la pause"
+            assert await _final_count(session_factory, "w1") == 2
+
+            await handle.signal("resume")
+            result = cast(BookSummary, await asyncio.wait_for(handle.result(), timeout=90))
+        assert result.total_segments == 6
+        assert starts == [1, 2, 3]
+        assert counter["n"] == 15  # 3 chapitres × 5 appels — rien de perdu, rien de doublé
+    finally:
+        await env.shutdown()
+
+
+async def test_pause_between_seams_blocks_the_next_activity(temporal_env) -> None:
+    """BF-01 : une pause pendant une couture bloque la couture suivante.
+
+    Les trois premiers arcs ont `arc_index > 0` et tiennent dans le premier lot :
+    trois coutures sont donc enchaînées sans frontière de lot entre elles.
+    """
+    client, _counter, _tmp_path, _session_factory = temporal_env
+    first_started, release_first = asyncio.Event(), asyncio.Event()
+    starts: list[int] = []
+
+    @activity.defn(name="seam_activity")
+    async def blocking_seam(work_id: str, chapter_indices: list[int]) -> list[ChapterResult]:
+        del work_id
+        starts.append(chapter_indices[0])
+        if len(starts) == 1:
+            first_started.set()
+            await asyncio.wait_for(release_first.wait(), timeout=30)
+        return []
+
+    worker = _make_worker(
+        client,
+        [
+            translate_chapter_activity,
+            budget_status_activity,
+            summarize_activity,
+            blocking_seam,
+            arc_audit_activity,
+            invalidate_activity,
+        ],
+    )
+    async with worker:
+        arcs = [
+            ArcInfo(arc_id=f"w1.a{i:02d}", arc_index=i, chapter_indices=[i])
+            for i in (1, 2, 3, 4)
+        ]
+        handle = await client.start_workflow(
+            BookWorkflow.run,
+            args=["w1", arcs, 3, False, 1],
+            id="book-w1",
+            task_queue=TASK_QUEUE,
+        )
+        await asyncio.wait_for(first_started.wait(), timeout=30)
+        await handle.signal("pause")
+        release_first.set()
+
+        # La première couture se termine, puis le workflow atteint la frontière
+        # de pause avant la seconde — jamais deux coutures pendant une pause.
+        await _wait_for_gate(handle)
+        assert starts == [1]
+
+        await handle.signal("resume")
+        await asyncio.wait_for(handle.result(), timeout=90)
+    assert starts == [1, 2, 3]
+
+
+async def test_only_chapters_scope_limits_activities(temporal_env) -> None:
+    """BF-02 : `only_chapters` limité aux activités **réellement** lancées.
+
+    Le périmètre demandé est porté jusqu'aux arcs du workflow (filtrage par
+    `build_arcs`) : un run limité au chapitre 2 ne traduit que le chapitre 2.
+    """
+    client, counter, tmp_path, session_factory = temporal_env
+    starts: list[int] = []
+
+    @activity.defn(name="translate_chapter_activity")
+    async def counting_translate(
+        work_id: str, chapter_index: int, force: bool = False
+    ) -> ChapterResult:
+        starts.append(chapter_index)
+        result = await translate_chapter_activity(work_id, chapter_index, force)
+        return result
+
+    worker = _make_worker(
+        client, [counting_translate, budget_status_activity, summarize_activity,
+                 seam_activity, arc_audit_activity, invalidate_activity]
+    )
+    async with worker:
+        # Ce que `build_arcs(work, {"only_chapters": [2]})` produit : l'arc 0
+        # restreint au chapitre 2, l'arc 1 sans chapitre restant (retiré).
+        arcs = [ArcInfo(arc_id="w1.a00", arc_index=0, chapter_indices=[2])]
+        handle = await client.start_workflow(
+            BookWorkflow.run,
+            args=["w1", arcs, 1, False, 0],
+            id="book-w1",
+            task_queue=TASK_QUEUE,
+        )
+        result = cast(BookSummary, await handle.result())
+    assert starts == [2]
+    assert result.total_segments == 2
+    assert await _final_count(session_factory, "w1") == 2
+    assert counter["n"] == 5  # un seul chapitre traduit
+
+
+async def test_force_retranslates_finalized_chapters(db_setup) -> None:
+    """BF-02 : `force` re-traduit les chapitres finalisés (même sémantique que le local).
+
+    Sans `force`, un chapitre finalisé est sauté (idempotence, aucun appel LLM) ;
+    avec `force`, de nouvelles tentatives sont publiées — QA et routage compris.
+    """
+    tmp_path, session_factory = db_setup
+    counter: dict[str, int] = {"n": 0}
+    _init_deps(session_factory, tmp_path, counter)
+
+    first = await translate_chapter_activity("w1", 1)
+    assert not first.skipped
+    n1 = counter["n"]
+    assert n1 == 5
+
+    again = await translate_chapter_activity("w1", 1)
+    assert again.skipped
+    assert counter["n"] == n1, "sans force : aucun appel LLM pour un chapitre finalisé"
+
+    forced = await translate_chapter_activity("w1", 1, True)
+    assert not forced.skipped
+    assert counter["n"] > n1, "force : re-traduction réelle, appels LLM journalisés"
+
+    async with session_factory() as session:
+        rows = (
+            (
+                await session.execute(
+                    select(Translation)
+                    .join(Segment, Translation.segment_id == Segment.id)
+                    .join(Chapter, Segment.chapter_id == Chapter.id)
+                    .where(Chapter.work_id == "w1", Chapter.index == 1)
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert max(r.attempt for r in rows) == 2, "force : nouvelles tentatives publiées"

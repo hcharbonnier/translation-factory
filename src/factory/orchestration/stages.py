@@ -49,6 +49,24 @@ async def _report(ctx: StageContext, phase: str, current: int, total: int, messa
     await ctx.progress(payload)
 
 
+def _checkpointed_progress(ctx: StageContext) -> ProgressFn:
+    """Progression bornée de points de pause/arrêt coopératifs (BF-07).
+
+    Chaque palier de progression est la frontière d'une unité de travail : le
+    checkpoint est consulté **avant** de poursuivre — une pause demandée
+    suspend l'étape à la frontière prévue (jamais en plein milieu d'une unité),
+    un arrêt demandé est pris en compte au même point. Pour les étapes qui
+    n'appellent pas `ctx.checkpoint` directement : ingestion, audit, export,
+    bench.
+    """
+
+    async def _progress(event: dict[str, Any]) -> None:
+        await ctx.checkpoint()
+        await ctx.progress(event)
+
+    return _progress
+
+
 @dataclass
 class StageContext:
     work_id: str
@@ -109,6 +127,41 @@ def _filter_chapters(work: Any, wanted: set[int]) -> Any:
     )
 
 
+def _chapter_selection(work: Any, raw: Any) -> Any:
+    """Échantillonnage `chapters` (pilote) : N premiers chapitres ou index explicites.
+
+    Deux formes acceptées, jamais silencieusement ignorées : un entier (`20` =
+    les 20 premiers chapitres, `--chapters` de la CLI) ou une liste d'index
+    (`[1, 2, 5]`, champ « chapitres » de la webui).
+    """
+    if not raw:
+        return work
+    if isinstance(raw, (list, tuple, set)):
+        return _filter_chapters(work, {int(i) for i in raw})
+    return _sampled_work(work, int(raw))
+
+
+def _required_prepass_coverage(
+    chapter_indexes: set[int], translate_options: dict[str, Any]
+) -> set[int]:
+    """Chapitres dont la pré-passe doit avoir couvert le texte (BF-03).
+
+    La bible sert la traduction du run : sa couverture doit suffire au périmètre
+    demandé (`only_chapters` / `chapters` de la traduction, sinon l'œuvre
+    entière). Une pré-passe échantillonnée qui ne couvre pas ce périmètre n'est
+    jamais « déjà faite ».
+    """
+    only = translate_options.get("only_chapters")
+    if only:
+        return {int(i) for i in only} & chapter_indexes
+    sample = translate_options.get("chapters")
+    if sample:
+        if isinstance(sample, (list, tuple, set)):
+            return {int(i) for i in sample} & chapter_indexes
+        return set(sorted(chapter_indexes)[: int(sample)])
+    return set(chapter_indexes)
+
+
 async def run_ingest_stage(ctx: StageContext) -> dict[str, Any]:
     """Ingestion d'un fichier source (params : `path`, `work_id`, `source_lang`,
     `target_lang`, `chapter_regex`, `relation`, `related_work_id`).
@@ -157,7 +210,7 @@ async def run_ingest_stage(ctx: StageContext) -> dict[str, Any]:
             source_lang,
             target_lang,
             ctx.params.get("chapter_regex") or None,
-            progress=ctx.progress,
+            progress=_checkpointed_progress(ctx),
             relation=relation,
             related_work_id=(ctx.params.get("related_work_id") or None),
         )
@@ -189,7 +242,7 @@ async def run_prepass_stage(ctx: StageContext) -> dict[str, Any]:
         work = await persist.load_work(session, ctx.work_id)
         if work is None:
             raise ValueError(f"œuvre introuvable : {ctx.work_id}")
-        work = _sampled_work(work, int(ctx.params.get("chapters", 0) or 0))
+        work = _chapter_selection(work, ctx.params.get("chapters"))
         gateway = await ctx.gateway_factory(f"prepass-{ctx.work_id}")
         models = gateway.models
         result = await prepass_pipeline.run_prepass(
@@ -218,7 +271,7 @@ async def run_prepass_stage(ctx: StageContext) -> dict[str, Any]:
 
 
 async def run_translate_stage(ctx: StageContext) -> dict[str, Any]:
-    """Traduction (params : `only_chapters`, `force` = nouvelles tentatives).
+    """Traduction (params : `only_chapters`, `segment_ids`, `force`).
 
     Sans `force` : l'idempotence saute les chapitres finalisés — seuls les
     segments `stale` ou manquants sont traités. Avec `force` : re-traduction
@@ -232,7 +285,7 @@ async def run_translate_stage(ctx: StageContext) -> dict[str, Any]:
         work = await persist.load_work(session, ctx.work_id)
         if work is None:
             raise ValueError(f"œuvre introuvable : {ctx.work_id}")
-        work = _sampled_work(work, int(ctx.params.get("chapters", 0) or 0))
+        work = _chapter_selection(work, ctx.params.get("chapters"))
         only = ctx.params.get("only_chapters")
         if only:
             wanted = {int(i) for i in only}
@@ -240,7 +293,12 @@ async def run_translate_stage(ctx: StageContext) -> dict[str, Any]:
         gateway = await ctx.gateway_factory(f"translate-{ctx.work_id}")
         models = gateway.models
         if bool(ctx.params.get("force")):
-            segment_ids = [s.id for c in work.chapters for s in c.segments]
+            requested_segments = ctx.params.get("segment_ids")
+            segment_ids = (
+                [str(segment_id) for segment_id in requested_segments]
+                if requested_segments is not None
+                else [s.id for c in work.chapters for s in c.segments]
+            )
             summary = await translation_pipeline.retranslate_segments(
                 session,
                 ctx.session_factory,
@@ -257,8 +315,8 @@ async def run_translate_stage(ctx: StageContext) -> dict[str, Any]:
                 "work_id": ctx.work_id,
                 "chapters": len(work.chapters),
                 "total_segments": summary["segments"],
-                "total_accepted": summary["segments"],
-                "total_flagged": 0,
+                "total_accepted": summary.get("accepted", 0),
+                "total_flagged": summary.get("flagged", 0),
                 "total_repairs": 0,
                 "second_chance_used": 0,
                 "second_chance_attempts": 0,
@@ -420,14 +478,20 @@ async def _last_inputs_stamp(session: AsyncSession, work_id: str, stage: str) ->
 
 
 async def _prepass_frozen_after(
-    session: AsyncSession, work_id: str, ingested_at: datetime | None
+    session: AsyncSession, work_id: str, ingested_at: datetime | None, required_chapters: set[int]
 ) -> bool:
-    """La pré-passe est-elle déjà gelée pour l'IR courante (manifeste `prepass-<œuvre>`) ?
+    """La pré-passe est-elle déjà gelée avec une couverture suffisante (BF-03) ?
 
     Le gel (`_freeze`) ne se produit qu'en fin de pré-passe réussie : une
     pré-passe interrompue n'a pas de manifeste et sera reprise, pas refaite.
     Un manifeste antérieur au remplacement d'IR (`works.ingested_at`) ne couvre
     plus le texte courant : la pré-passe redevient à faire.
+
+    La couverture du manifeste (`runs.coverage`, index de chapitres
+    échantillonnés) doit inclure `required_chapters` (le périmètre traduit par
+    le run demandé) : une pré-passe pilote sur un sous-ensemble n'est jamais
+    « déjà faite » pour un run qui traduit davantage — et un manifeste sans
+    couverture (antérieur au champ) non plus, son étendue est inconnue.
     """
     from sqlalchemy import or_, select
 
@@ -452,7 +516,11 @@ async def _prepass_frozen_after(
     for run in rows:
         finished = _naive_utc(run.finished_at)
         if finished is not None and (threshold is None or finished >= threshold):
-            return True
+            if run.coverage is None:
+                continue
+            covered = {int(i) for i in run.coverage}
+            if required_chapters <= covered:
+                return True
     return False
 
 
@@ -553,7 +621,7 @@ async def run_audit_stage(ctx: StageContext) -> dict[str, Any]:
         # de validité au pipeline complet (voir `_last_inputs_stamp`).
         inputs = await _work_inputs_stamp(session, ctx.work_id)
         result = await arc_audit.audit_work(
-            session, ctx.work_id, bible, alias_index, progress=ctx.progress
+            session, ctx.work_id, bible, alias_index, progress=_checkpointed_progress(ctx)
         )
         await session.commit()
         await _report(ctx, "audit", 1, 1, f"{len(result.findings)} signalement(s)")
@@ -595,7 +663,7 @@ async def run_export_stage(ctx: StageContext) -> dict[str, Any]:
             session, ctx.work_id, params_key=_export_params_key(ctx.params)
         )
         result = await epub_mod.build_epub(
-            session, ctx.work_id, output_dir, glossary=glossary, progress=ctx.progress
+            session, ctx.work_id, output_dir, glossary=glossary, progress=_checkpointed_progress(ctx)
         )
         await session.commit()
     await _report(ctx, "export", 1, 1, f"{result.chapter_count} chapitre(s)")
@@ -638,7 +706,7 @@ async def run_bench_stage(ctx: StageContext) -> dict[str, Any]:
             sample_size=sample_size,
             is_witness=bool(ctx.params.get("is_witness", False)),
             probe_size=probe_size,
-            progress=ctx.progress,
+            progress=_checkpointed_progress(ctx),
         )
         await session.commit()
     await _report(ctx, "banc", 1, 1, "extrapolation calculée")
@@ -702,24 +770,30 @@ async def run_pipeline_stage(ctx: StageContext) -> dict[str, Any]:
     if force_all:
         translate_options.setdefault("force", True)
 
-    from sqlalchemy import func, select
+    from sqlalchemy import select
 
     from factory.db.orm import Chapter
     from factory.db.orm import Work as WorkRow
 
     async with ctx.session_factory() as session:
-        chapter_count = int(
-            (
+        chapter_indexes = {
+            int(i)
+            for i in (
                 await session.execute(
-                    select(func.count(Chapter.id)).where(Chapter.work_id == ctx.work_id)
+                    select(Chapter.index).where(Chapter.work_id == ctx.work_id)
                 )
-            ).scalar_one()
-        )
+            ).scalars()
+        }
         ingested_at = (
             await session.execute(
                 select(WorkRow.ingested_at).where(WorkRow.id == ctx.work_id)
             )
         ).scalar_one_or_none()
+    chapter_count = len(chapter_indexes)
+    # Couverture exigée de la pré-passe (BF-03) : le périmètre que ce run
+    # traduit réellement — une bible échantillonnée qui ne le couvre pas n'est
+    # jamais « déjà faite ».
+    required_prepass = _required_prepass_coverage(chapter_indexes, translate_options)
     planned = [
         stage for stage in PIPELINE_STAGES if stage != "ingest" or chapter_count == 0
     ]
@@ -733,7 +807,9 @@ async def run_pipeline_stage(ctx: StageContext) -> dict[str, Any]:
             return None
         if stage == "prepass":
             async with ctx.session_factory() as session:
-                frozen = await _prepass_frozen_after(session, ctx.work_id, ingested_at)
+                frozen = await _prepass_frozen_after(
+                    session, ctx.work_id, ingested_at, required_prepass
+                )
             return "déjà fait et valide" if frozen else None
         if stage == "translate":
             if translate_options.get("force") or translate_options.get("only_chapters"):

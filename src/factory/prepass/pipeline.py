@@ -353,7 +353,7 @@ async def _freeze(
     Retourne `(bible_version, id de l'entrée du journal)`.
     """
     bible_version = await _bible_version(session, work.id)
-    fields = _manifest_fields(models, settings, bible_version)
+    fields = _manifest_fields(models, settings, bible_version, work)
     prefix = f"{run_id}#"
     rows = (
         (await session.execute(select(Run).where(or_(Run.id == run_id, Run.id.like(f"{prefix}%")))))
@@ -408,7 +408,7 @@ async def _bible_version(session: AsyncSession, work_id: str) -> int:
 
 
 def _manifest_fields(
-    models: ModelsConfig, settings: Settings, bible_version: int
+    models: ModelsConfig, settings: Settings, bible_version: int, work: Work
 ) -> dict[str, object]:
     # Manifeste enrichi (§3.2) : `backend_id` (id stable, D-M8) et réglages de
     # requête complets ; **sans** `fallback` (annexe 1a — le modèle de repli est
@@ -439,6 +439,12 @@ def _manifest_fields(
         "config_version": models.version,
         "git_commit": _git_commit(),
         "status": "frozen",
+        # Couverture réelle du gel (BF-03) : index des chapitres échantillonnés
+        # par cette pré-passe. Un manifeste **sans** couverture (antérieur à ce
+        # champ) n'est jamais pris pour une pré-passe complète — son étendue est
+        # inconnue. Le critère « déjà fait » compare cette couverture au run
+        # demandé (`_prepass_frozen_after`).
+        "coverage": sorted(c.index for c in work.chapters),
     }
 
 
@@ -475,4 +481,5 @@ def _same_manifest(row: Run, fields: dict[str, object]) -> bool:
         and row.config_version == fields["config_version"]
         and row.git_commit == fields["git_commit"]
         and row.status == fields["status"]
+        and row.coverage == fields["coverage"]
     )

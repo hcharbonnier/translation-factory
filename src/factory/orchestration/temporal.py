@@ -26,6 +26,58 @@ class TemporalBridge(Protocol):
     async def result(self, workflow_id: str) -> dict[str, Any]: ...
 
 
+def _chapter_scope(params: dict[str, Any], work: Any) -> set[int] | None:
+    """Périmètre de chapitres demandé (BF-02) — `None` = toute l'œuvre.
+
+    Deux formes, comme le mode local : `only_chapters` (index explicites) ou
+    `chapters` (N premiers chapitres, ou liste d'index). Aucun paramètre accepté
+    par l'interface n'est ignoré silencieusement.
+    """
+    only = params.get("only_chapters")
+    if only:
+        return {int(i) for i in only}
+    sample = params.get("chapters")
+    if sample:
+        if isinstance(sample, (list, tuple, set)):
+            return {int(i) for i in sample}
+        ordered = sorted(c.index for c in work.chapters)
+        return set(ordered[: int(sample)])
+    return None
+
+
+def build_arcs(work: Any, params: dict[str, Any]) -> list[Any]:
+    """Arcs du workflow, filtrés par le périmètre demandé (BF-02).
+
+    `only_chapters` / `chapters` restreignent les chapitres de chaque arc (mêmes
+    options que le mode local) ; les arcs sans chapitre restant sont retirés. Un
+    périmètre sans aucune correspondance est refusé explicitement — jamais un run
+    sur toute l'œuvre par oubli de filtre.
+    """
+    from factory.temporal.book_workflow import ArcInfo
+
+    scope = _chapter_scope(params, work)
+    arcs = [
+        ArcInfo(
+            arc_id=f"{work.id}.a{arc.index:02d}",
+            arc_index=arc.index,
+            chapter_indices=[
+                c.index
+                for c in work.chapters
+                if arc.chapter_start <= c.index <= arc.chapter_end
+                and (scope is None or c.index in scope)
+            ],
+        )
+        for arc in work.arcs
+    ]
+    arcs = [arc for arc in arcs if arc.chapter_indices]
+    if not arcs:
+        raise ValueError(
+            f"aucun chapitre demandé dans {work.id} : rien à traduire "
+            "(filtre `only_chapters`/`chapters` sans correspondance)"
+        )
+    return arcs
+
+
 class RealTemporalBridge:
     """Pont réel : `Client.connect` à la première utilisation (lazy)."""
 
@@ -54,28 +106,28 @@ class RealTemporalBridge:
 
     async def start(self, workflow_id: str, work_id: str, params: dict[str, Any]) -> None:
         from factory.temporal.app import TASK_QUEUE
-        from factory.temporal.book_workflow import ArcInfo, BookWorkflow
+        from factory.temporal.book_workflow import BookWorkflow
 
         client = await self._get_client()
         async with self._session_factory() as session:
             work = await persist.load_work(session, work_id)
         if work is None:
             raise ValueError(f"œuvre introuvable : {work_id}")
-        arcs = [
-            ArcInfo(
-                arc_id=f"{work_id}.a{arc.index:02d}",
-                arc_index=arc.index,
-                chapter_indices=[
-                    c.index
-                    for c in work.chapters
-                    if arc.chapter_start <= c.index <= arc.chapter_end
-                ],
-            )
-            for arc in work.arcs
-        ]
+        # Périmètre de chapitres (BF-02) : mêmes options que le mode local —
+        # `only_chapters` (index explicites) ou `chapters` (échantillon) — jamais
+        # silencieusement ignorées par le mode durable.
+        arcs = build_arcs(work, params)
         await client.start_workflow(
             BookWorkflow.run,
-            args=[work_id, arcs, self._arc_concurrency, bool(params.get("gate", False))],
+            args=[
+                work_id,
+                arcs,
+                self._arc_concurrency,
+                bool(params.get("gate", False)),
+                2,
+                False,
+                bool(params.get("force", False)),
+            ],
             id=workflow_id,
             task_queue=TASK_QUEUE,
         )

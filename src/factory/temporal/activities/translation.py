@@ -18,6 +18,7 @@ from sqlalchemy.sql import ColumnElement
 from temporalio import activity
 from temporalio.common import RetryPolicy
 
+from factory.db import persist
 from factory.db.engine import session_scope
 from factory.db.orm import Chapter, LlmCall, Segment, Translation
 from factory.llm.budget import Budget
@@ -25,7 +26,7 @@ from factory.llm.client import role_usage
 from factory.llm.config_store import effective_models, effective_settings
 from factory.llm.roles import SECOND_CHANCE_ROLE
 from factory.temporal.deps import get_deps
-from factory.translation.pipeline import ChapterResult, translate_chapter
+from factory.translation.pipeline import ChapterResult, retranslate_segments, translate_chapter
 
 # Bornes par activité (M3) : timeout de fermeture + retry avec backoff.
 # 20 min : un chapitre enchaîne plusieurs appels LLM successifs (scène,
@@ -45,14 +46,45 @@ FINAL_STATUSES = ("accepted", "flagged")
 
 
 @activity.defn
-async def translate_chapter_activity(work_id: str, chapter_index: int) -> ChapterResult:
-    """Traduit un chapitre (idempotent) : contexte → scène → traduction → QA → réparation."""
+async def translate_chapter_activity(
+    work_id: str, chapter_index: int, force: bool = False
+) -> ChapterResult:
+    """Traduit un chapitre (idempotent) : contexte → scène → traduction → QA → réparation.
+
+    `force` (re-traduction forcée, BF-02) : mêmes segments, nouvelles tentatives
+    via `retranslate_segments` — exactement la sémantique du mode local, QA et
+    routage compris. Sans `force`, l'idempotence saute un chapitre finalisé avec
+    le même `context_hash`.
+    """
     deps = get_deps()
     async with session_scope(deps.sessions) as session:
         # Réglages effectifs (D-M23) : `app_settings` prime sur `.env` — jamais
         # les réglages de démarrage, périmés dès qu'un admin les modifie.
         settings = await effective_settings(session, deps.settings)
         gateway = await deps.gateway_factory(f"translate-{work_id}")
+        if force:
+            work = await persist.load_work(session, work_id)
+            if work is None:
+                raise ValueError(f"œuvre introuvable : {work_id}")
+            chapter = next((c for c in work.chapters if c.index == chapter_index), None)
+            if chapter is None:
+                raise ValueError(f"chapitre {chapter_index} introuvable dans {work_id}")
+            summary = await retranslate_segments(
+                session,
+                deps.sessions,
+                work,
+                gateway,
+                settings,
+                gateway.models,
+                [s.id for s in chapter.segments],
+            )
+            return ChapterResult(
+                chapter_index=chapter_index,
+                segment_count=summary["segments"],
+                accepted=summary.get("accepted", 0),
+                flagged=summary.get("flagged", 0),
+                repair_attempts=summary["segments"],
+            )
         return await translate_chapter(
             session, work_id, chapter_index,
             gateway=gateway, settings=settings, models=gateway.models,

@@ -166,8 +166,14 @@ async def find_stale_chapters(
 
     stale: list[int] = []
     for chapter_index in rows:
-        stored_hash = (
-            (
+        # Tous les hash **courants** du chapitre (BF-11) : une re-traduction
+        # ciblée peut publier un segment sous un hash nouveau tout en laissant
+        # ses frères à l'ancien — un seul hash (celui de la ligne la plus récente)
+        # masquerait les segments obsolètes. Le chapitre n'est à jour que si
+        # **chaque** ligne finale porte le hash recomputé.
+        stored_hashes = {
+            str(h)
+            for h in (
                 await session.execute(
                     select(Translation.context_hash)
                     .join(Segment, Translation.segment_id == Segment.id)
@@ -177,19 +183,16 @@ async def find_stale_chapters(
                         Chapter.index == chapter_index,
                         Translation.status.in_(FINAL_STATUSES),
                     )
-                    .order_by(Translation.attempt.desc())
-                    .limit(1)
                 )
-            )
-            .scalars()
-            .first()
-        )
-        if stored_hash is None:
+            ).scalars()
+            if h
+        }
+        if not stored_hashes:
             continue
         new_hash = await _recompute_hash(
             session, work, bible, alias_index, chapter_index, translator_cfg, prompt_version
         )
-        if new_hash is not None and new_hash != stored_hash:
+        if new_hash is not None and any(h != new_hash for h in stored_hashes):
             stale.append(chapter_index)
 
     return stale

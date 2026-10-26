@@ -63,7 +63,10 @@ export function nextStepFor(work: Work): NextStep | null {
       tone: "warning",
     };
   }
-  if (ingested > 0 && translated === 0) {
+  // Tant que des chapitres restent `ingested`, la traduction reste la prochaine
+  // étape — y compris après un run partiel (interrupté ou échoué) : proposer
+  // l'export d'une œuvre incomplète serait trompeur (BF-13).
+  if (ingested > 0) {
     return {
       key: "dashboard.next.translate_step",
       topic: "stage.translate",

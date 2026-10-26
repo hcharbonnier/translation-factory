@@ -176,11 +176,22 @@ async def _work_state(session: AsyncSession, work: WorkRow) -> dict[str, Any]:
         )
         .all()
     )
-    # Coût par œuvre : les runs des étapes sont nommés `prepass-{id}` / `translate-{id}`.
+    # Coût par œuvre (BF-15) : périmètre unique des runs de production —
+    # pré-passe, traduction, coutures Temporal, re-traductions et relecture
+    # (`prepass-`/`translate-`/`seam-`/`retranslate-`/`review-`). Un appel
+    # appartient à un seul run : sommer ce périmètre ne double jamais rien.
     cost = (
         await session.execute(
             select(func.coalesce(func.sum(LlmCall.cost_usd), 0.0)).where(
-                LlmCall.run_id.in_([f"prepass-{work.id}", f"translate-{work.id}"])
+                LlmCall.run_id.in_(
+                    [
+                        f"prepass-{work.id}",
+                        f"translate-{work.id}",
+                        f"seam-{work.id}",
+                        f"retranslate-{work.id}",
+                        f"review-{work.id}",
+                    ]
+                )
             )
         )
     ).scalar_one()
@@ -314,7 +325,7 @@ async def get_work(
         chapter_status=state["chapter_status"],
         cost_usd=state["cost_usd"],
         bible_version=state["bible_version"],
-        active_jobs=sum(1 for j in jobs if j.status in ("pending", "running", "paused")),
+        active_jobs=sum(1 for j in jobs if j.status in ACTIVE_STATUSES),
         archived_at=work.archived_at,
         relations=await _relations_out(session, work.id),
         translations=state["translations"],
@@ -724,7 +735,7 @@ async def archive_work(
         await session.execute(
             select(func.count(JobRow.id)).where(
                 JobRow.work_id == work_id,
-                JobRow.status.in_(("pending", "running", "paused")),
+                JobRow.status.in_(ACTIVE_STATUSES),
             )
         )
     ).scalar_one()
@@ -792,7 +803,7 @@ async def purge_work(
         await session.execute(
             select(func.count(JobRow.id)).where(
                 JobRow.work_id == work_id,
-                JobRow.status.in_(("pending", "running", "paused")),
+                JobRow.status.in_(ACTIVE_STATUSES),
             )
         )
     ).scalar_one()

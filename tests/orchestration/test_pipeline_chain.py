@@ -14,6 +14,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from factory.db.orm import Chapter, Job, Run, Segment, Translation
@@ -75,15 +76,34 @@ async def seed_translated_chapter(
 
 
 async def seed_frozen_prepass(
-    session_factory: Any, work_id: str, *, finished_at: datetime | None = None
+    session_factory: Any,
+    work_id: str,
+    *,
+    finished_at: datetime | None = None,
+    coverage: list[int] | None = None,
 ) -> None:
-    """Manifeste de gel de pré-passe (`_freeze`, fin de pré-passe réussie)."""
+    """Manifeste de gel de pré-passe (`_freeze`, fin de pré-passe réussie).
+
+    Couverture (BF-03) : par défaut **tous** les chapitres de l'œuvre
+    (pré-passe complète) ; `coverage` explicite pour une pré-passe
+    échantillonnée (pilote), qui n'est jamais « déjà faite » pour un run plus
+    large.
+    """
     async with session_factory() as session:
+        if coverage is None:
+            coverage = sorted(
+                (
+                    await session.execute(
+                        select(Chapter.index).where(Chapter.work_id == work_id)
+                    )
+                ).scalars()
+            )
         session.add(
             Run(
                 id=f"prepass-{work_id}#1",
                 status="frozen",
                 finished_at=finished_at or datetime.now(UTC),
+                coverage=coverage,
             )
         )
         await session.commit()
@@ -432,3 +452,46 @@ async def test_pipeline_retranslates_stale_chapters(engine) -> None:
     assert [name for name, _ in calls] == ["translate", "audit", "export"]
     assert done.result is not None
     assert "prepass" in done.result["skipped"]
+
+
+async def test_pipeline_rejects_partial_prepass_coverage(engine) -> None:
+    """BF-03 : une pré-passe échantillonnée (pilote) n'est jamais « déjà faite ».
+
+    Scénario du rapport : pré-passe pilote sur un sous-ensemble, puis pipeline
+    complet — la couverture manquante doit être extraite et la bible complète
+    gelée **avant** la traduction, jamais une traduction avec une bible partielle.
+    """
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    await seed_work(session_factory, "w-partial", chapters=3)
+    await seed_frozen_prepass(session_factory, "w-partial", coverage=[1])
+    calls: list[tuple[str, dict[str, Any]]] = []
+    manager = make_manager(
+        session_factory, named(("prepass", "translate", "audit", "export"), calls)
+    )
+
+    job = await manager.start("w-partial", "pipeline", params={})
+    await asyncio.wait_for(manager.wait(job.id), timeout=15)
+    done = await manager.get(job.id)
+
+    assert done.status == "done"
+    assert [name for name, _ in calls] == ["prepass", "translate", "audit", "export"]
+
+
+async def test_pipeline_accepts_coverage_matching_restricted_run(engine) -> None:
+    """BF-03 : la couverture existante suffit pour le **run demandé** : la pré-passe est sautée."""
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    await seed_work(session_factory, "w-restrict", chapters=3)
+    await seed_frozen_prepass(session_factory, "w-restrict", coverage=[1])
+    calls: list[tuple[str, dict[str, Any]]] = []
+    manager = make_manager(
+        session_factory, named(("prepass", "translate", "audit", "export"), calls)
+    )
+
+    job = await manager.start(
+        "w-restrict", "pipeline", params={"translate": {"only_chapters": [1]}}
+    )
+    await asyncio.wait_for(manager.wait(job.id), timeout=15)
+    done = await manager.get(job.id)
+
+    assert done.status == "done"
+    assert [name for name, _ in calls] == ["translate", "audit", "export"]

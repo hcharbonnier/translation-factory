@@ -18,13 +18,22 @@ from factory.bible.edit import alias_index_of
 from factory.config import Settings
 from factory.context.alias_index import AliasIndex
 from factory.db import persist
-from factory.db.orm import Chapter, Entity, LlmCall, QaResult, Segment, SegmentTerm, Translation
+from factory.db.orm import (
+    Chapter,
+    Entity,
+    LlmCall,
+    QaResult,
+    Segment,
+    SegmentTerm,
+    Translation,
+    Work,
+)
 from factory.llm.artifacts import artifact_id
 from factory.llm.client import LlmGateway
 from factory.llm.config_store import effective_settings
 from factory.llm.roles import ModelsConfig
 from factory.models.bible import Bible
-from factory.orchestration.manager import JobManager
+from factory.orchestration.manager import InvalidJobState, JobError, JobManager
 from factory.translation import pipeline as translation_pipeline
 from factory.web import audit as audit_log
 from factory.web.deps import AuthContext, get_auth, get_session, require_csrf, require_role
@@ -68,6 +77,70 @@ def _manager(request: Request) -> JobManager:
     return manager
 
 
+def _guard_error(exc: JobError) -> HTTPException:
+    if isinstance(exc, InvalidJobState):
+        return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+
+
+async def _ensure_launch_allowed(
+    manager: JobManager, session: AsyncSession, work_id: str, stage: str
+) -> None:
+    """Garde d'exécution des écritures hors job (BF-06) : mêmes règles que `start()`.
+
+    Re-traduction depuis la relecture, export direct : archivage, budget et jobs
+    actifs s'appliquent **quel que soit le bouton** utilisé dans l'UI — aucun
+    contournement des gardes de l'orchestrateur.
+    """
+    try:
+        await manager.ensure_launch_allowed(session, work_id, stage)
+    except JobError as exc:
+        raise _guard_error(exc) from exc
+
+
+async def _lock_review_write(manager: JobManager, session: AsyncSession, work_id: str) -> None:
+    """Sérialise une écriture de relecture avec les jobs et les autres éditions.
+
+    Le même verrou de ligne que `create_job` est acquis avant les gardes et la
+    lecture de la traduction courante. Il reste détenu jusqu'au commit : une
+    édition concurrente ne peut plus valider un `expected_translation_id`
+    périmé entre le contrôle et la supersession (BF-06/BF-12).
+    """
+    await session.execute(
+        update(Work)
+        .where(Work.id == work_id)
+        .values(job_lock_seq=Work.job_lock_seq + 1)
+    )
+    await _ensure_launch_allowed(manager, session, work_id, "translate")
+
+
+async def _run_translation_job(
+    manager: JobManager, work_id: str, params: dict[str, object], triggered_by: str
+) -> JobOut:
+    """Exécute une re-traduction **dans un vrai job** et attend son résultat.
+
+    Le verrou, l'archivage, le budget, les checkpoints et la récupération sont
+    ainsi identiques à ceux du pipeline pendant toute l'opération (BF-06).
+    """
+    try:
+        job = await manager.start(work_id, "translate", params=params, triggered_by=triggered_by)
+    except JobError as exc:
+        raise _guard_error(exc) from exc
+    await manager.wait(job.id)
+    finished = await manager.get(job.id)
+    if finished.status == "failed":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=finished.error or "échec de la re-traduction",
+        )
+    if finished.status != "done":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"re-traduction interrompue (job {finished.status})",
+        )
+    return JobOut.model_validate(finished)
+
+
 def _translation_out(row: Translation) -> TranslationOut:
     return TranslationOut.model_validate(row)
 
@@ -101,13 +174,56 @@ def _baseline_translation(rows: Sequence[Translation]) -> Translation | None:
     return finals[0] if finals else (candidates[0] if candidates else None)
 
 
-async def _qa_outs(session: AsyncSession, translation_id: int) -> list[QaOut]:
-    qa = (
-        (await session.execute(select(QaResult).where(QaResult.translation_id == translation_id)))
+async def _qa_rows_for_translation(session: AsyncSession, row: Translation) -> list[QaResult]:
+    """QA propre ou QA de la **dernière publication** de la fenêtre (BF-10).
+
+    Les brouillons et lignes humaines gardent leurs propres résultats. Pour une
+    ligne machine, l'ancre retenue est celle de la plus haute tentative portant
+    une QA dans le chapitre et le `context_hash` : après une re-traduction
+    ciblée, tous les segments voient le nouveau verdict, pas celui de l'ancienne
+    ancre restée ouverte. Le couple `(attempt, id)` départage les publications.
+    """
+    if row.status == "draft" or (row.model or "").split("|", 1)[0] == "human":
+        return list(
+            (await session.execute(select(QaResult).where(QaResult.translation_id == row.id)))
+            .scalars()
+            .all()
+        )
+    segment = await session.get(Segment, row.segment_id)
+    if segment is None:
+        return []
+    anchor = (
+        (
+            await session.execute(
+                select(Translation)
+                .join(Segment, Segment.id == Translation.segment_id)
+                .where(
+                    Segment.chapter_id == segment.chapter_id,
+                    Translation.context_hash == row.context_hash,
+                    Translation.status.in_(FINAL_STATUSES),
+                    Translation.model != "human",
+                    Translation.model.not_like("human|%"),
+                    Translation.id.in_(select(QaResult.translation_id)),
+                )
+                .order_by(Translation.attempt.desc(), Translation.id.desc())
+                .limit(1)
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if anchor is None:
+        return []
+    return list(
+        (await session.execute(select(QaResult).where(QaResult.translation_id == anchor.id)))
         .scalars()
         .all()
     )
-    return [QaOut.model_validate(q) for q in qa]
+
+
+async def _qa_outs(session: AsyncSession, row: Translation) -> list[QaOut]:
+    """Résultats QA de la ligne courante, partagés par sa publication."""
+    return [QaOut.model_validate(q) for q in await _qa_rows_for_translation(session, row)]
 
 
 async def _original_qa_out(
@@ -123,19 +239,15 @@ async def _original_qa_out(
     baseline = _baseline_translation(rows)
     if baseline is None or baseline.id == current.id:
         return []
-    return await _qa_outs(session, baseline.id)
+    return await _qa_outs(session, baseline)
 
 
-async def _has_judge_qa(session: AsyncSession, translation_id: int) -> bool:
-    """Le brouillon a-t-il été évalué (verdict du juge présent) ?"""
-    count = (
-        await session.execute(
-            select(func.count())
-            .select_from(QaResult)
-            .where(QaResult.translation_id == translation_id, QaResult.kind == "judge")
-        )
-    ).scalar_one()
-    return int(count) > 0
+async def _has_judge_qa(session: AsyncSession, row: Translation) -> bool:
+    """La publication courante a-t-elle un verdict du juge exploitable ?"""
+    return any(
+        qa.kind == "judge" and qa.verdict is not None
+        for qa in await _qa_rows_for_translation(session, row)
+    )
 
 
 @router.get("/works/{work_id}/chapters", response_model=list[ChapterOut])
@@ -193,7 +305,7 @@ async def list_segments(
         qa_rows: list[QaOut] = []
         original_qa: list[QaOut] = []
         if current is not None:
-            qa_rows = await _qa_outs(session, current.id)
+            qa_rows = await _qa_outs(session, current)
             original_qa = await _original_qa_out(session, rows, current)
         result.append(
             SegmentOut(
@@ -566,7 +678,7 @@ async def _evaluate_baseline_if_needed(
                 .all()
             )
             baseline = _baseline_translation([r for r in rows if r.id != exclude_id])
-            if baseline is None or await _has_judge_qa(lookup, baseline.id):
+            if baseline is None or await _has_judge_qa(lookup, baseline):
                 return
             texte, baseline_id = baseline.texte, baseline.id
         async with session_factory() as eval_session:
@@ -708,6 +820,9 @@ async def edit_segment(
             detail="ni `texte` ni `status` fourni",
         )
     _seg, chapter = await _segment_or_404(session, segment_id)
+    # Verrou de travail pris **avant** la lecture de la ligne courante : le
+    # contrôle d'identifiant et la supersession sont dans la même section critique.
+    await _lock_review_write(_manager(request), session, chapter.work_id)
     rows = (
         (
             await session.execute(
@@ -719,6 +834,20 @@ async def edit_segment(
         .scalars()
         .all()
     )
+    # Verrou optimiste (BF-12) : l'identifiant affiché par l'utilisateur doit
+    # être celui de la ligne courante — un conflit est levé **avant** toute
+    # supersession, jamais d'écrasement silencieux d'une version plus récente.
+    displayed = _current_translation(rows)
+    if payload.expected_translation_id is not None and (
+        displayed is None or displayed.id != payload.expected_translation_id
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "traduction obsolète : la ligne courante a changé depuis l'affichage "
+                "(re-traduction ou édition concurrente) — recharger avant d'enregistrer"
+            ),
+        )
     if payload.texte is not None:
         texte = payload.texte
         previous = rows[0] if rows else None
@@ -806,7 +935,7 @@ async def edit_segment(
                 )
             current.status = "superseded"
         elif current.status == "draft":
-            if not await _has_judge_qa(session, current.id):
+            if not await _has_judge_qa(session, current):
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
                     detail="proposition non évaluée : verdict du juge absent",
@@ -864,7 +993,7 @@ async def segment_view(session: AsyncSession, segment_id: str) -> SegmentOut:
     qa_rows: list[QaOut] = []
     original_qa: list[QaOut] = []
     if current is not None:
-        qa_rows = await _qa_outs(session, current.id)
+        qa_rows = await _qa_outs(session, current)
         original_qa = await _original_qa_out(session, rows, current)
     return SegmentOut(
         id=seg.id,
@@ -890,18 +1019,19 @@ async def retranslate_segment(
     auth: EditorUser,
     session: DbSession,
 ) -> SegmentOut:
-    """Re-traduction ciblée d'un segment : nouvelle tentative (LLM, tracée)."""
+    """Re-traduction ciblée d'un segment : nouveau job de traduction borné."""
     seg, chapter = await _segment_or_404(session, segment_id)
     manager = _manager(request)
-    work = await persist.load_work(session, chapter.work_id)
-    if work is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="œuvre introuvable")
-    settings = await effective_settings(session, manager.settings)
-    gateway = await manager.gateway(f"retranslate-{chapter.work_id}")
-    summary = await translation_pipeline.retranslate_segments(
-        session, request.app.state.session_factory, work, gateway, settings, gateway.models, [seg.id]
+    # Libère la transaction de lecture avant l'exécution du job dans ses propres
+    # sessions ; la vue relue ensuite voit exactement les lignes commitées.
+    await session.commit()
+    job = await _run_translation_job(
+        manager,
+        chapter.work_id,
+        {"force": True, "only_chapters": [chapter.index], "segment_ids": [seg.id]},
+        auth.user.username,
     )
-    if summary["missing"]:
+    if (job.result or {}).get("missing"):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="segment hors IR (re-traduction impossible)"
         )
@@ -911,6 +1041,7 @@ async def retranslate_segment(
         user_id=auth.user.id,
         entity_type="segment",
         entity_id=segment_id,
+        detail={"job_id": job.id},
     )
     await session.commit()
     return await segment_view(session, segment_id)
@@ -938,18 +1069,13 @@ async def retranslate_chapter(
     if chapter is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="chapitre introuvable")
 
+    await session.commit()
     if payload.force:
-        settings = await effective_settings(session, manager.settings)
-        gateway = await manager.gateway(f"retranslate-{work_id}")
-        segment_ids = [s.id for s in chapter.segments]
-        await translation_pipeline.retranslate_segments(
-            session,
-            request.app.state.session_factory,
-            work,
-            gateway,
-            settings,
-            gateway.models,
-            segment_ids,
+        forced_job = await _run_translation_job(
+            manager,
+            work_id,
+            {"force": True, "only_chapters": [chapter_index]},
+            auth.user.username,
         )
         audit_log.record(
             session,
@@ -957,16 +1083,19 @@ async def retranslate_chapter(
             user_id=auth.user.id,
             entity_type="chapter",
             entity_id=f"{work_id}.c{chapter_index:04d}",
-            detail={"force": True},
+            detail={"force": True, "job_id": forced_job.id},
         )
         await session.commit()
         return await list_segments(work_id, chapter_index, auth, session)
-    job = await manager.start(
-        work_id,
-        "translate",
-        params={"only_chapters": [chapter_index]},
-        triggered_by=auth.user.username,
-    )
+    try:
+        job = await manager.start(
+            work_id,
+            "translate",
+            params={"only_chapters": [chapter_index]},
+            triggered_by=auth.user.username,
+        )
+    except JobError as exc:
+        raise _guard_error(exc) from exc
     audit_log.record(
         session,
         action="chapter.retranslate",
@@ -1007,8 +1136,10 @@ async def invalidate_work(
     session: DbSession,
 ) -> InvalidateOut:
     """Marque `stale` les traductions dont le `context_hash` a changé (invariant 6)."""
+    manager = _manager(request)
+    await _lock_review_write(manager, session, work_id)
     bible, index, translator_cfg, prompt_version = await bible_inputs(
-        session, work_id, await effective_settings(session, _manager(request).settings)
+        session, work_id, await effective_settings(session, manager.settings)
     )
     stale = await invalidation.invalidate_stale(
         session, work_id, bible, index, translator_cfg, prompt_version
@@ -1054,12 +1185,15 @@ async def export_work(
     session: DbSession,
 ) -> JobOut:
     manager = _manager(request)
-    job = await manager.start(
-        work_id,
-        "export",
-        params={"glossary": payload.glossary, "output_dir": payload.output_dir},
-        triggered_by=auth.user.username,
-    )
+    try:
+        job = await manager.start(
+            work_id,
+            "export",
+            params={"glossary": payload.glossary, "output_dir": payload.output_dir},
+            triggered_by=auth.user.username,
+        )
+    except JobError as exc:
+        raise _guard_error(exc) from exc
     audit_log.record(
         session,
         action="work.export",

@@ -34,6 +34,7 @@
 
     "btn.launch": { "simple": "Start", "tech": "Start", "context": "Button that launches a pipeline stage." },
     "btn.rerun": { "simple": "Redo", "tech": "Relaunch", "context": "Button that runs a stage again." },
+    "btn.rerun_params": { "simple": "Redo (same settings)", "tech": "Relaunch (original settings)", "context": "Button that runs a finished stage again with the settings of its original run (not the ones currently shown on screen)." },
     "btn.pause": { "simple": "Pause", "tech": "Pause", "context": "Button that suspends a running job." },
     "btn.resume": { "simple": "Resume", "tech": "Resume", "context": "Button that restarts a paused job where it stopped." },
     "btn.stop": { "simple": "Stop", "tech": "Stop", "context": "Button that aborts a running job for good." },

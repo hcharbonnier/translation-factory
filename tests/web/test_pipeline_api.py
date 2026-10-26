@@ -11,7 +11,7 @@ import httpx
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from factory.db.orm import Chapter
+from factory.db.orm import Chapter, Job
 from factory.db.orm import Work as WorkRow
 from factory.orchestration.manager import JobManager
 from factory.orchestration.stages import run_pipeline_stage
@@ -20,10 +20,13 @@ from tests.web.conftest import login, make_user
 
 
 class PipelineHarness:
-    def __init__(self, app: Any, manager: JobManager, events: dict[str, asyncio.Event]) -> None:
+    def __init__(
+        self, app: Any, manager: JobManager, events: dict[str, asyncio.Event], session_factory: Any
+    ) -> None:
         self.app = app
         self.manager = manager
         self.events = events
+        self.session_factory = session_factory
 
     def client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(
@@ -67,7 +70,7 @@ async def harness(engine) -> PipelineHarness:
                 Chapter(id="w1.c0001", work_id="w1", index=1, status="ingested", char_count=10)
             )
             await session.commit()
-        yield PipelineHarness(app, manager, events)
+        yield PipelineHarness(app, manager, events, session_factory)
 
 
 async def test_works_endpoints_rights(harness: PipelineHarness) -> None:
@@ -276,7 +279,7 @@ async def test_job_conflicts_endpoint_reports_the_full_lock(
         job_id = created.json()["id"]
         await asyncio.wait_for(harness.events["held"].wait(), timeout=15)
 
-        for stage in ("pipeline", "prepass"):
+        for stage in ("pipeline", "prepass", "export"):
             conflicts = (
                 await client.get(f"/api/works/w1/jobs/conflicts?stage={stage}", headers=headers)
             ).json()
@@ -284,9 +287,10 @@ async def test_job_conflicts_endpoint_reports_the_full_lock(
             assert conflicts[0]["stage"] == "prepass"
             assert conflicts[0]["hard_stoppable"] is True
 
-        # `export` ne partage pas le verrou avec `prepass`.
+        # `audit` (lecture seule) est une paire sûre de la matrice avec `prepass` :
+        # pas de conflit — les autres combinaisons sont bloquées par défaut (BF-05).
         assert (
-            await client.get("/api/works/w1/jobs/conflicts?stage=export", headers=headers)
+            await client.get("/api/works/w1/jobs/conflicts?stage=audit", headers=headers)
         ).json() == []
 
         bad = await client.get("/api/works/w1/jobs/conflicts?stage=inconnue", headers=headers)
@@ -309,7 +313,7 @@ async def test_stop_active_refuses_unconfirmed_conflicts_over_api(
             await client.post(
                 "/api/works/w1/jobs",
                 headers=headers,
-                json={"stage": "prepass", "params": {"units": 1, "hold": True}},
+                json={"stage": "audit", "params": {"units": 1, "hold": True}},
             )
         ).json()
         await asyncio.wait_for(harness.events["held"].wait(), timeout=15)
@@ -457,3 +461,40 @@ async def collect_sse_kinds(
         with contextlib.suppress(asyncio.CancelledError):
             await task
     return kinds
+
+async def test_stopping_job_blocks_archive_and_purge(harness: PipelineHarness) -> None:
+    """BF-09 : `stopping` est un état actif — archive et purge refusées.
+
+    Un job CLI/externe en cours d'arrêt peut encore écrire : la définition des
+    statuts actifs est **unique** (verrous, affichage, archivage, purge) et
+    inclut `stopping` jusqu'à un état terminal.
+    """
+    client = harness.client()
+    async with client:
+        headers = await login(client, "admin", "admin")
+        async with harness.session_factory() as session:
+            job = Job(
+                work_id="w1",
+                stage="audit",
+                status="stopping",
+                params={},
+                triggered_by="cli",
+            )
+            session.add(job)
+            await session.commit()
+
+        detail = (await client.get("/api/works/w1")).json()
+        assert detail["active_jobs"] == 1, "`stopping` compte comme job actif (affichage)"
+
+        refused = await client.delete("/api/works/w1", headers=headers)
+        assert refused.status_code == 409
+        purge = await client.delete("/api/works/w1/purge", headers=headers)
+        assert purge.status_code == 409
+
+        # État terminal : l'archivage redevient possible.
+        async with harness.session_factory() as session:
+            row = await session.get(Job, job.id)
+            row.status = "canceled"
+            await session.commit()
+        archived = await client.delete("/api/works/w1", headers=headers)
+        assert archived.status_code == 200

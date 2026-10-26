@@ -20,10 +20,12 @@ from factory.translation.pipeline import ChapterResult
 @workflow.defn
 class ChapterWorkflow:
     @workflow.run
-    async def run(self, work_id: str, chapter_index: int) -> ChapterResult:
+    async def run(
+        self, work_id: str, chapter_index: int, force: bool = False
+    ) -> ChapterResult:
         return await workflow.execute_activity(
             translate_chapter_activity,
-            args=[work_id, chapter_index],
+            args=[work_id, chapter_index, force],
             start_to_close_timeout=ACTIVITY_TIMEOUT,
             retry_policy=RETRY_POLICY,
         )

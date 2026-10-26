@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -13,8 +16,10 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from factory.config import Settings
 from factory.db import persist
 from factory.db.orm import Alias as AliasRow
+from factory.db.orm import Chapter as ChapterRow
 from factory.db.orm import Entity as EntityRow
-from factory.db.orm import LlmCall, QaResult, SegmentTerm, Translation
+from factory.db.orm import Job, LlmCall, QaResult, SegmentTerm, Translation
+from factory.db.orm import Segment as SegmentRow
 from factory.db.orm import TermDecision as TermDecisionRow
 from factory.models.ir import Arc, Chapter, Segment, SegmentType, Work, source_hash
 from factory.orchestration.manager import JobManager
@@ -75,8 +80,9 @@ class ReviewHarness:
         )
 
 
-@pytest_asyncio.fixture
-async def harness(engine, tmp_path) -> ReviewHarness:
+@contextlib.asynccontextmanager
+async def _build_harness(engine: Any, tmp_path: Any, *, judge_issues: bool = False) -> Any:
+    """Poste de relecture stub ; `judge_issues=True` = le juge remonte un problème majeur."""
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
     def respond(model: str, body: dict[str, Any]) -> str:
@@ -84,6 +90,21 @@ async def harness(engine, tmp_path) -> ReviewHarness:
         tools = body.get("tools") or []
         name = tools[0]["function"]["name"] if tools else ""
         if name == "judge_output":
+            if judge_issues:
+                return json.dumps(
+                    {
+                        "issues": [
+                            {
+                                "segment_id": SEGMENTS[0],
+                                "category": "accuracy",
+                                "severity": "major",
+                                "description": "sens inversé",
+                            }
+                        ],
+                        "confidence": 0.3,
+                        "notes": "",
+                    }
+                )
             return json.dumps({"issues": [], "confidence": 0.9, "notes": ""})
         if name == "analyst_output":
             return json.dumps(
@@ -104,7 +125,7 @@ async def harness(engine, tmp_path) -> ReviewHarness:
             }
         )
 
-    transport = make_transport(respond)
+    transport = make_transport(respond, cost=1.0)
 
     async def gateway_factory(run_id: str) -> Any:
         return build_stub_gateway(None, transport, tmp_path, run_id=run_id)
@@ -165,6 +186,19 @@ async def harness(engine, tmp_path) -> ReviewHarness:
             )
             await session.commit()
         yield ReviewHarness(app, session_factory, manager)
+
+
+@pytest_asyncio.fixture
+async def harness(engine, tmp_path) -> ReviewHarness:
+    async with _build_harness(engine, tmp_path) as built:
+        yield built
+
+
+@pytest_asyncio.fixture
+async def flag_harness(engine, tmp_path) -> ReviewHarness:
+    """Même poste, mais le juge remonte un problème **majeur** (BF-04)."""
+    async with _build_harness(engine, tmp_path, judge_issues=True) as built:
+        yield built
 
 
 async def test_segments_bilingual_with_qa(harness: ReviewHarness) -> None:
@@ -568,6 +602,12 @@ async def test_proposal_lifecycle_guards(harness: ReviewHarness) -> None:
 
 
 async def test_retranslate_segment_targeted(harness: ReviewHarness) -> None:
+    """Re-traduction ciblée : nouvelle tentative **avec** QA et routage (BF-04).
+
+    La publication machine traverse les contrôles déterministes et le juge de la
+    passe normale — jamais un `accepted` automatique. La QA de la fenêtre est
+    rattachée à la ligne publiée (BF-10) et visible en relecture.
+    """
     client = harness.client()
     async with client:
         headers = await login(client, "admin", "admin")
@@ -580,6 +620,9 @@ async def test_retranslate_segment_targeted(harness: ReviewHarness) -> None:
         assert body["translation"]["model"] != "human"
         assert body["translation"]["texte"] == "Lin Daiyu s'éveilla."
         assert len(body["history"]) == 2
+        # QA publiée sur la ligne re-traduite : déterministe + verdict du juge.
+        assert {q["kind"] for q in body["qa"]} == {"deterministic", "judge"}
+        assert {q["verdict"] for q in body["qa"]} == {"accepted"}
 
         async with harness.session_factory() as session:
             rows = (
@@ -593,8 +636,470 @@ async def test_retranslate_segment_targeted(harness: ReviewHarness) -> None:
             )
             calls = (await session.execute(select(LlmCall))).scalars().all()
         assert {r.status for r in rows} == {"superseded", "accepted"}
-        assert len(calls) == 1  # appel LLM tracé (une fenêtre, une réparation)
-        assert calls[0].role == "translator"
+        # 1 réparation (traduction) + les passes du juge (`judge_passes`) — la QA
+        # n'est pas contournée : les appels du juge sont journalisés.
+        assert len(calls) == 4
+        assert [c.role for c in calls].count("translator") == 1
+        assert [c.role for c in calls].count("judge") == 3
+
+
+async def test_retranslate_with_judge_issue_is_flagged(flag_harness: ReviewHarness) -> None:
+    """Un problème majeur du juge → publication `flagged`, jamais `accepted` (BF-04)."""
+    client = flag_harness.client()
+    async with client:
+        headers = await login(client, "admin", "admin")
+        response = await client.post(
+            f"/api/segments/{SEGMENTS[0]}/retranslate", headers=headers
+        )
+        assert response.status_code == 200
+        body = response.json()
+        assert body["translation"]["status"] == "flagged"
+        assert body["translation"]["attempt"] == 2
+        qa = {q["kind"]: q for q in body["qa"]}
+        assert qa["judge"]["verdict"] == "flagged"
+        assert qa["deterministic"]["verdict"] == "flagged"
+
+        async with flag_harness.session_factory() as session:
+            rows = (
+                (
+                    await session.execute(
+                        select(Translation).where(Translation.segment_id == SEGMENTS[0])
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        assert {r.status for r in rows} == {"superseded", "flagged"}
+
+
+# ------------------------------------------------------ BF-06 : gardes d'exécution
+
+
+async def test_retranslate_refused_while_a_job_is_active(harness: ReviewHarness) -> None:
+    """La relecture n'écrit pas pendant qu'un job écrit : mêmes verrous que `start()` (BF-06)."""
+    client = harness.client()
+    async with client:
+        headers = await login(client, "admin", "admin")
+        async with harness.session_factory() as session:
+            job = Job(
+                work_id="w1", stage="translate", status="running", params={}, triggered_by="admin"
+            )
+            session.add(job)
+            await session.commit()
+            await session.refresh(job)
+            job_id = job.id
+
+        refused = await client.post(
+            f"/api/segments/{SEGMENTS[0]}/retranslate", headers=headers
+        )
+        assert refused.status_code == 409
+
+        forced = await client.post(
+            "/api/works/w1/chapters/1/retranslate", headers=headers, json={"force": True}
+        )
+        assert forced.status_code == 409
+
+        async with harness.session_factory() as session:
+            row = await session.get(Job, job_id)
+            row.status = "canceled"
+            await session.commit()
+
+        ok = await client.post(f"/api/segments/{SEGMENTS[0]}/retranslate", headers=headers)
+        assert ok.status_code == 200
+
+
+async def test_retranslate_refused_on_archived_work(harness: ReviewHarness) -> None:
+    """Aucune mutation LLM sur une œuvre archivée (BF-06)."""
+    client = harness.client()
+    async with client:
+        headers = await login(client, "admin", "admin")
+        archived = await client.delete("/api/works/w1", headers=headers)
+        assert archived.status_code == 200
+
+        refused = await client.post(
+            f"/api/segments/{SEGMENTS[0]}/retranslate", headers=headers
+        )
+        assert refused.status_code == 409
+
+        export = await client.post(
+            "/api/works/w1/export", headers=headers, json={"glossary": True}
+        )
+        assert export.status_code == 409
+
+        proposed = await client.patch(
+            f"/api/segments/{SEGMENTS[0]}",
+            headers=headers,
+            json={"texte": "proposition interdite", "evaluate": True},
+        )
+        assert proposed.status_code == 409
+        async with harness.session_factory() as session:
+            calls = (await session.execute(select(LlmCall))).scalars().all()
+        assert calls == [], "une œuvre archivée ne doit lancer aucune évaluation LLM"
+
+
+async def test_retranslate_refused_while_budget_paused(harness: ReviewHarness) -> None:
+    """Pause budgétaire : aucune re-traduction, aucun appel LLM (BF-06)."""
+    client = harness.client()
+    async with client:
+        headers = await login(client, "admin", "admin")
+        paused = await client.post("/api/budget/pause", headers=headers)
+        assert paused.status_code == 200
+
+        refused = await client.post(
+            f"/api/segments/{SEGMENTS[0]}/retranslate", headers=headers
+        )
+        assert refused.status_code == 409
+        async with harness.session_factory() as session:
+            calls = (await session.execute(select(LlmCall))).scalars().all()
+        assert calls == []
+
+        await client.post("/api/budget/resume", headers=headers)
+        ok = await client.post(f"/api/segments/{SEGMENTS[0]}/retranslate", headers=headers)
+        assert ok.status_code == 200
+
+
+async def test_retranslate_holds_job_lock_until_completion(harness: ReviewHarness, monkeypatch) -> None:
+    """BF-06 : aucun autre job ne démarre pendant la re-traduction directe.
+
+    Le premier appel LLM est bloqué : la requête de relecture a déjà créé son
+    propre job `translate`, dont le verrou doit rester actif jusqu'à sa fin.
+    """
+    original_factory = harness.manager._gateway_factory
+    assert original_factory is not None
+    started, release = asyncio.Event(), asyncio.Event()
+    blocked = False
+
+    async def blocking_factory(run_id: str) -> Any:
+        gateway = await original_factory(run_id)
+        original_transport = gateway._transport
+        assert original_transport is not None
+
+        async def transport(model: str, body: dict[str, Any]) -> Any:
+            nonlocal blocked
+            if not blocked:
+                blocked = True
+                started.set()
+                await release.wait()
+            return await original_transport(model, body)
+
+        gateway._transport = transport
+        return gateway
+
+    monkeypatch.setattr(harness.manager, "_gateway_factory", blocking_factory)
+    client = harness.client()
+    async with client:
+        headers = await login(client, "admin", "admin")
+        pending = asyncio.create_task(
+            client.post(f"/api/segments/{SEGMENTS[0]}/retranslate", headers=headers)
+        )
+        await asyncio.wait_for(started.wait(), timeout=15)
+        try:
+            conflict = await client.post(
+                "/api/works/w1/jobs",
+                headers=headers,
+                json={"stage": "translate", "params": {}},
+            )
+            assert conflict.status_code == 409
+        finally:
+            release.set()
+        completed = await asyncio.wait_for(pending, timeout=30)
+        assert completed.status_code == 200
+
+
+# ------------------------------------------------------- BF-10 : QA partagée fenêtre
+
+async def _seed_two_segment_chapter(session_factory: Any) -> tuple[str, str]:
+    """Chapitre 3 : deux segments publiés dans la **même** fenêtre (même `context_hash`),
+    QA ancrée sur la première ligne — la convention de `_persist_qa`."""
+    ids = ("w1.c0003.p00001", "w1.c0003.p00002")
+    async with session_factory() as session:
+        session.add(
+            ChapterRow(
+                id="w1.c0003", work_id="w1", index=3, status="translated", segment_count=2
+            )
+        )
+        for idx, seg_id in enumerate(ids):
+            session.add(
+                SegmentRow(
+                    id=seg_id,
+                    chapter_id="w1.c0003",
+                    index=idx,
+                    source_text=f"source {idx}",
+                    source_hash=f"h{idx}",
+                    char_count=8,
+                )
+            )
+        await session.commit()
+        for idx, seg_id in enumerate(ids):
+            session.add(
+                Translation(
+                    segment_id=seg_id,
+                    attempt=1,
+                    texte=f"fenêtre {idx}",
+                    context_hash="hash-fenetre",
+                    idempotency_key=f"tr3-{idx}",
+                    model="m",
+                    prompt_version="v3",
+                    bible_version=1,
+                    status="accepted",
+                )
+            )
+        await session.commit()
+        rows = (
+            (
+                await session.execute(
+                    select(Translation).where(Translation.segment_id.in_(ids)).order_by(Translation.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        anchor = rows[0].id
+        session.add(
+            QaResult(
+                translation_id=anchor,
+                kind="deterministic",
+                checks=json.dumps([{"name": "names", "passed": True}]),
+                verdict="accepted",
+            )
+        )
+        session.add(
+            QaResult(
+                translation_id=anchor,
+                kind="judge",
+                score=0.8,
+                verdict="accepted",
+                judge_model="openai/gpt-5",
+            )
+        )
+        await session.commit()
+    return ids
+
+
+async def test_window_qa_shared_with_every_segment(harness: ReviewHarness) -> None:
+    """La QA de la fenêtre est visible sur **tous** ses segments (BF-10).
+
+    Rattachée à la ligne d'ancrage à la publication, elle est résolue par hash de
+    contexte pour les segments frères — plus aucun segment sans contrôle ni verdict.
+    """
+    ids = await _seed_two_segment_chapter(harness.session_factory)
+    client = harness.client()
+    async with client:
+        await login(client, "admin", "admin")
+        segments = (await client.get("/api/works/w1/chapters/3/segments")).json()
+        assert [s["id"] for s in segments] == list(ids)
+        for seg in segments:
+            assert {q["kind"] for q in seg["qa"]} == {"deterministic", "judge"}
+            assert {q["verdict"] for q in seg["qa"]} == {"accepted"}
+
+
+async def test_targeted_retranslation_replaces_window_qa_for_every_segment(
+    harness: ReviewHarness,
+) -> None:
+    """BF-10 : une nouvelle tentative ciblée remplace la QA de toute la fenêtre.
+
+    L'ancienne ancre reste ouverte sur le premier segment ; la seconde ligne
+    reçoit une tentative et une QA plus récentes, avec le même `context_hash`.
+    Tous les segments doivent alors exposer cette dernière publication.
+    """
+    ids = await _seed_two_segment_chapter(harness.session_factory)
+    async with harness.session_factory() as session:
+        old_target = (
+            await session.execute(select(Translation).where(Translation.segment_id == ids[1]))
+        ).scalar_one()
+        old_target.status = "superseded"
+        replacement = Translation(
+            segment_id=ids[1],
+            attempt=2,
+            texte="nouvelle cible",
+            context_hash="hash-fenetre",
+            idempotency_key="tr3-cible-2",
+            model="m",
+            prompt_version="v3",
+            bible_version=1,
+            status="flagged",
+        )
+        session.add(replacement)
+        await session.flush()
+        session.add_all(
+            [
+                QaResult(
+                    translation_id=replacement.id,
+                    kind="deterministic",
+                    checks=json.dumps([{"name": "names", "passed": False}]),
+                    verdict="flagged",
+                ),
+                QaResult(
+                    translation_id=replacement.id,
+                    kind="judge",
+                    score=0.1,
+                    verdict="flagged",
+                    judge_model="new-judge",
+                ),
+            ]
+        )
+        await session.commit()
+
+    client = harness.client()
+    async with client:
+        await login(client, "admin", "admin")
+        segments = (await client.get("/api/works/w1/chapters/3/segments")).json()
+        assert [s["id"] for s in segments] == list(ids)
+        for segment in segments:
+            assert {q["verdict"] for q in segment["qa"]} == {"flagged"}
+            judge = next(q for q in segment["qa"] if q["kind"] == "judge")
+            assert judge["score"] == 0.1
+            assert judge["judge_model"] == "new-judge"
+
+        # Une proposition humaine promue garde sa QA propre mais ne devient
+        # jamais l'ancre machine de ses frères, même avec une tentative supérieure.
+        async with harness.session_factory() as session:
+            old_anchor = (
+                await session.execute(select(Translation).where(Translation.segment_id == ids[0]))
+            ).scalar_one()
+            old_anchor.status = "superseded"
+            human = Translation(
+                segment_id=ids[0],
+                attempt=3,
+                texte="édition humaine",
+                context_hash="hash-fenetre",
+                idempotency_key="human-cible-3",
+                model="human",
+                status="accepted",
+            )
+            session.add(human)
+            await session.flush()
+            session.add(
+                QaResult(
+                    translation_id=human.id,
+                    kind="judge",
+                    score=0.9,
+                    verdict="accepted",
+                    judge_model="human-review",
+                )
+            )
+            await session.commit()
+        mixed = (await client.get("/api/works/w1/chapters/3/segments")).json()
+        human_judge = next(q for q in mixed[0]["qa"] if q["kind"] == "judge")
+        machine_judge = next(q for q in mixed[1]["qa"] if q["kind"] == "judge")
+        assert human_judge["judge_model"] == "human-review"
+        assert machine_judge["judge_model"] == "new-judge"
+
+
+async def test_proposal_on_sibling_reuses_window_qa(harness: ReviewHarness) -> None:
+    """Une proposition sur un segment frère réutilise la QA de référence (BF-10).
+
+    La ligne remplacée partage la QA de la fenêtre : elle n'est **pas** ré-évaluée
+    — un seul appel de jugement (celui de la proposition), jamais deux.
+    """
+    ids = await _seed_two_segment_chapter(harness.session_factory)
+    client = harness.client()
+    async with client:
+        headers = await login(client, "admin", "admin")
+        segments = (await client.get("/api/works/w1/chapters/3/segments")).json()
+        current_id = segments[1]["translation"]["id"]
+        proposed = await client.patch(
+            f"/api/segments/{ids[1]}",
+            headers=headers,
+            json={
+                "texte": "proposition frère",
+                "reason": "relecture",
+                "evaluate": True,
+                "expected_translation_id": current_id,
+            },
+        )
+        assert proposed.status_code == 200
+        async with harness.session_factory() as session:
+            calls = (await session.execute(select(LlmCall))).scalars().all()
+        # `evaluate_candidate` = une seule évaluation (3 passes du juge) : la QA
+        # de référence partagée de la fenêtre n'est **pas** ré-évaluée (BF-10).
+        assert len(calls) == 3, "la QA de référence partagée n'est pas ré-évaluée"
+        assert {c.role for c in calls} == {"judge"}
+
+
+# ---------------------------------------------- BF-12 : verrou optimiste d'édition
+
+
+async def test_edit_with_stale_expected_translation_conflicts(harness: ReviewHarness) -> None:
+    """Un identifiant de traduction périmé est refusé **sans supersession** (BF-12)."""
+    client = harness.client()
+    async with client:
+        headers = await login(client, "admin", "admin")
+        before = (await client.get("/api/works/w1/chapters/1/segments")).json()[0]
+        displayed_id = before["translation"]["id"]
+
+        retr = await client.post(
+            f"/api/segments/{SEGMENTS[0]}/retranslate", headers=headers
+        )
+        assert retr.status_code == 200
+        fresh_id = retr.json()["translation"]["id"]
+        assert fresh_id != displayed_id
+
+        stale = await client.patch(
+            f"/api/segments/{SEGMENTS[0]}",
+            headers=headers,
+            json={
+                "texte": "modification périmée",
+                "expected_translation_id": displayed_id,
+            },
+        )
+        assert stale.status_code == 409
+        async with harness.session_factory() as session:
+            rows = (
+                (
+                    await session.execute(
+                        select(Translation).where(Translation.segment_id == SEGMENTS[0])
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        assert "modification périmée" not in {r.texte for r in rows}
+        assert {r.status for r in rows} == {"superseded", "accepted"}
+
+        ok = await client.patch(
+            f"/api/segments/{SEGMENTS[0]}",
+            headers=headers,
+            json={
+                "texte": "correction courante",
+                "reason": "relecture",
+                "expected_translation_id": fresh_id,
+            },
+        )
+        assert ok.status_code == 200
+        assert ok.json()["translation"]["texte"] == "correction courante"
+
+
+async def test_concurrent_edits_with_same_expected_id_only_one_wins(harness: ReviewHarness) -> None:
+    """BF-12 : deux éditions concurrentes ne peuvent pas toutes deux passer."""
+    client = harness.client()
+    async with client:
+        headers = await login(client, "admin", "admin")
+        before = (await client.get("/api/works/w1/chapters/1/segments")).json()[0]
+        displayed_id = before["translation"]["id"]
+
+        def payload(text: str) -> dict[str, Any]:
+            return {"texte": text, "reason": "concurrence", "expected_translation_id": displayed_id}
+
+        first, second = await asyncio.gather(
+            client.patch(f"/api/segments/{SEGMENTS[0]}", headers=headers, json=payload("édition A")),
+            client.patch(f"/api/segments/{SEGMENTS[0]}", headers=headers, json=payload("édition B")),
+        )
+        assert sorted([first.status_code, second.status_code]) == [200, 409]
+
+        async with harness.session_factory() as session:
+            rows = (
+                (
+                    await session.execute(
+                        select(Translation).where(Translation.segment_id == SEGMENTS[0])
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        open_rows = [row for row in rows if row.status in {"accepted", "flagged", "draft"}]
+        assert len(open_rows) == 1
+        assert open_rows[0].texte in {"édition A", "édition B"}
 
 
 async def test_chapter_retranslate_force_and_job(harness: ReviewHarness) -> None:
@@ -678,9 +1183,49 @@ async def test_llm_costs_endpoint(harness: ReviewHarness) -> None:
         response = await client.get("/api/llm-calls")
         assert response.status_code == 200
         body = response.json()
-        assert body["total_calls"] == 1
-        assert body["by_role"][0]["role"] == "translator"
+        assert body["total_calls"] == 4  # 1 réparation + les passes du juge (BF-04)
+        roles = {entry["role"] for entry in body["by_role"]}
+        assert {"translator", "judge"} <= roles
         assert body["total_cost_usd"] >= 0
+        direct_cost = float(body["total_cost_usd"])
+        assert direct_cost == 4.0
+
+        # BF-15 : les cinq familles de production entrent une seule fois dans le
+        # coût de l'œuvre ; bench et les autres œuvres restent hors périmètre.
+        extra_costs = {
+            "prepass-w1": 0.5,
+            "seam-w1": 0.25,
+            "retranslate-w1": 0.75,  # anciens runs directs, toujours comptés
+            "review-w1": 1.5,
+        }
+        async with harness.session_factory() as session:
+            for run_id, cost in extra_costs.items():
+                session.add(
+                    LlmCall(
+                        run_id=run_id,
+                        role="translator",
+                        model="m",
+                        prompt_version="v",
+                        latency_ms=1,
+                        cost_usd=cost,
+                        created_at=datetime.now(UTC),
+                    )
+                )
+            for run_id in ("bench-w1", "translate-w2"):
+                session.add(
+                    LlmCall(
+                        run_id=run_id,
+                        role="translator",
+                        model="m",
+                        prompt_version="v",
+                        latency_ms=1,
+                        cost_usd=100.0,
+                        created_at=datetime.now(UTC),
+                    )
+                )
+            await session.commit()
+        work = (await client.get("/api/works/w1")).json()
+        assert work["cost_usd"] == direct_cost + sum(extra_costs.values()) == 7.0
 
 
 async def test_review_rights(harness: ReviewHarness) -> None:

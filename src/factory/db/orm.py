@@ -51,6 +51,11 @@ class Work(Base):
     # Archivage webui (W6) : marquage, pas de suppression — la provenance reste
     # consultable (invariant 9). Un job actif interdit l'archivage.
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Verrou d'acquisition de jobs (BF-05) : chaque création de job incrémente
+    # cette colonne dans sa transaction — le verrou de ligne qui en résulte
+    # atomise la section critique « contrôle des conflits + insertion » entre
+    # processus. Aucune logique métier ne lit cette valeur.
+    job_lock_seq: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
 
     arcs: Mapped[list[Arc]] = relationship(back_populates="work")
     chapters: Mapped[list[Chapter]] = relationship(back_populates="work")
@@ -385,6 +390,11 @@ class Run(Base):
     config_version: Mapped[int | None] = mapped_column(Integer)
     git_commit: Mapped[str | None] = mapped_column(String(64))
     status: Mapped[str] = mapped_column(String(16), default="running")
+    # Couverture de chapitres du manifeste de pré-passe (BF-03, migration 0019) :
+    # liste triée des index de chapitres réellement couverts par le gel. `None` =
+    # manifeste ancien, couverture inconnue — jamais pris pour une pré-passe
+    # complète. Inerte pour les autres types de run.
+    coverage: Mapped[list[int] | None] = mapped_column(JsonType, nullable=True)
 
 
 class User(Base):
