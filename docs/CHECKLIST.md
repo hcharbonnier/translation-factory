@@ -196,10 +196,24 @@ présents (vérifiés le 23/10). Compteur de non-régression faisant foi :
       sondes de contamination en deux vagues, `models.yaml` **version 6** — 20–21/10
 - [x] Prix réels (`pricing`), remise batch, budget 90/100 %, CLI `cost` — 18/10
 - [x] Schémas de sortie (`rapport.md` §7) : F1–F15 traités ou assumés (F5/F8/F14),
-      `output_mode` tool_call/json_schema/auto dans le `spec`, juge loté (25),
+      `output_mode` tool_call/json_schema/auto dans le `spec`, juge loté
+      dynamiquement (mode fixe 25 conservé pour compatibilité),
       `max_token` par rôle, sorties tronquées refusées + réparées, prompts **`v4`**
       (v1–v3 figés), `CONTEXT_RENDER_VERSION=2`, `MAP_INPUT_VERSION=2`,
       `STYLE_INPUT_VERSION=3` — 21/10
+- [x] **Fenêtrage dynamique du juge** : paragraphes/IR inchangés, lots contigus
+      dimensionnés par contexte du modèle + `max_token` du rôle + sortie publiée,
+      marges et bornes qualité, réserve de raisonnement, défauts conservateurs,
+      limites épinglées aux rôles et manifestes (re-jeux des anciens manifestes
+      idempotents), clés par lot préservant le cache des lots inchangés, division
+      simultanée des lots tronqués sans rejeu du parent connu ni relecture des
+      succès du balayage — 26/10 · preuve : `tests/unit/test_judge_batching.py`,
+      `tests/unit/test_config_store.py`, `tests/unit/test_freeze.py`,
+      `tests/integration/test_translation_pipeline.py`
+- [!] **Bascule du juge au fenêtrage dynamique** : les clés historiques fixes ne
+      sont pas reprises par le chemin dynamique ; une reprise ou réparation après
+      déploiement re-juge donc ses fenêtres. Coût initial **à annoncer avant le
+      pilote** et déploiement sans anciens/nouveaux workers sur un même run.
 - [!] **Invalidation par changement de `spec`** : changer le modèle de l'écrivain
       re-traduit tout le corpus (invariant 6) — **à annoncer avant le pilote**
 - [x] **Seconde chance sur les segments flaggés** (`rapport.md` §6) : rôle
@@ -230,7 +244,8 @@ présents (vérifiés le 23/10). Compteur de non-régression faisant foi :
       `tests/integration/test_translation_pipeline.py`
 - [ ] Gates : VRAM/résidence des deux poids + KV caches ; template Nemotron
       (`metadata.enable_thinking`, `effort_ladder`) ; calibration du juge ; métrique de
-      bascules ; mesures de validation chiffrées (`rapport.md` §4 et §7)
+      bascules ; mesures de validation chiffrées (`rapport.md` §4 et §7) ;
+      A/B qualité/coût du fenêtrage dynamique contre le mode fixe 25 sur corpus réel
 - [ ] **Seconde chance — avant activation par défaut** : A/B avec
       `FACTORY_SECOND_CHANCE=1` (taux de flaggés résolus sans humain, coût par
       segment accepté, score MQM en aveugle) + recalibration du juge

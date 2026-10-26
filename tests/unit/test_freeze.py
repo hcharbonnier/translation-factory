@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 from sqlalchemy import select
@@ -10,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from factory.config import Settings
 from factory.db.orm import Entity, Run, StyleGuide, TermDecision
 from factory.db.orm import Work as WorkRow
+from factory.llm.roles import ModelWindowLimits
 from factory.models.ir import Work
 from factory.prepass.pipeline import _bible_version, _freeze
 from tests.helpers import default_models
@@ -48,6 +50,31 @@ async def test_freeze_idempotent_same_manifest(session: AsyncSession) -> None:
     assert e1 == e2
     runs = (await session.execute(select(Run))).scalars().all()
     assert len(runs) == 1, "re-jeu à manifeste identique : pas de doublon"
+
+
+async def test_freeze_legacy_manifest_without_window_limits_is_idempotent(
+    session: AsyncSession,
+) -> None:
+    """L'ajout de métadonnées au schéma ne crée pas de doublon au déploiement."""
+    work = Work(id="w1", title="T")
+    _v1, entry_id = await _freeze(session, work, _settings(), default_models(), "prepass-w1")
+    row = await session.get(Run, entry_id)
+    assert row is not None
+    row.models = {
+        role: {key: value for key, value in cfg.items() if key != "window_limits"}
+        for role, cfg in row.models.items()
+    }
+    await session.flush()
+
+    models = replace(
+        default_models(),
+        window_limits={"judge": ModelWindowLimits(context_window=65_536)},
+    )
+    _v2, replayed_id = await _freeze(session, work, _settings(), models, "prepass-w1")
+    await session.commit()
+    assert replayed_id == entry_id
+    runs = (await session.execute(select(Run))).scalars().all()
+    assert len(runs) == 1, "un manifeste historique reste identique après l'ajout du champ"
 
 
 async def test_freeze_appends_on_manifest_change(session: AsyncSession) -> None:

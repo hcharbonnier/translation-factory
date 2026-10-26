@@ -43,9 +43,11 @@ from factory.llm.roles import (
     DEFAULT_OUTPUT_MODE,
     OUTPUT_MODES,
     ModelsConfig,
+    ModelWindowLimits,
     RoleConfig,
     RoleConfigError,
     ensure_effort_ladder_ordered,
+    positive_int,
 )
 
 #: Rôles du pipeline (annexe 2 du plan : une carte-guide par rôle).
@@ -858,9 +860,63 @@ async def load_models_config(session: AsyncSession) -> ModelsConfig:
         (row.backend_id, row.model_name): row for row in await list_models(session)
     }
     roles: dict[str, RoleConfig] = {}
+    window_limits: dict[str, ModelWindowLimits] = {}
     for name, row in role_rows.items():
-        roles[name] = _role_config(row, model_rows.get((row.backend_id, row.model)))
-    return ModelsConfig(version=await current_config_version(session), roles=roles)
+        model_row = model_rows.get((row.backend_id, row.model))
+        role_cfg = _role_config(row, model_row)
+        roles[name] = role_cfg
+        window_limits[name] = _model_window_limits(role_cfg, model_row)
+    return ModelsConfig(
+        version=await current_config_version(session),
+        roles=roles,
+        window_limits=window_limits,
+    )
+
+
+def _model_window_limits(role: RoleConfig, row: LlmModel | None) -> ModelWindowLimits:
+    """Résout une carte de modèle sans requête réseau ni secret."""
+    from factory.llm.catalog import model_card, published_card
+
+    published = published_card(row.raw) if row is not None else None
+    sdk = model_card(role.model) or {}
+    published = published or {}
+    context_window = (
+        positive_int(row.context_window) if row is not None else None
+    ) or positive_int(published.get("context_window")) or positive_int(sdk.get("context_window"))
+    max_output_tokens = positive_int(published.get("max_output_tokens")) or positive_int(
+        sdk.get("max_output_tokens")
+    )
+    default_effort = sdk.get("default_reasoning_effort")
+    return ModelWindowLimits(
+        context_window=context_window,
+        max_output_tokens=max_output_tokens,
+        default_reasoning_effort=(
+            default_effort if isinstance(default_effort, str) and default_effort else None
+        ),
+    )
+
+
+async def resolve_model_window_limits(
+    session: AsyncSession, role: RoleConfig
+) -> ModelWindowLimits:
+    """Résout les limites hors `ModelsConfig` (surcharge dev et tests).
+
+    Le chargement normal utilise `_model_window_limits` sur les lignes déjà lues
+    et épingle le résultat dans `ModelsConfig.window_limits`. Hors base et hors
+    carte, les valeurs restent inconnues : jamais une capacité illimitée.
+    """
+
+    row: LlmModel | None = None
+    if role.backend_id is not None:
+        row = (
+            await session.execute(
+                select(LlmModel).where(
+                    LlmModel.backend_id == role.backend_id,
+                    LlmModel.model_name == role.model,
+                )
+            )
+        ).scalars().first()
+    return _model_window_limits(role, row)
 
 
 def _role_config(row: LlmRole, model_row: LlmModel | None) -> RoleConfig:
@@ -942,7 +998,8 @@ def _apply_dev_override(config: ModelsConfig, model: str | None) -> ModelsConfig
     if not model:
         return config
     roles = {name: replace(cfg, model=model) for name, cfg in config.roles.items()}
-    return ModelsConfig(version=config.version, roles=roles, dev_override=True)
+    # Les limites de l'ancien modèle ne doivent jamais fuiter sur la surcharge.
+    return ModelsConfig(version=config.version, roles=roles, dev_override=True, window_limits={})
 
 
 async def effective_models(session: AsyncSession) -> ModelsConfig:
@@ -953,7 +1010,14 @@ async def effective_models(session: AsyncSession) -> ModelsConfig:
     source — aucun fichier, aucun repli. Un rôle non assigné manque à l'appel
     et échoue avec un message explicite (`ModelsConfig.get`).
     """
-    return _apply_dev_override(await load_models_config(session), await dev_override_model(session))
+    config = _apply_dev_override(await load_models_config(session), await dev_override_model(session))
+    if not config.dev_override:
+        return config
+    window_limits = {
+        name: await resolve_model_window_limits(session, role_cfg)
+        for name, role_cfg in config.roles.items()
+    }
+    return replace(config, window_limits=window_limits)
 
 
 # ---------------------------------------------------------------------------
@@ -1050,6 +1114,7 @@ async def config_snapshot(session: AsyncSession) -> dict[str, Any]:
             "max_token": cfg.max_token,
             "effort_ladder": list(cfg.effort_ladder),
             "output_mode": cfg.output_mode,
+            "window_limits": config.window_limits.get(name, ModelWindowLimits()).to_dict(),
         }
         for name, cfg in config.roles.items()
     }

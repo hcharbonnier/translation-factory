@@ -583,13 +583,34 @@ async def find_llm_call(session: AsyncSession, idempotency_key: str) -> LlmCall 
     retenté ; un succès antérieur est repris même si une ligne d'erreur partage la clé.
     """
     result = await session.execute(
-        select(LlmCall).where(LlmCall.idempotency_key == idempotency_key).order_by(LlmCall.id)
+        select(LlmCall)
+        .where(LlmCall.idempotency_key == idempotency_key)
+        .order_by((LlmCall.status == "ok").desc(), LlmCall.id)
+        .limit(1)
     )
-    rows = list(result.scalars().all())
-    for row in rows:
-        if row.status == "ok":
-            return row
-    return rows[0] if rows else None
+    return result.scalars().one_or_none()
+
+
+async def find_llm_call_errors(
+    session: AsyncSession, idempotency_key: str, *, max_rows: int = 20
+) -> list[LlmCall]:
+    """Erreurs récentes avec artefact, de la plus récente à la plus ancienne.
+
+    Utilisé par les reprises déterministes : une ancienne panne ou un artefact
+    historique sans type ne doit pas masquer une troncature journalisée ensuite.
+    La sonde reste bornée même si la clé accumule les échecs au fil des reprises.
+    """
+    result = await session.execute(
+        select(LlmCall)
+        .where(
+            LlmCall.idempotency_key == idempotency_key,
+            LlmCall.status == "error",
+            LlmCall.payload_ref.is_not(None),
+        )
+        .order_by(LlmCall.id.desc())
+        .limit(max_rows)
+    )
+    return list(result.scalars().all())
 
 
 async def role_usage(
@@ -1128,9 +1149,18 @@ class LlmGateway:
                 exc,
                 usage=failure_usage,
                 latency_ms=failure_latency,
+                # Une troncature structurée porte toujours un artefact, même
+                # sans contenu : son type évite de rejouer un parent déjà connu
+                # comme incompressible lors d'une reprise de fenêtrage adaptatif.
                 payload_ref=(
-                    self.artifacts.store({"error": str(exc), "raw": failure_raw})
-                    if failure_raw
+                    self.artifacts.store(
+                        {
+                            "error": str(exc),
+                            "error_type": type(exc).__name__,
+                            "raw": failure_raw,
+                        }
+                    )
+                    if failure_raw or isinstance(exc, LlmTruncatedError)
                     else None
                 ),
             )

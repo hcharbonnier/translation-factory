@@ -151,6 +151,8 @@ Contrôle qualité de la pré-passe : un second modèle d'une autre famille reli
 7. Phase 3 : assemblage de contexte et traduction
 7.1 Assemblage déterministe du contexte
 Pour chaque fenêtre de traduction (une scène ou 2 000 à 4 000 caractères chinois, découpée sur frontières de paragraphes), l'activité construit le prompt ainsi :
+
+**État d'implémentation (26/10)** : la phase 3 utilise actuellement une fenêtre = chapitre ; la cible de 2 000–4 000 caractères n'est donc pas un découpage systématique appliqué par le code. Le lotissement dynamique de la section 8.2 concerne le juge, pas la segmentation IR ni le traducteur. Un repli analyse + traduction pour un chapitre qui dépasse réellement les limites techniques reste un chantier distinct (contexte de scène complet, continuité par lots et invalidation par segment).
 1. Préfixe stable (identique pour toute l'œuvre, placé en tête pour le prompt caching) : consignes, guide de style, résumé de l'œuvre (fold des résumés d'arc, tronqué au budget du préfixe), noyau de bible (personnages principaux, règles de nomenclature).
 2. Bloc d'arc : résumé d'arc et glossaire de l'arc (changent peu).
 3. Entités présentes : détection par correspondance exacte (Aho-Corasick) des alias dans la fenêtre ; injection des décisions de traduction, des fiches à date et des lignes de address_matrix pertinentes.
@@ -182,6 +184,9 @@ Un appel court en amont produit : locuteurs et interlocuteurs de chaque répliqu
 • Score de confiance dérivé de la pondération des erreurs.
 • Estimation de qualité automatique supplémentaire (QE de type COMET) en phase 2, sur GPU optionnel : utile comme signal indépendant du LLM, à valider sur le jeu annoté avant d'être utilisé pour le routage.
 • Le juge est lui-même calibré sur 200 segments annotés par un humain une seule fois, pendant la mise au point (hors production, donc compatible avec le 100 % automatisé du run).
+
+**Lotissement dynamique des appels du juge (26/10)** : les paragraphes IR et leurs IDs restent inchangés ; seuls leurs groupes d'appel varient. Chaque lot est contigu et borné simultanément par le contexte du modèle, le minimum du `max_token` du rôle et du `max_output_tokens` publié, le prompt fixe réel, une estimation conservatrice du source + candidat, une réserve de raisonnement et des bornes qualité indépendantes des maxima matériels. Les métadonnées sont épinglées dans `ModelsConfig.window_limits`, les instantanés de configuration et les manifestes ; leur absence dans un ancien manifeste est tolérée lors de la comparaison afin de préserver l'idempotence du gel au déploiement. À défaut de métadonnées, des valeurs conservatrices reproduisent approximativement l'ancien lot de 25 segments (`JUDGE_BATCH_SIZE` reste le mode fixe explicite de compatibilité). Le plan est versionné ; sa clé ne dépend que de ses paramètres et des IDs du lot, afin qu'une répartition ailleurs n'invalide pas un lot inchangé. Sur troncature structurée, tous les lots fautifs du balayage sont divisés avec de nouvelles clés ; les succès déjà obtenus sont conservés sans relecture, puis repris du cache lors d'une nouvelle invocation. Un parent déjà journalisé comme tronqué est pré-divisé sans nouvel appel, y compris si une annulation plus ancienne partage sa clé. Un paragraphe seul tronqué reste un échec explicite.
+
 8.3 Routage
 segment traduit
    ├─ échec déterministe        → réparation ciblée (max 2 tentatives)

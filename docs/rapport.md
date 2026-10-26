@@ -286,10 +286,28 @@ F6 conseil un désaccord par appel (→ lots de 15, thinking coupé) · F7 résu
 `context_hash` (→ `arc_summary` + `work_summary` dans les empreintes) · F9 guide de style
 en repr Python (`CONTEXT_RENDER_VERSION = 2`) · F10 guide injecté dans la scène
 (→ `scene_prefix`, −1 370 tok, `scene_hash` propre) · F11 fenêtre du juge non bornée
-(`JUDGE_BATCH_SIZE = 25`) · F12 aucun plafond de sortie (`max_token` par rôle) ·
+(→ lotissement dynamique par budgets de contexte/sortie, mode fixe 25 conservé pour
+compatibilité) · F12 aucun plafond de sortie (`max_token` par rôle) ·
 F13 transport `tools` incompatible (`output_mode: tool_call|json_schema|auto`, repli
 mémorisé, dans le `spec`) · F15 verdicts faux silencieux (dé-doublonnage, plafond 200,
 refus des sorties tronquées `LlmTruncatedError` + réparation).
+
+**Fenêtrage dynamique du juge (26/10)** : le découpage ne change jamais les paragraphes
+IR ni leurs IDs. Les lots d'appel sont calculés sur les limites épinglées du modèle,
+le `max_token` du rôle, le prompt fixe, le source + candidat, la réserve de raisonnement
+et des bornes qualité ; marges de 20 % et défauts prudents si les cartes sont muettes.
+Les lots plus grands restent donc possibles sans viser la capacité maximale. Une
+troncature divise tous les lots fautifs du balayage avec de nouvelles clés, sans relire
+les succès déjà obtenus ; lors d'une nouvelle invocation, ceux-ci restent en cache et
+les erreurs typées empêchent de rejouer un parent connu, même après une annulation plus
+ancienne. L'ajout de `window_limits` ne casse pas l'idempotence des anciens manifestes
+de gel. La traduction reste à fenêtre = chapitre : le repli analyse/traduction d'un
+chapitre techniquement trop grand est explicitement un chantier séparé. La qualité du
+fenêtrage dynamique doit être validée en A/B contre 25 fixe sur le corpus réel (MQM,
+omissions, réparations, coût, latence) avant de régler davantage ses bornes. Le passage
+du défaut au mode dynamique change les clés de juge : le re-jugement initial des fenêtres
+reprises après déploiement est un coût annoncé avant le pilote, et un run ne doit pas
+mélanger d'anciens et nouveaux workers.
 
 **Volontairement non corrigés** : F5 noyau de bible top-50 global (assumé) · F8 préfixe
 re-payé sans cache (contrainte backend : ne jamais simuler, surveiller

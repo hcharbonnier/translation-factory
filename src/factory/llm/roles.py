@@ -37,7 +37,7 @@ méthodologique porte dans la carte-guide du rôle `judge` (annexe 2).
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 #: Rôle de la « seconde chance » : re-traduction guidée des segments flaggés avec
@@ -130,6 +130,32 @@ class RoleConfig:
         return "|".join(parts)
 
 
+def positive_int(value: Any) -> int | None:
+    """Entier strictement positif ; `bool` est explicitement exclu."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+
+@dataclass(frozen=True)
+class ModelWindowLimits:
+    """Limites publiées d'un modèle, épinglées avec la configuration des rôles.
+
+    `context_window` est la valeur éditable par l'admin ; les autres métadonnées
+    viennent de la carte fournisseur/LiteLLM. Ce sont des plafonds techniques :
+    le fenêtrage leur applique ses propres marges et bornes qualité.
+    """
+
+    context_window: int | None = None
+    max_output_tokens: int | None = None
+    default_reasoning_effort: str | None = None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "context_window": self.context_window,
+            "max_output_tokens": self.max_output_tokens,
+            "default_reasoning_effort": self.default_reasoning_effort,
+        }
+
+
 @dataclass(frozen=True)
 class ModelsConfig:
     version: int
@@ -139,6 +165,8 @@ class ModelsConfig:
     # de raisonnement) — `build_gateway` s'appuie sur ce drapeau, jamais sur un
     # second point de lecture de la surcharge.
     dev_override: bool = False
+    #: Métadonnées résolues en même temps que les rôles, jamais relues à mi-appel.
+    window_limits: dict[str, ModelWindowLimits] = field(default_factory=dict)
 
     def get(self, role: str) -> RoleConfig:
         try:

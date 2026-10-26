@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from factory.config import Settings
 from factory.db.orm import CharacterFact, Entity, Run, StyleGuide, TermDecision, utcnow
 from factory.llm.client import LlmGateway, litellm_version
-from factory.llm.roles import ModelsConfig, without_thinking
+from factory.llm.roles import ModelsConfig, ModelWindowLimits, without_thinking
 from factory.models.ir import Work
 from factory.prepass import map as map_mod
 from factory.prepass import nomenclature
@@ -423,6 +423,7 @@ def _manifest_fields(
                 "reasoning_budget": cfg.reasoning_budget,
                 "max_token": cfg.max_token,
                 "output_mode": cfg.output_mode,
+                "window_limits": models.window_limits.get(role, ModelWindowLimits()).to_dict(),
             }
             for role, cfg in models.roles.items()
         },
@@ -441,9 +442,33 @@ def _manifest_fields(
     }
 
 
+def _same_models_manifest(stored: object, current: object) -> bool:
+    """Tolère l'ajout de `window_limits` aux manifestes antérieurs au 26/10.
+
+    La métadonnée est additive : son absence dans une ligne historique ne doit
+    pas créer un doublon lors d'un re-jeu à configuration inchangée. Dès qu'une
+    ligne porte le champ, celui-ci est comparé normalement.
+    """
+    if not isinstance(stored, dict) or not isinstance(current, dict):
+        return stored == current
+    if stored.keys() != current.keys():
+        return False
+    for role, current_cfg in current.items():
+        stored_cfg = stored[role]
+        if (
+            isinstance(stored_cfg, dict)
+            and isinstance(current_cfg, dict)
+            and "window_limits" not in stored_cfg
+        ):
+            current_cfg = {key: value for key, value in current_cfg.items() if key != "window_limits"}
+        if stored_cfg != current_cfg:
+            return False
+    return True
+
+
 def _same_manifest(row: Run, fields: dict[str, object]) -> bool:
     return bool(
-        row.models == fields["models"]
+        _same_models_manifest(row.models, fields["models"])
         and row.prompts_version == fields["prompts_version"]
         and row.bible_version == fields["bible_version"]
         and row.config == fields["config"]

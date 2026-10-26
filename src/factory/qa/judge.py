@@ -37,15 +37,22 @@ import hashlib
 import json
 import statistics
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.context.assembler import AssembledContext, slice_context
 from factory.languages import get_profile
-from factory.llm.client import LlmGateway, idempotency_key
+from factory.llm.client import (
+    LlmGateway,
+    LlmTruncatedError,
+    find_llm_call,
+    find_llm_call_errors,
+    idempotency_key,
+)
 from factory.llm.parallel import DEFAULT_PHASE_CONCURRENCY, fan_out, unit_limit, unit_session
+from factory.llm.roles import ModelWindowLimits, RoleConfig, positive_int
 from factory.models.qa import JudgeResult, QaCategory, QaIssue, QaSeverity
 
 JUDGE_PROMPT_FILE = "judge.md"
@@ -103,16 +110,19 @@ def judge_key(
     pass_index: int = 0,
     *,
     passes: int = 1,
+    batching_key: str | None = None,
 ) -> str:
     """Clé d'idempotence d'une passe de juge.
 
     `context_hash` + empreinte de la traduction + spec effectif du juge + index
-    de passe (C2.1 : une clé par passe) + nombre total de passes + empreinte des
-    amorces. Le spec du juge entre dans la clé : changer de modèle ou de réglage
-    de raisonnement re-juge (invariant 6) ; changer `passes` ou les amorces
-    aussi, puisque « (passe i/N) » et l'amorce figurent dans le prompt.
+    de passe (C2.1 : une clé par passe) + nombre total de passes + empreinte de
+    la table d'amorces. Le spec du juge entre dans la clé : changer de modèle ou
+    de réglage de raisonnement re-juge (invariant 6) ; changer `passes` ou les
+    amorces aussi, puisque « (passe i/N) » et l'amorce figurent dans le prompt.
+    Le fenêtrage dynamique ajoute l'empreinte versionnée du plan et du lot ; le
+    mode fixe historique conserve exactement ses clés précédentes.
     """
-    return idempotency_key(
+    parts = [
         "judge",
         context.context_hash,
         _translations_digest(translations),
@@ -120,7 +130,10 @@ def judge_key(
         str(pass_index),
         str(passes),
         _seeds_digest(),
-    )
+    ]
+    if batching_key is not None:
+        parts.append(batching_key)
+    return idempotency_key(*parts)
 
 
 def build_judge_messages(
@@ -155,9 +168,7 @@ def build_judge_messages(
     head_blocks.append(entities_block)
     head_blocks.append(window_block)
     target_name = get_profile(target_language).name
-    translations_block = "\n".join(
-        f"[{seg_id}] {fr}" for seg_id, fr in translations.items()
-    )
+    translations_block = "\n".join(f"[{seg_id}] {fr}" for seg_id, fr in translations.items())
     amorce = _JUDGE_SEEDS[pass_index % len(_JUDGE_SEEDS)]
     user = (
         "\n\n".join(head_blocks) + "\n\n"
@@ -289,9 +300,19 @@ class JudgePass:
     dropped_issues: int = 0
     #: Index du lot de segments jugé (0 = fenêtre entière, sans lotissement).
     batch_index: int = 0
+    #: Composition effective du lot, y compris après une division sur troncature.
+    segment_ids: tuple[str, ...] = ()
+    #: Provenance du fenêtrage dynamique ; absents en mode fixe historique.
+    batching_version: int | None = None
+    batching_key: str | None = None
 
     def to_dict(self) -> dict[str, object]:
-        return asdict(self)
+        data = asdict(self)
+        data["segment_ids"] = list(self.segment_ids)
+        if self.batching_key is None:
+            data.pop("batching_version", None)
+            data.pop("batching_key", None)
+        return data
 
 
 @dataclass(frozen=True)
@@ -302,33 +323,262 @@ class JudgeOutcome:
     passes: list[JudgePass]
 
 
-#: Taille d'un lot de segments jugé par passe.
-#:
-#: La sortie du juge croît **linéairement** avec la fenêtre : mesuré sur le
-#: chapitre 2 (88 segments), une passe produit jusqu'à **39 000 tokens** de
-#: sortie et 645 issues (une description de 9 551 caractères) — 293 s par passe.
-#: Le décodeur du backend **ignore** `maxItems` et `maxLength` : la seule borne
-#: possible est la taille de la fenêtre. Un lot de 25 segments rend la sortie
-#: prévisible (≈ 11 000 tokens) et borne le travail de réparation (les segments
-#: signalés, donc re-traduits, sont ceux du lot).
-#:
-#: Le lotissement ne change pas le verdict : chaque lot est jugé indépendamment
-#: (mêmes amorces, même majorité) et les résultats sont concaténés. La clé
-#: d'idempotence d'une passe inclut l'empreinte des traductions du lot : un
-#: découpage différent ⇒ des clés différentes ⇒ re-jugement (invariant 6).
+#: Taille fixe historique, encore disponible pour les appels explicites et les
+#: tests de compatibilité. Le chemin par défaut utilise `plan_judge_batches`.
 JUDGE_BATCH_SIZE = 25
+
+#: Version du plan dynamique : tout changement d'estimation ou de borne doit la
+#: faire avancer, car elle entre dans les clés et la provenance des passes.
+JUDGE_WINDOWING_VERSION = 1
+
+#: Les estimations sont volontairement conservatrices. Deux octets UTF-8 par
+#: token surestiment le latin courant et couvrent mieux le CJK qu'un ratio en
+#: caractères ; la marge de 20 % absorbe les différences de tokenizer.
+JUDGE_UTF8_BYTES_PER_TOKEN = 2
+JUDGE_CONTEXT_SAFETY_RATIO = 0.8
+JUDGE_OUTPUT_SAFETY_RATIO = 0.8
+JUDGE_STRUCTURED_REQUEST_TOKENS = 1024
+
+#: Défauts quand le modèle ne publie rien : ils reproduisent à peu près la
+#: taille historique de 25 segments au lieu de supposer une capacité infinie.
+JUDGE_DEFAULT_CONTEXT_WINDOW = 32_768
+JUDGE_DEFAULT_OUTPUT_CAP = 16_384
+
+#: Bornes qualité, indépendantes des maxima matériels : une fenêtre annoncée
+#: n'est pas une fenêtre effectivement bien exploitée par le modèle. La charge
+#: variable correspond au source + candidat, hors bible/guide/résumés.
+JUDGE_QUALITY_INPUT_TOKENS = 12_000
+JUDGE_QUALITY_OUTPUT_CAP = 32_768
+
+#: Mesure F11 : 88 segments ont produit jusqu'à 39 000 tokens et 645 issues.
+#: 512 tokens/segment arrondit cette observation à la hausse ; le socle couvre
+#: confiance, notes et enveloppe JSON. Le repli par division reste nécessaire :
+#: aucune estimation ne borne mathématiquement la verbosité d'un modèle.
+JUDGE_OUTPUT_BASE_TOKENS = 512
+JUDGE_OUTPUT_TOKENS_PER_SEGMENT = 512
+JUDGE_REASONING_RESERVE_MAX = 4096
+
+
+class JudgeWindowingError(ValueError):
+    """Un paragraphe indivisible ne respecte pas les budgets techniques."""
+
+
+@dataclass(frozen=True)
+class JudgeBatchPlan:
+    """Paramètres dynamiques déterministes + lots de paragraphes stables."""
+
+    batches: tuple[tuple[str, ...], ...]
+    #: Empreinte des paramètres du planificateur, pas de la partition globale : un
+    #: lot inchangé garde sa clé quand une réparation modifie les lots voisins.
+    key: str
+    context_window: int
+    output_cap: int
+
+    def batch_key(self, batch: Sequence[str]) -> str:
+        """Empreinte du plan + composition ordonnée réelle du lot (IDs seulement)."""
+        membership = json.dumps(list(batch), ensure_ascii=False, separators=(",", ":"))
+        return idempotency_key(self.key, membership)
+
+
+@dataclass(frozen=True)
+class _TruncatedUnit:
+    """Marque un lot divisible ayant atteint le plafond de sortie."""
+
+    batch_index: int
+
+
+async def _known_truncation(gateway: LlmGateway, session: AsyncSession, key: str) -> str | None:
+    """Événement de troncature déjà journalisé pour cette requête exacte.
+
+    Les erreurs ne sont pas un cache de succès : seule cette preuve déterministe
+    est utilisée pour pré-diviser un lot. Une panne, un artefact absent ou un
+    autre type d'erreur suit le chemin normal de la passerelle.
+    """
+    existing = await find_llm_call(session, key)
+    if existing is None or existing.status == "ok":
+        return None
+    for attempt in await find_llm_call_errors(session, key):
+        if not attempt.payload_ref:
+            continue
+        try:
+            payload = gateway.artifacts.load(attempt.payload_ref)
+        except (OSError, ValueError, AssertionError):
+            continue
+        if payload.get("error_type") == "LlmTruncatedError":
+            return str(payload.get("error") or "réponse structurée tronquée")
+    return None
 
 
 def judge_batches(segment_ids: Sequence[str], batch_size: int = JUDGE_BATCH_SIZE) -> list[list[str]]:
-    """Découpe les segments d'une fenêtre en lots de `batch_size` (ordre conservé).
-
-    Une fenêtre plus courte qu'un lot donne un seul lot : le comportement est
-    identique à celui d'avant le lotissement.
-    """
+    """Découpe fixe historique (ordre conservé), disponible via `batch_size`."""
     if batch_size < 1:
         raise ValueError("batch_size doit être >= 1")
     ids = list(segment_ids)
     return [ids[i : i + batch_size] for i in range(0, len(ids), batch_size)] or [[]]
+
+
+def _estimated_tokens(text: str) -> int:
+    if not text:
+        return 0
+    size = len(text.encode("utf-8"))
+    return (size + JUDGE_UTF8_BYTES_PER_TOKEN - 1) // JUDGE_UTF8_BYTES_PER_TOKEN
+
+
+def _request_tokens(messages: list[dict[str, str]]) -> int:
+    # Le schéma strict/outil n'est pas dans `messages` : sa réserve est comptée ici.
+    return JUDGE_STRUCTURED_REQUEST_TOKENS + sum(
+        4 + _estimated_tokens(message.get("content", "")) for message in messages
+    )
+
+
+def _judge_output_estimate(segment_count: int) -> int:
+    return JUDGE_OUTPUT_BASE_TOKENS + segment_count * JUDGE_OUTPUT_TOKENS_PER_SEGMENT
+
+
+def plan_judge_batches(
+    context: AssembledContext,
+    translations: dict[str, str],
+    *,
+    judge_prompt: str,
+    passes: int,
+    target_language: str,
+    role: RoleConfig,
+    limits: ModelWindowLimits,
+) -> JudgeBatchPlan:
+    """Emballe des paragraphes entiers selon les budgets d'entrée et de sortie.
+
+    Le lot doit satisfaire simultanément : contexte (prompt + sortie estimée +
+    raisonnement), plafond de sortie effectif et bornes qualité. Un paragraphe
+    seul peut dépasser les bornes **qualité** (il reste indivisible), jamais les
+    limites techniques estimées. Le dernier lot isolé est rééquilibré quand les
+    budgets le permettent. Aucun texte brut n'entre dans la clé du plan.
+    """
+    if passes < 1:
+        raise ValueError("passes doit être >= 1")
+
+    context_window = positive_int(limits.context_window) or JUDGE_DEFAULT_CONTEXT_WINDOW
+    output_caps = [
+        value
+        for value in (positive_int(role.max_token), positive_int(limits.max_output_tokens))
+        if value is not None
+    ]
+    output_cap = min(output_caps) if output_caps else JUDGE_DEFAULT_OUTPUT_CAP
+    quality_output_cap = min(output_cap, JUDGE_QUALITY_OUTPUT_CAP)
+
+    reasoning_enabled = role.thinking is not False and (
+        role.thinking is True
+        or role.reasoning_effort is not None
+        or role.reasoning_budget is not None
+        or limits.default_reasoning_effort is not None
+    )
+    if role.reasoning_budget is not None:
+        reasoning_reserve = role.reasoning_budget
+    elif reasoning_enabled:
+        reasoning_reserve = min(JUDGE_REASONING_RESERVE_MAX, quality_output_cap // 4)
+    else:
+        reasoning_reserve = 0
+
+    context_budget = int(context_window * JUDGE_CONTEXT_SAFETY_RATIO)
+    output_budget = int(output_cap * JUDGE_OUTPUT_SAFETY_RATIO) - reasoning_reserve
+    quality_output_budget = int(quality_output_cap * JUDGE_OUTPUT_SAFETY_RATIO) - reasoning_reserve
+
+    empty_context = slice_context(context, [])
+    # Les amorces ont des longueurs différentes : retenir le pire cas des passes.
+    base_input = max(
+        _request_tokens(
+            build_judge_messages(
+                empty_context,
+                {},
+                judge_prompt,
+                pass_index=pass_index,
+                passes=passes,
+                target_language=target_language,
+            )
+        )
+        for pass_index in range(passes)
+    )
+    weights = [
+        _estimated_tokens(f"[{segment.id}] {segment.source_text}\n")
+        + _estimated_tokens(f"[{segment.id}] {translations.get(segment.id, '')}\n")
+        for segment in context.window.segments
+    ]
+
+    def fits(batch: Sequence[int], *, allow_quality_overflow: bool = False) -> bool:
+        variable_input = sum(weights[index] for index in batch)
+        estimated_output = _judge_output_estimate(len(batch))
+        technical = (
+            base_input + variable_input + estimated_output + reasoning_reserve <= context_budget
+            and estimated_output <= output_budget
+        )
+        quality = variable_input <= JUDGE_QUALITY_INPUT_TOKENS and estimated_output <= quality_output_budget
+        return technical and (quality or allow_quality_overflow)
+
+    indexed_batches: list[list[int]] = []
+    current: list[int] = []
+    for index, segment in enumerate(context.window.segments):
+        if not current:
+            current = [index]
+            if not fits(current, allow_quality_overflow=True):
+                raise JudgeWindowingError(
+                    f"segment {segment.id} : un seul paragraphe + le contexte fixe dépasse "
+                    f"les budgets du juge (contexte={context_window}, sortie={output_cap}, "
+                    "marge=20 %). Augmentez les limites effectives du modèle ou son plafond "
+                    "de sortie."
+                )
+            continue
+        candidate = [*current, index]
+        if fits(candidate):
+            current = candidate
+        else:
+            indexed_batches.append(current)
+            current = [index]
+            if not fits(current, allow_quality_overflow=True):
+                raise JudgeWindowingError(
+                    f"segment {segment.id} : un seul paragraphe + le contexte fixe dépasse "
+                    f"les budgets du juge (contexte={context_window}, sortie={output_cap}, "
+                    "marge=20 %). Augmentez les limites effectives du modèle ou son plafond "
+                    "de sortie."
+                )
+    if current:
+        indexed_batches.append(current)
+    elif not indexed_batches:
+        if not fits([], allow_quality_overflow=True):
+            raise JudgeWindowingError(
+                "fenêtre vide : le contexte fixe et la réponse structurée dépassent "
+                f"les budgets du juge (contexte={context_window}, sortie={output_cap})."
+            )
+        indexed_batches.append([])
+
+    # Évite un reliquat d'un seul paragraphe quand le lot précédent peut en céder
+    # un sans enfreindre les bornes qualité. Les IDs restent contigus et ordonnés.
+    if len(indexed_batches) >= 2 and len(indexed_batches[-1]) == 1 and len(indexed_batches[-2]) > 1:
+        previous, last = indexed_batches[-2], indexed_batches[-1]
+        candidate = [previous[-1], last[0]]
+        if fits(candidate):
+            previous.pop()
+            indexed_batches[-1] = candidate
+
+    ids = context.window.segment_ids
+    batches = tuple(tuple(ids[index] for index in batch) for batch in indexed_batches)
+    key_payload = {
+        "version": JUDGE_WINDOWING_VERSION,
+        "context_window": context_window,
+        "output_cap": output_cap,
+        "reasoning_reserve": reasoning_reserve,
+        "base_input": base_input,
+        "quality_input": JUDGE_QUALITY_INPUT_TOKENS,
+        "quality_output_cap": quality_output_cap,
+    }
+    key = idempotency_key(
+        "judge-windowing",
+        json.dumps(key_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
+    )
+    return JudgeBatchPlan(
+        batches=batches,
+        key=key,
+        context_window=context_window,
+        output_cap=output_cap,
+    )
 
 
 async def judge_window(
@@ -345,25 +595,21 @@ async def judge_window(
     bible_version: int | None = None,
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     concurrency: int = DEFAULT_PHASE_CONCURRENCY,
-    batch_size: int = JUDGE_BATCH_SIZE,
+    batch_size: int | None = None,
 ) -> JudgeOutcome:
     """Juge la fenêtre en N passes indépendantes agrégées (C2.1).
 
-    `passes` : défaut `JUDGE_PASSES_DEFAULT` (3), mode renforcé
-    `JUDGE_PASSES_REINFORCED` (10) pour les fenêtres à enjeu — voir la sélection
-    dans `translation/pipeline.py`. Chaque passe reçoit une amorce distincte :
-    `passes` ne peut pas dépasser le nombre d'amorces (`ValueError` explicite,
-    jamais deux passes jumelles).
+    Par défaut, les lots sont dimensionnés dynamiquement sur les limites du
+    modèle, `max_token` du rôle, les prompts réels et une estimation prudente du
+    source + candidat. `batch_size` conserve le découpage fixe historique pour
+    les appels de compatibilité. Chaque lot est jugé indépendamment (mêmes
+    amorces, même majorité), puis les résultats sont concaténés.
 
-    Les passes sont indépendantes (clé par passe) : elles tournent en
-    parallèle, les résultats sont agrégés dans l'ordre des passes (jamais à
-    l'arrivée) — votes majoritaires et score médian inchangés.
-
-    La fenêtre est **lotie** (`batch_size` segments par lot) : la sortie du juge
-    croît linéairement avec la fenêtre (39 000 tokens mesurés sur 88 segments) et
-    le backend n'applique ni `maxItems` ni `maxLength` — la seule borne est la
-    taille de la fenêtre. Chaque lot est jugé indépendamment (mêmes amorces,
-    même majorité), puis les résultats sont concaténés.
+    Une troncature divise tous les lots fautifs du balayage, sans relancer les
+    succès déjà obtenus ; lors d'une nouvelle invocation, ceux-ci reprennent le
+    cache d'idempotence. Un seul paragraphe tronqué reste un échec explicite,
+    jamais un verdict sauvagement reconstruit. `passes` reste borné par le
+    nombre d'amorces distinctes.
     """
     if passes < 1:
         raise ValueError("passes doit être >= 1")
@@ -372,33 +618,76 @@ async def judge_window(
             f"passes={passes} > {JUDGE_PASSES_MAX} amorces : chaque passe exige un angle distinct"
         )
 
-    async def _one(pass_index: int, batch_index: int, batch: Sequence[str]) -> tuple[JudgeResult, JudgePass]:
+    plan: JudgeBatchPlan | None = None
+    if batch_size is None:
+        role_cfg = gateway.models.get("judge")
+        limits = gateway.models.window_limits.get("judge")
+        if limits is None:
+            # Configs construites manuellement (tests/outils) : résolution ponctuelle.
+            # La configuration chargée depuis la base épingle déjà ces métadonnées.
+            from factory.llm.config_store import resolve_model_window_limits
+
+            limits = await resolve_model_window_limits(session, role_cfg)
+        plan = plan_judge_batches(
+            context,
+            translations,
+            judge_prompt=judge_prompt,
+            passes=passes,
+            target_language=target_language,
+            role=role_cfg,
+            limits=limits,
+        )
+        batches = [list(batch) for batch in plan.batches]
+    else:
+        batches = judge_batches(context.window.segment_ids, batch_size)
+
+    async def _one(
+        pass_index: int, batch_index: int, batch: Sequence[str]
+    ) -> tuple[JudgeResult, JudgePass] | _TruncatedUnit:
         # Contexte et traductions restreints au lot : le juge ne voit que les
         # segments du lot (source + candidat), comme avant pour la fenêtre
         # entière quand elle tient dans un lot.
         batch_context = slice_context(context, batch)
         batch_translations = {sid: translations[sid] for sid in batch if sid in translations}
-        key = judge_key(batch_context, batch_translations, judge_model, pass_index, passes=passes)
-        async with unit_session(session_factory, session) as s:
-            result, _call = await gateway.complete(
-                session=s,
-                role="judge",
-                messages=build_judge_messages(
-                    batch_context,
-                    batch_translations,
-                    judge_prompt,
-                    pass_index=pass_index,
-                    passes=passes,
-                    target_language=target_language,
-                ),
-                schema=JudgeResult,
-                idempotency_key=key,
-                prompt_version=prompt_version,
-                temperature=0.0,
-                bible_version=bible_version,
-            )
-            # Au fil de l'eau : la passe (et son cache idempotent) survit à un arrêt.
-            await s.commit()
+        batching_key = plan.batch_key(batch) if plan is not None else None
+        key = judge_key(
+            batch_context,
+            batch_translations,
+            judge_model,
+            pass_index,
+            passes=passes,
+            batching_key=batching_key,
+        )
+        try:
+            async with unit_session(session_factory, session) as s:
+                known_truncation = await _known_truncation(gateway, s, key)
+                if known_truncation is not None:
+                    if len(batch) > 1:
+                        return _TruncatedUnit(batch_index)
+                    raise LlmTruncatedError(known_truncation)
+                result, _call = await gateway.complete(
+                    session=s,
+                    role="judge",
+                    messages=build_judge_messages(
+                        batch_context,
+                        batch_translations,
+                        judge_prompt,
+                        pass_index=pass_index,
+                        passes=passes,
+                        target_language=target_language,
+                    ),
+                    schema=JudgeResult,
+                    idempotency_key=key,
+                    prompt_version=prompt_version,
+                    temperature=0.0,
+                    bible_version=bible_version,
+                )
+                # Au fil de l'eau : la passe (et son cache idempotent) survit à un arrêt.
+                await s.commit()
+        except LlmTruncatedError:
+            if len(batch) <= 1:
+                raise
+            return _TruncatedUnit(batch_index)
         # Garde-fou anti-boucle : une passe dégénérée (même issue répétée) est
         # bornée avant d'entrer dans l'agrégation et la réparation.
         bounded, dropped = sanitize_judge_result(result)
@@ -410,24 +699,60 @@ async def judge_window(
             issue_count=len(bounded.issues),
             dropped_issues=dropped,
             batch_index=batch_index,
+            segment_ids=tuple(batch),
+            batching_version=JUDGE_WINDOWING_VERSION if plan is not None else None,
+            batching_key=batching_key,
         )
 
-    batches = judge_batches(context.window.segment_ids, batch_size)
-    tasks = [
-        (pass_index, batch_index, batch)
-        for batch_index, batch in enumerate(batches)
-        for pass_index in range(passes)
-    ]
-    outcomes = await fan_out(
-        tasks, lambda task: _one(*task), limit=unit_limit(session_factory, concurrency)
-    )
+    # Les succès du balayage courant sont conservés par (passe, composition) :
+    # une division ne relit ni ne relance les lots inchangés. Les troncatures
+    # sont collectées pour diviser tous les lots fautifs au même balayage.
+    completed: dict[tuple[int, tuple[str, ...]], tuple[JudgeResult, JudgePass]] = {}
+    while True:
+        tasks = [
+            (pass_index, batch_index, batch)
+            for batch_index, batch in enumerate(batches)
+            for pass_index in range(passes)
+            if (pass_index, tuple(batch)) not in completed
+        ]
+        if not tasks:
+            break
+        sweep = await fan_out(
+            tasks, lambda task: _one(*task), limit=unit_limit(session_factory, concurrency)
+        )
+        truncated: set[int] = set()
+        for (pass_index, batch_index, batch), outcome in zip(tasks, sweep, strict=True):
+            if isinstance(outcome, _TruncatedUnit):
+                truncated.add(batch_index)
+            else:
+                completed[(pass_index, tuple(batch))] = outcome
+        if not truncated:
+            break
+        for batch_index in sorted(truncated, reverse=True):
+            batch = batches[batch_index]
+            for pass_index in range(passes):
+                completed.pop((pass_index, tuple(batch)), None)
+            midpoint = len(batch) // 2
+            # `midpoint >= 1` : `_one` ne signale la division que si len > 1.
+            batches[batch_index : batch_index + 1] = [
+                batch[:midpoint],
+                batch[midpoint:],
+            ]
+
+    # Restaure l'ordre lot × passe et les index finaux après les divisions.
+    outcomes: list[tuple[JudgeResult, JudgePass]] = []
+    for batch_index, batch in enumerate(batches):
+        for pass_index in range(passes):
+            result, pass_info = completed[(pass_index, tuple(batch))]
+            outcomes.append((result, replace(pass_info, batch_index=batch_index)))
+
     provenance = [p for _result, p in outcomes]
     # Agrégation **par lot** (C2.1) : la majorité d'une issue se décide sur les
     # P passes du lot qui contient son segment. Aplatir les B×P résultats avant
     # d'agréger gonflerait la majorité à (B×P)/2 et, dès B≥2, aucune issue ne
     # pourrait plus l'atteindre (une issue n'est émise que par les passes de son
-    # propre lot) : le juge se tairait sur tous les chapitres > 25 segments et
-    # un segment défectueux serait accepté faute d'issue.
+    # propre lot) : le juge se tairait dès qu'il y aurait plusieurs lots et un
+    # segment défectueux serait accepté faute d'issue.
     by_batch: dict[int, list[JudgeResult]] = {}
     for result, p in outcomes:
         by_batch.setdefault(p.batch_index, []).append(result)

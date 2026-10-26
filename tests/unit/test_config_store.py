@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from factory.db.orm import AppSetting
 from factory.llm import config_store as cs
 from factory.llm import secrets as sec
-from factory.llm.roles import DEFAULT_EFFORT_LADDER
+from factory.llm.roles import DEFAULT_EFFORT_LADDER, RoleConfig
 
 MASTER = "master-secret-test-1234567890abcd"
 
@@ -698,7 +698,12 @@ async def test_dev_override_env_fallback_preserves_reasoning(
     """D-M13 : repli `OPENAI_MODEL` (pré-import) ; réglages de raisonnement conservés."""
     backend = await _backend(session)
     await cs.upsert_model(
-        session, backend.id, model_name="m/t", thinking=True, reasoning_effort="xhigh"
+        session,
+        backend.id,
+        model_name="m/t",
+        thinking=True,
+        reasoning_effort="xhigh",
+        context_window=128_000,
     )
     await cs.save_role(session, "translator", backend_id=backend.id, model="m/t", max_token=2000)
     monkeypatch.setenv("OPENAI_MODEL", "m/dev")
@@ -707,6 +712,50 @@ async def test_dev_override_env_fallback_preserves_reasoning(
     assert t.model == "m/dev"
     assert t.thinking is True and t.reasoning_effort == "xhigh" and t.max_token == 2000
     assert config.dev_override is True
+    assert config.window_limits["translator"].context_window is None, (
+        "les limites du modèle remplacé ne fuient pas sur la surcharge"
+    )
     assert (await cs.load_models_config(session)).get("translator").model == "m/t", (
         "la surcharge ne bouge pas la config stockée"
+    )
+
+
+async def test_resolve_model_window_limits_prefers_stored_model_metadata(
+    session: AsyncSession,
+) -> None:
+    backend = await _backend(session)
+    await cs.upsert_model(
+        session,
+        backend.id,
+        model_name="m/limits",
+        context_window=64_000,
+        raw={"models_dev": {"limit": {"context": 128_000, "output": 12_000}}},
+    )
+    role = RoleConfig(model="m/limits", backend_id=backend.id)
+    limits = await cs.resolve_model_window_limits(session, role)
+    assert limits.context_window == 64_000, "la valeur éditable en base prime"
+    assert limits.max_output_tokens == 12_000, "le plafond publié reste dans la carte brute"
+    await cs.save_role(session, "judge", backend_id=backend.id, model="m/limits")
+    config = await cs.load_models_config(session)
+    assert config.window_limits["judge"] == limits, "les limites sont épinglées avec les rôles"
+    snapshot = await cs.config_snapshot(session)
+    assert snapshot["roles"]["judge"]["window_limits"] == limits.to_dict()
+
+
+async def test_resolve_model_window_limits_uses_sdk_card_without_db_row(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "factory.llm.catalog.model_card",
+        lambda name: {
+            "context_window": 100_000,
+            "max_output_tokens": 8192,
+            "default_reasoning_effort": "low",
+        },
+    )
+    limits = await cs.resolve_model_window_limits(session, RoleConfig(model="m/sdk"))
+    assert limits == cs.ModelWindowLimits(
+        context_window=100_000,
+        max_output_tokens=8192,
+        default_reasoning_effort="low",
     )
