@@ -14,6 +14,8 @@ worker démarrés ensemble).
 from __future__ import annotations
 
 import asyncio
+import time
+from logging import getLogger
 from pathlib import Path
 
 from alembic import command
@@ -23,6 +25,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.pool import NullPool
 
 from factory.config import Settings
+
+log = getLogger(__name__)
 
 # Identifiant arbitraire du verrou advisory (unique au projet).
 ADVISORY_LOCK_KEY = 727_601
@@ -41,12 +45,30 @@ def _upgrade(settings: Settings) -> None:
     cfg = alembic_config(settings)
     backend = settings.db_url.split("+", 1)[0]
     if backend.startswith("postgresql"):
-        # Verrou advisory par session (NullPool : une connexion = une session) :
-        # seul un upgrade à la fois, même si web et worker démarrent ensemble.
-        lock_engine = create_engine(settings.db_url, poolclass=NullPool, future=True)
+        # Verrou advisory **par session** (NullPool : une connexion = une
+        # session) : seul un upgrade à la fois, même si web et worker
+        # démarrent ensemble.
+        #
+        # La connexion de verrou tourne en **autocommit** et n'attend qu'en
+        # `pg_try_advisory_lock` + pause : elle ne doit jamais rester dans une
+        # transaction ouverte — ni en attendant le verrou, ni pendant l'upgrade.
+        # Une session idle-in-transaction retient son `backend_xmin`, et les
+        # `CREATE INDEX CONCURRENTLY` (0016/0017) attendent la fin de toute
+        # transaction plus vieille que le build : bloqués sur l'upgrade
+        # lui-même, ils attendaient indéfiniment sans consommer de CPU.
+        lock_engine = create_engine(
+            settings.db_url, poolclass=NullPool, future=True, isolation_level="AUTOCOMMIT"
+        )
         try:
             with lock_engine.connect() as conn:
-                conn.execute(text("SELECT pg_advisory_lock(:key)"), {"key": ADVISORY_LOCK_KEY})
+                waiting = False
+                while not conn.execute(
+                    text("SELECT pg_try_advisory_lock(:key)"), {"key": ADVISORY_LOCK_KEY}
+                ).scalar():
+                    if not waiting:
+                        waiting = True
+                        log.info("migrations déjà en cours ailleurs — attente du verrou advisory…")
+                    time.sleep(0.5)
                 try:
                     command.upgrade(cfg, "head")
                 finally:

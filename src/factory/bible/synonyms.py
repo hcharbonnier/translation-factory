@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db.orm import LlmCall
-from factory.llm.gateway import LlmGateway
+from factory.llm.client import LlmGateway
 
 SYNONYMS_PROMPT_FILE = "synonyms.md"
 SYNONYMS_ROLE = "analyst"

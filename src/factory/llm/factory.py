@@ -2,14 +2,18 @@
 
 Les variables `OPENAI_URL` / `OPENAI_APIKEY` (fichier `.env`, hors dépôt) donnent
 l'accès à un modèle fonctionnel pendant le développement ; elles ne sont pas la
-configuration de l'application (celle-ci reste portée par `FACTORY_*` et `models.yaml`).
+configuration de l'application (celle-ci reste portée par `FACTORY_*` et la
+base de configuration, D-M1/D-M29).
+
+La surcharge dev/test d'un **modèle** unique (D-M13) n'est pas lue ici : elle
+vient de la résolution de config (`config_store.dev_override_model` — base
+avant env) et porte le drapeau `ModelsConfig.dev_override`. Un seul point de
+décision : le modèle appelé est toujours celui affiché (bannière dev comprise).
 """
 
 from __future__ import annotations
 
 import os
-import warnings
-from dataclasses import replace
 
 from dotenv import load_dotenv
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -17,10 +21,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from factory.config import Settings
 from factory.llm.affinity import Limiter, ModelAffinityGate
 from factory.llm.artifacts import ArtifactStore
-from factory.llm.batch import BatchClient
 from factory.llm.budget import Budget
-from factory.llm.gateway import LlmGateway
-from factory.llm.roles import ModelsConfig, family_conflicts
+from factory.llm.client import LlmGateway
+from factory.llm.roles import ModelsConfig
 
 
 def build_gateway(
@@ -48,60 +51,18 @@ def build_gateway(
     load_dotenv(override=False)
     base_url = os.environ.get("OPENAI_URL") or settings.llm_base_url
     api_key = os.environ.get("OPENAI_APIKEY") or settings.llm_api_key
-    dev_model = os.environ.get("OPENAI_MODEL")
-    if dev_model:
-        # Dev/test : le modèle OPENAI_MODEL (fichier .env) est le seul modèle
-        # fonctionnel ; il sert tous les rôles. Appliqué après load_models, qui
-        # impose la contrainte `judge ≠ translator` (invariant 5) sur la config
-        # versionnée — en dev/test on valide le pipeline de bout en bout, pas la
-        # qualité, donc un seul modèle pour tous les rôles est acceptable.
-        models = _override_all_roles(models, dev_model)
-    # Avertissements non bloquants : le garde-fou de famille surveille
-    # l'invariant 5 (juge vs traducteur → biais d'auto-préférence) et
-    # l'auto-relecture de la bible (`reviewer` vs `analyst`). Sur les modèles
-    # EFFECTIFS (après la surcharge dev/test). Émis une seule fois par processus
-    # (filtre `once`) pour ne pas inonder la sortie.
-    for conflict in family_conflicts(models):
-        warnings.warn(conflict.message, stacklevel=1)
-    gateway = LlmGateway(
+    return LlmGateway(
         models=models,
         artifacts=ArtifactStore(settings.artifacts_dir),
         budget=Budget(settings.budget_usd, run_id=run_id),
         base_url=base_url,
         api_key=api_key,
         run_id=run_id,
-        # Le modèle dev/test (fichier .env) est un modèle de raisonnement qui, en mode
-        # `response_format: json_object`, place le JSON dans `reasoning` et laisse
-        # `content` vide. On désactive ce mode : le prompt impose déjà le JSON strict.
-        json_mode=dev_model is None,
+        # Dev/test (D-M13) : le modèle de surcharge est un modèle de raisonnement
+        # qui, en `response_format: json_object`, place le JSON dans `reasoning` et
+        # laisse `content` vide — le mode JSON est désactivé quand la surcharge est
+        # active (`models.dev_override`) : le prompt impose déjà le JSON strict.
+        json_mode=not models.dev_override,
         limiter=limiter,
         timeout=settings.llm_timeout,
-        max_attempts=settings.llm_max_attempts,
-        retry_backoff=settings.llm_retry_backoff,
     )
-    if settings.batch_enabled:
-        # Client batch optionnel (M1) : même set de dépendances que la passerelle
-        # synchrone (artefacts, budget, modèles, run_id, json_mode). La soumission par
-        # lot est ensuite choisie par les phases éligibles (pré-passe map).
-        gateway.batch = BatchClient(
-            models=models,
-            artifacts=gateway.artifacts,
-            budget=gateway.budget,
-            base_url=base_url,
-            api_key=api_key,
-            run_id=run_id,
-            json_mode=gateway.json_mode,
-            timeout=settings.llm_timeout,
-        )
-    return gateway
-
-
-def _override_all_roles(models: ModelsConfig, model: str) -> ModelsConfig:
-    """Remplace le modèle de tous les rôles par `model` (dev/test, un seul modèle).
-
-    Les réglages de raisonnement (`thinking`/`reasoning_effort`) sont conservés :
-    la surcharge ne porte que sur le modèle joignable, pas sur la sémantique des
-    rôles.
-    """
-    roles = {name: replace(cfg, model=model, fallback=None) for name, cfg in models.roles.items()}
-    return ModelsConfig(version=models.version, roles=roles, prices=models.prices)

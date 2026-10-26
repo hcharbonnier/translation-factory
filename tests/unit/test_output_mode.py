@@ -14,14 +14,13 @@ import json
 from pathlib import Path
 from typing import Any
 
-import httpx
 import pytest
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.llm.artifacts import ArtifactStore
 from factory.llm.budget import Budget
-from factory.llm.gateway import LlmError, LlmGateway
+from factory.llm.client import JsonSchemaUnsupported, LlmError, LlmGateway, Usage, _response_content
 from factory.llm.roles import ModelsConfig, RoleConfig
 from tests.helpers import build_stub_gateway, make_transport
 
@@ -41,39 +40,31 @@ def _models(mode: str, **kwargs: Any) -> ModelsConfig:
     )
 
 
-def _gateway(tmp_path: Path, models: ModelsConfig, client: httpx.AsyncClient) -> LlmGateway:
+def _gateway(tmp_path: Path, models: ModelsConfig, backend: _StubBackend) -> LlmGateway:
     return LlmGateway(
         models=models,
         artifacts=ArtifactStore(tmp_path),
         budget=Budget(limit_usd=1000.0, run_id=None),
         base_url="http://stub",
-        client=client,
+        transport=backend,
     )
 
 
-class _StubClient(httpx.AsyncClient):
-    """Client httpx qui journalise les corps et répond selon un script."""
+class _StubBackend:
+    """Backend stub (frontière SDK) : journalise les params et répond selon un script."""
 
     def __init__(self, *, refuse_json_schema: bool = False, message: dict[str, Any] | None = None):
-        super().__init__(base_url="http://stub")
         self.bodies: list[dict] = []
         self.refuse_json_schema = refuse_json_schema
         self.message = message or {"role": "assistant", "content": '{"a": 1}'}
 
-    async def post(self, url: str, **kwargs: Any) -> httpx.Response:  # type: ignore[override]
-        body = kwargs.get("json") or {}
+    async def __call__(self, model: str, body: dict[str, Any]) -> tuple[str, Usage, int, float]:
         self.bodies.append(body)
         if self.refuse_json_schema and "response_format" in body:
-            return httpx.Response(
-                400, json={"error": {"message": "response_format: json_schema is not supported"}}
-            )
-        return httpx.Response(
-            200,
-            json={
-                "choices": [{"message": self.message}],
-                "usage": {"prompt_tokens": 10, "completion_tokens": 5},
-            },
-        )
+            raise JsonSchemaUnsupported("response_format: json_schema is not supported")
+        structured = "response_format" in body or "tools" in body
+        content = _response_content(self.message, structured=structured)
+        return content, Usage(input_tokens=10, output_tokens=5), 1, 0.0
 
 
 # --- construction de la requête ------------------------------------------------
@@ -151,7 +142,7 @@ async def test_auto_falls_back_to_tool_call_on_unsupported_field(
     session: AsyncSession, tmp_path: Path
 ) -> None:
     """`auto` : un backend qui refuse `response_format` est rejoué en function calling."""
-    client = _StubClient(refuse_json_schema=True)
+    client = _StubBackend(refuse_json_schema=True)
     gateway = _gateway(tmp_path, _models("auto"), client)
     async with gateway:
         parsed, _call = await gateway.complete(
@@ -166,7 +157,7 @@ async def test_auto_falls_back_to_tool_call_on_unsupported_field(
 
 async def test_auto_fallback_is_remembered(session: AsyncSession, tmp_path: Path) -> None:
     """Le refus est mémorisé : les appels suivants n'interrogent plus le champ."""
-    client = _StubClient(refuse_json_schema=True)
+    client = _StubBackend(refuse_json_schema=True)
     gateway = _gateway(tmp_path, _models("auto"), client)
     async with gateway:
         for index in range(3):
@@ -185,7 +176,7 @@ async def test_json_schema_mode_does_not_fall_back(
     session: AsyncSession, tmp_path: Path
 ) -> None:
     """`json_schema` strict : pas de repli — le mode est un choix explicite."""
-    client = _StubClient(refuse_json_schema=True)
+    client = _StubBackend(refuse_json_schema=True)
     gateway = _gateway(tmp_path, _models("json_schema"), client)
     async with gateway:
         with pytest.raises(LlmError):
@@ -203,7 +194,7 @@ async def test_structured_output_reads_reasoning_when_content_empty(
     session: AsyncSession, tmp_path: Path
 ) -> None:
     """Certains modèles logent le JSON dans `reasoning` et laissent `content` vide."""
-    client = _StubClient(message={"role": "assistant", "content": "", "reasoning": '{"a": 42}'})
+    client = _StubBackend(message={"role": "assistant", "content": "", "reasoning": '{"a": 42}'})
     gateway = _gateway(tmp_path, _models("json_schema"), client)
     async with gateway:
         parsed, _call = await gateway.complete(
@@ -216,7 +207,7 @@ async def test_structured_output_prefers_exploitable_candidate(
     session: AsyncSession, tmp_path: Path
 ) -> None:
     """Un `content` sans objet JSON complet ne prime pas sur un candidat exploitable."""
-    client = _StubClient(
+    client = _StubBackend(
         message={"role": "assistant", "content": '{"a": 1', "reasoning": '{"a": 7}'}
     )
     gateway = _gateway(tmp_path, _models("json_schema"), client)

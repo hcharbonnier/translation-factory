@@ -26,7 +26,8 @@ from factory.ingestion.chapter_rules import compile_chapter_regex
 from factory.ingestion.encoding import decode_text
 from factory.ingestion.pipeline import next_work_id, resolve_target_lang
 from factory.ingestion.suggest import suggest_chapter_rule
-from factory.llm.gateway import LlmError
+from factory.llm.client import LlmError
+from factory.llm.config_store import effective_settings
 from factory.models.relations import RelationKind
 from factory.orchestration.manager import InvalidJobState, JobError, JobManager
 from factory.web import audit
@@ -117,7 +118,7 @@ async def ingest_work(
     auto-lien, prédécesseur `sequel` unique, cycle) puis re-vérifiée à
     l'ingestion ; le pré-passe héritera du lexique.
     """
-    settings = request.app.state.orchestrator.settings
+    settings = await effective_settings(session, request.app.state.orchestrator.settings)
     if work_id is not None and not WORK_ID_PATTERN.match(work_id):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -274,7 +275,7 @@ async def suggest_chapter_regex_endpoint(
     sans appel LLM. La route garde son nom historique ``suggest-chapter-regex``
     (compat webui) alors que la CLI est ``suggest-chapter-rules``.
     """
-    settings = request.app.state.orchestrator.settings
+    settings = await effective_settings(session, request.app.state.orchestrator.settings)
     filename = Path(file.filename or "upload.txt").name
     if Path(filename).suffix.lower() != ".txt":
         raise HTTPException(
@@ -294,7 +295,7 @@ async def suggest_chapter_regex_endpoint(
     except report_mod.IngestionError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
-    gateway = request.app.state.orchestrator.gateway(f"suggest-{uuid.uuid4().hex[:12]}")
+    gateway = await request.app.state.orchestrator.gateway(f"suggest-{uuid.uuid4().hex[:12]}")
     try:
         outcome = await suggest_chapter_rule(
             session,

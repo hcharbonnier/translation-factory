@@ -108,7 +108,7 @@ async def harness(engine, tmp_path: Path) -> AsyncIterator[LocalesHarness]:
     locales_dir = tmp_path / "locales"
     save_bundle(locales_dir / "en.json", source_bundle())
 
-    def gateway_factory(run_id: str) -> Any:
+    async def gateway_factory(run_id: str) -> Any:
         return build_stub_gateway(None, make_transport(fake_translate), tmp_path, run_id=run_id)
 
     settings = Settings(

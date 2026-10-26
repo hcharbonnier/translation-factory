@@ -1,7 +1,8 @@
 ﻿"""Pré-passe, phase map : extraction structurée par chapitre (rôle `extractor`).
 
 Indépendant par chapitre → parallélisé (concurrency bornée, une session par
-chapitre). Éligible API Batch (drapeau `FACTORY_BATCH`, branché en M2/M3).
+chapitre). Le mode batch est supprimé (annexe 1e) : batch natif du SDK là où le
+provider le supporte, sinon appels unitaires.
 Idempotent : clé d'idempotence par (œuvre, chapitre, hash du chapitre, version de
 prompt, modèle) — jamais de texte brut (invariant 1).
 """
@@ -11,15 +12,14 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.db.orm import Summary
 from factory.languages import get_profile
-from factory.llm.batch import BatchError, BatchRequest
-from factory.llm.gateway import LlmError, LlmGateway, idempotency_key
+from factory.llm.client import LlmError, LlmGateway, idempotency_key
 from factory.models.ir import Chapter, Work, chapter_hash
 from factory.models.prepass import ChapterExtraction
 from factory.orchestration.errors import JobCanceled
@@ -307,94 +307,6 @@ async def map_work(
             f"map d'extraction : {len(failed)} chapitre(s) en échec "
             f"({_failure_details(failed)}) "
             "— les chapitres réussis sont conservés, relancer le job reprend les échecs"
-        )
-    return extractions
-
-
-async def map_work_batch(
-    gateway: LlmGateway,
-    session_factory: async_sessionmaker[AsyncSession],
-    work: Work,
-    *,
-    prompt_version: str,
-    model: str,
-    system_prompt: str | None = None,
-    checkpoint: Checkpoint | None = None,
-    progress: ProgressFn | None = None,
-) -> dict[int, ChapterExtraction]:
-    """Extraction de tous les chapitres via le Batch API (une soumission par lot).
-
-    `checkpoint` est consulté avant la soumission (unité = lot entier).
-
-    Idempotent : les clés déjà `ok` en `llm_calls` ne sont pas re-soumises. Parité de
-    robustesse avec le map synchrone : les chapitres réussis sont persistés (résumé +
-    ligne `llm_calls`) indépendamment des échecs ; tout échec provoque `BatchError`, et
-    la reprise re-soumet alors uniquement les échecs (les succès étant consolidés).
-    """
-    batch = gateway.batch
-    if batch is None:
-        raise LlmError("client batch non configuré (`batch_enabled` est à False)")
-    if checkpoint is not None:
-        await checkpoint()
-    total = len(work.chapters)
-    if progress is not None:
-        await progress(
-            {
-                "phase": "map (batch)",
-                "current": 0,
-                "total": total,
-                "message": "soumission du lot d'extraction",
-            }
-        )
-    requests = [
-        BatchRequest(
-            idempotency_key=_map_key(work, chapter, prompt_version, model),
-            messages=build_map_messages(
-                chapter,
-                work.source_language,
-                work.target_language,
-                system_prompt=system_prompt,
-            ),
-            schema=ChapterExtraction,
-            prompt_version=prompt_version,
-            temperature=0.0,
-        )
-        for chapter in work.chapters
-    ]
-    async with session_factory() as session:
-        results, failures = await batch.run(session=session, role="extractor", requests=requests)
-        await session.commit()  # consolide les lignes llm_calls des succès
-
-    extractions: dict[int, ChapterExtraction] = {}
-    consolidated = 0
-    for chapter in work.chapters:
-        key = _map_key(work, chapter, prompt_version, model)
-        if key in failures:
-            continue
-        extraction = cast(ChapterExtraction, results[key][0])
-        extractions[chapter.index] = extraction
-        async with session_factory() as s2:
-            await _store_chapter_summary(s2, work.id, chapter, extraction)
-            await s2.commit()
-        consolidated += 1
-        if progress is not None:
-            await progress(
-                {
-                    "phase": "map (batch)",
-                    "current": consolidated,
-                    "total": total,
-                    "message": f"chapitre {chapter.index} consolidé",
-                }
-            )
-
-    if failures:
-        failed = [
-            (f"c{chapter.index:04d}", failures[_map_key(work, chapter, prompt_version, model)])
-            for chapter in sorted(work.chapters, key=lambda c: c.index)
-            if _map_key(work, chapter, prompt_version, model) in failures
-        ]
-        raise BatchError(
-            f"lot d'extraction : {len(failed)} chapitre(s) en échec ({_failure_details(failed)})"
         )
     return extractions
 

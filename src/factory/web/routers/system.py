@@ -1,6 +1,6 @@
 """Webui : système (W6.5) — santé des services et pilotage du budget.
 
-- `GET /api/system/health` : DB, pont Temporal, endpoint LLM (conf + `models.yaml`)
+- `GET /api/system/health` : DB, pont Temporal, endpoint LLM (conf en base)
   — contrôle **local**, sans appel réseau qui pourrait traîner (le test LLM réel
   reste `POST /api/llm/test`) ;
 - `GET /api/budget` + `POST /api/budget/{pause,resume,stop}` : plafond, consommé,
@@ -16,7 +16,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from factory.llm.roles import load_models
+from factory.llm import config_store as llm_config
+from factory.llm.config_store import effective_models
 from factory.web import audit, budgetstate
 from factory.web.deps import AuthContext, get_auth, get_session, require_csrf, require_role
 from factory.web.schemas import BudgetOut, HealthOut, Role, ServiceHealthOut
@@ -51,14 +52,17 @@ async def system_health(request: Request, auth: Viewer, session: DbSession) -> H
         )
     )
 
-    settings = manager.settings
     try:
-        models = load_models(settings.models_file)
+        models = await effective_models(session)
+        backends = await llm_config.list_backends(session)
         services.append(
             ServiceHealthOut(
                 name="llm",
                 ok=True,
-                detail=f"{settings.llm_base_url} · {len(models.roles)} rôles",
+                detail=(
+                    f"{len(backends)} backends · {len(models.roles)} rôles · "
+                    f"config v{models.version}"
+                ),
             )
         )
     except Exception as exc:  # noqa: BLE001

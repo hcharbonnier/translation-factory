@@ -19,7 +19,7 @@ from factory.models.ir import Arc, Chapter, Segment, SegmentType, Work, source_h
 from factory.orchestration.manager import JobManager
 from factory.web.app import create_app
 from tests.helpers import build_stub_gateway, make_transport
-from tests.web.conftest import login, make_user
+from tests.web.conftest import login, make_user, seed_llm_config
 
 
 def _make_work() -> Work:
@@ -81,11 +81,12 @@ async def harness(engine, tmp_path) -> BibleHarness:
         )
     )
 
-    def gateway_factory(run_id: str) -> Any:
+    async def gateway_factory(run_id: str) -> Any:
         return build_stub_gateway(None, transport, tmp_path, run_id=run_id)
 
     manager = JobManager(session_factory, gateway_factory=gateway_factory, poll_interval=0.05)
     app = create_app(session_factory, cookie_secure=False, orchestrator=manager)
+    await seed_llm_config(session_factory)
 
     async with app.router.lifespan_context(app):
         async with session_factory() as session:

@@ -167,8 +167,13 @@ présents (vérifiés le 23/10). Compteur de non-régression faisant foi :
       au juge (déterministe + MQM, issues/confiance/score consultables), l'acceptation
       définitive est une promotion explicite (`evaluate=true` puis `status=accepted|flagged`)
       — 22/10
-- [ ] (P3 volontaire) Édition de la conf depuis l'UI — **non retenu** : `.env`/
-      `models.yaml` restent la source de vérité
+- [x] (P3 volontaire) Édition de la conf depuis l'UI — d'abord **non retenu**
+      (22/10), puis **retenu et implémenté** par la migration LiteLLM
+      (`docs/plan-migration-litellm.md`, D-M1) : la configuration LLM (backends,
+      modèles, rôles) et les réglages applicatifs vivent **en base**, édités par
+      la partie admin de la webui (écran « Modèles ») ; `models.yaml` est
+      **supprimé** (fichier, repli de démarrage et import — D-M29), `.env` se
+      réduit à `FACTORY_DB_URL` + `FACTORY_SECRET_KEY` — 25/10
 
 ## 7. Séries littéraires — MVP terminé (21/10)
 

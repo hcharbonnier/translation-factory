@@ -9,6 +9,7 @@ import { EvaluationPage } from "./pages/EvaluationPage";
 import { ExportPage } from "./pages/ExportPage";
 import { ImportPage } from "./pages/ImportPage";
 import { LoginPage } from "./pages/LoginPage";
+import { ModelsPage } from "./pages/ModelsPage";
 import { ProvenancePage } from "./pages/ProvenancePage";
 import { ReviewPage } from "./pages/ReviewPage";
 import { SystemPage } from "./pages/SystemPage";
@@ -75,6 +76,14 @@ export default function App() {
         element={
           <RequireAuth>
             <SystemPage />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/models"
+        element={
+          <RequireAuth>
+            <ModelsPage />
           </RequireAuth>
         }
       />

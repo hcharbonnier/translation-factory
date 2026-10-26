@@ -3,6 +3,14 @@
 Document d'implémentation v1.0 · 15 octobre 2026 · Statut : proposé
 Référence : `docs/architecture.md` (v1.0). Ce document traduit l'architecture en plan de construction concret, module par module, avec les choix techniques SOTA et la cartographie sur les jalons M0–M6.
 
+> **Note de mise à jour (25/10)** — plan d'origine. La couche LLM a été migrée
+> depuis : client **SDK LiteLLM** (`factory/llm/client.py`) et configuration
+> **en base** éditée uniquement par la webui (backends, modèles, rôles) ;
+> `models.yaml`, son repli de démarrage, son import et le modèle de repli
+> (`fallback`) sont **supprimés** (`docs/plan-migration-litellm.md`,
+> D-M5/D-M17/D-M29). Les mentions de `models.yaml` / `gateway.py` ci-dessous
+> décrivent le plan d'origine ; le reste de la structure est d'actualité.
+
 ## 0. Principes de construction
 
 - **Un seul déploiement** : `docker-compose.yml` unique, CLI `translate-factory` comme point d'entrée.

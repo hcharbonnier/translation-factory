@@ -29,7 +29,7 @@ from factory.context.alias_index import AliasIndex
 from factory.db import persist
 from factory.db.orm import LlmCall
 from factory.evaluation.contamination import ContaminationReport, run_contamination_probe
-from factory.llm.gateway import LlmGateway, role_usage
+from factory.llm.client import LlmGateway, role_usage
 from factory.llm.roles import SECOND_CHANCE_ROLE, ModelsConfig
 from factory.models.ir import Chapter, Segment, SegmentType, Work
 from factory.translation import pipeline as translation_pipeline

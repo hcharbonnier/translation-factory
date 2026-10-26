@@ -20,8 +20,9 @@ from factory.context.alias_index import AliasIndex
 from factory.db import persist
 from factory.db.orm import Chapter, Entity, LlmCall, QaResult, Segment, SegmentTerm, Translation
 from factory.llm.artifacts import artifact_id
-from factory.llm.gateway import LlmGateway
-from factory.llm.roles import ModelsConfig, load_models
+from factory.llm.client import LlmGateway
+from factory.llm.config_store import effective_settings
+from factory.llm.roles import ModelsConfig
 from factory.models.bible import Bible
 from factory.orchestration.manager import JobManager
 from factory.translation import pipeline as translation_pipeline
@@ -776,14 +777,13 @@ async def edit_segment(
             # hors requête (passes en sessions parallèles, coût journalisé) et
             # écrit ses verdicts sur cette même ligne.
             manager = _manager(request)
-            settings = manager.settings
-            models = load_models(settings.models_file)
-            gateway = manager.gateway(f"review-{chapter.work_id}")
+            settings = await effective_settings(session, manager.settings)
+            gateway = await manager.gateway(f"review-{chapter.work_id}")
             background_tasks.add_task(
                 _evaluate_proposal,
                 session_factory=request.app.state.session_factory,
                 settings=settings,
-                models=models,
+                models=gateway.models,
                 gateway=gateway,
                 work_id=chapter.work_id,
                 chapter_index=chapter.index,
@@ -896,11 +896,10 @@ async def retranslate_segment(
     work = await persist.load_work(session, chapter.work_id)
     if work is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="œuvre introuvable")
-    settings = manager.settings
-    models = load_models(settings.models_file)
-    gateway = manager.gateway(f"retranslate-{chapter.work_id}")
+    settings = await effective_settings(session, manager.settings)
+    gateway = await manager.gateway(f"retranslate-{chapter.work_id}")
     summary = await translation_pipeline.retranslate_segments(
-        session, request.app.state.session_factory, work, gateway, settings, models, [seg.id]
+        session, request.app.state.session_factory, work, gateway, settings, gateway.models, [seg.id]
     )
     if summary["missing"]:
         raise HTTPException(
@@ -940,12 +939,17 @@ async def retranslate_chapter(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="chapitre introuvable")
 
     if payload.force:
-        settings = manager.settings
-        models = load_models(settings.models_file)
-        gateway = manager.gateway(f"retranslate-{work_id}")
+        settings = await effective_settings(session, manager.settings)
+        gateway = await manager.gateway(f"retranslate-{work_id}")
         segment_ids = [s.id for s in chapter.segments]
         await translation_pipeline.retranslate_segments(
-            session, request.app.state.session_factory, work, gateway, settings, models, segment_ids
+            session,
+            request.app.state.session_factory,
+            work,
+            gateway,
+            settings,
+            gateway.models,
+            segment_ids,
         )
         audit_log.record(
             session,
@@ -979,7 +983,9 @@ async def get_audit_findings(
     work_id: str, request: Request, auth: Viewer, session: DbSession
 ) -> list[AuditFindingOut]:
     del auth
-    bible, index, _, _ = await bible_inputs(session, work_id, _manager(request).settings)
+    bible, index, _, _ = await bible_inputs(
+        session, work_id, await effective_settings(session, _manager(request).settings)
+    )
     result = await arc_audit.audit_work(session, work_id, bible, index)
     return [
         AuditFindingOut(
@@ -1002,7 +1008,7 @@ async def invalidate_work(
 ) -> InvalidateOut:
     """Marque `stale` les traductions dont le `context_hash` a changé (invariant 6)."""
     bible, index, translator_cfg, prompt_version = await bible_inputs(
-        session, work_id, _manager(request).settings
+        session, work_id, await effective_settings(session, _manager(request).settings)
     )
     stale = await invalidation.invalidate_stale(
         session, work_id, bible, index, translator_cfg, prompt_version
@@ -1075,9 +1081,10 @@ async def download_artifact(
     artifact_id: str,
     request: Request,
     auth: Viewer,
+    session: DbSession,
 ) -> FileResponse:
     del auth
-    settings = _manager(request).settings
+    settings = await effective_settings(session, _manager(request).settings)
     artifacts_dir = Path(settings.artifacts_dir).resolve()
     try:
         rel = Path(base64.urlsafe_b64decode(artifact_id.encode("ascii")).decode("utf-8"))

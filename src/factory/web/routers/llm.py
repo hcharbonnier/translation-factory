@@ -1,48 +1,182 @@
-"""Webui : configuration LLM — consultation et test (aucun hébergement dans le projet).
+"""Webui : configuration LLM — espace admin (§6 du plan de migration).
 
-La conf est **déclarative** (`.env` + `models.yaml`, versionnés au déploiement) :
-l'UI la montre et permet de la **tester** (appel minimal tracé via la passerelle,
-rôle demandé, journal `llm_calls`), elle ne la modifie pas à l'exécution.
+La configuration LLM vit **en base** (D-M1) : cette API en est l'unique
+éditeur. Écriture réservée à `admin` (D-M10), tests à `editor`+, lecture à
+`reader` (§9). Les secrets ne sortent **jamais** (D-M11) : `key_set` + indice,
+jamais la clé — ni dans une réponse, ni dans un log, ni dans `audit_log`.
 """
 
 from __future__ import annotations
 
 import uuid
-from typing import Annotated
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from factory.llm.roles import load_models
+from factory.db.orm import LlmModel, utcnow
+from factory.llm import catalog as catalog_mod
+from factory.llm import config_store as cs
+from factory.llm import presets as presets_mod
+from factory.llm import secrets as sec
+from factory.llm.config_store import effective_models
 from factory.web import audit
 from factory.web.deps import AuthContext, get_session, require_csrf, require_role
 from factory.web.schemas import (
+    BackendCreateRequest,
+    BackendOut,
+    BackendTestOut,
+    BackendUpdateRequest,
+    CatalogModelOut,
+    CatalogOut,
+    ConfigExportOut,
+    ConfigVersionOut,
+    ConfigVersionsOut,
     LlmConfigOut,
     LlmTestOut,
     LlmTestRequest,
+    ModelOut,
+    ModelsRefreshOut,
+    ModelUpsertRequest,
+    ProviderPresetOut,
     Role,
+    RoleAssignmentOut,
     RoleConfigOut,
+    RoleImpactOut,
+    RoleSaveRequest,
+    SecretsRotateOut,
+    SecretsStatusOut,
+    SettingSaveRequest,
+    SettingSchemaOut,
+    SettingsOut,
 )
 
 router = APIRouter(prefix="/api/llm", tags=["llm"])
 
+Viewer = Annotated[AuthContext, Depends(require_role(Role.READER))]
 EditorUser = Annotated[AuthContext, Depends(require_role(Role.EDITOR))]
+AdminUser = Annotated[AuthContext, Depends(require_role(Role.ADMIN))]
 DbSession = Annotated[AsyncSession, Depends(get_session)]
 
 
+def _http_error(exc: cs.ConfigError) -> HTTPException:
+    """Traduit les erreurs de configuration en statut HTTP explicite."""
+    if isinstance(exc, cs.NotFoundError):
+        return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+    if isinstance(exc, cs.ConflictError):
+        return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+
+def _backend_out(row: Any) -> BackendOut:
+    return BackendOut(
+        id=row.id,
+        name=row.name,
+        provider=row.provider,
+        protocol=row.protocol,
+        base_url=row.base_url,
+        key_set=row.api_key_enc is not None,
+        key_hint=row.key_hint,
+        # Indices seuls (`…abcd`) : les valeurs d'en-têtes sont des credentials,
+        # jamais rendues (D-M11) — même régime que la clé API.
+        extra_headers=sec.header_hints(row.extra_headers),
+        timeout_s=row.timeout_s,
+        max_concurrency=row.max_concurrency,
+        enabled=row.enabled,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
+async def _enrich_missing(
+    *,
+    backend_row: Any,
+    model_name: str,
+    existing: Any,
+    provided: set[str],
+) -> dict[str, Any]:
+    """Complète les métadonnées **absentes** depuis les sources publiées (D-M6).
+
+    Ne remplit que les champs non fournis par la requête **et** vides en base :
+    un choix de l'admin (thinking, effort, budget) ou une valeur déjà connue
+    n'est jamais écrasé (D-M7). Best effort — registre injoignable → `{}`.
+    """
+    def missing(field: str) -> bool:
+        return field not in provided and getattr(existing, field, None) is None
+
+    options_wanted = all(
+        missing(field) for field in ("thinking", "reasoning_effort", "reasoning_budget")
+    ) and missing("reasoning_options")
+    if not any(
+        missing(field)
+        for field in ("context_window", "supports_structured_output", "reasoning_options", "raw")
+    ):
+        return {}
+    dev_data = await catalog_mod.fetch_models_dev()
+    enriched = catalog_mod.enrich_fields(
+        details=None,
+        dev=catalog_mod.models_dev_card(
+            dev_data, model_name, bucket=catalog_mod.provider_of(backend_row.base_url)
+        ),
+    )
+    updates: dict[str, Any] = {}
+    for field in ("context_window", "supports_structured_output", "raw"):
+        if missing(field) and enriched.get(field) is not None:
+            updates[field] = enriched[field]
+    # `reasoning_options` restreint les valeurs acceptées (D-M16) : ne le poser
+    # que si l'admin n'a encore exprimé aucun réglage de thinking, sinon il
+    # invaliderait silencieusement une saisie déjà acceptée (§7.2).
+    if options_wanted and enriched.get("reasoning_options") is not None:
+        updates["reasoning_options"] = enriched["reasoning_options"]
+    return updates
+
+
+def _model_out(row: Any) -> ModelOut:
+    return ModelOut(
+        backend_id=row.backend_id,
+        model_name=row.model_name,
+        source=row.source,
+        context_window=row.context_window,
+        supports_structured_output=row.supports_structured_output,
+        reasoning_options=row.reasoning_options,
+        thinking=row.thinking,
+        reasoning_effort=row.reasoning_effort,
+        reasoning_budget=row.reasoning_budget,
+        fetched_at=row.fetched_at,
+        sdk_card=catalog_mod.model_card(row.model_name),
+        published_card=catalog_mod.published_card(row.raw),
+    )
+
+
+def _decrypt_key(row: Any) -> str | None:
+    """Clé du backend pour un appel sortant — jamais retournée, jamais loggée.
+
+    Une clé illisible (clé maîtresse absente ou rotée) propage `SecretError`
+    (même contrat que `LlmGateway.connection_for`) : jamais de requête
+    silencieusement non authentifiée. Les endpoints traduisent l'échec en
+    409 « clé illisible » (ressaisie / rotation).
+    """
+    if row.api_key_enc is None:
+        return None
+    return sec.decrypt(row.api_key_enc, key_cipher_id=row.key_cipher_id)
+
+
+# ------------------------------------------------------------------ config
+
+
 @router.get("/config", response_model=LlmConfigOut)
-async def get_llm_config(request: Request, auth: EditorUser) -> LlmConfigOut:
+async def get_llm_config(request: Request, auth: Viewer, session: DbSession) -> LlmConfigOut:
     del auth
     settings = request.app.state.orchestrator.settings
-    models = load_models(settings.models_file)
+    models = await effective_models(session)
     roles = [
         RoleConfigOut(
             role=name,
             model=cfg.model,
             spec=cfg.spec,
-            fallback=cfg.fallback,
             thinking=cfg.thinking,
             reasoning_effort=cfg.reasoning_effort,
+            reasoning_budget=cfg.reasoning_budget,
             max_token=cfg.max_token,
         )
         for name, cfg in sorted(models.roles.items())
@@ -52,34 +186,535 @@ async def get_llm_config(request: Request, auth: EditorUser) -> LlmConfigOut:
         base_url=str(settings.llm_base_url),
         timeout_s=float(settings.llm_timeout),
         max_concurrency=int(settings.llm_max_concurrency),
-        batch_enabled=bool(settings.batch_enabled),
         prompts_version=settings.prompts_version,
         models_version=str(models.version) if models.version is not None else None,
+        config_ready=await cs.config_ready(session),
+        dev_mode=bool(await cs.dev_override_model(session)),
         roles=roles,
     )
 
 
-@router.post("/test", response_model=LlmTestOut, dependencies=[Depends(require_csrf)])
-async def test_llm_role(
-    payload: LlmTestRequest,
-    request: Request,
-    auth: EditorUser,
+# ---------------------------------------------------------------- backends
+
+
+@router.get("/provider-presets", response_model=list[ProviderPresetOut])
+async def list_provider_presets(auth: Viewer) -> list[ProviderPresetOut]:
+    """Backends connus proposés à l'écran « Backends » (D-M30).
+
+    Presets verrouillés (provider, endpoint, protocole) + « OpenAI Compatible »
+    qui ouvre seule la configuration custom. Lecture ouverte à `reader`.
+    """
+    del auth
+    return [
+        ProviderPresetOut(
+            id=preset.id,
+            label=preset.label,
+            kind=preset.kind,
+            provider=preset.provider,
+            base_url=preset.base_url,
+            protocols=list(preset.protocols),
+            key_required=preset.key_required,
+            endpoint_editable=preset.endpoint_editable,
+        )
+        for preset in presets_mod.PROVIDER_PRESETS
+    ]
+
+
+@router.get("/backends", response_model=list[BackendOut])
+async def list_backends(auth: Viewer, session: DbSession) -> list[BackendOut]:
+    del auth
+    return [_backend_out(row) for row in await cs.list_backends(session)]
+
+
+@router.post(
+    "/backends",
+    response_model=BackendOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_csrf)],
+)
+async def create_backend(
+    payload: BackendCreateRequest, auth: AdminUser, session: DbSession
+) -> BackendOut:
+    try:
+        row = await cs.create_backend(
+            session,
+            name=payload.name,
+            provider=payload.provider,
+            base_url=payload.base_url,
+            protocol=payload.protocol,
+            api_key=payload.api_key,
+            extra_headers=payload.extra_headers,
+            timeout_s=payload.timeout_s,
+            max_concurrency=payload.max_concurrency,
+            enabled=payload.enabled,
+            created_by=auth.user.id,
+        )
+    except cs.ConfigError as exc:
+        raise _http_error(exc) from exc
+    audit.record(
+        session,
+        action="llm.backend.created",
+        user_id=auth.user.id,
+        entity_type="llm_backend",
+        entity_id=row.id,
+        detail={"name": row.name, "provider": row.provider, "base_url": row.base_url},
+    )
+    return _backend_out(row)
+
+
+@router.patch(
+    "/backends/{backend_id}",
+    response_model=BackendOut,
+    dependencies=[Depends(require_csrf)],
+)
+async def update_backend(
+    backend_id: str, payload: BackendUpdateRequest, auth: AdminUser, session: DbSession
+) -> BackendOut:
+    try:
+        row = await cs.update_backend(
+            session,
+            backend_id,
+            user_id=auth.user.id,
+            name=payload.name,
+            provider=payload.provider,
+            base_url=payload.base_url,
+            protocol=payload.protocol,
+            api_key=payload.api_key,
+            clear_api_key=payload.clear_api_key,
+            extra_headers=payload.extra_headers,
+            timeout_s=payload.timeout_s,
+            max_concurrency=payload.max_concurrency,
+            enabled=payload.enabled,
+        )
+    except cs.ConfigError as exc:
+        raise _http_error(exc) from exc
+    audit.record(
+        session,
+        action="llm.backend.updated",
+        user_id=auth.user.id,
+        entity_type="llm_backend",
+        entity_id=row.id,
+        detail={"name": row.name},
+    )
+    return _backend_out(row)
+
+
+@router.delete(
+    "/backends/{backend_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_csrf)],
+)
+async def delete_backend(backend_id: str, auth: AdminUser, session: DbSession) -> None:
+    try:
+        row = await cs.get_backend(session, backend_id)
+        await cs.delete_backend(session, backend_id, user_id=auth.user.id)
+    except cs.ConfigError as exc:
+        raise _http_error(exc) from exc
+    audit.record(
+        session,
+        action="llm.backend.deleted",
+        user_id=auth.user.id,
+        entity_type="llm_backend",
+        entity_id=backend_id,
+        detail={"name": row.name},
+    )
+
+
+@router.post(
+    "/backends/{backend_id}/test",
+    response_model=BackendTestOut,
+    dependencies=[Depends(require_csrf)],
+)
+async def test_backend(
+    backend_id: str, auth: EditorUser, session: DbSession
+) -> BackendTestOut:
+    """Test de connectivité + listing (journalisé) — jamais la clé ni les en-têtes."""
+    try:
+        row = await cs.get_backend(session, backend_id)
+    except cs.ConfigError as exc:
+        raise _http_error(exc) from exc
+    try:
+        listing = await catalog_mod.fetch_provider_models(
+            row, api_key=_decrypt_key(row), timeout_s=min(row.timeout_s, 30.0)
+        )
+    except sec.SecretError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"{exc} — ressaisir la clé du backend",
+        ) from exc
+    except catalog_mod.CatalogError as exc:
+        audit.record(
+            session,
+            action="llm.backend.tested",
+            user_id=auth.user.id,
+            entity_type="llm_backend",
+            entity_id=backend_id,
+            detail={"ok": False, "error": str(exc)[:500]},
+        )
+        return BackendTestOut(ok=False, error=str(exc)[:500])
+    audit.record(
+        session,
+        action="llm.backend.tested",
+        user_id=auth.user.id,
+        entity_type="llm_backend",
+        entity_id=backend_id,
+        detail={"ok": True, "models_listed": len(listing["models"])},
+    )
+    return BackendTestOut(
+        ok=True,
+        latency_ms=listing["latency_ms"],
+        models_listed=len(listing["models"]),
+    )
+
+
+# ------------------------------------------------------------------ modèles
+
+
+@router.get("/backends/{backend_id}/models", response_model=list[ModelOut])
+async def list_backend_models(
+    backend_id: str, auth: Viewer, session: DbSession
+) -> list[ModelOut]:
+    del auth
+    try:
+        await cs.get_backend(session, backend_id)
+    except cs.ConfigError as exc:
+        raise _http_error(exc) from exc
+    return [_model_out(row) for row in await cs.list_models(session, backend_id)]
+
+
+@router.post(
+    "/backends/{backend_id}/models",
+    response_model=ModelOut,
+    dependencies=[Depends(require_csrf)],
+)
+async def upsert_model(
+    backend_id: str, payload: ModelUpsertRequest, auth: AdminUser, session: DbSession
+) -> ModelOut:
+    """Ajoute **ou configure** un modèle (§0.2) — saisie libre toujours possible.
+
+    Les champs absents de la requête conservent leur valeur courante : le
+    choix de thinking de l'admin (D-M7) n'est jamais écrasé par une mise à jour
+    partielle.
+    """
+    try:
+        existing = await cs.get_model(session, backend_id, payload.model_name)
+        # Mise à jour partielle déléguée à `upsert_model` (contrat `_UNSET`) :
+        # ne transmettre que les champs **présents** dans la requête. Un merge
+        # ici dupliquerait la règle et régresserait silencieusement les champs
+        # d'une mise à jour concurrente non transmise (relecture avant écriture).
+        provided = payload.model_fields_set
+        updates: dict[str, Any] = {
+            field: getattr(payload, field)
+            for field in (
+                "source",
+                "context_window",
+                "supports_structured_output",
+                "reasoning_options",
+                "thinking",
+                "reasoning_effort",
+                "reasoning_budget",
+            )
+            if field in provided
+        }
+        updates.update(
+            await _enrich_missing(
+                backend_row=await cs.get_backend(session, backend_id),
+                model_name=payload.model_name,
+                existing=existing,
+                provided=provided,
+            )
+        )
+        row = await cs.upsert_model(
+            session,
+            backend_id,
+            model_name=payload.model_name,
+            **updates,
+            user_id=auth.user.id,
+            reason=f"model:{backend_id}:{payload.model_name}",
+        )
+    except cs.ConfigError as exc:
+        raise _http_error(exc) from exc
+    audit.record(
+        session,
+        action="llm.model.updated" if existing is not None else "llm.model.added",
+        user_id=auth.user.id,
+        entity_type="llm_model",
+        entity_id=f"{backend_id}:{payload.model_name}",
+        detail={"source": row.source},
+    )
+    return _model_out(row)
+
+
+@router.delete(
+    "/backends/{backend_id}/models/{model_name:path}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_csrf)],
+)
+async def delete_model(
+    backend_id: str, model_name: str, auth: AdminUser, session: DbSession
+) -> None:
+    try:
+        await cs.delete_model(session, backend_id, model_name, user_id=auth.user.id)
+    except cs.ConfigError as exc:
+        raise _http_error(exc) from exc
+    audit.record(
+        session,
+        action="llm.model.deleted",
+        user_id=auth.user.id,
+        entity_type="llm_model",
+        entity_id=f"{backend_id}:{model_name}",
+    )
+
+
+async def _refresh_models(session: AsyncSession, row: Any, user_id: int) -> ModelsRefreshOut:
+    listing = await catalog_mod.fetch_provider_models(
+        row, api_key=_decrypt_key(row), timeout_s=min(row.timeout_s, 30.0)
+    )
+    # Croisement registre (§14.1-4) : best effort — un registre injoignable
+    # laisse les métadonnées du listing seules, le refresh ne bloque jamais.
+    dev_data = await catalog_mod.fetch_models_dev()
+    bucket = catalog_mod.provider_of(row.base_url)
+    details = listing.get("details") or {}
+    # Relevé diff **en masse** : une seule lecture de l'existant puis un seul
+    # flush — un listing en retourne facilement 300+, un upsert par modèle
+    # coûterait plusieurs requêtes chacun dans la même transaction.
+    known = {
+        model.model_name: model
+        for model in await cs.list_models(session, row.id)
+    }
+    added_names = [name for name in listing["models"] if name not in known]
+    for name in added_names:
+        enriched = catalog_mod.enrich_fields(
+            details=details.get(name),
+            dev=catalog_mod.models_dev_card(dev_data, name, bucket=bucket),
+        )
+        session.add(
+            LlmModel(
+                backend_id=row.id,
+                model_name=name,
+                source="provider",
+                fetched_at=utcnow(),
+                **enriched,
+            )
+        )
+    # Complément des modèles déjà enregistrés : un refresh antérieur pouvait
+    # avoir ignoré les métadonnées (registre absent). Ne remplir que les cases
+    # **vides** — jamais les choix de l'admin (D-M7) ni une valeur connue.
+    options_backfilled = False
+    for name, model in known.items():
+        enriched = catalog_mod.enrich_fields(
+            details=details.get(name),
+            dev=catalog_mod.models_dev_card(dev_data, name, bucket=bucket),
+        )
+        changed = False
+        for field in ("context_window", "supports_structured_output", "raw"):
+            if getattr(model, field) is None and enriched.get(field) is not None:
+                setattr(model, field, enriched[field])
+                changed = True
+        if (
+            model.reasoning_options is None
+            and enriched.get("reasoning_options") is not None
+            and model.reasoning_effort is None
+            and model.reasoning_budget is None
+        ):
+            # `reasoning_options` restreint les valeurs acceptées (D-M16) : ne
+            # pas le poser sur un modèle dont l'admin a déjà exprimé un réglage.
+            model.reasoning_options = enriched["reasoning_options"]
+            options_backfilled = True
+            changed = True
+        if changed:
+            model.fetched_at = utcnow()
+    await session.flush()
+    added = len(added_names)
+    # `reasoning_options` change la résolution des rôles (escalade, D-M20) :
+    # c'est un changement de configuration, il compte (D-M4).
+    if added or options_backfilled:
+        await cs.bump_config_version(
+            session, changed_by=user_id, reason=f"catalog:refreshed:{row.id}"
+        )
+    return ModelsRefreshOut(
+        backend_id=row.id, models=listing["models"], added=added, latency_ms=listing["latency_ms"]
+    )
+
+
+@router.post(
+    "/backends/{backend_id}/models/refresh",
+    response_model=ModelsRefreshOut,
+    dependencies=[Depends(require_csrf)],
+)
+async def refresh_backend_models(
+    backend_id: str, auth: AdminUser, session: DbSession
+) -> ModelsRefreshOut:
+    try:
+        row = await cs.get_backend(session, backend_id)
+        return await _refresh_models(session, row, auth.user.id)
+    except cs.ConfigError as exc:
+        raise _http_error(exc) from exc
+    except sec.SecretError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"{exc} — ressaisir la clé du backend",
+        ) from exc
+    except catalog_mod.CatalogError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+
+
+# -------------------------------------------------------------------- rôles
+
+
+@router.get("/roles", response_model=list[RoleAssignmentOut])
+async def list_roles(auth: Viewer, session: DbSession) -> list[RoleAssignmentOut]:
+    """Rôles + affectation + `spec` + carte-guide (annexe 2) ; `assigned` dit
+    si la base porte déjà le rôle (D-M29 : la base est la seule source)."""
+    del auth
+    resolved = await effective_models(session)
+    rows = await cs.load_roles(session)
+    out: list[RoleAssignmentOut] = []
+    for role in cs.KNOWN_ROLES:
+        cfg = resolved.roles.get(role)
+        row = rows.get(role)
+        out.append(
+            RoleAssignmentOut(
+                role=role,
+                backend_id=row.backend_id if row is not None else None,
+                model=row.model if row is not None else None,
+                spec=cfg.spec if cfg is not None else None,
+                thinking=cfg.thinking if cfg is not None else None,
+                reasoning_effort=cfg.reasoning_effort if cfg is not None else None,
+                reasoning_budget=cfg.reasoning_budget if cfg is not None else None,
+                max_token=row.max_token if row is not None else None,
+                effort_ladder=list(row.effort_ladder) if row is not None and row.effort_ladder else [],
+                output_mode=row.output_mode if row is not None else "tool_call",
+                guide_key=f"models.guide.{role}",
+                assigned=row is not None,
+            )
+        )
+    return out
+
+
+@router.put(
+    "/roles/{role}",
+    response_model=RoleAssignmentOut,
+    dependencies=[Depends(require_csrf)],
+)
+async def save_role(
+    role: str, payload: RoleSaveRequest, auth: AdminUser, session: DbSession
+) -> RoleAssignmentOut:
+    """Affectation d'un modèle à un rôle — validation **structurelle** (D-M9).
+
+    Refusée tant que la base n'a **aucun backend** (D-M29) : il faut d'abord
+    créer un backend (écran « Backends ») auquel rattacher le rôle.
+    """
+    backends = await cs.list_backends(session)
+    if not backends:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "aucun backend configuré — créez d'abord un backend "
+                "(écran Backends) pour affecter un modèle à un rôle"
+            ),
+        )
+    before = (await effective_models(session)).roles.get(role)
+    try:
+        row = await cs.save_role(
+            session,
+            role,
+            backend_id=payload.backend_id,
+            model=payload.model,
+            max_token=payload.max_token,
+            effort_ladder=payload.effort_ladder,
+            output_mode=payload.output_mode,
+            updated_by=auth.user.id,
+            reason=payload.reason,
+        )
+    except cs.ConfigError as exc:
+        raise _http_error(exc) from exc
+    after = (await cs.load_models_config(session)).roles.get(role)
+    audit.record(
+        session,
+        action="llm.role.updated",
+        user_id=auth.user.id,
+        entity_type="llm_role",
+        entity_id=role,
+        detail={
+            "old_spec": before.spec if before is not None else None,
+            "new_spec": after.spec if after is not None else None,
+        },
+    )
+    return RoleAssignmentOut(
+        role=role,
+        backend_id=row.backend_id,
+        model=row.model,
+        spec=after.spec if after is not None else None,
+        thinking=after.thinking if after is not None else None,
+        reasoning_effort=after.reasoning_effort if after is not None else None,
+        reasoning_budget=after.reasoning_budget if after is not None else None,
+        max_token=row.max_token,
+        effort_ladder=list(row.effort_ladder) if row.effort_ladder else [],
+        output_mode=row.output_mode,
+        guide_key=f"models.guide.{role}",
+        assigned=True,
+    )
+
+
+@router.get("/roles/{role}/impact", response_model=RoleImpactOut)
+async def role_impact(
+    role: str,
+    auth: Viewer,
     session: DbSession,
-) -> LlmTestOut:
-    """Teste la conf : un appel minimal vers le modèle du rôle, tracé (`llm_calls`)."""
+    backend_id: str | None = Query(default=None),
+    model: str | None = Query(default=None),
+    max_token: int | None = Query(default=None),
+    clear_max_token: bool = Query(default=False),
+    output_mode: str | None = Query(default=None),
+    effort_ladder: str | None = Query(default=None),
+) -> RoleImpactOut:
+    """Rayon d'invalidation du changement projeté (§7.4, D-M24) : `spec` identique
+    → « aucun effet » ; différent → volume de segments re-traités, comme dans un
+    build. Pour `translator`, l'impact est global → confirmation explicite.
+    Paramètres absents = valeurs conservées ; `clear_max_token=true` projette le
+    retrait du plafond (comme la sauvegarde avec `max_token` absent du corps)."""
+    del auth
+    try:
+        result = await cs.role_impact(
+            session,
+            role,
+            backend_id=backend_id,
+            model=model,
+            max_token=max_token,
+            clear_max_token=clear_max_token,
+            output_mode=output_mode,
+            effort_ladder=(
+                [item.strip() for item in effort_ladder.split(",") if item.strip()]
+                if effort_ladder
+                else None
+            ),
+        )
+    except cs.ConfigError as exc:
+        raise _http_error(exc) from exc
+    return RoleImpactOut(**result)
+
+
+async def _test_role(request: Request, session: AsyncSession, role: str, auth: AuthContext) -> LlmTestOut:
+    """Appel minimal journalisé (§7.3) : ok/ko, modèle, latence, coût, extrait."""
     settings = request.app.state.orchestrator.settings
-    models = load_models(settings.models_file)
-    if payload.role not in models.roles:
+    models = await effective_models(session)
+    if role not in models.roles:
+        detail = (
+            f"rôle non configuré : {role} — assignez un modèle dans la webui (écran Modèles)"
+            if role in cs.KNOWN_ROLES
+            else f"rôle inconnu : {role}"
+        )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"rôle inconnu : {payload.role}",
+            detail=detail,
         )
     trace = uuid.uuid4().hex[:12]
-    gateway = request.app.state.orchestrator.gateway(f"llm-test-{trace}")
+    gateway = await request.app.state.orchestrator.gateway(f"llm-test-{trace}")
     try:
         text, call = await gateway.complete_text(
             session=session,
-            role=payload.role,
+            role=role,
             messages=[{"role": "user", "content": "Réponds uniquement par : ok"}],
             idempotency_key=f"llm-test:{trace}",
             prompt_version=settings.prompts_version,
@@ -90,14 +725,14 @@ async def test_llm_role(
             action="llm.test_failed",
             user_id=auth.user.id,
             entity_type="llm_role",
-            entity_id=payload.role,
+            entity_id=role,
             detail={"error": str(exc)[:500]},
         )
         await session.commit()
         return LlmTestOut(
             ok=False,
-            role=payload.role,
-            model=models.get(payload.role).model,
+            role=role,
+            model=models.get(role).model,
             error=str(exc)[:500],
         )
     audit.record(
@@ -105,14 +740,205 @@ async def test_llm_role(
         action="llm.test",
         user_id=auth.user.id,
         entity_type="llm_role",
-        entity_id=payload.role,
+        entity_id=role,
         detail={"llm_call_id": call.id, "model": call.model},
     )
     return LlmTestOut(
         ok=True,
-        role=payload.role,
+        role=role,
         model=call.model,
         latency_ms=call.latency_ms,
         cost_usd=call.cost_usd,
         response=text[:80],
     )
+
+
+@router.post("/roles/{role}/test", response_model=LlmTestOut, dependencies=[Depends(require_csrf)])
+async def test_role(
+    role: str, request: Request, auth: EditorUser, session: DbSession
+) -> LlmTestOut:
+    return await _test_role(request, session, role, auth)
+
+
+@router.post("/test", response_model=LlmTestOut, dependencies=[Depends(require_csrf)])
+async def test_llm_role(
+    payload: LlmTestRequest,
+    request: Request,
+    auth: EditorUser,
+    session: DbSession,
+) -> LlmTestOut:
+    """Teste la conf (forme historique, corps `{role}`) — idem `/roles/{role}/test`."""
+    return await _test_role(request, session, payload.role, auth)
+
+
+# ---------------------------------------------------------------- réglages
+
+
+@router.get("/settings", response_model=SettingsOut)
+async def get_settings(auth: AdminUser, session: DbSession) -> SettingsOut:
+    del auth
+    values = await cs.all_settings(session)
+    specs = sorted(cs.SETTING_SCHEMAS.values(), key=lambda spec: spec.order)
+    return SettingsOut(
+        settings=[
+            SettingSchemaOut(
+                key=spec.key,
+                kind=spec.kind,
+                default=spec.default,
+                value=values[spec.key],
+                minimum=spec.minimum,
+                maximum=spec.maximum,
+                choices=list(spec.choices),
+                order=spec.order,
+                restart=spec.restart,
+                label_key=spec.label_key,
+                help_key=spec.help_key,
+            )
+            for spec in specs
+        ],
+    )
+
+
+@router.put(
+    "/settings/{key}",
+    response_model=SettingSchemaOut,
+    dependencies=[Depends(require_csrf)],
+)
+async def save_setting(
+    key: str, payload: SettingSaveRequest, auth: AdminUser, session: DbSession
+) -> SettingSchemaOut:
+    try:
+        value = await cs.set_setting(session, key, payload.value, user_id=auth.user.id)
+    except cs.ConfigError as exc:
+        raise _http_error(exc) from exc
+    audit.record(
+        session,
+        action="llm.setting.updated",
+        user_id=auth.user.id,
+        entity_type="app_setting",
+        entity_id=key,
+    )
+    spec = cs.SETTING_SCHEMAS[key]
+    return SettingSchemaOut(
+        key=spec.key,
+        kind=spec.kind,
+        default=spec.default,
+        value=value,
+        minimum=spec.minimum,
+        maximum=spec.maximum,
+        choices=list(spec.choices),
+        order=spec.order,
+        restart=spec.restart,
+        label_key=spec.label_key,
+        help_key=spec.help_key,
+    )
+
+
+# ------------------------------------------------ catalogue, export, secrets
+
+
+@router.get("/catalog", response_model=CatalogOut)
+async def get_catalog(auth: Viewer, session: DbSession) -> CatalogOut:
+    del auth
+    rows = await cs.list_models(session)
+    return CatalogOut(
+        models=[
+            CatalogModelOut(
+                model_name=row.model_name,
+                source=row.source,
+                backend_id=row.backend_id,
+                known=True,
+            )
+            for row in rows
+        ],
+    )
+
+
+@router.post(
+    "/catalog/refresh",
+    response_model=list[ModelsRefreshOut],
+    dependencies=[Depends(require_csrf)],
+)
+async def refresh_catalog(auth: AdminUser, session: DbSession) -> list[ModelsRefreshOut]:
+    """Rafraîchit le listing de chaque backend actif (cache de catalogue)."""
+    results: list[ModelsRefreshOut] = []
+    for row in await cs.list_backends(session):
+        if not row.enabled:
+            continue
+        try:
+            results.append(await _refresh_models(session, row, auth.user.id))
+        except catalog_mod.CatalogError:
+            continue
+        except sec.SecretError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"{exc} — ressaisir la clé du backend",
+            ) from exc
+    audit.record(
+        session,
+        action="llm.catalog.refreshed",
+        user_id=auth.user.id,
+        detail={"backends": len(results)},
+    )
+    return results
+
+
+@router.get("/export", response_model=ConfigExportOut)
+async def export_config(auth: AdminUser, session: DbSession) -> ConfigExportOut:
+    del auth
+    return ConfigExportOut(**(await cs.export_config(session)))
+
+
+@router.get("/versions", response_model=ConfigVersionsOut)
+async def list_versions(auth: Viewer, session: DbSession) -> ConfigVersionsOut:
+    """Historique de configuration — consultation seule, **pas de restore** (D-M19)."""
+    del auth
+    rows = await cs.list_config_versions(session)
+    return ConfigVersionsOut(
+        current_version=await cs.current_config_version(session),
+        versions=[
+            ConfigVersionOut(
+                version=row.version,
+                changed_by=row.changed_by,
+                reason=row.reason,
+                created_at=row.created_at,
+            )
+            for row in rows
+        ],
+    )
+
+
+@router.get("/secrets/status", response_model=SecretsStatusOut)
+async def secrets_status(auth: AdminUser) -> SecretsStatusOut:
+    del auth
+    state = sec.master_key_state()
+    return SecretsStatusOut(
+        master_key_set=state == sec.MASTER_KEY_OK,
+        master_key_state=state,
+        master_key_min_len=sec.MIN_MASTER_KEY_LEN,
+        cipher_id=sec.current_cipher_id(),
+    )
+
+
+@router.post(
+    "/secrets/rotate",
+    response_model=SecretsRotateOut,
+    dependencies=[Depends(require_csrf)],
+)
+async def rotate_secrets(auth: AdminUser, session: DbSession) -> SecretsRotateOut:
+    """Rechiffre les clés avec la clé maîtresse courante (§4.4) — sans changer la
+    `config_version` (D-M4) : aucune traduction invalidée."""
+    state = sec.master_key_state()
+    if state != sec.MASTER_KEY_OK:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=sec.master_key_problem(state, refused="rotation impossible"),
+        )
+    result = await cs.rotate_stored_secrets(session, user_id=auth.user.id)
+    audit.record(
+        session,
+        action="llm.secrets.rotated",
+        user_id=auth.user.id,
+        detail={"rotated": len(result["rotated"]), "needs_reentry": result["needs_reentry"]},
+    )
+    return SecretsRotateOut(**result)

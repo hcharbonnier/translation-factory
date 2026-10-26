@@ -13,6 +13,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   api,
   workQueryKey,
+  type ConfigDrift,
   type InheritanceRefresh,
   type Job,
   type JobConflict,
@@ -24,7 +25,7 @@ import {
 import { useAuth } from "../auth";
 import { TranslationStatsGrid } from "../components/TranslationStatsGrid";
 import { WorkLayout, useStatusLabel } from "../components/WorkLayout";
-import { ErrorNote, HelpTip, Term, useConfirm, useSimpleMode } from "../help";
+import { ErrorNote, HelpNote, HelpTip, Term, useConfirm, useSimpleMode } from "../help";
 import { useI18n } from "../i18n";
 import {
   Button,
@@ -212,6 +213,12 @@ export function WorkPage() {
   const work = useQuery({
     queryKey: workQueryKey(workId),
     queryFn: () => api<WorkDetail>(`/works/${workId}`),
+  });
+
+  // Corpus déprécié (D-M24) : badge visuel + relance facultative, jamais auto.
+  const drift = useQuery({
+    queryKey: [...workQueryKey(workId), "config-drift"],
+    queryFn: () => api<ConfigDrift>(`/works/${workId}/config-drift`),
   });
 
   const invalidate = () => {
@@ -794,6 +801,20 @@ export function WorkPage() {
 
   return (
     <WorkLayout>
+      {drift.data?.deprecated && (
+        <HelpNote tone="warning" className="mb-4" topic="models.impact">
+          <p className="flex flex-wrap items-center gap-2">
+            <Chip tone="warn">{t("work.drift.badge")}</Chip>
+            <span>
+              {t("work.drift.message", {
+                segments: drift.data.stale_segments,
+                chapters: drift.data.stale_chapters,
+              })}
+            </span>
+            <span className="text-xs text-ink-mute">{t("work.drift.relaunch")}</span>
+          </p>
+        </HelpNote>
+      )}
       {detail.relations.length > 0 && (
         <Panel
           className="mb-4"

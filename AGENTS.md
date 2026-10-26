@@ -31,6 +31,7 @@ PostgreSQL (+ pgvector) = source de vérité  ·   stockage objet : artefacts, l
 - `docs/rapport-ui.md` — refonte UI/UX de la webui (design system, vue pipeline unifiée,
   parité 100 %) : fait foi pour la structure des écrans, devant la §4 de `plan-webui.md`.
 - `docs/plan-ingestion-txt.md` — ingestion TXT multilingue (encodage déterministe, replis « jamais 0 chapitre », assistant de règle de chapitres).
+- `docs/plan-migration-litellm.md` — migration de la configuration LLM vers l'écosystème LiteLLM SDK (base de vérité, admin webui, suppressions assumées) : fait foi pour la couche LLM ; suivi dans `docs/CHECKLIST-migration-litellm.md`.
 - `docs/deployment.md` — déploiement (reverse proxy, durcissement, service `web`).
 
 ## Invariants de conception (ne jamais violer)
@@ -45,7 +46,7 @@ PostgreSQL (+ pgvector) = source de vérité  ·   stockage objet : artefacts, l
 4. **Traduction directe source→cible, sans pivot intermédiaire.** Étape d'analyse de scène en amont (qui parle à qui, registre, implicites, références culturelles), puis traduction avec raisonnement activé, sortie structurée en JSON schema, alignement par segment. Passe de traduction forte + révisions ciblées sur les segments signalés — **pas** de réécriture « styliste » systématique (lissage, dérive, coût).
 5. **QA en deux étages.**
     - Déterministe : alignement des paragraphes, nombres, noms vs bible, résiduel du script source, ratio de longueur (par paire de langues), répétitions/boucles, omissions, ponctuation des dialogues.
-   - Juge LLM avec grille MQM (exactitude, terminologie, fluidité, style), **d'une autre famille de modèles que le traducteur** (biais d'auto-préférence).
+   - Juge LLM avec grille MQM (exactitude, terminologie, fluidité, style), **d'une autre famille de modèles que le traducteur** (biais d'auto-préférence). **Depuis la migration LiteLLM (D-M9), ce garde-fou n'est plus détecté ni bloqué par le code** : il est porté par l'admin, rappelé par la carte-guide du rôle `judge` — la responsabilité est assumée et tracée.
    - Routage : segment mal noté → réparation ciblée avec nombre de tentatives borné → publication avec flag + score de confiance. Le flag n'implique aucun humain : c'est une donnée de comparaison.
 6. **Invalidation comme dans un build.** Chaque traduction est clé sur `hash(source, version de bible, version du prompt, modèle)`. Si une décision de bible change, les segments dépendants sont invalidés et re-traduits. Reprise, idempotence, reproductibilité.
 7. **Export typographique déterministe.** Reconstruction de l'EPUB depuis la représentation intermédiaire. Typographie pilotée par le profil de langue cible : le profil `fr` (espaces insécables, guillemets `« »`, conversion des citations chinoises `“ ”` / `「 」`) est le profil de référence ; les autres profils sont identité au départ. Le déterminisme et l'idempotence (hors LLM) s'appliquent à tous les profils.
@@ -57,15 +58,26 @@ PostgreSQL (+ pgvector) = source de vérité  ·   stockage objet : artefacts, l
 | Besoin | Choix | Remarque |
 |---|---|---|
 | Workflow durable | Temporal | Retries, quotas, budget cap, reprise après crash |
-| Passerelle LLM | Client mince (API OpenAI-compatible **distante**) | Chat completions + JSON schema (compatibilité maximale) ; rôles de modèles configurables ; **aucun hébergement LLM dans ce projet** (conf via `.env` + `models.yaml`) |
+| Passerelle LLM | **SDK LiteLLM (`litellm==1.106.3`, épinglé)** — enveloppe `factory/llm/client.py` | `acompletion` / `responses` ; retries, timeouts, mapping d'erreurs, usage et coût natifs ; multi-providers ; **aucun hébergement LLM dans ce projet**. La configuration (backends, modèles, rôles) vit **en base**, éditée par la webui (D-M1) ; `.env` se réduit à `FACTORY_DB_URL` + `FACTORY_SECRET_KEY` |
 | Mémoire | PostgreSQL + pgvector | Neo4j et Qdrant seulement si les requêtes de graphe deviennent réellement nécessaires |
 | Observabilité | Langfuse ou OpenTelemetry | Coût, latence et prompts par étape ; log de chaque appel |
-| Coût | API Batch si le fournisseur l'expose | Pas toujours couvert par la couche « OpenAI-compatible » |
+| Coût | Carte du SDK (`model_cost`) | Hors carte / local = 0 $ assumé ; pas de tarif maison |
 | UI | Web UI de pilotage et de retouche (FastAPI + React/TS/Vite, `webui/`) | Pas d'Open WebUI ; vue bilingue de relecture intégrée (W4) ; interface multilingue (W8) : un bundle JSON par langue (`locales/`), **anglais par défaut et langue source**, traduit par le modèle configuré depuis l'écran Système |
 
 ## Accès LLM (développement et test)
 
-Pour la phase de développement et de test, la passerelle LLM est configurée de bout en bout par le fichier `.env` du projet (hors dépôt, au format de `.env.example`) : les variables `FACTORY_LLM_BASE_URL` / `FACTORY_LLM_API_KEY` (API OpenAI-compatible) et `models.yaml` pilotent le pipeline exactement comme en production. Ce fichier est fonctionnel : l'utiliser tel quel pour tout test nécessitant un accès réel au LLM (fumée de bout en bout, calibration du juge), sans configuration supplémentaire. Ne pas le committer, ne pas logguer son contenu.
+La configuration LLM vit **en base** (migration LiteLLM, D-M1) : backends (adresse
++ clé chiffrée), modèles et rôles s'éditent **uniquement** dans la partie admin de
+la webui (écran « Modèles ») — il n'existe aucun fichier de configuration de
+modèles (`models.yaml` supprimé avec son repli et son import, D-M29). Pour le
+dev/test, le fichier `.env` (hors dépôt, au format de `.env.example`) porte
+`FACTORY_DB_URL` et `FACTORY_SECRET_KEY` ; les anciennes variables de connexion
+(`FACTORY_LLM_BASE_URL` / `FACTORY_LLM_API_KEY`, ou `OPENAI_URL` /
+`OPENAI_APIKEY`) ne sont plus un chemin de configuration : elles ne restent lues
+que comme connexion par défaut des appels sans backend rattaché (affichage,
+tests). Ce fichier reste fonctionnel pour tout test nécessitant un accès réel au
+LLM (fumée de bout en bout, calibration du juge). Ne pas le committer, ne pas
+logguer son contenu.
 
 ## Protocole d'évaluation (conçu dès maintenant)
 

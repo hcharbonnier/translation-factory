@@ -1,20 +1,27 @@
-"""Passerelle LLM : client OpenAI-compatible (`/v1/chat/completions`).
+"""Passerelle LLM : enveloppe du SDK LiteLLM (`acompletion` / `responses`).
+
+Le transport est le **SDK LiteLLM** (D-M5) : retries, timeouts, mapping
+d'erreurs, usage et coût (`model_cost`) sont délégués au SDK ; cette enveloppe
+ne garde que ce que le SDK ignore (D-M5, §5.2) : config des rôles, `spec` /
+clés d'idempotence, enrichissement `llm_calls`, plafond de budget, enveloppe
+`output_mode`, artefacts, limiteur de concurrence.
 
 Invariants :
-- tout appel est journalisé dans `llm_calls` (rôle, modèle, version de prompt,
-  tokens, latence, coût, idempotency_key, payload archivé) ;
+- tout appel est journalisé dans `llm_calls` (rôle, modèle, backend, version de
+  prompt, tokens, latence, coût, idempotency_key, payload archivé) ;
 - les clés d'idempotence sont calculées sur les IDs et versions, jamais sur du
   texte brut (invariant 1) ;
-- robustesse : réponse vide / tronquée / non conforme au schéma → nouvelle
-  tentative bornée, puis repli sur le fallback du rôle ;
 - une **sortie inexploitable** (troncature, réponse sans JSON, schéma non
-  conforme) est un échec déterministe : elle n'est pas rejouée à l'identique (le
-  backend rendrait la même sortie), elle remonte typée (`LlmResponseError`,
-  `LlmTruncatedError`) pour que l'appelant la **répare** par un appel différent —
-  `complete_resilient` enchaîne les plans de repli, chacun avec sa propre clé
-  d'idempotence (invariant 6) ;
+  conforme) est un échec déterministe : elle n'est pas rejouée à l'identique,
+  elle remonte typée (`LlmResponseError`, `LlmTruncatedError`) pour que
+  l'appelant la **répare** par un appel différent — `complete_resilient`
+  enchaîne les plans de repli, chacun avec sa propre clé d'idempotence
+  (invariant 6) ;
 - les échecs gardent leur preuve : usage réel et sortie brute sont archivés avec
-  la ligne `error` (invariant 9).
+  la ligne `error` (invariant 9) ;
+- **aucun retry applicatif** (D-M25) : les retries sont ceux du SDK
+  (`num_retries`), un échec reste un échec — jamais de bascule de modèle
+  (annexe 1a, D-M17).
 
 La session est passée par appel : la passerelle est sans état et peut servir
 plusieurs sessions concurrentes (pré-passe parallèle, une session par chapitre).
@@ -29,9 +36,9 @@ import time
 import warnings
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any, TypeVar, cast
+from typing import Any, TypeVar, cast
 
-import httpx
+import litellm
 from pydantic import BaseModel, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -47,13 +54,39 @@ from factory.llm.adapter import (
 from factory.llm.affinity import Limiter, ModelAffinityGate
 from factory.llm.artifacts import ArtifactStore
 from factory.llm.budget import Budget
-from factory.llm.roles import REASONING_EFFORTS, ModelPrice, ModelsConfig, RoleConfig
+from factory.llm.roles import ModelsConfig, RoleConfig
 from factory.llm.structured import build_json_schema_response, build_tool
 
-if TYPE_CHECKING:
-    from factory.llm.batch import BatchClient
-
 T = TypeVar("T", bound=BaseModel)
+
+
+def litellm_version() -> str:
+    """Version du SDK épinglée dans le manifeste de run (§5.5, garde-fou 3)."""
+    import importlib.metadata as _md
+
+    try:
+        return _md.version("litellm")
+    except Exception:  # noqa: BLE001 — version inconnue = manifeste « n/a »
+        return "n/a"
+
+
+def sdk_model_card(model_name: str) -> dict[str, Any] | None:
+    """Carte du SDK pour un modèle (`model_cost`) : contexte, coûts — ou `None`.
+
+    Hors carte (modèle local, récent…) : `None`, et le coût est compté à **0 $**
+    (D-M22). C'est la seule lecture du registre — `litellm` n'est importé que
+    par ce module (garde-fou §5.5-1).
+    """
+    entry = litellm.model_cost.get(model_name)
+    if not isinstance(entry, dict):
+        return None
+    return {
+        "context_window": entry.get("max_input_tokens") or entry.get("max_tokens"),
+        "max_output_tokens": entry.get("max_output_tokens"),
+        "input_cost_per_mtok": entry.get("input_cost_per_token"),
+        "output_cost_per_mtok": entry.get("output_cost_per_token"),
+        "litellm_provider": entry.get("litellm_provider"),
+    }
 
 
 class LlmError(RuntimeError):
@@ -131,9 +164,11 @@ class Usage:
     reasoning_tokens: int = 0
 
 
-# Transport injectable : (modèle, corps de requête) -> (contenu, usage, latence_ms).
-# Permet de stubber la passerelle dans les tests sans réseau.
-Transport = Callable[[str, dict[str, Any]], Awaitable[tuple[str, Usage, int]]]
+# Transport injectable : (modèle, params SDK) -> (contenu, usage, latence, coût).
+# Permet de stubber la passerelle dans les tests sans réseau ; le chemin réel
+# passe par `litellm.acompletion` / `litellm.aresponses` (D-M5). Le coût du stub
+# est fourni tel quel (le chemin réel calcule `litellm.completion_cost`).
+Transport = Callable[[str, dict[str, Any]], Awaitable[tuple[str, Usage, int, float]]]
 
 # Cache de spéc de tool par (schéma, rôle) : la génération du schéma strict est
 # pure et dépend seulement du modèle pydantic ; elle est coûteuse, à ne pas refaire
@@ -206,28 +241,20 @@ def _is_mandatory_reasoning(status: int, text: str) -> bool:
 def _relax_reasoning(body: dict[str, Any]) -> dict[str, Any] | None:
     """Requête dont le levier de raisonnement est relâché (le backend l'exige).
 
-    Retire la **coupure** de la pensée (`reasoning.enabled: false`) et l'aligne
-    sur le vocabulaire de l'inférence locale (`metadata.enable_thinking`), que
-    tous les backends d'inférence comprennent. L'effort demandé est conservé :
-    seul le veto « pas de pensée » est levé.
+    Retire le **kill-switch** `thinking: {"type": "disabled"}` : le backend
+    refuse qu'on coupe la pensée, la requête est donc servie **avec** la pensée
+    (dégradation de livraison assumée, `ReasoningMandatory`). L'effort et le
+    budget demandés sont conservés : seul le veto « pas de pensée » est levé.
 
     `None` si la requête ne demandait pas de couper la pensée : le refus du
     backend ne serait alors pas imputable à ce levier (le cas est remonté tel
     quel).
     """
-    reasoning = body.get("reasoning")
-    if not isinstance(reasoning, dict) or reasoning.get("enabled") is not False:
+    thinking = body.get("thinking")
+    if not isinstance(thinking, dict) or thinking.get("type") != "disabled":
         return None
     relaxed = dict(body)
-    relaxed_reasoning = {k: v for k, v in reasoning.items() if k != "enabled"}
-    if relaxed_reasoning:
-        relaxed["reasoning"] = relaxed_reasoning
-    else:
-        relaxed.pop("reasoning", None)
-    metadata = body.get("metadata")
-    relaxed["metadata"] = (
-        {**metadata, "enable_thinking": "true"} if isinstance(metadata, dict) else metadata
-    )
+    relaxed.pop("thinking", None)
     return relaxed
 
 
@@ -256,84 +283,126 @@ def _response_content(message: dict[str, Any], *, structured: bool) -> str:
     return message_content(message)
 
 
-# « mid » est le libellé de models.yaml normalisé vers la valeur du chat template.
-_WIRE_EFFORTS = {"low": "low", "mid": "medium", "high": "high", "xhigh": "xhigh"}
+def parse_completion(
+    data: dict[str, Any], *, structured: bool, latency_ms: int, cost: float
+) -> tuple[str, Usage, int, float]:
+    """Normalise une réponse backend (chat ou Responses) → contenu, usage, latence, coût.
 
-#: Vocabulaire OpenRouter de l'effort de raisonnement (`reasoning.effort`).
-#: `mid` → `medium` (le backend ne connaît pas « mid ») ; `xhigh` passe tel quel
-#: (valeur native des chat templates Qwen3 **et** d'OpenRouter).
-_WIRE_EFFORTS_OPENROUTER = dict(_WIRE_EFFORTS)
-
-
-def reasoning_params(role: RoleConfig) -> dict[str, Any]:
-    """Paramètres de requête OpenAI-compatible gérant le raisonnement du rôle.
-
-    Les leviers sont émis dans **deux vocabulaires**, car les backends ne parlent
-    pas la même langue (mesuré sur le backend courant et sur l'inférence locale) :
-
-    - `metadata.enable_thinking` ("true"/"false") — convention de l'inférence
-      locale (vLLM/SGLang/llama.cpp via le chat template du modèle) ;
-    - `reasoning` (objet unifié OpenRouter) — `{"enabled": bool}` pour la
-      bascule, `{"effort": "low|medium|high|xhigh"}` pour le niveau.
-
-    Le **même** couple est envoyé dans les deux cas : un backend qui ignore un
-    champ inconnu (vLLM, SGLang, llama.cpp, OpenRouter sur `metadata`) ne perd
-    rien, et celui qui ne connaît qu'un des deux vocabulages obtient le levier
-    voulu. Sans ce doublage, `thinking: false` était **sans effet** sur
-    OpenRouter : `metadata.enable_thinking` y est ignoré et le modèle garde son
-    raisonnement par défaut (`qwen/qwen3.8-flash` : `default_enabled: true`),
-    d'où des tokens de pensée non budgétés sur le rôle `judge` (mesuré : 122
-    tokens de raisonnement pour 11 tokens de contenu sur un appel de juge).
-
-    - `thinking` → bascule prioritaire des deux côtés ;
-    - `reasoning_effort` → envoyé UNIQUEMENT s'il est posé dans models.yaml ;
-      sinon le champ est absent de la requête et le backend choisit seul son
-      niveau (valeur par défaut du modèle quand la pensée est activée).
-
-    Un rôle sans réglage n'envoie aucun paramètre (comportement inchangé).
+    Tout défaut (sans choices, message illisible, réponse vide) est normalisé en
+    `LlmResponseError`. Une sortie **structurée** tronquée (`finish_reason:
+    length`) est refusée (`LlmTruncatedError`) : la « sauver » produirait un
+    verdict faux, silencieusement accepté — échec déterministe, jamais rejoué à
+    l'identique. En sortie texte, la troncature est légitime : le texte est rendu
+    tel quel. Les compteurs d'usage à `null` dégradent à 0 (jamais d'exception).
     """
-    if role.thinking is None and role.reasoning_effort is None:
-        return {}
-    state = "false" if role.thinking is False else "true"
-    reasoning: dict[str, Any] = {"enabled": state == "true"}
-    params: dict[str, Any] = {
-        "metadata": {"enable_thinking": state},
-        "reasoning": reasoning,
-    }
+    choices = data.get("choices")
+    if isinstance(choices, list) and choices:
+        first = choices[0]
+        message = first.get("message") if isinstance(first, dict) else None
+        if not isinstance(message, dict):
+            raise LlmResponseError(f"réponse sans message : {str(data)[:300]}")
+        if structured and first.get("finish_reason") == "length":
+            raise LlmTruncatedError(
+                "réponse structurée tronquée (plafond max_tokens atteint) : "
+                "la sortie n'est pas une instance complète du schéma",
+                usage=parse_usage(data.get("usage")),
+                raw=_response_content(message, structured=structured),
+                latency_ms=latency_ms,
+            )
+        content = _response_content(message, structured=structured)
+    else:
+        # Réponse API Responses (`output` : items) : premier texte exploitable.
+        content = _responses_output_text(data, structured=structured)
+    if not content or not content.strip():
+        raise LlmResponseError(f"réponse vide : {str(data)[:300]}")
+    return content, parse_usage(data.get("usage")), latency_ms, cost
+
+
+def _uses_responses_api(conn: BackendConn) -> bool:
+    """Le backend parle-t-il le protocole OpenAI **Responses** (§0.6) ?
+
+    Le `protocol` stocké est la source de vérité ; l'heuristique
+    provider/base_url ne s'applique qu'aux connexions historiques sans
+    protocole déclaré.
+    """
+    if conn.protocol:
+        return conn.protocol == "openai_responses"
+    return "responses" in (conn.provider or "") or conn.base_url.endswith("/responses")
+
+
+def _responses_output_text(data: dict[str, Any], *, structured: bool) -> str:
+    """Contenu exploitable d'une réponse API Responses (`output` : items).
+
+    Même logique que la voie chat : premier champ *exploitable*. Surface SDK
+    exacte encore à valider sur un fournisseur réel (§14.1) : le parsing reste
+    conservateur (`LlmResponseError` si rien n'est exploitable).
+    """
+    output = data.get("output")
+    if not isinstance(output, list):
+        output_text = data.get("output_text")
+        return output_text if isinstance(output_text, str) else ""
+    parts: list[str] = []
+    for item in output:
+        if not isinstance(item, dict):
+            continue
+        item_type = item.get("type")
+        if item_type == "message":
+            content = item.get("content")
+            if isinstance(content, list):
+                for piece in content:
+                    if isinstance(piece, dict) and isinstance(piece.get("text"), str):
+                        parts.append(piece["text"])
+        elif isinstance(item.get("text"), str):
+            parts.append(item["text"])
+        elif item_type in ("function_call", "custom_tool_call") and isinstance(
+            item.get("arguments"), str
+        ):
+            parts.append(item["arguments"])
+    if structured:
+        return select_json_content(parts)
+    return message_content({"content": "\n".join(parts)})
+
+
+def thinking_params(role: RoleConfig) -> dict[str, Any]:
+    """Leviers de raisonnement **natifs** du SDK, par requête (D-M21, annexe 1c).
+
+    Plus de dialecte maison (`metadata.enable_thinking`, objet `reasoning`) :
+    le SDK mappe les leviers OpenAI vers chaque provider — `thinking` (objet,
+    bascule / budget de tokens) et `reasoning_effort` (palier). Les valeurs
+    partent **telles quelles** (annexe 3) : pas de traduction de vocabulaire.
+
+    - `thinking: false` → `{"type": "disabled"}` (kill-switch opérateur) ;
+    - `reasoning_budget` → `{"type": "enabled", "budget_tokens": n}` (profil
+      `budget_tokens`, D-M16) ;
+    - `reasoning_effort` → `reasoning_effort=<palier>` (profil `effort`) ;
+    - `thinking: true` seul → aucun levier : le provider garde son défaut.
+
+    Un rôle sans réglage n'envoie aucun paramètre. Pour un modèle local qui
+    attend un en-tête ou un paramètre spécifique, l'admin utilise
+    `extra_headers` du backend (D-M21) : la config propre à chaque modèle est
+    sa responsabilité.
+    """
+    params: dict[str, Any] = {}
+    if role.reasoning_budget is not None:
+        params["thinking"] = {"type": "enabled", "budget_tokens": role.reasoning_budget}
+    elif role.thinking is False:
+        params["thinking"] = {"type": "disabled"}
     if role.reasoning_effort is not None:
-        effort = _WIRE_EFFORTS[role.reasoning_effort]
-        params["reasoning_effort"] = effort
-        reasoning["effort"] = _WIRE_EFFORTS_OPENROUTER[role.reasoning_effort]
+        params["reasoning_effort"] = role.reasoning_effort
     return params
 
 
-def estimate_cost(
-    model: str,
-    usage: Usage,
-    *,
-    batch: bool = False,
-    price: ModelPrice | None = None,
-) -> float:
-    """Coût (USD) d'un appel à partir du tarif du modèle et des tokens.
+def sdk_cost(model: str, response: Any) -> float:
+    """Coût (USD) natif du SDK (`litellm.completion_cost`) — 0 hors carte (D-M22).
 
-    Tarif issu de la section `pricing` de `models.yaml` (USD par million de tokens,
-    entrées / sorties) ; `batch=True` applique la remise du Batch API (×0.5).
-    Modèle non tarifé → coût 0.0 et avertissement (dev/test : le suivi se fait alors
-    sur les tokens). Le tarif est un levier de coût : il n'entre dans aucune clé
-    d'idempotence ni dans le `context_hash` (invariant 6) — changer un tarif ne
-    re-traduit rien.
+    Modèle absent de la carte du SDK (local, récent…) → **0 $** assumé, sans
+    avertissement : le budget reste borné sur le coût réellement facturé. Le
+    coût n'entre dans aucune clé d'idempotence (invariant 6).
     """
-    if price is None:
-        warnings.warn(
-            f"aucun tarif configuré pour le modèle `{model}` : coût 0.0 "
-            "(section `pricing` de models.yaml)",
-            stacklevel=2,
-        )
+    try:
+        return float(litellm.completion_cost(completion_response=response))
+    except Exception:  # noqa: BLE001 — hors carte ou usage absent : 0 $ assumé
         return 0.0
-    cost = (
-        usage.input_tokens * price.input_per_mtok + usage.output_tokens * price.output_per_mtok
-    ) / 1_000_000.0
-    return cost * 0.5 if batch else cost
 
 
 def parse_content(content: str | dict[str, Any], schema: type[BaseModel] | None) -> object:
@@ -413,16 +482,19 @@ async def log_llm_call(
     latency_ms: int,
     status: str,
     bible_version: int | None = None,
+    backend_id: str | None = None,
 ) -> LlmCall:
     """Journalise un appel LLM (invariant 9) : partagé synchrone / batch.
 
     `bible_version` (invariant 2/9) : version de bible effective au moment de
     l'appel ; `None` pour les appels hors bible (pré-passe amont, calibrage).
+    `backend_id` : quel backend a servi (provenance multi-backend, D-M1).
     """
     call = LlmCall(
         run_id=run_id,
         role=role,
         model=model,
+        backend_id=backend_id,
         prompt_version=prompt_version,
         bible_version=bible_version,
         input_tokens=usage.input_tokens,
@@ -489,6 +561,132 @@ async def role_usage(
     return int(row[0]), float(row[1])
 
 
+class AttemptJournal:
+    """Journalisation des tentatives d'un appel (§5.2, invariant 9).
+
+    Les retries sont ceux du SDK (`num_retries`, D-M25) : le SDK rejoue en
+    interne et **chaque tentative échouée** (retries incluses) est journalisée
+    par le callback d'échec branché ci-dessous — la ligne `error` porte l'usage
+    et la sortie brute quand l'appel les a produits. Le token `factory_attempt`
+    porté par les `metadata` du SDK relie la callback à son appel ; la `session`
+    (objets jamais sérialisés par le SDK) vit dans le registre, pas dans les
+    métadonnées.
+
+    Chemin stub (tests, `transport` injecté) : aucun callback ne se déclenche —
+    le client journalise alors lui-même l'issue (`log_failure`).
+    """
+
+    registry: dict[str, AttemptJournal] = {}
+
+    def __init__(
+        self,
+        *,
+        session: AsyncSession,
+        run_id: str | None,
+        role: str,
+        model: str,
+        prompt_version: str | None,
+        idempotency_key: str,
+        bible_version: int | None,
+        backend_id: str | None,
+    ) -> None:
+        self.id = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()[:16]
+        self._session = session
+        self._fields = {
+            "run_id": run_id,
+            "role": role,
+            "model": model,
+            "prompt_version": prompt_version,
+            "idempotency_key": idempotency_key,
+            "bible_version": bible_version,
+            "backend_id": backend_id,
+        }
+        self.logged_attempts = 0
+        AttemptJournal.registry[self.id] = self
+
+    def log_attempt(self, exc: Exception) -> None:
+        """Une tentative SDK échouée (callback) → une ligne `error` (non flushée)."""
+        usage = getattr(exc, "usage", None) or Usage()
+        self._session.add(
+            LlmCall(
+                input_tokens=usage.input_tokens,
+                output_tokens=usage.output_tokens,
+                cached_tokens=usage.cached_tokens,
+                reasoning_tokens=usage.reasoning_tokens,
+                latency_ms=int(getattr(exc, "latency_ms", 0) or 0),
+                cost_usd=0.0,
+                payload_ref=None,
+                status="error",
+                **self._fields,
+            )
+        )
+        self.logged_attempts += 1
+
+    def log_failure(
+        self, exc: Exception, *, usage: Usage, latency_ms: int, payload_ref: str | None
+    ) -> None:
+        """Issue d'échec : journalisée ici **seulement** sans callback (stub)."""
+        if self.logged_attempts:
+            return
+        self._session.add(
+            LlmCall(
+                input_tokens=usage.input_tokens,
+                output_tokens=usage.output_tokens,
+                cached_tokens=usage.cached_tokens,
+                reasoning_tokens=usage.reasoning_tokens,
+                latency_ms=latency_ms,
+                cost_usd=0.0,
+                payload_ref=payload_ref,
+                status="error",
+                **self._fields,
+            )
+        )
+        self.logged_attempts += 1
+
+    def close(self) -> None:
+        AttemptJournal.registry.pop(self.id, None)
+
+
+def _sdk_failure_callback(*args: Any, **kwargs: Any) -> None:
+    """Callback LiteLLM : chaque tentative échouée → ligne `error` (§5.2)."""
+    payload = args[0] if args else kwargs
+    if not isinstance(payload, dict):
+        return
+    litellm_params = payload.get("litellm_params")
+    metadata = (
+        litellm_params.get("metadata")
+        if isinstance(litellm_params, dict)
+        else payload.get("metadata")
+    )
+    if not isinstance(metadata, dict):
+        return
+    journal = AttemptJournal.registry.get(str(metadata.get("factory_attempt", "")))
+    if journal is None:
+        return
+    exc = payload.get("exception")
+    journal.log_attempt(exc if isinstance(exc, Exception) else LlmError(str(exc)))
+
+
+if _sdk_failure_callback not in litellm.failure_callback:
+    litellm.failure_callback.append(_sdk_failure_callback)
+
+
+@dataclass(frozen=True)
+class BackendConn:
+    """Connexion d'un backend LLM (multi-backend, D-M5) — **jamais** journalisée."""
+
+    provider: str = "openai_compatible"
+    base_url: str = ""
+    api_key: str = ""
+    extra_headers: dict[str, str] | None = None
+    timeout_s: float = 600.0
+    # Protocole stocké (`llm_backends.protocol`, `openai_chat`/`openai_responses`) :
+    # source de vérité du routage chat-vs-Responses. Vide = appel sans backend
+    # rattaché (tests, chemins directs) : l'heuristique provider/base_url
+    # s'applique alors.
+    protocol: str = ""
+
+
 class LlmGateway:
     def __init__(
         self,
@@ -500,12 +698,11 @@ class LlmGateway:
         api_key: str = "",
         run_id: str | None = None,
         transport: Transport | None = None,
-        client: httpx.AsyncClient | None = None,
         json_mode: bool = True,
         limiter: Limiter | None = None,
         timeout: float = 600.0,
         max_attempts: int = 2,
-        retry_backoff: float = 0.0,
+        extra_headers: dict[str, str] | None = None,
     ) -> None:
         self.models = models
         self.artifacts = artifacts
@@ -514,12 +711,16 @@ class LlmGateway:
         self.api_key = api_key
         self.run_id = run_id
         self._transport = transport
-        self._client = client
-        self._owns_client = client is None
-        # Verrou de création du client httpx partagé (finding 7) : deux appelants
-        # concurrents ne peuvent pas créer chacun leur client — un seul pool est
-        # possédé et fermé par `__aexit__`.
-        self._client_lock = asyncio.Lock()
+        # Connexion par défaut : un rôle sans `backend_id` l'utilise ; les rôles
+        # de la base portent leur propre connexion (D-M5 : chaque appel son
+        # provider, son `api_base`, sa clé).
+        self._default_conn = BackendConn(
+            base_url=self.base_url,
+            api_key=api_key,
+            extra_headers=extra_headers,
+            timeout_s=timeout,
+        )
+        self._conn_cache: dict[str, BackendConn] = {}
         # `response_format: json_object` est un mode standard OpenAI, mais certains
         # modèles de raisonnement (backend dev/test) y répondent en plaçant le JSON
         # dans le champ `reasoning` et en laissant `content` vide. `json_mode=False`
@@ -534,32 +735,23 @@ class LlmGateway:
         # avec une borne d'équité (l'autre modèle n'attend jamais plus de `batch`
         # requêtes) : pas de blocage en tête de file.
         self._limiter = limiter
-        # Profondeur de retry par défaut par modèle (tentatives d'un même appel
-        # avant passage au modèle de repli) : réglage `FACTORY_LLM_MAX_ATTEMPTS`,
-        # surchargeable par appel (`complete(max_attempts=...)`).
+        # Nombre d'essais d'un même appel : délégué au SDK (`num_retries`, D-M25) —
+        # **aucun** retry applicatif, **jamais** de bascule de modèle (annexe 1a).
         self._default_max_attempts = max_attempts
-        # Temporisation entre deux tentatives (secondes, double à chaque essai) :
-        # absorbe les erreurs transitoires du backend au lieu de brûler les
-        # tentatives en une seconde. `0` = retry immédiat (tests, stubs).
-        self._retry_backoff = retry_backoff
-        # Timeout transport (secondes) : borne read/write/pool des appels au backend,
-        # connexion bornée à part (10 s). Contrairement aux réglages sémantiques
-        # (modèle, raisonnement), sa modification n'invalide aucune clé
-        # d'idempotence (invariant 6) — c'est un levier de livraison, pas de build.
+        # Timeout transport (secondes) : borne des appels au backend. Contrairement
+        # aux réglages sémantiques (modèle, raisonnement), sa modification
+        # n'invalide aucune clé d'idempotence (invariant 6).
         self.timeout = timeout
-        # Client batch optionnel (rattaché par `build_gateway` quand `batch_enabled`) :
-        # même set de dépendances (modèles, artefacts, budget, base_url, run_id, json_mode).
-        self.batch: BatchClient | None = None
         # Transport de la sortie structurée : `json_schema` par défaut, `tool_call` après
         # un refus du backend (dégradation de livraison mémorisée pour le run).
         self._json_schema_supported: bool | None = None
         # Le repli automatique (`auto` → `tool_call`) est armé par `_complete` avant
         # chaque appel : il ne concerne que les rôles en mode `auto`.
         self._auto_tool_fallback = False
-        # Modèles dont le backend **exige** le raisonnement (400 « Reasoning is
-        # mandatory ») : le levier « coupe la pensée » n'y est plus envoyé, la
-        # requête est servie avec le raisonnement (dégradation de livraison
-        # assumée). Mémorisé par modèle pour ne pas re-tester à chaque appel.
+        # Modèles dont le backend **exige** le raisonnement (« Reasoning is
+        # mandatory ») : le kill-switch n'y est plus envoyé, la requête est servie
+        # avec le raisonnement (dégradation de livraison assumée). Mémorisé par
+        # modèle pour ne pas re-tester à chaque appel.
         self._reasoning_mandatory: set[str] = set()
 
     @property
@@ -567,48 +759,58 @@ class LlmGateway:
         """Borne des requêtes concurrentes au backend (None = illimité)."""
         return self._limiter
 
-    @property
-    def max_attempts(self) -> int:
-        """Profondeur de retry par défaut par modèle (repli après épuisement)."""
-        return self._default_max_attempts
-
     async def __aenter__(self) -> LlmGateway:
-        # Création éager du client partagé (mode httpx uniquement) : pas de fenêtre
-        # de création paresseuse concurrente ; en mode transport stub, aucun client
-        # n'est nécessaire. Un client injecté est laissé à son propriétaire.
-        if self._transport is None:
-            await self._get_client()
         return self
 
     async def __aexit__(self, *exc: object) -> None:
-        if self._owns_client and self._client is not None:
-            await self._client.aclose()
+        return None
 
-    def _build_client(self) -> httpx.AsyncClient:
-        return httpx.AsyncClient(
-            base_url=self.base_url,
-            headers={"Authorization": f"Bearer {self.api_key}"},
-            # Non-streaming : la réponse n'arrive qu'une fois la génération
-            # complète — le read timeout (`self.timeout`) doit couvrir la
-            # fenêtre la plus lente, pas seulement l'établissement du service.
-            timeout=httpx.Timeout(self.timeout, connect=10.0),
-        )
+    async def connection_for(
+        self, session: AsyncSession, role_cfg: RoleConfig
+    ) -> BackendConn:
+        """Connexion du rôle : le backend de la base (`backend_id`) ou le défaut.
 
-    async def _get_client(self) -> httpx.AsyncClient:
-        """Client httpx partagé, créé exactement une fois (double-checked locking).
-
-        La création paresseuse reste possible pour les appels hors context manager ;
-        `asyncio.Lock` : deux coroutines concurrentes ne peuvent pas voir `None`
-        et construire chacune leur client (le dernier écrasé serait fuyé, `__aexit__`
-        ne fermant que le client courant).
+        Chaque appel porte son provider, son `api_base` et sa clé (D-M5) ; la
+        clé est déchiffrée à la volée (`llm.secrets`) et **jamais** journalisée
+        (D-M11) — ni dans `llm_calls`, ni dans les artefacts. Une clé
+        illisible (clé maîtresse absente ou rotée) propage `SecretError` :
+        jamais de requête silencieusement non authentifiée ni d'en-tête
+        scellé perdu au vol.
         """
-        if self._client is not None:
-            return self._client
-        async with self._client_lock:
-            if self._client is None:
-                self._client = self._build_client()
-                self._owns_client = True
-        return self._client
+        backend_id = role_cfg.backend_id
+        if not backend_id:
+            return self._default_conn
+        cached = self._conn_cache.get(backend_id)
+        if cached is not None:
+            return cached
+        from factory.db.orm import LlmBackend
+        from factory.llm import secrets as _sec
+
+        row = await session.get(LlmBackend, backend_id)
+        if row is None:
+            return self._default_conn
+        try:
+            api_key = (
+                _sec.decrypt(row.api_key_enc, key_cipher_id=row.key_cipher_id)
+                if row.api_key_enc
+                else ""
+            )
+            extra_headers: dict[str, str] | None = None
+            if row.extra_headers:
+                # En-têtes scellés (D-M3) : déchiffrés à la volée, jamais journalisés.
+                extra_headers = _sec.open_headers(row.extra_headers) or None
+        except _sec.SecretError as exc:
+            raise _sec.SecretError(f"backend `{row.name}` : {exc}") from exc
+        conn = BackendConn(
+            provider=row.provider,
+            protocol=row.protocol or "",
+            base_url=row.base_url.rstrip("/"),
+            api_key=api_key,
+            extra_headers=extra_headers,
+            timeout_s=row.timeout_s,
+        )
+        self._conn_cache[backend_id] = conn
+        return conn
 
     async def complete(
         self,
@@ -742,49 +944,46 @@ class LlmGateway:
 
         role_cfg = self.models.get(role)
         # Override d'effort par appel (C2.2) : appliqué sur la config résolue du
-        # rôle, avant `reasoning_params` — le gateway est le seul à résoudre le
+        # rôle, avant `thinking_params` — le gateway est le seul à résoudre le
         # rôle en interne. La clé d'idempotence reflète le spec effectif calculé
-        # en amont (invariant 6) : l'override doit y être cohérent. Les combos que
-        # `_load_role` refuse au chargement sont aussi refusés ici (valeur hors
-        # échelle, ou `thinking: false` — kill-switch opérateur jamais outrepassé).
+        # en amont (invariant 6) : l'override doit y être cohérent. Les valeurs
+        # sont celles du profil du modèle (D-M16), passées telles quelles au SDK
+        # (annexe 3) — seul le kill-switch `thinking: false` est intangible.
         if reasoning_effort is not None:
             if role_cfg.thinking is False:
                 raise ValueError(
                     f"rôle `{role}` : reasoning_effort={reasoning_effort!r} impossible, "
                     "`thinking: false` est un kill-switch opérateur (combinaison "
-                    "refusée au chargement de models.yaml)"
+                    "refusée au chargement de la configuration)"
                 )
-            if reasoning_effort not in REASONING_EFFORTS:
+            if not isinstance(reasoning_effort, str) or not reasoning_effort.strip():
                 raise ValueError(
                     f"rôle `{role}` : reasoning_effort={reasoning_effort!r} invalide "
-                    f"(attendu : {', '.join(REASONING_EFFORTS)})"
+                    "(chaîne non vide attendue)"
                 )
             role_cfg = replace(role_cfg, reasoning_effort=reasoning_effort)
         # Bascule de la pensée **par appel** (levier de requête, comme le timeout) :
         # le remède d'un appel qui boucle dans sa trace de raisonnement (mesuré :
         # rôle `analyst`, pliage de résumé de w009 — 80 840 caractères de trace en
-        # répétition, sortie tronquée). Couper la pensée coupe aussi l'effort : la
-        # combinaison `thinking: false` + `reasoning_effort` est refusée au
-        # chargement de models.yaml, elle ne peut pas être introduite par un
-        # repli. La clé d'idempotence reste la responsabilité de l'appelant : il
-        # doit y refléter la variante (invariant 6).
+        # répétition, sortie tronquée). Couper la pensée coupe aussi l'effort et le
+        # budget : la combinaison `thinking: false` + levier est refusée au
+        # chargement, elle ne peut pas être introduite par un repli. La clé
+        # d'idempotence reste la responsabilité de l'appelant : il doit y refléter
+        # la variante (invariant 6).
         if thinking is not None and thinking != role_cfg.thinking:
             role_cfg = (
-                replace(role_cfg, thinking=False, reasoning_effort=None)
+                replace(role_cfg, thinking=False, reasoning_effort=None, reasoning_budget=None)
                 if not thinking
                 else replace(role_cfg, thinking=True)
             )
-        models_to_try = [role_cfg.model]
-        if role_cfg.fallback:
-            models_to_try.append(role_cfg.fallback)
-        # Raisonnement porté par le rôle (s'applique au modèle principal et au repli).
-        reasoning = reasoning_params(role_cfg)
+        # Modèle unique du rôle : **jamais** de bascule de modèle (annexe 1a —
+        # D-M17, la provenance dit toujours exactement quel modèle a produit quoi).
+        # Raisonnement porté par le rôle (leviers natifs du SDK, D-M21).
         # Plafond de sortie (`max_token` par rôle) : valeur explicite de l'appel prioritaire,
         # puis réglage du rôle ; absent des deux → aucun `max_tokens` dans la requête.
         if max_tokens is None:
             max_tokens = role_cfg.max_token
 
-        last_error: Exception | None = None
         # Sortie structurée : le transport est un réglage du rôle (`output_mode`).
         # - `tool_call` : function calling (`tools` + `tool_choice`) — l'instance
         #   valide revient dans `tool_calls[0].function.arguments` ;
@@ -795,151 +994,115 @@ class LlmGateway:
         tool = tool_for(schema, role) if schema is not None else None
         response_format = self._structured_response_format(schema, role, role_cfg)
         self._auto_tool_fallback = role_cfg.output_mode == "auto"
-        total_attempts = len(models_to_try) * max_attempts
-        attempt_index = 0
-        for model in models_to_try:
-            for _attempt in range(max_attempts):
-                attempt_index += 1
-                usage = Usage()
-                latency_ms = 0
-                try:
-                    content, usage, latency_ms = await self._call_model(
-                        model, messages, tool=tool, temperature=temperature, max_tokens=max_tokens,
-                        reasoning=reasoning, response_format=response_format,
-                    )
-                    parsed = parse_content(content, schema)
-                except asyncio.CancelledError:
-                    # Arrêt opérateur (job annulé) : la requête en vol est
-                    # abandonnée et l'annulation est propagée — pas de relance,
-                    # pas de tentative suivante, donc aucune nouvelle requête.
-                    # La tentative est journalisée (invariant 9 : un appel
-                    # interrompu reste visible) ; son coût réel est inconnu
-                    # (requête abortée en cours de génération) → 0.
-                    with contextlib.suppress(Exception):
-                        await log_llm_call(
-                            session=session,
-                            run_id=self.run_id,
-                            role=role,
-                            model=model,
-                            prompt_version=prompt_version,
-                            usage=usage,
-                            cost=0.0,
-                            idempotency_key=idempotency_key,
-                            payload_ref=None,
-                            latency_ms=latency_ms,
-                            status="canceled",
-                            bible_version=bible_version,
-                        )
-                        await session.commit()
-                    raise
-                except Exception as exc:
-                    # Filet large (invariant : tout appel échoué passe par le retry
-                    # et la chaîne de replis) : les chemins de parsing sont
-                    # normalisés en `LlmResponseError`, mais aucune exception —
-                    # parsing, transport ou backend — ne doit échapper sans trace.
-                    last_error = exc
-                    # Provenance de l'échec : l'usage réel et la sortie brute sont
-                    # conservés quand l'appel les a produits (troncature : 16 384
-                    # tokens de sortie pour 0 exploitable) — sans eux, l'échec
-                    # reste inexpliqué (0 token journalisé, invariant 9).
-                    failure_usage = getattr(exc, "usage", None)
-                    if failure_usage is None:
-                        failure_usage = usage
-                    failure_raw = getattr(exc, "raw", None)
-                    failure_latency = getattr(exc, "latency_ms", 0) or latency_ms
-                    # Chaque tentative échouée est journalisée `status="error"`
-                    # (invariant 9 : provenance complète, y compris retries et replis).
-                    # La ligne n'est jamais un cache : seules les clés `ok` sont reprises.
-                    await log_llm_call(
-                        session=session,
-                        run_id=self.run_id,
-                        role=role,
-                        model=model,
-                        prompt_version=prompt_version,
-                        usage=failure_usage,
-                        cost=estimate_cost(
-                            model, failure_usage, price=self.models.price(model)
-                        ),
-                        idempotency_key=idempotency_key,
-                        payload_ref=(
-                            self.artifacts.store({"error": str(exc), "raw": failure_raw})
-                            if failure_raw
-                            else None
-                        ),
-                        latency_ms=failure_latency,
-                        status="error",
-                        bible_version=bible_version,
-                    )
-                    # Invariant 9 : les lignes `error` survivent au rollback de la
-                    # phase si l'échec se propage (sinon plus aucune trace : les
-                    # tentatives échouées n'étaient journalisées nulle part).
-                    await session.commit()
-                    # Troncature = échec **déterministe** : à requête et température
-                    # identiques, le backend rend la même sortie tronquée. La
-                    # rejouer à l'identique est donc du temps perdu (90 s mesurés
-                    # par tentative) : on passe directement au modèle de repli du
-                    # rôle ; à défaut de repli, l'erreur remonte typée
-                    # (`LlmTruncatedError`) pour que l'appelant puisse la
-                    # **réparer** par un appel différent (clé d'idempotence
-                    # différente — `complete_resilient`). À température non nulle,
-                    # la génération n'est plus déterministe : le retry classique
-                    # s'applique.
-                    if isinstance(exc, LlmTruncatedError) and temperature == 0.0:
-                        break
-                    # Temporisation avant la tentative suivante : une erreur
-                    # transitoire (backend saturé, 502, changement de poids) ne
-                    # doit pas être rejouée à la milliseconde — sans cela, les
-                    # `max_attempts` sont brûlés en une seconde et le chapitre
-                    # échoue pour une panne de quelques secondes. Même effet que
-                    # le backoff d'activité Temporal (`RETRY_POLICY`), mais
-                    # dans l'exécuteur local. Annulable : un arrêt pendant la
-                    # temporisation reste instantané.
-                    if attempt_index < total_attempts and self._retry_backoff > 0:
-                        await asyncio.sleep(self._retry_backoff * (2 ** (attempt_index - 1)))
-                    continue
-                cost = estimate_cost(model, usage, price=self.models.price(model))
-                stored = parsed.model_dump(mode="json") if isinstance(parsed, BaseModel) else parsed
-                payload_ref = self.artifacts.store({"parsed": stored, "raw": content})
-                call = await log_llm_call(
+        model = role_cfg.model
+        # Tentative **unique** côté applicatif : les retries sont ceux du SDK
+        # (`num_retries`, D-M25), journalisés tentative par tentative via les
+        # callbacks du SDK (§5.2) ; jamais de bascule de modèle (annexe 1a —
+        # D-M17), la provenance dit toujours exactement quel modèle a produit quoi.
+        journal = AttemptJournal(
+            session=session,
+            run_id=self.run_id,
+            role=role,
+            model=model,
+            prompt_version=prompt_version,
+            idempotency_key=idempotency_key,
+            bible_version=bible_version,
+            backend_id=role_cfg.backend_id,
+        )
+        usage = Usage()
+        latency_ms = 0
+        cost = 0.0
+        conn = await self.connection_for(session, role_cfg)
+        try:
+            content, usage, latency_ms, cost = await self._call_model(
+                model,
+                messages,
+                tool=tool,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                thinking=thinking_params(role_cfg),
+                response_format=response_format,
+                max_attempts=max_attempts,
+                attempt_id=journal.id,
+                conn=conn,
+            )
+            parsed = parse_content(content, schema)
+        except asyncio.CancelledError:
+            # Arrêt opérateur (job annulé) : la requête en vol est abandonnée et
+            # l'annulation est propagée — pas de relance. La tentative est
+            # journalisée (invariant 9) ; son coût réel est inconnu → 0.
+            with contextlib.suppress(Exception):
+                await log_llm_call(
                     session=session,
                     run_id=self.run_id,
                     role=role,
                     model=model,
                     prompt_version=prompt_version,
                     usage=usage,
-                    cost=cost,
+                    cost=0.0,
                     idempotency_key=idempotency_key,
-                    payload_ref=payload_ref,
+                    payload_ref=None,
                     latency_ms=latency_ms,
-                    status="ok",
+                    status="canceled",
                     bible_version=bible_version,
+                    backend_id=role_cfg.backend_id,
                 )
-                return parsed, call
-        if isinstance(last_error, LlmTruncatedError):
-            # Troncature : l'échec est déterministe, il n'a pas été rejoué à
-            # l'identique. Elle remonte **typée** pour que l'appelant puisse la
-            # réparer par un appel différent (requête resserrée, pensée coupée) —
-            # avec sa propre clé d'idempotence (invariant 6).
-            raise LlmTruncatedError(
-                f"rôle `{role}` : sortie structurée tronquée sur tous les modèles "
-                f"({last_error})",
-                usage=getattr(last_error, "usage", None),
-                raw=getattr(last_error, "raw", None),
-            ) from last_error
-        if isinstance(last_error, LlmResponseError):
-            # Sortie inexploitable (vide, sans JSON exploitable, non conforme au
-            # schéma) : même classe d'échec qu'une troncature — la requête a été
-            # servie, mais la réponse ne vaut rien. Le **type** est conservé pour
-            # que l'appelant puisse réparer par un appel différent
-            # (`complete_resilient`) ; le message garde le contexte (rôle, modèles
-            # tentés) pour l'opérateur.
-            raise LlmResponseError(
-                f"rôle `{role}` : tous les modèles ont échoué ({last_error})"
-            ) from last_error
-        raise LlmError(
-            f"rôle `{role}` : tous les modèles ont échoué "
-            f"({type(last_error).__name__}: {last_error})"
+                await session.commit()
+            raise
+        except Exception as exc:
+            # Filet large (invariant : tout appel échoué laisse une trace) : les
+            # chemins de parsing sont normalisés en `LlmResponseError`, mais aucune
+            # exception — parsing, transport ou backend — n'échappe sans journal.
+            # Provenance de l'échec : usage réel et sortie brute conservés
+            # (troncature : 16 384 tokens de sortie pour 0 exploitable).
+            failure_usage = getattr(exc, "usage", None)
+            if failure_usage is None:
+                failure_usage = usage
+            failure_raw = getattr(exc, "raw", None)
+            failure_latency = getattr(exc, "latency_ms", 0) or latency_ms
+            journal.log_failure(
+                exc,
+                usage=failure_usage,
+                latency_ms=failure_latency,
+                payload_ref=(
+                    self.artifacts.store({"error": str(exc), "raw": failure_raw})
+                    if failure_raw
+                    else None
+                ),
+            )
+            # Invariant 9 : la ligne `error` survit au rollback de la phase si
+            # l'échec se propage.
+            await session.commit()
+            if isinstance(exc, (LlmTruncatedError, LlmResponseError)):
+                # Sortie inexploitable (troncature, sans JSON, non conforme) :
+                # échec **déterministe**, jamais rejoué à l'identique — il remonte
+                # typé pour que l'appelant répare par un appel différent
+                # (`complete_resilient`, clé d'idempotence distincte).
+                raise
+            raise LlmError(
+                f"rôle `{role}` : le modèle `{model}` a échoué "
+                f"({type(exc).__name__}: {exc})"
+            ) from exc
+        finally:
+            journal.close()
+        stored = parsed.model_dump(mode="json") if isinstance(parsed, BaseModel) else parsed
+        payload_ref = self.artifacts.store({"parsed": stored, "raw": content})
+        call = await log_llm_call(
+            session=session,
+            run_id=self.run_id,
+            role=role,
+            model=model,
+            prompt_version=prompt_version,
+            usage=usage,
+            cost=cost,
+            idempotency_key=idempotency_key,
+            payload_ref=payload_ref,
+            latency_ms=latency_ms,
+            status="ok",
+            bible_version=bible_version,
+            backend_id=role_cfg.backend_id,
         )
+        return parsed, call
 
     async def _call_model(
         self,
@@ -949,9 +1112,12 @@ class LlmGateway:
         tool: dict[str, Any] | None,
         temperature: float,
         max_tokens: int | None,
-        reasoning: dict[str, Any] | None = None,
+        thinking: dict[str, Any] | None = None,
         response_format: dict[str, Any] | None = None,
-    ) -> tuple[str, Usage, int]:
+        max_attempts: int = 2,
+        attempt_id: str = "",
+        conn: BackendConn | None = None,
+    ) -> tuple[str, Usage, int, float]:
         body: dict[str, Any] = {"model": model, "messages": messages, "temperature": temperature}
         if max_tokens is not None:
             body["max_tokens"] = max_tokens
@@ -972,29 +1138,40 @@ class LlmGateway:
         elif self.json_mode:
             # Chemin texte sans schéma : JSON libre si le mode est actif.
             body["response_format"] = {"type": "json_object"}
-        # Gestion du raisonnement du rôle (thinking/reasoning_effort) : leviers par requête.
-        body.update(reasoning or {})
+        # Raisonnement du rôle : leviers **natifs** du SDK (D-M21), pas de dialecte.
+        body.update(thinking or {})
+        if attempt_id:
+            body["metadata"] = {"factory_attempt": attempt_id}
         if model in self._reasoning_mandatory:
             # Modèle connu comme exigeant le raisonnement : on n'insiste plus avec
-            # le levier « coupe la pensée » (le backend le refuse), la requête est
-            # servie telle quelle, avec la pensée.
+            # le kill-switch (le backend le refuse), la requête est servie telle
+            # quelle, avec la pensée.
             relaxed = _relax_reasoning(body)
             if relaxed is not None:
                 body = relaxed
 
         structured = _schema_present(body)
+        target_conn = conn or self._default_conn
         if self._limiter is None:
-            return await self._dispatch(model, body, tool=tool, structured=structured)
+            return await self._dispatch(
+                model, body, tool=tool, structured=structured, conn=target_conn,
+                max_attempts=max_attempts,
+            )
         # File d'attente : au plus N requêtes en vol vers le backend, les autres
-        # patientent ici ; chaque tentative (repli inclus) passe par la file.
-        # Porte d'affinité : la place est demandée **pour ce modèle** — les
-        # requêtes d'un même modèle se suivent (O2), avec une borne d'équité
-        # (l'autre modèle n'attend jamais plus que `batch` requêtes).
+        # patientent ici ; chaque tentative passe par la file. Porte d'affinité :
+        # la place est demandée **pour ce modèle** — les requêtes d'un même modèle
+        # se suivent (O2), avec une borne d'équité.
         if isinstance(self._limiter, ModelAffinityGate):
             async with self._limiter.slot(model):
-                return await self._dispatch(model, body, tool=tool, structured=structured)
+                return await self._dispatch(
+                    model, body, tool=tool, structured=structured, conn=target_conn,
+                    max_attempts=max_attempts,
+                )
         async with self._limiter:
-            return await self._dispatch(model, body, tool=tool, structured=structured)
+            return await self._dispatch(
+                model, body, tool=tool, structured=structured, conn=target_conn,
+                max_attempts=max_attempts,
+            )
 
     async def _dispatch(
         self,
@@ -1003,27 +1180,30 @@ class LlmGateway:
         *,
         tool: dict[str, Any] | None,
         structured: bool,
-    ) -> tuple[str, Usage, int]:
+        conn: BackendConn | None = None,
+        max_attempts: int = 2,
+    ) -> tuple[str, Usage, int, float]:
         """Envoie la requête, avec repli de transport si le backend refuse le champ.
 
         Repli `auto` : un backend qui ne connaît pas `response_format: json_schema`
-        le signale en 4xx ; on repasse alors sur le function calling (`tools` +
+        le signale ; on repasse alors sur le function calling (`tools` +
         `tool_choice`) pour le reste du run. Dégradation de **livraison** : le
         contrat (schéma strict, requête) ne change pas, seule la façon dont le
         backend la rend change. Le repli est mémorisé (`_json_schema_supported`)
         pour ne pas re-tester un backend qui a déjà refusé.
 
         Repli « raisonnement obligatoire » : certains endpoints **exigent** le
-        raisonnement et refusent qu'on le coupe (400 « Reasoning is mandatory »).
-        La requête est alors rejouée **avec** le raisonnement : le contenu rendu
-        est conforme au schéma, mais la trace de pensée réapparaît (tokens
-        supplémentaires, coût). C'est une dégradation de livraison assumée —
-        l'alternative (échec de l'appel) condamnerait le rôle sur ce modèle. Le
-        refus est mémorisé pour le modèle (`_reasoning_mandatory`) : les
-        requêtes suivantes n'insistent plus.
+        raisonnement et refusent qu'on le coupe. La requête est alors rejouée
+        **avec** le raisonnement : le contenu rendu est conforme au schéma, mais
+        la trace de pensée réapparaît (tokens supplémentaires, coût). C'est une
+        dégradation de livraison assumée — l'alternative (échec de l'appel)
+        condamnerait le rôle sur ce modèle. Le refus est mémorisé pour le modèle
+        (`_reasoning_mandatory`) : les requêtes suivantes n'insistent plus.
         """
         try:
-            return await self._send_request(model, body, structured=structured)
+            return await self._send_request(
+                model, body, structured=structured, conn=conn, max_attempts=max_attempts
+            )
         except JsonSchemaUnsupported:
             if tool is None or "response_format" not in body or not self._auto_tool_fallback:
                 raise
@@ -1035,7 +1215,10 @@ class LlmGateway:
                 "type": "function",
                 "function": {"name": tool["function"]["name"]},
             }
-            return await self._send_request(model, fallback_body, structured=structured)
+            return await self._send_request(
+                model, fallback_body, structured=structured, conn=conn,
+                max_attempts=max_attempts,
+            )
         except ReasoningMandatory:
             relaxed = _relax_reasoning(body)
             if relaxed is None:
@@ -1047,7 +1230,9 @@ class LlmGateway:
                 "la trace de pensée revient donc dans l'usage",
                 stacklevel=2,
             )
-            return await self._send_request(model, relaxed, structured=structured)
+            return await self._send_request(
+                model, relaxed, structured=structured, conn=conn, max_attempts=max_attempts
+            )
 
     def _structured_response_format(
         self, schema: type[BaseModel] | None, role: str, role_cfg: RoleConfig
@@ -1067,65 +1252,94 @@ class LlmGateway:
         return json_schema_for(schema, role)
 
     async def _send_request(
-        self, model: str, body: dict[str, Any], *, structured: bool = False
-    ) -> tuple[str, Usage, int]:
-        """Émission d'une requête (transport injectable ou httpx) et parsing.
+        self,
+        model: str,
+        body: dict[str, Any],
+        *,
+        structured: bool = False,
+        conn: BackendConn | None = None,
+        max_attempts: int = 2,
+    ) -> tuple[str, Usage, int, float]:
+        """Émission d'une requête (stub injecté ou SDK LiteLLM) et parsing.
 
-        Appelée sous le limiteur de concurrence éventuel : le chronomètre démarre
-        ici, la latence journalisée exclut donc l'attente en file. Tout défaut de
-        corps de réponse (200 non JSON, `choices` vide/absent, message illisible,
-        usage à `null`) est normalisé en `LlmResponseError` — ou dégradé sûrement
-        pour l'usage — afin que la tentative échouée soit journalisée puis
-        retentée par la boucle de `_complete`, jamais tuée par une exception brute.
+        Chemin réel : `litellm.acompletion` (chat) ou `litellm.aresponses`
+        (protocole OpenAI Responses) — chaque appel porte son `api_base`, sa clé,
+        son modèle et ses en-têtes (D-M5) ; les retries sont ceux du SDK
+        (`num_retries`, D-M25), les tentatives échouées sont journalisées par les
+        callbacks (§5.2). Appelée sous le limiteur de concurrence : la latence
+        journalisée exclut l'attente en file. Tout défaut de réponse (sans
+        choices, message illisible, usage à `null`) est normalisé en
+        `LlmResponseError` — ou dégradé sûrement pour l'usage.
         """
         if self._transport is not None:
-            return await self._transport(model, body)
+            content, usage, latency_ms, cost = await self._transport(model, body)
+            return content, usage, latency_ms, cost
 
-        client = await self._get_client()
+        target = conn or self._default_conn
+        params: dict[str, Any] = {
+            "model": model,
+            "messages": body.get("messages", []),
+            "temperature": body.get("temperature", 0.0),
+            "num_retries": max(0, max_attempts - 1),
+            "timeout": target.timeout_s,
+        }
+        if target.base_url:
+            params["api_base"] = target.base_url
+        if target.api_key:
+            params["api_key"] = target.api_key
+        if target.extra_headers:
+            params["extra_headers"] = dict(target.extra_headers)
+        metadata = body.get("metadata")
+        if metadata is not None:
+            params["metadata"] = metadata
+        for key in (
+            "max_tokens",
+            "response_format",
+            "tools",
+            "tool_choice",
+            "thinking",
+            "reasoning_effort",
+        ):
+            if key in body:
+                params[key] = body[key]
+
         start = time.perf_counter()
-        resp = await client.post("/chat/completions", json=body)
-        latency_ms = int((time.perf_counter() - start) * 1000)
-        if resp.status_code >= 400:
-            if _is_unsupported_json_schema(resp.status_code, resp.text):
-                raise JsonSchemaUnsupported(f"HTTP {resp.status_code} : {resp.text[:500]}")
-            if _is_mandatory_reasoning(resp.status_code, resp.text):
-                raise ReasoningMandatory(f"HTTP {resp.status_code} : {resp.text[:500]}")
-            raise LlmResponseError(f"HTTP {resp.status_code} : {resp.text[:500]}")
         try:
-            data = resp.json()
-        except ValueError as exc:
-            raise LlmResponseError(f"réponse non JSON : {resp.text[:300]}") from exc
-        if not isinstance(data, dict):
-            raise LlmResponseError(f"réponse non JSON : {str(data)[:300]}")
-        choices = data.get("choices")
-        if not isinstance(choices, list) or not choices:
-            raise LlmResponseError(f"réponse sans choices : {str(data)[:300]}")
-        first = choices[0]
-        message = first.get("message") if isinstance(first, dict) else None
-        if not isinstance(message, dict):
-            raise LlmResponseError(f"réponse sans message : {str(data)[:300]}")
-        # Sortie **tronquée** : le plafond `max_tokens` a été atteint au milieu de
-        # la génération. En sortie structurée, la réponse est alors incomplète :
-        # la « sauver » (extraction du premier objet JSON équilibré) produirait un
-        # verdict faux, silencieusement accepté. Elle est donc refusée : la
-        # tentative est journalisée (usage + sortie brute conservés) puis
-        # rejouée sur un **appel différent** — rejouer la même requête ne
-        # donnerait pas un autre résultat (échec déterministe).
-        if structured and first.get("finish_reason") == "length":
-            raise LlmTruncatedError(
-                "réponse structurée tronquée (plafond max_tokens atteint) : "
-                "la sortie n'est pas une instance complète du schéma",
-                usage=parse_usage(data.get("usage")),
-                raw=_response_content(message, structured=structured),
-                latency_ms=latency_ms,
-            )
-        # Extracteur partagé (adapter) : tool_calls, content, reasoning — même
-        # parsing que la voie batch (symétrie, invariant 9). En sortie structurée,
-        # on retient le premier champ *exploitable*, pas le premier présent.
-        content = _response_content(message, structured=structured)
-        if not content or not content.strip():
-            raise LlmResponseError("réponse vide")
-        return content, parse_usage(data.get("usage")), latency_ms
+            if _uses_responses_api(target):
+                params.setdefault("input", params.pop("messages", []))
+                response = await litellm.aresponses(**params)
+            else:
+                response = await litellm.acompletion(**params)
+        except Exception as exc:  # noqa: BLE001 — normalisé ci-dessous, jamais tu
+            latency_ms = int((time.perf_counter() - start) * 1000)
+            raise self._sdk_error(exc, latency_ms=latency_ms) from exc
+        latency_ms = int((time.perf_counter() - start) * 1000)
+        data = response.model_dump(mode="json") if hasattr(response, "model_dump") else (
+            dict(response) if isinstance(response, dict) else {}
+        )
+        return parse_completion(
+            data, structured=structured, latency_ms=latency_ms, cost=sdk_cost(model, response)
+        )
+
+    def _sdk_error(self, exc: Exception, *, latency_ms: int) -> Exception:
+        """Normalise une exception SDK en erreurs typées de la passerelle.
+
+        Refus de champ (`response_format`) et refus de couper le raisonnement
+        sont reconnus sur le message du backend (les deux sont structurels) ;
+        les pannes de transport restent des exceptions d'origine (classées en
+        `LlmError` par `_complete`).
+        """
+        text = str(exc)
+        if _is_unsupported_json_schema(getattr(exc, "status_code", 400) or 400, text):
+            return JsonSchemaUnsupported(text[:500])
+        if _is_mandatory_reasoning(getattr(exc, "status_code", 400) or 400, text):
+            return ReasoningMandatory(text[:500])
+        if any(
+            token in type(exc).__name__.lower() or token in text.lower()
+            for token in ("connection", "timeout", "timed out")
+        ):
+            return exc
+        return LlmResponseError(f"SDK : {text[:500]}")
 
 
 @dataclass(frozen=True)

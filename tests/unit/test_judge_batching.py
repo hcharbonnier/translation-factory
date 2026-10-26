@@ -12,9 +12,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
 
-import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,13 +24,9 @@ from factory.context.assembler import (
     assemble_context,
     slice_context,
 )
-from factory.llm.artifacts import ArtifactStore
-from factory.llm.budget import Budget
-from factory.llm.gateway import LlmError, LlmGateway
-from factory.llm.roles import ModelsConfig, RoleConfig
+from factory.llm.client import LlmError
 from factory.models.bible import Bible
 from factory.models.ir import Segment
-from factory.models.qa import JudgeResult
 from factory.qa import judge as judge_mod
 from tests.helpers import build_stub_gateway, make_transport
 
@@ -225,25 +219,6 @@ async def test_rejudge_after_repair_reuses_cached_unchanged_batches(
 # --- sortie tronquée -----------------------------------------------------------
 
 
-class _TruncatedClient(httpx.AsyncClient):
-    """Backend qui atteint le plafond `max_tokens` (`finish_reason: length`)."""
-
-    def __init__(self, content: str = '{"issues": [], "confidence": 0.0, "notes": null}') -> None:
-        super().__init__(base_url="http://stub")
-        self.content = content
-
-    async def post(self, url: str, **kwargs: Any) -> httpx.Response:  # type: ignore[override]
-        return httpx.Response(
-            200,
-            json={
-                "choices": [
-                    {"finish_reason": "length", "message": {"role": "assistant", "content": self.content}}
-                ],
-                "usage": {"prompt_tokens": 10, "completion_tokens": 8192},
-            },
-        )
-
-
 async def test_truncated_structured_output_is_refused(
     session: AsyncSession, tmp_path: Path
 ) -> None:
@@ -253,46 +228,35 @@ async def test_truncated_structured_output_is_refused(
     produirait un verdict faux — 0 issue, confiance 0.0 — silencieusement
     accepté par le pipeline.
     """
-    client = _TruncatedClient()
-    models = ModelsConfig(
-        version=1, roles={"judge": RoleConfig(model="m/j", output_mode="json_schema")}
-    )
-    gateway = LlmGateway(
-        models=models,
-        artifacts=ArtifactStore(tmp_path),
-        budget=Budget(limit_usd=100.0, run_id=None),
-        base_url="http://stub",
-        client=client,
-    )
-    async with gateway:
-        with pytest.raises(LlmError):
-            await gateway.complete(
-                session=session,
-                role="judge",
-                messages=[{"role": "user", "content": "x"}],
-                schema=JudgeResult,
-                idempotency_key="k1",
-            )
+    from factory.llm.client import parse_completion
+
+    data = {
+        "choices": [
+            {
+                "finish_reason": "length",
+                "message": {"role": "assistant", "content": '{"issues": [], "confidence": 0.0}'},
+            }
+        ],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 8192},
+    }
+    with pytest.raises(LlmError):
+        parse_completion(data, structured=True, latency_ms=1, cost=0.0)
 
 
 async def test_truncated_text_output_is_accepted(
     session: AsyncSession, tmp_path: Path
 ) -> None:
     """En sortie texte, une troncature est légitime : le texte est rendu tel quel."""
-    client = _TruncatedClient(content="début de phrase")
-    models = ModelsConfig(version=1, roles={"judge": RoleConfig(model="m/j")})
-    gateway = LlmGateway(
-        models=models,
-        artifacts=ArtifactStore(tmp_path),
-        budget=Budget(limit_usd=100.0, run_id=None),
-        base_url="http://stub",
-        client=client,
+    from factory.llm.client import parse_completion
+
+    data = {
+        "choices": [
+            {"finish_reason": "length", "message": {"role": "assistant", "content": "début de phrase"}}
+        ],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 8192},
+    }
+    content, usage, _latency, _cost = parse_completion(
+        data, structured=False, latency_ms=1, cost=0.0
     )
-    async with gateway:
-        text, _call = await gateway.complete_text(
-            session=session,
-            role="judge",
-            messages=[{"role": "user", "content": "x"}],
-            idempotency_key="k1",
-        )
-    assert text == "début de phrase"
+    assert content == "début de phrase"
+    assert usage.output_tokens == 8192

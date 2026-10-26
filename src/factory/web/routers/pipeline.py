@@ -32,6 +32,7 @@ from factory.db.orm import Chapter, Entity, LlmCall, Segment, TermDecision, Tran
 from factory.db.orm import Job as JobRow
 from factory.db.orm import Work as WorkRow
 from factory.db.orm import WorkRelation as WorkRelationRow
+from factory.llm.config_store import effective_models
 from factory.llm.roles import SECOND_CHANCE_ROLE
 from factory.models.relations import RelationKind, WorkRelation
 from factory.orchestration.manager import (
@@ -45,6 +46,7 @@ from factory.orchestration.manager import (
 from factory.web import audit, budgetstate
 from factory.web.deps import AuthContext, get_auth, get_session, require_csrf, require_role
 from factory.web.schemas import (
+    ConfigDriftOut,
     InheritanceRefreshOut,
     InheritanceReportOut,
     JobConflictOut,
@@ -93,9 +95,10 @@ async def _translation_stats(session: AsyncSession, work_id: str) -> Translation
     ne requalifie pas les lignes du traducteur — les lignes portent la spec,
     les appels le nom nu, comparaison sur la racine avant `|`), `human`, sinon
     `translator` (les réparations portent la spec du traducteur : même rôle).
-    Les racines de spec doivent rester disjointes entre rôles :
-    `_validate_second_chance` refuse tout recouvrement de modèles (repli
-    compris) au chargement de `models.yaml`. « Flaggés originaux » = lignes
+    Les racines de spec doivent rester disjointes entre rôles : cette
+    disjointion n'est plus validée par le code (D-M9) — elle est la
+    responsabilité de l'admin (choix du modèle de seconde chance).
+    « Flaggés originaux » = lignes
     traducteur encore flaggées + segments publiés par la seconde chance (elle
     ne tourne que sur des fenêtres flaggées) ; « réparés » = dont la ligne
     finale est acceptée.
@@ -317,6 +320,71 @@ async def get_work(
         translations=state["translations"],
         jobs=jobs,
         stages=stages,
+    )
+
+
+@router.get("/works/{work_id}/config-drift", response_model=ConfigDriftOut)
+async def get_config_drift(work_id: str, auth: Viewer, session: DbSession) -> ConfigDriftOut:
+    """Corpus déprécié (D-M24) : traductions publiées avec un `spec` qui n'est plus
+    celui des rôles de traduction actuels.
+
+    Marquage **visuel et facultatif** : rien n'est effacé, rien n'est relancé —
+    l'utilisateur arbitre le rythme et le coût du re-traitement. Le même constat
+    alimente l'aperçu d'impact des rôles (§7.4).
+    """
+    del auth
+    work = await session.get(WorkRow, work_id)
+    if work is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="œuvre introuvable")
+    config = await effective_models(session)
+    current_specs = sorted(
+        {
+            cfg.spec
+            for name, cfg in config.roles.items()
+            if name in ("translator", SECOND_CHANCE_ROLE)
+        }
+    )
+    published = (
+        await session.execute(
+            select(Translation.model, func.count(func.distinct(Translation.segment_id)))
+            .join(Segment, Translation.segment_id == Segment.id)
+            .join(Chapter, Segment.chapter_id == Chapter.id)
+            .where(Chapter.work_id == work_id, Translation.status.in_(persist.FINAL_STATUSES))
+            .group_by(Translation.model)
+        )
+    ).all()
+    stale_specs: list[dict[str, Any]] = [
+        {"spec": spec, "segments": count}
+        for spec, count in published
+        # Une retouche humaine (`model="human"`) n'est jamais « dépréciée » :
+        # elle n'est produite par aucun rôle et ne peut être re-traitée (même
+        # périmètre que `_translation_stats`, racine de spec avant `|`).
+        if spec not in current_specs and (spec or "").split("|", 1)[0] != "human"
+    ]
+    stale_segments = sum(int(entry["segments"]) for entry in stale_specs)
+    stale_chapters = 0
+    if stale_specs:
+        stale_chapters = int(
+            (
+                await session.execute(
+                    select(func.count(func.distinct(Segment.chapter_id)))
+                    .select_from(Translation)
+                    .join(Segment, Translation.segment_id == Segment.id)
+                    .join(Chapter, Segment.chapter_id == Chapter.id)
+                    .where(
+                        Chapter.work_id == work_id,
+                        Translation.status.in_(persist.FINAL_STATUSES),
+                        Translation.model.in_([entry["spec"] for entry in stale_specs]),
+                    )
+                )
+            ).scalar_one()
+        )
+    return ConfigDriftOut(
+        deprecated=stale_segments > 0,
+        stale_segments=stale_segments,
+        stale_chapters=stale_chapters,
+        current_specs=current_specs,
+        stale_specs=stale_specs,
     )
 
 

@@ -37,9 +37,9 @@ uv run translate-factory status
 
 `docker-compose.yml` : `temporal`, `temporal-ui`, `postgres` (bases `temporal` +
 `factory`), `worker`, `cli`, `web`. Aucun composant LLM : les services pointent
-l'API OpenAI-compatible **distante** définie dans `.env`
-(`FACTORY_LLM_BASE_URL` / `FACTORY_LLM_API_KEY` + `models.yaml`). Les secrets
-passent par `.env` (hors dépôt).
+des API de modèles **distantes**, configurées uniquement dans la webui (écran
+« Modèles » : backends, modèles, rôles — clés chiffrées en base). Les secrets
+d'amorçage passent par `.env` (hors dépôt).
 
 ## Structure
 

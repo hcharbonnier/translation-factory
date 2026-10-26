@@ -18,6 +18,7 @@ from factory.audit.invalidation import invalidate_stale
 from factory.context.alias_index import AliasIndex
 from factory.db import persist
 from factory.db.engine import session_scope
+from factory.llm.config_store import effective_models, effective_settings
 from factory.temporal.deps import get_deps
 from factory.translation.pipeline import ChapterResult, translate_chapter
 
@@ -42,10 +43,12 @@ async def seam_activity(work_id: str, chapter_indices: list[int]) -> list[Chapte
     results: list[ChapterResult] = []
     for ci in chapter_indices:
         async with session_scope(deps.sessions) as session:
-            gateway = deps.gateway_factory(f"seam-{work_id}")
+            # Réglages effectifs (D-M23) : `app_settings` prime sur `.env`.
+            settings = await effective_settings(session, deps.settings)
+            gateway = await deps.gateway_factory(f"seam-{work_id}")
             result = await translate_chapter(
                 session, work_id, ci,
-                gateway=gateway, settings=deps.settings, models=deps.models,
+                gateway=gateway, settings=settings, models=gateway.models,
                 session_factory=deps.sessions,
             )
             results.append(result)
@@ -84,13 +87,14 @@ async def arc_audit_activity(work_id: str) -> AuditSummary:
 async def invalidate_activity(work_id: str) -> list[int]:
     """Invalidation (M4) : recalcule le `context_hash`, marque `stale`, file de re-traduction."""
     deps = get_deps()
-    translator_cfg = deps.models.get("translator")
-    prompt_version = deps.settings.prompts_version
     async with session_scope(deps.sessions) as session:
+        # Réglages effectifs (D-M23) : `app_settings` prime sur `.env`.
+        settings = await effective_settings(session, deps.settings)
+        translator_cfg = (await effective_models(session)).get("translator")
         bible = await persist.load_bible(session, work_id)
         if bible is None:
             return []
         alias_index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
         return await invalidate_stale(
-            session, work_id, bible, alias_index, translator_cfg, prompt_version
+            session, work_id, bible, alias_index, translator_cfg, settings.prompts_version
         )

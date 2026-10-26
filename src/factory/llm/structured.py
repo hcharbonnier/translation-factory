@@ -19,8 +19,8 @@ plafond de tokens, la génération défile jusqu'à saturer le contexte et le ba
 renvoie une erreur « context size exceeded » (mesuré sur le rôle `judge` — voir
 `docs/rapport.md` §7). Le transport ``json_schema`` ne
 dépend d'aucun ``tool call`` : le modèle s'arrête de lui-même. C'est pourquoi le
-mode de transport est un réglage **par rôle** (`output_mode`, `models.yaml`) et non
-une constante du code.
+mode de transport est un réglage **par rôle** (`output_mode`, configuré dans la
+webui) et non une constante du code.
 
 `strict_json_schema` transforme le schéma JSON d'un modèle pydantic en schéma *strict*
 compatible avec les décodeurs guidés locaux (vLLM / llama.cpp) : références inlinées

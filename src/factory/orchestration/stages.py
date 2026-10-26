@@ -21,13 +21,16 @@ from factory.config import Settings
 from factory.context.alias_index import AliasIndex
 from factory.db import persist
 from factory.llm.artifacts import artifact_id
-from factory.llm.gateway import LlmGateway, role_usage
-from factory.llm.roles import SECOND_CHANCE_ROLE, load_models
+from factory.llm.client import LlmGateway, role_usage
+from factory.llm.config_store import effective_models
+from factory.llm.roles import SECOND_CHANCE_ROLE
 from factory.orchestration.errors import JobCanceled
 
 Checkpoint = Callable[[], Awaitable[None]]
 ProgressFn = Callable[[dict[str, Any]], Awaitable[None]]
-GatewayFactory = Callable[[str], LlmGateway]
+#: Fabrique de passerelle par run : asynchrone (la config de rôles vient de la
+#: base — D-M1) ; la passerelle construite porte la config résolue (`models`).
+GatewayFactory = Callable[[str], Awaitable[LlmGateway]]
 
 
 async def _noop_checkpoint() -> None:
@@ -182,13 +185,13 @@ async def run_prepass_stage(ctx: StageContext) -> dict[str, Any]:
     from factory.prepass import pipeline as prepass_pipeline
 
     settings = ctx.settings
-    models = load_models(settings.models_file)
     async with ctx.session_factory() as session:
         work = await persist.load_work(session, ctx.work_id)
         if work is None:
             raise ValueError(f"œuvre introuvable : {ctx.work_id}")
         work = _sampled_work(work, int(ctx.params.get("chapters", 0) or 0))
-        gateway = ctx.gateway_factory(f"prepass-{ctx.work_id}")
+        gateway = await ctx.gateway_factory(f"prepass-{ctx.work_id}")
+        models = gateway.models
         result = await prepass_pipeline.run_prepass(
             session,
             ctx.session_factory,
@@ -225,7 +228,6 @@ async def run_translate_stage(ctx: StageContext) -> dict[str, Any]:
     from factory.translation import pipeline as translation_pipeline
 
     settings = ctx.settings
-    models = load_models(settings.models_file)
     async with ctx.session_factory() as session:
         work = await persist.load_work(session, ctx.work_id)
         if work is None:
@@ -235,7 +237,8 @@ async def run_translate_stage(ctx: StageContext) -> dict[str, Any]:
         if only:
             wanted = {int(i) for i in only}
             work = _filter_chapters(work, wanted)
-        gateway = ctx.gateway_factory(f"translate-{ctx.work_id}")
+        gateway = await ctx.gateway_factory(f"translate-{ctx.work_id}")
+        models = gateway.models
         if bool(ctx.params.get("force")):
             segment_ids = [s.id for c in work.chapters for s in c.segments]
             summary = await translation_pipeline.retranslate_segments(
@@ -617,14 +620,14 @@ async def run_bench_stage(ctx: StageContext) -> dict[str, Any]:
     from factory.evaluation import bench as bench_mod
 
     settings = ctx.settings
-    models = load_models(settings.models_file)
     sample_size = int(ctx.params.get("sample_size", bench_mod.DEFAULT_SAMPLE_SIZE))
     probe_size = int(ctx.params.get("probe_size", bench_mod.DEFAULT_PROBE_SIZE))
     async with ctx.session_factory() as session:
         work = await persist.load_work(session, ctx.work_id)
         if work is None:
             raise ValueError(f"œuvre introuvable : {ctx.work_id}")
-        gateway = ctx.gateway_factory(f"bench-{ctx.work_id}")
+        gateway = await ctx.gateway_factory(f"bench-{ctx.work_id}")
+        models = gateway.models
         result = await bench_mod.run_bench(
             session,
             ctx.session_factory,
@@ -737,10 +740,9 @@ async def run_pipeline_stage(ctx: StageContext) -> dict[str, Any]:
                 return None
             from factory.translation import pipeline as translation_pipeline
 
-            sc_cfg = translation_pipeline._second_chance_cfg(
-                load_models(ctx.settings.models_file), ctx.settings
-            )
             async with ctx.session_factory() as session:
+                models = await effective_models(session)
+                sc_cfg = translation_pipeline._second_chance_cfg(models, ctx.settings)
                 pending = await _translation_pending(
                     session, ctx.work_id, second_chance_model=sc_cfg.spec if sc_cfg else None
                 )

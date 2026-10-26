@@ -130,29 +130,9 @@
       "context": "Third item of the configuration summary: maximum waiting time of a model call, in seconds.",
       "help": "audit.config"
     },
-    "audit.config.batch": {
-      "text": "batch processing {state}.",
-      "context": "Fourth item of the configuration summary: whether the requests are sent as batches.",
-      "help": "audit.config"
-    },
-    "audit.config.batch_on": {
-      "text": "on",
-      "context": "Value of the batch processing item of the configuration summary when batches are enabled.",
-      "help": null
-    },
-    "audit.config.batch_off": {
-      "text": "off",
-      "context": "Value of the batch processing item of the configuration summary when batches are disabled.",
-      "help": null
-    },
-    "audit.config.note_start": {
-      "text": "The configuration is set in the server files (",
-      "context": "Beginning of the sentence telling where the configuration lives; the file names follow between brackets.",
-      "help": "audit.config"
-    },
-    "audit.config.note_end": {
-      "text": "); this page lets you check it, not change it.",
-      "context": "End of the sentence telling where the configuration lives, after the file names; this page only shows it.",
+    "audit.config.note": {
+      "text": "The configuration lives in the database; this page lets you check it, the Models screen changes it.",
+      "context": "Sentence telling where the configuration lives; this page only shows it, the Models screen edits it.",
       "help": "audit.config"
     },
     "audit.config.col_role": {
@@ -163,11 +143,6 @@
     "audit.config.col_model": {
       "text": "Model",
       "context": "Column header of the model table on the audit screen: name of the model used for the role.",
-      "help": "audit.config"
-    },
-    "audit.config.col_fallback": {
-      "text": "Fallback",
-      "context": "Column header of the model table on the audit screen: model used when the main one fails.",
       "help": "audit.config"
     },
     "audit.config.col_spec": {

@@ -7,18 +7,28 @@ from typing import Annotated
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from factory.qa.judge import JUDGE_PASSES_DEFAULT, JUDGE_PASSES_REINFORCED
+from factory.qa.judge import JUDGE_PASSES_DEFAULT, JUDGE_PASSES_MAX, JUDGE_PASSES_REINFORCED
 
 
 class Settings(BaseSettings):
     # `populate_by_name` : les champs à `validation_alias` restent constructibles
-    # par nom de champ (`Settings(batch_enabled=...)`) en plus de leur variable
-    # d'environ documentée.
+    # par nom de champ en plus de leur variable d'environ documentée.
+    # `env_ignore_empty` : une variable vide (`VAR=`) vaut variable absente —
+    # les blocs de transition qui propagent des variables optionnelles ne
+    # doivent pas casser le parsing (ex. `FACTORY_BUDGET_USD=`).
     model_config = SettingsConfigDict(
-        env_prefix="FACTORY_", env_file=".env", extra="ignore", populate_by_name=True
+        env_prefix="FACTORY_",
+        env_file=".env",
+        extra="ignore",
+        populate_by_name=True,
+        env_ignore_empty=True,
     )
 
     db_url: str = "postgresql+psycopg://factory:factory@localhost:5432/factory"
+    # Clé maîtresse de chiffrement des clés API (`llm/secrets.py`, D-M3) :
+    # exception assumée au déplacement `.env` → admin (D-M23) — la clé de
+    # chiffrement ne peut pas vivre dans la base qu'elle protège. Hors dépôt.
+    secret_key: str = ""
     temporal_address: str = "localhost:7233"
 
     llm_base_url: str = "http://localhost:4000/v1"
@@ -42,31 +52,17 @@ class Settings(BaseSettings):
     # qu'à la fin de la
     # génération, la borne doit donc couvrir les fenêtres les plus lentes.
     llm_timeout: Annotated[float, Field(gt=0)] = 600.0
-    # Profondeur de retry par appel LLM et par modèle (tentatives successives
-    # avant passage au modèle de repli du rôle) : `FACTORY_LLM_MAX_ATTEMPTS`.
-    llm_max_attempts: Annotated[int, Field(ge=1, le=10)] = 2
-    # Temporisation avant une nouvelle tentative, en secondes (double à chaque
-    # essai) : `FACTORY_LLM_RETRY_BACKOFF`. Sans elle, les tentatives sont
-    # rejouées à la milliseconde et une panne transitoire du backend (502,
-    # changement de poids) épuise le budget de tentatives en une seconde — le
-    # chapitre échoue alors que le backend était de nouveau disponible deux
-    # secondes plus tard. Même esprit que le backoff d'activité Temporal
-    # (`RETRY_POLICY`), mais dans l'exécuteur local. `0` = retry immédiat.
-    # Levier de transport : son changement n'invalide aucune clé d'idempotence.
-    llm_retry_backoff: Annotated[float, Field(ge=0)] = 2.0
+    # Retries : **exclusivement** ceux du SDK LiteLLM (D-M25, annexe 1f) —
+    # `FACTORY_LLM_MAX_ATTEMPTS` et `FACTORY_LLM_RETRY_BACKOFF` sont supprimés,
+    # aucune politique de retry applicative.
 
     budget_usd: float = 100.0
-    # Drapeau Batch API : la variable documentée partout (`.env.example`, plan
-    # d'implémentation) est `FACTORY_BATCH` — sans alias, seuls
-    # `FACTORY_BATCH_ENABLED` (jamais documenté) était écouté et le drapeau
-    # posé dans `.env` était ignoré silencieusement (`extra="ignore"`).
-    batch_enabled: bool = Field(default=False, validation_alias="FACTORY_BATCH")
     arc_concurrency: int = 2
 
     # Seconde chance sur les segments flaggés (décision de conception,
     # `docs/rapport.md` §6) : gate A/B, **off par défaut**. Le mécanisme ne
     # s'active que si ce réglage est posé (`FACTORY_SECOND_CHANCE=1`) **et** que
-    # le rôle `second_chance_translator` est configuré dans `models.yaml` —
+    # le rôle `second_chance_translator` est assigné dans la webui —
     # objectif : ablation mesurable (taux de flaggés résolus sans humain, coût
     # par segment accepté) avant toute activation par défaut.
     second_chance: bool = False
@@ -75,10 +71,11 @@ class Settings(BaseSettings):
     # issues, score médian). Source unique des décomptes : les constantes de
     # `qa.judge` (`JUDGE_PASSES_DEFAULT` / `JUDGE_PASSES_REINFORCED`), importées
     # ici comme défauts. Le mode renforcé s'applique aux fenêtres à enjeu
-    # (signal de difficulté C2.2 ou risques de scène) et ne doit pas dépasser le
-    # nombre d'amorces distinctes de `qa.judge` (une amorce par passe).
-    judge_passes: Annotated[int, Field(ge=1)] = JUDGE_PASSES_DEFAULT
-    judge_passes_reinforced: Annotated[int, Field(ge=1)] = JUDGE_PASSES_REINFORCED
+    # (signal de difficulté C2.2 ou risques de scène) ; le plafond
+    # `JUDGE_PASSES_MAX` (amorces distinctes, une par passe) est partagé avec
+    # le registre `SETTING_SCHEMAS` — jamais deux bornes divergentes.
+    judge_passes: Annotated[int, Field(ge=1, le=JUDGE_PASSES_MAX)] = JUDGE_PASSES_DEFAULT
+    judge_passes_reinforced: Annotated[int, Field(ge=1, le=JUDGE_PASSES_MAX)] = JUDGE_PASSES_REINFORCED
 
     # Webui (W1/W5) : cookies de session et durée de vie. `web_cookie_secure=True`
     # par défaut (HTTPS délégué au reverse proxy) ; les navigateurs acceptent
@@ -88,7 +85,6 @@ class Settings(BaseSettings):
 
     artifacts_dir: Path = Path("artifacts")
     prompts_dir: Path = Path("prompts")
-    models_file: Path = Path("models.yaml")
     # Archivage d'œuvre (W6.4) : copie du fichier source d'une œuvre archivée.
     archive_dir: Path = Path("archive")
     # Bundle d'interface : un fichier JSON par langue (`locales/en.json` est la

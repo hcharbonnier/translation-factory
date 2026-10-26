@@ -790,9 +790,9 @@ async def invalidate_context_change(
     entre dans le `context_hash` sans jamais être copié.
     """
     from factory.audit.invalidation import invalidate_stale
-    from factory.llm.roles import load_models
+    from factory.llm.config_store import effective_models
 
-    models = load_models(settings.models_file)
+    models = await effective_models(session)
     bible = await persist.load_bible(session, work_id)
     if bible is None:
         return []

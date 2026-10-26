@@ -20,7 +20,7 @@ from factory.models.ir import Arc, Chapter, Segment, SegmentType, Work, source_h
 from factory.orchestration.manager import JobManager
 from factory.web.app import create_app
 from tests.helpers import build_stub_gateway, make_transport
-from tests.web.conftest import login
+from tests.web.conftest import login, seed_llm_config
 
 
 class E2EHarness:
@@ -57,7 +57,7 @@ async def harness(engine, tmp_path) -> E2EHarness:
 
     transport = make_transport(lambda model, body: json.dumps({"translations": []}))
 
-    def gateway_factory(run_id: str) -> Any:
+    async def gateway_factory(run_id: str) -> Any:
         return build_stub_gateway(None, transport, tmp_path, run_id=run_id)
 
     manager = JobManager(
@@ -69,6 +69,7 @@ async def harness(engine, tmp_path) -> E2EHarness:
     app = create_app(session_factory, cookie_secure=False, orchestrator=manager)
 
     async with app.router.lifespan_context(app):
+        await seed_llm_config(session_factory)
         async with session_factory() as session:
             work = Work(
                 id="w1",

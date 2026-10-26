@@ -35,7 +35,7 @@ Une passe de traduction forte, puis réparation ciblée
 Passe « styliste » systématique
 La réécriture globale lisse, fait dériver et double le coût. On ne retouche que ce que le QA signale.
 D6
-Passerelle LLM = client mince vers une API OpenAI-compatible **distante** (aucun hébergement LLM dans le projet ; conf via `.env` + `models.yaml`)
+Passerelle LLM = client mince vers une API OpenAI-compatible **distante** (aucun hébergement LLM dans le projet ; conf en base, éditée par la webui — `docs/plan-migration-litellm.md`)
 Appels directs par fournisseur
 Rôles de modèles configurables, repli (fallback), journalisation de coûts, juge d'une autre famille que le traducteur. Version épinglée.
 D7
@@ -226,6 +226,15 @@ Seuls les segments dont le contexte injecté change sont retraités (D8). Une mo
 5. Audit global puis re-traduction ciblée des écarts (section 10).
 Contrôle de débit : file de tâches Temporal avec concurrence par worker, jetons de débit (RPM/TPM) côté fournisseur/proxy externe, plafond de budget en dollars par run (signal Temporal : pause automatique à 90 %, arrêt à 100 %).
 12. Passerelle LLM et rôles de modèles
+
+> **Mise à jour 25/10** — ce chapitre décrit la passerelle `httpx` d'origine et la
+> configuration par fichier. La migration LiteLLM (`docs/plan-migration-litellm.md`)
+> l'a remplacée : la configuration (backends, modèles, rôles) vit **en base**,
+> éditée uniquement par la webui (écran « Modèles » — `models.yaml` supprimé avec
+> son repli et son import, D-M29) ; les appels passent par le SDK LiteLLM
+> (params de thinking natifs, D-M21) ; le modèle de repli (`fallback`) est
+> supprimé (D-M17). Les invariants (specs, manifeste, provenance, invalidation)
+> sont inchangés.
 Rôles configurables (fichier models.yaml, versionné et inclus dans le manifeste de run) :
 Rôle
 Exigences

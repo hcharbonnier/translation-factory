@@ -345,9 +345,9 @@ export interface RoleConfigInfo {
   role: string;
   model: string;
   spec: string;
-  fallback: string | null;
   thinking: boolean | null;
   reasoning_effort: string | null;
+  reasoning_budget: number | null;
   max_token: number | null;
 }
 
@@ -355,9 +355,12 @@ export interface LlmConfig {
   base_url: string;
   timeout_s: number;
   max_concurrency: number;
-  batch_enabled: boolean;
   prompts_version: string;
   models_version: string | null;
+  /** Config prête : les 9 rôles sont assignés en base (D-M29, pas de repli fichier). */
+  config_ready: boolean;
+  /** Mode dev/test actif (`dev_override_model` renseigné) : bandeau dédié. */
+  dev_mode: boolean;
   roles: RoleConfigInfo[];
 }
 
@@ -369,6 +372,183 @@ export interface LlmTestResult {
   cost_usd: number | null;
   response: string | null;
   error: string | null;
+}
+
+// --------------------------------------------- espace admin LLM (M4, `/models`)
+
+export interface LlmBackendInfo {
+  id: string;
+  name: string;
+  provider: string;
+  protocol: string;
+  base_url: string;
+  key_set: boolean;
+  key_hint: string | null;
+  /** En-têtes : `{nom: indice}` — les valeurs sont chiffrées au repos, jamais rendues (D-M11). */
+  extra_headers: Record<string, string> | null;
+  timeout_s: number;
+  max_concurrency: number;
+  enabled: boolean;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface LlmBackendInput {
+  name?: string;
+  provider?: string;
+  protocol?: string;
+  base_url?: string;
+  api_key?: string | null;
+  clear_api_key?: boolean;
+  extra_headers?: Record<string, string> | null;
+  timeout_s?: number;
+  max_concurrency?: number;
+  enabled?: boolean;
+}
+
+export interface LlmBackendTest {
+  ok: boolean;
+  latency_ms: number | null;
+  models_listed: number | null;
+  error: string | null;
+}
+
+/** Backend connu proposé par l'écran « Backends » (D-M30) — configuration verrouillée. */
+export interface LlmProviderPreset {
+  id: string;
+  label: string;
+  /** `hosted` (verrouillé) · `self_hosted` (adresse éditable) · `custom`. */
+  kind: "hosted" | "self_hosted" | "custom";
+  provider: string;
+  base_url: string;
+  protocols: string[];
+  key_required: boolean;
+  endpoint_editable: boolean;
+}
+
+export interface LlmModelInfo {
+  backend_id: string;
+  model_name: string;
+  source: string;
+  context_window: number | null;
+  supports_structured_output: boolean | null;
+  reasoning_options: { type: string; values?: string[]; min?: number; max?: number } | null;
+  thinking: boolean | null;
+  reasoning_effort: string | null;
+  reasoning_budget: number | null;
+  fetched_at: string | null;
+  /** Carte du SDK (registre `model_cost`) : contexte et coûts, lecture seule. */
+  sdk_card: {
+    context_window: number | null;
+    max_output_tokens: number | null;
+    input_cost_per_mtok: number | null;
+    output_cost_per_mtok: number | null;
+    litellm_provider: string | null;
+  } | null;
+  /** Métadonnées publiées par le provider (listing) : prix indicatifs, lecture seule. */
+  published_card: {
+    context_window: number | null;
+    max_output_tokens: number | null;
+    input_cost_per_mtok: number | null;
+    output_cost_per_mtok: number | null;
+  } | null;
+}
+
+export interface LlmModelInput {
+  model_name: string;
+  source?: string;
+  context_window?: number | null;
+  supports_structured_output?: boolean | null;
+  reasoning_options?: LlmModelInfo["reasoning_options"];
+  thinking?: boolean | null;
+  reasoning_effort?: string | null;
+  reasoning_budget?: number | null;
+}
+
+export interface LlmModelsRefresh {
+  backend_id: string;
+  models: string[];
+  added: number;
+  latency_ms: number;
+}
+
+/** Catalogue enregistré (tous backends) — alimente le sélecteur « backend - modèle ». */
+export interface LlmCatalogModel {
+  model_name: string;
+  source: string;
+  backend_id: string;
+  known: boolean;
+}
+
+export interface LlmCatalog {
+  models: LlmCatalogModel[];
+}
+
+export interface LlmRoleAssignment {
+  role: string;
+  backend_id: string | null;
+  model: string | null;
+  spec: string | null;
+  thinking: boolean | null;
+  reasoning_effort: string | null;
+  reasoning_budget: number | null;
+  max_token: number | null;
+  effort_ladder: string[];
+  output_mode: string;
+  guide_key: string;
+  assigned: boolean;
+}
+
+export interface LlmRoleImpact {
+  role: string;
+  current_spec: string | null;
+  new_spec: string;
+  changed: boolean;
+  segments: number;
+  chapters: number;
+  global_impact: boolean;
+  message: string;
+}
+
+export interface LlmSettingInfo {
+  key: string;
+  kind: string;
+  default: unknown;
+  value: unknown;
+  minimum: number | null;
+  maximum: number | null;
+  choices: string[];
+  order: number;
+  restart: boolean;
+  label_key: string;
+  help_key: string;
+}
+
+export interface LlmSettings {
+  settings: LlmSettingInfo[];
+}
+
+export interface LlmConfigVersions {
+  current_version: number;
+  versions: { version: number; changed_by: number | null; reason: string | null; created_at: string | null }[];
+}
+
+export interface LlmSecretsStatus {
+  master_key_set: boolean;
+  /** `ok` · `missing` · `placeholder` (valeur d'exemple) · `too_short`. */
+  master_key_state: "ok" | "missing" | "placeholder" | "too_short";
+  /** Longueur minimale exigée de la clé maîtresse (paramètre des messages). */
+  master_key_min_len: number;
+  cipher_id: string | null;
+}
+
+/** Corpus déprécié d'une œuvre (D-M24) : marquage visuel, relance facultative. */
+export interface ConfigDrift {
+  deprecated: boolean;
+  stale_segments: number;
+  stale_chapters: number;
+  current_specs: string[];
+  stale_specs: { spec: string; segments: number }[];
 }
 
 export class ApiError extends Error {

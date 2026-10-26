@@ -320,7 +320,7 @@ async def test_run_bench_excludes_probe_cost_from_extrapolation(
         work = _bench_work()
         await _seed(session, work)
         gateway = build_stub_gateway(
-            session, make_transport(_handler), tmp_path / "art", run_id="bench-w1"
+            session, make_transport(_handler, cost=2e-5), tmp_path / "art", run_id="bench-w1"
         )
         result = await bench.run_bench(
             session,
@@ -369,7 +369,7 @@ async def test_run_bench_contamination_wiring_and_summary(
         work = _bench_work()
         await _seed(session, work)
         gateway = build_stub_gateway(
-            session, make_transport(_handler), tmp_path / "art", run_id="bench-w1"
+            session, make_transport(_handler, cost=2e-5), tmp_path / "art", run_id="bench-w1"
         )
         result = await bench.run_bench(
             session,
@@ -416,7 +416,7 @@ async def test_run_bench_progress_per_phase(engine, tmp_path: Path) -> None:
         work = _bench_work()
         await _seed(session, work)
         gateway = build_stub_gateway(
-            session, make_transport(_handler), tmp_path / "art", run_id="bench-w1"
+            session, make_transport(_handler, cost=2e-5), tmp_path / "art", run_id="bench-w1"
         )
         await bench.run_bench(
             session,

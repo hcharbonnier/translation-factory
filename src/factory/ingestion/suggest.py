@@ -1,7 +1,7 @@
 """Assistant LLM « proposant de règle » de titres de chapitre (E8 v1.1).
 
-Le LLM (rôle ``chapter_rule_generator`` de ``models.yaml``, appel distant via la
-passerelle — le projet n'héberge aucun LLM) reçoit un **payload structuré de
+Le LLM (rôle ``chapter_rule_generator``, assigné dans la webui, appel distant
+via la passerelle — le projet n'héberge aucun LLM) reçoit un **payload structuré de
 candidats** (E8.1 : clusters de formes, lignes candidates + contexte, négatifs
 explicites) — jamais le texte brut en vrac — et propose une **regex** de titre
 de chapitre. Ce n'est PAS un segmenteur : la règle est appliquée par le parser,
@@ -51,7 +51,7 @@ from factory.ingestion.chapter_rules import (
 from factory.ingestion.normalizer import detect_language
 from factory.ingestion.parser import heuristic_chapters
 from factory.languages import get_profile
-from factory.llm.gateway import LlmError, LlmGateway
+from factory.llm.client import LlmError, LlmGateway
 
 SUGGEST_ROLE = "chapter_rule_generator"
 CHAPTER_RULE_PROMPT_FILE = "chapter_rule.md"

@@ -1,0 +1,1015 @@
+{
+  "strings": {
+    "models.title": {
+      "text": "Modèles",
+      "context": "Titre de l'écran d'admin où se configurent les backends LLM, les modèles, les rôles et les réglages.",
+      "help": "models.overview"
+    },
+    "models.intro": {
+      "text": "Tout ce que la pipeline demande à l'IA se configure ici : quel fournisseur répond, quel modèle fait chaque travail, et comment on lui demande de réfléchir. Rien ne vit plus dans des fichiers de configuration — cet écran est le seul endroit où ces choix existent.",
+      "context": "Note explicative en haut de l'écran Modèles.",
+      "help": "models.overview"
+    },
+    "models.error": {
+      "text": "erreur",
+      "context": "Message d'erreur de secours sur l'écran Modèles quand l'échec n'a pas de message plus clair de l'API.",
+      "help": null
+    },
+    "models.source.db": {
+      "text": "Configuration active : cet écran (base de données).",
+      "context": "Bannière de l'écran Modèles quand les neuf rôles sont assignés et que la base est la configuration en vigueur.",
+      "help": "models.overview"
+    },
+    "models.source.incomplete": {
+      "text": "Configuration incomplète : assignez les rôles manquants ci-dessous. La pipeline ne s'exécute que sur la configuration de cet écran — il n'y a plus de fichier de repli.",
+      "context": "Bannière de l'écran Modèles tant que des rôles des neuf ne sont pas assignés (il n'y a plus de fichier de repli).",
+      "help": "models.overview"
+    },
+    "models.dev_banner": {
+      "text": "Mode dev/test : chaque rôle utilise le modèle de surcharge unique. Les résultats valident la pipeline, pas la qualité.",
+      "context": "Bannière d'avertissement affichée dans toute l'application quand la surcharge de modèle dev/test est active.",
+      "help": "models.settings"
+    },
+    "models.audit.manage_link": {
+      "text": "Gérer dans Modèles",
+      "context": "Lien de l'écran Audit menant à l'écran d'admin Modèles.",
+      "help": "models.overview"
+    },
+    "work.drift.badge": {
+      "text": "corpus déprécié",
+      "context": "Pastille sur une œuvre dont le corpus traduit a été produit avec une configuration obsolète.",
+      "help": "models.impact"
+    },
+    "work.drift.message": {
+      "text": "{segments} segments traduits sur {chapters} chapitres ont été produits avec une configuration qui a changé.",
+      "context": "Avis de dérive sur la fiche œuvre ; {segments} et {chapters} sont des décomptes.",
+      "help": "models.impact"
+    },
+    "work.drift.relaunch": {
+      "text": "Relancer la traduction est facultatif : rien n'est effacé, et vous décidez quand le re-traitement vaut son coût.",
+      "context": "Ligne d'invitation de l'avis de dérive : la relance reste manuelle et facultative.",
+      "help": "models.impact"
+    },
+    "models.backends.title": {
+      "text": "Backends",
+      "context": "Titre du premier onglet : les fournisseurs LLM que la pipeline peut appeler.",
+      "help": "models.backends"
+    },
+    "models.backends.empty": {
+      "text": "Aucun backend pour l'instant. Ajoutez-en un pour commencer à configurer les modèles.",
+      "context": "État vide de la liste des backends.",
+      "help": "models.backends"
+    },
+    "models.backends.col.name": {
+      "text": "Nom",
+      "context": "Colonne du tableau : le nom affiché d'un backend.",
+      "help": null
+    },
+    "models.backends.col.provider": {
+      "text": "Fournisseur",
+      "context": "Colonne du tableau : la clé de registre du fournisseur d'un backend.",
+      "help": null
+    },
+    "models.backends.col.protocol": {
+      "text": "Protocole",
+      "context": "Colonne du tableau : le protocole d'appel d'un backend.",
+      "help": null
+    },
+    "models.backends.col.base_url": {
+      "text": "Adresse",
+      "context": "Colonne du tableau : l'URL de base sur laquelle répond un backend.",
+      "help": null
+    },
+    "models.backends.col.key": {
+      "text": "Clé",
+      "context": "Colonne du tableau : indique si une clé API est stockée (jamais affichée).",
+      "help": null
+    },
+    "models.backends.col.state": {
+      "text": "État",
+      "context": "Colonne du tableau : backend activé ou désactivé.",
+      "help": null
+    },
+    "models.backends.key_set": {
+      "text": "posée · {hint}",
+      "context": "Cellule de clé quand une clé est stockée ; {hint} n'en montre que les derniers caractères.",
+      "help": "models.backends"
+    },
+    "models.backends.key_none": {
+      "text": "aucune",
+      "context": "Cellule de clé quand aucune clé n'est stockée (inférence locale).",
+      "help": null
+    },
+    "models.backends.enabled": {
+      "text": "activé",
+      "context": "Pastille d'état d'un backend actif.",
+      "help": null
+    },
+    "models.backends.disabled": {
+      "text": "désactivé",
+      "context": "Pastille d'état d'un backend désactivé.",
+      "help": null
+    },
+    "models.backends.form.preset": {
+      "text": "Fournisseur",
+      "context": "Libellé de champ : le backend choisi parmi les fournisseurs LiteLLM connus, ou l'entrée OpenAI Compatible personnalisée.",
+      "help": "models.backends"
+    },
+    "models.backends.form.preset_hint": {
+      "text": "Choisissez un backend connu : tout est pré-rempli. Prenez OpenAI Compatible seulement pour un endpoint personnalisé.",
+      "context": "Aide sous le sélecteur de backend du formulaire de création.",
+      "help": "models.backends"
+    },
+    "models.backends.form.name": {
+      "text": "Nom",
+      "context": "Libellé de champ : le nom affiché du backend (renommable à tout moment).",
+      "help": "models.backends"
+    },
+    "models.backends.form.name_hint": {
+      "text": "Affiché dans les listes. Le renommer n'invalide jamais aucune traduction.",
+      "context": "Aide sous le champ de nom du backend.",
+      "help": "models.backends"
+    },
+    "models.backends.form.provider": {
+      "text": "Fournisseur",
+      "context": "Libellé de champ : la clé de registre du fournisseur (par exemple openrouter, openai, ollama).",
+      "help": "models.backends"
+    },
+    "models.backends.form.protocol": {
+      "text": "Protocole",
+      "context": "Libellé de champ : le protocole d'appel (chat compatible OpenAI ou responses).",
+      "help": "models.backends"
+    },
+    "models.backends.form.base_url": {
+      "text": "Adresse",
+      "context": "Libellé de champ : l'URL de base de l'endpoint du fournisseur.",
+      "help": "models.backends"
+    },
+    "models.backends.form.api_key": {
+      "text": "Clé API",
+      "context": "Libellé de champ : la clé API du backend, en écriture seule.",
+      "help": "models.backends"
+    },
+    "models.backends.form.api_key_hint": {
+      "text": "Écriture seule : chiffrée, jamais réaffichée. Laisser vide pour conserver la clé actuelle.",
+      "context": "Aide sous le champ de clé API expliquant le stockage en écriture seule.",
+      "help": "models.backends"
+    },
+    "models.backends.form.headers": {
+      "text": "En-têtes additionnels",
+      "context": "Libellé de champ : en-têtes HTTP clé/valeur supplémentaires pour des backends spécifiques.",
+      "help": "models.backends"
+    },
+    "models.backends.form.headers_hint": {
+      "text": "Un par ligne, clé : valeur. Pour les modèles locaux et les cas particuliers — ce qu'un modèle exige est de votre responsabilité.",
+      "context": "Aide sous le champ des en-têtes additionnels du formulaire de backend.",
+      "help": "models.backends"
+    },
+    "models.backends.form.headers_error": {
+      "text": "En-têtes additionnels invalides : écrivez une paire « clé : valeur » par ligne.",
+      "context": "Erreur affichée quand une ligne des en-têtes additionnels n'est pas une paire clé : valeur.",
+      "help": "models.backends"
+    },
+    "models.backends.form.timeout": {
+      "text": "Délai (s)",
+      "context": "Libellé de champ : délai maximal d'appel du backend en secondes.",
+      "help": null
+    },
+    "models.backends.form.concurrency": {
+      "text": "Concurrence",
+      "context": "Libellé de champ : appels simultanés maximum sur ce backend (0 = illimité).",
+      "help": null
+    },
+    "models.backends.form.enabled": {
+      "text": "Activé",
+      "context": "Libellé de champ : case autorisant la pipeline à utiliser ce backend.",
+      "help": null
+    },
+    "models.backends.test_ok": {
+      "text": "Joignable — {count} modèles listés en {ms} ms.",
+      "context": "Ligne de résultat après un test de connectivité réussi.",
+      "help": "models.backends"
+    },
+    "models.backends.test_ko": {
+      "text": "Injoignable : {error}",
+      "context": "Ligne de résultat après un test de connectivité échoué.",
+      "help": "models.backends"
+    },
+    "models.backends.delete_title": {
+      "text": "Supprimer le backend « {name} » ?",
+      "context": "Titre du dialogue de confirmation de suppression d'un backend.",
+      "help": "models.backends"
+    },
+    "models.backends.delete_message": {
+      "text": "Ses modèles disparaissent du catalogue. Les rôles qui pointent encore dessus doivent d'abord être réaffectés.",
+      "context": "Message du dialogue de confirmation de suppression d'un backend.",
+      "help": "models.backends"
+    },
+    "models.models.title": {
+      "text": "Modèles",
+      "context": "Titre du deuxième onglet : les modèles enregistrés sur un backend.",
+      "help": "models.thinking"
+    },
+    "models.models.select_backend": {
+      "text": "Backend",
+      "context": "Libellé du sélecteur de backend au-dessus de la liste des modèles.",
+      "help": "models.backends"
+    },
+    "models.models.empty": {
+      "text": "Aucun modèle enregistré. Rechargez la liste du fournisseur, ou ajoutez-en un à la main.",
+      "context": "État vide de la liste des modèles.",
+      "help": "models.thinking"
+    },
+    "models.models.col.model": {
+      "text": "Modèle",
+      "context": "Colonne du tableau : l'identifiant fournisseur du modèle.",
+      "help": null
+    },
+    "models.models.col.source": {
+      "text": "Source",
+      "context": "Colonne du tableau : d'où vient l'entrée de modèle (listing fournisseur, catalogue, manuel).",
+      "help": null
+    },
+    "models.models.col.context": {
+      "text": "Contexte",
+      "context": "Colonne du tableau : la fenêtre de contexte du modèle.",
+      "help": null
+    },
+    "models.models.col.thinking": {
+      "text": "Pensée",
+      "context": "Colonne du tableau : le mode de pensée choisi pour le modèle.",
+      "help": "models.thinking"
+    },
+    "models.models.col.budget": {
+      "text": "Budget",
+      "context": "Colonne du tableau : le budget de tokens de raisonnement choisi pour le modèle.",
+      "help": "models.thinking"
+    },
+    "models.models.form.model": {
+      "text": "Modèle",
+      "context": "Libellé de champ : l'identifiant du modèle, choisi dans la liste ou saisi à la main.",
+      "help": "models.thinking"
+    },
+    "models.models.form.model_hint": {
+      "text": "Un identifiant hors liste est accepté : enregistré comme manuel, utilisable immédiatement.",
+      "context": "Aide sous le champ d'identifiant du modèle.",
+      "help": "models.thinking"
+    },
+    "models.models.form.context": {
+      "text": "Fenêtre de contexte",
+      "context": "Libellé de champ : la fenêtre de contexte du modèle en tokens.",
+      "help": "models.thinking"
+    },
+    "models.models.form.structured": {
+      "text": "Sortie structurée fiable",
+      "context": "Libellé de champ : le modèle produit-il de façon fiable une sortie contrainte par schéma.",
+      "help": "models.thinking"
+    },
+    "models.models.form.thinking": {
+      "text": "Pensée",
+      "context": "Libellé de champ : le mode de pensée du modèle, choisi parmi les options que le provider publie.",
+      "help": "models.thinking"
+    },
+    "models.models.form.thinking_on": {
+      "text": "activée",
+      "context": "Option du sélecteur de pensée : raisonnement activé.",
+      "help": null
+    },
+    "models.models.form.thinking_off": {
+      "text": "coupée",
+      "context": "Option du sélecteur de pensée : raisonnement coupé.",
+      "help": null
+    },
+    "models.models.form.effort": {
+      "text": "Effort",
+      "context": "Libellé de champ : le niveau d'effort de raisonnement, choisi parmi les valeurs que le provider publie.",
+      "help": "models.thinking"
+    },
+    "models.models.form.budget": {
+      "text": "Budget de raisonnement (tokens)",
+      "context": "Libellé de champ : le budget de tokens de raisonnement pour les profils de pensée à budget.",
+      "help": "models.thinking"
+    },
+    "models.models.profile_effort": {
+      "text": "Le provider publie des paliers d'effort : {values}",
+      "context": "Ligne d'information montrant les options de pensée publiées d'un profil à efforts.",
+      "help": "models.thinking"
+    },
+    "models.models.profile_toggle": {
+      "text": "Le provider ne publie que la pensée on/off.",
+      "context": "Ligne d'information pour un profil de pensée à simple bascule.",
+      "help": "models.thinking"
+    },
+    "models.models.profile_budget": {
+      "text": "Le provider publie un budget de raisonnement ({min}–{max} tokens).",
+      "context": "Ligne d'information pour un profil de pensée à budget de tokens.",
+      "help": "models.thinking"
+    },
+    "models.models.profile_none": {
+      "text": "Aucune option publiée : les valeurs saisies partent telles quelles.",
+      "context": "Ligne d'information pour un modèle manuel aux métadonnées inconnues.",
+      "help": "models.thinking"
+    },
+    "models.models.cost_off_card": {
+      "text": "coût 0 $ (hors carte du SDK)",
+      "context": "Ligne de coût d'un modèle absent de la carte tarifaire du SDK (modèle local ou récent).",
+      "help": "models.thinking"
+    },
+    "models.models.cost_published": {
+      "text": "prix publié {prices}",
+      "context": "Ligne de coût reprenant les prix publiés par le provider (information seule, la facturation reste sur la carte du SDK).",
+      "help": "models.thinking"
+    },
+    "models.models.profile_effort_unlisted": {
+      "text": "Le provider publie le raisonnement par effort (valeurs non listées : les valeurs saisies sont envoyées telles quelles).",
+      "context": "Ligne d'information d'un profil effort dont les valeurs ne sont pas énumérées par le provider.",
+      "help": "models.thinking"
+    },
+    "models.models.filter_label": {
+      "text": "Filtrer les modèles",
+      "context": "Libellé du filtre par mots-clés au-dessus de la table des modèles.",
+      "help": "models.thinking"
+    },
+    "models.models.filter_hint": {
+      "text": "Un ou plusieurs mots : seuls les modèles contenant tous ces mots sont listés.",
+      "context": "Aide sous le filtre par mots-clés de la table des modèles.",
+      "help": "models.thinking"
+    },
+    "models.models.filter_placeholder": {
+      "text": "ex. glm thinking",
+      "context": "Texte indicatif du filtre par mots-clés de la table des modèles.",
+      "help": "models.thinking"
+    },
+    "models.models.empty_filtered": {
+      "text": "Aucun modèle ne correspond au filtre.",
+      "context": "État vide de la table des modèles quand le filtre exclut tout.",
+      "help": "models.thinking"
+    },
+    "models.models.form.edit_title": {
+      "text": "Modifier le modèle",
+      "context": "Titre du formulaire de modèle en cours d'édition d'un modèle enregistré.",
+      "help": "models.thinking"
+    },
+    "models.models.delete_title": {
+      "text": "Retirer le modèle « {name} » ?",
+      "context": "Titre du dialogue de confirmation de retrait d'un modèle d'un backend.",
+      "help": "models.thinking"
+    },
+    "models.models.delete_message": {
+      "text": "Les rôles qui l'utilisent encore doivent d'abord être réaffectés — la suppression est refusée tant qu'il est utilisé.",
+      "context": "Message du dialogue de confirmation de retrait d'un modèle.",
+      "help": "models.thinking"
+    },
+    "models.roles.intro": {
+      "text": "Chaque travail reçoit le modèle qui lui convient. Une carte-guide au-dessus de chaque rôle explique ce dont le travail a besoin — le choix reste le vôtre.",
+      "context": "Note d'introduction de l'onglet des rôles.",
+      "help": "models.roles"
+    },
+    "models.roles.unassigned": {
+      "text": "pas encore assigné",
+      "context": "Pastille sur une carte de rôle sans modèle assigné en base.",
+      "help": "models.roles"
+    },
+    "models.roles.field.backend": {
+      "text": "Backend",
+      "context": "Libellé de champ : le backend servant ce rôle.",
+      "help": "models.backends"
+    },
+    "models.roles.field.model": {
+      "text": "Modèle",
+      "context": "Libellé de champ : le modèle affecté à ce rôle.",
+      "help": "models.roles"
+    },
+    "models.roles.field.model_pick_hint": {
+      "text": "Tous les modèles enregistrés, listés sous la forme « nom backend - nom modèle ».",
+      "context": "Aide sous le sélecteur de modèle d'une carte de rôle (liste unique sur tous les backends).",
+      "help": "models.roles"
+    },
+    "models.roles.field.model_placeholder": {
+      "text": "Choisir un modèle…",
+      "context": "Option initiale du sélecteur de modèle d'une carte de rôle.",
+      "help": "models.roles"
+    },
+    "models.roles.field.max_token": {
+      "text": "Plafond de sortie (tokens)",
+      "context": "Libellé de champ : le plafond de tokens de sortie des appels du rôle.",
+      "help": "models.roles"
+    },
+    "models.roles.field.ladder": {
+      "text": "Échelle d'escalade",
+      "context": "Libellé de champ : les paliers d'effort ordonnés utilisés pour escalader sur les fenêtres difficiles.",
+      "help": "models.impact"
+    },
+    "models.roles.field.ladder_hint": {
+      "text": "Séparés par des virgules, au moins deux paliers parmi les options publiées du modèle. Les fenêtres difficiles montent à l'avant-dernier, puis au dernier. Profils à efforts uniquement.",
+      "context": "Aide sous le champ d'échelle d'escalade d'un rôle.",
+      "help": "models.impact"
+    },
+    "models.roles.field.output_mode": {
+      "text": "Sortie structurée",
+      "context": "Libellé de champ : comment la sortie structurée du rôle voyage (tool call, json schema, auto).",
+      "help": "models.roles"
+    },
+    "models.roles.spec": {
+      "text": "Identifiant effectif (spec) : {spec}",
+      "context": "Ligne montrant la clé d'identité du rôle utilisée pour le cache et la provenance.",
+      "help": "models.impact"
+    },
+    "models.roles.impact_button": {
+      "text": "Prévisualiser l'impact",
+      "context": "Bouton ouvrant l'aperçu du rayon d'invalidation avant d'enregistrer un changement de rôle.",
+      "help": "models.impact"
+    },
+    "models.roles.impact_title": {
+      "text": "Impact de ce changement",
+      "context": "Titre du dialogue d'aperçu d'impact d'un changement de rôle.",
+      "help": "models.impact"
+    },
+    "models.roles.impact_none": {
+      "text": "Aucun effet : le spec du rôle est inchangé.",
+      "context": "Résultat de l'aperçu d'impact quand le changement projeté garde le même spec.",
+      "help": "models.impact"
+    },
+    "models.roles.impact_global": {
+      "text": "C'est le traducteur : l'impact couvre tout le corpus traduit. Confirmez délibérément.",
+      "context": "Avertissement de l'aperçu d'impact quand le rôle traducteur va changer.",
+      "help": "models.impact"
+    },
+    "models.roles.impact_confirm": {
+      "text": "Enregistrer et re-traduire",
+      "context": "Bouton de confirmation du dialogue d'impact pour un changement de rôle qui invalide des traductions.",
+      "help": "models.impact"
+    },
+    "models.roles.guide_title": {
+      "text": "Ce dont ce travail a besoin",
+      "context": "Titre de la carte-guide affichée au-dessus de chaque formulaire d'affectation de rôle.",
+      "help": "models.roles"
+    },
+    "models.roles.guide_qualities": {
+      "text": "Qualités attendues",
+      "context": "Libellé de la section des qualités d'une carte-guide de rôle.",
+      "help": "models.roles"
+    },
+    "models.roles.guide_thinking": {
+      "text": "Pensée typique",
+      "context": "Libellé de la section de recommandation de pensée d'une carte-guide de rôle.",
+      "help": "models.thinking"
+    },
+    "models.roles.guide_method": {
+      "text": "Note méthodologique",
+      "context": "Libellé de la note méthodologique d'une carte-guide de rôle.",
+      "help": "models.roles"
+    },
+    "models.roles.guide_intro": {
+      "text": "Un modèle par travail, pas un modèle pour tout. Les rôles à volume vont aux modèles économiques ; la qualité se concentre sur le traducteur, la seconde chance, le juge et l'analyste. La fiabilité de sortie structurée compte plus que la puissance brute. La pensée aide quand le rôle raisonne sur des choix, pas quand il remplit un gabarit.",
+      "context": "Recommandations transverses affichées une fois au-dessus des cartes-guide de rôles.",
+      "help": "models.roles"
+    },
+    "models.guide.extractor.qualities": {
+      "text": "Long contexte (chapitre plus contexte), fiabilité absolue de sortie structurée (alias, types, registres), coût minimal, latence faible — le rôle le plus appelé.",
+      "context": "Carte-guide du rôle extracteur : qualités attendues du modèle.",
+      "help": "models.roles"
+    },
+    "models.guide.extractor.thinking": {
+      "text": "Coupée (ou effort `minimal` si le modèle l'exige) : l'extraction est du remplissage de gabarit ; la pensée ON double le coût sans gain mesuré.",
+      "context": "Carte-guide du rôle extracteur : réglage de pensée typique.",
+      "help": "models.thinking"
+    },
+    "models.guide.extractor.method": {
+      "text": "Température basse ; modèle économique récent avec tool-call natif fiable. La qualité des alias conditionne toute la suite (bible, matching).",
+      "context": "Carte-guide du rôle extracteur : note méthodologique.",
+      "help": "models.roles"
+    },
+    "models.guide.analyst.qualities": {
+      "text": "Raisonnement soigneux (alias, types, registres, relations), sortie structurée fiable, long contexte.",
+      "context": "Carte-guide du rôle analyste : qualités attendues du modèle.",
+      "help": "models.roles"
+    },
+    "models.guide.analyst.thinking": {
+      "text": "Effort moyen à haut : l'analyse de corpus engage les décisions de bible v0.",
+      "context": "Carte-guide du rôle analyste : réglage de pensée typique.",
+      "help": "models.thinking"
+    },
+    "models.guide.analyst.method": {
+      "text": "Volume faible (une passe par œuvre) : le coût d'un modèle fort est amorti sur tout le corpus.",
+      "context": "Carte-guide du rôle analyste : note méthodologique.",
+      "help": "models.roles"
+    },
+    "models.guide.summarizer.qualities": {
+      "text": "Long contexte réel (fenêtre d'arc), compression fidèle sans hallucination, constance de granularité.",
+      "context": "Carte-guide du rôle résumeur : qualités attendues du modèle.",
+      "help": "models.roles"
+    },
+    "models.guide.summarizer.thinking": {
+      "text": "Effort moyen.",
+      "context": "Carte-guide du rôle résumeur : réglage de pensée typique.",
+      "help": "models.thinking"
+    },
+    "models.guide.summarizer.method": {
+      "text": "Les résumés conditionnent tout le contexte aval : vérifier la fenêtre utile (rappel à distance), pas seulement la fenêtre annoncée.",
+      "context": "Carte-guide du rôle résumeur : note méthodologique.",
+      "help": "models.roles"
+    },
+    "models.guide.translator.qualities": {
+      "text": "Qualité littéraire, respect de la bible et du guide de style, constance sur le long cours, long contexte plus prompt caching.",
+      "context": "Carte-guide du rôle traducteur : qualités attendues du modèle.",
+      "help": "models.roles"
+    },
+    "models.guide.translator.thinking": {
+      "text": "Activée, effort moyen de base, avec l'échelle d'escalade sur les fenêtres difficiles.",
+      "context": "Carte-guide du rôle traducteur : réglage de pensée typique.",
+      "help": "models.thinking"
+    },
+    "models.guide.translator.method": {
+      "text": "Rôle pivot : changer son modèle invalide tout le corpus traduit. C'est ici que le budget qualité se joue.",
+      "context": "Carte-guide du rôle traducteur : note méthodologique.",
+      "help": "models.impact"
+    },
+    "models.guide.second_chance_translator.qualities": {
+      "text": "Un modèle strictement plus fort que le traducteur de base, guidé par la fenêtre flaggée et la note du juge, raisonnement poussé.",
+      "context": "Carte-guide du rôle seconde chance : qualités attendues du modèle.",
+      "help": "models.roles"
+    },
+    "models.guide.second_chance_translator.thinking": {
+      "text": "Activée, effort haut.",
+      "context": "Carte-guide du rôle seconde chance : réglage de pensée typique.",
+      "help": "models.thinking"
+    },
+    "models.guide.second_chance_translator.method": {
+      "text": "Rôle optionnel (gate seconde chance) ; volume très faible (fenêtres flaggées uniquement) — viser le meilleur modèle disponible.",
+      "context": "Carte-guide du rôle seconde chance : note méthodologique.",
+      "help": "models.roles"
+    },
+    "models.guide.judge.qualities": {
+      "text": "Qualité de jugement, respect de la grille MQM en sortie structurée, stabilité entre passes, bonne calibration des scores.",
+      "context": "Carte-guide du rôle juge : qualités attendues du modèle.",
+      "help": "models.roles"
+    },
+    "models.guide.judge.thinking": {
+      "text": "Coupée par défaut (le jugement est en lot : N passes × fenêtres) ; effort bas acceptable si publié et si le budget le suit — la stabilité prime sur la profondeur.",
+      "context": "Carte-guide du rôle juge : réglage de pensée typique.",
+      "help": "models.thinking"
+    },
+    "models.guide.judge.method": {
+      "text": "Rappel méthodologique : choisir un modèle d'une autre famille que le traducteur — le biais d'auto-préférence est le principal écueil du juge. C'est la responsabilité de l'admin (aucun code ne le vérifie). Calibrer sur un petit jeu annoté humainement.",
+      "context": "Carte-guide du rôle juge : note méthodologique, avec le rappel de la famille distincte.",
+      "help": "models.roles"
+    },
+    "models.guide.reviewer.qualities": {
+      "text": "Rigueur de relecture de nomenclature, sens du détail, sortie structurée fiable (écarts et corrections).",
+      "context": "Carte-guide du rôle relecteur : qualités attendues du modèle.",
+      "help": "models.roles"
+    },
+    "models.guide.reviewer.thinking": {
+      "text": "Coupée, ou effort bas.",
+      "context": "Carte-guide du rôle relecteur : réglage de pensée typique.",
+      "help": "models.thinking"
+    },
+    "models.guide.reviewer.method": {
+      "text": "Un contrôle de conformité, pas un raisonnement créatif ; volume moyen — un modèle économique exact vaut mieux qu'un modèle puissant.",
+      "context": "Carte-guide du rôle relecteur : note méthodologique.",
+      "help": "models.roles"
+    },
+    "models.guide.council.qualities": {
+      "text": "Arbitrage motivé des désaccords (juge contre relecteur), respect des règles de nomenclature, pondération des signaux.",
+      "context": "Carte-guide du rôle conseil : qualités attendues du modèle.",
+      "help": "models.roles"
+    },
+    "models.guide.council.thinking": {
+      "text": "Coupée, ou effort bas.",
+      "context": "Carte-guide du rôle conseil : réglage de pensée typique.",
+      "help": "models.thinking"
+    },
+    "models.guide.council.method": {
+      "text": "Appelé uniquement sur désaccord : un modèle plus fort reste acceptable sans faire exploser le coût ; température basse.",
+      "context": "Carte-guide du rôle conseil : note méthodologique.",
+      "help": "models.roles"
+    },
+    "models.guide.chapter_rule_generator.qualities": {
+      "text": "Sortie structurée fiable (règles de chapitrage), compréhension des conventions de chapitrage multilingues.",
+      "context": "Carte-guide du rôle générateur de règles de chapitrage : qualités attendues du modèle.",
+      "help": "models.roles"
+    },
+    "models.guide.chapter_rule_generator.thinking": {
+      "text": "Coupée, ou effort bas.",
+      "context": "Carte-guide du rôle générateur de règles de chapitrage : réglage de pensée typique.",
+      "help": "models.thinking"
+    },
+    "models.guide.chapter_rule_generator.method": {
+      "text": "Appel ponctuel par œuvre (assistant de règle de chapitres) : la fiabilité de la sortie structurée prime sur tout.",
+      "context": "Carte-guide du rôle générateur de règles de chapitrage : note méthodologique.",
+      "help": "models.roles"
+    },
+    "models.settings.title": {
+      "text": "Réglages de l'application",
+      "context": "Titre du quatrième onglet : les réglages d'application autrefois portés par le fichier .env.",
+      "help": "models.settings"
+    },
+    "models.settings.intro": {
+      "text": "Ces réglages vivaient dans un fichier de configuration. Ils sont typés et contrôlés à l'enregistrement : une mauvaise valeur est refusée tout de suite, jamais découverte à l'exécution.",
+      "context": "Note d'introduction de l'onglet des réglages.",
+      "help": "models.settings"
+    },
+    "models.settings.restart_note": {
+      "text": "Les changements s'appliquent aux prochains runs ; {key} exige un redémarrage du worker.",
+      "context": "Note affichée pour les réglages exigeant un redémarrage du worker.",
+      "help": "models.settings"
+    },
+    "models.secrets.title": {
+      "text": "Clés API",
+      "context": "Titre du panneau des secrets : état de la clé maîtresse et clés API stockées.",
+      "help": "models.backends"
+    },
+    "models.secrets.master_key_missing": {
+      "text": "Aucune clé maîtresse (FACTORY_SECRET_KEY) : les clés API ne peuvent pas être stockées. Les backends sans authentification restent utilisables.",
+      "context": "Avertissement du panneau des secrets quand la clé de chiffrement maîtresse est absente.",
+      "help": "models.backends"
+    },
+    "models.secrets.master_key_placeholder": {
+      "text": "La clé maîtresse (FACTORY_SECRET_KEY) est la valeur d'exemple (« changeme… ») et est refusée volontairement : elle est publique. La remplacer par une chaîne aléatoire d'au moins {min} caractères puis redémarrer le serveur. Les clés API ne peuvent pas être stockées avant cela.",
+      "context": "Avertissement quand FACTORY_SECRET_KEY est encore la valeur d'exemple publiée, volontairement refusée.",
+      "help": "models.backends"
+    },
+    "models.secrets.master_key_too_short": {
+      "text": "La clé maîtresse (FACTORY_SECRET_KEY) est trop courte : au moins {min} caractères sont requis. La rallonger puis redémarrer le serveur. Les clés API ne peuvent pas être stockées avant cela.",
+      "context": "Avertissement quand FACTORY_SECRET_KEY est définie mais plus courte que le minimum requis ; {min} est la longueur minimale.",
+      "help": "models.backends"
+    },
+    "models.secrets.master_key_ok": {
+      "text": "Clé maîtresse présente. Les clés sont chiffrées au repos et jamais réaffichées.",
+      "context": "Ligne d'état du panneau des secrets quand la clé maîtresse est présente.",
+      "help": "models.backends"
+    },
+    "models.secrets.rotate": {
+      "text": "Rechiffrer les clés stockées",
+      "context": "Bouton rechiffrant toutes les clés API stockées avec la clé maîtresse courante.",
+      "help": "models.backends"
+    },
+    "models.secrets.rotate_done": {
+      "text": "Rechiffrées : {count} clé(s). Les traductions ne sont pas touchées.",
+      "context": "Ligne de résultat après une rotation de clés réussie.",
+      "help": "models.backends"
+    },
+    "models.secrets.needs_reentry": {
+      "text": "Ces backends attendent la ressaisie de leur clé : {names}",
+      "context": "Ligne de résultat listant les backends dont les clés ont été chiffrées avec une clé maîtresse perdue.",
+      "help": "models.backends"
+    },
+    "models.export.title": {
+      "text": "Export",
+      "context": "Titre du panneau d'export : téléchargement de la configuration au format JSON.",
+      "help": "models.overview"
+    },
+    "models.export.hint": {
+      "text": "Toute la configuration au format JSON, sans aucun secret — à versionner en toute sécurité.",
+      "context": "Aide décrivant l'export de configuration.",
+      "help": "models.overview"
+    },
+    "models.versions.title": {
+      "text": "Historique des changements",
+      "context": "Titre du panneau d'historique des versions de configuration.",
+      "help": "models.overview"
+    },
+    "models.versions.note": {
+      "text": "Journal d'audit en lecture seule. Il n'y a pas de restore : la base est la vérité courante. Les runs épinglent la version qu'ils ont utilisée.",
+      "context": "Note sous l'historique des versions de configuration.",
+      "help": "models.overview"
+    },
+    "settings.budget_usd.label": {
+      "text": "Plafond de budget (USD)",
+      "context": "Libellé de réglage : dépense LLM maximale d'un run.",
+      "help": "models.settings"
+    },
+    "settings.budget_usd.help": {
+      "text": "0 signifie sans plafond. La dépense est mesurée sur les tarifs réels du fournisseur.",
+      "context": "Aide du réglage de plafond de budget.",
+      "help": "models.settings"
+    },
+    "settings.llm_timeout_s.label": {
+      "text": "Délai d'appel (s)",
+      "context": "Libellé de réglage : délai par défaut des appels LLM.",
+      "help": "models.settings"
+    },
+    "settings.llm_timeout_s.help": {
+      "text": "Borne par défaut ; chaque backend peut la surcharger.",
+      "context": "Aide du réglage de délai d'appel LLM.",
+      "help": "models.settings"
+    },
+    "settings.llm_max_concurrency.label": {
+      "text": "Concurrence LLM",
+      "context": "Libellé de réglage : appels LLM simultanés maximum.",
+      "help": "models.settings"
+    },
+    "settings.llm_max_concurrency.help": {
+      "text": "0 signifie illimité. Partagé par tout le worker.",
+      "context": "Aide du réglage de concurrence LLM.",
+      "help": "models.settings"
+    },
+    "settings.llm_phase_concurrency.label": {
+      "text": "Concurrence de phase",
+      "context": "Libellé de réglage : fenêtres traitées en parallèle dans une phase.",
+      "help": "models.settings"
+    },
+    "settings.llm_phase_concurrency.help": {
+      "text": "Fenêtres de traduction en parallèle dans un run.",
+      "context": "Aide du réglage de concurrence de phase.",
+      "help": "models.settings"
+    },
+    "settings.arc_concurrency.label": {
+      "text": "Concurrence d'arc",
+      "context": "Libellé de réglage : arcs traités en parallèle.",
+      "help": "models.settings"
+    },
+    "settings.arc_concurrency.help": {
+      "text": "Arcs en parallèle dans un run.",
+      "context": "Aide du réglage de concurrence d'arc.",
+      "help": "models.settings"
+    },
+    "settings.second_chance_enabled.label": {
+      "text": "Seconde chance",
+      "context": "Libellé de réglage : activer la re-traduction de seconde chance des segments flaggés.",
+      "help": "models.settings"
+    },
+    "settings.second_chance_enabled.help": {
+      "text": "Un modèle plus fort retente les fenêtres flaggées avant la relecture humaine.",
+      "context": "Aide du réglage de gate seconde chance.",
+      "help": "models.settings"
+    },
+    "settings.judge_passes.label": {
+      "text": "Passes du juge",
+      "context": "Libellé de réglage : nombre de passes de jugement indépendantes par fenêtre.",
+      "help": "models.settings"
+    },
+    "settings.judge_passes.help": {
+      "text": "Les passes sont agrégées par majorité/médiane. Ne monter que là où la stabilité le justifie.",
+      "context": "Aide du réglage de nombre de passes du juge.",
+      "help": "models.settings"
+    },
+    "settings.judge_passes_reinforced.label": {
+      "text": "Passes du juge renforcées",
+      "context": "Libellé de réglage : nombre de passes de jugement pour la revue renforcée.",
+      "help": "models.settings"
+    },
+    "settings.judge_passes_reinforced.help": {
+      "text": "Utilisé sur les fenêtres qui demandent un examen plus profond.",
+      "context": "Aide du réglage de passes du juge renforcées.",
+      "help": "models.settings"
+    },
+    "settings.artifacts_dir.label": {
+      "text": "Dossier des artefacts",
+      "context": "Libellé de réglage : où les prompts et payloads LLM sont archivés.",
+      "help": "models.settings"
+    },
+    "settings.artifacts_dir.help": {
+      "text": "Chemin relatif, dans le répertoire de travail.",
+      "context": "Aide du réglage de dossier des artefacts.",
+      "help": "models.settings"
+    },
+    "settings.prompts_dir.label": {
+      "text": "Dossier des prompts",
+      "context": "Libellé de réglage : où vivent les gabarits de prompts.",
+      "help": "models.settings"
+    },
+    "settings.prompts_dir.help": {
+      "text": "Chemin relatif, dans le répertoire de travail.",
+      "context": "Aide du réglage de dossier des prompts.",
+      "help": "models.settings"
+    },
+    "settings.archive_dir.label": {
+      "text": "Dossier d'archive",
+      "context": "Libellé de réglage : où les archives de runs sont écrites.",
+      "help": "models.settings"
+    },
+    "settings.archive_dir.help": {
+      "text": "Chemin relatif, dans le répertoire de travail.",
+      "context": "Aide du réglage de dossier d'archive.",
+      "help": "models.settings"
+    },
+    "settings.locales_dir.label": {
+      "text": "Dossier des traductions d'interface",
+      "context": "Libellé de réglage : où vivent les bundles de traduction de l'interface.",
+      "help": "models.settings"
+    },
+    "settings.locales_dir.help": {
+      "text": "Chemin relatif, dans le répertoire de travail.",
+      "context": "Aide du réglage de dossier des traductions d'interface.",
+      "help": "models.settings"
+    },
+    "settings.log_level.label": {
+      "text": "Niveau de log",
+      "context": "Libellé de réglage : verbosité des journaux de l'application.",
+      "help": "models.settings"
+    },
+    "settings.log_level.help": {
+      "text": "DEBUG, INFO, WARNING, ERROR ou CRITICAL.",
+      "context": "Aide du réglage de niveau de log.",
+      "help": "models.settings"
+    },
+    "settings.default_target_language.label": {
+      "text": "Langue cible par défaut",
+      "context": "Libellé de réglage : la langue cible de traduction par défaut des nouvelles œuvres.",
+      "help": "models.settings"
+    },
+    "settings.default_target_language.help": {
+      "text": "Un profil de langue connu ou un code BCP-47.",
+      "context": "Aide du réglage de langue cible par défaut.",
+      "help": "models.settings"
+    },
+    "settings.temporal_address.label": {
+      "text": "Adresse Temporal",
+      "context": "Libellé de réglage : le serveur Temporal auquel le worker se connecte.",
+      "help": "models.settings"
+    },
+    "settings.temporal_address.help": {
+      "text": "hôte:port — appliqué au démarrage du worker ; un redémarrage est nécessaire.",
+      "context": "Aide du réglage d'adresse Temporal.",
+      "help": "models.settings"
+    },
+    "settings.web_cookie_secure.label": {
+      "text": "Cookies sécurisés",
+      "context": "Libellé de réglage : marquer les cookies de session Secure (HTTPS uniquement).",
+      "help": "models.settings"
+    },
+    "settings.web_cookie_secure.help": {
+      "text": "À garder activé derrière HTTPS ; à désactiver en développement HTTP simple.",
+      "context": "Aide du réglage de cookies sécurisés.",
+      "help": "models.settings"
+    },
+    "settings.web_session_ttl_hours.label": {
+      "text": "Durée de session (h)",
+      "context": "Libellé de réglage : durée de vie d'une session de connexion.",
+      "help": "models.settings"
+    },
+    "settings.web_session_ttl_hours.help": {
+      "text": "Heures avant l'expiration de la session et une nouvelle connexion.",
+      "context": "Aide du réglage de durée de session.",
+      "help": "models.settings"
+    },
+    "settings.dev_override_model.label": {
+      "text": "Surcharge de modèle dev/test",
+      "context": "Libellé de réglage : forcer tous les rôles sur un seul modèle en développement et en test.",
+      "help": "models.settings"
+    },
+    "settings.dev_override_model.help": {
+      "text": "Renseigné, chaque rôle utilise ce modèle unique et une bannière dev/test apparaît. Laisser vide en usage normal.",
+      "context": "Aide du réglage de surcharge de modèle dev/test.",
+      "help": "models.settings"
+    }
+  },
+  "labels": {
+    "nav.models": {
+      "simple": "Modèles et réglages",
+      "tech": "Modèles",
+      "context": "Entrée de navigation principale : l'écran d'admin des backends LLM, modèles, rôles et réglages."
+    },
+    "models.tab.backends": {
+      "simple": "Où vivent les modèles",
+      "tech": "Backends",
+      "context": "Onglet de l'écran Modèles listant les fournisseurs LLM."
+    },
+    "models.tab.models": {
+      "simple": "Modèles disponibles",
+      "tech": "Modèles",
+      "context": "Onglet de l'écran Modèles listant les modèles enregistrés sur un backend."
+    },
+    "models.tab.roles": {
+      "simple": "Qui fait quoi",
+      "tech": "Rôles",
+      "context": "Onglet de l'écran Modèles affectant un modèle à chaque travail de la pipeline."
+    },
+    "models.tab.settings": {
+      "simple": "Réglages de l'application",
+      "tech": "Réglages",
+      "context": "Onglet de l'écran Modèles portant les réglages d'application."
+    },
+    "models.action.save": {
+      "simple": "Enregistrer",
+      "tech": "Enregistrer",
+      "context": "Bouton enregistrant le formulaire courant sur l'écran Modèles."
+    },
+    "models.action.add": {
+      "simple": "Ajouter",
+      "tech": "Ajouter",
+      "context": "Bouton enregistrant un nouveau modèle depuis le formulaire d'ajout."
+    },
+    "models.action.edit": {
+      "simple": "Modifier",
+      "tech": "Modifier",
+      "context": "Bouton ouvrant le formulaire de modèle pré-rempli pour un modèle existant."
+    },
+    "models.action.cancel": {
+      "simple": "Annuler",
+      "tech": "Annuler",
+      "context": "Bouton quittant le mode édition du formulaire de modèle sans enregistrer."
+    },
+    "models.action.test": {
+      "simple": "Essayer",
+      "tech": "Tester",
+      "context": "Bouton envoyant un appel minimal journalisé à un rôle ou un backend."
+    },
+    "models.action.add_backend": {
+      "simple": "Ajouter un fournisseur",
+      "tech": "Ajouter un backend",
+      "context": "Bouton ouvrant le formulaire de création de backend."
+    },
+    "models.action.add_model": {
+      "simple": "Ajouter un modèle",
+      "tech": "Ajouter un modèle",
+      "context": "Bouton ouvrant le formulaire d'enregistrement de modèle."
+    },
+    "models.action.refresh": {
+      "simple": "Recharger la liste",
+      "tech": "Rafraîchir",
+      "context": "Bouton rechargeant le listing de modèles du fournisseur."
+    },
+    "models.action.delete": {
+      "simple": "Retirer",
+      "tech": "Supprimer",
+      "context": "Bouton supprimant un backend ou un modèle sur l'écran Modèles."
+    },
+    "models.action.rotate": {
+      "simple": "Protéger à nouveau les clés",
+      "tech": "Rechiffrer",
+      "context": "Bouton rechiffrant les clés API stockées avec la clé maîtresse courante."
+    },
+    "models.action.export_json": {
+      "simple": "Télécharger les réglages",
+      "tech": "Exporter en JSON",
+      "context": "Bouton téléchargeant la configuration au format JSON sans secrets."
+    }
+  },
+  "help": {
+    "models.overview": {
+      "title": "L'écran Modèles",
+      "plain": "Cet écran porte tout ce que la pipeline demande à l'IA : les fournisseurs qu'elle peut appeler, les modèles qu'elle peut utiliser, quel modèle fait chaque travail, et les réglages de l'application. C'est le seul endroit où vivent ces choix.",
+      "steps": [
+        "Ajouter un backend : l'adresse du fournisseur et sa clé.",
+        "Enregistrer les modèles que vous voulez utiliser sur ce backend.",
+        "Affecter un modèle à chaque rôle, guidé par la carte du rôle.",
+        "Vérifier les réglages (budget, passes du juge, dossiers)."
+      ],
+      "technical": "La base est la seule source de vérité ; les runs épinglent la version de configuration qu'ils ont utilisée. L'export JSON ne contient aucun secret.",
+      "related": ["models.backends", "models.roles", "models.settings"]
+    },
+    "models.backends": {
+      "title": "Backends et clés API",
+      "plain": "Un backend est un fournisseur que la pipeline peut appeler : son adresse, son protocole et sa clé API. La clé est en écriture seule : saisie une fois, chiffrée, jamais réaffichée — même pas dans les exports ou les journaux.",
+      "steps": [
+        "Ajouter un backend avec l'adresse du fournisseur.",
+        "Coller la clé API si le fournisseur en exige une.",
+        "Tester la connexion avant d'enregistrer les modèles.",
+        "N'utiliser les en-têtes additionnels que pour les cas particuliers (modèles locaux, endpoints spéciaux)."
+      ],
+      "technical": "La suppression d'un backend est refusée tant qu'un rôle pointe encore dessus (409). Les clés sont chiffrées au repos avec la clé maîtresse FACTORY_SECRET_KEY ; la rotation rechiffre sans toucher aux traductions.",
+      "warning": "Perdre la clé maîtresse rend les clés stockées illisibles : elles doivent être ressaisies.",
+      "related": ["models.overview", "models.thinking"]
+    },
+    "models.roles": {
+      "title": "Rôles : quel modèle fait chaque travail",
+      "plain": "Chaque travail de la pipeline — extraire les noms, analyser les scènes, traduire, juger — est un rôle. Un modèle par travail vaut mieux qu'un modèle pour tout : les travaux à volume vont aux modèles économiques, les travaux de qualité aux modèles forts.",
+      "steps": [
+        "Lire la carte-guide du rôle : ce dont le travail a besoin.",
+        "Choisir le backend, puis le modèle.",
+        "Régler le plafond de sortie si le travail en a besoin.",
+        "Prévisualiser l'impact avant d'enregistrer : changer un modèle re-traduit ce que le rôle a produit."
+      ],
+      "technical": "L'identité d'un rôle (spec) est son backend, son modèle et ses réglages de comportement ; la changer invalide les segments produits par le rôle, comme dans un build. Les changements de rôle sont refusés tant qu'aucun backend n'existe.",
+      "related": ["models.overview", "models.impact", "models.thinking"]
+    },
+    "models.thinking": {
+      "title": "Pensée (raisonnement)",
+      "plain": "Certains modèles peuvent réfléchir avant de répondre. Le fournisseur publie ce qu'un modèle sait faire — on/off, paliers d'effort, ou budget de tokens — et vous choisissez le mode ici. La pensée aide quand le travail raisonne sur des choix ; elle ne fait que doubler le coût quand le travail remplit un gabarit.",
+      "steps": [
+        "Regarder les options que le provider publie pour le modèle.",
+        "Activer la pensée pour les travaux de raisonnement (analyse, traduction, arbitrage).",
+        "La garder coupée pour l'extraction et le remplissage de gabarit.",
+        "N'utiliser l'échelle d'escalade que sur les modèles à efforts."
+      ],
+      "technical": "Les valeurs choisies partent telles quelles au SDK, qui les mappe vers les paramètres propres à chaque fournisseur. Un modèle qui exige le raisonnement voit la requête relâchée plutôt que l'appel échouer.",
+      "related": ["models.roles"]
+    },
+    "models.impact": {
+      "title": "Ce qu'un changement invalide",
+      "plain": "Les traductions sont mises en cache avec la configuration exacte qui les a produites. Changer un modèle ou son comportement rend le texte déjà traduit obsolète : il serait re-traduit, comme un rebuild dans un outil de build. Rien n'est effacé — l'ancien texte reste lisible jusqu'à la nouvelle exécution.",
+      "steps": [
+        "Ouvrir l'aperçu d'impact sur le rôle à changer.",
+        "Lire combien de segments et de chapitres sont concernés.",
+        "Confirmer seulement quand le gain de qualité vaut la re-traduction."
+      ],
+      "technical": "La clé d'invalidation est le spec du rôle : id de backend, modèle, pensée, effort ou budget, plafond de sortie et transport. La re-exécution reste facultative ; les étapes obsolètes sont marquées, jamais relancées automatiquement.",
+      "warning": "Changer le traducteur concerne tout le corpus traduit.",
+      "related": ["models.roles"]
+    },
+    "models.settings": {
+      "title": "Réglages de l'application",
+      "plain": "Plafond de budget, passes du juge, dossiers, langues : ces réglages vivaient dans un fichier .env. Ils sont typés et contrôlés à l'enregistrement, pour qu'une mauvaise valeur soit refusée tout de suite.",
+      "steps": [
+        "Changer la valeur voulue.",
+        "Enregistrer : la valeur est validée contre son type et ses bornes.",
+        "Redémarrer le worker pour les réglages marqués comme tels."
+      ],
+      "technical": "Les réglages vivent dans la table app_settings avec un schéma typé (type, défaut, bornes). La surcharge dev/test force tous les rôles sur un seul modèle et affiche une bannière.",
+      "related": ["models.overview"]
+    }
+  }
+}

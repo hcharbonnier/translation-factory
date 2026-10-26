@@ -2,7 +2,14 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type FormEvent } from "react";
-import { api, type Budget, type Health, type SessionInfo } from "../api";
+import { Link } from "react-router-dom";
+import {
+  api,
+  type Budget,
+  type Health,
+  type LlmConfig,
+  type SessionInfo,
+} from "../api";
 import { useAuth } from "../auth";
 import { HelpNote, HelpTip, useConfirm } from "../help";
 import { useI18n } from "../i18n";
@@ -20,6 +27,7 @@ import {
   TEmpty,
   TextInput,
   Toolbar,
+  buttonClass,
 } from "../ui";
 
 /** Clés de bundle des états de budget (valeurs renvoyées par l'API). */
@@ -92,6 +100,10 @@ export function SystemPage() {
 
   const health = useQuery({ queryKey: ["health"], queryFn: () => api<Health>("/system/health") });
   const budget = useQuery({ queryKey: ["budget"], queryFn: () => api<Budget>("/budget") });
+  const llmConfig = useQuery({
+    queryKey: ["llm-config"],
+    queryFn: () => api<LlmConfig>("/llm/config"),
+  });
   const sessions = useQuery({
     queryKey: ["auth-sessions"],
     queryFn: () => api<SessionInfo[]>("/auth/sessions"),
@@ -273,6 +285,31 @@ export function SystemPage() {
             ))}
           </ul>
         )}
+      </Panel>
+
+      {/* Modèles (encart de l'espace admin, §7.5) */}
+      <Panel
+        className="mb-5"
+        title={
+          <span className="flex items-center gap-1">
+            {t("models.title")}
+            <HelpTip topic="models.overview" />
+          </span>
+        }
+        actions={
+          <Link to="/models" className={buttonClass("secondary", "sm")}>
+            {t("models.audit.manage_link")}
+          </Link>
+        }
+      >
+        <p className="text-sm text-ink-soft">
+          {health.data?.services.find((s) => s.name === "llm")?.detail ?? t("common.loading")}
+        </p>
+        <p className="mt-1 text-xs text-ink-mute">
+          {llmConfig.data?.config_ready
+            ? t("models.source.db")
+            : t("models.source.incomplete")}
+        </p>
       </Panel>
 
       {/* Budget LLM */}

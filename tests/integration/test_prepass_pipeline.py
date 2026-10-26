@@ -133,11 +133,17 @@ async def test_prepass_full_pipeline(file_engine, tmp_path: Path) -> None:
         assert runs[0].status == "frozen"
         assert runs[0].bible_version == 1
         assert runs[0].models["judge"] != runs[0].models["translator"]
-        # Manifeste de run : la config par rôle (modèle, fallback, raisonnement)
-        # est conservée en entier — provenance complète (invariant 9).
+        assert runs[0].config_version == 1
+        # Manifeste de run : la config par rôle (modèle, raisonnement, transport)
+        # est conservée en entier — provenance complète (invariant 9). Le champ
+        # `fallback` a disparu (annexe 1a) ; les anciens manifestes restent lisibles.
         manifest = runs[0].models["translator"]
         assert manifest["model"] == "anthropic/claude-opus-4-1"
-        assert {"fallback", "thinking", "reasoning_effort", "max_token"} <= set(manifest)
+        assert {
+            "model", "thinking", "reasoning_effort", "reasoning_budget",
+            "max_token", "output_mode", "backend_id",
+        } <= set(manifest)
+        assert "fallback" not in manifest
 
 
 async def test_prepass_is_idempotent(file_engine, tmp_path: Path) -> None:
@@ -181,7 +187,7 @@ async def test_map_failure_consolidates_and_keeps_successes(file_engine, tmp_pat
     extraction.
     """
     from factory.db.orm import LlmCall
-    from factory.llm.gateway import LlmError
+    from factory.llm.client import LlmError
 
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     async with session_factory() as session:
@@ -314,7 +320,7 @@ async def test_prepass_resume_after_mid_fold_failure_reuses_done_folds(
     reprise — seuls les pliages non aboutis re-tournent, les appels déjà
     journalisés (`llm_calls`, commités au fil de l'eau) sont rejoués du cache.
     """
-    from factory.llm.gateway import LlmError
+    from factory.llm.client import LlmError
     from factory.prepass import summaries as summaries_mod
 
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)

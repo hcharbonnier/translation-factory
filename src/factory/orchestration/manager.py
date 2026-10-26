@@ -20,9 +20,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from factory.config import Settings, get_settings
 from factory.db.orm import Chapter, Job, Segment, Translation, utcnow
 from factory.llm.affinity import Limiter, ModelAffinityGate
+from factory.llm.client import LlmGateway
+from factory.llm.config_store import effective_models, effective_settings
 from factory.llm.factory import build_gateway
-from factory.llm.gateway import LlmGateway
-from factory.llm.roles import load_models
 from factory.orchestration.errors import JobCanceled
 from factory.orchestration.events import EventBus
 from factory.orchestration.stages import (
@@ -102,18 +102,17 @@ class JobManager:
         self._bus = bus if bus is not None else EventBus()
         self._poll_interval = poll_interval
         self._tasks: dict[int, asyncio.Task[None]] = {}
-        self._models: Any = None
         self._gateway_factory: GatewayFactory | None = gateway_factory
         # Plafond LLM **partagé** par toutes les passerelles du processus
-        # (`FACTORY_LLM_MAX_CONCURRENCY`, 0 = illimité) : un sémaphore dérivé par
-        # passerelle laisserait chaque job doubler le plafond (parité avec le
-        # `llm_limiter` partagé du worker Temporal). Porte d'affinité (O2) :
-        # même plafond, les requêtes d'un même modèle se suivent.
-        self._llm_limiter: Limiter | None = (
-            ModelAffinityGate(self._settings.llm_max_concurrency)
-            if self._settings.llm_max_concurrency > 0
-            else None
-        )
+        # (`llm_max_concurrency` des réglages **effectifs** — base avant `.env`,
+        # 0 = illimité) : un sémaphore dérivé par passerelle laisserait chaque
+        # job doubler le plafond (parité avec le `llm_limiter` partagé du worker
+        # Temporal). Dérivé à la première construction de passerelle puis
+        # épinglé pour le processus — la valeur admin est prise en compte, elle
+        # ne crée pas un plafond par passerelle. Porte d'affinité (O2) : même
+        # plafond, les requêtes d'un même modèle se suivent.
+        self._llm_limiter: Limiter | None = None
+        self._llm_limiter_ready = False
 
     @property
     def bus(self) -> EventBus:
@@ -121,7 +120,7 @@ class JobManager:
 
     @property
     def llm_limiter(self) -> Limiter | None:
-        """Borne partagée du plafond LLM (None = illimité)."""
+        """Borne partagée du plafond LLM (None = illimité, ou pas encore dérivée)."""
         return self._llm_limiter
 
     @property
@@ -434,14 +433,29 @@ class JobManager:
     def _workflow_id(self, job: Job) -> str:
         return str(job.workflow_id or f"book-{job.work_id}")
 
-    def gateway(self, run_id: str) -> LlmGateway:
+    async def gateway(self, run_id: str) -> LlmGateway:
+        """Passerelle du run : config de rôles **résolue à la construction**.
+
+        La config est relue à chaque construction (fin d'activité, §12) : un
+        changement d'admin entre deux jobs est pris sans redémarrage ; le run
+        garde ensuite sa copie (épinglage de fait, D-M12). Les réglages
+        d'application viennent aussi de la base (D-M23 : `app_settings` prime
+        sur `.env`).
+        """
         if self._gateway_factory is not None:
-            return self._gateway_factory(run_id)
-        if self._models is None:
-            self._models = load_models(self._settings.models_file)
+            return await self._gateway_factory(run_id)
+        async with self._session_factory() as session:
+            models = await effective_models(session)
+            settings = await effective_settings(session, self._settings)
+        if not self._llm_limiter_ready:
+            # Plafond dérivé des réglages effectifs (base avant `.env`) : la
+            # valeur admin s'applique AU plafond partagé, pas par passerelle.
+            self._llm_limiter_ready = True
+            if settings.llm_max_concurrency > 0:
+                self._llm_limiter = ModelAffinityGate(settings.llm_max_concurrency)
         return build_gateway(
-            self._settings,
-            self._models,
+            settings,
+            models,
             self._session_factory,
             run_id=run_id,
             limiter=self._llm_limiter,
@@ -464,11 +478,13 @@ class JobManager:
                 self._emit,
                 poll_interval=self._poll_interval,
             )
+            async with self._session_factory() as session:
+                job_settings = await effective_settings(session, self._settings)
             ctx = StageContext(
                 work_id=work_id,
                 params=params,
                 session_factory=self._session_factory,
-                settings=self._settings,
+                settings=job_settings,
                 gateway_factory=self.gateway,
                 checkpoint=gate.wait,
                 progress=gate.progress,

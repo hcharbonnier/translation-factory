@@ -44,7 +44,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.context.assembler import AssembledContext, slice_context
 from factory.languages import get_profile
-from factory.llm.gateway import LlmGateway, idempotency_key
+from factory.llm.client import LlmGateway, idempotency_key
 from factory.llm.parallel import DEFAULT_PHASE_CONCURRENCY, fan_out, unit_limit, unit_session
 from factory.models.qa import JudgeResult, QaCategory, QaIssue, QaSeverity
 
@@ -72,6 +72,12 @@ _JUDGE_SEEDS = (
     "Angle d'abord la structure des phrases (calques syntaxiques de la source), puis les autres axes.",
     "Angle d'abord les résidus de la langue source (mots non traduits, faux amis), puis les autres axes.",
 )
+
+#: Plafond de passes = amorces **distinctes** : `judge_window` refuse d'aller
+#: au-delà (jamais deux passes jumelles). Source unique des bornes acceptées
+#: par `config.Settings` et le registre `SETTING_SCHEMAS` — deux bornes
+#: divergentes laisseraient poser une valeur que l'exécution refuserait.
+JUDGE_PASSES_MAX = len(_JUDGE_SEEDS)
 
 
 def load_judge_prompt(prompts_dir: str | Path, version: str) -> str:
@@ -361,9 +367,9 @@ async def judge_window(
     """
     if passes < 1:
         raise ValueError("passes doit être >= 1")
-    if passes > len(_JUDGE_SEEDS):
+    if passes > JUDGE_PASSES_MAX:
         raise ValueError(
-            f"passes={passes} > {len(_JUDGE_SEEDS)} amorces : chaque passe exige un angle distinct"
+            f"passes={passes} > {JUDGE_PASSES_MAX} amorces : chaque passe exige un angle distinct"
         )
 
     async def _one(pass_index: int, batch_index: int, batch: Sequence[str]) -> tuple[JudgeResult, JudgePass]:

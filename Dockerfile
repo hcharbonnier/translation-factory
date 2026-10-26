@@ -18,7 +18,6 @@ RUN pip install uv && uv sync --frozen --no-dev
 COPY src ./src
 COPY prompts ./prompts
 COPY locales ./locales
-COPY models.yaml ./
 COPY alembic.ini ./
 COPY src/factory/db/migrations ./src/factory/db/migrations
 COPY --from=webui /src/webui/dist ./webui/dist

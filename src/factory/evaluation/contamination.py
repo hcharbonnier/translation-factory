@@ -38,7 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.context.alias_index import AliasIndex
 from factory.languages import get_profile, pseudonyms_for
-from factory.llm.gateway import LlmGateway, idempotency_key
+from factory.llm.client import LlmGateway, idempotency_key
 from factory.llm.parallel import DEFAULT_PHASE_CONCURRENCY, fan_out, unit_limit, unit_session
 from factory.models.bible import TermDecision
 from factory.models.ir import Segment

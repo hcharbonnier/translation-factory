@@ -24,7 +24,7 @@ from factory.db.orm import Arc as ArcRow
 from factory.db.orm import Base, LlmCall, QaResult, Segment, SegmentRisk, Translation
 from factory.db.orm import Chapter as ChapterRow
 from factory.ingestion import pipeline
-from factory.llm.gateway import Usage, idempotency_key
+from factory.llm.client import Usage, idempotency_key
 from factory.llm.roles import escalate_effort, without_thinking
 from factory.models.qa import DeterministicCheck, QaCategory, QaIssue, QaSeverity
 from factory.prepass import pipeline as prepass_pipeline
@@ -248,11 +248,11 @@ async def test_stop_keeps_finalized_chapters_and_reuses_paid_calls(
         return "other"
 
     # --- Passe 1 : interrompue sur le juge du chapitre 2 --------------------
-    async def interrupting(model: str, body: dict) -> tuple[str, Usage, int]:
+    async def interrupting(model: str, body: dict) -> tuple[str, Usage, int, float]:
         user = body["messages"][1]["content"]
         if kind_of(body) == "judge" and "w1.c0002" in user:
             raise asyncio.CancelledError()
-        return _handler(model, body), Usage(input_tokens=10, output_tokens=5), 1
+        return _handler(model, body), Usage(input_tokens=10, output_tokens=5), 1, 0.0
 
     async with session_factory() as session:
         work = await persist.load_work(session, "w1")
@@ -451,7 +451,9 @@ async def test_hard_window_escalates_effort(file_engine, tmp_path: Path) -> None
     hard = [b for b in translate_bodies if b.get("reasoning_effort") == "high"]
     easy = [b for b in translate_bodies if "reasoning_effort" not in b]
     assert len(hard) == 1, "la fenêtre dure passe à effort élevé"
-    assert hard[0].get("metadata") == {"enable_thinking": "true"}
+    assert hard[0].get("thinking") is None and hard[0].get("reasoning_effort") == "high", (
+        "leviers natifs du SDK (D-M21) : effort porté tel quel, pas de dialecte maison"
+    )
     assert len(easy) == 1, "l'autre chapitre reste en passe basse"
 
     # Mêmes entrées traduction / invalidation : aucun stale fantôme.

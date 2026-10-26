@@ -27,7 +27,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db.orm import utcnow
-from factory.llm.gateway import LlmError
+from factory.llm.client import LlmError
+from factory.llm.config_store import effective_settings
 from factory.locales import bundle as bundle_mod
 from factory.locales import translate as translate_mod
 from factory.web import audit
@@ -91,8 +92,21 @@ class LocaleProgressOut(BaseModel):
 # ------------------------------------------------------------------ helpers
 
 
-def _settings_of(request: Request) -> Any:
-    return request.app.state.orchestrator.settings
+async def _settings_of(request: Request) -> Any:
+    return await _effective_settings(request.app)
+
+
+async def _effective_settings(app: Any) -> Any:
+    """Réglages effectifs (base prime sur `.env`, D-M23) — chemins et prompts.
+
+    Même ordre de résolution que les jobs (`run_pipeline_stage`) : un réglage
+    admin (écran « Réglages ») s'applique aussi aux tâches webui, sinon la
+    traduction d'un bundle lirait des chemins/prompts différents de ceux
+    affichés.
+    """
+    base = app.state.orchestrator.settings
+    async with app.state.session_factory() as session:
+        return await effective_settings(session, base)
 
 
 def _state_path(settings: Any, code: str) -> Path:
@@ -149,7 +163,7 @@ async def list_locales(request: Request) -> LocalesListOut:
     sensible et l'écran de connexion doit pouvoir choisir sa langue avant
     toute authentification.
     """
-    settings = _settings_of(request)
+    settings = await _settings_of(request)
     return LocalesListOut(
         locales=_list_locales(settings),
         default_locale=bundle_mod.SOURCE_LOCALE,
@@ -159,7 +173,7 @@ async def list_locales(request: Request) -> LocalesListOut:
 @router.get("/{code}", response_model=bundle_mod.Bundle)
 async def get_locale(code: str, request: Request) -> bundle_mod.Bundle:
     """Bundle d'une langue (JSON) — public, comme la liste."""
-    settings = _settings_of(request)
+    settings = await _settings_of(request)
     try:
         return bundle_mod.load_bundle(bundle_mod.bundle_path(settings.locales_dir, code))
     except bundle_mod.BundleError as exc:
@@ -170,7 +184,7 @@ async def get_locale(code: str, request: Request) -> bundle_mod.Bundle:
 async def locale_progress(code: str, request: Request, auth: Viewer) -> LocaleProgressOut:
     """Avancement de la traduction d'une langue."""
     del auth
-    settings = _settings_of(request)
+    settings = await _settings_of(request)
     try:
         normalized = bundle_mod.validate_locale_code(code)
     except bundle_mod.BundleError as exc:
@@ -208,7 +222,7 @@ async def start_locale_translation(
     session: DbSession,
 ) -> LocaleProgressOut:
     """Lance la traduction du bundle source vers une nouvelle langue."""
-    settings = _settings_of(request)
+    settings = await _settings_of(request)
     try:
         code = bundle_mod.validate_locale_code(payload.code)
     except bundle_mod.BundleError as exc:
@@ -284,7 +298,7 @@ async def start_locale_translation(
 )
 async def delete_locale(code: str, request: Request, auth: AdminUser, session: DbSession) -> None:
     """Retire une langue générée (la langue source est protégée)."""
-    settings = _settings_of(request)
+    settings = await _settings_of(request)
     try:
         normalized = bundle_mod.validate_locale_code(code)
     except bundle_mod.BundleError as exc:
@@ -319,9 +333,9 @@ async def _run_translation(
     app: Any, code: str, label: str, state_path: Path
 ) -> None:
     """Traduit le bundle source et écrit `locales/<code>.json` (tâche de fond)."""
-    settings = app.state.orchestrator.settings
+    settings = await _effective_settings(app)
     session_factory = app.state.session_factory
-    gateway = app.state.orchestrator.gateway(f"i18n-{code}-{uuid.uuid4().hex[:8]}")
+    gateway = await app.state.orchestrator.gateway(f"i18n-{code}-{uuid.uuid4().hex[:8]}")
     state = _read_state(state_path)
     try:
         source = bundle_mod.load_bundle(

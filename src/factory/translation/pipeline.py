@@ -33,7 +33,7 @@ from factory.db import persist
 from factory.db.orm import Chapter as ChapterRow
 from factory.db.orm import QaResult, Segment, SegmentTerm, Translation
 from factory.languages import get_profile
-from factory.llm.gateway import LlmGateway
+from factory.llm.client import LlmGateway
 from factory.llm.parallel import fan_out
 from factory.llm.roles import (
     SECOND_CHANCE_ROLE,
@@ -642,7 +642,7 @@ def _second_chance_cfg(models: ModelsConfig, settings: Settings) -> RoleConfig |
 
     Le mécanisme ne s'active que si le réglage `settings.second_chance` est posé
     (`FACTORY_SECOND_CHANCE=1`) **et** que le rôle `SECOND_CHANCE_ROLE` est
-    configuré dans `models.yaml` — gate, jamais un défaut : objectif A/B mesurable
+    configuré dans la webui — gate, jamais un défaut : objectif A/B mesurable
     (ablation) avant toute activation par défaut.
     """
     if not settings.second_chance:

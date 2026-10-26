@@ -24,8 +24,8 @@ from factory.ingestion import pipeline
 from factory.ingestion.encoding import decode_text
 from factory.ingestion.parser import parse_text
 from factory.ingestion.suggest import build_candidate_payload, build_ruleset, suggest_chapter_rule
+from factory.llm.config_store import effective_models
 from factory.llm.factory import build_gateway
-from factory.llm.roles import load_models
 from factory.logging import configure_logging
 from factory.orchestration.manager import CLI_TRIGGERED_BY, JobError, JobManager
 from factory.orchestration.temporal import RealTemporalBridge
@@ -165,9 +165,9 @@ def suggest_chapter_rules(
         await ensure_schema(engine)
         sessions = make_session_factory(engine)
         try:
-            models = load_models(settings.models_file)
-            gateway = build_gateway(settings, models, sessions, run_id="suggest-chapter-rules")
             async with session_scope(sessions) as session:
+                models = await effective_models(session)
+                gateway = build_gateway(settings, models, sessions, run_id="suggest-chapter-rules")
                 outcome = await suggest_chapter_rule(
                     session,
                     gateway,
@@ -501,7 +501,7 @@ def audit(
                 from factory.audit.arc_audit import audit_work
                 from factory.context.alias_index import AliasIndex
 
-                models = load_models(settings.models_file)
+                models = await effective_models(session)
                 bible = await persist.load_bible(session, work_id)
                 if bible is None:
                     typer.echo(f"bible introuvable : {work_id}")

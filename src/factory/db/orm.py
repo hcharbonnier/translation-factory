@@ -320,7 +320,9 @@ class Translation(Base):
     texte: Mapped[str] = mapped_column(Text)
     context_hash: Mapped[str] = mapped_column(String(64), index=True)
     idempotency_key: Mapped[str] = mapped_column(String(128))
-    model: Mapped[str | None] = mapped_column(String(256))
+    # Indexé : filtre/groupe des aperçus d'impact et du drift de config (§7.4,
+    # D-M24) — la plus grosse table, jamais de parcours complet en admin.
+    model: Mapped[str | None] = mapped_column(String(256), index=True)
     prompt_version: Mapped[str | None] = mapped_column(String(32))
     bible_version: Mapped[int | None] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String(16), default="draft")
@@ -349,6 +351,9 @@ class LlmCall(Base):
     # la table croît à chaque appel LLM (migration 0014).
     role: Mapped[str] = mapped_column(String(32), index=True)
     model: Mapped[str] = mapped_column(String(256))
+    # Backend ayant servi l'appel (`llm_backends.id`, migration 0016) :
+    # provenance multi-backend (D-M1/D-M8) — quel endpoint a produit quoi.
+    backend_id: Mapped[str | None] = mapped_column(String(64), index=True)
     prompt_version: Mapped[str | None] = mapped_column(String(32))
     # Version de bible effective au moment de l'appel (invariant 2/9) ;
     # None pour les appels hors bible (pré-passe amont, calibrage).
@@ -375,6 +380,9 @@ class Run(Base):
     prompts_version: Mapped[str | None] = mapped_column(String(32))
     bible_version: Mapped[int | None] = mapped_column(Integer)
     config: Mapped[str | None] = mapped_column(JsonType)
+    # Version de configuration épinglée au run (D-M12, migration 0016) :
+    # compteur applicatif de `llm_config_versions` (D-M4), 0 = pré-migration.
+    config_version: Mapped[int | None] = mapped_column(Integer)
     git_commit: Mapped[str | None] = mapped_column(String(64))
     status: Mapped[str] = mapped_column(String(16), default="running")
 
@@ -451,3 +459,113 @@ class AuditLog(Base):
     entity_id: Mapped[str | None] = mapped_column(String(64))
     detail: Mapped[dict[str, Any] | None] = mapped_column(JsonType)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class LlmBackend(Base):
+    """Backend LLM : provider + adresse + secret (migration de config, D-M1).
+
+    L'id stable (`bk_` + 12 hex) entre dans le `spec` des rôles (D-M8) :
+    renommer un backend n'invalide aucune traduction. La clé API n'est jamais
+    stockée en clair (`api_key_enc`, D-M3) ni jamais renvoyée par l'API (D-M11).
+    """
+
+    __tablename__ = "llm_backends"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), unique=True)
+    provider: Mapped[str] = mapped_column(String(64))
+    base_url: Mapped[str] = mapped_column(String(512))
+    protocol: Mapped[str] = mapped_column(String(32))  # openai_chat | openai_responses
+    api_key_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    key_hint: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    key_cipher_id: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    extra_headers: Mapped[dict[str, Any] | None] = mapped_column(JsonType)
+    timeout_s: Mapped[float] = mapped_column(Float, default=600.0)
+    max_concurrency: Mapped[int] = mapped_column(Integer, default=0)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class LlmModel(Base):
+    """Modèle enregistré sur un backend (choisi et configuré par l'admin, D-M6/D-M7).
+
+    Le profil de thinking (`reasoning_options`, D-M16) reprend les options que le
+    provider publie ; le mode actif (`thinking` / `reasoning_effort` /
+    `reasoning_budget`) est le choix de l'admin. Pas de colonne de prix (D-M22) :
+    le coût vient de la carte du SDK, hors carte / local = 0 $.
+    """
+
+    __tablename__ = "llm_models"
+    __table_args__ = (
+        UniqueConstraint("backend_id", "model_name", name="uq_llm_models_backend_model"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    backend_id: Mapped[str] = mapped_column(
+        ForeignKey("llm_backends.id", ondelete="CASCADE"), index=True
+    )
+    model_name: Mapped[str] = mapped_column(String(256))
+    source: Mapped[str] = mapped_column(String(16))  # provider | manual | catalog
+    context_window: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    supports_structured_output: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    reasoning_options: Mapped[dict[str, Any] | None] = mapped_column(JsonType)
+    thinking: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    reasoning_effort: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    reasoning_budget: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    raw: Mapped[dict[str, Any] | None] = mapped_column(JsonType)
+    fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class LlmRole(Base):
+    """Affectation d'un modèle à un rôle (D-M14 : écran « Rôles »).
+
+    Le thinking n'est pas ici : il vit sur le modèle (D-M7) — deux rôles
+    partageant le modèle partagent le même mode. `effort_ladder` pilote
+    l'escalade des fenêtres difficiles (D-M20) et reste hors `spec`.
+    """
+
+    __tablename__ = "llm_roles"
+
+    role: Mapped[str] = mapped_column(String(32), primary_key=True)
+    backend_id: Mapped[str] = mapped_column(ForeignKey("llm_backends.id"), index=True)
+    model: Mapped[str] = mapped_column(String(256))
+    max_token: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    effort_ladder: Mapped[list[str] | None] = mapped_column(JsonType)
+    output_mode: Mapped[str] = mapped_column(String(16), default="tool_call")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class AppSetting(Base):
+    """Réglage d'application typé (ex-`.env`, D-M23/D-M26).
+
+    La valeur est validée contre `SETTING_SCHEMAS` à l'écriture
+    (`factory.llm.config_store`) : jamais de valeur opaque.
+    """
+
+    __tablename__ = "app_settings"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[Any] = mapped_column(JsonType)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class LlmConfigVersion(Base):
+    """Journal de configuration : audit + épinglage de run (D-M12).
+
+    Instantané de la config effective (sans secret) à chaque changement ;
+    consultation seule — pas de restore (D-M19). Le compteur est applicatif
+    (D-M4) : rotation de clé ou migration sans invalidation de traduction.
+    """
+
+    __tablename__ = "llm_config_versions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    version: Mapped[int] = mapped_column(Integer, unique=True, index=True)
+    snapshot: Mapped[dict[str, Any]] = mapped_column(JsonType)
+    changed_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

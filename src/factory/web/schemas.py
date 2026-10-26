@@ -80,6 +80,16 @@ class AuditLogOut(BaseModel):
     created_at: datetime
 
 
+class ConfigDriftOut(BaseModel):
+    """Corpus déprécié d'une œuvre (D-M24) : marquage visuel, relance facultative."""
+
+    deprecated: bool
+    stale_segments: int
+    stale_chapters: int
+    current_specs: list[str]
+    stale_specs: list[dict[str, Any]]
+
+
 class JobOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -471,9 +481,9 @@ class RoleConfigOut(BaseModel):
     role: str
     model: str
     spec: str
-    fallback: str | None = None
     thinking: bool | None = None
     reasoning_effort: str | None = None
+    reasoning_budget: int | None = None
     max_token: int | None = None
 
 
@@ -481,9 +491,14 @@ class LlmConfigOut(BaseModel):
     base_url: str
     timeout_s: float
     max_concurrency: int
-    batch_enabled: bool
     prompts_version: str
     models_version: str | None = None
+    # Configuration prête : les 9 rôles sont assignés en base (D-M29, plus de
+    # repli fichier) — bannière explicite côté UI sinon.
+    config_ready: bool = False
+    # Mode dev/test actif (`dev_override_model` renseigné, D-M13) — bandeau
+    # « mode dev/test » sans exposer les réglages (admin).
+    dev_mode: bool = False
     roles: list[RoleConfigOut]
 
 
@@ -499,6 +514,221 @@ class LlmTestOut(BaseModel):
     cost_usd: float | None = None
     response: str | None = None
     error: str | None = None
+
+
+# ------------------------------------------------- espace admin LLM (M3, §6)
+
+
+class BackendOut(BaseModel):
+    """Backend LLM — **jamais** la clé (D-M11) : `key_set` + indice.
+
+    `extra_headers` suit le même régime : `{nom: indice}` — les valeurs sont
+    des credentials (D-M21), chiffrés au repos et jamais rendues.
+    """
+
+    id: str
+    name: str
+    provider: str
+    protocol: str
+    base_url: str
+    key_set: bool
+    key_hint: str | None = None
+    extra_headers: dict[str, str] | None = None
+    timeout_s: float
+    max_concurrency: int
+    enabled: bool
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+class BackendCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    provider: str = Field(min_length=1, max_length=64)
+    protocol: str = Field(default="openai_chat", max_length=32)
+    base_url: str = Field(min_length=1, max_length=512)
+    api_key: str | None = Field(default=None, max_length=512)
+    extra_headers: dict[str, str] | None = None
+    timeout_s: float = Field(default=600.0, gt=0)
+    max_concurrency: int = Field(default=0, ge=0)
+    enabled: bool = True
+
+
+class BackendUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    provider: str | None = Field(default=None, min_length=1, max_length=64)
+    protocol: str | None = Field(default=None, max_length=32)
+    base_url: str | None = Field(default=None, min_length=1, max_length=512)
+    api_key: str | None = Field(default=None, max_length=512)
+    clear_api_key: bool = False
+    extra_headers: dict[str, str] | None = None
+    timeout_s: float | None = Field(default=None, gt=0)
+    max_concurrency: int | None = Field(default=None, ge=0)
+    enabled: bool | None = None
+
+
+class BackendTestOut(BaseModel):
+    ok: bool
+    latency_ms: int | None = None
+    models_listed: int | None = None
+    error: str | None = None
+
+
+class ProviderPresetOut(BaseModel):
+    """Backend connu proposé par l'écran « Backends » (D-M30)."""
+
+    id: str
+    label: str
+    kind: str
+    provider: str
+    base_url: str
+    protocols: list[str]
+    key_required: bool
+    endpoint_editable: bool
+
+
+class ModelOut(BaseModel):
+    backend_id: str
+    model_name: str
+    source: str
+    context_window: int | None = None
+    supports_structured_output: bool | None = None
+    reasoning_options: dict[str, Any] | None = None
+    thinking: bool | None = None
+    reasoning_effort: str | None = None
+    reasoning_budget: int | None = None
+    fetched_at: datetime | None = None
+    # Carte du SDK (registre `model_cost`, D-M6) : contexte et coûts **en lecture
+    # seule** — hors carte / local : `None` et coût 0 $ (D-M22).
+    sdk_card: dict[str, Any] | None = None
+    # Carte des métadonnées **publiées** par le provider (listing) : contexte et
+    # prix indicatifs affichés tels quels. Prix affiché ≠ coût compté : le
+    # budget reste sur la carte du SDK (D-M22).
+    published_card: dict[str, Any] | None = None
+
+
+class ModelUpsertRequest(BaseModel):
+    model_name: str = Field(min_length=1, max_length=256)
+    source: str = Field(default="manual", max_length=16)
+    context_window: int | None = Field(default=None, gt=0)
+    supports_structured_output: bool | None = None
+    reasoning_options: dict[str, Any] | None = None
+    thinking: bool | None = None
+    reasoning_effort: str | None = Field(default=None, max_length=16)
+    reasoning_budget: int | None = Field(default=None, gt=0)
+
+
+class ModelsRefreshOut(BaseModel):
+    backend_id: str
+    models: list[str]
+    added: int
+    latency_ms: int
+
+
+class RoleAssignmentOut(BaseModel):
+    """Affectation d'un modèle à un rôle + carte-guide (annexe 2, §6.2)."""
+
+    role: str
+    backend_id: str | None = None
+    model: str | None = None
+    spec: str | None = None
+    thinking: bool | None = None
+    reasoning_effort: str | None = None
+    reasoning_budget: int | None = None
+    max_token: int | None = None
+    effort_ladder: list[str] = []
+    output_mode: str = "tool_call"
+    guide_key: str = ""
+    assigned: bool = False
+
+
+class RoleSaveRequest(BaseModel):
+    backend_id: str = Field(min_length=1, max_length=64)
+    model: str = Field(min_length=1, max_length=256)
+    max_token: int | None = Field(default=None, gt=0)
+    effort_ladder: list[str] | None = None
+    output_mode: str = Field(default="tool_call", max_length=16)
+    reason: str | None = Field(default=None, max_length=255)
+
+
+class RoleImpactOut(BaseModel):
+    role: str
+    current_spec: str | None = None
+    new_spec: str
+    changed: bool
+    segments: int
+    chapters: int
+    global_impact: bool
+    message: str
+
+
+class SettingSchemaOut(BaseModel):
+    """Métadonnées d'un réglage — le formulaire admin est généré depuis ça."""
+
+    key: str
+    kind: str
+    default: Any
+    value: Any
+    minimum: float | None = None
+    maximum: float | None = None
+    choices: list[str] = []
+    order: int = 0
+    restart: bool = False
+    label_key: str
+    help_key: str
+
+
+class SettingsOut(BaseModel):
+    settings: list[SettingSchemaOut]
+
+
+class SettingSaveRequest(BaseModel):
+    value: Any
+
+
+class CatalogModelOut(BaseModel):
+    model_name: str
+    source: str
+    backend_id: str
+    known: bool
+
+
+class CatalogOut(BaseModel):
+    models: list[CatalogModelOut]
+
+
+class ConfigExportOut(BaseModel):
+    format: str
+    exported_at: str
+    config_version: int
+    config: dict[str, Any]
+
+
+class SecretsStatusOut(BaseModel):
+    """État des secrets — l'UI doit distinguer « absente » de « invalide »."""
+
+    master_key_set: bool
+    #: `ok` · `missing` · `placeholder` (valeur d'exemple) · `too_short`.
+    master_key_state: str
+    #: Longueur minimale exigée de la clé maîtresse (paramètre des messages UI).
+    master_key_min_len: int
+    cipher_id: str | None = None
+
+
+class SecretsRotateOut(BaseModel):
+    rotated: list[str]
+    needs_reentry: list[str]
+
+
+class ConfigVersionOut(BaseModel):
+    version: int
+    changed_by: int | None = None
+    reason: str | None = None
+    created_at: datetime | None = None
+
+
+class ConfigVersionsOut(BaseModel):
+    current_version: int
+    versions: list[ConfigVersionOut]
 
 
 # ------------------------------------------------------------------ W6 : import

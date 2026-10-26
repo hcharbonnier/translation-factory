@@ -1,6 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { NavLink, Link, useNavigate } from "react-router-dom";
-import { api, type User } from "../api";
+import { useQuery } from "@tanstack/react-query";
+import { api, type LlmConfig, type User } from "../api";
 import { useAuth } from "../auth";
 import { HelpTip } from "../help";
 import { useI18n } from "../i18n";
@@ -64,6 +65,16 @@ const ICON_USERS = (
     <path d="M17.6 14.6A5.5 5.5 0 0 1 20.5 20" />
   </>
 );
+const ICON_MODELS = (
+  <>
+    <circle cx="7" cy="8" r="2.5" />
+    <circle cx="17" cy="8" r="2.5" />
+    <circle cx="12" cy="17" r="2.5" />
+    <path d="M8.8 9.8 11 15" />
+    <path d="m15.2 9.8-2.2 5.2" />
+    <path d="M9.5 8h5" />
+  </>
+);
 
 // ------------------------------------------------------------ navigation
 
@@ -91,6 +102,7 @@ const NAV_GROUPS: Array<{ labelKey: string; items: NavItem[] }> = [
     labelKey: "nav.section.operations",
     items: [
       { to: "/system", labelKey: "nav.system", icon: ICON_SYSTEM },
+      { to: "/models", labelKey: "nav.models", icon: ICON_MODELS },
       { to: "/users", labelKey: "nav.users", icon: ICON_USERS, minRole: "admin" },
     ],
   },
@@ -166,6 +178,14 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { user, logout, hasRole } = useAuth();
   const navigate = useNavigate();
   const { t, label, locale, setLocale, locales } = useI18n();
+
+  // Bandeau « mode dev/test » (D-M13) : la surcharge de modèle est active, les
+  // résultats valident la pipeline et non la qualité.
+  const devMode = useQuery({
+    queryKey: ["llm-config", "dev-banner"],
+    queryFn: () => api<LlmConfig>("/llm/config"),
+    select: (config) => config.dev_mode,
+  });
 
   // La langue courante peut ne pas être dans la liste connue du client
   // (traduction ajoutée depuis une autre session) : on l'affiche quand même.
@@ -286,6 +306,12 @@ export function AppShell({ children }: { children: ReactNode }) {
           <div className="flex flex-wrap items-center gap-4 border-b border-warn/30 bg-warn-soft px-6 py-2.5">
             <span className="text-sm font-medium text-warn">{t("app.default_account_notice")}</span>
             <PasswordChangeForm />
+          </div>
+        )}
+
+        {devMode.data === true && (
+          <div className="border-b border-warn/30 bg-warn-soft px-6 py-2.5">
+            <span className="text-sm font-medium text-warn">{t("models.dev_banner")}</span>
           </div>
         )}
 

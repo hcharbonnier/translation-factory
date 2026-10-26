@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.config import Settings
 from factory.db.orm import CharacterFact, Entity, Run, StyleGuide, TermDecision, utcnow
-from factory.llm.gateway import LlmGateway
+from factory.llm.client import LlmGateway, litellm_version
 from factory.llm.roles import ModelsConfig, without_thinking
 from factory.models.ir import Work
 from factory.prepass import map as map_mod
@@ -165,29 +165,18 @@ async def run_prepass(
         settings.prompts_dir, prompt_version, work.source_language, work.target_language
     )
     await _report("map", 0, len(work.chapters), "extraction par chapitre")
-    if gateway.batch is not None:
-        extractions = await map_mod.map_work_batch(
-            gateway,
-            session_factory,
-            work,
-            prompt_version=prompt_version,
-            model=extractor_model,
-            system_prompt=system_prompt,
-            checkpoint=checkpoint,
-            progress=_map_progress if progress is not None else None,
-        )
-    else:
-        extractions = await map_mod.map_work(
-            gateway,
-            session_factory,
-            work,
-            prompt_version=prompt_version,
-            model=extractor_model,
-            concurrency=concurrency,
-            system_prompt=system_prompt,
-            checkpoint=checkpoint,
-            progress=_map_progress if progress is not None else None,
-        )
+    # Chemin unitaire uniquement : le client batch maison est supprimé (annexe 1e).
+    extractions = await map_mod.map_work(
+        gateway,
+        session_factory,
+        work,
+        prompt_version=prompt_version,
+        model=extractor_model,
+        concurrency=concurrency,
+        system_prompt=system_prompt,
+        checkpoint=checkpoint,
+        progress=_map_progress if progress is not None else None,
+    )
 
     # 2. Résumés hiérarchiques : réduction chapitre → arc → œuvre (invariant 3).
     await _tick()
@@ -421,14 +410,19 @@ async def _bible_version(session: AsyncSession, work_id: str) -> int:
 def _manifest_fields(
     models: ModelsConfig, settings: Settings, bible_version: int
 ) -> dict[str, object]:
+    # Manifeste enrichi (§3.2) : `backend_id` (id stable, D-M8) et réglages de
+    # requête complets ; **sans** `fallback` (annexe 1a — le modèle de repli est
+    # supprimé). Les anciens manifestes (avec `fallback`) restent lisibles.
     return {
         "models": {
             role: {
+                "backend_id": cfg.backend_id,
                 "model": cfg.model,
-                "fallback": cfg.fallback,
                 "thinking": cfg.thinking,
                 "reasoning_effort": cfg.reasoning_effort,
+                "reasoning_budget": cfg.reasoning_budget,
                 "max_token": cfg.max_token,
+                "output_mode": cfg.output_mode,
             }
             for role, cfg in models.roles.items()
         },
@@ -436,9 +430,12 @@ def _manifest_fields(
         "bible_version": bible_version,
         "config": {
             "budget_usd": settings.budget_usd,
-            "batch_enabled": settings.batch_enabled,
             "arc_concurrency": settings.arc_concurrency,
+            # Version du SDK épinglée : la dérive d'une montée de version devient
+            # visible en provenance (§5.5, garde-fou 3).
+            "litellm": litellm_version(),
         },
+        "config_version": models.version,
         "git_commit": _git_commit(),
         "status": "frozen",
     }
@@ -450,6 +447,7 @@ def _same_manifest(row: Run, fields: dict[str, object]) -> bool:
         and row.prompts_version == fields["prompts_version"]
         and row.bible_version == fields["bible_version"]
         and row.config == fields["config"]
+        and row.config_version == fields["config_version"]
         and row.git_commit == fields["git_commit"]
         and row.status == fields["status"]
     )

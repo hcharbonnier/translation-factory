@@ -1,3 +1,37 @@
+# Variables d'environnement (D-M23) : les réglages applicatifs ne valent que
+# comme **valeurs de base** — `app_settings` (écran « Modèles → Réglages »)
+# prime toujours. Les variables de connexion LLM ne sont **plus** un chemin de
+# configuration (D-M29) : backends, modèles et rôles se configurent
+# uniquement dans la webui (écran « Modèles ») ; elles ne restent lues que
+# comme connexion par défaut des appels sans backend rattaché (affichage,
+# tests). `OPENAI_MODEL` = commodité dev/test hors base (le réglage admin
+# `dev_override_model` prime).
+x-legacy-env: &legacy-env
+  FACTORY_LLM_BASE_URL: ${FACTORY_LLM_BASE_URL:-}
+  FACTORY_LLM_API_KEY: ${FACTORY_LLM_API_KEY:-}
+  OPENAI_URL: ${OPENAI_URL:-}
+  OPENAI_APIKEY: ${OPENAI_APIKEY:-}
+  OPENAI_MODEL: ${OPENAI_MODEL:-}
+  FACTORY_BUDGET_USD: ${FACTORY_BUDGET_USD:-}
+  FACTORY_LLM_TIMEOUT: ${FACTORY_LLM_TIMEOUT:-}
+  FACTORY_LLM_MAX_CONCURRENCY: ${FACTORY_LLM_MAX_CONCURRENCY:-}
+  FACTORY_LLM_PHASE_CONCURRENCY: ${FACTORY_LLM_PHASE_CONCURRENCY:-}
+  FACTORY_ARC_CONCURRENCY: ${FACTORY_ARC_CONCURRENCY:-}
+  FACTORY_SECOND_CHANCE: ${FACTORY_SECOND_CHANCE:-}
+  FACTORY_JUDGE_PASSES: ${FACTORY_JUDGE_PASSES:-}
+  FACTORY_JUDGE_PASSES_REINFORCED: ${FACTORY_JUDGE_PASSES_REINFORCED:-}
+  # FACTORY_ARTIFACTS_DIR volontairement absent : le chemin des artefacts est
+  # une décision d'image (Dockerfile `ENV FACTORY_ARTIFACTS_DIR=/data/artifacts`,
+  # aligné sur le volume monté). Le propager depuis l'hôte l'écraserait avec une
+  # valeur vide ou relative (`artifacts`) et orphelinerait le volume partagé.
+  FACTORY_PROMPTS_DIR: ${FACTORY_PROMPTS_DIR:-}
+  FACTORY_ARCHIVE_DIR: ${FACTORY_ARCHIVE_DIR:-}
+  FACTORY_LOCALES_DIR: ${FACTORY_LOCALES_DIR:-}
+  FACTORY_LOG_LEVEL: ${FACTORY_LOG_LEVEL:-}
+  FACTORY_DEFAULT_TARGET_LANGUAGE: ${FACTORY_DEFAULT_TARGET_LANGUAGE:-}
+  FACTORY_WEB_COOKIE_SECURE: ${FACTORY_WEB_COOKIE_SECURE:-}
+  FACTORY_WEB_SESSION_TTL_HOURS: ${FACTORY_WEB_SESSION_TTL_HOURS:-}
+
 services:
   postgres:
     image: postgres:16-alpine
@@ -39,30 +73,21 @@ services:
     depends_on:
       - temporal
 
-  # LLM : aucun hébergement dans ce projet (périmètre). Les services pointent
-  # vers l'API OpenAI-compatible **distante** définie dans `.env` :
-  # FACTORY_LLM_BASE_URL / FACTORY_LLM_API_KEY (+ `models.yaml` pour les rôles).
+  # LLM : aucun hébergement dans ce projet (périmètre). La connexion aux API
+  # distantes vit dans les backends de la base (écran « Modèles → Backends »),
+  # la config des rôles aussi (écran « Modèles → Rôles », D-M29).
   worker:
     build: .
     command: uv run translate-factory worker
     environment:
+      <<: *legacy-env
+      # Amorçage seulement (D-M23) : la configuration applicative (budget,
+      # concurrence, logs…) vit dans `app_settings` (écran « Modèles →
+      # Réglages ») et la connexion LLM dans les backends (clés chiffrées).
       FACTORY_DB_URL: postgresql+psycopg://factory:factory@postgres:5432/factory
       FACTORY_TEMPORAL_ADDRESS: temporal:7233
-      FACTORY_LLM_BASE_URL: ${FACTORY_LLM_BASE_URL}
-      FACTORY_LLM_API_KEY: ${FACTORY_LLM_API_KEY}
-      FACTORY_LLM_TIMEOUT: ${FACTORY_LLM_TIMEOUT:-600}
-      # Plafond de requêtes concurrentes vers le backend LLM (0 = illimité).
-      # Transmis explicitement : sans cette ligne les conteneurs tournent avec le
-      # défaut (illimité) et ignorent le réglage du `.env` hôte.
-      FACTORY_LLM_MAX_CONCURRENCY: ${FACTORY_LLM_MAX_CONCURRENCY:-0}
-      FACTORY_LLM_PHASE_CONCURRENCY: ${FACTORY_LLM_PHASE_CONCURRENCY:-4}
-      FACTORY_LLM_MAX_ATTEMPTS: ${FACTORY_LLM_MAX_ATTEMPTS:-2}
-      FACTORY_BUDGET_USD: ${FACTORY_BUDGET_USD:-100}
-      FACTORY_BATCH: ${FACTORY_BATCH:-0}
-      FACTORY_ARC_CONCURRENCY: ${FACTORY_ARC_CONCURRENCY:-2}
-      # Niveau des logs applicatifs vers la console du conteneur (stdout) :
-      # transmis explicitement, le `.env` de l'hôte n'est pas injecté tel quel.
-      FACTORY_LOG_LEVEL: ${FACTORY_LOG_LEVEL:-INFO}
+      # Clé maîtresse de chiffrement des clés API (D-M3) — hors dépôt.
+      FACTORY_SECRET_KEY: ${FACTORY_SECRET_KEY}
     depends_on:
       - temporal
       - postgres
@@ -73,23 +98,11 @@ services:
     build: .
     command: uv run translate-factory status
     environment:
+      <<: *legacy-env
       FACTORY_DB_URL: postgresql+psycopg://factory:factory@postgres:5432/factory
       FACTORY_TEMPORAL_ADDRESS: temporal:7233
-      FACTORY_LLM_BASE_URL: ${FACTORY_LLM_BASE_URL}
-      FACTORY_LLM_API_KEY: ${FACTORY_LLM_API_KEY}
-      FACTORY_LLM_TIMEOUT: ${FACTORY_LLM_TIMEOUT:-600}
-      # Plafond de requêtes concurrentes vers le backend LLM (0 = illimité).
-      # Transmis explicitement : sans cette ligne les conteneurs tournent avec le
-      # défaut (illimité) et ignorent le réglage du `.env` hôte.
-      FACTORY_LLM_MAX_CONCURRENCY: ${FACTORY_LLM_MAX_CONCURRENCY:-0}
-      FACTORY_LLM_PHASE_CONCURRENCY: ${FACTORY_LLM_PHASE_CONCURRENCY:-4}
-      FACTORY_LLM_MAX_ATTEMPTS: ${FACTORY_LLM_MAX_ATTEMPTS:-2}
-      FACTORY_BUDGET_USD: ${FACTORY_BUDGET_USD:-100}
-      FACTORY_BATCH: ${FACTORY_BATCH:-0}
-      FACTORY_ARC_CONCURRENCY: ${FACTORY_ARC_CONCURRENCY:-2}
-      # Niveau des logs applicatifs vers la console du conteneur (stdout) :
-      # transmis explicitement, le `.env` de l'hôte n'est pas injecté tel quel.
-      FACTORY_LOG_LEVEL: ${FACTORY_LOG_LEVEL:-INFO}
+      # Clé maîtresse de chiffrement des clés API (D-M3) — hors dépôt.
+      FACTORY_SECRET_KEY: ${FACTORY_SECRET_KEY}
     depends_on:
       - postgres
     volumes:
@@ -99,23 +112,11 @@ services:
     build: .
     command: uv run translate-factory web --host 0.0.0.0 --port 8000
     environment:
+      <<: *legacy-env
       FACTORY_DB_URL: postgresql+psycopg://factory:factory@postgres:5432/factory
       FACTORY_TEMPORAL_ADDRESS: temporal:7233
-      FACTORY_LLM_BASE_URL: ${FACTORY_LLM_BASE_URL}
-      FACTORY_LLM_API_KEY: ${FACTORY_LLM_API_KEY}
-      FACTORY_LLM_TIMEOUT: ${FACTORY_LLM_TIMEOUT:-600}
-      # Plafond de requêtes concurrentes vers le backend LLM (0 = illimité).
-      # Transmis explicitement : sans cette ligne les conteneurs tournent avec le
-      # défaut (illimité) et ignorent le réglage du `.env` hôte.
-      FACTORY_LLM_MAX_CONCURRENCY: ${FACTORY_LLM_MAX_CONCURRENCY:-0}
-      FACTORY_LLM_PHASE_CONCURRENCY: ${FACTORY_LLM_PHASE_CONCURRENCY:-4}
-      FACTORY_LLM_MAX_ATTEMPTS: ${FACTORY_LLM_MAX_ATTEMPTS:-2}
-      FACTORY_BUDGET_USD: ${FACTORY_BUDGET_USD:-100}
-      FACTORY_BATCH: ${FACTORY_BATCH:-0}
-      FACTORY_ARC_CONCURRENCY: ${FACTORY_ARC_CONCURRENCY:-2}
-      # Niveau des logs applicatifs vers la console du conteneur (stdout) :
-      # transmis explicitement, le `.env` de l'hôte n'est pas injecté tel quel.
-      FACTORY_LOG_LEVEL: ${FACTORY_LOG_LEVEL:-INFO}
+      # Clé maîtresse de chiffrement des clés API (D-M3) — hors dépôt.
+      FACTORY_SECRET_KEY: ${FACTORY_SECRET_KEY}
     # Exposé uniquement pour le dev : en production, derrière le reverse proxy
     # (TLS, rate limiting) — voir docs/deployment.md.
     ports:

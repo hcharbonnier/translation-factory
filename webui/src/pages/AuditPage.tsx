@@ -64,24 +64,25 @@ function LlmConfigCard() {
           {t("audit.config.endpoint", { endpoint: config.data?.base_url ?? "—" })} ·{" "}
           {t("audit.config.prompts", { version: config.data?.prompts_version ?? "—" })} ·{" "}
           {t("audit.config.timeout", { seconds: config.data?.timeout_s ?? "—" })} ·{" "}
-          {t("audit.config.batch", {
-            state: config.data?.batch_enabled
-              ? t("audit.config.batch_on")
-              : t("audit.config.batch_off"),
-          })}{" "}
-          {t("audit.config.note_start")}
-          <code className="ui-mono text-[11px]">.env</code> /{" "}
-          <code className="ui-mono text-[11px]">models.yaml</code>
-          {t("audit.config.note_end")}
+          {t("audit.config.note")}
         </span>
       }
     >
+      <div className="mb-2 flex items-center gap-2">
+        <Link to="/models" className={buttonClass("secondary", "sm")}>
+          {t("models.audit.manage_link")}
+        </Link>
+        <span className="text-xs text-ink-mute">
+          {config.data?.config_ready
+            ? t("models.source.db")
+            : t("models.source.incomplete")}
+        </span>
+      </div>
       <Table>
         <thead>
           <tr>
             <TH>{t("audit.config.col_role")}</TH>
             <TH>{t("audit.config.col_model")}</TH>
-            <TH>{t("audit.config.col_fallback")}</TH>
             <TH>{t("audit.config.col_spec")}</TH>
             <TH>{t("audit.config.col_test")}</TH>
           </tr>
@@ -98,7 +99,6 @@ function LlmConfigCard() {
                   </span>
                 </TD>
                 <TD className="ui-mono">{r.model}</TD>
-                <TD className="text-xs text-ink-mute">{r.fallback ?? "—"}</TD>
                 <TD className="text-xs text-ink-mute">{r.spec}</TD>
                 <TD>
                   <Toolbar>

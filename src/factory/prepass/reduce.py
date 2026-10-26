@@ -36,7 +36,7 @@ from factory.db.orm import (
     SegmentTerm,
     TermDecision,
 )
-from factory.llm.gateway import CallPlan, LlmGateway, idempotency_key
+from factory.llm.client import CallPlan, LlmGateway, idempotency_key
 from factory.llm.parallel import DEFAULT_PHASE_CONCURRENCY, fan_out, unit_limit, unit_session
 from factory.models.bible import EntityType
 from factory.models.ir import Work

@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db.orm import Summary
 from factory.db.persist import save_work
-from factory.llm.gateway import LlmTruncatedError
+from factory.llm.client import LlmTruncatedError
 from factory.llm.roles import ModelsConfig, RoleConfig
 from factory.models.ir import Arc, Chapter, Work
 from factory.prepass import summaries as summaries_mod

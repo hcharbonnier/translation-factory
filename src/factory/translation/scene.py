@@ -13,7 +13,7 @@ from pathlib import Path
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.context.assembler import AssembledContext
-from factory.llm.gateway import CallPlan, LlmGateway, idempotency_key
+from factory.llm.client import CallPlan, LlmGateway, idempotency_key
 from factory.models.translation import SceneAnalysis
 
 SCENE_PROMPT_FILE = "scene.md"

@@ -7,7 +7,7 @@ from pathlib import Path
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db import persist
-from factory.llm.gateway import LlmTruncatedError
+from factory.llm.client import LlmTruncatedError
 from factory.llm.roles import ModelsConfig, RoleConfig
 from factory.models.bible import EntityType
 from factory.models.ir import Work
@@ -628,4 +628,6 @@ async def test_variant_truncation_is_repaired_without_thinking(
     )
     assert len(resolved) == 1, "la validation réparée donne son verdict"
     assert len(bodies) == 2, "troncature → un appel de repli"
-    assert bodies[1].get("metadata", {}).get("enable_thinking") == "false"
+    assert bodies[1].get("thinking") == {"type": "disabled"}, (
+        "kill-switch natif du SDK (D-M21) : plus de dialecte maison"
+    )

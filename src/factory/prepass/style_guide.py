@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db.orm import StyleGuide
 from factory.languages import get_profile
-from factory.llm.gateway import CallPlan, LlmGateway, idempotency_key
+from factory.llm.client import CallPlan, LlmGateway, idempotency_key
 from factory.models.ir import Work
 from factory.models.prepass import ChapterExtraction, StyleGuideContent
 

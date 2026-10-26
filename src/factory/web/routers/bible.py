@@ -22,7 +22,8 @@ from factory.db import persist
 from factory.db.orm import AddressRule as AddressRuleRow
 from factory.db.orm import Alias as AliasRow
 from factory.db.orm import EntityRelation as EntityRelationRow
-from factory.llm.roles import RoleConfig, load_models
+from factory.llm.config_store import effective_models
+from factory.llm.roles import RoleConfig
 from factory.models.bible import Bible
 from factory.web import audit
 from factory.web.deps import AuthContext, get_auth, get_session, require_csrf, require_role
@@ -72,7 +73,7 @@ async def bible_inputs(
     bible = await persist.load_bible(session, work_id)
     if bible is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="œuvre introuvable")
-    translator_cfg = load_models(settings.models_file).get("translator")
+    translator_cfg = (await effective_models(session)).get("translator")
     return bible, alias_index_of(bible), translator_cfg, settings.prompts_version
 
 
@@ -367,7 +368,7 @@ async def propose_synonyms(
         .scalars()
         .all()
     )
-    gateway = request.app.state.orchestrator.gateway(f"synonyms-{work_id}")
+    gateway = await request.app.state.orchestrator.gateway(f"synonyms-{work_id}")
     try:
         suggestions, call = await synonyms_mod.suggest_synonyms(
             session,

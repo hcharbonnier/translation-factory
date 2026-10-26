@@ -1,0 +1,1015 @@
+{
+  "strings": {
+    "models.title": {
+      "text": "Models",
+      "context": "Heading of the admin screen where LLM backends, models, roles and app settings are configured.",
+      "help": "models.overview"
+    },
+    "models.intro": {
+      "text": "Everything the pipeline asks of the AI is configured here: which provider answers, which model does each job, and how it is asked to think. Nothing is written in configuration files any more — this screen is the only place these choices live.",
+      "context": "Explanatory note at the top of the Models admin screen.",
+      "help": "models.overview"
+    },
+    "models.error": {
+      "text": "error",
+      "context": "Fallback error message on the Models screen when a failure has no clearer API message.",
+      "help": null
+    },
+    "models.source.db": {
+      "text": "Active configuration: this screen (database).",
+      "context": "Banner on the Models screen when all nine roles are assigned and the database is the live configuration.",
+      "help": "models.overview"
+    },
+    "models.source.incomplete": {
+      "text": "Configuration incomplete: assign the missing roles below. The pipeline only runs on this screen's configuration — there is no fallback file.",
+      "context": "Banner on the Models screen while some of the nine roles are still unassigned (there is no file fallback any more).",
+      "help": "models.overview"
+    },
+    "models.dev_banner": {
+      "text": "Dev/test mode: every role uses the single override model. Results are pipeline checks, not quality.",
+      "context": "Warning banner shown across the app when the dev/test model override is active.",
+      "help": "models.settings"
+    },
+    "models.audit.manage_link": {
+      "text": "Manage in Models",
+      "context": "Link on the Audit screen leading to the Models admin screen.",
+      "help": "models.overview"
+    },
+    "work.drift.badge": {
+      "text": "corpus out of date",
+      "context": "Badge on a work whose translated corpus was produced with an out-of-date configuration.",
+      "help": "models.impact"
+    },
+    "work.drift.message": {
+      "text": "{segments} translated segments over {chapters} chapters were produced with a configuration that has changed.",
+      "context": "Drift notice on a work page; {segments} and {chapters} are counts.",
+      "help": "models.impact"
+    },
+    "work.drift.relaunch": {
+      "text": "Re-running the translation is optional: nothing is deleted, and you decide when the re-processing is worth its cost.",
+      "context": "Invitation line of the drift notice: the relaunch stays manual and optional.",
+      "help": "models.impact"
+    },
+    "models.backends.title": {
+      "text": "Backends",
+      "context": "Title of the first tab: the LLM providers the pipeline may call.",
+      "help": "models.backends"
+    },
+    "models.backends.empty": {
+      "text": "No backend yet. Add one to start configuring models.",
+      "context": "Empty state of the backend list.",
+      "help": "models.backends"
+    },
+    "models.backends.col.name": {
+      "text": "Name",
+      "context": "Table column: the display name of a backend.",
+      "help": null
+    },
+    "models.backends.col.provider": {
+      "text": "Provider",
+      "context": "Table column: the provider registry key of a backend.",
+      "help": null
+    },
+    "models.backends.col.protocol": {
+      "text": "Protocol",
+      "context": "Table column: the call protocol of a backend.",
+      "help": null
+    },
+    "models.backends.col.base_url": {
+      "text": "Address",
+      "context": "Table column: the base URL a backend answers on.",
+      "help": null
+    },
+    "models.backends.col.key": {
+      "text": "Key",
+      "context": "Table column: whether an API key is stored (never shown).",
+      "help": null
+    },
+    "models.backends.col.state": {
+      "text": "State",
+      "context": "Table column: enabled or disabled backend.",
+      "help": null
+    },
+    "models.backends.key_set": {
+      "text": "set · {hint}",
+      "context": "Backend key cell when a key is stored; {hint} is the last characters only.",
+      "help": "models.backends"
+    },
+    "models.backends.key_none": {
+      "text": "none",
+      "context": "Backend key cell when no key is stored (local inference).",
+      "help": null
+    },
+    "models.backends.enabled": {
+      "text": "enabled",
+      "context": "State chip for an active backend.",
+      "help": null
+    },
+    "models.backends.disabled": {
+      "text": "disabled",
+      "context": "State chip for a disabled backend.",
+      "help": null
+    },
+    "models.backends.form.preset": {
+      "text": "Provider",
+      "context": "Form label: the backend picked from the known LiteLLM providers, or the custom OpenAI Compatible entry.",
+      "help": "models.backends"
+    },
+    "models.backends.form.preset_hint": {
+      "text": "Pick a known backend and everything is pre-filled. Choose OpenAI Compatible only for a custom endpoint.",
+      "context": "Hint under the backend preset picker on the backend creation form.",
+      "help": "models.backends"
+    },
+    "models.backends.form.name": {
+      "text": "Name",
+      "context": "Form label: the display name of the backend (renamable at any time).",
+      "help": "models.backends"
+    },
+    "models.backends.form.name_hint": {
+      "text": "Shown in lists. Renaming it never invalidates translations.",
+      "context": "Hint under the backend name input.",
+      "help": "models.backends"
+    },
+    "models.backends.form.provider": {
+      "text": "Provider",
+      "context": "Form label: the provider registry key (for example openrouter, openai, ollama).",
+      "help": "models.backends"
+    },
+    "models.backends.form.protocol": {
+      "text": "Protocol",
+      "context": "Form label: the call protocol (OpenAI compatible chat or responses).",
+      "help": "models.backends"
+    },
+    "models.backends.form.base_url": {
+      "text": "Address",
+      "context": "Form label: the base URL of the provider endpoint.",
+      "help": "models.backends"
+    },
+    "models.backends.form.api_key": {
+      "text": "API key",
+      "context": "Form label: the write-only API key of the backend.",
+      "help": "models.backends"
+    },
+    "models.backends.form.api_key_hint": {
+      "text": "Write-only: it is encrypted, never displayed again. Leave empty to keep the current one.",
+      "context": "Hint under the API key input explaining write-only storage.",
+      "help": "models.backends"
+    },
+    "models.backends.form.headers": {
+      "text": "Extra headers",
+      "context": "Form label: additional key/value HTTP headers for specific backends.",
+      "help": "models.backends"
+    },
+    "models.backends.form.headers_hint": {
+      "text": "One per line, key: value. For local models and special cases — what a specific model needs is your choice.",
+      "context": "Hint under the extra headers input of the backend form.",
+      "help": "models.backends"
+    },
+    "models.backends.form.headers_error": {
+      "text": "Invalid extra headers: write one \"key: value\" pair per line.",
+      "context": "Error shown when a line of the extra headers input is not a key: value pair.",
+      "help": "models.backends"
+    },
+    "models.backends.form.timeout": {
+      "text": "Timeout (s)",
+      "context": "Form label: per-backend call timeout in seconds.",
+      "help": null
+    },
+    "models.backends.form.concurrency": {
+      "text": "Concurrency",
+      "context": "Form label: maximum simultaneous calls on this backend (0 = unlimited).",
+      "help": null
+    },
+    "models.backends.form.enabled": {
+      "text": "Enabled",
+      "context": "Form label: checkbox allowing the pipeline to use this backend.",
+      "help": null
+    },
+    "models.backends.test_ok": {
+      "text": "Reachable — {count} models listed in {ms} ms.",
+      "context": "Result line after a successful backend connectivity test.",
+      "help": "models.backends"
+    },
+    "models.backends.test_ko": {
+      "text": "Unreachable: {error}",
+      "context": "Result line after a failed backend connectivity test.",
+      "help": "models.backends"
+    },
+    "models.backends.delete_title": {
+      "text": "Delete the backend “{name}”?",
+      "context": "Confirmation dialog title when deleting a backend.",
+      "help": "models.backends"
+    },
+    "models.backends.delete_message": {
+      "text": "Its models disappear from the catalogue. Roles still pointing to it must be reassigned first.",
+      "context": "Confirmation dialog message when deleting a backend.",
+      "help": "models.backends"
+    },
+    "models.models.title": {
+      "text": "Models",
+      "context": "Title of the second tab: the models registered on a backend.",
+      "help": "models.thinking"
+    },
+    "models.models.select_backend": {
+      "text": "Backend",
+      "context": "Label of the backend selector above the model list.",
+      "help": "models.backends"
+    },
+    "models.models.empty": {
+      "text": "No model registered yet. Reload the provider's list, or add one by hand.",
+      "context": "Empty state of the model list.",
+      "help": "models.thinking"
+    },
+    "models.models.col.model": {
+      "text": "Model",
+      "context": "Table column: the provider model identifier.",
+      "help": null
+    },
+    "models.models.col.source": {
+      "text": "Source",
+      "context": "Table column: where the model entry comes from (provider listing, catalogue, manual).",
+      "help": null
+    },
+    "models.models.col.context": {
+      "text": "Context",
+      "context": "Table column: the context window of the model.",
+      "help": null
+    },
+    "models.models.col.thinking": {
+      "text": "Thinking",
+      "context": "Table column: the thinking mode chosen for the model.",
+      "help": "models.thinking"
+    },
+    "models.models.col.budget": {
+      "text": "Budget",
+      "context": "Table column: the reasoning token budget chosen for the model.",
+      "help": "models.thinking"
+    },
+    "models.models.form.model": {
+      "text": "Model",
+      "context": "Form label: the model identifier, chosen from the listing or typed by hand.",
+      "help": "models.thinking"
+    },
+    "models.models.form.model_hint": {
+      "text": "An identifier outside the list is fine: registered as manual, usable immediately.",
+      "context": "Hint under the model identifier input.",
+      "help": "models.thinking"
+    },
+    "models.models.form.context": {
+      "text": "Context window",
+      "context": "Form label: the model's context window in tokens.",
+      "help": "models.thinking"
+    },
+    "models.models.form.structured": {
+      "text": "Reliable structured output",
+      "context": "Form label: whether the model reliably produces schema-constrained output.",
+      "help": "models.thinking"
+    },
+    "models.models.form.thinking": {
+      "text": "Thinking",
+      "context": "Form label: the thinking mode of the model, chosen among the options the provider publishes.",
+      "help": "models.thinking"
+    },
+    "models.models.form.thinking_on": {
+      "text": "on",
+      "context": "Thinking selector option: reasoning enabled.",
+      "help": null
+    },
+    "models.models.form.thinking_off": {
+      "text": "off",
+      "context": "Thinking selector option: reasoning disabled.",
+      "help": null
+    },
+    "models.models.form.effort": {
+      "text": "Effort",
+      "context": "Form label: the reasoning effort level, chosen among the values the provider publishes.",
+      "help": "models.thinking"
+    },
+    "models.models.form.budget": {
+      "text": "Reasoning budget (tokens)",
+      "context": "Form label: the reasoning token budget for budget-type thinking profiles.",
+      "help": "models.thinking"
+    },
+    "models.models.profile_effort": {
+      "text": "The provider publishes effort levels: {values}",
+      "context": "Information line showing the published thinking options of an effort profile.",
+      "help": "models.thinking"
+    },
+    "models.models.profile_toggle": {
+      "text": "The provider publishes thinking on/off only.",
+      "context": "Information line for a toggle-only thinking profile.",
+      "help": "models.thinking"
+    },
+    "models.models.profile_budget": {
+      "text": "The provider publishes a reasoning budget ({min}–{max} tokens).",
+      "context": "Information line for a budget-token thinking profile.",
+      "help": "models.thinking"
+    },
+    "models.models.profile_none": {
+      "text": "No published options: typed values are sent as-is.",
+      "context": "Information line for a manual model with unknown metadata.",
+      "help": "models.thinking"
+    },
+    "models.models.cost_off_card": {
+      "text": "cost $0 (outside the SDK card)",
+      "context": "Model cost line when the model is not in the SDK pricing card (local or recent model).",
+      "help": "models.thinking"
+    },
+    "models.models.cost_published": {
+      "text": "published price {prices}",
+      "context": "Model cost line using the provider-published prices (information only, billing stays on the SDK card).",
+      "help": "models.thinking"
+    },
+    "models.models.profile_effort_unlisted": {
+      "text": "The provider publishes effort thinking (values not listed: typed values are sent as-is).",
+      "context": "Information line for an effort profile whose values are not enumerated by the provider.",
+      "help": "models.thinking"
+    },
+    "models.models.filter_label": {
+      "text": "Filter models",
+      "context": "Label of the keyword filter above the models table.",
+      "help": "models.thinking"
+    },
+    "models.models.filter_hint": {
+      "text": "One or more words: only the models containing all of them are listed.",
+      "context": "Hint under the keyword filter of the models table.",
+      "help": "models.thinking"
+    },
+    "models.models.filter_placeholder": {
+      "text": "e.g. glm thinking",
+      "context": "Placeholder of the keyword filter of the models table.",
+      "help": "models.thinking"
+    },
+    "models.models.empty_filtered": {
+      "text": "No model matches the filter.",
+      "context": "Empty state of the models table when the keyword filter excludes everything.",
+      "help": "models.thinking"
+    },
+    "models.models.form.edit_title": {
+      "text": "Edit the model",
+      "context": "Title of the model form while editing an existing registered model.",
+      "help": "models.thinking"
+    },
+    "models.models.delete_title": {
+      "text": "Remove the model “{name}”?",
+      "context": "Confirmation dialog title when removing a model from a backend.",
+      "help": "models.thinking"
+    },
+    "models.models.delete_message": {
+      "text": "Roles still using it must be reassigned first — the deletion is refused while it is in use.",
+      "context": "Confirmation dialog message when removing a model.",
+      "help": "models.thinking"
+    },
+    "models.roles.intro": {
+      "text": "Each job gets the model that fits it. A guide card above each role explains what the job needs — the choice stays yours.",
+      "context": "Introductory note of the roles tab.",
+      "help": "models.roles"
+    },
+    "models.roles.unassigned": {
+      "text": "not assigned yet",
+      "context": "Badge on a role card that has no model assigned in the database.",
+      "help": "models.roles"
+    },
+    "models.roles.field.backend": {
+      "text": "Backend",
+      "context": "Form label: the backend serving this role.",
+      "help": "models.backends"
+    },
+    "models.roles.field.model": {
+      "text": "Model",
+      "context": "Form label: the model assigned to this role.",
+      "help": "models.roles"
+    },
+    "models.roles.field.model_pick_hint": {
+      "text": "All registered models, listed as “backend name - model name”.",
+      "context": "Hint under the model picker of a role card (single dropdown across all backends).",
+      "help": "models.roles"
+    },
+    "models.roles.field.model_placeholder": {
+      "text": "Choose a model…",
+      "context": "Placeholder option of the model picker of a role card.",
+      "help": "models.roles"
+    },
+    "models.roles.field.max_token": {
+      "text": "Output cap (tokens)",
+      "context": "Form label: the maximum output tokens for the role's calls.",
+      "help": "models.roles"
+    },
+    "models.roles.field.ladder": {
+      "text": "Effort ladder",
+      "context": "Form label: the ordered effort steps used to escalate on hard windows.",
+      "help": "models.impact"
+    },
+    "models.roles.field.ladder_hint": {
+      "text": "Comma-separated, at least two steps from the model's published options. Hard windows climb to the second-to-last, then the last. Effort-only profiles.",
+      "context": "Hint under the effort ladder input of a role.",
+      "help": "models.impact"
+    },
+    "models.roles.field.output_mode": {
+      "text": "Structured output",
+      "context": "Form label: how the role's structured output travels (tool call, json schema, auto).",
+      "help": "models.roles"
+    },
+    "models.roles.spec": {
+      "text": "Effective identifier (spec): {spec}",
+      "context": "Line showing the identity key of the role used for caching and provenance.",
+      "help": "models.impact"
+    },
+    "models.roles.impact_button": {
+      "text": "Preview impact",
+      "context": "Button opening the invalidation radius preview before saving a role change.",
+      "help": "models.impact"
+    },
+    "models.roles.impact_title": {
+      "text": "Impact of this change",
+      "context": "Title of the impact preview dialog for a role change.",
+      "help": "models.impact"
+    },
+    "models.roles.impact_none": {
+      "text": "No effect: the role's spec is unchanged.",
+      "context": "Impact preview result when the projected change keeps the same spec.",
+      "help": "models.impact"
+    },
+    "models.roles.impact_global": {
+      "text": "This is the translator: the impact covers the whole translated corpus. Confirm deliberately.",
+      "context": "Warning in the impact preview when the translator role is about to change.",
+      "help": "models.impact"
+    },
+    "models.roles.impact_confirm": {
+      "text": "Save and re-translate",
+      "context": "Confirm button of the impact dialog for a role change that invalidates translations.",
+      "help": "models.impact"
+    },
+    "models.roles.guide_title": {
+      "text": "What this job needs",
+      "context": "Title of the guide card shown above each role assignment form.",
+      "help": "models.roles"
+    },
+    "models.roles.guide_qualities": {
+      "text": "Expected qualities",
+      "context": "Label of the qualities section of a role guide card.",
+      "help": "models.roles"
+    },
+    "models.roles.guide_thinking": {
+      "text": "Typical thinking",
+      "context": "Label of the thinking recommendation section of a role guide card.",
+      "help": "models.thinking"
+    },
+    "models.roles.guide_method": {
+      "text": "Method note",
+      "context": "Label of the methodological note section of a role guide card.",
+      "help": "models.roles"
+    },
+    "models.roles.guide_intro": {
+      "text": "One model per job, not one model for everything. High-volume roles go to economical models; quality concentrates on the translator, the second chance, the judge and the analyst. Structured-output reliability matters more than raw power. Thinking helps when the role reasons over choices, not when it fills a template.",
+      "context": "Transverse recommendations shown once above the role guide cards.",
+      "help": "models.roles"
+    },
+    "models.guide.extractor.qualities": {
+      "text": "Long context (chapter plus context), absolute structured-output reliability (aliases, types, registers), lowest cost, low latency — the most called role.",
+      "context": "Guide card of the extractor role: expected model qualities.",
+      "help": "models.roles"
+    },
+    "models.guide.extractor.thinking": {
+      "text": "Off (or minimal effort if the model requires it): extraction is template filling; thinking doubles the cost for no measured gain.",
+      "context": "Guide card of the extractor role: typical thinking setting.",
+      "help": "models.thinking"
+    },
+    "models.guide.extractor.method": {
+      "text": "Low temperature; a recent economical model with reliable native tool calls. Alias quality conditions everything downstream (bible, matching).",
+      "context": "Guide card of the extractor role: methodological note.",
+      "help": "models.roles"
+    },
+    "models.guide.analyst.qualities": {
+      "text": "Careful reasoning (aliases, types, registers, relations), reliable structured output, long context.",
+      "context": "Guide card of the analyst role: expected model qualities.",
+      "help": "models.roles"
+    },
+    "models.guide.analyst.thinking": {
+      "text": "Medium to high effort: the corpus analysis drives the v0 bible decisions.",
+      "context": "Guide card of the analyst role: typical thinking setting.",
+      "help": "models.thinking"
+    },
+    "models.guide.analyst.method": {
+      "text": "Low volume (one pass per work): a strong model's cost is amortised over the whole corpus.",
+      "context": "Guide card of the analyst role: methodological note.",
+      "help": "models.roles"
+    },
+    "models.guide.summarizer.qualities": {
+      "text": "Real long context (arc window), faithful compression without hallucination, consistent granularity.",
+      "context": "Guide card of the summarizer role: expected model qualities.",
+      "help": "models.roles"
+    },
+    "models.guide.summarizer.thinking": {
+      "text": "Medium effort.",
+      "context": "Guide card of the summarizer role: typical thinking setting.",
+      "help": "models.thinking"
+    },
+    "models.guide.summarizer.method": {
+      "text": "Summaries condition all downstream context: check the useful window (remote recall), not just the advertised one.",
+      "context": "Guide card of the summarizer role: methodological note.",
+      "help": "models.roles"
+    },
+    "models.guide.translator.qualities": {
+      "text": "Literary quality, respect for the bible and the style guide, consistency over the long run, long context plus prompt caching.",
+      "context": "Guide card of the translator role: expected model qualities.",
+      "help": "models.roles"
+    },
+    "models.guide.translator.thinking": {
+      "text": "On, medium base effort, with the effort ladder escalating on hard windows.",
+      "context": "Guide card of the translator role: typical thinking setting.",
+      "help": "models.thinking"
+    },
+    "models.guide.translator.method": {
+      "text": "Pivot role: changing its model invalidates the whole translated corpus. The quality budget is played here.",
+      "context": "Guide card of the translator role: methodological note.",
+      "help": "models.impact"
+    },
+    "models.guide.second_chance_translator.qualities": {
+      "text": "A model strictly stronger than the base translator, guided by the flagged window and the judge's note, deep reasoning.",
+      "context": "Guide card of the second-chance translator role: expected model qualities.",
+      "help": "models.roles"
+    },
+    "models.guide.second_chance_translator.thinking": {
+      "text": "On, high effort.",
+      "context": "Guide card of the second-chance translator role: typical thinking setting.",
+      "help": "models.thinking"
+    },
+    "models.guide.second_chance_translator.method": {
+      "text": "Optional role (second-chance gate); very low volume (flagged windows only) — aim for the best model available.",
+      "context": "Guide card of the second-chance translator role: methodological note.",
+      "help": "models.roles"
+    },
+    "models.guide.judge.qualities": {
+      "text": "Judgement quality, respect for the MQM grid in structured output, stability across passes, well-calibrated scores.",
+      "context": "Guide card of the judge role: expected model qualities.",
+      "help": "models.roles"
+    },
+    "models.guide.judge.thinking": {
+      "text": "Off by default (judgement is batched: passes times windows); low effort is acceptable if published and budgeted — stability beats depth.",
+      "context": "Guide card of the judge role: typical thinking setting.",
+      "help": "models.thinking"
+    },
+    "models.guide.judge.method": {
+      "text": "Method reminder: pick a model from a different family than the translator — self-preference bias is the judge's main pitfall. This is your responsibility (no code checks it). Calibrate on a small human-annotated set.",
+      "context": "Guide card of the judge role: methodological note, including the cross-family reminder.",
+      "help": "models.roles"
+    },
+    "models.guide.reviewer.qualities": {
+      "text": "Rigour in terminology review, eye for detail, reliable structured output (deltas and corrections).",
+      "context": "Guide card of the reviewer role: expected model qualities.",
+      "help": "models.roles"
+    },
+    "models.guide.reviewer.thinking": {
+      "text": "Off, or low effort.",
+      "context": "Guide card of the reviewer role: typical thinking setting.",
+      "help": "models.thinking"
+    },
+    "models.guide.reviewer.method": {
+      "text": "A conformance check, not creative reasoning; medium volume — an exact economical model beats a powerful one.",
+      "context": "Guide card of the reviewer role: methodological note.",
+      "help": "models.roles"
+    },
+    "models.guide.council.qualities": {
+      "text": "Motivated arbitration of disagreements (judge versus reviewer), respect for naming rules, weighing of signals.",
+      "context": "Guide card of the council role: expected model qualities.",
+      "help": "models.roles"
+    },
+    "models.guide.council.thinking": {
+      "text": "Off, or low effort.",
+      "context": "Guide card of the council role: typical thinking setting.",
+      "help": "models.thinking"
+    },
+    "models.guide.council.method": {
+      "text": "Called only on disagreement, so a stronger model stays affordable; low temperature.",
+      "context": "Guide card of the council role: methodological note.",
+      "help": "models.roles"
+    },
+    "models.guide.chapter_rule_generator.qualities": {
+      "text": "Reliable structured output (chapter rules), understanding of multilingual chapter-heading conventions.",
+      "context": "Guide card of the chapter-rule generator role: expected model qualities.",
+      "help": "models.roles"
+    },
+    "models.guide.chapter_rule_generator.thinking": {
+      "text": "Off, or low effort.",
+      "context": "Guide card of the chapter-rule generator role: typical thinking setting.",
+      "help": "models.thinking"
+    },
+    "models.guide.chapter_rule_generator.method": {
+      "text": "Occasional call per work (chapter-rule assistant); structured-output reliability beats everything.",
+      "context": "Guide card of the chapter-rule generator role: methodological note.",
+      "help": "models.roles"
+    },
+    "models.settings.title": {
+      "text": "App settings",
+      "context": "Title of the fourth tab: the application settings formerly held in the .env file.",
+      "help": "models.settings"
+    },
+    "models.settings.intro": {
+      "text": "These settings used to live in a configuration file. They are typed and checked when you save them: a wrong value is refused immediately, never discovered at run time.",
+      "context": "Introductory note of the settings tab.",
+      "help": "models.settings"
+    },
+    "models.settings.restart_note": {
+      "text": "Changes apply to the next runs; {key} needs a worker restart.",
+      "context": "Note shown for settings that require a worker restart to take effect.",
+      "help": "models.settings"
+    },
+    "models.secrets.title": {
+      "text": "API keys",
+      "context": "Title of the secrets panel: master key status and stored API keys.",
+      "help": "models.backends"
+    },
+    "models.secrets.master_key_missing": {
+      "text": "No master key (FACTORY_SECRET_KEY): API keys cannot be stored. Unauthenticated backends keep working.",
+      "context": "Warning in the secrets panel when the master encryption key is absent.",
+      "help": "models.backends"
+    },
+    "models.secrets.master_key_placeholder": {
+      "text": "The master key (FACTORY_SECRET_KEY) is the sample value (\"changeme…\") and is refused on purpose: it is public. Replace it with a random string of at least {min} characters and restart the server. API keys cannot be stored until then.",
+      "context": "Warning when FACTORY_SECRET_KEY is still the published sample value, which is deliberately refused.",
+      "help": "models.backends"
+    },
+    "models.secrets.master_key_too_short": {
+      "text": "The master key (FACTORY_SECRET_KEY) is too short: at least {min} characters are required. Lengthen it and restart the server. API keys cannot be stored until then.",
+      "context": "Warning when FACTORY_SECRET_KEY is set but shorter than the required minimum; {min} is the minimum length.",
+      "help": "models.backends"
+    },
+    "models.secrets.master_key_ok": {
+      "text": "Master key present. Keys are encrypted at rest and never displayed again.",
+      "context": "Status line in the secrets panel when the master key is present.",
+      "help": "models.backends"
+    },
+    "models.secrets.rotate": {
+      "text": "Re-encrypt stored keys",
+      "context": "Button re-encrypting all stored API keys with the current master key.",
+      "help": "models.backends"
+    },
+    "models.secrets.rotate_done": {
+      "text": "Re-encrypted: {count} key(s). Translations are untouched.",
+      "context": "Result line after a successful key rotation.",
+      "help": "models.backends"
+    },
+    "models.secrets.needs_reentry": {
+      "text": "These backends need their key typed again: {names}",
+      "context": "Result line listing backends whose keys were encrypted with a lost master key.",
+      "help": "models.backends"
+    },
+    "models.export.title": {
+      "text": "Export",
+      "context": "Title of the export panel: downloading the configuration as JSON.",
+      "help": "models.overview"
+    },
+    "models.export.hint": {
+      "text": "The whole configuration as JSON, without any secret — safe to version.",
+      "context": "Hint describing the configuration export.",
+      "help": "models.overview"
+    },
+    "models.versions.title": {
+      "text": "Change history",
+      "context": "Title of the configuration version history panel.",
+      "help": "models.overview"
+    },
+    "models.versions.note": {
+      "text": "Read-only audit trail. There is no restore: the database is the current truth. Runs pin the version they used.",
+      "context": "Note under the configuration version history.",
+      "help": "models.overview"
+    },
+    "settings.budget_usd.label": {
+      "text": "Budget ceiling (USD)",
+      "context": "Setting label: maximum LLM spend for a run.",
+      "help": "models.settings"
+    },
+    "settings.budget_usd.help": {
+      "text": "0 means no ceiling. Spend is measured from the provider's real pricing.",
+      "context": "Setting help text for the budget ceiling.",
+      "help": "models.settings"
+    },
+    "settings.llm_timeout_s.label": {
+      "text": "Call timeout (s)",
+      "context": "Setting label: default timeout of LLM calls.",
+      "help": "models.settings"
+    },
+    "settings.llm_timeout_s.help": {
+      "text": "Default bound; each backend may override it.",
+      "context": "Setting help text for the LLM call timeout.",
+      "help": "models.settings"
+    },
+    "settings.llm_max_concurrency.label": {
+      "text": "LLM concurrency",
+      "context": "Setting label: maximum simultaneous LLM calls.",
+      "help": "models.settings"
+    },
+    "settings.llm_max_concurrency.help": {
+      "text": "0 means unlimited. Shared by the whole worker.",
+      "context": "Setting help text for LLM concurrency.",
+      "help": "models.settings"
+    },
+    "settings.llm_phase_concurrency.label": {
+      "text": "Phase concurrency",
+      "context": "Setting label: how many windows a phase processes in parallel.",
+      "help": "models.settings"
+    },
+    "settings.llm_phase_concurrency.help": {
+      "text": "Parallel translation windows inside a run.",
+      "context": "Setting help text for phase concurrency.",
+      "help": "models.settings"
+    },
+    "settings.arc_concurrency.label": {
+      "text": "Arc concurrency",
+      "context": "Setting label: how many arcs are processed in parallel.",
+      "help": "models.settings"
+    },
+    "settings.arc_concurrency.help": {
+      "text": "Parallel arcs inside a run.",
+      "context": "Setting help text for arc concurrency.",
+      "help": "models.settings"
+    },
+    "settings.second_chance_enabled.label": {
+      "text": "Second chance",
+      "context": "Setting label: enable the second-chance re-translation of flagged segments.",
+      "help": "models.settings"
+    },
+    "settings.second_chance_enabled.help": {
+      "text": "A stronger model retries the flagged windows before human review.",
+      "context": "Setting help text for the second-chance gate.",
+      "help": "models.settings"
+    },
+    "settings.judge_passes.label": {
+      "text": "Judge passes",
+      "context": "Setting label: number of independent judging passes per window.",
+      "help": "models.settings"
+    },
+    "settings.judge_passes.help": {
+      "text": "Passes are aggregated by majority/median. Raise only as far as stability justifies.",
+      "context": "Setting help text for the number of judge passes.",
+      "help": "models.settings"
+    },
+    "settings.judge_passes_reinforced.label": {
+      "text": "Reinforced judge passes",
+      "context": "Setting label: number of judging passes for reinforced review.",
+      "help": "models.settings"
+    },
+    "settings.judge_passes_reinforced.help": {
+      "text": "Used on the windows that need a deeper look.",
+      "context": "Setting help text for reinforced judge passes.",
+      "help": "models.settings"
+    },
+    "settings.artifacts_dir.label": {
+      "text": "Artifacts folder",
+      "context": "Setting label: where prompts and LLM payloads are archived.",
+      "help": "models.settings"
+    },
+    "settings.artifacts_dir.help": {
+      "text": "Relative path, inside the working folder.",
+      "context": "Setting help text for the artifacts folder.",
+      "help": "models.settings"
+    },
+    "settings.prompts_dir.label": {
+      "text": "Prompts folder",
+      "context": "Setting label: where prompt templates live.",
+      "help": "models.settings"
+    },
+    "settings.prompts_dir.help": {
+      "text": "Relative path, inside the working folder.",
+      "context": "Setting help text for the prompts folder.",
+      "help": "models.settings"
+    },
+    "settings.archive_dir.label": {
+      "text": "Archive folder",
+      "context": "Setting label: where run archives are written.",
+      "help": "models.settings"
+    },
+    "settings.archive_dir.help": {
+      "text": "Relative path, inside the working folder.",
+      "context": "Setting help text for the archive folder.",
+      "help": "models.settings"
+    },
+    "settings.locales_dir.label": {
+      "text": "Interface translations folder",
+      "context": "Setting label: where the interface translation bundles live.",
+      "help": "models.settings"
+    },
+    "settings.locales_dir.help": {
+      "text": "Relative path, inside the working folder.",
+      "context": "Setting help text for the locales folder.",
+      "help": "models.settings"
+    },
+    "settings.log_level.label": {
+      "text": "Log level",
+      "context": "Setting label: application logging verbosity.",
+      "help": "models.settings"
+    },
+    "settings.log_level.help": {
+      "text": "DEBUG, INFO, WARNING, ERROR or CRITICAL.",
+      "context": "Setting help text for the log level.",
+      "help": "models.settings"
+    },
+    "settings.default_target_language.label": {
+      "text": "Default target language",
+      "context": "Setting label: the default translation target language for new works.",
+      "help": "models.settings"
+    },
+    "settings.default_target_language.help": {
+      "text": "A known language profile or a BCP-47 code.",
+      "context": "Setting help text for the default target language.",
+      "help": "models.settings"
+    },
+    "settings.temporal_address.label": {
+      "text": "Temporal address",
+      "context": "Setting label: the Temporal server the worker connects to.",
+      "help": "models.settings"
+    },
+    "settings.temporal_address.help": {
+      "text": "host:port — applied when the worker starts; a restart is needed.",
+      "context": "Setting help text for the Temporal address.",
+      "help": "models.settings"
+    },
+    "settings.web_cookie_secure.label": {
+      "text": "Secure cookies",
+      "context": "Setting label: mark session cookies Secure (HTTPS only).",
+      "help": "models.settings"
+    },
+    "settings.web_cookie_secure.help": {
+      "text": "Keep it on behind HTTPS; turn it off on plain-HTTP development setups.",
+      "context": "Setting help text for secure cookies.",
+      "help": "models.settings"
+    },
+    "settings.web_session_ttl_hours.label": {
+      "text": "Session lifetime (h)",
+      "context": "Setting label: how long a sign-in session lasts.",
+      "help": "models.settings"
+    },
+    "settings.web_session_ttl_hours.help": {
+      "text": "Hours before the session expires and a new sign-in is needed.",
+      "context": "Setting help text for the session lifetime.",
+      "help": "models.settings"
+    },
+    "settings.dev_override_model.label": {
+      "text": "Dev/test model override",
+      "context": "Setting label: force every role onto a single model for development and testing.",
+      "help": "models.settings"
+    },
+    "settings.dev_override_model.help": {
+      "text": "Filled in, every role uses that one model and a dev/test banner appears. Leave empty in normal use.",
+      "context": "Setting help text for the dev/test model override.",
+      "help": "models.settings"
+    }
+  },
+  "labels": {
+    "nav.models": {
+      "simple": "Models & settings",
+      "tech": "Models",
+      "context": "Main navigation entry: the admin screen for LLM backends, models, roles and app settings."
+    },
+    "models.tab.backends": {
+      "simple": "Where the models live",
+      "tech": "Backends",
+      "context": "Tab of the Models screen listing the LLM providers."
+    },
+    "models.tab.models": {
+      "simple": "Available models",
+      "tech": "Models",
+      "context": "Tab of the Models screen listing the models registered on a backend."
+    },
+    "models.tab.roles": {
+      "simple": "Who does what",
+      "tech": "Roles",
+      "context": "Tab of the Models screen assigning a model to each pipeline job."
+    },
+    "models.tab.settings": {
+      "simple": "App settings",
+      "tech": "Settings",
+      "context": "Tab of the Models screen holding the application settings."
+    },
+    "models.action.save": {
+      "simple": "Save",
+      "tech": "Save",
+      "context": "Button saving the current form on the Models screen."
+    },
+    "models.action.add": {
+      "simple": "Add",
+      "tech": "Add",
+      "context": "Button registering a new model from the add form."
+    },
+    "models.action.edit": {
+      "simple": "Edit",
+      "tech": "Edit",
+      "context": "Button opening the model form pre-filled for an existing model."
+    },
+    "models.action.cancel": {
+      "simple": "Cancel",
+      "tech": "Cancel",
+      "context": "Button leaving the edit mode of the model form without saving."
+    },
+    "models.action.test": {
+      "simple": "Try it",
+      "tech": "Test",
+      "context": "Button sending a minimal logged call to a role or a backend."
+    },
+    "models.action.add_backend": {
+      "simple": "Add a provider",
+      "tech": "Add backend",
+      "context": "Button opening the backend creation form."
+    },
+    "models.action.add_model": {
+      "simple": "Add a model",
+      "tech": "Add model",
+      "context": "Button opening the model registration form."
+    },
+    "models.action.refresh": {
+      "simple": "Reload the list",
+      "tech": "Refresh",
+      "context": "Button reloading the provider's model listing."
+    },
+    "models.action.delete": {
+      "simple": "Remove",
+      "tech": "Delete",
+      "context": "Button deleting a backend or a model on the Models screen."
+    },
+    "models.action.rotate": {
+      "simple": "Protect the keys again",
+      "tech": "Re-encrypt",
+      "context": "Button re-encrypting the stored API keys with the current master key."
+    },
+    "models.action.export_json": {
+      "simple": "Download the settings",
+      "tech": "Export JSON",
+      "context": "Button downloading the configuration as a JSON file without secrets."
+    }
+  },
+  "help": {
+    "models.overview": {
+      "title": "The Models screen",
+      "plain": "This screen holds everything the pipeline asks of the AI: the providers it may call, the models it may use, which model does each job, and the application settings. It is the only place these choices live.",
+      "steps": [
+        "Add a backend: the provider's address and key.",
+        "Register the models you want to use on that backend.",
+        "Assign a model to each role, guided by the role's card.",
+        "Review the app settings (budget, judge passes, folders)."
+      ],
+      "technical": "The database is the single source of truth; runs pin the configuration version they used. The JSON export contains no secret.",
+      "related": ["models.backends", "models.roles", "models.settings"]
+    },
+    "models.backends": {
+      "title": "Backends and API keys",
+      "plain": "A backend is a provider the pipeline may call: its address, its protocol and its API key. The key is write-only: typed once, encrypted, never shown again — not even in exports or logs.",
+      "steps": [
+        "Add a backend with the provider's address.",
+        "Paste the API key if the provider needs one.",
+        "Test the connection before registering models.",
+        "Use extra headers only for specific cases (local models, special endpoints)."
+      ],
+      "technical": "Deleting a backend is refused while a role still points to it (409). Keys are encrypted at rest with the FACTORY_SECRET_KEY master key; rotation re-encrypts without touching translations.",
+      "warning": "Losing the master key makes stored keys unreadable: they must be typed again.",
+      "related": ["models.overview", "models.thinking"]
+    },
+    "models.roles": {
+      "title": "Roles: which model does each job",
+      "plain": "Each job of the pipeline — extracting names, analysing scenes, translating, judging — is a role. One model per job beats one model for everything: high-volume jobs go to economical models, quality jobs to strong ones.",
+      "steps": [
+        "Read the role's guide card: what the job needs.",
+        "Pick the backend, then the model.",
+        "Set the output cap if the job needs one.",
+        "Preview the impact before saving: changing a model re-translates what that role produced."
+      ],
+      "technical": "A role's identity (spec) is its backend, its model and its behaviour settings; changing it invalidates the segments the role produced, like a build. Role changes are refused until a backend exists.",
+      "related": ["models.overview", "models.impact", "models.thinking"]
+    },
+    "models.thinking": {
+      "title": "Thinking (reasoning)",
+      "plain": "Some models can think before answering. The provider publishes what a model can do — on/off, effort levels, or a token budget — and you pick the mode here. Thinking helps when the job reasons over choices; it only doubles the cost when the job fills in a template.",
+      "steps": [
+        "Look at the options the provider publishes for the model.",
+        "Turn thinking on for reasoning jobs (analysis, translation, arbitration).",
+        "Keep it off for extraction and template filling.",
+        "Use the effort ladder only on effort-type models."
+      ],
+      "technical": "The chosen values are sent as-is to the SDK, which maps them onto each provider's own parameters. A model that requires reasoning sees the request relaxed rather than failing.",
+      "related": ["models.roles"]
+    },
+    "models.impact": {
+      "title": "What a change invalidates",
+      "plain": "Translations are cached against the exact configuration that produced them. Changing a model or its behaviour makes the previously translated text out of date: it would be translated again, like a rebuild in a build tool. Nothing is deleted — the old text stays readable until you re-run.",
+      "steps": [
+        "Open the impact preview on the role you want to change.",
+        "Read how many segments and chapters are affected.",
+        "Confirm only when the quality gain is worth the re-translation."
+      ],
+      "technical": "The invalidation key is the role spec: backend id, model, thinking, effort or budget, output cap and transport. Re-running stays optional; out-of-date steps are marked, never auto-relaunched.",
+      "warning": "Changing the translator affects the whole translated corpus.",
+      "related": ["models.roles"]
+    },
+    "models.settings": {
+      "title": "Application settings",
+      "plain": "Budget ceiling, judge passes, folders, languages: these settings used to live in a .env file. They are typed and checked when saved, so a wrong value is refused right away.",
+      "steps": [
+        "Change the value you want.",
+        "Save: the value is validated against its type and bounds.",
+        "Restart the worker for settings marked as needing it."
+      ],
+      "technical": "Settings live in the app_settings table with a typed schema (type, default, bounds). The dev/test override forces every role onto one model and shows a banner.",
+      "related": ["models.overview"]
+    }
+  }
+}

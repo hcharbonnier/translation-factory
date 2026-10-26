@@ -20,7 +20,7 @@ from factory.models.ir import Arc, Chapter, Segment, SegmentType, Work, source_h
 from factory.orchestration.manager import JobManager
 from factory.web.app import create_app
 from tests.helpers import build_stub_gateway, make_transport
-from tests.web.conftest import login, make_user
+from tests.web.conftest import login, make_user, seed_llm_config
 
 SEGMENTS = ("w1.c0001.p00001", "w1.c0002.p00001")
 
@@ -106,7 +106,7 @@ async def harness(engine, tmp_path) -> ReviewHarness:
 
     transport = make_transport(respond)
 
-    def gateway_factory(run_id: str) -> Any:
+    async def gateway_factory(run_id: str) -> Any:
         return build_stub_gateway(None, transport, tmp_path, run_id=run_id)
 
     settings = Settings(artifacts_dir=tmp_path / "artifacts")
@@ -116,6 +116,7 @@ async def harness(engine, tmp_path) -> ReviewHarness:
     app = create_app(session_factory, cookie_secure=False, orchestrator=manager)
 
     async with app.router.lifespan_context(app):
+        await seed_llm_config(session_factory)
         async with session_factory() as session:
             await persist.save_work(session, _make_work())
             session.add(

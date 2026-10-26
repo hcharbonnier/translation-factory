@@ -29,7 +29,7 @@ from factory.config import Settings
 from factory.db.engine import session_scope
 from factory.db.orm import Base, Chapter, Segment, Translation
 from factory.ingestion import pipeline
-from factory.llm.gateway import Transport, Usage
+from factory.llm.client import Transport, Usage
 from factory.prepass import pipeline as prepass_pipeline
 from factory.temporal import deps as deps_mod
 from factory.temporal.activities.audit import (
@@ -144,9 +144,9 @@ def _settings(artifacts_dir: Path) -> Settings:
 def make_counting_transport(
     handler: Callable[[str, dict[str, Any]], str], counter: dict[str, int]
 ) -> Transport:
-    async def transport(model: str, body: dict[str, Any]) -> tuple[str, Usage, int]:
+    async def transport(model: str, body: dict[str, Any]) -> tuple[str, Usage, int, float]:
         counter["n"] += 1
-        return handler(model, body), Usage(input_tokens=10, output_tokens=5), 1
+        return handler(model, body), Usage(input_tokens=10, output_tokens=5), 1, 0.0
     return transport
 
 
@@ -214,14 +214,16 @@ def _init_deps(
     tmp_path: Path,
     counter: dict[str, int],
 ) -> None:
+    async def make_gateway(run_id: str) -> Any:
+        return build_stub_gateway(
+            None, make_counting_transport(_handler, counter), tmp_path / "art", run_id=run_id
+        )
+
     deps_mod.init_deps(
         deps_mod.Deps(
             settings=_settings(tmp_path / "art"),
-            models=default_models(),
             sessions=session_factory,
-            gateway_factory=lambda run_id: build_stub_gateway(
-                None, make_counting_transport(_handler, counter), tmp_path / "art", run_id=run_id
-            ),
+            gateway_factory=make_gateway,
         )
     )
 
@@ -363,10 +365,10 @@ async def test_activity_idempotent_on_retry(temporal_env) -> None:
     async def flaky_translate(work_id: str, chapter_index: int) -> ChapterResult:
         deps = get_deps()
         async with session_scope(deps.sessions) as session:
-            gateway = deps.gateway_factory(f"translate-{work_id}")
+            gateway = await deps.gateway_factory(f"translate-{work_id}")
             result = await translate_chapter(
                 session, work_id, chapter_index,
-                gateway=gateway, settings=deps.settings, models=deps.models,
+                gateway=gateway, settings=deps.settings, models=gateway.models,
             )
         if not flaky_state["failed"]:
             flaky_state["failed"] = True

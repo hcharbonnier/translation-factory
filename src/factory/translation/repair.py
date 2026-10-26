@@ -15,7 +15,7 @@ clé d'appel, plus l'ID du segment (invariant 1 et invariant 6).
 
 La même mécanique sert la tentative de **seconde chance** des segments flaggés
 (`repair_window(role=SECOND_CHANCE_ROLE, key_namespace="second_chance")`) :
-même ciblage par les issues, mais modèle dédié (`models.yaml`
+même ciblage par les issues, mais modèle dédié (rôle
 `second_chance_translator`) et clés `second_chance_key` / `second_chance_row_key`.
 """
 
@@ -30,7 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.context.assembler import AssembledContext, Window
 from factory.languages import get_profile
-from factory.llm.gateway import LlmGateway, idempotency_key
+from factory.llm.client import LlmGateway, idempotency_key
 from factory.models.qa import DeterministicCheck, QaIssue
 from factory.models.translation import TranslationOutput
 from factory.translation.translator import expand_constraints

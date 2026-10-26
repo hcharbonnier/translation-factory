@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.context.assembler import AssembledContext
 from factory.languages import get_profile
-from factory.llm.gateway import LlmGateway, idempotency_key
+from factory.llm.client import LlmGateway, idempotency_key
 from factory.models.translation import SceneAnalysis, TranslationOutput
 from factory.translation.scene import scene_to_text
 

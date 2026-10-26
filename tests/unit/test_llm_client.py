@@ -1,0 +1,529 @@
+"""Enveloppe du SDK LiteLLM (M5) : params d'appel, thinking natif, journalisation.
+
+Frontière SDK (plan §5.5, garde-fous) : chaque appel porte son provider, son
+`api_base`, sa clé et ses en-têtes ; les retries sont ceux du SDK (`num_retries`,
+D-M25) ; le coût vient de `litellm.completion_cost` (0 hors carte, D-M22) ; les
+tentatives échouées sont journalisées par les callbacks (§5.2) ou, en chemin
+stub, par le client lui-même (invariant 9).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from factory.db.orm import LlmBackend, LlmCall
+from factory.llm import secrets as sec
+from factory.llm.budget import Budget, BudgetExceeded
+from factory.llm.client import (
+    AttemptJournal,
+    JsonSchemaUnsupported,
+    LlmGateway,
+    LlmResponseError,
+    LlmTruncatedError,
+    ReasoningMandatory,
+    Usage,
+    _sdk_failure_callback,
+    parse_completion,
+    sdk_cost,
+    thinking_params,
+)
+from factory.llm.roles import ModelsConfig, RoleConfig
+from tests.helpers import build_stub_gateway, make_transport, never_called
+
+MASTER = "master-secret-test-1234567890abcd"
+
+
+class A(BaseModel):
+    a: int
+
+
+class _FakeResponse:
+    """Réponse SDK factice : `model_dump(mode="json")` expose le corps chat."""
+
+    def __init__(self, data: dict[str, Any]) -> None:
+        self._data = data
+
+    def model_dump(self, mode: str = "json") -> dict[str, Any]:
+        del mode
+        return self._data
+
+
+def _chat(content: str = '{"a": 1}') -> dict[str, Any]:
+    return {
+        "choices": [
+            {"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": content}}
+        ],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+    }
+
+
+def _messages() -> list[dict[str, str]]:
+    return [{"role": "user", "content": "x"}]
+
+
+@pytest.fixture(autouse=True)
+def _master_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sec, "_from_env", lambda: MASTER)
+
+
+# --- params d'appel (frontière SDK) ------------------------------------------
+
+
+async def test_sdk_params_carry_provider_base_key_and_headers(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """D-M5 : chaque appel porte son provider, son `api_base`, sa clé, ses en-têtes."""
+    seen: list[dict[str, Any]] = []
+
+    async def fake_acompletion(**kwargs: Any) -> _FakeResponse:
+        seen.append(kwargs)
+        return _FakeResponse(_chat())
+
+    monkeypatch.setattr("factory.llm.client.litellm.acompletion", fake_acompletion)
+    row = LlmBackend(
+        id="bk_0123456789ab",
+        name="or",
+        provider="openrouter",
+        base_url="https://openrouter.ai/api/v1",
+        protocol="openai_chat",
+        **_sealed_key("sk-live-abcdefgh1234"),
+    )
+    session.add(row)
+    await session.flush()
+    models = ModelsConfig(
+        version=1,
+        roles={"extractor": RoleConfig(model="m/e", backend_id="bk_0123456789ab")},
+    )
+    gateway = build_stub_gateway(session, never_called(), str(tmp_path), models=models)
+    # Chemin réel : le stub n'est pas branché, c'est `litellm.acompletion` qui l'est.
+    gateway._transport = None
+    await gateway.complete(
+        session=session, role="extractor", messages=_messages(), schema=A, idempotency_key="k1"
+    )
+    assert len(seen) == 1
+    params = seen[0]
+    assert params["model"] == "m/e"
+    assert params["api_base"] == "https://openrouter.ai/api/v1"
+    assert params["api_key"] == "sk-live-abcdefgh1234"
+    assert params["num_retries"] == 1, "max_attempts=2 par défaut → 1 retry SDK"
+    assert params["temperature"] == 0.0
+    assert params["tools"], "output_mode tool_call par défaut"
+    assert "response_format" not in params
+
+
+def _sealed_key(api_key: str) -> dict[str, Any]:
+    token, cipher = sec.encrypt(api_key)
+    return {"api_key_enc": token, "key_hint": sec.hint(api_key), "key_cipher_id": cipher}
+
+
+async def test_connection_for_fails_loud_on_unreadable_key(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Clé maîtresse absente/rotée : `SecretError` explicite, jamais `api_key=""`."""
+    row = LlmBackend(
+        id="bk_0345678901ab",
+        name="or3",
+        provider="openrouter",
+        base_url="https://openrouter.ai/api/v1",
+        protocol="openai_chat",
+        **_sealed_key("sk-live-abcdefgh1234"),
+    )
+    session.add(row)
+    await session.flush()
+    monkeypatch.setattr(sec, "_from_env", lambda: "another-master-secret-0987654321")
+    models = ModelsConfig(
+        version=1,
+        roles={"extractor": RoleConfig(model="m/e", backend_id="bk_0345678901ab")},
+    )
+    gateway = build_stub_gateway(session, never_called(), str(tmp_path), models=models)
+    with pytest.raises(sec.SecretError, match="backend"):
+        await gateway.connection_for(session, models.get("extractor"))
+
+
+def test_backend_protocol_decides_responses_routing() -> None:
+    """Le `protocol` stocké prime sur l'heuristique provider/base_url."""
+    from factory.llm.client import BackendConn, _uses_responses_api
+
+    assert _uses_responses_api(
+        BackendConn(protocol="openai_responses", base_url="https://api.example.com/v1")
+    )
+    assert not _uses_responses_api(
+        BackendConn(protocol="openai_chat", base_url="https://api.example.com/v1/responses")
+    )
+    # Chemin historique sans protocole déclaré : heuristique provider/base_url.
+    assert _uses_responses_api(BackendConn(provider="openai_responses", base_url="https://x/v1"))
+    assert _uses_responses_api(BackendConn(base_url="https://x/v1/responses"))
+    assert not _uses_responses_api(BackendConn(base_url="https://x/v1"))
+
+
+async def test_sdk_num_retries_maps_max_attempts(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    seen: list[dict[str, Any]] = []
+
+    async def fake_acompletion(**kwargs: Any) -> _FakeResponse:
+        seen.append(kwargs)
+        return _FakeResponse(_chat())
+
+    monkeypatch.setattr("factory.llm.client.litellm.acompletion", fake_acompletion)
+    gateway = build_stub_gateway(session, never_called(), str(tmp_path))
+    gateway._transport = None
+    await gateway.complete(
+        session=session,
+        role="extractor",
+        messages=_messages(),
+        schema=A,
+        idempotency_key="k1",
+        max_attempts=3,
+    )
+    assert seen[0]["num_retries"] == 2, "aucun retry applicatif (D-M25) : retries SDK"
+
+
+# --- leviers de thinking natifs (D-M21, annexe 1c) ---------------------------
+
+
+def test_thinking_params_are_native_sdk_levers() -> None:
+    assert thinking_params(RoleConfig(model="m")) == {}
+    assert thinking_params(RoleConfig(model="m", thinking=True)) == {}
+    assert thinking_params(RoleConfig(model="m", thinking=False)) == {
+        "thinking": {"type": "disabled"}
+    }
+    assert thinking_params(RoleConfig(model="m", thinking=True, reasoning_effort="high")) == {
+        "reasoning_effort": "high"
+    }
+    assert thinking_params(RoleConfig(model="m", reasoning_budget=8192)) == {
+        "thinking": {"type": "enabled", "budget_tokens": 8192}
+    }
+
+
+async def test_thinking_levers_reach_the_sdk(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    seen: list[dict[str, Any]] = []
+
+    async def fake_acompletion(**kwargs: Any) -> _FakeResponse:
+        seen.append(kwargs)
+        return _FakeResponse(_chat())
+
+    monkeypatch.setattr("factory.llm.client.litellm.acompletion", fake_acompletion)
+    models = ModelsConfig(
+        version=1,
+        roles={"extractor": RoleConfig(model="m/e", thinking=False)},
+    )
+    gateway = build_stub_gateway(session, never_called(), str(tmp_path), models=models)
+    gateway._transport = None
+    await gateway.complete(
+        session=session, role="extractor", messages=_messages(), schema=A, idempotency_key="k1"
+    )
+    assert seen[0]["thinking"] == {"type": "disabled"}
+    assert "reasoning" not in seen[0] and "enable_thinking" not in str(seen[0]), (
+        "plus de dialecte maison (D-M21)"
+    )
+
+
+# --- coût SDK (D-M22) --------------------------------------------------------
+
+
+def test_cost_is_zero_off_the_sdk_card() -> None:
+    """Hors carte du SDK (modèle local, récent) : 0 $ assumé, sans avertissement."""
+    assert sdk_cost("local/unknown-model", _FakeResponse(_chat())) == 0.0
+
+
+# --- journalisation (invariant 9) --------------------------------------------
+
+
+async def test_ok_and_error_rows_are_logged(session: AsyncSession, tmp_path) -> None:
+    gateway = build_stub_gateway(session, make_transport(lambda m, b: '{"a": 1}'), tmp_path)
+    _parsed, call = await gateway.complete(
+        session=session, role="extractor", messages=_messages(), schema=A, idempotency_key="k1"
+    )
+    assert call.status == "ok" and call.model == "anthropic/claude-sonnet-4-5"
+    assert call.cost_usd == 0.0, "coût 0 hors carte (stub sans tarif)"
+
+    def boom(model: str, body: dict) -> str:
+        raise LlmResponseError("panne")
+
+    failing = build_stub_gateway(session, make_transport(boom), tmp_path)
+    with pytest.raises(LlmResponseError):
+        await failing.complete(
+            session=session, role="extractor", messages=_messages(), schema=A, idempotency_key="k2"
+        )
+    await session.commit()
+    rows = (await session.execute(select(LlmCall).order_by(LlmCall.id))).scalars().all()
+    assert [row.status for row in rows] == ["ok", "error"]
+    assert rows[1].payload_ref is None, "un échec n'est jamais un cache"
+
+
+async def test_failure_callback_logs_sdk_attempts(session: AsyncSession, tmp_path) -> None:
+    """§5.2 : chaque tentative SDK échouée (retries inclus) → une ligne `error`."""
+    journal = AttemptJournal(
+        session=session,
+        run_id=None,
+        role="extractor",
+        model="m/e",
+        prompt_version="v1",
+        idempotency_key="k1",
+        bible_version=2,
+        backend_id=None,
+    )
+    _sdk_failure_callback(
+        {
+            "litellm_params": {"metadata": {"factory_attempt": journal.id}},
+            "exception": LlmResponseError("tentative SDK avortée"),
+        }
+    )
+    assert journal.logged_attempts == 1
+    journal.log_failure(LlmResponseError("issue"), usage=Usage(), latency_ms=1, payload_ref=None)
+    assert journal.logged_attempts == 1, "pas de double ligne quand le callback a journalisé"
+    journal.close()
+    await session.commit()
+    rows = (await session.execute(select(LlmCall))).scalars().all()
+    assert len(rows) == 1 and rows[0].status == "error" and rows[0].bible_version == 2
+
+
+async def test_idempotent_replay_skips_the_backend(session: AsyncSession, tmp_path) -> None:
+    calls = {"n": 0}
+
+    def handler(model: str, body: dict) -> str:
+        calls["n"] += 1
+        return '{"a": 1}'
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    first, call = await gateway.complete(
+        session=session, role="extractor", messages=_messages(), schema=A, idempotency_key="k1"
+    )
+    second, replayed = await gateway.complete(
+        session=session, role="extractor", messages=_messages(), schema=A, idempotency_key="k1"
+    )
+    assert first.a == second.a == 1
+    assert calls["n"] == 1, "rejeu : repris du journal, le backend n'est pas rappelé"
+    assert replayed.id == call.id
+
+
+async def test_budget_blocks_further_calls(session: AsyncSession, tmp_path) -> None:
+    session.add(
+        LlmCall(
+            role="extractor",
+            model="m/e",
+            cost_usd=10.0,
+            idempotency_key="prior",
+            status="ok",
+        )
+    )
+    await session.flush()
+    gateway = build_stub_gateway(
+        session, make_transport(lambda m, b: '{"a": 1}'), tmp_path, budget_usd=5.0
+    )
+    with pytest.raises(BudgetExceeded):
+        await gateway.complete(
+            session=session, role="extractor", messages=_messages(), schema=A, idempotency_key="k1"
+        )
+
+
+# --- parseur de réponse (frontière SDK) --------------------------------------
+
+
+def test_parse_completion_refuses_truncated_structured_output() -> None:
+    data = {
+        "choices": [
+            {"finish_reason": "length", "message": {"role": "assistant", "content": '{"a": 1'}}
+        ],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 8192},
+    }
+    with pytest.raises(LlmTruncatedError) as excinfo:
+        parse_completion(data, structured=True, latency_ms=5, cost=0.0)
+    assert excinfo.value.usage is not None and excinfo.value.usage.output_tokens == 8192
+    assert excinfo.value.raw == '{"a": 1'
+
+
+def test_parse_completion_accepts_truncated_text() -> None:
+    data = {
+        "choices": [
+            {"finish_reason": "length", "message": {"role": "assistant", "content": "début"}}
+        ],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 8192},
+    }
+    content, usage, _latency, cost = parse_completion(data, structured=False, latency_ms=5, cost=0.0)
+    assert content == "début" and usage.output_tokens == 8192 and cost == 0.0
+
+
+@pytest.mark.parametrize("bad", [{}, {"choices": []}, {"choices": [{}]}])
+def test_parse_completion_normalizes_broken_bodies(bad: dict) -> None:
+    with pytest.raises(LlmResponseError):
+        parse_completion(bad, structured=False, latency_ms=1, cost=0.0)
+
+
+def test_parse_completion_tolerates_null_usage() -> None:
+    data = {
+        "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+        "usage": {
+            "prompt_tokens": None,
+            "completion_tokens": None,
+            "prompt_tokens_details": {"cached_tokens": None},
+            "completion_tokens_details": {"reasoning_tokens": None},
+        },
+    }
+    _content, usage, _latency, _cost = parse_completion(
+        data, structured=False, latency_ms=1, cost=0.0
+    )
+    assert (usage.input_tokens, usage.output_tokens, usage.cached_tokens, usage.reasoning_tokens) == (
+        0,
+        0,
+        0,
+        0,
+    )
+
+
+# --- erreurs typées et replis de livraison -----------------------------------
+
+
+def test_sdk_error_classification(tmp_path: Path) -> None:
+    gateway = LlmGateway(
+        models=ModelsConfig(version=1, roles={}),
+        artifacts=build_stub_gateway(None, never_called(), str(tmp_path)).artifacts,
+        budget=Budget(limit_usd=1.0, run_id=None),
+        base_url="http://stub",
+        transport=never_called(),
+    )
+    assert isinstance(
+        gateway._sdk_error(
+            ValueError("response_format: json_schema is not supported"), latency_ms=1
+        ),
+        JsonSchemaUnsupported,
+    )
+    assert isinstance(
+        gateway._sdk_error(ValueError("Reasoning is mandatory"), latency_ms=1),
+        ReasoningMandatory,
+    )
+    raw = gateway._sdk_error(RuntimeError("APIConnectionError: boom"), latency_ms=1)
+    assert raw is not None and not isinstance(raw, LlmResponseError)
+    assert isinstance(gateway._sdk_error(ValueError("autre"), latency_ms=1), LlmResponseError)
+
+
+async def test_mandatory_reasoning_relaxes_the_kill_switch(
+    session: AsyncSession, tmp_path
+) -> None:
+    """Un backend qui exige la pensée voit la requête relâchée, jamais échouée."""
+    bodies: list[dict] = []
+
+    def handler(model: str, body: dict) -> str:
+        bodies.append(body)
+        if body.get("thinking") == {"type": "disabled"}:
+            raise ReasoningMandatory("Reasoning is mandatory for this endpoint")
+        return '{"a": 1}'
+
+    models = ModelsConfig(
+        version=1, roles={"extractor": RoleConfig(model="m/e", thinking=False)}
+    )
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path, models=models)
+    parsed, call = await gateway.complete(
+        session=session, role="extractor", messages=_messages(), schema=A, idempotency_key="k1"
+    )
+    assert parsed.a == 1
+    assert len(bodies) == 2
+    assert "thinking" not in bodies[1], "le kill-switch est levé"
+    assert call.status == "ok"
+
+
+# --- parité avant/après (§5.5, garde-fou 4) ----------------------------------
+
+
+async def test_sdk_params_match_the_httpx_request_corpus(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Corpus de comparaison : les params SDK reproduisent la requête `httpx`
+    historique (messages, température, plafond, transport structuré) — seule
+    différence assumée : le dialecte de thinking maison est remplacé par les
+    leviers natifs (annexe 1c, D-M21)."""
+    seen: list[dict[str, Any]] = []
+
+    async def fake_acompletion(**kwargs: Any) -> _FakeResponse:
+        seen.append(kwargs)
+        return _FakeResponse(_chat())
+
+    monkeypatch.setattr("factory.llm.client.litellm.acompletion", fake_acompletion)
+    models = ModelsConfig(
+        version=1,
+        roles={
+            "extractor": RoleConfig(model="m/e", max_token=4096, thinking=True),
+            "judge": RoleConfig(model="m/j", output_mode="json_schema", thinking=False),
+        },
+    )
+    gateway = build_stub_gateway(session, never_called(), str(tmp_path), models=models)
+    gateway._transport = None
+    await gateway.complete(
+        session=session,
+        role="extractor",
+        messages=_messages(),
+        schema=A,
+        idempotency_key="k1",
+        temperature=0.2,
+    )
+    await gateway.complete(
+        session=session, role="judge", messages=_messages(), schema=A, idempotency_key="k2"
+    )
+    extractor, judge = seen
+    # Corps historique du client `httpx` (chat completions) — à l'identique.
+    assert extractor["messages"] == _messages()
+    assert extractor["temperature"] == 0.2
+    assert extractor["max_tokens"] == 4096
+    assert extractor["tools"][0]["function"]["name"] == "extractor_output"
+    assert extractor["tool_choice"] == {
+        "type": "function",
+        "function": {"name": "extractor_output"},
+    }
+    assert judge["response_format"]["type"] == "json_schema"
+    assert "tools" not in judge
+    assert "max_tokens" not in judge, "sans plafond, le champ n'est pas envoyé"
+    # Seule différence assumée : les leviers natifs remplacent le dialecte maison
+    # (`metadata.enable_thinking`, objet `reasoning`) — `metadata` ne porte plus
+    # que le jeton de journalisation des tentatives.
+    assert extractor["metadata"].keys() == {"factory_attempt"}
+    assert "reasoning" not in extractor and "enable_thinking" not in str(extractor)
+    assert extractor.get("thinking") in (None, {"type": "enabled"})
+
+
+# --- repli nommé (complete_resilient) ----------------------------------------
+
+
+async def test_complete_resilient_replays_with_distinct_keys(
+    session: AsyncSession, tmp_path
+) -> None:
+    from factory.llm.client import CallPlan
+
+    bodies: list[dict] = []
+
+    def handler(model: str, body: dict) -> str:
+        bodies.append(body)
+        if len(bodies) == 1:
+            raise LlmTruncatedError("réponse structurée tronquée")
+        return '{"a": 2}'
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    plan = CallPlan(
+        role="judge",
+        messages=_messages(),
+        key="plan-a",
+        thinking=None,
+    )
+    replay = CallPlan(
+        role="judge",
+        messages=_messages(),
+        key="plan-b",
+        thinking=False,
+    )
+    parsed, call = await gateway.complete_resilient(
+        session=session,
+        plan=plan,
+        schema=A,
+        replays=(replay,),
+    )
+    assert parsed.a == 2
+    assert call.idempotency_key == "plan-b", "chaque plan porte sa propre clé (invariant 6)"
+    assert len(bodies) == 2

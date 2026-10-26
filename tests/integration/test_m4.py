@@ -23,7 +23,7 @@ from factory.context.alias_index import AliasIndex
 from factory.db import persist
 from factory.db.orm import Base, SegmentTerm, Translation
 from factory.ingestion import pipeline
-from factory.llm.gateway import Usage
+from factory.llm.client import Usage
 from factory.prepass import pipeline as prepass_pipeline
 from factory.translation.pipeline import translate_chapter
 from tests.helpers import build_stub_gateway, default_models, make_transport
@@ -174,13 +174,13 @@ async def test_seam_idempotent(db_setup) -> None:
     _, factory = db_setup
     counter: dict[str, int] = {"n": 0}
 
-    def counting_transport(model: str, body: dict[str, Any]) -> tuple[str, Usage, int]:
+    def counting_transport(model: str, body: dict[str, Any]) -> tuple[str, Usage, int, float]:
         counter["n"] += 1
-        return _handler(model, body), Usage(input_tokens=10, output_tokens=5), 1
+        return _handler(model, body), Usage(input_tokens=10, output_tokens=5), 1, 0.0
 
-    async def count_transport(model: str, body: dict[str, Any]) -> tuple[str, Usage, int]:
+    async def count_transport(model: str, body: dict[str, Any]) -> tuple[str, Usage, int, float]:
         counter["n"] += 1
-        return _handler(model, body), Usage(input_tokens=10, output_tokens=5), 1
+        return _handler(model, body), Usage(input_tokens=10, output_tokens=5), 1, 0.0
 
     gw = build_stub_gateway(None, count_transport, Path("art"), run_id="seam-w1")
     settings = _settings(Path("art"))

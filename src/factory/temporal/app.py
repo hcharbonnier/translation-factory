@@ -15,11 +15,12 @@ from temporalio.client import Client
 from temporalio.worker import Worker
 
 from factory.config import Settings, get_settings
-from factory.db.engine import make_engine, make_session_factory
+from factory.db.engine import make_engine, make_session_factory, session_scope
 from factory.db.migrate import prepare_schema
 from factory.llm.affinity import ModelAffinityGate
+from factory.llm.client import LlmGateway
+from factory.llm.config_store import effective_models, effective_settings
 from factory.llm.factory import build_gateway
-from factory.llm.roles import load_models
 from factory.temporal import deps as deps_mod
 from factory.temporal.activities.audit import (
     arc_audit_activity,
@@ -54,24 +55,31 @@ def build_worker(client: Client, settings: Settings) -> Worker:
     """Construit le worker : initialise les dépendances et enregistre les workflows/activités."""
     engine = make_engine(settings)
     sessions = make_session_factory(engine)
-    models = load_models(settings.models_file)
     # Plafond de requêtes concurrentes vers le backend : un seul limiteur pour tout
     # le worker, partagé par les passerelles des activités (construites par appel —
     # sinon chaque activité aurait son propre plafond, pas un plafond global).
-    # Porte d'affinité (O2) : même plafond, les requêtes d'un même modèle se suivent.
-    llm_limiter = (
-        ModelAffinityGate(settings.llm_max_concurrency)
-        if settings.llm_max_concurrency > 0
-        else None
-    )
+    # Dérivé des réglages **effectifs** (base avant `.env`) à la première
+    # activité, puis épinglé pour le worker. Porte d'affinité (O2) : même
+    # plafond, les requêtes d'un même modèle se suivent.
+    llm_limiter: ModelAffinityGate | None = None
+
+    async def make_gateway(run_id: str) -> LlmGateway:
+        nonlocal llm_limiter
+        # Config de rôles **et** réglages résolus à la construction (base,
+        # D-M1/D-M23/D-M29) : jamais de copie périmée au fil des
+        # activités ; `app_settings` prime sur `.env`.
+        async with session_scope(sessions) as session:
+            models = await effective_models(session)
+            effective = await effective_settings(session, settings)
+        if llm_limiter is None and effective.llm_max_concurrency > 0:
+            llm_limiter = ModelAffinityGate(effective.llm_max_concurrency)
+        return build_gateway(effective, models, sessions, run_id=run_id, limiter=llm_limiter)
+
     deps_mod.init_deps(
         deps_mod.Deps(
             settings=settings,
-            models=models,
             sessions=sessions,
-            gateway_factory=lambda run_id: build_gateway(
-                settings, models, sessions, run_id=run_id, limiter=llm_limiter
-            ),
+            gateway_factory=make_gateway,
         )
     )
     return Worker(

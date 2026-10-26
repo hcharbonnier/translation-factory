@@ -39,7 +39,7 @@ def make_harness(engine: Any, tmp_path: Any, transport: Any) -> Any:
     async def build() -> SuggestHarness:
         session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
-        def gateway_factory(run_id: str) -> Any:
+        async def gateway_factory(run_id: str) -> Any:
             return build_stub_gateway(None, transport, tmp_path, run_id=run_id)
 
         manager = JobManager(session_factory, gateway_factory=gateway_factory)

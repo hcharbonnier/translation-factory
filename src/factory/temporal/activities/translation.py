@@ -21,7 +21,8 @@ from temporalio.common import RetryPolicy
 from factory.db.engine import session_scope
 from factory.db.orm import Chapter, LlmCall, Segment, Translation
 from factory.llm.budget import Budget
-from factory.llm.gateway import role_usage
+from factory.llm.client import role_usage
+from factory.llm.config_store import effective_models, effective_settings
 from factory.llm.roles import SECOND_CHANCE_ROLE
 from factory.temporal.deps import get_deps
 from factory.translation.pipeline import ChapterResult, translate_chapter
@@ -48,10 +49,13 @@ async def translate_chapter_activity(work_id: str, chapter_index: int) -> Chapte
     """Traduit un chapitre (idempotent) : contexte → scène → traduction → QA → réparation."""
     deps = get_deps()
     async with session_scope(deps.sessions) as session:
-        gateway = deps.gateway_factory(f"translate-{work_id}")
+        # Réglages effectifs (D-M23) : `app_settings` prime sur `.env` — jamais
+        # les réglages de démarrage, périmés dès qu'un admin les modifie.
+        settings = await effective_settings(session, deps.settings)
+        gateway = await deps.gateway_factory(f"translate-{work_id}")
         return await translate_chapter(
             session, work_id, chapter_index,
-            gateway=gateway, settings=deps.settings, models=deps.models,
+            gateway=gateway, settings=settings, models=gateway.models,
             session_factory=deps.sessions,
         )
 
@@ -61,7 +65,8 @@ async def budget_status_activity(work_id: str) -> str:
     """État du budget du run : `ok` (< 90 %), `pause` (90–100 %), `stop` (>= 100 %)."""
     deps = get_deps()
     async with session_scope(deps.sessions) as session:
-        budget = Budget(deps.settings.budget_usd, run_id=f"translate-{work_id}")
+        settings = await effective_settings(session, deps.settings)
+        budget = Budget(settings.budget_usd, run_id=f"translate-{work_id}")
         return await budget.status(session)
 
 
@@ -121,7 +126,7 @@ async def summarize_activity(work_id: str) -> BookSummary:
         # spec courant seul, qui omettrait les publications d'une configuration
         # antérieure). `used` = publication courante ; `attempts`/`cost` =
         # cumul des appels du travail — `used > 0` implique `attempts > 0`.
-        second = deps.models.roles.get(SECOND_CHANCE_ROLE)
+        second = (await effective_models(session)).roles.get(SECOND_CHANCE_ROLE)
         second_used = 0
         second_attempts = 0
         second_cost_usd = 0.0

@@ -331,8 +331,11 @@ unifiée où chaque étape porte son job et ses commandes), **sans perte de fonc
 `docs/rapport-ui.md`. Les descriptions d'écrans de `docs/plan-webui.md` §4 sont
 supersédées par ce rapport ; les jalons W1–W8 restent la référence fonctionnelle.
 
-**Hors UI assumé** : modification de la conf LLM (`.env`/`models.yaml` restent la source
-de vérité — consultation et test par rôle seulement) ; monitoring fin du worker Temporal
+**Hors UI assumé** *(supersédé le 25/10)* : la modification de la conf LLM était
+hors UI (`.env`/`models.yaml` source de vérité) — la **migration LiteLLM**
+(`docs/plan-migration-litellm.md`, D-M1) a basculé la conf (backends, modèles,
+rôles, réglages) **en base**, éditée par la partie admin de la webui (écran
+« Modèles ») ; monitoring fin du worker Temporal
 (affaire de déploiement ; `/api/system/health` couvre DB, pont Temporal, endpoint LLM).
 
 ---
@@ -341,7 +344,7 @@ de vérité — consultation et test par rôle seulement) ; monitoring fin du wo
 
 | # | Contradiction | Arbitrage |
 |---|---|---|
-| 1 | Modèle du juge : `translategemma-4b` (20/10) vs `lfm2.5-8b-a1b` (21/10) | **`lfm2.5-8b-a1b`** (état actuel) ; les commentaires `models.yaml` mentionnant « gemma »/« 4B » sont à corriger |
+| 1 | Modèle du juge : `translategemma-4b` (20/10) vs `lfm2.5-8b-a1b` (21/10) | **`lfm2.5-8b-a1b`** (état actuel) ; les commentaires `models.yaml` mentionnant « gemma »/« 4B » étaient à corriger — sans objet depuis la suppression du fichier (25/10, D-M29) |
 | 2 | Compteurs de tests : 179 / 237 / 430 / 628 / 710 / 750 / 766 / 791 / 921 | Instantanés datés ; **un seul compteur faisant foi : 964 (22/10)** |
 | 3 | Version de prompts : `v2` (multilingue) vs `v3` (sota) | **`v4`** (actuel) ; historique v1→v4 = autant d'invalidations |
 | 4 | `address_forms` annoncé dans `prompts/v2/extract.json` | Faux : champ dans `v3`/`v4` uniquement — corrigé |
@@ -369,7 +372,8 @@ résiduelles · 7. Mesures de validation chiffrées (§4 et §7) · 8. Métrique
 de modèles · 9. Harmonisation de la reprise CLI (point fixe) vs Temporal ·
 10. Séries hors MVP : audit de dérive inter-ouvrages, « contexte série » dans les
 prompts (`v5`), vue groupe, export glossaire hérité · 11. Correctifs de doc/code
-mineurs : commentaires `models.yaml` (« gemma », « 4B »).
+mineurs : commentaires `models.yaml` (« gemma », « 4B ») — **clos** : fichier
+supprimé le 25/10 (D-M29), configuration uniquement en webui.
 
 ### B. Étapes opérateur (hors code — un seul endroit)
 

@@ -1,0 +1,1291 @@
+"""Configuration LLM en base : backends, modèles, rôles, réglages (D-M1).
+
+La base est la **seule source de vérité** (D-M1/D-M29) : la webui est son
+seul éditeur, il n'existe plus aucune configuration de modèles hors base
+(`models.yaml` supprimé — fichier, repli de démarrage et import, D-M29).
+Contenu :
+
+- `llm_backends` — provider + adresse + secret chiffré (D-M3) ;
+- `llm_models` — modèles enregistrés, thinking choisi par l'admin parmi les
+  options publiées par le provider (D-M6/D-M7/D-M16) ;
+- `llm_roles` — affectation d'un modèle à un rôle, validation **structurelle**
+  seulement (D-M9) ;
+- `app_settings` — réglages ex-`.env`, schéma typé `SETTING_SCHEMAS`
+  (D-M23/D-M26) ;
+- `llm_config_versions` — journal de config (audit + épinglage de run, D-M12),
+  consultable, **sans restore** (D-M19).
+
+Le `spec` du rôle charge `backend:<id stable>` (D-M8) : deux backends servant
+le même nom de modèle sont deux requêtes différentes (invariant 6) ; renommer
+un backend n'invalide rien.
+"""
+
+from __future__ import annotations
+
+import secrets as _secrets
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any, Literal
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from factory.db.orm import (
+    AppSetting,
+    LlmBackend,
+    LlmConfigVersion,
+    LlmModel,
+    LlmRole,
+)
+from factory.llm import secrets as _sec
+from factory.llm.roles import (
+    DEFAULT_EFFORT_LADDER,
+    DEFAULT_OUTPUT_MODE,
+    OUTPUT_MODES,
+    ModelsConfig,
+    RoleConfig,
+    RoleConfigError,
+    ensure_effort_ladder_ordered,
+)
+
+#: Rôles du pipeline (annexe 2 du plan : une carte-guide par rôle).
+KNOWN_ROLES: tuple[str, ...] = (
+    "extractor",
+    "analyst",
+    "summarizer",
+    "translator",
+    "second_chance_translator",
+    "judge",
+    "reviewer",
+    "council",
+    "chapter_rule_generator",
+)
+
+#: Protocoles d'appel supportés via le SDK LiteLLM (§0.6).
+PROTOCOLS: tuple[str, ...] = ("openai_chat", "openai_responses")
+
+#: Origine d'un modèle enregistré (§7.2 : saisie libre toujours possible).
+MODEL_SOURCES: tuple[str, ...] = ("provider", "manual", "catalog")
+
+#: Types de profil de thinking publiés par les providers (D-M16).
+REASONING_PROFILE_TYPES: tuple[str, ...] = ("effort", "toggle", "budget_tokens")
+
+
+class ConfigError(ValueError):
+    """Configuration invalide (contrat structurel, §6.4)."""
+
+
+class SettingValidationError(ConfigError):
+    """Réglage refusé par `SETTING_SCHEMAS` (D-M26 : 400 à l'écriture)."""
+
+
+class ConflictError(ConfigError):
+    """Ressource encore utilisée ou déjà existante (409)."""
+
+
+class NotFoundError(ConfigError):
+    """Ressource absente (404)."""
+
+
+# ---------------------------------------------------------------------------
+# Schéma typé des réglages d'application (D-M26)
+# ---------------------------------------------------------------------------
+
+SettingKind = Literal["bool", "int", "float", "str", "enum", "path", "str|null"]
+
+
+@dataclass(frozen=True)
+class SettingSpec:
+    """Description d'un réglage : type, défaut, contraintes, présentation.
+
+    Le formulaire de l'écran « Réglages » est **généré depuis ce registre** —
+    pas de double déclaration type/UI. Les libellés d'aide sont des clés i18n
+    (`settings.<clé>.label` / `settings.<clé>.help`).
+    """
+
+    key: str
+    kind: SettingKind
+    default: Any
+    minimum: float | None = None
+    maximum: float | None = None
+    choices: tuple[str, ...] = ()
+    order: int = 0
+    restart: bool = False
+
+    @property
+    def label_key(self) -> str:
+        return f"settings.{self.key}.label"
+
+    @property
+    def help_key(self) -> str:
+        return f"settings.{self.key}.help"
+
+    def validate(self, value: Any) -> Any:
+        """Valide une valeur contre le schéma → valeur typée.
+
+        Type strict (jamais de coercion silencieuse d'un `str` vers `int`) ;
+        `bool` n'est jamais accepté comme nombre ; `int` l'est comme `float`
+        (arrondi natif JSON) ; `path` = chemin **relatif**, refusé s'il sort du
+        périmètre (`..`, absolu) ; `str|null` normalise `""` en `None`.
+        """
+        if self.kind == "bool":
+            if not isinstance(value, bool):
+                raise SettingValidationError(f"{self.key} : booléen attendu (reçu {type(value).__name__})")
+            return value
+        if self.kind == "int":
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise SettingValidationError(f"{self.key} : entier attendu (reçu {type(value).__name__})")
+            return self._check_bounds(value)
+        if self.kind == "float":
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise SettingValidationError(f"{self.key} : nombre attendu (reçu {type(value).__name__})")
+            return self._check_bounds(float(value))
+        if self.kind == "enum":
+            if not isinstance(value, str) or value not in self.choices:
+                raise SettingValidationError(
+                    f"{self.key} : valeur hors liste (attendu : {', '.join(self.choices)})"
+                )
+            return value
+        if self.kind == "path":
+            return self._check_path(value)
+        if self.kind == "str|null":
+            if value is None or value == "":
+                return None
+            if not isinstance(value, str):
+                raise SettingValidationError(f"{self.key} : chaîne attendue (reçu {type(value).__name__})")
+            return self._check_bounds_str(value)
+        # kind == "str"
+        if not isinstance(value, str):
+            raise SettingValidationError(f"{self.key} : chaîne attendue (reçu {type(value).__name__})")
+        return self._check_bounds_str(value)
+
+    def _check_bounds(self, value: float | int) -> Any:
+        if self.minimum is not None and value < self.minimum:
+            raise SettingValidationError(f"{self.key} : valeur {value} < minimum {self.minimum}")
+        if self.maximum is not None and value > self.maximum:
+            raise SettingValidationError(f"{self.key} : valeur {value} > maximum {self.maximum}")
+        return value
+
+    def _check_bounds_str(self, value: str) -> str:
+        if self.minimum is not None and len(value) < self.minimum:
+            raise SettingValidationError(f"{self.key} : chaîne trop courte")
+        if self.maximum is not None and len(value) > self.maximum:
+            raise SettingValidationError(f"{self.key} : chaîne trop longue")
+        return value
+
+    def _check_path(self, value: Any) -> Path:
+        if not isinstance(value, (str, Path)):
+            raise SettingValidationError(f"{self.key} : chemin attendu (reçu {type(value).__name__})")
+        path = Path(value)
+        if path.anchor or not path.parts or ".." in path.parts:
+            raise SettingValidationError(
+                f"{self.key} : chemin relatif attendu, sans sortie du périmètre (reçu {value})"
+            )
+        return path
+
+
+#: Correspondance réglage admin → champ `Settings` (ex-`.env`, D-M23) : la base
+#: prime toujours sur `.env` (§6.3) — une valeur présente dans `app_settings`
+#: remplace la valeur d'environnement.
+SETTINGS_FIELDS: dict[str, str] = {
+    "budget_usd": "budget_usd",
+    "llm_timeout_s": "llm_timeout",
+    "llm_max_concurrency": "llm_max_concurrency",
+    "llm_phase_concurrency": "llm_phase_concurrency",
+    "arc_concurrency": "arc_concurrency",
+    "second_chance_enabled": "second_chance",
+    "judge_passes": "judge_passes",
+    "judge_passes_reinforced": "judge_passes_reinforced",
+    "artifacts_dir": "artifacts_dir",
+    "prompts_dir": "prompts_dir",
+    "archive_dir": "archive_dir",
+    "locales_dir": "locales_dir",
+    "log_level": "log_level",
+    "default_target_language": "default_target_language",
+    "temporal_address": "temporal_address",
+    "web_cookie_secure": "web_cookie_secure",
+    "web_session_ttl_hours": "web_session_ttl_hours",
+}
+
+
+def _default(key: str) -> Any:
+    """Défaut d'un réglage = défaut du champ `Settings` correspondant.
+
+    Source unique : jamais restaté dans le registre (un défaut recopié finit
+    par diverger de `Settings` et selon la couche qui lit l'une ou l'autre).
+    Les clés sans champ (`dev_override_model`, D-M13) portent leur défaut
+    explicitement dans `_specs()`.
+    """
+    from factory.config import Settings
+
+    value = Settings.model_fields[SETTINGS_FIELDS[key]].default
+    return str(value) if isinstance(value, Path) else value
+
+
+def _specs() -> tuple[SettingSpec, ...]:
+    """Registre `SETTING_SCHEMAS` — inventaire complet de l'ex-`.env` (§6.3).
+
+    Défauts issus de `Settings` (`_default`) ; plafond des passes du juge issu
+    de `qa.judge` (`JUDGE_PASSES_MAX`, amorces distinctes) — deux sources
+    divergentes laisseraient l'écran « Réglages » accepter une valeur que
+    `judge_window` refuserait à l'exécution.
+    """
+    from factory.qa.judge import JUDGE_PASSES_MAX
+
+    return (
+        SettingSpec("budget_usd", "float", _default("budget_usd"), minimum=0.0, order=10),
+        SettingSpec("llm_timeout_s", "float", _default("llm_timeout_s"), minimum=0.001, order=20),
+        SettingSpec("llm_max_concurrency", "int", _default("llm_max_concurrency"), minimum=0, order=21),
+        SettingSpec("llm_phase_concurrency", "int", _default("llm_phase_concurrency"), minimum=1, order=22),
+        SettingSpec("arc_concurrency", "int", _default("arc_concurrency"), minimum=1, order=23),
+        SettingSpec("second_chance_enabled", "bool", _default("second_chance_enabled"), order=31),
+        SettingSpec(
+            "judge_passes",
+            "int",
+            _default("judge_passes"),
+            minimum=1,
+            maximum=JUDGE_PASSES_MAX,
+            order=40,
+        ),
+        SettingSpec(
+            "judge_passes_reinforced",
+            "int",
+            _default("judge_passes_reinforced"),
+            minimum=1,
+            maximum=JUDGE_PASSES_MAX,
+            order=41,
+        ),
+        SettingSpec("artifacts_dir", "path", _default("artifacts_dir"), order=50),
+        SettingSpec("prompts_dir", "path", _default("prompts_dir"), order=51),
+        SettingSpec("archive_dir", "path", _default("archive_dir"), order=52),
+        SettingSpec("locales_dir", "path", _default("locales_dir"), order=53),
+        SettingSpec(
+            "log_level",
+            "enum",
+            _default("log_level"),
+            choices=("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"),
+            order=60,
+        ),
+        SettingSpec(
+            "default_target_language",
+            "str",
+            _default("default_target_language"),
+            minimum=1,
+            maximum=16,
+            order=61,
+        ),
+        SettingSpec(
+            "temporal_address",
+            "str",
+            _default("temporal_address"),
+            minimum=1,
+            restart=True,
+            order=70,
+        ),
+        SettingSpec("web_cookie_secure", "bool", _default("web_cookie_secure"), order=80),
+        SettingSpec("web_session_ttl_hours", "int", _default("web_session_ttl_hours"), minimum=1, order=81),
+        SettingSpec("dev_override_model", "str|null", None, maximum=256, order=90),
+    )
+
+
+#: Registre typé des réglages : clé → type, défaut, contraintes (D-M26).
+SETTING_SCHEMAS: dict[str, SettingSpec] = {spec.key: spec for spec in _specs()}
+
+
+def validate_setting(key: str, value: Any) -> Any:
+    """Valide un réglage contre le registre → valeur typée.
+
+    Toute clé inconnue est refusée (pas de `extra`) ; toute violation est une
+    erreur de saisie (`SettingValidationError`, 400 côté API), jamais découverte
+    à l'exécution.
+    """
+    spec = SETTING_SCHEMAS.get(key)
+    if spec is None:
+        raise SettingValidationError(f"réglage inconnu : {key}")
+    return spec.validate(value)
+
+
+# ---------------------------------------------------------------------------
+# Réglages d'application (`app_settings`)
+# ---------------------------------------------------------------------------
+
+
+async def get_setting(session: AsyncSession, key: str) -> Any:
+    """Valeur typée d'un réglage (défaut du schéma si non renseigné)."""
+    spec = SETTING_SCHEMAS.get(key)
+    if spec is None:
+        raise SettingValidationError(f"réglage inconnu : {key}")
+    row = await session.get(AppSetting, key)
+    if row is None:
+        return spec.validate(spec.default)
+    return spec.validate(row.value)
+
+
+async def all_settings(session: AsyncSession) -> dict[str, Any]:
+    """Tous les réglages, typés, défauts remplis (lecture admin / manifeste)."""
+    rows = {row.key: row.value for row in await session.scalars(select(AppSetting))}
+    return {
+        key: (spec.validate(rows[key]) if key in rows else spec.validate(spec.default))
+        for key, spec in SETTING_SCHEMAS.items()
+    }
+
+
+async def set_setting(session: AsyncSession, key: str, value: Any, user_id: int | None = None) -> Any:
+    """Écrit un réglage validé (D-M26) ; bump de `config_version`."""
+    typed = validate_setting(key, value)
+    row = await session.get(AppSetting, key)
+    if row is None:
+        row = AppSetting(key=key, value=_jsonable(typed), updated_by=user_id)
+        session.add(row)
+    else:
+        row.value = _jsonable(typed)
+        row.updated_by = user_id
+    await session.flush()
+    await bump_config_version(session, changed_by=user_id, reason=f"setting:{key}")
+    return typed
+
+
+async def seed_default_settings(session: AsyncSession, user_id: int | None = None) -> int:
+    """Amorçage : écrit les défauts du schéma absents de la table (idempotent)."""
+    created = 0
+    for key, spec in SETTING_SCHEMAS.items():
+        if await session.get(AppSetting, key) is None:
+            session.add(AppSetting(key=key, value=_jsonable(spec.validate(spec.default)), updated_by=user_id))
+            created += 1
+    if created:
+        await session.flush()
+        await bump_config_version(session, changed_by=user_id, reason="settings:seed")
+    return created
+
+
+def _jsonable(value: Any) -> Any:
+    """Valeur stockable en JSON (les `Path` sont conservés en `str`)."""
+    return str(value) if isinstance(value, Path) else value
+
+
+# ---------------------------------------------------------------------------
+# Backends (`llm_backends`)
+# ---------------------------------------------------------------------------
+
+
+def new_backend_id() -> str:
+    """Id stable d'un backend (`bk_` + 12 hex) — porté par le `spec` (D-M8)."""
+    return f"bk_{_secrets.token_hex(6)}"
+
+
+async def get_backend(session: AsyncSession, backend_id: str) -> LlmBackend:
+    backend = await session.get(LlmBackend, backend_id)
+    if backend is None:
+        raise NotFoundError(f"backend inconnu : {backend_id}")
+    return backend
+
+
+async def list_backends(session: AsyncSession) -> list[LlmBackend]:
+    return list(await session.scalars(select(LlmBackend).order_by(LlmBackend.name)))
+
+
+async def create_backend(
+    session: AsyncSession,
+    *,
+    name: str,
+    provider: str,
+    base_url: str,
+    protocol: str = "openai_chat",
+    api_key: str | None = None,
+    extra_headers: dict[str, str] | None = None,
+    timeout_s: float = 600.0,
+    max_concurrency: int = 0,
+    enabled: bool = True,
+    created_by: int | None = None,
+    bump: bool = True,
+) -> LlmBackend:
+    _check_backend_fields(name, provider, base_url, protocol, extra_headers, timeout_s, max_concurrency)
+    if await _backend_by_name(session, name) is not None:
+        raise ConflictError(f"nom de backend déjà utilisé : {name}")
+    key_enc, key_hint, key_cipher_id = _seal_key(api_key)
+    backend = LlmBackend(
+        id=new_backend_id(),
+        name=name,
+        provider=provider,
+        base_url=base_url,
+        protocol=protocol,
+        api_key_enc=key_enc,
+        key_hint=key_hint,
+        key_cipher_id=key_cipher_id,
+        extra_headers=_seal_headers(extra_headers),
+        timeout_s=timeout_s,
+        max_concurrency=max_concurrency,
+        enabled=enabled,
+        created_by=created_by,
+    )
+    session.add(backend)
+    await session.flush()
+    if bump:
+        await bump_config_version(session, changed_by=created_by, reason=f"backend:created:{backend.id}")
+    return backend
+
+
+async def update_backend(
+    session: AsyncSession,
+    backend_id: str,
+    *,
+    user_id: int | None = None,
+    name: str | None = None,
+    provider: str | None = None,
+    base_url: str | None = None,
+    protocol: str | None = None,
+    api_key: str | None = None,
+    clear_api_key: bool = False,
+    extra_headers: dict[str, str] | None = None,
+    timeout_s: float | None = None,
+    max_concurrency: int | None = None,
+    enabled: bool | None = None,
+    bump: bool = True,
+) -> LlmBackend:
+    backend = await get_backend(session, backend_id)
+    if name is not None:
+        other = await _backend_by_name(session, name)
+        if other is not None and other.id != backend_id:
+            raise ConflictError(f"nom de backend déjà utilisé : {name}")
+        _check_name(name)
+        backend.name = name
+    if provider is not None:
+        _check_non_empty("provider", provider)
+        backend.provider = provider
+    if base_url is not None:
+        _check_non_empty("base_url", base_url)
+        backend.base_url = base_url
+    if protocol is not None:
+        if protocol not in PROTOCOLS:
+            raise ConfigError(f"protocole inconnu : {protocol} (attendu : {', '.join(PROTOCOLS)})")
+        backend.protocol = protocol
+    if clear_api_key:
+        backend.api_key_enc = None
+        backend.key_hint = None
+        backend.key_cipher_id = None
+    elif api_key is not None:
+        key_enc, key_hint, key_cipher_id = _seal_key(api_key)
+        backend.api_key_enc = key_enc
+        backend.key_hint = key_hint
+        backend.key_cipher_id = key_cipher_id
+    if extra_headers is not None:
+        _check_headers(extra_headers)
+        backend.extra_headers = _seal_headers(extra_headers)
+    if timeout_s is not None:
+        _check_timeout(timeout_s)
+        backend.timeout_s = timeout_s
+    if max_concurrency is not None:
+        _check_concurrency(max_concurrency)
+        backend.max_concurrency = max_concurrency
+    if enabled is not None:
+        backend.enabled = enabled
+    await session.flush()
+    if bump:
+        await bump_config_version(session, changed_by=user_id, reason=f"backend:updated:{backend.id}")
+    return backend
+
+
+async def delete_backend(
+    session: AsyncSession, backend_id: str, user_id: int | None = None, bump: bool = True
+) -> None:
+    """Suppression — **refusée** si un rôle utilise le backend (409, D-M19)."""
+    backend = await get_backend(session, backend_id)
+    users = list(await session.scalars(select(LlmRole.role).where(LlmRole.backend_id == backend_id)))
+    if users:
+        raise ConflictError(
+            f"backend {backend.name} encore affecté aux rôles : {', '.join(users)} "
+            "(réaffecter ces rôles avant suppression)"
+        )
+    await session.delete(backend)
+    await session.flush()
+    if bump:
+        await bump_config_version(session, changed_by=user_id, reason=f"backend:deleted:{backend_id}")
+
+
+async def _backend_by_name(session: AsyncSession, name: str) -> LlmBackend | None:
+    return await session.scalar(select(LlmBackend).where(LlmBackend.name == name))
+
+
+# ---------------------------------------------------------------------------
+# Modèles (`llm_models`)
+# ---------------------------------------------------------------------------
+
+
+async def list_models(session: AsyncSession, backend_id: str | None = None) -> list[LlmModel]:
+    stmt = select(LlmModel).order_by(LlmModel.model_name)
+    if backend_id is not None:
+        stmt = stmt.where(LlmModel.backend_id == backend_id)
+    return list(await session.scalars(stmt))
+
+
+async def get_model(session: AsyncSession, backend_id: str, model_name: str) -> LlmModel | None:
+    return await session.scalar(
+        select(LlmModel).where(LlmModel.backend_id == backend_id, LlmModel.model_name == model_name)
+    )
+
+
+#: Champ absent d'une mise à jour partielle : conserver la valeur courante.
+#: `None` explicite efface la valeur ; `_UNSET` ne touche pas la colonne
+#: (contrat §0.2 — y compris `raw`/`fetched_at`, provenance du fetch provider,
+#: invariant 9).
+_UNSET: Any = object()
+
+
+async def upsert_model(
+    session: AsyncSession,
+    backend_id: str,
+    *,
+    model_name: str,
+    source: Any = _UNSET,
+    context_window: Any = _UNSET,
+    supports_structured_output: Any = _UNSET,
+    reasoning_options: Any = _UNSET,
+    thinking: Any = _UNSET,
+    reasoning_effort: Any = _UNSET,
+    reasoning_budget: Any = _UNSET,
+    raw: Any = _UNSET,
+    fetched_at: Any = _UNSET,
+    user_id: int | None = None,
+    reason: str | None = None,
+    bump: bool = True,
+) -> LlmModel:
+    """Ajoute ou configure un modèle — thinking choisi parmi les options du
+    provider (D-M7) ou saisie libre (métadonnées inconnues tolérées, §7.2).
+
+    Mise à jour **partielle** : un champ absent conserve sa valeur courante,
+    la validation porte sur les valeurs **effectives** (après fusion). La
+    provenance (`raw`, `fetched_at`) et les métadonnées découvertes ne sont
+    jamais effacées par une mise à jour qui ne les mentionne pas.
+    """
+    await get_backend(session, backend_id)
+    _check_non_empty("model_name", model_name, max_len=256)
+    row = await get_model(session, backend_id, model_name)
+    if row is None:
+        row = LlmModel(backend_id=backend_id, model_name=model_name, source="manual")
+        session.add(row)
+
+    def effective(field: str, provided: Any) -> Any:
+        return getattr(row, field) if provided is _UNSET else provided
+
+    eff_source = effective("source", source)
+    eff_context_window = effective("context_window", context_window)
+    eff_structured = effective("supports_structured_output", supports_structured_output)
+    eff_options = effective("reasoning_options", reasoning_options)
+    eff_thinking = effective("thinking", thinking)
+    eff_effort = effective("reasoning_effort", reasoning_effort)
+    eff_budget = effective("reasoning_budget", reasoning_budget)
+    if eff_source not in MODEL_SOURCES:
+        raise ConfigError(f"source inconnue : {eff_source} (attendu : {', '.join(MODEL_SOURCES)})")
+    if eff_context_window is not None and (isinstance(eff_context_window, bool) or eff_context_window <= 0):
+        raise ConfigError("context_window : entier > 0 attendu")
+    _check_thinking(eff_options, eff_thinking, eff_effort, eff_budget)
+    row.source = eff_source
+    row.context_window = eff_context_window
+    row.supports_structured_output = eff_structured
+    row.reasoning_options = eff_options
+    row.thinking = eff_thinking
+    row.reasoning_effort = eff_effort
+    row.reasoning_budget = eff_budget
+    if raw is not _UNSET:
+        row.raw = raw
+    if fetched_at is not _UNSET:
+        row.fetched_at = fetched_at
+    await session.flush()
+    if bump:
+        await bump_config_version(
+            session,
+            changed_by=user_id,
+            reason=reason or f"model:{backend_id}:{model_name}",
+        )
+    return row
+
+
+async def delete_model(
+    session: AsyncSession,
+    backend_id: str,
+    model_name: str,
+    user_id: int | None = None,
+    bump: bool = True,
+) -> None:
+    """Suppression — **refusée** si le modèle est affecté à un rôle (409, D-M19)."""
+    row = await get_model(session, backend_id, model_name)
+    if row is None:
+        raise NotFoundError(f"modèle inconnu : {model_name}")
+    users = list(
+        await session.scalars(
+            select(LlmRole.role).where(LlmRole.backend_id == backend_id, LlmRole.model == model_name)
+        )
+    )
+    if users:
+        raise ConflictError(
+            f"modèle {model_name} encore affecté aux rôles : {', '.join(users)} "
+            "(réaffecter ces rôles avant suppression)"
+        )
+    await session.delete(row)
+    await session.flush()
+    if bump:
+        await bump_config_version(
+            session, changed_by=user_id, reason=f"model:deleted:{backend_id}:{model_name}"
+        )
+
+
+def _check_thinking(
+    reasoning_options: dict[str, Any] | None,
+    thinking: bool | None,
+    reasoning_effort: str | None,
+    reasoning_budget: int | None,
+) -> None:
+    """Choix de thinking de l'admin parmi les options publiées (D-M7/D-M16).
+
+    Profil publié (`reasoning_options`) → le choix doit y être conforme ;
+    profil inconnu (saisie libre) → contrôle structurel seulement. Règle
+    absolue : `thinking: false` + un levier de raisonnement est refusé.
+    """
+    if thinking is not None and not isinstance(thinking, bool):
+        raise ConfigError("thinking : booléen attendu")
+    if thinking is False and (reasoning_effort is not None or reasoning_budget is not None):
+        raise ConfigError("thinking: false + reasoning_effort/reasoning_budget : combinaison refusée")
+    if reasoning_effort is not None and not isinstance(reasoning_effort, str):
+        raise ConfigError("reasoning_effort : chaîne attendue")
+    if reasoning_budget is not None and (
+        isinstance(reasoning_budget, bool) or not isinstance(reasoning_budget, int) or reasoning_budget <= 0
+    ):
+        raise ConfigError("reasoning_budget : entier > 0 attendu")
+    if reasoning_options is None:
+        return
+    profile_type = reasoning_options.get("type")
+    if profile_type not in REASONING_PROFILE_TYPES:
+        raise ConfigError(
+            f"reasoning_options.type inconnu : {profile_type!r} "
+            f"(attendu : {', '.join(REASONING_PROFILE_TYPES)})"
+        )
+    if profile_type == "effort":
+        if reasoning_budget is not None:
+            raise ConfigError("profil `effort` : reasoning_budget non applicable")
+        values = reasoning_options.get("values")
+        # Valeurs non énumérées par le provider (profil publié sans liste) :
+        # la saisie reste envoyée telle quelle (§7.2) — seule une liste publiée
+        # restreint les choix (D-M7/D-M16).
+        if (
+            reasoning_effort is not None
+            and isinstance(values, list)
+            and values
+            and reasoning_effort not in values
+        ):
+            raise ConfigError(
+                f"reasoning_effort {reasoning_effort!r} hors options publiées par le provider"
+            )
+    elif profile_type == "toggle":
+        if reasoning_effort is not None or reasoning_budget is not None:
+            raise ConfigError("profil `toggle` : seul `thinking` (on/off) est publié")
+    else:  # budget_tokens
+        if reasoning_effort is not None:
+            raise ConfigError("profil `budget_tokens` : reasoning_effort non applicable")
+        if reasoning_budget is not None:
+            low = reasoning_options.get("min")
+            high = reasoning_options.get("max")
+            if isinstance(low, int) and reasoning_budget < low:
+                raise ConfigError(f"reasoning_budget {reasoning_budget} < minimum publié ({low})")
+            if isinstance(high, int) and reasoning_budget > high:
+                raise ConfigError(f"reasoning_budget {reasoning_budget} > maximum publié ({high})")
+
+
+# ---------------------------------------------------------------------------
+# Rôles (`llm_roles`)
+# ---------------------------------------------------------------------------
+
+
+async def save_role(
+    session: AsyncSession,
+    role: str,
+    *,
+    backend_id: str,
+    model: str,
+    max_token: int | None = None,
+    effort_ladder: list[str] | None = None,
+    output_mode: str = DEFAULT_OUTPUT_MODE,
+    updated_by: int | None = None,
+    reason: str | None = None,
+    bump: bool = True,
+) -> LlmRole:
+    """Affectation d'un modèle à un rôle — validation **structurelle** (D-M9).
+
+    Les contrats bloquants (§6.4) : `max_token` entier > 0 ;
+    `output_mode ∈ {tool_call, json_schema, auto}` ; `effort_ladder` liste
+    d'au moins 2 paliers distincts, croissante selon les options publiées du
+    modèle quand elles existent.
+    """
+    if role not in KNOWN_ROLES:
+        raise ConfigError(f"rôle inconnu : {role} (attendu : {', '.join(KNOWN_ROLES)})")
+    await get_backend(session, backend_id)
+    _check_non_empty("model", model, max_len=256)
+    if max_token is not None and (
+        isinstance(max_token, bool) or not isinstance(max_token, int) or max_token <= 0
+    ):
+        raise ConfigError(f"rôle `{role}` : `max_token` doit être un entier > 0")
+    if output_mode not in OUTPUT_MODES:
+        raise ConfigError(
+            f"rôle `{role}` : `output_mode` invalide : {output_mode!r} "
+            f"(attendu : {', '.join(OUTPUT_MODES)})"
+        )
+    model_row = await get_model(session, backend_id, model)
+    ladder = _check_effort_ladder(role, effort_ladder, model_row)
+    row = await session.get(LlmRole, role)
+    if row is None:
+        row = LlmRole(role=role, backend_id=backend_id, model=model)
+        session.add(row)
+    row.backend_id = backend_id
+    row.model = model
+    row.max_token = max_token
+    row.effort_ladder = ladder
+    row.output_mode = output_mode
+    row.updated_by = updated_by
+    await session.flush()
+    if bump:
+        await bump_config_version(session, changed_by=updated_by, reason=reason or f"role:{role}")
+    return row
+
+
+def _check_effort_ladder(
+    role: str, effort_ladder: list[str] | None, model_row: LlmModel | None
+) -> list[str] | None:
+    """`effort_ladder` : escalade des fenêtres difficiles (§5.4/D-M20).
+
+    Liste d'au moins 2 paliers **distincts** ; quand le modèle publie une
+    profil à efforts, les paliers doivent en faire partie et y être
+    croissants. Un profil `toggle` ou `budget_tokens` n'escalade pas (D-M20) :
+    toute échelle y est refusée.
+    """
+    if effort_ladder is None:
+        return None
+    if not isinstance(effort_ladder, list) or not all(isinstance(item, str) for item in effort_ladder):
+        raise ConfigError(f"rôle `{role}` : `effort_ladder` doit être une liste de chaînes")
+    if len(effort_ladder) < 2:
+        raise ConfigError(f"rôle `{role}` : `effort_ladder` doit compter au moins 2 paliers")
+    if len(set(effort_ladder)) != len(effort_ladder):
+        raise ConfigError(f"rôle `{role}` : `effort_ladder` doit être sans doublon")
+    # Règle d'ordre **unique**, partagée avec l'escalade
+    # (`roles.ensure_effort_ladder_ordered`) : une échelle acceptée ici est
+    # toujours valide pour `escalate_effort`.
+    try:
+        ensure_effort_ladder_ordered(role, effort_ladder)
+    except RoleConfigError as exc:
+        raise ConfigError(str(exc)) from exc
+    options = model_row.reasoning_options if model_row is not None else None
+    profile_type = options.get("type") if isinstance(options, dict) else None
+    if profile_type in ("toggle", "budget_tokens"):
+        raise ConfigError(
+            f"rôle `{role}` : profil `{profile_type}` : pas d'escalade d'effort (D-M20)"
+        )
+    if profile_type == "effort" and isinstance(options, dict):
+        values = options.get("values")
+        if isinstance(values, list):
+            unknown = [item for item in effort_ladder if item not in values]
+            if unknown:
+                raise ConfigError(
+                    f"rôle `{role}` : paliers hors options publiées : {', '.join(unknown)}"
+                )
+            ranks = [values.index(item) for item in effort_ladder]
+            if ranks != sorted(set(ranks)):
+                raise ConfigError(f"rôle `{role}` : `effort_ladder` doit être croissante")
+    return list(effort_ladder)
+
+
+async def load_roles(session: AsyncSession) -> dict[str, LlmRole]:
+    rows = await session.scalars(select(LlmRole).order_by(LlmRole.role))
+    return {row.role: row for row in rows}
+
+
+async def load_models_config(session: AsyncSession) -> ModelsConfig:
+    """Configuration effective en mémoire : rôles depuis la base (D-M1).
+
+    Le thinking vient du **modèle** (choix de l'admin, D-M7) : deux rôles
+    partageant le modèle partagent le même mode. L'échelle d'escalade est
+    filtrée sur les paliers publiés par le modèle (D-M20) ; un profil
+    `toggle`/`budget_tokens` n'escalade pas.
+    """
+    role_rows = await load_roles(session)
+    model_rows = {
+        (row.backend_id, row.model_name): row for row in await list_models(session)
+    }
+    roles: dict[str, RoleConfig] = {}
+    for name, row in role_rows.items():
+        roles[name] = _role_config(row, model_rows.get((row.backend_id, row.model)))
+    return ModelsConfig(version=await current_config_version(session), roles=roles)
+
+
+def _role_config(row: LlmRole, model_row: LlmModel | None) -> RoleConfig:
+    options = model_row.reasoning_options if model_row is not None else None
+    profile_type = options.get("type") if isinstance(options, dict) else None
+    if profile_type in ("toggle", "budget_tokens"):
+        ladder: tuple[str, ...] = ()
+    else:
+        raw_ladder = tuple(row.effort_ladder) if row.effort_ladder else DEFAULT_EFFORT_LADDER
+        published = (
+            options.get("values")
+            if profile_type == "effort" and isinstance(options, dict)
+            else None
+        )
+        ladder = _filter_ladder(raw_ladder, published)
+    return RoleConfig(
+        model=row.model,
+        thinking=model_row.thinking if model_row is not None else None,
+        reasoning_effort=model_row.reasoning_effort if model_row is not None else None,
+        reasoning_budget=model_row.reasoning_budget if model_row is not None else None,
+        max_token=row.max_token,
+        effort_ladder=ladder,
+        output_mode=row.output_mode,
+        backend_id=row.backend_id,
+    )
+
+
+def _filter_ladder(ladder: tuple[str, ...], published: Any) -> tuple[str, ...]:
+    """Filtre l'échelle sur les paliers publiés par le modèle (D-M20).
+
+    Sans profil publié (saisie libre), l'échelle est conservée telle quelle.
+    """
+    if not isinstance(published, list):
+        return ladder
+    return tuple(item for item in ladder if item in published)
+
+
+async def effective_settings(session: AsyncSession, base: Any = None) -> Any:
+    """Réglages effectifs : la base prime sur `.env` (D-M23, §6.3).
+
+    Les valeurs présentes dans `app_settings` remplacent celles de
+    l'environnement ; les absentes gardent la valeur de base (`Settings`). Le
+    dev override (`dev_override_model`) n'est pas un champ `Settings` : il est
+    appliqué par `effective_models`.
+    """
+    from factory.config import get_settings
+
+    resolved = base if base is not None else get_settings()
+    rows = {row.key: row.value for row in await session.scalars(select(AppSetting))}
+    updates: dict[str, Any] = {}
+    for key, field in SETTINGS_FIELDS.items():
+        if key not in rows:
+            continue
+        value = validate_setting(key, rows[key])
+        if isinstance(value, Path):
+            value = Path(str(value))
+        updates[field] = value
+    return resolved.model_copy(update=updates) if updates else resolved
+
+
+async def dev_override_model(session: AsyncSession) -> str | None:
+    """Modèle dev/test actif (D-M13) — **point de lecture unique** de la surcharge.
+
+    La base (`dev_override_model`) prime ; l'environnement (`OPENAI_MODEL`)
+    n'est plus lu que comme commodité de dev/test hors base. Une seconde
+    source indépendante ferait appeler un modèle différent de celui affiché
+    (bannière dev comprise).
+    """
+    override = await get_setting(session, "dev_override_model")
+    if override:
+        return str(override)
+    import os
+
+    return os.environ.get("OPENAI_MODEL") or None
+
+
+def _apply_dev_override(config: ModelsConfig, model: str | None) -> ModelsConfig:
+    """Surcharge dev/test : un seul modèle sert tous les rôles (D-M13)."""
+    if not model:
+        return config
+    roles = {name: replace(cfg, model=model) for name, cfg in config.roles.items()}
+    return ModelsConfig(version=config.version, roles=roles, dev_override=True)
+
+
+async def effective_models(session: AsyncSession) -> ModelsConfig:
+    """Config de rôles à utiliser : la base (D-M1/D-M29), après surcharge dev/test
+    (`dev_override_model`, D-M13).
+
+    Point d'entrée unique des sites de lecture (M2) : la base est la seule
+    source — aucun fichier, aucun repli. Un rôle non assigné manque à l'appel
+    et échoue avec un message explicite (`ModelsConfig.get`).
+    """
+    return _apply_dev_override(await load_models_config(session), await dev_override_model(session))
+
+
+# ---------------------------------------------------------------------------
+# Résolution : la base, seule source (D-M29)
+# ---------------------------------------------------------------------------
+
+
+async def assigned_roles(session: AsyncSession) -> set[str]:
+    return set((await load_roles(session)).keys())
+
+
+async def config_ready(session: AsyncSession) -> bool:
+    """`True` quand les 9 rôles sont assignés en base.
+
+    Sans repli fichier (D-M29), une config partielle est **visible** (l'UI
+    liste les rôles non assignés) mais chaque rôle manquant échoue à l'appel
+    avec un message explicite : rien n'est servi par un autre chemin.
+    """
+    return await assigned_roles(session) >= set(KNOWN_ROLES)
+
+
+# ---------------------------------------------------------------------------
+# Journal de configuration (`llm_config_versions`, D-M4/D-M12)
+# ---------------------------------------------------------------------------
+
+
+async def current_config_version(session: AsyncSession) -> int:
+    """Dernière version de configuration (compteur applicatif, D-M4)."""
+    return int(await session.scalar(select(func.max(LlmConfigVersion.version))) or 0)
+
+
+async def bump_config_version(
+    session: AsyncSession, *, changed_by: int | None = None, reason: str | None = None
+) -> int:
+    """Enregistre un instantané de config (sans secret) et incrémente la version."""
+    version = await current_config_version(session) + 1
+    session.add(
+        LlmConfigVersion(
+            version=version,
+            snapshot=await config_snapshot(session),
+            changed_by=changed_by,
+            reason=reason,
+        )
+    )
+    await session.flush()
+    return version
+
+
+async def config_snapshot(session: AsyncSession) -> dict[str, Any]:
+    """Instantané de la config effective — **jamais** de secret (D-M11)."""
+    backends = []
+    for backend in await list_backends(session):
+        backends.append(
+            {
+                "id": backend.id,
+                "name": backend.name,
+                "provider": backend.provider,
+                "base_url": backend.base_url,
+                "protocol": backend.protocol,
+                "key_set": backend.api_key_enc is not None,
+                "key_hint": backend.key_hint,
+                # Indices seuls (`…abcd`) : les valeurs d'en-têtes sont des
+                # credentials et ne figurent jamais dans un instantané (D-M11).
+                "extra_headers": _sec.header_hints(backend.extra_headers),
+                "timeout_s": backend.timeout_s,
+                "max_concurrency": backend.max_concurrency,
+                "enabled": backend.enabled,
+            }
+        )
+    models = [
+        {
+            "backend_id": row.backend_id,
+            "model_name": row.model_name,
+            "source": row.source,
+            "context_window": row.context_window,
+            "supports_structured_output": row.supports_structured_output,
+            "reasoning_options": row.reasoning_options,
+            "thinking": row.thinking,
+            "reasoning_effort": row.reasoning_effort,
+            "reasoning_budget": row.reasoning_budget,
+        }
+        for row in await list_models(session)
+    ]
+    config = await load_models_config(session)
+    roles = {
+        name: {
+            "backend_id": cfg.backend_id,
+            "model": cfg.model,
+            "spec": cfg.spec,
+            "thinking": cfg.thinking,
+            "reasoning_effort": cfg.reasoning_effort,
+            "reasoning_budget": cfg.reasoning_budget,
+            "max_token": cfg.max_token,
+            "effort_ladder": list(cfg.effort_ladder),
+            "output_mode": cfg.output_mode,
+        }
+        for name, cfg in config.roles.items()
+    }
+    return {
+        "backends": backends,
+        "models": models,
+        "roles": roles,
+        "settings": {
+            key: _jsonable(value) for key, value in (await all_settings(session)).items()
+        },
+    }
+
+
+async def list_config_versions(session: AsyncSession, limit: int = 50) -> list[LlmConfigVersion]:
+    """Historique de configuration — consultation seule, **pas de restore** (D-M19)."""
+    return list(
+        await session.scalars(
+            select(LlmConfigVersion).order_by(LlmConfigVersion.version.desc()).limit(limit)
+        )
+    )
+
+
+# ---------------------------------------------------------------------------
+# Contrats structurels (§6.4)
+# ---------------------------------------------------------------------------
+
+
+def _seal_key(api_key: str | None) -> tuple[str | None, str | None, str | None]:
+    if api_key is None:
+        return None, None, None
+    if not isinstance(api_key, str) or not api_key:
+        raise ConfigError("clé API : chaîne non vide attendue")
+    state = _sec.master_key_state()
+    if state != _sec.MASTER_KEY_OK:
+        raise ConfigError(
+            _sec.master_key_problem(state, refused="impossible d'enregistrer une clé API")
+        )
+    token, cipher = _sec.encrypt(api_key)
+    return token, _sec.hint(api_key), cipher
+
+
+def _seal_headers(extra_headers: dict[str, str] | None) -> dict[str, Any] | None:
+    """En-têtes additionnels scellés au repos (D-M3/D-M11).
+
+    Les valeurs (`Authorization`, `X-API-Key`, …) sont des credentials comme la
+    clé API : chiffrées au repos, jamais en clair en base, en snapshot ni en
+    export. Même régime que `_seal_key` : pas de clé maîtresse ⇒ refus.
+    """
+    if not extra_headers:
+        return None
+    state = _sec.master_key_state()
+    if state != _sec.MASTER_KEY_OK:
+        raise ConfigError(
+            _sec.master_key_problem(state, refused="impossible d'enregistrer des en-têtes")
+        )
+    return _sec.seal_headers(extra_headers)
+
+
+def _check_backend_fields(
+    name: str,
+    provider: str,
+    base_url: str,
+    protocol: str,
+    extra_headers: dict[str, str] | None,
+    timeout_s: float,
+    max_concurrency: int,
+) -> None:
+    _check_name(name)
+    _check_non_empty("provider", provider, max_len=64)
+    _check_non_empty("base_url", base_url, max_len=512)
+    if protocol not in PROTOCOLS:
+        raise ConfigError(f"protocole inconnu : {protocol} (attendu : {', '.join(PROTOCOLS)})")
+    _check_headers(extra_headers)
+    _check_timeout(timeout_s)
+    _check_concurrency(max_concurrency)
+
+
+def _check_name(name: str) -> None:
+    _check_non_empty("name", name, max_len=120)
+
+
+def _check_non_empty(field: str, value: Any, max_len: int = 64) -> None:
+    if not isinstance(value, str) or not value.strip():
+        raise ConfigError(f"{field} : chaîne non vide attendue")
+    if len(value) > max_len:
+        raise ConfigError(f"{field} : chaîne de {max_len} caractères maximum")
+
+
+def _check_headers(extra_headers: dict[str, str] | None) -> None:
+    if extra_headers is None:
+        return
+    if not isinstance(extra_headers, dict):
+        raise ConfigError("extra_headers : table clé/valeur attendue")
+    for key, value in extra_headers.items():
+        if not isinstance(key, str) or not key.strip() or not isinstance(value, str):
+            raise ConfigError("extra_headers : paires chaîne/chaîne non vides attendues")
+
+
+def _check_timeout(timeout_s: float) -> None:
+    if isinstance(timeout_s, bool) or not isinstance(timeout_s, (int, float)) or timeout_s <= 0:
+        raise ConfigError("timeout_s : nombre > 0 attendu")
+
+
+def _check_concurrency(max_concurrency: int) -> None:
+    if (
+        isinstance(max_concurrency, bool)
+        or not isinstance(max_concurrency, int)
+        or max_concurrency < 0
+    ):
+        raise ConfigError("max_concurrency : entier >= 0 attendu (0 = illimité)")
+
+
+# ---------------------------------------------------------------------------
+# Export (§6.4) et rotation des secrets (§4.4)
+# ---------------------------------------------------------------------------
+
+
+async def export_config(session: AsyncSession) -> dict[str, Any]:
+    """Export JSON de la configuration — **jamais** de secret (D-M11, §6.4)."""
+    from factory.db.orm import utcnow
+
+    return {
+        "format": "translation-factory.llm-config/1",
+        "exported_at": utcnow().isoformat(),
+        "config_version": await current_config_version(session),
+        "config": await config_snapshot(session),
+    }
+
+
+async def rotate_stored_secrets(session: AsyncSession, user_id: int | None = None) -> dict[str, Any]:
+    """Rechiffre les clés stockées avec la clé maîtresse courante (§4.4).
+
+    Une ligne chiffrée avec une **autre** clé maîtresse est illisible (la clé
+    perdue ne se reconstruit pas) : signalée `needs_reentry` pour ressaisie.
+    La rotation **ne change pas** la `config_version` (D-M4) : aucune traduction
+    invalidée.
+    """
+    rotated: list[str] = []
+    needs_reentry: list[str] = []
+    for backend in await list_backends(session):
+        if backend.api_key_enc is None and not backend.extra_headers:
+            continue
+        if backend.api_key_enc is not None and _sec.needs_rotation(backend.key_cipher_id):
+            needs_reentry.append(backend.name)
+            continue
+        try:
+            if backend.api_key_enc is not None:
+                plain = _sec.decrypt(backend.api_key_enc, key_cipher_id=backend.key_cipher_id)
+                token, cipher = _sec.encrypt(plain)
+                backend.api_key_enc = token
+                backend.key_cipher_id = cipher
+            if backend.extra_headers:
+                # En-têtes re-scellés avec la clé courante (D-M3) ; une valeur
+                # illisible (clé perdue) signale la ressaisie, comme la clé API.
+                backend.extra_headers = _sec.seal_headers(_sec.open_headers(backend.extra_headers))
+        except _sec.SecretError:
+            needs_reentry.append(backend.name)
+            continue
+        rotated.append(backend.name)
+    await session.flush()
+    del user_id
+    return {"rotated": rotated, "needs_reentry": needs_reentry}
+
+
+# ---------------------------------------------------------------------------
+# Rayon d'invalidation d'un changement de rôle (§7.4, D-M24)
+# ---------------------------------------------------------------------------
+
+
+async def role_impact(
+    session: AsyncSession,
+    role: str,
+    *,
+    backend_id: str | None = None,
+    model: str | None = None,
+    max_token: int | None = None,
+    clear_max_token: bool = False,
+    effort_ladder: list[str] | None = None,
+    output_mode: str | None = None,
+) -> dict[str, Any]:
+    """Rayon d'invalidation du changement projeté pour un rôle.
+
+    `spec` identique → « aucun effet » ; différent → volume de segments /
+    chapitres dont la traduction publiée a été produite avec l'ancien `spec`
+    (invariant 6 : ils seraient re-traités, comme dans un build). Pour
+    `translator`, l'impact est **global** → confirmation explicite côté UI.
+
+    Absence de paramètre = conserver la valeur courante ; `clear_max_token`
+    projette explicitement le **retrait** du plafond (comme `save_role` avec
+    `max_token=None`) — le retrait change le `spec` et invalide.
+    """
+    if role not in KNOWN_ROLES:
+        raise NotFoundError(f"rôle inconnu : {role}")
+    if clear_max_token and max_token is not None:
+        raise ConfigError("clear_max_token et max_token sont exclusifs")
+    # Référence = la config qui a produit les traductions publiées : la même
+    # résolution que `get_config_drift` (§7.4) — surcharge dev comprise.
+    current = (await effective_models(session)).roles.get(role)
+    current_spec = current.spec if current is not None else None
+    # Valeurs « conservées » de la projection : l'affectation **stockée** (ce
+    # que la modification change), défauts de `save_role` à défaut de ligne.
+    stored = (await load_roles(session)).get(role)
+    target_backend = (
+        backend_id
+        if backend_id is not None
+        else (stored.backend_id if stored is not None else (current.backend_id if current else None))
+    )
+    target_model = (
+        model
+        if model is not None
+        else (stored.model if stored is not None else (current.model if current else None))
+    )
+    if target_model is None:
+        raise ConfigError(f"rôle `{role}` : aucun modèle projeté")
+    if clear_max_token:
+        projected_max_token: int | None = None
+    elif max_token is not None:
+        projected_max_token = max_token
+    else:
+        projected_max_token = stored.max_token if stored is not None else None
+    projected_ladder = (
+        list(effort_ladder)
+        if effort_ladder is not None
+        else (list(stored.effort_ladder) if stored is not None and stored.effort_ladder else None)
+    )
+    projected_output_mode = (
+        output_mode
+        if output_mode is not None
+        else (stored.output_mode if stored is not None else DEFAULT_OUTPUT_MODE)
+    )
+    model_row = (
+        await get_model(session, target_backend, target_model) if target_backend is not None else None
+    )
+    # Projection = **exactement** ce que `load_models_config` produira après
+    # `save_role` : même constructeur `_role_config` (thinking du modèle,
+    # échelle filtrée D-M20). Toute règle parallèle afficherait un `new_spec`
+    # qui n'existera jamais.
+    saved_row = LlmRole(
+        role=role,
+        backend_id=target_backend,
+        model=target_model,
+        max_token=projected_max_token,
+        effort_ladder=projected_ladder,
+        output_mode=projected_output_mode,
+    )
+    projected = _role_config(saved_row, model_row)
+    result: dict[str, Any] = {
+        "role": role,
+        "current_spec": current_spec,
+        "new_spec": projected.spec,
+        "changed": projected.spec != current_spec,
+        "segments": 0,
+        "chapters": 0,
+        "global_impact": role == "translator",
+    }
+    if not result["changed"]:
+        result["message"] = "aucun effet : le spec du rôle est inchangé"
+        return result
+    if result["global_impact"]:
+        # Jamais de compte exact ici : pour `translator`, le `spec` vise
+        # l'intégralité du corpus publié (la plus grosse table) — le
+        # balayage demanderait un parcours complet pour un nombre déjà
+        # annoncé global (§7.4). La confirmation explicite porte l'impact.
+        result["message"] = (
+            "ce changement re-traite le rôle, comme dans un build "
+            "(impact global sur les traductions publiées)"
+        )
+        return result
+    if current_spec is not None:
+        from factory.db.orm import Segment, Translation
+        from factory.db.persist import FINAL_STATUSES as _STATUSES
+
+        row = (
+            await session.execute(
+                select(
+                    func.count(func.distinct(Translation.segment_id)),
+                    func.count(func.distinct(Segment.chapter_id)),
+                )
+                .join(Segment, Translation.segment_id == Segment.id)
+                .where(Translation.model == current_spec, Translation.status.in_(_STATUSES))
+            )
+        ).one()
+        result["segments"] = int(row[0])
+        result["chapters"] = int(row[1])
+    result["message"] = (
+        "ce changement re-traite le rôle, comme dans un build "
+        f"({result['segments']} segments sur {result['chapters']} chapitres)"
+    )
+    return result

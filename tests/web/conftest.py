@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Awaitable, Callable
+from typing import Any
 
 import httpx
+import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -13,6 +15,22 @@ from factory.web.app import create_app
 from factory.web.security import CSRF_COOKIE, hash_password
 
 SEED = ("admin", "admin")
+
+
+@pytest.fixture(autouse=True)
+def _stub_models_dev(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Le registre `models.dev` est hors périmètre des tests : stub vide.
+
+    L'enrichissement est best-effort (D-M6) — les tests web ne doivent jamais
+    dépendre du réseau ; un test qui veut des métadonnées publiées re-stubbe
+    `fetch_models_dev` avec sa propre fixture.
+    """
+
+    async def empty(*, timeout_s: float = 15.0) -> dict[str, Any]:
+        del timeout_s
+        return {}
+
+    monkeypatch.setattr("factory.llm.catalog.fetch_models_dev", empty)
 
 
 @pytest_asyncio.fixture
@@ -74,4 +92,28 @@ async def make_user(app, username: str, password: str, role: str) -> None:
                 is_active=True,
             )
         )
+        await session.commit()
+
+
+async def seed_llm_config(session_factory) -> None:
+    """Ensemence la config LLM en base : un backend + les 9 rôles assignés.
+
+    Depuis D-M29 la base est la **seule** source de configuration de modèles
+    (plus de fichier de repli) : les tests web dont les routes résolvent un
+    rôle (ex. `translator`) doivent l'affecter.
+    """
+    from factory.llm import config_store as cs
+
+    async with session_factory() as session:
+        backend = await cs.create_backend(
+            session,
+            name="test-backend",
+            provider="openai",
+            base_url="https://test.invalid/v1",
+            bump=False,
+        )
+        for role in cs.KNOWN_ROLES:
+            await cs.save_role(
+                session, role, backend_id=backend.id, model=f"m/{role}", bump=False
+            )
         await session.commit()
