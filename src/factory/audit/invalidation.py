@@ -20,6 +20,8 @@ from factory.context.assembler import (
     assemble_context,
     effective_translator,
 )
+from factory.context.continuity import last_translated as load_last_translated
+from factory.context.continuity import previous_summary
 from factory.db import persist
 from factory.db.orm import Chapter, Segment, Translation
 from factory.llm.roles import RoleConfig
@@ -28,59 +30,6 @@ from factory.models.ir import Work
 
 FINAL_STATUSES = ("accepted", "flagged")
 LAST_LINES_LIMIT = 3
-
-
-async def _prev_summary(
-    bible: Bible, work_id: str, chapter_index: int
-) -> tuple[str | None, int | None, str | None]:
-    if chapter_index <= 1:
-        return None, None, None
-    prev_id = f"{work_id}.c{chapter_index - 1:04d}"
-    for s in bible.summaries:
-        if s.scope == "chapter" and s.ref_id == prev_id:
-            return s.ref_id, s.version, s.text
-    return None, None, None
-
-
-async def _last_translated(
-    session: AsyncSession, work_id: str, chapter_index: int, limit: int
-) -> list[tuple[str, str]]:
-    if chapter_index <= 1:
-        return []
-    chapter_id = f"{work_id}.c{chapter_index - 1:04d}"
-    segments = (
-        (
-            await session.execute(
-                select(Segment)
-                .where(Segment.chapter_id == chapter_id)
-                .order_by(Segment.index.desc())
-                .limit(limit)
-            )
-        )
-        .scalars()
-        .all()
-    )
-    result: list[tuple[str, str]] = []
-    for seg in reversed(segments):
-        trans = (
-            (
-                await session.execute(
-                    select(Translation)
-                    .where(
-                        Translation.segment_id == seg.id,
-                        Translation.status.in_(FINAL_STATUSES),
-                    )
-                    .order_by(Translation.attempt.desc())
-                )
-            )
-            .scalars()
-            .first()
-        )
-        if trans is not None:
-            result.append((seg.id, trans.texte))
-        else:
-            result.append((seg.id, seg.source_text))
-    return result
 
 
 async def _recompute_hash(
@@ -104,8 +53,8 @@ async def _recompute_hash(
     window = Window(work_id=work.id, chapter_index=chapter_index, segments=tuple(chapter.segments))
     arc = next((a for a in work.arcs if a.chapter_start <= chapter_index <= a.chapter_end), None)
     arc_sum = arc_summary_for(bible, work.id, arc)
-    prev_ref, prev_version, prev_text = await _prev_summary(bible, work.id, chapter_index)
-    last_translated = await _last_translated(session, work.id, chapter_index, LAST_LINES_LIMIT)
+    prev_ref, prev_version, prev_text = await previous_summary(session, bible, work, chapter_index)
+    last_translated = await load_last_translated(session, work, chapter_index, LAST_LINES_LIMIT)
     continuity = Continuity(
         prev_summary_ref=prev_ref,
         prev_summary_version=prev_version,

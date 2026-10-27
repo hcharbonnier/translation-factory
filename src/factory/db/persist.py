@@ -180,15 +180,18 @@ def _bible_version(
     latest_decision: dict[str, TermDecisionRow],
     style_version: int | None,
     fact_versions: Iterable[int],
+    alias_versions: Iterable[int] = (),
 ) -> int:
-    """Version de bible : max des versions de décisions, du guide de style et des
-    faits (même notion que `prepass.pipeline._bible_version` — un enrichissement
-    de fait doit faire bouger la version, sinon aucune invalidation).
+    """Version de bible : décisions, style, faits **et alias** courants.
+
+    Les alias sont rendus dans le prompt : les ignorer laisserait une traduction
+    périmée après leur édition (invariant 6).
     """
     version = max((d.version for d in latest_decision.values()), default=0)
     if style_version is not None:
         version = max(version, style_version)
-    return max(version, max(fact_versions, default=0))
+    version = max(version, max(fact_versions, default=0))
+    return max(version, max(alias_versions, default=0))
 
 
 async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
@@ -370,6 +373,7 @@ async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
         latest_decision,
         style_row.version if style_row is not None else None,
         (f.version for f in current_facts),
+        (a.version for a in latest_alias.values()),
     )
 
     return Bible(
@@ -538,7 +542,10 @@ async def load_bible_terms(session: AsyncSession, work_id: str) -> Bible | None:
         )
     ).scalar_one_or_none()
     bible_version = _bible_version(
-        latest_decision, style_version, [fact_version] if fact_version is not None else []
+        latest_decision,
+        style_version,
+        [fact_version] if fact_version is not None else [],
+        (a.version for a in latest_alias.values()),
     )
 
     return Bible(

@@ -99,8 +99,8 @@ def test_slice_context_restricts_source_block() -> None:
     sliced = slice_context(ctx, [ctx.window.segments[1].id, ctx.window.segments[3].id])
     assert len(sliced.window.segments) == 2
     assert "[w1.c0002.p00000]" not in sliced.blocks[4]
-    assert "[w1.c0002.p00001]" in sliced.blocks[4]
-    assert "[w1.c0002.p00003]" in sliced.blocks[4]
+    assert "[w1.c0002.p00001|narration]" in sliced.blocks[4]
+    assert "[w1.c0002.p00003|narration]" in sliced.blocks[4]
     assert sliced.blocks[0] == ctx.blocks[0], "le préfixe stable est conservé"
     assert sliced.blocks[2] == ctx.blocks[2], "les entités présentes sont conservées"
     assert sliced.context_hash == ctx.context_hash, "le hash couvre la fenêtre complète"

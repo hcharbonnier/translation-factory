@@ -29,6 +29,8 @@ from factory.context.assembler import (
     effective_translator,
     is_hard_window,
 )
+from factory.context.continuity import last_translated as load_last_translated
+from factory.context.continuity import previous_summary
 from factory.db import persist
 from factory.db.orm import Chapter as ChapterRow
 from factory.db.orm import QaResult, Segment, SegmentTerm, Translation
@@ -158,6 +160,7 @@ class _SecondChanceCandidate:
     chapter_index: int
     context: AssembledContext
     window: Window
+    scene: SceneAnalysis
     sc_targets: list[str]
     issues: list[QaIssue]
     checks: list[DeterministicCheck]
@@ -169,6 +172,7 @@ class _SecondChanceCandidate:
     judge_passes: int
     repair_round: int
     sc_model: str
+    sc_reasoning_effort: str | None
 
 
 @dataclass
@@ -243,66 +247,6 @@ def _arc_summary(bible: Bible, work: Work, chapter_index: int) -> ArcSummary:
     """
     arc = _arc_for(work, chapter_index)
     return arc_summary_for(bible, work.id, arc)
-
-
-async def _prev_summary(
-    bible: Bible, work_id: str, chapter_index: int
-) -> tuple[str | None, int | None, str | None]:
-    """Résumé du chapitre précédent (ref_id, version, texte)."""
-    if chapter_index <= 1:
-        return None, None, None
-    prev_id = f"{work_id}.c{chapter_index - 1:04d}"
-    for s in bible.summaries:
-        if s.scope == "chapter" and s.ref_id == prev_id:
-            return s.ref_id, s.version, s.text
-    return None, None, None
-
-
-async def _last_translated(
-    session: AsyncSession, work_id: str, chapter_index: int, limit: int
-) -> list[tuple[str, str]]:
-    """Dernières lignes traduites (verbatim) du chapitre précédent.
-
-    Si aucune traduction finale n'est disponible (arcs parallèles, invariant 8),
-    retombe sur le dernier paragraphe du source : le `context_hash` change quand
-    les vraies traductions apparaissent, déclenchant la couture (M4).
-    """
-    if chapter_index <= 1:
-        return []
-    chapter_id = f"{work_id}.c{chapter_index - 1:04d}"
-    segments = (
-        (
-            await session.execute(
-                select(Segment)
-                .where(Segment.chapter_id == chapter_id)
-                .order_by(Segment.index.desc())
-                .limit(limit)
-            )
-        )
-        .scalars()
-        .all()
-    )
-    result: list[tuple[str, str]] = []
-    for seg in reversed(segments):
-        trans = (
-            (
-                await session.execute(
-                    select(Translation)
-                    .where(
-                        Translation.segment_id == seg.id,
-                        Translation.status.in_(FINAL_STATUSES),
-                    )
-                    .order_by(Translation.attempt.desc())
-                )
-            )
-            .scalars()
-            .first()
-        )
-        if trans is not None:
-            result.append((seg.id, trans.texte))
-        else:
-            result.append((seg.id, seg.source_text))
-    return result
 
 
 async def _is_finalized(session: AsyncSession, context_hash: str, segment_count: int) -> bool:
@@ -384,8 +328,8 @@ async def _build_window_context(
     """
     arc = _arc_for(work, window.chapter_index)
     arc_sum = _arc_summary(bible, work, window.chapter_index)
-    prev_ref, prev_version, prev_text = await _prev_summary(bible, work.id, window.chapter_index)
-    last_translated = await _last_translated(session, work.id, window.chapter_index, 3)
+    prev_ref, prev_version, prev_text = await previous_summary(session, bible, work, window.chapter_index)
+    last_translated = await load_last_translated(session, work, window.chapter_index, 3)
     continuity = Continuity(
         prev_summary_ref=prev_ref,
         prev_summary_version=prev_version,
@@ -767,6 +711,7 @@ async def _translate_chapter(
         checks = deterministic.run_deterministic_checks(
             window, translations, bible, alias_index,
             source_language=work.source_language, target_language=work.target_language,
+            scene=scene,
         )
         judge_outcome = await judge_mod.judge_window(
             gateway, session, context, translations,
@@ -918,17 +863,25 @@ async def _translate_chapter(
                 chapter_index=chapter.index,
                 context=context,
                 window=window,
+                scene=scene,
                 sc_targets=sc_targets,
                 issues=list(judge_result.issues) if judge_result else [],
                 checks=list(checks),
                 translations=dict(translations),
                 initial_rows=dict(initial_rows),
                 published_row_ids=dict(published_row_ids),
-                baseline_decision=decision,
+                # La référence est le statut **publié** : après épuisement des
+                # réparations, une décision REPAIR est publiée comme FLAGGED.
+                baseline_decision=(
+                    decision
+                    if decision == RoutingDecision.ACCEPTED
+                    else RoutingDecision.FLAGGED
+                ),
                 baseline_score=routing.score(judge_result),
                 judge_passes=judge_passes,
                 repair_round=repair_round,
                 sc_model=second_chance_cfg.spec,
+                sc_reasoning_effort=second_chance_cfg.reasoning_effort,
             )
         )
     return result
@@ -1070,6 +1023,7 @@ async def _recover_sc_candidate(
             chapter_index=window.chapter_index,
             context=context,
             window=window,
+            scene=SceneAnalysis(),
             sc_targets=sc_targets,
             issues=list(judge.issues),
             checks=checks,
@@ -1084,11 +1038,12 @@ async def _recover_sc_candidate(
                 for seg in window.segment_ids
             },
             published_row_ids={seg: current[seg].id for seg in window.segment_ids},
-            baseline_decision=routing.route(checks, judge),
+            baseline_decision=RoutingDecision.FLAGGED,
             baseline_score=routing.score(judge),
             judge_passes=judge_passes,
             repair_round=0,
             sc_model=second_chance_cfg.spec,
+            sc_reasoning_effort=second_chance_cfg.reasoning_effort,
         )
     )
     return True
@@ -1175,6 +1130,7 @@ async def _run_second_chance_phase(
                     eligible, candidate.translations, issues_f, checks_f,
                     repair_prompt=repair_prompt, prompt_version=prompt_version,
                     translator_model=candidate.sc_model, attempt=sc_attempt,
+                    reasoning_effort=candidate.sc_reasoning_effort,
                     target_language=work.target_language,
                     bible_version=bible.version,
                     role=SECOND_CHANCE_ROLE,
@@ -1203,6 +1159,7 @@ async def _run_second_chance_phase(
                 sc_checks = deterministic.run_deterministic_checks(
                     candidate.window, sc_translations, bible, alias_index,
                     source_language=work.source_language, target_language=work.target_language,
+                    scene=candidate.scene,
                 )
                 sc_outcome = await judge_mod.judge_window(
                     gateway, sc_session, candidate.context, sc_translations,
@@ -1217,7 +1174,11 @@ async def _run_second_chance_phase(
                 sc_decision = routing.route(sc_checks, sc_judge)
                 sc_score = routing.score(sc_judge)
                 sc_selected = routing.is_better(
-                    sc_decision, sc_score, candidate.baseline_decision, candidate.baseline_score
+                    sc_decision,
+                    sc_score,
+                    candidate.baseline_decision,
+                    candidate.baseline_score,
+                    min_gain=settings.second_chance_min_gain,
                 )
                 # Tentative exécutée, quelle que soit la sélection.
                 candidate.chapter_result.second_chance_attempts += 1
@@ -1639,8 +1600,8 @@ async def retranslate_segments(
             window = Window(work_id=work.id, chapter_index=chapter.index, segments=tuple(chapter.segments))
             arc = _arc_for(work, chapter.index)
             arc_sum = _arc_summary(bible, work, chapter.index)
-            prev_ref, prev_version, prev_text = await _prev_summary(bible, work.id, chapter.index)
-            last_translated = await _last_translated(session, work.id, chapter.index, 3)
+            prev_ref, prev_version, prev_text = await previous_summary(session, bible, work, chapter.index)
+            last_translated = await load_last_translated(session, work, chapter.index, 3)
             continuity = Continuity(
                 prev_summary_ref=prev_ref,
                 prev_summary_version=prev_version,

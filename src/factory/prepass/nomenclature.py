@@ -5,9 +5,10 @@ Stratégie par langue source (profil ``nomenclature``) :
 - ``hepburn`` (ja) : romanisation Hepburn via pykakasi (import paresseux) ; les
   lectures des noms propres sont arbitraires en japonais — la revue LLM (judge →
   council), informée par son prompt, est la passe de confirmation ;
-- ``identity`` (autres) : la forme canonique est conservée telle quelle — la revue
-  LLM (judge/council) reste la passe de correction.
-Chaque décision est justifiée (stratégie + justification) — critère de sortie M1.
+- ``identity`` (autres) : aucune règle mécanique ne décide — l'entité reste
+  explicitement non décidée jusqu'à une décision éditoriale (jamais une
+  conservation silencieuse transformée en terminologie obligatoire).
+Chaque décision effectivement persistée est justifiée (stratégie + justification).
 """
 
 from __future__ import annotations
@@ -79,11 +80,56 @@ TITLE_SEMANTIC: dict[str, str] = {
 
 
 @dataclass(frozen=True)
-class NomenclatureDecision:
+class NomenclatureProposal:
+    """Proposition mécanique, éventuellement non décidée (D-N1)."""
+
     entity: ResolvedEntity
+    target_form: str | None
+    strategie: str | None = None
+    justification: str | None = None
+    mechanical_form: str | None = None
+
+
+@dataclass(frozen=True)
+class NomenclatureDecision(NomenclatureProposal):
+    """Décision mécanique complète, seule éligible à persistance et revue."""
+
     target_form: str
     strategie: str
     justification: str
+
+    def __post_init__(self) -> None:
+        if self.mechanical_form is None:
+            object.__setattr__(self, "mechanical_form", self.target_form)
+
+
+# Conservé uniquement pour reconnaître les anciennes bibles lors de la migration.
+IDENTITY_STRATEGY = "identité"
+
+
+def decided_decisions(
+    proposals: list[NomenclatureProposal],
+) -> list[NomenclatureDecision]:
+    """Filtre les propositions réellement tranchées, sans non-décision forcée."""
+    decisions: list[NomenclatureDecision] = []
+    for proposal in proposals:
+        if isinstance(proposal, NomenclatureDecision):
+            decisions.append(proposal)
+        elif (
+            proposal.target_form is not None
+            and proposal.strategie is not None
+            and proposal.justification is not None
+        ):
+            decisions.append(
+                NomenclatureDecision(
+                    entity=proposal.entity,
+                    target_form=proposal.target_form,
+                    strategie=proposal.strategie,
+                    justification=proposal.justification,
+                    mechanical_form=proposal.mechanical_form,
+                )
+            )
+    return decisions
 
 
 def _pinyin_spaced(zh: str) -> str:
@@ -158,16 +204,15 @@ def _decide_hepburn(entity: ResolvedEntity) -> NomenclatureDecision:
     return NomenclatureDecision(entity, _hepburn_nospace(ja), "hepburn", justification)
 
 
-def decide(entity: ResolvedEntity, source_language: str = "zh-s") -> NomenclatureDecision:
+def decide(entity: ResolvedEntity, source_language: str = "zh-s") -> NomenclatureProposal:
     profile = get_profile(source_language)
     if profile.nomenclature == "hepburn":
         return _decide_hepburn(entity)
     if profile.nomenclature != "pinyin":
-        return NomenclatureDecision(
-            entity,
-            entity.canonical_form,
-            "identité",
-            "Romanisation non nécessaire : la forme source est conservée telle quelle.",
+        return NomenclatureProposal(
+            entity=entity,
+            target_form=None,
+            mechanical_form=None,
         )
     zh = entity.canonical_form
     match entity.type:
@@ -203,16 +248,16 @@ def decide(entity: ResolvedEntity, source_language: str = "zh-s") -> Nomenclatur
 
 def build_decisions(
     entities: list[ResolvedEntity], source_language: str = "zh-s"
-) -> list[NomenclatureDecision]:
-    """Décisions dans l'ordre décroissant de fréquence (entités déjà triées)."""
+) -> list[NomenclatureProposal]:
+    """Propositions dans l'ordre décroissant de fréquence (entités déjà triées)."""
     return [decide(e, source_language) for e in entities]
 
 
 async def persist_decisions(
-    session: AsyncSession, work: Work, decisions: list[NomenclatureDecision]
+    session: AsyncSession, work: Work, decisions: list[NomenclatureProposal]
 ) -> None:
-    """Persiste les décisions de version 1 (append-only : idempotent, pas de doublon)."""
-    for d in decisions:
+    """Persiste uniquement les décisions tranchées (append-only, idempotent)."""
+    for d in decided_decisions(decisions):
         eid = entity_id(work.id, d.entity.canonical_form)
         existing = (
             (

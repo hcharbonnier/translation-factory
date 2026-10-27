@@ -71,16 +71,21 @@ def is_better(
     candidate_score: float,
     baseline: RoutingDecision,
     baseline_score: float,
+    *,
+    min_gain: float = 0.0,
 ) -> bool:
     """Un candidat est-il meilleur que le candidat de référence (seconde chance) ?
 
     Règle de sélection : on garde le **meilleur** candidat, jamais contre le
-    verdict du juge. Ordre : `accepted` > `flagged` > `repair` ; à décision
-    égale, `score()` le plus haut. À stricte égalité, `False` : le candidat de
+    verdict du juge. Ordre : `accepted` > `flagged` > `repair`. À décision égale,
+    le score doit dépasser la référence d'au moins `min_gain` (à gain nul, toute
+    amélioration stricte suffit). À stricte égalité, `False` : le candidat de
     référence (le premier traduit) est conservé — la seconde chance n'est
     retenue que si elle **améliore** quelque chose (statu quo sinon).
     """
     rank = _DECISION_RANK[decision] - _DECISION_RANK[baseline]
     if rank != 0:
         return rank > 0
+    if min_gain > 0:
+        return candidate_score >= baseline_score + min_gain
     return candidate_score > baseline_score

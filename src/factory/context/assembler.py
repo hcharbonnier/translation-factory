@@ -26,13 +26,14 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from factory.context.alias_index import AliasIndex
 from factory.llm.roles import RoleConfig, escalate_effort
 from factory.models.bible import (
     AddressRule,
+    Alias,
     Bible,
     CharacterFact,
     Entity,
@@ -59,7 +60,9 @@ LAST_LINES_LIMIT = 3
 #:   scène identique au préfixe de traduction) ;
 #: - `2` = guide de style structuré (sections, `register_by_scene` en lignes —
 #:   F9/R13) et préfixe-scène sans guide de style (F10/R12).
-CONTEXT_RENDER_VERSION = 2
+# : 3 = A-1/A-2 + D-1/F-3/A-7 (hash alias/noyau/résumés, anti-spoiler,
+#   type de segment et typos de rendu ; montée groupée documentée par les plans).
+CONTEXT_RENDER_VERSION = 3
 
 #: Budget du résumé de l'œuvre dans le préfixe stable (caractères).
 #:
@@ -207,18 +210,30 @@ def _entity_by_id(bible: Bible) -> dict[str, Entity]:
     return {e.id: e for e in bible.entities}
 
 
-def _decision_by_entity(bible: Bible) -> dict[str, TermDecision]:
-    return {d.entity_id: d for d in bible.decisions}
+def _decision_by_entity(bible: Bible, chapter_index: int | None = None) -> dict[str, TermDecision]:
+    """Dernière décision valide à la date demandée, par entité."""
+    out: dict[str, TermDecision] = {}
+    for decision in bible.decisions:
+        if chapter_index is not None:
+            if decision.valid_from_chapter is not None and decision.valid_from_chapter > chapter_index:
+                continue
+            if decision.valid_to_chapter is not None and decision.valid_to_chapter < chapter_index:
+                continue
+        current = out.get(decision.entity_id)
+        if current is None or decision.version > current.version:
+            out[decision.entity_id] = decision
+    return out
 
 
-def _aliases_by_entity(bible: Bible) -> dict[str, list[str]]:
-    """Alias d'une entité, dans l'ordre d'apparition de la table d'alias.
-
-    La forme canonique est en première position (c'est la forme de référence),
-    les autres alias suivent.
-    """
+def _aliases_by_entity(bible: Bible, chapter_index: int | None = None) -> dict[str, list[str]]:
+    """Alias visibles à date, forme canonique en première position."""
     by_entity: dict[str, list[str]] = {}
     for alias in bible.aliases:
+        if chapter_index is not None:
+            if alias.from_chapter is not None and alias.from_chapter > chapter_index:
+                continue
+            if alias.to_chapter is not None and alias.to_chapter < chapter_index:
+                continue
         forms = by_entity.setdefault(alias.entity_id, [])
         if alias.alias_form not in forms:
             forms.append(alias.alias_form)
@@ -231,13 +246,43 @@ def _aliases_by_entity(bible: Bible) -> dict[str, list[str]]:
     return by_entity
 
 
-def _core_decisions(bible: Bible, limit: int = CORE_DECISION_LIMIT) -> list[TermDecision]:
-    """Noyau de bible : les décisions des entités les plus fréquentes (stable sur l'œuvre)."""
+def _alias_visible(alias: Alias, chapter_index: int) -> bool:
+    return not (
+        (alias.from_chapter is not None and alias.from_chapter > chapter_index)
+        or (alias.to_chapter is not None and alias.to_chapter < chapter_index)
+    )
+
+
+def _present_entities_at_date(alias_index: AliasIndex, window: Window, bible: Bible) -> list[str]:
+    """Filtre post-détection : ni alias futur ni entité non révélée n'entre au contexte."""
+    entities = {entity.id: entity for entity in bible.entities}
+    aliases = {(alias.entity_id, alias.alias_form): alias for alias in bible.aliases}
+    present: set[str] = set()
+    for match in alias_index.detect(window.text):
+        entity = entities.get(match.entity_id)
+        alias = aliases.get((match.entity_id, match.form))
+        if entity is None or alias is None or not _alias_visible(alias, window.chapter_index):
+            continue
+        if entity.first_chapter is not None and entity.first_chapter > window.chapter_index:
+            continue
+        if entity.revealed_at_chapter is not None and entity.revealed_at_chapter > window.chapter_index:
+            continue
+        present.add(match.entity_id)
+    return sorted(present)
+
+
+def _core_decisions(
+    bible: Bible, limit: int = CORE_DECISION_LIMIT, chapter_index: int | None = None
+) -> list[TermDecision]:
+    """Décisions du noyau, ordonnées par fréquence et filtrées à date."""
     freq: dict[str, int] = {}
-    for a in bible.aliases:
-        freq[a.entity_id] = max(freq.get(a.entity_id, 0), a.frequency)
-    decisions = sorted(bible.decisions, key=lambda d: (-freq.get(d.entity_id, 0), d.entity_id))
-    return decisions[:limit]
+    for alias in bible.aliases:
+        freq[alias.entity_id] = max(freq.get(alias.entity_id, 0), alias.frequency)
+    decisions = sorted(
+        _decision_by_entity(bible, chapter_index).values(),
+        key=lambda decision: (-freq.get(decision.entity_id, 0), decision.entity_id),
+    )
+    return decisions[: max(0, limit)]
 
 
 def _facts_a_date(bible: Bible, entity_id: str, chapter_index: int) -> list[str]:
@@ -398,11 +443,13 @@ def _block_style_guide(bible: Bible) -> str:
     return "\n".join(parts)
 
 
-def _block_core_decisions(bible: Bible) -> str:
+def _block_core_decisions(
+    bible: Bible, limit: int = CORE_DECISION_LIMIT, chapter_index: int | None = None
+) -> str:
     """Bloc « noyau de la bible » : terminologie obligatoire (entités fréquentes)."""
     parts = ["== NOYAU DE LA BIBLE (terminologie obligatoire) =="]
     entities = _entity_by_id(bible)
-    decisions = _core_decisions(bible)
+    decisions = _core_decisions(bible, limit, chapter_index)
     if decisions:
         for d in decisions:
             ent = entities.get(d.entity_id)
@@ -467,7 +514,12 @@ def _block_prior_work_summary(bible: Bible) -> str:
     return "\n".join([f"== {label} ==", _clip_summary(summary.text)])
 
 
-def _block_scene_prefix(bible: Bible, work_summary: WorkSummary) -> str:
+def _block_scene_prefix(
+    bible: Bible,
+    work_summary: WorkSummary,
+    core_limit: int = CORE_DECISION_LIMIT,
+    chapter_index: int | None = None,
+) -> str:
     """Préfixe de l'analyse de scène : résumé de l'œuvre + noyau de bible.
 
     Identique au préfixe stable **moins le guide de style** (R12/F10) : le
@@ -481,17 +533,27 @@ def _block_scene_prefix(bible: Bible, work_summary: WorkSummary) -> str:
         parts.append(prior)
     if work_summary.text:
         parts.append(_block_work_summary(work_summary))
-    parts.append(_block_core_decisions(bible))
+    parts.append(_block_core_decisions(bible, core_limit, chapter_index))
     return "\n\n".join(parts)
 
 
-def _block_prefix(bible: Bible, work_summary: WorkSummary) -> str:
+def _block_prefix(
+    bible: Bible,
+    work_summary: WorkSummary,
+    core_limit: int = CORE_DECISION_LIMIT,
+    chapter_index: int | None = None,
+) -> str:
     """Préfixe stable : guide de style + résumé de l'œuvre + noyau de la bible.
 
     Sans résumé d'œuvre, la section est omise : le préfixe reste identique à
     l'ancien format (et l'empreinte du contexte inchangée, invariant 6).
     """
-    return "\n\n".join([_block_style_guide(bible), _block_scene_prefix(bible, work_summary)])
+    return "\n\n".join(
+        [
+            _block_style_guide(bible),
+            _block_scene_prefix(bible, work_summary, core_limit, chapter_index),
+        ]
+    )
 
 
 def _block_arc(arc: Arc | None, arc_summary: str | None) -> str:
@@ -501,7 +563,7 @@ def _block_arc(arc: Arc | None, arc_summary: str | None) -> str:
         parts.append(f"Nom : {name} (chapitres {arc.chapter_start}–{arc.chapter_end})")
     else:
         parts.append("(arc inconnu)")
-    parts.append(f"Résumé : {arc_summary or '(aucun résumé d arc)'}")
+    parts.append(f"Résumé : {arc_summary or '(aucun résumé d’arc)'}")
     return "\n".join(parts)
 
 
@@ -513,8 +575,8 @@ def _block_entities(
     risks: list[SegmentRisk],
 ) -> str:
     entities = _entity_by_id(bible)
-    decisions = _decision_by_entity(bible)
-    aliases_by_entity = _aliases_by_entity(bible)
+    decisions = _decision_by_entity(bible, chapter_index)
+    aliases_by_entity = _aliases_by_entity(bible, chapter_index)
     parts = ["== ENTITÉS PRÉSENTES (terminologie obligatoire) =="]
     if present:
         for eid in present:
@@ -576,7 +638,7 @@ def _block_continuity(continuity: Continuity, prior_text: str | None = None) -> 
         # n'est jamais nu (invariant 3).
         parts.append(f"Résumé de l'œuvre précédente : {prior_text}")
     else:
-        parts.append("Résumé du chapitre précédent : (début de l œuvre)")
+        parts.append("Résumé du chapitre précédent : (début de l’œuvre)")
     if continuity.last_translated:
         parts.append("Dernières lignes traduites (verbatim) :")
         for seg_id, fr in continuity.last_translated:
@@ -587,7 +649,7 @@ def _block_continuity(continuity: Continuity, prior_text: str | None = None) -> 
 def _block_window(window: Window) -> str:
     parts = ["== FENÊTRE SOURCE (à traduire) =="]
     for seg in window.segments:
-        parts.append(f"[{seg.id}] {seg.source_text}")
+        parts.append(f"[{seg.id}|{seg.type.value}] {seg.source_text}")
     return "\n".join(parts)
 
 
@@ -639,6 +701,8 @@ def _context_hashes(
     window: Window,
     present: list[str],
     decisions: dict[str, TermDecision],
+    aliases: list[Alias],
+    core_decisions: list[TermDecision],
     facts: list[CharacterFact],
     address_rules: list[AddressRule],
     relations: list[EntityRelation],
@@ -686,12 +750,32 @@ def _context_hashes(
         if f.revealed_at_chapter is not None and f.revealed_at_chapter > window.chapter_index:
             continue
         fact_versions[f.entity_id] = max(fact_versions.get(f.entity_id, 0), f.version)
+    def _alias_ref(entity_id: str) -> dict[str, object]:
+        rendered = sorted(
+            (
+                alias
+                for alias in aliases
+                if alias.entity_id == entity_id and _alias_visible(alias, window.chapter_index)
+            ),
+            key=lambda alias: (alias.alias_form, alias.version),
+        )
+        return {
+            "v": max((alias.version for alias in rendered), default=0),
+            "h": _digest(
+                [
+                    {"form": alias.alias_form, "f": alias.from_chapter, "t": alias.to_chapter}
+                    for alias in rendered
+                ]
+            ),
+        }
+
     entity_refs = sorted(
         (
             {
                 "id": eid,
                 "v": decisions[eid].version if eid in decisions else 0,
                 "fv": fact_versions.get(eid, 0),
+                "a": _alias_ref(eid),
             }
             for eid in present
         ),
@@ -730,25 +814,47 @@ def _context_hashes(
         "chapter_index": window.chapter_index,
         "window": [s.source_hash for s in window.segments],
         "entities": entity_refs,
+        "core": [
+            {"id": decision.entity_id, "v": decision.version}
+            for decision in core_decisions
+        ],
         "address": address_refs,
         "relations": relation_refs,
         "risks": risk_refs,
         "prev_summary": (
-            {"ref": continuity.prev_summary_ref, "v": continuity.prev_summary_version}
-            if continuity.prev_summary_ref is not None
+            {
+                "ref": continuity.prev_summary_ref,
+                "v": continuity.prev_summary_version,
+                "h": hashlib.sha256((continuity.prev_summary_text or "").encode("utf-8")).hexdigest(),
+            }
+            if (
+                continuity.prev_summary_ref is not None
+                or continuity.prev_summary_version is not None
+                or continuity.prev_summary_text is not None
+            )
             else None
         ),
         "last_translated": last_refs,
         "arc_summary": (
-            {"ref": arc_summary.ref, "v": arc_summary.version}
-            if arc_summary.ref is not None
+            {
+                "ref": arc_summary.ref,
+                "v": arc_summary.version,
+                "h": hashlib.sha256((arc_summary.text or "").encode("utf-8")).hexdigest(),
+            }
+            if arc_summary.ref is not None or arc_summary.text is not None
             else None
         ),
         # Résumé d'œuvre : la clé n'existe que si la section est injectée (même
         # condition que `_block_prefix`) — sans résumé, ni le prompt ni
         # l'empreinte ne changent, donc pas de stale fantôme (invariant 6).
         **(
-            {"work_summary": {"ref": work_summary.ref, "v": work_summary.version}}
+            {
+                "work_summary": {
+                    "ref": work_summary.ref,
+                    "v": work_summary.version,
+                    "h": hashlib.sha256(work_summary.text.encode("utf-8")).hexdigest(),
+                }
+            }
             if work_summary.text
             else {}
         ),
@@ -761,6 +867,7 @@ def _context_hashes(
                     "ref": prior_summary.ref,
                     "v": prior_summary.version,
                     "kind": prior_kind,
+                    "h": hashlib.sha256(prior_summary.text.encode("utf-8")).hexdigest(),
                 }
             }
             if prior_summary.text
@@ -791,7 +898,7 @@ def _context_hashes(
     return _digest(context_payload), _digest(scene_payload)
 
 
-def _digest(payload: Mapping[str, object]) -> str:
+def _digest(payload: object) -> str:
     return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
 
 
@@ -808,8 +915,9 @@ def assemble_context(
     core_limit: int = CORE_DECISION_LIMIT,
 ) -> AssembledContext:
     """Assemble les cinq blocs du contexte et calcule le `context_hash`."""
-    present = sorted(alias_index.entities_in(window.text))
-    decisions = _decision_by_entity(bible)
+    present = _present_entities_at_date(alias_index, window, bible)
+    decisions = _decision_by_entity(bible, window.chapter_index)
+    core_decisions = _core_decisions(bible, core_limit, window.chapter_index)
     address_rules = _address_rules_a_date(bible, set(present), window.chapter_index)
     relations = _relations_a_date(bible, set(present), window.chapter_index)
     risks = window_risk_notes(window, bible)
@@ -832,7 +940,7 @@ def assemble_context(
     prior_kind = bible.prior_kind.value if bible.prior_kind is not None else None
 
     blocks = [
-        _block_prefix(bible, work_sum),
+        _block_prefix(bible, work_sum, core_limit, window.chapter_index),
         _block_arc(arc, arc_sum.text),
         _block_entities(bible, present, window.chapter_index, relations, risks),
         _block_continuity(continuity, prior_sum.text),
@@ -842,6 +950,8 @@ def assemble_context(
         window=window,
         present=present,
         decisions=decisions,
+        aliases=bible.aliases,
+        core_decisions=core_decisions,
         facts=bible.facts,
         address_rules=address_rules,
         relations=relations,
@@ -868,6 +978,6 @@ def assemble_context(
         style_guide=_block_style_guide(bible),
         work_summary=_clip_summary(work_sum.text or "") if work_sum.text else "",
         prior_work_summary=prior_sum.text or "",
-        scene_prefix=_block_scene_prefix(bible, work_sum),
+        scene_prefix=_block_scene_prefix(bible, work_sum, core_limit, window.chapter_index),
         scene_hash=scene_hash,
     )

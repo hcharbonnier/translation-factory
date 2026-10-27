@@ -23,6 +23,8 @@ from __future__ import annotations
 
 import re
 
+from factory.languages import TYPOGRAPHY_REGISTRY, TypographyProfile, get_profile
+
 # Espaces et caractères typographiques.
 NBSP = "\u00a0"  # espace insécable
 NNBSP = "\u202f"  # espace insécable fine (narrow no-break)
@@ -38,8 +40,8 @@ _EXPLICIT_CLOSE = "\u201d\u300d"  # " 」
 
 _LETTER = "A-Za-zÀ-ÖØ-öø-ÿ"
 _APOS_RE = re.compile(rf"(?<=[{_LETTER}])'(?=[{_LETTER}])")
-_NBSP_BEFORE = re.compile(r" (?=:(?!/))")  # espace avant ':' (sauf '://')
-_THIN_BEFORE = re.compile(r" (?=[;!?»])")  # espace avant '; ! ? »'
+_INLINE_TAG_SPLIT_RE = re.compile(r"(</?(?:i|b)>|<br/>)")
+_SPACES = (" ", NBSP, NNBSP)
 _THOUSANDS_RE = re.compile(r"(?<!\d)(\d{1,3})(?:,\d{3}){2,}(?!\d)")
 _ORDINAL_RE = re.compile(r"\b(\d+)(st|nd|rd|th)\b", re.IGNORECASE)
 _DASH_SPAN_RE = re.compile(rf"(?<=[{_LETTER}])[–—](?=[{_LETTER}])")
@@ -116,15 +118,56 @@ def convert_quotes(text: str) -> str:
     return "".join(out)
 
 
-def fix_spacing(text: str) -> str:
-    """Espace insécable avant ``:``, fine insécable avant ``; ! ?``.
+def fix_spacing(text: str, *, profile: TypographyProfile | None = None) -> str:
+    """Normalise puis insère les espaces françaises, sans dépendre du modèle.
 
-    N'agit que sur une espace existante (aucune insertion) : URLs (``://``),
-    horodatages et nombres sont préservés.
+    Les URLs et les horodatages sont laissés intacts. Les guillemets externes
+    utilisent U+00A0, le niveau imbriqué et ``; ! ?`` U+202F. Toutes les variantes
+    ASCII/NBSP/NNBSP aboutissent ainsi à la même forme, de façon idempotente.
     """
-    text = _NBSP_BEFORE.sub(NBSP, text)
-    text = _THIN_BEFORE.sub(NNBSP, text)
-    return text
+    profile = profile or TYPOGRAPHY_REGISTRY["fr"]
+    closing = set(profile.nbsp_before) | set(profile.thin_space_before)
+    opening = {"«": NBSP, "“": NNBSP}
+    out: list[str] = []
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if ch in opening:
+            out.append(ch)
+            end = i + 1
+            while end < len(text) and text[end] in _SPACES:
+                end += 1
+            if end < len(text) and not text[end].isspace():
+                out.append(opening[ch])
+            else:
+                out.extend(text[i + 1 : end])
+            i = end
+            continue
+        if ch not in closing:
+            out.append(ch)
+            i += 1
+            continue
+
+        run: list[str] = []
+        while out and out[-1] in _SPACES:
+            run.insert(0, out.pop())
+        previous = out[-1] if out else ""
+        following = text[i + 1] if i + 1 < len(text) else ""
+        current_word = re.search(r"\S+$", "".join(out))
+        in_url = current_word is not None and "://" in current_word.group(0)
+        colon_guard = ch == ":" and (
+            following == "/"
+            or in_url
+            or (previous.isdigit() and following.isdigit())
+        )
+        glued = previous in ("!", "?", ";", ":") and ch in ("!", "?")
+        if previous and previous not in "([{«“" and not colon_guard and not glued:
+            out.append(NBSP if ch in profile.nbsp_before else NNBSP)
+        else:
+            out.extend(run)
+        out.append(ch)
+        i += 1
+    return "".join(out)
 
 
 def normalize_dashes(text: str) -> str:
@@ -158,11 +201,27 @@ def format_ordinals(text: str) -> str:
 
 
 def title_case(title: str) -> str:
-    """Casse des titres : majuscule sur chaque mot sauf les mots fonctionnels français."""
+    """Casse les mots sans toucher aux balises ni aux espaces typographiques."""
     title = title.strip()
     if not title:
         return title
-    return " ".join(_title_word(word, idx == 0) for idx, word in enumerate(title.split()))
+    out: list[str] = []
+    word_index = 0
+    for part in _INLINE_TAG_SPLIT_RE.split(title):
+        if not part:
+            continue
+        if _INLINE_TAG_SPLIT_RE.fullmatch(part):
+            out.append(part)
+            continue
+        for token in re.split(r"(\s+)", part):
+            if not token:
+                continue
+            if token.isspace():
+                out.append(token)
+                continue
+            out.append(_title_word(token, word_index == 0))
+            word_index += 1
+    return "".join(out)
 
 
 def _title_word(word: str, first: bool) -> str:
@@ -194,7 +253,9 @@ def _first_letter_lower(s: str) -> str:
     return s
 
 
-def _apply_typography_fr(text: str, *, is_title: bool = False) -> str:
+def _apply_typography_fr(
+    text: str, profile: TypographyProfile, *, is_title: bool = False
+) -> str:
     """Pipeline de typographie française (invariant 7 : déterministe, idempotent).
 
     Ordre : apostrophes → guillemets → espaces → tirets → nombres → ordinaux
@@ -202,26 +263,27 @@ def _apply_typography_fr(text: str, *, is_title: bool = False) -> str:
     """
     text = fix_apostrophes(text)
     text = convert_quotes(text)
-    text = fix_spacing(text)
+    text = fix_spacing(text, profile=profile)
     text = normalize_dashes(text)
     text = format_ellipsis(text)
     text = format_numbers(text)
     text = format_ordinals(text)
-    if is_title:
+    if is_title and profile.title_case == "title":
         text = title_case(text)
     return text
 
 
 def apply_typography(text: str, language: str = "fr", *, is_title: bool = False) -> str:
-    """Dispatch par profil de langue cible (invariant 7 : déterministe, idempotent).
+    """Applique le profil déclaré par la langue cible, locales normalisées.
 
-    - ``fr`` → pipeline français complet (:func:`_apply_typography_fr`, inchangé).
-    - tout autre code (``none`` / ``en`` / ``other`` / …) → identité (texte inchangé) ;
-      un profil éditorial dédié pourra s'y brancher plus tard, profil par profil.
-
-    L'identité est trivialement idempotente et le pipeline ``fr`` l'est aussi,
-    donc la fonction est idempotente pour tout profil.
+    ``fr`` exécute le pipeline français ; ``none`` est une identité déclarée.
+    Un profil ajouté au registre des langues sans typographie connue est une
+    erreur de configuration, pas une dégradation silencieuse.
     """
-    if language == "fr":
-        return _apply_typography_fr(text, is_title=is_title)
-    return text
+    language_profile = get_profile(language)
+    profile = TYPOGRAPHY_REGISTRY[language_profile.typography]
+    if profile.identity:
+        return text
+    if profile.code == "fr":
+        return _apply_typography_fr(text, profile, is_title=is_title)
+    raise ValueError(f"profil typographique non implémenté : {profile.code}")

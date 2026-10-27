@@ -119,6 +119,16 @@ def test_is_better_same_decision_higher_score() -> None:
     )
 
 
+def test_is_better_requires_the_configured_score_margin() -> None:
+    """Une amélioration infime ne remplace pas un candidat déjà publié."""
+    assert not routing.is_better(
+        RoutingDecision.FLAGGED, 0.64, RoutingDecision.FLAGGED, 0.6, min_gain=0.05
+    )
+    assert routing.is_better(
+        RoutingDecision.FLAGGED, 0.65, RoutingDecision.FLAGGED, 0.6, min_gain=0.05
+    )
+
+
 def test_is_better_tie_keeps_baseline() -> None:
     """À stricte égalité : statu quo — le candidat initial est conservé."""
     assert not routing.is_better(

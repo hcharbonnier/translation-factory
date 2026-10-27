@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from factory.models.bible import EntityType
-from factory.prepass.nomenclature import build_decisions, decide
+from factory.prepass.nomenclature import build_decisions, decide, decided_decisions
 from factory.prepass.reduce import ResolvedEntity
 
 
@@ -92,12 +94,13 @@ def test_all_decisions_justified() -> None:
         assert d.justification, f"justification manquante pour {zh}"
 
 
-def test_identity_nomenclature_outside_zh() -> None:
-    """Hors-chinois (profil « identity »), la forme canonique est conservée telle quelle."""
+def test_identity_nomenclature_outside_zh_is_undecided() -> None:
+    """Hors règle mécanique, l'entité reste non décidée : aucune terminologie forcée."""
     d = decide(_ent("Le Châtelain", EntityType.CHARACTER), source_language="fr")
-    assert d.target_form == "Le Châtelain"
-    assert d.strategie == "identité"
-    assert d.justification
+    assert d.target_form is None
+    assert d.mechanical_form is None
+    assert d.strategie is None
+    assert decided_decisions([d]) == []
 
 
 def test_identity_nomenclature_zh_default_unchanged() -> None:
@@ -120,3 +123,34 @@ def test_hepburn_nomenclature_non_character_nospace() -> None:
     d = decide(_ent("魔王", EntityType.FACTION), source_language="ja")
     assert d.target_form == "Maou"
     assert d.strategie == "hepburn"
+
+
+async def test_identity_proposal_is_not_persisted(session: AsyncSession) -> None:
+    from sqlalchemy import select
+
+    from factory.db.orm import Entity as EntityRow
+    from factory.db.orm import TermDecision as TermDecisionRow
+    from factory.db.orm import Work as WorkRow
+    from factory.models.ir import Work
+    from factory.prepass.nomenclature import persist_decisions
+    from factory.prepass.reduce import entity_id
+
+    work = Work(id="w1", title="T", source_language="en")
+    proposal = decide(_ent("Lake Rusty", EntityType.PLACE), source_language="en")
+    session.add(WorkRow(id=work.id, title=work.title, source_language="en", target_language="fr"))
+    await session.flush()
+    session.add(
+        EntityRow(
+            id=entity_id(work.id, "Lake Rusty"),
+            work_id=work.id,
+            type="place",
+            canonical_form="Lake Rusty",
+        )
+    )
+    await session.flush()
+
+    await persist_decisions(session, work, [proposal])
+
+    rows = (await session.execute(select(TermDecisionRow))).scalars().all()
+    assert rows == []
+

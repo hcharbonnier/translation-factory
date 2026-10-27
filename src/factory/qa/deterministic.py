@@ -17,10 +17,11 @@ import re
 from collections import Counter
 
 from factory.context.alias_index import AliasIndex
-from factory.context.assembler import Window
+from factory.context.assembler import Window, _address_rules_a_date
 from factory.languages import get_profile
-from factory.models.bible import Bible
+from factory.models.bible import AddressRule, Bible
 from factory.models.qa import DeterministicCheck
+from factory.models.translation import SceneAnalysis
 from factory.qa import term_check
 from factory.qa.omission import check_omission
 
@@ -70,8 +71,6 @@ def check_alignment(window: Window, translations: dict[str, str]) -> Determinist
     if missing or extra:
         details = f"manquants={missing} superflus={extra}"
         return _check("alignment", False, details, missing)
-    if len(got) != len(expected):
-        return _check("alignment", False, f"doublons : {len(got)} traductions pour {len(expected)} segments")
     return _check("alignment", True)
 
 
@@ -257,40 +256,103 @@ def check_dialogue_punctuation(
     return _check("dialogue_punctuation", True)
 
 
+def _rule_pair(entity_a: str, entity_b: str) -> tuple[str, str]:
+    return (entity_a, entity_b) if entity_a <= entity_b else (entity_b, entity_a)
+
+
+def _scene_pairs(scene: SceneAnalysis, bible: Bible) -> dict[str, set[tuple[str, str]]]:
+    """Paires d'entités par segment, résolues via la table d'alias (jamais par LLM au runtime)."""
+    forms: dict[str, set[str]] = {}
+    for entity in bible.entities:
+        forms.setdefault(entity.canonical_form, set()).add(entity.id)
+    for alias in bible.aliases:
+        forms.setdefault(alias.alias_form, set()).add(alias.entity_id)
+    pairs: dict[str, set[tuple[str, str]]] = {}
+    for speaker in scene.speakers:
+        if speaker.addressed_to is None:
+            continue
+        for entity_a in forms.get(speaker.entity, set()):
+            for entity_b in forms.get(speaker.addressed_to, set()):
+                if entity_a != entity_b:
+                    pairs.setdefault(speaker.segment_id, set()).add(
+                        _rule_pair(entity_a, entity_b)
+                    )
+    return pairs
+
+
+def _tu_vous_violates(rule: AddressRule, text: str, markers: dict[str, re.Pattern[str]]) -> bool:
+    tu = markers.get("tu")
+    vous = markers.get("vous")
+    has_tu = bool(tu and tu.search(text))
+    has_vous = bool(vous and vous.search(text))
+    if rule.form == "tu":
+        return has_vous and not has_tu
+    if rule.form == "vous":
+        return has_tu and not has_vous
+    return False
+
+
 def check_tu_vous(
     window: Window,
     translations: dict[str, str],
     bible: Bible,
     alias_index: AliasIndex,
     target_language: str = "fr",
+    *,
+    scene: SceneAnalysis | None = None,
 ) -> DeterministicCheck:
-    """Contrôle heuristique de cohérence de vouvoiement sur la matrice d'appel.
+    """Contrôle T-V par segment, règles à date et attribution de scène.
 
-    Actif uniquement si le profil de langue cible définit des marqueurs de vouvoiement.
+    Sans scène, une seule règle applicable autorise un repli conservateur ;
+    plusieurs couples non attribués ne sont pas mélangés (ils seraient autant de
+    faux positifs/faux négatifs). Tous les segments fautifs sont collectés.
     """
     profile = get_profile(target_language)
     if profile.politeness is None:
         return _check("tu_vous", True)
     markers = profile.politeness.markers
-    entity_by_id = {e.id: e for e in bible.entities}
-    for rule in bible.address_rules:
-        if rule.entity_a not in alias_index.entities_in(window.text):
+    present = alias_index.entities_in(window.text)
+    rules = _address_rules_a_date(bible, present, window.chapter_index)
+    if not rules:
+        return _check("tu_vous", True)
+
+    entities = {entity.id: entity for entity in bible.entities}
+    candidates: list[tuple[str, AddressRule]] = []
+    if scene is not None and scene.speakers:
+        pairs = _scene_pairs(scene, bible)
+        for segment in window.segments:
+            if segment.id not in translations:
+                continue
+            segment_pairs = pairs.get(segment.id, set())
+            for rule in rules:
+                if _rule_pair(rule.entity_a, rule.entity_b) in segment_pairs:
+                    candidates.append((segment.id, rule))
+    elif len(rules) == 1:
+        candidates = [
+            (segment.id, rules[0])
+            for segment in window.segments
+            if segment.id in translations
+        ]
+
+    failures: list[tuple[str, str, str]] = []
+    for segment_id, rule in candidates:
+        if not _tu_vous_violates(rule, translations[segment_id], markers):
             continue
-        if rule.entity_b not in alias_index.entities_in(window.text):
-            continue
-        a = entity_by_id.get(rule.entity_a)
-        b = entity_by_id.get(rule.entity_b)
-        if a is None or b is None:
-            continue
-        fr = " ".join(translations.values())
-        has_form_a = bool(markers.get("tu") and markers["tu"].search(fr))
-        has_form_b = bool(markers.get("vous") and markers["vous"].search(fr))
-        label = f"{a.canonical_form}↔{b.canonical_form}"
-        if rule.form == "tu" and has_form_b and not has_form_a:
-            return _check("tu_vous", False, f"{label} : « vous » mais règle « tu »")
-        if rule.form == "vous" and has_form_a and not has_form_b:
-            return _check("tu_vous", False, f"{label} : « tu » mais règle « vous »")
-    return _check("tu_vous", True)
+        entity_a = entities.get(rule.entity_a)
+        entity_b = entities.get(rule.entity_b)
+        label = (
+            f"{entity_a.canonical_form if entity_a else rule.entity_a}"
+            f"↔{entity_b.canonical_form if entity_b else rule.entity_b}"
+        )
+        failures.append((segment_id, label, rule.form))
+    if not failures:
+        return _check("tu_vous", True)
+    segment_ids = list(dict.fromkeys(segment_id for segment_id, _label, _form in failures))
+    details = " ; ".join(
+        f"{segment_id} : {label} : registre « {form} » attendu"
+        for segment_id, label, form in failures
+    )
+    return _check("tu_vous", False, details, segment_ids)
 
 
 def run_deterministic_checks(
@@ -300,6 +362,8 @@ def run_deterministic_checks(
     alias_index: AliasIndex,
     source_language: str = "zh-s",
     target_language: str = "fr",
+    *,
+    scene: SceneAnalysis | None = None,
 ) -> list[DeterministicCheck]:
     """Tous les contrôles déterministes, dans l'ordre."""
     return [
@@ -312,5 +376,5 @@ def run_deterministic_checks(
         check_omission(window, translations, source_language),
         check_loops(window, translations),
         check_dialogue_punctuation(window, translations, source_language),
-        check_tu_vous(window, translations, bible, alias_index, target_language),
+        check_tu_vous(window, translations, bible, alias_index, target_language, scene=scene),
     ]

@@ -100,13 +100,15 @@ présents (vérifiés le 23/10). Compteur de non-régression faisant foi :
 - [ ] B5 résiduel : revue de nomenclature au-delà de `TOP_N=200` et résolution (pas seul
       signalement) des collisions résiduelles — **repris par la section 4bis (N3)**
 
-## 4bis. Nommage des entités — proposé 26/10 (`docs/plan-nommage-entites.md`)
+## 4bis. Nommage des entités — en cours, `N1` livré 27/10 (`docs/plan-nommage-entites.md`)
 
 Problème : sur source latine (ex. en→fr), 100 % des décisions v1 sont un repli
 « identité » persisté comme terminologie obligatoire ; revue limitée au top 200.
 
-- [ ] N1 `decide()` sans repli identité (`target_form=None`), `persist_decisions`
-      n'écrit que les décisions tranchées ; test `strategie == "identité"` réécrit
+- [x] **N1 — plus de non-décision persistée** : `decide()` hors zh/ja retourne
+      `target_form=None` ; `persist_decisions` ne persiste que les propositions
+      tranchées (`decided_decisions` filtre et la revue ne reçoit plus d’entité
+      identité implicite) — 27/10 · preuve : `tests/unit/test_nomenclature.py`
 - [ ] N5 colonne `term_decisions.confidence` (migration `0020`), `auteur="namer"`,
       manifeste de run enrichi
 - [ ] N2 rôle `namer` (optionnel, repli `analyst`), `prepass/naming.py`, schémas
@@ -119,6 +121,109 @@ Problème : sur source latine (ex. en→fr), 100 % des décisions v1 sont un rep
 - [ ] N8/N9 docs (architecture §6, rapport, AGENTS) + `prompts_version = "v5"`
 - [ ] Évaluation : jeu annoté multi-paires, œuvre peu diffusée, ablation (a)→(d),
       seuils fixés avant mesure
+
+## 4ter. Qualité du pipeline (audit aval) — en cours, première tranche 27/10 (`docs/plan-qualite-pipeline.md`)
+
+Audit en quatre volets (traduction, QA/juge, pré-passe/contexte, aval) hors nommage ;
+constats marqués ✔ revérifiés directement dans le code. Ordre : A → B → E → C → D → F → G
+(le plan nommage s'intercale avant D).
+
+- [x] **A-1/A-2/A-3/A-4/A-5/D-1/F-3 — première tranche** :
+      `context_hash` couvre alias, noyau et textes de résumés ; `core_limit` câblé ;
+      alignement validé à la source (doublons/IDs inventés filtrés, rappel ciblé
+      des manquants) ; couture Temporal du dernier lot + cascade bornée ; budget
+      `seam-*` agrégé, `BudgetExceeded` non retryable ; seconde chance compare le
+      statut publié et exige une marge de score ; anti-spoiler à date ; type de
+      segment rendu `[id|type]` ; `CONTEXT_RENDER_VERSION=3` — 27/10 · preuve :
+      `tests/unit/test_context_hash_coverage.py`, `test_alias_anti_spoiler.py`,
+      `test_probes.py`, `test_translation_pipeline.py`, `test_book_workflow.py`
+- [x] **A-6 — seconde chance** : compare le statut publié, exige une marge de
+      score (`second_chance_min_gain`) et transmet explicitement
+      `reasoning_effort` à `repair_window` — 27/10
+- [ ] **A-6 reste** : calibrer la marge en contexte réel (mesure A/B)
+- [ ] **A-7 reste** : corriger `extract.md:1` (« v3 » → « v4 »), docstring
+      `models/prepass.py:5`, paramètre `zh` de `_validate_type`, tie-break
+      `(attempt, id)` dans `epub.py`/`arc_audit.py`
+- [ ] **A-8 reste** : dégradations silencieuses rendues visibles dans le bilan
+      du job (plafond de variantes, entités non retrouvées, repli `other`,
+      couture sautée)
+- [x] **B-9 `check_tu_vous`** : par segment, attribution par l’analyse de scène,
+      règles à date, `segment_ids` renseignés, marqueurs `_FR_TU_RE` sans
+      faux positif sur `ton`/`te` nom commun — 27/10 · preuve :
+      `tests/unit/test_tu_vous_cases.py`
+- [x] **E-1/E-2 — profil `fr` + registre déclaratif** : `TypographyProfile`
+      (`fr` corrigé, `none` identité déclarée), `apply_typography` via
+      `get_profile` (locales `fr-CA`/`fr_FR`), normalisation puis insertion des
+      espaces `: ; ! ? »`, guillemets/`title_case` protégés contre les balises —
+      27/10 · preuve : `tests/unit/test_typography_properties.py`, `test_typography.py`
+- [ ] **E-1/E-2 reste** : profils `en`, `es`, `de`, `it`, `ru`, `ja`, `zh`/`ko`
+      dédiés et casse de titre `sentence`
+- [x] **D-1 anti-spoiler à date** : alias, entités et décisions filtrés par
+      `from_chapter`/`first_chapter`/`revealed_at_chapter`/`valid_from_chapter` —
+      27/10 · preuve : `tests/unit/test_alias_anti_spoiler.py`, `test_assembler.py`
+- [ ] **Lot B — QA** : prompt juge v5 (définitions, exemples, contre-exemples, `quote`) ;
+      score MQM normalisé par volume ; verdict **par segment** ; agrégation sans perte
+      pour `critical`/`major` + confirmation ; contrôles génériques (copie de source,
+      script/langue de sortie, méta-texte, délimiteurs, n-grammes, encodage) ; gradation
+      `blocking`/`warning` et exhaustivité ; contexte étendu du juge ; jeu annoté +
+      calibration
+- [ ] **Lot E — typographie/export** : `TypographyProfile` (fr corrigé, en, es, de, it, ru,
+      ja…) ; titres de chapitre/œuvre traduits (segment `title`) ; notes d'auteur
+      persistées ; profils ko/ru/de/es/it/pt ; EPUB (TOC hiérarchique, JSONL complet)
+- [ ] **E-5b — paratexte de traducteur/éditeur (V12)** : règle `CleanerRules.author_note` du
+      profil `en` (et `fr`) + repli **structurel** agnostique du script (même ligne courte
+      en tête de ≥ 80 % des chapitres) ; rien supprimé sans trace. **Constat mesuré** sur
+      `example/` : `Translator: … Editor: …` présent dans 20/20 chapitres anglais, ingéré
+      aujourd'hui comme récit
+- [ ] **E-5c — alignement inter-versions (V13)** : appariement par chapitre, aligneur
+      paragraphe différé (voir 4quater V-11/V-12)
+- [ ] **Lot C — genre** : genre/pronoms/honorifiques/auto-désignation extraits, versionnés,
+      hachés, rendus ; matrice d'appel dirigée ; contrôle d'accord (`warning` puis
+      `blocking`) ; édition webui
+- [ ] **Lot D — contexte** : anti-spoiler à date (alias, décisions) ; index d'alias
+      source-aware ; fusions avec contexte sans plafond silencieux ; homonymes/titres
+      évolutifs ; fiches bornées ; guide de style sur extraits ; résumés par la tête +
+      état de fin d'arc ; noyau et budget de préfixe ; delta d'entités par arc
+- [ ] **Lot F — prompts** : traduction v5 par blocs de profil ; lecture de la scène ; type
+      de segment dans la fenêtre ; réparation à contexte complet et locale ; fenêtrage
+      adaptatif de la traduction ; continuité inter-arcs étiquetée ; escalade
+      proportionnelle ; politesse par profil
+- [ ] **Lot G — audit** : boucle audit → correction → ré-audit bornée (persistée) ; audit
+      de dérive stylistique (stylométrie + LLM échantillonné) ; règles à date et par segment
+- [ ] Évaluation : ablation **par lot**, jeu annoté par paire + œuvre peu diffusée,
+      seuils fixés avant mesure (`second_chance_min_gain`, `seuil_échec` MQM, similarité
+      `copy_of_source`, poids MQM, `audit_max_rounds`)
+
+## 4quater. Validation des hypothèses ◇ — en cours, V-1 à V-6 livrés 27/10 (`docs/plan-validation-hypotheses.md`)
+
+Chaque ◇ du plan qualité a un mécanisme **classé par ce qui peut la trancher** : **P**
+(propriété, CI) · **M** (mesure déterministe, sans LLM) · **J** (jugement, hors CI).
+Les tests de classe P s'écrivent **avant** les lots qu'ils guident.
+
+- [x] V-1 dépendance `hypothesis` (dev, épinglée) + profils `ci` (dérandomisé) / `explore` — 27/10
+- [x] V-2 propriétés de typographie par profil, inventaire dérivé du registre (H1) — 27/10
+- [x] V-3 exhaustivité du `context_hash` par mutation + inventaire pydantic (H4) — 27/10
+- [x] V-4 anti-spoiler des alias, propriété (H3) — 27/10
+- [x] V-5 `evaluation/probes.py` : `ProbeResult`, sondes `variant_cap` (H2),
+      `hard_window_rate` (H7), `typography_delta` ; `_git_commit` déplacé dans
+      `factory/provenance.py` — 27/10
+- [x] V-6 banc construit `tu_vous` (précision **et** rappel) (H6) — 27/10 · preuve :
+      `tests/unit/test_tu_vous_cases.py`, `test_probes.py`, `test_continuity.py`,
+      `test_typography_properties.py`, `test_context_hash_coverage.py`,
+      `test_alias_anti_spoiler.py` ; suite complète : **1132 passés, 1 ignoré**,
+      `ruff` et `mypy --strict` verts
+- [ ] V-7 sonde `ratio_calibration` prête à consommer un JSONL (H5) ; premier jeu réel :
+      `example/` (zh→en, **ne calibre pas zh→fr**) ; `skipped` si absent (ignoré par git)
+- [ ] V-11 `evaluation/parallel_corpus.py` : chargeur zh↔en réutilisant `parse_epub`,
+      appariement par chapitre, crédits retirés de façon configurable ; tests sur
+      **extraits minimaux versionnés** (œuvre protégée : jamais les chapitres entiers)
+- [ ] V-12 (différé) aligneur paragraphe monotone — décidé sur les données de V-11
+- [ ] V-8a `JudgePass` persiste les clés d'issues par passe (prérequis de l'accord inter-passes)
+- [ ] V-8 `reliability_table` + `ece` ; sonde `judge_agreement` (H9)
+- [ ] V-9 sonde `judge-length-bias` + transport stub biaisé/neutre ; commande `probe` (H8)
+- [ ] V-10 rapports `artifacts/probes/…`, onglet « Sondes » de l'écran Évaluation
+- [!] **Non automatisable en CI** (encadré, pas tranché) : H8, H9, H10 ; le jeu annoté
+      humain (≥ 30 segments/paire) reste à constituer par l'opérateur
 
 ## 5. Orchestration, reprise, parallélisme — terminé (16–22/10)
 

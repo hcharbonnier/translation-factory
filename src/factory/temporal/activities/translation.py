@@ -21,7 +21,7 @@ from temporalio.common import RetryPolicy
 from factory.db import persist
 from factory.db.engine import session_scope
 from factory.db.orm import Chapter, LlmCall, Segment, Translation
-from factory.llm.budget import Budget
+from factory.llm.budget import Budget, BudgetExceeded
 from factory.llm.client import role_usage
 from factory.llm.config_store import effective_models, effective_settings
 from factory.llm.roles import SECOND_CHANCE_ROLE
@@ -40,6 +40,7 @@ RETRY_POLICY = RetryPolicy(
     initial_interval=timedelta(seconds=1),
     backoff_coefficient=2.0,
     maximum_interval=timedelta(seconds=30),
+    non_retryable_error_types=[BudgetExceeded.__name__],
 )
 
 FINAL_STATUSES = ("accepted", "flagged")
@@ -98,7 +99,10 @@ async def budget_status_activity(work_id: str) -> str:
     deps = get_deps()
     async with session_scope(deps.sessions) as session:
         settings = await effective_settings(session, deps.settings)
-        budget = Budget(settings.budget_usd, run_id=f"translate-{work_id}")
+        budget = Budget(
+            settings.budget_usd,
+            run_id=(f"translate-{work_id}", f"seam-{work_id}"),
+        )
         return await budget.status(session)
 
 

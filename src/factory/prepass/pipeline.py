@@ -6,7 +6,6 @@ pour la reproductibilité et les ablations (invariant 9).
 
 from __future__ import annotations
 
-import subprocess
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
@@ -25,6 +24,7 @@ from factory.prepass import reduce as reduce_mod
 from factory.prepass import review as review_mod
 from factory.prepass import style_guide as style_mod
 from factory.prepass import summaries as summaries_mod
+from factory.provenance import git_commit as _git_commit
 
 
 @dataclass
@@ -38,16 +38,6 @@ class PrepassResult:
     #: Résumés de synthèse bornés mécaniquement (sortie hors budget) : la
     #: dégradation est visible dans le bilan du job (invariant 9).
     degraded_folds: int = 0
-
-
-def _git_commit() -> str | None:
-    try:
-        out = subprocess.run(
-            ["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True, timeout=5
-        )
-        return out.stdout.strip()
-    except Exception:
-        return None
 
 
 def _run_id(work: Work) -> str:
@@ -250,8 +240,11 @@ async def run_prepass(
     # 4. Nomenclature : décisions par ordre de fréquence (règles déterministes).
     await _tick()
     await _report("nomenclature", 0, 1, "décisions terminologiques")
-    decisions = nomenclature.build_decisions(entities, work.source_language)
-    await nomenclature.persist_decisions(session, work, decisions)
+    proposals = nomenclature.build_decisions(entities, work.source_language)
+    await nomenclature.persist_decisions(session, work, proposals)
+    # La relecture ne reçoit que des décisions réellement tranchées : une entité
+    # sans règle mécanique reste non décidée, jamais un « keep » implicite (D-N1).
+    decisions = nomenclature.decided_decisions(proposals)
     # Une décision déjà **héritée** d'une œuvre de série n'est jamais re-lue :
     # la relecture (review → council) ne révise que le local — le lexique du
     # tome précédent décide (invariant 2), la divergence est un acte humain.

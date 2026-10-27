@@ -93,6 +93,34 @@ class BookWorkflow:
         self._paused = True
         await self._wait_while_paused()
 
+    async def _seam_arc(self, work_id: str, arc: ArcInfo, seam_chapters: int) -> None:
+        """Stabilise une couture et sa cascade N-1 → N, au plus une fois par chapitre.
+
+        Les `seam_chapters` premiers chapitres sont toujours réévalués. Si le
+        dernier chapitre d'un paquet change, le paquet suivant est réévalué ;
+        sinon son contexte est stable et la cascade s'arrête. Une activité qui
+        ne renvoie aucun résultat arrête également la progression (comportement
+        conservateur, sans réinventer d'état).
+        """
+        if seam_chapters <= 0 or arc.arc_index == 0:
+            return
+        position = 0
+        rounds = 0
+        max_rounds = (len(arc.chapter_indices) + seam_chapters - 1) // seam_chapters
+        while position < len(arc.chapter_indices) and rounds < max_rounds:
+            indices = arc.chapter_indices[position : position + seam_chapters]
+            await self._wait_while_paused()
+            results = await workflow.execute_activity(
+                seam_activity,
+                args=[work_id, indices],
+                start_to_close_timeout=ACTIVITY_TIMEOUT,
+                retry_policy=RETRY_POLICY,
+            )
+            rounds += 1
+            position += len(indices)
+            if not results or results[-1].skipped:
+                break
+
     @workflow.run
     async def run(
         self, work_id: str, arcs: list[ArcInfo], arc_concurrency: int, gate: bool,
@@ -121,48 +149,37 @@ class BookWorkflow:
             ]
             await asyncio.gather(*handles)
 
-            if offset < len(arcs):
-                # Frontière de lot : la pause et le budget sont consultés **avant**
-                # les coutures — pendant une pause ou un arrêt budgétaire, aucun
-                # appel LLM supplémentaire ne part (BF-01).
-                if gate:
-                    await self._wait_resume()
-                elif self._paused:
-                    await self._wait_while_paused()
-                status = await workflow.execute_activity(
-                    budget_status_activity,
-                    args=[work_id],
-                    start_to_close_timeout=ACTIVITY_TIMEOUT,
-                    retry_policy=RETRY_POLICY,
+            has_more = offset < len(arcs)
+            # La pause manuelle reste une frontière **entre lots**. Le budget et
+            # la couture, eux, sont contrôlés après chaque lot, dernier compris.
+            if has_more and gate:
+                await self._wait_resume()
+            elif self._paused:
+                await self._wait_while_paused()
+            status = await workflow.execute_activity(
+                budget_status_activity,
+                args=[work_id],
+                start_to_close_timeout=ACTIVITY_TIMEOUT,
+                retry_policy=RETRY_POLICY,
+            )
+            if self._stopped or status == "stop":
+                raise BudgetStopped(
+                    "run stoppé (signal `stop`)"
+                    if self._stopped
+                    else "run stoppé : plafond de budget atteint"
                 )
-                if self._stopped or status == "stop":
-                    raise BudgetStopped(
-                        "run stoppé (signal `stop`)"
-                        if self._stopped
-                        else "run stoppé : plafond de budget atteint"
-                    )
-                if status == "pause":
-                    # Pause **budgétaire** : attente forcée jusqu'à un signal de
-                    # reprise (l'opérateur arbitre avant tout appel LLM suivant).
-                    await self._wait_resume()
-                elif self._paused:
-                    await self._wait_while_paused()
+            if status == "pause":
+                # Pause **budgétaire** : attente forcée jusqu'à un signal de
+                # reprise (l'opérateur arbitre avant tout appel LLM suivant).
+                await self._wait_resume()
+            elif self._paused:
+                await self._wait_while_paused()
 
-                # M4 : couture entre arcs adjacents (retraduction des premiers chapitres).
-                for arc in batch:
-                    if arc.arc_index == 0:
-                        continue
-                    seam_indices = arc.chapter_indices[:seam_chapters]
-                    if seam_indices:
-                        # Frontière avant **chaque** activité : une pause reçue
-                        # pendant une couture interdit le lancement de la suivante.
-                        await self._wait_while_paused()
-                        await workflow.execute_activity(
-                            seam_activity,
-                            args=[work_id, seam_indices],
-                            start_to_close_timeout=ACTIVITY_TIMEOUT,
-                            retry_policy=RETRY_POLICY,
-                        )
+            # M4/A-4 : couture du dernier lot incluse, puis cascade bornée.
+            for arc in batch:
+                await self._seam_arc(work_id, arc, seam_chapters)
+
+            if has_more:
                 workflow.continue_as_new(
                     args=(
                         work_id,

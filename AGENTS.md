@@ -31,7 +31,9 @@ PostgreSQL (+ pgvector) = source de vérité  ·   stockage objet : artefacts, l
 - `docs/rapport-ui.md` — refonte UI/UX de la webui (design system, vue pipeline unifiée,
   parité 100 %) : fait foi pour la structure des écrans, devant la §4 de `plan-webui.md`.
 - `docs/plan-ingestion-txt.md` — ingestion TXT multilingue (encodage déterministe, replis « jamais 0 chapitre », assistant de règle de chapitres).
-- `docs/plan-nommage-entites.md` — nommage des entités (fin du repli « identité » persisté comme décision, rôle `namer`, revue complète à routage par risque, cohérence des entités composées) : proposé, suivi dans `docs/CHECKLIST.md` §4bis.
+- `docs/plan-nommage-entites.md` — nommage des entités (fin du repli « identité » persisté comme décision, rôle `namer`, revue complète à routage par risque, cohérence des entités composées) : en cours (`N1` livré), suivi dans `docs/CHECKLIST.md` §4bis.
+- `docs/plan-qualite-pipeline.md` — audit aval du pipeline hors nommage (`context_hash` complet, QA/juge MQM, genre grammatical, contexte fidèle à date, typographie par profil, titres traduits, boucle d'audit fermée) et corrections priorisées par lots A–G : en cours (première tranche livrée), suivi dans `docs/CHECKLIST.md` §4ter.
+- `docs/plan-validation-hypotheses.md` — validation automatique des hypothèses ◇ du plan qualité (tests de propriété en CI, sondes de mesure déterministes sans LLM, calibration du juge hors CI) : en cours (`V-1` à `V-6` livrés), suivi dans `docs/CHECKLIST.md` §4quater.
 - `docs/plan-migration-litellm.md` — migration de la configuration LLM vers l'écosystème LiteLLM SDK (base de vérité, admin webui, suppressions assumées) : fait foi pour la couche LLM ; suivi dans `docs/CHECKLIST-migration-litellm.md`.
 - `docs/deployment.md` — déploiement (reverse proxy, durcissement, service `web`).
 

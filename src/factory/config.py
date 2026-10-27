@@ -66,6 +66,10 @@ class Settings(BaseSettings):
     # objectif : ablation mesurable (taux de flaggés résolus sans humain, coût
     # par segment accepté) avant toute activation par défaut.
     second_chance: bool = False
+    # Gain minimal exigé pour remplacer un texte déjà publié à verdict identique.
+    # Seuil fixé avant mesure le 26/10/2026 (plan qualité A-6) ; toute modification
+    # change le protocole de comparaison et doit être tracée comme telle.
+    second_chance_min_gain: Annotated[float, Field(ge=0.0, le=1.0)] = 0.05
 
     # Juge multi-pass (C2.1) : passes indépendantes agrégées (majorité des
     # issues, score médian). Source unique des décomptes : les constantes de

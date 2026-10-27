@@ -18,6 +18,7 @@ from factory.audit.invalidation import invalidate_stale
 from factory.context.alias_index import AliasIndex
 from factory.db import persist
 from factory.db.engine import session_scope
+from factory.llm.budget import BudgetExceeded
 from factory.llm.config_store import effective_models, effective_settings
 from factory.temporal.deps import get_deps
 from factory.translation.pipeline import ChapterResult, translate_chapter
@@ -28,6 +29,7 @@ RETRY_POLICY = RetryPolicy(
     initial_interval=timedelta(seconds=1),
     backoff_coefficient=2.0,
     maximum_interval=timedelta(seconds=30),
+    non_retryable_error_types=[BudgetExceeded.__name__],
 )
 
 

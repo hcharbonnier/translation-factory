@@ -76,7 +76,7 @@ def _handler(model: str, body: dict[str, Any]) -> str:
     if "traducteur littéraire" in system:
         window_block = user.split("== FENÊTRE SOURCE")[1]
         translations = []
-        for match in re.finditer(r"\[(w1\.c\d+\.p\d+)\]\s*(.+)", window_block):
+        for match in re.finditer(r"\[(w1\.c\d+\.p\d+)(?:\|[^\]]+)?\]\s*(.+)", window_block):
             seg_id, source = match.group(1), match.group(2).strip()
             if "林黛玉" in source:
                 fr = "Lin Daiyu."
@@ -517,7 +517,8 @@ async def test_pause_between_seams_blocks_the_next_activity(temporal_env) -> Non
     """BF-01 : une pause pendant une couture bloque la couture suivante.
 
     Les trois premiers arcs ont `arc_index > 0` et tiennent dans le premier lot :
-    trois coutures sont donc enchaînées sans frontière de lot entre elles.
+    trois coutures sont donc enchaînées sans frontière de lot entre elles. Le
+    quatrième est cousu après le dernier lot (A-4), une fois la pause levée.
     """
     client, _counter, _tmp_path, _session_factory = temporal_env
     first_started, release_first = asyncio.Event(), asyncio.Event()
@@ -565,7 +566,52 @@ async def test_pause_between_seams_blocks_the_next_activity(temporal_env) -> Non
 
         await handle.signal("resume")
         await asyncio.wait_for(handle.result(), timeout=90)
-    assert starts == [1, 2, 3]
+    assert starts == [1, 2, 3, 4]
+
+
+async def test_last_batch_seam_stabilizes_cascade(temporal_env) -> None:
+    """Le dernier (et unique) lot est cousu, puis la cascade est bornée par l'arc."""
+    client, _counter, _tmp_path, _session_factory = temporal_env
+    starts: list[int] = []
+
+    @activity.defn(name="seam_activity")
+    async def recording_seam(work_id: str, chapter_indices: list[int]) -> list[ChapterResult]:
+        del work_id
+        chapter_index = chapter_indices[0]
+        starts.append(chapter_index)
+        return [
+            ChapterResult(
+                chapter_index=chapter_index,
+                segment_count=0,
+                skipped=chapter_index != 2,
+            )
+        ]
+
+    worker = _make_worker(
+        client,
+        [
+            translate_chapter_activity,
+            budget_status_activity,
+            summarize_activity,
+            recording_seam,
+            arc_audit_activity,
+            invalidate_activity,
+        ],
+    )
+    async with worker:
+        arcs = [
+            ArcInfo(arc_id="w1.a00", arc_index=0, chapter_indices=[1]),
+            ArcInfo(arc_id="w1.a01", arc_index=1, chapter_indices=[2, 3]),
+        ]
+        handle = await client.start_workflow(
+            BookWorkflow.run,
+            args=["w1", arcs, 2, False, 1],
+            id="book-w1",
+            task_queue=TASK_QUEUE,
+        )
+        await handle.result()
+
+    assert starts == [2, 3]
 
 
 async def test_only_chapters_scope_limits_activities(temporal_env) -> None:

@@ -1,0 +1,103 @@
+"""Validation de l'alignement à la source de la traduction (plan qualité A-3)."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any, cast
+from unittest.mock import AsyncMock
+
+from factory.context.assembler import AssembledContext
+from factory.models.translation import SceneAnalysis, TranslationItem, TranslationOutput
+from factory.translation import translator
+
+
+def _output(*items: tuple[str, str]) -> TranslationOutput:
+    return TranslationOutput(
+        translations=[TranslationItem(id=segment_id, target=target) for segment_id, target in items]
+    )
+
+
+def test_validate_output_drops_extras_and_detects_duplicates() -> None:
+    validated = translator.validate_translation_output(
+        ["s1", "s2"],
+        _output(("s1", "premier"), ("s1", "second"), ("invente", "hors fenêtre")),
+    )
+
+    assert validated.translations == {"s1": "premier"}
+    assert validated.duplicate_ids == ["s1"]
+    assert validated.extra_ids == ["invente"]
+    assert validated.missing_ids == ["s2"]
+
+
+def test_validate_output_keeps_window_order_for_missing_ids() -> None:
+    validated = translator.validate_translation_output(
+        ["s1", "s2", "s3"], _output(("s2", "traduit"))
+    )
+
+    assert validated.missing_ids == ["s1", "s3"]
+
+
+async def test_translate_window_retries_only_missing_segments() -> None:
+    context = cast(
+        AssembledContext,
+        SimpleNamespace(
+            stable_prefix="PREFIX",
+            variable_blocks="FENÊTRE",
+            context_hash="ctx",
+            window=SimpleNamespace(segment_ids=["s1", "s2"]),
+        ),
+    )
+    complete = AsyncMock(
+        side_effect=[
+            (_output(("s1", "un"), ("invente", "écarté")), SimpleNamespace()),
+            (_output(("s2", "deux"), ("s1", "ignoré")), SimpleNamespace()),
+        ]
+    )
+    gateway = SimpleNamespace(complete=complete)
+
+    result = await translator.translate_window(
+        cast(Any, gateway),
+        cast(Any, SimpleNamespace()),
+        context,
+        SceneAnalysis(),
+        translate_prompt="TRADUIS",
+        prompt_version="v4",
+        analyst_model="analyst",
+        translator_model="translator",
+    )
+
+    assert result == {"s1": "un", "s2": "deux"}
+    assert complete.await_count == 2
+    first_key = complete.await_args_list[0].kwargs["idempotency_key"]
+    second = complete.await_args_list[1].kwargs
+    assert second["idempotency_key"] != first_key
+    assert "s2" in second["messages"][-1]["content"]
+    assert "Traduis uniquement les segments manquants" in second["messages"][-1]["content"]
+
+
+async def test_translate_window_does_not_retry_a_complete_output() -> None:
+    context = cast(
+        AssembledContext,
+        SimpleNamespace(
+            stable_prefix="PREFIX",
+            variable_blocks="FENÊTRE",
+            context_hash="ctx",
+            window=SimpleNamespace(segment_ids=["s1"]),
+        ),
+    )
+    complete = AsyncMock(return_value=(_output(("s1", "un")), SimpleNamespace()))
+    gateway = SimpleNamespace(complete=complete)
+
+    result = await translator.translate_window(
+        cast(Any, gateway),
+        cast(Any, SimpleNamespace()),
+        context,
+        SceneAnalysis(),
+        translate_prompt="TRADUIS",
+        prompt_version="v4",
+        analyst_model="analyst",
+        translator_model="translator",
+    )
+
+    assert result == {"s1": "un"}
+    assert complete.await_count == 1

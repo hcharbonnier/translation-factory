@@ -22,11 +22,15 @@ class BudgetExceeded(RuntimeError):
 @dataclass
 class Budget:
     limit_usd: float
-    run_id: str | None = None
+    #: Un run logique peut couvrir plusieurs identifiants techniques (traduction
+    #: et coutures Temporal). Le tuple préserve l'ordre et évite tout état mutable.
+    run_id: str | tuple[str, ...] | None = None
 
     async def spent(self, session: AsyncSession) -> float:
         stmt = select(func.coalesce(func.sum(LlmCall.cost_usd), 0.0))
-        if self.run_id is not None:
+        if isinstance(self.run_id, tuple):
+            stmt = stmt.where(LlmCall.run_id.in_(self.run_id))
+        elif self.run_id is not None:
             stmt = stmt.where(LlmCall.run_id == self.run_id)
         return float((await session.execute(stmt)).scalar_one())
 

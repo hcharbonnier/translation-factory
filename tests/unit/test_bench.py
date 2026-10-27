@@ -290,7 +290,7 @@ def _handler(model: str, body: dict) -> str:
     if "Traduis la fenêtre source" in user:
         translations = [
             {"id": seg_id, "target": "Lin Daiyu vint." if "林黛玉" in source else "Il vint."}
-            for seg_id, source in re.findall(r"\[(w1\.c\d+\.p\d+)\]\s*(.+)", user)
+            for seg_id, source in re.findall(r"\[(w1\.c\d+\.p\d+)(?:\|[^\]]+)?\]\s*(.+)", user)
         ]
         return json.dumps({"translations": translations}, ensure_ascii=False)
     if "Évalue la traduction candidate avec la grille MQM" in user:

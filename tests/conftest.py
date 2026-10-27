@@ -13,11 +13,23 @@ refuse (ex. suppression d'une œuvre référencée par `jobs`).
 
 from __future__ import annotations
 
+import os
+
 import pytest_asyncio
+from hypothesis import settings
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from factory.db.orm import Base
+
+settings.register_profile(
+    "ci",
+    derandomize=True,
+    database=None,
+    max_examples=200,
+)
+settings.register_profile("explore", max_examples=5000)
+settings.load_profile(os.getenv("HYPOTHESIS_PROFILE", "ci"))
 
 
 @pytest_asyncio.fixture

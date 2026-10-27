@@ -7,6 +7,8 @@ obligatoires (invariant 2). Idempotent : clé sur le `context_hash` + modèle.
 
 from __future__ import annotations
 
+import logging
+from dataclasses import dataclass
 from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,6 +34,53 @@ CONSTRAINTS_TOKEN = "__TRANSLATE_CONSTRAINTS__"
 
 # Température basse : la traduction doit être stable et reproductible.
 TRANSLATE_TEMPERATURE = 0.2
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class ValidatedTranslation:
+    """Sortie validée avant toute construction de dictionnaire (A-3).
+
+    La première occurrence d'un ID valide est conservée ; les doublons et les IDs
+    inventés restent visibles pour le bilan au lieu d'être écrasés en silence.
+    """
+
+    translations: dict[str, str]
+    missing_ids: list[str]
+    duplicate_ids: list[str]
+    extra_ids: list[str]
+
+
+def validate_translation_output(
+    expected_ids: list[str], output: TranslationOutput
+) -> ValidatedTranslation:
+    """Filtre une sortie structurée sur les IDs de la fenêtre, sans texte comme clé."""
+    expected = set(expected_ids)
+    translations: dict[str, str] = {}
+    duplicate_ids: list[str] = []
+    extra_ids: list[str] = []
+    for item in output.translations:
+        if item.id not in expected:
+            if item.id not in extra_ids:
+                extra_ids.append(item.id)
+            continue
+        if item.id in translations:
+            if item.id not in duplicate_ids:
+                duplicate_ids.append(item.id)
+            continue
+        translations[item.id] = item.target
+    missing_ids = [segment_id for segment_id in expected_ids if segment_id not in translations]
+    return ValidatedTranslation(translations, missing_ids, duplicate_ids, extra_ids)
+
+
+def _log_alignment_anomalies(validated: ValidatedTranslation) -> None:
+    if validated.duplicate_ids or validated.extra_ids:
+        logger.warning(
+            "sortie traducteur non conforme : doublons=%s ids_hors_fenetre=%s",
+            validated.duplicate_ids,
+            validated.extra_ids,
+        )
 
 
 def load_constraints_fragment(prompts_dir: str | Path, version: str) -> str:
@@ -110,18 +159,20 @@ async def translate_window(
     target_language: str = "fr",
     bible_version: int | None = None,
 ) -> dict[str, str]:
-    """Traduit la fenêtre ; retourne {segment_id: texte français}.
+    """Traduit la fenêtre ; retourne {segment_id: texte cible}.
 
     `reasoning_effort` est l'escalade d'effort de la fenêtre difficile (C2.2) ;
     elle est déjà reflétée par `translator_model` (spec effectif) dans la clé —
-    l'override ne fait qu'appliquer le levier côté requête.
+    l'override ne fait qu'appliquer le levier côté requête. Les IDs sont validés
+    avant toute persistance ; une seconde requête bornée ne vise que les manquants.
     """
+    messages = build_translate_messages(
+        context, scene, translate_prompt, target_language=target_language
+    )
     output, _call = await gateway.complete(
         session=session,
         role="translator",
-        messages=build_translate_messages(
-            context, scene, translate_prompt, target_language=target_language
-        ),
+        messages=messages,
         schema=TranslationOutput,
         idempotency_key=translation_key(context, analyst_model, translator_model),
         prompt_version=prompt_version,
@@ -129,4 +180,41 @@ async def translate_window(
         reasoning_effort=reasoning_effort,
         bible_version=bible_version,
     )
-    return {item.id: item.target for item in output.translations}
+    validated = validate_translation_output(context.window.segment_ids, output)
+    _log_alignment_anomalies(validated)
+    if not validated.missing_ids:
+        return validated.translations
+
+    logger.warning(
+        "traduction incomplète : segments manquants=%s ids reçus=%s",
+        validated.missing_ids,
+        [item.id for item in output.translations],
+    )
+    retry_messages = [dict(message) for message in messages]
+    retry_messages[-1]["content"] += (
+        "\n\nLa réponse précédente était incomplète. "
+        "Traduis uniquement les segments manquants, identifiés par : "
+        + ", ".join(validated.missing_ids)
+        + ". Ne renvoie aucun autre segment."
+    )
+    retry_output, _retry_call = await gateway.complete(
+        session=session,
+        role="translator",
+        messages=retry_messages,
+        schema=TranslationOutput,
+        idempotency_key=idempotency_key(
+            "translate-missing",
+            translation_key(context, analyst_model, translator_model),
+            prompt_version,
+            translator_model,
+            *validated.missing_ids,
+        ),
+        prompt_version=prompt_version,
+        temperature=TRANSLATE_TEMPERATURE,
+        reasoning_effort=reasoning_effort,
+        bible_version=bible_version,
+    )
+    retried = validate_translation_output(validated.missing_ids, retry_output)
+    _log_alignment_anomalies(retried)
+    validated.translations.update(retried.translations)
+    return validated.translations

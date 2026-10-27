@@ -1,6 +1,7 @@
 # Plan — Nommage des entités : décision explicite, contextuelle et auditée (toute paire de langues)
 
-**Date** : 26/10/2026 · **Statut** : **proposé** (aucune ligne de code écrite)
+**Date** : 26/10/2026 · **Statut** : **en cours** — `N1` livré le 27/10 ;
+`N2` à `N9` restent à implémenter.
 **Problème** : sur une source à alphabet latin (ex. en→fr), 100 % des décisions de
 la bible v1 portent « Romanisation non nécessaire : la forme source est conservée
 telle quelle. » ; seule une minorité est révisée en v2 par le conseil. Le juge, la
@@ -308,6 +309,14 @@ Commande CLI `factory rename-entities <work_id>` (+ bouton webui) :
 versionné par `prompt_version` dans la clé d'idempotence). Changer de version rejoue
 les étapes concernées (invariant 6) : c'est la voie normale d'édition d'un prompt.
 `tests/unit/test_prompt_formatting.py` : ajouter `namer`.
+
+**Jalon partagé** : la bascule `v4` → `v5` est **unique** et commune avec
+`docs/plan-qualite-pipeline.md` §6.1 (qui complète `prompts/v5/` avec `judge.md`,
+`translate*.md`, `scene.md`, `repair.md`, `extract.*`). Si ce plan est livré en
+premier, `prompts/v5/` existe déjà par copie de `v4` : n'y **ajouter** que `namer.md`
+tant que `prompts_version` n'a pas basculé. Le numéro de migration `0020`
+(`term_decisions.confidence`) est le premier de la série ; les suivants sont
+réservés au plan qualité (tableau §6.1 de ce plan).
 
 ## 5. Fichiers touchés
 

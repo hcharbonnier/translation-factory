@@ -76,7 +76,7 @@ def _handler(model: str, body: dict) -> str:
             },
             ensure_ascii=False,
         )
-    if "guide de style" in system:
+    if "guide de style" in system and "traducteur littéraire" not in system:
         return json.dumps(
             {
                 "voice": "3e personne",
@@ -107,7 +107,7 @@ def _handler(model: str, body: dict) -> str:
     if "traducteur littéraire" in system:
         window_block = user.split("== FENÊTRE SOURCE")[1]
         translations = []
-        for match in re.finditer(r"\[(w1\.c\d+\.p\d+)\]\s*(.+)", window_block):
+        for match in re.finditer(r"\[(w1\.c\d+\.p\d+)(?:\|[^\]]+)?\]\s*(.+)", window_block):
             seg_id, source = match.group(1), match.group(2).strip()
             fr = "Lin Daiyu." if "林黛玉" in source else "Il vint."
             translations.append({"id": seg_id, "target": fr})
@@ -749,7 +749,7 @@ def _sticky_judge_handler(model: str, body: dict) -> str:
     if "traducteur littéraire" in system and "FENÊTRE SOURCE" in user:
         window_block = user.split("== FENÊTRE SOURCE")[1]
         translations = []
-        for match in re.finditer(r"\[(w1\.c\d+\.p\d+)\]\s*(.+)", window_block):
+        for match in re.finditer(r"\[(w1\.c\d+\.p\d+)(?:\|[^\]]+)?\]\s*(.+)", window_block):
             seg_id, source = match.group(1), match.group(2).strip()
             fr = '"Bonjour," dit Lin Daiyu.' if "林黛玉" in source else "Il ouvrit les yeux."
             translations.append({"id": seg_id, "target": fr})
@@ -876,7 +876,7 @@ def _clean_handler(model: str, body: dict) -> str:
     if "traducteur littéraire" in system and "FENÊTRE SOURCE" in user:
         window_block = user.split("== FENÊTRE SOURCE")[1]
         translations = []
-        for match in re.finditer(r"\[(w1\.c\d+\.p\d+)\]\s*(.+)", window_block):
+        for match in re.finditer(r"\[(w1\.c\d+\.p\d+)(?:\|[^\]]+)?\]\s*(.+)", window_block):
             seg_id, source = match.group(1), match.group(2).strip()
             if "林黛玉" in source:
                 fr = '"Bonjour," dit Lin Daiyu.'
@@ -1048,7 +1048,7 @@ def _second_chance_handler(*, judge_flags_sc: bool):
             window_block = user.split("== FENÊTRE SOURCE")[1]
             translations = [
                 {"id": m.group(1), "target": _base_text(m.group(2).strip())}
-                for m in re.finditer(r"\[(w1\.c\d+\.p\d+)\]\s*(.+)", window_block)
+                for m in re.finditer(r"\[(w1\.c\d+\.p\d+)(?:\|[^\]]+)?\]\s*(.+)", window_block)
             ]
             return json.dumps({"translations": translations}, ensure_ascii=False)
         if "correcteur bilingue" in system:
@@ -1719,7 +1719,7 @@ async def test_second_chance_replaces_pre_sc_qa_on_republished_row(
             window_block = user.split("== FENÊTRE SOURCE")[1]
             translations = [
                 {"id": m.group(1), "target": _base_text(m.group(2).strip())}
-                for m in re.finditer(r"\[(w1\.c\d+\.p\d+)\]\s*(.+)", window_block)
+                for m in re.finditer(r"\[(w1\.c\d+\.p\d+)(?:\|[^\]]+)?\]\s*(.+)", window_block)
             ]
             return json.dumps({"translations": translations}, ensure_ascii=False)
         if "correcteur bilingue" in system:

@@ -51,7 +51,7 @@ def _handler(model: str, body: dict[str, Any]) -> str:
     if "traducteur littéraire" in system:
         window_block = user.split("== FENÊTRE SOURCE")[1]
         translations = []
-        for match in re.finditer(r"\[(w1\.c\d+\.p\d+)\]\s*(.+)", window_block):
+        for match in re.finditer(r"\[(w1\.c\d+\.p\d+)(?:\|[^\]]+)?\]\s*(.+)", window_block):
             seg_id, source = match.group(1), match.group(2).strip()
             if "林黛玉" in source:
                 fr = "Lin Daiyu."

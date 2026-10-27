@@ -131,7 +131,9 @@ _NONLATIN_RESIDUAL_RE = re.compile(
 )
 
 # Vouvoiement français (QA + prompt) : marqueurs par forme.
-_FR_TU_RE = re.compile(r"\b(tu|te|toi|tes|t'\w+|ton|ta)\b", re.IGNORECASE)
+# Les possessifs « ton/ta/tes » sont écartés du marqueur automatique : sans
+# attribution grammaticale, ils produisent trop de faux positifs (« un ton »).
+_FR_TU_RE = re.compile(r"\b(?:tu|te|toi|t'\w+)\b", re.IGNORECASE)
 _FR_VOUS_RE = re.compile(r"\b(vous|votre|vos|vôtre)\b", re.IGNORECASE)
 
 # Pseudonymes de substitution (sondes de contamination) : listes stables par
@@ -409,6 +411,33 @@ class TermRules:
     word_boundaries: bool = True
     inflections: tuple[str, ...] = ()
     min_core_len: int = 4
+
+
+@dataclass(frozen=True)
+class TypographyProfile:
+    """Conventions typographiques déclaratives d'une cible (E-1).
+
+    La clé reste portée par ``LanguageProfile.typography`` pour compatibilité ;
+    ce registre séparé rend l'identité explicite et évite un dispatch sur le code
+    de langue. Les règles effectives restent des fonctions pures de l'export.
+    """
+
+    code: str
+    nbsp_before: tuple[str, ...] = ()
+    thin_space_before: tuple[str, ...] = ()
+    title_case: str = "title"  # "title" | "sentence"
+    dialogue_style: str = "quotes"  # "quotes" | "dash"
+    identity: bool = False
+
+
+TYPOGRAPHY_REGISTRY: dict[str, TypographyProfile] = {
+    "fr": TypographyProfile(
+        code="fr",
+        nbsp_before=(":", "»"),
+        thin_space_before=(";", "!", "?", "”"),
+    ),
+    "none": TypographyProfile(code="none", identity=True),
+}
 
 
 @dataclass(frozen=True)
