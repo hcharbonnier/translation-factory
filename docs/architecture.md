@@ -140,7 +140,7 @@ Reduce.
 4. Fiches personnages à date et matrice d'appellation.
 5. Résumés hiérarchiques : chapitre → arc → œuvre.
 6. Guide de style : voix narrative, temps verbal dominant, registre par type de scène, traitement des chengyu, de la poésie, des onomatopées, des « messages système » typiques du genre.
-Nommage des entités : trois niveaux explicitement séparés (D-N1…D-N9, `docs/plan-nommage-entites.md`) :
+Nommage des entités : trois niveaux explicitement séparés (D-N1…D-N9, `docs/plan.md` §4.2) :
 • Mécanique : translittération déterministe par profil source (pinyin, Hepburn, aucune) — pinyin sans marques de ton, nom de famille en premier dans le cas de référence zh→fr. Cette forme mécanique est **indicative, jamais une décision**.
 • Éditorial : décision LLM contextuelle par lots, rôle `namer` (optionnel, repli `analyst`) — conserver (`keep`), traduire, translittérer ou hybride. Une décision n'est écrite que si elle a été tranchée : le repli « identité » n'est jamais persisté, et la conservation d'une forme source est un **choix tracé** (stratégie, justification, confiance, auteur), pas un défaut silencieux. Les principes (noms de personnes jamais traduits sauf surnom descriptif ; toponymes composés : nom propre conservé + générique traduit ; noms communs — factions, techniques, objets, titres, lieux descriptifs — : traduction sémantique stable, une seule forme, forme courte optionnelle ; cohérence entre entités composées) vivent dans le prompt versionné `prompts/v5/namer.md`, paramétré par les langues source et cible — aucune table par paire de langues dans le code. En cas de doute, la confiance est baissée plutôt que tranchée.
 • Contrôle : relecture croisée (autre modèle, couverture complète — le plafond des 200 décisions les plus fréquentes est aboli) et routage par risque vers un appel de « conseil » sur le modèle fort : désaccord avec forme proposée, `keep` non confirmé sur un type commun, confiance sous le seuil, collision, incohérence d'entité composée. Les collisions (deux entités, même traduction ; une entité, deux traductions) et les entités composées (alias inclus par sous-chaîne, table d'alias existante) sont détectées mécaniquement ; jamais de réécriture automatique — un cas non tranché reste visible au bilan.
@@ -179,18 +179,21 @@ Un appel court en amont produit : locuteurs et interlocuteurs de chaque répliqu
 8.2 Juge LLM
 • Rôle judge, famille différente du traducteur (D14).
 • Grille MQM simplifiée : exactitude (erreur, omission, ajout), terminologie, fluidité, style/registre, cohérence. Chaque erreur est localisée par ID de segment et classée par sévérité (mineure, majeure, critique).
-• Score de confiance dérivé de la pondération des erreurs.
-• Estimation de qualité automatique supplémentaire (QE de type COMET) en phase 2, sur GPU optionnel : utile comme signal indépendant du LLM, à valider sur le jeu annoté avant d'être utilisé pour le routage.
-• Le juge est lui-même calibré sur 200 segments annotés par un humain une seule fois, pendant la mise au point (hors production, donc compatible avec le 100 % automatisé du run).
+• Score MQM **normalisé par le volume source** (poids critique 25 / majeure 5 / mineure 1 / cosmétique 0, `score_version` estampillé) ; la confiance déclarée du juge est un signal **séparé**, plus mélangé au score. Verdict **par segment**, jamais par chapitre entier.
+• Agrégation multi-passes **sans perte** : clé de vote `(segment, catégorie)`, sévérité = max des passes, plancher de conservation pour un défaut critique vu par une minorité de passes, **passe de confirmation** dédiée (même rôle `judge`) avant réparation (`docs/plan.md` §4.3).
+• Contrôles génériques sans LLM (copie de source, script/langue de sortie, encodage, méta-texte, délimiteurs, répétitions), gradués `blocking`/`warning` selon la doctrine du plan (§2.2).
+• Estimation de qualité automatique supplémentaire (QE de type COMET) : **non planifiée**, soumise à une décision écrite (`docs/plan.md` §5/J9) ; signal indépendant du LLM, à valider sur le jeu annoté avant tout routage.
+• Le juge est calibré sur un jeu annoté par un humain (≥ 60 segments par paire : 30 dev + 30 test, objectif 200), une seule fois pendant la mise au point (hors production, donc compatible avec le 100 % automatisé du run) ; seuils versionnés (`ThresholdSet`, `docs/plan.md` §2.1).
 
 **Lotissement dynamique des appels du juge (26/10)** : les paragraphes IR et leurs IDs restent inchangés ; seuls leurs groupes d'appel varient. Chaque lot est contigu et borné simultanément par le contexte du modèle, le minimum du `max_token` du rôle et du `max_output_tokens` publié, le prompt fixe réel, une estimation conservatrice du source + candidat, une réserve de raisonnement et des bornes qualité indépendantes des maxima matériels. Les métadonnées sont épinglées dans `ModelsConfig.window_limits`, les instantanés de configuration et les manifestes ; leur absence dans un ancien manifeste est tolérée lors de la comparaison afin de préserver l'idempotence du gel au déploiement. À défaut de métadonnées, des valeurs conservatrices reproduisent approximativement l'ancien lot de 25 segments (`JUDGE_BATCH_SIZE` reste le mode fixe explicite de compatibilité). Le plan est versionné ; sa clé ne dépend que de ses paramètres et des IDs du lot, afin qu'une répartition ailleurs n'invalide pas un lot inchangé. Sur troncature structurée, tous les lots fautifs du balayage sont divisés avec de nouvelles clés ; les succès déjà obtenus sont conservés sans relecture, puis repris du cache lors d'une nouvelle invocation. Un parent déjà journalisé comme tronqué est pré-divisé sans nouvel appel, y compris si une annulation plus ancienne partage sa clé. Un paragraphe seul tronqué reste un échec explicite.
 
 8.3 Routage
 segment traduit
-   ├─ échec déterministe        → réparation ciblée (max 2 tentatives)
-   ├─ erreur majeure/critique   → réparation ciblée (max 2 tentatives)
-   ├─ score faible persistant   → statut `flagged` + score publié
-   └─ sinon                     → `accepted`
+   ├─ échec déterministe `blocking`        → réparation ciblée (max 2 tentatives)
+   ├─ défaut majeur/critique (confirmé)    → réparation ciblée (max 2 tentatives)
+   ├─ échec `warning` seul / doute         → statut `flagged` + score publié
+   └─ sinon                                → `accepted`
+   (statut calculé **par segment** ; fenêtre = agrégat du pire segment pour la réparation)
 La réparation ciblée renvoie au modèle uniquement les segments fautifs, avec l'erreur décrite par le juge et le contexte de départ. Elle ne réécrit pas la fenêtre entière. Un segment flagged est publié tel quel, avec son score : c'est une donnée pour la comparaison future, pas une demande de relecture.
 9. Phase 6 : export et typographie par profil de langue cible
 Post-traitement déterministe, couvert par une suite de tests unitaires :

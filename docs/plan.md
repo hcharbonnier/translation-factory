@@ -1,0 +1,941 @@
+# Plan consolidé — pipeline de traduction SOTA, toute paire de langues
+
+**Date** : 27/10/2026 · **Statut** : **plan unique en vigueur** pour tout le travail restant
+sur la qualité, le nommage, la validation et l'évaluation. Suivi d'état : `docs/CHECKLIST.md`
+(seule checklist du projet).
+
+**Ce document remplace** `plan-qualite-pipeline.md`, `plan-validation-hypotheses.md` et
+`plan-nommage-entites.md` (supprimés le 27/10 après fusion ; le nommage est livré,
+seules ses décisions et son protocole d'évaluation subsistent ici), ainsi que la liste
+« SOTA avancé C3 » de `rapport.md`. Il intègre les résolutions de l'audit de cohérence du
+27/10 (§2). Les invariants d'`AGENTS.md` priment sur tout ce qui suit : en cas de conflit,
+l'invariant l'emporte et le conflit est signalé.
+
+**Rappel de portée** : le pipeline traduit de **toute langue vers toute langue**
+(`factory/languages.py` = point d'extension par profil). Aucune correction ne code une règle
+par paire de langues ; zh→fr reste le cas de référence et le test de non-régression.
+
+---
+
+## 0. Où en est-on (27/10/2026)
+
+| Bloc | État | Détail |
+|---|---|---|
+| Socle (ingestion, pré-passe, traduction, QA, export, orchestration, webui, séries, couche LiteLLM) | **Livré** | `CHECKLIST.md` §1–§8 |
+| Nommage des entités (`N1`–`N9`) | **Livré** | décisions §4.2 ; reste le protocole d'évaluation (§7) |
+| Lot A (corrections de correction) | **Livré** | `A-1`…`A-8` ; reste : calibrer la marge de seconde chance |
+| Lot B (QA SOTA) | **Presque livré** | `B-1`…`B-5`, `B-6` (gradation) livrés ; restent `B-6` (collecte, re-juge), `B-7`, `B-8`, `B-9` (reste) |
+| Lots C, D, E (reste), F, G | **À faire** | §5 |
+| Validation des hypothèses | `V-1`…`V-7`, `V-11` livrés | restent `V-8a`, `V-8`, `V-9`, `V-10`, `V-13`+ ; `V-12` différé |
+| **Mesure sur données réelles** | **Jamais faite** | pilote 20 chapitres, jeu annoté, fumée E2E non-chinoise : tous ouverts |
+
+**Constat directeur** : le code livré a dépassé la mesure. Le plan qualité posait « le lot B
+rend la qualité mesurable, à livrer avant d'ajuster les prompts » ; or la calibration (`B-8`)
+dépend d'un jeu annoté qui n'existe pas, et l'état « 0 » des ablations n'est récupérable que par
+git. La feuille de route (§5) remet donc **la mesure avant la suite**.
+
+---
+
+## 1. Principes
+
+1. **Une hypothèse n'est tranchée que par des données** (§6) ; « à mesurer » n'est jamais
+   remplacé par une intuition. Une sonde sans données rend `skipped`, jamais `ok`.
+2. **Les seuils suivent la doctrine §2.1** (pré-enregistrés, calibrés sur un jeu dev, évalués sur
+   un jeu test, versionnés).
+3. **Un contrôle ne fait réécrire du texte que s'il est objectif ou calibré** (§2.2).
+4. **Toute dégradation silencieuse devient visible** dans le bilan du job (D-Q9, invariant 9).
+5. **La re-traduction est une décision d'opérateur** : un changement de rendu ou de hash marque
+   `stale` avec `impact_preview` exact, ne re-traduit jamais automatiquement (§2.3).
+6. **Pas de lot optimisé à l'aveugle** : chaque lot est suivi d'une ablation (§7) ou, à défaut,
+   déclaré « non mesuré » dans la CHECKLIST.
+
+---
+
+## 2. Doctrines transverses (résolutions de l'audit du 27/10)
+
+### 2.1 Seuils : pré-enregistrement, dev/test, versionnement  *(R-2, R-7)*
+
+L'ancien énoncé « seuils non révisables après mesure » contredisait la calibration `B-8`. Règle
+unique :
+
+- **Valeurs de départ pré-enregistrées** (tableau §6.3) : fixées *avant* toute mesure, datées.
+  Elles s'appliquent tant qu'aucune calibration n'a été validée.
+- **Calibration** sur un jeu annoté **dev**. **Évaluation** de la valeur retenue sur un jeu
+  **test disjoint**. Jamais d'ajustement sur le jeu de test. Un seuil ne peut être « révisé après
+  mesure » que par cette voie, jamais en regardant les résultats d'une ablation.
+- **Tailles** : plancher diagnostic = `MIN_ANNOTATED = 30` par paire (kappa, lecture
+  qualitative) ; **calibration = 30 dev + 30 test minimum par paire** (objectif 200). Avec moins,
+  on n'ajuste pas : on rapporte.
+- **Versionnement** : un `ThresholdSet` (identifiant, date de fixation, empreinte) regroupe poids
+  MQM, `MQM_FAIL_THRESHOLD`, seuil de confiance, seuils `generic_*`, `second_chance_min_gain`,
+  seuils de sondes. Son identifiant est **horodaté sur chaque `qa_results`** (colonne nullable, à
+  côté de `score_version`) ; **changer un seuil change la clé de comparaison** — jamais de delta
+  entre deux jeux.
+- **Une seule maison** : aujourd'hui trois régimes coexistent (constantes de `qa/routing.py`
+  reportées à la main, réglages `Settings` en base éditables par l'admin, exigence « `Settings` avec
+  date »). Cible : les valeurs vivent dans `Settings` (schéma typé, libellés), l'`ThresholdSet`
+  en est l'instantané publié ; `routing.py` lit ce jeu.
+
+### 2.2 Graduation des contrôles déterministes  *(R-3)*
+
+Un contrôle déclenche une **réparation** (`blocking`) seulement s'il est :
+- **objectif** — son verdict ne dépend d'aucun seuil réglable ni d'aucun modèle (alignement,
+  balisage, résidu de script source, encodage/mojibake, script de sortie majoritairement faux) ; ou
+- **calibré** — sa sonde (§6) a produit un verdict avec données et dans le seuil.
+
+Tout contrôle **heuristique à seuil non calibré** démarre `warning` (donnée de comparaison,
+invariant 5) : `ratio`, `omission`, `loops`, `tu_vous`, `meta_text`, `balanced_delimiters`,
+`ngram_repetition`, et — **à requalifier** — `copy_of_source` (similarité à 90 %) et
+`target_language_id` (lingua), aujourd'hui `blocking` alors que leur taux de faux positifs n'est
+mesuré par aucune sonde (`V-13`). Les contrôles historiques zh→fr (`numbers`, `names`,
+`cjk_residual`, `dialogue_punctuation`) restent `blocking` par non-régression. Promotion d'un
+contrôle `warning` → `blocking` : verdict de sonde `ok` sur données réelles, consigné dans la
+CHECKLIST.
+
+### 2.3 Versions de rendu et invalidation  *(R-1, R-6)*
+
+- `CONTEXT_RENDER_VERSION` est à **3** (hash alias/noyau/résumés, anti-spoiler, type de segment,
+  typos). Le texte « une seule montée » est abandonné : les lots C (genre, matrice dirigée),
+  D (rendu neutre, budget de préfixe, état de fin d'arc) et F (étiquette « source non traduite »)
+  **changent le rendu** et doivent monter la version. Doctrine : **les montées sont cumulatives et
+  annoncées ; la re-traduction est groupée par l'opérateur** à la fin d'une campagne de lots
+  (campagne 1 = J5+J6, campagne 2 = J7). Tant qu'aucun corpus n'est traduit à l'échelle, une
+  montée ne coûte rien.
+- **Édition d'un prompt de `prompts/v5/`** : l'empreinte de contenu (`prompt_fingerprint`) entre
+  dans les clés d'appel **et** de ligne de chaque étape à prompt fichier ; une relance re-joue
+  exactement l'étape concernée (invariant 6). Les traductions déjà publiées ne sont **pas**
+  marquées `stale` (le `context_hash` reste l'ancrage de fraîcheur : source, bible, fenêtre,
+  modèle) ; la re-traduction relève de la procédure « invalidation volontaire ». L'écran de
+  relecture doit signaler « produit par une version antérieure du prompt » (à instruire en J4).
+  `rapport.md` (acquis 6) est aligné sur cette sémantique.
+- Une **nouvelle étiquette de version** (`v6`…) reste la voie d'une invalidation volontairement
+  large. Les prompts en code (revue, style, résumés) restent versionnés par `prompt_version`.
+- Toute montée est précédée d'un `impact_preview` exact (même mécanisme que `bible/edit.py`).
+
+### 2.4 Dépendances d'ordre
+
+- Les **changements de schéma d'extraction** (C-1, D-2, D-4, D-6) forcent un rejeu de la pré-passe
+  (coût élevé) : ils sont **groupés en un seul jalon** (J5, « pré-passe v2 »).
+- Les **tests de classe P précèdent** les lots qu'ils guident ; les **sondes sont versionnées avec
+  le code qu'elles mesurent** (la sonde `variant_cap` change avec D-3, `hard_window_rate` avec
+  F-9).
+- Aucune donnée de juge n'est produite à l'échelle avant `V-8a` (les votes par passe ne sont pas
+  persistés aujourd'hui : irrécupérables après coup).
+
+### 2.5 Écarts connus assumés
+
+- **Invariant 8** (« audit global → re-traduction ciblée ») **n'est pas tenu** tant que `G-1`
+  n'existe pas : l'audit est en lecture seule. À mentionner dans `AGENTS.md`.
+- **Auto-préférence** : juge, confirmation et seconde chance restent d'une autre famille que le
+  traducteur ; garde-fou porté par l'admin (D-M9), jamais vérifié par le code.
+- La **confirmation `B-4` est faite par le même modèle** que celui qui a signalé le défaut, avec
+  « doute sincère → confirme » : sa précision est une hypothèse à mesurer (H15, `B-8`).
+
+---
+
+## 3. Registre des constats de l'audit (état)
+
+Audit de l'ensemble du pipeline hors nommage (quatre volets, constats clés revérifiés dans le
+code). Légende : ✔ livré · ◐ partiel · ○ à faire.
+
+### 3.1 Défauts majeurs
+
+| # | Défaut | Lot | État |
+|---|---|---|---|
+| Q1 | Aucun genre grammatical / pronom / honorifique dans extraction, bible, rendu, hash | C | ○ |
+| Q2 | Audit de cohérence en lecture seule : rien ne re-traduit (invariant 8 non bouclé) | G-1 | ○ |
+| Q3 | Prompt du juge quasi inexistant, score ad hoc | B-1, B-2 | ✔ (calibration `B-8` ○) |
+| Q4 | Verdict porté par le chapitre entier | B-3 | ✔ |
+| Q5 | Défaut critique vu par une minorité de passes supprimé | B-4 | ✔ |
+| Q6 | Aucune détection de source copiée / langue de sortie | B-5 | ✔ (non calibré, `V-13`) |
+| Q7 | Sortie tronquée sans repli ; alignement non validé | A-3, F-7 | ◐ (A-3 ✔ ; **F-7 promu J3**) |
+| Q8 | Typographie : seul `fr`, dépendante de la sortie du modèle | E-1, E-2 | ◐ (`fr` ✔ ; autres profils ○) |
+| Q9 | `context_hash` ne couvre pas les alias | A-1 | ✔ |
+| Q10 | Anti-spoiler incomplet | D-1, D-4 | ◐ (alias/décisions à date ✔ ; **révélation d'identité ○**, voir D-1) |
+
+Fonctionnement : `core_limit` câblé (A-2 ✔) · couture du dernier lot (A-4 ✔) · titres de
+chapitre/œuvre jamais traduits (E-4 ○).
+
+### 3.2 Traduction
+
+| # | Constat | Lot | État |
+|---|---|---|---|
+| T1 | Prompts `translate*.md` minces (dialogues, onomatopées, idiomes, poésie, titres…) | F-1 | ○ |
+| T2 | Aucune consigne sur le bloc « analyse de scène » | F-2 | ○ |
+| T3 | Type de segment absent de la fenêtre | F-3 | ✔ |
+| T4 | L'analyste ne reçoit pas le guide de style | F-4 | ○ |
+| T5 | Réparation appauvrie (ni style, scène, continuité, voisinage) | F-5 | ○ |
+| T6 | Défaut sans `segment_ids` → réparation de la fenêtre entière | F-6 | ○ |
+| T7 | Continuité en début d'arc : verbatim = texte source non étiqueté | F-8 | ○ |
+| T8 | Seconde chance : statut publié, marge, `reasoning_effort` | A-6 | ✔ (marge à calibrer) |
+| T9 | `is_hard_window` : un segment escalade tout le chapitre ; heuristiques POEM/SYSTEM propres au zh | F-9 | ○ |
+| T10 | Hardcodés zh→fr en chemin générique (tu/vous, politesse, `chengyu`) | F-10 | ○ (typos A-7 ✔) |
+| T11 | Température 0,2 en dur | F-9 | ○ |
+
+### 3.3 QA
+
+| # | Constat | Lot | État |
+|---|---|---|---|
+| A1 | Prompt du juge sans définitions/exemples/barème | B-1 | ✔ |
+| A2 | Score non MQM, sans normalisation | B-2 | ✔ |
+| A3 | Verdict par fenêtre | B-3 | ✔ |
+| A4 | Agrégation avec sévérité dans la clé, pas de plancher critical | B-4 | ✔ |
+| A5 | Copie de source / langue de sortie ; amorce « résidus » en 12ᵉ passe | B-5, B-4 | ✔ |
+| A6 | Contrôles s'arrêtent au premier défaut | B-6 | ○ (collecte exhaustive) |
+| A7 | `check_ratio` calibré uniquement zh→fr | B-9 | ○ |
+| A8 | `check_numbers` : `\d+` ASCII, sous-chaîne | B-9 | ○ |
+| A9 | `check_dialogue_punctuation` : seulement `"` / `«` | B-9 (dépend E-1) | ○ |
+| A10 | `check_tu_vous` : fenêtre entière, `ton`, règles sans date | B-9 | ✔ |
+| A11 | Le juge ne reçoit ni arc, ni continuité, ni scène | B-7 | ○ |
+| A12 | Routage non gradué ; confiance 0,6 non calibrée | B-6, B-8 | ◐ (gradation ✔ ; re-juge, calibration ○) |
+| A13 | Contrôles absents (délimiteurs, méta-texte, mojibake, n-grammes) | B-5 | ✔ |
+
+### 3.4 Pré-passe, bible, contexte
+
+| # | Constat | Lot | État |
+|---|---|---|---|
+| P1 | Aucun genre/pronom/honorifique/auto-désignation | C | ○ |
+| P2 | Index d'alias = sous-chaîne brute ; `_compact` retire espaces et apostrophes | D-2 | ○ |
+| P3 | Pas d'enrichissement continu (invariant 2) | D-9 | ○ |
+| P4 | Anti-spoiler : alias/décisions/entités | D-1, D-4 | ◐ |
+| P5 | Plafond de 100 fusions silencieux | D-3 (bilan A-8 ✔) | ◐ |
+| P6 | Fusions/types validés sans contexte | D-3 | ○ |
+| P7 | Homonymes et titres évolutifs fusionnent | D-4 | ○ |
+| P8 | Fiches à date sans plafond ni contradiction | D-5 | ○ |
+| P9 | Matrice d'appel symétrique ; seul tu/vous | C-3 | ○ |
+| P10 | Guide de style orienté zh, sans extraits source | D-6 | ○ |
+| P11 | Résumés : plafonds, troncature par la fin, pas d'état de fin d'arc | D-7 | ○ |
+| P12 | `core_limit` inopérant ; noyau mal ordonné ; pas de budget de préfixe | A-2 ✔, D-8 | ◐ |
+| P13 | Hygiène extraction (`extract.md` « v3 », docstring, `zh`) | A-7 | ✔ |
+
+### 3.5 Aval
+
+| # | Constat | Lot | État |
+|---|---|---|---|
+| V1 | Audit en lecture seule | G-1 | ○ |
+| V2 | Pas d'audit de style/ton/continuité/dérive | G-2 | ○ |
+| V3 | Titres jamais traduits ; libellés d'export en français | E-4 | ○ |
+| V4 | Couture Temporal sautée pour le dernier lot | A-4 | ✔ |
+| V5 | `context_hash` : alias, textes de résumés ; `_prev_summary` dupliqué | A-1 | ✔ |
+| V6 | Typographie : dispatch en dur, pas de normalisation avant `: ; ! ?` | E-1/E-2 | ◐ |
+| V7 | Seconde chance : voir T8 | A-6 | ✔ |
+| V8 | Budget : coutures non comptées ; `BudgetExceeded` retentée | A-5 | ✔ |
+| V9 | Notes d'auteur non persistées | E-5 | ○ |
+| V10 | Profils absents (`ko`, `ru`, `de`, `es`, `it`, `pt` → `other`) | E-6 | ○ |
+| V11 | EPUB : TOC plate, JSONL pauvre ; tie-break `(attempt, id)` | E-7 (tie-break A-7 ✔) | ◐ |
+| V12 | **Crédits de traducteur/éditeur ingérés comme récit** (mesuré 20/20 chapitres sur `example/`) | E-5b | ○ **promu J3** |
+| V13 | Aucun aligneur inter-versions | V-11 ✔ ; V-12 différé | ◐ |
+
+---
+
+## 4. Décisions acquises (font foi)
+
+### 4.1 Qualité (D-Q1…D-Q10)
+
+- **D-Q1** Genre grammatical et marqueurs de personne (pronom, honorifique, auto-désignation) =
+  données **structurées, versionnées et hachées** de la bible, extraites par la pré-passe,
+  injectées dans la ligne d'entité, contrôlées par la QA quand la cible a du genre ; pilotés par
+  drapeaux de profil (`has_grammatical_gender` cible, `gendered_source` source), jamais par paire.
+- **D-Q2** Fermer la boucle d'audit : audit → segments en écart → re-traduction ciblée → ré-audit,
+  **bornée** (`audit_max_rounds`, arrêt si les écarts ne baissent plus). L'audit reste lecture
+  seule ; le workflow orchestre la correction.
+- **D-Q3** Le juge suit un **protocole MQM explicite** (prompt versionné, `quote`, échelle de
+  confiance), un **score normalisé par volume source**, un **verdict par segment**, une
+  **agrégation sans perte** pour `critical`/`major`.
+- **D-Q4** La QA déterministe **gradue** (§2.2), **collecte tous** les segments fautifs et gagne
+  des contrôles indépendants de la paire (copie de source, script/langue de sortie, méta-texte).
+- **D-Q5** Typographie = **`TypographyProfile` déclaratif** (`fr` complété, autres profils en E),
+  idempotence testée **par profil**. **Répartition explicite** (E-2) : une règle est portée soit
+  par le post-traitement déterministe (fonction pure du texte), soit par le profil/la bible
+  (convention d'œuvre), soit par le LLM (exige le sens) — ce dernier **jamais seul** : un contrôle
+  déterministe le rend visible. Un comportement spécifié et testé n'est jamais requalifié en bug
+  sans décision explicite.
+- **D-Q6** Contexte **fidèle à la date** : alias, décisions, entités rendus à partir de leur
+  chapitre ; `context_hash` couvre **tout ce que le prompt rend**.
+- **D-Q7** Le **titre** (chapitre, œuvre) est un segment de type `title` : traduit, jugé, haché,
+  exporté ; aucun libellé d'export codé en français.
+- **D-Q8** Prompts de traduction/réparation/scène enrichis par blocs **paramétrés par profil** ;
+  la réparation reçoit le **même contexte** que la traduction.
+- **D-Q9** Toute dégradation silencieuse devient visible dans le bilan du job.
+- **D-Q10** Aucune correction ne contourne un invariant.
+
+### 4.2 Nommage des entités (D-N1…D-N9) — livré
+
+- **D-N1** Une décision n'est écrite que si elle a été tranchée : le repli « identité » n'est
+  jamais persisté ; sans règle déterministe l'entité est **non décidée** (`(non décidé)`).
+- **D-N2** Trois niveaux : *mécanique* (translittération par profil source, forme indicative,
+  jamais une décision), *éditorial* (rôle `namer`, par lots, contextuel), *contrôle* (relecture
+  croisée + conseil, routage par risque).
+- **D-N3** Le `namer` propose et justifie ; il ne détecte jamais les entités au runtime
+  (Aho-Corasick) et ne voit que des IDs stables et des extraits référencés par ID de segment.
+- **D-N4** Aucune table par paire dans le code : les principes vivent dans `prompts/v5/namer.md`
+  paramétré par les langues ; les profils ne portent que la translittération mécanique.
+- **D-N5** `keep` = **choix tracé** (stratégie, justification, confiance, auteur) ; la
+  justification de repli n'est jamais présentée au relecteur (anti-acquiescement).
+- **D-N6** Revue à **couverture complète** et routage par risque `needs_council` : désaccord avec
+  forme proposée, `keep` non confirmé sur type commun {faction, technique, item, titre, lieu},
+  confiance < `naming_confidence_threshold`, collision, incohérence d'entité composée (motif v).
+- **D-N7** Entités composées détectées mécaniquement (`prepass/composition.py`, table d'alias,
+  frontières du profil source), signalées, jamais réécrites automatiquement.
+- **D-N8** Provenance complète ; `human` et `inherited` **jamais re-tranchés** ; migration
+  `rename-entities` append-only avec aperçu d'impact et invalidation ciblée.
+- **D-N9** Rôle `namer` **optionnel**, repli `analyst`. `prompts_version` = `v5`.
+
+### 4.3 Sémantique des livraisons du lot B (font foi)
+
+- **B-2 (score)** : poids MQM critical 25 / major 5 / minor 1 / cosmetic 0 ; densité normalisée par
+  volume source (mots en alphabétique, caractères en CJK via `LanguageProfile.is_cjk`) ;
+  `score = 1 − min(1, densité / MQM_FAIL_THRESHOLD)` ; la `confidence` du juge est un **signal
+  séparé**. `SCORE_VERSION = "mqm1-window"` ; migration `0021` (`qa_results.score_version`,
+  nullable, `NULL` = historique). **Jamais de delta entre deux `score_version`** ; la relecture
+  masque tout score d'un autre protocole.
+- **B-3 (verdict par segment)** : `routing.segment_statuses`, trois règles — strict (aucune issue
+  `major+`, aucun suspect déterministe, `minor` sous seuil), suspect non nommé, **doute non
+  localisable** (verdict de fenêtre défavorable sans signal localisable → fenêtre entière
+  flaggée) ; un signal localisé même `minor` n'affecte que son segment. `translations.status` est
+  par segment ; `sync_chapter_status` inchangé ; la seconde chance cible les segments douteux
+  (repli fenêtre sans signal) ; `is_better` : rang de verdict → nombre d'acceptés → score ;
+  `SEGMENT_SCORE_VERSION = "mqm1-segment"` ; **statut épinglé** par segment
+  (`published_statuses`) : un marquage humain rend le segment inéligible à la seconde chance.
+  Les attestations de comptage par segment (2/1, 1/1, 2/2) sont la sémantique voulue.
+- **B-4 (agrégation sans perte)** : clé de vote `(segment_id, category)` **sans sévérité** ;
+  sévérité retenue = max des passes signalantes ; plancher : un `critical` vu par ≥ 1 passe
+  (≥ 2 au-delà de 3 passes) survit à la minorité, marqué `needs_confirmation` ; `major`/`minor`/
+  `cosmetic` à minorité tombent. **Marquage élargi** : une sévérité retenue `critical`/`major` dont
+  les votes de niveau restent sous la majorité est aussi marquée, même sur une clé majoritaire.
+  **Repli `fallback_severity`** (plus haute sévérité soutenue par une majorité cumulée de passes) :
+  à l'infirmation le défaut se replie à ce niveau ; il n'est écarté que s'il ne survivait que par le
+  plancher. **Passe de confirmation** (`prompts/v5/judge_confirm.md`, rôle `judge`,
+  `ConfirmationResult`, doute → confirme) qui tranche **avant réparation** dans `judge_window`
+  (tous flux). Clé `judge_confirm_key` = clé + `prompt_fingerprint` du prompt **effectif**.
+  Amorces réordonnées (3 premières : exactitude+complétude, terminologie+noms, résidus+fluidité),
+  **10 amorces**, `JUDGE_PASSES_MAX = 10` (défauts 3 / 10 renforcé). `QaIssue.needs_confirmation`
+  et `fallback_severity` sont `SkipJsonSchema` : jamais dans le schéma envoyé au juge.
+- **B-5 (contrôles génériques, `qa/generic.py`, pur)** : `copy_of_source` (rapidfuzz `3.14.6`,
+  NFKC lettres/chiffres, seuil 90, < 10 caractères non jugé, hors formes `keep` et `author_note`),
+  `target_script` (`LanguageProfile.script`, majorité stricte), `target_language_id` (lingua
+  optionnel, extra `lingua-language-detector==2.2.0`, drapeau + seuil de confiance, détecteur
+  construit une fois), `encoding`, `meta_text`, `balanced_delimiters` (**comparé à la source** :
+  seules les ruptures introduites par la traduction), `ngram_repetition` (seuil échelonné par taille
+  de motif + garde source). Graduation à revoir : §2.2.
+- **§6.1 (empreinte de prompt)** : `prompt_fingerprint` dans les clés de chaque étape à prompt
+  fichier ; `QaCategory` = 6 valeurs (parité épinglée avec `prompts/v5/judge.md`).
+- **Seconde chance (A-6)** : compare le statut publié (`REPAIR` ramené à `FLAGGED`), marge
+  `second_chance_min_gain` = 0,05, transmet `reasoning_effort`.
+
+---
+
+## 5. Feuille de route
+
+Ordre : **J1 → J2 → J3 → J4 → J5 → J6 → J7 → J8**, puis J9 (décisions SOTA avancé). Chaque jalon
+se clôt par : `mypy --strict`, `ruff`, suite complète verte, non-régression zh→fr, mise à jour de
+la CHECKLIST, et — dès J2 — une ablation (§7).
+
+### J1 — Prérequis de mesure *(nouveau, bloque tout le reste)*
+
+- **V-8a** : `JudgePass` persiste, par passe, les clés d'issues `(segment_id, category, severity)`
+  (pas les descriptions : volume borné) ; champ optionnel, anciennes lignes lisibles (régime de
+  `batching_version`), inclus dans `to_dict()` (provenance). Prérequis de l'accord inter-passes et
+  trace naturelle de la décision `needs_confirmation` de B-4. **À faire avant toute exécution
+  réelle.**
+- **Baseline** : poser un tag sur `bc03800` (dernier commit avant la première tranche du plan
+  qualité) et un tag sur le HEAD courant ; ces deux états sont les points « 0 » et « A+B » des
+  ablations.
+- **Pilote de 20 chapitres** (`bench --witness`, tarifs réels) sur une œuvre ; fumée E2E
+  non-chinoise (en→fr puis fr→en) ; modèle de coût **recalculé** : coût du juge séparé (10 passes,
+  confirmation, rondes de réparation), à comparer au modèle d'`architecture.md` §13 (juge ≈ 2,5× la
+  source, caduc).
+- **Jeu annoté** (grille MQM identique humain/machine, aveugle) : ≥ 60 segments par paire
+  stratifiés dialogue/action/poésie/lore dense, **dont une œuvre peu diffusée** (contamination) ;
+  séparation dev/test fixée à la constitution (§2.1).
+- **Corpus `example/`** (zh→en, 20 chapitres, traduction de fans, ignoré par git, œuvre protégée) :
+  mesure locale uniquement, jamais versionné ni envoyé à un tiers par une sonde. Il ne calibre ni
+  zh→fr, ni en→fr, ni une quelconque qualité éditoriale.
+
+### J2 — Clôture du lot B
+
+- **B-6 (reste)** : (1) chaque contrôle **collecte tous** ses segments fautifs (`segment_ids`
+  complet, `details` tronqué) ; (2) **re-juge renforcé** (mode 10 passes) avant `flagged`, déclenché
+  par le **désaccord inter-passes** (fraction de passes en désaccord sur la présence d'un défaut
+  `major+`, déjà calculée dans l'agrégation) — **pas** par la confiance auto-déclarée tant que H9
+  n'est pas tranchée ; seuil de désaccord fixé avant mesure. Note : le mode renforcé est déjà
+  déclenché a priori sur les fenêtres à enjeu (`is_hard_window` ou risques de scène).
+- **B-7** : `build_judge_messages` ajoute les blocs **arc** (`blocks[1]`), **continuité**
+  (`blocks[3]`) et une version **compacte** de l'analyse de scène (locuteurs, registre par segment) ;
+  `slice_context` les garde en tête de chaque lot ; `plan_judge_batches` les compte
+  (`JUDGE_STRUCTURED_REQUEST_TOKENS`).
+- **B-8** : jeu annoté (J1) ; `calibration.py` rejoue poids MQM, `MQM_FAIL_THRESHOLD`, seuil de
+  confiance, mode de confirmation, **sur dev**, évalue sur **test** ; rapport kappa ; **garde de
+  capacité du juge** (kappa minimal par paire : en dessous, le rôle n'est pas éligible à porter le
+  routage) ; **précision de la confirmation** (H15) ; résultat figé dans un `ThresholdSet` daté
+  (§2.1) qui estampille `qa_results`. Les seuils `generic_*` sont figés par leurs sondes (V-13), pas
+  par B-8.
+- **B-9 (reste)** : `check_ratio` par **famille de scripts** dans `LanguageProfile`, plancher de
+  longueur source, borne robuste par médiane de fenêtre, bornes proposées par la sonde (V-7) ;
+  `check_numbers` à **frontières** (`(?<!\d)…(?!\d)`), séparateurs par profil, chiffres chinois via
+  `chinese_to_int`, table « nombre en lettres » optionnelle par cible ; `check_dialogue_punctuation`
+  via `TypographyProfile` de la **cible** (débloqué pour `fr`/`none` ; autres profils avec E-1).
+- **V-8** : `calibration.py` gagne `reliability_table` + `ece` (seuil ≤ 0,10) ; sonde
+  `judge_agreement` (dépend de V-8a) ; comparaison « désaccord inter-passes vs confiance » (H14).
+- **V-13** : banc faux positifs/faux négatifs de `copy_of_source`, `target_script`,
+  `target_language_id` (négatifs réels = traductions anglaises de `example/` ; positifs fabriqués
+  = cible = source ; cas témoin `铁锈湖。` ↔ `Lake Rusty.` ; **ne couvre pas le cas dur latin→latin**,
+  à construire par corpus synthétique en→fr). Verdict `ok` requis pour garder un de ces contrôles
+  en `blocking` (§2.2).
+- **A-6 (reste)** : calibrer `second_chance_min_gain` en contexte réel (A/B).
+
+### J3 — Robustesse source et sortie *(promu : défauts de classe A)*
+
+- **E-5b — paratexte de traducteur/éditeur (V12)** : le mécanisme existe
+  (`CleanerRules.author_note`, `ingestion/cleaner.py`) ; correctif = **règle de profil** (`en`,
+  `fr`, … : `Translator:`, `Editor:`, `Translated by`…, ancré en début de ligne, ligne courte,
+  jamais de mot-clé d'une langue dans le chemin par défaut de `other`) **plus un repli structurel
+  agnostique du script** : une même ligne courte répétée en tête de ≥ 80 % des chapitres est du
+  paratexte (seuil fixé avant mesure ; revue humaine via le rapport d'ingestion). **Rien n'est
+  supprimé sans trace** : le paratexte retiré va dans `chapter_author_notes` avec sa cause
+  (`rule` | `repeated-header`). Effet : plus de crédits dans l'IR, ni traduits, ni extraits en
+  entités (« Strivon », « Ash », « Geoffrey_ »). Tests sur extraits minimaux versionnés (« The
+  translator nodded. » conservé ; répétition 20/20 détectée, 2/20 non ; idempotence de `clean`).
+  Sonde **V-14** (précision/rappel de la détection).
+- **E-5 — notes d'auteur** : persister `Chapter.author_notes` (table, migration), webui, non
+  traduites par défaut, option d'export « section Notes » ; règles `author_note` par profil source.
+- **F-7 — fenêtrage adaptatif de la traduction** : découpage a priori au-delà d'un seuil estimé de
+  tokens de sortie (modèle `plan_judge_batches`), **repli par division** sur `LlmTruncatedError`,
+  chevauchement de continuité intra-chapitre, `context_hash` par sous-fenêtre, `complete_resilient`
+  comme pour la scène. Un chapitre long ne doit plus échouer entièrement.
+
+### J4 — Lot E : typographie par profil, titres, profils, export
+
+- **E-1** `TypographyProfile` : profils `en`, `es`, `de`, `it`, `ru`, `ja`, `zh`/`ko` ; `other` =
+  identité **déclarée** ; casse de titre `sentence | title`, `dialogue_style quotes | dash`.
+- **E-2** Répartition (D-Q5) appliquée à `fr` (livrée) puis aux autres profils. Points tranchés :
+  espaces avant `: ; ! ?` et `»` = déterministe **par normalisation puis insertion** (gardes :
+  `://`, `\d:\d`, nombres, balisage, code) ; guillemets/apostrophes/suspensions/tirets = déterministe ;
+  **casse des titres** = convention portée par le profil (`fr` garde `title` par défaut, comportement
+  spécifié et testé) ; **`1,234` conservé** (ambiguïté décimale documentée) — le sens relève du LLM
+  + `check_numbers` ; **ordinaux** : résidus anglais seulement, `1re` seulement si le genre est
+  connu (lot C), sinon non touché + `warning` ; **tiret de dialogue** = décision de profil, le
+  post-traitement convertit ; noms propres/termes/registre = LLM + bible (`check_names`).
+- **E-3** Idempotence par profil (déjà paramétrée sur le registre) + golden files par profil.
+- **E-4** Titres traduits : segment `title` (sans renuméroter les segments existants — invariant 1),
+  traduit avec la bible, jugé, haché ; titre de l'œuvre/auteur via une étape « métadonnées » ;
+  libellé de chapitre issu du profil cible (`chapter_label`), repli générique `#N` ; description DC
+  et glossaire par profil. Migration : segments `title` créés à la ré-ingestion ou par commande.
+- **E-6** Profils déclaratifs `ko`, `ru`, `de`, `es`, `it`, `pt` (chapitrage, `politeness` T-V,
+  `term_rules` avec flexions, `dialog_quotes`, `script`, `typography`, ratios par famille) ; `other`
+  = repli avec avertissement visible ; un profil entre au registre avec un jeu minimal de tests.
+- **E-7** EPUB : TOC hiérarchique (arc → chapitre), JSONL avec `context_hash`, modèle, statut,
+  auteur de la décision.
+- **Écran de relecture** : indicateur « produit par une version antérieure du prompt » (§2.3).
+
+### J5 — Pré-passe v2 *(un seul changement de schéma d'extraction)*
+
+Regroupe C-1/C-2, D-2, D-3, D-4, D-5, D-6 ; **un seul rejeu** de la pré-passe pour les œuvres déjà
+traitées. Migrations nullables, sans backfill.
+
+- **C-1 schéma d'extraction** : `ExtractedEntity.gender ∈ {masculine, feminine, neuter, plural,
+  unknown}` + `gender_evidence` (fragment source) ; `ExtractedAddress.honorific` ; `ExtractedSelfRef`
+  (auto-désignation 俺/僕/私, « je »/« moi » avec registre) ; `prompts/v5/extract.md/.json`
+  paramétrés par `gendered_source` (source) et `has_grammatical_gender` (cible) ; « ne pas deviner :
+  `unknown` plutôt qu'inventer ».
+- **C-2 persistance** : `entities.gender` + `gender_from_chapter` (transitions) ; marqueurs de
+  personne append-only ; réduction par **vote majoritaire pondéré par les preuves** (une transition
+  explicite l'emporte à date) ; `auteur ∈ prepass | human | inherited`.
+- **D-2 index d'alias source-aware** : frontières de mots du profil **source** après l'automate
+  (scripts à espaces) ; sous-chaîne conservée pour les scripts sans espaces ; extraction de **toutes
+  les surfaces fléchies** ; `_compact` ne retire plus apostrophes ni espaces internes en latin ;
+  tests : « Han » ≠ « Hannah », « Ma Ry » ≠ « Mary ».
+- **D-3 fusions avec contexte, sans plafond silencieux** : 2–3 extraits (`segment_id` + court texte)
+  et relations/faits déjà extraits dans `_alias_messages` et `_validate_type` ; plafond 100
+  remplacé par un traitement **par lots** avec **bilan du reliquat** (A-8) ; seuil de longueur par
+  script. La sonde `variant_cap` est adaptée (mesure du reliquat).
+- **D-4 homonymes, titres évolutifs, **révélation d'identité** (Q10)** : champ `disambiguator` ;
+  conflit même nom / contextes divergents → validation LLM de séparation (`split`) ; **lien daté
+  `alias_of(from_chapter)`** : la date d'une fusion d'alias (« le vieux mendiant » = « l'Empereur »)
+  est le chapitre de **révélation**, pas la première occurrence de la surface. Corrige le défaut
+  actuel : `Alias.from_chapter = min(chapters)` et `Entity.revealed_at_chapter = chapters[0]` sont
+  des premières apparitions, donc D-1 ne ferme pas ce cas. Le test H3 est étendu à cette sémantique.
+- **D-5 fiches à date bornées** : plafond de `K` faits par entité, fold périodique, `supersedes`
+  pour les faits contradictoires issus de la pré-passe ; champs `statut`/`camp`.
+- **D-6 guide de style sur extraits** : 3–6 extraits source stratifiés (`segment_id`) en plus des
+  résumés ; `chengyu` → `idioms_fixed_expressions` ; champ `address_and_names` ; rendu neutre ;
+  lecture tolérante des anciens guides.
+
+### J6 — Assemblage du contexte et rendu *(campagne 1 : monte `CONTEXT_RENDER_VERSION` à 4)*
+
+- **C-3 rendu et hash** : ligne d'entité `genre : féminin` / pronoms attendus ; `entity_refs` gagne
+  `gv` (version de genre) ; matrice d'appel **dirigée** (`A → B : vous`) avec plage et niveau
+  (`familier/neutre/respectueux/honorifique`) au-delà de tu/vous (P9).
+- **C-4 QA d'accord** : contrôle déterministe optionnel quand la cible a du genre (marqueurs par
+  profil cible : pronoms, déterminants, participes) ; démarre `warning`, promu `blocking` par sonde
+  (§2.2). **C-5** webui : genre éditable (`auteur="human"`, invalidation), indicateur « N entités
+  de genre inconnu ». **C-6** `translate-constraints.md` : respecter genre/pronoms fournis.
+- **D-1 (reste)** : consommer `alias_of(from_chapter)` (D-4) dans le rendu et l'index ; `present`
+  filtré sur révélation, pas seulement première occurrence.
+- **D-7 résumés** : troncature **par la tête** (jamais la fin de l'arc) ; **état de fin d'arc**
+  structuré (matrice d'appel + faits retenus + entités actives) injecté au début de l'arc suivant
+  (invariant 8 : point de départ des arcs parallèles) ; plafond de résumé d'œuvre proportionnel ;
+  repli mécanique de `bound_summary` visible (A-8).
+- **D-8 noyau et budget de préfixe** : critère composite (chapitres distincts × poids du type,
+  priorité `role == protagonist`) ; lignes avec alias et stratégie ; **budget de préfixe** en tokens
+  (guide + résumé d'œuvre + résumé de série + noyau) avec **dégradation déterministe** (noyau
+  périphérique d'abord, puis résumés) — jamais de troncature silencieuse.
+- **D-9 découverte d'entités nouvelles** (phase « delta » en fin d'arc ; subsume l'ancien C3.4).
+  **Conflit d'invariants arbitré** : invariant 2 (bible « enrichie en continu ») vs invariant 8
+  (« bible v0 gelée ») ne se contredisent que si le delta modifie la bible *pendant* qu'un lot
+  d'arcs la lit. Arbitrage : le delta s'exécute **entre** deux lots d'arcs et en fin de run ; les
+  arcs d'un lot partent de la **même** version ; les entités découvertes sont append-only
+  (`auteur="delta"`), ne modifient aucune décision existante ; `invalidate_stale` ne marque que les
+  chapitres dont la fenêtre **contient** la nouvelle forme (le `context_hash` ne porte que les
+  entités `present`) ; une entité `delta` reste **non décidée** jusqu'au `namer`.
+
+### J7 — Lot F : prompts, scène, réparation *(campagne 2)*
+
+À mesurer par ablation **une sous-étape à la fois** pour pouvoir attribuer les gains.
+
+- **F-1** `translate.md` + `translate-constraints.md` : blocs paramétrés par profil (arbitrage
+  fidélité/naturalité, voix et temps, dialogues via `TypographyProfile`, onomatopées, idiomes
+  « adapter vs gloser selon `intent` », humour, poésie, messages système, pensées, titres et segments
+  courts, répétitions voulues, genre/pronoms) ; `__DIALOGUE_RULES__`, `__IDIOM_RULES__`,
+  `__NARRATIVE_TENSE__` renseignés par le profil.
+- **F-2** consigne explicite sur `intent` preserve/adapt/gloss et politesse par locuteur ;
+  `Speaker.politeness` énuméré, aligné sur la matrice d'appel ; `speakers[].entity` inconnus →
+  candidats du delta (D-9).
+- **F-4** `scene_prefix` inclut au moins `voice`/`tense` ; retirer « Pas de guide de style ».
+- **F-5** `build_repair_messages` : préfixe stable, scène, continuité, **voisinage** (±2 segments
+  avec leur traduction courante) ; `retranslate_segments` : « autre formulation, même fidélité »
+  plutôt que `issues=[]`.
+- **F-6** un défaut sans `segment_ids` n'entraîne plus la réparation de la fenêtre entière :
+  attribution déterministe au segment le plus probable ou `warning`.
+- **F-8** le bloc continuité **étiquette** « source non traduite » quand N-1 est absent (ou omet
+  le verbatim au premier passage) ; l'état de fin d'arc (D-7) amorce l'arc.
+- **F-9** `is_hard_window` : escalade **proportionnelle** (part de segments `poem`/`system`) ;
+  `scene.risk_segments` peut escalader la passe initiale par un second appel ciblé ; heuristiques
+  `POEM`/`SYSTEM` déplacées en règles de profil (`SegmentRules`) ; température **par rôle**
+  (`RoleConfig`, vérifiée avec le mode de thinking). La sonde `hard_window_rate` est adaptée.
+- **F-10** `PolitenessRules` étendu aux profils T-V morphologiques (es, de, it, ru, pt) ; rendu
+  « MATRICE D'APPEL » et marqueurs lus du profil **cible** ; plus de « tu/vous » en dur dans
+  `pipeline.py`.
+
+### J8 — Lot G : audit, dérive, boucle fermée
+
+- **G-1** audit → `AuditFinding.segment_id` → `invalidate_stale` ciblé → `retranslate_segments` →
+  ré-audit ; `audit_max_rounds` = 2, arrêt si les écarts ne baissent plus ; budget agrégé avec les
+  coutures (A-5) ; résultats **persistés** (table `audit_findings` : round, type, segment, statut).
+  **Ferme l'écart connu sur l'invariant 8.**
+- **G-2** audit de **dérive stylistique** : statistiques stylométriques déterministes par arc et
+  chapitre (longueur de phrase, taux de dialogue, ratio source/cible, richesse lexicale,
+  ponctuation) comparées arc à arc (z-score borné) + audit LLM échantillonné (fin de l'arc N-1,
+  début de l'arc N + guide de style → verdict de ton/registre) ; seuils fixés avant mesure ;
+  `AuditFinding(type="style_drift")`. Subsume l'ancien « seuil de péremption » de C3.3.
+- **G-3** audit tu/vous et noms alignés sur les règles **à date** et **par segment** (même fonction
+  que le prompt et la QA).
+- **G-4** seuls les écarts `blocking` rouvrent une traduction ; les `warning` sont rapportés.
+
+### J9 — SOTA avancé : décisions à prendre sur données (ex-C3)
+
+Ces pistes n'ont **aucun propriétaire ni critère d'entrée** aujourd'hui. Elles sont gelées jusqu'à ce
+que J1–J2 donnent un taux de `flagged`, un coût et un kappa. Chacune est soit **intégrée à un
+jalon**, soit **écartée par une décision écrite** :
+
+| Piste | Question à trancher | Condition d'entrée |
+|---|---|---|
+| **Refine source-ancré** (ex-C3.1, `translation/refine.py`) | Compatible avec l'invariant 4 (« pas de passe styliste systématique ») ? Oui **seulement** pour fenêtres à enjeu, ancré sur la source, sortie structurée versionnée | MQM de base et part de segments `flagged` qui justifient le coût |
+| **Exemplaires de style** (ex-C3.2) | 2–4 paires source→cible choisies par registre, **hors `context_hash`** ? | gain mesuré par ablation F-1 |
+| **Métriques littéraires** (ex-C3.3) | littéralité/diversité, métrique QA-based, protocole BWS/ESA | corrélation humaine mesurée |
+| **QE neuronale indépendante** (promise par `architecture.md` §8.2) | signal indépendant du LLM (famille COMET/MetricX à licence compatible) pour triage et pour dépister les régressions entre campagnes d'annotation | jeu annoté dev pour valider avant tout routage |
+| **Multi-candidats** (best-of-N, sélection QE/MBR) sur fenêtres difficiles | remplace-t-il la seconde chance unique ? coût ? | taux de fenêtres résistantes à la réparation |
+| **Enrichissement fin d'arc des fiches** (ex-C3.4) | **fusionné** avec D-9/D-5/D-7 | — |
+| **Série hors MVP** : audit de dérive inter-ouvrages, contexte série dans `extract`, vue groupée, export de glossaire marquant l'hérité | extension de G-2 / D-6 | après G |
+
+---
+
+## 6. Validation des hypothèses ◇
+
+Une hypothèse n'est pas toujours testable de la même façon ; le plan la **classe** et dit ce qui ne
+peut pas être automatisé.
+
+| Classe | Ce qui prouve | Mécanisme | Où | Conclut |
+|---|---|---|---|---|
+| **P** propriété du code | propriété d'une fonction pure | test de propriété (Hypothesis, profil `ci` dérandomisé, `explore` hors CI) + cas dorés | `tests/unit/`, CI | un contre-exemple **prouve** un défaut ; son absence **lève le doute sur l'espace exploré** |
+| **M** mesure sur corpus | un taux ou un effet | sonde déterministe **sans LLM** (`evaluation/probes.py`) | logique en CI sur corpus synthétique ; données réelles par `translate-factory probe …` | un nombre comparé à un seuil fixé avant |
+| **J** jugement | avis humain ou modèle | jeu annoté + accord (kappa), `calibration.py` | commande dédiée, **hors CI** | un accord ; jamais une preuve seule |
+
+### 6.1 Hypothèses et état
+
+| # | Hypothèse | Classe | État |
+|---|---|---|---|
+| H1 | Idempotence NBSP/U+202F avant `»`, par profil | P | ✔ `V-2` (inventaire dérivé du registre) |
+| H2 | Effet du plafond de 100 fusions | M | ✔ sonde `variant_cap` (`V-5`) ; **à adapter à D-3** |
+| H3 | Fuite d'alias à date | P puis M | ◐ `V-4` teste le **filtre** ; la sémantique de **révélation** exige D-4 (test à étendre) |
+| H4 | `context_hash` couvre tout ce que le prompt rend | P | ✔ `V-3` (exhaustivité par mutation + inventaire pydantic) |
+| H5 | Faux positifs de `check_ratio` | M | ◐ sonde `ratio_calibration` (`V-7`) prête ; mesure zh→en sur `example/` à exécuter (J1) ; **ne calibre pas zh→fr** |
+| H6 | Faux positifs de `check_tu_vous` | M | ✔ banc construit (`V-6`) ; taux réel = corpus |
+| H7 | Part de `risks` qui escalade | M | ✔ sonde `hard_window_rate` ; **à adapter à F-9** |
+| H8 | Biais de longueur du juge en sélection | J | ○ `V-9` |
+| H9 | Confiance auto-déclarée mal calibrée | J | ○ `V-8` (+ jeu annoté) |
+| H10 | Fréquence de « Quoi? » émis | M | ✔ sonde `typography_delta` ; sans objet pour la correction (E-2 rend la typographie indépendante du modèle) |
+| **H11** | FP/FN de `copy_of_source` / `target_script` / `target_language_id` | M | ○ **V-13** (J2) |
+| **H12** | Détection des crédits de traducteur (E-5b) : précision/rappel | M | ○ **V-14** (J3) |
+| **H13** | Accords de genre (C-4) : banc contrastif construit (pronoms de sujet nul, participes) | M | ○ **V-15** (J6) |
+| **H14** | Le désaccord inter-passes discrimine mieux que la confiance auto-déclarée | M/J | ○ `V-8` (J2) |
+| **H15** | Précision de la passe de confirmation (confirmés vs jugement humain) | J | ○ `B-8` (J2) |
+
+**Non automatisable en CI** (encadré, pas tranché) : H8, H9, H14 (corrélation à l'humain), H15, le
+jeu annoté lui-même. Les encadrer (mesure reproductible, seuil fixé avant, `skipped` explicite) ne
+les tranche pas.
+
+### 6.2 Sondes : structure et exécution
+
+- `ProbeResult` : `name`, `value`, `threshold`, `verdict ∈ ok | alert | skipped`, `n`, cas fautifs,
+  version de sonde et de seuil. **Jamais `ok` sans données** (règle anti-faux-vert).
+- **Niveau 1 — CI (chaque commit)** : classe P (profil `ci`), logique des sondes M sur corpus
+  synthétiques, garde de transport stub (H8) ; secondes, 0 LLM, **bloquant**.
+- **Niveau 2 — commande à la demande** : `probe variant-cap | hard-window-rate | typography-delta |
+  ratio-calibration | tu-vous-rate | copy-of-source | credits` ; 0 LLM ; produit un rapport JSON
+  `artifacts/probes/<work>/<date>.json` (version de sonde, de seuil, commit via
+  `factory/provenance.py`) ; non bloquant.
+- **Niveau 3 — hors CI, LLM réel** : `judge-length-bias` (perturbation « allongé sans changement de
+  sens », `P(score_allongé > original)`, test binomial bilatéral, `p > 0,05` pour ne pas conclure à un
+  biais, budget plafonné via `Budget`), calibration sur jeu annoté, `judge-agreement` corrélé à
+  l'humain ; décision d'opérateur ; garde CI par **transport stub biaisé/neutre**.
+- **Critère d'arrêt** d'un ◇ : retiré du plan (◇ → ✔ ou ✘) **seulement** quand son mécanisme a
+  produit un verdict **avec données**.
+- **V-10** : rapports JSON + onglet « Sondes » de l'écran Évaluation (travail UI à part entière,
+  l'écran couvre aujourd'hui banc d'essai et calibration).
+- **Corpus de référence `example/`** : usage par hypothèse — H5 (quantiles zh→en au niveau
+  **chapitre**, robuste à l'alignement ; un appariement par index est **faux** : 990 ¶ zh ↔ 1038 ¶ en),
+  A5/H11 (négatifs réels), cas `Lake Rusty.`. Inutile pour H1/H3/H4/H6/H7. Un aligneur paragraphe
+  (`V-12`) reste **différé**, décidé sur les données de `V-11`.
+
+### 6.3 Seuils : valeurs de départ pré-enregistrées (27/10/2026)
+
+| Seuil | Valeur de départ | Où | Régime |
+|---|---|---|---|
+| Poids MQM | 25 / 5 / 1 / 0 | `routing.py` → `ThresholdSet` | calibrable (dev/test, §2.1) |
+| `MQM_FAIL_THRESHOLD` | 10,0 | `routing.py` | calibrable |
+| `CONFIDENCE_THRESHOLD` | 0,6 | `routing.py` | calibrable ; **non calibré** |
+| `second_chance_min_gain` | 0,05 | `Settings` | calibrable (A/B) |
+| `generic_copy_of_source_ratio` | 90 (échelle rapidfuzz) | `Settings` | fixé par V-13 |
+| `generic_ngram_min_repeats` | 3 | `Settings` | fixé par sonde |
+| `generic_lingua_enabled` / `_min_confidence` | faux / 0,5 | `Settings` | fixé par V-13 |
+| `naming_confidence_threshold` | 0,6 | `Settings` | fixé avant mesure ; critère d'acceptation §7 |
+| `audit_max_rounds` | 2 | `Settings` (G-1) | pré-enregistré |
+| `judge_passes` / `judge_passes_reinforced` / max | 3 / 10 / 10 | `Settings` | — |
+| Désaccord inter-passes (re-juge B-6) | à fixer en J2 avant mesure | `Settings` | pré-enregistré |
+| `variant_cap` | reliquat = 0 | sonde | pré-enregistré |
+| `hard_window_rate` | ≤ 0,5 | sonde | pré-enregistré |
+| `ratio_calibration` | FP ≤ 5 % **par paire mesurée** | sonde | un `ok` zh→en n'établit rien sur zh→fr |
+| `tu_vous` (banc construit) | précision = rappel = 100 % | test | cas à verdict connu |
+| Calibration juge | ECE ≤ 0,10 ; kappa ≥ seuil `calibration.py` | `calibration.py` | — |
+| `judge-length-bias` | `p > 0,05` | sonde | — |
+| Paratexte répété (E-5b) | ≥ 80 % des chapitres | `Settings` | fixé par V-14 |
+
+---
+
+## 7. Protocole d'évaluation
+
+- **Jeu annoté** par paire (J1) : ≥ 60 segments (30 dev + 30 test), objectif 200 ; stratifié
+  dialogue/action/poésie/lore dense ; relecture **en aveugle**, grille MQM **identique** pour humain et
+  machine ; accord inter-annotateurs mesuré quand deux annotateurs existent.
+- **Piège de contamination** : au moins une œuvre **peu diffusée** comme témoin ; les œuvres
+  célèbres mesurent de la mémorisation. Notoriété consignée par œuvre (`is_witness`).
+- **Plan d'ablation apparié** : mêmes segments entre états ; comparaisons par test de signe ou
+  bootstrap apparié ; **effet minimal détectable annoncé avant la campagne** (avec 30 à 60 segments,
+  seuls de gros effets sont détectables — sinon verdict « non concluant », jamais « pas d'effet »).
+  Proxys automatiques (comptes de contrôles déterministes, taux de `flagged`, QE si J9) pour trier
+  entre deux campagnes humaines.
+- **États comparés** : (0) tag `bc03800` ; (1) HEAD au pilote (A + B livrés) ; puis un état par
+  jalon : J2 (B clos), J3, J4 (E), J5+J6 (C, D), J7 (F, une sous-étape à la fois), J8 (G).
+  Métriques : score MQM humain, kappa juge/humain, FP/FN par contrôle, taux de `flagged`, coût et
+  latence, **coût du juge séparément**.
+- **Nommage (reste à faire)** : jeu annoté de noms propres par paire (personnages, lieux, factions,
+  techniques, titres), notation MQM terminologie ; ablation (a) repli identité, (b) mécanique seule,
+  (c) + `namer`, (d) + conseil, sur le pilote ; critère d'acceptation : **0** décision de repli non
+  tranchée persistée et ≥ 90 % des noms communs/toponymes descriptifs du jeu traités (traduits ou
+  `keep` justifié confirmé) ; seuils sans révision après mesure sauf par la voie §2.1.
+- **Critère d'acceptation global** : kappa juge/humain ≥ seuil sur chaque paire testée ; 0 segment
+  « copie de source » non détecté sur le jeu adverse ; 0 écart de genre non signalé sur les
+  personnages à genre connu ; rerun sur même œuvre = mêmes clés ; aucune traduction publiée ne
+  devient périmée sans `context_hash` correspondant ; aucun contournement d'invariant.
+- **Limites assumées** : aucune sonde ne mesure la qualité de traduction ; un test de propriété qui
+  passe ne prouve pas l'absence de défaut hors de son générateur ; les sondes synthétiques prouvent
+  que l'**outil** est juste, pas que les données réelles se comportent pareil.
+
+---
+
+## 8. Migrations et compatibilité
+
+Dernière migration fusionnée : **`0021`** (`0020` = `term_decisions.confidence`, `0021` =
+`qa_results.score_version`). Chaque migration est **nullable, sans backfill**, `down_revision` =
+dernière réellement fusionnée, toute colonne ajoutée dans `SQLITE_COLUMN_PATCHES` ; les numéros
+sont attribués à la fusion (jamais réservés d'avance). Prévues, par jalon :
+
+| Jalon | Contenu |
+|---|---|
+| J2 | `qa_results.threshold_set` (estampille du `ThresholdSet`, §2.1) |
+| J3 | `chapter_author_notes` (E-5/E-5b, cause) ; drapeau/segment `title` si E-4 y est avancé |
+| J4 | segment `title` (E-4) |
+| J5 | `entities.gender` + `gender_from_chapter`, marqueurs de personne, `disambiguator`, `alias_of` daté, `supersedes`/`statut`/`camp` des faits (D-5) |
+| J6 | état de fin d'arc structuré (D-7) |
+| J8 | `audit_findings` (G-1) |
+
+V-8a n'a pas de migration (champ JSON optionnel dans la provenance du juge).
+
+- **Invalidation volontaire** : voir §2.3 ; `impact_preview` exact avant toute écriture ; les œuvres
+  terminées gardent leurs textes publiés.
+- **Titres** : segments `title` ajoutés sans renuméroter les segments existants (invariant 1).
+- **Scores** : jamais de comparaison entre deux `score_version` ni deux `ThresholdSet`.
+- **Rôles** : aucun rôle nouveau ; `G-2` utilise `analyst` ; la confirmation (`B-4`) utilise `judge`
+  (cartes-guides à documenter).
+- **Dépendances** : `rapidfuzz` épinglée, `lingua` optionnelle épinglée ; dégradation sûre si absentes
+  (contrôle désactivé et signalé).
+- **Prompts** : `prompts_version = "v5"`, `v3`/`v4` figés ; `v5/` s'édite en place sous la garde de
+  l'empreinte de contenu.
+
+---
+
+## 9. Tests (priorités d'`AGENTS.md`)
+
+**Unit (sans LLM)** — contexte (hash alias/noyau/texte de résumé, déterminisme, anti-spoiler
+chapitre 1 vs 300, parité traduction/invalidation) ; alias (frontières par profil source,
+`_compact`) ; alignement (doublons, superflus, manquants, rappel limité) ; juge (clé sans sévérité,
+plancher, repli, confirmation, amorces, score invariant à la taille de fenêtre, verdict par segment) ;
+contrôles (génériques, exhaustivité, gradation, nombres à frontières, tu/vous par segment et à date) ;
+typographie (golden par profil, propriétés, indépendance vis-à-vis du modèle, non-régression de
+`1,234` et de la casse des titres, `fr-CA`/`fr_FR`) ; genre (extraction → réduction → rendu → hash,
+`unknown` jamais inventé) ; orchestration (couture du dernier lot, point fixe, budget agrégé,
+`BudgetExceeded` non retryable) ; seconde chance ; paratexte (extraits minimaux versionnés, **jamais**
+les chapitres de `example/`).
+
+**Intégration (LLM simulé)** — pipeline zh→fr, en→fr, ja→fr, ru→fr (profil de repli signalé, copie
+de source détectée en en→fr) ; boucle d'audit (écart injecté → re-traduction ciblée → ré-audit →
+arrêt sans ping-pong) ; reprise après crash sous Temporal avec le nouveau hash.
+
+**Évaluation** : §7.
+
+---
+
+## 10. Risques et garde-fous
+
+- **Coût** : juge (10 passes, confirmation, re-juge, contexte étendu, rondes de réparation), delta,
+  audit de dérive, fenêtrage adaptatif. Mitigations : confirmation limitée aux `critical`/`major`
+  minoritaires, audit de dérive échantillonné, pilote de 20 chapitres **avant** l'échelle (J1),
+  modèle de coût recalculé.
+- **Invalidation massive** : `impact_preview`, jamais de re-traduction automatique.
+- **Régression zh→fr** : chaque lot a un test de non-régression dédié ; les contrôles non calibrés
+  démarrent `warning` (§2.2).
+- **Faux positifs des contrôles génériques** : exclusions (`keep`, `author_note`), sondes V-13,
+  gradation prudente.
+- **Biais de l'auto-préférence, du juge, de la confirmation** : famille différente (admin),
+  calibration sur jeu annoté, précision de confirmation mesurée (H15), **garde de capacité du juge**.
+- **Contamination** : œuvre peu diffusée dans le jeu annoté.
+- **Dérive des seuils** : `ThresholdSet` versionné, estampillé (§2.1).
+- **Genre mal extrait** : `unknown` plutôt qu'invention, vote pondéré, édition humaine prioritaire,
+  invalidation ciblée par entité.
+- **Biais de langue** : aucune règle par paire dans le code ; `languages.py` seule source de règles
+  linguistiques par profil ; revue de code dédiée à chaque lot.
+- **Qualité de la pré-passe** : une mauvaise décision se propage partout ; la pré-passe mérite le
+  plus gros investissement de QA (revue complète, routage par risque, D-4).
+- **Couche LLM** : points à valider sur un fournisseur réel — surface `/responses` du SDK (corps,
+  efforts par modèle), options de thinking publiées (`supported_parameters`), rendu des coûts à
+  paliers, TTL du cache de catalogue (rafraîchissement manuel).
+
+---
+
+## 11. Documents de référence (clos, non fusionnés)
+
+Ces documents décrivent des chantiers **terminés** ; ils restent la référence de leur périmètre et
+ne portent plus de travail ouvert (les restes figurent ici et dans la CHECKLIST).
+
+| Document | Périmètre |
+|---|---|
+| `docs/architecture.md` | architecture et décisions D1–D14 (§8.2/8.3 actualisés le 27/10 : score MQM, verdict par segment, confirmation, génériques) |
+| `docs/implementation-plan.md` | structure du dépôt (partiellement périmé : `models.yaml`, passerelle `httpx`) |
+| `docs/plan-migration-litellm.md` | couche LLM : décisions D-M1…D-M30, annexe 2 (cartes-guides) — **fait foi** pour la couche LLM |
+| `docs/plan-ingestion-txt.md` | ingestion TXT multilingue |
+| `docs/plan-webui.md`, `docs/rapport-ui.md` | web UI de pilotage ; `rapport-ui` fait foi pour la structure des écrans |
+| `docs/rapport.md` | état technique, acquis et contradictions tranchées (acquis 6 et §10 alignés sur ce plan) |
+| `docs/rapport-bug-fixes.md` | journal BF-01…BF-15 |
+| `docs/deployment.md` | déploiement |
+
+
+---
+
+# Annexes — spécifications et décisions de référence conservées des plans fusionnés
+
+*Ajoutées le 27/10 après constat que la première fusion (2300 → 761 lignes) avait supprimé, outre la
+prose redondante, des spécifications d'exécution, des écarts assumés et des règles de contrainte qui
+sont des décisions de référence. Source : `git show HEAD~0:docs/plan-*.md` avant suppression
+(historique git).*
+
+## Annexe A — Spécifications des tests de propriété et des bancs (V-2 à V-11)
+
+**A.1 H1 — idempotence de la typographie.** Propriété `apply_typography(apply_typography(x)) ==
+apply_typography(x)` **par profil du registre** (un profil sans typographie déclarée fait échouer le
+test d'inventaire). Alphabet ciblé aux interactions : espaces de toutes sortes (U+0020, NBSP, U+202F),
+ponctuation haute `: ; ! ?`, guillemets de toutes conventions (`"`, `«»`, `“”`, `「」`), apostrophes,
+tirets, points de suspension, balisage (`<i>`, `</i>`, `<br/>`). Profil `ci` : `max_examples=200`,
+`derandomize=True`, `database=None` (un échec doit échouer à chaque exécution) ; profil `explore` :
+`max_examples=5000`, hors CI ; tout contre-exemple trouvé est recopié en `@example`. Formulation
+retenue : « idempotent sur 5000 entrées générées incluant tous les cas connus », **jamais** « prouvé ».
+Propriétés additionnelles : (1) **préservation du balisage** — `INLINE_TAG_RE.findall` identique avant/
+après ; la regex était dupliquée à trois endroits (`qa/deterministic.py`, `export/epub.py`,
+`ingestion/segmenter.py`) : un test d'inventaire vérifie leur égalité ; (2) **préservation du contenu
+alphabétique** (suite des caractères `isalnum()` inchangée) ; (3) **indépendance vis-à-vis du modèle** :
+`""`, `" "`, NBSP, U+202F avant `? ! ; :` donnent le même résultat ; (4) **gardes** : `://`, `\d:\d`,
+nombres ne reçoivent jamais d'espace insérée.
+
+**A.2 H4 — couverture du `context_hash`.** Test d'exhaustivité par **mutation d'entrée** : assembler un
+contexte de base ; pour chaque champ (alias, texte de résumé d'arc/œuvre/précédent, décision, fait, règle
+d'appel, relation, risque, guide de style, `last_translated`, version de prompt, modèle) produire une
+variante qui ne change que ce champ ; assertion croisée `rendu(base) != rendu(variante) ⇒ hash(base) !=
+hash(variante)`. Champs énumérés **par introspection pydantic** (`model_fields` de `Bible`/`Continuity`) :
+un champ ajouté sans classement « rendu / non rendu » fait échouer l'inventaire. **Contre-propriété
+(sur-invalidation)** : `rendu(base) == rendu(variante) ⇒ hash égal` — mesure le coût de re-traduction
+inutile. **Limite assumée** : une chaîne codée en dur dans un `_block_*` n'est couverte que par
+`CONTEXT_RENDER_VERSION` (revue de code à chaque changement de `_block_*`).
+
+**A.3 H3 — anti-spoiler.** Propriété : pour tout chapitre `c` et toute entité `e`, le **texte rendu** du
+contexte ne contient aucun alias de `from_chapter > c` ni fait de `revealed_at_chapter > c` ; bible
+synthétique à `from_chapter` aléatoires, assertion sur le rendu (pas sur l'objet). *Elle teste le filtre
+sur la donnée `from_chapter` ; la sémantique de révélation d'identité exige D-4.*
+
+**A.4 H2 — `variant_cap`.** `variant_candidates` est pure et déterministe, le plafond un simple
+`candidates[:_MAX_VARIANT_VALIDATIONS]` : l'effet est calculable exactement sans LLM. Loi vérifiée sur
+corpus synthétique à noms composés (« Zhang San » / « Zhang » / « Zhang Laoda ») : `dropped == max(0,
+len(candidates) − 100)` et `dropped` est toujours le sous-ensemble de plus faible fréquence. Sur
+`example/` (20 chapitres, ~45 400 caractères CJK) le plafond ne sera probablement pas atteint : `ok`
+sans valeur démonstrative, la preuve reste le test synthétique. Après D-3 la sonde mesure le reliquat.
+
+**A.5 H5 — `ratio_calibration`.** Entrée : JSONL `(source, traduction_humaine, paire)` ; sortie :
+quantiles 1 %/99 % par **famille de scripts** et taux de faux positifs de `check_ratio` aux bornes
+actuelles (`_DEFAULT_RATIO` hors paires calibrées) et proposées — une traduction humaine n'est pas fautive
+par définition, tout signalement est donc un faux positif. Verdict `alert` si FP > 5 % ; la sonde
+**propose** des bornes pour `LanguageProfile`, **ne mute jamais** le code. Test CI : paires dont le ratio
+est tiré d'une log-normale connue (graine fixe), la sonde retrouve les quantiles à la tolérance près.
+**Limite d'étalon** : la traduction anglaise de `example/` est une traduction de fans (crédits
+`Translator: Strivon, Ash  Editor: Geoffrey_, Lancent`) : bon pour des **longueurs**, nul pour la qualité
+ou la terminologie.
+
+**A.6 H6 — banc `tu_vous` (précision et rappel).**
+
+| Cas | Texte | Règles | Attendu |
+|---|---|---|---|
+| nom commun | « Un ton froid. » | A↔B `vous` | pas de violation (`_FR_TU_RE` ne matche plus `ton`) |
+| deux couples | A↔B `vous` + A↔C `tu` dans la fenêtre | — | pas de violation |
+| règle future | règle `vous` à partir du ch. 50, fenêtre ch. 3 | — | pas de violation |
+| vraie violation | « Tu es là, monsieur ? » | A↔B `vous` | violation sur le **bon segment** |
+
+Le **rappel** est la garde contre la sur-correction (un contrôle muet aurait 0 faux positif et 0 rappel).
+Taux réel sur œuvre : sonde `tu_vous_rate`, indice seulement (aucune vérité terrain sans humain).
+
+**A.7 Classe J.** *H8* : perturbation « allongé sans changement de sens » (adverbe neutre, gabarit),
+`P(score_allongé > original)`, binomial bilatéral, `n × 2 × passes` appels sous `Budget` ; garde CI par
+transport stub **biaisé par construction** (score croissant avec la longueur) vs **neutre** — la sonde doit
+détecter le premier et ne pas accuser le second. *H9* : `reliability_table` (tranches `[0,0.2)…[0.8,1]`,
+part réellement `accepted` selon l'humain) et `ece` ; si ~90 % des segments tombent dans la dernière
+tranche, `CONFIDENCE_THRESHOLD = 0,6` est inopérant. `JudgePass` ne persistait par passe que `confidence`
+et `issue_count` : le nombre d'issues `major+` par segment et par passe est **irrécupérable** sans V-8a ;
+sans lui, `judge_agreement` rend `skipped`. `example/` n'est **pas** un jeu annoté (aucune décision humaine
+ni MQM) : il ne peut fournir que des segments à annoter.
+
+**A.8 Corpus `example/` — faits mesurés et règles.** *Forty Millenniums of Cultivation* (修真四万年),
+chapitres 1–20, deux EPUB : zh `OEBPS/ch001.xhtml…`, 990 `<p>` ; en `OEBPS/Text/0001_Chapter_1.xhtml…`,
+1038 `<p>` (+48, +4,8 %) ; titres zh `第1章 法宝坟墓` contre `Chapter 1` seul. Après retrait des crédits
+(+1 par chapitre), écart résiduel +1 à +4 par chapitre, fusions/scissions dès le ~8ᵉ paragraphe du
+chapitre 7 : **tout appariement par index est faux**. Règles : (1) aucun test CI ne dépend de `example/`
+(ignoré par git, `.gitignore`) — corpus synthétiques et **extraits minimaux versionnés** (quelques
+paragraphes, citation courte, jamais de chapitre entier, œuvre protégée) ; (2) les sondes sur données
+réelles lisent `example/` s'il existe, sinon `skipped` — jamais `ok` ; (3) le chemin du corpus est un
+**paramètre** (`--corpus-dir`, défaut `example/`) ; (4) œuvre sous droit d'auteur : mesure locale, ni
+versionnée, ni publiée, ni envoyée à un tiers par une sonde (les sondes M sont sans LLM ; une sonde J qui
+envoie du texte à un modèle exige une décision explicite de l'opérateur).
+
+| Hypothèse | Usage de `example/` | Valeur |
+|---|---|---|
+| H5 `ratio` | quantiles zh→en au niveau **chapitre** (puis paragraphe via aligneur) | forte pour mesurer `_DEFAULT_RATIO` sur paire non calibrée ; ne calibre pas zh→fr |
+| copie de source (H11) | segments « cible = source » fabriqués + vraies traductions anglaises (négatifs) | forte en zh→en ; **ne valide pas le cas dur latin→latin** |
+| cas `Lake Rusty.` | segment réel `铁锈湖。` ↔ `Lake Rusty.` (chap. 1, 1ᵉʳ paragraphe) | très forte, un seul exemple n'est pas un taux |
+| H2 | candidats de fusion sur 20 chapitres | faible (probablement `ok` sans valeur) |
+| H6, H7 | aucun (cible `fr` / bible pré-passée requises) | nulle |
+| H1, H3, H4 | aucun | sans objet |
+
+`V-11` (livré) : chargeur réutilisant `parse_epub`, crédits retirés par motifs configurables, appariement
+par index de chapitre, JSONL `{chapter, source_chars, target_chars, …}`. `V-12` (aligneur monotone type
+Gale–Church) : **différé**, décidé sur les données de V-11 seulement si la mesure par chapitre est trop
+grossière.
+
+## Annexe B — Nommage : causes racines et écarts assumés (livré)
+
+**Causes racines d'origine** : (1) une non-décision persistée comme décision (`target_form` non nul) ;
+(2) mécanique (« quelle romanisation ? ») et éditorial (« faut-il traduire ? ») confondus ; (3) revue
+limitée au top 200 ; (4) revue par vote seul, sans critères ni routage par risque ; (5) acquiescement : la
+justification de repli présentée au relecteur ; (6) aucune cohérence entre entités composées.
+
+**Constantes et clés** : lots `NAMING_CHUNK = 30`, `JUDGE_CHUNK`, `COUNCIL_CHUNK` ; `NAMING_INPUT_VERSION`,
+`COMPOSITE_INPUT_VERSION` ; `review_max_decisions` (borne de coût, illimité par défaut) ;
+`naming_confidence_threshold = 0,6` ; clé du namer `idempotency_key("naming", work.id, f"b{lot}.{digest_ids}",
+prompt_version, model)` sur IDs, jamais du texte ; décisions d'un lot nourrissent le suivant via un
+résumé borné (pas de dépendance séquentielle stricte). Un point routé au conseil sans décision de sa part
+reste en l'état (jamais de forme vide).
+
+**Écarts assumés par rapport aux spécifications** :
+- **N3** : la confiance voyage comme donnée de `NomenclatureDecision` ; `mechanical_form` n'est remplie
+  que pour une décision mécanique ; messages « arbitrage du conseil » ; une décision `human` n'est jamais
+  relue.
+- **N4** : routage de la **seule entité englobante** (la composante garde ses verdicts propres) ;
+  comparaison limitée au périmètre relu (une composante `human`/`inherited` n'est pas re-tranchée) ; la
+  table d'alias n'étant pas dans l'empreinte des décisions, `_composite_digest` entre dans la clé du lot
+  (une œuvre pré-N4 rejoue sa relecture une fois).
+- **N5** : confiance en **colonne** (`0020`) plutôt que dans la justification ; `_confidence_from_justification`
+  **reste** en repli de reprise (lignes persistées entre N3 et la migration) — ne pas le supprimer ; le
+  retrait du marqueur « Confiance : … » change l'empreinte `_decisions_digest` (la relecture rejoue une fois).
+- **N6** : (a) la ratification porte sur **toutes** les propositions namer courantes (pas de sélection à la
+  souris ; ratification unitaire par l'éditeur d'entité) ; (b) clés i18n `models.guide.<role>.*` (convention
+  LiteLLM) et non `models.role.namer.*` ; (c) l'indicateur des non décidées vit sous l'en-tête de page ;
+  (d) le filtre « keep » matche la stratégie courante contenant `keep` (les corrections du conseil n'ont pas
+  de stratégie) ; (e) l'aperçu `undecided` simule des décisions **placeholder** (`id="sim:…"`, jamais
+  persistées) : exact sur le rendu, borne haute pour les empreintes périmées ; (f) l'aperçu de ratification
+  ne pré-bumpe pas la version au-delà du max des v+1. **Durcissement post-revue** : verrou optimiste
+  **ancré sur l'aperçu** (`expected_versions` renvoyées par le client ; une proposition changée depuis est
+  `skipped`, une carte vide `{}` écarte tout) ; apply refusé (409) tant qu'un job écrivant des décisions
+  namer est actif (pré-passe, re-nommage, pipeline) — la fenêtre de course du correcteur du conseil est fermée
+  par la sérialisation des jobs, pas par un verrou de ligne.
+- **N7** : (a) l'aperçu est une **borne haute** (formes cibles inconnues avant le namer ; invalidation
+  réelle exacte) ; (b) `frequency` reconstruite = alias le plus fréquent (proxy, ordonne les lots seulement) ;
+  (c) collisions/composées évaluées dans le périmètre relu ; (d) un crash entre namer et revue saute l'entité
+  déjà re-tranchée au re-jeu ; sans `namer.md` rien n'est écrit (dégradation visible).
+
+**Tests de référence** : `test_nomenclature`, `test_naming`, `test_review`, `test_composition`,
+`test_rename`, `test_bible_families_persist`, `test_series_inheritance`, `tests/web/test_bible.py`,
+`tests/integration/test_prepass_pipeline.py` (`test_prepass_never_retranches_human_or_inherited`,
+`test_prepass_naming_for_identity_profiles`), `tests/orchestration/test_cli_jobs.py`.
+
+## Annexe C — Points solides à conserver (vérifiés par l'audit)
+
+`qa/term_check.py` (frontières de mots, flexions par profil cible, modes par type d'entité, insertions
+parasites sur alias connus) · `qa/omission.py` (baseline auto-calibrée par strate, indépendante de la
+paire) · clés d'idempotence du juge · fenêtrage dynamique et repli par division · `evaluation/calibration.py`
+(kappa de Cohen, balayage de seuil, `MIN_ANNOTATED = 30`) · `evaluation/bench.py` (`sample_stratified`,
+`segment_stratum` — seul mécanisme d'échantillonnage stratifié, à réutiliser par les sondes).
+
+## Annexe D — Cartographie des fichiers par jalon
+
+| Fichier | Jalons | Changement |
+|---|---|---|
+| `context/assembler.py` | J5, J6, J7 | genre, matrice dirigée, anti-spoiler révélé, état de fin d'arc, budget de préfixe, étiquette « source non traduite », type de segment |
+| `context/alias_index.py` | J5 | frontières de mots par profil source, filtre de chapitre |
+| `translation/translator.py`, `scene.py`, `repair.py` | J3, J7 | fenêtrage adaptatif (F-7), guide de style à l'analyste, réparation à contexte complet |
+| `translation/pipeline.py` | J2, J7 | re-juge sur désaccord, réparation locale, `ThresholdSet` |
+| `qa/routing.py`, `qa/judge.py` | J2 | seuils lus du `ThresholdSet`, re-juge, contexte étendu du juge |
+| `qa/deterministic.py`, `qa/generic.py` | J2, J6 | collecte exhaustive, ratio/nombres/dialogues, contrôle d'accord, requalification de gradation |
+| `models/prepass.py`, `models/qa.py` | J5 | genre, honorifique, auto-désignation, `disambiguator` |
+| `prepass/{map,reduce,style_guide,summaries}.py` | J5, J6 | extraction enrichie, fusions avec contexte, `alias_of` daté, guide sur extraits, résumés par la tête |
+| `export/typography.py`, `languages.py`, `export/epub.py` | J4 | profils, titres traduits, libellés, TOC hiérarchique, JSONL complet |
+| `ingestion/cleaner.py`, `languages.py` (`CleanerRules`) | J3 | paratexte de traducteur (E-5b), notes d'auteur |
+| `audit/{arc_audit,invalidation}.py`, `temporal/{book_workflow,activities/*}.py` | J8 | boucle fermée, dérive, règles à date, budget agrégé |
+| `db/orm.py`, `db/persist.py` + migrations | J2–J8 | §8 |
+| `evaluation/{probes,calibration,parallel_corpus}.py`, `cli.py` (`probe`), `config.py` | J1–J3 | sondes V-8…V-15, `reliability_table`/`ece`, `ThresholdSet`, seuils |
+| `web/routers/…evaluation…`, `webui/…`, `locales/parts/*.en.json` | J6, V-10 | genre éditable, onglet « Sondes », résultats d'audit |
+| `prompts/v5/*` | J5, J7 | `extract.md/json`, `translate*.md`, `scene.md`, `repair.md` |

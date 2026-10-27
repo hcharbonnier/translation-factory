@@ -1,6 +1,6 @@
 """`term_decisions.confidence` — confiance déclarée du nommage éditorial (N5).
 
-Colonne nullable, sans backfill (plan nommage `docs/plan-nommage-entites.md` §N5) :
+Colonne nullable, sans backfill (nommage des entités N5, décisions D-N1…D-N9 de `docs/plan.md` §4.2) :
 la confiance déclarée par le rôle `namer` (`NomenclatureDecision.confidence`,
 routage par risque de la revue N3) vit désormais **en colonne** plutôt que
 sérialisée dans la justification — la webui trie et filtre dessus, et les

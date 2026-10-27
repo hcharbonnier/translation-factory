@@ -3,10 +3,10 @@
 Document de proposition · **24 octobre 2026** · Statut : **proposé** (revu les 23–24/10 · revue complémentaire du 24/10 intégrée · **amendé le 25/10** : suppression totale de `models.yaml`, D-M29 · **amendé le 25/10 (2)** : UX des backends par presets, D-M30)
 Références : `AGENTS.md` (invariants), `docs/architecture.md` §12–13, `docs/rapport.md`,
 `docs/plan-webui.md`, `docs/rapport-ui.md`, `docs/CHECKLIST.md`, `models.yaml` (version 8).
-Suivi d'avancement : `docs/CHECKLIST-migration-litellm.md`.
+Suivi d'avancement : fondu dans `docs/CHECKLIST.md` §9 (la checklist dédiée a été supprimée le 27/10).
 
 > Ce plan **remplace** la position actée le 22/10 (« édition de la conf depuis l'UI —
-> non retenu », `docs/CHECKLIST.md` §6 et `docs/rapport.md` §8). Le périmètre est plus
+> non retenu », `docs/CHECKLIST.md` §7/§9 et `docs/rapport.md` §8). Le périmètre est plus
 > large qu'une UI : c'est une **migration de la couche LLM vers l'écosystème
 > LiteLLM SDK** (registre de providers, catalogue de modèles, chemin d'appel), avec
 > la configuration pilotée par la webui et des simplifications assumées décidées à
@@ -889,7 +889,7 @@ invalidation**.
 Affichées au-dessus de chaque rôle sur l'écran « Rôles » ; information, jamais un
 filtre. Contenu proposé le 24/10 (autonomie de rédaction, §14.10) — révisable
 par l'opérateur, sans migration. La carte `namer` est arrivée avec le plan de
-nommage (`docs/plan-nommage-entites.md`, N6, 27/10).
+nommage (`docs/plan.md` §4.2, N6, 27/10).
 
 Recommandations transverses SOTA :
 

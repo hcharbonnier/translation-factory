@@ -1,5 +1,11 @@
 # Rapport consolidé — état technique, décisions et points ouverts
 
+> **Mise à jour 27/10/2026** — le travail restant (qualité du pipeline, nommage, validation,
+> évaluation, SOTA avancé C3) est porté par le **plan unique `docs/plan.md`** et la checklist
+> `docs/CHECKLIST.md`. Les tableaux de ce rapport (§1, §3.4, §10) sont des instantanés du
+> 22/10 : en cas d'écart, `docs/plan.md` et `docs/CHECKLIST.md` font foi. Le compteur de
+> non-régression courant est celui de la CHECKLIST (1289 au 27/10).
+
 **translation-factory** · état au **22/10/2026** · fusion de six rapports d'analyse et de
 trois checklists (voir §11 Sources). Ce document est **le** rapport du projet :
 il remplace les rapports `rapport-audit-sota`, `rapport-multilingue`,
@@ -55,14 +61,18 @@ rejouée (marquée « mesure non rejouée »). Compteur de non-régression **uni
    bloquée par le code : elle est portée par l'admin et rappelée par la carte-guide
    du rôle `judge` — responsabilité assumée et tracée.
 6. **Invalidation comme dans un build** : `context_hash` sur IDs/versions ; un changement
-   de bible, de prompt, de modèle ou de contexte marque `stale` et re-traduit.
+   de bible, de modèle ou de contexte marque `stale` (la re-traduction est une décision
+   d'opérateur avec `impact_preview`). Un changement de **prompt** (nom de version **ou**
+   empreinte de contenu de `prompts/v5/`) change les clés d'appel et de ligne : une relance
+   re-joue exactement l'étape concernée, sans marquer `stale` les traductions déjà publiées
+   (`docs/plan.md` §2.3).
 7. **Export typographique déterministe** par profil de langue ; reconstruction EPUB
    depuis l'IR.
 8. **Parallélisme hybride** : bible gelée → arcs en parallèle → audit → re-traduction ciblée.
 9. **Provenance complète** : `llm_calls` (erreurs, annulations, troncatures incluses),
    manifestes `runs`, payloads content-addressés consultables (webui Provenance).
 10. **Nommage des entités — une décision n'existe que si elle a été tranchée**
-    (D-N1…D-N9, `docs/plan-nommage-entites.md`, livré 27/10) :
+    (D-N1…D-N9, `docs/plan.md` §4.2, livré 27/10) :
     - **D-N1** : le repli « identité » n'est jamais persisté comme décision ; sans
       règle déterministe, l'entité reste **non décidée** (`(non décidé)` — déjà
       toléré en aval par l'assembleur et `check_names`).
@@ -414,9 +424,10 @@ rôles, réglages) **en base**, éditée par la partie admin de la webui (écran
 
 1. C3.1 refine source-ancré · 2. C3.2 exemplaires de style · 3. C3.3 métriques
 littéraires + seuil de péremption · 4. C3.4 enrichissement fin d'arc des fiches ·
-5. QE de triage (cascade qualité/effort) · 6. B5 résiduel : revue de nomenclature
-au-delà de `TOP_N=200` et **résolution** (pas seul signalement) des collisions
-résiduelles · 7. Mesures de validation chiffrées (§4 et §7) · 8. Métrique de bascules
+5. QE de triage (cascade qualité/effort) — **repris par `docs/plan.md` §5/J9** (décision écrite
+« intégrer ou écarter » ; C3.4 fusionné avec D-9, la péremption de C3.3 avec G-2) ·
+6. ~~B5 résiduel~~ **clos** par N3 (revue à couverture complète, collisions résolues) ·
+7. Mesures de validation chiffrées (§4 et §7) · 8. Métrique de bascules
 de modèles · 9. Harmonisation de la reprise CLI (point fixe) vs Temporal ·
 10. Séries hors MVP : audit de dérive inter-ouvrages, « contexte série » dans les
 prompts (`v5`), vue groupe, export glossaire hérité · 11. Correctifs de doc/code

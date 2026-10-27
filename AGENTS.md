@@ -25,16 +25,14 @@ PostgreSQL (+ pgvector) = source de vérité  ·   stockage objet : artefacts, l
 
 - `docs/architecture.md` — architecture complète (décisions D1–D14, modèle de données, phases, risques, jalons).
 - `docs/implementation-plan.md` — plan d'implémentation SOTA (structure du dépôt, stack versionnée, workflows, détail par phase, tests).
-- `docs/CHECKLIST.md` — checklist d'avancement **consolidée** (état unique, à mettre à jour à chaque étape).
-- `docs/rapport.md` — **rapport consolidé** : état technique, décisions acquises, contradictions tranchées, points ouverts (fusion des anciens rapports d'analyse, supprimés).
+- `docs/plan.md` — **plan unique en vigueur** pour tout le travail restant (qualité du pipeline, nommage, validation des hypothèses, évaluation) : doctrines transverses (seuils, graduation des contrôles, versions de rendu), registre des constats, décisions acquises, feuille de route par jalons J1–J9, protocole d'évaluation. Remplace `plan-qualite-pipeline.md`, `plan-validation-hypotheses.md` et `plan-nommage-entites.md` (supprimés le 27/10).
+- `docs/CHECKLIST.md` — checklist d'avancement **unique** (état, à mettre à jour à chaque étape ; suit `docs/plan.md`).
+- `docs/rapport.md` — **rapport consolidé** : état technique, décisions acquises, contradictions tranchées (fusion des anciens rapports d'analyse, supprimés).
 - `docs/plan-webui.md` — web UI de pilotage et de retouche (décisions D-W1–D-W4, écrans, jalons W1–W5).
 - `docs/rapport-ui.md` — refonte UI/UX de la webui (design system, vue pipeline unifiée,
   parité 100 %) : fait foi pour la structure des écrans, devant la §4 de `plan-webui.md`.
 - `docs/plan-ingestion-txt.md` — ingestion TXT multilingue (encodage déterministe, replis « jamais 0 chapitre », assistant de règle de chapitres).
-- `docs/plan-nommage-entites.md` — nommage des entités (fin du repli « identité » persisté comme décision, rôle `namer`, revue complète à routage par risque, cohérence des entités composées) : en cours (`N1`–`N8` livrés, `N9` = bascule `prompts/v5` avec `N2` ; reste le protocole d'évaluation), suivi dans `docs/CHECKLIST.md` §4bis.
-- `docs/plan-qualite-pipeline.md` — audit aval du pipeline hors nommage (`context_hash` complet, QA/juge MQM, genre grammatical, contexte fidèle à date, typographie par profil, titres traduits, boucle d'audit fermée) et corrections priorisées par lots A–G : en cours (tranches A/D-1/F-3 puis B-2/B-6 livrées), suivi dans `docs/CHECKLIST.md` §4ter.
-- `docs/plan-validation-hypotheses.md` — validation automatique des hypothèses ◇ du plan qualité (tests de propriété en CI, sondes de mesure déterministes sans LLM, calibration du juge hors CI) : en cours (`V-1` à `V-7` et `V-11` livrés), suivi dans `docs/CHECKLIST.md` §4quater.
-- `docs/plan-migration-litellm.md` — migration de la configuration LLM vers l'écosystème LiteLLM SDK (base de vérité, admin webui, suppressions assumées) : fait foi pour la couche LLM ; suivi dans `docs/CHECKLIST-migration-litellm.md`.
+- `docs/plan-migration-litellm.md` — migration de la configuration LLM vers l'écosystème LiteLLM SDK (base de vérité, admin webui, suppressions assumées) : **terminée**, fait foi pour la couche LLM ; son suivi est fondu dans `docs/CHECKLIST.md` §9.
 - `docs/deployment.md` — déploiement (reverse proxy, durcissement, service `web`).
 
 ## Invariants de conception (ne jamais violer)
@@ -53,7 +51,7 @@ PostgreSQL (+ pgvector) = source de vérité  ·   stockage objet : artefacts, l
    - Routage : segment mal noté → réparation ciblée avec nombre de tentatives borné → publication avec flag + score de confiance. Le flag n'implique aucun humain : c'est une donnée de comparaison.
 6. **Invalidation comme dans un build.** Chaque traduction est clé sur `hash(source, version de bible, version du prompt, modèle)` — la « version du prompt » est le nom de version **et** l'empreinte de **contenu** du prompt effectif (`prompt_fingerprint`) : toute édition en place d'un fichier de `prompts/{version}/` re-joue exactement l'étape concernée, jamais servie depuis le cache. Si une décision de bible change, les segments dépendants sont invalidés et re-traduits. Reprise, idempotence, reproductibilité.
 7. **Export typographique déterministe.** Reconstruction de l'EPUB depuis la représentation intermédiaire. Typographie pilotée par le profil de langue cible : le profil `fr` (espaces insécables, guillemets `« »`, conversion des citations chinoises `“ ”` / `「 」`) est le profil de référence ; les autres profils sont identité au départ. Le déterminisme et l'idempotence (hors LLM) s'appliquent à tous les profils.
-8. **Parallélisme hybride.** Bible v0 gelée après le pré-passe → traduction des arcs en parallèle (chacun partant de ses résumés issus du pré-passe, **pas** des traductions précédentes) → audit global → re-traduction ciblée des écarts.
+8. **Parallélisme hybride.** Bible v0 gelée après le pré-passe → traduction des arcs en parallèle (chacun partant de ses résumés issus du pré-passe, **pas** des traductions précédentes) → audit global → re-traduction ciblée des écarts. *Écart connu (27/10) : l'audit est encore en lecture seule, la boucle audit → re-traduction n'est fermée que par le jalon J8 / `G-1` de `docs/plan.md`.*
 9. **Provenance complète.** Versions de modèle, de prompts et de bible, brouillons intermédiaires conservés. Permet les ablations (que vaut chaque étape ?).
 
 ## Stack

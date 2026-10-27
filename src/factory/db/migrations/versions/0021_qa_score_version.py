@@ -1,9 +1,9 @@
 """`qa_results.score_version` — version du protocole de score (lot B-2).
 
-Colonne nullable, sans backfill (plan qualité `docs/plan-qualite-pipeline.md`
-§6.1) : le score MQM normalisé par le volume source (`qa/routing.SCORE_VERSION`,
-`"mqm1-window"`) n'est **pas comparable** aux scores historiques (mélange
-confiance × gravité). `NULL` = score écrit avant cette migration ; les lecteurs
+Colonne nullable, sans backfill (`docs/plan.md` §2.1, §4.3 et §8) : le score MQM
+normalisé par le volume source (`qa/routing.SCORE_VERSION`, `"mqm1-window"`) n'est
+**pas comparable** aux scores historiques (mélange confiance × gravité).
+`NULL` = score écrit avant cette migration ; les lecteurs
 (comparaisons « original vs proposition », webui, sondes) comparent uniquement
 des scores de **même** `score_version`. Les scores par segment (lot B-3)
 porteront leur propre version — jamais de comparaison entre granularités.
