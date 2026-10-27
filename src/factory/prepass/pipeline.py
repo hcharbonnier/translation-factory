@@ -7,7 +7,7 @@ pour la reproductibilité et les ablations (invariant 9).
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy import func, or_, select
@@ -15,10 +15,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.config import Settings
 from factory.db.orm import CharacterFact, Entity, Run, StyleGuide, TermDecision, utcnow
+from factory.languages import fallback_language_codes
 from factory.llm.client import LlmGateway, litellm_version
 from factory.llm.roles import ModelsConfig, ModelWindowLimits, without_thinking
 from factory.models.ir import Work
 from factory.prepass import map as map_mod
+from factory.prepass import naming as naming_mod
 from factory.prepass import nomenclature
 from factory.prepass import reduce as reduce_mod
 from factory.prepass import review as review_mod
@@ -38,6 +40,12 @@ class PrepassResult:
     #: Résumés de synthèse bornés mécaniquement (sortie hors budget) : la
     #: dégradation est visible dans le bilan du job (invariant 9).
     degraded_folds: int = 0
+    #: Dégradations visibles (D-Q9, A-8) : paires de variantes jamais examinées
+    #: (plafond de fusions), formes extraites introuvables dans le texte, et
+    #: langues servies par le profil de repli `other`.
+    variant_pairs_dropped: int = 0
+    unfound_forms: list[str] = field(default_factory=list)
+    profile_fallbacks: dict[str, str] = field(default_factory=dict)
 
 
 def _run_id(work: Work) -> str:
@@ -124,6 +132,11 @@ async def run_prepass(
     # Repli `analyst` pour les configurations antérieures.
     summarizer_role = "summarizer" if "summarizer" in models.roles else "analyst"
     summarizer_model = models.get(summarizer_role).spec
+    # Rôle de **nommage éditorial** (plan nommage N2/D-N2) : tranche les entités
+    # sans règle mécanique. Optionnel — il n'entre pas dans les rôles requis
+    # (« prête ») : sans affectation, le nommage retombe sur l'`analyst`.
+    namer_role = "namer" if "namer" in models.roles else "analyst"
+    namer_model = models.get(namer_role).spec
     run_id = _run_id(work)
 
     # 0. Héritage inter-œuvres (série littéraire) : copie idempotente du lexique
@@ -148,13 +161,27 @@ async def run_prepass(
                 ),
             )
 
+    # 0bis. Dégradation visible (A-8, D-Q9) : langues servies par le profil de
+    # repli `other` — typographie identité, aucune règle T-V, aucune frontière
+    # de mots. Annoncée avec le lancement du map : elle conditionne tous les
+    # prompts, puis portée par le bilan du job.
+    profile_fallbacks = fallback_language_codes(
+        source=work.source_language, target=work.target_language
+    )
+    map_message = "extraction par chapitre"
+    if profile_fallbacks:
+        detail = ", ".join(
+            f"{role} ({code})" for role, code in sorted(profile_fallbacks.items())
+        )
+        map_message += f" · repli de profil other actif : {detail}"
+
     # 1. Map : extraction structurée par chapitre (parallélisée, ou par lot si batch).
     # Prompt système versionné (`prompts/{version}/extract.md`) : un changement de
     # texte porte une version de prompt différente (clés d'idempotence).
     system_prompt = map_mod.system_prompt_for(
         settings.prompts_dir, prompt_version, work.source_language, work.target_language
     )
-    await _report("map", 0, len(work.chapters), "extraction par chapitre")
+    await _report("map", 0, len(work.chapters), map_message)
     # Chemin unitaire uniquement : le client batch maison est supprimé (annexe 1e).
     extractions = await map_mod.map_work(
         gateway,
@@ -167,6 +194,13 @@ async def run_prepass(
         checkpoint=checkpoint,
         progress=_map_progress if progress is not None else None,
     )
+    # A-8 (D-Q9) : dégradations de la réduction mesurées sur les mêmes
+    # regroupements que la réduction qui suit (fonctions pures, sans LLM) —
+    # paires de variantes coupées par le plafond, formes extraites
+    # introuvables dans le texte (hallucinations d'extraction).
+    probe_groups = reduce_mod.mention_groups(extractions)
+    variant_pairs_dropped = reduce_mod.variant_pairs_dropped(probe_groups)
+    unfound = reduce_mod.unfound_forms(work, extractions)
 
     # 2. Résumés hiérarchiques : réduction chapitre → arc → œuvre (invariant 3).
     await _tick()
@@ -234,7 +268,18 @@ async def run_prepass(
     await reduce_mod.persist_address_rules(session, work, extractions, entities)
     await reduce_mod.persist_relations(session, work, extractions, entities)
     await reduce_mod.persist_risks(session, work, extractions)
-    await _report("réduction", 1, 1, "persistance des entités et faits")
+    reduce_message = "persistance des entités et faits"
+    if variant_pairs_dropped or unfound:
+        parts: list[str] = []
+        if variant_pairs_dropped:
+            parts.append(
+                f"{variant_pairs_dropped} paire(s) de variantes "
+                "non examinée(s) (plafond de fusions)"
+            )
+        if unfound:
+            parts.append(f"{len(unfound)} forme(s) extraite(s) introuvable(s) dans le texte")
+        reduce_message += " · dégradations : " + " ; ".join(parts)
+    await _report("réduction", 1, 1, reduce_message)
     await session.commit()
 
     # 4. Nomenclature : décisions par ordre de fréquence (règles déterministes).
@@ -280,6 +325,50 @@ async def run_prepass(
     )
     await _report("guide de style", 1, 1)
     await session.commit()
+
+    # 5bis. Nommage éditorial (rôle `namer`, plan nommage N2/D-N2) : les entités
+    # qu'aucune règle mécanique n'a tranchées (profils hors pinyin/hepburn)
+    # reçoivent une décision explicite — jamais un repli « identité » persisté
+    # comme décision (D-N1). Le nommage vient **après** le guide de style
+    # (l'en-tête du lot l'embarque pour la cohérence) et **avant** la revue :
+    # les décisions du namer sont relues comme les mécaniques (N3 élargira la
+    # revue à couverture complète).
+    await _tick()
+    namer_prompt = naming_mod.namer_system_prompt(
+        settings.prompts_dir, prompt_version, work.source_language, work.target_language
+    )
+    naming_decisions: list[nomenclature.NomenclatureDecision] = []
+    if namer_prompt is None:
+        # Dégradation visible (D-Q9) : la version de prompts n'embarque pas
+        # `namer.md` — les entités sans règle restent non décidées.
+        await _report(
+            "nommage",
+            0,
+            0,
+            f"prompt namer absent de prompts/{prompt_version} : "
+            "entités sans règle laissées non décidées",
+        )
+    else:
+        naming_decisions = await naming_mod.name_entities(
+            gateway,
+            session,
+            work,
+            entities,
+            system_prompt=namer_prompt,
+            prompt_version=prompt_version,
+            model=namer_model,
+            role=namer_role,
+            decided_ids={
+                reduce_mod.entity_id(work.id, d.entity.canonical_form) for d in decisions
+            },
+            checkpoint=checkpoint,
+            progress=progress,
+            session_factory=session_factory,
+            concurrency=concurrency,
+        )
+        await session.commit()
+    # La revue reçoit mécanique + namer : mêmes conventions de relecture.
+    decisions = decisions + naming_decisions
 
     # 6. Revue croisée (2e famille) + conseil : collisions et désaccords.
     # Segments « relecture » (par lot de décisions) / « arbitrage » / « persistance »
@@ -327,6 +416,9 @@ async def run_prepass(
         collision_count=len(outcome.remaining_collisions),
         run_id=run_id,
         degraded_folds=degraded_folds,
+        variant_pairs_dropped=variant_pairs_dropped,
+        unfound_forms=unfound,
+        profile_fallbacks=profile_fallbacks,
     )
 
 
@@ -406,6 +498,10 @@ def _manifest_fields(
     # Manifeste enrichi (§3.2) : `backend_id` (id stable, D-M8) et réglages de
     # requête complets ; **sans** `fallback` (annexe 1a — le modèle de repli est
     # supprimé). Les anciens manifestes (avec `fallback`) restent lisibles.
+    # Résolution du namer **identique** au run (`run_prepass`) : le manifeste
+    # porte le spec effectif, y compris pour le repli `analyst`.
+    namer_role = "namer" if "namer" in models.roles else "analyst"
+    namer_model = models.get(namer_role).spec
     return {
         "models": {
             role: {
@@ -428,6 +524,14 @@ def _manifest_fields(
             # Version du SDK épinglée : la dérive d'une montée de version devient
             # visible en provenance (§5.5, garde-fou 3).
             "litellm": litellm_version(),
+            # Nommage éditorial (N5) : le spec effectif du namer — le rôle
+            # `namer` configuré ou le repli `analyst` — et sa version de prompt
+            # (déjà portée par `prompts_version`) engagent les décisions.
+            "naming": {
+                "role": namer_role,
+                "model": namer_model,
+                "input_version": naming_mod.NAMING_INPUT_VERSION,
+            },
         },
         "config_version": models.version,
         "git_commit": _git_commit(),

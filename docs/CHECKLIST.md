@@ -100,7 +100,7 @@ présents (vérifiés le 23/10). Compteur de non-régression faisant foi :
 - [ ] B5 résiduel : revue de nomenclature au-delà de `TOP_N=200` et résolution (pas seul
       signalement) des collisions résiduelles — **repris par la section 4bis (N3)**
 
-## 4bis. Nommage des entités — en cours, `N1` livré 27/10 (`docs/plan-nommage-entites.md`)
+## 4bis. Nommage des entités — en cours, `N1`+`N2` livrés 27/10 (`docs/plan-nommage-entites.md`)
 
 Problème : sur source latine (ex. en→fr), 100 % des décisions v1 sont un repli
 « identité » persisté comme terminologie obligatoire ; revue limitée au top 200.
@@ -109,16 +109,29 @@ Problème : sur source latine (ex. en→fr), 100 % des décisions v1 sont un rep
       `target_form=None` ; `persist_decisions` ne persiste que les propositions
       tranchées (`decided_decisions` filtre et la revue ne reçoit plus d’entité
       identité implicite) — 27/10 · preuve : `tests/unit/test_nomenclature.py`
-- [ ] N5 colonne `term_decisions.confidence` (migration `0020`), `auteur="namer"`,
-      manifeste de run enrichi
-- [ ] N2 rôle `namer` (optionnel, repli `analyst`), `prepass/naming.py`, schémas
-      `NamingDecision`/`NamingBatch`, `prompts/v5/namer.md`, carte-guide
+- [x] **N2 — rôle `namer`** (optionnel, repli `analyst` via `REQUIRED_ROLES`),
+      `prepass/naming.py` (lots de 30, validation mécanique : ID inconnu,
+      collision intra-lot/avec formes déjà tranchées, forme vide ; entité
+      absente de la réponse laissée **non décidée**), schémas
+      `NamingDecision`/`NamingBatch`, `prompts/v5/namer.md` (bascule unique
+      `prompts_version` v4 → v5, copie de `v4/` à l'identique), carte-guide
+      (locales en/fr), chaînage pré-passe (après le guide de style, avant la
+      revue), persistance `auteur="namer"` idempotente par entité, extraits
+      d'occurrence par Aho-Corasick — 27/10 · preuve :
+      `tests/unit/test_naming.py`, `tests/integration/test_prepass_pipeline.py`
+      (`test_prepass_naming_for_identity_profiles`)
 - [ ] N3 revue à couverture complète, payload enrichi, critères explicites,
       `needs_council` (routage par risque), résolution des collisions
+      (la revue reçoit déjà les décisions du namer depuis N2)
 - [ ] N4 cohérence des entités composées (`prepass/composition.py`, pur)
 - [ ] N7 commande `rename-entities` (aperçu d'impact, append-only, idempotente)
 - [ ] N6 webui : colonnes stratégie/confiance, filtre « non décidé », actions en masse
-- [ ] N8/N9 docs (architecture §6, rapport, AGENTS) + `prompts_version = "v5"`
+- [ ] N5 colonne `term_decisions.confidence` (migration `0020`) — le manifeste
+      de run porte déjà le spec effectif du namer (`config.naming`) depuis N2 ;
+      la confiance voyage aujourd'hui dans la justification (forme structurée)
+- [ ] N8/N9 docs (architecture §6, rapport, AGENTS) — la bascule
+      `prompts_version = "v5"` est **faite** avec N2 (copie `v4/` + `namer.md`,
+      invalidation attendue des clés d'idempotence, invariant 6)
 - [ ] Évaluation : jeu annoté multi-paires, œuvre peu diffusée, ablation (a)→(d),
       seuils fixés avant mesure
 
@@ -141,12 +154,19 @@ constats marqués ✔ revérifiés directement dans le code. Ordre : A → B →
       score (`second_chance_min_gain`) et transmet explicitement
       `reasoning_effort` à `repair_window` — 27/10
 - [ ] **A-6 reste** : calibrer la marge en contexte réel (mesure A/B)
-- [ ] **A-7 reste** : corriger `extract.md:1` (« v3 » → « v4 »), docstring
-      `models/prepass.py:5`, paramètre `zh` de `_validate_type`, tie-break
-      `(attempt, id)` dans `epub.py`/`arc_audit.py`
-- [ ] **A-8 reste** : dégradations silencieuses rendues visibles dans le bilan
-      du job (plafond de variantes, entités non retrouvées, repli `other`,
-      couture sautée)
+- [x] **A-7 — hygiène** : `extract.md:1` « v3 » → « v4 », docstring
+      `models/prepass.py:5` (référence `prompts/v4/`), paramètre `zh` de
+      `_validate_type` renommé `source`, tie-break `(attempt, id)` dans
+      `epub.py`/`arc_audit.py` (aligné sur `pipeline.py`) — 27/10 · preuve :
+      `tests/integration/test_m5.py`, `tests/unit/test_arc_audit.py`,
+      `tests/integration/test_m4.py`
+- [x] **A-8 — dégradations silencieuses rendues visibles dans le bilan** du job :
+      paires de variantes non examinées (plafond), formes extraites
+      introuvables dans le texte, profils de langue servis par le repli
+      `other`, couture sautée (œuvre à arc unique) — 27/10 · preuve :
+      `tests/unit/test_degradations.py`, `PrepassResult`/`TranslationResult`
+      (`seam_skipped`, `profile_fallbacks`, `variant_pairs_dropped`,
+      `unfound_forms`) portés dans `jobs.result` par `stages.py`
 - [x] **B-9 `check_tu_vous`** : par segment, attribution par l’analyse de scène,
       règles à date, `segment_ids` renseignés, marqueurs `_FR_TU_RE` sans
       faux positif sur `ton`/`te` nom commun — 27/10 · preuve :
@@ -212,11 +232,20 @@ Les tests de classe P s'écrivent **avant** les lots qu'ils guident.
       `test_typography_properties.py`, `test_context_hash_coverage.py`,
       `test_alias_anti_spoiler.py` ; suite complète : **1132 passés, 1 ignoré**,
       `ruff` et `mypy --strict` verts
-- [ ] V-7 sonde `ratio_calibration` prête à consommer un JSONL (H5) ; premier jeu réel :
-      `example/` (zh→en, **ne calibre pas zh→fr**) ; `skipped` si absent (ignoré par git)
-- [ ] V-11 `evaluation/parallel_corpus.py` : chargeur zh↔en réutilisant `parse_epub`,
-      appariement par chapitre, crédits retirés de façon configurable ; tests sur
-      **extraits minimaux versionnés** (œuvre protégée : jamais les chapitres entiers)
+- [x] **V-7 sonde `ratio_calibration`** prête à consommer un JSONL (H5) : réutilise
+      le contrôle réel `check_ratio` (bornes de la paire, sinon
+      `_DEFAULT_RATIO`), quantiles 1 %/99 % par famille de scripts **proposés**
+      (jamais mutés), taux de faux positifs bornes actuelles/proposées,
+      `skipped` sans données ; lecteur `ratio_records_from_jsonl` (consomme le
+      JSONL de V-11) ; premier jeu réel : `example/` (zh→en, **ne calibre pas
+      zh→fr**) via V-11 — 27/10 · preuve : `tests/unit/test_probes.py`
+- [x] **V-11 `evaluation/parallel_corpus.py`** : chargeur réutilisant
+      `parse_epub` (pas de second parseur), appariement **par index de
+      chapitre** (chapitres non appariés ignorés), crédits retirés de façon
+      **configurable** (`DEFAULT_CREDIT_PATTERNS`, motifs paramétrables), JSONL
+      `{chapter, source_chars, target_chars, …, langues résolues}` ; tests sur
+      extraits minimaux synthétiques (**jamais** `example/`, ignoré par git,
+      œuvre protégée) — 27/10 · preuve : `tests/unit/test_parallel_corpus.py`
 - [ ] V-12 (différé) aligneur paragraphe monotone — décidé sur les données de V-11
 - [ ] V-8a `JudgePass` persiste les clés d'issues par passe (prérequis de l'accord inter-passes)
 - [ ] V-8 `reliability_table` + `ece` ; sonde `judge_agreement` (H9)

@@ -172,6 +172,51 @@ def group_by_form(mentions: list[_Mention]) -> dict[str, list[_Mention]]:
     return groups
 
 
+def mention_groups(extractions: dict[int, ChapterExtraction]) -> dict[str, list[_Mention]]:
+    """Regroupement des mentions extraites par variante (pur, sans LLM).
+
+    Même construction que la réduction : le plafond de variantes mesuré ici
+    (`variant_pairs_dropped`) est exactement celui appliqué par
+    `_validate_variants` (A-8, D-Q9).
+    """
+    return group_by_form(_collect_mentions(extractions))
+
+
+def variant_pairs_dropped(groups: dict[str, list[_Mention]]) -> int:
+    """Paires de fusion jamais examinées par le plafond `_MAX_VARIANT_VALIDATIONS`.
+
+    Le plafond coupe la longue traîne des candidats de fusion (par fréquence
+    décroissante) : les paires écartées ne sont **jamais** validées par le LLM.
+    Cette fonction rend la coupe visible dans le bilan du job (A-8) — même
+    liste de candidats, même plafond que `_validate_variants`.
+    """
+    candidates = variant_candidates(groups)
+    return max(0, len(candidates) - _MAX_VARIANT_VALIDATIONS)
+
+
+def unfound_forms(work: Work, extractions: dict[int, ChapterExtraction]) -> list[str]:
+    """Formes d'entité extraites introuvables dans le texte de leur chapitre (A-8).
+
+    Le prompt d'extraction exige des sous-chaînes exactes du texte ; une forme
+    hallucinée n'est jamais retrouvée par l'index d'alias : l'entité existe en
+    bible mais reste invisible du contexte et de la QA. Le préfixe d'ID de
+    segment est retiré (même nettoyage que `_collect_mentions`). Retourne les
+    formes distinctes, triées (déterministe).
+    """
+    text_by_chapter = {
+        chapter.index: "\n".join(seg.source_text for seg in chapter.segments)
+        for chapter in work.chapters
+    }
+    unfound: set[str] = set()
+    for chapter_index, extraction in extractions.items():
+        text = text_by_chapter.get(chapter_index, "")
+        for ent in extraction.entities:
+            form = strip_segment_id_prefix(ent.form)
+            if form and form not in text:
+                unfound.add(form)
+    return sorted(unfound)
+
+
 def is_ambiguous(group: list[_Mention]) -> bool:
     """Ambiguïté : même forme, mais types en conflit entre chapitres."""
     return len({m.type for m in group}) > 1
@@ -475,7 +520,7 @@ async def _validate_type(
     gateway: LlmGateway,
     session: AsyncSession,
     work: Work,
-    zh: str,
+    source: str,
     group: list[_Mention],
     prompt_version: str,
     model: str,
@@ -504,14 +549,14 @@ async def _validate_type(
             "content": f"Formes : {surfaces}. Types observés : {types}.",
         },
     ]
-    key = idempotency_key("reduce-type", work.id, _compact(zh), prompt_version, model)
+    key = idempotency_key("reduce-type", work.id, _compact(source), prompt_version, model)
     replays = (
         [
             CallPlan(
                 role="analyst",
                 messages=messages,
                 key=idempotency_key(
-                    "reduce-type", work.id, _compact(zh), prompt_version, model_plain
+                    "reduce-type", work.id, _compact(source), prompt_version, model_plain
                 ),
                 thinking=False,
             )

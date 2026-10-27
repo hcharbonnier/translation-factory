@@ -276,7 +276,7 @@ async def test_synonyms_traced_and_cached(harness: BibleHarness) -> None:
             calls = (await session.execute(select(LlmCall))).scalars().all()
         assert len(calls) == 1
         assert calls[0].role == "analyst"  # jamais `translator` (invariant 5)
-        assert calls[0].prompt_version == "v4"
+        assert calls[0].prompt_version == "v5"  # bascule v5 (namer, N2/N9)
         assert calls[0].bible_version == 1
 
         # Même requête → cache par clé d'idempotence (plan §9) : aucun nouvel appel.

@@ -34,11 +34,15 @@ def test_versioned_prompts_declare_output_language() -> None:
     import pathlib
 
     prompts_root = pathlib.Path(__file__).resolve().parents[2] / "prompts"
-    for version in ("v3", "v4"):
+    for version in ("v3", "v4", "v5"):
         prompts_dir = prompts_root / version
         for name in ("translate.md", "judge.md", "scene.md", "repair.md", "extract.md"):
             content = (prompts_dir / name).read_text(encoding="utf-8")
             assert "Langue de sortie" in content, f"{version}/{name} doit déclarer la langue de sortie"
+    # Le prompt du namer (N2, nouveau en v5) suit la même convention.
+    namer = (prompts_root / "v5" / "namer.md").read_text(encoding="utf-8")
+    assert "Langue de sortie" in namer
+    assert "__SOURCE_LANGUAGE__" in namer and "__TARGET_LANGUAGE__" in namer
 
 
 def test_python_prompts_declare_output_language() -> None:

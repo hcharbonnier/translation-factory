@@ -117,12 +117,16 @@ async def _load_final_translations(session: AsyncSession, work_id: str) -> dict[
         .scalars()
         .all()
     )
-    best: dict[str, tuple[int, str]] = {}
+    best: dict[str, tuple[int, int, str]] = {}
     for t in rows:
+        # Tie-break `(attempt, id)` : même règle que le pipeline — deux
+        # tentatives de même numéro ne se départagent jamais par l'ordre de
+        # la requête SQL (déterminisme de l'export).
+        key = (t.attempt, t.id)
         cur = best.get(t.segment_id)
-        if cur is None or t.attempt > cur[0]:
-            best[t.segment_id] = (t.attempt, t.texte)
-    return {sid: v[1] for sid, v in best.items()}
+        if cur is None or key > (cur[0], cur[1]):
+            best[t.segment_id] = (t.attempt, t.id, t.texte)
+    return {sid: v[2] for sid, v in best.items()}
 
 
 def _glossary_item(bible: Bible, css: Any, language: str = "fr") -> Any:

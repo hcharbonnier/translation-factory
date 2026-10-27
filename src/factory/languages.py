@@ -656,6 +656,25 @@ def get_profile(code: str | None) -> LanguageProfile:
     return REGISTRY.get(normalized, REGISTRY[_FALLBACK_CODE])
 
 
+def fallback_language_codes(**languages: str | None) -> dict[str, str]:
+    """Langues résolues au profil de repli ``other`` (D-Q9 : dégradation visible).
+
+    Chaque argument nommé (``source="ko"``, ``target="pt"``) est normalisé puis
+    confronté au registre : un code absent du registre sert le profil ``other``
+    (typographie identité, aucune règle T-V, aucune frontière de mots). La
+    dégradation n'est plus silencieuse : le bilan du job porte le résultat.
+    Retourne ``{role: code normalisé}`` — dictionnaire vide = aucun repli
+    actif. Un code illisible (``None``) n'est pas rapporté : c'est une absence
+    de donnée (fiche à l'import), pas un repli de profil.
+    """
+    fallbacks: dict[str, str] = {}
+    for role, code in languages.items():
+        normalized = normalize_language_code(code)
+        if normalized and normalized not in REGISTRY:
+            fallbacks[role] = normalized
+    return fallbacks
+
+
 def pseudonyms_for(code: str | None) -> tuple[str, ...]:
     """Pseudonymes de substitution pour un profil ; repli neutre si non listé."""
     profile = get_profile(code)

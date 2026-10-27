@@ -264,12 +264,16 @@ async def audit_work(
         .scalars()
         .all()
     )
-    best: dict[str, tuple[int, str]] = {}
+    best: dict[str, tuple[int, int, str]] = {}
     for t in translation_rows:
+        # Tie-break `(attempt, id)` : même règle que le pipeline et l'export —
+        # deux tentatives de même numéro ne se départagent jamais par l'ordre
+        # de la requête SQL (déterminisme de l'audit).
+        key = (t.attempt, t.id)
         cur = best.get(t.segment_id)
-        if cur is None or t.attempt > cur[0]:
-            best[t.segment_id] = (t.attempt, t.texte)
-    translations = {sid: v[1] for sid, v in best.items()}
+        if cur is None or key > (cur[0], cur[1]):
+            best[t.segment_id] = (t.attempt, t.id, t.texte)
+    translations = {sid: v[2] for sid, v in best.items()}
 
     # Regroupement par chapitre (ordre d'index) : paliers de progression et
     # parcours déterministe, indépendant de l'ordre de la requête SQL.

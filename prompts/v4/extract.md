@@ -1,4 +1,4 @@
-# Prompt v3 — Extraction structurée (pré-passe, rôle extractor)
+# Prompt v4 — Extraction structurée (pré-passe, rôle extractor)
 #
 # Entrée : un chapitre (texte normalisé, segments avec IDs).
 # Sortie : JSON strictement conforme au schéma `extract.json`.

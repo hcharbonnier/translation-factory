@@ -34,7 +34,7 @@ from factory.context.continuity import previous_summary
 from factory.db import persist
 from factory.db.orm import Chapter as ChapterRow
 from factory.db.orm import QaResult, Segment, SegmentTerm, Translation
-from factory.languages import get_profile
+from factory.languages import fallback_language_codes, get_profile
 from factory.llm.client import LlmGateway
 from factory.llm.parallel import fan_out
 from factory.llm.roles import (
@@ -179,6 +179,12 @@ class _SecondChanceCandidate:
 class TranslationResult:
     work_id: str
     chapters: list[ChapterResult] = field(default_factory=list)
+    # Dégradations visibles (D-Q9, A-8) : la passe de couture (stabilisation
+    # M4) ne s'exécute que sur les œuvres multi-arcs — le saut est porté par le
+    # bilan du job, jamais silencieux ; `profile_fallbacks` signale les langues
+    # servies par le profil de repli `other` (typographie identité, QA dégradée).
+    seam_skipped: bool = False
+    profile_fallbacks: dict[str, str] = field(default_factory=dict)
 
     @property
     def total_segments(self) -> int:
@@ -1396,6 +1402,9 @@ async def run_translation(
     chapters = sorted(work.chapters, key=lambda c: c.index)
     groups = _arc_groups(work, chapters)
     result = TranslationResult(work_id=work.id)
+    result.profile_fallbacks = fallback_language_codes(
+        source=work.source_language, target=work.target_language
+    )
     by_index: dict[int, ChapterResult] = {}
     done = 0
     # Candidats de seconde chance collectés par les chapitres, traités en fin de
@@ -1507,6 +1516,11 @@ async def run_translation(
                         "message": f"chapitre {chapter.index}",
                     }
                 )
+    else:
+        # A-8 (D-Q9) : œuvre à arc unique — la continuité séquentielle
+        # intra-arc suffit, la passe de couture est inutile. Le saut est
+        # porté par le bilan du job, jamais silencieux.
+        result.seam_skipped = True
 
     # Seconde chance différée : un seul lot continu du modèle dédié, en fin de
     # run (invariant 8 : après la traduction, avant l'audit de cohérence par

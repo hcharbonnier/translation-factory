@@ -3944,6 +3944,21 @@
       "context": "Guide card of the chapter-rule generator role: methodological note.",
       "help": "models.roles"
     },
+    "models.guide.namer.qualities": {
+      "text": "Editorial instinct for proper names (characters, places, factions), consistency across a whole work, reliable structured output.",
+      "context": "Guide card of the namer role: expected model qualities.",
+      "help": "models.roles"
+    },
+    "models.guide.namer.thinking": {
+      "text": "Off, or low effort: one naming decision per entity, no deep reasoning.",
+      "context": "Guide card of the namer role: typical thinking setting.",
+      "help": "models.thinking"
+    },
+    "models.guide.namer.method": {
+      "text": "Optional role (falls back to the analyst): decides the entities no mechanical rule covers — romanisation profiles (Chinese, Japanese) barely need it, every other pair depends on it entirely.",
+      "context": "Guide card of the namer role: methodological note.",
+      "help": "models.roles"
+    },
     "models.settings.title": {
       "text": "App settings",
       "context": "Title of the fourth tab: the application settings formerly held in the .env file.",

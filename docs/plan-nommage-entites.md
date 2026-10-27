@@ -1,7 +1,8 @@
 # Plan — Nommage des entités : décision explicite, contextuelle et auditée (toute paire de langues)
 
-**Date** : 26/10/2026 · **Statut** : **en cours** — `N1` livré le 27/10 ;
-`N2` à `N9` restent à implémenter.
+**Date** : 26/10/2026 · **Statut** : **en cours** — `N1` et `N2` livrés le 27/10
+(rôle `namer`, `prepass/naming.py`, bascule `prompts/v5`) ; `N3` à `N9` restent à
+implémenter.
 **Problème** : sur une source à alphabet latin (ex. en→fr), 100 % des décisions de
 la bible v1 portent « Romanisation non nécessaire : la forme source est conservée
 telle quelle. » ; seule une minorité est révisée en v2 par le conseil. Le juge, la

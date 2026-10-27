@@ -105,7 +105,10 @@ class Settings(BaseSettings):
         # change les clés d'idempotence : les résultats des anciennes versions ne
         # sont pas réutilisés (invariant 6) — c'est la voie normale pour éditer
         # un prompt (jamais une édition silencieuse de la version courante).
-        return "v4"
+        # Bascule unique v4 → v5 : `prompts/v5/` recopie `v4/` à l'identique +
+        # `namer.md` (rôle namer, plan nommage N2/N9) ; les lots du plan
+        # qualité (§6.1) complèteront `v5/` sans nouvelle bascule.
+        return "v5"
 
 
 @lru_cache

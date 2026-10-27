@@ -1,7 +1,8 @@
 # Plan — Validation automatique des hypothèses ◇ de `plan-qualite-pipeline.md`
 
-**Date** : 26/10/2026 · **Statut** : **en cours** — `V-1` à `V-6` livrés le 27/10 ;
-`V-7` à `V-12` (et `_git_commit`) restent à implémenter.
+**Date** : 26/10/2026 · **Statut** : **en cours** — `V-1` à `V-7` et `V-11` livrés le
+27/10 (dont `_git_commit` déplacé dans `factory/provenance.py`) ; `V-8`, `V-9`, `V-10`
+et `V-12` (différé) restent à implémenter.
 **Objet** : remplacer chaque « à mesurer avant d'agir » (◇) par un **mécanisme exécutable**
 qui tranche l'hypothèse automatiquement, en CI ou en commande dédiée.
 **Principe directeur** : une hypothèse n'est **pas** toujours testable de la même façon.

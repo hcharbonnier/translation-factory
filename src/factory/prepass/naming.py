@@ -1,0 +1,531 @@
+"""Pré-passe, nommage éditorial : le rôle `namer` (plan nommage N2, D-N2).
+
+Les profils à règles mécaniques (`pinyin`, `hepburn`) tranchent la plupart des
+entités ; les autres (tout profil sans règle qui décide) laissent des entités
+**explicitement non décidées** (D-N1 : jamais de repli « identité » persisté
+comme décision). Le `namer` tranche ces entités restantes, par lot, avec les
+conventions de persistance de la nomenclature (`TermDecision`, `auteur="namer"`,
+`version=1`, append-only, idempotent par entité).
+
+Dégradations sûres (jamais d'entité perdue) :
+- une entité absente de la réponse du lot reste **non décidée** ;
+- une forme cible en collision exacte (dans le lot ou avec une forme déjà
+  tranchée) est écartée — l'entité reste non décidée ;
+- un `entity_id` inconnu ou une forme vide est écarté (validation mécanique).
+
+Idempotence : une clé par (œuvre, empreinte des IDs du lot, version de prompt,
+modèle, version du format d'entrée) — jamais de texte brut (invariant 1).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from factory.context.alias_index import AliasIndex
+from factory.db.orm import Entity, StyleGuide, Summary, TermDecision
+from factory.languages import get_profile
+from factory.llm.client import LlmGateway, idempotency_key
+from factory.llm.parallel import DEFAULT_PHASE_CONCURRENCY, fan_out, unit_limit, unit_session
+from factory.models.ir import Work
+from factory.models.prepass import NamingBatch
+from factory.prepass.nomenclature import NomenclatureDecision
+from factory.prepass.reduce import ResolvedEntity, entity_id
+
+NAMING_PROMPT_FILE = "namer.md"
+
+#: Version du format d'entrée du nommage : entre dans la clé d'idempotence.
+#: Changer la **forme** de l'entrée rejoue le nommage (invariant 1).
+NAMING_INPUT_VERSION = 1
+
+#: Entités par lot : borne la sortie du namer (une décision + justification
+#: par entité, donc 30 entités restent loin des timeouts de passerelle).
+NAMING_CHUNK = 30
+
+#: Extraits d'occurrence par entité dans le lot (les premiers du corpus).
+NAMING_EXCERPTS = 2
+
+#: Longueur maximale d'un extrait (caractères) : un repère, pas le chapitre.
+NAMING_EXCERPT_CHARS = 200
+
+#: Décisions déjà arrêtées annoncées au namer (cohérence du lot) : borné,
+#: les plus fréquentes d'abord.
+NAMING_PRIOR_DECISIONS = 200
+
+Checkpoint = Callable[[], Awaitable[None]]
+# Progression standard (W6) : `{phase, current, total, message}`.
+NamingProgressFn = Callable[[dict[str, Any]], Awaitable[None]]
+
+
+def load_namer_prompt(prompts_dir: str | Path, version: str) -> str | None:
+    """Prompt système de nommage depuis `prompts/{version}/namer.md` (None si absent).
+
+    Versionné comme tous les prompts : le label de version entre dans les clés
+    d'idempotence (invariant 6).
+    """
+    path = Path(prompts_dir) / version / NAMING_PROMPT_FILE
+    return path.read_text(encoding="utf-8") if path.is_file() else None
+
+
+def format_namer_prompt(
+    prompt_text: str, source_language: str = "zh-s", target_language: str = "fr"
+) -> str:
+    """Formate le prompt de nommage : libellés des profils de langue."""
+    src = get_profile(source_language).name
+    tgt = get_profile(target_language).name
+    return prompt_text.replace("__SOURCE_LANGUAGE__", src).replace("__TARGET_LANGUAGE__", tgt)
+
+
+def namer_system_prompt(
+    prompts_dir: str | Path,
+    version: str,
+    source_language: str = "zh-s",
+    target_language: str = "fr",
+) -> str | None:
+    """Prompt système du namer, ou `None` si la version n'embarque pas `namer.md`."""
+    prompt_text = load_namer_prompt(prompts_dir, version)
+    if prompt_text is None:
+        return None
+    return format_namer_prompt(prompt_text, source_language, target_language)
+
+
+async def decided_entity_ids(session: AsyncSession, work_id: str) -> set[str]:
+    """Entités de l'œuvre déjà tranchées, tout auteur confondu.
+
+    D-N8 : une décision héritée d'une série ou corrigée par un humain n'est
+    **jamais** re-tranchée ; une reprise de pré-passe ne re-paie pas non plus
+    les lots de nommage déjà aboutis. Le scoping par œuvre suit la jointure
+    `entities` (l'ID d'entité embarque l'œuvre, les lignes héritées de série
+    sont copiées **dans** l'œuvre enfante — scoping préservé).
+    """
+    rows = (
+        await session.execute(
+            select(TermDecision.entity_id)
+            .join(Entity, Entity.id == TermDecision.entity_id)
+            .where(Entity.work_id == work_id)
+        )
+    ).scalars().all()
+    return set(rows)
+
+
+def select_unnamed(
+    work_id: str, entities: list[ResolvedEntity], decided_ids: set[str]
+) -> list[ResolvedEntity]:
+    """Entités sans décision (fréquence décroissante) — le périmètre du namer.
+
+    Le tri `(-fréquence, forme canonique)` garantit des lots déterministes
+    quel que soit l'ordre d'arrivée de la réduction (invariant 1).
+    """
+    unnamed = [
+        e
+        for e in entities
+        if entity_id(work_id, e.canonical_form) not in decided_ids
+    ]
+    return sorted(unnamed, key=lambda e: (-e.frequency, e.canonical_form))
+
+
+def _occurrences(
+    work: Work, entities: list[ResolvedEntity]
+) -> dict[str, list[dict[str, str]]]:
+    """Premiers extraits par entité : un scan du corpus, déterministe.
+
+    Aho-Corasick sur les formes canoniques et alias des entités du lot
+    (invariant 3 : matching exact, pas de vectoriel) ; chapitres dans l'ordre,
+    segments dans l'ordre — les `NAMING_EXCERPTS` premières occurrences
+    seulement. Les extraits portent l'ID du segment (repère stable, jamais
+    de texte brut comme clé).
+    """
+    wanted = {entity_id(work.id, e.canonical_form): e for e in entities}
+    index = AliasIndex(
+        [
+            (alias, eid)
+            for eid, e in wanted.items()
+            for alias in (e.canonical_form, *e.aliases)
+        ]
+    )
+    found: dict[str, list[dict[str, str]]] = {eid: [] for eid in wanted}
+    remaining = len(wanted) * NAMING_EXCERPTS
+    if remaining == 0:
+        return found
+    for chapter in sorted(work.chapters, key=lambda c: c.index):
+        for seg in sorted(chapter.segments, key=lambda s: s.index):
+            if remaining <= 0:
+                return found
+            for eid in sorted(index.entities_in(seg.source_text)):
+                if len(found[eid]) < NAMING_EXCERPTS:
+                    found[eid].append(
+                        {
+                            "segment_id": seg.id,
+                            "excerpt": seg.source_text[:NAMING_EXCERPT_CHARS],
+                        }
+                    )
+                    remaining -= 1
+    return found
+
+
+def build_naming_payload(
+    work: Work,
+    batch: list[ResolvedEntity],
+    occurrences: dict[str, list[dict[str, str]]],
+    *,
+    work_summary: str | None = None,
+    style_guide: dict[str, Any] | None = None,
+    prior_decisions: list[dict[str, str]] | None = None,
+) -> dict[str, Any]:
+    """Corps du message utilisateur pour un lot de nommage.
+
+    En-tête (cohérence éditoriale) : résumé d'œuvre, guide de style, formes
+    cibles déjà arrêtées (mécaniques, héritées de série, lots précédents).
+    Puis une entrée par entité du lot — les extraits donnent la matière des
+    décisions ; une entité sans extrait (forme hallucinée par l'extraction)
+    reste présentée : le namer tranche sur la forme seule.
+    """
+    entities_payload = [
+        {
+            "entity_id": entity_id(work.id, e.canonical_form),
+            "canonical_form": e.canonical_form,
+            "type": e.type.value,
+            "frequency": e.frequency,
+            "first_chapter": e.first_chapter,
+            "aliases": sorted(e.aliases),
+            "occurrences": occurrences.get(entity_id(work.id, e.canonical_form), []),
+        }
+        for e in batch
+    ]
+    return {
+        "oeuvre": work.title,
+        "source": get_profile(work.source_language).name,
+        "cible": get_profile(work.target_language).name,
+        "resume_oeuvre": work_summary,
+        "guide_de_style": style_guide,
+        "decisions_deja_arrettees": prior_decisions or [],
+        "entites_a_trancher": entities_payload,
+    }
+
+
+def _lot_digest(work_id: str, batch: list[ResolvedEntity]) -> str:
+    """Empreinte des IDs du lot (triés) — la clé ne porte jamais de texte brut."""
+    ids = sorted(entity_id(work_id, e.canonical_form) for e in batch)
+    payload = json.dumps(
+        {"v": NAMING_INPUT_VERSION, "entity_ids": ids}, ensure_ascii=False
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _validate_batch(
+    work_id: str,
+    batch: list[ResolvedEntity],
+    result: NamingBatch,
+    taken_forms: set[str],
+) -> list[tuple[ResolvedEntity, Any]]:
+    """Validation mécanique d'une réponse du namer (jamais d'entité perdue).
+
+    - `entity_id` inconnu : écarté ;
+    - `target_form` vide : écarté (le schéma l'exige déjà, la validation est
+      redondante **volontairement** — le schéma est la frontière LLM, la
+      mécanique est la frontière du système) ;
+    - collision exacte dans le lot : la première entité par ordre de fréquence
+      l'emporte, les suivantes restent non décidées ;
+    - collision avec une forme déjà tranchée (`taken_forms`) : écartée ;
+    - `short_form` hors personnage : ignoré.
+
+    Retourne les couples (entité, décision) validés, dans l'ordre du lot.
+    """
+    by_id = {entity_id(work_id, e.canonical_form): e for e in batch}
+    seen_forms: set[str] = set()
+    validated: list[tuple[ResolvedEntity, Any]] = []
+    for decision in result.decisions:
+        entity = by_id.get(decision.entity_id)
+        if entity is None:
+            continue
+        form = decision.target_form.strip()
+        if not form:
+            continue
+        if form in seen_forms or form in taken_forms:
+            continue
+        seen_forms.add(form)
+        validated.append((entity, decision))
+    return validated
+
+
+def _decision_row(
+    work: Work, entity: ResolvedEntity, decision: Any
+) -> NomenclatureDecision:
+    """Décision de nomenclature équivalente (revue et persistance communes).
+
+    La confiance et le diminutif sont portés par la justification sous forme
+    structurée jusqu'à la colonne dédiée (N5, migration) : la provenance
+    n'est jamais perdue.
+    """
+    parts = [decision.justification.strip()]
+    parts.append(f"Confiance : {decision.confidence:.2f}.")
+    if decision.short_form and entity.type.value == "character":
+        parts.append(f"Diminutif : {decision.short_form}.")
+    return NomenclatureDecision(
+        entity=entity,
+        target_form=decision.target_form.strip(),
+        strategie=f"namer : {decision.strategie}",
+        justification=" ".join(parts),
+    )
+
+
+async def _persist_naming_decisions(
+    session: AsyncSession, work: Work, decisions: list[NomenclatureDecision]
+) -> None:
+    """Persiste les décisions du namer (`version=1`, append-only, idempotent).
+
+    Mêmes conventions que `nomenclature.persist_decisions` : une entité déjà
+    tranchée (tout auteur) n'est jamais re-tranchée ici.
+    """
+    for d in decisions:
+        eid = entity_id(work.id, d.entity.canonical_form)
+        existing = (
+            (
+                await session.execute(
+                    select(TermDecision).where(
+                        TermDecision.entity_id == eid, TermDecision.version == 1
+                    )
+                )
+            )
+            .scalars()
+            .first()
+        )
+        if existing is not None:
+            continue
+        session.add(
+            TermDecision(
+                entity_id=eid,
+                target_form=d.target_form,
+                strategie=d.strategie,
+                justification=d.justification,
+                valid_from_chapter=d.entity.first_chapter,
+                version=1,
+                auteur="namer",
+            )
+        )
+    await session.flush()
+
+
+async def _work_summary(session: AsyncSession, work_id: str) -> str | None:
+    """Résumé d'œuvre le plus récent (`scope="work"`), s'il existe."""
+    row = (
+        (
+            await session.execute(
+                select(Summary)
+                .where(
+                    Summary.work_id == work_id,
+                    Summary.scope == "work",
+                )
+                .order_by(Summary.version.desc())
+                .limit(1)
+            )
+        )
+        .scalars()
+        .first()
+    )
+    return row.text if row is not None else None
+
+
+async def _style_guide(session: AsyncSession, work_id: str) -> dict[str, Any] | None:
+    """Guide de style le plus récent, s'il existe (nécessairement : le nommage
+    vient après l'étape guide de style dans la chaîne de pré-passe)."""
+    row = (
+        (
+            await session.execute(
+                select(StyleGuide)
+                .where(StyleGuide.work_id == work_id)
+                .order_by(StyleGuide.version.desc())
+                .limit(1)
+            )
+        )
+        .scalars()
+        .first()
+    )
+    return row.content if row is not None else None
+
+
+async def name_entities(
+    gateway: LlmGateway,
+    session: AsyncSession,
+    work: Work,
+    entities: list[ResolvedEntity],
+    *,
+    system_prompt: str,
+    prompt_version: str,
+    model: str,
+    role: str = "namer",
+    decided_ids: set[str] | None = None,
+    checkpoint: Checkpoint | None = None,
+    progress: NamingProgressFn | None = None,
+    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    concurrency: int = DEFAULT_PHASE_CONCURRENCY,
+) -> list[NomenclatureDecision]:
+    """Nomme les entités sans décision mécanique (rôle `namer`, plan N2).
+
+    `role` : `namer` si configuré, repli `analyst` (le pipeline tranche) ; le
+    `model` effectif entre dans la clé d'idempotence (invariant 6).
+    `decided_ids` : entités déjà tranchées **hors base** (décisions mécaniques
+    du run courant) — les décisions en base sont lues ici (D-N8). Les lots
+    sont indépendants : ils tournent en parallèle (une session par lot), les
+    décisions validées sont agrégées dans l'ordre des lots, jamais à l'arrivée.
+
+    Retour : **toutes** les décisions du namer en base pour ces entités (celles
+    du run courant et celles d'une reprise antérieure), enveloppées en
+    `NomenclatureDecision` (revue et persistance partagent les conventions de
+    la nomenclature). La cohérence inter-lots est tenue par la validation
+    séquentielle dans l'ordre des lots : les formes déjà tranchées, puis celles
+    acceptées par les lots précédents, sont exclues des collisions.
+    """
+    if decided_ids is None:
+        decided_ids = set()
+    decided_ids = decided_ids | await decided_entity_ids(session, work.id)
+    unnamed = select_unnamed(work.id, entities, decided_ids)
+    if not unnamed:
+        return await stored_naming_decisions(session, work, entities)
+    batches = [
+        unnamed[i : i + NAMING_CHUNK] for i in range(0, len(unnamed), NAMING_CHUNK)
+    ]
+    await _naming_report(
+        progress, 0, len(batches), "nommage des entités sans règle mécanique"
+    )
+    # En-têtes du lot : résumé d'œuvre et guide de style existent déjà à cette
+    # étape de la chaîne ; les formes déjà tranchées bornent la cohérence
+    # (toutes versions confondues — une forme jamais utilisée est plus sûre
+    # qu'une forme réutilisée).
+    work_summary = await _work_summary(session, work.id)
+    style_guide = await _style_guide(session, work.id)
+    decided_rows = (
+        (
+            await session.execute(
+                select(TermDecision)
+                .join(Entity, Entity.id == TermDecision.entity_id)
+                .where(Entity.work_id == work.id)
+                .order_by(TermDecision.entity_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    all_decided_forms: dict[str, str] = {
+        d.target_form: d.strategie or "" for d in decided_rows
+    }
+    done = 0
+
+    async def _one(indexed: tuple[int, list[ResolvedEntity]]) -> NamingBatch:
+        nonlocal done
+        lot, batch = indexed
+        if checkpoint is not None:
+            await checkpoint()
+        payload = build_naming_payload(
+            work,
+            batch,
+            _occurrences(work, batch),
+            work_summary=work_summary,
+            style_guide=style_guide,
+            prior_decisions=[
+                {"target_form": form, "strategie": strategie}
+                for form, strategie in sorted(all_decided_forms.items())[
+                    :NAMING_PRIOR_DECISIONS
+                ]
+            ],
+        )
+        user = json.dumps(payload, ensure_ascii=False)
+        key = idempotency_key(
+            "naming",
+            work.id,
+            f"b{lot}.{_lot_digest(work.id, batch)}",
+            prompt_version,
+            model,
+        )
+        async with unit_session(session_factory, session) as s:
+            result, _call = await gateway.complete(
+                session=s,
+                role=role,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user},
+                ],
+                schema=NamingBatch,
+                idempotency_key=key,
+                prompt_version=prompt_version,
+                temperature=0.0,
+            )
+            await s.commit()
+        done += 1
+        await _naming_report(progress, done, len(batches), f"lot {lot + 1}/{len(batches)}")
+        return result
+
+    # Les appels LLM des lots sont parallèles ; la **validation et la
+    # persistance** sont séquentielles, dans l'ordre des lots : les formes
+    # acceptées d'un lot alimentent `taken_forms` pour les suivants, donc deux
+    # entités de lots différents ne reçoivent jamais la même forme cible, et
+    # la gagnante est déterministe (ordre des lots, jamais d'arrivée).
+    results = await fan_out(
+        list(enumerate(batches)), _one, limit=unit_limit(session_factory, concurrency)
+    )
+    taken_forms = set(all_decided_forms)
+    for batch, result in zip(batches, results, strict=True):
+        validated = _validate_batch(work.id, batch, result, taken_forms)
+        lot_decisions = [_decision_row(work, e, d) for e, d in validated]
+        await _persist_naming_decisions(session, work, lot_decisions)
+        await session.commit()
+        taken_forms.update(d.target_form for d in lot_decisions)
+    return await stored_naming_decisions(session, work, entities)
+
+
+async def stored_naming_decisions(
+    session: AsyncSession, work: Work, entities: list[ResolvedEntity]
+) -> list[NomenclatureDecision]:
+    """Décisions du namer **en base** (`auteur="namer"`, `version=1`) pour ces entités.
+
+    Source de vérité du périmètre de revue : après une reprise (lots déjà
+    commités avant un crash), les décisions du namer persistées par un run
+    précédent doivent être relues comme celles du run courant. Ordre
+    déterministe `(-fréquence, forme canonique)`.
+    """
+    rows = (
+        (
+            await session.execute(
+                select(TermDecision)
+                .join(Entity, Entity.id == TermDecision.entity_id)
+                .where(
+                    Entity.work_id == work.id,
+                    TermDecision.auteur == "namer",
+                    TermDecision.version == 1,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    by_entity_id = {entity_id(work.id, e.canonical_form): e for e in entities}
+    out: list[NomenclatureDecision] = []
+    for row in rows:
+        entity = by_entity_id.get(row.entity_id)
+        if entity is None:
+            continue
+        out.append(
+            NomenclatureDecision(
+                entity=entity,
+                target_form=row.target_form,
+                strategie=row.strategie or "namer",
+                justification=row.justification or "",
+            )
+        )
+    return sorted(out, key=lambda d: (-d.entity.frequency, d.entity.canonical_form))
+
+
+async def _naming_report(
+    progress: NamingProgressFn | None, current: int, total: int, message: str
+) -> None:
+    """Segment de progression du nommage : repart à zéro par lot."""
+    if progress is not None:
+        await progress(
+            {"phase": "nommage", "current": current, "total": total, "message": message}
+        )

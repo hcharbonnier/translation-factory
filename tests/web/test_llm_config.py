@@ -353,7 +353,8 @@ async def test_role_save_refused_without_backend_then_works(harness: LlmHarness)
         assert body["guide_key"] == "models.guide.judge"
 
         roles = (await client.get("/api/llm/roles", headers=headers)).json()
-        assert len(roles) == 9
+        # 10 rôles : les 9 requis + le `namer` optionnel (plan nommage N2/D-N6).
+        assert len(roles) == 10
         assert all(r["guide_key"] == f"models.guide.{r['role']}" for r in roles)
         assert {r["role"] for r in roles if r["assigned"]} == {"judge"}
 

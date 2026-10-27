@@ -3944,6 +3944,21 @@
       "context": "Carte-guide du rôle générateur de règles de chapitrage : note méthodologique.",
       "help": "models.roles"
     },
+    "models.guide.namer.qualities": {
+      "text": "Sens éditorial du nom propre (personnages, lieux, factions), respect de la cohérence d'une œuvre à l'autre, sortie structurée fiable.",
+      "context": "Carte-guide du rôle nommeur : qualités attendues du modèle.",
+      "help": "models.roles"
+    },
+    "models.guide.namer.thinking": {
+      "text": "Coupée, ou effort bas : une décision de nom par entité, pas un travail de fond.",
+      "context": "Carte-guide du rôle nommeur : réglage de pensée typique.",
+      "help": "models.thinking"
+    },
+    "models.guide.namer.method": {
+      "text": "Rôle optionnel (repli sur l'analyste) : tranche les entités qu'aucune règle mécanique n'a décidées — les profils à romanisation (chinois, japonais) n'en ont presque pas besoin, les autres en dépendent entièrement.",
+      "context": "Carte-guide du rôle nommeur : note méthodologique.",
+      "help": "models.roles"
+    },
     "models.settings.title": {
       "text": "Réglages de l'application",
       "context": "Titre du quatrième onglet : les réglages d'application autrefois portés par le fichier .env.",

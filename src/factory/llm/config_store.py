@@ -61,7 +61,15 @@ KNOWN_ROLES: tuple[str, ...] = (
     "reviewer",
     "council",
     "chapter_rule_generator",
+    # Nommage éditorial (plan nommage N2/D-N2) : tranche les entités sans
+    # règle mécanique. Optionnel : sans affectation, le nommage retombe sur
+    # `analyst` — il n'entre **pas** dans les rôles requis (D-N6).
+    "namer",
 )
+
+#: Rôles requis pour déclarer la configuration « prête » : tout `KNOWN_ROLES`
+#: sauf le `namer`, optionnel (repli `analyst` — son absence ne bloque rien).
+REQUIRED_ROLES: frozenset[str] = frozenset(KNOWN_ROLES) - {"namer"}
 
 #: Protocoles d'appel supportés via le SDK LiteLLM (§0.6).
 PROTOCOLS: tuple[str, ...] = ("openai_chat", "openai_responses")
@@ -1030,13 +1038,15 @@ async def assigned_roles(session: AsyncSession) -> set[str]:
 
 
 async def config_ready(session: AsyncSession) -> bool:
-    """`True` quand les 9 rôles sont assignés en base.
+    """`True` quand les rôles requis sont assignés en base.
 
-    Sans repli fichier (D-M29), une config partielle est **visible** (l'UI
-    liste les rôles non assignés) mais chaque rôle manquant échoue à l'appel
-    avec un message explicite : rien n'est servi par un autre chemin.
+    Le `namer` est optionnel (repli `analyst`, plan nommage D-N6) : la
+    configuration reste « prête » sans lui. Sans repli fichier (D-M29), une
+    config partielle est **visible** (l'UI liste les rôles non assignés) mais
+    chaque rôle manquant échoue à l'appel avec un message explicite : rien
+    n'est servi par un autre chemin.
     """
-    return await assigned_roles(session) >= set(KNOWN_ROLES)
+    return await assigned_roles(session) >= REQUIRED_ROLES
 
 
 # ---------------------------------------------------------------------------

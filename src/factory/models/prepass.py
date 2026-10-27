@@ -2,7 +2,8 @@
 
 Ces modèles valident les réponses structurées de la passerelle (extraction par
 chapitre, guide de style, revue croisée, fusion d'entités ambigües). Ils
-reflètent `prompts/v1/extract.json`.
+reflètent le schéma d'extraction versionné (`prompts/{version}/extract.json`,
+actuel : v4).
 """
 
 from __future__ import annotations
@@ -182,3 +183,28 @@ class SummaryFold(BaseModel):
     """Réduction de résumés (rôle `analyst`) : chapitre → arc → œuvre."""
 
     summary: str
+
+
+NamingStrategy = Literal["keep", "translate", "transliterate", "hybrid"]
+
+
+class NamingDecision(BaseModel):
+    """Décision de nommage éditorial d'une entité (rôle `namer`, D-N2).
+
+    Le namer tranche les entités qu'aucune règle mécanique n'a décidées
+    (profils hors zh/ja). Stratégie explicite — jamais de repli « identité »
+    implicite (D-N1) : une entité absente de la réponse reste **non décidée**.
+    """
+
+    entity_id: str
+    strategie: NamingStrategy
+    target_form: str = Field(min_length=1)
+    short_form: str | None = None
+    confidence: float = Field(ge=0.0, le=1.0)
+    justification: str = Field(min_length=1)
+
+
+class NamingBatch(BaseModel):
+    """Sortie du namer sur un lot d'entités sans décision mécanique (rôle `namer`)."""
+
+    decisions: list[NamingDecision] = Field(default_factory=list)

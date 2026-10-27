@@ -1,0 +1,459 @@
+"""Nommage éditorial (rôle `namer`, plan nommage N2/D-N2) : lots, validation
+mécanique, dégradations sûres (jamais d'entité perdue), idempotence.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from factory.db import persist
+from factory.db.orm import TermDecision
+from factory.languages import get_profile
+from factory.models.bible import EntityType
+from factory.models.ir import Chapter, Segment, Work
+from factory.models.prepass import NamingBatch, NamingDecision
+from factory.prepass import naming as naming_mod
+from factory.prepass import reduce as reduce_mod
+from factory.prepass.nomenclature import NomenclatureDecision
+from tests.helpers import build_stub_gateway, make_transport, never_called
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _seg(chapter: int, index: int, text: str) -> Segment:
+    return Segment(
+        id=f"w1.c{chapter:04d}.p{index:05d}",
+        chapter_index=chapter,
+        index=index,
+        source_text=text,
+        source_hash="h",
+        char_count=len(text),
+    )
+
+
+def _entity(
+    form: str,
+    *,
+    frequency: int = 1,
+    first: int = 1,
+    type_: EntityType = EntityType.CHARACTER,
+) -> reduce_mod.ResolvedEntity:
+    return reduce_mod.ResolvedEntity(
+        canonical_form=form,
+        type=type_,
+        first_chapter=first,
+        revealed_at_chapter=first,
+        frequency=frequency,
+        chapters=[first],
+        aliases={form: [first]},
+    )
+
+
+def _naming_handler(payload_check: list[dict] | None = None):
+    """Répond au namer : une décision par entité du lot, forme = canonique."""
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        assert "nommeur" in system, "prompt système du namer attendu"
+        user = body["messages"][1]["content"]
+        payload = json.loads(user)
+        if payload_check is not None:
+            payload_check.append(payload)
+        decisions = [
+            {
+                "entity_id": e["entity_id"],
+                "strategie": "keep",
+                "target_form": e["canonical_form"],
+                "confidence": 0.9,
+                "justification": "Forme conservée telle quelle.",
+            }
+            for e in payload["entites_a_trancher"]
+        ]
+        return json.dumps({"decisions": decisions}, ensure_ascii=False)
+
+    return handler
+
+
+def test_namer_system_prompt_formats_languages() -> None:
+    """Le prompt v5 embarque `namer.md`, formaté avec les libellés des profils."""
+    prompt = naming_mod.namer_system_prompt(REPO_ROOT / "prompts", "v5", "en", "fr")
+    assert prompt is not None
+    assert "anglais" in prompt and "français" in prompt
+    assert "__SOURCE_LANGUAGE__" not in prompt and "__TARGET_LANGUAGE__" not in prompt
+
+
+def test_namer_prompt_absent_returns_none() -> None:
+    """Une version sans `namer.md` refuse poliment : le pipeline saute le nommage."""
+    assert naming_mod.namer_system_prompt(REPO_ROOT / "prompts", "v1", "en", "fr") is None
+
+
+def test_select_unnamed_excludes_decided_and_sorts() -> None:
+    """Périmètre du namer : sans décision, fréquence décroissante puis forme."""
+    entities = [
+        _entity("Beta", frequency=2),
+        _entity("Alpha", frequency=5),
+        _entity("Gamma", frequency=3),
+    ]
+    decided = {reduce_mod.entity_id("w1", "Gamma")}
+    unnamed = naming_mod.select_unnamed("w1", entities, decided)
+    assert [e.canonical_form for e in unnamed] == ["Alpha", "Beta"]
+
+
+def test_occurrences_first_segments_in_order() -> None:
+    """Extraits déterministes : premiers segments porteurs, ID de segment attaché."""
+    work = Work(
+        id="w1",
+        title="T",
+        chapters=[
+            Chapter(
+                index=1,
+                char_count=50,
+                segments=[
+                    _seg(1, 1, "The wind rises."),
+                    _seg(1, 2, "Gareth rode through Aldervale."),
+                    _seg(1, 3, "Gareth dismounted at Aldervale."),
+                ],
+            )
+        ],
+    )
+    entity = _entity("Gareth", frequency=2)
+    entity.aliases["Gareth"] = [1, 1]
+    found = naming_mod._occurrences(work, [entity])
+    eid = reduce_mod.entity_id("w1", "Gareth")
+    assert [o["segment_id"] for o in found[eid]] == [
+        "w1.c0001.p00002",
+        "w1.c0001.p00003",
+    ]
+
+
+def test_validate_batch_drops_unknown_ids_and_collisions() -> None:
+    """Validation mécanique : ID inconnu écarté, collision intra-lot — la
+    première entité par ordre de fréquence l'emporte, jamais d'entité perdue."""
+    a = _entity("Alderaan", frequency=5)
+    b = _entity("Belmont", frequency=3)
+    c = _entity("Cyril", frequency=1)
+    batch = [a, b, c]
+    result = NamingBatch(
+        decisions=[
+            NamingDecision(
+                entity_id="inconnu",
+                strategie="translate",
+                target_form="X",
+                confidence=0.5,
+                justification="halluciné",
+            ),
+            NamingDecision(
+                entity_id=reduce_mod.entity_id("w1", "Belmont"),
+                strategie="keep",
+                target_form="Même Forme",
+                confidence=0.8,
+                justification="ok",
+            ),
+            NamingDecision(
+                entity_id=reduce_mod.entity_id("w1", "Cyril"),
+                strategie="translate",
+                target_form="Même Forme",  # collision intra-lot
+                confidence=0.8,
+                justification="ok",
+            ),
+        ]
+    )
+    validated = naming_mod._validate_batch("w1", batch, result, taken_forms=set())
+    assert [e.canonical_form for e, _d in validated] == ["Belmont"], (
+        "ID inconnu écarté ; la collision garde la mieux classée (Belmont > Cyril)"
+    )
+
+
+def test_validate_batch_respects_forms_already_taken() -> None:
+    """Une forme déjà tranchée (mécanique, héritée, lot précédent) n'est pas réutilisée."""
+    a = _entity("Alderaan", frequency=5)
+    result = NamingBatch(
+        decisions=[
+            NamingDecision(
+                entity_id=reduce_mod.entity_id("w1", "Alderaan"),
+                strategie="keep",
+                target_form="Lin Daiyu",
+                confidence=0.9,
+                justification="ok",
+            )
+        ]
+    )
+    assert (
+        naming_mod._validate_batch("w1", [a], result, taken_forms={"Lin Daiyu"}) == []
+    )
+
+
+def test_decision_row_carries_confidence_and_short_form() -> None:
+    """Confiance et diminutif portés par la justification (colonne dédiée en N5)."""
+    entity = _entity("Gareth", frequency=1, type_=EntityType.CHARACTER)
+    decision = NamingDecision(
+        entity_id=reduce_mod.entity_id("w1", "Gareth"),
+        strategie="hybrid",
+        target_form="Gareth of Aldervale",
+        short_form="Gareth",
+        confidence=0.75,
+        justification="Nom composé.",
+    )
+    row = naming_mod._decision_row(Work(id="w1", title="T"), entity, decision)
+    assert isinstance(row, NomenclatureDecision)
+    assert row.target_form == "Gareth of Aldervale"
+    assert row.strategie == "namer : hybrid"
+    assert "Confiance : 0.75" in row.justification
+    assert "Diminutif : Gareth" in row.justification
+
+
+def test_decision_row_ignores_short_form_outside_characters() -> None:
+    entity = _entity("Aldervale", frequency=1, type_=EntityType.PLACE)
+    decision = NamingDecision(
+        entity_id=reduce_mod.entity_id("w1", "Aldervale"),
+        strategie="translate",
+        target_form="Val-d'Aulne",
+        short_form="Val",
+        confidence=0.9,
+        justification="ok",
+    )
+    row = naming_mod._decision_row(Work(id="w1", title="T"), entity, decision)
+    assert "Diminutif" not in row.justification
+
+
+async def test_name_entities_persists_and_is_idempotent(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Le namer tranche les entités sans règle, persiste `auteur="namer"`, et un
+    re-jeu ne re-paie rien : les IDs décidés en base sortent du périmètre."""
+    work = Work(id="w1", title="T", source_language="en", target_language="fr")
+    await persist.save_work(session, work)
+    entity = _entity("Gareth", frequency=2)
+    await reduce_mod.persist_entities(session, work, [entity])
+    await session.commit()
+
+    payloads: list[dict] = []
+    gateway = build_stub_gateway(
+        session, make_transport(_naming_handler(payloads)), tmp_path, run_id="naming-w1"
+    )
+    system_prompt = naming_mod.namer_system_prompt(
+        REPO_ROOT / "prompts", "v5", "en", "fr"
+    )
+    assert system_prompt is not None
+    decisions = await naming_mod.name_entities(
+        gateway,
+        session,
+        work,
+        [entity],
+        system_prompt=system_prompt,
+        prompt_version="v5",
+        model="m",
+        role="analyst",
+    )
+    assert len(decisions) == 1
+    assert decisions[0].target_form == "Gareth"
+
+    rows = (await session.execute(select(TermDecision))).scalars().all()
+    assert len(rows) == 1
+    assert rows[0].auteur == "namer"
+    assert rows[0].version == 1
+    assert rows[0].target_form == "Gareth"
+    assert rows[0].strategie == "namer : keep"
+    assert rows[0].valid_from_chapter == 1
+    # En-tête du lot : la cohérence passe par les décisions déjà arrêtées.
+    assert payloads[0]["resume_oeuvre"] is None or isinstance(payloads[0]["resume_oeuvre"], str)
+    assert [e["canonical_form"] for e in payloads[0]["entites_a_trancher"]] == ["Gareth"]
+
+    # Re-jeu : rien à nommer, aucun appel LLM.
+    gateway2 = build_stub_gateway(session, never_called(), tmp_path, run_id="naming-w1")
+    decisions2 = await naming_mod.name_entities(
+        gateway2,
+        session,
+        work,
+        [entity],
+        system_prompt=system_prompt,
+        prompt_version="v5",
+        model="m",
+        role="analyst",
+    )
+    # Reprise : la décision du namer persistée reste dans le périmètre de revue.
+    assert [d.entity.canonical_form for d in decisions2] == ["Gareth"]
+    assert decisions2[0].target_form == "Gareth"
+    rows2 = (await session.execute(select(TermDecision))).scalars().all()
+    assert len(rows2) == 1, "idempotent : aucune ligne de plus"
+
+
+async def test_name_entities_collision_across_batches(
+    session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Deux lots parallèles proposant la même forme : seul le premier lot l'emporte."""
+    monkeypatch.setattr(naming_mod, "NAMING_CHUNK", 1)
+
+    def handler(model: str, body: dict) -> str:
+        payload = json.loads(body["messages"][1]["content"])
+        return json.dumps(
+            {
+                "decisions": [
+                    {
+                        "entity_id": e["entity_id"],
+                        "strategie": "keep",
+                        "target_form": "Même Forme",
+                        "confidence": 0.9,
+                        "justification": "collision inter-lots.",
+                    }
+                    for e in payload["entites_a_trancher"]
+                ]
+            },
+            ensure_ascii=False,
+        )
+
+    work = Work(id="w1", title="T", source_language="en", target_language="fr")
+    await persist.save_work(session, work)
+    gareth = _entity("Gareth", frequency=5)
+    belmont = _entity("Belmont", frequency=2)
+    await reduce_mod.persist_entities(session, work, [gareth, belmont])
+    await session.commit()
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path, run_id="naming-w1")
+    system_prompt = naming_mod.namer_system_prompt(REPO_ROOT / "prompts", "v5", "en", "fr")
+    decisions = await naming_mod.name_entities(
+        gateway,
+        session,
+        work,
+        [gareth, belmont],
+        system_prompt=system_prompt,
+        prompt_version="v5",
+        model="m",
+        role="analyst",
+    )
+    assert [d.entity.canonical_form for d in decisions] == ["Gareth"]
+    rows = (await session.execute(select(TermDecision))).scalars().all()
+    assert {r.entity_id for r in rows} == {reduce_mod.entity_id("w1", "Gareth")}
+
+
+async def test_name_entities_absent_entity_stays_undecided(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Une entité absente de la réponse reste non décidée — jamais de « keep » implicite."""
+
+    def handler(model: str, body: dict) -> str:
+        return json.dumps({"decisions": []})
+
+    work = Work(id="w1", title="T", source_language="en", target_language="fr")
+    await persist.save_work(session, work)
+    entity = _entity("Gareth", frequency=1)
+    await reduce_mod.persist_entities(session, work, [entity])
+    await session.commit()
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path, run_id="naming-w1")
+    system_prompt = naming_mod.namer_system_prompt(REPO_ROOT / "prompts", "v5", "en", "fr")
+    assert system_prompt is not None
+    decisions = await naming_mod.name_entities(
+        gateway,
+        session,
+        work,
+        [entity],
+        system_prompt=system_prompt,
+        prompt_version="v5",
+        model="m",
+        role="analyst",
+    )
+    assert decisions == []
+    rows = (await session.execute(select(TermDecision))).scalars().all()
+    assert rows == [], "l'entité reste explicitement non décidée"
+
+
+async def test_name_entities_never_calls_when_all_decided(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Tout est déjà tranché (mécanique ou hérité) : aucun appel, retour vide."""
+    work = Work(id="w1", title="T", source_language="zh-s", target_language="fr")
+    await persist.save_work(session, work)
+    entity = _entity("林黛玉", frequency=1)
+    await reduce_mod.persist_entities(session, work, [entity])
+    session.add(
+        TermDecision(
+            entity_id=reduce_mod.entity_id("w1", "林黛玉"),
+            target_form="Lin Daiyu",
+            strategie="pinyin (nom de famille d'abord)",
+            justification="romanisation",
+            version=1,
+            auteur="nomenclature",
+        )
+    )
+    await session.commit()
+
+    gateway = build_stub_gateway(session, never_called(), tmp_path, run_id="naming-w1")
+    decisions = await naming_mod.name_entities(
+        gateway,
+        session,
+        work,
+        [entity],
+        system_prompt="prompt",
+        prompt_version="v5",
+        model="m",
+        role="analyst",
+        decided_ids={reduce_mod.entity_id("w1", "林黛玉")},
+    )
+    assert decisions == []
+
+
+async def test_name_entities_collision_keeps_best_ranked_only(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Deux entités, une même forme cible : seule la mieux classée est tranchée,
+    l'autre reste non décidée (dégradation sûre, jamais d'entité perdue)."""
+
+    def handler(model: str, body: dict) -> str:
+        user = body["messages"][1]["content"]
+        payload = json.loads(user)
+        return json.dumps(
+            {
+                "decisions": [
+                    {
+                        "entity_id": e["entity_id"],
+                        "strategie": "keep",
+                        "target_form": "Même Forme",
+                        "confidence": 0.9,
+                        "justification": "collision délibérée.",
+                    }
+                    for e in payload["entites_a_trancher"]
+                ]
+            },
+            ensure_ascii=False,
+        )
+
+    work = Work(id="w1", title="T", source_language="en", target_language="fr")
+    await persist.save_work(session, work)
+    gareth = _entity("Gareth", frequency=5)
+    belmont = _entity("Belmont", frequency=2)
+    await reduce_mod.persist_entities(session, work, [gareth, belmont])
+    await session.commit()
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path, run_id="naming-w1")
+    system_prompt = naming_mod.namer_system_prompt(REPO_ROOT / "prompts", "v5", "en", "fr")
+    decisions = await naming_mod.name_entities(
+        gateway,
+        session,
+        work,
+        [gareth, belmont],
+        system_prompt=system_prompt,
+        prompt_version="v5",
+        model="m",
+        role="analyst",
+    )
+    assert [d.entity.canonical_form for d in decisions] == ["Gareth"]
+    rows = (await session.execute(select(TermDecision))).scalars().all()
+    assert {r.entity_id for r in rows} == {reduce_mod.entity_id("w1", "Gareth")}
+
+
+@pytest.mark.parametrize(
+    "code,label",
+    [("en", "anglais"), ("fr", "français"), ("ja", "japonais"), ("zh-s", "chinois simplifié")],
+)
+def test_format_namer_prompt_uses_profile_names(code: str, label: str) -> None:
+    """Le nommage s'applique à toute paire : libellés du profil, pas du texte en dur."""
+    text = "œuvre en __SOURCE_LANGUAGE__ vers __TARGET_LANGUAGE__."
+    formatted = naming_mod.format_namer_prompt(text, code, "fr")
+    assert label in formatted
+    assert get_profile("fr").name in formatted

@@ -1,8 +1,8 @@
 # Plan — Qualité du pipeline de traduction (audit aval et corrections SOTA, toute paire de langues)
 
 **Date** : 26/10/2026 · **Statut** : **en cours** — première tranche livrée le 27/10
-(`A-1` à `A-6`, `D-1`, `B-9` partiel, `E-1/E-2` partiel) ; les lots restants
-(`C`, `F`, `G`, fin de `B`, `D`, `E`) sont toujours à écrire.
+(`A-1` à `A-6`, **`A-7`/`A-8`**, `D-1`, `B-9` partiel, `E-1/E-2` partiel) ; les lots
+restants (`C`, `F`, `G`, fin de `B`, `D`, `E`) sont toujours à écrire.
 **Origine** : audit de l'ensemble du pipeline **hors nommage des entités** (traité par
 `docs/plan-nommage-entites.md`) : traduction, QA/juge, pré-passe/bible/contexte, aval
 (audit, invalidation, export, orchestration).

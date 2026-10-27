@@ -171,6 +171,11 @@ async def test_translation_pipeline(file_engine, tmp_path: Path) -> None:
         assert len(result.chapters) == 2
         assert result.total_segments == 4  # 2 segments par chapitre
         assert result.total_accepted + result.total_flagged == result.total_segments
+        # A-8 (D-Q9) : œuvre à arc unique — la passe de couture est inutile,
+        # son saut est porté par le bilan du job, jamais silencieux ; les
+        # langues zh-s → fr sont des profils enregistrés (aucun repli).
+        assert result.seam_skipped is True
+        assert result.profile_fallbacks == {}
 
         # Les traductions sont persistées avec le terme de bible respecté.
         translations = (await session.execute(select(Translation))).scalars().all()
@@ -370,6 +375,8 @@ async def test_run_translation_multi_arc_reaches_fixed_point(file_engine, tmp_pa
         await session.commit()
         assert result.total_segments == 8
         assert result.total_accepted + result.total_flagged == result.total_segments
+        # Multi-arcs : la passe de couture (stabilisation M4) a bien tourné.
+        assert result.seam_skipped is False
 
     async with session_factory() as session:
         finals = (

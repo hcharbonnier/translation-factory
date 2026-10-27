@@ -30,6 +30,13 @@ WORK = """第一章 醒来
 青云宗的人在等他。
 """
 
+WORK_EN = """Chapter 1
+Gareth rode through Aldervale.
+Chapter 2
+The Red Company waited at the gates.
+Gareth raised his hand.
+"""
+
 
 def _handler(model: str, body: dict) -> str:
     system = body["messages"][0]["content"]
@@ -107,6 +114,14 @@ async def test_prepass_full_pipeline(file_engine, tmp_path: Path) -> None:
         assert result.decision_count == 3
         assert result.collision_count == 0
         assert result.bible_version == 1
+        # A-8 (D-Q9) : dégradations visibles dans le bilan — le stub réclame
+        # les trois entités pour chaque chapitre, aucune n'y figure toutes :
+        # les formes introuvables sont rapportées, le plafond de variantes
+        # n'est pas atteint, aucun profil de langue ne tombe sur `other`.
+        assert result.variant_pairs_dropped == 0
+        assert result.unfound_forms == ["林黛玉", "洛阳城", "青云宗"]
+        assert result.profile_fallbacks == {}
+
 
         entities = (await session.execute(select(Entity))).scalars().all()
         assert {e.canonical_form for e in entities} == {"林黛玉", "洛阳城", "青云宗"}
@@ -144,6 +159,91 @@ async def test_prepass_full_pipeline(file_engine, tmp_path: Path) -> None:
             "max_token", "output_mode", "backend_id",
         } <= set(manifest)
         assert "fallback" not in manifest
+
+
+async def test_prepass_naming_for_identity_profiles(file_engine, tmp_path: Path) -> None:
+    """N2/D-N2 : profil sans règle mécanique (`identity`, en→fr) — le namer
+    tranche toutes les entités, persiste `auteur="namer"` version 1, et les
+    décisions comptent au bilan ; l'en-tête du lot embarque résumé d'œuvre et
+    guide de style pour la cohérence éditoriale."""
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    naming_payloads: list[dict] = []
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        if "nommeur" in system:
+            payload = json.loads(body["messages"][1]["content"])
+            naming_payloads.append(payload)
+            return json.dumps(
+                {
+                    "decisions": [
+                        {
+                            "entity_id": e["entity_id"],
+                            "strategie": "keep",
+                            "target_form": f"FR {e['canonical_form']}",
+                            "confidence": 0.9,
+                            "justification": "Décision éditoriale du test.",
+                        }
+                        for e in payload["entites_a_trancher"]
+                    ]
+                },
+                ensure_ascii=False,
+            )
+        if "extracteur" in system:
+            # Extraction du corpus anglais : Gareth, Aldervale, Red Company —
+            # pas les entités chinoises du `_handler` du module.
+            return json.dumps(
+                {
+                    "entities": [
+                        {"form": "Gareth", "type": "character", "role": "protagonist"},
+                        {"form": "Aldervale", "type": "place", "role": "mention"},
+                        {"form": "Red Company", "type": "faction", "role": "secondary"},
+                    ],
+                    "register": {"dominant": "martial", "notes": ""},
+                    "summary": "Résumé du chapitre.",
+                    "risks": [],
+                },
+                ensure_ascii=False,
+            )
+        return _handler(model, body)
+
+    async with session_factory() as session:
+        path = tmp_path / "w-en.txt"
+        path.write_text(WORK_EN, encoding="utf-8")
+        work, rep = await pipeline.ingest_file(session, path, work_id="w-en")
+        assert not rep.fatal
+        assert work.source_language == "en", "texte latin détecté comme anglais"
+
+        gateway = build_stub_gateway(
+            session, make_transport(handler), tmp_path / "art", run_id="prepass-en"
+        )
+        result = await prepass_pipeline.run_prepass(
+            session, session_factory, work, gateway, _settings(), default_models(), concurrency=2
+        )
+        await session.commit()
+
+        assert result.entity_count == 3
+        assert result.decision_count == 3, "les décisions du namer comptent au bilan"
+        decisions = (await session.execute(select(TermDecision))).scalars().all()
+        assert len(decisions) == 3
+        assert all(d.auteur == "namer" for d in decisions)
+        assert all(d.version == 1 for d in decisions)
+        assert all(d.strategie == "namer : keep" for d in decisions)
+        assert {d.target_form for d in decisions} == {
+            "FR Gareth",
+            "FR Aldervale",
+            "FR Red Company",
+        }
+        # Un lot pour trois entités ; l'ordre du lot est déterministe
+        # (fréquence décroissante puis forme) et l'en-tête est complet.
+        assert len(naming_payloads) == 1
+        assert naming_payloads[0]["resume_oeuvre"], "le résumé d'œuvre précède le nommage"
+        assert naming_payloads[0]["guide_de_style"] is not None
+        assert [e["canonical_form"] for e in naming_payloads[0]["entites_a_trancher"]] == [
+            "Aldervale",
+            "Gareth",
+            "Red Company",
+        ]
 
 
 async def test_prepass_is_idempotent(file_engine, tmp_path: Path) -> None:
@@ -301,9 +401,13 @@ async def test_prepass_progress_per_phase(file_engine, tmp_path: Path) -> None:
     assert [e["current"] for e in fold_events] == list(range(total_folds + 1))
 
     # Réduction : au moins le segment de persistance ; les segments « variantes »
-    # et « types » s'ajoutent dès qu'il y a des validations.
+    # et « types » s'ajoutent dès qu'il y a des validations. Le message de
+    # persistance peut porter un suffixe « dégradations » (A-8) sans changer
+    # l'échelle des paliers.
     reduce_events = [e for e in events if e["phase"] == "réduction"]
-    assert any(e["message"] == "persistance des entités et faits" for e in reduce_events)
+    assert any(
+        e["message"].startswith("persistance des entités et faits") for e in reduce_events
+    )
 
     for phase in ("nomenclature", "guide de style", "gel"):
         simple = [e for e in events if e["phase"] == phase]

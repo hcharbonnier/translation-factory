@@ -267,6 +267,11 @@ async def run_prepass_stage(ctx: StageContext) -> dict[str, Any]:
         "decision_count": result.decision_count,
         "collision_count": result.collision_count,
         "degraded_folds": result.degraded_folds,
+        # Dégradations visibles (A-8, D-Q9) : rien ne se dégrade en silence.
+        "variant_pairs_dropped": result.variant_pairs_dropped,
+        "unfound_forms": len(result.unfound_forms),
+        "unfound_form_sample": result.unfound_forms[:10],
+        "profile_fallbacks": result.profile_fallbacks,
     }
 
 
@@ -356,6 +361,10 @@ async def run_translate_stage(ctx: StageContext) -> dict[str, Any]:
         "second_chance_used": result.total_second_chance,
         "second_chance_attempts": result.total_second_chance_attempts,
         "second_chance_cost_usd": sc_cost_usd,
+        # Dégradations visibles (A-8, D-Q9) : couture sautée (œuvre à arc
+        # unique) et langues servies par le profil de repli `other`.
+        "seam_skipped": result.seam_skipped,
+        "profile_fallbacks": result.profile_fallbacks,
     }
 
 
