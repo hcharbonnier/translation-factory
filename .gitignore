@@ -49,3 +49,7 @@ webui/dist/
 .vscode/
 
 example/
+pilot.db
+pilot.db-journal
+pilot.db-wal
+pilot.db-shm

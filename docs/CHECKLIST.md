@@ -120,10 +120,18 @@ rejeu.)*
       défaut ; absent de `to_dict()` si `None`) — 27/10 · preuve : `tests/unit/test_judge_batching.py`
       (`test_pass_provenance_records_issue_keys_per_pass`, `test_pass_without_issue_keys_stays_readable`)
 - [x] Tags de baseline (annotés, 27/10) : `baseline-0-pre-qualite` → `bc03800` (état « 0 », avant le plan qualité) et `baseline-ab-v8a` → `aeed2ca` (A + B-1…B-5 + V-8a, point de départ du pilote)
-- [ ] Pilote de coût **20 chapitres** (`bench --witness`, tarifs réels) → extrapolation ; coût du
-      **juge séparé** ; modèle de coût d'`architecture.md` §13 recalculé
-- [ ] Fumée E2E non-chinoise : en→fr puis fr→en ; run de bout en bout sur la configuration saisie en
-      webui (D-M28)
+- [x] **Décisions du pilote prises le 27/10** (plan Annexe E.0) : envoi du texte à OpenRouter accepté
+      (confidentialité du compte à vérifier par l'opérateur) ; œuvre `example/` seule (A zh→fr 20 ch.,
+      B en→fr, C fr→en) sans témoin de contamination ; modèles imposés xiaomi/mimo-v2.6-pro·flash,
+      deepseek/deepseek-v4.1-flash-1017, qwen/qwen3.8-flash, z-ai/glm-5.3-flash ; `budget_usd` = 10
+- [x] Environnement du pilote prêt (27/10) : `pilot.db` (ignorée par git), `scripts/pilot_setup.py`
+      (backend, 5 modèles, 10 rôles, réglages ; `config_ready` vrai), œuvre `wpilot` ingérée
+      (20 chapitres, 990 segments, 52 285 caractères)
+- [ ] **Pilote A (zh→fr)** : `prepass wpilot` → `bench wpilot --sample-size 20 --probe-size 5` → `export` →
+      `pilot_report.py` — **en pause avant lancement (consigne de l'opérateur)** ; coût du **juge
+      séparé** ; modèle de coût d'`architecture.md` §13 recalculé
+- [ ] **Fumée E2E non-chinoise B (en→fr) et C (fr→en)** (plan Annexe E.2/E.4) ; observer les crédits
+      ingérés comme récit sur B (E-5b)
 - [ ] **Jeu annoté** ≥ 60 segments par paire (30 dev + 30 test), aveugle, grille MQM commune,
       stratifié, **dont une œuvre peu diffusée**
 - [x] Mesure `ratio_calibration` zh→en sur `example/` (via V-11, local, jamais versionné) — 27/10 : **`alert`**, 20/20 chapitres signalés par les bornes par défaut (ratio observé 4,20–4,84), bornes proposées cjk 4,21–4,84 ; ne calibre pas zh→fr (plan §6.1 H5)

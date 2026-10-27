@@ -945,44 +945,71 @@ paire) · clés d'idempotence du juge · fenêtrage dynamique et repli par divis
 troncature non résolue, V-8a complet. Le premier passage seul fait foi pour le coût (un re-jeu
 sert du cache et n'est pas refacturé).*
 
-**E.0 Décisions de l'opérateur avant tout lancement**
-1. **Envoi du texte à un fournisseur LLM** : `example/` est une œuvre protégée ; le pipeline envoie
-   son texte au backend configuré. À assumer explicitement (le plan interdit seulement qu'une *sonde*
-   le fasse sans décision).
-2. **Œuvre du pilote** : `example/` (zh→fr via les EPUB chinois, 20 chapitres) sert le pilote
-   technique (coût, durée, taux de flags, provenance V-8a). Elle **n'est pas un témoin** : roman très
-   diffusé, probablement mémorisé. Le témoin de contamination est une **autre œuvre peu diffusée** à
-   fournir (`bench --witness`).
-3. **Famille des modèles** (garde-fou porté par l'admin) : `judge` ≠ famille de `translator` ;
-   `namer`, `reviewer`, `council` de familles différentes ; `second_chance_translator` non assigné
-   (gate `second_chance` fermé).
-4. **Plafond de budget** (`budget_usd`, 100 par défaut ; pause à 90 %, arrêt à 100 %) : le fixer à une
-   valeur explicitement acceptée.
-5. **Annonces** : la bascule du juge au fenêtrage dynamique re-juge les fenêtres d'une reprise ;
-   changer le modèle de l'écrivain re-traduit tout.
+**E.0 Décisions prises le 27/10 (déléguées par l'opérateur)**
+1. **Envoi du texte à des fournisseurs LLM : accepté** pour le pilote, via le backend du `.env`
+   (OpenRouter, clé à limite dure de 50 USD, 48,41 USD restants le 27/10). Conditions : seul
+   `example/` est envoyé ; mesure locale, rien de versionné ni publié ; **le réglage de
+   confidentialité du compte OpenRouter** (refus de l'entraînement sur les prompts / rétention nulle)
+   **reste à vérifier par l'opérateur** — non vérifiable depuis le dépôt.
+2. **Œuvre : `example/` seul** (20 chapitres de la même œuvre en chinois et en anglais). Trois chaînes :
+   - **A — zh→fr** : EPUB chinois, 20 chapitres, work `wpilot` — pilote technique principal (coût,
+     durée, taux de flags, provenance V-8a) ;
+   - **B — en→fr** : EPUB anglais (traduction de fans), work `wpilot-en` — fumée non-chinoise **et**
+     démonstration live du constat V12/E-5b : les crédits `Translator: … Editor: …` doivent apparaître
+     comme récit et comme entités dans la bible (défaut attendu, à observer, pas à corriger ici) ;
+   - **C — fr→en** : EPUB français exporté depuis A (`export wpilot`), work `wpilot-fr`, 3 chapitres —
+     fumée fr→en.
+   **Aucun témoin de contamination n'est disponible** : le pilote est **technique** et ne soutient aucune
+   conclusion de qualité ; les sondes de contamination tournent sans `--witness` (lues comme « œuvre
+   non-témoin », l'œuvre étant très diffusée). Le témoin peu diffusé reste **ouvert** (critère de sortie
+   J1 et prérequis de B-8).
+3. **Modèles** (imposés par l'opérateur le 27/10 parmi le catalogue OpenRouter ; tous publient sortie
+   structurée et raisonnement, contexte ≥ 1 M, de 0,14 à 0,44 USD/M en entrée) — familles distinctes là
+   où le garde-fou l'exige :
 
-**E.1 Environnement** (ne pas réutiliser `factory.db` : schéma antérieur à LiteLLM, sans tables `llm_*`)
+   | Rôle | Modèle | Famille | Réglage (porté par la ligne du modèle) |
+   |---|---|---|---|
+   | `translator`, `analyst`, `council` | `xiaomi/mimo-v2.6-pro` | xiaomi | thinking activé (profil `toggle`) |
+   | `extractor`, `summarizer`, `chapter_rule_generator` | `xiaomi/mimo-v2.6-flash` | xiaomi | thinking coupé |
+   | `judge` | `deepseek/deepseek-v4.1-flash-1017` | deepseek | thinking coupé |
+   | `namer` | `qwen/qwen3.8-flash` | qwen | thinking activé (profil `budget_tokens`, sans budget) |
+   | `reviewer`, `second_chance_translator` | `z-ai/glm-5.3-flash` | z-ai | thinking activé (effort `medium` refusé par le profil publié `low/high/max` → thinking seul) |
+
+   Contraintes vérifiées par `scripts/pilot_setup.py` : `judge` ≠ famille de `translator` ;
+   `namer` ≠ `reviewer` ≠ `council` (qwen / z-ai / xiaomi) ; `second_chance_translator` ≠ `translator`
+   et ≠ `judge`. **`second_chance_translator` est un rôle requis** par `config_ready` (tous les rôles
+   sauf `namer`) : il est assigné, et le **gate `second_chance_enabled` reste fermé**. `.env` contient
+   `FACTORY_SECOND_CHANCE=1` : la base prime, le réglage est posé fermé. Aucun modèle n'a de profil
+   d'effort exploitable pour `translator` : **pas d'escalade d'effort** sur les fenêtres difficiles
+   (profil `toggle`, D-M20) — limite connue de ce pilote. **Le choix du juge est une hypothèse** (petit
+   modèle bon marché) : sa capacité se mesure en B-8 (garde de capacité).
+4. **Budget** : `budget_usd` = **10** (par run, pause à 90 %). Pire cas des trois chaînes : 30 USD,
+   inférieur au crédit restant de la clé. Estimation attendue de quelques dollars (de l'ordre de 0,4 à
+   1 M de jetons selon le modèle d'`architecture.md` §13) — **à remplacer par le coût mesuré**.
+   `llm_max_concurrency` et `llm_phase_concurrency` laissés à 8 (valeurs du `.env`).
+
+**E.1 Environnement** (ne pas réutiliser `factory.db` : schéma antérieur à LiteLLM, sans tables `llm_*` ;
+l'ancienne configuration locale `models.yaml.local` n'est plus lue par rien). **Fait le 27/10** :
 ```
-$env:FACTORY_DB_URL = "sqlite+aiosqlite:///./pilot.db"     # ou PostgreSQL
-uv run translate-factory migrate
-uv run translate-factory web-user admin --password <mdp> --role admin
-cd webui; npm run build; cd ..
-uv run translate-factory web                                # http://127.0.0.1:8000
+$env:FACTORY_DB_URL = "sqlite+aiosqlite:///./pilot.db"     # base de pilote (ignorée par git)
+uv run python scripts/pilot_setup.py       # backend OpenRouter (clé du .env chiffrée), modèles, rôles, réglages
 ```
-Dans la webui, écran **Modèles** : créer le backend (clé chiffrée par `FACTORY_SECRET_KEY` ≥ 32
-caractères), ajouter les modèles, assigner **tous les rôles requis** (la bannière « Configuration
-incomplète » doit disparaître), puis **Réglages** : `budget_usd`, `judge_passes` (3) et
-`judge_passes_reinforced` (10) laissés aux défauts, `second_chance` fermé, lingua fermé.
+`pilot_setup.py` (idempotent, sans appel de génération) refuse toute base dont l'URL ne contient pas
+`pilot`, enregistre les modèles avec leurs métadonnées publiées, assigne les 10 rôles, pose les réglages
+(`budget_usd` = 10, `second_chance_enabled` = faux, lingua faux, `llm_timeout_s` = 1800, concurrences 8) et
+vérifie `config_ready`. La webui (`web-user`, `npm run build`, `translate-factory web`) n'est nécessaire que
+pour suivre et piloter les jobs.
 
 **E.2 Ingestion et contrôle**
 ```
 uv run translate-factory ingest "example/修真四万年_第1-20章.epub" --work-id wpilot --target-lang fr
+uv run translate-factory ingest "example/Forty Millenniums of Cultivation CH 1-20.epub" --work-id wpilot-en --target-lang fr
 uv run translate-factory status
 ```
-Relever le rapport d'anomalies (chapitres, trous, replis), la langue source détectée (`zh-s`), et noter
-que les crédits de traducteur ne concernent que l'EPUB anglais (E-5b).
+Relever pour chaque œuvre le rapport d'anomalies (chapitres, trous, replis) et la langue source
+détectée (`zh-s`, `en`). Sur `wpilot-en`, constater les crédits ingérés comme récit (E-5b).
 
-**E.3 Pré-passe**
+**E.3 Pré-passe (œuvre entière : voir l'avertissement E.4)**
 ```
 uv run translate-factory prepass wpilot --concurrency 4
 ```
@@ -992,10 +1019,21 @@ Relever : entités, décisions, collisions résiduelles, incohérences composée
 **E.4 Traduction : `bench` (== traduction complète pour 20 chapitres)**
 ```
 uv run translate-factory bench wpilot --sample-size 20 --probe-size 5
+uv run translate-factory export wpilot
 ```
 Avec 20 chapitres, l'échantillon est l'œuvre entière. Sans `--witness` (voir E.0.2). Relever le bilan :
 segments, acceptés/flaggés/réparations, coût, durée, extrapolation, avertissements de contamination.
-Puis `uv run translate-factory export wpilot` (EPUB + JSONL bilingue, sans statut → lecture aveugle).
+**Piège** : pour un échantillon plus petit que l'œuvre, `bench` retient la fenêtre contiguë qui couvre
+le mieux les strates — pas forcément les premiers chapitres — alors que `prepass --chapters N` borne la
+bible aux N premiers. **Pour B et C, toujours pré-passer l'œuvre entière** avant un `bench` partiel :
+```
+uv run translate-factory prepass wpilot-en --concurrency 4
+uv run translate-factory bench wpilot-en --sample-size 5 --probe-size 0
+uv run translate-factory ingest "artifacts/export/<epub français de wpilot>" --work-id wpilot-fr --source-lang fr --target-lang en
+uv run translate-factory prepass wpilot-fr --concurrency 4
+uv run translate-factory bench wpilot-fr --sample-size 3 --probe-size 0
+```
+Lancer B et C **après** A : C dépend de l'export de A, et un premier échec de A économise B et C.
 
 **E.5 Relevé chiffré** (lecture seule)
 ```
