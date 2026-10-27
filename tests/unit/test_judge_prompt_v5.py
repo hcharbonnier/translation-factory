@@ -25,7 +25,7 @@ def test_judge_v5_declares_output_language_and_placeholders() -> None:
     content = _judge_v5()
     assert "Langue de sortie" in content
     assert "__SOURCE_LANGUAGE__" in content and "__TARGET_LANGUAGE__" in content
-    _, _, judge, _ = _format_prompts("", "", content, "", "zh-s", "fr")
+    _, _, judge, _, _ = _format_prompts("", "", content, "", None, "zh-s", "fr")
     assert "__SOURCE_LANGUAGE__" not in judge and "__TARGET_LANGUAGE__" not in judge
     assert "chinois simplifié" in judge and "français" in judge
 
@@ -80,4 +80,34 @@ def test_judge_v5_carries_no_json_shape_echo() -> None:
     content = _judge_v5()
     assert '{ "translations"' not in content
     assert '"issues": [' not in content
+    assert "de la forme" not in content
+
+
+def _judge_confirm_v5() -> str:
+    return (PROMPTS_DIR / "v5" / "judge_confirm.md").read_text(encoding="utf-8")
+
+
+def test_confirm_v5_placeholders_and_substitution() -> None:
+    content = _judge_confirm_v5()
+    assert "__SOURCE_LANGUAGE__" in content and "__TARGET_LANGUAGE__" in content
+    _, _, _, _, confirm = _format_prompts("", "", "", "", content, "zh-s", "fr")
+    assert confirm is not None
+    assert "__SOURCE_LANGUAGE__" not in confirm and "__TARGET_LANGUAGE__" not in confirm
+    assert "chinois simplifié" in confirm and "français" in confirm
+
+
+def test_confirm_v5_states_binary_arbitration_with_citation() -> None:
+    """B-4 : « vérifie ce défaut précis : confirme ou infirme avec citation »."""
+    content = " ".join(_judge_confirm_v5().split())
+    assert "confirme ou infirme" in content
+    assert "ce défaut précis" in content
+    assert "`confirmed: true`" in content and "`confirmed: false`" in content
+    assert "quote" in content and "exact et court" in content
+    assert "Doute sincère et indécidable : **confirme**" in content
+
+
+def test_confirm_v5_carries_no_json_shape_echo() -> None:
+    """R11 : le transport contraint la sortie — jamais la forme JSON en prose."""
+    content = _judge_confirm_v5()
+    assert '"confirmed":' not in content
     assert "de la forme" not in content

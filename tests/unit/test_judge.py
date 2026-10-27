@@ -167,6 +167,7 @@ async def test_judge_window_multipass(session: AsyncSession, tmp_path: Path) -> 
         _context(),
         {"w1.c0002.p00001": "trad"},
         judge_prompt="PROMPT",
+        confirm_prompt="CONFIRM",
         prompt_version="v1",
         judge_model="m/judge",
         passes=3,
@@ -196,6 +197,7 @@ async def test_judge_window_default_three_passes(session: AsyncSession, tmp_path
         _context(),
         {"w1.c0002.p00001": "trad"},
         judge_prompt="PROMPT",
+        confirm_prompt="CONFIRM",
         prompt_version="v1",
         judge_model="m/judge",
     )
@@ -212,6 +214,7 @@ async def test_judge_window_rejects_zero_passes(session: AsyncSession, tmp_path:
             _context(),
             {"s": "t"},
             judge_prompt="PROMPT",
+            confirm_prompt="CONFIRM",
             prompt_version="v1",
             judge_model="m/judge",
             passes=0,
@@ -243,6 +246,222 @@ def test_aggregate_one_vote_per_key_per_pass() -> None:
     )
     assert len(agg2.issues) == 1, "2 passes signantes sur 3 → majorité stricte"
     assert agg2.issues[0].description == "a", "description de la première passe signante"
+
+
+def test_aggregate_vote_key_without_severity_takes_max() -> None:
+    """B-4 : clé de vote `(segment_id, category)`, sévérité retenue = max des passes.
+
+    Deux passes qui notent le même défaut différemment (`major`, `critical`)
+    votaient sous deux clés distinctes et tombaient chacune sous la majorité —
+    « agrégation sans perte » (D-Q3) : une seule clé, le niveau le plus grave
+    l'emporte. Ici le `critical` ne vient que d'une passe : la sévérité max est
+    conservée mais **arbitrée** (revue locale : une escalade de niveau portée
+    par une minorité ne fait jamais réécrire sans confirmation).
+    """
+    agg = judge_mod.aggregate_judge_results(
+        [
+            JudgeResult(issues=[_mk_issue("X manquant", severity=QaSeverity.MAJOR)], confidence=0.9),
+            JudgeResult(
+                issues=[_mk_issue("phrase omise", severity=QaSeverity.CRITICAL)], confidence=0.8
+            ),
+            JudgeResult(issues=[_mk_issue("oublie X", severity=QaSeverity.MINOR)], confidence=0.7),
+        ]
+    )
+    assert len(agg.issues) == 1, "même (segment, category) = une seule issue"
+    assert agg.issues[0].severity == QaSeverity.CRITICAL, "sévérité = max des passes"
+    assert agg.issues[0].description == "X manquant", "description de la 1re passe signante"
+    assert agg.issues[0].needs_confirmation is True, (
+        "critical porté par 1 passe sur 3 : à confirmer avant réparation"
+    )
+
+    unanimous = judge_mod.aggregate_judge_results(
+        [
+            JudgeResult(issues=[_mk_issue("a", severity=QaSeverity.MAJOR)], confidence=0.9),
+            JudgeResult(issues=[_mk_issue("b", severity=QaSeverity.MAJOR)], confidence=0.8),
+            JudgeResult(issues=[_mk_issue("c", severity=QaSeverity.MINOR)], confidence=0.7),
+        ]
+    )
+    assert unanimous.issues[0].severity == QaSeverity.MAJOR
+    assert unanimous.issues[0].needs_confirmation is False, (
+        "major porté par 2 passes sur 3 (majorité de niveau) : pas d'arbitrage"
+    )
+
+
+def test_aggregate_minority_severity_escalation_is_confirmed() -> None:
+    """Revue locale (judge.py) : la clé survit à la majorité, mais l'escalade
+    `critical`/`major` est portée par une minorité → `needs_confirmation` avant
+    réparation (§9 : « confirmation limitée aux critical/major à minorité de
+    passes »). Deux `minor` et un `critical` ne pouvaient plus faire réécrire
+    du texte correct de leur seul avis."""
+    agg = judge_mod.aggregate_judge_results(
+        [
+            JudgeResult(issues=[_mk_issue("léger", severity=QaSeverity.MINOR)], confidence=0.9),
+            JudgeResult(issues=[_mk_issue("léger aussi", severity=QaSeverity.MINOR)], confidence=0.8),
+            JudgeResult(issues=[_mk_issue("contresens", severity=QaSeverity.CRITICAL)], confidence=0.7),
+        ]
+    )
+    assert len(agg.issues) == 1
+    assert agg.issues[0].severity == QaSeverity.CRITICAL, "max conservé (B-4)"
+    assert agg.issues[0].needs_confirmation is True, "escalade minoritaire : arbitrée"
+    assert agg.issues[0].fallback_severity == QaSeverity.MINOR, (
+        "repli = sévérité soutenue par la majorité (2 passes sur 3) — jamais de "
+        "perte d'un défaut que la majorité a vu si l'escalade est infirmée"
+    )
+
+    majority_critical = judge_mod.aggregate_judge_results(
+        [
+            JudgeResult(issues=[_mk_issue("a", severity=QaSeverity.CRITICAL)], confidence=0.9),
+            JudgeResult(issues=[_mk_issue("b", severity=QaSeverity.CRITICAL)], confidence=0.8),
+            JudgeResult(issues=[_mk_issue("c", severity=QaSeverity.MINOR)], confidence=0.7),
+        ]
+    )
+    assert majority_critical.issues[0].needs_confirmation is False, (
+        "critical porté par 2 passes sur 3 : majorité de niveau, pas d'arbitrage"
+    )
+    assert majority_critical.issues[0].fallback_severity is None, (
+        "sévérité retenue elle-même majoritaire : pas de repli"
+    )
+
+    floor_only = judge_mod.aggregate_judge_results(
+        [
+            JudgeResult(issues=[_mk_issue("seul", severity=QaSeverity.CRITICAL)], confidence=0.9),
+            JudgeResult(confidence=0.5),
+            JudgeResult(confidence=0.5),
+        ]
+    )
+    assert floor_only.issues[0].fallback_severity is None, (
+        "survie par le plancher seul : aucune sévérité majoritaire — "
+        "l'infirmation écarte le défaut"
+    )
+
+
+def test_aggregate_critical_floor_conserved_and_marked() -> None:
+    """B-4 : un `critical` vu par 1 passe (défaut) survit, marqué `needs_confirmation`."""
+    agg = judge_mod.aggregate_judge_results(
+        [
+            JudgeResult(issues=[_mk_issue("contresens", severity=QaSeverity.CRITICAL)], confidence=0.9),
+            JudgeResult(confidence=0.5),
+            JudgeResult(confidence=0.5),
+        ]
+    )
+    assert len(agg.issues) == 1, "plancher : le critical minoritaire n'est jamais perdu (Q5)"
+    assert agg.issues[0].needs_confirmation is True, "conservé pour la confirmation dédiée"
+
+    major = judge_mod.aggregate_judge_results(
+        [
+            JudgeResult(issues=[_mk_issue("terme violé", severity=QaSeverity.MAJOR)], confidence=0.9),
+            JudgeResult(confidence=0.5),
+            JudgeResult(confidence=0.5),
+        ]
+    )
+    assert major.issues == [], "le plancher ne vaut que pour critical (B-4) : major à minorité tombe"
+
+    minor = judge_mod.aggregate_judge_results(
+        [
+            JudgeResult(issues=[_mk_issue("style plat", severity=QaSeverity.MINOR)], confidence=0.9),
+            JudgeResult(confidence=0.5),
+            JudgeResult(confidence=0.5),
+        ]
+    )
+    assert minor.issues == [], "minor/cosmetic à minorité tombent"
+
+
+def test_aggregate_critical_floor_rises_in_reinforced_mode() -> None:
+    """Mode renforcé (10 passes) : plancher à 2 votes — une passe isolée est du bruit."""
+    one_vote = judge_mod.aggregate_judge_results(
+        [
+            JudgeResult(issues=[_mk_issue("contresens", severity=QaSeverity.CRITICAL)], confidence=0.9),
+            *[JudgeResult(confidence=0.5) for _ in range(9)],
+        ]
+    )
+    assert one_vote.issues == [], "1 vote sur 10 passes < plancher renforcé (2)"
+
+    two_votes = judge_mod.aggregate_judge_results(
+        [
+            JudgeResult(issues=[_mk_issue("a", severity=QaSeverity.CRITICAL)], confidence=0.9),
+            JudgeResult(issues=[_mk_issue("b", severity=QaSeverity.CRITICAL)], confidence=0.8),
+            *[JudgeResult(confidence=0.5) for _ in range(8)],
+        ]
+    )
+    assert len(two_votes.issues) == 1, "2 votes sur 10 passes ≥ plancher renforcé"
+    assert two_votes.issues[0].needs_confirmation is True
+
+
+def test_confirm_key_is_content_addressed_and_textless() -> None:
+    """Idempotence B-4 : (segment, category, version, modèle) + empreinte du prompt effectif.
+
+    Jamais le texte brut : le défaut et le segment ne pénètrent la clé qu'en
+    digest (`prompt_fingerprint`) — éditer le prompt ou changer le texte
+    re-confirme, la stabilité des reformulations est celle du digest.
+    """
+    common = {
+        "prompt_version": "v5",
+        "judge_model": "m/judge",
+        "confirm_prompt": "CONFIRME",
+    }
+    k1 = judge_mod.judge_confirm_key(
+        "s1", QaCategory.ACCURACY, user_message="défaut A sur texte T", **common
+    )
+    k1_again = judge_mod.judge_confirm_key(
+        "s1", QaCategory.ACCURACY, user_message="défaut A sur texte T", **common
+    )
+    assert k1 == k1_again, "clé stable à contenu égal"
+    assert len(k1) == 64 and all(c in "0123456789abcdef" for c in k1), "digest, jamais le texte"
+    assert "défaut" not in k1 and "texte" not in k1
+    assert (
+        judge_mod.judge_confirm_key(
+            "s1", QaCategory.ACCURACY, user_message="autre défaut sur autre texte", **common
+        )
+        != k1
+    ), "l'empreinte du prompt effectif (défaut + segment) doit re-confirmer"
+    assert (
+        judge_mod.judge_confirm_key(
+            "s2", QaCategory.ACCURACY, user_message="défaut A sur texte T", **common
+        )
+        != k1
+    )
+    assert (
+        judge_mod.judge_confirm_key(
+            "s1", QaCategory.TERMINOLOGY, user_message="défaut A sur texte T", **common
+        )
+        != k1
+    )
+    assert (
+        judge_mod.judge_confirm_key(
+            "s1",
+            QaCategory.ACCURACY,
+            prompt_version="v5",
+            judge_model="m/autre",
+            confirm_prompt="CONFIRME",
+            user_message="défaut A sur texte T",
+        )
+        != k1
+    ), "modèle épinglé"
+    assert (
+        judge_mod.judge_confirm_key(
+            "s1",
+            QaCategory.ACCURACY,
+            prompt_version="v5",
+            judge_model="m/judge",
+            confirm_prompt="CONFIRME MODIFIÉ",
+            user_message="défaut A sur texte T",
+        )
+        != k1
+    ), "éditer judge_confirm.md re-confirme (§6.1)"
+
+
+def test_judge_seeds_default_three_cover_pairs() -> None:
+    """B-4 : les 3 amorces du mode par défaut couvrent exactitude+complétude,
+    terminologie+noms, résidus+fluidité (constat A5 : les résidus jouaient en
+    12e passe, jamais en mode par défaut)."""
+    first3 = " ".join(judge_mod._JUDGE_SEEDS[:3]).lower()
+    for token in ("exactitude", "complétude", "terminologie", "noms", "résidus", "fluidité"):
+        assert token in first3, f"{token} hors des 3 premières amorces"
+    assert "résidus" in judge_mod._JUDGE_SEEDS[2].lower(), "résidus dès la 3e amorce"
+    assert len(judge_mod._JUDGE_SEEDS) >= judge_mod.JUDGE_PASSES_REINFORCED, (
+        "au moins une amorce par passe du mode renforcé"
+    )
+    assert len(set(judge_mod._JUDGE_SEEDS)) == len(judge_mod._JUDGE_SEEDS), "amorces distinctes"
 
 
 def test_judge_key_includes_passes_total_and_seeds(
@@ -330,6 +549,7 @@ async def test_judge_window_rejects_more_passes_than_seeds(
             _context(),
             {"s": "t"},
             judge_prompt="PROMPT",
+            confirm_prompt="CONFIRM",
             prompt_version="v1",
             judge_model="m/judge",
             passes=len(judge_mod._JUDGE_SEEDS) + 1,
@@ -396,6 +616,7 @@ async def test_judge_window_parallel_passes_aggregate_in_pass_order(
         _context(),
         {"w1.c0002.p00001": "trad"},
         judge_prompt="PROMPT",
+        confirm_prompt="CONFIRM",
         prompt_version="v1",
         judge_model="m/judge",
         passes=3,
@@ -406,3 +627,155 @@ async def test_judge_window_parallel_passes_aggregate_in_pass_order(
     assert outcome.result.confidence == pytest.approx(0.8), "médiane inchangée"
     rows = (await session.execute(select(LlmCall))).scalars().all()
     assert len(rows) == 3, "chaque passe journalisée sur sa session dédiée (commit)"
+
+
+def _critical_payload() -> dict:
+    return {
+        "segment_id": "w1.c0002.p00001",
+        "category": "accuracy",
+        "severity": "critical",
+        "description": "contresens net sur l'acceptation",
+        "quote": "il accepta",
+    }
+
+
+async def test_judge_window_confirms_floor_critical_before_return(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """B-4 : le `critical` conservé par le plancher est arbitré par une passe de
+    confirmation dédiée (même rôle `judge`) — infirmé → écarté."""
+    bodies: list[dict] = []
+
+    def handler(model: str, body: dict) -> str:
+        bodies.append(body)
+        user = body["messages"][1]["content"]
+        if "(passe" in user:
+            if len(bodies) == 1:
+                return json.dumps({"issues": [_critical_payload()], "confidence": 0.9, "notes": "A"})
+            return json.dumps({"issues": [], "confidence": 0.5, "notes": ""})
+        assert "Vérifie ce défaut précis" in user, "message de confirmation"
+        return json.dumps({"confirmed": False, "quote": "il refusa", "rationale": "sens préservé"})
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    outcome = await judge_mod.judge_window(
+        gateway,
+        session,
+        _context(),
+        {"w1.c0002.p00001": "trad"},
+        judge_prompt="PROMPT",
+        confirm_prompt="CONFIRM",
+        prompt_version="v1",
+        judge_model="m/judge",
+        passes=3,
+    )
+    assert len(bodies) == 4, "3 passes + 1 confirmation"
+    assert outcome.result.issues == [], "confirmation infirmée : défaut écarté avant réparation"
+    assert outcome.result.notes is not None and "1 infirmé" in outcome.result.notes
+    assert len(outcome.passes) == 3, "la confirmation n'est pas une passe de juge"
+
+
+async def test_judge_window_confirmed_floor_critical_is_kept_marked(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Confirmation positive : le défaut est conservé, la marque reste (provenance)."""
+    bodies: list[dict] = []
+
+    def handler(model: str, body: dict) -> str:
+        bodies.append(body)
+        user = body["messages"][1]["content"]
+        if "(passe" in user:
+            if len(bodies) == 1:
+                return json.dumps({"issues": [_critical_payload()], "confidence": 0.9, "notes": ""})
+            return json.dumps({"issues": [], "confidence": 0.5, "notes": ""})
+        return json.dumps({"confirmed": True, "quote": "il accepta", "rationale": "contresens net"})
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    outcome = await judge_mod.judge_window(
+        gateway,
+        session,
+        _context(),
+        {"w1.c0002.p00001": "trad"},
+        judge_prompt="PROMPT",
+        confirm_prompt="CONFIRM",
+        prompt_version="v1",
+        judge_model="m/judge",
+        passes=3,
+    )
+    assert len(bodies) == 4
+    assert len(outcome.result.issues) == 1
+    assert outcome.result.issues[0].severity == QaSeverity.CRITICAL
+    assert outcome.result.issues[0].needs_confirmation is True, "conservé hors majorité et confirmé"
+    assert outcome.result.notes is not None and "1 confirmé" in outcome.result.notes
+
+
+async def test_judge_window_confirms_minority_severity_escalation(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Revue locale : clé majoritaire mais `critical` minoritaire → la passe de
+    confirmation tourne (1 appel) ; infirmée, le défaut **reste** au niveau
+    que la majorité soutenait (`fallback_severity`), jamais supprimé."""
+    bodies: list[dict] = []
+
+    def handler(model: str, body: dict) -> str:
+        bodies.append(body)
+        user = body["messages"][1]["content"]
+        if "(passe" in user:
+            severity = "minor" if len(bodies) < 3 else "critical"
+            return json.dumps(
+                {
+                    "issues": [_critical_payload() | {"severity": severity}],
+                    "confidence": 0.5,
+                    "notes": "",
+                }
+            )
+        return json.dumps({"confirmed": False, "quote": "il refusa", "rationale": "sens préservé"})
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    outcome = await judge_mod.judge_window(
+        gateway,
+        session,
+        _context(),
+        {"w1.c0002.p00001": "trad"},
+        judge_prompt="PROMPT",
+        confirm_prompt="CONFIRM",
+        prompt_version="v1",
+        judge_model="m/judge",
+        passes=3,
+    )
+    assert len(bodies) == 4, "3 passes + 1 confirmation (escalade minoritaire)"
+    assert len(outcome.result.issues) == 1, "le défaut majoritaire n'est jamais perdu"
+    assert outcome.result.issues[0].severity == QaSeverity.MINOR, (
+        "escalade infirmée : repli sur la sévérité soutenue par 2 passes sur 3"
+    )
+    assert outcome.result.issues[0].needs_confirmation is False
+    assert outcome.result.notes is not None
+    assert "1 infirmé" in outcome.result.notes
+    assert "replié" in outcome.result.notes
+
+
+async def test_judge_window_without_confirm_prompt_keeps_floor_critical(
+    session: AsyncSession, tmp_path: Path) -> None:
+    """Prompts antérieurs à `judge_confirm.md` : conservé sans arbitrage, jamais écarté."""
+    calls = {"n": 0}
+
+    def handler(model: str, body: dict) -> str:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return json.dumps({"issues": [_critical_payload()], "confidence": 0.9, "notes": ""})
+        return json.dumps({"issues": [], "confidence": 0.5, "notes": ""})
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    outcome = await judge_mod.judge_window(
+        gateway,
+        session,
+        _context(),
+        {"w1.c0002.p00001": "trad"},
+        judge_prompt="PROMPT",
+        confirm_prompt=None,
+        prompt_version="v1",
+        judge_model="m/judge",
+        passes=3,
+    )
+    assert calls["n"] == 3, "aucun appel de confirmation sans prompt"
+    assert len(outcome.result.issues) == 1, "jamais écarté par défaut"
+    assert outcome.result.issues[0].needs_confirmation is True

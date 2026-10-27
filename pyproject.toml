@@ -28,6 +28,14 @@ dependencies = [
     "python-multipart>=0.0.32",
     "charset-normalizer>=3.5.2",
     "litellm==1.106.3",
+    "rapidfuzz==3.14.6",
+]
+
+[project.optional-dependencies]
+# B-5 : identification de langue (`check_target_language_id`) — détection
+# optionnelle, jamais importée sans le drapeau `generic_lingua_enabled`.
+lingua = [
+    "lingua-language-detector==2.2.0",
 ]
 
 [project.scripts]
@@ -65,7 +73,7 @@ mypy_path = "src"
 packages = ["factory"]
 
 [[tool.mypy.overrides]]
-module = ["ebooklib", "ebooklib.*", "opencc", "opencc.*", "ahocorasick", "ahocorasick.*", "pykakasi", "pykakasi.*"]
+module = ["ebooklib", "ebooklib.*", "opencc", "opencc.*", "ahocorasick", "ahocorasick.*", "pykakasi", "pykakasi.*", "lingua", "lingua.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

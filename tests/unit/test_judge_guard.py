@@ -61,3 +61,18 @@ def test_sanitize_preserves_first_description() -> None:
     second = first.model_copy(update={"description": "autre formulation"})
     bounded, _dropped = sanitize_judge_result(JudgeResult(issues=[first, second], confidence=1.0))
     assert bounded.issues[0].description == "description"
+
+
+def test_sanitize_dedupe_keeps_max_severity() -> None:
+    """B-4 (harmonisation sans perte) : la clé de vote n'a plus de sévérité.
+
+    Un doublon de même clé mais plus grave (`major` puis `critical`) ne doit
+    pas écraser la sévérité — sinon l'agrégation perdrait le signal `critical`.
+    """
+    first = _issue()
+    graver = first.model_copy(update={"severity": QaSeverity.CRITICAL, "description": "contresens"})
+    bounded, dropped = sanitize_judge_result(JudgeResult(issues=[first, graver], confidence=1.0))
+    assert len(bounded.issues) == 1
+    assert dropped == 1
+    assert bounded.issues[0].severity == QaSeverity.CRITICAL, "sévérité = max des doublons"
+    assert bounded.issues[0].description == "description", "première description conservée"

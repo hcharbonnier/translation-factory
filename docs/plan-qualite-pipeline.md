@@ -269,6 +269,47 @@ traduction (sans mesure fiable, on optimise à l'aveugle).
 > `tests/unit/test_judge_prompt_v5.py` (+7, dont la parité axes ↔ `QaCategory`).
 > Reste à livrer : B-3, B-4, B-5, le reste de B-6, B-7, B-8, B-9.
 
+> **Livré le 27/10 — quatrième tranche (B-4).**
+> **Agrégation sans perte** : la clé de vote devient `(segment_id, category)`
+> (**sans la sévérité**) et la sévérité retenue est le **max** des passes
+> signalantes — un défaut noté `major` puis `critical` par deux passes votait
+> sous deux clés et tombait chacune sous la majorité (Q5) ; description =
+> première passe signante, un vote par clé et par passe. **Plancher de
+> conservation** : un `critical` vu par ≥ 1 passe (≥ 2 en mode renforcé, où
+> une passe isolée est du bruit) survit à la minorité, marqué
+> `needs_confirmation` — `minor`/`cosmetic` à minorité tombent, `major` à
+> minorité tombe sous la majorité stricte (le plancher est **`critical` seul**,
+> conformément à B-4 et au plan de tests ; D-Q3 « sans perte pour
+> critical/major » vise la clé sans sévérité : aucune sévérité `critical`/
+> `major` signalée n'est plus perdue par scission de clé).
+> **Passe de confirmation dédiée** (`prompts/v5/judge_confirm.md`, même rôle
+> `judge`) : « vérifie ce défaut précis : confirme ou infirme avec citation »,
+> verdict binaire `ConfirmationResult` (`confirmed`, `quote`, `rationale`) ;
+> **tranche avant réparation** dans `judge_window` (tous les flux : réparation,
+> seconde chance, re-traduction ciblée) — infirmé → écarté, confirmé →
+> conservé avec sa marque (provenance : conservé hors majorité et validé ;
+> `JudgeResult.notes` porte le compte). Doute sincère → **confirme** (un
+> `critical` n'est écarté que sur preuve). **Idempotence** : la clé porte
+> `(segment_id, category, version de prompt, modèle)` + `prompt_fingerprint`
+> du prompt de confirmation **effectif** (§6.1 : digest du texte réellement
+> envoyé — défaut + segment — jamais le texte brut) : éditer
+> `judge_confirm.md` ou re-vérifier un défaut sur une traduction réparée
+> re-confirme. Sans prompt (prompts < v5), les défauts marqués sont conservés
+> sans arbitrage (patron `load_namer_prompt`, jamais écartés par défaut).
+> **Amorces réordonnées** : les 3 premières (mode par défaut) couvrent
+> exactitude+complétude, terminologie+noms, résidus+fluidité (constat A5 : les
+> résidus jouaient en 12ᵉ passe) ; table ramenée à **10 amorces** (3 paires +
+> 7 angles, dont locale+audience) — `JUDGE_PASSES_MAX` = 10 (une valeur
+> persistée > 10 serait refusée ; défauts 3/10 inchangés). **Harmonisation
+> sans perte** : `sanitize_judge_result` et `merge_judge_results` dédoublonnent
+> sur `(segment_id, category)` avec sévérité = max (jamais d'écrasement d'un
+> doublon plus grave) ; `QaIssue.needs_confirmation` est hors schéma du juge
+> (`SkipJsonSchema`). Preuves : `tests/unit/test_judge.py` (+7 : vote sans
+> sévérité, plancher, plancher renforcé, clé de confirmation, amorces,
+> confirmation confirmée/infirmée/sans prompt), `test_judge_guard.py` (+1),
+> `test_judge_prompt_v5.py` (+3 : `judge_confirm.md`).
+> Reste à livrer : B-5, le reste de B-6, B-7, B-8, B-9.
+
 - **B-1 Prompt du juge v5 (Q3, A1)** — `prompts/v5/judge.md` : définitions
   opérationnelles par axe (accuracy, terminology, fluency, style **+ locale convention
   et audience appropriateness**, registre sorti de `terminology`), barème de sévérité
@@ -356,6 +397,78 @@ traduction (sans mesure fiable, on optimise à l'aveugle).
   exactitude+complétude, terminologie+noms, résidus+fluidité (mode par défaut).
   Idempotence : la clé de confirmation porte `(segment_id, category, version de prompt,
   modèle)`, jamais le texte.
+
+> **Livré le 27/10** (quatrième tranche) — décisions sémantiques et
+> preuves dans le bloc « quatrième tranche » ci-dessus.
+
+> **Livré le 27/10 — cinquième tranche (B-5).**
+> **`qa/generic.py`** (pur, sans LLM, sans import `Settings` — les seuils lui
+> sont passés via `GenericThresholds`) : sept contrôles, gradués —
+> `copy_of_source` (rapidfuzz **épinglé `3.14.6`**, normalisation
+> lettres/chiffres NFKC, seuil `generic_copy_of_source_ratio` = 90, segments
+> < 10 caractères normalisés non jugés, **hors formes `keep`** : les
+> `TermDecision.strategie == "keep"` sont exclues de la similarité —
+> identiques par conception, jamais un signal de non-traduction — et hors
+> `author_note`) **blocking** ; `target_script` (`LanguageProfile.script`,
+> **nouveau champ** — « latin », « han », « japanese » kanji-ou-kana,
+> « cyrillic », …, `None` = inerte ; majorité stricte des lettres)
+> **blocking** ; `target_language_id` (**`lingua` optionnel** — extra
+> `[lingua]` **épinglée `lingua-language-detector==2.2.0`**, mypy override —
+> derrière le drapeau `generic_lingua_enabled` **et** le seuil de confiance
+> `generic_lingua_min_confidence` (0.5) : en dessous, indéterminé, jamais
+> signalé ; inerte **et explicite** sans drapeau ni dépendance) **blocking** ;
+> `encoding` (mojibake : U+FFFD, C1, « Ã© »-style, « â€ »-style)
+> **blocking** ; `meta_text` (marqueurs auteur/éditeur — constat E-5b —
+> **et** item 3 du présent B-5 : formules méta « Voici la traduction »,
+> fences Markdown, balises de raisonnement résiduelles, JSON parasite)
+> **warning** ; `balanced_delimiters` (paires + guillemets droits, par
+> segment) **warning** ; `ngram_repetition` (motif 1–8 jetons répété
+> `generic_ngram_min_repeats` (3) fois de suite, jetons mots ou caractères
+> selon `space_aware`, + boucle de texte entier) **warning**.
+> **Décision de graduation** : `meta_text` reste `warning` (B-5 et la
+> doctrine « un contrôle non calibré ne fait jamais réécrire du texte » — la
+> liste B-6 qui le met en `blocking` sera réexaminée à la calibration) ;
+> `target_script` suit `target_language_id` en `blocking`.
+> Intégrés en fin de `run_deterministic_checks` (17 contrôles) via
+> `run_generic_checks(..., bible=)` ; `pipeline._generic_thresholds(settings)`
+> alimente les 4 points d'appel ; registre `SETTING_SCHEMAS` +
+> `SETTINGS_FIELDS` + libellés en/fr (913 chaînes, parité). Seuils **fixés
+> avant mesure** (calibration B-8). Preuves : `tests/unit/test_generic.py`
+> (+14, dont formes `keep`, meta/fences/JSON, détection lingua réelle sous
+> garde de disponibilité), `tests/unit/test_deterministic.py` (inventaire et
+> graduation étendus), `tests/unit/test_config_store.py` (inventaire).
+> Reste à livrer : le reste de B-6, B-7, B-8, B-9.
+
+> **Revue locale du 27/10 soir (4 constats, tous traités).**
+> **(1) Escalade de sévérité minoritaire contournant la confirmation** — la
+> clé `(segment_id, category)` survit à la majorité, mais le niveau `max` peut
+> n'être porté que par une passe isolée (deux `minor` + un `critical` :
+> réparation sans arbitrage). La **sévérité retenue** `critical`/`major` dont
+> les votes de niveau restent sous la majorité est désormais marquée
+> `needs_confirmation` même sur une clé majoritaire — cette lecture donne enfin
+> son sens exact à §9 (« confirmation limitée aux `critical`/`major` à
+> minorité de passes »). **Deuxième passe de revue** : l'infirmation
+> n'écrase plus le défaut — repli sur `QaIssue.fallback_severity`, la sévérité
+> la plus haute soutenue par une **majorité cumulée** de passes (deux `minor`
+> + un `critical` infirmé reste un `minor` que la majorité a vu) ; seule une
+> survie par le plancher (aucune sévérité majoritaire) est écartée sur
+> infirmation — la garantie « agrégation sans perte » tient jusqu'au verdict.
+> **(2) Détecteur `lingua` reconstruit
+> à chaque appel** — construit une fois (`lru_cache`), les modèles sont
+> lourds. **(3) `balanced_delimiters` : faux positifs** sur citations
+> multi-paragraphes (`«` en tête de paragraphe, `»` en fin du dernier),
+> amorces `1)`, émoticônes `:)` — le contrôle compare désormais à la
+> **source** : par classe (parenthèses/crochets, guillemets), seul un
+> déséquilibre **introduit par la traduction** (source équilibrée, ouverture
+> tentée côté cible ou présente côté source) est signalé ; les faux positifs
+> ne déclenchent plus la seconde chance sur du texte correct. **(4)
+> `ngram_repetition` : faux positifs** sur « Non, non, non ! », « Vite,
+> vite ! », onomatopées — seuil de répétitions **échelonné par taille du
+> motif** (1 jeton : `min+2` ; 2 : `min+1` ; ≥3 : `min`) et **garde source**
+> (une répétition déjà présente dans la source — anaphore — n'est jamais une
+> boucle de génération). Preuves : `test_judge.py` (+2 : escalade minoritaire
+> marquée/arbitrée), `test_generic.py` (+2 : délimiteurs vs source, rhétorique
+> et anaphores).
 - **B-5 Contrôles génériques (Q6, A5, A13)** — `qa/deterministic.py` + `qa/generic.py`
   (nouveau, pur) :
   1. `copy_of_source` : similarité normalisée source/cible (`rapidfuzz`, dépendance

@@ -92,7 +92,7 @@ logguer son contenu.
 | `summarizer` | résumés chapitre → arc → œuvre | fenêtre utile vérifiée, pas seulement annoncée |
 | `translator` | traduction des fenêtres | rôle pivot : changer son modèle invalide tout le corpus traduit |
 | `second_chance_translator` | re-traduction des fenêtres flaggées | optionnel (gate `second_chance_enabled`), strictement plus fort que `translator` |
-| `judge` | notation MQM multi-passes | autre famille que `translator` (D-M9 : porté par l'admin, pas par le code) |
+| `judge` | notation MQM multi-passes + confirmation des défauts conservés hors majorité | autre famille que `translator` (D-M9 : porté par l'admin, pas par le code) |
 | `reviewer` | relecture des décisions de bible | autre famille que le `namer` |
 | `council` | arbitrage des points à trancher (conseil) | saisi seulement par routage par risque |
 | `chapter_rule_generator` | assistant de règle de chapitres | appel ponctuel par œuvre |

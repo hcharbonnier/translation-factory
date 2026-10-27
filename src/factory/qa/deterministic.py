@@ -23,6 +23,7 @@ from factory.models.bible import AddressRule, Bible
 from factory.models.qa import CheckSeverity, DeterministicCheck
 from factory.models.translation import SceneAnalysis
 from factory.qa import term_check
+from factory.qa.generic import GenericThresholds, run_generic_checks
 from factory.qa.omission import check_omission
 
 # Types de segments traduits (author_note est conservé tel quel, non traduit).
@@ -368,8 +369,9 @@ def run_deterministic_checks(
     target_language: str = "fr",
     *,
     scene: SceneAnalysis | None = None,
+    generic: GenericThresholds | None = None,
 ) -> list[DeterministicCheck]:
-    """Tous les contrôles déterministes, dans l'ordre."""
+    """Tous les contrôles déterministes, dans l'ordre (spécifiques puis génériques B-5)."""
     return [
         check_alignment(window, translations),
         check_inline_tags(window, translations),
@@ -381,4 +383,7 @@ def run_deterministic_checks(
         check_loops(window, translations),
         check_dialogue_punctuation(window, translations, source_language),
         check_tu_vous(window, translations, bible, alias_index, target_language, scene=scene),
+        *run_generic_checks(
+            window, translations, source_language, target_language, generic, bible=bible
+        ),
     ]

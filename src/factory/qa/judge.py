@@ -4,11 +4,20 @@ Le rôle `judge` est d'une famille de modèles différente du traducteur (biais
 d'auto-préférence). Il localise les défauts sans traduire ni réécrire.
 
 C2.1 : N passes indépendantes (défaut 3, mode renforcé 10) avec amorces
-distinctes (angle d'inspection tournant), agrégées par **majorité des issues**
-(clé de vote : `segment_id`, `category`, `severity` — **un vote par clé et par
-passe**, les doublons d'une même passe ne votent qu'une fois ; la description
-retenue est celle de la première passe qui signale) et **score médian**
-(confiance).
+distinctes (angle d'inspection tournant), agrégées **sans perte** (B-4) :
+clé de vote `(segment_id, category)` — **un vote par clé et par passe**, les
+doublons d'une même passe ne votent qu'une fois ; la sévérité retenue est le
+**max** des passes signalantes et la description celle de la première passe
+qui signale ; **score médian** (confiance). Une issue survit si une majorité
+stricte des passes la signale, ou — plancher de conservation — si elle est
+`critical` et verra au moins `JUDGE_CONFIRM_FLOOR_DEFAULT` passe (2 en mode
+renforcé) : conservée hors majorité, elle est marquée `needs_confirmation` et
+la **passe de confirmation dédiée** tranche (confirme ou infirme, avec
+citation) avant toute réparation. `minor`/`cosmetic` à minorité tombent
+toujours. Une sévérité `critical`/`major` portée par une **minorité de
+passes** est elle aussi marquée pour la confirmation, même sur une clé
+majoritaire (§9 : « confirmation limitée aux critical/major à minorité de
+passes »).
 
 Idempotent : une clé par passe (`context_hash` + empreinte de la traduction +
 modèle juge + index de passe + **nombre total de passes** + **empreinte de la
@@ -42,6 +51,7 @@ import statistics
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -57,31 +67,44 @@ from factory.llm.client import (
 )
 from factory.llm.parallel import DEFAULT_PHASE_CONCURRENCY, fan_out, unit_limit, unit_session
 from factory.llm.roles import ModelWindowLimits, RoleConfig, positive_int
-from factory.models.qa import JudgeResult, QaCategory, QaIssue, QaSeverity
+from factory.models.qa import ConfirmationResult, JudgeResult, QaCategory, QaIssue, QaSeverity
 
 JUDGE_PROMPT_FILE = "judge.md"
+JUDGE_CONFIRM_PROMPT_FILE = "judge_confirm.md"
 # Source unique des décomptes de passes (importés par `config.Settings`).
 JUDGE_PASSES_DEFAULT = 3
 JUDGE_PASSES_REINFORCED = 10
+
+#: Plancher de conservation (B-4) : un `critical` vu par au moins une passe
+#: (deux en mode renforcé, où une passe isolée est trop bruyante) survit à la
+#: minorité, marqué `needs_confirmation` — la passe de confirmation dédiée
+#: tranche avant réparation. Au-delà du mode par défaut, le plancher monte.
+JUDGE_CONFIRM_FLOOR_DEFAULT = 1
+JUDGE_CONFIRM_FLOOR_REINFORCED = 2
 
 # Amorces distinctes par passe : angle d'inspection tournant (déterministe).
 # L'index de passe entre dans les messages et dans la clé — chaque passe est une
 # évaluation indépendante, reproductible, proprement mise en cache. Une amorce
 # par passe du mode renforcé au minimum : `judge_window` refuse un `passes`
-# supérieur au nombre d'amorces plutôt que de recycler un angle.
+# supérieur au nombre d'amorces plutôt que de recycler un angle. B-4 : les
+# 3 premières amorces (mode par défaut) couvrent exactitude+complétude,
+# terminologie+noms, résidus+fluidité — les résidus de source ne sont plus
+# jamais relégués en fin de table (constat A5).
 _JUDGE_SEEDS = (
-    "Angle d'abord l'exactitude du sens (omissions, ajouts, contresens), puis les autres axes.",
-    "Angle d'abord la terminologie (respect strict des décisions de la bible), puis les autres axes.",
-    "Angle d'abord la fluidité et la lisibilité en langue cible, puis les autres axes.",
+    "Angle d'abord l'exactitude du sens et la complétude (omissions, ajouts, contresens, "
+    "segments tronqués, phrases abandonnées), puis les autres axes.",
+    "Angle d'abord la terminologie et la cohérence des noms propres (respect strict des "
+    "décisions de la bible, titres, noms), puis les autres axes.",
+    "Angle d'abord les résidus de la langue source et la fluidité en langue cible "
+    "(mots non traduits, faux amis, lisibilité), puis les autres axes.",
     "Angle d'abord le style et le registre (voix, ton, dialogues), puis les autres axes.",
-    "Angle d'abord la complétude (segments tronqués, phrases abandonnées), puis les autres axes.",
-    "Angle d'abord la cohérence des noms propres et des titres, puis les autres axes.",
     "Angle d'abord la cohérence inter-segments (enchaînements, chronologie), puis les autres axes.",
     "Angle d'abord la ponctuation et la typographie des dialogues, puis les autres axes.",
     "Angle d'abord les marques de politesse et d'adresse, puis les autres axes.",
     "Angle d'abord les nombres, unités et références culturelles, puis les autres axes.",
     "Angle d'abord la structure des phrases (calques syntaxiques de la source), puis les autres axes.",
-    "Angle d'abord les résidus de la langue source (mots non traduits, faux amis), puis les autres axes.",
+    "Angle d'abord les conventions locales (dates, formats, unités) et l'adéquation au public "
+    "cible (registre de lecture attendu), puis les autres axes.",
 )
 
 #: Plafond de passes = amorces **distinctes** : `judge_window` refuse d'aller
@@ -93,6 +116,19 @@ JUDGE_PASSES_MAX = len(_JUDGE_SEEDS)
 
 def load_judge_prompt(prompts_dir: str | Path, version: str) -> str:
     path = Path(prompts_dir) / version / JUDGE_PROMPT_FILE
+    return path.read_text(encoding="utf-8")
+
+
+def load_judge_confirm_prompt(prompts_dir: str | Path, version: str) -> str | None:
+    """Prompt de confirmation (B-4) depuis `prompts/{version}/judge_confirm.md` (None si absent).
+
+    Patron `load_namer_prompt` : les versions antérieures à l'introduction du
+    fichier n'ont pas de confirmation dédiée — les défauts conservés hors
+    majorité sont alors gardés sans arbitrage (jamais écartés par défaut).
+    """
+    path = Path(prompts_dir) / version / JUDGE_CONFIRM_PROMPT_FILE
+    if not path.is_file():
+        return None
     return path.read_text(encoding="utf-8")
 
 
@@ -145,6 +181,35 @@ def judge_key(
     return idempotency_key(*parts)
 
 
+def judge_confirm_key(
+    segment_id: str,
+    category: QaCategory | str,
+    prompt_version: str,
+    judge_model: str,
+    *,
+    confirm_prompt: str,
+    user_message: str,
+) -> str:
+    """Clé d'idempotence de la passe de confirmation (B-4).
+
+    Porte `(segment_id, category, version de prompt, modèle)` et l'empreinte de
+    **contenu** du prompt de confirmation effectif (template + défaut + textes
+    du segment réellement envoyés — §6.1 du plan qualité, `prompt_fingerprint`,
+    digest **jamais le texte brut**) : éditer `judge_confirm.md` en place, ou
+    re-vérifier un défaut sur une traduction réparée, re-confirme ; la
+    reformulation du défaut ou le texte du segment ne pénètre jamais la clé
+    qu'en digest.
+    """
+    return idempotency_key(
+        "judge_confirm",
+        segment_id,
+        str(category),
+        prompt_version,
+        judge_model,
+        prompt_fingerprint(confirm_prompt, user_message),
+    )
+
+
 def build_judge_messages(
     context: AssembledContext,
     translations: dict[str, str],
@@ -189,36 +254,149 @@ def build_judge_messages(
     return [{"role": "system", "content": judge_prompt}, {"role": "user", "content": user}]
 
 
-def aggregate_judge_results(results: Sequence[JudgeResult]) -> JudgeResult:
-    """Agrège N jugements indépendants (C2.1) : majorité des issues, score médian.
+def build_confirmation_messages(
+    context: AssembledContext,
+    translations: dict[str, str],
+    issue: QaIssue,
+    confirm_prompt: str,
+) -> list[dict[str, str]] | None:
+    """Messages de la passe de confirmation (B-4) pour un défaut précis.
 
-    Une issue survit si une **majorité stricte** des passes la signale. La clé de
-    vote est `(segment_id, category, severity)` et **chaque passe ne vote
-    qu'une fois par clé** : une passe qui émet la même issue en double ne pèse
-    pas plus qu'une passe qui la signale une fois. Deux passes qui décrivent le
-    même défaut avec des mots différents votent pour la même issue, et la
-    description retenue est celle de la première passe signante (déterministe).
-    La confiance agrégée est la médiane des confidences ; `notes` conserve les
+    Montre la source et la traduction candidate du segment, puis le défaut
+    allégué (catégorie, sévérité, description, extrait) : le juge confirme ou
+    infirme, avec citation. `None` si le `segment_id` n'appartient pas à la
+    fenêtre (ID inventé, consigne du prompt violée) — le défaut est alors
+    conservé sans arbitrage, jamais écarté par défaut.
+    """
+    segment = next((s for s in context.window.segments if s.id == issue.segment_id), None)
+    if segment is None:
+        return None
+    translation = translations.get(issue.segment_id, "")
+    quote_block = f"extrait cité : {issue.quote}\n" if issue.quote else ""
+    user = (
+        f"== SEGMENT ==\n[{issue.segment_id}] {segment.source_text}\n\n"
+        f"== TRADUCTION CANDIDATE ==\n[{issue.segment_id}] {translation}\n\n"
+        "== DÉFAUT SIGNALÉ ==\n"
+        f"catégorie : {issue.category}\n"
+        f"sévérité : {issue.severity}\n"
+        f"description : {issue.description}\n"
+        f"{quote_block}\n"
+        "Vérifie ce défaut précis : confirme ou infirme avec citation."
+    )
+    return [{"role": "system", "content": confirm_prompt}, {"role": "user", "content": user}]
+
+
+#: Rang de sévérité pour le **max** des passes signalantes (B-4) — jamais le
+#: poids MQM (qui vit dans `qa.routing`) : ici on ne compare que des niveaux.
+_SEVERITY_RANK: dict[QaSeverity, int] = {
+    QaSeverity.COSMETIC: 0,
+    QaSeverity.MINOR: 1,
+    QaSeverity.MAJOR: 2,
+    QaSeverity.CRITICAL: 3,
+}
+
+
+def _majority_severity(
+    severity_votes: dict[QaSeverity, int], majority: float
+) -> QaSeverity | None:
+    """Sévérité la plus haute soutenue par une **majorité** de passes (cumulée).
+
+    Un défaut noté `critical` par une passe et `minor` par deux autres reste
+    un défaut `minor` aux yeux de la majorité : c'est le repli appliqué si la
+    confirmation infirme l'escalade (« agrégation sans perte »). `None` si
+    aucune sévérité n'atteint la majorité — la survie est celle du plancher
+    seul, l'infirmation écarte alors le défaut.
+    """
+    cumulative = 0
+    for level in (
+        QaSeverity.CRITICAL,
+        QaSeverity.MAJOR,
+        QaSeverity.MINOR,
+        QaSeverity.COSMETIC,
+    ):
+        cumulative += severity_votes.get(level, 0)
+        if cumulative > majority:
+            return level
+    return None
+
+
+def _confirmation_floor(passes: int) -> int:
+    """Plancher de votes conservant un `critical` hors majorité (B-4)."""
+    return JUDGE_CONFIRM_FLOOR_DEFAULT if passes <= JUDGE_PASSES_DEFAULT else JUDGE_CONFIRM_FLOOR_REINFORCED
+
+
+def aggregate_judge_results(results: Sequence[JudgeResult]) -> JudgeResult:
+    """Agrège N jugements indépendants (C2.1) sans perte (B-4) : vote + max.
+
+    La clé de vote est `(segment_id, category)` — **sans la sévérité** : un
+    défaut que deux passes notent différemment (`major` puis `critical`) vote
+    une seule fois par passe, pour la même clé, et la sévérité retenue est le
+    **max** des passes signalantes (un défaut grave jamais « dilué » par une
+    passe indulgente). Chaque passe ne vote qu'une fois par clé : une passe qui
+    émet la même issue en double ne pèse pas plus qu'une passe qui la signale
+    une fois. La description retenue est celle de la première passe signante
+    (déterministe).
+
+    Survie : une **majorité stricte** des passes, ou — plancher de conservation
+    (Q5) — un `critical` vu par au moins `_confirmation_floor(n)` passes, qui
+    survit marqué `needs_confirmation` pour la passe de confirmation dédiée
+    (jamais réparé sans arbitrage). `minor`/`cosmetic` à minorité tombent. La
+    confiance agrégée est la médiane des confiances ; `notes` conserve les
     notes uniques des passes, dans l'ordre.
+
+    Arbitrage (revue locale) : une sévérité retenue `critical`/`major` portée
+    par une **minorité de passes** (la clé survit à la majorité, mais le
+    niveau maximal ne l'est pas — ex. deux `minor` et un `critical`) est
+    marquée `needs_confirmation` même sur une clé majoritaire : un seul juge
+    bruyant ne fait jamais réécrire du texte de son seul avis (§9 :
+    « confirmation limitée aux critical/major à minorité de passes »).
     """
     if not results:
         return JudgeResult()
-    votes: dict[tuple[str, QaCategory, QaSeverity], int] = {}
-    first: dict[tuple[str, QaCategory, QaSeverity], QaIssue] = {}
-    order: list[tuple[str, QaCategory, QaSeverity]] = []
+    votes: dict[tuple[str, QaCategory], int] = {}
+    severity_votes: dict[tuple[str, QaCategory], dict[QaSeverity, int]] = {}
+    first: dict[tuple[str, QaCategory], QaIssue] = {}
+    severity: dict[tuple[str, QaCategory], QaSeverity] = {}
+    order: list[tuple[str, QaCategory]] = []
     for res in results:
-        seen_in_pass: set[tuple[str, QaCategory, QaSeverity]] = set()
+        pass_rating: dict[tuple[str, QaCategory], QaSeverity] = {}
         for issue in res.issues:
-            key = (issue.segment_id, issue.category, issue.severity)
+            key = (issue.segment_id, issue.category)
             if key not in votes:
                 votes[key] = 0
+                severity_votes[key] = {}
                 first[key] = issue
+                severity[key] = issue.severity
                 order.append(key)
-            if key not in seen_in_pass:
-                votes[key] += 1
-                seen_in_pass.add(key)
+            elif _SEVERITY_RANK[issue.severity] > _SEVERITY_RANK[severity[key]]:
+                severity[key] = issue.severity
+            if (
+                key not in pass_rating
+                or _SEVERITY_RANK[issue.severity] > _SEVERITY_RANK[pass_rating[key]]
+            ):
+                pass_rating[key] = issue.severity
+        for key, rated in pass_rating.items():
+            votes[key] += 1
+            severity_votes[key][rated] = severity_votes[key].get(rated, 0) + 1
     majority = len(results) / 2
-    kept = [first[key] for key in order if votes[key] > majority]
+    floor = _confirmation_floor(len(results))
+    kept: list[QaIssue] = []
+    for key in order:
+        survived = votes[key] > majority or (
+            severity[key] == QaSeverity.CRITICAL and votes[key] >= floor
+        )
+        if not survived:
+            continue
+        update: dict[str, Any] = {"severity": severity[key]}
+        if (
+            severity[key] in (QaSeverity.CRITICAL, QaSeverity.MAJOR)
+            and severity_votes[key].get(severity[key], 0) <= majority
+        ):
+            update["needs_confirmation"] = True
+        fallback = _majority_severity(severity_votes[key], majority)
+        if fallback is not None and fallback != severity[key]:
+            update["fallback_severity"] = fallback
+        kept.append(first[key].model_copy(update=update))
     notes = "; ".join(dict.fromkeys(r.notes for r in results if r.notes))
     return JudgeResult(
         issues=kept,
@@ -232,22 +410,25 @@ def merge_judge_results(results: Sequence[JudgeResult]) -> JudgeResult:
 
     Chaque lot a été jugé indépendamment (mêmes amorces, même majorité) et
     agrégé pour lui-même par `aggregate_judge_results` : ici on **concatène**
-    les issues survivantes (dédoublonnées par clé de vote — un segment
-    n'appartient qu'à un lot, mais on reste prudent) et on recombine la
-    confiance (médiane des confiances de lot) et les notes, dans l'ordre des
-    lots. Une fenêtre d'un seul lot donne donc un résultat identique à
-    l'agrégation historique.
+    les issues survivantes (dédoublonnées par clé de vote `(segment_id,
+    category)` — un segment n'appartient qu'à un lot, mais on reste prudent ;
+    la sévérité retenue reste le max) et on recombine la confiance (médiane des
+    confiances de lot) et les notes, dans l'ordre des lots. Une fenêtre d'un
+    seul lot donne donc un résultat identique à l'agrégation historique.
     """
     if not results:
         return JudgeResult()
-    seen: set[tuple[str, QaCategory, QaSeverity]] = set()
+    seen: dict[tuple[str, QaCategory], int] = {}
     issues: list[QaIssue] = []
     for res in results:
         for issue in res.issues:
-            key = (issue.segment_id, issue.category, issue.severity)
+            key = (issue.segment_id, issue.category)
             if key in seen:
+                previous = issues[seen[key]]
+                if _SEVERITY_RANK[issue.severity] > _SEVERITY_RANK[previous.severity]:
+                    issues[seen[key]] = previous.model_copy(update={"severity": issue.severity})
                 continue
-            seen.add(key)
+            seen[key] = len(issues)
             issues.append(issue)
     notes = "; ".join(dict.fromkeys(r.notes for r in results if r.notes))
     return JudgeResult(
@@ -267,29 +448,35 @@ def merge_judge_results(results: Sequence[JudgeResult]) -> JudgeResult:
 #: confiance 1.0) — plus coûteux qu'un plantage, car invisible.
 #:
 #: La déduplication est sans perte pour l'agrégation : la clé de vote est
-#: `(segment_id, category, severity)` et une répétition dans une passe ne compte
-#: déjà qu'un vote (`aggregate_judge_results`).
+#: `(segment_id, category)` et une répétition dans une passe ne compte déjà
+#: qu'un vote (`aggregate_judge_results`) — la sévérité du doublon la plus
+#: grave est conservée (max), jamais écrasée par la première occurrence.
 MAX_ISSUES_PER_PASS = 200
 
 
 def sanitize_judge_result(result: JudgeResult) -> tuple[JudgeResult, int]:
     """Borne la sortie d'une passe de juge (garde-fou anti-boucle).
 
-    Dédoublonne les issues par clé de vote `(segment_id, category, severity)` —
-    la première description est conservée, comme le fait l'agrégation — puis
-    plafonne le nombre d'issues. Retourne `(résultat borné, issues retirées)` ;
-    un nombre retiré > 0 signale une passe dégénérée.
+    Dédoublonne les issues par clé de vote `(segment_id, category)` — la
+    première description est conservée, comme le fait l'agrégation, et la
+    sévérité retenue est le **max** des doublons (harmonisation B-4 : la clé
+    de vote n'a plus de sévérité, un écrasement perdrait un signal `critical`)
+    — puis plafonne le nombre d'issues. Retourne `(résultat borné, issues
+    retirées)` ; un nombre retiré > 0 signale une passe dégénérée.
     """
-    seen: set[tuple[str, QaCategory, QaSeverity]] = set()
+    seen: dict[tuple[str, QaCategory], int] = {}
     kept: list[QaIssue] = []
     for issue in result.issues:
-        key = (issue.segment_id, issue.category, issue.severity)
+        key = (issue.segment_id, issue.category)
         if key in seen:
+            previous = kept[seen[key]]
+            if _SEVERITY_RANK[issue.severity] > _SEVERITY_RANK[previous.severity]:
+                kept[seen[key]] = previous.model_copy(update={"severity": issue.severity})
             continue
-        seen.add(key)
-        kept.append(issue)
         if len(kept) >= MAX_ISSUES_PER_PASS:
-            break
+            continue
+        seen[key] = len(kept)
+        kept.append(issue)
     dropped = len(result.issues) - len(kept)
     if dropped == 0:
         return result, 0
@@ -590,6 +777,88 @@ def plan_judge_batches(
     )
 
 
+async def _confirm_pending(
+    gateway: LlmGateway,
+    session: AsyncSession,
+    context: AssembledContext,
+    translations: dict[str, str],
+    merged: JudgeResult,
+    *,
+    confirm_prompt: str | None,
+    prompt_version: str,
+    judge_model: str,
+    bible_version: int | None,
+    session_factory: async_sessionmaker[AsyncSession] | None,
+    concurrency: int,
+) -> JudgeResult:
+    """Passe de confirmation dédiée (B-4) : tranche avant toute réparation.
+
+    Chaque défaut marqué `needs_confirmation` (conservé hors majorité par le
+    plancher `critical`, ou escaladé `critical`/`major` par une minorité de
+    passes) est vérifié par le même rôle `judge` avec le prompt
+    « vérifie ce défaut précis : confirme ou infirme avec citation ». Confirmé
+    → conservé, la marque reste (provenance : conservé hors majorité, validé
+    par la passe dédiée). Infirmé → **repli** sur `fallback_severity` (la
+    sévérité qu'une majorité de passes soutenait) quand elle existe — jamais
+    de perte d'un défaut que la majorité a vu — sinon écarté (survie par le
+    plancher seul). Sans prompt de confirmation (prompts antérieurs à son
+    apparition), les défauts marqués sont conservés sans arbitrage — jamais
+    écartés par défaut.
+    """
+    pending = [issue for issue in merged.issues if issue.needs_confirmation]
+    if not pending or confirm_prompt is None:
+        return merged
+
+    async def _one(issue: QaIssue) -> bool:
+        messages = build_confirmation_messages(context, translations, issue, confirm_prompt)
+        if messages is None:
+            return True
+        key = judge_confirm_key(
+            issue.segment_id,
+            issue.category,
+            prompt_version,
+            judge_model,
+            confirm_prompt=confirm_prompt,
+            user_message=messages[1]["content"],
+        )
+        async with unit_session(session_factory, session) as s:
+            verdict, _call = await gateway.complete(
+                session=s,
+                role="judge",
+                messages=messages,
+                schema=ConfirmationResult,
+                idempotency_key=key,
+                prompt_version=prompt_version,
+                temperature=0.0,
+                bible_version=bible_version,
+            )
+            await s.commit()
+        return bool(verdict.confirmed)
+
+    outcomes = await fan_out(pending, _one, limit=unit_limit(session_factory, concurrency))
+    decisions = {(i.segment_id, i.category): ok for i, ok in zip(pending, outcomes, strict=True)}
+    kept: list[QaIssue] = []
+    downgraded = 0
+    for issue in merged.issues:
+        if not issue.needs_confirmation or decisions[(issue.segment_id, issue.category)]:
+            kept.append(issue)
+            continue
+        if issue.fallback_severity is not None:
+            kept.append(
+                issue.model_copy(
+                    update={"severity": issue.fallback_severity, "needs_confirmation": False}
+                )
+            )
+            downgraded += 1
+    confirmed_count = sum(1 for ok in decisions.values() if ok)
+    infirmed_count = len(pending) - confirmed_count
+    fragment = f"confirmation : {confirmed_count} confirmé(s), {infirmed_count} infirmé(s)"
+    if downgraded:
+        fragment += f", dont {downgraded} replié(s) sur la sévérité majoritaire"
+    notes = f"{merged.notes}; {fragment}" if merged.notes else fragment
+    return merged.model_copy(update={"issues": kept, "notes": notes})
+
+
 async def judge_window(
     gateway: LlmGateway,
     session: AsyncSession,
@@ -597,6 +866,7 @@ async def judge_window(
     translations: dict[str, str],
     *,
     judge_prompt: str,
+    confirm_prompt: str | None,
     prompt_version: str,
     judge_model: str,
     passes: int = JUDGE_PASSES_DEFAULT,
@@ -606,13 +876,15 @@ async def judge_window(
     concurrency: int = DEFAULT_PHASE_CONCURRENCY,
     batch_size: int | None = None,
 ) -> JudgeOutcome:
-    """Juge la fenêtre en N passes indépendantes agrégées (C2.1).
+    """Juge la fenêtre en N passes indépendantes agrégées (C2.1, sans perte B-4).
 
     Par défaut, les lots sont dimensionnés dynamiquement sur les limites du
     modèle, `max_token` du rôle, les prompts réels et une estimation prudente du
     source + candidat. `batch_size` conserve le découpage fixe historique pour
     les appels de compatibilité. Chaque lot est jugé indépendamment (mêmes
-    amorces, même majorité), puis les résultats sont concaténés.
+    amorces, même majorité), puis les résultats sont concaténés. Les défauts
+    conservés hors majorité par le plancher `critical` sont arbitrés par la
+    passe de confirmation dédiée (`confirm_prompt`) **avant** toute réparation.
 
     Une troncature divise tous les lots fautifs du balayage, sans relancer les
     succès déjà obtenus ; lors d'une nouvelle invocation, ceux-ci reprennent le
@@ -767,4 +1039,17 @@ async def judge_window(
     for result, p in outcomes:
         by_batch.setdefault(p.batch_index, []).append(result)
     aggregated = [aggregate_judge_results(by_batch[i]) for i in range(len(batches))]
-    return JudgeOutcome(result=merge_judge_results(aggregated), passes=provenance)
+    merged = await _confirm_pending(
+        gateway,
+        session,
+        context,
+        translations,
+        merge_judge_results(aggregated),
+        confirm_prompt=confirm_prompt,
+        prompt_version=prompt_version,
+        judge_model=judge_model,
+        bible_version=bible_version,
+        session_factory=session_factory,
+        concurrency=concurrency,
+    )
+    return JudgeOutcome(result=merged, passes=provenance)

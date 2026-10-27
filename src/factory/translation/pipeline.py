@@ -51,6 +51,7 @@ from factory.models.qa import DeterministicCheck, JudgeResult, QaIssue, RoutingD
 from factory.models.translation import SceneAnalysis
 from factory.qa import deterministic, routing
 from factory.qa import judge as judge_mod
+from factory.qa.generic import GenericThresholds
 from factory.translation import repair as repair_mod
 from factory.translation import scene as scene_mod
 from factory.translation import translator as translator_mod
@@ -69,6 +70,16 @@ ChapterSubProgress = Callable[[str, str], Awaitable[None]]
 async def _sub_emit(sub: ChapterSubProgress | None, phase: str, message: str) -> None:
     if sub is not None:
         await sub(phase, message)
+
+
+def _generic_thresholds(settings: Settings) -> GenericThresholds:
+    """Seuils des contrôles génériques (B-5) depuis `Settings` — fixés avant mesure."""
+    return GenericThresholds(
+        copy_of_source_ratio=settings.generic_copy_of_source_ratio,
+        ngram_min_repeats=settings.generic_ngram_min_repeats,
+        lingua_enabled=settings.generic_lingua_enabled,
+        lingua_min_confidence=settings.generic_lingua_min_confidence,
+    )
 
 
 def _politeness_rules_block(target_language: str) -> str:
@@ -93,10 +104,16 @@ def _format_prompts(
     translate_prompt: str,
     judge_prompt: str,
     repair_prompt: str,
+    judge_confirm_prompt: str | None,
     source_language: str,
     target_language: str,
-) -> tuple[str, str, str, str]:
-    """Remplace les placeholders de langue dans les templates de prompt."""
+) -> tuple[str, str, str, str, str | None]:
+    """Remplace les placeholders de langue dans les templates de prompt.
+
+    `judge_confirm_prompt` est optionnel (prompts antérieurs à `judge_confirm.md`) :
+    `None` traverse tel quel — aucune confirmation sans prompt (jamais d'appel
+    avec un template vide).
+    """
     src = get_profile(source_language).name
     tgt = get_profile(target_language).name
     politeness_rules = _politeness_rules_block(target_language)
@@ -108,7 +125,13 @@ def _format_prompts(
             .replace("__POLITENESS_RULES__", politeness_rules)
         )
 
-    return _fmt(scene_prompt), _fmt(translate_prompt), _fmt(judge_prompt), _fmt(repair_prompt)
+    return (
+        _fmt(scene_prompt),
+        _fmt(translate_prompt),
+        _fmt(judge_prompt),
+        _fmt(repair_prompt),
+        _fmt(judge_confirm_prompt) if judge_confirm_prompt is not None else None,
+    )
 
 
 @dataclass
@@ -442,12 +465,14 @@ async def evaluate_candidate(
         alias_index,
         source_language=work.source_language,
         target_language=work.target_language,
+        generic=_generic_thresholds(settings),
     )
-    _, _, _, judge_prompt = _format_prompts(
+    _, _, _, judge_prompt, judge_confirm_prompt = _format_prompts(
         "",
         "",
         judge_mod.load_judge_prompt(settings.prompts_dir, settings.prompts_version),
         "",
+        judge_mod.load_judge_confirm_prompt(settings.prompts_dir, settings.prompts_version),
         work.source_language,
         work.target_language,
     )
@@ -458,6 +483,7 @@ async def evaluate_candidate(
         context,
         translations,
         judge_prompt=judge_prompt,
+        confirm_prompt=judge_confirm_prompt,
         prompt_version=settings.prompts_version,
         judge_model=judge_model,
         passes=settings.judge_passes,
@@ -647,6 +673,7 @@ async def _translate_chapter(
     scene_prompt: str,
     translate_prompt: str,
     judge_prompt: str,
+    judge_confirm_prompt: str | None,
     repair_prompt: str,
     second_chance_cfg: RoleConfig | None = None,
     sc_queue: list[_SecondChanceCandidate] | None = None,
@@ -748,11 +775,12 @@ async def _translate_chapter(
         checks = deterministic.run_deterministic_checks(
             window, translations, bible, alias_index,
             source_language=work.source_language, target_language=work.target_language,
-            scene=scene,
+            scene=scene, generic=_generic_thresholds(settings),
         )
         judge_outcome = await judge_mod.judge_window(
             gateway, session, context, translations,
-            judge_prompt=judge_prompt, prompt_version=prompt_version, judge_model=judge_model,
+            judge_prompt=judge_prompt, confirm_prompt=judge_confirm_prompt,
+            prompt_version=prompt_version, judge_model=judge_model,
             passes=judge_passes, target_language=work.target_language,
             bible_version=bible.version,
             session_factory=session_factory,
@@ -1146,6 +1174,7 @@ async def _run_second_chance_phase(
     settings: Settings,
     judge_model: str,
     judge_prompt: str,
+    judge_confirm_prompt: str | None,
     repair_prompt: str,
     prompt_version: str,
     session: AsyncSession | None = None,
@@ -1246,11 +1275,12 @@ async def _run_second_chance_phase(
                 sc_checks = deterministic.run_deterministic_checks(
                     candidate.window, sc_translations, bible, alias_index,
                     source_language=work.source_language, target_language=work.target_language,
-                    scene=candidate.scene,
+                    scene=candidate.scene, generic=_generic_thresholds(settings),
                 )
                 sc_outcome = await judge_mod.judge_window(
                     gateway, sc_session, candidate.context, sc_translations,
-                    judge_prompt=judge_prompt, prompt_version=prompt_version,
+                    judge_prompt=judge_prompt, confirm_prompt=judge_confirm_prompt,
+                    prompt_version=prompt_version,
                     judge_model=judge_model,
                     passes=candidate.judge_passes, target_language=work.target_language,
                     bible_version=bible.version,
@@ -1475,13 +1505,16 @@ async def run_translation(
 
     alias_index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
     prompt_version = settings.prompts_version
-    scene_prompt, translate_prompt, judge_prompt, repair_prompt = _format_prompts(
-        scene_mod.load_scene_prompt(settings.prompts_dir, prompt_version),
-        translator_mod.load_translate_prompt(settings.prompts_dir, prompt_version),
-        judge_mod.load_judge_prompt(settings.prompts_dir, prompt_version),
-        repair_mod.load_repair_prompt(settings.prompts_dir, prompt_version),
-        work.source_language,
-        work.target_language,
+    scene_prompt, translate_prompt, judge_prompt, repair_prompt, judge_confirm_prompt = (
+        _format_prompts(
+            scene_mod.load_scene_prompt(settings.prompts_dir, prompt_version),
+            translator_mod.load_translate_prompt(settings.prompts_dir, prompt_version),
+            judge_mod.load_judge_prompt(settings.prompts_dir, prompt_version),
+            repair_mod.load_repair_prompt(settings.prompts_dir, prompt_version),
+            judge_mod.load_judge_confirm_prompt(settings.prompts_dir, prompt_version),
+            work.source_language,
+            work.target_language,
+        )
     )
     # Identifiants effectifs (modèle + raisonnement) : entrent dans `context_hash`
     # et les clés d'idempotence — changer `thinking`/`reasoning_effort` re-traduit
@@ -1534,7 +1567,8 @@ async def run_translation(
                     analyst_model=analyst_model, analyst_model_plain=analyst_model_plain,
                     translator_cfg=translator_cfg, judge_model=judge_model,
                     scene_prompt=scene_prompt, translate_prompt=translate_prompt,
-                    judge_prompt=judge_prompt, repair_prompt=repair_prompt,
+                    judge_prompt=judge_prompt, judge_confirm_prompt=judge_confirm_prompt,
+                    repair_prompt=repair_prompt,
                     second_chance_cfg=second_chance_cfg,
                     sc_queue=sc_queue,
                     session_factory=session_factory,
@@ -1584,7 +1618,8 @@ async def run_translation(
                     analyst_model=analyst_model, analyst_model_plain=analyst_model_plain,
                     translator_cfg=translator_cfg, judge_model=judge_model,
                     scene_prompt=scene_prompt, translate_prompt=translate_prompt,
-                    judge_prompt=judge_prompt, repair_prompt=repair_prompt,
+                    judge_prompt=judge_prompt, judge_confirm_prompt=judge_confirm_prompt,
+                    repair_prompt=repair_prompt,
                     second_chance_cfg=second_chance_cfg,
                     sc_queue=sc_queue,
                     session_factory=session_factory,
@@ -1631,6 +1666,7 @@ async def run_translation(
         settings=settings,
         judge_model=judge_model,
         judge_prompt=judge_prompt,
+        judge_confirm_prompt=judge_confirm_prompt,
         repair_prompt=repair_prompt,
         prompt_version=prompt_version,
         checkpoint=checkpoint,
@@ -1668,11 +1704,12 @@ async def retranslate_segments(
 
     alias_index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
     prompt_version = settings.prompts_version
-    _, _, judge_prompt, repair_prompt = _format_prompts(
+    _, _, judge_prompt, repair_prompt, judge_confirm_prompt = _format_prompts(
         scene_mod.load_scene_prompt(settings.prompts_dir, prompt_version),
         translator_mod.load_translate_prompt(settings.prompts_dir, prompt_version),
         judge_mod.load_judge_prompt(settings.prompts_dir, prompt_version),
         repair_mod.load_repair_prompt(settings.prompts_dir, prompt_version),
+        judge_mod.load_judge_confirm_prompt(settings.prompts_dir, prompt_version),
         work.source_language,
         work.target_language,
     )
@@ -1793,6 +1830,7 @@ async def retranslate_segments(
             checks = deterministic.run_deterministic_checks(
                 window, window_texts, bible, alias_index,
                 source_language=work.source_language, target_language=work.target_language,
+                generic=_generic_thresholds(settings),
             )
             judge_passes = (
                 settings.judge_passes_reinforced
@@ -1801,7 +1839,8 @@ async def retranslate_segments(
             )
             judge_outcome = await judge_mod.judge_window(
                 gateway, session, context, window_texts,
-                judge_prompt=judge_prompt, prompt_version=prompt_version, judge_model=judge_model,
+                judge_prompt=judge_prompt, confirm_prompt=judge_confirm_prompt,
+                prompt_version=prompt_version, judge_model=judge_model,
                 passes=judge_passes, target_language=work.target_language,
                 bible_version=bible.version,
                 session_factory=session_factory,
@@ -1920,13 +1959,16 @@ async def translate_chapter(
 
     alias_index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
     prompt_version = settings.prompts_version
-    scene_prompt, translate_prompt, judge_prompt, repair_prompt = _format_prompts(
-        scene_mod.load_scene_prompt(settings.prompts_dir, prompt_version),
-        translator_mod.load_translate_prompt(settings.prompts_dir, prompt_version),
-        judge_mod.load_judge_prompt(settings.prompts_dir, prompt_version),
-        repair_mod.load_repair_prompt(settings.prompts_dir, prompt_version),
-        work.source_language,
-        work.target_language,
+    scene_prompt, translate_prompt, judge_prompt, repair_prompt, judge_confirm_prompt = (
+        _format_prompts(
+            scene_mod.load_scene_prompt(settings.prompts_dir, prompt_version),
+            translator_mod.load_translate_prompt(settings.prompts_dir, prompt_version),
+            judge_mod.load_judge_prompt(settings.prompts_dir, prompt_version),
+            repair_mod.load_repair_prompt(settings.prompts_dir, prompt_version),
+            judge_mod.load_judge_confirm_prompt(settings.prompts_dir, prompt_version),
+            work.source_language,
+            work.target_language,
+        )
     )
     judge_model = models.get("judge").spec
     sc_queue: list[_SecondChanceCandidate] = []
@@ -1938,7 +1980,8 @@ async def translate_chapter(
         translator_cfg=models.get("translator"),
         judge_model=judge_model,
         scene_prompt=scene_prompt, translate_prompt=translate_prompt,
-        judge_prompt=judge_prompt, repair_prompt=repair_prompt,
+        judge_prompt=judge_prompt, judge_confirm_prompt=judge_confirm_prompt,
+        repair_prompt=repair_prompt,
         second_chance_cfg=_second_chance_cfg(models, settings),
         sc_queue=sc_queue,
         session_factory=session_factory,
@@ -1960,6 +2003,7 @@ async def translate_chapter(
         settings=settings,
         judge_model=judge_model,
         judge_prompt=judge_prompt,
+        judge_confirm_prompt=judge_confirm_prompt,
         repair_prompt=repair_prompt,
         prompt_version=prompt_version,
     )

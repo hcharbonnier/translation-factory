@@ -860,6 +860,46 @@
       "context": "Aide du réglage de passes du juge renforcées.",
       "help": "models.settings"
     },
+    "settings.generic_copy_of_source_ratio.label": {
+      "text": "Seuil de similarité copie de source",
+      "context": "Libellé de réglage : similarité au-delà de laquelle une traduction compte comme copie non traduite.",
+      "help": "models.settings"
+    },
+    "settings.generic_copy_of_source_ratio.help": {
+      "text": "Fixé avant mesure (calibration B-8). Une traduction au moins aussi similaire que ce seuil à sa source signale le segment.",
+      "context": "Aide du réglage de seuil de copie de source.",
+      "help": "models.settings"
+    },
+    "settings.generic_ngram_min_repeats.label": {
+      "text": "Détection de boucle : répétitions minimales",
+      "context": "Libellé de réglage : répétitions consécutives qui marquent une boucle dégénérée.",
+      "help": "models.settings"
+    },
+    "settings.generic_ngram_min_repeats.help": {
+      "text": "Fixé avant mesure (calibration B-8). Une expression répétée autant de fois de suite signale le segment (avertissement seul).",
+      "context": "Aide du réglage de seuil de répétition en boucle.",
+      "help": "models.settings"
+    },
+    "settings.generic_lingua_enabled.label": {
+      "text": "Identification de langue (lingua)",
+      "context": "Libellé de réglage : contrôle optionnel de langue cible via lingua.",
+      "help": "models.settings"
+    },
+    "settings.generic_lingua_enabled.help": {
+      "text": "Désactivé par défaut. Exige la dépendance optionnelle lingua ; sans elle, le contrôle reste inerte et explicite.",
+      "context": "Aide du réglage d'identification de langue optionnelle.",
+      "help": "models.settings"
+    },
+    "settings.generic_lingua_min_confidence.label": {
+      "text": "Identification de langue : confiance minimale",
+      "context": "Libellé de réglage : confiance en deçà de laquelle une langue détectée compte comme indéterminée.",
+      "help": "models.settings"
+    },
+    "settings.generic_lingua_min_confidence.help": {
+      "text": "Fixé avant mesure (calibration B-8). Sous ce seuil, le segment est indéterminé et jamais signalé.",
+      "context": "Aide du réglage de seuil de confiance de l'identification de langue.",
+      "help": "models.settings"
+    },
     "settings.artifacts_dir.label": {
       "text": "Dossier des artefacts",
       "context": "Libellé de réglage : où les prompts et payloads LLM sont archivés.",

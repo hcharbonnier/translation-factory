@@ -860,6 +860,46 @@
       "context": "Setting help text for reinforced judge passes.",
       "help": "models.settings"
     },
+    "settings.generic_copy_of_source_ratio.label": {
+      "text": "Copy-of-source similarity threshold",
+      "context": "Setting label: similarity above which a translation counts as an untranslated copy.",
+      "help": "models.settings"
+    },
+    "settings.generic_copy_of_source_ratio.help": {
+      "text": "Fixed before measurement (B-8 calibration). A translation at or above this similarity to its source flags the segment.",
+      "context": "Setting help text for the copy-of-source threshold.",
+      "help": "models.settings"
+    },
+    "settings.generic_ngram_min_repeats.label": {
+      "text": "Loop detection: minimum repeats",
+      "context": "Setting label: consecutive repeats that mark a degenerate loop.",
+      "help": "models.settings"
+    },
+    "settings.generic_ngram_min_repeats.help": {
+      "text": "Fixed before measurement (B-8 calibration). A phrase repeated this many times in a row flags the segment (warning only).",
+      "context": "Setting help text for the loop repeat threshold.",
+      "help": "models.settings"
+    },
+    "settings.generic_lingua_enabled.label": {
+      "text": "Language identification (lingua)",
+      "context": "Setting label: optional lingua-based target language check.",
+      "help": "models.settings"
+    },
+    "settings.generic_lingua_enabled.help": {
+      "text": "Off by default. Requires the optional lingua dependency; the check stays inert and explicit without it.",
+      "context": "Setting help text for the optional language identification.",
+      "help": "models.settings"
+    },
+    "settings.generic_lingua_min_confidence.label": {
+      "text": "Language identification: minimum confidence",
+      "context": "Setting label: confidence below which a detected language counts as undetermined.",
+      "help": "models.settings"
+    },
+    "settings.generic_lingua_min_confidence.help": {
+      "text": "Fixed before measurement (B-8 calibration). Below this confidence the segment is undetermined and never flagged.",
+      "context": "Setting help text for the language identification confidence threshold.",
+      "help": "models.settings"
+    },
     "settings.artifacts_dir.label": {
       "text": "Artifacts folder",
       "context": "Setting label: where prompts and LLM payloads are archived.",

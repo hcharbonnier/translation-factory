@@ -7,7 +7,7 @@ cette page ne porte que l'**état**.
 
 Convention : `- [x]` fait · `- [ ]` à faire · `- [!]` alerte. Preuve = code + test
 présents (vérifiés le 27/10). Compteur de non-régression faisant foi :
-**1259 tests verts** (1 skip) · `mypy --strict` · `ruff` — 27/10
+**1289 tests verts** (1 skip) · `mypy --strict` · `ruff` — 27/10
 (le handover N7 annonçait 1217 : l'état réel du commit `98c6b0e` était
 1219, vérifié au rejeu ; build webui + `i18n:check` : verts rejoués le
 27/10 avec N6 — 905 chaînes, parité en/fr ; N6 committé en `2892d62`
@@ -15,11 +15,18 @@ après le handover « non committé » — toujours re-vérifier l'état git et
 le compteur au rejeu ; 1231 re-vérifié le 27/10 à la tranche N8/N9,
 docs seules ; 1239 = 1231 + 8 tests des tranches lot B-2/B-6 + revue ;
 1259 = 1239 + 20 tests des tranches arbitrage §6.1 + B-1 + B-3, exécutée
-complète le 27/10 en 8 min 37).
+complète le 27/10 en 8 min 37 ; 1271 = 1259 + 12 tests de la tranche B-4
+(8 `test_judge` + 1 `test_judge_guard` + 3 `test_judge_prompt_v5`),
+exécutée complète le 27/10 en 8 min 30 — tranche §6.1+B-1+B-3 trouvée
+**committée** en `e2cb722` au rejeu malgré le handover « non committé »,
+piège méthodologique confirmé ; 1285 = 1271 + 14 tests de la tranche B-5,
+exécutée complète le 27/10 en 8 min 41 ; 1289 = 1285 + 4 tests de la revue
+locale B-4/B-5 (escalade de sévérité minoritaire arbitrée, délimiteurs vs
+source, rhétorique/anaphores), exécutée complète le 27/10 en 8 min 24).
 
 ## 0. Transversal (permanent)
 
-- [x] Non-régression : 1259 tests verts (1 skip), mypy strict, ruff — 27/10
+- [x] Non-régression : 1289 tests verts (1 skip), mypy strict, ruff — 27/10
 - [x] Logs du backend sur la console (stdout) des conteneurs : `configure_logging`
       (`factory/logging.py`, niveau `FACTORY_LOG_LEVEL`), `PYTHONUNBUFFERED=1`,
       uvicorn sans configuration propre (`log_config=None`) — 23/10
@@ -432,10 +439,52 @@ constats marqués ✔ revérifiés directement dans le code. Ordre : A → B →
       `tests/unit/test_routing.py` (+7),
       `tests/integration/test_translation_pipeline.py`,
       `tests/web/test_review.py` — **1259 tests verts** (1 skip)
-- [ ] **Lot B — reste** : **B-4** agrégation
-      sans perte
-      (`(segment_id, category)`) + passe de confirmation ; **B-5** contrôles
-      génériques (`qa/generic.py`, `rapidfuzz` épinglé) ; **B-6 reste** :
+- [x] **Lot B — B-4 : agrégation sans perte + confirmation** (Q5, A4) :
+      clé de vote `(segment_id, category)` (**sans** sévérité), sévérité
+      retenue = max des passes signalantes, description = première passe
+      signante, un vote par clé et par passe ; plancher de conservation :
+      `critical` vu par ≥ 1 passe (≥ 2 en mode renforcé) conservé et marqué
+      `needs_confirmation` (`minor`/`cosmetic` à minorité tombent, `major` à
+      minorité tombe — plancher `critical` seul, D-Q3 vise la clé sans
+      sévérité) ; sévérité `critical`/`major` portée par une minorité de
+      passes marquée elle aussi (revue locale : §9 « confirmation limitée aux
+      critical/major à minorité de passes »), avec repli sur
+      `fallback_severity` (sévérité majoritaire cumulée) si l'escalade est
+      infirmée — jamais de perte d'un défaut majoritaire ; passe de
+      **confirmation** dédiée
+      (`prompts/v5/judge_confirm.md`, rôle `judge`,
+      `ConfirmationResult` confirmé/infirmé avec citation, doute → confirme)
+      qui tranche **avant réparation** dans `judge_window` (tous flux) —
+      infirmé replié sur la sévérité majoritaire ou écarté (plancher seul),
+      confirmé conservé avec sa marque (notes : compte) ;
+      idempotence `(segment_id, category, version, modèle)` +
+      `prompt_fingerprint` du prompt **effectif** (§6.1, jamais le texte) ;
+      amorces réordonnées (3 premières : exactitude+complétude,
+      terminologie+noms, résidus+fluidité — A5) et ramenées à 10
+      (`JUDGE_PASSES_MAX=10`) ; `sanitize_judge_result`/`merge_judge_results`
+      harmonisés (clé sans sévérité, doublon = max, sans perte) ;
+      `QaIssue.needs_confirmation` hors schéma du juge — 27/10 · preuve :
+      `tests/unit/test_judge.py` (+8), `test_judge_guard.py` (+1),
+      `test_judge_prompt_v5.py` (+3)
+- [x] **Lot B — B-5 : contrôles génériques sans LLM** (Q6, A5, A13) :
+      `qa/generic.py` (pur, seuils passés par `GenericThresholds` depuis
+      `Settings`) — 7 contrôles gradués : `copy_of_source` (rapidfuzz
+      épinglé 3.14.6, hors formes `keep` et `author_note`), `target_script`
+      (`LanguageProfile.script`, nouveau champ), `target_language_id`
+      (`lingua`       épinglé 2.2.0 en extra, drapeau + seuil de confiance, détecteur
+      construit une fois, inertie explicite), `encoding` en `blocking` ;
+      `meta_text` (auteur/
+      éditeur + « Voici la traduction », fences, raisonnement, JSON),
+      `balanced_delimiters` (comparé à la source : seules les ruptures
+      introduites par la traduction, revue locale), `ngram_repetition`
+      (seuil échelonné par taille de motif + garde source : rhétorique et
+      anaphores épargnées) en `warning` ; intégrés en
+      fin de `run_deterministic_checks` (17 contrôles), seuils
+      `generic_*` dans `Settings`/`SETTING_SCHEMAS` (fixés avant mesure),
+      libellés en/fr (913 chaînes) — 27/10 · preuve :
+      `tests/unit/test_generic.py` (+14),
+      `tests/unit/test_deterministic.py`, `tests/unit/test_config_store.py`
+- [ ] **Lot B — reste** : **B-6 reste** :
       collecte exhaustive par contrôle, re-juge renforcé sur confiance basse ;
       **B-7** contexte étendu du juge (blocs arc + continuité) ; **B-8** jeu
       annoté + calibration ; **B-9 reste** : `check_ratio` par famille de

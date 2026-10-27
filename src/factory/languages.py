@@ -444,6 +444,10 @@ TYPOGRAPHY_REGISTRY: dict[str, TypographyProfile] = {
 class LanguageProfile:
     code: str  # BCP-47, ex. "zh-s", "fr", "en"
     name: str  # libellé pour les prompts
+    # Famille d'écriture (B-5) : « latin », « han », « japanese » (kanji ou
+    # kana), « cyrillic », … ; `None` = script inconnu (profil « other »), le
+    # contrôle `target_script` est alors inerte. Vocabulaire : qa.generic.
+    script: str | None = None
     is_cjk: bool = False  # opencc / pleine largeur / ponctuation CJK
     space_aware: bool = False  # True = langue espacée (préserver les espaces)
     chapter_rules: tuple[ChapterRule, ...] = ()
@@ -477,6 +481,7 @@ def _make_zh_profile(code: str, name: str) -> LanguageProfile:
     return LanguageProfile(
         code=code,
         name=name,
+        script="han",
         is_cjk=True,
         space_aware=False,
         chapter_rules=(ChapterRule(_ZH_CHAPTER_RE, chinese_to_int),),
@@ -506,6 +511,7 @@ REGISTRY: dict[str, LanguageProfile] = {
     "ja": LanguageProfile(
         code="ja",
         name="japonais",
+        script="japanese",
         is_cjk=True,
         space_aware=False,
         chapter_rules=(ChapterRule(_JA_CHAPTER_RE, chinese_to_int),),
@@ -525,6 +531,7 @@ REGISTRY: dict[str, LanguageProfile] = {
     "fr": LanguageProfile(
         code="fr",
         name="français",
+        script="latin",
         is_cjk=False,
         space_aware=True,
         chapter_rules=tuple(
@@ -545,6 +552,7 @@ REGISTRY: dict[str, LanguageProfile] = {
     "en": LanguageProfile(
         code="en",
         name="anglais",
+        script="latin",
         is_cjk=False,
         space_aware=True,
         chapter_rules=tuple(

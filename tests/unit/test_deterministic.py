@@ -170,10 +170,10 @@ def test_dialogue_punctuation_pass() -> None:
     assert det.check_dialogue_punctuation(w, {"s1": '"Bonjour," dit-il.'}).passed
 
 
-def test_run_all_returns_ten_checks() -> None:
+def test_run_all_returns_all_checks() -> None:
     w = _window(_seg("s1", "林黛玉说话。"))
     checks = det.run_deterministic_checks(w, {"s1": "Lin Daiyu parla."}, _bible(), _index())
-    assert len(checks) == 10
+    assert len(checks) == 17
     assert [c.name for c in checks] == [
         "alignment",
         "inline_tags",
@@ -185,13 +185,24 @@ def test_run_all_returns_ten_checks() -> None:
         "loops",
         "dialogue_punctuation",
         "tu_vous",
+        "copy_of_source",
+        "target_script",
+        "target_language_id",
+        "encoding",
+        "meta_text",
+        "balanced_delimiters",
+        "ngram_repetition",
     ]
     assert all(c.passed for c in checks)
 
 
 def test_run_all_severities() -> None:
     """B-6 : gradation des contrôles — `ratio`/`omission`/`loops`/`tu_vous`
-    non calibrés en `warning` (jamais réparés seuls), les autres `blocking`."""
+    non calibrés en `warning` (jamais réparés seuls), les autres `blocking`.
+
+    B-5 : `encoding`/`target_language_id`/`copy_of_source` (et `target_script`)
+    `blocking`, `meta_text`/`ngram_repetition`/`balanced_delimiters` `warning`.
+    """
     w = _window(_seg("s1", "林黛玉说话。"))
     checks = det.run_deterministic_checks(w, {"s1": "Lin Daiyu parla."}, _bible(), _index())
     severities = {c.name: c.severity.value for c in checks}
@@ -206,6 +217,13 @@ def test_run_all_severities() -> None:
         "loops": "warning",
         "dialogue_punctuation": "blocking",
         "tu_vous": "warning",
+        "copy_of_source": "blocking",
+        "target_script": "blocking",
+        "target_language_id": "blocking",
+        "encoding": "blocking",
+        "meta_text": "warning",
+        "balanced_delimiters": "warning",
+        "ngram_repetition": "warning",
     }
 
 

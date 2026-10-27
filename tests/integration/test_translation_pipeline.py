@@ -757,9 +757,10 @@ async def test_partial_repair_targets_only_suspects(file_engine, tmp_path: Path)
         work = await persist.load_work(session, "w1")
         assert work is not None
         s = _settings()
-        _, _, _, repair_prompt = translation_pipeline._format_prompts(
+        _, _, _, repair_prompt, _ = translation_pipeline._format_prompts(
             "", "", "",
             repair_mod.load_repair_prompt(s.prompts_dir, s.prompts_version),
+            None,
             work.source_language,
             work.target_language,
         )
@@ -1333,12 +1334,13 @@ async def _sc_guard_run(
         assert bible is not None
         alias_index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
         prompt_version = settings.prompts_version
-        scene_prompt, translate_prompt, judge_prompt, repair_prompt = (
+        scene_prompt, translate_prompt, judge_prompt, repair_prompt, judge_confirm_prompt = (
             translation_pipeline._format_prompts(
                 scene_mod.load_scene_prompt(settings.prompts_dir, prompt_version),
                 translator_mod.load_translate_prompt(settings.prompts_dir, prompt_version),
                 judge_mod.load_judge_prompt(settings.prompts_dir, prompt_version),
                 repair_mod.load_repair_prompt(settings.prompts_dir, prompt_version),
+                judge_mod.load_judge_confirm_prompt(settings.prompts_dir, prompt_version),
                 work.source_language,
                 work.target_language,
             )
@@ -1357,7 +1359,8 @@ async def _sc_guard_run(
             translator_cfg=models.get("translator"),
             judge_model=models.get("judge").spec,
             scene_prompt=scene_prompt, translate_prompt=translate_prompt,
-            judge_prompt=judge_prompt, repair_prompt=repair_prompt,
+            judge_prompt=judge_prompt, judge_confirm_prompt=judge_confirm_prompt,
+            repair_prompt=repair_prompt,
             second_chance_cfg=translation_pipeline._second_chance_cfg(models, settings),
             sc_queue=queue,
             session_factory=session_factory,
@@ -1379,6 +1382,7 @@ async def _sc_guard_run(
         settings=settings,
         judge_model=models.get("judge").spec,
         judge_prompt=judge_prompt,
+        judge_confirm_prompt=judge_confirm_prompt,
         repair_prompt=repair_prompt,
         prompt_version=prompt_version,
     )
@@ -1732,12 +1736,13 @@ async def test_second_chance_recovers_candidate_after_lost_run(
         assert bible is not None
         alias_index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
         prompt_version = settings.prompts_version
-        scene_prompt, translate_prompt, judge_prompt, repair_prompt = (
+        scene_prompt, translate_prompt, judge_prompt, repair_prompt, judge_confirm_prompt = (
             translation_pipeline._format_prompts(
                 scene_mod.load_scene_prompt(settings.prompts_dir, prompt_version),
                 translator_mod.load_translate_prompt(settings.prompts_dir, prompt_version),
                 judge_mod.load_judge_prompt(settings.prompts_dir, prompt_version),
                 repair_mod.load_repair_prompt(settings.prompts_dir, prompt_version),
+                judge_mod.load_judge_confirm_prompt(settings.prompts_dir, prompt_version),
                 work.source_language,
                 work.target_language,
             )
@@ -1755,7 +1760,8 @@ async def test_second_chance_recovers_candidate_after_lost_run(
             translator_cfg=models.get("translator"),
             judge_model=models.get("judge").spec,
             scene_prompt=scene_prompt, translate_prompt=translate_prompt,
-            judge_prompt=judge_prompt, repair_prompt=repair_prompt,
+            judge_prompt=judge_prompt, judge_confirm_prompt=judge_confirm_prompt,
+            repair_prompt=repair_prompt,
             second_chance_cfg=translation_pipeline._second_chance_cfg(models, settings),
             sc_queue=[],  # la file meurt avec le run interrompu
             session_factory=session_factory,

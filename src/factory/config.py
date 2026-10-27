@@ -92,6 +92,17 @@ class Settings(BaseSettings):
     judge_passes: Annotated[int, Field(ge=1, le=JUDGE_PASSES_MAX)] = JUDGE_PASSES_DEFAULT
     judge_passes_reinforced: Annotated[int, Field(ge=1, le=JUDGE_PASSES_MAX)] = JUDGE_PASSES_REINFORCED
 
+    # Contrôles génériques sans LLM (B-5, `qa/generic.py`) : seuils **fixés
+    # avant mesure** (calibration B-8), exposés dans l'écran « Réglages ».
+    generic_copy_of_source_ratio: Annotated[float, Field(ge=50.0, le=100.0)] = 90.0
+    generic_ngram_min_repeats: Annotated[int, Field(ge=2, le=10)] = 3
+    # Identification de langue (`lingua`, extra optionnelle) : inerte tant que
+    # le drapeau est fermé — jamais un faux verdict sur une dépendance absente.
+    generic_lingua_enabled: bool = False
+    # Seuil de confiance de l'identification (0–1) : en dessous, le segment est
+    # indéterminé — jamais signalé.
+    generic_lingua_min_confidence: Annotated[float, Field(ge=0.0, le=1.0)] = 0.5
+
     # Webui (W1/W5) : cookies de session et durée de vie. `web_cookie_secure=True`
     # par défaut (HTTPS délégué au reverse proxy) ; les navigateurs acceptent
     # `Secure` sur `localhost` en dev.

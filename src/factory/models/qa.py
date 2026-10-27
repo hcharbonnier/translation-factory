@@ -5,6 +5,7 @@ from __future__ import annotations
 from enum import StrEnum
 
 from pydantic import BaseModel, Field
+from pydantic.json_schema import SkipJsonSchema
 
 
 class QaCategory(StrEnum):
@@ -44,6 +45,33 @@ class QaIssue(BaseModel):
     description: str
     # Extrait fautif cité par le juge (lot B-1) — `None` si non fourni.
     quote: str | None = None
+    # B-4 : plancher de conservation `critical` — un défaut signalé par une
+    # minorité de passes est conservé et marqué pour la passe de confirmation
+    # dédiée (jamais perdu, jamais réparé sans arbitrage). La confirmation
+    # tranche avant réparation : confirmé → conservé, la marque reste ;
+    # infirmé → repli sur `fallback_severity` ou écarté (voir ci-dessous).
+    # Champ interne hors schéma du juge : le modèle ne le remplit pas.
+    needs_confirmation: SkipJsonSchema[bool] = False
+    # Repli de niveau (revue locale) : sévérité la plus haute soutenue par une
+    # **majorité** de passes, quand la sévérité retenue (max) ne l'est pas.
+    # Si la confirmation infirme l'escalade, le défaut **reste** à ce niveau —
+    # jamais de perte d'un défaut que la majorité a vu (« agrégation sans
+    # perte »). `None` = aucune majorité de niveau (survie par le plancher
+    # seul : l'infirmation écarte alors le défaut).
+    fallback_severity: SkipJsonSchema[QaSeverity | None] = None
+
+
+class ConfirmationResult(BaseModel):
+    """Sortie structurée de la passe de confirmation (B-4).
+
+    Verdict binaire sur un défaut précis signalé par une passe de juge :
+    `confirmed` si le défaut est vérifiable dans les textes, sinon `false`.
+    `quote` cite l'extrait qui prouve le verdict ; `rationale` explique.
+    """
+
+    confirmed: bool
+    quote: str | None = None
+    rationale: str | None = None
 
 
 class JudgeResult(BaseModel):

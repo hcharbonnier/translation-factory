@@ -15,9 +15,12 @@ def test_politeness_block_empty_outside_fr() -> None:
 
 
 def test_format_prompts_replaces_placeholders() -> None:
-    prompts = tuple(f"__SOURCE_LANGUAGE__|__TARGET_LANGUAGE__|__POLITENESS_RULES__{s}" for s in "abcd")
-    scene, translate, judge, repair = _format_prompts(*prompts, "zh-s", "fr")
-    for p in (scene, translate, judge, repair):
+    prompts = tuple(
+        f"__SOURCE_LANGUAGE__|__TARGET_LANGUAGE__|__POLITENESS_RULES__{s}" for s in "abcde"
+    )
+    scene, translate, judge, repair, confirm = _format_prompts(*prompts, "zh-s", "fr")
+    for p in (scene, translate, judge, repair, confirm):
+        assert p is not None
         assert "__SOURCE_LANGUAGE__" not in p
         assert "__TARGET_LANGUAGE__" not in p
         assert "__POLITENESS_RULES__" not in p
@@ -25,9 +28,10 @@ def test_format_prompts_replaces_placeholders() -> None:
 
 
 def test_format_prompts_strips_politeness_for_en() -> None:
-    prompts = ("", "__POLITENESS_RULES__", "", "")
-    _, translate, _, _ = _format_prompts(*prompts, "zh-s", "en")
+    prompts = ("", "__POLITENESS_RULES__", "", "", None)
+    _, translate, _, _, confirm = _format_prompts(*prompts, "zh-s", "en")
     assert translate == ""
+    assert confirm is None, "un prompt de confirmation absent traverse tel quel (jamais de template vide)"
 
 def test_versioned_prompts_declare_output_language() -> None:
     """Chaque template de prompt déclare la langue de sortie (F.3, toute paire)."""
