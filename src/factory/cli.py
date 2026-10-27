@@ -415,7 +415,8 @@ def prepass(
         lines.append(
             f"bible v{result['bible_version']} gelée : {result['entity_count']} entités, "
             f"{result['decision_count']} décisions, "
-            f"{result['collision_count']} collisions résiduelles"
+            f"{result['collision_count']} collisions résiduelles, "
+            f"{result.get('composite_issue_count', 0)} incohérence(s) d'entité composée"
         )
         return "\n".join(lines)
 

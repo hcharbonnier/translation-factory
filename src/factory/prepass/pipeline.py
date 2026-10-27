@@ -36,6 +36,9 @@ class PrepassResult:
     entity_count: int
     decision_count: int
     collision_count: int
+    #: Incohérences d'entités composées laissées en l'état après le conseil
+    #: (N4) : visibles dans le bilan, re-soumises au run suivant.
+    composite_issue_count: int
     run_id: str
     #: Résumés de synthèse bornés mécaniquement (sortie hors budget) : la
     #: dégradation est visible dans le bilan du job (invariant 9).
@@ -423,6 +426,7 @@ async def run_prepass(
         entity_count=entity_count,
         decision_count=decision_count,
         collision_count=len(outcome.remaining_collisions),
+        composite_issue_count=len(outcome.remaining_composite_issues),
         run_id=run_id,
         degraded_folds=degraded_folds,
         variant_pairs_dropped=variant_pairs_dropped,

@@ -1,10 +1,11 @@
 # Plan — Nommage des entités : décision explicite, contextuelle et auditée (toute paire de langues)
 
-**Date** : 26/10/2026 · **Statut** : **en cours** — `N1`, `N2`, `N3` et `N5` livrés
-le 27/10 (rôle `namer`, `prepass/naming.py`, bascule `prompts/v5` ; revue à
+**Date** : 26/10/2026 · **Statut** : **en cours** — `N1`, `N2`, `N3`, `N4` et `N5`
+livrés le 27/10 (rôle `namer`, `prepass/naming.py`, bascule `prompts/v5` ; revue à
 couverture complète, routage par risque `needs_council`, résolution des
-collisions ; colonne `term_decisions.confidence`, migration `0020`) ; `N4`, `N6`,
-`N7`, `N8`/`N9` restent à implémenter.
+collisions ; cohérence des entités composées, `prepass/composition.py` ;
+colonne `term_decisions.confidence`, migration `0020`) ; `N6`, `N7`, `N8`/`N9`
+restent à implémenter.
 **Problème** : sur une source à alphabet latin (ex. en→fr), 100 % des décisions de
 la bible v1 portent « Romanisation non nécessaire : la forme source est conservée
 telle quelle. » ; seule une minorité est révisée en v2 par le conseil. Le juge, la
@@ -244,6 +245,42 @@ langues** (D-N4), encodés en texte, pas en code :
 
 ### N4 — Cohérence des entités composées (D-N7, N6)
 
+> **Livré le 27/10** — `src/factory/prepass/composition.py` (pur, sans LLM) :
+> `find_composites(aliases, source_language)` réutilise `AliasIndex`
+> (Aho-Corasick, invariant 3) sur la table d'alias du périmètre relu
+> (formes canoniques + alias, même matière que `naming._occurrences`),
+> frontières de mots du profil **source** (`term_rules.word_boundaries`),
+> liens dédupliqués triés `(entity_long, entity_short, alias_long,
+> alias_short)` ; `check_composite_consistency(links, target_forms,
+> target_language)` compare en espace normalisé `qa.term_check` —
+> `MatchMode.INFLECTABLE` (normalize + flexions du profil cible) puis repli
+> `MatchMode.PREFERRED` (fold, diacritiques/séparateurs), frontières de
+> mots du profil cible (« Art » happé au milieu de « partage » refusé) ; un
+> côté sans forme cible n'est pas comparable, pas de signalement.
+> Injection **par ID** : section « Incohérences d'entités composées
+> détectées » dans le message relecteur (avant « Décisions à relire »,
+> uniquement quand le lot est concerné) ; motif **(v)** « incohérence
+> d'entité composée » dans `needs_council` sur l'**entité englobante**
+> même d'accord (verdict neutre synthétisé si la décision est omise) ;
+> `composite_with` au point du conseil (composante : ID, forme canonique,
+> forme cible, alias impliqués). Jamais de réécriture automatique : non
+> tranché ⇒ `remaining_composite_issues` → bilan
+> `PrepassResult.composite_issue_count` (jobs `prepass`, CLI). Écarts
+> assumés : routage de la **seule entité englobante** (la composante garde
+> ses verdicts propres, le désaccord historique la couvre) ; comparaison
+> limitée au périmètre relu — une composante `human`/`inherited` n'est pas
+> re-tranchée (D-N8), donc pas de forme à comparer. Idempotence
+> (invariant 6) : la table d'alias ne fait pas partie de l'empreinte des
+> décisions — `_composite_digest` (version `COMPOSITE_INPUT_VERSION`) entre
+> dans la clé du lot ; l'ajout du suffixe change les clés relecteur : une
+> œuvre pré-N4 rejoue sa relecture une fois (voie normale). Preuve :
+> `tests/unit/test_composition.py` (13 : contenance, frontières latines/CJK
+> via `term_rules`, variantes internes et égalités exclues, déterminisme,
+> normalize/fold/flexions, frontières cible, côté non décidé, rendu par ID),
+> `tests/unit/test_review.py` (injection par ID, routage motif unique,
+> correction cohérente, résiduel visible, composé cohérent ni injecté ni
+> routé, empreinte dans la clé).
+
 `src/factory/prepass/composition.py` (nouveau, **pur, sans LLM**) :
 
 1. `find_composites(bible_aliases) -> list[CompositeLink]` : pour chaque alias long
@@ -392,7 +429,8 @@ réservés au plan qualité (tableau §6.1 de ce plan).
   absente de la réponse → non décidée, `human`/`inherited` jamais re-tranchés,
   collision intra-lot détectée.
 - `needs_council` : table de vérité (désaccord, `keep` sur type commun, confiance <
-  seuil, collision) ; seuil lu depuis `Settings`.
+  seuil, collision, incohérence d'entité composée — motif (v)) ; seuil lu depuis
+  `Settings`.
 - `composition` : `find_composites` / `check_composite_consistency` (frontières de
   mots, scripts sans espaces via `term_rules`, déterminisme, ordre stable).
 - Prompts : `namer` formaté sans placeholder résiduel, pour plusieurs paires
@@ -429,8 +467,9 @@ réservés au plan qualité (tableau §6.1 de ce plan).
 
    Avancement réel : N1 (27/10) → N2 (27/10) → N3 (27/10) → N5 (27/10, colonne
    `confidence` livrée après coup, la confiance ayant transité par la
-   justification structurée entre N3 et la migration) ; reste N4 → N7 →
-   N6 → N8/N9 → protocole.
+   justification structurée entre N3 et la migration) → N4 (27/10,
+   `prepass/composition.py`, motif (v) du routage, incohérences résiduelles
+   au bilan) ; reste N7 → N6 → N8/N9 → protocole.
 
 **Acceptation** : sur une œuvre en→fr (et ja→fr, ru→fr en non-régression), la pré-passe
 ne persiste **aucune** décision « identité » de repli ; toute entité est soit décidée

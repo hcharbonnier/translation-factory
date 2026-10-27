@@ -5,10 +5,11 @@ complète, plan nommage N3 — plus de plafond implicite), par ordre de fréquen
 décroissante, par lots de `JUDGE_CHUNK`. Le routage par risque (`needs_council`,
 D-N6) saisit le rôle `council` au-delà du seul désaccord : conservation
 (`keep`) non confirmée sur un type commun, confiance déclarée sous le seuil,
-collision de forme cible — même si le relecteur est d'accord. Les collisions
-sont **résolues** (B5 résiduel) : le conseil les reçoit comme des points à
-trancher ; `remaining_collisions` ne garde que les identités que le conseil
-laisse volontairement identiques (justifiées).
+collision de forme cible, incohérence d'entité composée (N4/D-N7, détectée
+mécaniquement par `prepass/composition.py`) — même si le relecteur est
+d'accord. Les collisions sont **résolues** (B5 résiduel) : le conseil les
+reçoit comme des points à trancher ; `remaining_collisions` ne garde que les
+identités que le conseil laisse volontairement identiques (justifiées).
 
 La relecture est portée par un rôle **distinct du `judge`** : le juge est un
 petit modèle dédié à la traduction (volume élevé, QA des fenêtres), tandis que
@@ -37,6 +38,7 @@ from factory.llm.parallel import DEFAULT_PHASE_CONCURRENCY, fan_out, unit_limit,
 from factory.models.bible import EntityType
 from factory.models.ir import Work
 from factory.models.prepass import CouncilBatchDecision, CouncilVerdict, ReviewResult, ReviewVerdict
+from factory.prepass import composition
 from factory.prepass.nomenclature import NomenclatureDecision
 from factory.prepass.reduce import entity_id
 
@@ -124,10 +126,13 @@ def _council_batch_system_prompt(source_language: str = "zh-s", target_language:
     return (
         f"Tu es un conseil de traduction. Plusieurs points de la bible demandent une décision "
         f"définitive : désaccords du relecteur, conservations (« keep ») non confirmées, "
-        f"confiances déclarées basses, collisions de forme cible (œuvre en {src}, cible {tgt}). "
+        f"confiances déclarées basses, collisions de forme cible, incohérences d'entités "
+        f"composées (œuvre en {src}, cible {tgt}). "
         f"Tranche **chaque** point de manière définitive et justifie ; dans une collision, "
         f"propose des formes cibles distinctes par entité, sauf identité délibérée — et alors "
-        f"justifiée. Langue de sortie : les justifications sont rédigées en {tgt}. Réponds "
+        f"justifiée ; dans une incohérence d'entités composées, propose une forme cible qui "
+        f"rétablit la cohérence : la composante doit se retrouver dans le composé. "
+        f"Langue de sortie : les justifications sont rédigées en {tgt}. Réponds "
         "UNIQUEMENT en JSON conforme au schéma : une décision par point, avec le même "
         "`entity_id` que celui du point."
     )
@@ -153,6 +158,7 @@ def _council_reasons(
     *,
     in_collision: bool,
     threshold: float,
+    in_composite: bool = False,
 ) -> list[str]:
     """Motifs de routage vers le conseil (D-N6), chacun évalué indépendamment.
 
@@ -161,7 +167,10 @@ def _council_reasons(
     confirmée explicitement (`confirm_keep`) ;
     (iii) confiance déclarée sous le seuil — une décision mécanique (confiance
     `None`) ne route jamais sur ce motif ;
-    (iv) collision de forme cible.
+    (iv) collision de forme cible ;
+    (v) incohérence d'entité composée (N4/D-N7 : signal mécanique de
+    `prepass/composition.py`, sur l'**entité englobante** — sa forme cible
+    doit contenir celle de la composante).
     """
     reasons: list[str] = []
     if (not verdict.agree) and verdict.proposed_target_form:
@@ -178,6 +187,8 @@ def _council_reasons(
         )
     if in_collision:
         reasons.append("collision de forme cible")
+    if in_composite:
+        reasons.append("incohérence d'entité composée")
     return reasons
 
 
@@ -187,6 +198,7 @@ def needs_council(
     *,
     in_collision: bool = False,
     threshold: float | None = None,
+    in_composite: bool = False,
 ) -> bool:
     """Table de vérité du routage par risque (pure, D-N6/N3).
 
@@ -199,6 +211,7 @@ def needs_council(
         decision,
         in_collision=in_collision,
         threshold=_resolved_threshold(threshold),
+        in_composite=in_composite,
     )
     return bool(reasons)
 
@@ -230,6 +243,10 @@ class Arbitration:
     motifs: list[str]
     #: Formes canoniques des autres entités partageant la forme cible.
     collision_with: list[str] = field(default_factory=list)
+    #: Incohérences d'entités composées dont l'entité est **l'englobante**
+    #: (N4/D-N7) : composante (ID, forme canonique, forme cible) et alias
+    #: impliqués — le conseil tranche sur la matière, pas sur un identifiant.
+    composite_with: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -237,6 +254,10 @@ class ReviewOutcome:
     verdicts: list[ReviewVerdict] = field(default_factory=list)
     corrections: list[Correction] = field(default_factory=list)
     remaining_collisions: list[Collision] = field(default_factory=list)
+    #: Incohérences d'entités composées laissées en l'état (N4) : signal
+    #: mécanique, jamais de correction automatique — le run suivant les
+    #: représente au conseil tant qu'elles subsistent.
+    remaining_composite_issues: list[composition.CompositeIssue] = field(default_factory=list)
 
 
 def detect_collisions(work_id: str, decisions: list[NomenclatureDecision]) -> list[Collision]:
@@ -296,6 +317,66 @@ def _collision_with_forms(
             )
             with_forms[eid] = others
     return with_forms
+
+
+def _bible_aliases(by_eid: dict[str, NomenclatureDecision]) -> list[tuple[str, str]]:
+    """Table d'alias du périmètre relu : formes canoniques et alias par entité.
+
+    Même matière que l'index du nommage (`naming._occurrences`, invariant 3 :
+    matching exact sur la table d'alias) — les entités composées y sont
+    détectées par contenance, jamais par vectoriel.
+    """
+    return [
+        (form, eid)
+        for eid, decision in by_eid.items()
+        for form in (decision.entity.canonical_form, *decision.entity.aliases)
+    ]
+
+
+def _composite_with_forms(
+    issues: list[composition.CompositeIssue], by_eid: dict[str, NomenclatureDecision]
+) -> dict[str, list[dict[str, Any]]]:
+    """Par entité englobante en incohérence, ses composantes avec leurs formes.
+
+    Le conseil tranche sur la matière : ID de la composante, forme canonique,
+    forme cible et alias impliqués — jamais un identifiant seul (D-N3).
+    """
+    by_long: dict[str, list[dict[str, Any]]] = {}
+    for issue in issues:
+        source = by_eid.get(issue.entity_short)
+        by_long.setdefault(issue.entity_long, []).append(
+            {
+                "entity_id": issue.entity_short,
+                "canonical_form": source.entity.canonical_form if source else "",
+                "forme_cible": issue.target_short,
+                "alias_long": issue.alias_long,
+                "alias_court": issue.alias_short,
+            }
+        )
+    return {
+        eid: sorted(items, key=lambda item: str(item["entity_id"]))
+        for eid, items in by_long.items()
+    }
+
+
+def _composite_digest(issues: list[composition.CompositeIssue]) -> str:
+    """Empreinte des incohérences de composition injectées dans un lot.
+
+    Les incohérences dépendent de la **table d'alias**, absente de l'empreinte
+    des décisions : elles entrent dans la clé d'idempotence pour qu'un
+    changement d'alias rejoue la relecture (invariant 6). La version de format
+    couvre le rendu (`COMPOSITE_INPUT_VERSION`) ; un lot sans incohérence
+    reçoit l'empreinte constante du vide.
+    """
+    payload = json.dumps(
+        {
+            "v": composition.COMPOSITE_INPUT_VERSION,
+            "issues": composition.issues_payload(issues),
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
 def _corrections_for(
@@ -388,9 +469,12 @@ async def review_decisions(
 
     Routage par risque : le conseil arbitre les désaccords **et** les décisions
     à risque (conservation non confirmée, confiance sous `confidence_threshold`
-    — défaut `Settings.naming_confidence_threshold` —, collision), même si le
-    relecteur est d'accord. Les collisions sont résolues : `remaining_collisions`
-    ne garde que les identités que le conseil laisse volontairement.
+    — défaut `Settings.naming_confidence_threshold` —, collision, incohérence
+    d'entité composée sur l'entité englobante), même si le relecteur est
+    d'accord. Les collisions sont résolues : `remaining_collisions` ne garde
+    que les identités que le conseil laisse volontairement ; les incohérences
+    d'entités composées laissées en l'état sont rendues dans
+    `remaining_composite_issues` (N4 : jamais de correction automatique).
 
     `reviewer_role` : rôle de la passerelle pour la relecture — `reviewer` dans
     la configuration cible (le modèle le plus capable, hors du petit `judge`
@@ -411,21 +495,37 @@ async def review_decisions(
         )
     collisions = detect_collisions(work.id, ordered)
 
+    # Cohérence des entités composées (N4/D-N7) : signal mécanique, calculé
+    # sur la table d'alias du périmètre relu — jamais de correction
+    # automatique, les incohérences sont injectées par ID au relecteur puis
+    # routées au conseil comme points à trancher.
+    by_eid = {entity_id(work.id, d.entity.canonical_form): d for d in ordered}
+    links = composition.find_composites(
+        _bible_aliases(by_eid), source_language=work.source_language
+    )
+    issues = composition.check_composite_consistency(
+        links,
+        {eid: d.target_form for eid, d in by_eid.items()},
+        target_language=work.target_language,
+    )
+
     result = await _review(
         gateway, session, work, ordered, collisions, prompt_version, reviewer_model,
-        role=reviewer_role, label=label,
+        role=reviewer_role, label=label, composite_issues=issues,
         progress=progress, session_factory=session_factory, concurrency=concurrency,
     )
 
-    by_eid = {entity_id(work.id, d.entity.canonical_form): d for d in ordered}
     collision_with = _collision_with_forms(collisions, by_eid)
     collision_eids = {eid for collision in collisions for eid in collision.entity_ids}
+    composite_eids = {issue.entity_long for issue in issues}
+    composite_with = _composite_with_forms(issues, by_eid)
     threshold = _resolved_threshold(confidence_threshold)
     routed: list[Arbitration] = []
     # Un relecteur qui omet une décision ne la soustrait pas au routage : les
-    # motifs déterministes (collision, confiance basse, keep non confirmé) ne
-    # dépendent pas du verdict — un verdict neutre (« d'accord », sans
-    # confirmation) est synthétisé pour chaque décision sans verdict.
+    # motifs déterministes (collision, confiance basse, keep non confirmé,
+    # incohérence composée) ne dépendent pas du verdict — un verdict neutre
+    # (« d'accord », sans confirmation) est synthétisé pour chaque décision
+    # sans verdict.
     seen = {v.entity_id for v in result.verdicts}
     verdicts = list(result.verdicts) + [
         ReviewVerdict(entity_id=eid, agree=True) for eid in by_eid if eid not in seen
@@ -444,6 +544,7 @@ async def review_decisions(
             decision,
             in_collision=verdict.entity_id in collision_eids,
             threshold=threshold,
+            in_composite=verdict.entity_id in composite_eids,
         ):
             routed.append(
                 Arbitration(
@@ -454,8 +555,10 @@ async def review_decisions(
                         decision,
                         in_collision=verdict.entity_id in collision_eids,
                         threshold=threshold,
+                        in_composite=verdict.entity_id in composite_eids,
                     ),
                     collision_with.get(verdict.entity_id, []),
+                    composite_with.get(verdict.entity_id, []),
                 )
             )
 
@@ -514,8 +617,19 @@ async def review_decisions(
     remaining = _justified_collisions(
         detect_collisions(work.id, effective), {c.entity_id: c for c in corrections}
     )
+    # Incohérences d'entités composées résiduelles après corrections : même
+    # matière (liens), formes cibles effectives. Celles que le conseil laisse
+    # en l'état restent visibles (N4) : un run suivant les lui représente.
+    remaining_issues = composition.check_composite_consistency(
+        links,
+        {entity_id(work.id, d.entity.canonical_form): d.target_form for d in effective},
+        target_language=work.target_language,
+    )
     return ReviewOutcome(
-        verdicts=result.verdicts, corrections=corrections, remaining_collisions=remaining
+        verdicts=result.verdicts,
+        corrections=corrections,
+        remaining_collisions=remaining,
+        remaining_composite_issues=remaining_issues,
     )
 
 
@@ -530,6 +644,7 @@ async def _review(
     *,
     role: str = "judge",
     label: str = "relecture des décisions",
+    composite_issues: list[composition.CompositeIssue] | None = None,
     progress: ReviewProgressFn | None = None,
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     concurrency: int = DEFAULT_PHASE_CONCURRENCY,
@@ -543,6 +658,10 @@ async def _review(
     les lots non aboutis (invariant 6). Les lots sont indépendants : ils
     tournent en parallèle, les verdicts sont agrégés dans l'ordre des lots
     (jamais à l'arrivée).
+
+    `composite_issues` (N4/D-N7) : incohérences d'entités composées à injecter
+    au relecteur — seules celles qui touchent une entité du lot (englobante ou
+    composante). Leur empreinte entre dans la clé du lot (invariant 6).
     """
     chunks = [decisions[i : i + JUDGE_CHUNK] for i in range(0, len(decisions), JUDGE_CHUNK)]
     await _review_report(progress, 0, len(chunks), label)
@@ -552,19 +671,33 @@ async def _review(
         nonlocal done
         lot, chunk = indexed
         payload = _decisions_payload(work.id, chunk)
-        user = (
+        chunk_eids = {entity_id(work.id, d.entity.canonical_form) for d in chunk}
+        chunk_issues = [
+            issue
+            for issue in (composite_issues or [])
+            if issue.entity_long in chunk_eids or issue.entity_short in chunk_eids
+        ]
+        sections = [
             "Collisions détectées : "
             + json.dumps(
                 [{"forme_cible": c.target_form, "entites": c.entity_ids} for c in collisions],
                 ensure_ascii=False,
             )
+        ]
+        if chunk_issues:
+            sections.append(
+                "Incohérences d'entités composées détectées : "
+                + json.dumps(composition.issues_payload(chunk_issues), ensure_ascii=False)
+            )
+        user = (
+            "\n".join(sections)
             + "\n"
             + f"Décisions à relire :\n{json.dumps(payload, ensure_ascii=False)}"
         )
         key = idempotency_key(
             "review-judge",
             work.id,
-            f"b{lot}.{_decisions_digest(work.id, chunk)}",
+            f"b{lot}.{_decisions_digest(work.id, chunk)}.{_composite_digest(chunk_issues)}",
             prompt_version,
             model,
         )
@@ -613,10 +746,11 @@ async def _council_batch(
     Chaque point est décrit par sa décision (forme canonique source, type, forme
     cible, stratégie, confiance), la position du relecteur, ses **motifs de
     routage** et, le cas échéant, les formes canoniques concurrentes de la
-    collision — le conseil tranche sur la matière, pas sur un identifiant
-    haché. Un point sans décision dans la réponse n'en reçoit pas : un
-    désaccord retombe sur la proposition du relecteur, un point à risque reste
-    en l'état (dégradation sûre, jamais d'entité perdue).
+    collision ou les **composantes** des incohérences d'entités composées
+    (N4) — le conseil tranche sur la matière, pas sur un identifiant haché.
+    Un point sans décision dans la réponse n'en reçoit pas : un désaccord
+    retombe sur la proposition du relecteur, un point à risque reste en l'état
+    (dégradation sûre, jamais d'entité perdue).
     """
     payload: list[dict[str, Any]] = []
     for item in items:
@@ -633,6 +767,7 @@ async def _council_batch(
                 "reason": item.verdict.reason,
                 "motifs": item.motifs,
                 "collision_with": item.collision_with,
+                "composite_with": item.composite_with,
             }
         )
     user = f"Points à trancher :\n{json.dumps(payload, ensure_ascii=False)}"

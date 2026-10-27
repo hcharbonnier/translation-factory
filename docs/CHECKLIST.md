@@ -7,13 +7,13 @@ cette page ne porte que l'**état**.
 
 Convention : `- [x]` fait · `- [ ]` à faire · `- [!]` alerte. Preuve = code + test
 présents (vérifiés le 27/10). Compteur de non-régression faisant foi :
-**1185 tests verts** (1 skip) · `mypy --strict` · `ruff` — 27/10
+**1202 tests verts** (1 skip) · `mypy --strict` · `ruff` — 27/10
 (build webui + `i18n:check` : derniers verts le 23/10, non rejoués depuis —
-N5 ne touche ni le front ni les locales).
+N5 puis N4 ne touchent ni le front ni les locales).
 
 ## 0. Transversal (permanent)
 
-- [x] Non-régression : 1185 tests verts (1 skip), mypy strict, ruff — 27/10
+- [x] Non-régression : 1202 tests verts (1 skip), mypy strict, ruff — 27/10
 - [x] Logs du backend sur la console (stdout) des conteneurs : `configure_logging`
       (`factory/logging.py`, niveau `FACTORY_LOG_LEVEL`), `PYTHONUNBUFFERED=1`,
       uvicorn sans configuration propre (`log_config=None`) — 23/10
@@ -105,7 +105,7 @@ N5 ne touche ni le front ni les locales).
       tranchées par le conseil, résiduelles = identités délibérées justifiées · preuve :
       `tests/unit/test_review.py`
 
-## 4bis. Nommage des entités — en cours, `N1`+`N2`+`N3`+`N5` livrés 27/10 (`docs/plan-nommage-entites.md`)
+## 4bis. Nommage des entités — en cours, `N1`+`N2`+`N3`+`N4`+`N5` livrés 27/10 (`docs/plan-nommage-entites.md`)
 
 Problème : sur source latine (ex. en→fr), 100 % des décisions v1 sont un repli
 « identité » persisté comme terminologie obligatoire ; revue limitée au top 200.
@@ -143,7 +143,34 @@ Problème : sur source latine (ex. en→fr), 100 % des décisions v1 sont un rep
       sans décision du conseil reste en l'état (jamais de forme vide) — 27/10 ·
       preuve : `tests/unit/test_review.py`, `tests/integration/test_prepass_pipeline.py`
       (`test_prepass_never_retranches_human_or_inherited`)
-- [ ] N4 cohérence des entités composées (`prepass/composition.py`, pur)
+- [x] **N4 — cohérence des entités composées** : `prepass/composition.py`
+      (pur, sans LLM) — `find_composites` réutilise `AliasIndex`
+      (Aho-Corasick, invariant 3) sur la table d'alias du périmètre relu,
+      frontières de mots du profil **source** via `term_rules` (CJK :
+      sous-chaîne, latin : « Han » hors de « Hannah »), liens dédupliqués
+      triés `(entity_long, entity_short, alias_long, alias_short)` ;
+      `check_composite_consistency` compare en espace normalisé
+      (`qa.term_check` : `INFLECTABLE` avec flexions puis repli `PREFERRED`
+      fold, frontières du profil cible : « Art » happé dans « partage »
+      refusé), un côté non décidé n'est pas comparable ; injection **par ID**
+      de la section « Incohérences d'entités composées » au relecteur
+      (avant « Décisions à relire », uniquement si le lot est concerné) —
+      son empreinte `_composite_digest` (version
+      `COMPOSITE_INPUT_VERSION`) entre dans la clé du lot (invariant 6 : la
+      table d'alias ne fait pas partie de l'empreinte des décisions) ;
+      motif (v) « incohérence d'entité composée » dans `needs_council` sur
+      l'**entité englobante**, même d'accord (verdict neutre synthétisé si
+      le relecteur omet la décision) ; le conseil reçoit `composite_with`
+      (composante : ID, canonique, forme cible, alias impliqués) ; jamais
+      de réécriture automatique : non tranché → `remaining_composite_issues`
+      (porté au bilan `PrepassResult.composite_issue_count`, jobs et CLI) ;
+      `qa/deterministic.py` non modifié (contrôle amont sur la bible) ·
+      écarts assumés : routage de la seule englobante (la composante garde
+      ses propres verdicts), comparaison au périmètre relu (cible
+      human/inherited non re-tranchée ⇒ aucune comparaison) — 27/10 ·
+      preuve : `tests/unit/test_composition.py`,
+      `tests/unit/test_review.py` (injection, routage, résolution, résiduel,
+      cohérent non routé, empreinte)
 - [ ] N7 commande `rename-entities` (aperçu d'impact, append-only, idempotente)
 - [ ] N6 webui : colonnes stratégie/confiance, filtre « non décidé », actions en masse
 - [x] **N5 colonne `term_decisions.confidence`** (migration `0020`, nullable,

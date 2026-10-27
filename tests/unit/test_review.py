@@ -451,6 +451,8 @@ def test_needs_council_truth_table() -> None:
     assert not needs_council(agree, _dec("甲", "Jia", confidence=0.4), threshold=0.2)
     # (iv) Collision résiduelle, même d'accord.
     assert needs_council(agree, _dec("甲", "Jia"), in_collision=True)
+    # (v) Incohérence d'entité composée (entité englobante), même d'accord.
+    assert needs_council(agree, _dec("甲", "Jia"), in_composite=True)
 
 
 def test_review_payload_carries_full_decision() -> None:
@@ -819,3 +821,228 @@ async def test_review_routed_item_without_council_decision_stays(session, tmp_pa
     )
     assert outcome.corrections == [], "jamais de correction vide (dégradation sûre)"
     assert outcome.remaining_collisions == []
+
+
+# --- N4 : cohérence des entités composées (signal mécanique) ------------------
+
+
+def _composite_decisions() -> list[NomenclatureDecision]:
+    """Corpus en→fr : la taverne **sur** le lac, formes cibles divergentes.
+
+    Stratégies et confiances saines : le seul motif de routage possible est
+    l'incohérence d'entité composée (v) — aucun autre motif ne doit interférer.
+    """
+    lake = ResolvedEntity(
+        canonical_form="Rusty Lake",
+        type=EntityType.PLACE,
+        first_chapter=1,
+        revealed_at_chapter=1,
+        frequency=9,
+        chapters=[1],
+    )
+    tavern = ResolvedEntity(
+        canonical_form="Rusty Lake Tavern",
+        type=EntityType.PLACE,
+        first_chapter=1,
+        revealed_at_chapter=1,
+        frequency=5,
+        chapters=[1],
+    )
+    return [
+        NomenclatureDecision(
+            entity=lake,
+            target_form="Lac Rouillé",
+            strategie="namer : translate",
+            justification="j",
+            confidence=0.9,
+        ),
+        NomenclatureDecision(
+            entity=tavern,
+            target_form="Taverne de Rusty Lake",
+            strategie="namer : translate",
+            justification="j",
+            confidence=0.9,
+        ),
+    ]
+
+
+def test_composite_digest_covers_issues() -> None:
+    """L'empreinte composite entre dans la clé du lot (invariant 6)."""
+    from factory.prepass import composition
+    from factory.prepass.review import _composite_digest
+
+    issue = composition.CompositeIssue(
+        entity_long="w1.tavern",
+        entity_short="w1.lake",
+        alias_long="Rusty Lake Tavern",
+        alias_short="Rusty Lake",
+        target_long="Taverne de Rusty Lake",
+        target_short="Lac Rouillé",
+    )
+    empty = _composite_digest([])
+    assert _composite_digest([issue]) != empty
+    assert _composite_digest([issue]) == _composite_digest([issue])
+    assert empty == _composite_digest([])
+
+
+async def test_review_composite_injected_and_routed(session, tmp_path) -> None:
+    """(v) Incohérence composée : injectée au relecteur par ID, routée au conseil
+    même d'accord, résolue par une correction cohérente."""
+    from factory.models.ir import Work
+    from factory.prepass import review as review_mod
+    from tests.helpers import build_stub_gateway, make_transport
+
+    lake_eid = entity_id("w1", "Rusty Lake")
+    tavern_eid = entity_id("w1", "Rusty Lake Tavern")
+    reviewer_users: list[str] = []
+    council_payloads: list[list[dict]] = []
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+            council_payloads.append(json.loads(body["messages"][1]["content"].split(":\n", 1)[1]))
+            return _council_stub(body, {tavern_eid: "Taverne du Lac Rouillé"})
+        user = body["messages"][1]["content"]
+        reviewer_users.append(user)
+        payload = json.loads(user.split("Décisions à relire :\n")[1])
+        return json.dumps(
+            {"verdicts": [{"entity_id": item["entity_id"], "agree": True} for item in payload]}
+        )
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    work = Work(id="w1", title="T", source_language="en", target_language="fr")
+    await _seed(session, work, [lake_eid, tavern_eid])
+    outcome = await review_mod.review_decisions(
+        gateway,
+        session,
+        work,
+        _composite_decisions(),
+        prompt_version="v1",
+        reviewer_model="m",
+        council_model="m",
+    )
+
+    # Injection au relecteur : section dédiée, IDs stables et formes cibles.
+    composite_section = json.loads(
+        reviewer_users[0]
+        .split("Incohérences d'entités composées détectées : ")[1]
+        .split("\n")[0]
+    )
+    assert composite_section == [
+        {
+            "entite_longue": tavern_eid,
+            "alias_long": "Rusty Lake Tavern",
+            "forme_cible_longue": "Taverne de Rusty Lake",
+            "entite_courte": lake_eid,
+            "alias_court": "Rusty Lake",
+            "forme_cible_courte": "Lac Rouillé",
+        }
+    ]
+    # Routage : seule l'englobante est saisie, motif unique, matière complète.
+    assert len(council_payloads) == 1
+    items = {item["entity_id"]: item for item in council_payloads[0]}
+    assert set(items) == {tavern_eid}, "seule l'entité englobante est routée"
+    assert items[tavern_eid]["motifs"] == ["incohérence d'entité composée"]
+    assert items[tavern_eid]["composite_with"] == [
+        {
+            "entity_id": lake_eid,
+            "canonical_form": "Rusty Lake",
+            "forme_cible": "Lac Rouillé",
+            "alias_long": "Rusty Lake Tavern",
+            "alias_court": "Rusty Lake",
+        }
+    ]
+    # La correction du conseil rétablit la cohérence : plus d'incohérence résiduelle.
+    assert [c.entity_id for c in outcome.corrections] == [tavern_eid]
+    assert outcome.corrections[0].target_form == "Taverne du Lac Rouillé"
+    assert outcome.remaining_composite_issues == []
+
+
+async def test_review_composite_left_unresolved_remains(session, tmp_path) -> None:
+    """Point composé non tranché : l'incohérence reste et reste visible.
+
+    Jamais de réécriture automatique (D-N7) : sans décision du conseil, la
+    forme divergente subsiste et `remaining_composite_issues` la porte —
+    un run suivant la représente au conseil.
+    """
+    from factory.models.ir import Work
+    from factory.prepass import review as review_mod
+    from tests.helpers import build_stub_gateway, make_transport
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+            return '{"decisions": []}'
+        user = body["messages"][1]["content"]
+        payload = json.loads(user.split("Décisions à relire :\n")[1])
+        return json.dumps(
+            {"verdicts": [{"entity_id": item["entity_id"], "agree": True} for item in payload]}
+        )
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    lake_eid = entity_id("w1", "Rusty Lake")
+    tavern_eid = entity_id("w1", "Rusty Lake Tavern")
+    work = Work(id="w1", title="T", source_language="en", target_language="fr")
+    await _seed(session, work, [lake_eid, tavern_eid])
+    outcome = await review_mod.review_decisions(
+        gateway,
+        session,
+        work,
+        _composite_decisions(),
+        prompt_version="v1",
+        reviewer_model="m",
+        council_model="m",
+    )
+    assert outcome.corrections == []
+    assert len(outcome.remaining_composite_issues) == 1
+    issue = outcome.remaining_composite_issues[0]
+    assert issue.entity_long == tavern_eid
+    assert issue.entity_short == lake_eid
+    assert issue.target_short == "Lac Rouillé"
+
+
+async def test_review_composite_consistent_not_routed(session, tmp_path) -> None:
+    """Formes cohérentes (« Lac Rouillé » ⊂ « Taverne du Lac Rouillé ») : ni
+    section injectée, ni appel au conseil."""
+    from factory.models.ir import Work
+    from factory.prepass import review as review_mod
+    from tests.helpers import build_stub_gateway, make_transport
+
+    council_calls = {"n": 0}
+    reviewer_users: list[str] = []
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+            council_calls["n"] += 1
+            return '{"decisions": []}'
+        user = body["messages"][1]["content"]
+        reviewer_users.append(user)
+        payload = json.loads(user.split("Décisions à relire :\n")[1])
+        return json.dumps(
+            {"verdicts": [{"entity_id": item["entity_id"], "agree": True} for item in payload]}
+        )
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    work = Work(id="w1", title="T", source_language="en", target_language="fr")
+    decisions = _composite_decisions()
+    decisions[1] = NomenclatureDecision(
+        entity=decisions[1].entity,
+        target_form="Taverne du Lac Rouillé",
+        strategie=decisions[1].strategie,
+        justification=decisions[1].justification,
+        confidence=decisions[1].confidence,
+    )
+    outcome = await review_mod.review_decisions(
+        gateway,
+        session,
+        work,
+        decisions,
+        prompt_version="v1",
+        reviewer_model="m",
+        council_model="m",
+    )
+    assert "Incohérences d'entités composées détectées" not in reviewer_users[0]
+    assert council_calls["n"] == 0, "composé cohérent : rien à arbitrer"
+    assert outcome.corrections == []
+    assert outcome.remaining_composite_issues == []
