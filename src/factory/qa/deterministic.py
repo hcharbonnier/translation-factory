@@ -20,7 +20,7 @@ from factory.context.alias_index import AliasIndex
 from factory.context.assembler import Window, _address_rules_a_date
 from factory.languages import get_profile
 from factory.models.bible import AddressRule, Bible
-from factory.models.qa import DeterministicCheck
+from factory.models.qa import CheckSeverity, DeterministicCheck
 from factory.models.translation import SceneAnalysis
 from factory.qa import term_check
 from factory.qa.omission import check_omission
@@ -53,12 +53,14 @@ def _check(
     passed: bool,
     details: str | None = None,
     segment_ids: list[str] | None = None,
+    severity: CheckSeverity = CheckSeverity.BLOCKING,
 ) -> DeterministicCheck:
     return DeterministicCheck(
         name=name,
         passed=passed,
         details=details if not passed else None,
         segment_ids=segment_ids or [],
+        severity=severity,
     )
 
 
@@ -132,9 +134,10 @@ def check_ratio(
         ratio = len(fr) / seg.char_count
         if ratio < lo or ratio > hi:
             return _check(
-                "ratio", False, f"{seg.id} : ratio {ratio:.2f} hors bornes [{lo}, {hi}]", [seg.id]
+                "ratio", False, f"{seg.id} : ratio {ratio:.2f} hors bornes [{lo}, {hi}]", [seg.id],
+                severity=CheckSeverity.WARNING,
             )
-    return _check("ratio", True)
+    return _check("ratio", True, severity=CheckSeverity.WARNING)
 
 
 def check_numbers(window: Window, translations: dict[str, str]) -> DeterministicCheck:
@@ -222,10 +225,11 @@ def check_loops(window: Window, translations: dict[str, str]) -> DeterministicCh
             continue
         if fr in seen and seen[fr] != seg.source_text:
             return _check(
-                "loops", False, f"{seg.id} : traduction identique à {seen[fr]}", [seg.id]
+                "loops", False, f"{seg.id} : traduction identique à {seen[fr]}", [seg.id],
+                severity=CheckSeverity.WARNING,
             )
         seen.setdefault(fr, seg.source_text)
-    return _check("loops", True)
+    return _check("loops", True, severity=CheckSeverity.WARNING)
 
 
 def check_dialogue_punctuation(
@@ -309,12 +313,12 @@ def check_tu_vous(
     """
     profile = get_profile(target_language)
     if profile.politeness is None:
-        return _check("tu_vous", True)
+        return _check("tu_vous", True, severity=CheckSeverity.WARNING)
     markers = profile.politeness.markers
     present = alias_index.entities_in(window.text)
     rules = _address_rules_a_date(bible, present, window.chapter_index)
     if not rules:
-        return _check("tu_vous", True)
+        return _check("tu_vous", True, severity=CheckSeverity.WARNING)
 
     entities = {entity.id: entity for entity in bible.entities}
     candidates: list[tuple[str, AddressRule]] = []
@@ -346,13 +350,13 @@ def check_tu_vous(
         )
         failures.append((segment_id, label, rule.form))
     if not failures:
-        return _check("tu_vous", True)
+        return _check("tu_vous", True, severity=CheckSeverity.WARNING)
     segment_ids = list(dict.fromkeys(segment_id for segment_id, _label, _form in failures))
     details = " ; ".join(
         f"{segment_id} : {label} : registre « {form} » attendu"
         for segment_id, label, form in failures
     )
-    return _check("tu_vous", False, details, segment_ids)
+    return _check("tu_vous", False, details, segment_ids, severity=CheckSeverity.WARNING)
 
 
 def run_deterministic_checks(

@@ -111,11 +111,15 @@ def test_second_chance_keys_have_own_namespace() -> None:
     """Même matériel de défauts : réparation et seconde chance sont deux appels distincts."""
     ctx = _context()
     issues = _issue()
-    repair = repair_mod.repair_key(ctx, ["s1"], issues, [], 2, "m/sc")
-    second = repair_mod.second_chance_key(ctx, ["s1"], issues, [], 2, "m/sc")
+    repair = repair_mod.repair_key(ctx, ["s1"], issues, [], 2, "m/sc", repair_prompt="PROMPT")
+    second = repair_mod.second_chance_key(ctx, ["s1"], issues, [], 2, "m/sc", repair_prompt="PROMPT")
     assert repair != second
-    row_repair = repair_mod.repair_row_key(ctx, ["s1"], issues, [], 2, "m/sc", "s1")
-    row_second = repair_mod.second_chance_row_key(ctx, ["s1"], issues, [], 2, "m/sc", "s1")
+    row_repair = repair_mod.repair_row_key(
+        ctx, ["s1"], issues, [], 2, "m/sc", "s1", repair_prompt="PROMPT"
+    )
+    row_second = repair_mod.second_chance_row_key(
+        ctx, ["s1"], issues, [], 2, "m/sc", "s1", repair_prompt="PROMPT"
+    )
     assert row_repair != row_second
 
 
@@ -123,19 +127,32 @@ def test_second_chance_key_reflects_attempt_and_model() -> None:
     """Le spec du rôle et l'index de tentative entrent dans la clé (invariant 6)."""
     ctx = _context()
     issues = _issue()
-    base = repair_mod.second_chance_key(ctx, ["s1"], issues, [], 1, "m/sc")
-    assert repair_mod.second_chance_key(ctx, ["s1"], issues, [], 2, "m/sc") != base
-    assert repair_mod.second_chance_key(ctx, ["s1"], issues, [], 1, "m/other") != base
+    base = repair_mod.second_chance_key(ctx, ["s1"], issues, [], 1, "m/sc", repair_prompt="PROMPT")
+    assert repair_mod.second_chance_key(
+        ctx, ["s1"], issues, [], 2, "m/sc", repair_prompt="PROMPT"
+    ) != base
+    assert repair_mod.second_chance_key(
+        ctx, ["s1"], issues, [], 1, "m/other", repair_prompt="PROMPT"
+    ) != base
+    assert repair_mod.second_chance_key(
+        ctx, ["s1"], issues, [], 1, "m/sc", repair_prompt="autre PROMPT"
+    ) != base, "l'empreinte de contenu du prompt change la clé (§6.1 : édition en place)"
 
 
 def test_second_chance_row_key_derives_from_call_key() -> None:
     """Clé de ligne = matériel de l'appel + ID de segment (invariant 1)."""
     ctx = _context()
     issues = _issue()
-    row_a = repair_mod.second_chance_row_key(ctx, ["s1"], issues, [], 1, "m/sc", "s1")
-    row_b = repair_mod.second_chance_row_key(ctx, ["s1"], issues, [], 1, "m/sc", "s2")
+    row_a = repair_mod.second_chance_row_key(
+        ctx, ["s1"], issues, [], 1, "m/sc", "s1", repair_prompt="PROMPT"
+    )
+    row_b = repair_mod.second_chance_row_key(
+        ctx, ["s1"], issues, [], 1, "m/sc", "s2", repair_prompt="PROMPT"
+    )
     assert row_a != row_b
-    assert row_a == repair_mod.second_chance_row_key(ctx, ["s1"], _issue(), [], 1, "m/sc", "s1")
+    assert row_a == repair_mod.second_chance_row_key(
+        ctx, ["s1"], _issue(), [], 1, "m/sc", "s1", repair_prompt="PROMPT"
+    )
 
 
 def test_attempt_key_for_dispatches_through_public_builders() -> None:
@@ -144,11 +161,15 @@ def test_attempt_key_for_dispatches_through_public_builders() -> None:
     celui exécuté en production."""
     ctx = _context()
     issues = _issue()
-    assert repair_mod.attempt_key_for("repair", ctx, ["s1"], issues, [], 2, "m/t") == (
-        repair_mod.repair_key(ctx, ["s1"], issues, [], 2, "m/t")
+    assert repair_mod.attempt_key_for(
+        "repair", ctx, ["s1"], issues, [], 2, "m/t", repair_prompt="PROMPT"
+    ) == (
+        repair_mod.repair_key(ctx, ["s1"], issues, [], 2, "m/t", repair_prompt="PROMPT")
     )
-    assert repair_mod.attempt_key_for("second_chance", ctx, ["s1"], issues, [], 2, "m/sc") == (
-        repair_mod.second_chance_key(ctx, ["s1"], issues, [], 2, "m/sc")
+    assert repair_mod.attempt_key_for(
+        "second_chance", ctx, ["s1"], issues, [], 2, "m/sc", repair_prompt="PROMPT"
+    ) == (
+        repair_mod.second_chance_key(ctx, ["s1"], issues, [], 2, "m/sc", repair_prompt="PROMPT")
     )
 
 
@@ -156,4 +177,4 @@ def test_attempt_key_for_unknown_namespace_raises() -> None:
     """Namespace inconnu : erreur explicite, jamais un repli silencieux."""
     ctx = _context()
     with pytest.raises(ValueError, match="namespace"):
-        repair_mod.attempt_key_for("autre", ctx, ["s1"], [], [], 1, "m/t")
+        repair_mod.attempt_key_for("autre", ctx, ["s1"], [], [], 1, "m/t", repair_prompt="PROMPT")

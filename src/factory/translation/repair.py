@@ -30,7 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.context.assembler import AssembledContext, Window
 from factory.languages import get_profile
-from factory.llm.client import LlmGateway, idempotency_key
+from factory.llm.client import LlmGateway, idempotency_key, prompt_fingerprint
 from factory.models.qa import DeterministicCheck, QaIssue
 from factory.models.translation import TranslationOutput
 from factory.translation.translator import expand_constraints
@@ -87,6 +87,8 @@ def _attempt_key(
     attempt: int,
     translator_model: str,
     segment_id: str | None = None,
+    *,
+    repair_prompt: str,
 ) -> str:
     """Clé d'idempotence d'une tentative guidée (réparation **ou** seconde chance).
 
@@ -94,6 +96,9 @@ def _attempt_key(
     le même matériel de défauts traité par le traducteur puis par le modèle de
     seconde chance produit deux clés distinctes (et deux lignes `translations`).
     Avec `segment_id`, la clé devient une clé de ligne (par segment).
+    L'empreinte de **contenu** du prompt de réparation (`repair_prompt`, fragment
+    de contraintes développé inclus) entre dans la clé : une édition en place de
+    `prompts/{version}/repair.md` re-joue la tentative (invariant 6, §6.1).
     """
     parts = [
         namespace,
@@ -101,6 +106,7 @@ def _attempt_key(
         _issues_digest(failed_ids, issues, failures),
         str(attempt),
         translator_model,
+        prompt_fingerprint(repair_prompt),
     ]
     if segment_id is not None:
         parts.append(segment_id)
@@ -114,6 +120,8 @@ def repair_key(
     failures: list[DeterministicCheck],
     attempt: int,
     translator_model: str,
+    *,
+    repair_prompt: str,
 ) -> str:
     """Clé d'idempotence d'une ronde de réparation (appel LLM, par fenêtre).
 
@@ -121,7 +129,10 @@ def repair_key(
     la ronde : la clé de ligne (`repair_row_key`) en dérive, plus l'ID du
     segment — jamais le QA post-réparation.
     """
-    return _attempt_key("repair", context, failed_ids, issues, failures, attempt, translator_model)
+    return _attempt_key(
+        "repair", context, failed_ids, issues, failures, attempt, translator_model,
+        repair_prompt=repair_prompt,
+    )
 
 
 def repair_row_key(
@@ -132,6 +143,8 @@ def repair_row_key(
     attempt: int,
     translator_model: str,
     segment_id: str,
+    *,
+    repair_prompt: str,
 ) -> str:
     """Clé d'idempotence d'une ligne de réparation (par segment, UNIQUE en base).
 
@@ -140,7 +153,8 @@ def repair_row_key(
     persiste donc le texte issu de l'appel mis en cache.
     """
     return _attempt_key(
-        "repair", context, failed_ids, issues, failures, attempt, translator_model, segment_id
+        "repair", context, failed_ids, issues, failures, attempt, translator_model, segment_id,
+        repair_prompt=repair_prompt,
     )
 
 
@@ -151,6 +165,8 @@ def second_chance_key(
     failures: list[DeterministicCheck],
     attempt: int,
     translator_model: str,
+    *,
+    repair_prompt: str,
 ) -> str:
     """Clé d'idempotence de la tentative de seconde chance (appel LLM, par fenêtre).
 
@@ -160,7 +176,8 @@ def second_chance_key(
     seconde chance est un **autre** appel, jamais un rejeu de la réparation.
     """
     return _attempt_key(
-        "second_chance", context, failed_ids, issues, failures, attempt, translator_model
+        "second_chance", context, failed_ids, issues, failures, attempt, translator_model,
+        repair_prompt=repair_prompt,
     )
 
 
@@ -172,6 +189,8 @@ def second_chance_row_key(
     attempt: int,
     translator_model: str,
     segment_id: str,
+    *,
+    repair_prompt: str,
 ) -> str:
     """Clé d'idempotence d'une ligne de seconde chance (par segment, UNIQUE en base).
 
@@ -180,7 +199,8 @@ def second_chance_row_key(
     tentative (`attempt = max + 1`, `persist.next_attempt`).
     """
     return _attempt_key(
-        "second_chance", context, failed_ids, issues, failures, attempt, translator_model, segment_id
+        "second_chance", context, failed_ids, issues, failures, attempt, translator_model, segment_id,
+        repair_prompt=repair_prompt,
     )
 
 
@@ -202,12 +222,17 @@ def attempt_key_for(
     failures: list[DeterministicCheck],
     attempt: int,
     translator_model: str,
+    *,
+    repair_prompt: str,
 ) -> str:
     """Clé d'appel d'une tentative guidée, déléguée au constructeur public du namespace."""
     builder = _ATTEMPT_KEY_BUILDERS.get(key_namespace)
     if builder is None:
         raise ValueError(f"namespace de clé inconnu : {key_namespace!r}")
-    return builder(context, failed_ids, issues, failures, attempt, translator_model)
+    return builder(
+        context, failed_ids, issues, failures, attempt, translator_model,
+        repair_prompt=repair_prompt,
+    )
 
 
 def build_repair_messages(
@@ -308,7 +333,8 @@ async def repair_window(
         ),
         schema=TranslationOutput,
         idempotency_key=attempt_key_for(
-            key_namespace, context, failed_ids, issues, failures, attempt, translator_model
+            key_namespace, context, failed_ids, issues, failures, attempt, translator_model,
+            repair_prompt=repair_prompt,
         ),
         prompt_version=prompt_version,
         temperature=0.2,

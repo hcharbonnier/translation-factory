@@ -77,11 +77,32 @@ def test_judge_key_per_pass_and_model() -> None:
     """C2.1 : clé d'idempotence par passe ; le spec du juge entre dedans (invariant 6)."""
     ctx = _context()
     translations = {"w1.c0002.p00001": "trad"}
-    k0 = judge_mod.judge_key(ctx, translations, "m/judge", 0)
-    k1 = judge_mod.judge_key(ctx, translations, "m/judge", 1)
+    k0 = judge_mod.judge_key(ctx, translations, "m/judge", 0, judge_prompt="PROMPT")
+    k1 = judge_mod.judge_key(ctx, translations, "m/judge", 1, judge_prompt="PROMPT")
     assert k0 != k1, "une clé par passe"
-    assert k0 != judge_mod.judge_key(ctx, translations, "m/judge-2", 0), "spec épinglé"
-    assert k0 != judge_mod.judge_key(ctx, {"w1.c0002.p00001": "autre"}, "m/judge", 0)
+    assert k0 != judge_mod.judge_key(ctx, translations, "m/judge-2", 0, judge_prompt="PROMPT"), (
+        "spec épinglé"
+    )
+    assert k0 != judge_mod.judge_key(
+        ctx, {"w1.c0002.p00001": "autre"}, "m/judge", 0, judge_prompt="PROMPT"
+    )
+
+
+def test_judge_key_tracks_prompt_content() -> None:
+    """Éditer `judge.md` en place re-juge : l'empreinte de contenu entre dans la clé.
+
+    §6.1 du plan qualité (arbitrage du 27/10) : la clé ne porte pas seulement le
+    **nom** de version (`v5`), sinon une édition silencieuse servirait les
+    anciens verdicts depuis le cache (invariant 6).
+    """
+    ctx = _context()
+    translations = {"w1.c0002.p00001": "trad"}
+    k_old = judge_mod.judge_key(ctx, translations, "m/judge", 0, judge_prompt="ancien prompt")
+    k_new = judge_mod.judge_key(ctx, translations, "m/judge", 0, judge_prompt="nouveau prompt")
+    assert k_old != k_new, "l'édition du prompt doit re-juger, pas rejouer le cache"
+    assert k_old == judge_mod.judge_key(
+        ctx, translations, "m/judge", 0, judge_prompt="ancien prompt"
+    ), "clé stable à prompt égal"
 
 
 def test_aggregate_majority_and_median() -> None:
@@ -230,14 +251,16 @@ def test_judge_key_includes_passes_total_and_seeds(
     """Le décompte de passes et les amorces entrent dans la clé (invariant 6)."""
     ctx = _context()
     translations = {"w1.c0002.p00001": "trad"}
-    k3 = judge_mod.judge_key(ctx, translations, "m/judge", 0, passes=3)
-    assert k3 != judge_mod.judge_key(ctx, translations, "m/judge", 0, passes=10), (
+    k3 = judge_mod.judge_key(ctx, translations, "m/judge", 0, passes=3, judge_prompt="PROMPT")
+    assert k3 != judge_mod.judge_key(
+        ctx, translations, "m/judge", 0, passes=10, judge_prompt="PROMPT"
+    ), (
         "changer `judge_passes` 3↔10 doit re-juger, pas rejouer le cache"
     )
     monkeypatch.setattr(
         judge_mod, "_JUDGE_SEEDS", (*judge_mod._JUDGE_SEEDS, "Nouvel angle d'inspection.")
     )
-    assert judge_mod.judge_key(ctx, translations, "m/judge", 0, passes=3) != k3, (
+    assert judge_mod.judge_key(ctx, translations, "m/judge", 0, passes=3, judge_prompt="PROMPT") != k3, (
         "éditer la table d'amorces doit re-juger"
     )
 

@@ -602,15 +602,22 @@ def test_repair_keys_ignore_llm_descriptions() -> None:
             description="X absent du texte cible",
         )
     ]
-    assert repair_mod.repair_key(ctx, ["s1"], issues_a, [], 1, "m") == repair_mod.repair_key(
-        ctx, ["s1"], issues_b, [], 1, "m"
+    assert repair_mod.repair_key(
+        ctx, ["s1"], issues_a, [], 1, "m", repair_prompt="PROMPT"
+    ) == repair_mod.repair_key(ctx, ["s1"], issues_b, [], 1, "m", repair_prompt="PROMPT")
+    assert repair_mod.repair_row_key(
+        ctx, ["s1"], issues_a, [], 1, "m", "s1", repair_prompt="PROMPT"
+    ) == repair_mod.repair_row_key(ctx, ["s1"], issues_b, [], 1, "m", "s1", repair_prompt="PROMPT")
+    assert repair_mod.repair_row_key(
+        ctx, ["s1"], issues_a, [], 1, "m", "s1", repair_prompt="PROMPT"
+    ) != repair_mod.repair_row_key(ctx, ["s1"], issues_a, [], 1, "m", "s2", repair_prompt="PROMPT"), (
+        "la clé de ligne = matériel de l'appel + segment"
     )
-    assert repair_mod.repair_row_key(ctx, ["s1"], issues_a, [], 1, "m", "s1") == repair_mod.repair_row_key(
-        ctx, ["s1"], issues_b, [], 1, "m", "s1"
+    assert repair_mod.repair_key(
+        ctx, ["s1"], issues_a, [], 1, "m", repair_prompt="autre PROMPT"
+    ) != repair_mod.repair_key(ctx, ["s1"], issues_a, [], 1, "m", repair_prompt="PROMPT"), (
+        "l'empreinte de contenu du prompt change la clé (§6.1 : édition en place)"
     )
-    assert repair_mod.repair_row_key(ctx, ["s1"], issues_a, [], 1, "m", "s1") != repair_mod.repair_row_key(
-        ctx, ["s1"], issues_a, [], 1, "m", "s2"
-    ), "la clé de ligne = matériel de l'appel + segment"
 
 
 LONG_WORK = """第一章 窗前
@@ -626,7 +633,8 @@ SEG3 = "w1.c0001.p00003"
 
 def _long_work_handler(model: str, body: dict) -> str:
     """Stub : traduction réelle (la branche `traducteur littéraire` est servie la
-    première), omission sur SEG2, juge sans défaut, réparation qui corrige."""
+    première), résidu CJK sur SEG2 (échec **bloquant**), juge sans défaut,
+    réparation qui corrige."""
     system = body["messages"][0]["content"]
     user = body["messages"][1]["content"]
     if "traducteur littéraire" in system and "FENÊTRE SOURCE" in user:
@@ -634,7 +642,12 @@ def _long_work_handler(model: str, body: dict) -> str:
             {
                 "translations": [
                     {"id": SEG1, "target": "Il ouvrit les yeux sur le paysage dehors."},
-                    {"id": SEG2, "target": "Il y songea."},  # cible trop courte : omission
+                    {
+                        "id": SEG2,
+                        # Résidu CJK : `cjk_residual` est bloquant (B-6) et
+                        # déclenche seul la réparation ciblée.
+                        "target": "Il se remémora la pluie de la veille avec émotion, à 昨夜.",
+                    },
                     {"id": SEG3, "target": "Lin Daiyu dit qu'elle avait attendu très longtemps déjà."},
                 ]
             },
@@ -668,7 +681,10 @@ def _long_work_handler(model: str, body: dict) -> str:
 
 
 async def test_partial_repair_targets_only_suspects(file_engine, tmp_path: Path) -> None:
-    """F10/F7/F6 : échec omission seul → réparation ciblée, provenance préservée.
+    """F10/F7/F6 : échec **bloquant** seul (résidu de script) → réparation
+    ciblée, provenance préservée. (Depuis la gradation B-6, `omission` est un
+    contrôle `warning` et ne répare plus seul — voir
+    `test_warning_only_failure_flags_without_repair`.)
 
     - le message de réparation nomme le segment suspect et n'emporte que lui ;
     - les segments intacts gardent modèle traducteur + tentative 1 ;
@@ -734,19 +750,96 @@ async def test_partial_repair_targets_only_suspects(file_engine, tmp_path: Path)
         assert repaired.model == repair_spec
         assert repaired.model != translator_spec
         assert repaired.attempt == 1
-        # F6 : la clé de ligne dérive du QA pré-réparation (omission en échec),
-        # jamais du QA post-réparation (où plus aucun contrôle ne manque).
+        # F6 : la clé de ligne dérive du QA pré-réparation (résidu CJK en échec),
+        # jamais du QA post-réparation (où plus aucun contrôle ne manque). La
+        # clé porte aussi l'empreinte de contenu du prompt de réparation
+        # (§6.1 : édition en place re-joue la tentative).
+        work = await persist.load_work(session, "w1")
+        assert work is not None
+        s = _settings()
+        _, _, _, repair_prompt = translation_pipeline._format_prompts(
+            "", "", "",
+            repair_mod.load_repair_prompt(s.prompts_dir, s.prompts_version),
+            work.source_language,
+            work.target_language,
+        )
+        prompt_fp = repair_mod.prompt_fingerprint(repair_prompt)
         pre_material = repair_mod._issues_digest(
-            [SEG2], [], [DeterministicCheck(name="omission", passed=False)]
+            [SEG2], [], [DeterministicCheck(name="cjk_residual", passed=False)]
         )
         expected = idempotency_key(
-            "repair", repaired.context_hash, pre_material, "1", repaired.model, SEG2
+            "repair", repaired.context_hash, pre_material, "1", repaired.model, prompt_fp, SEG2
         )
         assert repaired.idempotency_key == expected
         post_material = repair_mod._issues_digest([SEG2], [], [])
         assert repaired.idempotency_key != idempotency_key(
-            "repair", repaired.context_hash, post_material, "1", repaired.model, SEG2
+            "repair", repaired.context_hash, post_material, "1", repaired.model, prompt_fp, SEG2
         )
+
+
+def _omission_only_handler(model: str, body: dict) -> str:
+    """Stub : omission seule sur SEG2 (contrôle `warning` depuis la gradation B-6)."""
+    system = body["messages"][0]["content"]
+    user = body["messages"][1]["content"]
+    if "traducteur littéraire" in system and "FENÊTRE SOURCE" in user:
+        return json.dumps(
+            {
+                "translations": [
+                    {"id": SEG1, "target": "Il ouvrit les yeux sur le paysage dehors."},
+                    {"id": SEG2, "target": "Il y songea."},  # cible trop courte : omission
+                    {"id": SEG3, "target": "Lin Daiyu dit qu'elle avait attendu très longtemps déjà."},
+                ]
+            },
+            ensure_ascii=False,
+        )
+    return _long_work_handler(model, body)
+
+
+async def test_warning_only_failure_flags_without_repair(file_engine, tmp_path: Path) -> None:
+    """B-6 : un échec `warning` seul (omission) ne répare pas — il signale.
+
+    La fenêtre sort `flagged` (visible pour comparaison, invariant 5), aucune
+    réparation n'est lancée : jamais de réécriture déclenchée par un contrôle
+    non calibré. B-3 : le statut est **par segment** — seul le segment suspecté
+    (SEG2) est `flagged`, les deux autres sont `accepted`.
+    """
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    async with session_factory() as session:
+        path = tmp_path / "w.txt"
+        path.write_text(LONG_WORK, encoding="utf-8")
+        work, rep = await pipeline.ingest_file(session, path, work_id="w1")
+        assert not rep.fatal
+        gateway = build_stub_gateway(
+            session, make_transport(_handler), tmp_path / "art", run_id="prepass-w1"
+        )
+        await prepass_pipeline.run_prepass(
+            session, session_factory, work, gateway, _settings(), default_models(), concurrency=2
+        )
+        await session.commit()
+
+    bodies: list[dict] = []
+
+    def handler(model: str, body: dict) -> str:
+        bodies.append(body)
+        return _omission_only_handler(model, body)
+
+    async with session_factory() as session:
+        gateway = build_stub_gateway(
+            session, make_transport(handler), tmp_path / "art", run_id="translate-w1"
+        )
+        result = await translation_pipeline.translate_chapter(
+            session, "w1", 1, gateway=gateway, settings=_settings(), models=default_models()
+        )
+        await session.commit()
+        assert result.repair_attempts == 0
+        # B-3 : le doute est **localisé** (SEG2 suspecté par l'omission) — les
+        # segments sains sont publiés `accepted`, seul SEG2 est `flagged`.
+        assert result.accepted == 2
+        assert result.flagged == 1
+        repair_bodies = [
+            b for b in bodies if any("Réparation ciblée" in m["content"] for m in b["messages"])
+        ]
+        assert repair_bodies == [], "aucune réparation déclenchée par un contrôle warning"
 
 
 def _sticky_judge_handler(model: str, body: dict) -> str:
@@ -812,7 +905,10 @@ async def test_repair_stops_after_two_rounds(file_engine, tmp_path: Path) -> Non
         )
         await session.commit()
         assert result.repair_attempts == 2, "exactement 2 rondes de réparation"
-        assert result.flagged == 2, "défaut persistant → publication avec flag"
+        # B-3 : le défaut persistant est **localisé** (SEG1) — seul SEG1 est
+        # publié `flagged`, SEG2 (sans signal) reste `accepted`.
+        assert result.flagged == 1
+        assert result.accepted == 1
 
         repair_bodies = [
             b for b in bodies if any("Réparation ciblée" in m["content"] for m in b["messages"])
@@ -985,7 +1081,11 @@ async def test_qa_progress_reports_repair_rounds(file_engine, tmp_path: Path) ->
             session, session_factory, work, gateway, _settings(), default_models(), progress=collect
         )
         await session.commit()
-        assert result.total_flagged == result.total_segments
+        # B-3 : le doute est **localisé** — SEG1 (chapitre 1, issue major du
+        # juge) et le segment du chapitre 2 suspecté par `names` sont seuls
+        # `flagged` ; les deux segments sans signal restent `accepted`.
+        assert result.total_flagged == 2
+        assert result.total_accepted == 2
 
         qa_messages = [str(e.get("message", "")) for e in events if e["phase"] == "qa"]
         assert any("réparation ronde 1" in m for m in qa_messages)

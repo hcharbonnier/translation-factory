@@ -12,9 +12,12 @@ retenue est celle de la première passe qui signale) et **score médian**
 
 Idempotent : une clé par passe (`context_hash` + empreinte de la traduction +
 modèle juge + index de passe + **nombre total de passes** + **empreinte de la
-table d'amorces**). Les messages portent « (passe i/N) » et l'amorce de la
-passe : changer le décompte de passes ou éditer les amorces change le prompt →
-change la clé (invariant 6, plus de rejeu en cache sous un autre prompt).
+table d'amorces** + **empreinte de contenu du prompt**). Les messages portent
+« (passe i/N) » et l'amorce de la passe : changer le décompte de passes ou
+éditer les amorces change le prompt → change la clé (invariant 6, plus de
+rejeu en cache sous un autre prompt). L'empreinte de contenu du prompt rend
+l'édition en place de `prompts/{version}/judge.md` exactement aussi visible
+qu'un changement de version (§6.1 du plan qualité).
 Modèles épinglés dans la provenance : chaque passe porte le spec effectif du
 juge (`JudgePass.judge_model`), persisté avec le résultat — la dérive de version
 fournisseur d'un nom de modèle reste traçable (invariant 9).
@@ -50,6 +53,7 @@ from factory.llm.client import (
     find_llm_call,
     find_llm_call_errors,
     idempotency_key,
+    prompt_fingerprint,
 )
 from factory.llm.parallel import DEFAULT_PHASE_CONCURRENCY, fan_out, unit_limit, unit_session
 from factory.llm.roles import ModelWindowLimits, RoleConfig, positive_int
@@ -111,16 +115,20 @@ def judge_key(
     *,
     passes: int = 1,
     batching_key: str | None = None,
+    judge_prompt: str,
 ) -> str:
     """Clé d'idempotence d'une passe de juge.
 
     `context_hash` + empreinte de la traduction + spec effectif du juge + index
     de passe (C2.1 : une clé par passe) + nombre total de passes + empreinte de
-    la table d'amorces. Le spec du juge entre dans la clé : changer de modèle ou
-    de réglage de raisonnement re-juge (invariant 6) ; changer `passes` ou les
-    amorces aussi, puisque « (passe i/N) » et l'amorce figurent dans le prompt.
+    la table d'amorces + **empreinte de contenu du prompt** (`judge_prompt`).
+    Le spec du juge entre dans la clé : changer de modèle ou de réglage de
+    raisonnement re-juge (invariant 6) ; changer `passes` ou les amorces aussi,
+    puisque « (passe i/N) » et l'amorce figurent dans le prompt ; éditer
+    `prompts/{version}/judge.md` en place re-juge pareillement (l'empreinte de
+    contenu, pas le seul nom de version — §6.1 du plan qualité).
     Le fenêtrage dynamique ajoute l'empreinte versionnée du plan et du lot ; le
-    mode fixe historique conserve exactement ses clés précédentes.
+    mode fixe n'ajoute rien.
     """
     parts = [
         "judge",
@@ -130,6 +138,7 @@ def judge_key(
         str(pass_index),
         str(passes),
         _seeds_digest(),
+        prompt_fingerprint(judge_prompt),
     ]
     if batching_key is not None:
         parts.append(batching_key)
@@ -657,6 +666,7 @@ async def judge_window(
             pass_index,
             passes=passes,
             batching_key=batching_key,
+            judge_prompt=judge_prompt,
         )
         try:
             async with unit_session(session_factory, session) as s:

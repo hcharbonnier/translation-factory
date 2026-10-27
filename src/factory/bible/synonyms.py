@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db.orm import LlmCall
-from factory.llm.client import LlmGateway
+from factory.llm.client import LlmGateway, prompt_fingerprint
 
 SYNONYMS_PROMPT_FILE = "synonyms.md"
 SYNONYMS_ROLE = "analyst"
@@ -40,11 +40,19 @@ def load_synonyms_prompt(prompts_dir: str | Path, version: str) -> str:
 
 
 def synonyms_idempotency_key(
-    entity_id: str, decision_version: int, prompt_version: str, context: str
+    entity_id: str, decision_version: int, prompt_version: str, context: str, prompt_text: str
 ) -> str:
-    """Clé d'idempotence/cache : IDs + versions + hash de contenu (jamais le texte brut)."""
+    """Clé d'idempotence/cache : IDs + versions + hash de contenu (jamais le texte brut).
+
+    L'empreinte de **contenu** du prompt (`prompt_text`) entre dans la clé : le
+    fichier peut être édité en place sous la même étiquette de version, une
+    réponse issue de l'ancien prompt n'est pas rejouée (invariant 6, §6.1).
+    """
     digest = hashlib.sha256(context.encode("utf-8")).hexdigest()[:16]
-    return f"synonyms:{entity_id}:v{decision_version}:{prompt_version}:{digest}"
+    return (
+        f"synonyms:{entity_id}:v{decision_version}:{prompt_version}:{digest}"
+        f":{prompt_fingerprint(prompt_text)[:16]}"
+    )
 
 
 async def suggest_synonyms(
@@ -89,7 +97,7 @@ async def suggest_synonyms(
         messages=messages,
         schema=SynonymSuggestions,
         idempotency_key=synonyms_idempotency_key(
-            entity_id, decision_version, prompt_version, context
+            entity_id, decision_version, prompt_version, context, system_prompt
         ),
         prompt_version=prompt_version,
         bible_version=bible_version,

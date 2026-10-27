@@ -321,6 +321,8 @@ export interface QaResultInfo {
   kind: string;
   checks: unknown;
   score: number | null;
+  /** Version du protocole de score (migration 0021) — `null` = score historique. */
+  score_version: string | null;
   verdict: string | null;
   judge_model: string | null;
 }

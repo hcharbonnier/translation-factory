@@ -3,7 +3,7 @@
 Étape en amont de la traduction (invariant 4 : analyse de scène avant traduction).
 N'utilise que le contexte assemblé (fiches à date : rien de non révélé n'est divulgué).
 Idempotent : clé sur l'empreinte scène (`scene_hash`, qui porte la version de
-prompt) + modèle analyste.
+prompt) + modèle analyste + empreinte de contenu du prompt (`scene.md`).
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from pathlib import Path
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.context.assembler import AssembledContext
-from factory.llm.client import CallPlan, LlmGateway, idempotency_key
+from factory.llm.client import CallPlan, LlmGateway, idempotency_key, prompt_fingerprint
 from factory.models.translation import SceneAnalysis
 
 SCENE_PROMPT_FILE = "scene.md"
@@ -24,15 +24,19 @@ def load_scene_prompt(prompts_dir: str | Path, version: str) -> str:
     return path.read_text(encoding="utf-8")
 
 
-def scene_key(context: AssembledContext, analyst_model: str) -> str:
+def scene_key(context: AssembledContext, analyst_model: str, *, scene_prompt: str) -> str:
     """Clé d'idempotence de l'analyse de scène (empreinte scène + modèle analyste).
 
     L'empreinte `AssembledContext.scene_hash` couvre les entrées **réelles** du
     message de scène (R12/F10 : sans le guide de style) — une retouche de style
     ne doit pas re-payer l'analyse pour un message identique. Le modèle traducteur
     n'entre pas dans la clé : l'appel est porté par le modèle analyste, lié ici.
+    L'empreinte de **contenu** du prompt (`scene_prompt`) invalide l'analyse lors
+    d'une édition en place de `prompts/{version}/scene.md` (invariant 6, §6.1).
     """
-    return idempotency_key("scene", context.scene_hash, analyst_model)
+    return idempotency_key(
+        "scene", context.scene_hash, analyst_model, prompt_fingerprint(scene_prompt)
+    )
 
 
 def build_scene_messages(context: AssembledContext, scene_prompt: str) -> list[dict[str, str]]:
@@ -93,7 +97,7 @@ async def analyze_scene(
             CallPlan(
                 role="analyst",
                 messages=messages,
-                key=scene_key(context, analyst_model_plain),
+                key=scene_key(context, analyst_model_plain, scene_prompt=scene_prompt),
                 thinking=False,
             )
         ]
@@ -105,7 +109,7 @@ async def analyze_scene(
         plan=CallPlan(
             role="analyst",
             messages=messages,
-            key=scene_key(context, analyst_model),
+            key=scene_key(context, analyst_model, scene_prompt=scene_prompt),
         ),
         schema=SceneAnalysis,
         prompt_version=prompt_version,

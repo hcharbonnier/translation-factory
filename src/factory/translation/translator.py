@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.context.assembler import AssembledContext
 from factory.languages import get_profile
-from factory.llm.client import LlmGateway, idempotency_key
+from factory.llm.client import LlmGateway, idempotency_key, prompt_fingerprint
 from factory.models.translation import SceneAnalysis, TranslationOutput
 from factory.translation.scene import scene_to_text
 
@@ -105,21 +105,49 @@ def load_translate_prompt(prompts_dir: str | Path, version: str) -> str:
     return expand_constraints(path.read_text(encoding="utf-8"), prompts_dir, version)
 
 
-def translation_key(context: AssembledContext, analyst_model: str, translator_model: str) -> str:
+def translation_key(
+    context: AssembledContext, analyst_model: str, translator_model: str, *, translate_prompt: str
+) -> str:
     """Clé d'idempotence de la passe de traduction (appel LLM, par fenêtre).
 
     Le `context_hash` capture déjà la fenêtre, les entités, la continuité, la version
     de bible, la version de prompt et le modèle traducteur ; on y ajoute le modèle
-    analyste (l'analyse de scène conditionne la traduction).
+    analyste (l'analyse de scène conditionne la traduction) et l'empreinte de
+    **contenu** du prompt effectif (`translate_prompt`, fragment de contraintes
+    développé inclus) : une édition en place de `prompts/{version}/` re-traduit
+    (invariant 6, §6.1) — jamais le texte brut dans la clé, seulement ce digest.
     """
-    return idempotency_key("translate", context.context_hash, analyst_model, translator_model)
+    return idempotency_key(
+        "translate",
+        context.context_hash,
+        analyst_model,
+        translator_model,
+        prompt_fingerprint(translate_prompt),
+    )
 
 
 def translation_row_key(
-    context: AssembledContext, analyst_model: str, translator_model: str, segment_id: str
+    context: AssembledContext,
+    analyst_model: str,
+    translator_model: str,
+    segment_id: str,
+    *,
+    translate_prompt: str,
 ) -> str:
-    """Clé d'idempotence d'une ligne de traduction (par segment, UNIQUE en base)."""
-    return idempotency_key("translate", context.context_hash, analyst_model, translator_model, segment_id)
+    """Clé d'idempotence d'une ligne de traduction (par segment, UNIQUE en base).
+
+    Matériel de la clé d'appel (`translation_key`) + `segment_id` — dont
+    l'empreinte de contenu du prompt : la ligne ne peut pas survivre à une
+    édition du prompt sous laquelle elle n'a pas été produite.
+    """
+    return idempotency_key(
+        "translate",
+        context.context_hash,
+        analyst_model,
+        translator_model,
+        segment_id,
+        prompt_fingerprint(translate_prompt),
+    )
 
 
 def build_translate_messages(
@@ -174,7 +202,9 @@ async def translate_window(
         role="translator",
         messages=messages,
         schema=TranslationOutput,
-        idempotency_key=translation_key(context, analyst_model, translator_model),
+        idempotency_key=translation_key(
+            context, analyst_model, translator_model, translate_prompt=translate_prompt
+        ),
         prompt_version=prompt_version,
         temperature=TRANSLATE_TEMPERATURE,
         reasoning_effort=reasoning_effort,
@@ -204,7 +234,7 @@ async def translate_window(
         schema=TranslationOutput,
         idempotency_key=idempotency_key(
             "translate-missing",
-            translation_key(context, analyst_model, translator_model),
+            translation_key(context, analyst_model, translator_model, translate_prompt=translate_prompt),
             prompt_version,
             translator_model,
             *validated.missing_ids,

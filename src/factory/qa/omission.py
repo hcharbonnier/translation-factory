@@ -30,7 +30,7 @@ from statistics import median
 
 from factory.context.assembler import Window
 from factory.languages import get_profile
-from factory.models.qa import DeterministicCheck
+from factory.models.qa import CheckSeverity, DeterministicCheck
 
 # Ratio en deçà de `SUSPECT_FACTOR × médiane` → omission suspecte.
 SUSPECT_FACTOR = 0.35
@@ -49,8 +49,13 @@ def _check(
     details: str | None = None,
     segment_ids: list[str] | None = None,
 ) -> DeterministicCheck:
+    # Contrôle non calibré (lot B-6) : `warning` — visible, jamais réparé seul.
     return DeterministicCheck(
-        name=name, passed=passed, details=details, segment_ids=segment_ids or []
+        name=name,
+        passed=passed,
+        details=details,
+        segment_ids=segment_ids or [],
+        severity=CheckSeverity.WARNING,
     )
 
 

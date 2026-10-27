@@ -120,14 +120,26 @@ def test_scene_key_stable_under_style_edit() -> None:
     a = _context_variant(style_version=1)
     b = _context_variant(style_version=2)
     assert a.context_hash != b.context_hash, "la traduction est invalidée (guide dans le préfixe stable)"
-    assert scene_mod.scene_key(a, "m/analyst") == scene_mod.scene_key(b, "m/analyst")
+    assert scene_mod.scene_key(a, "m/analyst", scene_prompt="PROMPT") == scene_mod.scene_key(
+        b, "m/analyst", scene_prompt="PROMPT"
+    )
 
 
 def test_scene_key_changes_with_window() -> None:
     """Garde-fou symétrique : un changement de fenêtre change la clé de scène."""
     a = _context_variant(source_hash="a" * 64)
     b = _context_variant(source_hash="b" * 64)
-    assert scene_mod.scene_key(a, "m/analyst") != scene_mod.scene_key(b, "m/analyst")
+    assert scene_mod.scene_key(a, "m/analyst", scene_prompt="PROMPT") != scene_mod.scene_key(
+        b, "m/analyst", scene_prompt="PROMPT"
+    )
+
+
+def test_scene_key_tracks_prompt_content() -> None:
+    """Éditer `scene.md` en place re-joue l'analyse (§6.1, invariant 6)."""
+    a = _context_variant(source_hash="a" * 64)
+    assert scene_mod.scene_key(a, "m/analyst", scene_prompt="PROMPT") != scene_mod.scene_key(
+        a, "m/analyst", scene_prompt="autre PROMPT"
+    )
 
 
 def test_scene_to_text() -> None:

@@ -8,7 +8,10 @@ collisions ; cohérence des entités composées, `prepass/composition.py` ; colo
 `bible/rename.py` + job `rename` ; webui : colonnes stratégie/confiance, filtres,
 indicateur non décidées, actions en masse — ratification des propositions, nommage
 des non décidées (`scope="undecided"`), bouton replis identité — et rôle `namer`
-avec carte-guide + repli `analyst` affiché) ; `N8`/`N9` restent à implémenter.
+avec carte-guide + repli `analyst` affiché) ; `N8`/`N9` livrés le 27/10 (docs :
+architecture §6 en trois niveaux, rapport D-N1…D-N9, AGENTS invariant 2 +
+table des rôles, carte-guide `namer` à l'annexe 2 du plan LiteLLM ; N9 = la
+bascule `prompts/v5` était déjà faite avec N2).
 **Problème** : sur une source à alphabet latin (ex. en→fr), 100 % des décisions de
 la bible v1 portent « Romanisation non nécessaire : la forme source est conservée
 telle quelle. » ; seule une minorité est révisée en v2 par le conseil. Le juge, la
@@ -502,6 +505,24 @@ Commande CLI `factory rename-entities <work_id>` (+ bouton webui) :
   tranchée ; la conservation est un choix tracé » ; table des rôles.
 - `docs/plan-migration-litellm.md` annexe 2 : carte-guide `namer`.
 
+> **Livré le 27/10 (tranche 8, docs seules).** `architecture.md` §6 : le bloc
+> « Règles de nomenclature par défaut » devient les **trois niveaux**
+> (mécanique / éditorial / contrôle) documentant le `namer`, la règle
+> « décision tranchée seulement », `keep` = choix tracé, la relecture à
+> couverture complète + routage par risque et le job `rename` ; lignes
+> `term_decisions` du modèle de données alignées (stratégie `keep`, confiance,
+> auteurs `nomenclature`/`namer`/`council`/`human`/`inherited`).
+> `docs/rapport.md` : **D-N1…D-N9 actés** dans les acquis (point 10) ;
+> l'acquis 5 est réaligné sur la migration LiteLLM (D-M9 : le garde-fou
+> inter-familles est porté par l'admin, `family_conflicts` n'existe plus).
+> `AGENTS.md` : invariant 2 complété (« une décision n'existe que si elle a été
+> tranchée ; la conservation est un choix tracé ») + **table des 10 rôles LLM**
+> (replis, gardes inter-familles) ; statuts des plans rafraîchis
+> (`V-1`…`V-7`+`V-11`). `plan-migration-litellm.md` annexe 2 : carte-guide
+> `namer` alignée sur les clés livrées `models.guide.namer.*` (N6).
+> `docs/CHECKLIST.md` §4bis : item N8/N9 coché, en-tête `N1`…`N8`.
+> Aucun code ni test touché : compteur inchangé (1231 re-vérifié au rejeu).
+
 ### N9 — Version de prompts
 
 `Settings.prompts_version` : `"v4"` → `"v5"` (`config.py:99-104`). Créer
@@ -518,6 +539,13 @@ premier, `prompts/v5/` existe déjà par copie de `v4` : n'y **ajouter** que `na
 tant que `prompts_version` n'a pas basculé. Le numéro de migration `0020`
 (`term_decisions.confidence`) est le premier de la série ; les suivants sont
 réservés au plan qualité (tableau §6.1 de ce plan).
+
+> **Livré avec N2 (27/10).** `prompts_version = "v5"` basculé ;
+> `prompts/v5/` créé par copie de `v4/` + `namer.md` (les lots du plan qualité
+> complètent ensuite `v5/` en place) ; `tests/unit/test_prompt_formatting.py`
+> couvre `namer` (placeholders `__SOURCE_LANGUAGE__`/`__TARGET_LANGUAGE__`,
+> mention « Langue de sortie ») ; changer de version rejoue les étapes
+> concernées — voie normale d'édition d'un prompt (invariant 6).
 
 ## 5. Fichiers touchés
 
@@ -604,7 +632,10 @@ réservés au plan qualité (tableau §6.1 de ce plan).
    filtres, indicateur non décidées, actions en masse — ratification des
    propositions + nommage des non décidées (`scope="undecided"`) + bouton
    replis identité ; écran Modèles : carte-guide namer + repli analyst
-   affiché ; i18n en/fr) ; reste N8/N9 → protocole.
+   affiché ; i18n en/fr) → N8/N9 (27/10, docs : `architecture.md` §6 en trois
+   niveaux, `rapport.md` D-N1…D-N9, `AGENTS.md` invariant 2 + table des rôles,
+   carte-guide `namer` annexe 2 ; bascule `prompts/v5` déjà faite avec N2) ;
+   reste le protocole d'évaluation.
 
 **Acceptation** : sur une œuvre en→fr (et ja→fr, ru→fr en non-régression), la pré-passe
 ne persiste **aucune** décision « identité » de repli ; toute entité est soit décidée

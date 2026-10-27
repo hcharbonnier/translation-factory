@@ -32,6 +32,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import json
 import time
 import warnings
 from collections.abc import Awaitable, Callable, Sequence
@@ -211,6 +212,20 @@ def json_schema_for(schema: type[BaseModel], role: str) -> dict[str, Any]:
 def idempotency_key(*parts: str) -> str:
     """Clé d'idempotence stable calculée sur des IDs et versions (jamais de texte brut)."""
     return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()
+
+
+def prompt_fingerprint(*texts: str) -> str:
+    """Empreinte de **contenu** d'un prompt effectif — digest, jamais le texte brut.
+
+    Entre dans les clés d'idempotence des étapes à prompt fichier : un fichier de
+    `prompts/{version}/` peut être édité en place sous la même étiquette de
+    version, et une réponse issue de l'ancien prompt ne doit pas être rejouée
+    (invariant 6). Patron du digest de `chapter_rule_idempotency_key` et de
+    `_seeds_digest` (amorces du juge) : la convention « pas d'édition
+    silencieuse » d'une version livrée redevient mécaniquement vérifiable.
+    """
+    payload = json.dumps(list(texts), ensure_ascii=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def _is_unsupported_json_schema(status: int, text: str) -> bool:

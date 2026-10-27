@@ -51,6 +51,18 @@ SQLITE_COLUMN_PATCHES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
         "ALTER TABLE runs ADD COLUMN coverage JSON",
         (),
     ),
+    (
+        "term_decisions",
+        "confidence",
+        "ALTER TABLE term_decisions ADD COLUMN confidence REAL",
+        (),
+    ),
+    (
+        "qa_results",
+        "score_version",
+        "ALTER TABLE qa_results ADD COLUMN score_version VARCHAR(32)",
+        (),
+    ),
 )
 
 

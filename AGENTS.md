@@ -31,16 +31,16 @@ PostgreSQL (+ pgvector) = source de vérité  ·   stockage objet : artefacts, l
 - `docs/rapport-ui.md` — refonte UI/UX de la webui (design system, vue pipeline unifiée,
   parité 100 %) : fait foi pour la structure des écrans, devant la §4 de `plan-webui.md`.
 - `docs/plan-ingestion-txt.md` — ingestion TXT multilingue (encodage déterministe, replis « jamais 0 chapitre », assistant de règle de chapitres).
-- `docs/plan-nommage-entites.md` — nommage des entités (fin du repli « identité » persisté comme décision, rôle `namer`, revue complète à routage par risque, cohérence des entités composées) : en cours (`N1` livré), suivi dans `docs/CHECKLIST.md` §4bis.
-- `docs/plan-qualite-pipeline.md` — audit aval du pipeline hors nommage (`context_hash` complet, QA/juge MQM, genre grammatical, contexte fidèle à date, typographie par profil, titres traduits, boucle d'audit fermée) et corrections priorisées par lots A–G : en cours (première tranche livrée), suivi dans `docs/CHECKLIST.md` §4ter.
-- `docs/plan-validation-hypotheses.md` — validation automatique des hypothèses ◇ du plan qualité (tests de propriété en CI, sondes de mesure déterministes sans LLM, calibration du juge hors CI) : en cours (`V-1` à `V-6` livrés), suivi dans `docs/CHECKLIST.md` §4quater.
+- `docs/plan-nommage-entites.md` — nommage des entités (fin du repli « identité » persisté comme décision, rôle `namer`, revue complète à routage par risque, cohérence des entités composées) : en cours (`N1`–`N8` livrés, `N9` = bascule `prompts/v5` avec `N2` ; reste le protocole d'évaluation), suivi dans `docs/CHECKLIST.md` §4bis.
+- `docs/plan-qualite-pipeline.md` — audit aval du pipeline hors nommage (`context_hash` complet, QA/juge MQM, genre grammatical, contexte fidèle à date, typographie par profil, titres traduits, boucle d'audit fermée) et corrections priorisées par lots A–G : en cours (tranches A/D-1/F-3 puis B-2/B-6 livrées), suivi dans `docs/CHECKLIST.md` §4ter.
+- `docs/plan-validation-hypotheses.md` — validation automatique des hypothèses ◇ du plan qualité (tests de propriété en CI, sondes de mesure déterministes sans LLM, calibration du juge hors CI) : en cours (`V-1` à `V-7` et `V-11` livrés), suivi dans `docs/CHECKLIST.md` §4quater.
 - `docs/plan-migration-litellm.md` — migration de la configuration LLM vers l'écosystème LiteLLM SDK (base de vérité, admin webui, suppressions assumées) : fait foi pour la couche LLM ; suivi dans `docs/CHECKLIST-migration-litellm.md`.
 - `docs/deployment.md` — déploiement (reverse proxy, durcissement, service `web`).
 
 ## Invariants de conception (ne jamais violer)
 
 1. **IDs stables, jamais de texte brut.** Tout segment, entité et terme est adressé par un ID stable généré à l'ingestion. Aucune requête, prompt ni clé de cache ne s'appuie sur du texte brut.
-2. **La bible décide avant la traduction.** Les traductions des termes clés sont fixées par le pré-passe corpus (map-reduce sur toute l'œuvre, par ordre de fréquence), pas par le chapitre 1. La bible est versionnée, enrichie en continu (nouveaux termes, évolution des personnages/relations) avec un journal de décisions. Dans une **série littéraire** (`work_relations` : `sequel` / `same_universe` / `prequel`), la bible d'un tome est pré-amorcée par **copie** depuis la bible de l'œuvre de référence (`auteur="inherited"`, provenance `origin_work_id`/`origin_ref_id`) — les décisions héritées ne sont jamais re-tranchées, une divergence locale est assumée et jamais écrasée ; les résumés sont **lus à travers** (jamais copiés) et le résumé de l'œuvre précédente entre dans le `context_hash`.
+2. **La bible décide avant la traduction.** Les traductions des termes clés sont fixées par le pré-passe corpus (map-reduce sur toute l'œuvre, par ordre de fréquence), pas par le chapitre 1. La bible est versionnée, enrichie en continu (nouveaux termes, évolution des personnages/relations) avec un journal de décisions. **Une décision n'existe que si elle a été tranchée** : le repli « identité » n'est jamais persisté comme décision (une entité sans règle déterministe reste explicitement non décidée), et la conservation d'une forme source (`keep`) est un **choix tracé** — stratégie, justification, confiance, auteur — pas un défaut silencieux. Dans une **série littéraire** (`work_relations` : `sequel` / `same_universe` / `prequel`), la bible d'un tome est pré-amorcée par **copie** depuis la bible de l'œuvre de référence (`auteur="inherited"`, provenance `origin_work_id`/`origin_ref_id`) — les décisions héritées ne sont jamais re-tranchées, une divergence locale est assumée et jamais écrasée ; les résumés sont **lus à travers** (jamais copiés) et le résumé de l'œuvre précédente entre dans le `context_hash`.
 3. **Contexte déterministe, pas de RAG magique.**
    - Détection des termes/personnages par matching exact sur la table d'alias (Aho-Corasick) — plus fiable que le vectoriel pour les noms propres.
    - Fiches personnages **à date** : on ne divulgue au traducteur que ce qui est déjà révélé dans le récit.
@@ -51,7 +51,7 @@ PostgreSQL (+ pgvector) = source de vérité  ·   stockage objet : artefacts, l
     - Déterministe : alignement des paragraphes, nombres, noms vs bible, résiduel du script source, ratio de longueur (par paire de langues), répétitions/boucles, omissions, ponctuation des dialogues.
    - Juge LLM avec grille MQM (exactitude, terminologie, fluidité, style), **d'une autre famille de modèles que le traducteur** (biais d'auto-préférence). **Depuis la migration LiteLLM (D-M9), ce garde-fou n'est plus détecté ni bloqué par le code** : il est porté par l'admin, rappelé par la carte-guide du rôle `judge` — la responsabilité est assumée et tracée.
    - Routage : segment mal noté → réparation ciblée avec nombre de tentatives borné → publication avec flag + score de confiance. Le flag n'implique aucun humain : c'est une donnée de comparaison.
-6. **Invalidation comme dans un build.** Chaque traduction est clé sur `hash(source, version de bible, version du prompt, modèle)`. Si une décision de bible change, les segments dépendants sont invalidés et re-traduits. Reprise, idempotence, reproductibilité.
+6. **Invalidation comme dans un build.** Chaque traduction est clé sur `hash(source, version de bible, version du prompt, modèle)` — la « version du prompt » est le nom de version **et** l'empreinte de **contenu** du prompt effectif (`prompt_fingerprint`) : toute édition en place d'un fichier de `prompts/{version}/` re-joue exactement l'étape concernée, jamais servie depuis le cache. Si une décision de bible change, les segments dépendants sont invalidés et re-traduits. Reprise, idempotence, reproductibilité.
 7. **Export typographique déterministe.** Reconstruction de l'EPUB depuis la représentation intermédiaire. Typographie pilotée par le profil de langue cible : le profil `fr` (espaces insécables, guillemets `« »`, conversion des citations chinoises `“ ”` / `「 」`) est le profil de référence ; les autres profils sont identité au départ. Le déterminisme et l'idempotence (hors LLM) s'appliquent à tous les profils.
 8. **Parallélisme hybride.** Bible v0 gelée après le pré-passe → traduction des arcs en parallèle (chacun partant de ses résumés issus du pré-passe, **pas** des traductions précédentes) → audit global → re-traduction ciblée des écarts.
 9. **Provenance complète.** Versions de modèle, de prompts et de bible, brouillons intermédiaires conservés. Permet les ablations (que vaut chaque étape ?).
@@ -81,6 +81,21 @@ que comme connexion par défaut des appels sans backend rattaché (affichage,
 tests). Ce fichier reste fonctionnel pour tout test nécessitant un accès réel au
 LLM (fumée de bout en bout, calibration du juge). Ne pas le committer, ne pas
 logguer son contenu.
+
+## Rôles LLM (config en base, carte-guide par rôle — annexe 2 du plan LiteLLM)
+
+| Rôle | Tâche | Remarque |
+|---|---|---|
+| `extractor` | extraction structurée par chapitre (map) | rôle le plus appelé ; sortie structurée fiable avant tout |
+| `analyst` | analyse de corpus (alias, types, regroupements) | repli du `namer` |
+| `namer` | décisions de nommage éditoriales (niveaux 2 et 3 de l'invariant 2) | **optionnel** (D-N9), repli `analyst` ; autre famille que `reviewer` et `council` |
+| `summarizer` | résumés chapitre → arc → œuvre | fenêtre utile vérifiée, pas seulement annoncée |
+| `translator` | traduction des fenêtres | rôle pivot : changer son modèle invalide tout le corpus traduit |
+| `second_chance_translator` | re-traduction des fenêtres flaggées | optionnel (gate `second_chance_enabled`), strictement plus fort que `translator` |
+| `judge` | notation MQM multi-passes | autre famille que `translator` (D-M9 : porté par l'admin, pas par le code) |
+| `reviewer` | relecture des décisions de bible | autre famille que le `namer` |
+| `council` | arbitrage des points à trancher (conseil) | saisi seulement par routage par risque |
+| `chapter_rule_generator` | assistant de règle de chapitres | appel ponctuel par œuvre |
 
 ## Protocole d'évaluation (conçu dès maintenant)
 

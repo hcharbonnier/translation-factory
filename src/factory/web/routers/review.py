@@ -34,6 +34,7 @@ from factory.llm.config_store import effective_settings
 from factory.llm.roles import ModelsConfig
 from factory.models.bible import Bible
 from factory.orchestration.manager import InvalidJobState, JobError, JobManager
+from factory.qa import routing
 from factory.translation import pipeline as translation_pipeline
 from factory.web import audit as audit_log
 from factory.web.deps import AuthContext, get_auth, get_session, require_csrf, require_role
@@ -221,9 +222,31 @@ async def _qa_rows_for_translation(session: AsyncSession, row: Translation) -> l
     )
 
 
-async def _qa_outs(session: AsyncSession, row: Translation) -> list[QaOut]:
-    """Résultats QA de la ligne courante, partagés par sa publication."""
-    return [QaOut.model_validate(q) for q in await _qa_rows_for_translation(session, row)]
+async def _qa_outs(
+    session: AsyncSession, row: Translation, *, segment_id: str | None = None
+) -> list[QaOut]:
+    """Résultats QA de la ligne courante, partagés par sa publication.
+
+    `segment_id` (B-3) restreint les issues du juge de l'enveloppe à celles
+    localisées sur ce segment — « ses propres issues », **en plus** de la QA
+    partagée (contrôles déterministes, score, verdict de fenêtre) qui reste
+    entière.
+    """
+    outs = [QaOut.model_validate(q) for q in await _qa_rows_for_translation(session, row)]
+    if segment_id is None:
+        return outs
+    return [_segment_issues(out, segment_id) for out in outs]
+
+
+def _segment_issues(out: QaOut, segment_id: str) -> QaOut:
+    """Issues du juge d'une QA, restreintes à un segment (B-3, filtrage `segment_id`)."""
+    if out.kind != "judge" or not isinstance(out.checks, dict):
+        return out
+    issues = out.checks.get("issues")
+    if not isinstance(issues, list):
+        return out
+    kept = [i for i in issues if isinstance(i, dict) and i.get("segment_id") == segment_id]
+    return out.model_copy(update={"checks": {**out.checks, "issues": kept}})
 
 
 async def _original_qa_out(
@@ -232,14 +255,24 @@ async def _original_qa_out(
     """QA de la ligne **remplacée** par la proposition courante (comparaison).
 
     Vide hors proposition en attente : la comparaison des scores n'existe que
-    pour un brouillon, contre la ligne qu'il remplacera à la promotion.
+    pour un brouillon, contre la ligne qu'il remplacera à la promotion. Les deux
+    côtés sont des évaluations **par segment** (B-3) : un score écrit sous un
+    **autre protocole** (`score_version` ≠
+    `qa/routing.SEGMENT_SCORE_VERSION`) est masqué (`score=None`) : jamais de
+    comparaison entre deux versions de score — la valeur reste en base,
+    `score_version` l'explique aux lecteurs de provenance.
     """
     if current.status != "draft":
         return []
     baseline = _baseline_translation(rows)
     if baseline is None or baseline.id == current.id:
         return []
-    return await _qa_outs(session, baseline)
+    return [
+        out
+        if out.score_version == routing.SEGMENT_SCORE_VERSION
+        else out.model_copy(update={"score": None})
+        for out in await _qa_outs(session, baseline, segment_id=current.segment_id)
+    ]
 
 
 async def _has_judge_qa(session: AsyncSession, row: Translation) -> bool:
@@ -305,7 +338,7 @@ async def list_segments(
         qa_rows: list[QaOut] = []
         original_qa: list[QaOut] = []
         if current is not None:
-            qa_rows = await _qa_outs(session, current)
+            qa_rows = await _qa_outs(session, current, segment_id=seg.id)
             original_qa = await _original_qa_out(session, rows, current)
         result.append(
             SegmentOut(
@@ -658,7 +691,9 @@ async def _evaluate_baseline_if_needed(
 
     Même protocole que la proposition (`evaluate_candidate` : déterministe +
     juge, même grille) : les deux scores sont comparables en relecture
-    (`SegmentOut.original_qa`). Évaluation sautée quand la ligne remplacée a
+    (`SegmentOut.original_qa`) — et seulement à **même `score_version`**
+    (migration `0021`), la comparaison masquant les autres protocoles.
+    Évaluation sautée quand la ligne remplacée a
     déjà un verdict du juge (jamais de double évaluation). Une panne ici
     n'empêche jamais l'évaluation de la proposition et ne révoque rien ;
     l'**annulation**, elle, remonte à l'appelant : `_evaluate_proposal` révoque
@@ -993,7 +1028,7 @@ async def segment_view(session: AsyncSession, segment_id: str) -> SegmentOut:
     qa_rows: list[QaOut] = []
     original_qa: list[QaOut] = []
     if current is not None:
-        qa_rows = await _qa_outs(session, current)
+        qa_rows = await _qa_outs(session, current, segment_id=seg.id)
         original_qa = await _original_qa_out(session, rows, current)
     return SegmentOut(
         id=seg.id,

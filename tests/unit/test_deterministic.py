@@ -189,6 +189,26 @@ def test_run_all_returns_ten_checks() -> None:
     assert all(c.passed for c in checks)
 
 
+def test_run_all_severities() -> None:
+    """B-6 : gradation des contrôles — `ratio`/`omission`/`loops`/`tu_vous`
+    non calibrés en `warning` (jamais réparés seuls), les autres `blocking`."""
+    w = _window(_seg("s1", "林黛玉说话。"))
+    checks = det.run_deterministic_checks(w, {"s1": "Lin Daiyu parla."}, _bible(), _index())
+    severities = {c.name: c.severity.value for c in checks}
+    assert severities == {
+        "alignment": "blocking",
+        "inline_tags": "blocking",
+        "cjk_residual": "blocking",
+        "ratio": "warning",
+        "numbers": "blocking",
+        "names": "blocking",
+        "omission": "warning",
+        "loops": "warning",
+        "dialogue_punctuation": "blocking",
+        "tu_vous": "warning",
+    }
+
+
 def test_cjk_residual_cyrillic_source() -> None:
     """Source non-chinoise (profil « other ») : le résiduel est le script non-latin (cyrillique)."""
     w = _window(_seg("s1", "Привет, как дела?"))

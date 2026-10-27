@@ -1,4 +1,4 @@
-# Checklist d'avancement — état consolidé au 23/10/2026
+# Checklist d'avancement — état consolidé au 27/10/2026
 
 Checklist **unique** du projet : elle remplace et absorbe `CHECKLIST.md` (journal
 M0–M7/W1–W8), `CHECKLIST-sota.md` et `CHECKLIST-multilingue.md` (fondus le 22/10).
@@ -7,14 +7,19 @@ cette page ne porte que l'**état**.
 
 Convention : `- [x]` fait · `- [ ]` à faire · `- [!]` alerte. Preuve = code + test
 présents (vérifiés le 27/10). Compteur de non-régression faisant foi :
-**1231 tests verts** (1 skip) · `mypy --strict` · `ruff` — 27/10
+**1259 tests verts** (1 skip) · `mypy --strict` · `ruff` — 27/10
 (le handover N7 annonçait 1217 : l'état réel du commit `98c6b0e` était
 1219, vérifié au rejeu ; build webui + `i18n:check` : verts rejoués le
-27/10 avec N6 — 905 chaînes, parité en/fr).
+27/10 avec N6 — 905 chaînes, parité en/fr ; N6 committé en `2892d62`
+après le handover « non committé » — toujours re-vérifier l'état git et
+le compteur au rejeu ; 1231 re-vérifié le 27/10 à la tranche N8/N9,
+docs seules ; 1239 = 1231 + 8 tests des tranches lot B-2/B-6 + revue ;
+1259 = 1239 + 20 tests des tranches arbitrage §6.1 + B-1 + B-3, exécutée
+complète le 27/10 en 8 min 37).
 
 ## 0. Transversal (permanent)
 
-- [x] Non-régression : 1231 tests verts (1 skip), mypy strict, ruff — 27/10
+- [x] Non-régression : 1259 tests verts (1 skip), mypy strict, ruff — 27/10
 - [x] Logs du backend sur la console (stdout) des conteneurs : `configure_logging`
       (`factory/logging.py`, niveau `FACTORY_LOG_LEVEL`), `PYTHONUNBUFFERED=1`,
       uvicorn sans configuration propre (`log_config=None`) — 23/10
@@ -106,7 +111,7 @@ présents (vérifiés le 27/10). Compteur de non-régression faisant foi :
       tranchées par le conseil, résiduelles = identités délibérées justifiées · preuve :
       `tests/unit/test_review.py`
 
-## 4bis. Nommage des entités — en cours, `N1`+`N2`+`N3`+`N4`+`N5`+`N6`+`N7` livrés 27/10
+## 4bis. Nommage des entités — en cours, `N1`…`N8` livrés 27/10 (`N9` = bascule `prompts/v5` avec `N2`)
 (`docs/plan-nommage-entites.md`)
 
 Problème : sur source latine (ex. en→fr), 100 % des décisions v1 sont un repli
@@ -255,9 +260,10 @@ Problème : sur source latine (ex. en→fr), 100 % des décisions v1 sont un rep
       périmées · preuve : `tests/unit/test_rename.py` (+7 : sélection non
       décidées, simulation placeholder v1, aperçu sans écriture, run v1+revue
       correction+invalidation, idempotence second run muet, périmètre inconnu
-      refusé par le stage), `tests/web/test_bible.py` (+2 :
+      refusé par le stage), `tests/web/test_bible.py` (+4 :
       `?scope=undecided` + périmètre par défaut intact, propositions
-      preview→apply v1→v2 human confiance `NULL` + audit + impact),
+      preview→apply v1→v2 human confiance `NULL` + audit + impact, verrou des
+      versions prévisualisées, refus 409 pendant un job de nommage actif),
       `tests/orchestration/test_cli_jobs.py` (+1 : `--scope` inconnu refuse
       sans job), `tests/web/test_llm_config.py` (fallback namer → analyst,
       autres `null`) ; build webui + `i18n:check` verts (905 chaînes en/fr) ;
@@ -286,9 +292,24 @@ Problème : sur source latine (ex. en→fr), 100 % des décisions v1 sont un rep
       `test_stored_naming_decisions_legacy_marker_bridge`),
       `tests/unit/test_nomenclature.py`, `tests/unit/test_bible_families_persist.py`,
       `tests/unit/test_series_inheritance.py`, `tests/web/test_bible.py`
-- [ ] N8/N9 docs (architecture §6, rapport, AGENTS) — la bascule
-      `prompts_version = "v5"` est **faite** avec N2 (copie `v4/` + `namer.md`,
-      invalidation attendue des clés d'idempotence, invariant 6)
+- [x] **N8/N9 docs** : `architecture.md` §6 — bloc « Règles de nomenclature par
+      défaut » remplacé par les **trois niveaux** (mécanique / éditorial /
+      contrôle) avec le `namer`, la règle « décision tranchée seulement »,
+      `keep` = choix tracé, relecture à couverture complète + routage par
+      risque, job `rename` ; lignes `term_decisions` du modèle de données
+      mises à jour (stratégie `keep`, confiance, auteurs) ;
+      `docs/rapport.md` — D-N1…D-N9 actés dans les acquis (point 10) et
+      acquis 5 réaligné sur la migration LiteLLM (D-M9 : garde-fou inter-familles
+      porté par l'admin, plus par `family_conflicts`) ;
+      `AGENTS.md` — invariant 2 complété (« une décision n'existe que si elle
+      a été tranchée ; la conservation est un choix tracé »), table des rôles
+      LLM (10 rôles, replis, gardes inter-familles), statuts des plans
+      rafraîchis ; `docs/plan-migration-litellm.md` annexe 2 — carte-guide
+      `namer` (alignée sur les clés `models.guide.namer.*` livrées en N6) ;
+      la bascule `prompts_version = "v5"` est **faite** avec N2 (copie `v4/` +
+      `namer.md`, `test_prompt_formatting.py` couvre `namer`, invalidation
+      attendue des clés d'idempotence, invariant 6) — 27/10 · tranche docs
+      seules, compteur inchangé
 - [ ] Évaluation : jeu annoté multi-paires, œuvre peu diffusée, ablation (a)→(d),
       seuils fixés avant mesure
 
@@ -338,12 +359,88 @@ constats marqués ✔ revérifiés directement dans le code. Ordre : A → B →
 - [x] **D-1 anti-spoiler à date** : alias, entités et décisions filtrés par
       `from_chapter`/`first_chapter`/`revealed_at_chapter`/`valid_from_chapter` —
       27/10 · preuve : `tests/unit/test_alias_anti_spoiler.py`, `test_assembler.py`
-- [ ] **Lot B — QA** : prompt juge v5 (définitions, exemples, contre-exemples, `quote`) ;
-      score MQM normalisé par volume ; verdict **par segment** ; agrégation sans perte
-      pour `critical`/`major` + confirmation ; contrôles génériques (copie de source,
-      script/langue de sortie, méta-texte, délimiteurs, n-grammes, encodage) ; gradation
-      `blocking`/`warning` et exhaustivité ; contexte étendu du juge ; jeu annoté +
-      calibration
+- [x] **Lot B — première tranche (B-2 + B-6 gradation) — score MQM et
+      gradation des contrôles** : poids MQM standard (critical 25 / major 5 /
+      minor 1 / cosmetic 0), densité normalisée par volume source (unité par
+      profil `LanguageProfile.is_cjk` : mots en alphabétique, caractères en
+      CJK), `score = 1 − min(1, densité / seuil_échec)` avec
+      `MQM_FAIL_THRESHOLD` **fixé avant mesure** ; la confiance du juge
+      redevient un **signal séparé** (plus mélangée au score) ;
+      `DeterministicCheck.severity` (`blocking`/`warning`) : seuls les
+      `blocking` déclenchent la réparation, `ratio`/`omission`/`loops`/
+      `tu_vous` démarrent en `warning` (jamais de réparation déclenchée par un
+      contrôle non calibré — §9), les autres gardent `blocking` (non-régression
+      zh→fr) ; `QaIssue.quote` ; `qa_results.score_version`
+      (`SCORE_VERSION = "mqm1-window"`, migration `0021` nullable sans backfill,
+      patch `SQLITE_COLUMN_PATCHES` — avec rattrapage du patch manquant
+      `term_decisions.confidence` de la migration `0020`) ; `score()` garde sa
+      signature (volume en mot-clé optionnel), `route()` garde la gradation
+      accepted > flagged > repair — 27/10 · preuve : `tests/unit/test_routing.py`
+      (+5 : poids MQM, normalisation par volume, unités source, gradation
+      `warning`), `tests/unit/test_deterministic.py` (carte des sévérités),
+      `tests/unit/test_migrate.py`,
+      `tests/integration/test_translation_pipeline.py` (réparation ciblée
+      déclenchée par un échec **bloquant**, `warning` seul → `flagged` sans
+      réparation — la réparation ciblée F10/F7/F6 est re-bâtie sur
+      `cjk_residual`, `omission` ne réparant plus seul) ; **revue de code** :
+      `QaOut.score_version` exposé, `original_qa` **masque** tout score d'un
+      autre protocole (`score=None`, jamais de delta entre deux grilles),
+      `ReviewPage` ne soustrait qu'à `score_version` identique (relecture
+      webui : `tests/web/test_review.py` +1, build webui et `i18n:check`
+      verts) ; ruff + `mypy --strict` verts
+- [x] **Arbitrage §6.1 — empreinte de contenu des prompts dans les clés
+      d'idempotence** (conflit `v5/` édition en place vs clés, tranché avant
+      B-1) : `prompt_fingerprint` (`llm/client.py`) — digest du prompt
+      **effectif**, patron `_seeds_digest`/`chapter_rule_idempotency_key` —
+      entre dans les clés d'appel **et** de ligne de chaque étape à prompt
+      fichier : map (`_map_key`, `extract.md` ou repli en code), nommage
+      (`namer.md`), scène, traduction (`translate.md` + contraintes développées),
+      juge (`judge.md`), réparation / seconde chance (`repair.md`), synonymes,
+      `ui_locales` ; prompts en code (revue, style, résumés) inchangés
+      (transchant) ; `context_hash` **non touché** (ancrage de fraîcheur :
+      l'édition d'un prompt n'invalide que l'étape concernée, la re-traduction
+      relève de la procédure « invalidation volontaire ») ; coût unique assumé
+      (les clés changent de forme, premier rejeu sans cache) — 27/10 · preuve :
+      `tests/unit/test_prompt_fingerprint.py` (+4),
+      `tests/unit/test_judge.py` (`test_judge_key_tracks_prompt_content`),
+      `tests/unit/test_scene.py` (`test_scene_key_tracks_prompt_content`),
+      `tests/unit/test_open_fixes.py`, `tests/unit/test_second_chance.py`,
+      `tests/integration/test_translation_pipeline.py` (empreinte dans
+      `test_repair_keys_ignore_llm_descriptions`)
+- [x] **Lot B — B-1 : prompt du juge v5** (D-Q3, constat A1) :
+      `prompts/v5/judge.md` réécrit — définitions opérationnelles des **six**
+      axes (accuracy, terminology, fluency, style, `locale_convention`,
+      `audience`), registre sorti de `terminology` (constat A1) au profit de
+      `style`, barème de sévérité avec exemples par niveau, contre-exemples
+      « ne pas signaler », localisation par `segment_id`, champ `quote`,
+      `confidence` = P(verdict correct) ancrée, règle « `issues` vide si aucun
+      défaut » ; `QaCategory` gagne `locale_convention` et `audience` (parité
+      prompt ↔ schéma) — 27/10 · preuve : `tests/unit/test_judge_prompt_v5.py`
+      (+7, dont parité axes ↔ `QaCategory`, R11 sans écho de forme JSON)
+- [x] **Lot B — B-3 : verdict par segment** (Q4, A3, T8) :
+      `routing.segment_statuses` (accepted/flagged par segment ; doute non
+      localisable → fenêtre entière flaggée, gradation B-6) ; `translations.status`
+      porte le statut par segment (finalisation + publication seconde chance) ;
+      compteurs par segment ; `sc_targets` focalise les segments douteux (signaux
+      ∪ flaggés, repli fenêtre sans signal) ; QA de fenêtre inchangée + issues
+      filtrées par `segment_id` (`review._qa_outs`) ; `is_better` départage par
+      le nombre de segments `accepted` avant le score ;
+      `SEGMENT_SCORE_VERSION="mqm1-segment"` (`evaluate_candidate`,
+      `_original_qa_out` ne compare que segment-à-segment) ; garde
+      anti-écrasement à **statut épinglé** par segment (`published_statuses` —
+      un marquage humain rend le segment inéligible) — 27/10 · preuve :
+      `tests/unit/test_routing.py` (+7),
+      `tests/integration/test_translation_pipeline.py`,
+      `tests/web/test_review.py` — **1259 tests verts** (1 skip)
+- [ ] **Lot B — reste** : **B-4** agrégation
+      sans perte
+      (`(segment_id, category)`) + passe de confirmation ; **B-5** contrôles
+      génériques (`qa/generic.py`, `rapidfuzz` épinglé) ; **B-6 reste** :
+      collecte exhaustive par contrôle, re-juge renforcé sur confiance basse ;
+      **B-7** contexte étendu du juge (blocs arc + continuité) ; **B-8** jeu
+      annoté + calibration ; **B-9 reste** : `check_ratio` par famille de
+      scripts, `check_numbers` à frontières, `check_dialogue_punctuation` via
+      `TypographyProfile`
 - [ ] **Lot E — typographie/export** : `TypographyProfile` (fr corrigé, en, es, de, it, ru,
       ja…) ; titres de chapitre/œuvre traduits (segment `title`) ; notes d'auteur
       persistées ; profils ko/ru/de/es/it/pt ; EPUB (TOC hiérarchique, JSONL complet)
@@ -371,7 +468,7 @@ constats marqués ✔ revérifiés directement dans le code. Ordre : A → B →
       seuils fixés avant mesure (`second_chance_min_gain`, `seuil_échec` MQM, similarité
       `copy_of_source`, poids MQM, `audit_max_rounds`)
 
-## 4quater. Validation des hypothèses ◇ — en cours, V-1 à V-6 livrés 27/10 (`docs/plan-validation-hypotheses.md`)
+## 4quater. Validation des hypothèses ◇ — en cours, V-1 à V-7 et V-11 livrés 27/10 (`docs/plan-validation-hypotheses.md`)
 
 Chaque ◇ du plan qualité a un mécanisme **classé par ce qui peut la trancher** : **P**
 (propriété, CI) · **M** (mesure déterministe, sans LLM) · **J** (jugement, hors CI).

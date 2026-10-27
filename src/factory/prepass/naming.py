@@ -32,7 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from factory.context.alias_index import AliasIndex
 from factory.db.orm import Entity, StyleGuide, Summary, TermDecision
 from factory.languages import get_profile
-from factory.llm.client import LlmGateway, idempotency_key
+from factory.llm.client import LlmGateway, idempotency_key, prompt_fingerprint
 from factory.llm.parallel import DEFAULT_PHASE_CONCURRENCY, fan_out, unit_limit, unit_session
 from factory.models.ir import Work
 from factory.models.prepass import NamingBatch
@@ -467,6 +467,7 @@ async def name_entities(
             f"b{lot}.{_lot_digest(work.id, batch)}",
             prompt_version,
             model,
+            prompt_fingerprint(system_prompt),
         )
         async with unit_session(session_factory, session) as s:
             result, _call = await gateway.complete(
@@ -620,6 +621,7 @@ async def rename_entities(
             f"b{lot}.{_lot_digest(work.id, batch)}",
             prompt_version,
             model,
+            prompt_fingerprint(system_prompt),
         )
         async with unit_session(session_factory, session) as s:
             result, _call = await gateway.complete(

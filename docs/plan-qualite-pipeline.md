@@ -223,6 +223,52 @@ dépendre d'un choix éditorial.
 C'est le lot qui rend la qualité **mesurable** ; à livrer avant d'ajuster les prompts de
 traduction (sans mesure fiable, on optimise à l'aveugle).
 
+> **Livré le 27/10 — première tranche (B-2 + gradation B-6), aucun prompt touché.**
+> **B-2** : `qa/routing.py` — poids MQM standard (`MQM_SEVERITY_WEIGHT` :
+> critical 25 / major 5 / minor 1 / cosmetic 0), densité normalisée par volume
+> source (`count_source_units` : mots en alphabétique, caractères en CJK via
+> `LanguageProfile.is_cjk`), `score = 1 − min(1, densité / MQM_FAIL_THRESHOLD)`
+> avec `MQM_FAIL_THRESHOLD` fixé avant mesure (recalibrable par B-8, ce qui
+> change `SCORE_VERSION`) ; la `confidence` du juge redevient un signal séparé ;
+> `score()` garde sa signature (volume en mot-clé `source_units`, volume
+>   nominal `SCORE_REFERENCE_UNITS` sinon) ; tous les appels de
+> `pipeline.py` passent le volume réel de la fenêtre. **B-6 (gradation)** :
+> `models/qa.py` — `CheckSeverity` (`blocking`/`warning`) porté par
+> `DeterministicCheck.severity` (défaut `blocking` = comportement historique) ;
+> `route()` ne répare plus que sur les `blocking` — `ratio`, `omission`,
+> `loops`, `tu_vous` démarrent en `warning` (jamais de réparation déclenchée par
+> un contrôle non calibré, §9), les contrôles non listés (dont `numbers`,
+> `names`, `cjk_residual`, `dialogue_punctuation`) gardent `blocking` pour la
+> non-régression zh→fr ; un échec `warning` seul donne `flagged`, jamais
+> `accepted`. **`QaIssue.quote`** (modèle, persisté dans le JSON de
+> `qa_results.checks`). **Migration `0021`** : `qa_results.score_version`
+> (nullable, sans backfill) marquant le protocole — `NULL` = historique,
+> `"mqm1-window"` = B-2 ; les scores par segment (B-3) porteront leur propre
+> version. `SQLITE_COLUMN_PATCHES` complété (dev SQLite), avec rattrapage du
+> patch manquant `term_decisions.confidence` (migration `0020`). Reste à
+> livrer : B-1 (livré en deuxième tranche, voir ci-dessous), B-3, B-4, B-5,
+> le reste de B-6 (collecte exhaustive, re-juge renforcé), B-7, B-8, B-9.
+
+> **Livré le 27/10 — deuxième tranche (arbitrage §6.1 + B-1).**
+> **Arbitrage §6.1 tranché** : l'empreinte de **contenu** du prompt effectif
+> (`prompt_fingerprint`, `llm/client.py` — patron `_seeds_digest`) entre dans
+> les clés d'appel et de ligne de chaque étape à prompt fichier (map, nommage,
+> scène, traduction, juge, réparation / seconde chance, synonymes, `ui_locales`)
+> ; le `context_hash` reste l'ancrage de fraîcheur, l'édition de `v5/`
+> n'invalide que l'étape concernée ; coût unique assumé (changement de forme des
+> clés). Preuves : `tests/unit/test_prompt_fingerprint.py` (+4) et les tests de
+> sensibilité de clés dans `test_judge.py`, `test_scene.py`,
+> `test_open_fixes.py`, `test_second_chance.py`,
+> `tests/integration/test_translation_pipeline.py`.
+> **B-1 livré** : `prompts/v5/judge.md` réécrit (définitions opérationnelles des
+> **six** axes — `QaCategory` gagne `locale_convention` et `audience` pour la
+> parité prompt/schéma, registre sorti de `terminology` au profit de `style` —
+> barème de sévérité avec exemples par niveau, contre-exemples « ne pas
+> signaler », localisation par `segment_id`, `quote`, `confidence` =
+> P(verdict correct) ancrée, « `issues` vide si aucun défaut »). Preuve :
+> `tests/unit/test_judge_prompt_v5.py` (+7, dont la parité axes ↔ `QaCategory`).
+> Reste à livrer : B-3, B-4, B-5, le reste de B-6, B-7, B-8, B-9.
+
 - **B-1 Prompt du juge v5 (Q3, A1)** — `prompts/v5/judge.md` : définitions
   opérationnelles par axe (accuracy, terminology, fluency, style **+ locale convention
   et audience appropriateness**, registre sorti de `terminology`), barème de sévérité
@@ -233,7 +279,9 @@ traduction (sans mesure fiable, on optimise à l'aveugle).
   **localisation par `segment_id`**, champ `quote` (extrait fautif), `confidence`
   définie comme P(verdict correct) avec échelle ancrée, règle explicite « `issues`
   vide si aucun défaut ». Paramétré par `__SOURCE_LANGUAGE__`/`__TARGET_LANGUAGE__`.
-  `QaIssue` gagne `quote: str | None`.
+  `QaIssue` gagne `quote: str | None` ; `QaCategory` gagne `locale_convention` et
+  `audience` (parité prompt ↔ schéma, le reste du pipeline est agnostique de la
+  catégorie). **Livré le 27/10** (deuxième tranche).
 - **B-2 Score MQM normalisé (Q3, A2)** — `qa/routing.py` : `penalty = Σ poids(sévérité)`
   avec poids MQM standard (critical 25 / major 5 / minor 1 / cosmetic 0), normalisé par
   volume source (`mots/caractères`, **unité par profil** : mots en alphabétique,
@@ -272,6 +320,33 @@ traduction (sans mesure fiable, on optimise à l'aveugle).
      améliore 1 segment et en dégrade 5 serait retenu — constat T8).
   Migration : aucune colonne ; `score_version` (migration `0021`) distingue les scores
   par segment des scores de fenêtre historiques.
+
+  > **Livré le 27/10** (troisième tranche). `routing.segment_statuses` dérive le
+  > verdict par segment (règle stricte du §ci-dessus ; **doute non localisable** —
+  > verdict de fenêtre défavorable sans aucun signal localisable — → fenêtre
+  > entière flaggée, graduation B-6 ; un signal localisé, même `minor`, ne doute
+  > que de son segment). `translations.status` porte le statut par segment
+  > (finalisation **et** publication seconde chance) ; les compteurs
+  > `result.accepted`/`flagged` comptent par segment (§1) ;
+  > `sync_chapter_status` inchangé mais significatif (§2) ; la seconde chance se
+  > déclenche sur fenêtre douteuse (agrégat des segments douteux) et
+  > `sc_targets` **focalise** les segments douteux (signaux ∪ `flaggés`, repli
+  > fenêtre entière seulement sans signal — §3) ; verdict de fenêtre inchangé
+  > pour la boucle de réparation (§4) ; QA de fenêtre inchangée, issues du juge
+  > **filtrées par `segment_id`** dans les vues segment
+  > (`review._qa_outs(segment_id=…)`, §5) ; `is_better` départage par le nombre
+  > de segments `accepted` avant le score (§6). `SEGMENT_SCORE_VERSION =
+  > "mqm1-segment"` : `evaluate_candidate` (évaluation par segment) la porte,
+  > `_original_qa_out` ne compare plus que du segment-à-segment (masquage des
+  > autres protocoles) — le gate `score_version` du front est inchangé. Garde
+  > anti-écrasement : **statut épinglé par segment** (`published_statuses`) — un
+  > marquage humain (`accepted` ↔ `flagged`, sans nouvelle ligne) rend le
+  > segment inéligible (faille refermée : une ligne `accepted` humaine n'est
+  > plus réécrivable par la seconde chance). Preuves :
+  > `tests/unit/test_routing.py` (+7 : `segment_statuses`, T8),
+  > `tests/integration/test_translation_pipeline.py` (comptes par segment,
+  > ciblage focalisé, garde à statut épinglé),
+  > `tests/web/test_review.py` (comparaison segment-à-segment). 1259 tests verts.
 - **B-4 Agrégation sans perte (Q5, A4)** — `qa/judge.py:aggregate_judge_results` :
   clé de vote `(segment_id, category)` ; sévérité retenue = **max** des passes
   signalantes ; un `critical` vu par **≥ 1 passe** (≥ 2 en mode renforcé) est conservé
@@ -661,8 +736,42 @@ invalidations complètes de l'œuvre.
   `translate*.md`, `scene.md`, `repair.md`, `extract.md/json` de ce plan). Tant que
   `prompts_version` reste `"v4"`, aucun fichier de `prompts/v5/` n'est lu : on peut
   donc les préparer **sans effet**, puis basculer la version en **un seul commit**.
-  Un fichier de `v5` livré **avant** la bascule ne doit **jamais** être modifié après
-  la bascule sans nouvelle version (convention de `config.py:99-104`).
+  Un fichier de `v5` livré **avant** la bascule peut être **complété en place**
+  par les lots suivants : l'empreinte de contenu dans les clés (ci-dessous) rend
+  chaque édition visible et n'invalide que l'étape concernée — la convention de
+  `config.py` (« pas d'édition silencieuse d'une version livrée ») redevient
+  ainsi **mécaniquement vérifiable** ; une nouvelle étiquette de version reste la
+  voie d'une invalidation volontairement large.
+
+  > **Conflit tranché et livré le 27/10 (empreinte de contenu des prompts)** :
+  > la bascule avait eu lieu au plan nommage (N2) avec `v5/` = copie de `v4/` +
+  > `namer.md` — les réécritures promues par ce plan (`judge.md`,
+  > `translate*.md`…) sont des **modifications de fichiers déjà livrés**, que le
+  > transchamp opérationnel (« les lots du plan qualité modifient `v5/` en
+  > place ») autorisait mais que la convention ci-dessus interdisait. Le
+  > garde-fou manquant était mécanique : les clés d'idempotence ne portaient que
+  > le **nom** de version (`prompt_version="v5"`, `context_hash`), pas
+  > l'empreinte du fichier — une édition en place ne re-jouait **rien**
+  > (invariant 6 en esprit). **Décision livrée** : l'empreinte de **contenu** du
+  > prompt **effectif** (texte réellement envoyé, fragment de contraintes
+  > développé inclus) entre dans les clés d'appel **et** les clés de ligne de
+  > chaque étape à prompt fichier — helper `prompt_fingerprint`
+  > (`llm/client.py`), patron `_seeds_digest` de `judge_key` et de
+  > `chapter_rule_idempotency_key`. Couverture : map (`extract.md` ou repli en
+  > code), nommage (`namer.md`), scène, traduction, juge, réparation / seconde
+  > chance, synonymes, `ui_locales` ; les prompts **en code** (revue, style,
+  > résumés) restent versionnés par `prompt_version` (transchant connu) ;
+  > `extract.json` est la doc du schéma, non lue par le code. L'édition de
+  > `v5/` invalide **exactement** l'étape concernée (`judge.md` ne re-traduit
+  > rien), **sans** marquer les traductions `stale` : le `context_hash` reste
+  > l'ancrage de fraîcheur (source/bible/fenêtre/modèle) et la procédure
+  > « invalidation volontaire » décide des re-traductions. Coût unique assumé :
+  > les clés changent de forme, les appels déjà cachés sous l'ancienne forme ne
+  > sont pas réutilisés au premier rejeu. Preuves :
+  > `tests/unit/test_prompt_fingerprint.py`, `tests/unit/test_judge.py`
+  > (`test_judge_key_tracks_prompt_content`), `tests/unit/test_scene.py`,
+  > `tests/unit/test_open_fixes.py`, `tests/unit/test_second_chance.py`,
+  > `tests/integration/test_translation_pipeline.py`.
 - `CONTEXT_RENDER_VERSION` : `2` → **`3`** (`context/assembler.py:62`), **une seule
   fois**, au moment de la bascule ; ajouter la ligne d'historique correspondante au
   commentaire (`3` = hash complet alias/noyau/résumés, genre, type de segment dans la

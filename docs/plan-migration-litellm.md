@@ -888,7 +888,8 @@ invalidation**.
 
 Affichées au-dessus de chaque rôle sur l'écran « Rôles » ; information, jamais un
 filtre. Contenu proposé le 24/10 (autonomie de rédaction, §14.10) — révisable
-par l'opérateur, sans migration.
+par l'opérateur, sans migration. La carte `namer` est arrivée avec le plan de
+nommage (`docs/plan-nommage-entites.md`, N6, 27/10).
 
 Recommandations transverses SOTA :
 
@@ -923,6 +924,7 @@ Recommandations transverses SOTA :
 | `reviewer` | rigueur de relecture de nomenclature, sens du détail, sortie structurée fiable (écarts + corrections) | coupé ou effort bas | contrôle de conformité, pas de raisonnement créatif ; volume moyen → modèle économique exact plutôt que puissant |
 | `council` | arbitrage motivé des désaccords (juge vs reviewer), respect des règles de nomenclature, pondération des signaux | coupé ou effort bas | appelé uniquement sur désaccord → un modèle plus fort reste possible sans faire exploser le coût ; température basse |
 | `chapter_rule_generator` | sortie structurée fiable (règles de chapitrage), compréhension des conventions de chapitrage multilingues | coupé ou effort bas | appel ponctuel par œuvre (assistant de règle de chapitres) ; la fiabilité de la sortie structurée prime sur tout |
+| `namer` | connaissance culturelle et éditoriale de la paire de langues, sortie structurée fiable (formes avec stratégie, confiance et justification), confort en long contexte | effort **bas** suffit (la décision est courte et structurée) mais raisonnement **conservé** : une décision de nommage s'applique à toute l'œuvre et coûte cher à défaire | rôle **optionnel** (repli `analyst` tant qu'il n'est pas affecté, D-N9) ; décide les noms **une fois pour toute l'œuvre** — une mauvaise forme se propage partout : privilégier la qualité ; autre famille que `reviewer` et `council` (biais d'auto-préférence) |
 
 ---
 

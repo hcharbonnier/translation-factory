@@ -60,9 +60,16 @@ def test_map_key_includes_input_version() -> None:
     """Le format de l'entrée entre dans la clé : changer la forme rejoue l'extraction."""
     work = Work(id="w1", title="T")
     chapter = _chapter()
-    key = map_mod._map_key(work, chapter, "v1", "m")
-    assert key == map_mod._map_key(work, chapter, "v1", "m"), "la clé est stable"
-    assert key != map_mod._map_key(work, chapter, "v2", "m"), "la version de prompt change la clé"
+    key = map_mod._map_key(work, chapter, "v1", "m", system_prompt="PROMPT")
+    assert key == map_mod._map_key(work, chapter, "v1", "m", system_prompt="PROMPT"), (
+        "la clé est stable"
+    )
+    assert key != map_mod._map_key(work, chapter, "v2", "m", system_prompt="PROMPT"), (
+        "la version de prompt change la clé"
+    )
+    assert key != map_mod._map_key(work, chapter, "v1", "m", system_prompt="autre PROMPT"), (
+        "l'empreinte de contenu du prompt change la clé (§6.1 : édition en place)"
+    )
     # La version du format d'entrée est dans la clé : préfixer les segments par
     # leur ID change la demande, donc l'extraction est rejouée (invariant 1).
     assert map_mod.MAP_INPUT_VERSION == 2
@@ -74,6 +81,7 @@ def test_map_key_includes_input_version() -> None:
         f"in{map_mod.MAP_INPUT_VERSION + 1}",
         "v1",
         "m",
+        map_mod.prompt_fingerprint("PROMPT"),
     )
 
 

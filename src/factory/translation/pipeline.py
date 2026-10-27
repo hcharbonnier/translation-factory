@@ -167,8 +167,16 @@ class _SecondChanceCandidate:
     translations: dict[str, str]
     initial_rows: dict[str, _AttemptRecord]
     published_row_ids: dict[str, int]
+    #: Statuts **épinglés** au moment de la collecte (B-3 : le statut est par
+    #: segment) : le garde anti-écrasement n'accepte qu'une ligne dont le statut
+    #: est **inchangé** — un marquage humain (`accepted` ↔ `flagged`) rend le
+    #: segment inéligible, même sans nouvelle ligne.
+    published_statuses: dict[str, str]
     baseline_decision: RoutingDecision
     baseline_score: float
+    # Segments `accepted` de la référence (B-3 §6, constat T8) : départage
+    # deux candidats de même verdict avant les scores.
+    baseline_accepted: int
     judge_passes: int
     repair_round: int
     sc_model: str
@@ -362,6 +370,18 @@ async def _build_window_context(
     return context, eff_cfg, translator_effort
 
 
+def _window_source_units(window: Window, source_language: str) -> int:
+    """Volume source de la fenêtre pour le score MQM normalisé (lot B-2).
+
+    Unité par profil (`LanguageProfile.is_cjk`) : mots en alphabétique,
+    caractères en CJK — aucune règle par paire de langues.
+    """
+    return routing.count_source_units(
+        "\n".join(seg.source_text for seg in window.segments),
+        is_cjk=get_profile(source_language).is_cjk,
+    )
+
+
 async def evaluate_candidate(
     session: AsyncSession,
     session_factory: async_sessionmaker[AsyncSession],
@@ -381,7 +401,9 @@ async def evaluate_candidate(
     Le contexte est celui de la fenêtre réelle du chapitre (continuité, arc,
     bible) ; les résultats sont journalisés sur la ligne `translations`
     concernée (`qa_results`, issues du juge incluses). Le verdict est
-    consultatif : c'est l'humain qui accepte ou signale ensuite.
+    consultatif : c'est l'humain qui accepte ou signale ensuite. Le score est
+    normalisé sur le **segment** (B-3, `routing.SEGMENT_SCORE_VERSION`) : il ne
+    se compare jamais à un score de fenêtre (§6.1).
     """
     bible = await persist.load_bible(session, work.id)
     if bible is None:
@@ -460,11 +482,15 @@ async def evaluate_candidate(
         translation_id=translation_id,
         kind="judge",
         checks=None,
-        score=routing.score(judge_outcome.result),
+        score=routing.score(
+            judge_outcome.result,
+            source_units=_window_source_units(window, work.source_language),
+        ),
         verdict=decision.value,
         judge_model=judge_model,
         judge_passes=[p.to_dict() for p in judge_outcome.passes],
         judge_result=judge_outcome.result,
+        score_version=routing.SEGMENT_SCORE_VERSION,
     )
     return checks, judge_outcome.result, decision
 
@@ -480,12 +506,15 @@ async def _persist_qa(
     judge_model: str | None,
     judge_passes: list[dict[str, object]] | None = None,
     judge_result: JudgeResult | None = None,
+    score_version: str | None = None,
 ) -> None:
     """Journalise le résultat QA ; côté juge, `judge_passes` épingle la provenance
     de chaque passe (spec du modèle + clé + confiance — invariant 9).
 
     `judge_result` (relecture) enrichit la charge avec les issues agrégées du
     juge : sans elles, l'humain ne peut pas évaluer la qualité d'une proposition.
+    `score_version` (`qa/routing.SCORE_VERSION`, migration `0021`) marque le
+    protocole du `score` : jamais de comparaison entre deux versions.
     """
     if checks is not None:
         payload = json.dumps([c.model_dump() for c in checks])
@@ -508,6 +537,7 @@ async def _persist_qa(
             kind=kind,
             checks=payload,
             score=score,
+            score_version=score_version,
             verdict=verdict,
             judge_model=judge_model,
         )
@@ -660,6 +690,7 @@ async def _translate_chapter(
         if sc_queue is not None and second_chance_cfg is not None:
             await _recover_sc_candidate(
                 session, window, context,
+                source_language=work.source_language,
                 second_chance_cfg=second_chance_cfg,
                 sc_queue=sc_queue,
                 chapter_result=result,
@@ -760,7 +791,8 @@ async def _translate_chapter(
                 continue  # la réparation ne touche que les segments signalés
             repaired_rows[seg_id] = _AttemptRecord(
                 idempotency_key=repair_mod.repair_row_key(
-                    context, failed_ids, judge_result.issues, checks, repair_round, repair_model, seg_id
+                    context, failed_ids, judge_result.issues, checks, repair_round, repair_model, seg_id,
+                    repair_prompt=repair_prompt,
                 ),
                 attempt=repair_round,
                 model=repair_model,
@@ -787,7 +819,14 @@ async def _translate_chapter(
     # (modèle de réparation, tentative de la ronde). Les lignes de seconde
     # chance (retenues ou écartées) sont persistées par la phase différée.
     final_status = "accepted" if decision == RoutingDecision.ACCEPTED else "flagged"
-    final_score = routing.score(judge_result)
+    final_score = routing.score(
+        judge_result, source_units=_window_source_units(window, work.source_language)
+    )
+    # Verdict **par segment** (B-3) : chaque ligne publiée porte le statut de
+    # **ses** issues localisées + suspects déterministes — le verdict de fenêtre
+    # (`final_status`, agrégat) reste celui de la QA partagée et du routage de
+    # réparation (B-3 §4).
+    seg_statuses = routing.segment_statuses(window.segment_ids, checks, judge_result)
     await _sub_emit(
         sub, "qa", f"verdict {final_status} · {len(window.segments)} segment(s)"
     )
@@ -815,7 +854,8 @@ async def _translate_chapter(
         if record is None:
             record = _AttemptRecord(
                 idempotency_key=translator_mod.translation_row_key(
-                    context, analyst_model, translator_model, seg_id
+                    context, analyst_model, translator_model, seg_id,
+                    translate_prompt=translate_prompt,
                 ),
                 attempt=1,
                 model=translator_model,
@@ -831,7 +871,7 @@ async def _translate_chapter(
             model=record.model,
             prompt_version=prompt_version,
             bible_version=bible.version,
-            status=final_status,
+            status=seg_statuses[seg_id].value,
         )
         initial_rows[seg_id] = record
         published_row_ids[seg_id] = row.id
@@ -847,19 +887,31 @@ async def _translate_chapter(
         checks=None, score=final_score, verdict=final_status, judge_model=judge_model,
         judge_passes=[p.to_dict() for p in judge_outcome.passes] if judge_outcome else None,
         judge_result=judge_result,
+        score_version=routing.SCORE_VERSION,
     )
 
-    if final_status == "accepted":
-        result.accepted = len(window.segment_ids)
-    else:
-        result.flagged = len(window.segment_ids)
+    # Comptage par **segment** (B-3 §1) : plus un bloc `len(window.segment_ids)`.
+    result.accepted = sum(
+        1 for st in seg_statuses.values() if st == RoutingDecision.ACCEPTED
+    )
+    result.flagged = sum(
+        1 for st in seg_statuses.values() if st == RoutingDecision.FLAGGED
+    )
     await sync_chapter_status(session, work.id, chapter.index)
 
-    if sc_queue is not None and second_chance_cfg is not None and final_status == "flagged":
-        # Collecte du candidat de seconde chance (gate ouvert, sortie « flagged ») :
-        # cibles = issues du juge ∪ suspects des contrôles, la fenêtre entière
-        # seulement sans signal de segment ; le reste du matériel est figé ici
-        # pour la phase différée (clés calculées sur ce QA pré-réparation).
+    flagged_segments = [sid for sid in window.segment_ids if seg_statuses[sid] == RoutingDecision.FLAGGED]
+    # B-3 §3 : la seconde chance se déclenche sur la présence d'au moins un
+    # segment douteux (`flagged` ou signalé) — le verdict de fenêtre en est
+    # l'agrégat (`final_status`) — et `sc_targets` focalise les segments
+    # douteux (jamais les segments propres).
+    if sc_queue is not None and second_chance_cfg is not None and (
+        final_status == "flagged" or flagged_segments
+    ):
+        # Collecte du candidat de seconde chance (B-3 §3) : cibles **limitées
+        # aux segments douteux** (`flagged` ou signalés) — jamais les segments
+        # propres (coût et risque de dégradation). Le reste du matériel est
+        # figé ici pour la phase différée (clés calculées sur ce QA
+        # pré-réparation).
         sc_targets = _sc_targets(
             window, list(judge_result.issues) if judge_result else [], list(checks)
         )
@@ -876,6 +928,7 @@ async def _translate_chapter(
                 translations=dict(translations),
                 initial_rows=dict(initial_rows),
                 published_row_ids=dict(published_row_ids),
+                published_statuses={seg: st.value for seg, st in seg_statuses.items()},
                 # La référence est le statut **publié** : après épuisement des
                 # réparations, une décision REPAIR est publiée comme FLAGGED.
                 baseline_decision=(
@@ -883,7 +936,13 @@ async def _translate_chapter(
                     if decision == RoutingDecision.ACCEPTED
                     else RoutingDecision.FLAGGED
                 ),
-                baseline_score=routing.score(judge_result),
+                baseline_score=routing.score(
+                    judge_result,
+                    source_units=_window_source_units(window, work.source_language),
+                ),
+                baseline_accepted=sum(
+                    1 for st in seg_statuses.values() if st == RoutingDecision.ACCEPTED
+                ),
                 judge_passes=judge_passes,
                 repair_round=repair_round,
                 sc_model=second_chance_cfg.spec,
@@ -898,40 +957,54 @@ def _sc_targets(
     issues: list[QaIssue],
     checks: list[DeterministicCheck],
 ) -> list[str]:
-    """Cibles d'une tentative de seconde chance : issues du juge ∪ suspects des
-    contrôles déterministes, la fenêtre entière seulement sans signal de segment."""
+    """Cibles d'une tentative de seconde chance : les segments **douteux** (B-3 §3).
+
+    Segments signalés (issues localisées du juge ∪ suspects des contrôles
+    déterministes) ou `flagged` par leur verdict de segment — la fenêtre
+    entière seulement quand aucun signal ne se localise (doute non
+    localisable). Jamais les segments propres : la seconde chance ne dégrade
+    pas les segments `accepted`.
+    """
     window_ids = set(window.segment_ids)
-    failed_set = {
+    signaled = {
         i.segment_id for i in issues if i.segment_id in window_ids
     } | {
         sid for c in checks if not c.passed for sid in c.segment_ids if sid in window_ids
     }
-    return sorted(failed_set) if failed_set else list(window.segment_ids)
+    statuses = routing.segment_statuses(
+        window.segment_ids, checks, JudgeResult(issues=issues)
+    )
+    flagged = {sid for sid, st in statuses.items() if st == RoutingDecision.FLAGGED}
+    targets = sorted(signaled | flagged)
+    return targets if targets else list(window.segment_ids)
 
 
 async def _writable_segments(
     sc_session: AsyncSession, candidate: _SecondChanceCandidate
 ) -> list[str]:
     """Garde anti-écrasement : segments dont la ligne publiée est **toujours** la
-    ligne courante `flagged`, sans aucune autre ligne ouverte (brouillon humain
-    compris).
+    ligne épinglée, au **statut inchangé** depuis la collecte (B-3 : le statut
+    est par segment), sans aucune autre ligne ouverte (brouillon humain compris).
 
-    La ligne courante se vérifie par son **ID épinglé** (`published_row_ids`),
-    jamais par la tentative la plus haute : l'historique supplanté peut porter
-    des tentatives plus hautes (réparations, anciennes secondes chances) que la
-    ligne publiée courante (invariant 9).
+    La ligne courante se vérifie par son **ID épinglé** (`published_row_ids`) et
+    son **statut épinglé** (`published_statuses`), jamais par la tentative la
+    plus haute : l'historique supplanté peut porter des tentatives plus hautes
+    (réparations, anciennes secondes chances) que la ligne publiée courante
+    (invariant 9), et un marquage humain (`accepted` ↔ `flagged`, sans nouvelle
+    ligne) change le statut — décision humaine, jamais écrasée.
     """
     writable: list[str] = []
     for seg_id in candidate.window.segment_ids:
         pinned_id = candidate.published_row_ids.get(seg_id)
-        if pinned_id is None:
+        expected_status = candidate.published_statuses.get(seg_id)
+        if pinned_id is None or expected_status is None:
             continue
         pinned = (
             (await sc_session.execute(select(Translation).where(Translation.id == pinned_id)))
             .scalars()
             .first()
         )
-        if pinned is None or pinned.status != "flagged":
+        if pinned is None or pinned.status != expected_status:
             continue
         other = (
             await sc_session.execute(
@@ -955,6 +1028,7 @@ async def _recover_sc_candidate(
     window: Window,
     context: AssembledContext,
     *,
+    source_language: str,
     second_chance_cfg: RoleConfig,
     sc_queue: list[_SecondChanceCandidate],
     chapter_result: ChapterResult,
@@ -1044,8 +1118,14 @@ async def _recover_sc_candidate(
                 for seg in window.segment_ids
             },
             published_row_ids={seg: current[seg].id for seg in window.segment_ids},
+            published_statuses={seg: current[seg].status for seg in window.segment_ids},
             baseline_decision=RoutingDecision.FLAGGED,
-            baseline_score=routing.score(judge),
+            baseline_score=routing.score(
+                judge, source_units=_window_source_units(window, source_language)
+            ),
+            baseline_accepted=sum(
+                1 for seg in window.segment_ids if current[seg].status == "accepted"
+            ),
             judge_passes=judge_passes,
             repair_round=0,
             sc_model=second_chance_cfg.spec,
@@ -1150,6 +1230,7 @@ async def _run_second_chance_phase(
                         idempotency_key=repair_mod.second_chance_row_key(
                             candidate.context, eligible, issues_f, checks_f,
                             sc_attempt, candidate.sc_model, seg_id,
+                            repair_prompt=repair_prompt,
                         ),
                         attempt=sc_attempt,
                         model=candidate.sc_model,
@@ -1178,12 +1259,22 @@ async def _run_second_chance_phase(
                 )
                 sc_judge = sc_outcome.result
                 sc_decision = routing.route(sc_checks, sc_judge)
-                sc_score = routing.score(sc_judge)
+                sc_score = routing.score(
+                    sc_judge,
+                    source_units=_window_source_units(candidate.window, work.source_language),
+                )
+                sc_statuses = routing.segment_statuses(
+                    candidate.window.segment_ids, sc_checks, sc_judge
+                )
                 sc_selected = routing.is_better(
                     sc_decision,
                     sc_score,
                     candidate.baseline_decision,
                     candidate.baseline_score,
+                    candidate_accepted=sum(
+                        1 for st in sc_statuses.values() if st == RoutingDecision.ACCEPTED
+                    ),
+                    baseline_accepted=candidate.baseline_accepted,
                     min_gain=settings.second_chance_min_gain,
                 )
                 # Tentative exécutée, quelle que soit la sélection.
@@ -1218,7 +1309,8 @@ async def _run_second_chance_phase(
                                 update(Translation)
                                 .where(
                                     Translation.id == candidate.published_row_ids[seg_id],
-                                    Translation.status == "flagged",
+                                    Translation.status
+                                    == candidate.published_statuses.get(seg_id, "flagged"),
                                 )
                                 .values(status="superseded")
                             ),
@@ -1236,7 +1328,7 @@ async def _run_second_chance_phase(
                             model=record.model,
                             prompt_version=prompt_version,
                             bible_version=bible.version,
-                            status=final_status,
+                            status=sc_statuses[seg_id].value,
                         )
                         if final_row_id == 0:
                             final_row_id = row.id
@@ -1260,6 +1352,7 @@ async def _run_second_chance_phase(
                             checks=None, score=sc_score, verdict=final_status, judge_model=judge_model,
                             judge_passes=[p.to_dict() for p in sc_outcome.passes],
                             judge_result=sc_judge,
+                            score_version=routing.SCORE_VERSION,
                         )
                     candidate.chapter_result.second_chance_used = sum(
                         1 for s in sc_records if s in writable_set
@@ -1299,6 +1392,7 @@ async def _run_second_chance_phase(
                             judge_model=judge_model,
                             judge_passes=[p.to_dict() for p in sc_outcome.passes],
                             judge_result=sc_judge,
+                            score_version=routing.SCORE_VERSION,
                         )
                 # Recomptage par segment de l'état final réellement laissé en
                 # base : verdict publié pour les lignes écrites par la phase,
@@ -1716,12 +1810,15 @@ async def retranslate_segments(
             judge_result = judge_outcome.result
             decision = routing.route(checks, judge_result)
             publish_status = "accepted" if decision == RoutingDecision.ACCEPTED else "flagged"
-            final_score = routing.score(judge_result)
+            final_score = routing.score(
+                judge_result, source_units=_window_source_units(window, work.source_language)
+            )
             published_rows: list[int] = []
             for seg_id in chapter_targets:
                 texte = window_texts[seg_id]
                 key = repair_mod.repair_row_key(
-                    context, chapter_targets, [], [], attempt, translator_model, seg_id
+                    context, chapter_targets, [], [], attempt, translator_model, seg_id,
+                    repair_prompt=repair_prompt,
                 )
                 # Une seule ligne courante par segment : finales **et** brouillons
                 # précédents restent consultables mais sont supplantés (invariant 9).
@@ -1758,6 +1855,7 @@ async def retranslate_segments(
                     judge_model=judge_model,
                     judge_passes=[p.to_dict() for p in judge_outcome.passes],
                     judge_result=judge_result,
+                    score_version=routing.SCORE_VERSION,
                 )
             await sync_chapter_status(session, work.id, chapter.index)
             await session.commit()

@@ -51,8 +51,8 @@ function verdictLabelKey(verdict: string | null | undefined) {
  * Charge utile enrichie côté relecture : issues agrégées du juge + confiance
  * (`qa_results.checks`), contrôles déterministes. Le verdict est consultatif —
  * c'est l'humain qui accepte ou signale ensuite. `originalQa` porte la QA de la
- * traduction remplacée (même protocole de notation) : les deux scores sont
- * comparables.
+ * traduction remplacée : les deux scores ne sont comparables qu'à **même
+ * version de protocole** (`score_version`, migration 0021) — sinon pas de delta.
  */
 function ProposalEvaluation({
   qa,
@@ -65,8 +65,13 @@ function ProposalEvaluation({
   const judge = qa.find((q) => q.kind === "judge");
   const deterministic = qa.find((q) => q.kind === "deterministic");
   const originalJudge = originalQa.find((q) => q.kind === "judge");
+  // Jamais de delta entre deux protocoles de notation (invariant 6) : les
+  // scores d'une autre version ne sont ni soustraits ni comparés.
+  const sameScale = judge?.score_version === originalJudge?.score_version;
   const delta =
-    judge?.score != null && originalJudge?.score != null ? judge.score - originalJudge.score : null;
+    sameScale && judge?.score != null && originalJudge?.score != null
+      ? judge.score - originalJudge.score
+      : null;
   const deltaText = delta === null ? "" : `${delta >= 0 ? "+" : ""}${delta.toFixed(2)}`;
   const judgeChecks = (judge?.checks ?? {}) as {
     issues?: Array<{ category: string; severity: string; description: string }>;

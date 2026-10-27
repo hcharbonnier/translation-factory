@@ -49,9 +49,11 @@ rejouée (marquée « mesure non rejouée »). Compteur de non-régression **uni
    résumés hiérarchiques, préfixe stable (prompt caching).
 4. **Traduction directe source→cible**, sans pivot ; analyse de scène amont, sortie
    structurée JSON stricte (deux transports équivalents, §7).
-5. **Juge d'une autre famille de modèles que le traducteur** (`family_conflicts`,
-   règle de famille générale couvrant les noms dérivés) ; jamais de jugement ni de
-   réparation par le traducteur.
+5. **Juge d'une autre famille de modèles que le traducteur** (biais
+   d'auto-préférence) ; jamais de jugement ni de réparation par le traducteur.
+   Depuis la migration LiteLLM (D-M9), la règle de famille n'est plus détectée ni
+   bloquée par le code : elle est portée par l'admin et rappelée par la carte-guide
+   du rôle `judge` — responsabilité assumée et tracée.
 6. **Invalidation comme dans un build** : `context_hash` sur IDs/versions ; un changement
    de bible, de prompt, de modèle ou de contexte marque `stale` et re-traduit.
 7. **Export typographique déterministe** par profil de langue ; reconstruction EPUB
@@ -59,6 +61,34 @@ rejouée (marquée « mesure non rejouée »). Compteur de non-régression **uni
 8. **Parallélisme hybride** : bible gelée → arcs en parallèle → audit → re-traduction ciblée.
 9. **Provenance complète** : `llm_calls` (erreurs, annulations, troncatures incluses),
    manifestes `runs`, payloads content-addressés consultables (webui Provenance).
+10. **Nommage des entités — une décision n'existe que si elle a été tranchée**
+    (D-N1…D-N9, `docs/plan-nommage-entites.md`, livré 27/10) :
+    - **D-N1** : le repli « identité » n'est jamais persisté comme décision ; sans
+      règle déterministe, l'entité reste **non décidée** (`(non décidé)` — déjà
+      toléré en aval par l'assembleur et `check_names`).
+    - **D-N2** : trois niveaux séparés — *mécanique* (translittération par profil
+      source, forme indicative), *éditorial* (rôle `namer`, par lots, contextuel),
+      *contrôle* (relecture croisée + conseil, routage par risque).
+    - **D-N3** : le `namer` propose et justifie ; il ne détecte jamais les entités
+      au runtime (Aho-Corasick, invariant 3) et ne voit que des IDs stables et des
+      extraits référencés par ID de segment (invariant 1).
+    - **D-N4** : aucune table ni règle par paire de langues dans le code — les
+      principes de nommage vivent dans le prompt versionné `prompts/v5/namer.md`,
+      paramétré par les langues source et cible ; les profils de langue ne portent
+      que la translittération mécanique.
+    - **D-N5** : la conservation (`keep`) est un **choix tracé** (stratégie,
+      justification, confiance, auteur), jamais un défaut silencieux.
+    - **D-N6** : revue à couverture complète et routage par risque : `keep` non
+      confirmé sur un type commun, confiance basse ou collision vont au conseil
+      même si le relecteur est d'accord.
+    - **D-N7** : cohérence des entités composées vérifiée mécaniquement (alias
+      inclus par sous-chaîne, table d'alias), signalée au relecteur ; jamais de
+      réécriture automatique.
+    - **D-N8** : provenance complète — `namer` dans `llm_calls`, clés d'idempotence
+      sur IDs + versions ; les lignes `human` et `inherited` ne sont jamais
+      re-tranchées.
+    - **D-N9** : le rôle `namer` est **optionnel** avec repli `analyst` : aucune
+      configuration existante n'est cassée.
 
 Bancs et outils de mesure versionnés : `scripts/bench_llm_schema.py`,
 `scripts/bench_judge_output.py`, `evaluation/bench.py`, `evaluation/calibration.py`,

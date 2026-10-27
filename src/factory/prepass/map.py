@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.db.orm import Summary
 from factory.languages import get_profile
-from factory.llm.client import LlmError, LlmGateway, idempotency_key
+from factory.llm.client import LlmError, LlmGateway, idempotency_key, prompt_fingerprint
 from factory.models.ir import Chapter, Work, chapter_hash
 from factory.models.prepass import ChapterExtraction
 from factory.orchestration.errors import JobCanceled
@@ -151,12 +151,15 @@ def build_map_messages(
     ]
 
 
-def _map_key(work: Work, chapter: Chapter, prompt_version: str, model: str) -> str:
+def _map_key(work: Work, chapter: Chapter, prompt_version: str, model: str, *, system_prompt: str) -> str:
     """Clé d'idempotence de l'extraction d'un chapitre, sur IDs/versions (invariant 1).
 
     Le format de l'entrée (`MAP_INPUT_VERSION`) y figure : un préfixe d'ID
     ajouté aux segments change la demande adressée au modèle, donc son
-    extraction doit être rejouée, pas servie depuis le cache.
+    extraction doit être rejouée, pas servie depuis le cache. L'empreinte de
+    **contenu** du prompt système effectif (`system_prompt`, fichier `extract.md`
+    formaté ou repli en code) y figure pareillement : une édition en place de
+    `prompts/{version}/extract.md` re-joue l'extraction (invariant 6, §6.1).
     """
     return idempotency_key(
         "map",
@@ -166,6 +169,7 @@ def _map_key(work: Work, chapter: Chapter, prompt_version: str, model: str) -> s
         f"in{MAP_INPUT_VERSION}",
         prompt_version,
         model,
+        prompt_fingerprint(system_prompt),
     )
 
 
@@ -204,7 +208,12 @@ async def map_chapter(
     model: str,
     system_prompt: str | None = None,
 ) -> ChapterExtraction:
-    key = _map_key(work, chapter, prompt_version, model)
+    effective_prompt = (
+        system_prompt
+        if system_prompt is not None
+        else build_system_prompt(work.source_language, work.target_language)
+    )
+    key = _map_key(work, chapter, prompt_version, model, system_prompt=effective_prompt)
     extraction, _call = await gateway.complete(
         session=session,
         role="extractor",
@@ -212,7 +221,7 @@ async def map_chapter(
             chapter,
             work.source_language,
             work.target_language,
-            system_prompt=system_prompt,
+            system_prompt=effective_prompt,
         ),
         schema=ChapterExtraction,
         idempotency_key=key,

@@ -110,7 +110,7 @@ id, type (personnage, lieu, secte, technique, objet, titre, concept de lore), no
 aliases
 entity_id, forme zh (nom, surnom, titre, abréviation), plage de chapitres de validité, fréquence
 term_decisions
-entity_id, traduction française, stratégie (translittération, traduction, hybride), justification, valid_from_chapter, valid_to_chapter, version, auteur de la décision (pré-passe, audit)
+entity_id, traduction française, stratégie (translittération, traduction, hybride, keep), justification, confiance, valid_from_chapter, valid_to_chapter, version, auteur de la décision (nomenclature, namer, council, human, inherited)
 character_facts
 genre, âge, statut, traits de voix, date de révélation (anti-divulgation)
 address_matrix
@@ -136,18 +136,16 @@ Map. Pour chaque chapitre, un appel d'extraction structurée (JSON schema) : ent
 Reduce.
 1. Résolution d'entités : regroupement des alias (même personnage sous plusieurs noms, titres changeants) par règles puis validation LLM des regroupements ambigus.
 2. Fréquences et première apparition par entité.
-3. Décision de traduction des termes, par ordre décroissant de fréquence, avec les règles ci-dessous. Chaque décision est justifiée et enregistrée.
+3. Décision de traduction des termes, par ordre décroissant de fréquence, selon les trois niveaux décrits ci-dessous. Chaque décision est justifiée et enregistrée ; une entité sans décision tranchée reste explicitement non décidée.
 4. Fiches personnages à date et matrice d'appellation.
 5. Résumés hiérarchiques : chapitre → arc → œuvre.
 6. Guide de style : voix narrative, temps verbal dominant, registre par type de scène, traitement des chengyu, de la poésie, des onomatopées, des « messages système » typiques du genre.
-Règles de nomenclature par défaut (modifiables par œuvre) :
-• Noms de personnes : pinyin sans marques de ton, nom de famille en premier, conforme à l'usage français (Li Wei, pas Wei Li). Pas de traduction sémantique, sauf surnoms descriptifs.
-• Lieux : pinyin pour le nom propre plus générique traduit (« mont Qingcheng », « cité de Yunhai »).
-• Sectes, techniques, objets, rangs de cultivation : traduction sémantique cohérente et stable (une seule forme française par terme), avec forme courte autorisée si définie dans la bible.
-• Appellations de parenté et de statut (师兄, 大哥, 前辈…) : choix par couple de relation dans address_matrix ; la forme descriptive apparaît à la première occurrence, puis la forme courte est stable.
-• Tu/vous : décidé par couple (locuteur, interlocuteur) et par plage de chapitres, pas par scène.
-• Chengyu : rendus par leur sens avec le moins de glose possible ; jamais d'explication entre parenthèses.
-Contrôle qualité de la pré-passe : un second modèle d'une autre famille relit les 200 décisions les plus fréquentes et les collisions (deux entités, même traduction ; une entité, deux traductions). Les désaccords sont tranchés par un appel de « conseil » sur le modèle fort.
+Nommage des entités : trois niveaux explicitement séparés (D-N1…D-N9, `docs/plan-nommage-entites.md`) :
+• Mécanique : translittération déterministe par profil source (pinyin, Hepburn, aucune) — pinyin sans marques de ton, nom de famille en premier dans le cas de référence zh→fr. Cette forme mécanique est **indicative, jamais une décision**.
+• Éditorial : décision LLM contextuelle par lots, rôle `namer` (optionnel, repli `analyst`) — conserver (`keep`), traduire, translittérer ou hybride. Une décision n'est écrite que si elle a été tranchée : le repli « identité » n'est jamais persisté, et la conservation d'une forme source est un **choix tracé** (stratégie, justification, confiance, auteur), pas un défaut silencieux. Les principes (noms de personnes jamais traduits sauf surnom descriptif ; toponymes composés : nom propre conservé + générique traduit ; noms communs — factions, techniques, objets, titres, lieux descriptifs — : traduction sémantique stable, une seule forme, forme courte optionnelle ; cohérence entre entités composées) vivent dans le prompt versionné `prompts/v5/namer.md`, paramétré par les langues source et cible — aucune table par paire de langues dans le code. En cas de doute, la confiance est baissée plutôt que tranchée.
+• Contrôle : relecture croisée (autre modèle, couverture complète — le plafond des 200 décisions les plus fréquentes est aboli) et routage par risque vers un appel de « conseil » sur le modèle fort : désaccord avec forme proposée, `keep` non confirmé sur un type commun, confiance sous le seuil, collision, incohérence d'entité composée. Les collisions (deux entités, même traduction ; une entité, deux traductions) et les entités composées (alias inclus par sous-chaîne, table d'alias existante) sont détectées mécaniquement ; jamais de réécriture automatique — un cas non tranché reste visible au bilan.
+Les décisions sont persistées en versions append-only (`TermDecision` : stratégie, justification, confiance, auteur) ; les lignes `human` et `inherited` ne sont jamais re-tranchées. La commande de re-nommage (job `rename`) rejoue le nommage sur un périmètre (replis identité pré-N1 ou entités non décidées), append-only, avec aperçu d'impact et invalidation ciblée en fin de course.
+Hors nommage d'entités : les appellations de parenté et de statut (师兄, 大哥, 前辈…) sont décidées par couple de relation dans `address_matrix` (forme descriptive à la première occurrence, puis forme courte stable) ; le tu/vous par couple (locuteur, interlocuteur) et par plage de chapitres, pas par scène ; les chengyu rendus par leur sens avec le moins de glose possible, jamais d'explication entre parenthèses (guide de style).
 7. Phase 3 : assemblage de contexte et traduction
 7.1 Assemblage déterministe du contexte
 Pour chaque fenêtre de traduction (une scène ou 2 000 à 4 000 caractères chinois, découpée sur frontières de paragraphes), l'activité construit le prompt ainsi :

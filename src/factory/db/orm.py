@@ -346,6 +346,9 @@ class QaResult(Base):
     kind: Mapped[str] = mapped_column(String(16))  # deterministic | judge
     checks: Mapped[str | None] = mapped_column(JsonType)
     score: Mapped[float | None] = mapped_column(Float)
+    # Version du protocole de score (`qa/routing.SCORE_VERSION`, migration 0021) :
+    # `NULL` = score historique ; jamais de comparaison entre deux versions.
+    score_version: Mapped[str | None] = mapped_column(String(32))
     verdict: Mapped[str | None] = mapped_column(String(16))
     judge_model: Mapped[str | None] = mapped_column(String(256))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

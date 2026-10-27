@@ -399,6 +399,11 @@ class QaOut(BaseModel):
     kind: str
     checks: Any = None
     score: float | None = None
+    #: Version du protocole de score (`qa/routing.SCORE_VERSION`, migration
+    #: `0021`) : `None` = score historique. Les comparaisons (original vs
+    #: proposition) ne valent qu'à version identique — jamais de delta entre
+    #: deux protocoles de notation.
+    score_version: str | None = None
     verdict: str | None = None
     judge_model: str | None = None
 

@@ -23,6 +23,7 @@ from factory.db.orm import Segment as SegmentRow
 from factory.db.orm import TermDecision as TermDecisionRow
 from factory.models.ir import Arc, Chapter, Segment, SegmentType, Work, source_hash
 from factory.orchestration.manager import JobManager
+from factory.qa import routing
 from factory.web.app import create_app
 from tests.helpers import build_stub_gateway, make_transport
 from tests.web.conftest import login, make_user, seed_llm_config
@@ -180,6 +181,7 @@ async def _build_harness(engine: Any, tmp_path: Any, *, judge_issues: bool = Fal
                     translation_id=rows[0].id,
                     kind="judge",
                     score=0.9,
+                    score_version=routing.SEGMENT_SCORE_VERSION,
                     verdict="accepted",
                     judge_model="openai/gpt-5",
                 )
@@ -485,6 +487,7 @@ async def test_original_score_comparison_on_proposal(harness: ReviewHarness) -> 
         original = next(q for q in evaluated["original_qa"] if q["kind"] == "judge")
         judge = next(q for q in evaluated["qa"] if q["kind"] == "judge")
         assert original["score"] is not None
+        assert original["score_version"] == routing.SEGMENT_SCORE_VERSION
         assert original["judge_model"]
         assert judge["score"] is not None
 
@@ -498,6 +501,7 @@ async def test_original_score_comparison_on_proposal(harness: ReviewHarness) -> 
         assert proposed0.status_code == 200
         seeded = next(q for q in proposed0.json()["original_qa"] if q["kind"] == "judge")
         assert seeded["score"] == 0.9
+        assert seeded["score_version"] == routing.SEGMENT_SCORE_VERSION
         async with harness.session_factory() as session:
             baseline = (
                 (
@@ -516,6 +520,60 @@ async def test_original_score_comparison_on_proposal(harness: ReviewHarness) -> 
                 .all()
             )
         assert len(qa_rows) == 2
+
+
+async def test_original_score_hidden_for_legacy_protocol(harness: ReviewHarness) -> None:
+    """Un score d'un autre protocole n'est jamais comparé (migration `0021`).
+
+    La ligne remplacée porte un score historique (`score_version` NULL, échelle
+    confiance × gravité) : la comparaison le **masque** (`score=None`,
+    `score_version` exposé pour la provenance) — jamais de delta entre deux
+    grilles de notation. La proposition, elle, est notée avec le protocole
+    courant.
+    """
+    client = harness.client()
+    async with client:
+        headers = await login(client, "admin", "admin")
+        async with harness.session_factory() as session:
+            baseline = (
+                (
+                    await session.execute(
+                        select(Translation).where(
+                            Translation.segment_id == SEGMENTS[0], Translation.model == "m"
+                        )
+                    )
+                )
+                .scalars()
+                .one()
+            )
+            judge_row = (
+                (
+                    await session.execute(
+                        select(QaResult).where(
+                            QaResult.translation_id == baseline.id, QaResult.kind == "judge"
+                        )
+                    )
+                )
+                .scalars()
+                .one()
+            )
+            judge_row.score = 0.42  # échelle historique
+            judge_row.score_version = None  # écrit avant la migration 0021
+            await session.commit()
+
+        proposed = await client.patch(
+            f"/api/segments/{SEGMENTS[0]}",
+            headers=headers,
+            json={"texte": "Lin Daiyu s'éveilla.", "reason": "relecture", "evaluate": True},
+        )
+        assert proposed.status_code == 200
+        evaluated = (await client.get("/api/works/w1/chapters/1/segments")).json()[0]
+        original = next(q for q in evaluated["original_qa"] if q["kind"] == "judge")
+        judge = next(q for q in evaluated["qa"] if q["kind"] == "judge")
+        assert original["score"] is None, "jamais de comparaison entre deux versions de score"
+        assert original["score_version"] is None
+        assert judge["score"] is not None
+        assert judge["score_version"] == routing.SEGMENT_SCORE_VERSION
 
 
 async def test_proposal_lifecycle_guards(harness: ReviewHarness) -> None:

@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db.orm import LlmCall
-from factory.llm.client import LlmGateway
+from factory.llm.client import LlmGateway, prompt_fingerprint
 from factory.locales.bundle import (
     Bundle,
     TranslationItem,
@@ -76,10 +76,18 @@ def bundle_digest(bundle: Bundle) -> str:
 
 
 def ui_locales_idempotency_key(
-    target_locale: str, source_digest: str, prompt_version: str, chunk_index: int
+    target_locale: str, source_digest: str, prompt_version: str, chunk_index: int, prompt_text: str
 ) -> str:
-    """Clé d'idempotence/cache : langue cible + empreinte source + lot."""
-    return f"ui-locales:{target_locale}:{source_digest}:{prompt_version}:c{chunk_index}"
+    """Clé d'idempotence/cache : langue cible + empreinte source + lot.
+
+    L'empreinte de **contenu** du prompt (`prompt_text`) entre dans la clé : une
+    édition en place de `prompts/{version}/ui_locales.md` re-traduit le lot
+    (invariant 6, §6.1) — jamais le texte brut, seulement ce digest.
+    """
+    return (
+        f"ui-locales:{target_locale}:{source_digest}:{prompt_version}:c{chunk_index}"
+        f":{prompt_fingerprint(prompt_text)[:16]}"
+    )
 
 
 def _item_payload(item: TranslationItem) -> dict[str, object]:
@@ -136,7 +144,7 @@ async def translate_chunk(
         messages=messages,
         schema=TranslatedChunk,
         idempotency_key=ui_locales_idempotency_key(
-            target_locale, source_digest, prompt_version, chunk_index
+            target_locale, source_digest, prompt_version, chunk_index, system_prompt
         ),
         prompt_version=prompt_version,
     )
