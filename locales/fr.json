@@ -2,7 +2,7 @@
   "locale": "fr",
   "label": "Français",
   "source_locale": "",
-  "generated_at": "2026-10-26T18:58:47.312Z",
+  "generated_at": "2026-10-27T13:47:04.362Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -2236,6 +2236,181 @@
       "context": "Provenance badge on bible rows copied from the reference work of the literary series.",
       "help": "import.series"
     },
+    "bible.col.strategy": {
+      "text": "Stratégie",
+      "context": "Colonne du tableau : la stratégie de nommage de la décision courante (keep, translate, transliterate, hybrid).",
+      "help": "bible.naming"
+    },
+    "bible.col.confidence": {
+      "text": "Confiance",
+      "context": "Colonne du tableau : la confiance déclarée par le nommeur pour sa proposition. Clic pour trier croissant (les moins confiantes d'abord) ; les décisions sans confiance restent en fin de liste.",
+      "help": "bible.naming"
+    },
+    "bible.confidence.value": {
+      "text": "confiance : {confidence}",
+      "context": "Badge dans l'en-tête de l'éditeur d'entité affichant la confiance déclarée de la décision courante.",
+      "help": "bible.naming"
+    },
+    "bible.filter.decision": {
+      "text": "Décision :",
+      "context": "Libellé du filtre d'entités par état de décision (non décidées, stratégie keep, ou auteur).",
+      "help": "bible.naming"
+    },
+    "bible.filter.decision.all": {
+      "text": "toutes",
+      "context": "Option du filtre : toutes les entités, quelle que soit leur décision.",
+      "help": null
+    },
+    "bible.filter.decision.undecided": {
+      "text": "non décidées",
+      "context": "Option du filtre : entités sans décision de traduction.",
+      "help": "bible.naming"
+    },
+    "bible.filter.decision.keep": {
+      "text": "stratégie : keep",
+      "context": "Option du filtre : entités dont la décision courante conserve la forme source.",
+      "help": "bible.naming"
+    },
+    "bible.filter.decision.namer": {
+      "text": "auteur : nommeur",
+      "context": "Option du filtre : entités dont la décision courante est une proposition du nommeur en attente de relecture.",
+      "help": "bible.naming"
+    },
+    "bible.filter.decision.council": {
+      "text": "auteur : conseil",
+      "context": "Option du filtre : entités dont la décision courante a été corrigée par le conseil.",
+      "help": "bible.naming"
+    },
+    "bible.filter.decision.human": {
+      "text": "auteur : humain",
+      "context": "Option du filtre : entités dont la décision courante a été ratifiée ou éditée par un humain.",
+      "help": "bible.naming"
+    },
+    "bible.filter.decision.inherited": {
+      "text": "auteur : hérité",
+      "context": "Option du filtre : entités dont la décision courante est héritée de l'œuvre de référence de la série.",
+      "help": "bible.naming"
+    },
+    "bible.filter.decision.nomenclature": {
+      "text": "auteur : nomenclature",
+      "context": "Option du filtre : entités dont la décision courante vient de la nomenclature mécanique (romanisation).",
+      "help": "bible.naming"
+    },
+    "bible.undecided.count": {
+      "text": "{count} entités ne sont pas encore décidées.",
+      "context": "Indicateur d'en-tête au-dessus des onglets du lexique : entités sans décision de traduction. L'action « Relancer le nommage » peut les combler.",
+      "help": "bible.naming"
+    },
+    "bible.undecided.none": {
+      "text": "Toutes les entités ont une décision.",
+      "context": "Indicateur d'en-tête quand il ne reste aucune entité non décidée.",
+      "help": "bible.naming"
+    },
+    "bible.naming.apply": {
+      "text": "Appliquer les formes proposées",
+      "context": "Bouton (écran Bible) : ratifier en masse les propositions du nommeur comme décisions humaines, formes inchangées.",
+      "help": "bible.naming"
+    },
+    "bible.naming.apply_confirm_title": {
+      "text": "Appliquer {count} forme(s) proposée(s) ?",
+      "context": "Titre de la confirmation de la ratification en masse des propositions du nommeur.",
+      "help": "bible.naming"
+    },
+    "bible.naming.apply_confirm_message": {
+      "text": "Les propositions affichées sont les décisions courantes du nommeur. Les ratifier les réécrit à votre nom : les formes ne changent pas, mais elles sont gelées — un run ultérieur ne les rouvrira jamais.",
+      "context": "Message de confirmation de la ratification en masse des propositions.",
+      "help": "bible.naming"
+    },
+    "bible.naming.apply_consequence_1": {
+      "text": "{count} proposition(s) deviennent des décisions humaines (jamais re-tranchées ensuite).",
+      "context": "Conséquence annoncée avant la ratification en masse.",
+      "help": "bible.naming"
+    },
+    "bible.naming.apply_consequence_2": {
+      "text": "Borne haute : {chapters} chapitre(s), {segments} paragraphe(s) repartent dans la file de re-traduction.",
+      "context": "Conséquence annoncée avant la ratification en masse (aperçu d'impact).",
+      "help": "bible.invalidate"
+    },
+    "bible.naming.apply_done": {
+      "text": "{applied} proposition(s) appliquée(s), {skipped} écartée(s) (modifiées entre-temps) — file de re-traduction : {chapters} chapitre(s), {segments} paragraphe(s).",
+      "context": "Note de succès affichée après la ratification en masse.",
+      "help": "bible.naming"
+    },
+    "bible.naming.no_proposals": {
+      "text": "Aucune proposition du nommeur à appliquer.",
+      "context": "Note affichée quand la ratification est demandée mais qu'il ne reste aucune décision du nommeur.",
+      "help": "bible.naming"
+    },
+    "bible.naming.rename_undecided": {
+      "text": "Relancer le nommage sur les non décidées",
+      "context": "Bouton (écran Bible) : lance le job qui demande au nommeur de trancher les entités sans décision.",
+      "help": "bible.naming"
+    },
+    "bible.naming.rename_identity": {
+      "text": "Re-trancher les replis « identité »",
+      "context": "Bouton (écran Bible) : lance le job de migration des replis « identité » historiques, des non-décisions persistées avant le plan nommage.",
+      "help": "bible.naming"
+    },
+    "bible.naming.confirm_undecided_title": {
+      "text": "Nommer {count} entité(s) non décidée(s) ?",
+      "context": "Titre de la confirmation avant le lancement du nommage des entités sans décision.",
+      "help": "bible.naming"
+    },
+    "bible.naming.confirm_undecided_message": {
+      "text": "Le nommeur tranchera une forme de traduction pour chaque entité qui n'en a pas encore, puis le relecteur et le conseil relisent ces nouvelles décisions.",
+      "context": "Message de confirmation avant le nommage des non décidées.",
+      "help": "bible.naming"
+    },
+    "bible.naming.confirm_identity_title": {
+      "text": "Re-trancher {count} repli(s) « identité » ?",
+      "context": "Titre de la confirmation avant la migration des replis identité historiques.",
+      "help": "bible.naming"
+    },
+    "bible.naming.confirm_identity_message": {
+      "text": "Les anciens replis « identité » étaient des non-décisions appliquées comme terminologie obligatoire. Le nommeur propose de vraies formes, relues par le relecteur puis le conseil.",
+      "context": "Message de confirmation avant la migration des replis identité.",
+      "help": "bible.naming"
+    },
+    "bible.naming.consequence_undecided_1": {
+      "text": "{count} entité(s) reçoivent une première décision de nommage (nommeur, puis revue ciblée).",
+      "context": "Conséquence annoncée avant le job de nommage des non décidées.",
+      "help": "bible.naming"
+    },
+    "bible.naming.consequence_identity_1": {
+      "text": "{count} repli(s) « identité » re-tranché(s) en nouvelle version (l'historique reste).",
+      "context": "Conséquence annoncée avant le job de migration identité.",
+      "help": "bible.naming"
+    },
+    "bible.naming.consequence_2": {
+      "text": "Borne haute : {chapters} chapitre(s), {segments} paragraphe(s) repartent dans la file de re-traduction.",
+      "context": "Conséquence annoncée avant un job de nommage (aperçu d'impact).",
+      "help": "bible.invalidate"
+    },
+    "bible.naming.launch": {
+      "text": "Lancer",
+      "context": "Bouton de confirmation qui démarre le job de nommage.",
+      "help": "bible.naming"
+    },
+    "bible.naming.job_started": {
+      "text": "Job de nommage lancé.",
+      "context": "Note affichée une fois le job de nommage ou de migration mis en file ; le suivi se fait sur la fiche œuvre.",
+      "help": "bible.naming"
+    },
+    "bible.naming.follow": {
+      "text": "Le suivre sur la fiche œuvre",
+      "context": "Lien affiché à côté de la note de lancement du job, pointant vers la fiche œuvre où le job se pilote (pause, arrêt).",
+      "help": "bible.naming"
+    },
+    "bible.naming.none_undecided": {
+      "text": "Aucune entité non décidée à nommer.",
+      "context": "Note affichée quand le nommage est demandé mais que toutes les entités ont déjà une décision.",
+      "help": "bible.naming"
+    },
+    "bible.naming.none_identity": {
+      "text": "Aucun repli « identité » restant à re-trancher.",
+      "context": "Note affichée quand la migration identité est demandée mais qu'il ne reste aucun repli.",
+      "help": "bible.naming"
+    },
     "review.title": {
       "text": "Relecture",
       "context": "Heading of the review screen, where each translated paragraph is checked side by side with the source text.",
@@ -3719,6 +3894,11 @@
       "context": "Pastille sur une carte de rôle sans modèle assigné en base.",
       "help": "models.roles"
     },
+    "models.roles.optional_fallback": {
+      "text": "optionnel — repli sur {role}",
+      "context": "Pastille sur une carte de rôle optionnel (nommeur) sans modèle assigné : le rôle de repli indiqué est utilisé à la place, rien n'est bloqué.",
+      "help": "models.roles"
+    },
     "models.roles.field.backend": {
       "text": "Backend",
       "context": "Libellé de champ : le backend servant ce rôle.",
@@ -3929,6 +4109,21 @@
       "context": "Carte-guide du rôle conseil : note méthodologique.",
       "help": "models.roles"
     },
+    "models.guide.namer.qualities": {
+      "text": "Connaissance éditoriale et culturelle de la paire de langues, sortie structurée fiable (formes avec stratégie, confiance et justification), aisance sur les longs contextes.",
+      "context": "Carte-guide du rôle nommeur : qualités attendues du modèle.",
+      "help": "models.roles"
+    },
+    "models.guide.namer.thinking": {
+      "text": "Effort faible suffisant (le nommage est une décision structurée courte), mais raisonnement conservé : une décision de nommage vaut pour toute l'œuvre et coûte cher à défaire.",
+      "context": "Carte-guide du rôle nommeur : réglage de raisonnement typique.",
+      "help": "models.thinking"
+    },
+    "models.guide.namer.method": {
+      "text": "Note de méthode : ce rôle tranche les noms une seule fois pour toute l'œuvre — une mauvaise forme se propage partout, privilégiez la qualité. Choisissez un modèle d'une famille différente du relecteur et du conseil (biais d'auto-préférence). Tant qu'aucun modèle n'est assigné, le nommage retombe sur l'analyste.",
+      "context": "Carte-guide du rôle nommeur : note méthodologique, rappel inter-familles et repli analyste inclus.",
+      "help": "models.roles"
+    },
     "models.guide.chapter_rule_generator.qualities": {
       "text": "Sortie structurée fiable (règles de chapitrage), compréhension des conventions de chapitrage multilingues.",
       "context": "Carte-guide du rôle générateur de règles de chapitrage : qualités attendues du modèle.",
@@ -3942,21 +4137,6 @@
     "models.guide.chapter_rule_generator.method": {
       "text": "Appel ponctuel par œuvre (assistant de règle de chapitres) : la fiabilité de la sortie structurée prime sur tout.",
       "context": "Carte-guide du rôle générateur de règles de chapitrage : note méthodologique.",
-      "help": "models.roles"
-    },
-    "models.guide.namer.qualities": {
-      "text": "Sens éditorial du nom propre (personnages, lieux, factions), respect de la cohérence d'une œuvre à l'autre, sortie structurée fiable.",
-      "context": "Carte-guide du rôle nommeur : qualités attendues du modèle.",
-      "help": "models.roles"
-    },
-    "models.guide.namer.thinking": {
-      "text": "Coupée, ou effort bas : une décision de nom par entité, pas un travail de fond.",
-      "context": "Carte-guide du rôle nommeur : réglage de pensée typique.",
-      "help": "models.thinking"
-    },
-    "models.guide.namer.method": {
-      "text": "Rôle optionnel (repli sur l'analyste) : tranche les entités qu'aucune règle mécanique n'a décidées — les profils à romanisation (chinois, japonais) n'en ont presque pas besoin, les autres en dépendent entièrement.",
-      "context": "Carte-guide du rôle nommeur : note méthodologique.",
       "help": "models.roles"
     },
     "models.settings.title": {
@@ -4360,6 +4540,11 @@
       "simple": "Tout exécuter",
       "tech": "Pipeline complet",
       "context": "Nom de l'action qui enchaîne tout le pipeline d'un seul coup depuis la fiche œuvre, en s'arrêtant à la première erreur."
+    },
+    "stage.rename": {
+      "simple": "Nommage des entités",
+      "tech": "Job de nommage d'entités",
+      "context": "Nom du job à la demande qui re-tranche les noms du lexique : replis « identité » historiques ou entités non décidées (lancé depuis l'écran Bible, visible dans l'historique des jobs)."
     },
     "status.none": {
       "simple": "pas encore lancée",
@@ -4969,6 +5154,22 @@
         "bible.decision",
         "bible.invalidate",
         "bible.history"
+      ]
+    },
+    "bible.naming": {
+      "title": "Nommage : propositions, non décidées, replis identité",
+      "plain": "Trois niveaux décident de la traduction d'un nom : les règles mécaniques d'abord (romanisation), puis le nommeur — un modèle dédié au nommage éditorial — qui propose et justifie une forme, puis une passe de contrôle (relecteur, puis conseil) qui relit ces propositions. La stratégie dit pourquoi une forme a été choisie (keep, translate, transliterate, hybrid) ; la confiance dit à quel point le nommeur était sûr.",
+      "steps": [
+        "Les entités sans décision apparaissent dans l'indicateur d'en-tête. « Relancer le nommage sur les non décidées » demande au nommeur de les trancher, puis relit ces seules nouvelles décisions.",
+        "Les propositions du nommeur portent l'auteur « nommeur ». « Appliquer les formes proposées » les ratifie à votre nom : les formes ne changent pas, mais un run ultérieur ne les rouvrira jamais.",
+        "Les œuvres antérieures à ce système peuvent porter des replis « identité » — des non-décisions persistées comme terminologie obligatoire. « Re-trancher les replis identité » les soumet au nommeur et à la chaîne de revue, en nouvelle version (l'historique reste)."
+      ],
+      "technical": "Les jobs de nommage tournent dans la file commune des jobs : pause et arrêt comme pour toute étape, et les chapitres invalides repartent dans la file de re-traduction (invalidation façon build).",
+      "warning": "Une décision de nommage vaut pour toute l'œuvre : une mauvaise forme se propage partout. Les propositions portent une confiance déclarée — triez par elle pour relire les moins sûres d'abord.",
+      "related": [
+        "bible",
+        "bible.decision",
+        "models.roles"
       ]
     },
     "bible.entity": {

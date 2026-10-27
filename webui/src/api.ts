@@ -184,6 +184,8 @@ export interface DecisionVersion {
   valid_to_chapter: number | null;
   auteur: string;
   created_at: string | null;
+  /** Confiance déclarée par le namer (N5) ; `null` pour tout autre auteur. */
+  confidence: number | null;
 }
 
 export interface DecisionDiff {
@@ -225,6 +227,31 @@ export interface Impact {
   stale_chapters: number[];
   chapter_count: number;
   segment_count: number;
+}
+
+/** Entité d'un aperçu de re-nommage (N7 identité, N6 non décidées). */
+export interface RenamePreviewEntity {
+  entity_id: string;
+  canonical_form: string;
+  /** `null` : l'entité n'a pas de décision — la forme cible est inconnue avant le namer. */
+  target_form: string | null;
+  version: number;
+}
+
+/** Aperçu borne-haute d'un re-nommage ou de la ratification (sans écriture). */
+export interface RenamePreview {
+  selected: number;
+  entities: RenamePreviewEntity[];
+  chapter_count: number;
+  segment_count: number;
+  stale_chapters: number[];
+}
+
+/** Bilan de la ratification en masse des propositions namer (N6). */
+export interface ProposalsApplyResult {
+  applied: number;
+  skipped: number;
+  impact: Impact | null;
 }
 
 export interface SynonymCandidate {
@@ -515,6 +542,8 @@ export interface LlmRoleAssignment {
   output_mode: string;
   guide_key: string;
   assigned: boolean;
+  /** Rôle optionnel (`namer`) : repli quand le rôle n'est pas affecté (N6). */
+  fallback: string | null;
 }
 
 export interface LlmRoleImpact {

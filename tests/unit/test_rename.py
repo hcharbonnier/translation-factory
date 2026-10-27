@@ -659,6 +659,216 @@ async def test_run_rename_empty_selection_recovers_missed_invalidation(
     assert (await session.execute(select(Translation))).scalars().one().status == "stale"
 
 
+# ------------------------------------------------- N6 : périmètre « non décidées »
+
+
+def test_undecided_selection_excludes_decided_entities() -> None:
+    """Seules les entités **sans décision courante** sont sélectionnées (N6).
+
+    `load_bible` expose la dernière version par entité : un repli identité
+    (décidé, migré par N7 au besoin), une décision `human`, `inherited` ou
+    `namer` excluent l'entité — elle n'entre jamais dans le périmètre (D-N8).
+    """
+    bible = Bible(
+        work_id="w1",
+        version=2,
+        entities=[
+            Entity(
+                id=f"e{i}",
+                work_id="w1",
+                type=EntityType.CHARACTER,
+                canonical_form=chr(0x7531 + i),
+            )
+            for i in range(1, 6)
+        ],
+        decisions=[
+            _dec("d1", "e1"),
+            _dec("d2", "e2", version=2, auteur="human", target_form="Jia"),
+            _dec("d3", "e3", auteur="inherited"),
+            _dec("d4", "e4", version=2, auteur="namer", strategie="namer : keep"),
+        ],
+    )
+    assert [e.id for e in rename_mod.undecided_selection(bible)] == ["e5"]
+
+    # Une bible entièrement décidée : périmètre vide, tri stable par ID.
+    decided = bible.model_copy(deep=True)
+    decided.decisions.append(_dec("d5", "e5"))
+    assert rename_mod.undecided_selection(decided) == []
+
+
+def test_scope_selection_rejects_unknown_scope() -> None:
+    """Un périmètre inconnu ne retombe jamais silencieusement sur `identity`."""
+    bible = Bible(work_id="w1", version=0)
+    with pytest.raises(ValueError, match="périmètre de re-nommage inconnu"):
+        rename_mod.scope_selection(bible, "bogus")
+
+
+def test_simulated_bible_undecided_adds_placeholder_v1() -> None:
+    """Simulation `undecided` : v1 de placeholder, ref `v: 0 → 1` au rendu.
+
+    La version de bible ne monte qu'à `max(version, 1)` : nommer une entité
+    non décidée ne dépasse jamais le max des décisions vivantes.
+    """
+    bible = Bible(
+        work_id="w1",
+        version=3,
+        entities=[
+            Entity(id="e1", work_id="w1", type=EntityType.PLACE, canonical_form="甲"),
+            Entity(id="e2", work_id="w1", type=EntityType.PLACE, canonical_form="乙"),
+        ],
+        decisions=[_dec("d1", "e1", version=3, auteur="human", target_form="Jia")],
+    )
+    modified = rename_mod._simulated_bible(
+        bible, rename_mod.scope_selection(bible, "undecided")
+    )
+    assert [d.entity_id for d in modified.decisions if d.version == 1] == ["e2"]
+    assert modified.decisions[-1].entity_id == "e2"
+    assert modified.decisions[-1].auteur == "namer", "placeholder de simulation"
+    assert modified.version == 3, "une v1 ne dépasse pas le max des versions vivantes"
+
+    vierge = Bible(
+        work_id="w1",
+        version=0,
+        entities=[Entity(id="e1", work_id="w1", type=EntityType.PLACE, canonical_form="甲")],
+    )
+    modified = rename_mod._simulated_bible(
+        vierge, rename_mod.scope_selection(vierge, "undecided")
+    )
+    assert modified.version == 1, "première décision d'une bible vierge : 0 → 1"
+
+
+async def test_rename_preview_undecided_counts_only_undecided(
+    session: AsyncSession,
+) -> None:
+    """Aperçu `undecided` : entités sans décision seules, forme cible inconnue
+    (`target_form=None`), **sans écriture** (N6)."""
+    await _seed_legacy(session, extras=[("Suzhou", EntityType.PLACE)])
+    await _seed_roles(session)
+    session.add(_translation("k-u1"))
+    await session.commit()
+
+    preview = await rename_mod.rename_preview(
+        session, "w1", _settings(), scope="undecided"
+    )
+    assert preview is not None
+    assert preview.selected == 1
+    assert [item["canonical_form"] for item in preview.entities] == ["Suzhou"]
+    assert preview.entities[0]["target_form"] is None
+    assert preview.entities[0]["version"] == 0
+    assert preview.stale_chapters == [1], "empreinte stockée périmée : borne haute"
+    rows = (await session.execute(select(TermDecision))).scalars().all()
+    assert len(rows) == 2, "aucune écriture : les replis identité sont intacts"
+
+    # Le périmètre `identity` reste inchangé : les replis ne sont pas « non décidés ».
+    identity = await rename_mod.rename_preview(session, "w1", _settings())
+    assert identity is not None
+    assert identity.selected == 2
+
+
+async def test_run_rename_undecided_names_reviews_and_invalidates(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """`scope=undecided` : namer v1 append-only, revue ciblée (le conseil
+    corrige le `keep` du lieu), invalidation — les décisions existantes
+    (replis identité compris) ne sont jamais touchées (D-N8)."""
+    work = await _seed_legacy(session, extras=[("Suzhou", EntityType.PLACE)])
+    session.add(_translation("k-u2"))
+    await session.commit()
+    stubs = _Stubs(
+        namer_targets={"Suzhou": "Suzhou-sur-Rivière"},
+        council_targets={entity_id("w1", "Suzhou"): "La Belle Suzhou"},
+    )
+    gateway = build_stub_gateway(
+        session, make_transport(stubs.handler), tmp_path, run_id="rename-w1"
+    )
+
+    result = await rename_mod.run_rename(
+        session, None, work, gateway, _settings(), gateway.models, scope="undecided"
+    )
+    await session.commit()
+
+    assert result.selected == 1
+    assert result.renamed == 1
+    assert result.not_renamed == 0
+    assert result.corrections == 1, "keep non confirmé sur un lieu : le conseil tranche"
+    assert result.degradations == []
+    assert result.stale_chapters == [1]
+    assert result.segment_count == 1
+    assert stubs.calls == {"namer": 1, "reviewer": 1, "council": 1}
+    suzhou = entity_id("w1", "Suzhou")
+    asked = {e["entity_id"] for p in stubs.payloads for e in p["entites_a_trancher"]}
+    assert asked == {suzhou}, "seule l'entité non décidée est soumise au namer"
+
+    rows = await _rows_by_entity(session)
+    # L'entité non décidée reçoit sa v1 namer puis la correction du conseil.
+    assert sorted((r.version, r.auteur, r.target_form) for r in rows[suzhou]) == [
+        (1, "namer", "Suzhou-sur-Rivière"),
+        (2, "council", "La Belle Suzhou"),
+    ]
+    # Les replis identité (décidés) ne sont ni re-tranchés ni supprimés.
+    for eid in (_EID_GARETH, _EID_ALDERVALE):
+        assert [(r.version, r.auteur) for r in rows[eid]] == [(1, "nomenclature")]
+    bible = await persist.load_bible(session, "w1")
+    assert bible is not None
+    assert result.bible_version == bible.version == 2
+    translation = (await session.execute(select(Translation))).scalars().one()
+    assert translation.status == "stale"
+
+
+async def test_run_rename_undecided_idempotent_second_run_never_calls(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Re-jeu `undecided` : l'entité nommée est décidée, plus aucun appel LLM,
+    plus aucune ligne — la file de re-traduction garde son contenu."""
+    work = await _seed_legacy(session, extras=[("Suzhou", EntityType.PLACE)])
+    session.add(_translation("k-u3"))
+    await session.commit()
+    stubs = _Stubs(
+        namer_targets={"Suzhou": "Suzhou-sur-Rivière"},
+        council_targets={entity_id("w1", "Suzhou"): "La Belle Suzhou"},
+    )
+    gateway = build_stub_gateway(
+        session, make_transport(stubs.handler), tmp_path, run_id="rename-w1"
+    )
+    first = await rename_mod.run_rename(
+        session, None, work, gateway, _settings(), gateway.models, scope="undecided"
+    )
+    await session.commit()
+    assert first.renamed == 1
+
+    before = (await session.execute(select(TermDecision))).scalars().all()
+    silent = build_stub_gateway(session, never_called(), tmp_path, run_id="rename-w1")
+    second = await rename_mod.run_rename(
+        session, None, work, silent, _settings(), silent.models, scope="undecided"
+    )
+    await session.commit()
+    assert second.selected == 0
+    assert second.renamed == 0
+    after = (await session.execute(select(TermDecision))).scalars().all()
+    assert len(before) == len(after), "aucune ligne de plus (append-only, idempotent)"
+    assert second.stale_chapters == [], "déjà stale au premier run : plus rien à invalider"
+    translation = (await session.execute(select(Translation))).scalars().one()
+    assert translation.status == "stale", "la file de re-traduction est intacte"
+
+
+async def test_rename_stage_rejects_unknown_scope() -> None:
+    """`params.scope` inconnu : refusé **avant** toute session/passerelle."""
+    from factory.orchestration.stages import REGISTRY, StageContext
+
+    async def _forbidden_gateway(_run_id: str):
+        raise AssertionError("la passerelle ne doit jamais être construite")
+
+    ctx = StageContext(
+        work_id="w1",
+        params={"scope": "bogus"},
+        session_factory=None,  # type: ignore[arg-type]
+        settings=_settings(),
+        gateway_factory=_forbidden_gateway,
+    )
+    with pytest.raises(ValueError, match="périmètre de re-nommage inconnu"):
+        await REGISTRY["rename"](ctx)
+
+
 # ------------------------------------------------------------- orchestration
 
 

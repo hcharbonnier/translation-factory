@@ -14,6 +14,7 @@
     "stage.bench": { "simple": "5. Mesurer le projet", "tech": "Banc d'essai", "context": "Nom de la cinquième étape : traduit un échantillon pour estimer le coût et la durée de l'œuvre entière." },
     "stage.export": { "simple": "6. Exporter le livre", "tech": "Export", "context": "Nom de la sixième étape du pipeline : produit le livre EPUB final et le fichier bilingue." },
     "stage.pipeline": { "simple": "Tout exécuter", "tech": "Pipeline complet", "context": "Nom de l'action qui enchaîne tout le pipeline d'un seul coup depuis la fiche œuvre, en s'arrêtant à la première erreur." },
+    "stage.rename": { "simple": "Nommage des entités", "tech": "Job de nommage d'entités", "context": "Nom du job à la demande qui re-tranche les noms du lexique : replis « identité » historiques ou entités non décidées (lancé depuis l'écran Bible, visible dans l'historique des jobs)." },
 
     "status.none": { "simple": "pas encore lancée", "tech": "non lancée", "context": "État d'une tâche jamais lancée." },
     "status.pending": { "simple": "en attente", "tech": "en attente", "context": "État d'une tâche en file, prête à démarrer." },

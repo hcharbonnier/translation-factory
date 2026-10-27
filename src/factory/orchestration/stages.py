@@ -280,12 +280,19 @@ async def run_rename_stage(ctx: StageContext) -> dict[str, Any]:
     """Re-nommage des décisions « identité » historiques (plan nommage N7).
 
     params : `invalidate` (défaut `true`) — marquer `stale` les chapitres
-    dépendants après le re-tranchage. Sélection idempotente : une entité déjà
-    re-tranchée (`namer`, `council`, `human`, `inherited`) est sautée ; le
-    prompt `namer` absent de la version courante dégrade sans écrire
-    (visible dans `degradations`)."""
+    dépendants après le re-tranchage ; `scope` (défaut `identity`) — `undecided`
+    nomme les entités sans décision courante (N6, action en masse de l'écran
+    Bible). Sélection idempotente : une entité déjà re-tranchée (`namer`,
+    `council`, `human`, `inherited`) est sautée ; le prompt `namer` absent de
+    la version courante dégrade sans écrire (visible dans `degradations`)."""
     from factory.bible import rename as rename_mod
 
+    scope = str(ctx.params.get("scope", "identity"))
+    if scope not in rename_mod.RENAME_SCOPES:
+        raise ValueError(
+            f"périmètre de re-nommage inconnu : {scope} "
+            f"(attendus : {', '.join(rename_mod.RENAME_SCOPES)})"
+        )
     async with ctx.session_factory() as session:
         work = await persist.load_work(session, ctx.work_id)
         if work is None:
@@ -299,6 +306,7 @@ async def run_rename_stage(ctx: StageContext) -> dict[str, Any]:
             ctx.settings,
             gateway.models,
             invalidate=bool(ctx.params.get("invalidate", True)),
+            scope=scope,
             checkpoint=ctx.checkpoint,
             progress=ctx.progress,
         )

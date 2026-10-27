@@ -13,6 +13,7 @@
     "stage.bench": { "simple": "5. Measure the project", "tech": "Benchmark", "context": "Name of the fifth stage: translates a sample to estimate the cost and duration of the whole work." },
     "stage.export": { "simple": "6. Export the book", "tech": "Export", "context": "Name of the sixth pipeline stage: produces the final EPUB book and the bilingual file." },
     "stage.pipeline": { "simple": "Run everything", "tech": "Full pipeline", "context": "Name of the action that runs the whole pipeline in one go from the work page, stopping at the first error." },
+    "stage.rename": { "simple": "Entity naming", "tech": "Entity naming job", "context": "Name of the on-demand job that re-decides glossary names: legacy identity fallbacks or entities with no decision yet (launched from the glossary screen, visible in the job history)." },
 
     "status.none": { "simple": "not started yet", "tech": "not started", "context": "State of a job that has never been launched." },
     "status.pending": { "simple": "waiting", "tech": "pending", "context": "State of a job queued and ready to start." },

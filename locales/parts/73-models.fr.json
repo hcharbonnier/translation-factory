@@ -460,6 +460,11 @@
       "context": "Pastille sur une carte de rôle sans modèle assigné en base.",
       "help": "models.roles"
     },
+    "models.roles.optional_fallback": {
+      "text": "optionnel — repli sur {role}",
+      "context": "Pastille sur une carte de rôle optionnel (nommeur) sans modèle assigné : le rôle de repli indiqué est utilisé à la place, rien n'est bloqué.",
+      "help": "models.roles"
+    },
     "models.roles.field.backend": {
       "text": "Backend",
       "context": "Libellé de champ : le backend servant ce rôle.",
@@ -668,6 +673,21 @@
     "models.guide.council.method": {
       "text": "Appelé uniquement sur désaccord : un modèle plus fort reste acceptable sans faire exploser le coût ; température basse.",
       "context": "Carte-guide du rôle conseil : note méthodologique.",
+      "help": "models.roles"
+    },
+    "models.guide.namer.qualities": {
+      "text": "Connaissance éditoriale et culturelle de la paire de langues, sortie structurée fiable (formes avec stratégie, confiance et justification), aisance sur les longs contextes.",
+      "context": "Carte-guide du rôle nommeur : qualités attendues du modèle.",
+      "help": "models.roles"
+    },
+    "models.guide.namer.thinking": {
+      "text": "Effort faible suffisant (le nommage est une décision structurée courte), mais raisonnement conservé : une décision de nommage vaut pour toute l'œuvre et coûte cher à défaire.",
+      "context": "Carte-guide du rôle nommeur : réglage de raisonnement typique.",
+      "help": "models.thinking"
+    },
+    "models.guide.namer.method": {
+      "text": "Note de méthode : ce rôle tranche les noms une seule fois pour toute l'œuvre — une mauvaise forme se propage partout, privilégiez la qualité. Choisissez un modèle d'une famille différente du relecteur et du conseil (biais d'auto-préférence). Tant qu'aucun modèle n'est assigné, le nommage retombe sur l'analyste.",
+      "context": "Carte-guide du rôle nommeur : note méthodologique, rappel inter-familles et repli analyste inclus.",
       "help": "models.roles"
     },
     "models.guide.chapter_rule_generator.qualities": {

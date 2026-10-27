@@ -557,6 +557,7 @@ async def rename_entities(
     progress: NamingProgressFn | None = None,
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     concurrency: int = DEFAULT_PHASE_CONCURRENCY,
+    progress_message: str = "re-nommage des décisions identité héritées",
 ) -> list[NomenclatureDecision]:
     """Re-tranche un périmètre **fixé** (migration N7) : le namer écrit une v+1.
 
@@ -591,9 +592,7 @@ async def rename_entities(
     batches = [
         ordered[i : i + NAMING_CHUNK] for i in range(0, len(ordered), NAMING_CHUNK)
     ]
-    await _naming_report(
-        progress, 0, len(batches), "re-nommage des décisions identité héritées"
-    )
+    await _naming_report(progress, 0, len(batches), progress_message)
     work_summary = await _work_summary(session, work.id)
     style_guide = await _style_guide(session, work.id)
     done = 0

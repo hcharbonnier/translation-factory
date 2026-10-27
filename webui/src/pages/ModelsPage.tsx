@@ -1412,7 +1412,11 @@ function RoleCard({
         <span className="flex items-center gap-2">
           {role.role}
           {!role.assigned && (
-            <Chip tone="warn">{t("models.roles.unassigned")}</Chip>
+            <Chip tone={role.fallback ? "neutral" : "warn"}>
+              {role.fallback
+                ? t("models.roles.optional_fallback", { role: role.fallback })
+                : t("models.roles.unassigned")}
+            </Chip>
           )}
           <HelpTip topic="models.roles" />
         </span>

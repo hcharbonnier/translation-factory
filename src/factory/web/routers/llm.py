@@ -59,6 +59,10 @@ EditorUser = Annotated[AuthContext, Depends(require_role(Role.EDITOR))]
 AdminUser = Annotated[AuthContext, Depends(require_role(Role.ADMIN))]
 DbSession = Annotated[AsyncSession, Depends(get_session)]
 
+#: Rôles optionnels et leur repli (`cs.REQUIRED_ROLES` hors `namer`, D-N6) :
+#: exposés à l'UI pour afficher « repli analyst » au lieu du badge d'alerte.
+_OPTIONAL_ROLE_FALLBACKS: dict[str, str] = {"namer": "analyst"}
+
 
 def _http_error(exc: cs.ConfigError) -> HTTPException:
     """Traduit les erreurs de configuration en statut HTTP explicite."""
@@ -618,7 +622,11 @@ async def refresh_backend_models(
 @router.get("/roles", response_model=list[RoleAssignmentOut])
 async def list_roles(auth: Viewer, session: DbSession) -> list[RoleAssignmentOut]:
     """Rôles + affectation + `spec` + carte-guide (annexe 2) ; `assigned` dit
-    si la base porte déjà le rôle (D-M29 : la base est la seule source)."""
+    si la base porte déjà le rôle (D-M29 : la base est la seule source).
+
+    `fallback` : repli d'un rôle **optionnel** non affecté (`namer` →
+    `analyst`, D-N6) — l'UI l'affiche au lieu du badge « non affecté ».
+    """
     del auth
     resolved = await effective_models(session)
     rows = await cs.load_roles(session)
@@ -640,6 +648,7 @@ async def list_roles(auth: Viewer, session: DbSession) -> list[RoleAssignmentOut
                 output_mode=row.output_mode if row is not None else "tool_call",
                 guide_key=f"models.guide.{role}",
                 assigned=row is not None,
+                fallback=_OPTIONAL_ROLE_FALLBACKS.get(role),
             )
         )
     return out
@@ -707,6 +716,7 @@ async def save_role(
         output_mode=row.output_mode,
         guide_key=f"models.guide.{role}",
         assigned=True,
+        fallback=_OPTIONAL_ROLE_FALLBACKS.get(role),
     )
 
 

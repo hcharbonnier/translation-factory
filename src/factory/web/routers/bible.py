@@ -26,6 +26,7 @@ from factory.db.orm import EntityRelation as EntityRelationRow
 from factory.llm.config_store import effective_models
 from factory.llm.roles import RoleConfig
 from factory.models.bible import Bible
+from factory.orchestration.manager import ACTIVE_STATUSES
 from factory.web import audit
 from factory.web.deps import AuthContext, get_auth, get_session, require_csrf, require_role
 from factory.web.schemas import (
@@ -47,6 +48,8 @@ from factory.web.schemas import (
     FactEditRequest,
     FactOut,
     ImpactOut,
+    ProposalsApplyOut,
+    ProposalsApplyRequest,
     RelationCreateRequest,
     RelationEditRequest,
     RelationOut,
@@ -302,18 +305,27 @@ async def get_rename_preview(
     request: Request,
     auth: Viewer,
     session: DbSession,
+    scope: str = "identity",
 ) -> RenamePreviewOut:
-    """Aperçu du re-nommage des décisions « identité » de repli (N7).
+    """Aperçu du re-nommage (N7 identité, N6 non décidées).
 
-    Sélection + impact en **borne haute** (les nouvelles formes cibles ne sont
-    pas encore connues), **sans écriture** : la confirmation du bouton webui
-    démarre le job `rename` (même file que les autres étapes, pause/arrêt).
-    Une entité déjà re-tranchée (`namer`, `council`, `human`, `inherited`)
-    n'est jamais re-sélectionnée (idempotent, D-N8).
+    `scope=identity` : replis « identité » de repli courants ; `scope=undecided`
+    : entités sans décision courante (« relancer le nommage »). Sélection +
+    impact en **borne haute** (les nouvelles formes cibles ne sont pas encore
+    connues), **sans écriture** : la confirmation du bouton webui démarre le
+    job `rename` (même file que les autres étapes, pause/arrêt ; le périmètre
+    voyage dans les options du job, `params.scope`). Une entité déjà re-tranchée
+    (`namer`, `council`, `human`, `inherited`) n'est jamais re-sélectionnée
+    (idempotent, D-N8).
     """
     del auth
+    if scope not in rename_mod.RENAME_SCOPES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"périmètre de re-nommage inconnu : {scope}",
+        )
     preview = await rename_mod.rename_preview(
-        session, work_id, _settings_of(request)
+        session, work_id, _settings_of(request), scope=scope
     )
     if preview is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="œuvre introuvable")
@@ -323,6 +335,127 @@ async def get_rename_preview(
         chapter_count=preview.chapter_count,
         segment_count=preview.segment_count,
         stale_chapters=preview.stale_chapters,
+    )
+
+
+@router.get("/works/{work_id}/bible/proposals", response_model=RenamePreviewOut)
+async def get_proposals_preview(
+    work_id: str,
+    request: Request,
+    auth: Viewer,
+    session: DbSession,
+) -> RenamePreviewOut:
+    """Aperçu de la ratification en masse des propositions namer (N6).
+
+    Sélection (décisions courantes `auteur="namer"` — le namer propose et
+    justifie, D-N3) + impact de l'invalidation, **sans écriture**. Les formes
+    ne changent pas : seule la version de chaque décision avance (v+1,
+    `auteur="human"`), l'empreinte des chapitres mentionnant une entité
+    ratifiée bifurque (invariant 6). La confirmation appelle le `apply`
+    ci-dessous.
+    """
+    del auth
+    bible, index, translator_cfg, prompt_version = await bible_inputs(
+        session, work_id, _settings_of(request)
+    )
+    selected, impact = await edit_mod.proposals_preview(
+        session, work_id, bible, index, translator_cfg, prompt_version
+    )
+    return RenamePreviewOut(
+        selected=selected,
+        entities=[
+            RenameEntityOut(
+                entity_id=d.entity_id,
+                canonical_form=next(
+                    (e.canonical_form for e in bible.entities if e.id == d.entity_id),
+                    d.entity_id,
+                ),
+                target_form=d.target_form,
+                version=d.version,
+            )
+            for d in edit_mod.proposal_snapshot(bible)
+        ],
+        chapter_count=impact.chapter_count,
+        segment_count=impact.segment_count,
+        stale_chapters=impact.stale_chapters,
+    )
+
+
+@router.post(
+    "/works/{work_id}/bible/proposals/apply",
+    response_model=ProposalsApplyOut,
+    dependencies=[Depends(require_csrf)],
+)
+async def apply_proposals(
+    work_id: str,
+    payload: ProposalsApplyRequest,
+    request: Request,
+    auth: EditorUser,
+    session: DbSession,
+) -> ProposalsApplyOut:
+    """Ratifie les propositions namer courantes : v+1 `auteur="human"` (N6).
+
+    Même chemin que l'édition manuelle (`bible/edit.py`) : le verrou optimiste
+    par entité est **ancré sur l'aperçu** — le client renvoie les versions
+    prévisualisées (`expected_versions`), une proposition apparue ou changée
+    depuis est écartée, le reste du lot est ratifié. Une décision ratifiée
+    n'est jamais re-tranchée (D-N8).
+
+    Refusé (409) tant qu'un job qui écrit des décisions namer est actif
+    (pré-passe, re-nommage ou pipeline — le pipeline enchaîne la pré-passe) :
+    les propositions bougent pendant le run et la revue ciblée peut ne pas
+    encore les avoir relues — rien ne doit être gelé `human` à l'insu du
+    relecteur.
+    """
+    manager = request.app.state.orchestrator
+    writers = [
+        job
+        for job in await manager.list_jobs(work_id)
+        if job.status in ACTIVE_STATUSES
+        and job.stage in ("prepass", "rename", "pipeline")
+    ]
+    if writers:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"job de nommage en cours (job {writers[0].id}, étape "
+                f"{writers[0].stage}) : les propositions peuvent changer pendant "
+                "le run — attendre sa fin ou l'arrêter avant de ratifier"
+            ),
+        )
+    bible, index, translator_cfg, prompt_version = await bible_inputs(
+        session, work_id, _settings_of(request)
+    )
+    applied, skipped, impact = await edit_mod.apply_proposals(
+        session,
+        work_id,
+        bible,
+        index,
+        translator_cfg,
+        prompt_version,
+        entity_ids=payload.entity_ids,
+        expected_versions=payload.expected_versions,
+        invalidate=payload.invalidate,
+    )
+    audit.record(
+        session,
+        action="bible.proposals_apply",
+        user_id=auth.user.id,
+        entity_type="term_decision",
+        entity_id=work_id,
+        detail={
+            "work_id": work_id,
+            "applied": applied,
+            "skipped": skipped,
+            "expected_versions": len(payload.expected_versions or {}),
+            "invalidate": payload.invalidate,
+            "reason": payload.reason,
+        },
+    )
+    return ProposalsApplyOut(
+        applied=applied,
+        skipped=skipped,
+        impact=_impact_out(impact),
     )
 
 

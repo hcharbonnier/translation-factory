@@ -460,6 +460,11 @@
       "context": "Badge on a role card that has no model assigned in the database.",
       "help": "models.roles"
     },
+    "models.roles.optional_fallback": {
+      "text": "optional — falls back to {role}",
+      "context": "Badge on an optional role card (namer) with no model assigned: the named fallback role is used instead, so nothing is blocked.",
+      "help": "models.roles"
+    },
     "models.roles.field.backend": {
       "text": "Backend",
       "context": "Form label: the backend serving this role.",
@@ -668,6 +673,21 @@
     "models.guide.council.method": {
       "text": "Called only on disagreement, so a stronger model stays affordable; low temperature.",
       "context": "Guide card of the council role: methodological note.",
+      "help": "models.roles"
+    },
+    "models.guide.namer.qualities": {
+      "text": "Editorial and cultural knowledge of the language pair, reliable structured output (forms with strategy, confidence and justification), comfort with long contexts.",
+      "context": "Guide card of the namer role: expected model qualities.",
+      "help": "models.roles"
+    },
+    "models.guide.namer.thinking": {
+      "text": "Low effort is enough (naming is a short structured decision), but keep reasoning on: a naming decision applies to the whole work and is expensive to undo.",
+      "context": "Guide card of the namer role: typical thinking setting.",
+      "help": "models.thinking"
+    },
+    "models.guide.namer.method": {
+      "text": "Method reminder: this role decides names once for the whole work — a bad form propagates everywhere, so favour quality. Pick a model from a different family than the reviewer and the council (self-preference bias). Until you assign one, the naming falls back to the analyst.",
+      "context": "Guide card of the namer role: methodological note, including the cross-family reminder and the analyst fallback.",
       "help": "models.roles"
     },
     "models.guide.chapter_rule_generator.qualities": {

@@ -7,13 +7,14 @@ cette page ne porte que l'**état**.
 
 Convention : `- [x]` fait · `- [ ]` à faire · `- [!]` alerte. Preuve = code + test
 présents (vérifiés le 27/10). Compteur de non-régression faisant foi :
-**1217 tests verts** (1 skip) · `mypy --strict` · `ruff` — 27/10
-(build webui + `i18n:check` : derniers verts le 23/10, non rejoués depuis —
-N5 puis N4 puis N7 ne touchent ni le front ni les locales).
+**1231 tests verts** (1 skip) · `mypy --strict` · `ruff` — 27/10
+(le handover N7 annonçait 1217 : l'état réel du commit `98c6b0e` était
+1219, vérifié au rejeu ; build webui + `i18n:check` : verts rejoués le
+27/10 avec N6 — 905 chaînes, parité en/fr).
 
 ## 0. Transversal (permanent)
 
-- [x] Non-régression : 1217 tests verts (1 skip), mypy strict, ruff — 27/10
+- [x] Non-régression : 1231 tests verts (1 skip), mypy strict, ruff — 27/10
 - [x] Logs du backend sur la console (stdout) des conteneurs : `configure_logging`
       (`factory/logging.py`, niveau `FACTORY_LOG_LEVEL`), `PYTHONUNBUFFERED=1`,
       uvicorn sans configuration propre (`log_config=None`) — 23/10
@@ -105,7 +106,7 @@ N5 puis N4 puis N7 ne touchent ni le front ni les locales).
       tranchées par le conseil, résiduelles = identités délibérées justifiées · preuve :
       `tests/unit/test_review.py`
 
-## 4bis. Nommage des entités — en cours, `N1`+`N2`+`N3`+`N4`+`N5`+`N7` livrés 27/10 
+## 4bis. Nommage des entités — en cours, `N1`+`N2`+`N3`+`N4`+`N5`+`N6`+`N7` livrés 27/10
 (`docs/plan-nommage-entites.md`)
 
 Problème : sur source latine (ex. en→fr), 100 % des décisions v1 sont un repli
@@ -213,7 +214,62 @@ Problème : sur source latine (ex. en→fr), 100 % des décisions v1 sont un rep
       (`test_bible_rename_preview_endpoint`),
       `tests/orchestration/test_cli_jobs.py`
       (`test_cli_rename_entities_refuses_unknown_work`)
-- [ ] N6 webui : colonnes stratégie/confiance, filtre « non décidé », actions en masse
+- [x] **N6 — webui du nommage** (écran Bible + écran Modèles) : colonnes
+      **stratégie** et **confiance** (tri par clic, croissant d'abord — les
+      propositions les moins sûres en tête, confiances inconnues en fin),
+      filtre par décision (« non décidées » / « stratégie : keep » / auteur
+      namer·council·human·inherited·nomenclature), indicateur d'en-tête
+      « N entités non décidées » (sous le résumé de bible, tous onglets) ;
+      actions en masse de l'onglet entités : « Appliquer les formes
+      proposées » — ratification en masse des décisions namer courantes,
+      v+1 `auteur="human"` formes inchangées, confiance `NULL` (N5), verrou
+      optimiste **par entité** sur le snapshot, invalidation via
+      `bible/edit.py` (`apply_proposals` → `_apply_edit`), audit
+      `bible.proposals_apply` (`GET /works/{id}/bible/proposals` aperçu
+      lecteur sans écriture + `POST .../proposals/apply` éditeur) ; «
+      Relancer le nommage sur les non décidées » — job `rename` périmètre
+      `undecided` : `undecided_selection` (entités sans décision courante,
+      `load_bible` fait foi — human/inherited jamais entrants, D-N8),
+      même chaîne N7 (namer v1 → revue ciblée → `invalidate_stale`),
+      idempotent (l'entité nommée sort du périmètre au re-jeu) ;
+      paramétrage bout en bout (`?scope=undecided` sur `rename-preview`,
+      `params.scope` du job, CLI `rename-entities --scope identity|undecided`,
+      refus explicite d'un périmètre inconnu — stage et preview) ; bouton
+      « Re-trancher les replis identité » (N7 branché : aperçu GET puis job,
+      reprise de conflits comme la fiche œuvre — arrêt et reprise / arrêt
+      coopératif des jobs CLI sans relance) ; rôle `namer` à l'écran
+      Modèles : carte-guide `models.guide.namer.*` (inter-familles
+      relecteur/conseil, repli analyste) et badge « optionnel — repli sur
+      analyste » au lieu de l'alerte (`RoleAssignmentOut.fallback`) ;
+      `stage.rename` labellisé (dialogues de conflits + historique complet
+      de la fiche œuvre) ; i18n `bible.naming.*`, `bible.undecided.*`,
+      `bible.filter.decision.*`, `models.roles.optional_fallback`,
+      sujet d'aide `bible.naming` (en/fr) — 27/10 · écarts assumés : la
+      ratification porte sur **toutes** les propositions namer courantes
+      (pas de sélection à la souris ; la ratification unitaire reste par
+      l'éditeur d'entité, D-N8) ; les clés du guide suivent la convention
+      livrée `models.guide.<role>.*` (la spec pré-migration disait
+      `models.role.namer.*`) ; aperçu `undecided` simulé par décision
+      placeholder (forme canonique) — exact sur le rendu (« (non décidé) »
+      disparaît, ref `v: 0 → 1`), borne haute pour les empreintes déjà
+      périmées · preuve : `tests/unit/test_rename.py` (+7 : sélection non
+      décidées, simulation placeholder v1, aperçu sans écriture, run v1+revue
+      correction+invalidation, idempotence second run muet, périmètre inconnu
+      refusé par le stage), `tests/web/test_bible.py` (+2 :
+      `?scope=undecided` + périmètre par défaut intact, propositions
+      preview→apply v1→v2 human confiance `NULL` + audit + impact),
+      `tests/orchestration/test_cli_jobs.py` (+1 : `--scope` inconnu refuse
+      sans job), `tests/web/test_llm_config.py` (fallback namer → analyst,
+      autres `null`) ; build webui + `i18n:check` verts (905 chaînes en/fr) ;
+      **durcissement post-revue** : verrou optimiste ancré sur l'aperçu
+      (`expected_versions` renvoyées par le client — une proposition apparue
+      ou changée depuis est `skipped`, jamais ratifiée à l'insu du
+      relecteur ; carte vide `{}` = rien à ratifier, testé) + refus 409 de
+      l'apply tant qu'un job écrivant des décisions namer est actif
+      (pré-passe/re-nommage/pipeline — le pipeline enchaîne la pré-passe ;
+      testé) — la fenêtre de course du correcteur du conseil est fermée par
+      la sérialisation des jobs, pas par un verrou de ligne (review.py
+      inchangé)
 - [x] **N5 colonne `term_decisions.confidence`** (migration `0020`, nullable,
       sans backfill) : la confiance déclarée du namer vit en colonne —
       `_decision_row` n'écrit plus le marqueur « Confiance : … » (la

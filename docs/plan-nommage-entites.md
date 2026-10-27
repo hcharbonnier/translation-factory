@@ -1,11 +1,14 @@
 # Plan — Nommage des entités : décision explicite, contextuelle et auditée (toute paire de langues)
 
-**Date** : 26/10/2026 · **Statut** : **en cours** — `N1`, `N2`, `N3`, `N4`, `N5`
-et `N7` livrés le 27/10 (rôle `namer`, `prepass/naming.py`, bascule `prompts/v5` ;
+**Date** : 26/10/2026 · **Statut** : **en cours** — `N1`, `N2`, `N3`, `N4`, `N5`,
+`N6` et `N7` livrés le 27/10 (rôle `namer`, `prepass/naming.py`, bascule `prompts/v5` ;
 revue à couverture complète, routage par risque `needs_council`, résolution des
 collisions ; cohérence des entités composées, `prepass/composition.py` ; colonne
 `term_decisions.confidence`, migration `0020` ; commande `rename-entities`,
-`bible/rename.py` + job `rename`) ; `N6` et `N8`/`N9` restent à implémenter.
+`bible/rename.py` + job `rename` ; webui : colonnes stratégie/confiance, filtres,
+indicateur non décidées, actions en masse — ratification des propositions, nommage
+des non décidées (`scope="undecided"`), bouton replis identité — et rôle `namer`
+avec carte-guide + repli `analyst` affiché) ; `N8`/`N9` restent à implémenter.
 **Problème** : sur une source à alphabet latin (ex. en→fr), 100 % des décisions de
 la bible v1 portent « Romanisation non nécessaire : la forme source est conservée
 telle quelle. » ; seule une minorité est révisée en v2 par le conseil. Le juge, la
@@ -347,6 +350,90 @@ langues** (D-N4), encodés en texte, pas en code :
   `locales/parts/*.en.json` (anglais = langue source, traduit par le modèle configuré,
   cf. AGENTS.md).
 
+> **Livrée le 27/10 (tranche 7).** Écran Bible : colonnes stratégie + confiance
+> (tri par clic, croissant d'abord — les propositions les moins sûres en
+> tête, confiances inconnues en fin de liste), filtre par décision (non
+> décidées / stratégie `keep` / auteur namer·council·human·inherited·
+> nomenclature), indicateur « N entités non décidées » sous le résumé de
+> bible. Action en masse « appliquer les formes proposées » : les
+> propositions sont les décisions namer **courantes** (D-N3) ; les ratifier
+> écrit une v+1 `auteur="human"` **formes inchangées** (confiance `NULL`,
+> N5) via `bible/edit.py::apply_proposals` — verrou optimiste **par entité**
+> sur le snapshot (une proposition modifiée entre-temps est écartée, jamais
+> un échec global), invalidation partagée `_apply_edit`, journal
+> `bible.proposals_apply` ; `GET /bible/proposals` (aperçu sans écriture) +
+> `POST /bible/proposals/apply`. Action en masse « relancer le nommage sur
+> les non décidées » : job `rename` avec `params.scope="undecided"` —
+> `bible/rename.py::undecided_selection` (entités **sans décision courante**
+> selon `load_bible` : une entité `human`/`inherited`/`namer`/`council`
+> n'entre jamais, D-N8), même chaîne que N7 (namer v1 → revue ciblée →
+> `invalidate_stale`), idempotent ; le périmètre voyage de bout en bout
+> (`?scope=undecided` sur `rename-preview`, `params.scope` du job, CLI
+> `rename-entities --scope identity|undecided`, refus explicite d'un
+> périmètre inconnu). Bouton « re-trancher les replis identité » (écart (e)
+> de N7 soldé) : aperçu GET puis job, reprise de conflits identique à la
+> fiche œuvre (« arrêter et lancer » ; jobs CLI : arrêt coopératif sans
+> relance). Écran Modèles : carte-guide `models.guide.namer.*` (qualités,
+> réglage, note inter-familles relecteur/conseil + repli analyste) et badge
+> « optionnel — repli sur analyste » au lieu de l'alerte
+> (`RoleAssignmentOut.fallback`, namer → analyst). `stage.rename` labellisé
+> (dialogues + historique complet de la fiche œuvre). Sujet d'aide
+> `bible.naming` (trois niveaux, les trois actions, l'avertissement de
+> propagation), clés `bible.naming.*`, `bible.undecided.*`,
+> `bible.filter.decision.*` en/fr.
+>
+> Écarts assumés : (a) la ratification porte sur **toutes** les propositions
+> namer courantes de l'œuvre — pas de sélection à la souris ; le dialogue
+> affiche le compte, et la ratification unitaire reste possible par
+> l'éditeur d'entité (D-N8) ; (b) les clés i18n du guide suivent la
+> convention **livrée** par la migration LiteLLM
+> (`models.guide.<role>.*` + `models.roles.optional_fallback`), la présente
+> spec pré-datant la migration (`models.role.namer.*`) ; (c) l'indicateur
+> des non décidées vit sous l'en-tête de page (tous onglets), pas dans le
+> seul onglet entités ; (d) le filtre « keep » matche la stratégie courante
+> contenant `keep` — les corrections du conseil n'ont pas de stratégie
+> (elles remplacent la forme, elles ne la justifient pas) ; (e) l'aperçu
+> `undecided` simule les v1 par des décisions **placeholder** (forme
+> canonique, `id="sim:…"`, jamais persistées) — exact sur le rendu (« (non
+> décidé) » disparaît, ref `v: 0 → 1`), borne haute pour les empreintes
+> déjà périmées ; (f) l'aperçu d'impact de la ratification ne pré-bumpe pas
+> la version au-delà du max des v+1 : seuls les chapitres mentionnant une
+> entité ratifiée comptent (les formes ne changent pas).
+>
+> Preuves : `tests/unit/test_rename.py` (+7 — sélection non décidées,
+> simulation placeholder v1 (version bible inchangée au-dessus du max,
+> vierge 0 → 1), aperçu sans écriture, run v1 namer + correction du
+> conseil + invalidation avec replis identités intacts, idempotence second
+> run muet, périmètre inconnu refusé par le stage avant toute session) ;
+> `tests/web/test_bible.py` (+4 — `?scope=undecided` avec périmètre
+> `identity` intact et refus 400, propositions : aperçu → ratification
+> v1→v2 human confiance `NULL`, invalidation, audit, e1 mécanique intact,
+> re-jeu vide ; **verrou ancré sur l'aperçu** : versions prévisualisées
+> seules ratifiées, proposition changée entre-temps écartée sans écriture ;
+> **409 pendant un job de nommage actif**, job terminé ne bloque plus) ;
+> `tests/orchestration/test_cli_jobs.py` (+1 — `--scope`
+> inconnu refuse sans créer de job) ; `tests/web/test_llm_config.py`
+> (fallback namer → analyst, autres `null`).
+>
+> **Durcissement post-revue** : la ratification est un verrou optimiste
+> **ancré sur l'aperçu** — le client renvoie les versions prévisualisées
+> (`expected_versions`, `GET /bible/proposals` → `POST /bible/proposals/apply`),
+> une proposition apparue ou changée depuis (correction du conseil, autre
+> édition) est écartée (`skipped`), jamais ratifiée à l'insu du relecteur ;
+> une carte **vide** (`{}`) écarte tout (l'omettre, seul, retombe sur le
+> verrou du snapshot courant, appel programmatique). Le serveur refuse en
+> outre l'apply (409) tant qu'un job qui écrit des décisions namer est
+> actif (pré-passe, re-nommage **ou pipeline** — le pipeline enchaîne la
+> pré-passe —, `ACTIVE_STATUSES`) — le correcteur du conseil (`review.py`)
+> n'est pas re-verrouillé par auteur : sa fenêtre de course est fermée par
+> la sérialisation des jobs (la revue ne tourne que dans un job), pas par
+> un verrou de ligne.
+>
+> Validation : 1231 tests
+> verts, 1 ignoré (+12 ; l'état committé N7 comptait 1219 — le handover
+> annonçait 1217, l'état réel du commit fait foi), mypy strict, ruff,
+> build webui + `i18n:check` verts (905 chaînes, parité en/fr).
+
 ### N7 — Migration de l'existant (idempotente, append-only)
 
 Commande CLI `factory rename-entities <work_id>` (+ bouton webui) :
@@ -513,7 +600,11 @@ réservés au plan qualité (tableau §6.1 de ce plan).
    `prepass/composition.py`, motif (v) du routage, incohérences résiduelles
    au bilan) → N7 (27/10, `bible/rename.py` + `naming.rename_entities` v+1
    append-only, job `rename`, CLI `rename-entities`, endpoint
-   `rename-preview`) ; reste N6 → N8/N9 → protocole.
+   `rename-preview`) → N6 (27/10, écran Bible : colonnes stratégie/confiance,
+   filtres, indicateur non décidées, actions en masse — ratification des
+   propositions + nommage des non décidées (`scope="undecided"`) + bouton
+   replis identité ; écran Modèles : carte-guide namer + repli analyst
+   affiché ; i18n en/fr) ; reste N8/N9 → protocole.
 
 **Acceptation** : sur une œuvre en→fr (et ja→fr, ru→fr en non-régression), la pré-passe
 ne persiste **aucune** décision « identité » de repli ; toute entité est soit décidée

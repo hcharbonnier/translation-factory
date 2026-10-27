@@ -313,6 +313,22 @@
         "bible.history"
       ]
     },
+    "bible.naming": {
+      "title": "Nommage : propositions, non décidées, replis identité",
+      "plain": "Trois niveaux décident de la traduction d'un nom : les règles mécaniques d'abord (romanisation), puis le nommeur — un modèle dédié au nommage éditorial — qui propose et justifie une forme, puis une passe de contrôle (relecteur, puis conseil) qui relit ces propositions. La stratégie dit pourquoi une forme a été choisie (keep, translate, transliterate, hybrid) ; la confiance dit à quel point le nommeur était sûr.",
+      "steps": [
+        "Les entités sans décision apparaissent dans l'indicateur d'en-tête. « Relancer le nommage sur les non décidées » demande au nommeur de les trancher, puis relit ces seules nouvelles décisions.",
+        "Les propositions du nommeur portent l'auteur « nommeur ». « Appliquer les formes proposées » les ratifie à votre nom : les formes ne changent pas, mais un run ultérieur ne les rouvrira jamais.",
+        "Les œuvres antérieures à ce système peuvent porter des replis « identité » — des non-décisions persistées comme terminologie obligatoire. « Re-trancher les replis identité » les soumet au nommeur et à la chaîne de revue, en nouvelle version (l'historique reste)."
+      ],
+      "technical": "Les jobs de nommage tournent dans la file commune des jobs : pause et arrêt comme pour toute étape, et les chapitres invalides repartent dans la file de re-traduction (invalidation façon build).",
+      "warning": "Une décision de nommage vaut pour toute l'œuvre : une mauvaise forme se propage partout. Les propositions portent une confiance déclarée — triez par elle pour relire les moins sûres d'abord.",
+      "related": [
+        "bible",
+        "bible.decision",
+        "models.roles"
+      ]
+    },
     "bible.entity": {
       "title": "Entité",
       "plain": "Un élément repéré par l'analyse : un personnage, un lieu, un groupe, un objet, une technique ou un titre. Chaque entité possède des alias (les autres graphies trouvées dans le texte) et une décision de traduction.",

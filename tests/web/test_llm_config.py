@@ -357,6 +357,11 @@ async def test_role_save_refused_without_backend_then_works(harness: LlmHarness)
         assert len(roles) == 10
         assert all(r["guide_key"] == f"models.guide.{r['role']}" for r in roles)
         assert {r["role"] for r in roles if r["assigned"]} == {"judge"}
+        # N6 : le repli du rôle optionnel est exposé à l'UI — le badge
+        # « non affecté » ne doit pas alarmer quand `analyst` prend le relais.
+        fallbacks = {r["role"]: r["fallback"] for r in roles}
+        assert fallbacks["namer"] == "analyst"
+        assert fallbacks["judge"] is None
 
 
 async def test_role_structural_validation(harness: LlmHarness) -> None:

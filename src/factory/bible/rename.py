@@ -17,6 +17,13 @@ Sécurité de la sélection : `load_bible` ne relit qu'une décision par entité
 la **dernière version**. Une entité déjà re-tranchée (`namer`, `council`,
 `human` ou `inherited`) n'est jamais re-sélectionnée (D-N8) : la commande est
 idempotente par construction, un re-jeu ne re-paie que ce qui reste.
+
+Périmètres (N6) : `identity` migre les replis historiques ci-dessus ;
+`undecided` nomme les entités **sans décision courante** — l'action en masse
+« relancer le nommage sur les non décidées » de l'écran Bible. Même chaîne
+(namer → revue ciblée → invalidation), même idempotence : une entité nommée
+sort du périmètre au re-jeu, une entité `human`/`inherited` (décidée) n'y
+entre jamais (D-N8).
 """
 
 from __future__ import annotations
@@ -44,6 +51,21 @@ from factory.prepass import naming as naming_mod
 from factory.prepass import nomenclature as nomenclature_mod
 from factory.prepass import review as review_mod
 from factory.prepass.reduce import ResolvedEntity
+
+#: Périmètres du re-nommage (N6) : `identity` = replis « identité » courants
+#: (N7) ; `undecided` = entités sans décision courante. Le paramètre vit dans
+#: les options du job (`params.scope`) et l'aperçu web (`?scope=`).
+RENAME_SCOPES: tuple[str, ...] = ("identity", "undecided")
+
+#: Couple sélection : la décision courante (`identity`) ou `None` (`undecided`
+#: — l'entité n'a aucune décision, c'est ce que le run vient combler).
+ScopePair = tuple[TermDecisionModel | None, BibleEntity]
+
+
+def _validate_scope(scope: str) -> None:
+    """Un périmètre inconnu ne retombe jamais silencieusement sur `identity`."""
+    if scope not in RENAME_SCOPES:
+        raise ValueError(f"périmètre de re-nommage inconnu : {scope}")
 
 
 @dataclass(frozen=True)
@@ -122,25 +144,71 @@ def identity_selection(bible: Bible) -> list[tuple[TermDecisionModel, BibleEntit
     return sorted(out, key=lambda pair: pair[0].entity_id)
 
 
-def _without_selection(
-    bible: Bible, selection: list[tuple[TermDecisionModel, BibleEntity]]
-) -> Bible:
-    """Bible simulée sans les décisions identité sélectionnées (aperçu, N7.4).
+def undecided_selection(bible: Bible) -> list[BibleEntity]:
+    """Entités **sans décision courante** (N6, « relancer le nommage »).
 
-    Les nouvelles formes cibles ne sont pas encore connues (le namer décide) :
-    l'aperçu simule le re-tranchement **au pire cas** — les entités du
-    périmètre deviennent « non décidées » au rendu (« (non décidé) »,
-    `assembler._block_entities`). Couplé au bump de version (une v+1 s'apprête
-    à être écrite, même mécanique que `edit._with_decision`), l'empreinte
-    change pour tout chapitre mentionnant une entité sélectionnée — et pour
-    tous les autres via `bible_version` : la borne est conservatrice,
-    l'invalidation réelle (après écriture) reste exacte.
+    `load_bible` n'expose qu'une décision par entité (la dernière version) :
+    les absentes de `bible.decisions` sont les non décidées — une entité
+    `human`, `inherited`, `namer`, `council` ou mécanique est décidée et
+    n'entre jamais dans ce périmètre (D-N8). Tri stable par ID (invariant 1).
     """
-    selected_ids = {d.entity_id for d, _ in selection}
+    decided = {d.entity_id for d in bible.decisions}
+    return sorted(
+        (e for e in bible.entities if e.id not in decided),
+        key=lambda e: e.id,
+    )
+
+
+def scope_selection(bible: Bible, scope: str) -> list[ScopePair]:
+    """Sélection courante du périmètre demandé (source de vérité : `load_bible`)."""
+    _validate_scope(scope)
+    if scope == "identity":
+        return list(identity_selection(bible))
+    return [(None, e) for e in undecided_selection(bible)]
+
+
+def _simulated_bible(bible: Bible, selection: list[ScopePair]) -> Bible:
+    """Bible simulée au pire cas (aperçu, N7.4/N6) — sans écriture.
+
+    `identity` : les formes cibles ne sont pas encore connues (le namer
+    décide) — les entités du périmètre deviennent « non décidées » au rendu
+    (« (non décidé) », `assembler._block_entities`), et le pré-bump de version
+    (même mécanique que `edit._with_decision`) fait bifurquer l'empreinte
+    pour tout chapitre mentionnant une entité sélectionnée : la borne est
+    conservatrice, l'invalidation réelle (après écriture) reste exacte.
+
+    `undecided` : la v1 à venir est simulée par une décision **de placeholder**
+    (forme canonique, seule matière neutre disponible sans le namer) — le
+    rendu quitte « (non décidé) » et la ref d'entité passe `v: 0 → 1`
+    (`assembler`), donc tout chapitre mentionnant une entité sélectionnée est
+    compté ; les autres ne le sont pas (la version de bible ne bouge pas tant
+    qu'une décision existe déjà ailleurs ; une bible vierge passe 0 → 1).
+    """
     modified = bible.model_copy(deep=True)
-    modified.decisions = [d for d in modified.decisions if d.entity_id not in selected_ids]
+    if any(d is None for d, _ in selection):
+        # `undecided` : v1 de placeholder (forme canonique, matière neutre
+        # sans le namer) — l'ID de simulation ne quitte jamais ce calcul.
+        placeholders = [
+            TermDecisionModel(
+                id=f"sim:{entity.id}",
+                entity_id=entity.id,
+                target_form=entity.canonical_form,
+                strategie="keep",
+                justification="",
+                version=1,
+                auteur="namer",
+            )
+            for _d, entity in selection
+        ]
+        modified.decisions = list(modified.decisions) + placeholders
+        modified.version = max(bible.version, 1)
+        return modified
+    selected_ids = {d.entity_id for d, _ in selection if d is not None}
+    modified.decisions = [
+        d for d in modified.decisions if d.entity_id not in selected_ids
+    ]
     modified.version = max(
-        bible.version, max(d.version for d, _ in selection) + 1
+        bible.version, max((d.version for d, _ in selection if d is not None), default=0) + 1
     )
     return modified
 
@@ -157,7 +225,7 @@ async def _segment_count(session: AsyncSession, work_id: str, chapters: list[int
 
 
 def _resolved_scope(
-    bible: Bible, selection: list[tuple[TermDecisionModel, BibleEntity]]
+    bible: Bible, selection: list[ScopePair]
 ) -> list[ResolvedEntity]:
     """Reconstruit les `ResolvedEntity` du périmètre depuis la bible agrégée.
 
@@ -211,23 +279,25 @@ def _retained_forms(bible: Bible, selected_ids: set[str]) -> dict[str, str]:
 
 
 async def rename_preview(
-    session: AsyncSession, work_id: str, settings: Settings
+    session: AsyncSession, work_id: str, settings: Settings, *, scope: str = "identity"
 ) -> RenamePreview | None:
-    """Aperçu du re-nommage : sélection + impact, **sans écriture** (N7.4).
+    """Aperçu du re-nommage : sélection + impact, **sans écriture** (N7.4/N6).
 
     Retourne `None` si l'œuvre est introuvable. L'impact est la **borne haute**
     des chapitres/segments qui passeraient `stale` : les nouvelles formes sont
-    inconnues avant le namer, la simulation retire les décisions identité et
-    pré-bump la version de bible (voir `_without_selection`).
+    inconnues avant le namer, la simulation (`_simulated_bible`) retire les
+    décisions identité (`identity`) ou ajoute les v1 de placeholder
+    (`undecided`) et pré-bump la version de bible.
     """
+    _validate_scope(scope)
     bible = await persist.load_bible(session, work_id)
     if bible is None:
         return None
-    selection = identity_selection(bible)
+    selection = scope_selection(bible, scope)
     if not selection:
         return RenamePreview(work_id=work_id, selected=0)
     translator_cfg = (await effective_models(session)).get("translator")
-    modified = _without_selection(bible, selection)
+    modified = _simulated_bible(bible, selection)
     stale = await find_stale_chapters(
         session, work_id, modified, alias_index_of(bible), translator_cfg, settings.prompts_version
     )
@@ -236,10 +306,10 @@ async def rename_preview(
         selected=len(selection),
         entities=[
             {
-                "entity_id": d.entity_id,
+                "entity_id": entity.id,
                 "canonical_form": entity.canonical_form,
-                "target_form": d.target_form,
-                "version": d.version,
+                "target_form": d.target_form if d is not None else None,
+                "version": d.version if d is not None else 0,
             }
             for d, entity in selection
         ],
@@ -258,11 +328,12 @@ async def run_rename(
     models: ModelsConfig,
     *,
     invalidate: bool = True,
+    scope: str = "identity",
     checkpoint: Callable[[], Awaitable[None]] | None = None,
     progress: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
     concurrency: int | None = None,
 ) -> RenameResult:
-    """Re-nommage complet (N7.2–N7.5) : sélection → namer v+1 → revue ciblée → invalidation.
+    """Re-nommage complet (N7.2–N7.5, N6) : sélection → namer v+1 → revue ciblée → invalidation.
 
     L'historique n'est jamais supprimé (append-only, invariant 9) ; une entité
     déjà re-tranchée est sautée par la sélection (idempotent, N7.5) ; la revue
@@ -271,10 +342,30 @@ async def run_rename(
     la bible réécrite (invariant 6). Écarts assumés : les collisions et
     incohérences composées sont évaluées dans le périmètre relu (le run de
     pré-passe suivant retrouve la couverture complète).
+
+    `scope` : `identity` (replis « identité » courants, N7) ou `undecided`
+    (entités sans décision courante, N6 — le namer écrit leur v1).
     """
+    _validate_scope(scope)
     if concurrency is None:
         concurrency = settings.llm_phase_concurrency
     prompt_version = settings.prompts_version
+    if scope == "undecided":
+        empty_message = "aucune entité non décidée à nommer"
+        miss_message = "{n} entité(s) non décidée(s) à nommer"
+        not_renamed_message = (
+            "{n} entité(s) restée(s) non décidée(s) "
+            "(namer muet, forme vide ou collision) — re-sélectionnées au run suivant"
+        )
+        naming_message = "nommage des entités non décidées"
+    else:
+        empty_message = "aucune décision « identité » de repli à re-trancher"
+        miss_message = "{n} entité(s) « identité » à re-trancher"
+        not_renamed_message = (
+            "{n} entité(s) laissée(s) « identité » "
+            "(namer muet, forme vide ou collision) — re-sélectionnées au run suivant"
+        )
+        naming_message = "re-nommage des décisions identité héritées"
 
     async def _report(phase: str, current: int, total: int, message: str = "") -> None:
         if progress is not None:
@@ -286,7 +377,7 @@ async def run_rename(
     bible = await persist.load_bible(session, work.id)
     if bible is None:
         raise ValueError(f"bible introuvable : {work.id}")
-    selection = identity_selection(bible)
+    selection = scope_selection(bible, scope)
     result = RenameResult(work_id=work.id, selected=len(selection), bible_version=bible.version)
 
     async def _invalidate() -> None:
@@ -316,14 +407,14 @@ async def run_rename(
         await session.commit()
 
     if not selection:
-        await _report("sélection", 1, 1, "aucune décision « identité » de repli à re-trancher")
+        await _report("sélection", 1, 1, empty_message)
         # Reprise : un run précédent interrompu après l'écriture des v+1 (revue en
         # échec, arrêt) n'a pas invalidé ; la sélection est alors vide (entités
         # déjà re-tranchées). L'invalidation idempotente rattrape ce retard.
         if invalidate:
             await _invalidate()
         return result
-    await _report("sélection", 1, 1, f"{len(selection)} entité(s) « identité » à re-trancher")
+    await _report("sélection", 1, 1, miss_message.format(n=len(selection)))
 
     # Rôle `namer` optionnel (repli `analyst`, D-N9) ; la revue ciblée suit la
     # même résolution que la pré-passe (`reviewer`, repli `judge`).
@@ -348,9 +439,10 @@ async def run_rename(
         await _report("nommage", 0, 0, result.degradations[-1])
         return result
 
-    # 1. Namer : v+1 append-only par entité re-tranchée (N7.2).
-    selected_ids = {d.entity_id for d, _ in selection}
-    scope = _resolved_scope(bible, selection)
+    # 1. Namer : v+1 append-only par entité re-tranchée (N7.2 — v1 pour les
+    # non décidées, `_persist_rename_decisions` écrit max+1).
+    selected_ids = {e.id for _, e in selection}
+    resolved = _resolved_scope(bible, selection)
     renamed: list[Any] = []
     failed = False
     try:
@@ -358,7 +450,7 @@ async def run_rename(
             gateway,
             session,
             work,
-            scope,
+            resolved,
             system_prompt=namer_prompt,
             prompt_version=prompt_version,
             model=namer_model,
@@ -368,15 +460,13 @@ async def run_rename(
             progress=progress,
             session_factory=session_factory,
             concurrency=concurrency,
+            progress_message=naming_message,
         )
         await session.commit()
         result.renamed = len(renamed)
         result.not_renamed = len(selection) - len(renamed)
         if result.not_renamed:
-            result.degradations.append(
-                f"{result.not_renamed} entité(s) laissée(s) « identité » "
-                "(namer muet, forme vide ou collision) — re-sélectionnées au run suivant"
-            )
+            result.degradations.append(not_renamed_message.format(n=result.not_renamed))
 
         # 2. Revue ciblée sur **ces entités uniquement** (N7.3) : relecteur puis
         # conseil avec le routage par risque de la pré-passe (keep non confirmé,

@@ -250,6 +250,142 @@ async def edit_decision(
     return row, impact
 
 
+# ------------------------------------------------------------ propositions (N6)
+#
+# Ratification en masse des propositions du namer (écran Bible). Le namer
+# propose et justifie (D-N3) : ses décisions courantes (`auteur="namer"`) sont
+# les propositions de l'œuvre. Les « appliquer » écrit une version v+1
+# `auteur="human"` **à l'identique** (forme, stratégie, justification,
+# bornes) — la confiance n'est pas copiée (NULL pour une édition humaine, N5).
+# Une décision ratifiée n'est jamais re-tranchée (D-N8) et ne peut plus être
+# corrigée par la revue : c'est le sens de l'action.
+
+
+def proposal_snapshot(bible: Bible, entity_ids: list[str] | None = None) -> list[TermDecision]:
+    """Propositions namer **courantes** (D-N3), tri stable par ID d'entité.
+
+    `entity_ids` restreint le périmètre (sinon : toutes les propositions de
+    l'œuvre) ; une entité absente de la bible ou dont la décision courante
+    n'est pas une proposition namer est ignorée — le périmètre réel est
+    exactement ce qui sera ratifiable, l'appelant l'affiche.
+    """
+    wanted = set(entity_ids) if entity_ids is not None else None
+    out = [
+        d
+        for d in bible.decisions
+        if d.auteur == "namer" and (wanted is None or d.entity_id in wanted)
+    ]
+    return sorted(out, key=lambda d: d.entity_id)
+
+
+async def proposals_preview(
+    session: AsyncSession,
+    work_id: str,
+    bible: Bible,
+    alias_index: AliasIndex,
+    translator_cfg: RoleConfig,
+    prompt_version: str,
+    *,
+    entity_ids: list[str] | None = None,
+) -> tuple[int, Impact]:
+    """Aperçu de la ratification : périmètre + impact, **sans écriture**.
+
+    La ratification ne change ni la forme ni le texte rendu — seule la
+    version de chaque décision avance (v+1, `auteur="human"`) : l'empreinte
+    change pour tout chapitre mentionnant une entité ratifiée, comme pour une
+    édition (invariant 6). Aucun bump global au-delà du max des v+1.
+    """
+    selection = proposal_snapshot(bible, entity_ids)
+    empty = Impact(stale_chapters=[], chapter_count=0, segment_count=0)
+    if not selection:
+        return 0, empty
+    modified = bible.model_copy(deep=True)
+    bumped = {d.entity_id: d.version + 1 for d in selection}
+    modified.decisions = [
+        (
+            d.model_copy(update={"version": bumped[d.entity_id], "auteur": "human"})
+            if d.entity_id in bumped
+            else d
+        )
+        for d in modified.decisions
+    ]
+    modified.version = max(bible.version, max(bumped.values()))
+    stale = await find_stale_chapters(
+        session, work_id, modified, alias_index, translator_cfg, prompt_version
+    )
+    return len(selection), await _impact_from(session, work_id, stale)
+
+
+async def apply_proposals(
+    session: AsyncSession,
+    work_id: str,
+    bible: Bible,
+    alias_index: AliasIndex,
+    translator_cfg: RoleConfig,
+    prompt_version: str,
+    *,
+    entity_ids: list[str] | None = None,
+    expected_versions: dict[str, int] | None = None,
+    invalidate: bool = True,
+) -> tuple[int, int, Impact | None]:
+    """Ratifie les propositions courantes : v+1 `auteur="human"` par entité.
+
+    Verrou optimiste **par entité**, ancré sur ce que l'utilisateur a
+    **prévisualisé** : `expected_versions` porte les versions renvoyées par
+    l'aperçu (`proposals_preview`) — une proposition absente de l'aperçu ou
+    dont la version a bougé depuis (édition concurrente, correction du
+    conseil, job de nommage en cours) est écartée (`skipped`), jamais un
+    échec global et jamais ratifiée à l'insu du relecteur. Sans
+    `expected_versions` (appel programmatique), le verrou retombe sur le
+    snapshot courant ; une carte **vide** (`{}`) ratifie rien — tout ce
+    qui existe sans avoir été prévisualisé est écarté. Retour
+    `(appliquées, écartées, impact)` ; l'invalidation suit le chemin partagé
+    `_apply_edit` (invariant 6).
+    """
+    selection = proposal_snapshot(bible, entity_ids)
+    expected = expected_versions
+    applied = 0
+    skipped = 0
+    if expected is not None:
+        # Prévisualisée mais plus proposition namer : écartée sans écriture.
+        snapshotted = {d.entity_id for d in selection}
+        skipped += sum(1 for eid in expected if eid not in snapshotted)
+    for d in selection:
+        current = await latest_decision(session, d.entity_id)
+        if (
+            current is None
+            or current.auteur != "namer"
+            or current.version != d.version
+            or (expected is not None and expected.get(d.entity_id) != d.version)
+        ):
+            skipped += 1
+            continue
+        session.add(
+            TermDecisionRow(
+                entity_id=current.entity_id,
+                target_form=current.target_form,
+                strategie=current.strategie,
+                justification=current.justification,
+                valid_from_chapter=current.valid_from_chapter,
+                valid_to_chapter=current.valid_to_chapter,
+                version=current.version + 1,
+                auteur="human",
+            )
+        )
+        applied += 1
+    await session.flush()
+    impact = await _apply_edit(
+        session,
+        work_id,
+        bible,
+        alias_index,
+        translator_cfg,
+        prompt_version,
+        invalidate=invalidate,
+    )
+    return applied, skipped, impact
+
+
 async def _reload_bible(session: AsyncSession, work_id: str, fallback: Bible) -> Bible:
     reloaded = await persist.load_bible(session, work_id)
     return reloaded if reloaded is not None else fallback

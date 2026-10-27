@@ -313,6 +313,22 @@
         "bible.history"
       ]
     },
+    "bible.naming": {
+      "title": "Naming: proposals, undecided entities, identity fallbacks",
+      "plain": "Three levels decide how a name is translated: mechanical rules first (romanisation), then the namer — a model dedicated to editorial naming — which proposes and justifies a form, then a control pass (reviewer, then council) which re-reads those proposals. The strategy tells why a form was chosen (keep, translate, transliterate, hybrid); the confidence tells how sure the namer was.",
+      "steps": [
+        "Entities with no decision yet show up in the header indicator. 'Run the naming on the undecided' asks the namer to fill them, then re-reads only those new decisions.",
+        "The namer's proposals are marked author: namer. 'Apply the proposed forms' ratifies them under your name: the forms do not change, but a later run will never re-open them.",
+        "Old works from before this system may carry 'identity' fallbacks — non-decisions persisted as mandatory vocabulary. 'Re-decide the identity fallbacks' submits them to the namer and the review chain, in a new version (the history is kept)."
+      ],
+      "technical": "Naming jobs run in the shared job queue: they can be paused and stopped like any stage, and invalidated chapters are re-translation queued (build-style invalidation).",
+      "warning": "A naming decision applies to the whole work: a bad form propagates everywhere. The proposals carry a declared confidence — sort by it to review the least confident ones first.",
+      "related": [
+        "bible",
+        "bible.decision",
+        "models.roles"
+      ]
+    },
     "bible.entity": {
       "title": "Entity",
       "plain": "An item found by the analysis: a character, a place, a group, an object, a technique or a title. Every entity has aliases (the other spellings found in the text) and a translation decision.",

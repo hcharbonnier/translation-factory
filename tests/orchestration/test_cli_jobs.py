@@ -88,3 +88,15 @@ def test_cli_rename_entities_refuses_unknown_work(tmp_path: Path, monkeypatch) -
     assert result.exit_code == 1
     assert "œuvre introuvable : w-inconnu" in result.output
     assert _jobs(tmp_path) == [], "aucun job créé : l'aperçu refuse avant le job"
+
+
+def test_cli_rename_entities_refuses_unknown_scope(tmp_path: Path, monkeypatch) -> None:
+    """`--scope` inconnu (N6) : refus avant tout aperçu, sans créer de job."""
+    _create_schema(tmp_path)
+    monkeypatch.setattr("factory.cli.get_settings", lambda: _cli_settings(tmp_path))
+    result = CliRunner().invoke(
+        app, ["rename-entities", "w1", "--yes", "--scope", "bogus"]
+    )
+    assert result.exit_code == 1
+    assert "périmètre inconnu : bogus" in result.output
+    assert _jobs(tmp_path) == []

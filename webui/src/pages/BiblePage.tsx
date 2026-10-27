@@ -2,18 +2,23 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import {
   api,
+  workQueryKey,
   type BibleData,
   type BibleEntity,
   type BibleEntityDetail,
   type Impact,
+  type Job,
+  type JobConflict,
+  type ProposalsApplyResult,
+  type RenamePreview,
   type Synonyms,
 } from "../api";
 import { useAuth } from "../auth";
 import { WorkLayout } from "../components/WorkLayout";
-import { ErrorNote, HelpField, HelpNote, HelpTip } from "../help";
+import { ErrorNote, HelpField, HelpNote, HelpTip, useConfirm } from "../help";
 import { useI18n } from "../i18n";
 import {
   AddressMatrixPanel,
@@ -23,6 +28,7 @@ import {
   StylePanel,
   auteurLabel,
 } from "./BibleFamilies";
+import { createJobRequest, jobActionRequest } from "./jobRequests";
 import {
   Button,
   Checkbox,
@@ -43,6 +49,18 @@ import {
 } from "../ui";
 
 const TYPES = ["character", "place", "faction", "item", "technique", "title"];
+
+/** Filtre « décision » (N6) : non décidées, stratégie `keep`, ou auteur. */
+const DECISION_FILTERS = [
+  "all",
+  "undecided",
+  "keep",
+  "namer",
+  "council",
+  "human",
+  "inherited",
+  "nomenclature",
+] as const;
 
 const TYPE_LABEL: Record<string, string> = {
   character: "type.character",
@@ -173,6 +191,13 @@ function EntityEditor({
           <Chip tone="neutral">
             {entity.current_decision?.auteur ?? t("bible.entity.no_decision")}
           </Chip>
+          {entity.current_decision?.confidence != null && (
+            <Chip tone="neutral">
+              {t("bible.confidence.value", {
+                confidence: entity.current_decision.confidence.toFixed(2),
+              })}
+            </Chip>
+          )}
         </span>
       }
       description={
@@ -449,9 +474,17 @@ export function BiblePage() {
   const { hasRole } = useAuth();
   const canEdit = hasRole("editor");
   const { t, label } = useI18n();
+  const queryClient = useQueryClient();
+  const confirm = useConfirm();
   const [typeFilter, setTypeFilter] = useState("all");
+  const [decisionFilter, setDecisionFilter] = useState<(typeof DECISION_FILTERS)[number]>("all");
+  const [confidenceSort, setConfidenceSort] = useState<"none" | "asc" | "desc">("none");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [tab, setTab] = useState<BibleTab>("entites");
+  const [massBusy, setMassBusy] = useState(false);
+  const [massNote, setMassNote] = useState<string | null>(null);
+  const [massJobStarted, setMassJobStarted] = useState(false);
+  const [massError, setMassError] = useState<string | null>(null);
 
   const bible = useQuery({
     queryKey: ["bible", workId],
@@ -478,7 +511,223 @@ export function BiblePage() {
     );
   }
 
-  const entities = bible.data.entities.filter((e) => typeFilter === "all" || e.type === typeFilter);
+  /** Libellé d'étape pour les dialogues (le nommage n'est pas une carte du rail). */
+  function stageLabelOf(stageKey: string): string {
+    return stageKey === "rename" ? label("stage.rename") : label(`stage.${stageKey}`);
+  }
+  function conflictNames(conflicts: JobConflict[]): string {
+    return conflicts.map((c) => stageLabelOf(c.stage)).join(", ");
+  }
+  const massErrorText = (err: unknown) =>
+    err instanceof Error ? err.message : t("bible.error.generic");
+
+  /** Ratifie les propositions du namer : v+1 `human`, formes inchangées (N6). */
+  async function applyProposals() {
+    setMassError(null);
+    setMassNote(null);
+    setMassJobStarted(false);
+    setMassBusy(true);
+    try {
+      const preview = await api<RenamePreview>(`/works/${workId}/bible/proposals`);
+      if (preview.selected === 0) {
+        setMassNote(t("bible.naming.no_proposals"));
+        return;
+      }
+      const ok = await confirm({
+        title: t("bible.naming.apply_confirm_title", { count: preview.selected }),
+        message: t("bible.naming.apply_confirm_message"),
+        topic: "bible.naming",
+        consequences: [
+          t("bible.naming.apply_consequence_1", { count: preview.selected }),
+          t("bible.naming.apply_consequence_2", {
+            chapters: preview.chapter_count,
+            segments: preview.segment_count,
+          }),
+        ],
+        confirmLabel: t("bible.naming.apply"),
+      });
+      if (!ok) {
+        return;
+      }
+      const result = await api<ProposalsApplyResult>(
+        `/works/${workId}/bible/proposals/apply`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            invalidate: true,
+            // Verrou ancré sur l'aperçu : seules les versions prévisualisées
+            // peuvent être ratifiées — une proposition apparue ou changée
+            // depuis est écartée par le serveur (skipped), jamais gelée à
+            // l'insu du relecteur.
+            expected_versions: Object.fromEntries(
+              preview.entities.map((e) => [e.entity_id, e.version]),
+            ),
+          }),
+        },
+      );
+      setMassNote(
+        t("bible.naming.apply_done", {
+          applied: result.applied,
+          skipped: result.skipped,
+          chapters: result.impact?.chapter_count ?? 0,
+          segments: result.impact?.segment_count ?? 0,
+        }),
+      );
+      void queryClient.invalidateQueries({ queryKey: ["bible", workId] });
+      void queryClient.invalidateQueries({ queryKey: ["bible-entity", workId] });
+      void queryClient.invalidateQueries({ queryKey: workQueryKey(workId) });
+    } catch (err) {
+      setMassError(massErrorText(err));
+    } finally {
+      setMassBusy(false);
+    }
+  }
+
+  /** Lance le job `rename` (N7 identité, N6 non décidées) avec reprise de conflits. */
+  async function launchRename(scope: "identity" | "undecided") {
+    setMassError(null);
+    setMassNote(null);
+    setMassJobStarted(false);
+    setMassBusy(true);
+    try {
+      const preview = await api<RenamePreview>(
+        `/works/${workId}/bible/rename-preview?scope=${scope}`,
+      );
+      if (preview.selected === 0) {
+        setMassNote(
+          scope === "undecided"
+            ? t("bible.naming.none_undecided")
+            : t("bible.naming.none_identity"),
+        );
+        return;
+      }
+      const conflicts = await api<JobConflict[]>(
+        `/works/${workId}/jobs/conflicts?stage=rename`,
+      );
+      const external = conflicts.filter((c) => !c.hard_stoppable);
+      if (external.length > 0) {
+        // Job CLI en cours : arrêt coopératif, sans relance (même dialogue que la fiche œuvre).
+        const toStop = external.filter((c) => c.status !== "stopping");
+        const ok = await confirm({
+          title: t("work.confirm.external_title", { running: conflictNames(external) }),
+          message: t("work.confirm.external_message"),
+          topic: "job",
+          consequences: [
+            ...toStop.map((c) =>
+              t("work.confirm.external_consequence_1", {
+                running: stageLabelOf(c.stage),
+                job: c.id,
+              }),
+            ),
+            t("work.confirm.external_consequence_2", { stage: stageLabelOf("rename") }),
+          ],
+          confirmLabel:
+            toStop.length > 0 ? t("work.confirm.external_stop") : t("work.confirm.external_ack"),
+          danger: toStop.length > 0,
+        });
+        if (ok) {
+          for (const c of toStop) {
+            const request = jobActionRequest({ jobId: c.id, action: "stop" });
+            await api(request.path, request.options);
+          }
+        }
+        return;
+      }
+      const takeover = conflicts.length > 0;
+      const consequences = [
+        t(
+          scope === "undecided"
+            ? "bible.naming.consequence_undecided_1"
+            : "bible.naming.consequence_identity_1",
+          { count: preview.selected },
+        ),
+        t("bible.naming.consequence_2", {
+          chapters: preview.chapter_count,
+          segments: preview.segment_count,
+        }),
+      ];
+      if (takeover) {
+        for (const c of conflicts) {
+          consequences.push(
+            t("work.confirm.stop_launch_consequence_1", { running: stageLabelOf(c.stage) }),
+          );
+        }
+        consequences.push(t("work.confirm.stop_launch_consequence_2"));
+        consequences.push(
+          t("work.confirm.stop_launch_consequence_3", { stage: stageLabelOf("rename") }),
+        );
+      }
+      const ok = await confirm({
+        title: takeover
+          ? t("work.confirm.stop_launch_title", {
+              running: conflictNames(conflicts),
+              stage: stageLabelOf("rename"),
+            })
+          : t(
+              scope === "undecided"
+                ? "bible.naming.confirm_undecided_title"
+                : "bible.naming.confirm_identity_title",
+              { count: preview.selected },
+            ),
+        message:
+          scope === "undecided"
+            ? t("bible.naming.confirm_undecided_message")
+            : t("bible.naming.confirm_identity_message"),
+        topic: "bible.naming",
+        consequences,
+        confirmLabel: takeover ? t("work.confirm.stop_launch") : t("bible.naming.launch"),
+        danger: takeover,
+      });
+      if (!ok) {
+        return;
+      }
+      const request = createJobRequest(workId, {
+        stage: "rename",
+        params: { invalidate: true, scope },
+        stopActive: takeover,
+        stopJobIds: takeover ? conflicts.map((c) => c.id) : undefined,
+      });
+      await api<Job>(request.path, request.options);
+      setMassNote(t("bible.naming.job_started"));
+      setMassJobStarted(true);
+      void queryClient.invalidateQueries({ queryKey: workQueryKey(workId) });
+    } catch (err) {
+      setMassError(massErrorText(err));
+    } finally {
+      setMassBusy(false);
+    }
+  }
+
+  const undecidedCount = bible.data.entities.filter(
+    (e) => e.current_decision === null,
+  ).length;
+
+  const matchesDecisionFilter = (e: BibleEntity) => {
+    const d = e.current_decision;
+    switch (decisionFilter) {
+      case "all":
+        return true;
+      case "undecided":
+        return d === null;
+      case "keep":
+        return d?.strategie?.includes("keep") ?? false;
+      default:
+        return d?.auteur === decisionFilter;
+    }
+  };
+  let entities = bible.data.entities.filter(
+    (e) => (typeFilter === "all" || e.type === typeFilter) && matchesDecisionFilter(e),
+  );
+  if (confidenceSort !== "none") {
+    // Tri croissant par défaut (les propositions les plus fragiles d'abord) ;
+    // les confiances inconnues (décision non namer) restent en fin de liste.
+    const order = confidenceSort === "asc" ? 1 : -1;
+    entities = [...entities].sort((a, b) => {
+      const ca = a.current_decision?.confidence ?? Number.POSITIVE_INFINITY;
+      const cb = b.current_decision?.confidence ?? Number.POSITIVE_INFINITY;
+      return order * (ca - cb);
+    });
+  }
   const selected = bible.data.entities.find((e) => e.id === selectedId) ?? null;
 
   return (
@@ -494,6 +743,16 @@ export function BiblePage() {
       <HelpNote topic="bible" className="mb-5">
         <p>{t("bible.intro")}</p>
       </HelpNote>
+
+      <div className="mb-5">
+        <HelpNote tone={undecidedCount > 0 ? "warning" : "info"} topic="bible.naming">
+          <span className="flex flex-wrap items-center gap-2">
+            {undecidedCount > 0
+              ? t("bible.undecided.count", { count: undecidedCount })
+              : t("bible.undecided.none")}
+          </span>
+        </HelpNote>
+      </div>
 
       <Tabs
         className="mb-5"
@@ -531,7 +790,60 @@ export function BiblePage() {
                 ))}
               </Select>
             </label>
+            <label className="flex items-center gap-2 text-sm text-ink-soft">
+              <span className="flex items-center gap-1">
+                {t("bible.filter.decision")}
+                <HelpTip topic="bible.naming" />
+              </span>
+              <Select
+                className="w-44"
+                value={decisionFilter}
+                onChange={(e) =>
+                  setDecisionFilter(e.target.value as (typeof DECISION_FILTERS)[number])
+                }
+              >
+                {DECISION_FILTERS.map((value) => (
+                  <option key={value} value={value}>
+                    {t(`bible.filter.decision.${value}`)}
+                  </option>
+                ))}
+              </Select>
+            </label>
+            {canEdit && (
+              <>
+                <Button className="ml-auto" busy={massBusy} onClick={() => void applyProposals()}>
+                  {t("bible.naming.apply")}
+                  <HelpTip topic="bible.naming" />
+                </Button>
+                <Button busy={massBusy} onClick={() => void launchRename("undecided")}>
+                  {t("bible.naming.rename_undecided")}
+                  <HelpTip topic="bible.naming" />
+                </Button>
+                <Button busy={massBusy} onClick={() => void launchRename("identity")}>
+                  {t("bible.naming.rename_identity")}
+                  <HelpTip topic="bible.naming" />
+                </Button>
+              </>
+            )}
           </Toolbar>
+
+          {massError && (
+            <ErrorNote className="mb-4" hint={t("bible.error.check_field")}>
+              {massError}
+            </ErrorNote>
+          )}
+          {massNote && (
+            <HelpNote tone="success" topic="bible.naming" className="mb-4">
+              <span className="flex flex-wrap items-center gap-2">
+                {massNote}
+                {massJobStarted && (
+                  <Link className="underline" to={`/works/${workId}`}>
+                    {t("bible.naming.follow")}
+                  </Link>
+                )}
+              </span>
+            </HelpNote>
+          )}
 
           <div className="grid gap-4 lg:grid-cols-2">
             <Panel padded={false} className="self-start">
@@ -542,6 +854,22 @@ export function BiblePage() {
                     <TH>{t("bible.col.type")}</TH>
                     <TH>{t("bible.col.frequency")}</TH>
                     <TH>{t("bible.col.first_appearance")}</TH>
+                    <TH>{t("bible.col.strategy")}</TH>
+                    <TH>
+                      <button
+                        type="button"
+                        className="inline-flex items-center gap-1"
+                        onClick={() =>
+                          setConfidenceSort((s) =>
+                            s === "none" ? "asc" : s === "asc" ? "desc" : "none",
+                          )
+                        }
+                      >
+                        {t("bible.col.confidence")}
+                        {confidenceSort === "asc" && <span aria-hidden>↑</span>}
+                        {confidenceSort === "desc" && <span aria-hidden>↓</span>}
+                      </button>
+                    </TH>
                     <TH>{t("bible.col.decision")}</TH>
                   </tr>
                 </thead>
@@ -561,6 +889,17 @@ export function BiblePage() {
                       </TD>
                       <TD className="tabular-nums">{e.frequency}</TD>
                       <TD className="tabular-nums">{e.first_chapter ?? "—"}</TD>
+                      <TD
+                        className="max-w-40 truncate text-xs text-ink-soft"
+                        title={e.current_decision?.strategie ?? undefined}
+                      >
+                        {e.current_decision?.strategie ?? "—"}
+                      </TD>
+                      <TD className="tabular-nums">
+                        {e.current_decision?.confidence != null
+                          ? e.current_decision.confidence.toFixed(2)
+                          : "—"}
+                      </TD>
                       <TD>
                         {e.current_decision ? (
                           <Chip tone="accent">
@@ -573,7 +912,7 @@ export function BiblePage() {
                     </TR>
                   ))}
                   {entities.length === 0 && (
-                    <TEmpty colSpan={5}>{t("bible.empty.type")}</TEmpty>
+                    <TEmpty colSpan={7}>{t("bible.empty.type")}</TEmpty>
                   )}
                 </tbody>
               </Table>

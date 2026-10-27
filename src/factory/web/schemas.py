@@ -310,16 +310,18 @@ class ImpactOut(BaseModel):
 
 
 class RenameEntityOut(BaseModel):
-    """Entité « identité » de repli sélectionnée pour un re-nommage (N7)."""
+    """Entité sélectionnée pour un re-nommage (N7 identité, N6 non décidées)."""
 
     entity_id: str
     canonical_form: str
-    target_form: str
+    #: Forme cible courante (`identity`) ; `None` : l'entité n'a pas de décision
+    #: (`undecided`) — la future forme est inconnue avant le namer.
+    target_form: str | None = None
     version: int
 
 
 class RenamePreviewOut(BaseModel):
-    """Aperçu du re-nommage (N7) : sélection + impact, **sans écriture**.
+    """Aperçu du re-nommage (N7/N6) : sélection + impact, **sans écriture**.
 
     La borne haute de l'impact simulé précède toute écriture ; le re-nommage
     lui-même est le job `rename` (même file que les autres étapes).
@@ -330,6 +332,32 @@ class RenamePreviewOut(BaseModel):
     chapter_count: int = 0
     segment_count: int = 0
     stale_chapters: list[int] = Field(default_factory=list)
+
+
+class ProposalsApplyRequest(BaseModel):
+    """Ratification en masse des propositions du namer (N6, écran Bible).
+
+    `entity_ids` : restreint le périmètre ; `None` = toutes les propositions
+    namer courantes de l'œuvre. `expected_versions` : versions **renvoyées
+    par l'aperçu** (`GET /bible/proposals`) — une proposition absente de la
+    carte ou dont la version a bougé depuis l'aperçu est écartée (`skipped`),
+    jamais ratifiée à l'insu du relecteur. Une carte **vide** (`{}`) écarte
+    tout ; l'omettre retombe sur le verrou du snapshot courant (appel
+    programmatique).
+    """
+
+    entity_ids: list[str] | None = Field(default=None, max_length=1000)
+    expected_versions: dict[str, int] | None = Field(default=None)
+    invalidate: bool = True
+    reason: str | None = Field(default=None, max_length=512)
+
+
+class ProposalsApplyOut(BaseModel):
+    """Bilan de la ratification : propositions ratifiées/écartées + impact."""
+
+    applied: int
+    skipped: int
+    impact: ImpactOut | None = None
 
 
 class DecisionEditOut(BaseModel):
@@ -695,6 +723,8 @@ class RoleAssignmentOut(BaseModel):
     output_mode: str = "tool_call"
     guide_key: str = ""
     assigned: bool = False
+    #: Rôle optionnel (`namer`) : repli affiché quand le rôle n'est pas affecté.
+    fallback: str | None = None
 
 
 class RoleSaveRequest(BaseModel):

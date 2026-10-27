@@ -381,6 +381,11 @@ export function WorkPage() {
     if (stageKey === "pipeline") {
       return label("stage.pipeline");
     }
+    // Job `rename` (plan nommage N6/N7) : lancé depuis l'écran Bible, visible
+    // dans l'historique et les dialogues de conflits — pas une carte du rail.
+    if (stageKey === "rename") {
+      return label("stage.rename");
+    }
     const found = STAGES.find((s) => s.key === stageKey);
     return found ? label(found.labelKey) : stageKey;
   }

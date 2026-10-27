@@ -444,6 +444,12 @@ def rename_entities(
         bool,
         typer.Option(help="Marquer stale les chapitres dépendants après le re-nommage"),
     ] = True,
+    scope: Annotated[
+        str,
+        typer.Option(
+            help="Périmètre : identity (replis « identité », N7) ou undecided (entités non décidées, N6)"
+        ),
+    ] = "identity",
 ) -> None:
     """Re-tranche les décisions « identité » historiques (N7, append-only, idempotent).
 
@@ -453,12 +459,23 @@ def rename_entities(
     (v+1 par entité, l'historique reste), relus par la revue ciblée (relecteur
     puis conseil), puis les segments dépendants sont invalidés (invariant 6).
 
+    `--scope undecided` (N6) nomme à la place les entités **sans décision
+    courante** — même chaîne, même idempotence : une entité nommée sort du
+    périmètre au re-jeu, une entité `human`/`inherited` n'y entre jamais.
+
     Un aperçu d'impact (borne haute : les formes cibles ne sont pas encore
     connues) précède toute écriture ; une entité déjà re-tranchée
     (`namer`, `council`, `human`, `inherited`) est sautée (idempotent).
     Lancé comme **job** : suivi et pilotage depuis la webui.
     """
     from factory.bible import rename as rename_mod
+
+    if scope not in rename_mod.RENAME_SCOPES:
+        typer.echo(
+            f"périmètre inconnu : {scope} "
+            f"(attendus : {', '.join(rename_mod.RENAME_SCOPES)})"
+        )
+        raise typer.Exit(code=1)
 
     async def _preview() -> rename_mod.RenamePreview | None:
         settings = get_settings()
@@ -467,7 +484,9 @@ def rename_entities(
         sessions = make_session_factory(engine)
         try:
             async with session_scope(sessions) as session:
-                return await rename_mod.rename_preview(session, work_id, settings)
+                return await rename_mod.rename_preview(
+                    session, work_id, settings, scope=scope
+                )
         finally:
             await engine.dispose()
 
@@ -476,13 +495,25 @@ def rename_entities(
         typer.echo(f"œuvre introuvable : {work_id}")
         raise typer.Exit(code=1)
     if preview.selected == 0:
-        typer.echo("aucune décision « identité » de repli à re-trancher")
-        return
-    typer.echo(f"{preview.selected} entité(s) « identité » à re-trancher :")
-    for item in preview.entities[:10]:
         typer.echo(
-            f"  - {item['canonical_form']} (v{item['version']}, "
-            f"cible actuelle : « {item['target_form']} »)"
+            "aucune décision « identité » de repli à re-trancher"
+            if scope == "identity"
+            else "aucune entité non décidée à nommer"
+        )
+        return
+    typer.echo(
+        f"{preview.selected} entité(s) « identité » à re-trancher :"
+        if scope == "identity"
+        else f"{preview.selected} entité(s) non décidée(s) à nommer :"
+    )
+    for item in preview.entities[:10]:
+        current = (
+            f"cible actuelle : « {item['target_form']} »"
+            if item["target_form"] is not None
+            else "non décidée"
+        )
+        typer.echo(
+            f"  - {item['canonical_form']} (v{item['version']}, {current})"
         )
     if len(preview.entities) > 10:
         typer.echo(f"  … et {len(preview.entities) - 10} autre(s)")
@@ -498,8 +529,13 @@ def rename_entities(
         raise typer.Exit(code=1)
 
     def summary(result: dict[str, Any]) -> str:
+        head = (
+            f"nommage : {result['renamed']}/{result['selected']} entité(s) nommée(s)"
+            if scope == "undecided"
+            else f"re-nommage : {result['renamed']}/{result['selected']} entité(s) re-tranchée(s)"
+        )
         lines = [
-            f"re-nommage : {result['renamed']}/{result['selected']} entité(s) re-tranchée(s)",
+            head,
             (
                 f"revue ciblée : {result['corrections']} correction(s) du conseil, "
                 f"{result['remaining_collisions']} collision(s) résiduelle(s), "
@@ -507,7 +543,12 @@ def rename_entities(
             ),
         ]
         if result["not_renamed"]:
-            lines.append(f"{result['not_renamed']} entité(s) laissée(s) « identité »")
+            leftover = (
+                f"{result['not_renamed']} entité(s) restée(s) non décidée(s)"
+                if scope == "undecided"
+                else f"{result['not_renamed']} entité(s) laissée(s) « identité »"
+            )
+            lines.append(leftover)
         lines.extend(f"dégradation : {d}" for d in result["degradations"])
         if invalidate:
             lines.append(
@@ -518,7 +559,7 @@ def rename_entities(
             lines.append("invalidation : sautée (--no-invalidate)")
         return "\n".join(lines)
 
-    asyncio.run(_run_job(work_id, "rename", {"invalidate": invalidate}, summary))
+    asyncio.run(_run_job(work_id, "rename", {"invalidate": invalidate, "scope": scope}, summary))
 
 
 @app.command()

@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-10-26T18:58:47.300Z",
+  "generated_at": "2026-10-27T13:47:04.350Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -2236,6 +2236,181 @@
       "context": "Provenance badge on bible rows copied from the reference work of the literary series.",
       "help": "import.series"
     },
+    "bible.col.strategy": {
+      "text": "Strategy",
+      "context": "Table column: the naming strategy of the current decision (keep, translate, transliterate, hybrid).",
+      "help": "bible.naming"
+    },
+    "bible.col.confidence": {
+      "text": "Confidence",
+      "context": "Table column: the confidence the namer declared for its proposal. Click to sort ascending (least confident first); decisions without a confidence sort last.",
+      "help": "bible.naming"
+    },
+    "bible.confidence.value": {
+      "text": "confidence: {confidence}",
+      "context": "Chip on the entity editor header showing the declared confidence of the current decision.",
+      "help": "bible.naming"
+    },
+    "bible.filter.decision": {
+      "text": "Decision:",
+      "context": "Label of the entity filter by decision state (undecided, keep strategy, or decision author).",
+      "help": "bible.naming"
+    },
+    "bible.filter.decision.all": {
+      "text": "all",
+      "context": "Filter option: every entity, whatever its decision.",
+      "help": null
+    },
+    "bible.filter.decision.undecided": {
+      "text": "not decided yet",
+      "context": "Filter option: entities without any translation decision yet.",
+      "help": "bible.naming"
+    },
+    "bible.filter.decision.keep": {
+      "text": "strategy: keep",
+      "context": "Filter option: entities whose current decision keeps the original form.",
+      "help": "bible.naming"
+    },
+    "bible.filter.decision.namer": {
+      "text": "author: namer",
+      "context": "Filter option: entities whose current decision is a namer proposal awaiting review.",
+      "help": "bible.naming"
+    },
+    "bible.filter.decision.council": {
+      "text": "author: council",
+      "context": "Filter option: entities whose current decision was corrected by the council.",
+      "help": "bible.naming"
+    },
+    "bible.filter.decision.human": {
+      "text": "author: human",
+      "context": "Filter option: entities whose current decision was ratified or edited by a human.",
+      "help": "bible.naming"
+    },
+    "bible.filter.decision.inherited": {
+      "text": "author: inherited",
+      "context": "Filter option: entities whose current decision was inherited from the reference work of the series.",
+      "help": "bible.naming"
+    },
+    "bible.filter.decision.nomenclature": {
+      "text": "author: nomenclature",
+      "context": "Filter option: entities whose current decision comes from the mechanical nomenclature (romanisation).",
+      "help": "bible.naming"
+    },
+    "bible.undecided.count": {
+      "text": "{count} entities are not decided yet.",
+      "context": "Header indicator above the glossary tabs: entities with no translation decision. The 'Run the naming' action can fill them.",
+      "help": "bible.naming"
+    },
+    "bible.undecided.none": {
+      "text": "Every entity has a decision.",
+      "context": "Header indicator above the glossary tabs when nothing is left undecided.",
+      "help": "bible.naming"
+    },
+    "bible.naming.apply": {
+      "text": "Apply the proposed forms",
+      "context": "Button (glossary screen): ratify every namer proposal as a human decision, forms unchanged.",
+      "help": "bible.naming"
+    },
+    "bible.naming.apply_confirm_title": {
+      "text": "Apply {count} proposed form(s)?",
+      "context": "Confirmation title of the mass ratification of the namer proposals.",
+      "help": "bible.naming"
+    },
+    "bible.naming.apply_confirm_message": {
+      "text": "The proposals you see are the namer's current decisions. Ratifying them writes them again under your name: the forms do not change, but they are frozen — a later run will never re-open them.",
+      "context": "Confirmation message of the mass ratification of the namer proposals.",
+      "help": "bible.naming"
+    },
+    "bible.naming.apply_consequence_1": {
+      "text": "{count} proposal(s) become human decisions (never re-decided again).",
+      "context": "Consequence line announced before the mass ratification.",
+      "help": "bible.naming"
+    },
+    "bible.naming.apply_consequence_2": {
+      "text": "Upper bound: {chapters} chapter(s), {segments} paragraph(s) go back into the re-translation queue.",
+      "context": "Consequence line announced before the mass ratification (impact preview).",
+      "help": "bible.invalidate"
+    },
+    "bible.naming.apply_done": {
+      "text": "{applied} proposal(s) applied, {skipped} skipped (modified in the meantime) — re-translation queue: {chapters} chapter(s), {segments} paragraph(s).",
+      "context": "Success note shown after the mass ratification.",
+      "help": "bible.naming"
+    },
+    "bible.naming.no_proposals": {
+      "text": "No namer proposal to apply.",
+      "context": "Note shown when the ratification is requested but the work has no namer decision left.",
+      "help": "bible.naming"
+    },
+    "bible.naming.rename_undecided": {
+      "text": "Run the naming on the undecided",
+      "context": "Button (glossary screen): start a job that asks the namer to decide the entities that have no decision yet.",
+      "help": "bible.naming"
+    },
+    "bible.naming.rename_identity": {
+      "text": "Re-decide the identity fallbacks",
+      "context": "Button (glossary screen): start the migration job for the legacy 'identity' fallbacks, non-decisions persisted before the naming plan.",
+      "help": "bible.naming"
+    },
+    "bible.naming.confirm_undecided_title": {
+      "text": "Name {count} undecided entit(ies)?",
+      "context": "Confirmation title before starting the naming job on the entities without a decision.",
+      "help": "bible.naming"
+    },
+    "bible.naming.confirm_undecided_message": {
+      "text": "The namer will decide a translation form for each entity that has none yet, then the reviewer and the council re-read those new decisions.",
+      "context": "Confirmation message before starting the naming job on the undecided entities.",
+      "help": "bible.naming"
+    },
+    "bible.naming.confirm_identity_title": {
+      "text": "Re-decide {count} identity fallback(s)?",
+      "context": "Confirmation title before starting the migration of the legacy identity fallbacks.",
+      "help": "bible.naming"
+    },
+    "bible.naming.confirm_identity_message": {
+      "text": "The old 'identity' fallbacks were non-decisions applied as mandatory vocabulary. The namer proposes real forms, re-read by the reviewer and the council.",
+      "context": "Confirmation message before starting the migration of the identity fallbacks.",
+      "help": "bible.naming"
+    },
+    "bible.naming.consequence_undecided_1": {
+      "text": "{count} entit(ies) receive a first naming decision (namer, then targeted review).",
+      "context": "Consequence line announced before the naming job on the undecided entities.",
+      "help": "bible.naming"
+    },
+    "bible.naming.consequence_identity_1": {
+      "text": "{count} identity fallback(s) re-decided in a new version (the history is kept).",
+      "context": "Consequence line announced before the identity migration job.",
+      "help": "bible.naming"
+    },
+    "bible.naming.consequence_2": {
+      "text": "Upper bound: {chapters} chapter(s), {segments} paragraph(s) go back into the re-translation queue.",
+      "context": "Consequence line announced before a naming job (impact preview).",
+      "help": "bible.invalidate"
+    },
+    "bible.naming.launch": {
+      "text": "Start",
+      "context": "Confirmation button that starts the naming job.",
+      "help": "bible.naming"
+    },
+    "bible.naming.job_started": {
+      "text": "Naming job started.",
+      "context": "Note shown once the naming or migration job is queued; the job itself is followed on the work page.",
+      "help": "bible.naming"
+    },
+    "bible.naming.follow": {
+      "text": "Follow it on the work page",
+      "context": "Link shown next to the naming job note, pointing to the work page where the job can be paused or stopped.",
+      "help": "bible.naming"
+    },
+    "bible.naming.none_undecided": {
+      "text": "No undecided entity to name.",
+      "context": "Note shown when the naming is requested but every entity already has a decision.",
+      "help": "bible.naming"
+    },
+    "bible.naming.none_identity": {
+      "text": "No identity fallback left to re-decide.",
+      "context": "Note shown when the identity migration is requested but no fallback remains.",
+      "help": "bible.naming"
+    },
     "review.title": {
       "text": "Review",
       "context": "Heading of the review screen, where each translated paragraph is checked side by side with the source text.",
@@ -3719,6 +3894,11 @@
       "context": "Badge on a role card that has no model assigned in the database.",
       "help": "models.roles"
     },
+    "models.roles.optional_fallback": {
+      "text": "optional — falls back to {role}",
+      "context": "Badge on an optional role card (namer) with no model assigned: the named fallback role is used instead, so nothing is blocked.",
+      "help": "models.roles"
+    },
     "models.roles.field.backend": {
       "text": "Backend",
       "context": "Form label: the backend serving this role.",
@@ -3929,6 +4109,21 @@
       "context": "Guide card of the council role: methodological note.",
       "help": "models.roles"
     },
+    "models.guide.namer.qualities": {
+      "text": "Editorial and cultural knowledge of the language pair, reliable structured output (forms with strategy, confidence and justification), comfort with long contexts.",
+      "context": "Guide card of the namer role: expected model qualities.",
+      "help": "models.roles"
+    },
+    "models.guide.namer.thinking": {
+      "text": "Low effort is enough (naming is a short structured decision), but keep reasoning on: a naming decision applies to the whole work and is expensive to undo.",
+      "context": "Guide card of the namer role: typical thinking setting.",
+      "help": "models.thinking"
+    },
+    "models.guide.namer.method": {
+      "text": "Method reminder: this role decides names once for the whole work — a bad form propagates everywhere, so favour quality. Pick a model from a different family than the reviewer and the council (self-preference bias). Until you assign one, the naming falls back to the analyst.",
+      "context": "Guide card of the namer role: methodological note, including the cross-family reminder and the analyst fallback.",
+      "help": "models.roles"
+    },
     "models.guide.chapter_rule_generator.qualities": {
       "text": "Reliable structured output (chapter rules), understanding of multilingual chapter-heading conventions.",
       "context": "Guide card of the chapter-rule generator role: expected model qualities.",
@@ -3942,21 +4137,6 @@
     "models.guide.chapter_rule_generator.method": {
       "text": "Occasional call per work (chapter-rule assistant); structured-output reliability beats everything.",
       "context": "Guide card of the chapter-rule generator role: methodological note.",
-      "help": "models.roles"
-    },
-    "models.guide.namer.qualities": {
-      "text": "Editorial instinct for proper names (characters, places, factions), consistency across a whole work, reliable structured output.",
-      "context": "Guide card of the namer role: expected model qualities.",
-      "help": "models.roles"
-    },
-    "models.guide.namer.thinking": {
-      "text": "Off, or low effort: one naming decision per entity, no deep reasoning.",
-      "context": "Guide card of the namer role: typical thinking setting.",
-      "help": "models.thinking"
-    },
-    "models.guide.namer.method": {
-      "text": "Optional role (falls back to the analyst): decides the entities no mechanical rule covers — romanisation profiles (Chinese, Japanese) barely need it, every other pair depends on it entirely.",
-      "context": "Guide card of the namer role: methodological note.",
       "help": "models.roles"
     },
     "models.settings.title": {
@@ -4360,6 +4540,11 @@
       "simple": "Run everything",
       "tech": "Full pipeline",
       "context": "Name of the action that runs the whole pipeline in one go from the work page, stopping at the first error."
+    },
+    "stage.rename": {
+      "simple": "Entity naming",
+      "tech": "Entity naming job",
+      "context": "Name of the on-demand job that re-decides glossary names: legacy identity fallbacks or entities with no decision yet (launched from the glossary screen, visible in the job history)."
     },
     "status.none": {
       "simple": "not started yet",
@@ -4969,6 +5154,22 @@
         "bible.decision",
         "bible.invalidate",
         "bible.history"
+      ]
+    },
+    "bible.naming": {
+      "title": "Naming: proposals, undecided entities, identity fallbacks",
+      "plain": "Three levels decide how a name is translated: mechanical rules first (romanisation), then the namer — a model dedicated to editorial naming — which proposes and justifies a form, then a control pass (reviewer, then council) which re-reads those proposals. The strategy tells why a form was chosen (keep, translate, transliterate, hybrid); the confidence tells how sure the namer was.",
+      "steps": [
+        "Entities with no decision yet show up in the header indicator. 'Run the naming on the undecided' asks the namer to fill them, then re-reads only those new decisions.",
+        "The namer's proposals are marked author: namer. 'Apply the proposed forms' ratifies them under your name: the forms do not change, but a later run will never re-open them.",
+        "Old works from before this system may carry 'identity' fallbacks — non-decisions persisted as mandatory vocabulary. 'Re-decide the identity fallbacks' submits them to the namer and the review chain, in a new version (the history is kept)."
+      ],
+      "technical": "Naming jobs run in the shared job queue: they can be paused and stopped like any stage, and invalidated chapters are re-translation queued (build-style invalidation).",
+      "warning": "A naming decision applies to the whole work: a bad form propagates everywhere. The proposals carry a declared confidence — sort by it to review the least confident ones first.",
+      "related": [
+        "bible",
+        "bible.decision",
+        "models.roles"
       ]
     },
     "bible.entity": {
