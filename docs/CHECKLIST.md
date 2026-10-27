@@ -8,8 +8,8 @@ Checklist **unique** du projet. Elle absorbe `CHECKLIST-migration-litellm.md` (s
 Convention : `- [x]` fait · `- [ ]` à faire · `- [!]` alerte. Preuve = code + test présents.
 Les identifiants (`B-6`, `J2`, `V-8a`, `H11`…) renvoient à `docs/plan.md`.
 
-Compteur de non-régression faisant foi : **1289 tests verts** (1 skip) · `mypy --strict`
-(147 fichiers) · `ruff` · build webui + `i18n:check` (913 chaînes, parité en/fr) — 27/10, exécution
+Compteur de non-régression faisant foi : **1291 tests verts** (1 skip ; 1289 + 2 tests V-8a, exécution complète en 8 min 57 le 27/10 après V-8a) · `mypy --strict`
+(147 fichiers) · `ruff` · build webui + `i18n:check` (913 chaînes, parité en/fr, non rejoués depuis `ac8d34e`) — 27/10, ancienne exécution
 complète en 8 min 24, HEAD `ac8d34e`. *(La consolidation documentaire du 27/10 n'a touché aucun
 code ; compteur non rejoué. Piège méthodologique avéré à trois reprises : un handover « non
 committé » décrivait un état déjà committé — toujours re-vérifier l'état git et le compteur au
@@ -115,8 +115,10 @@ rejeu.)*
 
 ### J1 — Prérequis de mesure *(bloque la suite)*
 
-- [ ] **V-8a** `JudgePass` persiste les clés d'issues par passe `(segment_id, category, severity)`
-      — **à faire avant toute exécution réelle** (données irrécupérables sinon)
+- [x] **V-8a** `JudgePass.issue_keys` persiste les clés d'issues par passe `(segment_id, category,
+      severity)` (triées, dédupliquées, sans description ; `None` = ligne d'avant V-8a, `()` = aucun
+      défaut ; absent de `to_dict()` si `None`) — 27/10 · preuve : `tests/unit/test_judge_batching.py`
+      (`test_pass_provenance_records_issue_keys_per_pass`, `test_pass_without_issue_keys_stays_readable`)
 - [ ] Tags de baseline : `bc03800` (état « 0 », avant le plan qualité) et HEAD courant
 - [ ] Pilote de coût **20 chapitres** (`bench --witness`, tarifs réels) → extrapolation ; coût du
       **juge séparé** ; modèle de coût d'`architecture.md` §13 recalculé
@@ -124,7 +126,9 @@ rejeu.)*
       webui (D-M28)
 - [ ] **Jeu annoté** ≥ 60 segments par paire (30 dev + 30 test), aveugle, grille MQM commune,
       stratifié, **dont une œuvre peu diffusée**
-- [ ] Mesure `ratio_calibration` zh→en sur `example/` (via V-11, local, jamais versionné)
+- [x] Mesure `ratio_calibration` zh→en sur `example/` (via V-11, local, jamais versionné) — 27/10 : **`alert`**, 20/20 chapitres signalés par les bornes par défaut (ratio observé 4,20–4,84), bornes proposées cjk 4,21–4,84 ; ne calibre pas zh→fr (plan §6.1 H5)
+- [ ] **V-16** outil de constitution du jeu annoté : export aveugle (feuille d'annotation) + fusion avec issues/confiance/contrôles du juge au format de `calibrate` — **absent** (procédure intérimaire : plan Annexe E.6)
+- [x] `scripts/pilot_report.py` : bilan en lecture seule (coûts/jetons par run et rôle, statuts, provenance V-8a) — 27/10
 
 ### J2 — Clôture du lot B
 
@@ -222,7 +226,8 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
 - [x] V-11 `evaluation/parallel_corpus.py` (réutilise `parse_epub`, crédits configurables,
       appariement par chapitre) — `test_parallel_corpus.py`
 - [ ] V-12 (différé) aligneur paragraphe monotone — décidé sur les données de V-11
-- [ ] V-8a, V-8, V-13 (J2) · V-14 (J3) · V-15 (J6)
+- [x] V-8a `JudgePass.issue_keys` — 27/10
+- [ ] V-8, V-13 (J2) · V-14 (J3) · V-15 (J6)
 - [ ] V-9 sonde `judge-length-bias` + transport stub biaisé/neutre ; commande `probe` à budget plafonné (H8)
 - [ ] V-10 rapports `artifacts/probes/<work>/<date>.json`, onglet « Sondes » de l'écran Évaluation
 - [!] **Non automatisable en CI** (encadré, pas tranché) : H8, H9, H14 (corrélation humaine), H15 ;

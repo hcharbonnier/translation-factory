@@ -656,6 +656,72 @@ async def test_dynamic_window_records_batching_provenance(session: AsyncSession,
     assert serialized["segment_ids"] == list(ctx.window.segment_ids)
 
 
+async def test_pass_provenance_records_issue_keys_per_pass(session: AsyncSession, tmp_path: Path) -> None:
+    """V-8a : chaque passe persiste ses clés `(segment, catégorie, sévérité)`, sans description."""
+    ctx = _context(2)
+    first, second = ctx.window.segment_ids
+    translations = {s.id: "trad" for s in ctx.window.segments}
+
+    def issue(segment_id: str, category: str, severity: str) -> dict[str, object]:
+        return {
+            "segment_id": segment_id,
+            "category": category,
+            "severity": severity,
+            "description": "DESCRIPTION-SECRETE",
+            "quote": None,
+        }
+
+    def handler(model: str, body: dict) -> str:
+        # La passe 0 est reconnue à son amorce ; la passe 1 ne signale rien.
+        if judge_mod._JUDGE_SEEDS[0] in json.dumps(body, ensure_ascii=False):
+            issues = [
+                issue(second, "style", "minor"),
+                issue(first, "accuracy", "critical"),
+                issue(first, "accuracy", "critical"),  # doublon : une seule clé par passe
+            ]
+        else:
+            issues = []
+        return json.dumps({"issues": issues, "confidence": 0.9, "notes": None})
+
+    models = ModelsConfig(version=1, roles={"judge": RoleConfig(model="m/unknown")})
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path, models=models)
+    outcome = await judge_mod.judge_window(
+        gateway,
+        session,
+        ctx,
+        translations,
+        judge_prompt="PROMPT",
+        confirm_prompt=None,
+        prompt_version="v1",
+        judge_model="m/unknown",
+        passes=2,
+    )
+    by_index = {p.index: p for p in outcome.passes}
+    assert by_index[0].issue_keys == (
+        (first, "accuracy", "critical"),
+        (second, "style", "minor"),
+    )
+    assert by_index[1].issue_keys == ()
+    serialized = by_index[0].to_dict()
+    assert serialized["issue_keys"] == [
+        [first, "accuracy", "critical"],
+        [second, "style", "minor"],
+    ]
+    # Aucune description dans la provenance (volume borné, invariant 9).
+    assert "DESCRIPTION-SECRETE" not in json.dumps(serialized, ensure_ascii=False)
+    assert by_index[1].to_dict()["issue_keys"] == []
+
+
+def test_pass_without_issue_keys_stays_readable() -> None:
+    """Régime `batching_version` : une ligne d'avant V-8a n'a pas la clé (inconnu ≠ aucun défaut)."""
+    legacy = judge_mod.JudgePass(
+        index=0, judge_model="m/judge", idempotency_key="k", confidence=0.9, issue_count=0
+    )
+    assert legacy.issue_keys is None
+    assert "issue_keys" not in legacy.to_dict()
+    assert judge_mod.pass_issue_keys([]) == ()
+
+
 async def test_dynamic_repair_reuses_unchanged_trailing_batch(session: AsyncSession, tmp_path: Path) -> None:
     attempted: list[tuple[str, ...]] = []
 

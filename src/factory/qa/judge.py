@@ -501,6 +501,12 @@ class JudgePass:
     #: Provenance du fenêtrage dynamique ; absents en mode fixe historique.
     batching_version: int | None = None
     batching_key: str | None = None
+    #: Clés d'issues **de cette passe** `(segment_id, category, severity)` (V-8a) :
+    #: triées, dédupliquées, **sans description** (volume borné). `None` = ligne
+    #: écrite avant V-8a (inconnu) ; `()` = la passe n'a signalé aucun défaut.
+    #: Trace de provenance des votes par passe (B-4 : `needs_confirmation` se
+    #: décide sur les votes de niveau) et matière de la sonde `judge_agreement`.
+    issue_keys: tuple[tuple[str, str, str], ...] | None = None
 
     def to_dict(self) -> dict[str, object]:
         data = asdict(self)
@@ -508,7 +514,18 @@ class JudgePass:
         if self.batching_key is None:
             data.pop("batching_version", None)
             data.pop("batching_key", None)
+        if self.issue_keys is None:
+            data.pop("issue_keys", None)
+        else:
+            data["issue_keys"] = [list(key) for key in self.issue_keys]
         return data
+
+
+def pass_issue_keys(issues: Sequence[QaIssue]) -> tuple[tuple[str, str, str], ...]:
+    """Clés `(segment_id, category, severity)` d'une passe, triées et dédupliquées."""
+    return tuple(
+        sorted({(i.segment_id, i.category.value, i.severity.value) for i in issues})
+    )
 
 
 @dataclass(frozen=True)
@@ -984,6 +1001,7 @@ async def judge_window(
             segment_ids=tuple(batch),
             batching_version=JUDGE_WINDOWING_VERSION if plan is not None else None,
             batching_key=batching_key,
+            issue_keys=pass_issue_keys(bounded.issues),
         )
 
     # Les succès du balayage courant sont conservés par (passe, composition) :

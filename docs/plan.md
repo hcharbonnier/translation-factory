@@ -333,7 +333,7 @@ la CHECKLIST, et — dès J2 — une ablation (§7).
 
 ### J1 — Prérequis de mesure *(nouveau, bloque tout le reste)*
 
-- **V-8a** : `JudgePass` persiste, par passe, les clés d'issues `(segment_id, category, severity)`
+- **V-8a** *(livré le 27/10 : `JudgePass.issue_keys`)* : `JudgePass` persiste, par passe, les clés d'issues `(segment_id, category, severity)`
   (pas les descriptions : volume borné) ; champ optionnel, anciennes lignes lisibles (régime de
   `batching_version`), inclus dans `to_dict()` (provenance). Prérequis de l'accord inter-passes et
   trace naturelle de la décision `needs_confirmation` de B-4. **À faire avant toute exécution
@@ -347,7 +347,7 @@ la CHECKLIST, et — dès J2 — une ablation (§7).
   source, caduc).
 - **Jeu annoté** (grille MQM identique humain/machine, aveugle) : ≥ 60 segments par paire
   stratifiés dialogue/action/poésie/lore dense, **dont une œuvre peu diffusée** (contamination) ;
-  séparation dev/test fixée à la constitution (§2.1).
+  séparation dev/test fixée à la constitution (§2.1). **Outil manquant (V-16)** : rien n'exporte de feuille d'annotation aveugle depuis une œuvre traduite, ni ne fusionne les décisions humaines avec les issues/confiance/contrôles du juge au format de `calibrate` — à construire avant l'annotation (procédure intérimaire : Annexe E.6). Protocole d'exécution du pilote : Annexe E ; bilan chiffré : `scripts/pilot_report.py`.
 - **Corpus `example/`** (zh→en, 20 chapitres, traduction de fans, ignoré par git, œuvre protégée) :
   mesure locale uniquement, jamais versionné ni envoyé à un tiers par une sonde. Il ne calibre ni
   zh→fr, ni en→fr, ni une quelconque qualité éditoriale.
@@ -569,7 +569,7 @@ peut pas être automatisé.
 | H2 | Effet du plafond de 100 fusions | M | ✔ sonde `variant_cap` (`V-5`) ; **à adapter à D-3** |
 | H3 | Fuite d'alias à date | P puis M | ◐ `V-4` teste le **filtre** ; la sémantique de **révélation** exige D-4 (test à étendre) |
 | H4 | `context_hash` couvre tout ce que le prompt rend | P | ✔ `V-3` (exhaustivité par mutation + inventaire pydantic) |
-| H5 | Faux positifs de `check_ratio` | M | ◐ sonde `ratio_calibration` (`V-7`) prête ; mesure zh→en sur `example/` à exécuter (J1) ; **ne calibre pas zh→fr** |
+| H5 | Faux positifs de `check_ratio` | M | ✘ **verdict `alert` avec données (27/10, `example/`, 20 chapitres zh→en)** : bornes par défaut 0,5–3,0 signalent **20/20** chapitres (ratio observé 4,20–4,84) ; bornes proposées (famille cjk) 4,21–4,84 (FP 10 % sur le proposé : artefact des quantiles 1/99 % sur n = 20). Confirme que `check_ratio` doit rester `warning` et que toute paire hors `RATIO_BOUNDS` est mal bornée ; **ne calibre pas zh→fr** |
 | H6 | Faux positifs de `check_tu_vous` | M | ✔ banc construit (`V-6`) ; taux réel = corpus |
 | H7 | Part de `risks` qui escalade | M | ✔ sonde `hard_window_rate` ; **à adapter à F-9** |
 | H8 | Biais de longueur du juge en sélection | J | ○ `V-9` |
@@ -939,3 +939,86 @@ paire) · clés d'idempotence du juge · fenêtrage dynamique et repli par divis
 | `evaluation/{probes,calibration,parallel_corpus}.py`, `cli.py` (`probe`), `config.py` | J1–J3 | sondes V-8…V-15, `reliability_table`/`ece`, `ThresholdSet`, seuils |
 | `web/routers/…evaluation…`, `webui/…`, `locales/parts/*.en.json` | J6, V-10 | genre éditable, onglet « Sondes », résultats d'audit |
 | `prompts/v5/*` | J5, J7 | `extract.md/json`, `translate*.md`, `scene.md`, `repair.md` |
+## Annexe E — Protocole du pilote J1 (prêt à exécuter)
+
+*Rédigé le 27/10. Les mesures sont descriptives : seuls critères d'arrêt = 0 job en échec, 0
+troncature non résolue, V-8a complet. Le premier passage seul fait foi pour le coût (un re-jeu
+sert du cache et n'est pas refacturé).*
+
+**E.0 Décisions de l'opérateur avant tout lancement**
+1. **Envoi du texte à un fournisseur LLM** : `example/` est une œuvre protégée ; le pipeline envoie
+   son texte au backend configuré. À assumer explicitement (le plan interdit seulement qu'une *sonde*
+   le fasse sans décision).
+2. **Œuvre du pilote** : `example/` (zh→fr via les EPUB chinois, 20 chapitres) sert le pilote
+   technique (coût, durée, taux de flags, provenance V-8a). Elle **n'est pas un témoin** : roman très
+   diffusé, probablement mémorisé. Le témoin de contamination est une **autre œuvre peu diffusée** à
+   fournir (`bench --witness`).
+3. **Famille des modèles** (garde-fou porté par l'admin) : `judge` ≠ famille de `translator` ;
+   `namer`, `reviewer`, `council` de familles différentes ; `second_chance_translator` non assigné
+   (gate `second_chance` fermé).
+4. **Plafond de budget** (`budget_usd`, 100 par défaut ; pause à 90 %, arrêt à 100 %) : le fixer à une
+   valeur explicitement acceptée.
+5. **Annonces** : la bascule du juge au fenêtrage dynamique re-juge les fenêtres d'une reprise ;
+   changer le modèle de l'écrivain re-traduit tout.
+
+**E.1 Environnement** (ne pas réutiliser `factory.db` : schéma antérieur à LiteLLM, sans tables `llm_*`)
+```
+$env:FACTORY_DB_URL = "sqlite+aiosqlite:///./pilot.db"     # ou PostgreSQL
+uv run translate-factory migrate
+uv run translate-factory web-user admin --password <mdp> --role admin
+cd webui; npm run build; cd ..
+uv run translate-factory web                                # http://127.0.0.1:8000
+```
+Dans la webui, écran **Modèles** : créer le backend (clé chiffrée par `FACTORY_SECRET_KEY` ≥ 32
+caractères), ajouter les modèles, assigner **tous les rôles requis** (la bannière « Configuration
+incomplète » doit disparaître), puis **Réglages** : `budget_usd`, `judge_passes` (3) et
+`judge_passes_reinforced` (10) laissés aux défauts, `second_chance` fermé, lingua fermé.
+
+**E.2 Ingestion et contrôle**
+```
+uv run translate-factory ingest "example/修真四万年_第1-20章.epub" --work-id wpilot --target-lang fr
+uv run translate-factory status
+```
+Relever le rapport d'anomalies (chapitres, trous, replis), la langue source détectée (`zh-s`), et noter
+que les crédits de traducteur ne concernent que l'EPUB anglais (E-5b).
+
+**E.3 Pré-passe**
+```
+uv run translate-factory prepass wpilot --concurrency 4
+```
+Relever : entités, décisions, collisions résiduelles, incohérences composées, résumés bornés, entités
+**non décidées** (webui, écran Bible). Un run `prepass-wpilot` apparaît dans `llm_calls`.
+
+**E.4 Traduction : `bench` (== traduction complète pour 20 chapitres)**
+```
+uv run translate-factory bench wpilot --sample-size 20 --probe-size 5
+```
+Avec 20 chapitres, l'échantillon est l'œuvre entière. Sans `--witness` (voir E.0.2). Relever le bilan :
+segments, acceptés/flaggés/réparations, coût, durée, extrapolation, avertissements de contamination.
+Puis `uv run translate-factory export wpilot` (EPUB + JSONL bilingue, sans statut → lecture aveugle).
+
+**E.5 Relevé chiffré** (lecture seule)
+```
+uv run python scripts/pilot_report.py wpilot
+```
+Imprime : appels/jetons/USD par run et rôle (**part du juge**, à comparer au modèle d'`architecture.md`
+§13 ; les modèles hors carte du SDK coûtent 0 $ — les **jetons** font foi), statuts de traduction par
+segment, et la **vérification V-8a** (toutes les passes de juge portent `issue_keys` ; code retour 1
+sinon). À consigner dans la CHECKLIST : coût réel, durée, part du juge, taux de `flagged`.
+
+**E.6 Jeu annoté — procédure intérimaire (V-16 absent)**
+1. Fixer avant de regarder une sortie du juge : chaque **chapitre** va en `dev` ou `test` par
+   `sha256(chapter_id) mod 2` (pas de fuite de contexte entre jeux) ; ≥ 30 segments par moitié,
+   stratifiés par `evaluation.bench.segment_stratum` (dialogue, action, poésie, système, lore).
+2. Annoter en **aveugle** (ni statut, ni issues, ni confiance du juge visibles) sur le JSONL bilingue de
+   l'export, avec la grille MQM de `judge.md` : par segment `human` ∈ `accepted | flagged | repair` et
+   les issues `(catégorie, sévérité, extrait)`.
+3. Fusion vers le format de `calibrate` (issues du juge, `confidence`, `checks` lus dans `qa_results`) :
+   **à faire par V-16** — ne pas annoter à grande échelle avant que l'export et la fusion existent.
+
+**E.7 Mesure ratio zh→en (déjà faite le 27/10, sans LLM)** : `scripts` locaux, sortie
+`artifacts/probes/example-zh-en/ratio_chapters.jsonl` (ignoré par git) ; verdict et chiffres : §6.1 H5.
+
+**E.8 Sortie de J1 (go J2)** : V-8a vérifié ; coût/durée/extrapolation et part du juge consignés ;
+0 job en échec, 0 `LlmTruncatedError` non résolue ; fumée E2E en→fr et fr→en passée ; V-16 livré puis jeu
+annoté ≥ 60 segments (30 dev + 30 test) constitué, dont l'œuvre témoin.

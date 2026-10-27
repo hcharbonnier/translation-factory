@@ -4,7 +4,7 @@
 > évaluation, SOTA avancé C3) est porté par le **plan unique `docs/plan.md`** et la checklist
 > `docs/CHECKLIST.md`. Les tableaux de ce rapport (§1, §3.4, §10) sont des instantanés du
 > 22/10 : en cas d'écart, `docs/plan.md` et `docs/CHECKLIST.md` font foi. Le compteur de
-> non-régression courant est celui de la CHECKLIST (1289 au 27/10).
+> non-régression courant est celui de la CHECKLIST (1291 au 27/10).
 
 **translation-factory** · état au **22/10/2026** · fusion de six rapports d'analyse et de
 trois checklists (voir §11 Sources). Ce document est **le** rapport du projet :
