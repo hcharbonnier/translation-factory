@@ -119,7 +119,7 @@ rejeu.)*
       severity)` (triées, dédupliquées, sans description ; `None` = ligne d'avant V-8a, `()` = aucun
       défaut ; absent de `to_dict()` si `None`) — 27/10 · preuve : `tests/unit/test_judge_batching.py`
       (`test_pass_provenance_records_issue_keys_per_pass`, `test_pass_without_issue_keys_stays_readable`)
-- [ ] Tags de baseline : `bc03800` (état « 0 », avant le plan qualité) et HEAD courant
+- [x] Tags de baseline (annotés, 27/10) : `baseline-0-pre-qualite` → `bc03800` (état « 0 », avant le plan qualité) et `baseline-ab-v8a` → `aeed2ca` (A + B-1…B-5 + V-8a, point de départ du pilote)
 - [ ] Pilote de coût **20 chapitres** (`bench --witness`, tarifs réels) → extrapolation ; coût du
       **juge séparé** ; modèle de coût d'`architecture.md` §13 recalculé
 - [ ] Fumée E2E non-chinoise : en→fr puis fr→en ; run de bout en bout sur la configuration saisie en
