@@ -477,6 +477,10 @@ async def _copy_decisions(
                 valid_to_chapter=None,
                 version=next_version,
                 auteur=INHERITED_AUTHOR,
+                # Confiance déclarée du namer (N5) : copiée avec la décision —
+                # l'héritée n'est jamais re-tranchée, sa provenance reste
+                # complète (invariant 9).
+                confidence=decision.confidence,
                 origin_work_id=decision.origin_work_id or parent.work_id,
                 origin_ref_id=str(decision.id),
             )

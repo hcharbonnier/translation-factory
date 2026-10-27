@@ -145,6 +145,9 @@ async def test_bible_read_endpoint(harness: BibleHarness) -> None:
         assert entity["frequency"] == 5
         assert entity["current_decision"]["target_form"] == "Lin Daiyu"
         assert entity["current_decision"]["version"] == 1
+        # N5 (migration 0020) : la confiance déclarée est exposée par le contrat ;
+        # `None` pour la décision mécanique du seed.
+        assert entity["current_decision"]["confidence"] is None
 
 
 async def test_edit_creates_human_version_and_invalidates(harness: BibleHarness) -> None:
@@ -317,6 +320,13 @@ async def test_bible_entity_history_diffs(harness: BibleHarness) -> None:
         assert [d["version"] for d in body["decision_history"]] == [1, 2]
         assert body["decision_history"][0]["auteur"] == "nomenclature"
         assert body["decision_history"][1]["auteur"] == "human"
+        # N5 : la confiance est exposée sur chaque version (None hors namer),
+        # et l'édition humaine n'en déclare pas.
+        assert body["decision_history"][0]["confidence"] is None
+        assert body["decision_history"][1]["confidence"] is None
+        assert "confidence" not in body["diffs"][0]["changes"], (
+            "None → None : pas de changement de confiance à montrer"
+        )
         diff = body["diffs"][0]
         assert diff["from_version"] == 1
         assert diff["to_version"] == 2

@@ -340,6 +340,37 @@ async def test_inherit_sequel_copies_lexicon(session: AsyncSession) -> None:
     assert child_summaries == []
 
 
+async def test_inherit_copies_declared_confidence(session: AsyncSession) -> None:
+    """N5 (migration 0020) : la confiance déclarée du namer voyage avec la copie
+    — l'héritée n'est jamais re-tranchée, sa provenance reste complète (invariant 9)."""
+    await _seed_work(session, PARENT)
+    await _seed_parent_bible(session)
+    await _seed_child_work(session)
+    # La bible parente porte une décision du namer avec confiance déclarée.
+    parent_row = (await session.execute(select(TermDecisionRow))).scalars().one()
+    parent_row.auteur = "namer"
+    parent_row.strategie = "namer : keep"
+    parent_row.confidence = 0.7
+    await session.flush()
+
+    relation, _ = await declare_relation(session, CHILD, PARENT, RelationKind.SEQUEL)
+    await inherit_bible(session, relation)
+
+    decision = (
+        (
+            await session.execute(
+                select(TermDecisionRow).where(
+                    TermDecisionRow.entity_id == entity_id(CHILD, "林黛玉")
+                )
+            )
+        )
+        .scalars()
+        .one()
+    )
+    assert decision.auteur == "inherited"
+    assert decision.confidence == 0.7, "la confiance déclarée est copiée avec la décision"
+
+
 async def test_inherit_is_idempotent(session: AsyncSession) -> None:
     await _seed_work(session, PARENT)
     await _seed_parent_bible(session)

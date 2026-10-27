@@ -251,6 +251,9 @@ class DecisionVersionOut(BaseModel):
     valid_from_chapter: int | None = None
     valid_to_chapter: int | None = None
     auteur: str
+    #: Confiance déclarée par le namer (N5, migration `0020`) : `None` pour une
+    #: décision mécanique, une correction du conseil ou une édition humaine.
+    confidence: float | None = None
     created_at: datetime | None = None
 
 

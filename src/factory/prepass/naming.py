@@ -52,18 +52,21 @@ NAMING_CHUNK = 30
 #: Extraits d'occurrence par entité dans le lot (les premiers du corpus).
 NAMING_EXCERPTS = 2
 
-#: Marqueur de confiance dans la justification structurée du namer : écrit par
-#: `_decision_row` (« Confiance : 0.75. »), relu à la reprise jusqu'à la colonne
-#: dédiée `term_decisions.confidence` (N5, migration `0020`).
+#: Marqueur de confiance de la justification **historique** (décisions du namer
+#: persistées avant la colonne dédiée, N5 / migration `0020`) : relu à la reprise
+#: quand la colonne est `NULL`, jamais réécrit.
 _CONFIDENCE_RE = re.compile(r"Confiance : (\d+(?:\.\d+)?)")
 
 
 def _confidence_from_justification(justification: str | None) -> float | None:
-    """Confiance relue depuis la justification structurée du namer (reprise).
+    """Confiance relue depuis la justification **historique** du namer (N5).
 
-    Le format d'écriture est celui de `_decision_row`, stable et déterministe ;
-    une ligne sans marqueur (autre auteur, ancien format) rend `None` — la
-    décision n'est alors jamais routée sur la confiance (N3 : dégradation sûre).
+    Pont de reprise : les décisions persistées avant la colonne
+    `term_decisions.confidence` (migration `0020`) portent leur confiance sous
+    forme de marqueur « Confiance : 0.75. » — jamais re-tranchées, elles gardent
+    leur routage par risque. Une ligne sans marqueur (autre auteur, format
+    récent) rend `None` : la décision n'est alors jamais routée sur la
+    confiance (N3 : dégradation sûre).
     """
     if not justification:
         return None
@@ -278,14 +281,12 @@ def _decision_row(
 ) -> NomenclatureDecision:
     """Décision de nomenclature équivalente (revue et persistance communes).
 
-    La confiance et le diminutif sont aussi portés par la justification sous
-    forme structurée jusqu'à la colonne dédiée (N5, migration) : la provenance
-    n'est jamais perdue. `confidence` voyage en donnée (routage par risque de
-    la revue, N3) ; `mechanical_form` reste `None` — une décision éditoriale
-    n'a pas de forme mécanique (D-N2 niveau 1).
+    `confidence` voyage en donnée (routage par risque de la revue, N3) et vit
+    en colonne à la persistance (N5, migration `0020`) — plus de marqueur dans
+    la justification, qui reste le raisonnement seul ; `mechanical_form` reste
+    `None` — une décision éditoriale n'a pas de forme mécanique (D-N2 niveau 1).
     """
     parts = [decision.justification.strip()]
-    parts.append(f"Confiance : {decision.confidence:.2f}.")
     if decision.short_form and entity.type.value == "character":
         parts.append(f"Diminutif : {decision.short_form}.")
     return NomenclatureDecision(
@@ -330,6 +331,7 @@ async def _persist_naming_decisions(
                 valid_from_chapter=d.entity.first_chapter,
                 version=1,
                 auteur="namer",
+                confidence=d.confidence,
             )
         )
     await session.flush()
@@ -540,7 +542,14 @@ async def stored_naming_decisions(
                 strategie=row.strategie or "namer",
                 justification=row.justification or "",
                 mechanical_form=None,
-                confidence=_confidence_from_justification(row.justification),
+                # Colonne d'abord (N5, migration 0020) ; marqueur historique en
+                # repli pour les lignes persistées avant la colonne — jamais de
+                # re-tranchement, le routage par risque garde sa matière.
+                confidence=(
+                    row.confidence
+                    if row.confidence is not None
+                    else _confidence_from_justification(row.justification)
+                ),
             )
         )
     return sorted(out, key=lambda d: (-d.entity.frequency, d.entity.canonical_form))

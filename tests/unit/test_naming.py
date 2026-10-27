@@ -189,7 +189,8 @@ def test_validate_batch_respects_forms_already_taken() -> None:
 
 
 def test_decision_row_carries_confidence_and_short_form() -> None:
-    """Confiance et diminutif portés par la justification (colonne dédiée en N5)."""
+    """Confiance en donnée (N5 : colonne `term_decisions.confidence`), diminutif
+    seul dans la justification — plus de marqueur « Confiance : » (N3 → N5)."""
     entity = _entity("Gareth", frequency=1, type_=EntityType.CHARACTER)
     decision = NamingDecision(
         entity_id=reduce_mod.entity_id("w1", "Gareth"),
@@ -205,7 +206,9 @@ def test_decision_row_carries_confidence_and_short_form() -> None:
     assert row.strategie == "namer : hybrid"
     assert row.confidence == 0.75, "la confiance voyage en donnée (routage N3)"
     assert row.mechanical_form is None, "une décision éditoriale n'a pas de forme mécanique"
-    assert "Confiance : 0.75" in row.justification
+    assert "Confiance" not in row.justification, (
+        "N5 : la confiance vit en colonne, plus dans la justification"
+    )
     assert "Diminutif : Gareth" in row.justification
 
 
@@ -262,6 +265,10 @@ async def test_name_entities_persists_and_is_idempotent(
     assert rows[0].target_form == "Gareth"
     assert rows[0].strategie == "namer : keep"
     assert rows[0].valid_from_chapter == 1
+    assert rows[0].confidence == 0.9, (
+        "N5 : la confiance déclarée vit en colonne, plus en justification"
+    )
+    assert "Confiance" not in (rows[0].justification or "")
     # En-tête du lot : la cohérence passe par les décisions déjà arrêtées.
     assert payloads[0]["resume_oeuvre"] is None or isinstance(payloads[0]["resume_oeuvre"], str)
     assert [e["canonical_form"] for e in payloads[0]["entites_a_trancher"]] == ["Gareth"]
@@ -282,10 +289,86 @@ async def test_name_entities_persists_and_is_idempotent(
     assert [d.entity.canonical_form for d in decisions2] == ["Gareth"]
     assert decisions2[0].target_form == "Gareth"
     assert decisions2[0].confidence == 0.9, (
-        "confiance relue depuis la justification structurée (colonne dédiée en N5)"
+        "confiance relue depuis la colonne (N5, migration 0020)"
     )
     rows2 = (await session.execute(select(TermDecision))).scalars().all()
     assert len(rows2) == 1, "idempotent : aucune ligne de plus"
+
+
+async def test_stored_naming_decisions_read_column_first(
+    session: AsyncSession,
+) -> None:
+    """N5 : la confiance relue vient de la colonne ; le marqueur historique de
+    la justification n'est qu'un repli pour les lignes d'avant la migration."""
+    work = Work(id="w1", title="T", source_language="en", target_language="fr")
+    await persist.save_work(session, work)
+    entity = _entity("Gareth", frequency=2)
+    await reduce_mod.persist_entities(session, work, [entity])
+    gareth = reduce_mod.entity_id("w1", "Gareth")
+    # Ligne récente : colonne portée, justification sans marqueur.
+    session.add(
+        TermDecision(
+            entity_id=gareth,
+            target_form="Gareth",
+            strategie="namer : keep",
+            justification="Forme conservée telle quelle. Diminutif : Gareth.",
+            version=1,
+            auteur="namer",
+            confidence=0.9,
+        )
+    )
+    await session.commit()
+
+    decisions = await naming_mod.stored_naming_decisions(session, work, [entity])
+    assert [d.confidence for d in decisions] == [0.9]
+
+
+async def test_stored_naming_decisions_legacy_marker_bridge(
+    session: AsyncSession,
+) -> None:
+    """Ligne persistée avant la migration 0020 (colonne `NULL`, marqueur
+    « Confiance : … » dans la justification) : reprise sans re-tranchement —
+    la confiance est recouvrée, le routage par garde sa matière (N5)."""
+    work = Work(id="w1", title="T", source_language="en", target_language="fr")
+    await persist.save_work(session, work)
+    entity = _entity("Gareth", frequency=2)
+    belmont = _entity("Belmont", frequency=1)
+    # Toutes les entités sont persistées **avant** les décisions : la
+    # re-dérivation élaguerait les lignes `namer` déjà écrites.
+    await reduce_mod.persist_entities(session, work, [entity, belmont])
+    gareth = reduce_mod.entity_id("w1", "Gareth")
+    # Ligne d'avant 0020 : pas de colonne (None), marqueur dans la justification.
+    session.add(
+        TermDecision(
+            entity_id=gareth,
+            target_form="Gareth",
+            strategie="namer : keep",
+            justification="Forme conservée telle quelle. Confiance : 0.85.",
+            version=1,
+            auteur="namer",
+        )
+    )
+    await session.commit()
+
+    decisions = await naming_mod.stored_naming_decisions(session, work, [entity])
+    assert [d.confidence for d in decisions] == [0.85]
+
+    # Sans marqueur et sans colonne (auteur `namer`, format inconnu) : dégradation
+    # sûre — `None`, jamais routée sur la confiance.
+    session.add(
+        TermDecision(
+            entity_id=reduce_mod.entity_id("w1", "Belmont"),
+            target_form="Belmont",
+            strategie="namer : keep",
+            justification="Note sans marqueur.",
+            version=1,
+            auteur="namer",
+        )
+    )
+    await session.commit()
+    both = await naming_mod.stored_naming_decisions(session, work, [entity, belmont])
+    by_form = {d.entity.canonical_form: d.confidence for d in both}
+    assert by_form == {"Gareth": 0.85, "Belmont": None}
 
 
 async def test_name_entities_collision_across_batches(

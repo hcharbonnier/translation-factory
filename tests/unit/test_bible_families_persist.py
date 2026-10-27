@@ -12,6 +12,7 @@ from factory.db import persist
 from factory.db.orm import Alias as AliasRow
 from factory.db.orm import CharacterFact as CharacterFactRow
 from factory.db.orm import Entity as EntityRow
+from factory.db.orm import TermDecision as TermDecisionRow
 from factory.db.orm import Work as WorkRow
 from factory.models.bible import AddressRule, Bible, Entity, EntityType
 from factory.models.ir import Work
@@ -174,3 +175,43 @@ async def test_persist_entities_keeps_human_aliases(
     by_form = {r.alias_form: r for r in rows}
     assert by_form["黛玉"].auteur == "human"
     assert by_form["黛玉"].from_chapter == 2
+
+
+async def test_load_bible_exposes_decision_confidence(session: AsyncSession) -> None:
+    """N5 (migration 0020) : la confiance déclarée du namer voyage en colonne —
+    `load_bible` et `load_bible_terms` l'exposent, `None` pour mécanique/council/humain."""
+    await _seed_work(session)
+    session.add(EntityRow(id="e1", work_id="w1", type="character", canonical_form="Gareth"))
+    session.add(EntityRow(id="e2", work_id="w1", type="place", canonical_form="Belmont"))
+    session.add(
+        TermDecisionRow(
+            entity_id="e1",
+            target_form="Gareth",
+            strategie="namer : keep",
+            justification="Usage établi.",
+            version=1,
+            auteur="namer",
+            confidence=0.85,
+        )
+    )
+    session.add(
+        TermDecisionRow(
+            entity_id="e2",
+            target_form="Belmont",
+            strategie="pinyin",
+            justification="Romanisation.",
+            version=1,
+            auteur="nomenclature",
+        )
+    )
+    await session.flush()
+
+    bible = await persist.load_bible(session, "w1")
+    assert bible is not None
+    by_entity = {d.entity_id: d.confidence for d in bible.decisions}
+    assert by_entity == {"e1": 0.85, "e2": None}
+
+    terms = await persist.load_bible_terms(session, "w1")
+    assert terms is not None
+    by_entity_terms = {d.entity_id: d.confidence for d in terms.decisions}
+    assert by_entity_terms == {"e1": 0.85, "e2": None}

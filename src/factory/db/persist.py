@@ -418,6 +418,7 @@ async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
                 valid_to_chapter=d.valid_to_chapter,
                 version=d.version,
                 auteur=d.auteur,
+                confidence=d.confidence,
                 origin_work_id=d.origin_work_id,
                 origin_ref_id=d.origin_ref_id,
             )
@@ -590,6 +591,7 @@ async def load_bible_terms(session: AsyncSession, work_id: str) -> Bible | None:
                 valid_to_chapter=d.valid_to_chapter,
                 version=d.version,
                 auteur=d.auteur,
+                confidence=d.confidence,
                 origin_work_id=d.origin_work_id,
                 origin_ref_id=d.origin_ref_id,
             )

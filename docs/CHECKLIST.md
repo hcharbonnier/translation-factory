@@ -6,12 +6,14 @@ Le détail des décisions, correctifs et contradictions est dans `docs/rapport.m
 cette page ne porte que l'**état**.
 
 Convention : `- [x]` fait · `- [ ]` à faire · `- [!]` alerte. Preuve = code + test
-présents (vérifiés le 23/10). Compteur de non-régression faisant foi :
-**1019 tests verts** (1 skip) · `mypy --strict` · `ruff` · build webui + `i18n:check` — 23/10.
+présents (vérifiés le 27/10). Compteur de non-régression faisant foi :
+**1185 tests verts** (1 skip) · `mypy --strict` · `ruff` — 27/10
+(build webui + `i18n:check` : derniers verts le 23/10, non rejoués depuis —
+N5 ne touche ni le front ni les locales).
 
 ## 0. Transversal (permanent)
 
-- [x] Non-régression : 1019 tests verts, mypy strict, ruff, build front — 23/10
+- [x] Non-régression : 1185 tests verts (1 skip), mypy strict, ruff — 27/10
 - [x] Logs du backend sur la console (stdout) des conteneurs : `configure_logging`
       (`factory/logging.py`, niveau `FACTORY_LOG_LEVEL`), `PYTHONUNBUFFERED=1`,
       uvicorn sans configuration propre (`log_config=None`) — 23/10
@@ -103,7 +105,7 @@ présents (vérifiés le 23/10). Compteur de non-régression faisant foi :
       tranchées par le conseil, résiduelles = identités délibérées justifiées · preuve :
       `tests/unit/test_review.py`
 
-## 4bis. Nommage des entités — en cours, `N1`+`N2`+`N3` livrés 27/10 (`docs/plan-nommage-entites.md`)
+## 4bis. Nommage des entités — en cours, `N1`+`N2`+`N3`+`N5` livrés 27/10 (`docs/plan-nommage-entites.md`)
 
 Problème : sur source latine (ex. en→fr), 100 % des décisions v1 sont un repli
 « identité » persisté comme terminologie obligatoire ; revue limitée au top 200.
@@ -144,9 +146,22 @@ Problème : sur source latine (ex. en→fr), 100 % des décisions v1 sont un rep
 - [ ] N4 cohérence des entités composées (`prepass/composition.py`, pur)
 - [ ] N7 commande `rename-entities` (aperçu d'impact, append-only, idempotente)
 - [ ] N6 webui : colonnes stratégie/confiance, filtre « non décidé », actions en masse
-- [ ] N5 colonne `term_decisions.confidence` (migration `0020`) — le manifeste
-      de run porte déjà le spec effectif du namer (`config.naming`) depuis N2 ;
-      la confiance voyage aujourd'hui dans la justification (forme structurée)
+- [x] **N5 colonne `term_decisions.confidence`** (migration `0020`, nullable,
+      sans backfill) : la confiance déclarée du namer vit en colonne —
+      `_decision_row` n'écrit plus le marqueur « Confiance : … » (la
+      justification redevient le raisonnement seul ; l'empreinte
+      `_decisions_digest` change, la relecture rejoue une fois, voie normale
+      d'invalidation) ; écrite par le namer et copiée à l'héritage
+      (`inherit._copy_decisions`), `NULL` pour mécanique/conseil/humain ;
+      reprise : `stored_naming_decisions` lit la colonne d'abord, le parse
+      `_confidence_from_justification` reste le repli des lignes d'avant 0020
+      (jamais de re-tranchement) ; exposée dans `Bible.TermDecision` et
+      `web/schemas.DecisionVersionOut`, dans le diff de versions
+      (`DIFF_FIELDS`) — 27/10 · preuve : `tests/unit/test_naming.py`
+      (`test_stored_naming_decisions_read_column_first`,
+      `test_stored_naming_decisions_legacy_marker_bridge`),
+      `tests/unit/test_nomenclature.py`, `tests/unit/test_bible_families_persist.py`,
+      `tests/unit/test_series_inheritance.py`, `tests/web/test_bible.py`
 - [ ] N8/N9 docs (architecture §6, rapport, AGENTS) — la bascule
       `prompts_version = "v5"` est **faite** avec N2 (copie `v4/` + `namer.md`,
       invalidation attendue des clés d'idempotence, invariant 6)

@@ -156,3 +156,37 @@ async def test_identity_proposal_is_not_persisted(session: AsyncSession) -> None
     rows = (await session.execute(select(TermDecisionRow))).scalars().all()
     assert rows == []
 
+
+async def test_mechanical_decision_persists_null_confidence(session: AsyncSession) -> None:
+    """N5 (migration 0020) : une décision mécanique persiste `confidence=NULL` —
+    jamais routée sur la confiance (revue N3)."""
+    from sqlalchemy import select
+
+    from factory.db.orm import Entity as EntityRow
+    from factory.db.orm import TermDecision as TermDecisionRow
+    from factory.db.orm import Work as WorkRow
+    from factory.models.ir import Work
+    from factory.prepass.nomenclature import persist_decisions
+    from factory.prepass.reduce import entity_id
+
+    work = Work(id="w1", title="T", source_language="zh-s")
+    decision = decide(_ent("林黛玉", EntityType.CHARACTER), source_language="zh-s")
+    session.add(WorkRow(id=work.id, title=work.title, source_language="zh-s", target_language="fr"))
+    await session.flush()
+    session.add(
+        EntityRow(
+            id=entity_id(work.id, "林黛玉"),
+            work_id=work.id,
+            type="character",
+            canonical_form="林黛玉",
+        )
+    )
+    await session.flush()
+
+    await persist_decisions(session, work, [decision])
+
+    rows = (await session.execute(select(TermDecisionRow))).scalars().all()
+    assert len(rows) == 1
+    assert rows[0].auteur == "nomenclature"
+    assert rows[0].confidence is None
+

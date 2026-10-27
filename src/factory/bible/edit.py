@@ -48,7 +48,16 @@ from factory.db.orm import TermDecision as TermDecisionRow
 from factory.llm.roles import RoleConfig
 from factory.models.bible import Bible, TermDecision
 
-DIFF_FIELDS = ("target_form", "strategie", "justification", "valid_from_chapter", "valid_to_chapter")
+# La confiance déclarée (N5, migration 0020) fait partie du diff : une version
+# héritée/éditée ne la perd jamais de vue.
+DIFF_FIELDS = (
+    "target_form",
+    "strategie",
+    "justification",
+    "valid_from_chapter",
+    "valid_to_chapter",
+    "confidence",
+)
 
 
 class VersionConflict(Exception):

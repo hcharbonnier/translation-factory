@@ -1,9 +1,10 @@
 # Plan — Nommage des entités : décision explicite, contextuelle et auditée (toute paire de langues)
 
-**Date** : 26/10/2026 · **Statut** : **en cours** — `N1`, `N2` et `N3` livrés le 27/10
-(rôle `namer`, `prepass/naming.py`, bascule `prompts/v5` ; revue à couverture complète,
-routage par risque `needs_council`, résolution des collisions) ; `N4` à `N9` restent à
-implémenter.
+**Date** : 26/10/2026 · **Statut** : **en cours** — `N1`, `N2`, `N3` et `N5` livrés
+le 27/10 (rôle `namer`, `prepass/naming.py`, bascule `prompts/v5` ; revue à
+couverture complète, routage par risque `needs_council`, résolution des
+collisions ; colonne `term_decisions.confidence`, migration `0020`) ; `N4`, `N6`,
+`N7`, `N8`/`N9` restent à implémenter.
 **Problème** : sur une source à alphabet latin (ex. en→fr), 100 % des décisions de
 la bible v1 portent « Romanisation non nécessaire : la forme source est conservée
 telle quelle. » ; seule une minorité est révisée en v2 par le conseil. Le juge, la
@@ -259,6 +260,26 @@ langues** (D-N4), encodés en texte, pas en code :
 
 ### N5 — Provenance, schéma et migration légère (D-N8)
 
+> **Livré le 27/10** — la colonne `confidence FLOAT NULL` (migration
+> Alembic `0020_term_decision_confidence`, nullable, sans backfill) porte la
+> confiance déclarée du namer **plutôt que** sa sérialisation dans la
+> justification : `_decision_row` n'écrit plus le marqueur « Confiance : … » (la
+> justification redevient le raisonnement seul ; le retrait du marqueur change
+> l'empreinte `_decisions_digest` → la relecture rejoue une fois, voie normale
+> d'invalidation). Écart assumé : `_confidence_from_justification` **reste** en
+> repli de reprise dans `stored_naming_decisions` quand la colonne est `NULL` —
+> les lignes du namer persistées entre N3 et la migration gardent leur
+> routage par risque, jamais re-tranchées (il aurait fallu supprimer l'historique
+> pour s'en passer). Écrite par le namer et **copiée à l'héritage**
+> (`inherit._copy_decisions`, provenance complète) ; `NULL` pour les décisions
+> mécaniques, les corrections du conseil et les éditions humaines. Exposée dans
+> `Bible.TermDecision`, `web/schemas.DecisionVersionOut` (contrat API) et le
+> diff de versions (`DIFF_FIELDS`) ; le manifeste de run portait déjà le spec
+> effectif du namer (`config.naming`) depuis N2. Preuve :
+> `tests/unit/test_naming.py`, `tests/unit/test_nomenclature.py`,
+> `tests/unit/test_bible_families_persist.py`,
+> `tests/unit/test_series_inheritance.py`, `tests/web/test_bible.py`.
+
 - `models/bible.py` : documenter `auteur` ∈ `nomenclature | namer | review | council |
   human | inherited` (commentaire ligne 63, aucun changement de colonne).
 - Confiance : **arbitrage** — ajouter une colonne `confidence FLOAT NULL` sur
@@ -406,8 +427,9 @@ réservés au plan qualité (tableau §6.1 de ce plan).
    complète + routage + collisions) → 5. N4 (composition) → 6. N7 (migration/CLI) →
    7. N6 (webui) → 8. N8/N9 (docs, version de prompts) → 9. protocole d'évaluation.
 
-   Avancement réel : N1 (27/10) → N2 (27/10) → N3 (27/10, la confiance transitant
-   par la justification structurée en attendant la colonne) ; reste N5 → N4 → N7 →
+   Avancement réel : N1 (27/10) → N2 (27/10) → N3 (27/10) → N5 (27/10, colonne
+   `confidence` livrée après coup, la confiance ayant transité par la
+   justification structurée entre N3 et la migration) ; reste N4 → N7 →
    N6 → N8/N9 → protocole.
 
 **Acceptation** : sur une œuvre en→fr (et ja→fr, ru→fr en non-régression), la pré-passe

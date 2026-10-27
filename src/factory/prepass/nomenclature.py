@@ -300,6 +300,7 @@ async def persist_decisions(
                 valid_from_chapter=d.entity.first_chapter,
                 version=1,
                 auteur="nomenclature",
+                confidence=d.confidence,
             )
         )
     await session.flush()

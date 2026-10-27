@@ -93,6 +93,7 @@ def _entity_out(bible: Bible, entity: Any) -> EntityOut:
             valid_from_chapter=current.valid_from_chapter,
             valid_to_chapter=current.valid_to_chapter,
             auteur=current.auteur,
+            confidence=current.confidence,
         )
         if current is not None
         else None
