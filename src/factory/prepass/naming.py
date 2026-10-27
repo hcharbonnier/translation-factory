@@ -26,7 +26,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.context.alias_index import AliasIndex
@@ -502,6 +502,157 @@ async def name_entities(
         await session.commit()
         taken_forms.update(d.target_form for d in lot_decisions)
     return await stored_naming_decisions(session, work, entities)
+
+
+async def _persist_rename_decisions(
+    session: AsyncSession, work: Work, decisions: list[NomenclatureDecision]
+) -> None:
+    """Persiste les décisions du renommage : **v+1** par entité, append-only.
+
+    Contrairement à la pré-passe (`_persist_naming_decisions`, version 1), la
+    migration écrit une nouvelle version **au-dessus** de l'historique : la
+    décision « identité » d'origine reste consultable (provenance complète,
+    invariant 9). La sélection en amont garantit qu'aucune ligne plus récente
+    n'existe — un re-jeu ne re-sélectionne jamais une entité déjà re-tranchée
+    (idempotent, plan nommage N7).
+    """
+    for d in decisions:
+        eid = entity_id(work.id, d.entity.canonical_form)
+        max_version = (
+            (
+                await session.execute(
+                    select(func.max(TermDecision.version)).where(
+                        TermDecision.entity_id == eid
+                    )
+                )
+            ).scalar_one()
+        )
+        session.add(
+            TermDecision(
+                entity_id=eid,
+                target_form=d.target_form,
+                strategie=d.strategie,
+                justification=d.justification,
+                valid_from_chapter=d.entity.first_chapter,
+                version=int(max_version or 0) + 1,
+                auteur="namer",
+                confidence=d.confidence,
+            )
+        )
+    await session.flush()
+
+
+async def rename_entities(
+    gateway: LlmGateway,
+    session: AsyncSession,
+    work: Work,
+    scope: list[ResolvedEntity],
+    *,
+    system_prompt: str,
+    prompt_version: str,
+    model: str,
+    role: str = "namer",
+    taken_forms: dict[str, str] | None = None,
+    checkpoint: Checkpoint | None = None,
+    progress: NamingProgressFn | None = None,
+    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    concurrency: int = DEFAULT_PHASE_CONCURRENCY,
+) -> list[NomenclatureDecision]:
+    """Re-tranche un périmètre **fixé** (migration N7) : le namer écrit une v+1.
+
+    Même lot, même payload, même validation mécanique que `name_entities`
+    (quel que soit l'auteur de la décision remplacée) — trois différences
+    seulement :
+    - le périmètre est **donné** (les décisions « identité » de repli
+      sélectionnées par `bible.rename`), pas dérivé des entités sans
+      décision ;
+    - `taken_forms` vient de l'appelant : les formes cibles déjà prises par
+      les entités **hors périmètre** (mécaniques, héritées, humaines) — les
+      formes du périmètre sont remplacées, elles ne comptent pas comme prises ;
+    - la persistance écrit une **v+1** append-only (l'historique reste, D-N8).
+
+    L'en-tête « décisions déjà arrêtées » n'annonce que les formes hors
+    périmètre : présenter la justification de repli « identité » au namer
+    réintroduirait le biais d'acquiescement que N1/D-N1 a supprimé.
+
+    Dégradation sûre : une entité absente de la réponse, une forme vide, un ID
+    inconnu ou une forme en collision **garde sa décision courante** (jamais
+    d'entité perdue, jamais de forme vide) — le run suivant la re-sélectionne.
+    La réponse d'un lot est mise en cache par sa clé (invariant 6) : un re-jeu
+    de même contenu re-paie le lot.
+
+    Retour : les décisions re-tranchées, enveloppées en `NomenclatureDecision`
+    (matière de la revue ciblée, même conventions que la pré-passe).
+    """
+    ordered = sorted(scope, key=lambda e: (-e.frequency, e.canonical_form))
+    if not ordered:
+        return []
+    retained = dict(taken_forms or {})
+    batches = [
+        ordered[i : i + NAMING_CHUNK] for i in range(0, len(ordered), NAMING_CHUNK)
+    ]
+    await _naming_report(
+        progress, 0, len(batches), "re-nommage des décisions identité héritées"
+    )
+    work_summary = await _work_summary(session, work.id)
+    style_guide = await _style_guide(session, work.id)
+    done = 0
+
+    async def _one(indexed: tuple[int, list[ResolvedEntity]]) -> NamingBatch:
+        nonlocal done
+        lot, batch = indexed
+        if checkpoint is not None:
+            await checkpoint()
+        payload = build_naming_payload(
+            work,
+            batch,
+            _occurrences(work, batch),
+            work_summary=work_summary,
+            style_guide=style_guide,
+            prior_decisions=[
+                {"target_form": form, "strategie": strategie}
+                for form, strategie in sorted(retained.items())[:NAMING_PRIOR_DECISIONS]
+            ],
+        )
+        user = json.dumps(payload, ensure_ascii=False)
+        key = idempotency_key(
+            "naming",
+            work.id,
+            f"b{lot}.{_lot_digest(work.id, batch)}",
+            prompt_version,
+            model,
+        )
+        async with unit_session(session_factory, session) as s:
+            result, _call = await gateway.complete(
+                session=s,
+                role=role,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user},
+                ],
+                schema=NamingBatch,
+                idempotency_key=key,
+                prompt_version=prompt_version,
+                temperature=0.0,
+            )
+            await s.commit()
+        done += 1
+        await _naming_report(progress, done, len(batches), f"lot {lot + 1}/{len(batches)}")
+        return result
+
+    results = await fan_out(
+        list(enumerate(batches)), _one, limit=unit_limit(session_factory, concurrency)
+    )
+    taken = set(retained)
+    renamed: list[NomenclatureDecision] = []
+    for batch, result in zip(batches, results, strict=True):
+        validated = _validate_batch(work.id, batch, result, taken)
+        lot_decisions = [_decision_row(work, e, d) for e, d in validated]
+        await _persist_rename_decisions(session, work, lot_decisions)
+        await session.commit()
+        taken.update(d.target_form for d in lot_decisions)
+        renamed.extend(lot_decisions)
+    return renamed
 
 
 async def stored_naming_decisions(

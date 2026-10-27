@@ -1,11 +1,11 @@
 # Plan — Nommage des entités : décision explicite, contextuelle et auditée (toute paire de langues)
 
-**Date** : 26/10/2026 · **Statut** : **en cours** — `N1`, `N2`, `N3`, `N4` et `N5`
-livrés le 27/10 (rôle `namer`, `prepass/naming.py`, bascule `prompts/v5` ; revue à
-couverture complète, routage par risque `needs_council`, résolution des
-collisions ; cohérence des entités composées, `prepass/composition.py` ;
-colonne `term_decisions.confidence`, migration `0020`) ; `N6`, `N7`, `N8`/`N9`
-restent à implémenter.
+**Date** : 26/10/2026 · **Statut** : **en cours** — `N1`, `N2`, `N3`, `N4`, `N5`
+et `N7` livrés le 27/10 (rôle `namer`, `prepass/naming.py`, bascule `prompts/v5` ;
+revue à couverture complète, routage par risque `needs_council`, résolution des
+collisions ; cohérence des entités composées, `prepass/composition.py` ; colonne
+`term_decisions.confidence`, migration `0020` ; commande `rename-entities`,
+`bible/rename.py` + job `rename`) ; `N6` et `N8`/`N9` restent à implémenter.
 **Problème** : sur une source à alphabet latin (ex. en→fr), 100 % des décisions de
 la bible v1 portent « Romanisation non nécessaire : la forme source est conservée
 telle quelle. » ; seule une minorité est révisée en v2 par le conseil. Le juge, la
@@ -362,6 +362,48 @@ Commande CLI `factory rename-entities <work_id>` (+ bouton webui) :
    confirmation.
 5. Idempotent : une entité déjà v+1 `namer` est sautée.
 
+> **Livré le 27/10 (tranche 6).** `src/factory/bible/rename.py` (sélection
+> `identity_selection` sur la dernière version lue par `load_bible` — une
+> décision `human`/`inherited`/`namer`/`council` plus récente exclut l'entité,
+> D-N8 ; aperçu `rename_preview` sans écriture ; orchestration `run_rename`)
+> + `src/factory/prepass/naming.py::rename_entities` (le namer sur périmètre
+> fixé : mêmes lots, payload et validation mécanique que la pré-passe,
+> persistance **v+1 append-only** ; l'en-tête « décisions déjà arrêtées »
+> n'annonce que les formes hors périmètre — la justification identité n'est
+> jamais présentée au namer, biais d'acquiescence D-N5) + job `rename`
+> (`orchestration/stages.py`, conflits comme la pré-passe, `LLM_STAGES`) +
+> CLI `factory rename-entities <work_id> [--yes] [--no-invalidate]` (aperçu
+> borne haute puis confirmation avant le job) + webui
+> `GET /api/works/{id}/bible/rename-preview` (lecteur, sans écriture).
+> Revue ciblée : relecteur → conseil sur les nouvelles décisions seules,
+> routage par risque N3 inchangé, corrections v+1 append-only ;
+> `invalidate_stale` en fin de run sur la bible rechargée (invariant 6).
+>
+> Écarts assumés : (a) l'aperçu est une **borne haute** — les formes cibles
+> sont inconnues avant le namer, la simulation retire les décisions du
+> périmètre et pré-bumpe la version de bible (même mécanique que
+> `edit._with_decision`) ; l'invalidation réelle, recalculée après écriture,
+> reste exacte ; (b) `frequency` des entités reconstruites = alias le plus
+> fréquent (proxy observable, n'ordonne que les lots, la fréquence par entité
+> n'est pas persistée) ; (c) collisions et incohérences composées sont
+> évaluées dans le périmètre relu — la couverture complète revient au
+> prochain run de pré-passe ; (d) un crash entre namer et revue saute
+> l'entité déjà re-tranchée au re-jeu (idempotence, point 5 ci-dessus) ;
+> (e) le **bouton** webui arrive avec N6 (l'endpoint readonly, le job et le
+> bilan `RenameResult` sont déjà en place ; aucune clé i18n n'existe encore).
+> Pas de migration : rien de nouveau n'est persisté, les v+1 suivent le
+> schéma existant.
+>
+> Preuves : `tests/unit/test_rename.py` (13 tests — sélection dernière
+> version, aperçu borne haute sans écriture, v1+v2+v3 append-only avec
+> correction du conseil, idempotence sans appel LLM, jamais re-tranché
+> `human`/`namer`, collision laissant le repli re-sélectionnable, en-tête
+> anti-acquiescence, dégradation sans `namer.md`, invalidation `stale`
+> chapitre + traduction, `--no-invalidate`, étape LLM et verrous de job) ;
+> `tests/web/test_bible.py::test_bible_rename_preview_endpoint` ;
+> `tests/orchestration/test_cli_jobs.py::test_cli_rename_entities_refuses_unknown_work`.
+> Validation : 1217 tests verts (+15), mypy strict, ruff.
+
 ### N8 — Documentation
 
 - `docs/architecture.md` §6 : remplacer « Règles de nomenclature par défaut » par les
@@ -469,7 +511,9 @@ réservés au plan qualité (tableau §6.1 de ce plan).
    `confidence` livrée après coup, la confiance ayant transité par la
    justification structurée entre N3 et la migration) → N4 (27/10,
    `prepass/composition.py`, motif (v) du routage, incohérences résiduelles
-   au bilan) ; reste N7 → N6 → N8/N9 → protocole.
+   au bilan) → N7 (27/10, `bible/rename.py` + `naming.rename_entities` v+1
+   append-only, job `rename`, CLI `rename-entities`, endpoint
+   `rename-preview`) ; reste N6 → N8/N9 → protocole.
 
 **Acceptation** : sur une œuvre en→fr (et ja→fr, ru→fr en non-régression), la pré-passe
 ne persiste **aucune** décision « identité » de repli ; toute entité est soit décidée

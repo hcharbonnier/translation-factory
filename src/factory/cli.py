@@ -435,6 +435,93 @@ def prepass(
 
 
 @app.command()
+def rename_entities(
+    work_id: Annotated[str, typer.Argument(help="ID de l'œuvre à re-nommer")],
+    yes: Annotated[
+        bool, typer.Option(help="Appliquer sans demander confirmation")
+    ] = False,
+    invalidate: Annotated[
+        bool,
+        typer.Option(help="Marquer stale les chapitres dépendants après le re-nommage"),
+    ] = True,
+) -> None:
+    """Re-tranche les décisions « identité » historiques (N7, append-only, idempotent).
+
+    Migration des bibles gelées avant le plan nommage : les replis
+    `auteur="nomenclature"`, stratégie « identité » — des **non-décisions**
+    appliquées comme terminologie obligatoire — sont soumises au rôle namer
+    (v+1 par entité, l'historique reste), relus par la revue ciblée (relecteur
+    puis conseil), puis les segments dépendants sont invalidés (invariant 6).
+
+    Un aperçu d'impact (borne haute : les formes cibles ne sont pas encore
+    connues) précède toute écriture ; une entité déjà re-tranchée
+    (`namer`, `council`, `human`, `inherited`) est sautée (idempotent).
+    Lancé comme **job** : suivi et pilotage depuis la webui.
+    """
+    from factory.bible import rename as rename_mod
+
+    async def _preview() -> rename_mod.RenamePreview | None:
+        settings = get_settings()
+        engine = make_engine(settings)
+        await ensure_schema(engine)
+        sessions = make_session_factory(engine)
+        try:
+            async with session_scope(sessions) as session:
+                return await rename_mod.rename_preview(session, work_id, settings)
+        finally:
+            await engine.dispose()
+
+    preview = asyncio.run(_preview())
+    if preview is None:
+        typer.echo(f"œuvre introuvable : {work_id}")
+        raise typer.Exit(code=1)
+    if preview.selected == 0:
+        typer.echo("aucune décision « identité » de repli à re-trancher")
+        return
+    typer.echo(f"{preview.selected} entité(s) « identité » à re-trancher :")
+    for item in preview.entities[:10]:
+        typer.echo(
+            f"  - {item['canonical_form']} (v{item['version']}, "
+            f"cible actuelle : « {item['target_form']} »)"
+        )
+    if len(preview.entities) > 10:
+        typer.echo(f"  … et {len(preview.entities) - 10} autre(s)")
+    typer.echo(
+        "impact estimé (borne haute) : "
+        f"{preview.chapter_count} chapitre(s), {preview.segment_count} segment(s) stale"
+    )
+    if not yes and not typer.confirm(
+        f"Re-trancher {preview.selected} entité(s) "
+        f"et invalider {preview.chapter_count} chapitre(s) ?"
+    ):
+        typer.echo("abandon")
+        raise typer.Exit(code=1)
+
+    def summary(result: dict[str, Any]) -> str:
+        lines = [
+            f"re-nommage : {result['renamed']}/{result['selected']} entité(s) re-tranchée(s)",
+            (
+                f"revue ciblée : {result['corrections']} correction(s) du conseil, "
+                f"{result['remaining_collisions']} collision(s) résiduelle(s), "
+                f"{result['remaining_composite_issues']} incohérence(s) d'entité composée"
+            ),
+        ]
+        if result["not_renamed"]:
+            lines.append(f"{result['not_renamed']} entité(s) laissée(s) « identité »")
+        lines.extend(f"dégradation : {d}" for d in result["degradations"])
+        if invalidate:
+            lines.append(
+                f"invalidation : {result['stale_chapters']} chapitre(s) stale "
+                f"({result['segment_count']} segment(s))"
+            )
+        else:
+            lines.append("invalidation : sautée (--no-invalidate)")
+        return "\n".join(lines)
+
+    asyncio.run(_run_job(work_id, "rename", {"invalidate": invalidate}, summary))
+
+
+@app.command()
 def translate(
     work_id: Annotated[str, typer.Argument(help="ID de l'œuvre à traduire")],
     temporal: Annotated[bool, typer.Option(help="Orchestrer via Temporal (M3)")] = False,

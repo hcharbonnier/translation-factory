@@ -7,13 +7,13 @@ cette page ne porte que l'**état**.
 
 Convention : `- [x]` fait · `- [ ]` à faire · `- [!]` alerte. Preuve = code + test
 présents (vérifiés le 27/10). Compteur de non-régression faisant foi :
-**1202 tests verts** (1 skip) · `mypy --strict` · `ruff` — 27/10
+**1217 tests verts** (1 skip) · `mypy --strict` · `ruff` — 27/10
 (build webui + `i18n:check` : derniers verts le 23/10, non rejoués depuis —
-N5 puis N4 ne touchent ni le front ni les locales).
+N5 puis N4 puis N7 ne touchent ni le front ni les locales).
 
 ## 0. Transversal (permanent)
 
-- [x] Non-régression : 1202 tests verts (1 skip), mypy strict, ruff — 27/10
+- [x] Non-régression : 1217 tests verts (1 skip), mypy strict, ruff — 27/10
 - [x] Logs du backend sur la console (stdout) des conteneurs : `configure_logging`
       (`factory/logging.py`, niveau `FACTORY_LOG_LEVEL`), `PYTHONUNBUFFERED=1`,
       uvicorn sans configuration propre (`log_config=None`) — 23/10
@@ -105,7 +105,8 @@ N5 puis N4 ne touchent ni le front ni les locales).
       tranchées par le conseil, résiduelles = identités délibérées justifiées · preuve :
       `tests/unit/test_review.py`
 
-## 4bis. Nommage des entités — en cours, `N1`+`N2`+`N3`+`N4`+`N5` livrés 27/10 (`docs/plan-nommage-entites.md`)
+## 4bis. Nommage des entités — en cours, `N1`+`N2`+`N3`+`N4`+`N5`+`N7` livrés 27/10 
+(`docs/plan-nommage-entites.md`)
 
 Problème : sur source latine (ex. en→fr), 100 % des décisions v1 sont un repli
 « identité » persisté comme terminologie obligatoire ; revue limitée au top 200.
@@ -171,7 +172,47 @@ Problème : sur source latine (ex. en→fr), 100 % des décisions v1 sont un rep
       preuve : `tests/unit/test_composition.py`,
       `tests/unit/test_review.py` (injection, routage, résolution, résiduel,
       cohérent non routé, empreinte)
-- [ ] N7 commande `rename-entities` (aperçu d'impact, append-only, idempotente)
+- [x] **N7 — commande `rename-entities`** (migration des bibles « identité »
+      pré-N1) : `bible/rename.py` — sélection des replis
+      `auteur="nomenclature"`, stratégie « identité » **courants**
+      (`load_bible` ne relit que la dernière version : human/inherited/namer/
+      council plus récents exclus, jamais re-tranchés, D-N8) ;
+      `rename_preview` simule la bible **sans** les décisions du périmètre
+      avec pré-bump de version (même mécanique que `edit._with_decision`) —
+      borne **haute** de chapitres/segments `stale`, sans écriture, avant
+      confirmation CLI (`--yes`) ; `naming.rename_entities` re-tranche le
+      périmètre **fixé** (mêmes lots/payload/validation que la pré-passe,
+      v+1 append-only par entité, `_persist_rename_decisions` ; l'en-tête
+      « décisions déjà arrêtées » n'annonce que les formes hors périmètre —
+      la justification identité n'est jamais présentée au namer, D-N5 ;
+      namer muet/collision → le repli reste et l'entité est re-sélectionnée) ;
+      revue ciblée N3 sur **ces entités seules** (relecteur → conseil,
+      routage par risque inchangé, corrections v+1 append-only) ;
+      `invalidate_stale` après écriture sur la bible rechargée (invariant 6) ;
+      bilan `RenameResult` (selected/renamed/not_renamed/corrections/
+      résiduel/stale + bible_version + dégradations visibles — prompt
+      `namer.md` absent : rien n'est écrit) · câblage : job `rename`
+      (`orchestration/stages.py` `run_rename_stage`, `REGISTRY` ;
+      `STAGE_CONFLICTS` étendu — conflits comme la pré-passe, audit restant
+      compatible lecture seule ; `guards.LLM_STAGES`) ; CLI
+      `rename-entities <work_id> [--yes] [--no-invalidate]` (aperçu puis
+      confirmation avant le job) ; webui `GET /works/{id}/bible/rename-preview`
+      (`RenamePreviewOut`, lecteur, sans CSRF — lecture seule ; le bouton +
+      clé d'i18n arrivent avec N6) ; aucune migration (rien n'est persisté de
+      plus) · écarts assumés : l'aperçu est une borne haute (les formes cibles
+      sont inconnues avant le namer ; l'invalidation réelle reste exacte) ;
+      `frequency` reconstruite = alias le plus fréquent (proxy observable,
+      tri des lots seulement) ; collisions/composées évaluées dans le
+      périmètre relu (couverture complète au prochain run de pré-passe) ;
+      crash entre namer et revue : le re-jeu saute l'entité déjà re-tranchée
+      (idempotence, spécification §N7) — 27/10 · preuve :
+      `tests/unit/test_rename.py` (13 : sélection, aperçu borne haute,
+      v1+v2+v3 append-only, idempotence, jamais re-tranché, collision,
+      en-tête anti-acquiescence, dégradation sans `namer.md`, invalidation,
+      `--no-invalidate`, verrous de job), `tests/web/test_bible.py`
+      (`test_bible_rename_preview_endpoint`),
+      `tests/orchestration/test_cli_jobs.py`
+      (`test_cli_rename_entities_refuses_unknown_work`)
 - [ ] N6 webui : colonnes stratégie/confiance, filtre « non décidé », actions en masse
 - [x] **N5 colonne `term_decisions.confidence`** (migration `0020`, nullable,
       sans backfill) : la confiance déclarée du namer vit en colonne —

@@ -309,6 +309,29 @@ class ImpactOut(BaseModel):
     segment_count: int
 
 
+class RenameEntityOut(BaseModel):
+    """Entité « identité » de repli sélectionnée pour un re-nommage (N7)."""
+
+    entity_id: str
+    canonical_form: str
+    target_form: str
+    version: int
+
+
+class RenamePreviewOut(BaseModel):
+    """Aperçu du re-nommage (N7) : sélection + impact, **sans écriture**.
+
+    La borne haute de l'impact simulé précède toute écriture ; le re-nommage
+    lui-même est le job `rename` (même file que les autres étapes).
+    """
+
+    selected: int
+    entities: list[RenameEntityOut] = Field(default_factory=list)
+    chapter_count: int = 0
+    segment_count: int = 0
+    stale_chapters: list[int] = Field(default_factory=list)
+
+
 class DecisionEditOut(BaseModel):
     decision: DecisionVersionOut
     impact: ImpactOut | None = None

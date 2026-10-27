@@ -1,0 +1,688 @@
+"""Migration des bibles « identité » (plan nommage N7) : sélection dernière
+version, namer v+1 append-only, revue ciblée, invalidation, idempotence."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from factory.bible import rename as rename_mod
+from factory.config import Settings, get_settings
+from factory.db import persist
+from factory.db.orm import Chapter as ChapterRow
+from factory.db.orm import TermDecision, Translation
+from factory.models.bible import Bible, Entity, EntityType
+from factory.models.bible import TermDecision as DecisionModel
+from factory.models.ir import Chapter, Segment, Work, source_hash
+from factory.prepass import reduce as reduce_mod
+from factory.prepass.reduce import entity_id
+from tests.helpers import build_stub_gateway, make_transport, never_called
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+#: Justification historique des replis identité pré-N1 (`nomenclature.decide`).
+_LEGACY_JUSTIFICATION = (
+    "Romanisation non nécessaire : la forme source est conservée telle quelle."
+)
+
+_GARETH = "Gareth"
+_ALDERVALE = "Aldervale"
+_EID_GARETH = entity_id("w1", _GARETH)
+_EID_ALDERVALE = entity_id("w1", _ALDERVALE)
+
+
+def _settings() -> Settings:
+    return get_settings().model_copy(update={"prompts_dir": REPO_ROOT / "prompts"})
+
+
+def _seg(chapter: int, index: int, text: str) -> Segment:
+    return Segment(
+        id=f"w1.c{chapter:04d}.p{index:05d}",
+        chapter_index=chapter,
+        index=index,
+        source_text=text,
+        source_hash=source_hash(text),
+        char_count=len(text),
+    )
+
+
+def _work(text: str = "Gareth rode through Aldervale.") -> Work:
+    return Work(
+        id="w1",
+        title="T",
+        source_language="en",
+        target_language="fr",
+        chapters=[
+            Chapter(
+                index=1,
+                char_count=len(text),
+                segments=[_seg(1, 0, text)],
+            )
+        ],
+    )
+
+
+def _resolved(form: str, *, type_: EntityType):
+    return reduce_mod.ResolvedEntity(
+        canonical_form=form,
+        type=type_,
+        first_chapter=1,
+        revealed_at_chapter=1,
+        frequency=1,
+        chapters=[1],
+        aliases={form: [1]},
+    )
+
+
+async def _seed_roles(session: AsyncSession) -> None:
+    """Affecte le rôle `translator` : `rename_preview` résout la config en base."""
+    from factory.llm import config_store as cs
+
+    backend = await cs.create_backend(
+        session, name="b-test", provider="openai", base_url="https://test.invalid/v1", bump=False
+    )
+    await cs.save_role(
+        session, "translator", backend_id=backend.id, model="m/translator", bump=False
+    )
+    await session.commit()
+
+
+async def _seed_legacy(
+    session: AsyncSession,
+    *,
+    extras: list[tuple[str, EntityType]] | None = None,
+) -> Work:
+    """Œuvre + entités + replis « identité » v1 pour Gareth et Aldervale.
+
+    Les entités sont persistées **avant** les décisions : la re-dérivation
+    élaguerait des lignes `term_decisions` FK orphelines sinon (handover N5).
+    `extras` : entités persistées **sans** décision (le test ajoute les siennes).
+    """
+    work = _work()
+    entities = [
+        _resolved(_GARETH, type_=EntityType.CHARACTER),
+        _resolved(_ALDERVALE, type_=EntityType.PLACE),
+    ]
+    for form, type_ in extras or []:
+        entities.append(_resolved(form, type_=type_))
+    await persist.save_work(session, work)
+    await reduce_mod.persist_entities(session, work, entities)
+    for form in (_GARETH, _ALDERVALE):
+        session.add(
+            TermDecision(
+                entity_id=entity_id("w1", form),
+                target_form=form,
+                strategie="identité",
+                justification=_LEGACY_JUSTIFICATION,
+                version=1,
+                auteur="nomenclature",
+            )
+        )
+    await session.commit()
+    return work
+
+
+def _identity_row(form: str) -> TermDecision:
+    """Repli « identité » v1 tel que la pré-passe pré-N1 l'écrivait."""
+    return TermDecision(
+        entity_id=entity_id("w1", form),
+        target_form=form,
+        strategie="identité",
+        justification=_LEGACY_JUSTIFICATION,
+        version=1,
+        auteur="nomenclature",
+    )
+
+
+def _translation(key: str) -> Translation:
+    """Traduction finale d'un chapitre, empreinte figée pré-re-nommage."""
+    return Translation(
+        segment_id="w1.c0001.p00000",
+        attempt=1,
+        texte="Gareth traversa le vallon.",
+        context_hash="hash-au-bol",
+        idempotency_key=key,
+        model="m",
+        prompt_version="v5",
+        bible_version=2,
+        status="accepted",
+    )
+
+
+class _Stubs:
+    """Transport unique : route namer / relecteur / conseil sur leurs marqueurs."""
+
+    def __init__(
+        self,
+        *,
+        payloads: list[dict] | None = None,
+        namer_targets: dict[str, str] | None = None,
+        council_targets: dict[str, str] | None = None,
+        reviewer_verdicts: str = '{"verdicts": []}',
+    ) -> None:
+        self.payloads = payloads if payloads is not None else []
+        self.calls: dict[str, int] = {"namer": 0, "reviewer": 0, "council": 0}
+        self._namer_targets = namer_targets
+        self._council_targets = council_targets
+        self._reviewer_verdicts = reviewer_verdicts
+
+    def handler(self, model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        user = body["messages"][1]["content"]
+        if "nommeur" in system:
+            self.calls["namer"] += 1
+            payload = json.loads(user)
+            self.payloads.append(payload)
+            targets = self._namer_targets or {}
+            return json.dumps(
+                {
+                    "decisions": [
+                        {
+                            "entity_id": e["entity_id"],
+                            "strategie": "keep",
+                            "target_form": targets.get(e["canonical_form"], e["canonical_form"]),
+                            "confidence": 0.9,
+                            "justification": "Forme conservée telle quelle.",
+                        }
+                        for e in payload["entites_a_trancher"]
+                    ]
+                },
+                ensure_ascii=False,
+            )
+        if "Décisions à relire :\n" in user:
+            self.calls["reviewer"] += 1
+            return self._reviewer_verdicts
+        if "Points à trancher :\n" in user:
+            self.calls["council"] += 1
+            batch = json.loads(user.split("Points à trancher :\n", 1)[1])
+            targets = self._council_targets or {}
+            return json.dumps(
+                {
+                    "decisions": [
+                        {
+                            "entity_id": item["entity_id"],
+                            "target_form": targets.get(item["entity_id"], item["entity_id"]),
+                            "justification": "Choix du conseil.",
+                        }
+                        for item in batch
+                    ]
+                },
+                ensure_ascii=False,
+            )
+        raise AssertionError(f"appel LLM inattendu : {model}")
+
+
+def _dec(
+    d_id: str,
+    eid: str,
+    *,
+    auteur: str = "nomenclature",
+    strategie: str = "identité",
+    version: int = 1,
+    target_form: str = "X",
+) -> DecisionModel:
+    return DecisionModel(
+        id=d_id,
+        entity_id=eid,
+        target_form=target_form,
+        strategie=strategie,
+        justification=_LEGACY_JUSTIFICATION,
+        version=version,
+        auteur=auteur,
+    )
+
+
+async def _rows_by_entity(session: AsyncSession) -> dict[str, list[TermDecision]]:
+    out: dict[str, list[TermDecision]] = {}
+    for row in (await session.execute(select(TermDecision))).scalars().all():
+        out.setdefault(row.entity_id, []).append(row)
+    return out
+
+
+# ---------------------------------------------------------------- sélection
+
+
+def test_identity_selection_latest_decision_only() -> None:
+    """La sélection ne retient que les replis identité **courants** (N7.1).
+
+    `load_bible` expose la dernière version par entité : une correction
+    `human`, une décision `namer` ou un héritage plus récent exclut l'entité —
+    jamais re-tranchée (D-N8). Une décision mécanique (`pinyin`) n'est pas une
+    non-décision : jamais sélectionnée.
+    """
+    bible = Bible(
+        work_id="w1",
+        version=1,
+        entities=[
+            Entity(
+                id=f"e{i}",
+                work_id="w1",
+                type=EntityType.CHARACTER,
+                canonical_form=chr(0x7531 + i),
+            )
+            for i in range(1, 6)
+        ],
+        decisions=[
+            _dec("d1", "e1"),
+            _dec("d2", "e2", version=2, auteur="human", target_form="Jia"),
+            _dec("d3", "e3", strategie="pinyin (nom de famille d'abord)", target_form="Bing"),
+            _dec("d4", "e4", auteur="inherited"),
+            _dec("d5", "e5", version=2, auteur="namer", strategie="namer : keep"),
+        ],
+    )
+    selection = rename_mod.identity_selection(bible)
+    assert [d.entity_id for d, _ in selection] == ["e1"]
+    assert [e.canonical_form for _, e in selection] == ["甲"]
+
+
+# ------------------------------------------------------------------ aperçu
+
+
+async def test_rename_preview_counts_selection_and_upper_bound(session: AsyncSession) -> None:
+    """Aperçu sans écriture : périmètre affiché, impact en borne haute (N7.4)."""
+    await _seed_legacy(session)
+    await _seed_roles(session)
+    session.add(_translation("k-t1"))
+    await session.commit()
+
+    preview = await rename_mod.rename_preview(session, "w1", _settings())
+    assert preview is not None
+    assert preview.selected == 2
+    assert {item["canonical_form"] for item in preview.entities} == {_GARETH, _ALDERVALE}
+    assert preview.stale_chapters == [1], "borne haute : la v+1 fait bifurquer l'empreinte"
+    assert preview.chapter_count == 1
+    assert preview.segment_count == 1
+    rows = (await session.execute(select(TermDecision))).scalars().all()
+    assert len(rows) == 2, "aucune écriture : les replis identité sont intacts"
+
+
+async def test_rename_preview_empty_without_legacy_identity(session: AsyncSession) -> None:
+    """Bible saine (décision mécanique) : rien à re-trancher, impact nul."""
+    work = _work()
+    await persist.save_work(session, work)
+    await reduce_mod.persist_entities(session, work, [_resolved("甲", type_=EntityType.CHARACTER)])
+    session.add(
+        TermDecision(
+            entity_id=entity_id("w1", "甲"),
+            target_form="Jia",
+            strategie="pinyin (nom de famille d'abord)",
+            justification="romanisation",
+            version=1,
+            auteur="nomenclature",
+        )
+    )
+    await session.commit()
+    await _seed_roles(session)
+
+    preview = await rename_mod.rename_preview(session, "w1", _settings())
+    assert preview is not None
+    assert preview.selected == 0
+    assert preview.entities == []
+    assert preview.stale_chapters == []
+
+
+async def test_rename_preview_work_missing_returns_none(session: AsyncSession) -> None:
+    """Œuvre inconnue : `None`, sans lever (l'appelant tranche l'exit/404)."""
+    assert await rename_mod.rename_preview(session, "w-absente", _settings()) is None
+
+
+# ------------------------------------------------- run : namer + revue ciblée
+
+
+async def test_run_rename_writes_v2_and_targeted_review(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Namer v+1 append-only, revue ciblée : le lieu `keep` passe au conseil (N3)."""
+    work = await _seed_legacy(session)
+    stubs = _Stubs(council_targets={_EID_ALDERVALE: "Le Vallon d'Aulne"})
+    gateway = build_stub_gateway(
+        session, make_transport(stubs.handler), tmp_path, run_id="rename-w1"
+    )
+
+    result = await rename_mod.run_rename(
+        session, None, work, gateway, _settings(), gateway.models
+    )
+    await session.commit()
+
+    assert result.selected == 2
+    assert result.renamed == 2
+    assert result.corrections == 1, "keep non confirmé sur un lieu : le conseil tranche"
+    assert result.remaining_collisions == 0
+    assert result.remaining_composite_issues == 0
+    assert result.stale_chapters == [], "aucune traduction finale : rien à invalider"
+    assert stubs.calls == {"namer": 1, "reviewer": 1, "council": 1}
+
+    rows = await _rows_by_entity(session)
+    assert sorted((r.version, r.auteur, r.target_form) for r in rows[_EID_GARETH]) == [
+        (1, "nomenclature", "Gareth"),
+        (2, "namer", "Gareth"),
+    ]
+    # v1 conservée (provenance, invariant 9) ; v2 namer ; v3 correction du conseil.
+    assert sorted((r.version, r.auteur, r.target_form) for r in rows[_EID_ALDERVALE]) == [
+        (1, "nomenclature", "Aldervale"),
+        (2, "namer", "Aldervale"),
+        (3, "council", "Le Vallon d'Aulne"),
+    ]
+    # La décision courante est la correction du conseil.
+    bible = await persist.load_bible(session, "w1")
+    assert bible is not None
+    current = {d.entity_id: d for d in bible.decisions}
+    assert current[_EID_ALDERVALE].target_form == "Le Vallon d'Aulne"
+    assert current[_EID_GARETH].target_form == "Gareth"
+    assert result.bible_version == bible.version == 3
+
+
+async def test_run_rename_idempotent_second_run_never_calls(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Re-jeu : les entités re-tranchées sortent de la sélection, aucun appel LLM."""
+    work = await _seed_legacy(session)
+    stubs = _Stubs(council_targets={_EID_ALDERVALE: "Le Vallon d'Aulne"})
+    gateway = build_stub_gateway(
+        session, make_transport(stubs.handler), tmp_path, run_id="rename-w1"
+    )
+    first = await rename_mod.run_rename(
+        session, None, work, gateway, _settings(), gateway.models
+    )
+    await session.commit()
+    assert first.renamed == 2
+
+    before = (await session.execute(select(TermDecision))).scalars().all()
+    silent = build_stub_gateway(session, never_called(), tmp_path, run_id="rename-w1")
+    second = await rename_mod.run_rename(
+        session, None, work, gateway=silent, settings=_settings(), models=silent.models
+    )
+    assert second.selected == 0
+    assert second.renamed == 0
+    assert second.corrections == 0
+    after = (await session.execute(select(TermDecision))).scalars().all()
+    assert len(before) == len(after), "aucune ligne de plus (append-only, idempotent)"
+
+
+async def test_run_rename_never_retranches_newer_authors(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Human/inherited/namer plus récents : hors périmètre, jamais re-tranchés (D-N8)."""
+    work = await _seed_legacy(
+        session, extras=[("Lin", EntityType.CHARACTER), ("Mei", EntityType.CHARACTER)]
+    )
+    lin = entity_id("w1", "Lin")
+    mei = entity_id("w1", "Mei")
+    session.add(_identity_row("Lin"))
+    session.add(_identity_row("Mei"))
+    session.add(
+        TermDecision(
+            entity_id=lin,
+            target_form="Forêt",
+            strategie="édition humaine",
+            justification="Choix humain.",
+            version=2,
+            auteur="human",
+        )
+    )
+    session.add(
+        TermDecision(
+            entity_id=mei,
+            target_form="Mei",
+            strategie="namer : keep",
+            justification="Forme conservée telle quelle.",
+            version=2,
+            auteur="namer",
+            confidence=0.9,
+        )
+    )
+    await session.commit()
+
+    stubs = _Stubs(council_targets={_EID_ALDERVALE: "Le Vallon d'Aulne"})
+    gateway = build_stub_gateway(
+        session, make_transport(stubs.handler), tmp_path, run_id="rename-w1"
+    )
+    result = await rename_mod.run_rename(
+        session, None, work, gateway, _settings(), gateway.models
+    )
+    await session.commit()
+
+    assert result.selected == 2, "seuls Gareth et Aldervale sont des replis identité courants"
+    asked = {e["entity_id"] for p in stubs.payloads for e in p["entites_a_trancher"]}
+    assert asked == {_EID_GARETH, _EID_ALDERVALE}
+    rows = await _rows_by_entity(session)
+    assert [r.version for r in sorted(rows[lin], key=lambda r: r.version)] == [1, 2]
+    assert {r.auteur for r in rows[mei]} == {"nomenclature", "namer"}, (
+        "la décision namer existante n'est pas re-tranchée"
+    )
+    assert {r.auteur for r in rows[lin]} == {"nomenclature", "human"}
+
+
+async def test_run_rename_collision_leaves_identity_for_next_run(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Une forme déjà prise par une autre entité est écartée : le repli identité
+    reste la décision courante et l'entité est re-sélectionnée au re-jeu."""
+    work = await _seed_legacy(session, extras=[("Lin", EntityType.CHARACTER)])
+    session.add(
+        TermDecision(
+            entity_id=entity_id("w1", "Lin"),
+            target_form="Lin Daiyu",
+            strategie="pinyin (nom de famille d'abord)",
+            justification="romanisation",
+            version=1,
+            auteur="nomenclature",
+        )
+    )
+    await session.commit()
+
+    stubs = _Stubs(
+        namer_targets={_GARETH: "Lin Daiyu"},
+        council_targets={_EID_ALDERVALE: "Le Vallon d'Aulne"},
+    )
+    gateway = build_stub_gateway(
+        session, make_transport(stubs.handler), tmp_path, run_id="rename-w1"
+    )
+    result = await rename_mod.run_rename(
+        session, None, work, gateway, _settings(), gateway.models
+    )
+    await session.commit()
+
+    assert result.renamed == 1
+    assert result.not_renamed == 1
+    assert result.degradations, "le silence du namer est un bilan visible (A-8)"
+    rows = [
+        (r.entity_id, r.version, r.auteur, r.target_form)
+        for r in (await session.execute(select(TermDecision))).scalars().all()
+    ]
+    assert (_EID_GARETH, 1, "nomenclature", "Gareth") in rows, (
+        "la collision laisse le repli en place (jamais d'entité perdue)"
+    )
+    assert (_EID_GARETH, 2, "namer", "Lin Daiyu") not in rows
+    bible = await persist.load_bible(session, "w1")
+    assert bible is not None
+    assert [d.entity_id for d, _ in rename_mod.identity_selection(bible)] == [_EID_GARETH]
+
+
+async def test_run_rename_header_excludes_scope_identity_forms(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """D-N5 : la justification identité du périmètre n'est jamais annoncée au
+    namer (biais d'acquiescence) — seules les formes hors périmètre le sont."""
+    work = await _seed_legacy(session, extras=[("Lin", EntityType.CHARACTER)])
+    session.add(
+        TermDecision(
+            entity_id=entity_id("w1", "Lin"),
+            target_form="Lin Daiyu",
+            strategie="pinyin (nom de famille d'abord)",
+            justification="romanisation",
+            version=1,
+            auteur="nomenclature",
+        )
+    )
+    await session.commit()
+
+    stubs = _Stubs(council_targets={_EID_ALDERVALE: "Le Vallon d'Aulne"})
+    gateway = build_stub_gateway(
+        session, make_transport(stubs.handler), tmp_path, run_id="rename-w1"
+    )
+    await rename_mod.run_rename(session, None, work, gateway, _settings(), gateway.models)
+
+    assert len(stubs.payloads) == 1
+    header = stubs.payloads[0]["decisions_deja_arrettees"]
+    assert header == [
+        {"target_form": "Lin Daiyu", "strategie": "pinyin (nom de famille d'abord)"}
+    ], "hors périmètre annoncé, périmètre absent (les formes re-tranchées ne comptent pas)"
+
+
+async def test_run_rename_degrades_without_namer_prompt(
+    session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Version de prompts sans `namer.md` : dégradation visible, aucune écriture."""
+    monkeypatch.setattr(Settings, "prompts_version", property(lambda self: "v1"))
+    work = await _seed_legacy(session)
+    settings = _settings()
+    assert settings.prompts_version == "v1"
+
+    gateway = build_stub_gateway(session, never_called(), tmp_path, run_id="rename-w1")
+    result = await rename_mod.run_rename(
+        session, None, work, gateway, settings, gateway.models
+    )
+    assert result.selected == 2
+    assert result.renamed == 0
+    assert result.not_renamed == 0
+    assert len(result.degradations) == 1
+    assert "namer" in result.degradations[0]
+    rows = (await session.execute(select(TermDecision))).scalars().all()
+    assert all(r.version == 1 for r in rows), "rien n'est écrit sans le namer"
+
+
+async def test_run_rename_invalidates_stale_chapters(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Invariant 6 : les chapitres traduits passent `stale` après le re-nommage."""
+    work = await _seed_legacy(session)
+    session.add(_translation("k-t2"))
+    await session.commit()
+    stubs = _Stubs(council_targets={_EID_ALDERVALE: "Le Vallon d'Aulne"})
+    gateway = build_stub_gateway(
+        session, make_transport(stubs.handler), tmp_path, run_id="rename-w1"
+    )
+    result = await rename_mod.run_rename(
+        session, None, work, gateway, _settings(), gateway.models
+    )
+    await session.commit()
+
+    assert result.renamed == 2
+    assert result.stale_chapters == [1]
+    assert result.segment_count == 1
+    translation = (await session.execute(select(Translation))).scalars().one()
+    assert translation.status == "stale"
+    chapter_status = dict(
+        (await session.execute(select(ChapterRow.index, ChapterRow.status))).all()
+    )
+    assert chapter_status == {1: "stale"}
+
+
+async def test_run_rename_without_invalidate_leaves_translations(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """`invalidate=False` : le re-nommage écrit, les traductions restent publiées."""
+    work = await _seed_legacy(session)
+    session.add(_translation("k-t3"))
+    await session.commit()
+    stubs = _Stubs(council_targets={_EID_ALDERVALE: "Le Vallon d'Aulne"})
+    gateway = build_stub_gateway(
+        session, make_transport(stubs.handler), tmp_path, run_id="rename-w1"
+    )
+    result = await rename_mod.run_rename(
+        session, None, work, gateway, _settings(), gateway.models, invalidate=False
+    )
+    await session.commit()
+
+    assert result.renamed == 2
+    assert result.stale_chapters == []
+    translation = (await session.execute(select(Translation))).scalars().one()
+    assert translation.status == "accepted"
+
+
+async def test_run_rename_invalidates_even_when_review_fails(
+    session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Revue en échec après l'écriture des v+1 : l'invalidation a lieu quand même
+    (une entité re-tranchée n'est jamais re-sélectionnée) et l'erreur se propage."""
+    work = await _seed_legacy(session)
+    session.add(_translation("k-t4"))
+    await session.commit()
+    stubs = _Stubs()
+    gateway = build_stub_gateway(
+        session, make_transport(stubs.handler), tmp_path, run_id="rename-w1"
+    )
+
+    async def _boom(*args, **kwargs):
+        raise RuntimeError("revue en échec")
+
+    monkeypatch.setattr(rename_mod.review_mod, "review_decisions", _boom)
+    with pytest.raises(RuntimeError, match="revue en échec"):
+        await rename_mod.run_rename(
+            session, None, work, gateway, _settings(), gateway.models
+        )
+
+    translation = (await session.execute(select(Translation))).scalars().one()
+    assert translation.status == "stale"
+
+
+async def test_run_rename_empty_selection_recovers_missed_invalidation(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Reprise : un run précédent sans invalidation laisse une sélection vide ;
+    le re-jeu invalide sans aucun appel LLM."""
+    work = await _seed_legacy(session)
+    session.add(_translation("k-t5"))
+    await session.commit()
+    stubs = _Stubs(council_targets={_EID_ALDERVALE: "Le Vallon d'Aulne"})
+    gateway = build_stub_gateway(
+        session, make_transport(stubs.handler), tmp_path, run_id="rename-w1"
+    )
+    await rename_mod.run_rename(
+        session, None, work, gateway, _settings(), gateway.models, invalidate=False
+    )
+    await session.commit()
+    assert (await session.execute(select(Translation))).scalars().one().status == "accepted"
+
+    silent = build_stub_gateway(session, never_called(), tmp_path, run_id="rename-w1")
+    second = await rename_mod.run_rename(
+        session, None, work, silent, _settings(), silent.models
+    )
+    await session.commit()
+    assert second.selected == 0
+    assert second.stale_chapters == [1]
+    assert (await session.execute(select(Translation))).scalars().one().status == "stale"
+
+
+# ------------------------------------------------------------- orchestration
+
+
+def test_rename_stage_booleans_and_locking() -> None:
+    """Le job `rename` est une étape LLM pleine, verrouillée comme la pré-passe."""
+    from factory.orchestration.guards import LLM_STAGES
+    from factory.orchestration.manager import STAGE_CONFLICTS, STAGES
+
+    assert "rename" in STAGES
+    assert "rename" in LLM_STAGES
+    for other in (
+        "ingest",
+        "prepass",
+        "rename",
+        "translate",
+        "export",
+        "bench",
+        "pipeline",
+    ):
+        assert other in STAGE_CONFLICTS["rename"]
+    assert "audit" not in STAGE_CONFLICTS["rename"], "audit reste lecture seule"
+    for other in ("ingest", "prepass", "translate", "export", "bench", "pipeline"):
+        assert "rename" in STAGE_CONFLICTS[other]
+    assert "rename" not in STAGE_CONFLICTS["audit"]
+    # Régression : le jeu de conflits d'`audit` est inchangé par l'ajout de
+    # `rename` — `pipeline` y reste (l'audit d'une chaîne en cours).
+    assert STAGE_CONFLICTS["audit"] == frozenset({"ingest", "audit", "pipeline"})

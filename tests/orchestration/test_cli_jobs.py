@@ -77,3 +77,14 @@ def test_cli_refuses_a_run_already_in_progress(tmp_path: Path, monkeypatch) -> N
     assert "déjà en cours" in result.output
     assert "job 1" in result.output, "le job bloquant est nommé (arrêtable en webui)"
     assert len(_jobs(tmp_path)) == 1, "aucun job supplémentaire n'est créé"
+
+
+def test_cli_rename_entities_refuses_unknown_work(tmp_path: Path, monkeypatch) -> None:
+    """`rename-entities` : l'aperçu précède tout job — œuvre inconnue refuse sans
+    créer de ligne (N7 : aucune écriture sans périmètre confirmé)."""
+    _create_schema(tmp_path)
+    monkeypatch.setattr("factory.cli.get_settings", lambda: _cli_settings(tmp_path))
+    result = CliRunner().invoke(app, ["rename-entities", "w-inconnu", "--yes"])
+    assert result.exit_code == 1
+    assert "œuvre introuvable : w-inconnu" in result.output
+    assert _jobs(tmp_path) == [], "aucun job créé : l'aperçu refuse avant le job"

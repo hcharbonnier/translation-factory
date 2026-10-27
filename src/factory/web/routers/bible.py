@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.bible import edit as edit_mod
+from factory.bible import rename as rename_mod
 from factory.bible import synonyms as synonyms_mod
 from factory.bible.edit import EntityNotFound, InvalidEdit, RowNotFound, VersionConflict, alias_index_of
 from factory.context.alias_index import AliasIndex
@@ -49,6 +50,8 @@ from factory.web.schemas import (
     RelationCreateRequest,
     RelationEditRequest,
     RelationOut,
+    RenameEntityOut,
+    RenamePreviewOut,
     Role,
     StyleEditRequest,
     SynonymCandidateOut,
@@ -288,6 +291,38 @@ async def preview_impact(
         stale_chapters=impact.stale_chapters,
         chapter_count=impact.chapter_count,
         segment_count=impact.segment_count,
+    )
+
+
+@router.get(
+    "/works/{work_id}/bible/rename-preview", response_model=RenamePreviewOut
+)
+async def get_rename_preview(
+    work_id: str,
+    request: Request,
+    auth: Viewer,
+    session: DbSession,
+) -> RenamePreviewOut:
+    """Aperçu du re-nommage des décisions « identité » de repli (N7).
+
+    Sélection + impact en **borne haute** (les nouvelles formes cibles ne sont
+    pas encore connues), **sans écriture** : la confirmation du bouton webui
+    démarre le job `rename` (même file que les autres étapes, pause/arrêt).
+    Une entité déjà re-tranchée (`namer`, `council`, `human`, `inherited`)
+    n'est jamais re-sélectionnée (idempotent, D-N8).
+    """
+    del auth
+    preview = await rename_mod.rename_preview(
+        session, work_id, _settings_of(request)
+    )
+    if preview is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="œuvre introuvable")
+    return RenamePreviewOut(
+        selected=preview.selected,
+        entities=[RenameEntityOut(**item) for item in preview.entities],
+        chapter_count=preview.chapter_count,
+        segment_count=preview.segment_count,
+        stale_chapters=preview.stale_chapters,
     )
 
 

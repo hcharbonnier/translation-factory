@@ -370,3 +370,49 @@ async def test_unknown_entity(harness: BibleHarness) -> None:
                 json={"expected_version": 0, "target_form": "X"},
             )
         ).status_code == 404
+
+
+async def test_bible_rename_preview_endpoint(harness: BibleHarness) -> None:
+    """GET rename-preview (N7) : périmètre + impact borne haute, sans écriture.
+
+    Le repli « identité » est le seul sélectionnable ; les chapitres traduits
+    passent en borne haute (la v+1 à venir fait bifurquer `bible_version`).
+    """
+    async with harness.session_factory() as session:
+        session.add(
+            EntityRow(
+                id="e2", work_id="w1", type="place", canonical_form="洛阳城", first_chapter=1
+            )
+        )
+        session.add(AliasRow(entity_id="e2", alias_form="洛阳城", frequency=3))
+        session.add(
+            TermDecisionRow(
+                entity_id="e2",
+                target_form="洛阳城",
+                strategie="identité",
+                justification=(
+                    "Romanisation non nécessaire : la forme source est conservée telle quelle."
+                ),
+                version=1,
+                auteur="nomenclature",
+            )
+        )
+        await session.commit()
+
+    client = harness.client()
+    async with client:
+        await login(client, "admin", "admin")
+        response = await client.get("/api/works/w1/bible/rename-preview")
+        assert response.status_code == 200
+        body = response.json()
+        assert body["selected"] == 1
+        assert [e["entity_id"] for e in body["entities"]] == ["e2"]
+        assert body["entities"][0]["canonical_form"] == "洛阳城"
+        assert body["entities"][0]["target_form"] == "洛阳城"
+        assert body["entities"][0]["version"] == 1
+        assert body["stale_chapters"] == [1, 2]
+        assert body["chapter_count"] == 2
+        assert body["segment_count"] == 2
+        assert (
+            await client.get("/api/works/w-absente/bible/rename-preview")
+        ).status_code == 404

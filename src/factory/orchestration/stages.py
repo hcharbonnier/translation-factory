@@ -276,6 +276,36 @@ async def run_prepass_stage(ctx: StageContext) -> dict[str, Any]:
     }
 
 
+async def run_rename_stage(ctx: StageContext) -> dict[str, Any]:
+    """Re-nommage des décisions « identité » historiques (plan nommage N7).
+
+    params : `invalidate` (défaut `true`) — marquer `stale` les chapitres
+    dépendants après le re-tranchage. Sélection idempotente : une entité déjà
+    re-tranchée (`namer`, `council`, `human`, `inherited`) est sautée ; le
+    prompt `namer` absent de la version courante dégrade sans écrire
+    (visible dans `degradations`)."""
+    from factory.bible import rename as rename_mod
+
+    async with ctx.session_factory() as session:
+        work = await persist.load_work(session, ctx.work_id)
+        if work is None:
+            raise ValueError(f"œuvre introuvable : {ctx.work_id}")
+        gateway = await ctx.gateway_factory(f"rename-{ctx.work_id}")
+        result = await rename_mod.run_rename(
+            session,
+            ctx.session_factory,
+            work,
+            gateway,
+            ctx.settings,
+            gateway.models,
+            invalidate=bool(ctx.params.get("invalidate", True)),
+            checkpoint=ctx.checkpoint,
+            progress=ctx.progress,
+        )
+        await session.commit()
+    return result.to_dict()
+
+
 async def run_translate_stage(ctx: StageContext) -> dict[str, Any]:
     """Traduction (params : `only_chapters`, `segment_ids`, `force`).
 
@@ -880,6 +910,7 @@ async def run_pipeline_stage(ctx: StageContext) -> dict[str, Any]:
 REGISTRY: dict[str, StageRunner] = {
     "ingest": run_ingest_stage,
     "prepass": run_prepass_stage,
+    "rename": run_rename_stage,
     "translate": run_translate_stage,
     "audit": run_audit_stage,
     "export": run_export_stage,

@@ -48,13 +48,16 @@ STAGES = tuple(REGISTRY.keys())
 # `prepass`, `translate`, `export` ou `bench`. Une étape inconnue est traitée
 # comme incompatible avec tout.
 STAGE_CONFLICTS: dict[str, frozenset[str]] = {
-    "ingest": frozenset({"ingest", "prepass", "translate", "audit", "export", "bench", "pipeline"}),
-    "prepass": frozenset({"ingest", "prepass", "translate", "export", "bench", "pipeline"}),
-    "translate": frozenset({"ingest", "prepass", "translate", "export", "bench", "pipeline"}),
+    "ingest": frozenset({"ingest", "prepass", "rename", "translate", "audit", "export", "bench", "pipeline"}),
+    "prepass": frozenset({"ingest", "prepass", "rename", "translate", "export", "bench", "pipeline"}),
+    "rename": frozenset({"ingest", "prepass", "rename", "translate", "export", "bench", "pipeline"}),
+    "translate": frozenset({"ingest", "prepass", "rename", "translate", "export", "bench", "pipeline"}),
     "audit": frozenset({"ingest", "audit", "pipeline"}),
-    "export": frozenset({"ingest", "prepass", "translate", "export", "bench", "pipeline"}),
-    "bench": frozenset({"ingest", "prepass", "translate", "export", "bench", "pipeline"}),
-    "pipeline": frozenset({"ingest", "prepass", "translate", "audit", "export", "bench", "pipeline"}),
+    "export": frozenset({"ingest", "prepass", "rename", "translate", "export", "bench", "pipeline"}),
+    "bench": frozenset({"ingest", "prepass", "rename", "translate", "export", "bench", "pipeline"}),
+    "pipeline": frozenset(
+        {"ingest", "prepass", "rename", "translate", "audit", "export", "bench", "pipeline"}
+    ),
 }
 
 # Arrêt **demandé** d'un job exécuté par un autre processus : le drapeau est
