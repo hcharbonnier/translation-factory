@@ -290,23 +290,27 @@ async def run_prepass(
     # La relecture ne reçoit que des décisions réellement tranchées : une entité
     # sans règle mécanique reste non décidée, jamais un « keep » implicite (D-N1).
     decisions = nomenclature.decided_decisions(proposals)
-    # Une décision déjà **héritée** d'une œuvre de série n'est jamais re-lue :
-    # la relecture (review → council) ne révise que le local — le lexique du
-    # tome précédent décide (invariant 2), la divergence est un acte humain.
-    inherited_eids = set(
+    # Une décision déjà **héritée** d'une œuvre de série ou **humaine** n'est
+    # jamais re-lue : la relecture (review → council) ne révise que le local —
+    # le lexique du tome précédent décide (invariant 2), l'édition humaine
+    # gagne toujours (D-N6/D-N8) ; la divergence locale reste un acte humain.
+    final_eids = set(
         (
             await session.execute(
                 select(TermDecision.entity_id)
                 .join(Entity, TermDecision.entity_id == Entity.id)
-                .where(Entity.work_id == work.id, TermDecision.auteur == "inherited")
+                .where(
+                    Entity.work_id == work.id,
+                    TermDecision.auteur.in_(("human", "inherited")),
+                )
             )
         ).scalars()
     )
-    if inherited_eids:
+    if final_eids:
         decisions = [
             d
             for d in decisions
-            if reduce_mod.entity_id(work.id, d.entity.canonical_form) not in inherited_eids
+            if reduce_mod.entity_id(work.id, d.entity.canonical_form) not in final_eids
         ]
     await _report("nomenclature", 1, 1)
     await session.commit()
@@ -331,8 +335,9 @@ async def run_prepass(
     # reçoivent une décision explicite — jamais un repli « identité » persisté
     # comme décision (D-N1). Le nommage vient **après** le guide de style
     # (l'en-tête du lot l'embarque pour la cohérence) et **avant** la revue :
-    # les décisions du namer sont relues comme les mécaniques (N3 élargira la
-    # revue à couverture complète).
+    # la revue, à couverture complète depuis N3, relit les décisions du namer
+    # comme les mécaniques et route par risque (keep non confirmé, confiance
+    # basse, collision).
     await _tick()
     namer_prompt = naming_mod.namer_system_prompt(
         settings.prompts_dir, prompt_version, work.source_language, work.target_language
@@ -370,9 +375,11 @@ async def run_prepass(
     # La revue reçoit mécanique + namer : mêmes conventions de relecture.
     decisions = decisions + naming_decisions
 
-    # 6. Revue croisée (2e famille) + conseil : collisions et désaccords.
-    # Segments « relecture » (par lot de décisions) / « arbitrage » / « persistance »
-    # émis par `review_decisions` (chaque unité commitée au fil de l'eau).
+    # 6. Revue croisée (2e famille) à couverture complète + conseil : routage
+    # par risque (N3/D-N6) — désaccords, conservations non confirmées, confiance
+    # basse, collisions. Segments « relecture » (par lot de décisions) /
+    # « arbitrage » / « persistance » émis par `review_decisions` (chaque unité
+    # commitée au fil de l'eau).
     await _tick()
     outcome = await review_mod.review_decisions(
         gateway,
@@ -383,6 +390,8 @@ async def run_prepass(
         reviewer_model=reviewer_model,
         reviewer_role=reviewer_role,
         council_model=council_model,
+        max_decisions=settings.review_max_decisions,
+        confidence_threshold=settings.naming_confidence_threshold,
         progress=progress,
         session_factory=session_factory,
         concurrency=concurrency,

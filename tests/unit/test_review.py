@@ -1,19 +1,21 @@
-"""Tests de la revue croisée : détection de collisions (fonction pure)."""
+"""Tests de la revue croisée : détection de collisions (fonction pure),
+couverture complète, routage par risque et arbitrage (plan nommage N3)."""
 
 from __future__ import annotations
 
 import json
 
 from factory.models.bible import EntityType
+from factory.models.prepass import ReviewVerdict
 from factory.prepass.nomenclature import NomenclatureDecision
-from factory.prepass.reduce import ResolvedEntity
+from factory.prepass.reduce import ResolvedEntity, entity_id
 from factory.prepass.review import detect_collisions
 
 
 def _council_stub(
     body: dict, target_of: dict[str, str], justification: str = "choix du conseil"
 ) -> str:
-    """Réponse du conseil pour un lot de désaccords (une décision par désaccord).
+    """Réponse du conseil pour un lot de points (une décision par point).
 
     Le lot est lu dans la requête : le stub répond pour chaque `entity_id`
     transmis, comme le ferait le modèle.
@@ -33,16 +35,32 @@ def _council_stub(
     )
 
 
-def _dec(zh: str, fr: str) -> NomenclatureDecision:
+def _dec(
+    zh: str,
+    fr: str,
+    *,
+    type_: EntityType = EntityType.CHARACTER,
+    strategie: str = "s",
+    confidence: float | None = None,
+    frequency: int = 1,
+    mechanical_form: str | None = None,
+) -> NomenclatureDecision:
     ent = ResolvedEntity(
         canonical_form=zh,
-        type=EntityType.CHARACTER,
+        type=type_,
         first_chapter=1,
         revealed_at_chapter=1,
-        frequency=1,
+        frequency=frequency,
         chapters=[1],
     )
-    return NomenclatureDecision(entity=ent, target_form=fr, strategie="s", justification="j")
+    return NomenclatureDecision(
+        entity=ent,
+        target_form=fr,
+        strategie=strategie,
+        justification="j",
+        confidence=confidence,
+        mechanical_form=mechanical_form,
+    )
 
 
 async def _seed(session, work, entity_ids: list[str]) -> None:
@@ -273,7 +291,7 @@ async def test_review_judge_chunked_and_progress_segments(
 
     judge_events = [e for e in events if e["message"] == "relecture des décisions" or "lot " in e["message"]]
     assert [(e["current"], e["total"]) for e in judge_events] == [(0, 3), (1, 3), (2, 3), (3, 3)]
-    assert any(e["message"] == "arbitrage des désaccords" for e in events)
+    assert any(e["message"] == "arbitrage du conseil" for e in events)
     assert events[-1] == {
         "phase": "revue",
         "current": 1,
@@ -285,8 +303,10 @@ async def test_review_judge_chunked_and_progress_segments(
 async def test_review_parallel_chunks_and_council_keep_order(
     session, session_factory, tmp_path, monkeypatch
 ) -> None:
-    """Lots du juge et désaccords en parallèle : verdicts et corrections dans l'ordre.
+    """Lots du juge et points du conseil en parallèle : ordre déterministe.
 
+    Le tri de la revue est `(-fréquence, forme canonique)` (couverture N3) :
+    à fréquences égales l'ordre est l'ordre des formes canoniques (丙 < 乙 < 甲).
     Le stub répond par la forme canonique lue dans chaque payload (insensible à
     l'ordre d'arrivée) : l'agrégation reste celle du mode séquentiel.
     """
@@ -294,7 +314,6 @@ async def test_review_parallel_chunks_and_council_keep_order(
 
     from factory.models.ir import Work
     from factory.prepass import review as review_mod
-    from factory.prepass.reduce import entity_id
     from tests.helpers import build_stub_gateway, make_transport
 
     monkeypatch.setattr(review_mod, "JUDGE_CHUNK", 1)
@@ -303,7 +322,7 @@ async def test_review_parallel_chunks_and_council_keep_order(
         system = body["messages"][0]["content"]
         user = body["messages"][1]["content"]
         if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
-            payload = json.loads(user.split("Désaccords à trancher :\n")[1])
+            payload = json.loads(user.split("Points à trancher :\n")[1])
             return json.dumps(
                 {
                     "decisions": [
@@ -332,7 +351,7 @@ async def test_review_parallel_chunks_and_council_keep_order(
         )
 
     work = Work(id="w1", title="T")
-    ids = [entity_id("w1", "甲"), entity_id("w1", "乙"), entity_id("w1", "丙")]
+    ids = [entity_id("w1", "丙"), entity_id("w1", "乙"), entity_id("w1", "甲")]
     await _seed(session, work, ids)
     await session.commit()
     decisions = [_dec("甲", "Jia"), _dec("乙", "Yi"), _dec("丙", "Bing")]
@@ -347,8 +366,8 @@ async def test_review_parallel_chunks_and_council_keep_order(
         council_model="c",
         session_factory=session_factory,
     )
-    assert [v.entity_id for v in outcome.verdicts] == ids, "verdicts dans l'ordre des lots"
-    assert [c.entity_id for c in outcome.corrections] == ids, "corrections dans l'ordre des désaccords"
+    assert [v.entity_id for v in outcome.verdicts] == ids, "verdicts dans l'ordre trié"
+    assert [c.entity_id for c in outcome.corrections] == ids, "corrections dans l'ordre des points"
     assert all(c.auteur == "council" and c.target_form.startswith("C-") for c in outcome.corrections)
 
 
@@ -390,3 +409,413 @@ async def test_review_uses_reviewer_role(session, tmp_path) -> None:
     assert calls, "appel LLM journalisé"
     assert {c.role for c in calls} == {"reviewer"}, "relecture hors du rôle `judge`"
     assert calls[0].model == models.get("reviewer").model
+
+
+# --- N3 : couverture complète, payload enrichi, routage par risque ------------
+
+
+def test_needs_council_truth_table() -> None:
+    """Table de vérité du routage (D-N6) : chaque motif saisit le conseil seul.
+
+    Le seuil de confiance est lu depuis `Settings` quand il n'est pas passé
+    (défaut 0.6, fixé avant mesure le 27/10/2026).
+    """
+    from factory.config import Settings
+    from factory.prepass.review import needs_council
+
+    assert Settings().naming_confidence_threshold == 0.6
+    agree = ReviewVerdict(entity_id="w1.e1", agree=True)
+    # Accord simple : jamais le conseil.
+    assert not needs_council(agree, _dec("甲", "Jia"))
+    # (i) Désaccord avec proposition (comportement historique).
+    assert needs_council(
+        ReviewVerdict(entity_id="w1.e1", agree=False, proposed_target_form="Jia bis"),
+        _dec("甲", "Jia"),
+    )
+    # (ii) `keep` sur un type commun non confirmé — même en cas d'accord.
+    keep_faction = _dec("青云宗", "Qingyun", type_=EntityType.FACTION, strategie="namer : keep")
+    assert needs_council(agree, keep_faction)
+    confirmed = ReviewVerdict(entity_id="w1.e1", agree=True, confirm_keep=True)
+    assert not needs_council(confirmed, keep_faction)
+    # Un personnage n'est pas un type commun : le keep y est conventionnel.
+    assert not needs_council(agree, _dec("甲", "Jia", strategie="namer : keep"))
+    # Une stratégie mécanique n'est jamais un keep.
+    assert not needs_council(agree, _dec("甲", "Jia", strategie="pinyin (nom de famille d'abord)"))
+    # (iii) Confiance sous le seuil ; une décision mécanique (None) ne route jamais.
+    assert needs_council(agree, _dec("甲", "Jia", confidence=0.4))
+    assert not needs_council(agree, _dec("甲", "Jia", confidence=0.9))
+    assert not needs_council(agree, _dec("甲", "Jia", confidence=None))
+    assert needs_council(agree, _dec("甲", "Jia", confidence=0.59))
+    assert not needs_council(agree, _dec("甲", "Jia", confidence=0.6))
+    # Seuil explicite : la décision à 0.4 n'est plus routée.
+    assert not needs_council(agree, _dec("甲", "Jia", confidence=0.4), threshold=0.2)
+    # (iv) Collision résiduelle, même d'accord.
+    assert needs_council(agree, _dec("甲", "Jia"), in_collision=True)
+
+
+def test_review_payload_carries_full_decision() -> None:
+    """Payload relecteur enrichi (N3) : stratégie, confiance, forme mécanique.
+
+    L'empreinte du lot en dépend (invariant 6) : deux décisions ne différant
+    que par la confiance sont relues séparément.
+    """
+    from factory.prepass import review as review_mod
+
+    mechanical = _dec(
+        "林黛玉",
+        "Lin Daiyu",
+        strategie="pinyin (nom de famille d'abord)",
+        mechanical_form="Lin Daiyu",
+    )
+    editorial = _dec(
+        "Aldervale",
+        "Val-d'Aulne",
+        type_=EntityType.PLACE,
+        strategie="namer : translate",
+        confidence=0.75,
+    )
+    payload = review_mod._decisions_payload("w1", [mechanical, editorial])
+    assert payload[0]["strategie"] == "pinyin (nom de famille d'abord)"
+    assert payload[0]["confidence"] is None
+    assert payload[0]["mechanical_form"] == "Lin Daiyu", "décision mécanique : la forme produite"
+    assert payload[1]["confidence"] == 0.75
+    assert payload[1]["mechanical_form"] is None, "décision éditoriale : pas de forme mécanique"
+    assert payload[1]["justification"], "la justification du namer reste fournie (vrai raisonnement)"
+    low = review_mod._decisions_digest("w1", [_dec("甲", "Jia", confidence=0.4)])
+    high = review_mod._decisions_digest("w1", [_dec("甲", "Jia", confidence=0.9)])
+    assert low != high, "la confiance entre dans l'empreinte (invariant 6)"
+
+
+async def test_review_covers_all_decisions(session, tmp_path) -> None:
+    """Couverture complète (N3) : plus de plafond de 200 — tout est relu.
+
+    205 décisions relues par lots de `JUDGE_CHUNK` (6 appels), verdicts dans
+    l'ordre de fréquence décroissante, aucun appel au conseil (tout est d'accord).
+    """
+    from factory.models.ir import Work
+    from factory.prepass import review as review_mod
+    from tests.helpers import build_stub_gateway, make_transport
+
+    calls = {"reviewer": 0, "council": 0}
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+            calls["council"] += 1
+            return '{"decisions": []}'
+        calls["reviewer"] += 1
+        payload = json.loads(body["messages"][1]["content"].split("Décisions à relire :\n")[1])
+        return json.dumps(
+            {"verdicts": [{"entity_id": item["entity_id"], "agree": True} for item in payload]}
+        )
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    work = Work(id="w1", title="T")
+    decisions = [_dec(f"甲{i:03d}", f"Jia{i:03d}", frequency=250 - i) for i in range(205)]
+    outcome = await review_mod.review_decisions(
+        gateway,
+        session,
+        work,
+        decisions,
+        prompt_version="v1",
+        reviewer_model="m",
+        council_model="m",
+    )
+    assert calls["reviewer"] == 6, "205 décisions / lots de 40 : 6 appels, aucun plafond"
+    assert calls["council"] == 0
+    assert len(outcome.verdicts) == 205, "toutes les décisions sont relues"
+    assert [v.entity_id for v in outcome.verdicts] == [
+        entity_id("w1", f"甲{i:03d}") for i in range(205)
+    ], "ordre de fréquence décroissante"
+    assert outcome.corrections == []
+    assert outcome.remaining_collisions == []
+
+
+async def test_review_max_decisions_caps_by_frequency(session, tmp_path) -> None:
+    """Borne de coût (`review_max_decisions`) : les plus fréquentes d'abord, visible."""
+    from factory.models.ir import Work
+    from factory.prepass import review as review_mod
+    from tests.helpers import build_stub_gateway, make_transport
+
+    reviewed: list[list[str]] = []
+
+    def handler(model: str, body: dict) -> str:
+        payload = json.loads(body["messages"][1]["content"].split("Décisions à relire :\n")[1])
+        reviewed.append([item["canonical_form"] for item in payload])
+        return json.dumps(
+            {"verdicts": [{"entity_id": item["entity_id"], "agree": True} for item in payload]}
+        )
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    work = Work(id="w1", title="T")
+    decisions = [
+        _dec("甲", "Jia", frequency=1),
+        _dec("乙", "Yi", frequency=9),
+        _dec("丙", "Bing", frequency=5),
+    ]
+    events: list[dict] = []
+
+    async def collect(event: dict) -> None:
+        events.append(dict(event))
+
+    outcome = await review_mod.review_decisions(
+        gateway,
+        session,
+        work,
+        decisions,
+        prompt_version="v1",
+        reviewer_model="m",
+        council_model="m",
+        max_decisions=2,
+        progress=collect,
+    )
+    assert reviewed == [["乙", "丙"]], "seules les deux décisions les plus fréquentes"
+    assert outcome.verdicts[0].entity_id == entity_id("w1", "乙")
+    assert outcome.corrections == []
+    assert events[0]["message"].startswith("relecture plafonnée à 2 décision(s)")
+
+
+async def test_review_keep_on_common_type_routes_even_when_agreed(session, tmp_path) -> None:
+    """(ii) `keep` non confirmé sur une faction : le conseil tranche malgré l'accord."""
+    from factory.models.ir import Work
+    from factory.prepass import review as review_mod
+    from tests.helpers import build_stub_gateway, make_transport
+
+    council_payloads: list[list[dict]] = []
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+            council_payloads.append(json.loads(body["messages"][1]["content"].split(":\n", 1)[1]))
+            return _council_stub(body, {entity_id("w1", "Red Company"): "Compagnie Rouge"})
+        payload = json.loads(body["messages"][1]["content"].split("Décisions à relire :\n")[1])
+        return json.dumps(
+            {"verdicts": [{"entity_id": item["entity_id"], "agree": True} for item in payload]}
+        )
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    work = Work(id="w1", title="T")
+    eid = entity_id("w1", "Red Company")
+    await _seed(session, work, [eid])
+    decision = _dec(
+        "Red Company", "Red Company", type_=EntityType.FACTION,
+        strategie="namer : keep", confidence=0.9,
+    )
+    outcome = await review_mod.review_decisions(
+        gateway,
+        session,
+        work,
+        [decision],
+        prompt_version="v1",
+        reviewer_model="m",
+        council_model="m",
+    )
+    assert len(outcome.corrections) == 1
+    assert outcome.corrections[0].entity_id == eid
+    assert outcome.corrections[0].target_form == "Compagnie Rouge"
+    assert outcome.corrections[0].auteur == "council"
+    assert council_payloads[0][0]["motifs"] == ["conservation non confirmée (keep)"]
+
+
+async def test_review_confirmed_keep_skips_council(session, tmp_path) -> None:
+    """`confirm_keep` explicite : le conseil n'est pas saisi (accord informé)."""
+    from factory.models.ir import Work
+    from factory.prepass import review as review_mod
+    from tests.helpers import build_stub_gateway, make_transport
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        assert "conseil" not in system.lower(), "le conseil ne doit pas être saisi"
+        payload = json.loads(body["messages"][1]["content"].split("Décisions à relire :\n")[1])
+        return json.dumps(
+            {
+                "verdicts": [
+                    {"entity_id": item["entity_id"], "agree": True, "confirm_keep": True}
+                    for item in payload
+                ]
+            }
+        )
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    work = Work(id="w1", title="T")
+    decision = _dec(
+        "Red Company", "Red Company", type_=EntityType.FACTION,
+        strategie="namer : keep", confidence=0.9,
+    )
+    outcome = await review_mod.review_decisions(
+        gateway,
+        session,
+        work,
+        [decision],
+        prompt_version="v1",
+        reviewer_model="m",
+        council_model="m",
+    )
+    assert outcome.corrections == []
+    assert outcome.remaining_collisions == []
+
+
+async def test_review_low_confidence_routes_to_council(session, tmp_path) -> None:
+    """(iii) Confiance 0.4 sous le seuil : routage même d'accord (hors keep)."""
+    from factory.models.ir import Work
+    from factory.prepass import review as review_mod
+    from tests.helpers import build_stub_gateway, make_transport
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+            return _council_stub(body, {entity_id("w1", "Gareth"): "Gareth d'Aldervale"})
+        payload = json.loads(body["messages"][1]["content"].split("Décisions à relire :\n")[1])
+        return json.dumps(
+            {"verdicts": [{"entity_id": item["entity_id"], "agree": True} for item in payload]}
+        )
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    work = Work(id="w1", title="T")
+    eid = entity_id("w1", "Gareth")
+    await _seed(session, work, [eid])
+    decision = _dec("Gareth", "Gareth", confidence=0.4)
+    outcome = await review_mod.review_decisions(
+        gateway,
+        session,
+        work,
+        [decision],
+        prompt_version="v1",
+        reviewer_model="m",
+        council_model="m",
+    )
+    assert len(outcome.corrections) == 1
+    assert outcome.corrections[0].target_form == "Gareth d'Aldervale"
+    assert outcome.corrections[0].auteur == "council"
+
+
+async def test_review_collision_resolved_by_council(session, tmp_path) -> None:
+    """(iv) Collision : le conseil la reçoit comme point à trancher et la résout."""
+    from factory.models.ir import Work
+    from factory.prepass import review as review_mod
+    from tests.helpers import build_stub_gateway, make_transport
+
+    council_payloads: list[list[dict]] = []
+    eid_jia, eid_yi = entity_id("w1", "甲"), entity_id("w1", "乙")
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+            council_payloads.append(json.loads(body["messages"][1]["content"].split(":\n", 1)[1]))
+            return _council_stub(
+                body, {eid_jia: "Jia l'Ancien", eid_yi: "Jia le Jeune"}
+            )
+        payload = json.loads(body["messages"][1]["content"].split("Décisions à relire :\n")[1])
+        return json.dumps(
+            {"verdicts": [{"entity_id": item["entity_id"], "agree": True} for item in payload]}
+        )
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    work = Work(id="w1", title="T")
+    await _seed(session, work, [eid_jia, eid_yi])
+    decisions = [_dec("甲", "Jia", frequency=2), _dec("乙", "Jia", frequency=1)]
+    outcome = await review_mod.review_decisions(
+        gateway,
+        session,
+        work,
+        decisions,
+        prompt_version="v1",
+        reviewer_model="m",
+        council_model="m",
+    )
+    assert len(outcome.corrections) == 2, "chaque entité en collision est re-tranchée"
+    assert outcome.remaining_collisions == [], "collision résolue (B5 résiduel)"
+    forms = {c.entity_id: c.target_form for c in outcome.corrections}
+    assert forms == {eid_jia: "Jia l'Ancien", eid_yi: "Jia le Jeune"}
+    items = {item["entity_id"]: item for item in council_payloads[0]}
+    assert items[eid_jia]["collision_with"] == ["乙"], "contexte de collision transmis"
+    assert "collision de forme cible" in items[eid_jia]["motifs"]
+
+
+async def test_review_collision_left_identical_is_justified(session, tmp_path) -> None:
+    """Le conseil peut laisser une identité délibérée : elle reste, justifiée.
+
+    Le conseil re-tranche les deux entités vers la **même** forme : la collision
+    subsiste mais porte la justification du conseil — c'est une identité
+    délibérée, plus une collision anonyme.
+    """
+    from factory.models.ir import Work
+    from factory.prepass import review as review_mod
+    from tests.helpers import build_stub_gateway, make_transport
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+            payload = json.loads(body["messages"][1]["content"].split(":\n", 1)[1])
+            return json.dumps(
+                {
+                    "decisions": [
+                        {
+                            "entity_id": item["entity_id"],
+                            "target_form": "Jia",
+                            "justification": "Identité délibérée.",
+                        }
+                        for item in payload
+                    ]
+                }
+            )
+        payload = json.loads(body["messages"][1]["content"].split("Décisions à relire :\n")[1])
+        return json.dumps(
+            {"verdicts": [{"entity_id": item["entity_id"], "agree": True} for item in payload]}
+        )
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    work = Work(id="w1", title="T")
+    eid_jia, eid_yi = entity_id("w1", "甲"), entity_id("w1", "乙")
+    await _seed(session, work, [eid_jia, eid_yi])
+    decisions = [_dec("甲", "Jia", frequency=2), _dec("乙", "Jia", frequency=1)]
+    outcome = await review_mod.review_decisions(
+        gateway,
+        session,
+        work,
+        decisions,
+        prompt_version="v1",
+        reviewer_model="m",
+        council_model="m",
+    )
+    assert len(outcome.corrections) == 2
+    assert all(c.target_form == "Jia" for c in outcome.corrections), "identité délibérée"
+    assert len(outcome.remaining_collisions) == 1
+    remaining = outcome.remaining_collisions[0]
+    assert remaining.target_form == "Jia"
+    assert remaining.justification is not None
+    assert "Identité délibérée" in remaining.justification
+
+
+async def test_review_routed_item_without_council_decision_stays(session, tmp_path) -> None:
+    """Point routé mais non tranché par le conseil : aucun changement, aucune forme vide."""
+    from factory.models.ir import Work
+    from factory.prepass import review as review_mod
+    from tests.helpers import build_stub_gateway, make_transport
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+            return '{"decisions": []}'
+        payload = json.loads(body["messages"][1]["content"].split("Décisions à relire :\n")[1])
+        return json.dumps(
+            {"verdicts": [{"entity_id": item["entity_id"], "agree": True} for item in payload]}
+        )
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    work = Work(id="w1", title="T")
+    decision = _dec(
+        "Red Company", "Red Company", type_=EntityType.FACTION,
+        strategie="namer : keep", confidence=0.9,
+    )
+    outcome = await review_mod.review_decisions(
+        gateway,
+        session,
+        work,
+        [decision],
+        prompt_version="v1",
+        reviewer_model="m",
+        council_model="m",
+    )
+    assert outcome.corrections == [], "jamais de correction vide (dégradation sûre)"
+    assert outcome.remaining_collisions == []

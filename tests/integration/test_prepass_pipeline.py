@@ -246,6 +246,76 @@ async def test_prepass_naming_for_identity_profiles(file_engine, tmp_path: Path)
         ]
 
 
+async def test_prepass_never_retranches_human_or_inherited(file_engine, tmp_path: Path) -> None:
+    """N3/D-N6 : les décisions `human` et `inherited` sortent de la relecture.
+
+    Une décision humaine (édition de la bible) et une héritée d'une série
+    existent avant le run : la revue ne les reçoit pas — le relecteur ne les
+    voit pas, le conseil ne peut pas les écraser (D-N8), et le namer ne les
+    re-nomme pas (`decided_entity_ids` lit tout auteur confondu).
+    """
+    from factory.prepass.reduce import entity_id
+
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    reviewed: list[list[str]] = []
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        if "relecteur" in system:
+            payload = json.loads(body["messages"][1]["content"].split("Décisions à relire :\n")[1])
+            reviewed.append([item["canonical_form"] for item in payload])
+            return json.dumps({"verdicts": []})
+        return _handler(model, body)
+
+    async with session_factory() as session:
+        path = tmp_path / "w.txt"
+        path.write_text(WORK, encoding="utf-8")
+        work, rep = await pipeline.ingest_file(session, path, work_id="w1")
+        assert not rep.fatal
+        # Entités + décisions pré-existantes, comme après une édition humaine
+        # de la bible et un héritage de série.
+        seeded = [
+            ("林黛玉", "character", "human", "Dai Yu la Poète"),
+            ("洛阳城", "place", "inherited", "Luoyang la Cité"),
+        ]
+        for form, etype, _auteur, _target in seeded:
+            session.add(Entity(id=entity_id("w1", form), work_id="w1", type=etype, canonical_form=form))
+        await session.flush()
+        for form, _etype, auteur, target in seeded:
+            session.add(
+                TermDecision(
+                    entity_id=entity_id("w1", form),
+                    target_form=target,
+                    strategie=auteur,
+                    justification="décision préexistante",
+                    version=1,
+                    auteur=auteur,
+                )
+            )
+        await session.commit()
+
+        gateway = build_stub_gateway(
+            session, make_transport(handler), tmp_path / "art", run_id="prepass-w1"
+        )
+        result = await prepass_pipeline.run_prepass(
+            session, session_factory, work, gateway, _settings(), default_models(), concurrency=2
+        )
+        await session.commit()
+
+        assert reviewed == [["青云宗"]], (
+            "seule l'entité sans décision human/inherited est relue"
+        )
+        assert result.decision_count == 3
+        rows = (
+            await session.execute(
+                select(TermDecision).where(TermDecision.auteur.in_(("human", "inherited")))
+            )
+        ).scalars().all()
+        assert len(rows) == 2, "aucune re-version, aucune réécriture"
+        assert {r.target_form for r in rows} == {"Dai Yu la Poète", "Luoyang la Cité"}
+        assert all(r.version == 1 for r in rows)
+
+
 async def test_prepass_is_idempotent(file_engine, tmp_path: Path) -> None:
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     async with session_factory() as session:

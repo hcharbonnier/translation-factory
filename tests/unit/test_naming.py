@@ -203,6 +203,8 @@ def test_decision_row_carries_confidence_and_short_form() -> None:
     assert isinstance(row, NomenclatureDecision)
     assert row.target_form == "Gareth of Aldervale"
     assert row.strategie == "namer : hybrid"
+    assert row.confidence == 0.75, "la confiance voyage en donnée (routage N3)"
+    assert row.mechanical_form is None, "une décision éditoriale n'a pas de forme mécanique"
     assert "Confiance : 0.75" in row.justification
     assert "Diminutif : Gareth" in row.justification
 
@@ -279,6 +281,9 @@ async def test_name_entities_persists_and_is_idempotent(
     # Reprise : la décision du namer persistée reste dans le périmètre de revue.
     assert [d.entity.canonical_form for d in decisions2] == ["Gareth"]
     assert decisions2[0].target_form == "Gareth"
+    assert decisions2[0].confidence == 0.9, (
+        "confiance relue depuis la justification structurée (colonne dédiée en N5)"
+    )
     rows2 = (await session.execute(select(TermDecision))).scalars().all()
     assert len(rows2) == 1, "idempotent : aucune ligne de plus"
 

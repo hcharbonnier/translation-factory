@@ -219,7 +219,7 @@ async def test_council_arbitrates_in_batches(session: AsyncSession, tmp_path: Pa
         calls.append(body)
         system = body["messages"][0]["content"]
         if "conseil" in system.lower():
-            payload = json.loads(body["messages"][1]["content"].split("Désaccords à trancher :\n")[1])
+            payload = json.loads(body["messages"][1]["content"].split("Points à trancher :\n")[1])
             return json.dumps(
                 {
                     "decisions": [

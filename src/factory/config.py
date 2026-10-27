@@ -71,6 +71,17 @@ class Settings(BaseSettings):
     # change le protocole de comparaison et doit être tracée comme telle.
     second_chance_min_gain: Annotated[float, Field(ge=0.0, le=1.0)] = 0.05
 
+    # Revue de nomenclature à couverture complète (plan nommage N3) : borne de
+    # coût optionnelle — les décisions sont relues par fréquence décroissante
+    # jusqu'à cette borne ; défaut illimité (plus de plafond implicite de 200).
+    review_max_decisions: int | None = Field(default=None, ge=1)
+    # Seuil de routage par confiance (plan nommage N3, D-N6) : une décision
+    # éditoriale (`namer`) dont la confiance déclarée est strictement inférieure
+    # passe au conseil même si le relecteur est d'accord. Seuil **fixé avant
+    # mesure** (27/10/2026) ; toute révision après mesure doit être tracée
+    # comme un changement de protocole (plan nommage §6).
+    naming_confidence_threshold: Annotated[float, Field(ge=0.0, le=1.0)] = 0.6
+
     # Juge multi-pass (C2.1) : passes indépendantes agrégées (majorité des
     # issues, score médian). Source unique des décomptes : les constantes de
     # `qa.judge` (`JUDGE_PASSES_DEFAULT` / `JUDGE_PASSES_REINFORCED`), importées

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -50,6 +51,24 @@ NAMING_CHUNK = 30
 
 #: Extraits d'occurrence par entité dans le lot (les premiers du corpus).
 NAMING_EXCERPTS = 2
+
+#: Marqueur de confiance dans la justification structurée du namer : écrit par
+#: `_decision_row` (« Confiance : 0.75. »), relu à la reprise jusqu'à la colonne
+#: dédiée `term_decisions.confidence` (N5, migration `0020`).
+_CONFIDENCE_RE = re.compile(r"Confiance : (\d+(?:\.\d+)?)")
+
+
+def _confidence_from_justification(justification: str | None) -> float | None:
+    """Confiance relue depuis la justification structurée du namer (reprise).
+
+    Le format d'écriture est celui de `_decision_row`, stable et déterministe ;
+    une ligne sans marqueur (autre auteur, ancien format) rend `None` — la
+    décision n'est alors jamais routée sur la confiance (N3 : dégradation sûre).
+    """
+    if not justification:
+        return None
+    match = _CONFIDENCE_RE.search(justification)
+    return float(match.group(1)) if match is not None else None
 
 #: Longueur maximale d'un extrait (caractères) : un repère, pas le chapitre.
 NAMING_EXCERPT_CHARS = 200
@@ -259,9 +278,11 @@ def _decision_row(
 ) -> NomenclatureDecision:
     """Décision de nomenclature équivalente (revue et persistance communes).
 
-    La confiance et le diminutif sont portés par la justification sous forme
-    structurée jusqu'à la colonne dédiée (N5, migration) : la provenance
-    n'est jamais perdue.
+    La confiance et le diminutif sont aussi portés par la justification sous
+    forme structurée jusqu'à la colonne dédiée (N5, migration) : la provenance
+    n'est jamais perdue. `confidence` voyage en donnée (routage par risque de
+    la revue, N3) ; `mechanical_form` reste `None` — une décision éditoriale
+    n'a pas de forme mécanique (D-N2 niveau 1).
     """
     parts = [decision.justification.strip()]
     parts.append(f"Confiance : {decision.confidence:.2f}.")
@@ -272,6 +293,8 @@ def _decision_row(
         target_form=decision.target_form.strip(),
         strategie=f"namer : {decision.strategie}",
         justification=" ".join(parts),
+        mechanical_form=None,
+        confidence=decision.confidence,
     )
 
 
@@ -516,6 +539,8 @@ async def stored_naming_decisions(
                 target_form=row.target_form,
                 strategie=row.strategie or "namer",
                 justification=row.justification or "",
+                mechanical_form=None,
+                confidence=_confidence_from_justification(row.justification),
             )
         )
     return sorted(out, key=lambda d: (-d.entity.frequency, d.entity.canonical_form))

@@ -112,12 +112,20 @@ class StyleGuideContent(BaseModel):
 
 
 class ReviewVerdict(BaseModel):
-    """Verdict de la revue croisée (2e famille) sur une décision de terminologie."""
+    """Verdict de la revue croisée (2e famille) sur une décision de terminologie.
+
+    `confirm_keep` : confirmation **explicite** d'une conservation (`keep`) sur
+    un type commun (faction, technique, objet, titre, lieu descriptif) — sans
+    elle, le routage par risque saisit le conseil même si le relecteur est
+    d'accord (D-N6). Compatibilité : les réponses antérieures au champ valent
+    `False` par défaut (aucun effet sur les verdicts existants).
+    """
 
     entity_id: str
     agree: bool
     proposed_target_form: str | None = None
     reason: str | None = None
+    confirm_keep: bool = False
 
 
 class ReviewResult(BaseModel):

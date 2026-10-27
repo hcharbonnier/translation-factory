@@ -48,7 +48,7 @@ def test_versioned_prompts_declare_output_language() -> None:
 def test_python_prompts_declare_output_language() -> None:
     """Les prompts construits en Python déclarent aussi la langue de sortie."""
     from factory.prepass.map import build_system_prompt as map_prompt
-    from factory.prepass.review import _council_system_prompt, _judge_system_prompt
+    from factory.prepass.review import _council_batch_system_prompt, _judge_system_prompt
     from factory.prepass.style_guide import build_system_prompt as style_prompt
     from factory.prepass.summaries import build_fold_messages
 
@@ -56,7 +56,7 @@ def test_python_prompts_declare_output_language() -> None:
         ("map", map_prompt("ja", "en")),
         ("style", style_prompt("ja", "en")),
         ("judge", _judge_system_prompt("ja", "en")),
-        ("council", _council_system_prompt("ja", "en")),
+        ("council", _council_batch_system_prompt("ja", "en")),
     ):
         assert "Langue de sortie" in prompt, label
     messages = build_fold_messages("l'arc 1", [("c1", "résumé")], "ja", "en")

@@ -92,15 +92,34 @@ class NomenclatureProposal:
 
 @dataclass(frozen=True)
 class NomenclatureDecision(NomenclatureProposal):
-    """Décision mécanique complète, seule éligible à persistance et revue."""
+    """Décision complète, seule éligible à persistance et revue.
+
+    `confidence` : confiance déclarée par le rôle `namer` (`None` pour les
+    décisions mécaniques — le routage par risque de la revue l'ignore alors).
+    `mechanical_form` : romanisation automatique **indicative** du profil source
+    (D-N2 niveau 1) — `None` quand aucune règle n'a produit de forme, i.e. une
+    décision purement éditoriale ; pour une décision mécanique, elle vaut la
+    forme tranchée.
+    """
 
     target_form: str
     strategie: str
     justification: str
+    confidence: float | None = None
 
-    def __post_init__(self) -> None:
-        if self.mechanical_form is None:
-            object.__setattr__(self, "mechanical_form", self.target_form)
+
+def _mechanical_decision(
+    entity: ResolvedEntity, form: str, strategie: str, justification: str
+) -> NomenclatureDecision:
+    """Décision mécanique : la forme produite par le profil est aussi la forme
+    indicative `mechanical_form` (D-N2 niveau 1)."""
+    return NomenclatureDecision(
+        entity=entity,
+        target_form=form,
+        strategie=strategie,
+        justification=justification,
+        mechanical_form=form,
+    )
 
 
 # Conservé uniquement pour reconnaître les anciennes bibles lors de la migration.
@@ -200,8 +219,8 @@ def _decide_hepburn(entity: ResolvedEntity) -> NomenclatureDecision:
         "arbitraire en japonais, à confirmer par la revue LLM."
     )
     if entity.type == EntityType.CHARACTER:
-        return NomenclatureDecision(entity, _hepburn_spaced(ja), "hepburn", justification)
-    return NomenclatureDecision(entity, _hepburn_nospace(ja), "hepburn", justification)
+        return _mechanical_decision(entity, _hepburn_spaced(ja), "hepburn", justification)
+    return _mechanical_decision(entity, _hepburn_nospace(ja), "hepburn", justification)
 
 
 def decide(entity: ResolvedEntity, source_language: str = "zh-s") -> NomenclatureProposal:
@@ -217,7 +236,7 @@ def decide(entity: ResolvedEntity, source_language: str = "zh-s") -> Nomenclatur
     zh = entity.canonical_form
     match entity.type:
         case EntityType.CHARACTER:
-            return NomenclatureDecision(
+            return _mechanical_decision(
                 entity,
                 _pinyin_spaced(zh),
                 "pinyin (nom de famille d'abord)",
@@ -225,23 +244,23 @@ def decide(entity: ResolvedEntity, source_language: str = "zh-s") -> Nomenclatur
             )
         case EntityType.PLACE:
             fr, strat, just = _place(zh)
-            return NomenclatureDecision(entity, fr, strat, just)
+            return _mechanical_decision(entity, fr, strat, just)
         case EntityType.FACTION:
             fr, strat, just = _suffixed(zh, FACTION_SUFFIX)
-            return NomenclatureDecision(entity, fr, strat, just)
+            return _mechanical_decision(entity, fr, strat, just)
         case EntityType.TECHNIQUE:
             fr, strat, just = _suffixed(zh, TECHNIQUE_SUFFIX)
-            return NomenclatureDecision(entity, fr, strat, just)
+            return _mechanical_decision(entity, fr, strat, just)
         case EntityType.TITLE:
             if zh in TITLE_SEMANTIC:
-                return NomenclatureDecision(
+                return _mechanical_decision(
                     entity, TITLE_SEMANTIC[zh], "sémantique stable", "Titre : traduction sémantique."
                 )
-            return NomenclatureDecision(
+            return _mechanical_decision(
                 entity, _pinyin_nospace(zh), "romanisation", "Titre : romanisation pinyin."
             )
         case _:
-            return NomenclatureDecision(
+            return _mechanical_decision(
                 entity, _pinyin_nospace(zh), "romanisation", "Entité : romanisation pinyin."
             )
 

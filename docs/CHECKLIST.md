@@ -97,10 +97,13 @@ présents (vérifiés le 23/10). Compteur de non-régression faisant foi :
 - [ ] C3.4 Enrichissement fin d'arc des fiches (`character_facts`, append-only +
       `invalidate_stale`)
 - [ ] QE de triage (cascade qualité/effort) — différé, en amont de C3.1
-- [ ] B5 résiduel : revue de nomenclature au-delà de `TOP_N=200` et résolution (pas seul
-      signalement) des collisions résiduelles — **repris par la section 4bis (N3)**
+- [x] B5 résiduel : revue de nomenclature au-delà de `TOP_N=200` et résolution (pas seul
+      signalement) des collisions résiduelles — **livré par la section 4bis (N3)**,
+      27/10 : plafond supprimé (borne de coût `review_max_decisions`), collisions
+      tranchées par le conseil, résiduelles = identités délibérées justifiées · preuve :
+      `tests/unit/test_review.py`
 
-## 4bis. Nommage des entités — en cours, `N1`+`N2` livrés 27/10 (`docs/plan-nommage-entites.md`)
+## 4bis. Nommage des entités — en cours, `N1`+`N2`+`N3` livrés 27/10 (`docs/plan-nommage-entites.md`)
 
 Problème : sur source latine (ex. en→fr), 100 % des décisions v1 sont un repli
 « identité » persisté comme terminologie obligatoire ; revue limitée au top 200.
@@ -120,9 +123,24 @@ Problème : sur source latine (ex. en→fr), 100 % des décisions v1 sont un rep
       d'occurrence par Aho-Corasick — 27/10 · preuve :
       `tests/unit/test_naming.py`, `tests/integration/test_prepass_pipeline.py`
       (`test_prepass_naming_for_identity_profiles`)
-- [ ] N3 revue à couverture complète, payload enrichi, critères explicites,
-      `needs_council` (routage par risque), résolution des collisions
-      (la revue reçoit déjà les décisions du namer depuis N2)
+- [x] **N3 — revue à couverture complète** : `TOP_N` supprimé (tri
+      déterministe `(-fréquence, forme)`, borne de coût optionnelle
+      `review_max_decisions`, défaut illimité, affichée dans la progression) ;
+      payload relecteur enrichi (`strategie`, `confidence`, `mechanical_form`,
+      justification du namer conservée) — l'empreinte en dépend (invariant 6) ;
+      critères explicites dans `_judge_system_prompt` (keep sur type commun à
+      confirmer via `confirm_keep`, cohérence des composées, collisions, forme
+      courte, forme mécanique, note Hepburn) ; routage par risque `needs_council`
+      (désaccord, keep non confirmé sur {faction, technique, item, titre, lieu},
+      confiance < `naming_confidence_threshold` (0.6, fixé avant mesure),
+      collision) même si le relecteur est d'accord ; le conseil reçoit les
+      collisions comme points à trancher (motifs + formes concurrentes en
+      payload) et les **résout** ; `remaining_collisions` = identités que le
+      conseil laisse volontairement identiques (justifiées) ; décision `human`
+      ou `inherited` jamais relue (pipeline : exclusion élargie) ; point routé
+      sans décision du conseil reste en l'état (jamais de forme vide) — 27/10 ·
+      preuve : `tests/unit/test_review.py`, `tests/integration/test_prepass_pipeline.py`
+      (`test_prepass_never_retranches_human_or_inherited`)
 - [ ] N4 cohérence des entités composées (`prepass/composition.py`, pur)
 - [ ] N7 commande `rename-entities` (aperçu d'impact, append-only, idempotente)
 - [ ] N6 webui : colonnes stratégie/confiance, filtre « non décidé », actions en masse

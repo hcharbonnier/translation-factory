@@ -1,7 +1,8 @@
 # Plan — Nommage des entités : décision explicite, contextuelle et auditée (toute paire de langues)
 
-**Date** : 26/10/2026 · **Statut** : **en cours** — `N1` et `N2` livrés le 27/10
-(rôle `namer`, `prepass/naming.py`, bascule `prompts/v5`) ; `N3` à `N9` restent à
+**Date** : 26/10/2026 · **Statut** : **en cours** — `N1`, `N2` et `N3` livrés le 27/10
+(rôle `namer`, `prepass/naming.py`, bascule `prompts/v5` ; revue à couverture complète,
+routage par risque `needs_council`, résolution des collisions) ; `N4` à `N9` restent à
 implémenter.
 **Problème** : sur une source à alphabet latin (ex. en→fr), 100 % des décisions de
 la bible v1 portent « Romanisation non nécessaire : la forme source est conservée
@@ -198,6 +199,18 @@ langues** (D-N4), encodés en texte, pas en code :
 
 ### N3 — Relecture croisée à couverture complète (D-N6, N3, N4, N5)
 
+> **Livré le 27/10** — écarts assumés par rapport à la spécification initiale : la
+> confiance voyage comme **donnée** de `NomenclatureDecision` (champ `confidence`,
+> `None` pour une décision mécanique) et, côté persistance, dans la justification
+> structurée du namer jusqu'à la colonne dédiée (N5, migration `0020`) — la reprise
+> la relit déterministement (`_confidence_from_justification`) ; `mechanical_form`
+> n'est plus remplie implicitement : elle vaut la forme produite pour une décision
+> mécanique, `None` pour une décision éditoriale ; les messages de progression
+> deviennent « arbitrage du conseil » (points, plus seulement désaccords) et le lot
+> du conseil ouvre par « Points à trancher : » ; une décision `human` (en plus
+> d'`inherited`) n'est jamais relue. Preuve : `tests/unit/test_review.py`,
+> `tests/integration/test_prepass_pipeline.py::test_prepass_never_retranches_human_or_inherited`.
+
 `src/factory/prepass/review.py` :
 
 1. **Couverture** : `TOP_N` cesse d'être un plafond. `review_decisions` relit **toutes**
@@ -392,6 +405,10 @@ réservés au plan qualité (tableau §6.1 de ce plan).
    migration, modèles) → 3. N2 (`namer`, prompt v5, rôle optionnel) → 4. N3 (revue
    complète + routage + collisions) → 5. N4 (composition) → 6. N7 (migration/CLI) →
    7. N6 (webui) → 8. N8/N9 (docs, version de prompts) → 9. protocole d'évaluation.
+
+   Avancement réel : N1 (27/10) → N2 (27/10) → N3 (27/10, la confiance transitant
+   par la justification structurée en attendant la colonne) ; reste N5 → N4 → N7 →
+   N6 → N8/N9 → protocole.
 
 **Acceptation** : sur une œuvre en→fr (et ja→fr, ru→fr en non-régression), la pré-passe
 ne persiste **aucune** décision « identité » de repli ; toute entité est soit décidée

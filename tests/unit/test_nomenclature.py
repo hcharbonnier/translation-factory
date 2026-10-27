@@ -25,6 +25,8 @@ def test_character_pinyin_surname_first() -> None:
     assert d.target_form == "Lin Daiyu"
     assert "pinyin" in d.strategie
     assert d.justification
+    assert d.mechanical_form == "Lin Daiyu", "décision mécanique : la forme produite (D-N2)"
+    assert d.confidence is None, "une décision mécanique ne déclare pas de confiance"
 
 
 def test_place_with_generic() -> None:

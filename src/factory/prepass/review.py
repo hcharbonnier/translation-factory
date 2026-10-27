@@ -1,13 +1,21 @@
 """Pré-passe, revue croisée (2e famille) + conseil.
 
-Le rôle `reviewer` relit les décisions les plus fréquentes + les collisions ; les
-désaccords sont tranchés par le rôle `council`. La relecture est portée par un
-rôle **distinct du `judge`** : le juge est un petit modèle dédié à la
-traduction (volume élevé, QA des fenêtres), tandis que la relecture de la bible
-porte sur des décisions de *terminologie* et mérite le modèle le plus capable
-(AGENTS.md : « la pré-passe mérite le plus gros investissement de QA »). Les
-corrections sont persistées en nouvelles versions (append-only). Critère M1 :
-collisions résolues, décisions justifiées.
+Le rôle `reviewer` relit **toutes** les décisions transmises (couverture
+complète, plan nommage N3 — plus de plafond implicite), par ordre de fréquence
+décroissante, par lots de `JUDGE_CHUNK`. Le routage par risque (`needs_council`,
+D-N6) saisit le rôle `council` au-delà du seul désaccord : conservation
+(`keep`) non confirmée sur un type commun, confiance déclarée sous le seuil,
+collision de forme cible — même si le relecteur est d'accord. Les collisions
+sont **résolues** (B5 résiduel) : le conseil les reçoit comme des points à
+trancher ; `remaining_collisions` ne garde que les identités que le conseil
+laisse volontairement identiques (justifiées).
+
+La relecture est portée par un rôle **distinct du `judge`** : le juge est un
+petit modèle dédié à la traduction (volume élevé, QA des fenêtres), tandis que
+la relecture de la bible porte sur des décisions de *terminologie* et mérite
+le modèle le plus capable (AGENTS.md : « la pré-passe mérite le plus gros
+investissement de QA »). Les corrections sont persistées en nouvelles versions
+(append-only). Critère M1 : collisions résolues, décisions justifiées.
 """
 
 from __future__ import annotations
@@ -15,30 +23,48 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from factory.config import Settings
 from factory.db.orm import TermDecision
 from factory.languages import get_profile
 from factory.llm.client import LlmGateway, idempotency_key
 from factory.llm.parallel import DEFAULT_PHASE_CONCURRENCY, fan_out, unit_limit, unit_session
+from factory.models.bible import EntityType
 from factory.models.ir import Work
 from factory.models.prepass import CouncilBatchDecision, CouncilVerdict, ReviewResult, ReviewVerdict
 from factory.prepass.nomenclature import NomenclatureDecision
 from factory.prepass.reduce import entity_id
 
-TOP_N = 200
 # Taille d'un lot de relecture : borne la sortie du juge (verdicts + raisonnement)
-# pour rester sous le timeout de la passerelle — au-delà d'un seul lot de 200
-# décisions, la génération dépassait les 20 min et l'appel tombait en timeout.
+# pour rester sous le timeout de la passerelle — au-delà d'un seul lot,
+# la génération dépassait les 20 min et l'appel tombait en timeout.
 JUDGE_CHUNK = 40
 # Taille d'un lot d'arbitrage du conseil : un appel par désaccord représentait
 # 84 % des tokens de sortie du projet (225 appels, ~1 900 tokens de sortie pour
 # ~540 d'entrée) ; par lot, le même travail coûte ~1/15 des appels.
 COUNCIL_CHUNK = 15
+
+#: Préfixe de stratégie persistée par le namer (`namer : keep`).
+NAMER_STRATEGY_PREFIX = "namer : "
+
+#: Types « communs » (D-N6) : une conservation (`keep`) sur ces types est un
+#: signal d'alerte — le relecteur doit la confirmer explicitement (`confirm_keep`),
+#: sinon le conseil tranche même en cas d'accord. Un personnage n'en fait pas
+#: partie : conserver un nom de personne est la convention par défaut.
+RISKY_KEEP_TYPES: frozenset[EntityType] = frozenset(
+    {
+        EntityType.FACTION,
+        EntityType.TECHNIQUE,
+        EntityType.ITEM,
+        EntityType.TITLE,
+        EntityType.PLACE,
+    }
+)
 
 # Palier de progression de la revue : événement `{phase, current, total, message}`.
 ReviewProgressFn = Callable[[dict[str, Any]], Awaitable[None]]
@@ -55,6 +81,12 @@ async def _review_report(
 
 
 def _judge_system_prompt(source_language: str = "zh-s", target_language: str = "fr") -> str:
+    """Prompt système du relecteur — critères explicites (N3), toute paire de langues.
+
+    Le prompt vit dans le code et reste versionné par `prompt_version` dans les
+    clés d'idempotence (N9) ; tout changement du rendu d'entrée (payload enrichi)
+    rejoue la relecture (invariant 6).
+    """
     profile = get_profile(source_language)
     src = profile.name
     tgt = get_profile(target_language).name
@@ -67,42 +99,118 @@ def _judge_system_prompt(source_language: str = "zh-s", target_language: str = "
         )
     return (
         f"Tu es un relecteur indépendant (famille de modèles différente du traducteur) d'une "
-        f"bible de terminologie pour une œuvre en {src} traduite en {tgt}. Pour chaque "
-        f"décision, indique si tu es d'accord ; sinon propose une forme cible meilleure et "
-        "justifie. Signale aussi les collisions (plusieurs entités avec la même forme cible). "
+        f"bible de terminologie pour une œuvre en {src} traduite en {tgt}. Relis chaque "
+        f"décision ; indique si tu es d'accord, sinon propose une forme cible meilleure et "
+        "justifie. Critères, pour toute paire de langues : "
+        "(a) une conservation (stratégie « keep ») sur un nom commun — faction, technique, "
+        "objet, titre, lieu descriptif — est un signal d'alerte : interroge-la ; si elle est "
+        "néanmoins justifiée (nom propre sans équivalent, usage établi dans la langue "
+        "cible), confirme-la explicitement avec confirm_keep=true ; "
+        "(b) vérifie la cohérence entre entités composées partageant une racine : leurs "
+        "formes cibles doivent rester compatibles ; "
+        "(c) signale les collisions (plusieurs entités avec la même forme cible) ; "
+        "(d) vérifie la cohérence de la forme courte quand elle existe ; "
+        "(e) quand une forme mécanique (romanisation automatique du profil source) est "
+        "fournie, vérifie-la. "
         f"Langue de sortie : les justifications et raisons sont rédigées en {tgt}."
         f"{hepburn_note} Réponds UNIQUEMENT en JSON conforme au schéma."
     )
 
 
-def _council_system_prompt(source_language: str = "zh-s", target_language: str = "fr") -> str:
-    src = get_profile(source_language).name
-    tgt = get_profile(target_language).name
-    return (
-        f"Tu es un conseil de traduction. Un désaccord oppose la nomenclature et le relecteur "
-        f"sur la forme cible d'un terme (œuvre en {src}, cible {tgt}). Tranche de manière "
-        f"définitive et justifie. Langue de sortie : la justification est rédigée en {tgt}. "
-        "Réponds UNIQUEMENT en JSON conforme au schéma."
-    )
-
-
 def _council_batch_system_prompt(source_language: str = "zh-s", target_language: str = "fr") -> str:
-    """Prompt système du conseil pour un **lot** de désaccords."""
+    """Prompt système du conseil pour un **lot** de points à trancher."""
     src = get_profile(source_language).name
     tgt = get_profile(target_language).name
     return (
-        f"Tu es un conseil de traduction. Plusieurs désaccords opposent la nomenclature et le "
-        f"relecteur sur la forme cible d'un terme (œuvre en {src}, cible {tgt}). Tranche "
-        "**chaque** désaccord de manière définitive et justifie. Langue de sortie : les "
-        f"justifications sont rédigées en {tgt}. Réponds UNIQUEMENT en JSON conforme au "
-        "schéma : une décision par désaccord, avec le même `entity_id` que celui du désaccord."
+        f"Tu es un conseil de traduction. Plusieurs points de la bible demandent une décision "
+        f"définitive : désaccords du relecteur, conservations (« keep ») non confirmées, "
+        f"confiances déclarées basses, collisions de forme cible (œuvre en {src}, cible {tgt}). "
+        f"Tranche **chaque** point de manière définitive et justifie ; dans une collision, "
+        f"propose des formes cibles distinctes par entité, sauf identité délibérée — et alors "
+        f"justifiée. Langue de sortie : les justifications sont rédigées en {tgt}. Réponds "
+        "UNIQUEMENT en JSON conforme au schéma : une décision par point, avec le même "
+        "`entity_id` que celui du point."
     )
+
+
+def bare_strategy(strategie: str) -> str:
+    """Partie stratégie nue d'un `strategie` persisté (`namer : keep` → `keep`)."""
+    if strategie.startswith(NAMER_STRATEGY_PREFIX):
+        return strategie[len(NAMER_STRATEGY_PREFIX) :]
+    return strategie
+
+
+def _resolved_threshold(threshold: float | None) -> float:
+    """Seuil de confiance effectif : paramètre explicite, sinon `Settings`."""
+    if threshold is None:
+        return Settings().naming_confidence_threshold
+    return threshold
+
+
+def _council_reasons(
+    verdict: ReviewVerdict,
+    decision: NomenclatureDecision,
+    *,
+    in_collision: bool,
+    threshold: float,
+) -> list[str]:
+    """Motifs de routage vers le conseil (D-N6), chacun évalué indépendamment.
+
+    (i) désaccord du relecteur **avec** forme proposée ;
+    (ii) conservation (`keep`) sur un type commun que le relecteur n'a pas
+    confirmée explicitement (`confirm_keep`) ;
+    (iii) confiance déclarée sous le seuil — une décision mécanique (confiance
+    `None`) ne route jamais sur ce motif ;
+    (iv) collision de forme cible.
+    """
+    reasons: list[str] = []
+    if (not verdict.agree) and verdict.proposed_target_form:
+        reasons.append("désaccord du relecteur")
+    if (
+        bare_strategy(decision.strategie) == "keep"
+        and decision.entity.type in RISKY_KEEP_TYPES
+        and not verdict.confirm_keep
+    ):
+        reasons.append("conservation non confirmée (keep)")
+    if decision.confidence is not None and decision.confidence < threshold:
+        reasons.append(
+            f"confiance déclarée basse ({decision.confidence:.2f} < {threshold:.2f})"
+        )
+    if in_collision:
+        reasons.append("collision de forme cible")
+    return reasons
+
+
+def needs_council(
+    verdict: ReviewVerdict,
+    decision: NomenclatureDecision,
+    *,
+    in_collision: bool = False,
+    threshold: float | None = None,
+) -> bool:
+    """Table de vérité du routage par risque (pure, D-N6/N3).
+
+    Le conseil est saisi si **au moins un** motif tient (voir `_council_reasons`)
+    — y compris lorsque le relecteur est d'accord. `threshold` : seuil de
+    confiance, lu depuis `Settings.naming_confidence_threshold` par défaut.
+    """
+    reasons = _council_reasons(
+        verdict,
+        decision,
+        in_collision=in_collision,
+        threshold=_resolved_threshold(threshold),
+    )
+    return bool(reasons)
 
 
 @dataclass(frozen=True)
 class Collision:
     target_form: str
     entity_ids: list[str]
+    #: Justification du conseil quand l'identité de forme est **délibérée**
+    #: (groupe entièrement re-tranché vers la même forme) ; `None` sinon
+    #: (collision laissée en l'état, jamais résolue silencieusement).
+    justification: str | None = None
 
 
 @dataclass(frozen=True)
@@ -111,6 +219,17 @@ class Correction:
     target_form: str
     justification: str
     auteur: str
+
+
+@dataclass(frozen=True)
+class Arbitration:
+    """Point soumis au conseil : désaccord ou décision à risque (D-N6)."""
+
+    verdict: ReviewVerdict
+    decision: NomenclatureDecision | None
+    motifs: list[str]
+    #: Formes canoniques des autres entités partageant la forme cible.
+    collision_with: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -132,13 +251,23 @@ def detect_collisions(work_id: str, decisions: list[NomenclatureDecision]) -> li
     ]
 
 
-def _decisions_payload(work_id: str, decisions: list[NomenclatureDecision]) -> list[dict[str, str]]:
+def _decisions_payload(work_id: str, decisions: list[NomenclatureDecision]) -> list[dict[str, Any]]:
+    """Payload du relecteur (N3) : la décision complète, pas seulement la forme.
+
+    `strategie`, `confidence` et `mechanical_form` rejoignent le rendu — le
+    relecteur challenge les conservations, vérifie la forme mécanique quand elle
+    existe. Les justifications restent fournies : celles du namer sont un vrai
+    raisonnement (plus de justification de repli depuis N1/D-N1).
+    """
     return [
         {
             "entity_id": entity_id(work_id, d.entity.canonical_form),
             "canonical_form": d.entity.canonical_form,
             "type": d.entity.type.value,
             "target_form": d.target_form,
+            "strategie": d.strategie,
+            "confidence": d.confidence,
+            "mechanical_form": d.mechanical_form,
             "justification": d.justification,
         }
         for d in decisions
@@ -148,6 +277,88 @@ def _decisions_payload(work_id: str, decisions: list[NomenclatureDecision]) -> l
 def _decisions_digest(work_id: str, decisions: list[NomenclatureDecision]) -> str:
     payload = json.dumps(_decisions_payload(work_id, decisions), ensure_ascii=False, sort_keys=True)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _collision_with_forms(
+    collisions: list[Collision], by_eid: dict[str, NomenclatureDecision]
+) -> dict[str, list[str]]:
+    """Par entité en collision, les formes canoniques des entités concurrentes."""
+    with_forms: dict[str, list[str]] = {}
+    for collision in collisions:
+        for eid in collision.entity_ids:
+            decision = by_eid.get(eid)
+            if decision is None:
+                continue
+            others = sorted(
+                by_eid[other].entity.canonical_form
+                for other in collision.entity_ids
+                if other != eid and other in by_eid
+            )
+            with_forms[eid] = others
+    return with_forms
+
+
+def _corrections_for(
+    chunk: list[Arbitration], council: dict[str, CouncilVerdict]
+) -> list[Correction]:
+    """Corrections d'un lot : la décision du conseil fait foi.
+
+    À défaut de décision du conseil : la proposition du relecteur sur un
+    désaccord (comportement historique). Un point routé sans décision du conseil
+    **et** sans proposition reste en l'état (dégradation sûre — jamais de forme
+    vide, jamais d'entité perdue).
+    """
+    out: list[Correction] = []
+    for item in chunk:
+        verdict = item.verdict
+        decided = council.get(verdict.entity_id)
+        if decided is not None and decided.target_form.strip():
+            out.append(
+                Correction(
+                    entity_id=verdict.entity_id,
+                    target_form=decided.target_form.strip(),
+                    justification=(
+                        decided.justification or verdict.reason or "tranché par le conseil"
+                    ),
+                    auteur="council",
+                )
+            )
+        elif (not verdict.agree) and verdict.proposed_target_form:
+            out.append(
+                Correction(
+                    entity_id=verdict.entity_id,
+                    target_form=verdict.proposed_target_form,
+                    justification=verdict.reason
+                    or "silence du conseil : proposition du relecteur retenue",
+                    auteur="council",
+                )
+            )
+    return out
+
+
+def _justified_collisions(
+    collisions: list[Collision], corrected: dict[str, Correction]
+) -> list[Collision]:
+    """Qualifie les collisions résiduelles (N3/B5 résiduel).
+
+    Un groupe que le conseil a re-tranché **en entier** vers la même forme est
+    une identité délibérée : la justification du conseil est attachée. Un
+    groupe laissé tel quel (décision absente, entité non corrigée) reste
+    anonyme — il sera de nouveau soumis au run suivant.
+    """
+    out: list[Collision] = []
+    for collision in collisions:
+        entries = [corrected.get(eid) for eid in collision.entity_ids]
+        if all(entries) and all(
+            entry.target_form == collision.target_form for entry in entries if entry is not None
+        ):
+            justification = " ; ".join(
+                sorted(entry.justification for entry in entries if entry is not None)
+            )
+            out.append(replace(collision, justification=justification))
+        else:
+            out.append(collision)
+    return out
 
 
 async def review_decisions(
@@ -160,11 +371,26 @@ async def review_decisions(
     reviewer_model: str,
     council_model: str,
     reviewer_role: str = "judge",
+    max_decisions: int | None = None,
+    confidence_threshold: float | None = None,
     progress: ReviewProgressFn | None = None,
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     concurrency: int = DEFAULT_PHASE_CONCURRENCY,
 ) -> ReviewOutcome:
-    """Relecture croisée des décisions de nomenclature + arbitrage des désaccords.
+    """Relecture croisée à couverture complète + arbitrage par le conseil.
+
+    Couverture (N3/D-N6) : **toutes** les décisions transmises sont relues, par
+    ordre de fréquence décroissante (tri déterministe `(-fréquence, forme)`),
+    par lots de `JUDGE_CHUNK` — plus de plafond implicite. `max_decisions`
+    (`Settings.review_max_decisions`, défaut illimité) borne le coût : seules
+    les décisions les plus fréquentes sont relues, la borne est affichée dans
+    la progression.
+
+    Routage par risque : le conseil arbitre les désaccords **et** les décisions
+    à risque (conservation non confirmée, confiance sous `confidence_threshold`
+    — défaut `Settings.naming_confidence_threshold` —, collision), même si le
+    relecteur est d'accord. Les collisions sont résolues : `remaining_collisions`
+    ne garde que les identités que le conseil laisse volontairement.
 
     `reviewer_role` : rôle de la passerelle pour la relecture — `reviewer` dans
     la configuration cible (le modèle le plus capable, hors du petit `judge`
@@ -173,72 +399,91 @@ async def review_decisions(
     entre dans la clé d'idempotence (invariant 6) — un changement de modèle
     re-joue la relecture.
     """
-    top = decisions[:TOP_N]
-    collisions = detect_collisions(work.id, top)
+    ordered = sorted(
+        decisions, key=lambda d: (-d.entity.frequency, d.entity.canonical_form)
+    )
+    label = "relecture des décisions"
+    if max_decisions is not None and len(ordered) > max_decisions:
+        ordered = ordered[:max_decisions]
+        label = (
+            f"relecture plafonnée à {max_decisions} décision(s) "
+            "(review_max_decisions)"
+        )
+    collisions = detect_collisions(work.id, ordered)
 
     result = await _review(
-        gateway, session, work, top, collisions, prompt_version, reviewer_model,
-        role=reviewer_role,
+        gateway, session, work, ordered, collisions, prompt_version, reviewer_model,
+        role=reviewer_role, label=label,
         progress=progress, session_factory=session_factory, concurrency=concurrency,
     )
 
-    disagreements = [v for v in result.verdicts if not v.agree and v.proposed_target_form]
-    await _review_report(progress, 0, len(disagreements), "arbitrage des désaccords")
+    by_eid = {entity_id(work.id, d.entity.canonical_form): d for d in ordered}
+    collision_with = _collision_with_forms(collisions, by_eid)
+    collision_eids = {eid for collision in collisions for eid in collision.entity_ids}
+    threshold = _resolved_threshold(confidence_threshold)
+    routed: list[Arbitration] = []
+    # Un relecteur qui omet une décision ne la soustrait pas au routage : les
+    # motifs déterministes (collision, confiance basse, keep non confirmé) ne
+    # dépendent pas du verdict — un verdict neutre (« d'accord », sans
+    # confirmation) est synthétisé pour chaque décision sans verdict.
+    seen = {v.entity_id for v in result.verdicts}
+    verdicts = list(result.verdicts) + [
+        ReviewVerdict(entity_id=eid, agree=True) for eid in by_eid if eid not in seen
+    ]
+    for verdict in verdicts:
+        decision = by_eid.get(verdict.entity_id)
+        if decision is None:
+            # Verdict hors du périmètre transmis : seul le désaccord historique
+            # s'arbitre — sans contexte de décision, aucun autre motif n'est
+            # évaluable.
+            if (not verdict.agree) and verdict.proposed_target_form:
+                routed.append(Arbitration(verdict, None, ["désaccord du relecteur"]))
+            continue
+        if needs_council(
+            verdict,
+            decision,
+            in_collision=verdict.entity_id in collision_eids,
+            threshold=threshold,
+        ):
+            routed.append(
+                Arbitration(
+                    verdict,
+                    decision,
+                    _council_reasons(
+                        verdict,
+                        decision,
+                        in_collision=verdict.entity_id in collision_eids,
+                        threshold=threshold,
+                    ),
+                    collision_with.get(verdict.entity_id, []),
+                )
+            )
+
+    await _review_report(progress, 0, len(routed), "arbitrage du conseil")
     done = 0
 
-    # Contexte des entités en désaccord (forme canonique, type, forme de la
-    # nomenclature) : le conseil tranche une forme cible, il ne peut pas le faire
-    # sur un identifiant haché.
-    context_by_entity = {
-        entity_id(work.id, d.entity.canonical_form): {
-            "canonical_form": d.entity.canonical_form,
-            "type": d.entity.type.value,
-            "target_form": d.target_form,
-        }
-        for d in top
-    }
-
-    # Arbitrage par lots : un appel par désaccord coûtait 84 % des tokens de
+    # Arbitrage par lots : un appel par point coûtait 84 % des tokens de
     # sortie du projet (225 appels mesurés, ~1 900 tokens de sortie pour ~540
-    # d'entrée). Le conseil tranche désormais COUNCIL_CHUNK désaccords par appel ;
-    # la décision est rattachée à son désaccord par `entity_id`, jamais par
+    # d'entrée). Le conseil tranche désormais COUNCIL_CHUNK points par appel ;
+    # la décision est rattachée à son point par `entity_id`, jamais par
     # l'ordre d'apparition.
-    async def _one(indexed: tuple[int, list[ReviewVerdict]]) -> list[Correction]:
+    async def _one(indexed: tuple[int, list[Arbitration]]) -> list[Correction]:
         nonlocal done
         lot, chunk = indexed
         async with unit_session(session_factory, session) as s:
-            decisions = await _council_batch(
-                gateway, s, work, chunk, prompt_version, council_model, context_by_entity
+            decisions_by_id = await _council_batch(
+                gateway, s, work, chunk, prompt_version, council_model
             )
             await s.commit()
         done += 1
         await _review_report(
-            progress, done, len(disagreements), f"lot {lot + 1}/{len(chunks)} — {len(chunk)} désaccord(s)"
+            progress, done, len(routed), f"lot {lot + 1}/{len(chunks)} — {len(chunk)} point(s)"
         )
-        return [
-            Correction(
-                entity_id=verdict.entity_id,
-                target_form=(
-                    decisions[verdict.entity_id].target_form
-                    if verdict.entity_id in decisions
-                    else (verdict.proposed_target_form or "")
-                ),
-                justification=(
-                    (decisions[verdict.entity_id].justification or verdict.reason)
-                    if verdict.entity_id in decisions
-                    else verdict.reason
-                )
-                or "tranché par le conseil",
-                auteur="council",
-            )
-            for verdict in chunk
-        ]
+        return _corrections_for(chunk, decisions_by_id)
 
-    chunks = [
-        disagreements[i : i + COUNCIL_CHUNK] for i in range(0, len(disagreements), COUNCIL_CHUNK)
-    ]
-    # Désaccords indépendants : arbitrage en parallèle, corrections rendues
-    # dans l'ordre des verdicts (jamais à l'arrivée).
+    chunks = [routed[i : i + COUNCIL_CHUNK] for i in range(0, len(routed), COUNCIL_CHUNK)]
+    # Points indépendants : arbitrage en parallèle, corrections rendues
+    # dans l'ordre des points routés (jamais à l'arrivée).
     grouped = await fan_out(
         list(enumerate(chunks)), _one, limit=unit_limit(session_factory, concurrency)
     )
@@ -251,7 +496,9 @@ async def review_decisions(
     await _review_report(progress, 1, 1, "persistance des corrections")
     await session.commit()
 
-    # Collisions résiduelles après corrections (les entités corrigées changent de traduction).
+    # Collisions résiduelles après corrections (les entités corrigées changent
+    # de traduction) ; la forme mécanique et la confiance suivent la décision
+    # d'origine, seule la forme cible change.
     corrected = {c.entity_id: c.target_form for c in corrections}
     effective = [
         NomenclatureDecision(
@@ -259,10 +506,14 @@ async def review_decisions(
             target_form=corrected.get(entity_id(work.id, d.entity.canonical_form), d.target_form),
             strategie=d.strategie,
             justification=d.justification,
+            mechanical_form=d.mechanical_form,
+            confidence=d.confidence,
         )
-        for d in top
+        for d in ordered
     ]
-    remaining = detect_collisions(work.id, effective)
+    remaining = _justified_collisions(
+        detect_collisions(work.id, effective), {c.entity_id: c for c in corrections}
+    )
     return ReviewOutcome(
         verdicts=result.verdicts, corrections=corrections, remaining_collisions=remaining
     )
@@ -278,21 +529,23 @@ async def _review(
     model: str,
     *,
     role: str = "judge",
+    label: str = "relecture des décisions",
     progress: ReviewProgressFn | None = None,
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     concurrency: int = DEFAULT_PHASE_CONCURRENCY,
 ) -> ReviewResult:
     """Relecture par lots de `JUDGE_CHUNK` décisions (sortie bornée).
 
-    Un seul lot de `TOP_N` décisions dépassait le timeout de la passerelle : la
-    sortie du relecteur (verdicts + raisonnement) se comptait en dizaines de
-    milliers de tokens et les deux tentatives tombaient en timeout. Chaque lot
-    porte sa clé d'idempotence : la reprise ne re-joue que les lots non aboutis
-    (invariant 6). Les lots sont indépendants : ils tournent en parallèle, les
-    verdicts sont agrégés dans l'ordre des lots (jamais à l'arrivée).
+    Un seul lot de plusieurs centaines de décisions dépassait le timeout de la
+    passerelle : la sortie du relecteur (verdicts + raisonnement) se comptait
+    en dizaines de milliers de tokens et les deux tentatives tombaient en
+    timeout. Chaque lot porte sa clé d'idempotence : la reprise ne re-joue que
+    les lots non aboutis (invariant 6). Les lots sont indépendants : ils
+    tournent en parallèle, les verdicts sont agrégés dans l'ordre des lots
+    (jamais à l'arrivée).
     """
     chunks = [decisions[i : i + JUDGE_CHUNK] for i in range(0, len(decisions), JUDGE_CHUNK)]
-    await _review_report(progress, 0, len(chunks), "relecture des décisions")
+    await _review_report(progress, 0, len(chunks), label)
     done = 0
 
     async def _one(indexed: tuple[int, list[NomenclatureDecision]]) -> list[ReviewVerdict]:
@@ -300,8 +553,13 @@ async def _review(
         lot, chunk = indexed
         payload = _decisions_payload(work.id, chunk)
         user = (
-            f"Collisions détectées : {json.dumps([c.target_form for c in collisions], ensure_ascii=False)}\n"
-            f"Décisions à relire :\n{json.dumps(payload, ensure_ascii=False)}"
+            "Collisions détectées : "
+            + json.dumps(
+                [{"forme_cible": c.target_form, "entites": c.entity_ids} for c in collisions],
+                ensure_ascii=False,
+            )
+            + "\n"
+            + f"Décisions à relire :\n{json.dumps(payload, ensure_ascii=False)}"
         )
         key = idempotency_key(
             "review-judge",
@@ -346,40 +604,43 @@ async def _council_batch(
     gateway: LlmGateway,
     session: AsyncSession,
     work: Work,
-    verdicts: list[ReviewVerdict],
+    items: list[Arbitration],
     prompt_version: str,
     model: str,
-    context_by_entity: dict[str, dict[str, str]] | None = None,
 ) -> dict[str, CouncilVerdict]:
-    """Arbitre un lot de désaccords en un appel ; renvoie les décisions par `entity_id`.
+    """Arbitre un lot de points en un appel ; renvoie les décisions par `entity_id`.
 
-    Chaque désaccord est décrit par sa forme **canonique** (source), son type et
-    la forme cible de la nomenclature, pas seulement par un identifiant haché :
-    le conseil ne peut pas trancher « quelle forme cible choisir » sans savoir
-    de quelle forme il s'agit. Un désaccord sans décision dans la réponse n'en
-    reçoit pas : la proposition du relecteur fait alors foi (dégradation sûre,
-    jamais d'entité perdue).
+    Chaque point est décrit par sa décision (forme canonique source, type, forme
+    cible, stratégie, confiance), la position du relecteur, ses **motifs de
+    routage** et, le cas échéant, les formes canoniques concurrentes de la
+    collision — le conseil tranche sur la matière, pas sur un identifiant
+    haché. Un point sans décision dans la réponse n'en reçoit pas : un
+    désaccord retombe sur la proposition du relecteur, un point à risque reste
+    en l'état (dégradation sûre, jamais d'entité perdue).
     """
-    context_by_entity = context_by_entity or {}
-    payload = []
-    for v in verdicts:
-        context = context_by_entity.get(v.entity_id, {})
+    payload: list[dict[str, Any]] = []
+    for item in items:
+        source = item.decision
         payload.append(
             {
-                "entity_id": v.entity_id,
-                "canonical_form": context.get("canonical_form", ""),
-                "type": context.get("type", ""),
-                "nomenclature_target_form": context.get("target_form", ""),
-                "proposed_target_form": v.proposed_target_form,
-                "reason": v.reason,
+                "entity_id": item.verdict.entity_id,
+                "canonical_form": source.entity.canonical_form if source else "",
+                "type": source.entity.type.value if source else "",
+                "nomenclature_target_form": source.target_form if source else "",
+                "strategie": source.strategie if source else None,
+                "confidence": source.confidence if source else None,
+                "proposed_target_form": item.verdict.proposed_target_form,
+                "reason": item.verdict.reason,
+                "motifs": item.motifs,
+                "collision_with": item.collision_with,
             }
         )
-    user = f"Désaccords à trancher :\n{json.dumps(payload, ensure_ascii=False)}"
+    user = f"Points à trancher :\n{json.dumps(payload, ensure_ascii=False)}"
     digest = hashlib.sha256(
         json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
     ).hexdigest()
     key = idempotency_key("review-council", work.id, digest, prompt_version, model)
-    decision, _call = await gateway.complete(
+    batch, _call = await gateway.complete(
         session=session,
         role="council",
         messages=[
@@ -394,7 +655,7 @@ async def _council_batch(
         prompt_version=prompt_version,
         temperature=0.0,
     )
-    return {d.entity_id: d for d in decision.decisions}
+    return {d.entity_id: d for d in batch.decisions}
 
 
 async def persist_corrections(
