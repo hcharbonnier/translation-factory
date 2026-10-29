@@ -38,7 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.context.alias_index import AliasIndex
 from factory.languages import get_profile, pseudonyms_for
-from factory.llm.client import LlmGateway, idempotency_key
+from factory.llm.client import LlmGateway, LlmResponseError, idempotency_key
 from factory.llm.parallel import DEFAULT_PHASE_CONCURRENCY, fan_out, unit_limit, unit_session
 from factory.models.bible import TermDecision
 from factory.models.ir import Segment
@@ -252,26 +252,43 @@ async def run_contamination_probe(
                 ("sub", substituted),
                 ("masked", masked),
             ):
-                text, _call = await gateway.complete_text(
-                    session=s,
-                    role="translator",
-                    messages=_probe_translate_messages(source, source_language, target_language),
-                    idempotency_key=idempotency_key(
-                        "contam-tr",
-                        kind,
-                        seg.id,
-                        source_language,
-                        target_language,
-                        map_digest,
-                        prompt_version,
-                        translator_model,
-                    ),
-                    prompt_version=prompt_version,
-                    temperature=0.0,
+                key = idempotency_key(
+                    "contam-tr",
+                    kind,
+                    seg.id,
+                    source_language,
+                    target_language,
+                    map_digest,
+                    prompt_version,
+                    translator_model,
                 )
+                try:
+                    text, _call = await gateway.complete_text(
+                        session=s,
+                        role="translator",
+                        messages=_probe_translate_messages(source, source_language, target_language),
+                        idempotency_key=key,
+                        prompt_version=prompt_version,
+                        temperature=0.0,
+                    )
+                except LlmResponseError:
+                    # Repli « pensée coupée » (équivalent `thinking_replay`) :
+                    # un appel qui boucle dans sa trace de raisonnement ne doit
+                    # pas tuer la sonde — appel différent, clé dérivée.
+                    text, _call = await gateway.complete_text(
+                        session=s,
+                        role="translator",
+                        messages=_probe_translate_messages(source, source_language, target_language),
+                        idempotency_key=idempotency_key(key, "sans-pensée"),
+                        prompt_version=prompt_version,
+                        temperature=0.0,
+                        thinking=False,
+                    )
                 translations[kind] = text
-            # Au fil de l'eau : la sonde (et son cache idempotent) survit à un arrêt.
-            await s.commit()
+                # Au fil de l'eau : la sonde (et son cache idempotent) survit à un
+                # arrêt — et la transaction reste close pendant l'appel suivant
+                # (sinon verrou SQLite partagé entre unités parallèles = deadlock).
+                await s.commit()
         return _Translated(
             seg_id=seg.id,
             source_text=seg.source_text,
@@ -319,7 +336,9 @@ async def run_contamination_probe(
                     temperature=0.0,
                 )
                 confidences[kind] = result.confidence
-            await s.commit()
+                # Frontière d'unité : transaction close avant l'appel suivant
+                # (verrou SQLite partagé entre unités parallèles sinon).
+                await s.commit()
         return (
             probed.seg_id,
             confidences["orig"] - confidences["sub"],

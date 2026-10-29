@@ -30,7 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.context.assembler import AssembledContext, Window
 from factory.languages import get_profile
-from factory.llm.client import LlmGateway, idempotency_key, prompt_fingerprint
+from factory.llm.client import CallPlan, LlmGateway, idempotency_key, prompt_fingerprint, thinking_replay
 from factory.models.qa import DeterministicCheck, QaIssue
 from factory.models.translation import TranslationOutput
 from factory.translation.translator import expand_constraints
@@ -318,8 +318,7 @@ async def repair_window(
     d'idempotence reste dans son namespace (`second_chance_key`), avec le spec
     du rôle dédié et l'index de tentative (invariant 6).
     """
-    output, _call = await gateway.complete(
-        session=session,
+    plan = CallPlan(
         role=role,
         messages=build_repair_messages(
             context,
@@ -331,14 +330,19 @@ async def repair_window(
             repair_prompt,
             target_language=target_language,
         ),
-        schema=TranslationOutput,
-        idempotency_key=attempt_key_for(
+        key=attempt_key_for(
             key_namespace, context, failed_ids, issues, failures, attempt, translator_model,
             repair_prompt=repair_prompt,
         ),
+        reasoning_effort=reasoning_effort,
+    )
+    output, _call = await gateway.complete_resilient(
+        session=session,
+        plan=plan,
+        schema=TranslationOutput,
         prompt_version=prompt_version,
         temperature=0.2,
-        reasoning_effort=reasoning_effort,
         bible_version=bible_version,
+        replays=[thinking_replay(plan)],
     )
     return {item.id: item.target for item in output.translations}

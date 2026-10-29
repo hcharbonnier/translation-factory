@@ -33,7 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from factory.config import Settings
 from factory.db.orm import TermDecision
 from factory.languages import get_profile
-from factory.llm.client import LlmGateway, idempotency_key
+from factory.llm.client import CallPlan, LlmGateway, idempotency_key, thinking_replay
 from factory.llm.parallel import DEFAULT_PHASE_CONCURRENCY, fan_out, unit_limit, unit_session
 from factory.models.bible import EntityType
 from factory.models.ir import Work
@@ -701,21 +701,25 @@ async def _review(
             prompt_version,
             model,
         )
+        plan = CallPlan(
+            role=role,
+            messages=[
+                {
+                    "role": "system",
+                    "content": _judge_system_prompt(work.source_language, work.target_language),
+                },
+                {"role": "user", "content": user},
+            ],
+            key=key,
+        )
         async with unit_session(session_factory, session) as s:
-            result, _call = await gateway.complete(
+            result, _call = await gateway.complete_resilient(
                 session=s,
-                role=role,
-                messages=[
-                    {
-                        "role": "system",
-                        "content": _judge_system_prompt(work.source_language, work.target_language),
-                    },
-                    {"role": "user", "content": user},
-                ],
+                plan=plan,
                 schema=ReviewResult,
-                idempotency_key=key,
                 prompt_version=prompt_version,
                 temperature=0.0,
+                replays=[thinking_replay(plan)],
             )
             await s.commit()
         done += 1
@@ -775,8 +779,7 @@ async def _council_batch(
         json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
     ).hexdigest()
     key = idempotency_key("review-council", work.id, digest, prompt_version, model)
-    batch, _call = await gateway.complete(
-        session=session,
+    plan = CallPlan(
         role="council",
         messages=[
             {
@@ -785,10 +788,15 @@ async def _council_batch(
             },
             {"role": "user", "content": user},
         ],
+        key=key,
+    )
+    batch, _call = await gateway.complete_resilient(
+        session=session,
+        plan=plan,
         schema=CouncilBatchDecision,
-        idempotency_key=key,
         prompt_version=prompt_version,
         temperature=0.0,
+        replays=[thinking_replay(plan)],
     )
     return {d.entity_id: d for d in batch.decisions}
 

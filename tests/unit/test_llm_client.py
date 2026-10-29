@@ -117,7 +117,7 @@ async def test_sdk_params_carry_provider_base_key_and_headers(
         "la clé maîtresse (FACTORY_SECRET_KEY) ne sert qu'au chiffrement : "
         "les appels portent la clé API du backend, jamais la clé maîtresse"
     )
-    assert params["num_retries"] == 1, "max_attempts=2 par défaut → 1 retry SDK"
+    assert params["num_retries"] == 14, "max_attempts=15 par défaut → 14 retries SDK (backoff 429)"
     assert params["temperature"] == 0.0
     assert params["tools"], "output_mode tool_call par défaut"
     assert "response_format" not in params

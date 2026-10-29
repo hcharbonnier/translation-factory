@@ -82,6 +82,10 @@ def main(work_id: str) -> int:
             if not raw:
                 continue
             data = json.loads(raw) if isinstance(raw, str) else raw
+            if isinstance(data, str):
+                # Stockage double-encodé (`json.dumps` + colonne `JsonType`) —
+                # format applicatif, les lecteurs décodent deux fois.
+                data = json.loads(data)
             if not isinstance(data, dict):
                 continue
             rows_judge += 1

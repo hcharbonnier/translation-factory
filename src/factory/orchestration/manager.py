@@ -933,17 +933,25 @@ class _Gate:
         La colonne `jobs.progress` survit au rechargement de la page (les
         événements SSE sont éphémères) — payload standard :
         `{phase, current, total, message}`.
+
+        La persistance est **au mieux** : une transaction d'écriture ouverte
+        sur une autre connexion (SQLite sérialise les écritures) ne doit jamais
+        faire échouer le job pour un indicateur de progression — même contrat
+        que `_watch_temporal_progress`.
         """
         payload = dict(event)
         payload.setdefault("kind", "job.progress")
         payload["job_id"] = self._job_id
-        async with self._session_factory() as session:
-            job = await session.get(Job, self._job_id)
-            if job is not None:
-                job.progress = {
-                    key: payload[key]
-                    for key in ("phase", "current", "total", "message")
-                    if key in payload
-                }
-                await session.commit()
+        try:
+            async with self._session_factory() as session:
+                job = await session.get(Job, self._job_id)
+                if job is not None:
+                    job.progress = {
+                        key: payload[key]
+                        for key in ("phase", "current", "total", "message")
+                        if key in payload
+                    }
+                    await session.commit()
+        except Exception:  # noqa: BLE001 — la progression ne doit jamais faire échouer le job
+            pass
         await self._emit(self._work_id, payload)

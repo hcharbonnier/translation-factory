@@ -8,7 +8,8 @@ Checklist **unique** du projet. Elle absorbe `CHECKLIST-migration-litellm.md` (s
 Convention : `- [x]` fait · `- [ ]` à faire · `- [!]` alerte. Preuve = code + test présents.
 Les identifiants (`B-6`, `J2`, `V-8a`, `H11`…) renvoient à `docs/plan.md`.
 
-Compteur de non-régression faisant foi : **1291 tests verts** (1 skip ; 1289 + 2 tests V-8a, exécution complète en 8 min 57 le 27/10 après V-8a) · `mypy --strict`
+Compteur de non-régression faisant foi : **1295 tests verts** (1 skip ; 1291 + 4 tests de
+non-régression pilote, exécution complète en 8 min 26 le 29/10) · `mypy --strict`
 (147 fichiers) · `ruff` · build webui + `i18n:check` (913 chaînes, parité en/fr, non rejoués depuis `ac8d34e`) — 27/10, ancienne exécution
 complète en 8 min 24, HEAD `ac8d34e`. *(La consolidation documentaire du 27/10 n'a touché aucun
 code ; compteur non rejoué. Piège méthodologique avéré à trois reprises : un handover « non
@@ -289,8 +290,13 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       reprise après déploiement re-juge ses fenêtres — **à annoncer avant le pilote**
 - [!] Changer le modèle de l'écrivain re-traduit tout le corpus (invariant 6) — **à annoncer avant le
       pilote**
-- [ ] **À valider sur un fournisseur réel** : surface exacte `/responses` du SDK (corps, efforts par
-      modèle) ; rendu des coûts à paliers ; options de thinking publiées croisées avec le fournisseur
+- [x] **Options de thinking croisées avec un fournisseur réel** (28/10, OpenRouter, sondes) : le
+      champ `thinking` (objet) y est **ignoré** — coupure (`{type: disabled}`) et budget
+      (`{budget_tokens}`) sans effet mesuré (budget 500 → 7 903 tokens de raisonnement). Seul
+      `reasoning_effort` (paramètre OpenAI top-level) agit : `none` = 0 token, `low` = borné.
+      Posé : `judge=none`, `glm=low`. `tool_choice` (objet) refusé en mode thinking côté Alibaba →
+      `output_mode=json_schema` pour `namer`. Reste à valider : surface exacte `/responses` du SDK ;
+      rendu des coûts à paliers.
 - [ ] Gates : VRAM/résidence des poids + KV caches ; template Nemotron ; métrique de bascules ;
       A/B qualité/coût du fenêtrage dynamique contre le mode fixe 25
 - [ ] **Seconde chance — avant activation par défaut** : A/B avec le gate ouvert (taux de flaggés
@@ -301,8 +307,8 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
 ## 10. Étapes opérateur / hors code (un seul endroit)
 
 - [ ] Calibration du juge sur jeu annoté (voir J1/J2) — `factory calibrate` / `POST /api/calibrate`
-- [ ] Pilote de coût 20 chapitres (J1)
-- [ ] Fumée E2E non-chinoise (J1)
+- [x] Pilote de coût 20 chapitres (J1) — 29/10, résultats §13
+- [x] Fumée E2E non-chinoise (J1) — 29/10 (B en→fr, C fr→en), résultats §13
 - [ ] Re-pilote de coût par paire + calibration `RATIO_BOUNDS` sur ja→fr
 - [ ] Attestation R1 : cohérence des données après migration `0004` sur PostgreSQL
 - [ ] Sauvegarde `pg_dump` planifiée + test de restauration
@@ -311,11 +317,14 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
 
 ## 11. Risques à surveiller (à cocher à chaque jalon)
 
-- [ ] Coût du pilote dans les prévisions (juge séparé inclus)
+- [x] Coût du pilote dans les prévisions (juge séparé inclus) — mesuré §13 : juge ≈ 64–79 % des
+      jetons selon la chaîne
 - [ ] Dérive stylistique mesurée sur échantillons à intervalles réguliers
 - [ ] Qualité de la pré-passe (collisions résiduelles = 0)
 - [ ] Biais du juge calibré (minimum `MIN_ANNOTATED = 30`, calibration 30 dev + 30 test, objectif 200)
-- [ ] Limites de débit fournisseur (RPM/TPM, backoff)
+- [x] Limites de débit fournisseur (RPM/TPM, backoff) — vécu 28/10 : fenêtres de rejet ~90 s ;
+      retries SDK portés à 15 (6 essais ≈ 15 s de patience ne suffisaient pas — `MAX_RETRY_DELAY`
+      plafonne le backoff à 8 s)
 - [ ] Modèle épinglé dans le manifeste, alerte sur changement en cours de run
 - [ ] Faux positifs des contrôles `blocking` récents (sondes V-13)
 
@@ -326,4 +335,46 @@ notes `STATUS_*.md` absorbés dans `docs/rapport.md`. Fusion du 27/10 : `plan-qu
 `plan-validation-hypotheses.md`, `plan-nommage-entites.md` et `CHECKLIST-migration-litellm.md`
 absorbés dans `docs/plan.md` et ce fichier. Dates clés : socle 15/10 · multilingue 16/10 · durable
 16/10 · SOTA 18/10 · webui 18–22/10 · séries 21/10 · parallélisme 20/10 · pipeline complet 22/10 ·
-LiteLLM 25–26/10 · nommage 27/10 · lots A, B-1…B-5, V-1…V-7, V-11 27/10.
+LiteLLM 25–26/10 · nommage 27/10 · lots A, B-1…B-5, V-1…V-7, V-11 27/10 · pilote J1 28–29/10.
+
+## 13. Résultats du pilote J1 (relevés E.5, 28–29/10)
+
+Chaînes exécutées sur `pilot.db` (copie de conservation : `archive/pilot-j1-20261029.db`) :
+**A** zh→fr `wpilot` (20 ch., échantillon 20, sondes 5) · **B** en→fr `wpilot-en` (20 ch.,
+échantillon 5) · **C** fr→en `wpilot-fr` (21 ch. ré-ingérés depuis l'export français de A,
+échantillon 3). Modèles imposés, budget 10 USD/run jamais atteint, concurrence 2 pour A puis 4.
+
+| Mesure | A zh→fr | B en→fr | C fr→en |
+|---|---|---|---|
+| Segments (échantillon) | 990 (20/20) | 325 (5/20) | 420 (3/21) |
+| Statuts finaux | 928 acc. · 62 fl. (**6,3 %**) | 304 · 21 (**6,5 %**) | 380 · 40 (**9,5 %**) |
+| Part du juge (jetons) | **79,2 %** | 63,8 % | 70,8 % |
+| Appels LLM (bench) | 1 284 | 397 | 406 |
+| Durée bench | ~10 h (conc. 2) | 1,7 h (conc. 4) | 1,1 h (conc. 4) |
+| Extrapolation 20 ch. | ~1 284 appels / ~10 h | 1 588 appels / 6,8 h | 2 842 appels / 7,8 h |
+| V-8a (passes avec `issue_keys`) | 360/360 | 120/120 | 130/130 |
+| Bible gelée | v88 · 339 ent. · 636 déc. | v108 · 352 · 419 | v120 · 564 · 509 |
+
+- **Coût réel** : **11,2 USD** sur la clé OpenRouter (1,59 → 12,77 sur 50) — dont une part de
+  gaspillage (boucles de raisonnement à 131 072 tokens, re-jeux de mise au point). Le compteur
+  applicatif reste à 0 $ (D-M22, modèles hors carte) : la garde budgétaire est **aveugle** sur ce
+  type de modèle — à traiter (budget basé sur les tokens ?).
+- **Pré-passe** : 0 entité non décidée, 0 repli « identité » persisté, 0 `keep` silencieux
+  (A-7) ; collisions résiduelles 3–5 et incohérences composées 11–43 tracées au gel (A-8/A-9) ;
+  19 résumés de chapitre sur 20 pour A (un chapitre sans segments propres au découpage).
+- **E-5b observé** (B) : crédits « Translator: Strivon, Ash / Editor: Geoffrey_, Lancent » ingérés
+  comme récit **et** comme entités (« Ash Strivon » / `namer : transliterate`, « Geoffrey_ » et
+  « Lancent » / `keep` tracé). Défaut documenté, non corrigé.
+- **Anomalies de traduction** : ids hors fenêtre (1 × A), segments manquants (3 × B) — repris par
+  la validation d'alignement + requête bornée sur les manquants ; rondes de réparation
+  (B : 10, C : 6 ; A non agrégé, ex. ch. 2 : 19 segments réparés).
+- **Accidents de mise au point** (11 jobs en échec, chacun diagnostiqué ; les correctifs ont
+  chacun leur non-régression) : verrou SQLite progression (job 1) → `_Gate.progress` au mieux +
+  WAL + reports après commit ; troncatures sur plafond maison 16 384 (jobs 2, 6) → **retrait de
+  tous les `max_token`** ; fenêtres 429 ~90 s (jobs 3–5) → retries SDK 15 avec backoff ; boucles
+  de raisonnement 131 072 (jobs 6, 10, 17) → `reasoning_effort` + replis « réparation à message
+  resserré » ; `tool_choice` refusé en mode thinking (job 13) → `output_mode=json_schema` pour
+  `namer` ; verrou SQLite du parallélisme des sondes (job 10) → commit par appel.
+- **Reste ouvert** : jeu annoté 60 segments (30 dev + 30 test) et œuvre témoin peu diffusée
+  (V-16 à construire avant toute annotation) ; confidentialité du compte OpenRouter (côté
+  opérateur) ; dérive du compteur budgétaire (ci-dessus).

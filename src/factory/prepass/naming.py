@@ -32,7 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from factory.context.alias_index import AliasIndex
 from factory.db.orm import Entity, StyleGuide, Summary, TermDecision
 from factory.languages import get_profile
-from factory.llm.client import LlmGateway, idempotency_key, prompt_fingerprint
+from factory.llm.client import CallPlan, LlmGateway, idempotency_key, prompt_fingerprint
 from factory.llm.parallel import DEFAULT_PHASE_CONCURRENCY, fan_out, unit_limit, unit_session
 from factory.models.ir import Work
 from factory.models.prepass import NamingBatch
@@ -469,18 +469,37 @@ async def name_entities(
             model,
             prompt_fingerprint(system_prompt),
         )
+        plan = CallPlan(
+            role=role,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user},
+            ],
+            key=key,
+        )
+        # Réparation d'une réponse inexploitable (boucle de raisonnement,
+        # sortie tronquée) : demande resserrée + mention de l'échec — appel
+        # différent, clé propre (invariant 6, motif des pliages).
+        repair_messages = [dict(message) for message in plan.messages]
+        repair_messages[-1]["content"] += (
+            "\n\nTa réponse précédente était inutilisable (trop longue ou tronquée). "
+            "Réponds brièvement et directement avec le JSON du schéma demandé, "
+            "sans commentaire ni détour."
+        )
+        repair = CallPlan(
+            role=role,
+            messages=repair_messages,
+            key=idempotency_key(key, "repair"),
+            thinking=False,
+        )
         async with unit_session(session_factory, session) as s:
-            result, _call = await gateway.complete(
+            result, _call = await gateway.complete_resilient(
                 session=s,
-                role=role,
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user},
-                ],
+                plan=plan,
                 schema=NamingBatch,
-                idempotency_key=key,
                 prompt_version=prompt_version,
                 temperature=0.0,
+                replays=[repair],
             )
             await s.commit()
         done += 1
@@ -623,18 +642,37 @@ async def rename_entities(
             model,
             prompt_fingerprint(system_prompt),
         )
+        plan = CallPlan(
+            role=role,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user},
+            ],
+            key=key,
+        )
+        # Réparation d'une réponse inexploitable (boucle de raisonnement,
+        # sortie tronquée) : demande resserrée + mention de l'échec — appel
+        # différent, clé propre (invariant 6, motif des pliages).
+        repair_messages = [dict(message) for message in plan.messages]
+        repair_messages[-1]["content"] += (
+            "\n\nTa réponse précédente était inutilisable (trop longue ou tronquée). "
+            "Réponds brièvement et directement avec le JSON du schéma demandé, "
+            "sans commentaire ni détour."
+        )
+        repair = CallPlan(
+            role=role,
+            messages=repair_messages,
+            key=idempotency_key(key, "repair"),
+            thinking=False,
+        )
         async with unit_session(session_factory, session) as s:
-            result, _call = await gateway.complete(
+            result, _call = await gateway.complete_resilient(
                 session=s,
-                role=role,
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user},
-                ],
+                plan=plan,
                 schema=NamingBatch,
-                idempotency_key=key,
                 prompt_version=prompt_version,
                 temperature=0.0,
+                replays=[repair],
             )
             await s.commit()
         done += 1

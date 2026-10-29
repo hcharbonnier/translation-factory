@@ -239,6 +239,7 @@ async def run_prepass(
         concurrency=concurrency,
     )
     degraded_folds = arc_outcome.degraded + work_outcome.degraded
+    await session.commit()
     if degraded_folds:
         await _report(
             "résumés",
@@ -246,7 +247,6 @@ async def run_prepass(
             total_folds,
             f"{degraded_folds} résumé(s) borné(s) (sortie hors budget)",
         )
-    await session.commit()
 
     # 3. Reduce : résolution d'entités, fréquences, 1re apparition.
     # Segments « validation des variantes » / « validation des types » émis par
@@ -282,8 +282,11 @@ async def run_prepass(
         if unfound:
             parts.append(f"{len(unfound)} forme(s) extraite(s) introuvable(s) dans le texte")
         reduce_message += " · dégradations : " + " ; ".join(parts)
-    await _report("réduction", 1, 1, reduce_message)
+    # Commit **avant** tout report de progression : `jobs.progress` s'écrit sur
+    # une autre connexion — pendant la transaction, SQLite la bloquerait
+    # (verrou partagé = deadlock sur timeout).
     await session.commit()
+    await _report("réduction", 1, 1, reduce_message)
 
     # 4. Nomenclature : décisions par ordre de fréquence (règles déterministes).
     await _tick()
@@ -315,8 +318,8 @@ async def run_prepass(
             for d in decisions
             if reduce_mod.entity_id(work.id, d.entity.canonical_form) not in final_eids
         ]
-    await _report("nomenclature", 1, 1)
     await session.commit()
+    await _report("nomenclature", 1, 1)
 
     # 5. Guide de style (rôle analyst).
     await _tick()
@@ -330,8 +333,8 @@ async def run_prepass(
         model=analyst_model,
         model_plain=analyst_model_plain,
     )
-    await _report("guide de style", 1, 1)
     await session.commit()
+    await _report("guide de style", 1, 1)
 
     # 5bis. Nommage éditorial (rôle `namer`, plan nommage N2/D-N2) : les entités
     # qu'aucune règle mécanique n'a tranchées (profils hors pinyin/hepburn)
@@ -406,8 +409,8 @@ async def run_prepass(
     await _report("gel", 0, 1, "gel de la bible v0")
     bible_version, run_entry_id = await _freeze(session, work, settings, models, run_id)
     run_id = run_entry_id
-    await _report("gel", 1, 1)
     await session.commit()
+    await _report("gel", 1, 1)
 
     entity_count = len(entities)
     decision_count = (

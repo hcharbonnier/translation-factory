@@ -800,7 +800,7 @@ class LlmGateway:
         json_mode: bool = True,
         limiter: Limiter | None = None,
         timeout: float = 600.0,
-        max_attempts: int = 2,
+        max_attempts: int = 15,
         extra_headers: dict[str, str] | None = None,
     ) -> None:
         self.models = models
@@ -836,6 +836,10 @@ class LlmGateway:
         self._limiter = limiter
         # Nombre d'essais d'un même appel : délégué au SDK (`num_retries`, D-M25) —
         # **aucun** retry applicatif, **jamais** de bascule de modèle (annexe 1a).
+        # Défaut 15 : les retries SDK font du backoff exponentiel sur les 429
+        # (fenêtre de débit du provider) mais plafonné (`MAX_RETRY_DELAY` = 8 s) :
+        # il faut ~15 essais pour traverser une fenêtre de rejet de 90 s observée
+        # chez le provider ; un seul retry laisse mourir le job.
         self._default_max_attempts = max_attempts
         # Timeout transport (secondes) : borne des appels au backend. Contrairement
         # aux réglages sémantiques (modèle, raisonnement), sa modification
@@ -1010,6 +1014,7 @@ class LlmGateway:
                     idempotency_key=candidate.key,
                     prompt_version=prompt_version,
                     temperature=temperature,
+                    reasoning_effort=candidate.reasoning_effort,
                     thinking=candidate.thinking,
                     bible_version=bible_version,
                 )
@@ -1223,7 +1228,7 @@ class LlmGateway:
         max_tokens: int | None,
         thinking: dict[str, Any] | None = None,
         response_format: dict[str, Any] | None = None,
-        max_attempts: int = 2,
+        max_attempts: int = 15,
         attempt_id: str = "",
         conn: BackendConn | None = None,
     ) -> tuple[str, Usage, int, float]:
@@ -1290,7 +1295,7 @@ class LlmGateway:
         tool: dict[str, Any] | None,
         structured: bool,
         conn: BackendConn | None = None,
-        max_attempts: int = 2,
+        max_attempts: int = 15,
     ) -> tuple[str, Usage, int, float]:
         """Envoie la requête, avec repli de transport si le backend refuse le champ.
 
@@ -1367,7 +1372,7 @@ class LlmGateway:
         *,
         structured: bool = False,
         conn: BackendConn | None = None,
-        max_attempts: int = 2,
+        max_attempts: int = 15,
     ) -> tuple[str, Usage, int, float]:
         """Émission d'une requête (stub injecté ou SDK LiteLLM) et parsing.
 
@@ -1483,3 +1488,17 @@ class CallPlan:
     key: str
     #: Bascule de la pensée **pour cet appel** (`None` = réglage du rôle).
     thinking: bool | None = None
+    #: Escalade d'effort **pour cet appel** (C2.2, `None` = réglage du rôle).
+    reasoning_effort: str | None = None
+
+
+def thinking_replay(plan: CallPlan) -> CallPlan:
+    """Repli « pensée coupée » : remède d'un appel qui boucle dans sa trace de
+    raisonnement (sortie tronquée au plafond de pensée).
+
+    Même demande, pensée coupée — un **appel différent**, donc une clé
+    d'idempotence dérivée (invariant 6). Le kill-switch `thinking: false` est
+    intangible côté requête ; un modèle à raisonnement obligatoire refuse ce
+    repli et `complete_resilient` remonte alors l'échec d'origine.
+    """
+    return replace(plan, thinking=False, key=idempotency_key(plan.key, "sans-pensée"))

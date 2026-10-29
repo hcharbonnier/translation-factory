@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 
+from sqlalchemy import event, make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
 from factory.config import Settings, get_settings
@@ -18,7 +20,24 @@ def make_engine(settings: Settings | None = None, url: str | None = None) -> Asy
     # (chapitre + passes du juge), ≈ `llm_phase_concurrency + arcs_actifs` côté
     # résumés. Avec les défauts (2 × 5 = 10) ; une valeur de phase élevée doit
     # rester sous ce plafond, sinon attendre une connexion du pool (30 s).
-    return create_async_engine(resolved_url, future=True, pool_size=10, max_overflow=20)
+    kwargs: dict[str, Any] = {"future": True, "pool_size": 10, "max_overflow": 20}
+    is_sqlite = make_url(resolved_url).get_backend_name() == "sqlite"
+    if is_sqlite:
+        # SQLite (dev/pilote) sérialise les écritures : un timeout de verrou
+        # élevé fait attendre les écritures concurrentes (`llm_calls` pendant un
+        # fan-out, `jobs.progress`) au lieu de lever `database is locked`.
+        kwargs["connect_args"] = {"timeout": 30.0}
+    engine = create_async_engine(resolved_url, **kwargs)
+    if is_sqlite:
+        # WAL : les lecteurs (statuts, progression) ne bloquent plus la fin
+        # d'une transaction d'écriture ; le mode est persistant dans le fichier.
+        @event.listens_for(engine.sync_engine, "connect")
+        def _sqlite_pragmas(dbapi_connection: Any, _record: Any) -> None:
+            cursor = dbapi_connection.cursor()
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.close()
+
+    return engine
 
 
 def make_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:

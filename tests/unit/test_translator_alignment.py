@@ -17,6 +17,27 @@ def _output(*items: tuple[str, str]) -> TranslationOutput:
     )
 
 
+def _gateway(complete: AsyncMock) -> SimpleNamespace:
+    """`complete_resilient` minimal : rejoue le mapping plan → `complete`."""
+
+    async def _resilient(**kwargs: Any) -> tuple[Any, Any]:
+        plan = kwargs["plan"]
+        return await complete(
+            session=kwargs["session"],
+            role=plan.role,
+            messages=plan.messages,
+            schema=kwargs["schema"],
+            idempotency_key=plan.key,
+            prompt_version=kwargs.get("prompt_version"),
+            temperature=kwargs.get("temperature", 0.0),
+            reasoning_effort=plan.reasoning_effort,
+            thinking=plan.thinking,
+            bible_version=kwargs.get("bible_version"),
+        )
+
+    return SimpleNamespace(complete_resilient=_resilient)
+
+
 def test_validate_output_drops_extras_and_detects_duplicates() -> None:
     validated = translator.validate_translation_output(
         ["s1", "s2"],
@@ -53,7 +74,7 @@ async def test_translate_window_retries_only_missing_segments() -> None:
             (_output(("s2", "deux"), ("s1", "ignoré")), SimpleNamespace()),
         ]
     )
-    gateway = SimpleNamespace(complete=complete)
+    gateway = _gateway(complete)
 
     result = await translator.translate_window(
         cast(Any, gateway),
@@ -86,7 +107,7 @@ async def test_translate_window_does_not_retry_a_complete_output() -> None:
         ),
     )
     complete = AsyncMock(return_value=(_output(("s1", "un")), SimpleNamespace()))
-    gateway = SimpleNamespace(complete=complete)
+    gateway = _gateway(complete)
 
     result = await translator.translate_window(
         cast(Any, gateway),

@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.db.orm import Summary
 from factory.languages import get_profile
-from factory.llm.client import LlmError, LlmGateway, idempotency_key, prompt_fingerprint
+from factory.llm.client import CallPlan, LlmError, LlmGateway, idempotency_key, prompt_fingerprint
 from factory.models.ir import Chapter, Work, chapter_hash
 from factory.models.prepass import ChapterExtraction
 from factory.orchestration.errors import JobCanceled
@@ -214,19 +214,34 @@ async def map_chapter(
         else build_system_prompt(work.source_language, work.target_language)
     )
     key = _map_key(work, chapter, prompt_version, model, system_prompt=effective_prompt)
-    extraction, _call = await gateway.complete(
-        session=session,
+    messages = build_map_messages(
+        chapter,
+        work.source_language,
+        work.target_language,
+        system_prompt=effective_prompt,
+    )
+    plan = CallPlan(role="extractor", messages=messages, key=key)
+    # Réparation d'une réponse structurée inexploitable (JSON absent ou mal
+    # formé — §6 : retry borné, 2 tentatives) : appel différent, clé propre.
+    repair_messages = [dict(message) for message in messages]
+    repair_messages[-1]["content"] += (
+        "\n\nTa réponse précédente était inutilisable (JSON absent ou mal formé). "
+        "Réponds UNIQUEMENT avec le JSON du schéma demandé, sans commentaire. "
+        "Les champs d'énumération prennent leurs valeurs exactement comme elles "
+        "figurent dans le schéma (en anglais) — ne les traduis jamais."
+    )
+    repair = CallPlan(
         role="extractor",
-        messages=build_map_messages(
-            chapter,
-            work.source_language,
-            work.target_language,
-            system_prompt=effective_prompt,
-        ),
+        messages=repair_messages,
+        key=idempotency_key(key, "repair"),
+    )
+    extraction, _call = await gateway.complete_resilient(
+        session=session,
+        plan=plan,
         schema=ChapterExtraction,
-        idempotency_key=key,
         prompt_version=prompt_version,
         temperature=0.0,
+        replays=[repair],
     )
     await _store_chapter_summary(session, work.id, chapter, extraction)
     return extraction

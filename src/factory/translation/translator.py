@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.context.assembler import AssembledContext
 from factory.languages import get_profile
-from factory.llm.client import LlmGateway, idempotency_key, prompt_fingerprint
+from factory.llm.client import CallPlan, LlmGateway, idempotency_key, prompt_fingerprint, thinking_replay
 from factory.models.translation import SceneAnalysis, TranslationOutput
 from factory.translation.scene import scene_to_text
 
@@ -197,18 +197,22 @@ async def translate_window(
     messages = build_translate_messages(
         context, scene, translate_prompt, target_language=target_language
     )
-    output, _call = await gateway.complete(
-        session=session,
+    plan = CallPlan(
         role="translator",
         messages=messages,
-        schema=TranslationOutput,
-        idempotency_key=translation_key(
+        key=translation_key(
             context, analyst_model, translator_model, translate_prompt=translate_prompt
         ),
+        reasoning_effort=reasoning_effort,
+    )
+    output, _call = await gateway.complete_resilient(
+        session=session,
+        plan=plan,
+        schema=TranslationOutput,
         prompt_version=prompt_version,
         temperature=TRANSLATE_TEMPERATURE,
-        reasoning_effort=reasoning_effort,
         bible_version=bible_version,
+        replays=[thinking_replay(plan)],
     )
     validated = validate_translation_output(context.window.segment_ids, output)
     _log_alignment_anomalies(validated)
@@ -227,22 +231,26 @@ async def translate_window(
         + ", ".join(validated.missing_ids)
         + ". Ne renvoie aucun autre segment."
     )
-    retry_output, _retry_call = await gateway.complete(
-        session=session,
+    retry_plan = CallPlan(
         role="translator",
         messages=retry_messages,
-        schema=TranslationOutput,
-        idempotency_key=idempotency_key(
+        key=idempotency_key(
             "translate-missing",
             translation_key(context, analyst_model, translator_model, translate_prompt=translate_prompt),
             prompt_version,
             translator_model,
             *validated.missing_ids,
         ),
+        reasoning_effort=reasoning_effort,
+    )
+    retry_output, _retry_call = await gateway.complete_resilient(
+        session=session,
+        plan=retry_plan,
+        schema=TranslationOutput,
         prompt_version=prompt_version,
         temperature=TRANSLATE_TEMPERATURE,
-        reasoning_effort=reasoning_effort,
         bible_version=bible_version,
+        replays=[thinking_replay(retry_plan)],
     )
     retried = validate_translation_output(validated.missing_ids, retry_output)
     _log_alignment_anomalies(retried)

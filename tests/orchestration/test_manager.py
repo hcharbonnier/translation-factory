@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
+import types
 from typing import Any
 
 import pytest
@@ -15,6 +17,7 @@ from factory.orchestration.manager import (
     InvalidJobState,
     JobManager,
     UnknownStage,
+    _Gate,
 )
 from factory.orchestration.temporal import TemporalBridge
 
@@ -969,3 +972,126 @@ async def test_done_cannot_overwrite_concurrent_pause(engine, monkeypatch) -> No
     await manager.resume(job.id)
     await asyncio.wait_for(manager.wait(job.id), timeout=15)
     assert (await manager.get(job.id)).status == "done"
+
+
+# ------------------------------- progression : persistance au mieux, jamais fatale
+
+
+async def test_gate_progress_swallows_db_errors_and_still_emits() -> None:
+    """`jobs.progress` ne tue jamais le job (contrat de `_watch_temporal_progress`).
+
+    Régression pilote J1 : une transaction d'écriture ouverte sur une autre
+    connexion SQLite rend l'UPDATE `jobs` impossible (`database is locked`) —
+    la progression est alors perdue, jamais le job.
+    """
+
+    class _BrokenSession:
+        async def __aenter__(self) -> _BrokenSession:
+            return self
+
+        async def __aexit__(self, *exc: object) -> bool:
+            return False
+
+        async def get(self, _model: object, _ident: object) -> object:
+            return types.SimpleNamespace(progress=None)
+
+        async def commit(self) -> None:
+            raise sqlite3.OperationalError("database is locked")
+
+    emitted: list[dict[str, Any]] = []
+
+    async def _emit(work_id: str, event: dict[str, Any]) -> None:
+        del work_id
+        emitted.append(event)
+
+    gate = _Gate(lambda: _BrokenSession(), 1, "w-test", _emit, poll_interval=0.05)
+    await gate.progress({"phase": "réduction", "current": 1, "total": 1})
+    assert emitted == [
+        {"phase": "réduction", "current": 1, "total": 1, "kind": "job.progress", "job_id": 1}
+    ]
+
+
+async def test_gate_progress_persists_payload_column(engine) -> None:
+    """Chemin nominal : le payload survit au rechargement (colonne `jobs.progress`)."""
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    await seed_work(session_factory, "w-prog")
+    async with session_factory() as session:
+        job = Job(work_id="w-prog", stage="prepass", status="running")
+        session.add(job)
+        await session.commit()
+        job_id = job.id
+
+    emitted: list[dict[str, Any]] = []
+
+    async def _emit(work_id: str, event: dict[str, Any]) -> None:
+        del work_id
+        emitted.append(event)
+
+    gate = _Gate(session_factory, job_id, "w-prog", _emit, poll_interval=0.05)
+    await gate.progress({"phase": "gel", "current": 1, "total": 1, "message": "gel de la bible v0"})
+
+    async with session_factory() as session:
+        row = await session.get(Job, job_id)
+        assert row is not None
+        assert row.progress == {
+            "phase": "gel",
+            "current": 1,
+            "total": 1,
+            "message": "gel de la bible v0",
+        }
+    assert len(emitted) == 1
+    assert emitted[0]["kind"] == "job.progress"
+
+
+async def test_gate_progress_outlives_a_concurrent_write_lock(tmp_path) -> None:
+    """Verrou SQLite réel : l'UPDATE de progression attend la transaction ouverte.
+
+    Une session détient le verrou d'écriture (flush sans commit) pendant que la
+    progression s'écrit sur une connexion distincte — le timeout de verrou
+    (`make_engine`) fait patienter l'UPDATE au lieu de lever `database is locked`.
+    """
+    from factory.db.engine import ensure_schema, make_engine
+    from factory.db.orm import Work as WorkRow
+
+    engine = make_engine(url=f"sqlite+aiosqlite:///{tmp_path / 'pilot.db'}")
+    try:
+        await ensure_schema(engine)
+        session_factory = async_sessionmaker(engine, expire_on_commit=False)
+        async with session_factory() as session:
+            session.add(
+                WorkRow(id="w-lock", title="T", source_language="zh-s", target_language="fr")
+            )
+            session.add(Job(work_id="w-lock", stage="prepass", status="running"))
+            await session.commit()
+        async with session_factory() as session:
+            job_id = (await session.execute(select(Job.id))).scalar_one()
+
+        emitted: list[dict[str, Any]] = []
+
+        async def _emit(work_id: str, event: dict[str, Any]) -> None:
+            del work_id
+            emitted.append(event)
+
+        gate = _Gate(session_factory, job_id, "w-lock", _emit, poll_interval=0.05)
+
+        async with session_factory() as session:
+            row = await session.get(Job, job_id)
+            assert row is not None
+            row.progress = {"phase": "avant"}
+            await session.flush()
+
+            async def _release_soon() -> None:
+                await asyncio.sleep(0.2)
+                await session.commit()
+
+            release = asyncio.create_task(_release_soon())
+            await gate.progress({"phase": "après", "current": 1, "total": 1})
+            await release
+
+        async with session_factory() as session:
+            row = await session.get(Job, job_id)
+            assert row is not None
+            assert row.progress == {"phase": "après", "current": 1, "total": 1}
+        assert len(emitted) == 1
+    finally:
+        await engine.dispose()
