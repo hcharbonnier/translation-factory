@@ -41,6 +41,8 @@ def test_setting_schemas_inventory() -> None:
         "second_chance_enabled",
         "judge_passes",
         "judge_passes_reinforced",
+        "judge_disagreement_rejudge",
+        "thresholds_fixed_at",
         "generic_copy_of_source_ratio",
         "generic_ngram_min_repeats",
         "generic_lingua_enabled",
@@ -92,10 +94,22 @@ def test_setting_bounds_and_enum() -> None:
         cs.validate_setting("judge_passes", 0)
     with pytest.raises(cs.SettingValidationError, match="maximum"):
         cs.validate_setting("judge_passes_reinforced", 21)
+    with pytest.raises(cs.SettingValidationError, match="maximum"):
+        cs.validate_setting("judge_disagreement_rejudge", 0.6)
     with pytest.raises(cs.SettingValidationError, match="hors liste"):
         cs.validate_setting("log_level", "VERBOSE")
     with pytest.raises(cs.SettingValidationError, match="minimum"):
         cs.validate_setting("budget_usd", -1.0)
+
+
+def test_setting_date_is_iso() -> None:
+    assert cs.validate_setting("thresholds_fixed_at", "2026-10-27") == "2026-10-27"
+    with pytest.raises(cs.SettingValidationError, match="date ISO"):
+        cs.validate_setting("thresholds_fixed_at", "27/10/2026")
+    with pytest.raises(cs.SettingValidationError, match="date ISO"):
+        cs.validate_setting("thresholds_fixed_at", "2026-13-01")
+    with pytest.raises(cs.SettingValidationError, match="chaîne attendue"):
+        cs.validate_setting("thresholds_fixed_at", 20261027)
 
 
 def test_setting_path_is_relative_and_bounded() -> None:

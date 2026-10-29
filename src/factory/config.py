@@ -7,7 +7,12 @@ from typing import Annotated
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from factory.qa.judge import JUDGE_PASSES_DEFAULT, JUDGE_PASSES_MAX, JUDGE_PASSES_REINFORCED
+from factory.qa.judge import (
+    JUDGE_DISAGREEMENT_REJUDGE_DEFAULT,
+    JUDGE_PASSES_DEFAULT,
+    JUDGE_PASSES_MAX,
+    JUDGE_PASSES_REINFORCED,
+)
 
 
 class Settings(BaseSettings):
@@ -91,6 +96,21 @@ class Settings(BaseSettings):
     # le registre `SETTING_SCHEMAS` — jamais deux bornes divergentes.
     judge_passes: Annotated[int, Field(ge=1, le=JUDGE_PASSES_MAX)] = JUDGE_PASSES_DEFAULT
     judge_passes_reinforced: Annotated[int, Field(ge=1, le=JUDGE_PASSES_MAX)] = JUDGE_PASSES_REINFORCED
+    # Re-juge renforcé sur désaccord inter-passes (B-6) : fraction de passes en
+    # désaccord sur la présence d'un défaut `major+` à partir de laquelle un
+    # verdict `flagged` n'est publié qu'après re-juge en mode renforcé
+    # (`judge_passes_reinforced`). **Fixé avant mesure** le 29/10/2026
+    # (`qa.judge.JUDGE_DISAGREEMENT_REJUDGE_DEFAULT`, plan §6.3) ; jamais la
+    # confiance auto-déclarée du juge (H9 non tranchée). Plafond 0,5 : une
+    # dissidence ne peut pas dépasser la moitié des passes.
+    judge_disagreement_rejudge: Annotated[float, Field(ge=0.0, le=0.5)] = (
+        JUDGE_DISAGREEMENT_REJUDGE_DEFAULT
+    )
+    # Date de fixation des seuils (`ThresholdSet`, plan §2.1) : ISO `AAAA-MM-JJ`.
+    # Toute modification d'un seuil doit la **remonter** (la même date avec des
+    # valeurs différentes reste détectée par l'empreinte, mais l'historique des
+    # jeux de seuils se lit par date). Pré-enregistrée le 27/10/2026 (§6.3).
+    thresholds_fixed_at: str = "2026-10-27"
 
     # Contrôles génériques sans LLM (B-5, `qa/generic.py`) : seuils **fixés
     # avant mesure** (calibration B-8), exposés dans l'écran « Réglages ».

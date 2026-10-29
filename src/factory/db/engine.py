@@ -82,6 +82,12 @@ SQLITE_COLUMN_PATCHES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
         "ALTER TABLE qa_results ADD COLUMN score_version VARCHAR(32)",
         (),
     ),
+    (
+        "qa_results",
+        "threshold_set",
+        "ALTER TABLE qa_results ADD COLUMN threshold_set VARCHAR(64)",
+        (),
+    ),
 )
 
 

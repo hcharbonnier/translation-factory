@@ -779,3 +779,79 @@ async def test_judge_window_without_confirm_prompt_keeps_floor_critical(
     assert calls["n"] == 3, "aucun appel de confirmation sans prompt"
     assert len(outcome.result.issues) == 1, "jamais écarté par défaut"
     assert outcome.result.issues[0].needs_confirmation is True
+
+
+def _pass(
+    index: int,
+    keys: tuple[tuple[str, str, str], ...] | None,
+    *,
+    batch_index: int = 0,
+) -> judge_mod.JudgePass:
+    return judge_mod.JudgePass(
+        index=index,
+        judge_model="m/judge",
+        idempotency_key=f"k{batch_index}.{index}",
+        confidence=0.9,
+        issue_count=len(keys or ()),
+        batch_index=batch_index,
+        issue_keys=keys,
+    )
+
+
+def test_interpass_disagreement_unanimous_absence_is_zero() -> None:
+    assert judge_mod.interpass_disagreement([_pass(i, ()) for i in range(3)]) == 0.0
+
+
+def test_interpass_disagreement_unanimous_presence_is_zero() -> None:
+    keys = (("s1", "accuracy", "major"),)
+    assert judge_mod.interpass_disagreement([_pass(i, keys) for i in range(3)]) == 0.0
+
+
+def test_interpass_disagreement_minority_major_plus_reaches_threshold() -> None:
+    """1 passe sur 3 signale un `major+` : dissidence 1/3 = seuil par défaut (re-juge)."""
+    keys = (("s1", "accuracy", "major"),)
+    passes = [_pass(0, keys), _pass(1, ()), _pass(2, ())]
+    assert judge_mod.interpass_disagreement(passes) == pytest.approx(1 / 3)
+    assert judge_mod.interpass_disagreement(passes) >= judge_mod.JUDGE_DISAGREEMENT_REJUDGE_DEFAULT
+
+
+def test_interpass_disagreement_ignores_minor_only() -> None:
+    keys = (("s1", "fluency", "minor"),)
+    passes = [_pass(0, keys), _pass(1, ()), _pass(2, ())]
+    assert judge_mod.interpass_disagreement(passes) == 0.0, (
+        "seuillé sur la présence d'un défaut major+ seulement"
+    )
+
+
+def test_interpass_disagreement_mixed_severity_votes_once() -> None:
+    passes = [
+        _pass(0, (("s1", "accuracy", "major"),)),
+        _pass(1, (("s1", "accuracy", "minor"),)),
+        _pass(2, ()),
+    ]
+    assert judge_mod.interpass_disagreement(passes) == pytest.approx(1 / 3)
+
+
+def test_interpass_disagreement_isolates_batches() -> None:
+    """Un segment n'appartient qu'à un lot : la dissidence se compte par lot."""
+    passes = [
+        _pass(0, (("s1", "accuracy", "major"),), batch_index=0),
+        _pass(1, (("s1", "accuracy", "major"),), batch_index=0),
+        _pass(0, (("s2", "accuracy", "major"),), batch_index=1),
+        _pass(1, (), batch_index=1),
+    ]
+    assert judge_mod.interpass_disagreement(passes) == pytest.approx(0.5)
+
+
+def test_interpass_disagreement_pre_v8a_is_not_guessed() -> None:
+    keys = (("s1", "accuracy", "major"),)
+    passes = [_pass(0, keys), _pass(1, None), _pass(2, ())]
+    assert judge_mod.interpass_disagreement(passes) == 0.0, (
+        "issue_keys absent (pré V-8a) : désaccord non calculable, jamais supposé"
+    )
+
+
+def test_interpass_disagreement_single_pass_batch() -> None:
+    assert (
+        judge_mod.interpass_disagreement([_pass(0, (("s1", "accuracy", "major"),))]) == 0.0
+    )

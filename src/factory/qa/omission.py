@@ -120,10 +120,13 @@ def check_omission(
     ordered = [s.id for s in window.segments if s.id in suspects]
     if ordered:
         entries = [f"{seg_id} ({suspects[seg_id]})" for seg_id in ordered]
+        details = "omission probable : " + " ; ".join(entries[:5])
+        if len(entries) > 5:
+            details += f" (+{len(entries) - 5} autre(s))"
         return _check(
             "omission",
             False,
-            "omission probable : " + " ; ".join(entries[:5]),
+            details,
             ordered,
         )
     return _check("omission", True)

@@ -1,4 +1,4 @@
-# Checklist d'avancement — état consolidé au 27/10/2026
+# Checklist d'avancement — état consolidé au 29/10/2026
 
 Checklist **unique** du projet. Elle absorbe `CHECKLIST-migration-litellm.md` (supprimée le
 27/10) et suit le **plan unique** `docs/plan.md` (qui remplace `plan-qualite-pipeline.md`,
@@ -8,13 +8,14 @@ Checklist **unique** du projet. Elle absorbe `CHECKLIST-migration-litellm.md` (s
 Convention : `- [x]` fait · `- [ ]` à faire · `- [!]` alerte. Preuve = code + test présents.
 Les identifiants (`B-6`, `J2`, `V-8a`, `H11`…) renvoient à `docs/plan.md`.
 
-Compteur de non-régression faisant foi : **1295 tests verts** (1 skip ; 1291 + 4 tests de
-non-régression pilote, exécution complète en 8 min 26 le 29/10) · `mypy --strict`
-(147 fichiers) · `ruff` · build webui + `i18n:check` (913 chaînes, parité en/fr, non rejoués depuis `ac8d34e`) — 27/10, ancienne exécution
-complète en 8 min 24, HEAD `ac8d34e`. *(La consolidation documentaire du 27/10 n'a touché aucun
-code ; compteur non rejoué. Piège méthodologique avéré à trois reprises : un handover « non
-committé » décrivait un état déjà committé — toujours re-vérifier l'état git et le compteur au
-rejeu.)*
+Compteur de non-régression faisant foi : **1324 tests verts** (1 skip ; exécution complète en
+8 min 41 le 29/10, post-J2 + V-16 + correctifs de revue) · `mypy --strict` (150 fichiers) ·
+`ruff` · `i18n:check` **rejoué le 29/10** (917 chaînes, parité en/fr OK) ; build webui
+(`tsc`/`vite`) toujours non rejoué depuis `ac8d34e`. Flaky corrigé le 29/10 :
+`test_stop_active_refuses_unconfirmed_conflicts_over_api` (événement `held` partagé jamais
+re-nettoyé entre deux attentes — course sur le statut `running` sous charge). *(Piège
+méthodologique avéré à trois reprises : un handover « non committé » décrivait un état déjà
+committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
 
 ## 0. Transversal (permanent)
 
@@ -107,10 +108,12 @@ rejeu.)*
       optionnel `2.2.0`, `LanguageProfile.script`, seuils `generic_*` — `test_generic.py`
 - [x] **B-6 (gradation)** `DeterministicCheck.severity` (`blocking`/`warning`), `route()` ne répare
       que sur `blocking`
-- [!] **Doctrine de gradation à appliquer (plan §2.2)** : `copy_of_source` et `target_language_id`
-      sont `blocking` sans sonde de calibration → requalifier en `warning` jusqu'à `V-13`, ou
-      justifier par un verdict de sonde
+- [x] **Doctrine de gradation (plan §2.2) appliquée le 29/10** : `copy_of_source` et
+      `target_language_id` requalifiés en `warning` jusqu'à `V-13` (faux positifs non mesurés par
+      aucune sonde) ; leur promotion en `blocking` exige un verdict `V-13` `ok` avec données
 - [x] **B-9 (partiel)** `check_tu_vous` par segment, règles à date — `test_tu_vous_cases.py`
+- [ ] Dette : normaliser `qa_results.checks` (stockage double-encodé, les lecteurs décodent deux
+      fois — `scripts/pilot_report.py`, `evaluation/annotation.py` ; format applicatif historique)
 
 ## 4. Feuille de route restante (suit `docs/plan.md` §5)
 
@@ -128,21 +131,33 @@ rejeu.)*
 - [x] Environnement du pilote prêt (27/10) : `pilot.db` (ignorée par git), `scripts/pilot_setup.py`
       (backend, 5 modèles, 10 rôles, réglages ; `config_ready` vrai), œuvre `wpilot` ingérée
       (20 chapitres, 990 segments, 52 285 caractères)
-- [ ] **Pilote A (zh→fr)** : `prepass wpilot` → `bench wpilot --sample-size 20 --probe-size 5` → `export` →
-      `pilot_report.py` — **en pause avant lancement (consigne de l'opérateur)** ; coût du **juge
-      séparé** ; modèle de coût d'`architecture.md` §13 recalculé
-- [ ] **Fumée E2E non-chinoise B (en→fr) et C (fr→en)** (plan Annexe E.2/E.4) ; observer les crédits
-      ingérés comme récit sur B (E-5b)
+- [x] **Pilote A (zh→fr)** exécuté le 28–29/10 : `prepass` → `bench --sample-size 20 --probe-size 5`
+      → `export` → `pilot_report.py` — résultats §13 ; coût du **juge séparé** (79,2 % des jetons)
+- [x] **Fumée E2E non-chinoise B (en→fr) et C (fr→en)** (plan Annexe E.2/E.4) — 28–29/10, résultats
+      §13 ; crédits ingérés comme récit observés sur B (E-5b, §13)
 - [ ] **Jeu annoté** ≥ 60 segments par paire (30 dev + 30 test), aveugle, grille MQM commune,
-      stratifié, **dont une œuvre peu diffusée**
+      stratifié, **dont une œuvre peu diffusée** — témoin disponible : `example/unseen text/`
+      (« The Silent Scream », versions `zh` et `en`, 29/10)
 - [x] Mesure `ratio_calibration` zh→en sur `example/` (via V-11, local, jamais versionné) — 27/10 : **`alert`**, 20/20 chapitres signalés par les bornes par défaut (ratio observé 4,20–4,84), bornes proposées cjk 4,21–4,84 ; ne calibre pas zh→fr (plan §6.1 H5)
-- [ ] **V-16** outil de constitution du jeu annoté : export aveugle (feuille d'annotation) + fusion avec issues/confiance/contrôles du juge au format de `calibrate` — **absent** (procédure intérimaire : plan Annexe E.6)
+- [x] **V-16** outil de constitution du jeu annoté — **livré le 29/10** :
+      `evaluation/annotation.py` + CLI `annotate-export` (feuille aveugle : échantillon stratifié
+      déterministe par type de segment sur les lignes publiées, découpage dev/test
+      `sha256(chapter_id) mod 2` fixé à l'export, aucun signal machine) et `annotate-merge`
+      (fusion des décisions humaines avec issues/confiance/contrôles persistés au format de
+      `calibrate`, deux fichiers dev/test) — `tests/unit/test_annotation.py`
 - [x] `scripts/pilot_report.py` : bilan en lecture seule (coûts/jetons par run et rôle, statuts, provenance V-8a) — 27/10
 
-### J2 — Clôture du lot B
+### J2 — Clôture du lot B *(ouvert le 29/10)*
 
-- [ ] **B-6 reste** : collecte exhaustive par contrôle ; re-juge renforcé déclenché par le
-      **désaccord inter-passes** (pas par la confiance auto-déclarée) ; seuil fixé avant mesure
+- [x] **B-6 reste** — 29/10 : collecte exhaustive par contrôle (`segment_ids` complets,
+      `details` bornés à 5 fragments + reliquat compté — `test_deterministic.py`) ; **re-juge
+      renforcé** (10 passes) avant `flagged`, déclenché par le **désaccord inter-passes** sur la
+      présence d'un défaut `major+` (`qa.judge.interpass_disagreement`, `JudgePass.issue_keys`)
+      — jamais la confiance auto-déclarée (H9) ; seuil **fixé avant mesure** : `1/3`
+      (`Settings.judge_disagreement_rejudge`, plan §6.3) — `test_judge.py`,
+      `test_translation_pipeline.py`. Étendu en revue aux **deux autres portes** qui publient un
+      verdict : seconde chance différée (`_run_second_chance_phase`) et re-traduction ciblée
+      (`retranslate_segments`) — mêmes garde-fous (une seule bascule, jamais `repair`)
 - [ ] **B-7** contexte étendu du juge (arc `blocks[1]` + continuité `blocks[3]` + scène compacte ;
       `slice_context` ; `plan_judge_batches`)
 - [ ] **B-8** calibration (dev/test, `ThresholdSet` daté estampillé sur `qa_results`, garde de
@@ -150,9 +165,14 @@ rejeu.)*
 - [ ] **B-9 reste** : `check_ratio` par famille de scripts ; `check_numbers` à frontières ;
       `check_dialogue_punctuation` via `TypographyProfile`
 - [ ] **V-8** `reliability_table` + `ece` + sonde `judge_agreement` (H9, H14)
-- [ ] **V-13** banc FP/FN `copy_of_source` / `target_script` / `target_language_id` (H11)
-- [ ] `ThresholdSet` : migration `qa_results.threshold_set`, valeurs dans `Settings` (une seule
-      maison, plan §2.1) ; **date de fixation** des seuils `generic_*` (aujourd'hui sans date)
+- [ ] **V-13** banc FP/FN `copy_of_source` / `target_script` / `target_language_id` (H11) —
+      conditionne la re-promotion de `copy_of_source`/`target_language_id` en `blocking`
+- [x] `ThresholdSet` (partiel) — 29/10 : migration `0022` `qa_results.threshold_set`,
+      `qa/thresholds.py` (identifiant `ts-AAAA-MM-JJ-<empreinte>`, empreinte SHA-256 des valeurs),
+      estampille posée sur **toutes** les écritures QA ; **date de fixation**
+      `Settings.thresholds_fixed_at` (pré-enregistrée 27/10) ; chaque valeur lue à sa source
+      unique. **Reste** : constantes de routage (`routing.py`) → `Settings` et jeux datés écrits
+      par B-8 (calibration) — `test_thresholds.py`
 
 ### J3 — Robustesse source et sortie *(promus)*
 
@@ -306,7 +326,9 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
 
 ## 10. Étapes opérateur / hors code (un seul endroit)
 
-- [ ] Calibration du juge sur jeu annoté (voir J1/J2) — `factory calibrate` / `POST /api/calibrate`
+- [ ] Calibration du juge sur jeu annoté (voir J1/J2) — voie V-16 : `translate-factory
+      annotate-export` (feuille aveugle) → annotation humaine → `annotate-merge` →
+      `translate-factory calibrate` / `POST /api/calibrate`
 - [x] Pilote de coût 20 chapitres (J1) — 29/10, résultats §13
 - [x] Fumée E2E non-chinoise (J1) — 29/10 (B en→fr, C fr→en), résultats §13
 - [ ] Re-pilote de coût par paire + calibration `RATIO_BOUNDS` sur ja→fr
@@ -326,7 +348,8 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       retries SDK portés à 15 (6 essais ≈ 15 s de patience ne suffisaient pas — `MAX_RETRY_DELAY`
       plafonne le backoff à 8 s)
 - [ ] Modèle épinglé dans le manifeste, alerte sur changement en cours de run
-- [ ] Faux positifs des contrôles `blocking` récents (sondes V-13)
+- [ ] Faux positifs des contrôles `blocking` récents (sondes V-13) — `copy_of_source` et
+      `target_language_id` requalifiés `warning` le 29/10 en attendant V-13 (plan §2.2)
 
 ## 12. Historique
 
@@ -335,7 +358,8 @@ notes `STATUS_*.md` absorbés dans `docs/rapport.md`. Fusion du 27/10 : `plan-qu
 `plan-validation-hypotheses.md`, `plan-nommage-entites.md` et `CHECKLIST-migration-litellm.md`
 absorbés dans `docs/plan.md` et ce fichier. Dates clés : socle 15/10 · multilingue 16/10 · durable
 16/10 · SOTA 18/10 · webui 18–22/10 · séries 21/10 · parallélisme 20/10 · pipeline complet 22/10 ·
-LiteLLM 25–26/10 · nommage 27/10 · lots A, B-1…B-5, V-1…V-7, V-11 27/10 · pilote J1 28–29/10.
+LiteLLM 25–26/10 · nommage 27/10 · lots A, B-1…B-5, V-1…V-7, V-11 27/10 · pilote J1 28–29/10 ·
+ouverture J2 (B-6 collecte + re-juge, requalification, `ThresholdSet`) + V-16 29/10.
 
 ## 13. Résultats du pilote J1 (relevés E.5, 28–29/10)
 

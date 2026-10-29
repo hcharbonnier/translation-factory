@@ -52,6 +52,7 @@ from factory.models.translation import SceneAnalysis
 from factory.qa import deterministic, routing
 from factory.qa import judge as judge_mod
 from factory.qa.generic import GenericThresholds
+from factory.qa.thresholds import build_threshold_set
 from factory.translation import repair as repair_mod
 from factory.translation import scene as scene_mod
 from factory.translation import translator as translator_mod
@@ -494,6 +495,7 @@ async def evaluate_candidate(
     )
     decision = routing.route(checks, judge_outcome.result)
 
+    threshold_set_id = build_threshold_set(settings).id
     await _persist_qa(
         session,
         translation_id=translation_id,
@@ -502,6 +504,7 @@ async def evaluate_candidate(
         score=None,
         verdict=decision.value,
         judge_model=None,
+        threshold_set=threshold_set_id,
     )
     await _persist_qa(
         session,
@@ -517,6 +520,7 @@ async def evaluate_candidate(
         judge_passes=[p.to_dict() for p in judge_outcome.passes],
         judge_result=judge_outcome.result,
         score_version=routing.SEGMENT_SCORE_VERSION,
+        threshold_set=threshold_set_id,
     )
     return checks, judge_outcome.result, decision
 
@@ -533,6 +537,7 @@ async def _persist_qa(
     judge_passes: list[dict[str, object]] | None = None,
     judge_result: JudgeResult | None = None,
     score_version: str | None = None,
+    threshold_set: str | None = None,
 ) -> None:
     """Journalise le résultat QA ; côté juge, `judge_passes` épingle la provenance
     de chaque passe (spec du modèle + clé + confiance — invariant 9).
@@ -541,6 +546,8 @@ async def _persist_qa(
     juge : sans elles, l'humain ne peut pas évaluer la qualité d'une proposition.
     `score_version` (`qa/routing.SCORE_VERSION`, migration `0021`) marque le
     protocole du `score` : jamais de comparaison entre deux versions.
+    `threshold_set` (`qa/thresholds.ThresholdSet.id`, migration `0022`) marque
+    le jeu de seuils appliqué : jamais de comparaison entre deux jeux (§2.1).
     """
     if checks is not None:
         payload = json.dumps([c.model_dump() for c in checks])
@@ -564,6 +571,7 @@ async def _persist_qa(
             checks=payload,
             score=score,
             score_version=score_version,
+            threshold_set=threshold_set,
             verdict=verdict,
             judge_model=judge_model,
         )
@@ -788,6 +796,27 @@ async def _translate_chapter(
         )
         judge_result = judge_outcome.result
         decision = routing.route(checks, judge_result)
+        # B-6 : re-juge renforcé **avant** publication `flagged`, déclenché par le
+        # désaccord inter-passes sur la présence d'un défaut `major+` (jamais la
+        # confiance auto-déclarée tant que H9 n'est pas tranchée) ; seuil
+        # `judge_disagreement_rejudge` fixé avant mesure. Une seule bascule :
+        # après re-juge, `judge_passes` est déjà au mode renforcé. Le verdict
+        # `repair` (puis ses rondes, qui re-jugent) n'est pas concerné — « avant
+        # flagged » porte sur le verdict `flagged`.
+        if (
+            decision == RoutingDecision.FLAGGED
+            and judge_passes < settings.judge_passes_reinforced
+        ):
+            disagreement = judge_mod.interpass_disagreement(judge_outcome.passes)
+            if disagreement >= settings.judge_disagreement_rejudge:
+                judge_passes = settings.judge_passes_reinforced
+                await _sub_emit(
+                    sub,
+                    "qa",
+                    f"re-juge renforcé ({judge_passes} passe(s)) : désaccord inter-passes "
+                    f"{disagreement:.2f} ≥ {settings.judge_disagreement_rejudge:.2f}",
+                )
+                continue
         if decision != RoutingDecision.REPAIR or repair_round >= repair_mod.MAX_REPAIR_ATTEMPTS:
             break
         # Réparation ciblée : segments signalés par le juge ∪ suspects des
@@ -906,9 +935,11 @@ async def _translate_chapter(
         if seg_id == window.segment_ids[0]:
             final_row_id = row.id
 
+    threshold_set_id = build_threshold_set(settings).id
     await _persist_qa(
         session, translation_id=final_row_id, kind="deterministic",
         checks=checks, score=None, verdict=final_status, judge_model=None,
+        threshold_set=threshold_set_id,
     )
     await _persist_qa(
         session, translation_id=final_row_id, kind="judge",
@@ -916,6 +947,7 @@ async def _translate_chapter(
         judge_passes=[p.to_dict() for p in judge_outcome.passes] if judge_outcome else None,
         judge_result=judge_result,
         score_version=routing.SCORE_VERSION,
+        threshold_set=threshold_set_id,
     )
 
     # Comptage par **segment** (B-3 §1) : plus un bloc `len(window.segment_ids)`.
@@ -1197,6 +1229,7 @@ async def _run_second_chance_phase(
     `session_factory` ouvre une session de travail par candidat ; sans factory,
     la session d'appel `session` est reprise (repli mono-chapitre).
     """
+    threshold_set_id = build_threshold_set(settings).id
     ordered = sorted(candidates, key=lambda c: c.chapter_index)
     total = len(ordered)
     for i, candidate in enumerate(ordered, start=1):
@@ -1289,6 +1322,31 @@ async def _run_second_chance_phase(
                 )
                 sc_judge = sc_outcome.result
                 sc_decision = routing.route(sc_checks, sc_judge)
+                # B-6 : même porte de re-juge que la boucle QA principale — le
+                # verdict `flagged` qui va être comparé (et parfois publié) ici
+                # n'est pas laissé à un jugement en désaccord inter-passes.
+                # Une seule bascule (garde `candidate.judge_passes <
+                # judge_passes_reinforced`), jamais de boucle ; le verdict
+                # `repair` reste hors porte (règle du plan §5).
+                if (
+                    sc_decision == RoutingDecision.FLAGGED
+                    and candidate.judge_passes < settings.judge_passes_reinforced
+                ):
+                    disagreement = judge_mod.interpass_disagreement(sc_outcome.passes)
+                    if disagreement >= settings.judge_disagreement_rejudge:
+                        sc_outcome = await judge_mod.judge_window(
+                            gateway, sc_session, candidate.context, sc_translations,
+                            judge_prompt=judge_prompt, confirm_prompt=judge_confirm_prompt,
+                            prompt_version=prompt_version,
+                            judge_model=judge_model,
+                            passes=settings.judge_passes_reinforced,
+                            target_language=work.target_language,
+                            bible_version=bible.version,
+                            session_factory=session_factory,
+                            concurrency=settings.llm_phase_concurrency,
+                        )
+                        sc_judge = sc_outcome.result
+                        sc_decision = routing.route(sc_checks, sc_judge)
                 sc_score = routing.score(
                     sc_judge,
                     source_units=_window_source_units(candidate.window, work.source_language),
@@ -1376,6 +1434,7 @@ async def _run_second_chance_phase(
                         await _persist_qa(
                             sc_session, translation_id=final_row_id, kind="deterministic",
                             checks=sc_checks, score=None, verdict=final_status, judge_model=None,
+                            threshold_set=threshold_set_id,
                         )
                         await _persist_qa(
                             sc_session, translation_id=final_row_id, kind="judge",
@@ -1383,6 +1442,7 @@ async def _run_second_chance_phase(
                             judge_passes=[p.to_dict() for p in sc_outcome.passes],
                             judge_result=sc_judge,
                             score_version=routing.SCORE_VERSION,
+                            threshold_set=threshold_set_id,
                         )
                     candidate.chapter_result.second_chance_used = sum(
                         1 for s in sc_records if s in writable_set
@@ -1415,6 +1475,7 @@ async def _run_second_chance_phase(
                             sc_session, translation_id=sc_row_id, kind="deterministic",
                             checks=sc_checks, score=None, verdict=sc_decision.value,
                             judge_model=None,
+                            threshold_set=threshold_set_id,
                         )
                         await _persist_qa(
                             sc_session, translation_id=sc_row_id, kind="judge",
@@ -1423,6 +1484,7 @@ async def _run_second_chance_phase(
                             judge_passes=[p.to_dict() for p in sc_outcome.passes],
                             judge_result=sc_judge,
                             score_version=routing.SCORE_VERSION,
+                            threshold_set=threshold_set_id,
                         )
                 # Recomptage par segment de l'état final réellement laissé en
                 # base : verdict publié pour les lignes écrites par la phase,
@@ -1715,6 +1777,7 @@ async def retranslate_segments(
     )
     translator_cfg = models.get("translator")
     judge_model = models.get("judge").spec
+    threshold_set_id = build_threshold_set(settings).id
 
     targets = set(segment_ids)
     chapters = sorted(work.chapters, key=lambda c: c.index)
@@ -1848,6 +1911,29 @@ async def retranslate_segments(
             )
             judge_result = judge_outcome.result
             decision = routing.route(checks, judge_result)
+            # B-6 : même porte de re-juge que la boucle QA principale — un
+            # verdict `flagged` n'est publié qu'après re-juge renforcé si le
+            # désaccord inter-passes atteint le seuil. Une seule bascule, jamais
+            # de boucle ; le verdict `repair` (publié `flagged` ici) reste hors
+            # porte (règle du plan §5).
+            if (
+                decision == RoutingDecision.FLAGGED
+                and judge_passes < settings.judge_passes_reinforced
+            ):
+                disagreement = judge_mod.interpass_disagreement(judge_outcome.passes)
+                if disagreement >= settings.judge_disagreement_rejudge:
+                    judge_outcome = await judge_mod.judge_window(
+                        gateway, session, context, window_texts,
+                        judge_prompt=judge_prompt, confirm_prompt=judge_confirm_prompt,
+                        prompt_version=prompt_version, judge_model=judge_model,
+                        passes=settings.judge_passes_reinforced,
+                        target_language=work.target_language,
+                        bible_version=bible.version,
+                        session_factory=session_factory,
+                        concurrency=settings.llm_phase_concurrency,
+                    )
+                    judge_result = judge_outcome.result
+                    decision = routing.route(checks, judge_result)
             publish_status = "accepted" if decision == RoutingDecision.ACCEPTED else "flagged"
             final_score = routing.score(
                 judge_result, source_units=_window_source_units(window, work.source_language)
@@ -1887,6 +1973,7 @@ async def retranslate_segments(
                 await _persist_qa(
                     session, translation_id=published_rows[0], kind="deterministic",
                     checks=checks, score=None, verdict=publish_status, judge_model=None,
+                    threshold_set=threshold_set_id,
                 )
                 await _persist_qa(
                     session, translation_id=published_rows[0], kind="judge",
@@ -1895,6 +1982,7 @@ async def retranslate_segments(
                     judge_passes=[p.to_dict() for p in judge_outcome.passes],
                     judge_result=judge_result,
                     score_version=routing.SCORE_VERSION,
+                    threshold_set=threshold_set_id,
                 )
             await sync_chapter_status(session, work.id, chapter.index)
             await session.commit()

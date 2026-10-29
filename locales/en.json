@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-10-27T20:17:04.181Z",
+  "generated_at": "2026-10-29T12:34:20.364Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -4292,6 +4292,26 @@
     "settings.judge_passes_reinforced.help": {
       "text": "Used on the windows that need a deeper look.",
       "context": "Setting help text for reinforced judge passes.",
+      "help": "models.settings"
+    },
+    "settings.judge_disagreement_rejudge.label": {
+      "text": "Re-judge on inter-pass disagreement",
+      "context": "Setting label: disagreement fraction that triggers a reinforced re-judge before a flagged verdict.",
+      "help": "models.settings"
+    },
+    "settings.judge_disagreement_rejudge.help": {
+      "text": "Fixed before measurement (plan 6.3). A flagged verdict with at least this fraction of passes disagreeing on a major+ defect is re-judged in reinforced mode first. Never driven by the judge's self-declared confidence.",
+      "context": "Setting help text for the inter-pass disagreement re-judge threshold.",
+      "help": "models.settings"
+    },
+    "settings.thresholds_fixed_at.label": {
+      "text": "Thresholds fixed on",
+      "context": "Setting label: ISO date of the threshold set fixation (ThresholdSet).",
+      "help": "models.settings"
+    },
+    "settings.thresholds_fixed_at.help": {
+      "text": "ISO date (YYYY-MM-DD). Raise it whenever any threshold changes: the threshold set identifier stamps every QA result and no comparison is ever made across two sets.",
+      "context": "Setting help text for the threshold fixation date.",
       "help": "models.settings"
     },
     "settings.generic_copy_of_source_ratio.label": {

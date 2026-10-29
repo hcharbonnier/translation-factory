@@ -9,7 +9,6 @@ appel LLM) ; seul son déroulement est asynchrone.
 
 from __future__ import annotations
 
-import re
 import uuid
 from pathlib import Path
 from typing import Annotated
@@ -28,6 +27,7 @@ from factory.ingestion.pipeline import next_work_id, resolve_target_lang
 from factory.ingestion.suggest import suggest_chapter_rule
 from factory.llm.client import LlmError
 from factory.llm.config_store import effective_settings
+from factory.models.ir import WORK_ID_PATTERN
 from factory.models.relations import RelationKind
 from factory.orchestration.manager import InvalidJobState, JobError, JobManager
 from factory.web import audit
@@ -48,7 +48,6 @@ DbSession = Annotated[AsyncSession, Depends(get_session)]
 
 ALLOWED_SUFFIXES = {".txt", ".epub"}
 MAX_UPLOAD_BYTES = 64 * 1024 * 1024
-WORK_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 
 
 def report_out(rep: report_mod.IngestionReport, title: str | None = None) -> IngestionReportOut:

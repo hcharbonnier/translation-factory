@@ -317,6 +317,7 @@ async def test_stop_active_refuses_unconfirmed_conflicts_over_api(
             )
         ).json()
         await asyncio.wait_for(harness.events["held"].wait(), timeout=15)
+        harness.events["held"].clear()
         second = (
             await client.post(
                 "/api/works/w1/jobs",

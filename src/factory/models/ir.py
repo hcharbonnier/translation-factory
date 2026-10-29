@@ -8,9 +8,14 @@ sur du texte brut.
 from __future__ import annotations
 
 import hashlib
+import re
 from enum import StrEnum
 
 from pydantic import BaseModel, Field
+
+#: Identifiant d'œuvre : 1–32 car. `[A-Za-z0-9_-]` — jamais de séparateur de
+#: chemin (les IDs composent des chemins de sortie et des clés de segments).
+WORK_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 
 
 class SegmentType(StrEnum):

@@ -3,12 +3,14 @@
 Contrôles transverses, sans paire de langues ni appel LLM (invariant 5) :
 
 - `copy_of_source` — la traduction est une copie de la source (rapidfuzz
-  épinglé, normalisation lettres/chiffres) → `blocking`.
+  épinglé, normalisation lettres/chiffres) → `warning` (à requalifier en
+  `blocking` par verdict de sonde V-13, plan §2.2).
 - `target_script` — la traduction est dans le script de la langue cible
-  (`LanguageProfile.script`) → `blocking`.
+  (`LanguageProfile.script`) → `blocking` (objectif : script de sortie
+  majoritairement faux).
 - `target_language_id` — la traduction est dans la langue cible (identification
   `lingua`, **optionnelle derrière le drapeau** `generic_lingua_enabled`) →
-  `blocking` quand actif, sinon inerte et explicite.
+  `warning` quand actif (à requalifier par V-13), sinon inerte et explicite.
 - `encoding` — mojibake (remplacement U+FFFD, contrôles C1, séquences
   UTF-8 lues en latin-1) → `blocking`.
 - `meta_text` — marqueurs d'auteur/éditeur (« Translator: », « Note du
@@ -16,8 +18,11 @@ Contrôles transverses, sans paire de langues ni appel LLM (invariant 5) :
 - `balanced_delimiters` — appariement des délimiteurs par segment → `warning`.
 - `ngram_repetition` — boucles dégénérées (motif répété de suite) → `warning`.
 
-Graduation (B-6) : un contrôle non calibré ne fait jamais réécrire du texte ;
-les `warning` signalent (verdict `flagged`) sans réparation. Les seuils
+Graduation (B-6, plan §2.2) : un contrôle non calibré ne fait jamais réécrire
+du texte ; les `warning` signalent (verdict `flagged`) sans réparation.
+`copy_of_source` et `target_language_id` démarrent `warning` tant que leur taux
+de faux positifs n'est pas mesuré par la sonde `V-13` — leur promotion en
+`blocking` exige un verdict de sonde `ok` avec données. Les seuils
 (`GenericThresholds`) vivent dans `Settings` et sont **fixés avant mesure**
 (calibration B-8) — ce module reste pur : les valeurs lui sont passées.
 """
@@ -274,12 +279,13 @@ def check_copy_of_source(
         if fuzz.ratio(src, tgt) >= threshold:
             suspects.append(seg_id)
     if not suspects:
-        return _check("copy_of_source", True)
+        return _check("copy_of_source", True, severity=CheckSeverity.WARNING)
     return _check(
         "copy_of_source",
         False,
         f"{len(suspects)} segment(s) copié(s) de la source (≥ {threshold:.0f} % de similarité)",
         suspects,
+        severity=CheckSeverity.WARNING,
     )
 
 
@@ -349,13 +355,14 @@ def check_target_language_id(
     Optionnel derrière le drapeau `enabled` et un **seuil de confiance** : sans
     `lingua` ni drapeau, le contrôle est **inerte et explicite** (jamais un faux
     verdict) ; sous le seuil de confiance, le segment est indéterminé — jamais
-    signalé.
+    signalé. Graduation (plan §2.2) : `warning` tant que la sonde `V-13` n'a
+    pas produit de verdict `ok` avec données.
     """
     inactive = DeterministicCheck(
         name="target_language_id",
         passed=True,
         details="contrôle inactif (lingua désactivé ou indisponible)",
-        severity=CheckSeverity.BLOCKING,
+        severity=CheckSeverity.WARNING,
     )
     if not enabled:
         return inactive
@@ -381,12 +388,13 @@ def check_target_language_id(
         if top.language.name != expected:
             suspects.append(seg_id)
     if not suspects:
-        return _check("target_language_id", True)
+        return _check("target_language_id", True, severity=CheckSeverity.WARNING)
     return _check(
         "target_language_id",
         False,
         f"{len(suspects)} segment(s) identifié(s) hors langue « {target.code} »",
         suspects,
+        severity=CheckSeverity.WARNING,
     )
 
 

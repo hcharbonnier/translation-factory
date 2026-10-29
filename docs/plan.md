@@ -70,11 +70,17 @@ unique :
   MQM, `MQM_FAIL_THRESHOLD`, seuil de confiance, seuils `generic_*`, `second_chance_min_gain`,
   seuils de sondes. Son identifiant est **horodaté sur chaque `qa_results`** (colonne nullable, à
   côté de `score_version`) ; **changer un seuil change la clé de comparaison** — jamais de delta
-  entre deux jeux.
+  entre deux jeux. **Posé en J2 (29/10/2026)** : `qa/thresholds.py` construit le jeu depuis ses
+  sources uniques (constantes `qa/routing.py` + `Settings`, date de fixation
+  `Settings.thresholds_fixed_at`, pré-enregistrée au 27/10/2026) ; l'identifiant
+  `ts-AAAA-MM-JJ-<empreinte>` estampille `qa_results.threshold_set` (migration `0022`).
 - **Une seule maison** : aujourd'hui trois régimes coexistent (constantes de `qa/routing.py`
   reportées à la main, réglages `Settings` en base éditables par l'admin, exigence « `Settings` avec
   date »). Cible : les valeurs vivent dans `Settings` (schéma typé, libellés), l'`ThresholdSet`
-  en est l'instantané publié ; `routing.py` lit ce jeu.
+  en est l'instantané publié ; `routing.py` lit ce jeu. État J2 : l'instantané lit déjà chaque
+  valeur à sa source unique (l'empreinte ne peut pas diverger des valeurs exécutées) ; restent
+  ouverts la migration des constantes de routage dans `Settings` et l'écriture des jeux datés par
+  B-8 (calibration).
 
 ### 2.2 Graduation des contrôles déterministes  *(R-3)*
 
@@ -85,9 +91,10 @@ Un contrôle déclenche une **réparation** (`blocking`) seulement s'il est :
 
 Tout contrôle **heuristique à seuil non calibré** démarre `warning` (donnée de comparaison,
 invariant 5) : `ratio`, `omission`, `loops`, `tu_vous`, `meta_text`, `balanced_delimiters`,
-`ngram_repetition`, et — **à requalifier** — `copy_of_source` (similarité à 90 %) et
-`target_language_id` (lingua), aujourd'hui `blocking` alors que leur taux de faux positifs n'est
-mesuré par aucune sonde (`V-13`). Les contrôles historiques zh→fr (`numbers`, `names`,
+`ngram_repetition`, et — **requalifiés en `warning` le 29/10/2026 jusqu'à `V-13`** —
+`copy_of_source` (similarité à 90 %) et `target_language_id` (lingua) : leur taux de faux
+positifs n'était mesuré par aucune sonde ; leur promotion en `blocking` exige un verdict `V-13`
+`ok` avec données. Les contrôles historiques zh→fr (`numbers`, `names`,
 `cjk_residual`, `dialogue_punctuation`) restent `blocking` par non-régression. Promotion d'un
 contrôle `warning` → `blocking` : verdict de sonde `ok` sur données réelles, consigné dans la
 CHECKLIST.
@@ -346,20 +353,29 @@ la CHECKLIST, et — dès J2 — une ablation (§7).
   confirmation, rondes de réparation), à comparer au modèle d'`architecture.md` §13 (juge ≈ 2,5× la
   source, caduc).
 - **Jeu annoté** (grille MQM identique humain/machine, aveugle) : ≥ 60 segments par paire
-  stratifiés dialogue/action/poésie/lore dense, **dont une œuvre peu diffusée** (contamination) ;
-  séparation dev/test fixée à la constitution (§2.1). **Outil manquant (V-16)** : rien n'exporte de feuille d'annotation aveugle depuis une œuvre traduite, ni ne fusionne les décisions humaines avec les issues/confiance/contrôles du juge au format de `calibrate` — à construire avant l'annotation (procédure intérimaire : Annexe E.6). Protocole d'exécution du pilote : Annexe E ; bilan chiffré : `scripts/pilot_report.py`.
+  stratifiés dialogue/action/poésie/lore dense, **dont une œuvre peu diffusée** (contamination) —
+  **témoin fourni** (29/10) : `example/unseen text/` (« The Silent Scream », versions `zh` et `en`,
+  ~27 / ~37 Ko, hors git comme tout `example/`) ; séparation dev/test fixée à la constitution
+  (§2.1). **V-16 livré le 29/10** :
+  `evaluation/annotation.py` + CLI `annotate-export` (feuille aveugle, échantillon stratifié
+  déterministe, découpage `sha256(chapter_id) mod 2` fixé à l'export) et `annotate-merge` (fusion
+  des décisions humaines avec la sortie machine persistée au format de `calibrate`, plis dev/test
+  ceux de l'export). Protocole d'exécution du pilote : Annexe E ; bilan chiffré : `scripts/pilot_report.py`.
 - **Corpus `example/`** (zh→en, 20 chapitres, traduction de fans, ignoré par git, œuvre protégée) :
   mesure locale uniquement, jamais versionné ni envoyé à un tiers par une sonde. Il ne calibre ni
   zh→fr, ni en→fr, ni une quelconque qualité éditoriale.
 
 ### J2 — Clôture du lot B
 
-- **B-6 (reste)** : (1) chaque contrôle **collecte tous** ses segments fautifs (`segment_ids`
-  complet, `details` tronqué) ; (2) **re-juge renforcé** (mode 10 passes) avant `flagged`, déclenché
-  par le **désaccord inter-passes** (fraction de passes en désaccord sur la présence d'un défaut
-  `major+`, déjà calculée dans l'agrégation) — **pas** par la confiance auto-déclarée tant que H9
-  n'est pas tranchée ; seuil de désaccord fixé avant mesure. Note : le mode renforcé est déjà
-  déclenché a priori sur les fenêtres à enjeu (`is_hard_window` ou risques de scène).
+- **B-6 (reste) — livré le 29/10** : (1) chaque contrôle **collecte tous** ses segments fautifs
+  (`segment_ids` complet, `details` tronqué à 5 fragments + reliquat compté) ; (2) **re-juge
+  renforcé** (mode 10 passes) avant `flagged`, déclenché par le **désaccord inter-passes**
+  (fraction de passes en désaccord sur la présence d'un défaut `major+`, calculée sur
+  `JudgePass.issue_keys` **par lot** — `qa.judge.interpass_disagreement`) — **pas** par la
+  confiance auto-déclarée tant que H9 n'est pas tranchée ; seuil fixé avant mesure le 29/10 :
+  `1/3` (`Settings.judge_disagreement_rejudge`, §6.3). Note : le mode renforcé est déjà
+  déclenché a priori sur les fenêtres à enjeu (`is_hard_window` ou risques de scène) ; le re-juge
+  a posteriori ne concerne que le verdict `flagged` (pas `repair`, qui re-juge à chaque ronde).
 - **B-7** : `build_judge_messages` ajoute les blocs **arc** (`blocks[1]`), **continuité**
   (`blocks[3]`) et une version **compacte** de l'analyse de scène (locuteurs, registre par segment) ;
   `slice_context` les garde en tête de chaque lot ; `plan_judge_batches` les compte
@@ -622,7 +638,7 @@ les tranche pas.
 | `naming_confidence_threshold` | 0,6 | `Settings` | fixé avant mesure ; critère d'acceptation §7 |
 | `audit_max_rounds` | 2 | `Settings` (G-1) | pré-enregistré |
 | `judge_passes` / `judge_passes_reinforced` / max | 3 / 10 / 10 | `Settings` | — |
-| Désaccord inter-passes (re-juge B-6) | à fixer en J2 avant mesure | `Settings` | pré-enregistré |
+| Désaccord inter-passes (re-juge B-6) | 1/3 de dissidence sur une clé `major+` | `Settings.judge_disagreement_rejudge` | **fixé avant mesure le 29/10/2026** (J2) — avec 3 passes, toute clé `major+` non unanime l'atteint |
 | `variant_cap` | reliquat = 0 | sonde | pré-enregistré |
 | `hard_window_rate` | ≤ 0,5 | sonde | pré-enregistré |
 | `ratio_calibration` | FP ≤ 5 % **par paire mesurée** | sonde | un `ok` zh→en n'établit rien sur zh→fr |
@@ -666,8 +682,9 @@ les tranche pas.
 
 ## 8. Migrations et compatibilité
 
-Dernière migration fusionnée : **`0021`** (`0020` = `term_decisions.confidence`, `0021` =
-`qa_results.score_version`). Chaque migration est **nullable, sans backfill**, `down_revision` =
+Dernière migration fusionnée : **`0022`** (`0020` = `term_decisions.confidence`, `0021` =
+`qa_results.score_version`, `0022` = `qa_results.threshold_set`). Chaque migration est
+**nullable, sans backfill**, `down_revision` =
 dernière réellement fusionnée, toute colonne ajoutée dans `SQLITE_COLUMN_PATCHES` ; les numéros
 sont attribués à la fusion (jamais réservés d'avance). Prévues, par jalon :
 

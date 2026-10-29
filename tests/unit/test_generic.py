@@ -1,8 +1,9 @@
 """Tests des contrôles QA génériques sans LLM (B-5, `qa/generic.py`).
 
 Chaque contrôle est pur : fenêtre + traductions + seuils, aucun appel.
-Graduation (B-6) : `encoding`/`target_script`/`target_language_id`/
-`copy_of_source` bloquants ; `meta_text`/`balanced_delimiters`/
+Graduation (plan §2.2) : `encoding`/`target_script` bloquants (objectifs) ;
+`copy_of_source`/`target_language_id` en `warning` jusqu'au verdict de sonde
+V-13 (faux positifs non mesurés) ; `meta_text`/`balanced_delimiters`/
 `ngram_repetition` en `warning` (jamais réparés seuls).
 """
 
@@ -35,7 +36,7 @@ def test_copy_of_source_detects_untranslated() -> None:
     source = "林黛玉说话。今天天气很好，我们出去走走吧，看看花园里的花。"
     w = _window(_seg("s1", source))
     check = gen.check_copy_of_source(w, {"s1": source})
-    assert not check.passed and check.severity.value == "blocking"
+    assert not check.passed and check.severity.value == "warning"
     assert check.segment_ids == ["s1"]
 
     translated = "Lin Daiyu parla. Le temps est superbe aujourd'hui, sortons nous promener dans le jardin."
@@ -135,7 +136,7 @@ def test_target_language_id_detects_wrong_language() -> None:
     }
     check = gen.check_target_language_id(w, translations, french, enabled=True)
     assert not check.passed and check.segment_ids == ["s2"]
-    assert check.severity.value == "blocking"
+    assert check.severity.value == "warning"
     assert gen.check_target_language_id(
         w, {"s1": translations["s1"]}, french, enabled=True
     ).passed

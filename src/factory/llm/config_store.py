@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import secrets as _secrets
 from dataclasses import dataclass, replace
+from datetime import date
 from pathlib import Path
 from typing import Any, Literal
 
@@ -101,7 +102,7 @@ class NotFoundError(ConfigError):
 # Schéma typé des réglages d'application (D-M26)
 # ---------------------------------------------------------------------------
 
-SettingKind = Literal["bool", "int", "float", "str", "enum", "path", "str|null"]
+SettingKind = Literal["bool", "int", "float", "str", "enum", "path", "str|null", "date"]
 
 
 @dataclass(frozen=True)
@@ -158,6 +159,16 @@ class SettingSpec:
             return value
         if self.kind == "path":
             return self._check_path(value)
+        if self.kind == "date":
+            if not isinstance(value, str):
+                raise SettingValidationError(f"{self.key} : chaîne attendue (reçu {type(value).__name__})")
+            try:
+                date.fromisoformat(value)
+            except ValueError:
+                raise SettingValidationError(
+                    f"{self.key} : date ISO attendue (AAAA-MM-JJ, reçu {value})"
+                ) from None
+            return value
         if self.kind == "str|null":
             if value is None or value == "":
                 return None
@@ -206,6 +217,8 @@ SETTINGS_FIELDS: dict[str, str] = {
     "second_chance_enabled": "second_chance",
     "judge_passes": "judge_passes",
     "judge_passes_reinforced": "judge_passes_reinforced",
+    "judge_disagreement_rejudge": "judge_disagreement_rejudge",
+    "thresholds_fixed_at": "thresholds_fixed_at",
     "generic_copy_of_source_ratio": "generic_copy_of_source_ratio",
     "generic_ngram_min_repeats": "generic_ngram_min_repeats",
     "generic_lingua_enabled": "generic_lingua_enabled",
@@ -268,6 +281,20 @@ def _specs() -> tuple[SettingSpec, ...]:
             minimum=1,
             maximum=JUDGE_PASSES_MAX,
             order=41,
+        ),
+        SettingSpec(
+            "judge_disagreement_rejudge",
+            "float",
+            _default("judge_disagreement_rejudge"),
+            minimum=0.0,
+            maximum=0.5,
+            order=42,
+        ),
+        SettingSpec(
+            "thresholds_fixed_at",
+            "date",
+            _default("thresholds_fixed_at"),
+            order=43,
         ),
         SettingSpec(
             "generic_copy_of_source_ratio",

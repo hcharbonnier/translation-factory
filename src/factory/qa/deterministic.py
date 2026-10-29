@@ -65,20 +65,45 @@ def _check(
     )
 
 
+#: Détails bornés (B-6, collecte exhaustive) : `segment_ids` porte **tous** les
+#: segments fautifs, `details` n'arbitre que la lisibilité (jamais la
+#: réparation, qui lit `segment_ids`).
+_DETAILS_LIMIT = 5
+
+
+def _fragments(parts: list[str]) -> str:
+    """Fragments d'échec joints, bornés à `_DETAILS_LIMIT` + reliquat compté."""
+    if len(parts) <= _DETAILS_LIMIT:
+        return " ; ".join(parts)
+    rest = len(parts) - _DETAILS_LIMIT
+    return " ; ".join(parts[:_DETAILS_LIMIT]) + f" (+{rest} autre(s))"
+
+
 def check_alignment(window: Window, translations: dict[str, str]) -> DeterministicCheck:
-    """Chaque segment de la fenêtre est traduit, même ensemble d'IDs, aucun en trop."""
+    """Chaque segment de la fenêtre est traduit, même ensemble d'IDs, aucun en trop.
+
+    Collecte exhaustive (B-6) : tous les manquants dans `segment_ids`, listes
+    tronquées dans `details`.
+    """
     expected = window.segment_ids
     got = list(translations.keys())
     missing = [sid for sid in expected if sid not in translations]
     extra = [sid for sid in got if sid not in set(expected)]
     if missing or extra:
-        details = f"manquants={missing} superflus={extra}"
-        return _check("alignment", False, details, missing)
+        parts = [f"{sid} : absent" for sid in missing] + [
+            f"{sid} : superflu" for sid in extra
+        ]
+        return _check("alignment", False, _fragments(parts), missing)
     return _check("alignment", True)
 
 
 def check_inline_tags(window: Window, translations: dict[str, str]) -> DeterministicCheck:
-    """L'équilibre du balisage inline est préservé (mêmes jetons, mêmes positions logiques)."""
+    """L'équilibre du balisage inline est préservé (mêmes jetons, mêmes positions logiques).
+
+    Collecte exhaustive (B-6) : tous les segments déséquilibrés.
+    """
+    parts: list[str] = []
+    suspects: list[str] = []
     for seg in window.segments:
         if seg.type not in TRANSLATED_TYPES:
             continue
@@ -86,21 +111,27 @@ def check_inline_tags(window: Window, translations: dict[str, str]) -> Determini
         src_tags = Counter(INLINE_TAG_RE.findall(seg.source_text))
         fr_tags = Counter(INLINE_TAG_RE.findall(fr))
         if src_tags != fr_tags:
-            return _check(
-                "inline_tags", False, f"{seg.id} : source={dict(src_tags)} fr={dict(fr_tags)}", [seg.id]
-            )
+            suspects.append(seg.id)
+            parts.append(f"{seg.id} : source={dict(src_tags)} cible={dict(fr_tags)}")
+    if suspects:
+        return _check("inline_tags", False, _fragments(parts), suspects)
     return _check("inline_tags", True)
 
 
 def check_cjk_residual(
     window: Window, translations: dict[str, str], source_language: str = "zh-s"
 ) -> DeterministicCheck:
-    """Aucun caractère du script source résiduel dans la traduction (hors author_note)."""
+    """Aucun caractère du script source résiduel dans la traduction (hors author_note).
+
+    Collecte exhaustive (B-6) : tous les segments avec résidu.
+    """
     profile = get_profile(source_language)
     residual_re = profile.residual_re
     if residual_re is None:
         return _check("cjk_residual", True)
     label = "CJK" if source_language.startswith("zh") else source_language.upper().replace("-", "_")
+    parts: list[str] = []
+    suspects: list[str] = []
     for seg in window.segments:
         if seg.type not in TRANSLATED_TYPES:
             continue
@@ -108,9 +139,10 @@ def check_cjk_residual(
         matches = residual_re.findall(fr)
         if matches:
             sample = "".join(matches[:10])
-            return _check(
-                "cjk_residual", False, f"{seg.id} : {len(matches)} {label} résiduels ({sample})", [seg.id]
-            )
+            suspects.append(seg.id)
+            parts.append(f"{seg.id} : {len(matches)} {label} résiduels ({sample})")
+    if suspects:
+        return _check("cjk_residual", False, _fragments(parts), suspects)
     return _check("cjk_residual", True)
 
 
@@ -120,8 +152,13 @@ def check_ratio(
     source_language: str = "zh-s",
     target_language: str = "fr",
 ) -> DeterministicCheck:
-    """Le ratio de longueur reste dans les bornes de la paire (source, cible)."""
+    """Le ratio de longueur reste dans les bornes de la paire (source, cible).
+
+    Collecte exhaustive (B-6) : tous les segments hors bornes.
+    """
     bounds = RATIO_BOUNDS.get((source_language, target_language))
+    parts: list[str] = []
+    suspects: list[str] = []
     for seg in window.segments:
         if seg.type not in TRANSLATED_TYPES:
             continue
@@ -134,24 +171,33 @@ def check_ratio(
             lo, hi = _DEFAULT_RATIO
         ratio = len(fr) / seg.char_count
         if ratio < lo or ratio > hi:
-            return _check(
-                "ratio", False, f"{seg.id} : ratio {ratio:.2f} hors bornes [{lo}, {hi}]", [seg.id],
-                severity=CheckSeverity.WARNING,
-            )
+            suspects.append(seg.id)
+            parts.append(f"{seg.id} : ratio {ratio:.2f} hors bornes [{lo}, {hi}]")
+    if suspects:
+        return _check(
+            "ratio", False, _fragments(parts), suspects,
+            severity=CheckSeverity.WARNING,
+        )
     return _check("ratio", True, severity=CheckSeverity.WARNING)
 
 
 def check_numbers(window: Window, translations: dict[str, str]) -> DeterministicCheck:
-    """Tous les nombres du source apparaissent dans la traduction."""
+    """Tous les nombres du source apparaissent dans la traduction.
+
+    Collecte exhaustive (B-6) : tous les segments avec nombre absent.
+    """
+    parts: list[str] = []
+    suspects: list[str] = []
     for seg in window.segments:
         if seg.type not in TRANSLATED_TYPES:
             continue
         fr = translations.get(seg.id, "")
-        for num in set(NUMBER_RE.findall(seg.source_text)):
-            if num not in fr:
-                return _check(
-                    "numbers", False, f"{seg.id} : nombre « {num} » absent de la traduction", [seg.id]
-                )
+        missing = sorted(n for n in set(NUMBER_RE.findall(seg.source_text)) if n not in fr)
+        if missing:
+            suspects.append(seg.id)
+            parts.append(f"{seg.id} : nombre(s) {missing[:_DETAILS_LIMIT]} absent(s)")
+    if suspects:
+        return _check("numbers", False, _fragments(parts), suspects)
     return _check("numbers", True)
 
 
@@ -169,6 +215,8 @@ def check_names(
     « respect » ; « Lin Daiyu » matche « de Lin Daiyu ». Les insertions parasites
     (bon terme ajouté + variante d'**alias connue** non retirée) sont signalées
     au même passage — un mot nu inconnu (nom commun) n'est jamais un parasite.
+    Collecte exhaustive (B-6) : tous les segments fautifs, premier échec par
+    segment dans `details`.
     """
     decision_by_entity = {d.entity_id: d for d in bible.decisions}
     entity_by_id = {e.id: e for e in bible.entities}
@@ -176,10 +224,13 @@ def check_names(
     alias_forms_by_entity: dict[str, list[str]] = {}
     for alias in bible.aliases:
         alias_forms_by_entity.setdefault(alias.entity_id, []).append(alias.alias_form)
+    parts: list[str] = []
+    suspects: list[str] = []
     for seg in window.segments:
         if seg.type not in TRANSLATED_TYPES:
             continue
         fr = translations.get(seg.id, "")
+        seg_failure: str | None = None
         for entity_id in alias_index.entities_in(seg.source_text):
             decision = decision_by_entity.get(entity_id)
             if decision is None:
@@ -189,12 +240,10 @@ def check_names(
             if not term_check.term_present(
                 decision.target_form, fr, mode, target_language=target_language
             ):
-                return _check(
-                    "names",
-                    False,
-                    f"{seg.id} : terme de bible « {decision.target_form} » absent",
-                    [seg.id],
+                seg_failure = seg_failure or (
+                    f"{seg.id} : terme de bible « {decision.target_form} » absent"
                 )
+                continue
             others = tuple(f for f in decided_forms if f != decision.target_form)
             strays = term_check.find_stray_forms(
                 decision.target_form,
@@ -206,18 +255,25 @@ def check_names(
             )
             if strays:
                 sample = ", ".join(s.core for s in strays[:3])
-                return _check(
-                    "names",
-                    False,
-                    f"{seg.id} : insertion parasite « {sample} » à côté de « {decision.target_form} »",
-                    [seg.id],
+                seg_failure = seg_failure or (
+                    f"{seg.id} : insertion parasite « {sample} » à côté de « {decision.target_form} »"
                 )
+        if seg_failure is not None:
+            suspects.append(seg.id)
+            parts.append(seg_failure)
+    if suspects:
+        return _check("names", False, _fragments(parts), suspects)
     return _check("names", True)
 
 
 def check_loops(window: Window, translations: dict[str, str]) -> DeterministicCheck:
-    """Pas de boucle : deux segments distincts ne partagent pas la même traduction."""
+    """Pas de boucle : deux segments distincts ne partagent pas la même traduction.
+
+    Collecte exhaustive (B-6) : tous les segments répétés.
+    """
     seen: dict[str, str] = {}
+    parts: list[str] = []
+    suspects: list[str] = []
     for seg in window.segments:
         if seg.type not in TRANSLATED_TYPES:
             continue
@@ -225,11 +281,15 @@ def check_loops(window: Window, translations: dict[str, str]) -> DeterministicCh
         if not fr:
             continue
         if fr in seen and seen[fr] != seg.source_text:
-            return _check(
-                "loops", False, f"{seg.id} : traduction identique à {seen[fr]}", [seg.id],
-                severity=CheckSeverity.WARNING,
-            )
-        seen.setdefault(fr, seg.source_text)
+            suspects.append(seg.id)
+            parts.append(f"{seg.id} : traduction identique à {seen[fr]}")
+        else:
+            seen.setdefault(fr, seg.source_text)
+    if suspects:
+        return _check(
+            "loops", False, _fragments(parts), suspects,
+            severity=CheckSeverity.WARNING,
+        )
     return _check("loops", True, severity=CheckSeverity.WARNING)
 
 
@@ -239,12 +299,15 @@ def check_dialogue_punctuation(
     """Les dialogues du source contenant des guillemets typographiques en gardent en sortie.
 
     Pour zh : vérifie les guillemets chinois (avant normalisation) ; pour les autres
-    langues : vérifie les guillemets du profil source.
+    langues : vérifie les guillemets du profil source. Collecte exhaustive (B-6) :
+    tous les dialogues sans guillemets en sortie.
     """
     if source_language.startswith("zh"):
         src_quote_chars = "\u201c\u201d\u300c\u300d\u300e\u300f"
     else:
         src_quote_chars = "".join(get_profile(source_language).dialog_quotes)
+    parts: list[str] = []
+    suspects: list[str] = []
     for seg in window.segments:
         if seg.type != "dialogue":
             continue
@@ -252,12 +315,10 @@ def check_dialogue_punctuation(
         has_src_quotes = any(q in seg.source_text for q in src_quote_chars)
         has_dst_quotes = any(q in fr for q in ('"', "\u00ab"))
         if has_src_quotes and not has_dst_quotes:
-            return _check(
-                "dialogue_punctuation",
-                False,
-                f"{seg.id} : dialogue sans guillemets en sortie",
-                [seg.id],
-            )
+            suspects.append(seg.id)
+            parts.append(f"{seg.id} : dialogue sans guillemets en sortie")
+    if suspects:
+        return _check("dialogue_punctuation", False, _fragments(parts), suspects)
     return _check("dialogue_punctuation", True)
 
 
@@ -353,9 +414,11 @@ def check_tu_vous(
     if not failures:
         return _check("tu_vous", True, severity=CheckSeverity.WARNING)
     segment_ids = list(dict.fromkeys(segment_id for segment_id, _label, _form in failures))
-    details = " ; ".join(
-        f"{segment_id} : {label} : registre « {form} » attendu"
-        for segment_id, label, form in failures
+    details = _fragments(
+        [
+            f"{segment_id} : {label} : registre « {form} » attendu"
+            for segment_id, label, form in failures
+        ]
     )
     return _check("tu_vous", False, details, segment_ids, severity=CheckSeverity.WARNING)
 

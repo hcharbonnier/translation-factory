@@ -1884,3 +1884,282 @@ async def test_second_chance_replaces_pre_sc_qa_on_republished_row(
     kinds = sorted(q.kind for q in anchor_qa)
     assert kinds == ["deterministic", "judge"], "une seule paire QA par ligne et par nature"
     assert all(q.verdict == "accepted" for q in anchor_qa), "le verdict décrit le texte courant"
+
+
+def _disagreement_handler(*, silent_confidence: float = 0.3):
+    """Stub : désaccord inter-passes sur la présence d'un défaut `major+` (B-6).
+
+    Mode par défaut : la passe 1/3 signale un `major` sur SEG1 (confiance 0.9),
+    les passes 2/3 et 3/3 sont silencieuses (confiance < seuil) → agrégat sans
+    défaut conservé mais confiance basse = verdict `flagged`, dissidence `major+`
+    1/3 → le re-juge renforcé (10 passes, saines) doit s'exécuter **avant**
+    publication. Mode renforcé : toutes saines (confiance 0.9) → accepté.
+    """
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        user = body["messages"][1]["content"]
+        if "traducteur littéraire" in system and "FENÊTRE SOURCE" in user:
+            window_block = user.split("== FENÊTRE SOURCE")[1]
+            translations = []
+            for match in re.finditer(r"\[(w1\.c\d+\.p\d+)(?:\|[^\]]+)?\]\s*(.+)", window_block):
+                seg_id, source = match.group(1), match.group(2).strip()
+                fr = '"Bonjour," dit Lin Daiyu.' if "林黛玉" in source else "Il ouvrit les yeux."
+                translations.append({"id": seg_id, "target": fr})
+            return json.dumps({"translations": translations}, ensure_ascii=False)
+        if "Analyse la scène de la fenêtre source" in user:
+            return json.dumps(
+                {
+                    "register": "martial",
+                    "speakers": [],
+                    "implicits": [],
+                    "references": [],
+                    "risk_segments": [],
+                },
+                ensure_ascii=False,
+            )
+        if "correcteur bilingue" in system:
+            m = re.search(r"\(passe (\d+)/(\d+)\)", user)
+            passe, total = (int(m.group(1)), int(m.group(2))) if m else (1, 1)
+            if total == 3 and passe == 1:
+                return json.dumps(
+                    {
+                        "issues": [
+                            {
+                                "segment_id": SEG1,
+                                "category": "accuracy",
+                                "severity": "major",
+                                "description": "souvent faux",
+                            }
+                        ],
+                        "confidence": 0.9,
+                        "notes": "",
+                    },
+                    ensure_ascii=False,
+                )
+            if total == 3:
+                return json.dumps(
+                    {"issues": [], "confidence": silent_confidence, "notes": ""}, ensure_ascii=False
+                )
+            return json.dumps({"issues": [], "confidence": 0.9, "notes": "ok"}, ensure_ascii=False)
+        return _handler(model, body)
+
+    return handler
+
+
+def _no_disagreement_handler():
+    """Stub : verdict `flagged` sans désaccord — aucune clé `major+`, confiance
+    basse sur **toutes** les passes (dissidence 0.0 → pas de re-juge)."""
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        if "correcteur bilingue" in system:
+            return json.dumps({"issues": [], "confidence": 0.3, "notes": ""}, ensure_ascii=False)
+        return _disagreement_handler()(model, body)
+
+    return handler
+
+
+async def test_flagged_window_rejudges_on_interpass_disagreement(
+    file_engine, tmp_path: Path
+) -> None:
+    """B-6 : le verdict `flagged` n'est publié qu'après re-juge renforcé si le
+    désaccord inter-passes atteint le seuil (1/3 de dissidence `major+` ici).
+
+    Séquence attendue : 3 passes par défaut (dissidence 1/3 ≥ seuil) → re-juge
+    en mode renforcé (10 passes saines) → la fenêtre est publiée **acceptée**,
+    sans réparation. La confiance auto-déclarée ne déclenche jamais le re-juge.
+    """
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    await _ingest_and_prepass(session_factory, tmp_path)
+
+    bodies: list[dict] = []
+
+    def handler(model: str, body: dict) -> str:
+        bodies.append(body)
+        return _disagreement_handler()(model, body)
+
+    async with session_factory() as session:
+        gateway = build_stub_gateway(
+            session, make_transport(handler), tmp_path / "art", run_id="translate-w1"
+        )
+        result = await translation_pipeline.translate_chapter(
+            session, "w1", 1, gateway=gateway, settings=_settings(), models=default_models()
+        )
+        await session.commit()
+        assert result.repair_attempts == 0
+        assert result.accepted == 2, "le re-juge renforcé tranche : fenêtre saine"
+
+    judge_bodies = [
+        b for b in bodies if any("correcteur bilingue" in m["content"] for m in b["messages"])
+    ]
+    default_passes = [b for b in judge_bodies if re.search(r"\(passe \d+/3\)", b["messages"][1]["content"])]
+    reinforced = [b for b in judge_bodies if re.search(r"\(passe \d+/10\)", b["messages"][1]["content"])]
+    assert len(default_passes) == 3, "le premier jugement reste à 3 passes"
+    assert len(reinforced) == 10, "le re-juge renforcé s'exécute avant publication"
+    repair_bodies = [
+        b for b in bodies if any("Réparation ciblée" in m["content"] for m in b["messages"])
+    ]
+    assert repair_bodies == [], "aucune réparation : le juge a tranché sain"
+
+    async with session_factory() as session:
+        qa_rows = (await session.execute(select(QaResult))).scalars().all()
+    assert qa_rows, "QA persistée"
+    assert all(
+        q.threshold_set is not None
+        and re.fullmatch(r"ts-\d{4}-\d{2}-\d{2}-[0-9a-f]{12}", q.threshold_set)
+        for q in qa_rows
+    ), "chaque ligne QA porte l'estampille du jeu de seuils (migration 0022)"
+
+
+async def test_flagged_window_without_disagreement_does_not_rejudge(
+    file_engine, tmp_path: Path
+) -> None:
+    """B-6 : sans désaccord inter-passes (aucune clé `major+`), pas de re-juge —
+    le verdict `flagged` (confiance sous le seuil) est publié avec ses 3 passes.
+    """
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    await _ingest_and_prepass(session_factory, tmp_path)
+
+    bodies: list[dict] = []
+
+    def handler(model: str, body: dict) -> str:
+        bodies.append(body)
+        return _no_disagreement_handler()(model, body)
+
+    async with session_factory() as session:
+        gateway = build_stub_gateway(
+            session, make_transport(handler), tmp_path / "art", run_id="translate-w1"
+        )
+        result = await translation_pipeline.translate_chapter(
+            session, "w1", 1, gateway=gateway, settings=_settings(), models=default_models()
+        )
+        await session.commit()
+        assert result.flagged == 2, "verdict défavorable sans signal localisable : fenêtre entière"
+
+    judge_bodies = [
+        b for b in bodies if any("correcteur bilingue" in m["content"] for m in b["messages"])
+    ]
+    assert len(judge_bodies) == 3, "aucun re-juge sans désaccord"
+    assert not any(re.search(r"\(passe \d+/10\)", b["messages"][1]["content"]) for b in judge_bodies)
+
+
+def _sc_disagreement_handler():
+    """Stub : traductions initiales flagguées sans défaut (confiance basse, pas
+    de désaccord) ; le re-QA de seconde chance (3 passes) est **en désaccord** :
+    passe 1/3 signale un `major`, passes 2/3 silencieuses (confiance basse) →
+    verdict `flagged` en désaccord `major+` (1/3) ; le re-juge renforcé
+    (10 passes saines) tranche `accepted`."""
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        user = body["messages"][1]["content"]
+        if "traducteur littéraire" in system:
+            window_block = user.split("== FENÊTRE SOURCE")[1]
+            translations = [
+                {"id": m.group(1), "target": _base_text(m.group(2).strip())}
+                for m in re.finditer(r"\[(w1\.c\d+\.p\d+)(?:\|[^\]]+)?\]\s*(.+)", window_block)
+            ]
+            return json.dumps({"translations": translations}, ensure_ascii=False)
+        if model == SC_MODEL and "Réparation ciblée" in system:
+            pairs = re.findall(r"\[(w1\.c\d+\.p\d+)\] source : (.+)", user)
+            return json.dumps(
+                {"translations": [{"id": sid, "target": _sc_text(src)} for sid, src in pairs]},
+                ensure_ascii=False,
+            )
+        if "correcteur bilingue" in system:
+            m = re.search(r"\(passe (\d+)/(\d+)\)", user)
+            passe, total = (int(m.group(1)), int(m.group(2))) if m else (1, 1)
+            if "Sc " not in user:
+                return json.dumps(
+                    {"issues": [], "confidence": 0.3, "notes": ""}, ensure_ascii=False
+                )
+            if total == 3 and passe == 1:
+                seg = re.search(r"\[(w1\.c\d+\.p\d+)", user)
+                return json.dumps(
+                    {
+                        "issues": [
+                            {
+                                "segment_id": seg.group(1),
+                                "category": "accuracy",
+                                "severity": "major",
+                                "description": "souvent faux",
+                            }
+                        ],
+                        "confidence": 0.9,
+                        "notes": "",
+                    },
+                    ensure_ascii=False,
+                )
+            if total == 3:
+                return json.dumps(
+                    {"issues": [], "confidence": 0.3, "notes": ""}, ensure_ascii=False
+                )
+            return json.dumps({"issues": [], "confidence": 0.9, "notes": "ok"}, ensure_ascii=False)
+        return _handler(model, body)
+
+    return handler
+
+
+async def test_second_chance_rejudges_on_interpass_disagreement(
+    file_engine, tmp_path: Path
+) -> None:
+    """B-6 : la porte de re-juge vaut aussi pour la seconde chance — un verdict
+    `flagged` (donc comparé, parfois publié) n'est pas laissé à un jugement en
+    désaccord inter-passes. Séquence : re-QA de seconde chance à 3 passes en
+    désaccord (1/3) → re-juge renforcé (10 passes saines) → candidat publié
+    `accepted`. Une seule bascule par fenêtre, jamais de boucle."""
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    await _ingest_and_prepass(session_factory, tmp_path)
+
+    bodies: list[dict] = []
+    inner = _sc_disagreement_handler()
+
+    def handler(model: str, body: dict) -> str:
+        bodies.append(body)
+        return inner(model, body)
+
+    async with session_factory() as session:
+        work = await persist.load_work(session, "w1")
+        assert work is not None
+        gateway = build_stub_gateway(
+            session, make_transport(handler), tmp_path / "art", run_id="translate-w1"
+        )
+        result = await translation_pipeline.run_translation(
+            session, session_factory, work, gateway, _sc_settings(), default_models()
+        )
+        await session.commit()
+        assert result.total_second_chance == 4, "candidat de seconde chance publié après re-juge"
+        assert result.total_flagged == 0, "fenêtre saine après re-juge renforcé"
+        assert result.total_second_chance_attempts == 2, "une tentative par fenêtre (2 chapitres)"
+
+    rows = (await session.execute(select(Translation))).scalars().all()
+    final = [t for t in rows if t.status in ("accepted", "flagged")]
+    assert len(final) == 4
+    for t in final:
+        assert t.model == SC_MODEL and t.status == "accepted"
+
+    judge_bodies = [
+        b for b in bodies if any("correcteur bilingue" in m["content"] for m in b["messages"])
+    ]
+    sc_default = [
+        b
+        for b in judge_bodies
+        if "Sc " in b["messages"][1]["content"]
+        and re.search(r"\(passe \d+/3\)", b["messages"][1]["content"])
+    ]
+    sc_reinforced = [
+        b
+        for b in judge_bodies
+        if "Sc " in b["messages"][1]["content"]
+        and re.search(r"\(passe \d+/10\)", b["messages"][1]["content"])
+    ]
+    assert len(sc_default) == 6, "re-QA de seconde chance : 3 passes par fenêtre"
+    assert len(sc_reinforced) == 20, "re-juge renforcé : 10 passes par fenêtre, une seule bascule"
+    initial_reinforced = [
+        b
+        for b in judge_bodies
+        if "Sc " not in b["messages"][1]["content"]
+        and re.search(r"\(passe \d+/10\)", b["messages"][1]["content"])
+    ]
+    assert initial_reinforced == [], "phase initiale sans clé major+ : jamais de re-juge"

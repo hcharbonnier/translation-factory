@@ -528,6 +528,56 @@ def pass_issue_keys(issues: Sequence[QaIssue]) -> tuple[tuple[str, str, str], ..
     )
 
 
+#: Sévérités « défaut `major+` » pour le désaccord inter-passes (B-6).
+_MAJOR_PLUS: frozenset[str] = frozenset(
+    {QaSeverity.MAJOR.value, QaSeverity.CRITICAL.value}
+)
+
+#: Seuil de désaccord inter-passes déclenchant le re-juge renforcé (B-6),
+#: **fixé avant mesure le 29/10/2026** (plan §6.3) : un verdict `flagged` dont
+#: au moins cette fraction de passes est en désaccord sur la présence d'un
+#: défaut `major+` n'est publié qu'après re-juge en mode renforcé. Avec
+#: `JUDGE_PASSES_DEFAULT = 3`, toute clé `major+` non unanime (dissidence 1/3)
+#: l'atteint — une seule passe sur trois est déjà un signal instable. Source
+#: unique du défaut : `config.Settings.judge_disagreement_rejudge`.
+JUDGE_DISAGREEMENT_REJUDGE_DEFAULT = 1.0 / 3.0
+
+
+def interpass_disagreement(passes: Sequence[JudgePass]) -> float:
+    """Fraction maximale de passes en désaccord sur la présence d'un défaut `major+` (B-6).
+
+    Pour chaque clé `(segment_id, category)` signalée `major+` par au moins une
+    passe, la dissidence est `min(v, n − v) / n` où `v` = passes **du même lot**
+    ayant signalé la clé à `major+` et `n` = passes du lot — un segment
+    n'appartient qu'à un lot, les passes des autres lots ne peuvent ni voir ni
+    ignorer la clé (même règle de majorité que `aggregate_judge_results`). La
+    fenêtre rend le **max** des clés, `0.0` sans clé `major+` (absence unanime).
+    Matière première : `JudgePass.issue_keys` (V-8a) — jamais la confiance
+    auto-déclarée (H9 non tranchée). Un lot dont une passe est antérieure à
+    V-8a (`issue_keys is None`) rend `0.0` pour ce lot : désaccord non
+    calculable, jamais supposé.
+    """
+    by_batch: dict[int, list[JudgePass]] = {}
+    for p in passes:
+        by_batch.setdefault(p.batch_index, []).append(p)
+    worst = 0.0
+    for batch_passes in by_batch.values():
+        n = len(batch_passes)
+        if n < 2 or any(p.issue_keys is None for p in batch_passes):
+            continue
+        votes: dict[tuple[str, str], int] = {}
+        for p in batch_passes:
+            assert p.issue_keys is not None
+            seen: set[tuple[str, str]] = set()
+            for seg_id, category, severity in p.issue_keys:
+                if severity in _MAJOR_PLUS and (seg_id, category) not in seen:
+                    seen.add((seg_id, category))
+                    votes[(seg_id, category)] = votes.get((seg_id, category), 0) + 1
+        for v in votes.values():
+            worst = max(worst, min(v, n - v) / n)
+    return worst
+
+
 @dataclass(frozen=True)
 class JudgeOutcome:
     """Résultat agrégé + provenance des passes (invariant 9)."""

@@ -197,11 +197,14 @@ def test_run_all_returns_all_checks() -> None:
 
 
 def test_run_all_severities() -> None:
-    """B-6 : gradation des contrôles — `ratio`/`omission`/`loops`/`tu_vous`
-    non calibrés en `warning` (jamais réparés seuls), les autres `blocking`.
-
-    B-5 : `encoding`/`target_language_id`/`copy_of_source` (et `target_script`)
-    `blocking`, `meta_text`/`ngram_repetition`/`balanced_delimiters` `warning`.
+    """B-6 : gradation des contrôles (plan §2.2) — les contrôles heuristiques à
+    seuil non calibrés sont `warning` (jamais réparés seuls) : `ratio`,
+    `omission`, `loops`, `tu_vous`, et — **requalifiés jusqu'à V-13** —
+    `copy_of_source` et `target_language_id` (taux de faux positifs non mesuré
+    par aucune sonde). Restent `blocking` (objectifs ou historiques zh→fr) :
+    `alignment`, `inline_tags`, `cjk_residual`, `numbers`, `names`,
+    `dialogue_punctuation`, `target_script`, `encoding` ; `meta_text`,
+    `balanced_delimiters`, `ngram_repetition` `warning`.
     """
     w = _window(_seg("s1", "林黛玉说话。"))
     checks = det.run_deterministic_checks(w, {"s1": "Lin Daiyu parla."}, _bible(), _index())
@@ -217,9 +220,9 @@ def test_run_all_severities() -> None:
         "loops": "warning",
         "dialogue_punctuation": "blocking",
         "tu_vous": "warning",
-        "copy_of_source": "blocking",
+        "copy_of_source": "warning",
         "target_script": "blocking",
-        "target_language_id": "blocking",
+        "target_language_id": "warning",
         "encoding": "blocking",
         "meta_text": "warning",
         "balanced_delimiters": "warning",
@@ -281,3 +284,39 @@ def test_tu_vous_inactive_outside_fr() -> None:
     assert not det.check_tu_vous(w, trans, _bible_tuvous(), _index_tuvous(), "fr").passed
     # Hors fr (en) : inactif → passé.
     assert det.check_tu_vous(w, trans, _bible_tuvous(), _index_tuvous(), "en").passed
+
+
+def test_numbers_collects_all_failing_segments() -> None:
+    """B-6 collecte exhaustive : tous les segments fautifs, `details` borné."""
+    w = _window(*[_seg(f"s{i}", f"第{i}章") for i in range(1, 8)])
+    trans = {f"s{i}": "Chapitre" for i in range(1, 8)}
+    check = det.check_numbers(w, trans)
+    assert not check.passed
+    assert check.segment_ids == [f"s{i}" for i in range(1, 8)], "segment_ids complets"
+    assert "s5" in (check.details or ""), "5 premiers fragments dans les détails"
+    assert "s6" not in (check.details or ""), "détails bornés"
+    assert "(+2 autre(s))" in (check.details or "")
+
+
+def test_cjk_residual_collects_all_failing_segments() -> None:
+    w = _window(_seg("s1", "甲。"), _seg("s2", "乙。"), _seg("s3", "丙。"))
+    trans = {"s1": "A 黛.", "s2": "B.", "s3": "C 玉."}
+    check = det.check_cjk_residual(w, trans)
+    assert not check.passed
+    assert check.segment_ids == ["s1", "s3"]
+
+
+def test_names_collects_all_failing_segments() -> None:
+    w = _window(_seg("s1", "林黛玉说话。"), _seg("s2", "林黛玉又来。"), _seg("s3", "天气好。"))
+    trans = {"s1": "Elle parla.", "s2": "Elle revint.", "s3": "Le temps est doux."}
+    check = det.check_names(w, trans, _bible(), _index())
+    assert not check.passed
+    assert check.segment_ids == ["s1", "s2"], "tous les segments avec terme absent"
+
+
+def test_loops_collects_all_repeated_segments() -> None:
+    w = _window(_seg("s1", "甲。"), _seg("s2", "乙。"), _seg("s3", "丙。"))
+    trans = {"s1": "Traduction identique.", "s2": "Traduction identique.", "s3": "Traduction identique."}
+    check = det.check_loops(w, trans)
+    assert not check.passed
+    assert check.segment_ids == ["s2", "s3"], "la première occurrence n'est pas un défaut"

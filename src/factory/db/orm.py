@@ -349,6 +349,11 @@ class QaResult(Base):
     # Version du protocole de score (`qa/routing.SCORE_VERSION`, migration 0021) :
     # `NULL` = score historique ; jamais de comparaison entre deux versions.
     score_version: Mapped[str | None] = mapped_column(String(32))
+    # Jeu de seuils appliqué (`qa/thresholds.ThresholdSet.id`, migration 0022) :
+    # identifiant horodaté `ts-AAAA-MM-JJ-<empreinte>` ; `NULL` = ligne écrite
+    # avant cette migration. Jamais de comparaison entre deux jeux de seuils
+    # (plan §2.1) — le lecteur regroupe par `threshold_set`.
+    threshold_set: Mapped[str | None] = mapped_column(String(64))
     verdict: Mapped[str | None] = mapped_column(String(16))
     judge_model: Mapped[str | None] = mapped_column(String(256))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

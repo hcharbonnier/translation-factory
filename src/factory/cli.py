@@ -27,6 +27,7 @@ from factory.ingestion.suggest import build_candidate_payload, build_ruleset, su
 from factory.llm.config_store import effective_models
 from factory.llm.factory import build_gateway
 from factory.logging import configure_logging
+from factory.models.ir import WORK_ID_PATTERN
 from factory.orchestration.manager import CLI_TRIGGERED_BY, JobError, JobManager
 from factory.orchestration.temporal import RealTemporalBridge
 
@@ -716,6 +717,93 @@ def calibrate(
     data = calibration.load_annotations(annotations)
     threshold, report = calibration.suggest_confidence_threshold(data)
     typer.echo(calibration.format_report(report, threshold))
+
+
+@app.command()
+def annotate_export(
+    work_id: Annotated[str, typer.Argument(help="ID de l'œuvre traduite")],
+    output: Annotated[
+        Path | None,
+        typer.Option(help="Feuille JSONL à écrire (défaut : artifacts/annotations/<œuvre>.sheet.jsonl)"),
+    ] = None,
+    sample_size: Annotated[
+        int, typer.Option(help="Nombre de segments à annoter (stratifié par type)")
+    ] = 60,
+) -> None:
+    """V-16 : exporte la feuille d'annotation **aveugle** (J1, plan Annexe E.6).
+
+    Échantillon stratifié déterministe sur les lignes publiées, découpage
+    dev/test fixé à l'export (`sha256(chapter_id) mod 2`). Aucun signal machine
+    (issues du juge, contrôles, verdicts) dans la feuille : relecture en aveugle.
+    """
+    if not WORK_ID_PATTERN.match(work_id):
+        raise typer.BadParameter("identifiant d'œuvre invalide (1–32 car. [A-Za-z0-9_-])")
+    from factory.evaluation import annotation
+
+    async def run() -> None:
+        settings = get_settings()
+        engine = make_engine(settings)
+        await ensure_schema(engine)
+        sessions = make_session_factory(engine)
+        try:
+            async with session_scope(sessions) as session:
+                rows = await annotation.export_sheet(session, work_id, sample_size=sample_size)
+                out = (
+                    output
+                    if output is not None
+                    else settings.artifacts_dir / "annotations" / f"{work_id}.sheet.jsonl"
+                )
+                path = annotation.write_sheet(rows, out)
+                dev = sum(1 for r in rows if r.split == "dev")
+                typer.echo(
+                    f"feuille aveugle : {path} ({len(rows)} segments, {dev} dev / {len(rows) - dev} test)"
+                )
+                typer.echo("remplir la colonne `human` (accepted | flagged | repair), puis annotate-merge")
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
+@app.command()
+def annotate_merge(
+    work_id: Annotated[str, typer.Argument(help="ID de l'œuvre traduite")],
+    sheet: Annotated[Path, typer.Argument(exists=True, help="Feuille remplie (JSONL)")],
+    output_dir: Annotated[
+        Path | None,
+        typer.Option(help="Répertoire de sortie (défaut : artifacts/annotations)"),
+    ] = None,
+) -> None:
+    """V-16 : fusionne les décisions humaines avec la sortie machine → format `calibrate`.
+
+    Écrit `<œuvre>.dev.jsonl` et `<œuvre>.test.jsonl` (schéma de
+    `evaluation/calibration.py`) : issues/confiance du juge et contrôles
+    déterministes lus sur les lignes **publiées**, plis ceux de l'export.
+    """
+    if not WORK_ID_PATTERN.match(work_id):
+        raise typer.BadParameter("identifiant d'œuvre invalide (1–32 car. [A-Za-z0-9_-])")
+    from factory.evaluation import annotation
+
+    async def run() -> None:
+        settings = get_settings()
+        engine = make_engine(settings)
+        await ensure_schema(engine)
+        sessions = make_session_factory(engine)
+        try:
+            async with session_scope(sessions) as session:
+                rows = annotation.load_sheet(sheet)
+                merged = await annotation.merge_annotations(session, work_id, rows)
+                out = output_dir if output_dir is not None else settings.artifacts_dir / "annotations"
+                dev_path, test_path = annotation.write_calibrate(merged, out, work_id)
+                typer.echo(f"dev : {dev_path} ({len(merged['dev'])} segments)")
+                typer.echo(f"test : {test_path} ({len(merged['test'])} segments)")
+                skipped = len([r for r in rows if not r.human])
+                if skipped:
+                    typer.echo(f"ignorées (colonne `human` vide) : {skipped}")
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
 
 
 @app.command()
