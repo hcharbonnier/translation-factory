@@ -176,50 +176,8 @@ def _baseline_translation(rows: Sequence[Translation]) -> Translation | None:
 
 
 async def _qa_rows_for_translation(session: AsyncSession, row: Translation) -> list[QaResult]:
-    """QA propre ou QA de la **dernière publication** de la fenêtre (BF-10).
-
-    Les brouillons et lignes humaines gardent leurs propres résultats. Pour une
-    ligne machine, l'ancre retenue est celle de la plus haute tentative portant
-    une QA dans le chapitre et le `context_hash` : après une re-traduction
-    ciblée, tous les segments voient le nouveau verdict, pas celui de l'ancienne
-    ancre restée ouverte. Le couple `(attempt, id)` départage les publications.
-    """
-    if row.status == "draft" or (row.model or "").split("|", 1)[0] == "human":
-        return list(
-            (await session.execute(select(QaResult).where(QaResult.translation_id == row.id)))
-            .scalars()
-            .all()
-        )
-    segment = await session.get(Segment, row.segment_id)
-    if segment is None:
-        return []
-    anchor = (
-        (
-            await session.execute(
-                select(Translation)
-                .join(Segment, Segment.id == Translation.segment_id)
-                .where(
-                    Segment.chapter_id == segment.chapter_id,
-                    Translation.context_hash == row.context_hash,
-                    Translation.status.in_(FINAL_STATUSES),
-                    Translation.model != "human",
-                    Translation.model.not_like("human|%"),
-                    Translation.id.in_(select(QaResult.translation_id)),
-                )
-                .order_by(Translation.attempt.desc(), Translation.id.desc())
-                .limit(1)
-            )
-        )
-        .scalars()
-        .first()
-    )
-    if anchor is None:
-        return []
-    return list(
-        (await session.execute(select(QaResult).where(QaResult.translation_id == anchor.id)))
-        .scalars()
-        .all()
-    )
+    """QA de la ligne ou de la fenêtre — déléguée à `persist.qa_rows_for_translation` (BF-10)."""
+    return await persist.qa_rows_for_translation(session, row)
 
 
 async def _qa_outs(

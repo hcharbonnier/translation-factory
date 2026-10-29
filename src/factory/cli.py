@@ -20,6 +20,8 @@ from factory.db.migrate import prepare_schema, upgrade_schema_sync
 from factory.db.orm import LlmCall, Segment
 from factory.db.orm import Work as WorkRow
 from factory.evaluation import bench as bench_mod
+from factory.evaluation import proxy_annotation
+from factory.evaluation import repair_eval as repair_eval_mod
 from factory.ingestion import pipeline
 from factory.ingestion.encoding import decode_text
 from factory.ingestion.parser import parse_text
@@ -800,6 +802,171 @@ def annotate_merge(
                 skipped = len([r for r in rows if not r.human])
                 if skipped:
                     typer.echo(f"ignorées (colonne `human` vide) : {skipped}")
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
+@app.command()
+def annotate_fill(
+    work_id: Annotated[str, typer.Argument(help="ID de l'œuvre traduite")],
+    sheet: Annotated[Path, typer.Argument(exists=True, help="Feuille aveugle (JSONL)")],
+    output: Annotated[
+        Path | None,
+        typer.Option(help="Feuille remplie à écrire (défaut : artifacts/annotations/<œuvre>.filled.jsonl)"),
+    ] = None,
+    model: Annotated[
+        str, typer.Option(help="Modèle proxy annotateur (autre famille que le traducteur)")
+    ] = proxy_annotation.DEFAULT_PROXY_MODEL,
+    concurrency: Annotated[int, typer.Option(help="Appels proxy concurrents")] = 4,
+) -> None:
+    """V-16 : remplit la colonne `human` par un modèle proxy (délégation opérateur).
+
+    Décision d'opérateur du 29/10 : proxy `anthropic/claude-sonnet-5.5`
+    (raisonnement `low`, autre famille que le traducteur pilote — garde D-M9) en
+    remplacement de l'annotation humaine. Écart méthodologique à consigner : les
+    étiquettes sont machine, `calibrate` mesure un accord inter-modèles. La
+    décision est **mécanique** sur la grille MQM (E.6) : ≥ 1 défaut
+    critical/major → `repair`, sinon ≥ 1 minor → `flagged`, sinon `accepted`.
+    Les lignes déjà annotées sont conservées (reprise idempotente).
+    """
+    if not WORK_ID_PATTERN.match(work_id):
+        raise typer.BadParameter("identifiant d'œuvre invalide (1–32 car. [A-Za-z0-9_-])")
+    from factory.evaluation import annotation
+    from factory.llm.roles import ModelsConfig, RoleConfig
+
+    async def run() -> None:
+        settings = get_settings()
+        engine = make_engine(settings)
+        await ensure_schema(engine)
+        sessions = make_session_factory(engine)
+        try:
+            rows = annotation.load_sheet(sheet)
+            async with session_scope(sessions) as session:
+                work = (
+                    await session.execute(select(WorkRow).where(WorkRow.id == work_id))
+                ).scalar_one_or_none()
+            if work is None:
+                raise typer.BadParameter(f"œuvre inconnue : {work_id}")
+            models = ModelsConfig(
+                version=0,
+                roles={
+                    "annotator": RoleConfig(
+                        model=model,
+                        thinking=True,
+                        reasoning_effort=proxy_annotation.DEFAULT_PROXY_EFFORT,
+                        # `auto` : json_schema d'abord — les modèles Claude
+                        # refusent `tool_choice` forcé (handover : output_mode
+                        # par rôle, jamais global).
+                        output_mode="auto",
+                    )
+                },
+            )
+            gateway = build_gateway(settings, models, sessions, run_id=f"annotate-{work_id}")
+            filled = await proxy_annotation.fill_sheet_proxy(
+                gateway,
+                sessions,
+                rows,
+                source_language=work.source_language,
+                target_language=work.target_language,
+                model=model,
+                concurrency=concurrency,
+            )
+            out = (
+                output
+                if output is not None
+                else settings.artifacts_dir / "annotations" / f"{work_id}.filled.jsonl"
+            )
+            path = annotation.write_sheet(filled, out)
+            counts = {"accepted": 0, "flagged": 0, "repair": 0}
+            for row in filled:
+                if row.human in counts:
+                    counts[row.human] += 1
+            typer.echo(
+                f"feuille remplie : {path} ({len(filled)} segments — "
+                f"{counts['accepted']} accepted, {counts['flagged']} flagged, "
+                f"{counts['repair']} repair)"
+            )
+            typer.echo("étiquettes machine (proxy, délégation opérateur) — puis annotate-merge")
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
+@app.command()
+def repair_eval(
+    work_id: Annotated[str, typer.Argument(help="ID de l'œuvre traduite")],
+    sample_size: Annotated[
+        int, typer.Option("--sample-size", help="Taille de l'échantillon (défaut : 50)")
+    ] = repair_eval_mod.DEFAULT_SAMPLE_SIZE,
+    judge_model: Annotated[
+        str, typer.Option(help="Modèle du juge de référence (E.17.4 quater)")
+    ] = repair_eval_mod.DEFAULT_JUDGE_MODEL,
+    output_dir: Annotated[
+        Path | None, typer.Option(help="Dossier du rapport (défaut : artifacts/eval)")
+    ] = None,
+    concurrency: Annotated[int, typer.Option(help="Segments évalués en parallèle")] = 4,
+) -> None:
+    """Stage 1 : évaluation « réparation ciblée » vs « re-traduction » (opérateur, 29/10).
+
+    Projet d'évaluation, pas un patch pipeline (E.17.4 bis) : 50 segments
+    publiés (passages denses en culture + passages jugés difficiles, triviaux
+    exclus), les deux routes exécutées via la pipeline réelle, score par le juge
+    de référence `anthropic/claude-sonnet-5.5` sur la grille de `judge.md`, tests
+    d'hypothèses minimales H1-H4 (échec dès minor), arbitrage chiffré. Les
+    constantes de routage ne sont pas touchées ; `judge.md` n'est pas édité sans
+    décision d'opérateur (E.17.4 ter).
+    """
+    if not WORK_ID_PATTERN.match(work_id):
+        raise typer.BadParameter("identifiant d'œuvre invalide (1–32 car. [A-Za-z0-9_-])")
+    from factory.evaluation import repair_eval as stage1
+    from factory.llm.roles import ModelsConfig, RoleConfig
+
+    async def run() -> None:
+        settings = get_settings()
+        engine = make_engine(settings)
+        await ensure_schema(engine)
+        sessions = make_session_factory(engine)
+        try:
+            async with session_scope(sessions) as session:
+                db_models = await effective_models(session)
+            roles = dict(db_models.roles)
+            roles["annotator"] = RoleConfig(
+                model=judge_model,
+                thinking=True,
+                reasoning_effort=proxy_annotation.DEFAULT_PROXY_EFFORT,
+                output_mode="auto",
+            )
+            models = ModelsConfig(version=db_models.version, roles=roles)
+            gateway = build_gateway(
+                settings, models, sessions, run_id=f"repair-eval-{work_id}"
+            )
+            report = await stage1.run_stage1(
+                gateway,
+                sessions,
+                work_id=work_id,
+                settings=settings,
+                models=models,
+                judge_model=judge_model,
+                sample_size=sample_size,
+                concurrency=concurrency,
+            )
+            out = output_dir if output_dir is not None else settings.artifacts_dir / "eval"
+            json_path, md_path = stage1.write_report(report, out)
+            per_route = report.arbitration.get("per_route", {})
+            typer.echo(f"rapport : {md_path} (données : {json_path})")
+            for route, stats in per_route.items():
+                typer.echo(
+                    f"  {route} : {stats['rejected']}/{stats['n']} rejetée(s) "
+                    f"(taux {stats['rejection_rate']}, gravité moy. {stats['mean_severity']})"
+                )
+            typer.echo(
+                f"arbitrage final : {report.arbitration.get('recommendation', '')}"
+            )
+            if report.arbitration.get("note"):
+                typer.echo(f"note : {report.arbitration['note']}")
         finally:
             await engine.dispose()
 

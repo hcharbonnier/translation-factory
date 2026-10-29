@@ -1,0 +1,180 @@
+"""Tests du remplissage proxy de la feuille (V-16, délégation opérateur du 29/10)."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from factory.db.orm import Chapter, Segment, Translation
+from factory.db.orm import Work as WorkRow
+from factory.evaluation import proxy_annotation as proxy
+from factory.evaluation.annotation import SheetRow
+from factory.llm.roles import ModelsConfig, RoleConfig
+from tests.helpers import build_stub_gateway, make_transport, never_called
+
+
+async def _seed(session: AsyncSession) -> None:
+    session.add(
+        WorkRow(id="w1", title="Œuvre", source_language="zh-s", target_language="fr")
+    )
+    session.add(Chapter(id="w1.c0001", work_id="w1", index=1))
+    await session.flush()
+    for seg_index in (1, 2):
+        seg_id = f"w1.c0001.p{seg_index:05d}"
+        session.add(
+            Segment(
+                id=seg_id,
+                chapter_id="w1.c0001",
+                index=seg_index,
+                source_text=f"source {seg_index}",
+                source_hash="h" * 64,
+                char_count=8,
+                type="dialogue",
+            )
+        )
+        session.add(
+            Translation(
+                segment_id=seg_id,
+                attempt=1,
+                texte=f"cible {seg_index}",
+                context_hash="c" * 64,
+                idempotency_key=f"k-{seg_id}",
+                status="accepted",
+            )
+        )
+    session.add(
+        Segment(
+            id="w1.c0001.p00099",
+            chapter_id="w1.c0001",
+            index=99,
+            source_text="source muette",
+            source_hash="h" * 64,
+            char_count=8,
+            type="narration",
+        )
+    )
+    await session.flush()
+
+
+def _row(seg_index: int, human: str | None = None) -> SheetRow:
+    return SheetRow(
+        segment_id=f"w1.c0001.p{seg_index:05d}",
+        split="dev",
+        segment_type="dialogue",
+        source=f"source {seg_index}",
+        target=f"cible {seg_index}",
+        human=human,
+    )
+
+
+def _models() -> ModelsConfig:
+    return ModelsConfig(
+        version=0,
+        roles={"annotator": RoleConfig(model="m/proxy", thinking=False)},
+    )
+
+
+@pytest.mark.parametrize(
+    ("severities", "expected"),
+    [
+        ([], "accepted"),
+        (["cosmetic"], "accepted"),
+        (["minor"], "flagged"),
+        (["minor", "cosmetic"], "flagged"),
+        (["minor", "major"], "repair"),
+        (["critical"], "repair"),
+    ],
+)
+def test_human_decision_grid_is_mechanical(
+    severities: list[str], expected: str
+) -> None:
+    issues = [
+        proxy.ProxyIssue(category="accuracy", severity=s, description="x")
+        for s in severities
+    ]
+    assert proxy.human_decision(issues) == expected
+
+
+async def test_fill_sheet_proxy_annotates_blindly(
+    session: AsyncSession,
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path,
+) -> None:
+    await _seed(session)
+    await session.commit()
+    bodies: list[dict] = []
+
+    def handler(model: str, body: dict) -> str:
+        bodies.append(body)
+        return json.dumps(
+            {
+                "issues": [
+                    {
+                        "category": "accuracy",
+                        "severity": "major",
+                        "description": "sens inversé",
+                        "quote": "cible 1",
+                    }
+                ],
+                "notes": "repérable",
+            }
+        )
+
+    gateway = build_stub_gateway(
+        session, make_transport(handler), tmp_path, models=_models()
+    )
+    rows = await proxy.fill_sheet_proxy(
+        gateway,
+        session_factory,
+        [_row(1), _row(2)],
+        source_language="zh-s",
+        target_language="fr",
+        model="m/proxy",
+    )
+    assert [r.human for r in rows] == ["repair", "repair"]
+    assert rows[0].notes is not None and "sens inversé" in rows[0].notes
+    assert len(bodies) == 2
+    user = bodies[0]["messages"][-1]["content"]
+    assert user == "== SOURCE ==\nsource 1\n\n== TRADUCTION ==\ncible 1"
+    assert "confidence" not in json.dumps(bodies[0]), "aveugle : aucun signal machine"
+    assert all(b["messages"][0]["role"] == "system" for b in bodies)
+
+
+async def test_fill_keeps_rows_already_annotated(
+    session: AsyncSession,
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path,
+) -> None:
+    await _seed(session)
+    await session.commit()
+    gateway = build_stub_gateway(session, never_called(), tmp_path, models=_models())
+    rows = await proxy.fill_sheet_proxy(
+        gateway,
+        session_factory,
+        [_row(1, human="accepted")],
+        source_language="zh-s",
+        target_language="fr",
+        model="m/proxy",
+    )
+    assert rows[0].human == "accepted", "jamais de repeinture d'une décision posée"
+
+
+async def test_fill_refuses_unpublished_segment(
+    session: AsyncSession,
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path,
+) -> None:
+    await _seed(session)
+    await session.commit()
+    gateway = build_stub_gateway(session, never_called(), tmp_path, models=_models())
+    with pytest.raises(ValueError, match="aucune ligne publiée"):
+        await proxy.fill_sheet_proxy(
+            gateway,
+            session_factory,
+            [_row(99)],
+            source_language="zh-s",
+            target_language="fr",
+            model="m/proxy",
+        )

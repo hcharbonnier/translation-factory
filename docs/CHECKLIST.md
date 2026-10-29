@@ -8,10 +8,11 @@ Checklist **unique** du projet. Elle absorbe `CHECKLIST-migration-litellm.md` (s
 Convention : `- [x]` fait · `- [ ]` à faire · `- [!]` alerte. Preuve = code + test présents.
 Les identifiants (`B-6`, `J2`, `V-8a`, `H11`…) renvoient à `docs/plan.md`.
 
-Compteur de non-régression faisant foi : **1324 tests verts** (1 skip ; exécution complète en
-8 min 41 le 29/10, post-J2 + V-16 + correctifs de revue) · `mypy --strict` (150 fichiers) ·
+Compteur de non-régression faisant foi : **1342 tests verts** (1 skip ; exécution complète le
+29/10 soir, post-Stage-1 + barre E.17.4 bis `major` + correctif fusion QA de fenêtre) ·
+`mypy --strict` (**152 fichiers**) ·
 `ruff` · `i18n:check` **rejoué le 29/10** (917 chaînes, parité en/fr OK) ; build webui
-(`tsc`/`vite`) toujours non rejoué depuis `ac8d34e`. Flaky corrigé le 29/10 :
+(`tsc`/`vite`) **rejoué le 29/10** (vert). Flaky corrigé le 29/10 :
 `test_stop_active_refuses_unconfirmed_conflicts_over_api` (événement `held` partagé jamais
 re-nettoyé entre deux attentes — course sur le statut `running` sous charge). *(Piège
 méthodologique avéré à trois reprises : un handover « non committé » décrivait un état déjà
@@ -128,6 +129,8 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       (confidentialité du compte à vérifier par l'opérateur) ; œuvre `example/` seule (A zh→fr 20 ch.,
       B en→fr, C fr→en) sans témoin de contamination ; modèles imposés xiaomi/mimo-v2.6-pro·flash,
       deepseek/deepseek-v4.1-flash-1017, qwen/qwen3.8-flash, z-ai/glm-5.3-flash ; `budget_usd` = 10
+      puis **levé à 1000 le 29/10 soir** (décision opérateur : le coût réel OpenRouter n'a pas
+      d'importance)
 - [x] Environnement du pilote prêt (27/10) : `pilot.db` (ignorée par git), `scripts/pilot_setup.py`
       (backend, 5 modèles, 10 rôles, réglages ; `config_ready` vrai), œuvre `wpilot` ingérée
       (20 chapitres, 990 segments, 52 285 caractères)
@@ -135,9 +138,23 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       → `export` → `pilot_report.py` — résultats §13 ; coût du **juge séparé** (79,2 % des jetons)
 - [x] **Fumée E2E non-chinoise B (en→fr) et C (fr→en)** (plan Annexe E.2/E.4) — 28–29/10, résultats
       §13 ; crédits ingérés comme récit observés sur B (E-5b, §13)
-- [ ] **Jeu annoté** ≥ 60 segments par paire (30 dev + 30 test), aveugle, grille MQM commune,
+- [x] **Jeu annoté** ≥ 60 segments par paire (30 dev + 30 test), aveugle, grille MQM commune,
       stratifié, **dont une œuvre peu diffusée** — témoin disponible : `example/unseen text/`
-      (« The Silent Scream », versions `zh` et `en`, 29/10)
+      (« The Silent Scream », versions `zh` et `en`, 29/10) — **constitué le 29/10 soir** :
+      témoin zh ingéré en œuvre `wwitness` (3 chapitres via règle `^第(一|二|三)个展厅`,
+      143 segments, bible v6 gelée — l'échec d'extraction `register='surnaturel'` a été l'occasion
+      des correctifs D-P1) ; banc zh→fr du témoin terminé ; jeu paire zh→fr = **39 dev + 61 test**
+      (feuilles `wpilot` 60 + `wwitness` 40, plis `sha256(chapter_id) mod 2`) rempli par le proxy
+      `anthropic/claude-sonnet-5.5` (D-P2 — **étiquettes validées par l'opérateur le 29/10** :
+      11 accepted / 71 flagged / 18 repair), fusion `annotate-merge` + `calibrate` :
+      **κ = 0.169 (dev, seuil suggéré 0.75)** / **κ = 0.357 (test, seuil suggéré 0.85)** contre
+      0.60 opérationnel, exactitude 0.69 / 0.74 — accord inter-modèles (délégation D-P2
+      validée), pas juge/humain
+      - Correctif de fond trouvé à cette occasion : la fusion V-16 lisait la QA **par ligne**
+        alors que `_persist_qa` ancre **une paire par fenêtre** sur la première ligne publiée
+        (résolution par `context_hash`, BF-10) — mutualisée dans
+        `persist.qa_rows_for_translation` et restreinte au segment (B-3). Sans elle, les lignes
+        non-ancrées lisaient `issues=[] / confidence=0.0` et κ = 0 était artefactuel.
 - [x] Mesure `ratio_calibration` zh→en sur `example/` (via V-11, local, jamais versionné) — 27/10 : **`alert`**, 20/20 chapitres signalés par les bornes par défaut (ratio observé 4,20–4,84), bornes proposées cjk 4,21–4,84 ; ne calibre pas zh→fr (plan §6.1 H5)
 - [x] **V-16** outil de constitution du jeu annoté — **livré le 29/10** :
       `evaluation/annotation.py` + CLI `annotate-export` (feuille aveugle : échantillon stratifié
@@ -327,7 +344,9 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
 ## 10. Étapes opérateur / hors code (un seul endroit)
 
 - [ ] Calibration du juge sur jeu annoté (voir J1/J2) — voie V-16 : `translate-factory
-      annotate-export` (feuille aveugle) → annotation humaine → `annotate-merge` →
+      annotate-export` (feuille aveugle) → remplissage `human` — **par proxy
+      `anthropic/claude-sonnet-5.5`** (`annotate-fill`, délégation opérateur du 29/10, D-P2 ;
+      relecture humaine reste souhaitable) → `annotate-merge` →
       `translate-factory calibrate` / `POST /api/calibrate`
 - [x] Pilote de coût 20 chapitres (J1) — 29/10, résultats §13
 - [x] Fumée E2E non-chinoise (J1) — 29/10 (B en→fr, C fr→en), résultats §13
@@ -402,3 +421,49 @@ Chaînes exécutées sur `pilot.db` (copie de conservation : `archive/pilot-j1-2
 - **Reste ouvert** : jeu annoté 60 segments (30 dev + 30 test) et œuvre témoin peu diffusée
   (V-16 à construire avant toute annotation) ; confidentialité du compte OpenRouter (côté
   opérateur) ; dérive du compteur budgétaire (ci-dessus).
+
+## 14. Stage 1 — évaluation « réparation ciblée » vs « re-traduction » (29/10 soir)
+
+Cahier des charges opérateur (29/10 soir) — protocole `docs/plan.md` Annexe E.9, décisions
+E.17.4 bis/ter/quater (`docs/plan.md` §4.5). Projet d'évaluation, **pas un patch pipeline** :
+aucune constante de `qa/routing.py` touchée, `judge.md` non édité.
+
+- [x] Outil livré : `evaluation/repair_eval.py` + CLI `repair-eval` — sélection déterministe
+      (pools culture [notes de risque du pré-passe] / hard [défauts du juge ou confiance < 0,7],
+      triviaux exclus, aller-retour, garde ≥ 3 par moitié dev/test) ; routes réelles de la
+      pipeline (`repair_window` vs `analyze_scene` + `translate_window`, même contexte assemblé,
+      difficulté C2.2 sur le chapitre entier) ; score `anthropic/claude-sonnet-5.5` (rôle
+      `annotator`, grille `judge.md` avec contexte) ; verdicts H1-H4 mécaniques (échec dès
+      `minor`) ; arbitrage chiffré (taux de rejet, victoires appariées, score de gravité) ;
+      rapport `artifacts/eval/repair-eval-<œuvre>.md` + `.json` + trace `llm_calls`
+      (`run_id=repair-eval-<œuvre>`) — `tests/unit/test_repair_eval.py` (6 tests)
+- [x] **Exécution sur `wpilot`** (50 segments zh→fr) — **faite le 29/10 soir** (300 appels
+      journalisés, `run_id=repair-eval-wpilot` : 50 analyst + 100 translator + 150 annotator) ;
+      rapport `artifacts/eval/repair-eval-wpilot.md` + `.json`. Échantillon : 50 segments
+      (pools culture [notes de risque] / hard [défauts du juge ou confiance < 0,7]), plis
+      dev/test par la règle figée. Résultats — rejets H1-H4, **barre `major`** (E.17.4 bis
+      révisé le 29/10 ; colonne stricte = mesure comparative `minor+`) :
+
+      | route | rejets (major) | strict (minor) | H1✗ | H2✗ | H3✗ | H4✗ | gravité moy. |
+      |---|---|---|---|---|---|---|---|
+      | publiée (base) | 5/50 (0,10) | 40/50 | 4 | 2 | 0 | 0 | 1,72 |
+      | réparation ciblée | **4/50 (0,08)** | 39/50 | **3** | **1** | 0 | 0 | **1,70** |
+      | re-traduction | 8/50 (0,16) | 37/50 | 6 | 2 | 0 | 0 | 1,82 |
+
+      Apparié : 17 victoires réparation, 13 re-traduction, 20 égalités.
+      **Arbitrage final : réparation ciblée** — meilleure sur tous les axes opérationnels
+      (rejets, H1 sens, H2 terminologie, gravité) et gagnante de l'appariement ; elle dépasse
+      aussi la base publiée (4 vs 5 rejets). En barre stricte comparative, la re-traduction
+      reste la plus « propre » au sens large (37 vs 39/40 segments sans aucun défaut minor+) :
+      la réparation répare le sens mais laisse des maladresses locales. Toutes les défaites
+      `major+` sont de sens/terminologie (H1/H2) — fluidité et ponctuation ne dépassent
+      jamais `minor` sur cet échantillon.
+- [x] **Seuils d'acceptation tranchés le 29/10 (E.17.4 ter)** : barre de rupture des tests H
+      fixée à `major` (décision opérateur, second tour) — alignée sur la sémantique E.6 de
+      `judge.md` (seul `major`/`critical` rend une sortie inacceptable). Sous l'ancienne barre
+      `minor+`, les deux routes rejetaient > 50 % d'un échantillon volontairement dur et
+      l'arbitrage donnait la re-traduction : la barre est un réglage d'acceptation, pas une
+      mesure de qualité absolue. `judge.md` **n'a pas bougé** (définitions inchangées) —
+      aucun extrait à livrer.
+- [ ] Livrable conditionnel : extrait de `judge.md` à jour **si et seulement si** des seuils
+      ont bougé

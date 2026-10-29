@@ -635,3 +635,46 @@ async def test_complete_resilient_replays_with_distinct_keys(
     assert parsed.a == 2
     assert call.idempotency_key == "plan-b", "chaque plan porte sa propre clé (invariant 6)"
     assert len(bodies) == 2
+
+
+async def test_complete_resilient_replay_carries_rejection_detail(
+    session: AsyncSession, tmp_path
+) -> None:
+    """Le repli porte le **détail du rejet réel** (champ fautif, valeur refusée).
+
+    Une correction générique (« JSON absent ou mal formé ») ne décrit pas un
+    rejet de schéma : le JSON est bien formé, c'est une valeur d'énumération
+    qui est refusée, et le modèle reproduit sa réponse. La mention ciblée du
+    rejet est la seule parade hors édition de prompt. La clé reste celle du
+    plan fourni (les clés sont calculées sur les IDs et versions, jamais sur du
+    texte brut), et le plan partagé n'est jamais muté.
+    """
+    from factory.llm.client import CallPlan
+
+    bodies: list[dict] = []
+
+    def handler(model: str, body: dict) -> str:
+        bodies.append(body)
+        if len(bodies) == 1:
+            raise LlmResponseError(
+                "schéma non conforme : register.dominant : input_value='surnaturel'"
+            )
+        return '{"a": 2}'
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    plan = CallPlan(role="judge", messages=_messages(), key="plan-a", thinking=None)
+    replay = CallPlan(role="judge", messages=_messages(), key="plan-b", thinking=False)
+    parsed, call = await gateway.complete_resilient(
+        session=session,
+        plan=plan,
+        schema=A,
+        replays=(replay,),
+    )
+    assert parsed.a == 2
+    assert call.idempotency_key == "plan-b", "la clé reste celle du plan (IDs/versions)"
+    first, second = bodies[0]["messages"], bodies[1]["messages"]
+    assert first[-1]["content"] == "x", "l'appel nominal part à l'identique"
+    assert second[-1]["content"].startswith("x"), "le message du plan est conservé"
+    assert "register.dominant" in second[-1]["content"]
+    assert "surnaturel" in second[-1]["content"]
+    assert plan.messages[-1]["content"] == "x", "jamais de mutation du plan partagé"

@@ -228,6 +228,37 @@ def prompt_fingerprint(*texts: str) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+#: Longueur maximale du détail de rejet reporté dans un repli : assez pour citer
+#: le champ fautif et la valeur refusée, jamais la réponse entière.
+_REJECTION_DETAIL_CHARS = 600
+
+
+def _rejection_note(exc: LlmResponseError) -> str:
+    """Mention du rejet réel à porter par le prochain repli (réparation ciblée)."""
+    detail = str(exc).strip()[:_REJECTION_DETAIL_CHARS]
+    return (
+        "\n\nTa réponse précédente a été rejetée à la validation : "
+        f"{detail}\n"
+        "Corrige ce point précisément : la nouvelle réponse doit être conforme au schéma, "
+        "chaque champ d'énumération prenant la valeur littérale exacte du schéma."
+    )
+
+
+def _append_rejection(
+    messages: list[dict[str, str]], note: str
+) -> list[dict[str, str]]:
+    """Copie les messages du plan en ajoutant `note` au dernier — jamais de mutation du plan.
+
+    Les `CallPlan` sont partagés entre tentatives (le même plan de réparation
+    peut être rejoué) : le message enrichi est une copie.
+    """
+    if not messages:
+        return [{"role": "user", "content": note.lstrip()}]
+    enriched = [dict(message) for message in messages]
+    enriched[-1]["content"] = enriched[-1].get("content", "") + note
+    return enriched
+
+
 def _is_unsupported_json_schema(status: int, text: str) -> bool:
     """Le backend refuse-t-il le champ `response_format: json_schema` ?
 
@@ -1000,16 +1031,27 @@ class LlmGateway:
         **différent**, avec **sa propre clé d'idempotence** : le résultat est
         rattaché à la façon dont il a été obtenu (invariant 6).
 
+        Chaque repli porte en plus la **mention du rejet réel** (message
+        d'erreur de la tentative précédente, borné) : une correction générique
+        (« JSON mal formé ») ne décrit pas un rejet de schéma et le modèle
+        reproduit alors sa réponse ; le détail du rejet (champ fautif, valeur
+        refusée) est ce qui rend la réparation ciblée. La clé reste celle du
+        plan fourni (les clés sont calculées sur les IDs et versions, jamais
+        sur du texte brut).
+
         Les autres échecs (transport) sont déjà retraités par la passerelle :
         ils remontent tels quels.
         """
         last: LlmResponseError | None = None
         for candidate in (plan, *replays):
+            messages = candidate.messages
+            if last is not None:
+                messages = _append_rejection(candidate.messages, _rejection_note(last))
             try:
                 return await self.complete(
                     session=session,
                     role=candidate.role,
-                    messages=candidate.messages,
+                    messages=messages,
                     schema=schema,
                     idempotency_key=candidate.key,
                     prompt_version=prompt_version,

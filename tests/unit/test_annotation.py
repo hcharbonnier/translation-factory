@@ -47,6 +47,7 @@ async def _seed(session: AsyncSession) -> None:
                     texte=f"cible {seg_index}",
                     context_hash="c" * 64,
                     idempotency_key=f"k-{seg_id}",
+                    model="m/translator",
                     status="accepted",
                 )
             )
@@ -65,10 +66,23 @@ async def _seed(session: AsyncSession) -> None:
     await session.flush()
 
 
-async def _seed_qa(session: AsyncSession, segment_id: str, *, legacy: bool = False) -> None:
+async def _seed_window_qa(
+    session: AsyncSession,
+    anchor_segment_id: str,
+    issue_segment_ids: list[str],
+    *,
+    legacy: bool = False,
+    failing_suspects: list[str] | None = None,
+) -> None:
+    """Paire QA **de fenêtre** ancrée sur `anchor_segment_id` (convention `_persist_qa`).
+
+    Le payload du juge porte les issues de toute la fenêtre (par `segment_id`) ;
+    `failing_suspects` nomme les segments suspects d'un contrôle en échec
+    (`blocking`), les autres contrôles restant sans suspect.
+    """
     row = (
         await session.execute(
-            select(Translation).where(Translation.segment_id == segment_id)
+            select(Translation).where(Translation.segment_id == anchor_segment_id)
         )
     ).scalars().first()
     assert row is not None
@@ -76,11 +90,12 @@ async def _seed_qa(session: AsyncSession, segment_id: str, *, legacy: bool = Fal
         "passes": [],
         "issues": [
             {
-                "segment_id": segment_id,
+                "segment_id": sid,
                 "category": "accuracy",
                 "severity": "major",
                 "description": "sens inversé",
             }
+            for sid in issue_segment_ids
         ],
         "confidence": 0.42,
         "notes": "note du juge",
@@ -92,7 +107,14 @@ async def _seed_qa(session: AsyncSession, segment_id: str, *, legacy: bool = Fal
             "details": None,
             "segment_ids": [],
             "severity": "blocking",
-        }
+        },
+        {
+            "name": "copy_of_source",
+            "passed": False,
+            "details": None,
+            "segment_ids": list(failing_suspects or []),
+            "severity": "blocking",
+        },
     ]
     # Stockage double-encodé (format applicatif historique) si `legacy`.
     encode = (lambda v: json.dumps(json.dumps(v))) if legacy else (lambda v: json.dumps(v))
@@ -179,8 +201,15 @@ async def test_merge_annotations_builds_calibrate_rows(
     session: AsyncSession, tmp_path
 ) -> None:
     await _seed(session)
-    await _seed_qa(session, "w1.c0001.p00001", legacy=True)
-    await _seed_qa(session, "w1.c0001.p00002", legacy=False)
+    # QA de fenêtre (convention `_persist_qa`) : ancrée sur p00001, issues des
+    # deux segments, contrôle en échec qui ne suspecte que p00002.
+    await _seed_window_qa(
+        session,
+        "w1.c0001.p00001",
+        ["w1.c0001.p00001", "w1.c0001.p00002"],
+        legacy=True,
+        failing_suspects=["w1.c0001.p00002"],
+    )
     rows = await ann.export_sheet(session, "w1", sample_size=16)
     filled = [
         ann.SheetRow(
@@ -196,22 +225,63 @@ async def test_merge_annotations_builds_calibrate_rows(
         if r.segment_id in ("w1.c0001.p00001", "w1.c0001.p00002")
     ]
     merged = await ann.merge_annotations(session, "w1", filled)
-    all_rows = merged["dev"] + merged["test"]
-    assert len(all_rows) == 2
-    for row in all_rows:
+    by_id = {row["segment_id"]: row for row in merged["dev"] + merged["test"]}
+    assert set(by_id) == {"w1.c0001.p00001", "w1.c0001.p00002"}
+    first, second = by_id["w1.c0001.p00001"], by_id["w1.c0001.p00002"]
+    for row in (first, second):
         assert set(row) == {"segment_id", "human", "issues", "confidence", "notes", "checks"}
         assert row["human"] == "flagged"
         assert row["confidence"] == 0.42
         assert row["notes"] == "note du juge", "c'est le notes du juge qui porte ce champ"
-        assert row["issues"][0]["category"] == "accuracy"
-        assert row["checks"][0]["name"] == "alignment"
-        assert row["segment_id"] in ("w1.c0001.p00001", "w1.c0001.p00002")
+    assert [i["segment_id"] for i in first["issues"]] == ["w1.c0001.p00001"], (
+        "B-3 : les issues de l'enveloppe de fenêtre sont restreintes au segment"
+    )
+    assert [i["segment_id"] for i in second["issues"]] == ["w1.c0001.p00002"]
+    assert [c["name"] for c in first["checks"]] == ["alignment"], (
+        "un contrôle qui ne suspecte que p00002 ne doute pas de p00001"
+    )
+    assert [c["name"] for c in second["checks"]] == ["alignment", "copy_of_source"]
     dev_path, test_path = ann.write_calibrate(merged, tmp_path, "w1")
     for path in (dev_path, test_path):
         data = path.read_text(encoding="utf-8")
         if data.strip():
             parsed = load_annotations(path)
             assert parsed, "format `calibrate` lisible par le chargeur de référence"
+
+
+async def test_merge_reads_own_qa_when_contexts_differ(session: AsyncSession) -> None:
+    """Conventions `evaluate_candidate` : QA propre à la ligne, contextes distincts."""
+    await _seed(session)
+    for seg_id, context_hash in (
+        ("w1.c0001.p00001", "a" * 64),
+        ("w1.c0001.p00002", "b" * 64),
+    ):
+        await session.execute(
+            update(Translation)
+            .where(Translation.segment_id == seg_id)
+            .values(context_hash=context_hash)
+        )
+        await session.flush()
+        await _seed_window_qa(session, seg_id, [seg_id], legacy=False)
+    rows = await ann.export_sheet(session, "w1", sample_size=16)
+    filled = [
+        ann.SheetRow(
+            segment_id=r.segment_id,
+            split=r.split,
+            segment_type=r.segment_type,
+            source=r.source,
+            target=r.target,
+            human="accepted",
+        )
+        for r in rows
+        if r.segment_id in ("w1.c0001.p00001", "w1.c0001.p00002")
+    ]
+    merged = await ann.merge_annotations(session, "w1", filled)
+    by_id = {row["segment_id"]: row for row in merged["dev"] + merged["test"]}
+    for seg_id in ("w1.c0001.p00001", "w1.c0001.p00002"):
+        row = by_id[seg_id]
+        assert [i["segment_id"] for i in row["issues"]] == [seg_id]
+        assert row["confidence"] == 0.42
 
 
 async def test_merge_refuses_invalid_human_and_wrong_split(session: AsyncSession) -> None:

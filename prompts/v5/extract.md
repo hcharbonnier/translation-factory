@@ -21,7 +21,9 @@ en __SOURCE_LANGUAGE__ vers __TARGET_LANGUAGE__.
 4. `address_forms` : formes d'adresse observées entre entités (distinction T-V, toute langue).
    - `subject`, `object` : alias exacts ; `evidence` : fragment court.
    - __T_V_LABELS__
-5. `register` : registre dominant (formel, familier, martial, surnaturel, humoristique) et
+5. `register` : registre dominant — `formal`, `familiar`, `martial`, `supernatural`,
+   `humorous` ou `mixed` (valeurs littérales exactes du schéma, en anglais,
+   jamais traduites) et
    remarques sur les conventions de dialogue (formules d'appel, niveaux de politesse).
 6. `summary` : résumé du chapitre en 5 à 10 lignes, dans la langue source, factuel,
    sans interprétation stylistique.

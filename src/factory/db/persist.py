@@ -633,6 +633,66 @@ async def supersede_open_translations(session: AsyncSession, segment_id: str) ->
     )
 
 
+async def qa_rows_for_translation(
+    session: AsyncSession, row: TranslationRow
+) -> list[QaResultRow]:
+    """QA propre ou QA de la **dernière publication** de la fenêtre (BF-10).
+
+    Convention de `_persist_qa` : une paire QA par fenêtre, ancrée sur la
+    première ligne publiée. Les brouillons et lignes humaines gardent leurs
+    propres résultats ; pour une ligne machine, l'ancre retenue est celle de la
+    plus haute tentative portant une QA dans le chapitre et le `context_hash` :
+    après une re-traduction ciblée, tous les segments voient le nouveau verdict,
+    pas celui de l'ancienne ancre restée ouverte. Le couple `(attempt, id)`
+    départage les publications. Partagée par la relecture web et la fusion V-16
+    (`evaluation/annotation.py`).
+    """
+    if row.status == "draft" or (row.model or "").split("|", 1)[0] == "human":
+        return list(
+            (
+                await session.execute(
+                    select(QaResultRow).where(QaResultRow.translation_id == row.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+    segment = await session.get(SegmentRow, row.segment_id)
+    if segment is None:
+        return []
+    anchor = (
+        (
+            await session.execute(
+                select(TranslationRow)
+                .join(SegmentRow, SegmentRow.id == TranslationRow.segment_id)
+                .where(
+                    SegmentRow.chapter_id == segment.chapter_id,
+                    TranslationRow.context_hash == row.context_hash,
+                    TranslationRow.status.in_(FINAL_STATUSES),
+                    TranslationRow.model != "human",
+                    TranslationRow.model.not_like("human|%"),
+                    TranslationRow.id.in_(select(QaResultRow.translation_id)),
+                )
+                .order_by(TranslationRow.attempt.desc(), TranslationRow.id.desc())
+                .limit(1)
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if anchor is None:
+        return []
+    return list(
+        (
+            await session.execute(
+                select(QaResultRow).where(QaResultRow.translation_id == anchor.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
 async def revoke_unevaluated_drafts(session: AsyncSession) -> int:
     """Révoque les propositions orphelines : brouillons sans verdict du juge.
 

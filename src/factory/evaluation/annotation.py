@@ -42,7 +42,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db import persist
-from factory.db.orm import Chapter, QaResult, Segment, Translation
+from factory.db.orm import Chapter, Segment, Translation
 
 #: Types annotables : les strates de l'échantillonnage (AGENTS.md : dialogues,
 #: narration (action/lore), poésie, messages système) — `author_note` exclue.
@@ -234,13 +234,17 @@ async def merge_annotations(
 
     Retourne les lignes JSONL par pli (`dev` / `test`) :
     `{"segment_id", "human", "issues", "confidence", "notes", "checks"}` — le
-    schéma exact de `calibration.load_annotations`. Les lignes sans `human` sont
-    ignorées (comptées par l'appelant via `len`); une décision hors grille, un
-    pli contredit par `sha256(chapter_id) mod 2` ou un texte publié différent de
-    la feuille (republication entre export et fusion) est refusé (jamais de
-    re-découpage ni de ré-appariement à la fusion). Le champ `notes` de la
-    feuille (aide humaine) n'a
-    pas de place dans le schéma et n'est pas fusionné — c'est le `notes` du
+    schéma exact de `calibration.load_annotations`. La QA est résolue par
+    `persist.qa_rows_for_translation` (BF-10 : une paire par fenêtre, ancrée sur
+    la première ligne publiée, résolue par `context_hash`), puis restreinte au
+    **segment** (B-3) : ses propres issues du juge, les contrôles qui le
+    concernent (suspects nommés ou fenêtre entière), la confiance et les notes
+    de l'enveloppe partagée. Les lignes sans `human` sont ignorées (comptées par
+    l'appelant via `len`); une décision hors grille, un pli contredit par
+    `sha256(chapter_id) mod 2` ou un texte publié différent de la feuille
+    (republication entre export et fusion) est refusé (jamais de re-découpage ni
+    de ré-appariement à la fusion). Le champ `notes` de la feuille (aide humaine)
+    n'a pas de place dans le schéma et n'est pas fusionné — c'est le `notes` du
     **juge** qui porte ce champ.
     """
     segment_ids = [r.segment_id for r in rows if r.human]
@@ -290,17 +294,7 @@ async def merge_annotations(
                 "(texte différent de la feuille) — ré-exporter la feuille, "
                 "jamais de ré-appariement à la fusion"
             )
-        qa_rows = (
-            (
-                await session.execute(
-                    select(QaResult)
-                    .where(QaResult.translation_id == tr.id)
-                    .order_by(QaResult.id)
-                )
-            )
-            .scalars()
-            .all()
-        )
+        qa_rows = await persist.qa_rows_for_translation(session, tr)
         issues: list[dict[str, Any]] = []
         confidence = 0.0
         judge_notes: str | None = None
@@ -308,11 +302,26 @@ async def merge_annotations(
         for qa in qa_rows:
             payload = _decode_payload(qa.checks)
             if qa.kind == "judge" and isinstance(payload, dict):
-                issues = list(payload.get("issues") or [])
+                # B-3 : les issues de l'enveloppe de fenêtre sont restreintes à
+                # celles localisées sur ce segment — « ses propres issues ». La
+                # confiance et les notes restent celles de l'enveloppe partagée.
+                issues = [
+                    issue
+                    for issue in (payload.get("issues") or [])
+                    if issue.get("segment_id") == segment_id
+                ]
                 confidence = float(payload.get("confidence") or 0.0)
                 judge_notes = payload.get("notes")
             elif qa.kind == "deterministic" and isinstance(payload, list):
-                checks = list(payload)
+                # Périmètre du segment (B-3) : un contrôle qui ne suspecte que
+                # d'autres segments ne doute pas de celui-ci ; un contrôle sans
+                # suspect nommé flagge la fenêtre entière et reste porté.
+                checks = [
+                    check
+                    for check in payload
+                    if not check.get("segment_ids")
+                    or segment_id in check["segment_ids"]
+                ]
         result[row.split].append(
             {
                 "segment_id": segment_id,

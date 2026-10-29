@@ -330,6 +330,44 @@ chapitre/œuvre jamais traduits (E-4 ○).
 - **Seconde chance (A-6)** : compare le statut publié (`REPAIR` ramené à `FLAGGED`), marge
   `second_chance_min_gain` = 0,05, transmet `reasoning_effort`.
 
+### 4.5 Décisions du 29/10 soir (opérateur)
+
+- **D-B1 (garde budgétaire)** : `budget_usd` levé à 1000 sur l'environnement pilote — le coût
+  réel du compte OpenRouter n'a pas d'importance pour les runs d'évaluation (décision
+  opérateur, 29/10 soir).
+- **D-P1 (`extract.md`)** : `prompts/v5/extract.md` corrigé **en place** — la ligne `register`
+  listait les valeurs **en français** (`formel, familier, martial, surnaturel, humoristique`)
+  alors que le schéma exige les littéraux anglais : le modèle copiait « surnaturel » et
+  l'extraction échouait à la validation. Édition autorisée par l'opérateur (sous la garde de
+  l'empreinte de contenu, §2.3). Correctif code associé : les replis de `complete_resilient`
+  portent le **détail du rejet réel** (champ fautif, valeur refusée) — une correction générique
+  (« JSON mal formé ») ne décrit pas un rejet de schéma et le modèle reproduit sa réponse.
+- **D-P2 (proxy humain pour le jeu annoté J1)** : la colonne `human` de la feuille V-16 est
+  remplie par **`anthropic/claude-sonnet-5.5`** (raisonnement low) — délégation opérateur ;
+  autre famille que le traducteur pilote (xiaomi), garde D-M9 préservée. **Écart
+  méthodologique assumé** : les étiquettes sont machine, `calibrate` mesure un accord
+  inter-modèles ; une relecture humaine du jeu reste souhaitable avant tout résultat publié.
+  Voie : `annotate-export` → `annotate-fill` → `annotate-merge` → `calibrate`.
+  **Validé par l'opérateur le 29/10** : les annotations du proxy font foi pour le jeu
+  zh→fr (39 dev + 61 test) ; κ mesuré = 0,169 (dev) / 0,357 (test).
+- **E.17.4 bis (tests d'hypothèses minimales)** : tout score d'évaluation se calibre sur
+  quatre hypothèses minimales — H1 `accuracy` (sens préservé, pas d'omission ni d'ajout),
+  H2 `terminology` (conformité bible), H3 `fluency` (pas de répétition ni de syntaxe cassée),
+  H4 `locale_convention` (ponctuation des dialogues) ; un test échoue dès qu'un défaut de sa
+  catégorie est signalé en gravité **`major` ou pire** — **barre révisée par l'opérateur le
+  29/10 (second tour)** : alignée sur la sémantique E.6 de `judge.md` (seul `major`/`critical`
+  rend une sortie inacceptable ; `minor` est signalé mais non rejectant — la barre `minor+`
+  initiale reste une **mesure comparative** « barre stricte » dans les rapports) ;
+  `cosmetic` = négligeable au sens de `judge.md` ; **toute sortie qui échoue à un seul test
+  est rejetée**. Les constantes de routage (`qa/routing.py`) ne bougent sans décision
+  d'opérateur.
+- **E.17.4 ter (seuils)** : les seuils d'acceptation vivent dans `prompts/v5/judge.md` ;
+  toute évolution est une **décision d'opérateur** (jamais dans le code) et impose un
+  re-calibrage.
+- **E.17.4 quater (juge de référence)** : `anthropic/claude-sonnet-5.5` est la **seule
+  référence publique** pour le score d'évaluation (rôle programmatique `annotator`,
+  `output_mode="auto"` — Claude refuse le `tool_choice` forcé).
+
 ---
 
 ## 5. Feuille de route
@@ -1077,3 +1115,24 @@ sinon). À consigner dans la CHECKLIST : coût réel, durée, part du juge, taux
 **E.8 Sortie de J1 (go J2)** : V-8a vérifié ; coût/durée/extrapolation et part du juge consignés ;
 0 job en échec, 0 `LlmTruncatedError` non résolue ; fumée E2E en→fr et fr→en passée ; V-16 livré puis jeu
 annoté ≥ 60 segments (30 dev + 30 test) constitué, dont l'œuvre témoin.
+
+**E.9 Stage 1 — évaluation « réparation ciblée » vs « re-traduction » (opérateur, 29/10)**
+Projet d'évaluation, pas un patch pipeline (E.17.4 bis : aucune constante de routage ne bouge).
+1. **Échantillon** : 50 segments publiés en traduction française — passages denses en culture
+   (notes de risque du pré-passe : chengyu, formules de politesse, appels de personnages) et
+   passages jugés les plus difficiles par le juge ; passages triviaux exclus. Découpage dev/test
+   par la règle figée `sha256(chapter_id) mod 2`, chaque moitié ≥ 3.
+2. **Routes** : pour chaque segment, la route « réparation ciblée » (repair.md + issues du juge
+   + contrôles en échec, `repair_window`, rôle `translator`) et la « re-traduction depuis le
+   début » (analyse de scène + `translate_window`, même modèle et même contexte assemblé) ;
+   la sortie publiée sert de ligne de base. Tous les jets sont journalisés
+   (`run_id=repair-eval-<œuvre>`, clés ID/empreintes).
+3. **Score** : `anthropic/claude-sonnet-5.5` seul, juge de référence (E.17.4 quater), grille
+   MQM de `judge.md` avec contexte (guide de style, résumés, entités, fenêtre) ; verdicts H1-H4
+   dérivés mécaniquement (E.17.4 bis) ; rejet dès un test en échec.
+4. **Acceptation** : seuils de `judge.md` (E.17.4 ter) ; si les seuils ne sont pas atteints,
+   itérer sur `judge.md` sur décision d'opérateur et re-calibrer — jamais dans le code.
+5. **Livrables** : rapport (`artifacts/eval/repair-eval-<œuvre>.md` + `.json`) avec les 50
+   segments, les jets LLM, les scores, les hypothèses rejetées et l'arbitrage chiffré final
+   (taux de rejet, victoires appariées, score de gravité) ; extrait de `judge.md` si des seuils
+   ont bougé ; trace complète `llm_calls` (rôles, modèles, versions de prompt, clés).
