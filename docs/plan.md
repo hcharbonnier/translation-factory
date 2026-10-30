@@ -419,6 +419,18 @@ chapitre/œuvre jamais traduits (E-4 ○).
   mesurés n'est éligible** (garde 0,35) : le plafond de rappel est structurel,
   pas un choix de modèle parmi les deux. Reste : durcir `judge.md` (E.17.4 ter),
   tester `gemini-3-pro` en juge, ou contrôle humain assumé.
+- **D-J7 (banc A/B traducteur, 30/10 soir)** : `google/gemini-3.1-pro-preview` vs
+  `xiaomi/mimo-v2.6-pro` sur les 40 segments appariés de wwitness (route réelle,
+  étiquetage proxy E.6 identique). **Résultat : le seuil E.6 sature** — refus
+  publiée 90 % vs candidat 95 % (« tout minor → flagged » refuse quasi tout,
+  quelque soit le traducteur). **Mais sur l'axe majeur, gemini est meilleur** :
+  `repair` (majeur+) 8/40 → 5/40 (−37 %, 6 réparations évitées), acceptés 4 → 2.
+  Conclusions : (a) le plafond de κ est le **seuil d'étiquetage**, pas le juge ni
+  le traducteur — un jeu dont la barre refuse 90 %+ de tout ne peut jamais
+  qualifier un rôle ; (b) la qualité majeure du traducteur pivot se mesure au
+  `repair` (critères H1-H4 du Stage 1), pas au refus E.6. Suite : banc wpilot
+  (+60 paires) pour la puissance, puis arbitrage opérateur sur la barre du jeu
+  (recaler l'étiquetage au niveau majeur ?) et la bascule du pivot.
 - **D-J2 (application du jeu B-8)** : l'application manuelle des valeurs calibrées
   (`ts-2026-10-30`) est **reportée** jusqu'au verdict de capacité de D-J1 (la
   calibration a été mesurée avec l'ancien juge).

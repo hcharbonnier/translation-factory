@@ -298,9 +298,15 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       corrigé : `translate_window` route par rôle, un swap silencieux traduisait
       avec mimo sous les clés du candidat), route réelle, étiquetage proxy E.6
       identique au jeu (clé par empreinte de texte candidat), rapport apparié
-      (taux de refus, améliorations/dégradations). Mesure en cours sur wwitness
-      (40 paires) — `test_proxy_annotation.py` (variante candidate), l'A/B est
-      rejouable sans coût (clés dédiées).
+      (taux de refus, améliorations/dégradations). **Résultat wwitness (40 paires
+      appariées)** : refus publiée 90 % vs candidat `gemini-3.1-pro-preview`
+      95 % — **le seuil E.6 sature** (« tout minor → flagged » refuse quasi tout,
+      tout traducteur confondu) ; **sur l'axe majeur gemini est meilleur** :
+      `repair` 8/40 → 5/40 (−37 %, 6 réparations évitées). Le plafond de κ est
+      le **seuil d'étiquetage**, pas le juge ni le traducteur. Complément wpilot
+      (+60 paires) en attente (fenêtres ~50 segments : sortie gemini tronquée,
+      rejeu idempotent — `--chapters` pour cibler les denses 2/3/5/10/12).
+      `test_proxy_annotation.py` (variante candidate), `test_llm_client.py`.
 - [x] **Diagnostic J2-bis (30/10, « Diagnostiquer juge + contrôles »)** :
       `probes.propose_ratio_bounds` (nouvelle sonde) — bornes zh→fr re-calibrées
       (55,4 % de FP sur 1133 traductions publiées → 0,7 % ; dialogue (0.9, 6.2),

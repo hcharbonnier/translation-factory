@@ -192,6 +192,12 @@ async def run_translator_ab(
         for seg_id in wanted[chapter.index]:
             if seg_id in texts:
                 candidate_texts[seg_id] = texts[seg_id]
+    # Libère le verrou d'écriture de la session externe **avant** la phase
+    # d'étiquetage parallèle (SQLite : un writer non committé bloque les
+    # autres — « database is locked » après le délai d'attente) : les journaux
+    # des appels candidat sont persistés ici, les sessions de l'annotateur
+    # écrivent ensuite chacune la leur.
+    await session.commit()
     # Feuille du candidat, étiquetée par le proxy comme le jeu (D-P2).
     seg_types = {
         seg.id: seg.type.value for chapter in work.chapters for seg in chapter.segments
