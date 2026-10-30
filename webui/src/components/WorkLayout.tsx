@@ -84,7 +84,7 @@ export function WorkLayout({ children }: { children: ReactNode }) {
               version: detail.bible_version ? `v${detail.bible_version}` : "—",
             })}
             {" · "}
-            {detail.cost_usd.toFixed(4)} $
+            {detail.cost_usd.toFixed(6)} $
           </span>
         }
       />

@@ -239,7 +239,7 @@ function CallRow({
           {call.input_tokens}/{call.output_tokens}
           {call.cached_tokens > 0 && ` ${t("provenance.calls.cached", { count: call.cached_tokens })}`}
         </TD>
-        <TD className="text-xs tabular-nums">{call.cost_usd.toFixed(4)} $</TD>
+        <TD className="text-xs tabular-nums">{call.cost_usd.toFixed(6)} $</TD>
         <TD className="text-xs tabular-nums">{call.latency_ms} ms</TD>
         <TD>
           <Chip tone={call.status === "error" ? "danger" : "ok"}>{call.status}</Chip>

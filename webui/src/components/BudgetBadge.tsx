@@ -19,7 +19,7 @@ export function BudgetBadge() {
       tone={warn ? "warn" : "neutral"}
       title={t("dashboard.budget.title", { limit: limit_usd.toFixed(2), status: auto_status })}
     >
-      {label("hud.budget")} : {spent_usd.toFixed(4)} $
+      {label("hud.budget")} : {spent_usd.toFixed(6)} $
       {operator_state !== "running" &&
         ` · ${operator_state === "paused" ? t("dashboard.budget.paused") : t("dashboard.budget.stopped")}`}
       <HelpTip topic="sys.budget" />

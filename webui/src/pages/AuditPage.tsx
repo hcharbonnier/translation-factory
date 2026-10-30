@@ -123,7 +123,7 @@ function LlmConfigCard() {
                           ? t("audit.config.test_result", {
                               model: result.model ?? "?",
                               latency: result.latency_ms ?? "?",
-                              cost: (result.cost_usd ?? 0).toFixed(4),
+                              cost: (result.cost_usd ?? 0).toFixed(6),
                             })
                           : result.error}
                       </span>
@@ -278,7 +278,7 @@ export function AuditPage() {
                 <TD className="tabular-nums">{r.calls}</TD>
                 <TD className="tabular-nums">{r.input_tokens}</TD>
                 <TD className="tabular-nums">{r.output_tokens}</TD>
-                <TD className="tabular-nums">{r.cost_usd.toFixed(4)} $</TD>
+                <TD className="tabular-nums">{r.cost_usd.toFixed(6)} $</TD>
               </TR>
             ))}
           </tbody>
@@ -289,7 +289,7 @@ export function AuditPage() {
               <td className="px-3 py-2.5">—</td>
               <td className="px-3 py-2.5">—</td>
               <td className="px-3 py-2.5 tabular-nums">
-                {(costs.data?.total_cost_usd ?? 0).toFixed(4)} $
+                {(costs.data?.total_cost_usd ?? 0).toFixed(6)} $
               </td>
             </tr>
           </tfoot>

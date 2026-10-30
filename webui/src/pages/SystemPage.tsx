@@ -344,7 +344,7 @@ export function SystemPage() {
           <>
             <p className="mb-3 text-sm text-ink-soft">
               {t("system.budget_summary", {
-                spent: budget.data.spent_usd.toFixed(4),
+                spent: budget.data.spent_usd.toFixed(6),
                 limit: budget.data.limit_usd.toFixed(2),
                 ratio: (budget.data.ratio * 100).toFixed(1),
                 auto: autoLabel ? t(autoLabel) : budget.data.auto_status,

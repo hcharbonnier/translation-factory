@@ -199,13 +199,13 @@ export function EvaluationPage() {
                   output: result.output_tokens,
                 })}
               </Tile>
-              <Tile>{t("eval.result.cost", { cost: result.cost_usd.toFixed(4) })}</Tile>
+              <Tile>{t("eval.result.cost", { cost: result.cost_usd.toFixed(6) })}</Tile>
             </div>
 
             <p className="mt-3.5 rounded-control bg-accent-soft px-3.5 py-2.5 text-sm text-accent-ink">
               {t("eval.extrapolation", {
                 total: result.total_chapters,
-                cost: result.est_cost_usd.toFixed(2),
+                cost: result.est_cost_usd.toFixed(6),
                 minutes: Math.round(result.est_duration_s / 60),
                 calls: result.est_llm_calls,
               })}

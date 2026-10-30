@@ -205,7 +205,7 @@ function WorkRow({ work }: { work: Work }) {
               version: work.bible_version ? `v${work.bible_version}` : "—",
             })}
             {" · "}
-            {work.cost_usd.toFixed(4)} $
+            {work.cost_usd.toFixed(6)} $
             {(work.translations?.performed ?? 0) > 0 && (
               <>
                 {" · "}

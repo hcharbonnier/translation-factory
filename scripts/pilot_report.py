@@ -29,7 +29,7 @@ def main(work_id: str) -> int:
             text(
                 "SELECT run_id, role, COUNT(*) AS calls, SUM(input_tokens) AS tin, "
                 "SUM(output_tokens) AS tout, SUM(reasoning_tokens) AS treason, "
-                "SUM(cached_tokens) AS tcached, ROUND(SUM(cost_usd), 4) AS usd, "
+                "SUM(cached_tokens) AS tcached, ROUND(SUM(cost_usd), 6) AS usd, "
                 "SUM(CASE WHEN status <> 'ok' THEN 1 ELSE 0 END) AS errors "
                 "FROM llm_calls WHERE run_id LIKE :r OR run_id LIKE :r2 "
                 "GROUP BY run_id, role ORDER BY run_id, role"
@@ -51,7 +51,7 @@ def main(work_id: str) -> int:
         print("\n== Part par rôle (jetons entrée + sortie + raisonnement) ==")
         for role, (calls, tin, tout, usd) in sorted(by_role.items()):
             share = 100.0 * (tin + tout) / total_tokens
-            print(f"{role}: {int(calls)} appels, {int(tin + tout)} jetons ({share:.1f} %), {usd:.4f} USD")
+            print(f"{role}: {int(calls)} appels, {int(tin + tout)} jetons ({share:.1f} %), {usd:.6f} USD")
 
         print("\n== Statuts de traduction (dernière tentative par segment) ==")
         statuses = conn.execute(
