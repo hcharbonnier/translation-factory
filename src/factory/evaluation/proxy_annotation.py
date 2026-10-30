@@ -72,6 +72,14 @@ Réponds UNIQUEMENT avec le JSON du schéma demandé, sans commentaire.
 """
 
 
+class ProxyAnnotationError(RuntimeError):
+    """Échec partiel du remplissage : `partial` porte les lignes déjà annotées."""
+
+    def __init__(self, message: str, *, partial: list[SheetRow]) -> None:
+        super().__init__(message)
+        self.partial = partial
+
+
 class ProxyIssue(BaseModel):
     """Défaut MQM vu par le proxy (grille du juge, `models.qa`)."""
 
@@ -153,7 +161,7 @@ async def fill_sheet_proxy(
     filled: dict[str, SheetRow] = {}
     if todo:
         async with session_factory() as lookup:
-            translations: dict[str, int] = {}
+            translations: dict[str, tuple[int, str]] = {}
             for tr in (
                 (
                     await lookup.execute(
@@ -166,15 +174,21 @@ async def fill_sheet_proxy(
                 .scalars()
                 .all()
             ):
-                translations[tr.segment_id] = tr.id
+                translations[tr.segment_id] = (tr.id, tr.texte)
         fingerprint = prompt_fingerprint(SYSTEM_PROMPT)
         sem = asyncio.Semaphore(concurrency)
 
         async def _one(row: SheetRow) -> tuple[str, SheetRow]:
-            translation_id = translations.get(row.segment_id)
-            if translation_id is None:
+            found = translations.get(row.segment_id)
+            if found is None:
                 raise ValueError(
                     f"{row.segment_id} : aucune ligne publiée (accepted/flagged) — non annotable"
+                )
+            translation_id, published_text = found
+            if published_text != row.target:
+                raise ValueError(
+                    f"{row.segment_id} : republié depuis l'export (texte différent de la "
+                    "feuille) — ré-exporter la feuille"
                 )
             async with sem, session_factory() as call_session:
                 result, _call = await gateway.complete(
@@ -203,8 +217,22 @@ async def fill_sheet_proxy(
                 notes=_render_notes(result),
             )
 
-        for segment_id, row in await asyncio.gather(*(_one(r) for r in todo)):
-            filled[segment_id] = row
+        outcomes = await asyncio.gather(*(_one(r) for r in todo), return_exceptions=True)
+        errors: list[str] = []
+        for outcome in outcomes:
+            if isinstance(outcome, BaseException):
+                if not isinstance(outcome, Exception):
+                    raise outcome
+                errors.append(str(outcome))
+            else:
+                filled[outcome[0]] = outcome[1]
+        if errors:
+            raise ProxyAnnotationError(
+                f"{len(errors)} segment(s) non annotés sur {len(todo)} "
+                f"({len(filled)} annotés ; les appels réussis sont repris par le cache "
+                "d'idempotence au prochain passage) : " + " ; ".join(errors[:5]),
+                partial=[filled.get(row.segment_id, row) for row in rows],
+            )
     return [filled.get(row.segment_id, row) for row in rows]
 
 
@@ -213,6 +241,7 @@ __all__ = [
     "DEFAULT_PROXY_MODEL",
     "PROXY_ANNOTATION_VERSION",
     "ProxyAnnotation",
+    "ProxyAnnotationError",
     "ProxyIssue",
     "SYSTEM_PROMPT",
     "build_annotation_messages",

@@ -233,15 +233,20 @@ def prompt_fingerprint(*texts: str) -> str:
 _REJECTION_DETAIL_CHARS = 600
 
 
-def _rejection_note(exc: LlmResponseError) -> str:
-    """Mention du rejet réel à porter par le prochain repli (réparation ciblée)."""
+#: Gabarit de la mention de rejet : constante versionnée par son empreinte, qui
+#: entre dans la clé d'idempotence des replis (toute édition re-joue l'étape).
+_REJECTION_TEMPLATE = (
+    "\n\nTa réponse précédente a été rejetée à la validation : {detail}\n"
+    "Corrige ce point précisément : la nouvelle réponse doit être conforme au schéma, "
+    "chaque champ d'énumération prenant la valeur littérale exacte du schéma."
+)
+
+
+def _rejection_note(exc: LlmResponseError) -> tuple[str, str]:
+    """Mention du rejet réel et empreinte (gabarit + détail) pour la clé du repli."""
     detail = str(exc).strip()[:_REJECTION_DETAIL_CHARS]
-    return (
-        "\n\nTa réponse précédente a été rejetée à la validation : "
-        f"{detail}\n"
-        "Corrige ce point précisément : la nouvelle réponse doit être conforme au schéma, "
-        "chaque champ d'énumération prenant la valeur littérale exacte du schéma."
-    )
+    note = _REJECTION_TEMPLATE.format(detail=detail)
+    return note, prompt_fingerprint(_REJECTION_TEMPLATE, detail)
 
 
 def _append_rejection(
@@ -1035,9 +1040,9 @@ class LlmGateway:
         d'erreur de la tentative précédente, borné) : une correction générique
         (« JSON mal formé ») ne décrit pas un rejet de schéma et le modèle
         reproduit alors sa réponse ; le détail du rejet (champ fautif, valeur
-        refusée) est ce qui rend la réparation ciblée. La clé reste celle du
-        plan fourni (les clés sont calculées sur les IDs et versions, jamais
-        sur du texte brut).
+        refusée) est ce qui rend la réparation ciblée. La clé du repli
+        incorpore l'empreinte du gabarit et du détail du rejet (digest, jamais
+        le texte brut).
 
         Les autres échecs (transport) sont déjà retraités par la passerelle :
         ils remontent tels quels.
@@ -1045,15 +1050,20 @@ class LlmGateway:
         last: LlmResponseError | None = None
         for candidate in (plan, *replays):
             messages = candidate.messages
+            key = candidate.key
             if last is not None:
-                messages = _append_rejection(candidate.messages, _rejection_note(last))
+                note, note_fp = _rejection_note(last)
+                messages = _append_rejection(candidate.messages, note)
+                # Le message diffère du plan : la clé le reflète (invariant 6),
+                # par empreinte, jamais par texte brut.
+                key = idempotency_key(candidate.key, "rejection", note_fp)
             try:
                 return await self.complete(
                     session=session,
                     role=candidate.role,
                     messages=messages,
                     schema=schema,
-                    idempotency_key=candidate.key,
+                    idempotency_key=key,
                     prompt_version=prompt_version,
                     temperature=temperature,
                     reasoning_effort=candidate.reasoning_effort,

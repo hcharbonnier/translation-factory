@@ -657,16 +657,20 @@ async def qa_rows_for_translation(
             .scalars()
             .all()
         )
-    segment = await session.get(SegmentRow, row.segment_id)
-    if segment is None:
-        return []
+    # Le chapitre est résolu par sous-requête scalaire : une seule requête par
+    # ligne (pas de chargement préalable du segment — N+1 de la fusion V-16).
+    chapter_of_row = (
+        select(SegmentRow.chapter_id)
+        .where(SegmentRow.id == row.segment_id)
+        .scalar_subquery()
+    )
     anchor = (
         (
             await session.execute(
                 select(TranslationRow)
                 .join(SegmentRow, SegmentRow.id == TranslationRow.segment_id)
                 .where(
-                    SegmentRow.chapter_id == segment.chapter_id,
+                    SegmentRow.chapter_id == chapter_of_row,
                     TranslationRow.context_hash == row.context_hash,
                     TranslationRow.status.in_(FINAL_STATUSES),
                     TranslationRow.model != "human",

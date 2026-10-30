@@ -732,7 +732,7 @@ async def run_stage1(
             "score_grid": "prompts/v5/judge.md — seuils d'acceptation (E.17.4 ter : décision opérateur)",
             "hypotheses": (
                 "E.17.4 bis — H1 accuracy, H2 terminology, H3 fluency, "
-                "H4 locale_convention ; échec dès minor"
+                "H4 locale_convention ; échec dès major (minor+ en colonne comparative)"
             ),
             "split_rule": "sha256(chapter_id) mod 2",
             "sample_size": str(len(evaluated)),

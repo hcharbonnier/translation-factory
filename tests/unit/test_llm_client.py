@@ -633,7 +633,9 @@ async def test_complete_resilient_replays_with_distinct_keys(
         replays=(replay,),
     )
     assert parsed.a == 2
-    assert call.idempotency_key == "plan-b", "chaque plan porte sa propre clé (invariant 6)"
+    assert call.idempotency_key not in {"plan-a", "plan-b"}, (
+        "le repli a sa propre clé, dérivée du plan et de la mention de rejet (invariant 6)"
+    )
     assert len(bodies) == 2
 
 
@@ -671,7 +673,8 @@ async def test_complete_resilient_replay_carries_rejection_detail(
         replays=(replay,),
     )
     assert parsed.a == 2
-    assert call.idempotency_key == "plan-b", "la clé reste celle du plan (IDs/versions)"
+    assert call.idempotency_key != "plan-b", "la clé reflète la mention de rejet ajoutée"
+    assert len(call.idempotency_key) == 64, "digest, jamais de texte brut"
     first, second = bodies[0]["messages"], bodies[1]["messages"]
     assert first[-1]["content"] == "x", "l'appel nominal part à l'identique"
     assert second[-1]["content"].startswith("x"), "le message du plan est conservé"

@@ -864,15 +864,19 @@ def annotate_fill(
                 },
             )
             gateway = build_gateway(settings, models, sessions, run_id=f"annotate-{work_id}")
-            filled = await proxy_annotation.fill_sheet_proxy(
-                gateway,
-                sessions,
-                rows,
-                source_language=work.source_language,
-                target_language=work.target_language,
-                model=model,
-                concurrency=concurrency,
-            )
+            failure: str | None = None
+            try:
+                filled = await proxy_annotation.fill_sheet_proxy(
+                    gateway,
+                    sessions,
+                    rows,
+                    source_language=work.source_language,
+                    target_language=work.target_language,
+                    model=model,
+                    concurrency=concurrency,
+                )
+            except proxy_annotation.ProxyAnnotationError as exc:
+                filled, failure = exc.partial, str(exc)
             out = (
                 output
                 if output is not None
@@ -888,6 +892,9 @@ def annotate_fill(
                 f"{counts['accepted']} accepted, {counts['flagged']} flagged, "
                 f"{counts['repair']} repair)"
             )
+            if failure is not None:
+                typer.echo(f"ERREUR : {failure}", err=True)
+                raise typer.Exit(code=1)
             typer.echo("étiquettes machine (proxy, délégation opérateur) — puis annotate-merge")
         finally:
             await engine.dispose()
@@ -915,7 +922,7 @@ def repair_eval(
     publiés (passages denses en culture + passages jugés difficiles, triviaux
     exclus), les deux routes exécutées via la pipeline réelle, score par le juge
     de référence `anthropic/claude-sonnet-5.5` sur la grille de `judge.md`, tests
-    d'hypothèses minimales H1-H4 (échec dès minor), arbitrage chiffré. Les
+    d'hypothèses minimales H1-H4 (échec dès major ; `minor+` en colonne comparative), arbitrage chiffré. Les
     constantes de routage ne sont pas touchées ; `judge.md` n'est pas édité sans
     décision d'opérateur (E.17.4 ter).
     """

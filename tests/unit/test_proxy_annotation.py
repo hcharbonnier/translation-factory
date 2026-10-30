@@ -169,7 +169,7 @@ async def test_fill_refuses_unpublished_segment(
     await _seed(session)
     await session.commit()
     gateway = build_stub_gateway(session, never_called(), tmp_path, models=_models())
-    with pytest.raises(ValueError, match="aucune ligne publiée"):
+    with pytest.raises(proxy.ProxyAnnotationError, match="aucune ligne publiée"):
         await proxy.fill_sheet_proxy(
             gateway,
             session_factory,
@@ -178,3 +178,26 @@ async def test_fill_refuses_unpublished_segment(
             target_language="fr",
             model="m/proxy",
         )
+
+
+async def test_fill_refuses_republished_text_and_keeps_partial_rows(
+    session: AsyncSession,
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path,
+) -> None:
+    await _seed(session)
+    await session.commit()
+    gateway = build_stub_gateway(session, never_called(), tmp_path, models=_models())
+    kept = _row(1, human="accepted")
+    stale = _row(2)
+    with pytest.raises(proxy.ProxyAnnotationError) as info:
+        await proxy.fill_sheet_proxy(
+            gateway,
+            session_factory,
+            [kept, stale],
+            source_language="zh-s",
+            target_language="fr",
+            model="m/proxy",
+        )
+    assert info.value.partial[0] == kept, "les lignes annotées survivent à l'échec"
+    assert info.value.partial[1] == stale

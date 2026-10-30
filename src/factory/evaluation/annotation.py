@@ -303,12 +303,15 @@ async def merge_annotations(
             payload = _decode_payload(qa.checks)
             if qa.kind == "judge" and isinstance(payload, dict):
                 # B-3 : les issues de l'enveloppe de fenêtre sont restreintes à
-                # celles localisées sur ce segment — « ses propres issues ». La
-                # confiance et les notes restent celles de l'enveloppe partagée.
+                # celles localisées sur ce segment — « ses propres issues ». Une
+                # issue sans `segment_id` (payload ancien) vaut pour la fenêtre
+                # entière et reste portée, comme un contrôle sans suspect nommé.
+                # La confiance et les notes restent celles de l'enveloppe.
                 issues = [
                     issue
                     for issue in (payload.get("issues") or [])
-                    if issue.get("segment_id") == segment_id
+                    if not issue.get("segment_id")
+                    or issue["segment_id"] == segment_id
                 ]
                 confidence = float(payload.get("confidence") or 0.0)
                 judge_notes = payload.get("notes")
