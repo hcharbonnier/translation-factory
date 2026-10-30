@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Literal
 
 from factory.context import assembler
+from factory.context.alias_index import AliasIndex
 from factory.context.assembler import Window
 from factory.export.typography import apply_typography
 from factory.languages import get_profile
@@ -23,7 +24,7 @@ from factory.models.ir import Segment, SegmentType
 from factory.models.qa import DeterministicCheck
 from factory.prepass import reduce
 from factory.qa import generic, judge
-from factory.qa.deterministic import check_ratio
+from factory.qa.deterministic import _DEFAULT_RATIO, RATIO_BOUNDS, check_names, check_ratio
 
 ProbeVerdict = Literal["ok", "alert", "skipped"]
 
@@ -304,6 +305,269 @@ def ratio_records_from_jsonl(
                 )
             )
     return records
+
+
+# ---------------------------------------------------------------------------
+# ratio-bounds (J2-bis, V-7) : bornes de ratio par type proposées sur données
+# réelles — la sonde propose, l'opérateur reporte (§2.2) ; jamais de mutation.
+# ---------------------------------------------------------------------------
+
+
+def propose_ratio_bounds(
+    records: Iterable[tuple[str, int, int, str, str]],
+    *,
+    threshold: float = 0.05,
+    margin: float = 0.10,
+) -> ProbeResult:
+    """Bornes de ratio **par type de segment** proposées sur traductions réelles.
+
+    Chaque enregistrement est ``(type, caractères source, caractères cible,
+    langue source, langue cible)`` — une vraie traduction publiée (négatifs
+    réels). La sonde propose par type les quantiles `[q01, q99]` élargis du
+    `margin` vers l'extérieur, et mesure le taux de faux positifs des bornes
+    **actuelles** (`RATIO_BOUNDS` calibré par paire, bornes de famille sinon)
+    contre ce corpus. Verdict `alert` si les bornes actuelles signalent plus
+    de `threshold` de vraies traductions (H5 : les bornes zh→fr historiques
+    sous-estiment la dilatation réelle). Elle propose, l'opérateur reporte —
+    la sonde ne mute jamais les bornes (§2.2).
+    """
+    by_type: dict[tuple[str, str, str], list[float]] = {}
+    for seg_type, source_chars, target_chars, source_language, target_language in records:
+        if source_chars <= 0 or target_chars <= 0:
+            continue
+        by_type.setdefault((source_language, target_language, seg_type), []).append(
+            target_chars / source_chars
+        )
+    if not by_type:
+        return ProbeResult(
+            "ratio-bounds", None, threshold, "skipped", 0,
+            {"note": "aucune traduction réelle à mesurer"},
+            threshold_fixed_on="2026-10-30",
+        )
+    detail: dict[str, object] = {}
+    fp_current_total = fp_proposed_total = n_total = 0
+    for (source_language, target_language, seg_type), ratios in sorted(by_type.items()):
+        ordered = sorted(ratios)
+        q01 = _quantile(ordered, 0.01)
+        q99 = _quantile(ordered, 0.99)
+        proposed_lo = q01 * (1 - margin)
+        proposed_hi = q99 * (1 + margin)
+        bounds = RATIO_BOUNDS.get((source_language, target_language))
+        if bounds is not None:
+            current_lo, current_hi = bounds.get(seg_type, _DEFAULT_RATIO)
+        else:
+            source_profile = get_profile(source_language)
+            current_lo, current_hi = source_profile.ratio_bounds
+        fp_current = sum(1 for r in ratios if r < current_lo or r > current_hi)
+        fp_proposed = sum(1 for r in ratios if r < proposed_lo or r > proposed_hi)
+        n = len(ratios)
+        n_total += n
+        fp_current_total += fp_current
+        fp_proposed_total += fp_proposed
+        detail[f"{source_language}->{target_language}/{seg_type}"] = {
+            "n": n,
+            "min": round(ordered[0], 3),
+            "q01": round(q01, 3),
+            "q99": round(q99, 3),
+            "max": round(ordered[-1], 3),
+            "current": [current_lo, current_hi],
+            "proposed": [round(proposed_lo, 3), round(proposed_hi, 3)],
+            "fp_current": fp_current,
+            "fp_proposed": fp_proposed,
+        }
+    fp_rate = fp_current_total / n_total if n_total else 0.0
+    verdict: ProbeVerdict = "alert" if fp_rate > threshold else "ok"
+    return ProbeResult(
+        name="ratio-bounds",
+        value=round(fp_rate, 4),
+        threshold=threshold,
+        verdict=verdict,
+        n=n_total,
+        detail={
+            "per_type": detail,
+            "fp_rate_current": round(fp_rate, 4),
+            "fp_rate_proposed": round(fp_proposed_total / n_total, 4) if n_total else 0.0,
+            "margin": margin,
+            "note": "la sonde propose, l'opérateur reporte — jamais de mutation des bornes",
+        },
+        threshold_fixed_on="2026-10-30",
+    )
+
+
+# ---------------------------------------------------------------------------
+# names (J2-bis) : banc FP/FN du contrôle de noms de bible — porte sa gradation.
+# ---------------------------------------------------------------------------
+
+
+def _names_window(records: list[tuple[str, str]], suffix: str) -> Window:
+    return Window(
+        work_id="probe",
+        chapter_index=0,
+        segments=tuple(
+            Segment(
+                id=f"probe{suffix}.{index:05d}",
+                chapter_index=0,
+                index=index,
+                source_text=source,
+                source_hash="h" * 64,
+                char_count=len(source),
+                type=SegmentType.NARRATION,
+            )
+            for index, (source, _target) in enumerate(records)
+        ),
+    )
+
+
+def probe_names(
+    records: Iterable[tuple[str, str, str]],
+    *,
+    bible: Bible,
+    alias_index: AliasIndex,
+    target_language: str = "fr",
+    threshold: float = 0.05,
+) -> ProbeResult:
+    """Banc FP/FN du contrôle `names` (J2-bis) — porte sa gradation (§2.2).
+
+    Chaque enregistrement est ``(segment_id, source, traduction publiée)``.
+    **Négatifs réels** : une vraie traduction publiée — toute alerte du contrôle
+    est un faux positif pour le banc (convention V-13 : la détection est mesurée
+    brute, l'arbitrage humain est ailleurs). **Positifs fabriqués** : la forme
+    cible d'une décision de bible présente dans la traduction est altérée (dernier
+    caractère coupé) — le contrôle doit signaler l'écart ; tout non-signalement
+    est un faux négatif. Verdict `ok` ⟺ FP ≤ `threshold` **et** FN = 0 **et**
+    rappel mesurable (≥ 1 positif) — c'est ce verdict qui porte la gradation
+    (`blocking` ⇄ `warning`) du contrôle, jamais son ancienneté.
+    """
+    entries = list(records)
+    if not entries:
+        return ProbeResult(
+            "names", None, threshold, "skipped", 0,
+            {"note": "aucune traduction réelle à mesurer"},
+            threshold_fixed_on="2026-10-30",
+        )
+    decision_by_entity = {d.entity_id: d for d in bible.decisions}
+    labels = [seg_id for seg_id, _source, _target in entries]
+    pairs = [(source, target) for _seg_id, source, target in entries]
+
+    window = _names_window(pairs, "")
+    translations = {
+        window.segment_ids[index]: pairs[index][1] for index in range(len(pairs))
+    }
+    check = check_names(window, translations, bible, alias_index, target_language)
+    fp_ids = [seg_id for seg_id in check.segment_ids]
+    fp = len(fp_ids)
+
+    # Positifs fabriqués : forme cible altérée (dernier caractère coupé).
+    altered: list[tuple[str, str]] = []
+    altered_index: list[int] = []
+    for index, (source, target) in enumerate(pairs):
+        for entity_id in alias_index.entities_in(source):
+            decision = decision_by_entity.get(entity_id)
+            if decision is None or len(decision.target_form) < 3:
+                continue
+            if decision.target_form not in target:
+                continue
+            broken = target.replace(
+                decision.target_form, decision.target_form[:-1], 1
+            )
+            altered.append((source, broken))
+            altered_index.append(index)
+            break
+    fn = 0
+    fn_ids: list[str] = []
+    if altered:
+        pos_window = _names_window(altered, ".pos")
+        pos_translations = {
+            pos_window.segment_ids[i]: altered[i][1] for i in range(len(altered))
+        }
+        pos_check = check_names(
+            pos_window, pos_translations, bible, alias_index, target_language
+        )
+        flagged = set(pos_check.segment_ids)
+        for i, seg_id in enumerate(pos_window.segment_ids):
+            if seg_id not in flagged:
+                fn += 1
+                if len(fn_ids) < 10:
+                    fn_ids.append(labels[altered_index[i]])
+    n = len(entries)
+    fp_rate = fp / n if n else 0.0
+    measurable = bool(altered)
+    verdict: ProbeVerdict = (
+        "ok" if fp_rate <= threshold and fn == 0 and measurable else "alert"
+    )
+    return ProbeResult(
+        name="names",
+        value=round(fp_rate, 4),
+        threshold=threshold,
+        verdict=verdict,
+        n=n,
+        detail={
+            "fp": fp,
+            "fp_rate": round(fp_rate, 4),
+            "fp_sample": fp_ids[:10],
+            "positives": len(altered),
+            "fn": fn,
+            "fn_sample": fn_ids,
+            "note": (
+                "rappel non mesurable (aucun positif fabriqué possible)"
+                if not measurable
+                else "positifs fabriqués : forme cible altérée"
+            ),
+        },
+        threshold_fixed_on="2026-10-30",
+    )
+
+
+# ---------------------------------------------------------------------------
+# judge-severity (J2-bis, diagnostic) : défauts du juge vs jugement humain.
+# ---------------------------------------------------------------------------
+
+
+def probe_judge_severity(
+    records: Iterable[tuple[str, bool, bool]],
+) -> ProbeResult:
+    """Sonde de sévérité du juge (J2-bis) : ce que l'humain refuse vs ce que le
+    juge signale.
+
+    Chaque enregistrement est ``(segment_id, humain_n'accepte_pas,
+    juge_signale_un_défaut)``. Mesure le **rappel** du juge sur les segments que
+    l'humain refuse et la **précision** de ses signalements — un juge qui accepte
+    ce que l'humain refuse ne peut pas porter le routage (garde de capacité).
+    Mesure **informative** (diagnostic) : elle dit où régler la barre
+    (`judge.md`, modèle, seuils) mais ne tranche rien.
+    """
+    entries = list(records)
+    if not entries:
+        return ProbeResult(
+            "judge-severity", None, None, "skipped", 0,
+            {"note": "aucun segment à comparer"},
+        )
+    human_refuses = judge_flags = both = 0
+    for _seg_id, human_bad, judge_bad in entries:
+        if human_bad:
+            human_refuses += 1
+        if judge_bad:
+            judge_flags += 1
+        if human_bad and judge_bad:
+            both += 1
+    n = len(entries)
+    recall = both / human_refuses if human_refuses else None
+    precision = both / judge_flags if judge_flags else None
+    return ProbeResult(
+        name="judge-severity",
+        value=None if recall is None else round(recall, 4),
+        threshold=None,
+        verdict="ok",
+        n=n,
+        detail={
+            "human_refuses": human_refuses,
+            "judge_flags": judge_flags,
+            "both": both,
+            "recall_on_human_refusals": None if recall is None else round(recall, 4),
+            "precision_of_judge_flags": None if precision is None else round(precision, 4),
+            "note": "mesure informative : la barre du juge se règle ailleurs (judge.md, modèle)",
+        },
+    )
 
 
 # ---------------------------------------------------------------------------

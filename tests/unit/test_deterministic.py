@@ -204,10 +204,12 @@ def test_run_all_severities() -> None:
     `omission`, `loops`, `tu_vous` et — **non mesuré par V-13** (`lingua`
     absent de l'environnement de mesure, 30/10) — `target_language_id`.
     Restent `blocking` : `alignment`, `inline_tags`, `cjk_residual`,
-    `numbers`, `names`, `dialogue_punctuation` (objectifs ou historiques
-    zh→fr), `target_script`, `encoding`, et **`copy_of_source`** — promué le
+    `numbers`, `dialogue_punctuation` (objectifs ou historiques zh→fr),
+    `target_script`, `encoding`, et **`copy_of_source`** — promu le
     30/10 par verdict V-13 `ok` avec données (20 chapitres zh↔en réels,
-    0 FP, 0 FN, témoin sain) ; `meta_text`, `balanced_delimiters`,
+    0 FP, 0 FN, témoin sain) ; **`names` regradué `warning` le 30/10 (J2-bis)**
+    — sonde `probe_names` : FP 57 % sur wpilot publié (13 % wwitness), au-delà
+    des 5 % de la doctrine ; `meta_text`, `balanced_delimiters`,
     `ngram_repetition` `warning`.
     """
     w = _window(_seg("s1", "林黛玉说话。"))
@@ -219,7 +221,7 @@ def test_run_all_severities() -> None:
         "cjk_residual": "blocking",
         "ratio": "warning",
         "numbers": "blocking",
-        "names": "blocking",
+        "names": "warning",
         "omission": "warning",
         "loops": "warning",
         "dialogue_punctuation": "blocking",

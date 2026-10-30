@@ -286,6 +286,16 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       Points ouverts : sévérité du juge (contexte B-7), calibration des contrôles
       (bornes zh→fr du ratio sous-calibrées 4,4–6,2 vs 4,0 ; `names` bloquant sans
       sonde FP).
+- [x] **Diagnostic J2-bis (30/10, « Diagnostiquer juge + contrôles »)** :
+      `probes.propose_ratio_bounds` (nouvelle sonde) — bornes zh→fr re-calibrées
+      (55,4 % de FP sur 1133 traductions publiées → 0,7 % ; dialogue (0.9, 6.2),
+      narration (1.58, 6.53), `poem`/`system` inchangés n<30) ;
+      `probes.probe_names` (nouvelle sonde) — FP **57 %** wpilot / 13 % wwitness,
+      rappel 99/89 % → **`names` regradué `warning`** (doctrine §2.2) ;
+      `probes.probe_judge_severity` (nouvelle sonde) — juge précis (1,0) mais
+      **rappel 0,15** sur les 89 refus humains (barre = `judge.md`/modèle,
+      E.17.4 ter) ; effet mesuré : **κ test 0,127 → 0,203** (exactitude 0,69),
+      garde 0,35 toujours refusée par le rappel du juge — `test_probes.py`
 
 ### J3 — Robustesse source et sortie *(promus)*
 

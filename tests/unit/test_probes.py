@@ -8,9 +8,10 @@ from pathlib import Path
 
 import pytest
 
+from factory.context.alias_index import AliasIndex
 from factory.context.assembler import Window
 from factory.evaluation import probes
-from factory.models.bible import Bible, EntityType, SegmentRisk
+from factory.models.bible import Bible, Entity, EntityType, SegmentRisk, TermDecision
 from factory.models.ir import Segment, SegmentType
 from factory.prepass import reduce
 
@@ -331,3 +332,89 @@ def test_judge_agreement_pre_v8a_alone_is_zero_not_guessed() -> None:
     result = probes.probe_judge_agreement([(None, None, None)])
     assert result.value == 0.0
     assert result.detail["windows_with_votes"] == 0
+
+
+# ---------------------------------------------------------------------------
+# ratio-bounds / names / judge-severity (J2-bis, diagnostic).
+# ---------------------------------------------------------------------------
+
+
+def test_propose_ratio_bounds_measures_current_and_proposed() -> None:
+    """La sonde mesure le FP des bornes actuelles et propose les quantiles
+    élargis — elle ne mute jamais les bornes (§2.2)."""
+    records = [("dialogue", 10, 40, "zh-s", "fr")] * 40 + [
+        ("dialogue", 10, 200, "zh-s", "fr")
+    ] * 20
+    result = probes.propose_ratio_bounds(records)
+    assert result.verdict == "alert", "les 20 ratios à 20× sortent des bornes courantes"
+    per_type = result.detail["per_type"]["zh-s->fr/dialogue"]
+    assert per_type["fp_current"] == 20
+    assert per_type["fp_proposed"] == 0, "les quantiles élargis couvrent l'échantillon"
+    assert result.detail["fp_rate_proposed"] == 0.0
+
+
+def test_propose_ratio_bounds_skipped_without_records() -> None:
+    result = probes.propose_ratio_bounds([])
+    assert result.verdict == "skipped"
+    assert result.value is None
+
+
+def _names_bible() -> tuple[Bible, AliasIndex]:
+    bible = Bible(
+        work_id="w1",
+        version=1,
+        entities=[
+            Entity(
+                id="w1.e1", work_id="w1", type=EntityType.CHARACTER,
+                canonical_form="林黛玉",
+            )
+        ],
+        decisions=[
+            TermDecision(id="1", entity_id="w1.e1", target_form="Lin Daiyu", version=1)
+        ],
+    )
+    return bible, AliasIndex([("林黛玉", "w1.e1")])
+
+
+def test_probe_names_fp_and_fn_profile() -> None:
+    """Le banc `names` : FP sur vraies traductions, FN sur formes altérées."""
+    bible, index = _names_bible()
+    records = [
+        ("s1", "林黛玉说话。", "Lin Daiyu parla."),
+        ("s2", "林黛玉走了。", "Elle partit."),
+    ]
+    result = probes.probe_names(records, bible=bible, alias_index=index)
+    assert result.detail["fp"] == 1, "s2 : forme attendue absente → faux positif du banc"
+    assert result.detail["positives"] == 1, "seul s1 porte la forme pour l'altérer"
+    assert result.detail["fn"] == 0
+    assert result.verdict == "alert", "1 FP sur 2 > seuil"
+
+
+def test_probe_names_clean_corpus_is_ok() -> None:
+    bible, index = _names_bible()
+    records = [
+        (f"s{i}", "林黛玉说话。", "Lin Daiyu parla.") for i in range(20)
+    ]
+    result = probes.probe_names(records, bible=bible, alias_index=index)
+    assert result.detail["fp"] == 0
+    assert result.detail["positives"] == 20
+    assert result.detail["fn"] == 0
+    assert result.verdict == "ok"
+
+
+def test_probe_judge_severity_diagnostic() -> None:
+    """Sonde informative : rappel du juge sur ce que l'humain refuse."""
+    result = probes.probe_judge_severity(
+        [
+            ("s1", True, True),
+            ("s2", True, False),
+            ("s3", True, False),
+            ("s4", False, False),
+            ("s5", False, True),
+        ]
+    )
+    assert result.detail["human_refuses"] == 3
+    assert result.detail["judge_flags"] == 2
+    assert result.detail["recall_on_human_refusals"] == pytest.approx(1 / 3, abs=1e-4)
+    assert result.detail["precision_of_judge_flags"] == pytest.approx(0.5)
+    assert result.verdict == "ok", "diagnostic : la sonde ne tranche pas"

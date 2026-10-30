@@ -41,9 +41,15 @@ TRANSLATED_TYPES = {"dialogue", "narration", "poem", "system"}
 # Bornes du ratio longueur par paire (source, cible) et par type.
 # Le français est plus verbeux que le chinois ; les segments courts ont un ratio élevé.
 # Les paires non calibrées utilisent `_DEFAULT_RATIO`.
+# **Re-calibré le 30/10 (J2-bis)** par la sonde `probes.propose_ratio_bounds` sur
+# 1133 traductions publiées du pilote : l'ancien couple (0.4–0.5, 4.0) signalait
+# **55,4 %** de vraies traductions (dilatation réelle observée jusqu'à ~6,8×) ;
+# proposition retenue = quantiles q01/q99 élargis de 10 %, FP restant 0,7 %.
+# `poem`/`system` : n insuffisant (1 et 6 segments) — bornes inchangées, à
+# re-mesurer sur plus de données (jamais de calibration sur n < 30).
 _ZH_FR_RATIOS: dict[str, tuple[float, float]] = {
-    "dialogue": (0.4, 4.0),
-    "narration": (0.5, 4.0),
+    "dialogue": (0.9, 6.2),
+    "narration": (1.58, 6.53),
     "poem": (0.3, 5.0),
     "system": (0.4, 4.0),
     "author_note": (0.0, 10.0),
@@ -433,6 +439,12 @@ def check_names(
     au même passage — un mot nu inconnu (nom commun) n'est jamais un parasite.
     Collecte exhaustive (B-6) : tous les segments fautifs, premier échec par
     segment dans `details`.
+
+    `warning` **depuis la sonde `probe_names` (J2-bis, 30/10)** : FP mesurés à
+    **57 %** sur les traductions publiées de wpilot (13 % wwitness), rappel 99/89 %
+    sur formes altérées — au-delà des 5 % de la doctrine §2.2, un échec de ce
+    contrôle ne mérite pas la réécriture automatique : il signale, l'humain
+    arbitre. La promotion en `blocking` exige un verdict de sonde `ok`.
     """
     decision_by_entity = {d.entity_id: d for d in bible.decisions}
     entity_by_id = {e.id: e for e in bible.entities}
@@ -478,8 +490,11 @@ def check_names(
             suspects.append(seg.id)
             parts.append(seg_failure)
     if suspects:
-        return _check("names", False, _fragments(parts), suspects)
-    return _check("names", True)
+        return _check(
+            "names", False, _fragments(parts), suspects,
+            severity=CheckSeverity.WARNING,
+        )
+    return _check("names", True, severity=CheckSeverity.WARNING)
 
 
 def check_loops(window: Window, translations: dict[str, str]) -> DeterministicCheck:

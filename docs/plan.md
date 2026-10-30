@@ -397,6 +397,18 @@ chapitre/œuvre jamais traduits (E-4 ○).
   ouverte est celle de la **sévérité du juge** (contexte B-7 dilue-t-il son
   attention ?) et de la **calibration des contrôles** (bornes zh→fr du ratio
   sous-calibrées : 4,4–6,2 observés vs 4,0 ; `names` bloquant sans sonde FP).
+  **Diagnostic J2-bis (30/10, opérateur : « Diagnostiquer juge + contrôles »)** :
+  sonde `probe.propose_ratio_bounds` — les bornes zh→fr signalaient **55,4 %** des
+  1133 traductions publiées (dilatation réelle jusqu'à ~6,8×) ; re-calibrées par
+  quantiles q01/q99 élargis 10 % (dialogue (0.9, 6.2) n=568, narration (1.58, 6.53)
+  n=558 ; `poem`/`system` n insuffisant, inchangés). Sonde `probe_names` — FP
+  **57 %** sur wpilot publié (13 % wwitness), rappel 99/89 % → `names` **regradué
+  `warning`** (doctrine §2.2 : jamais de réécriture sans mesure). Sonde
+  `probe_judge_severity` — le juge est **précis (1,0) mais très en retrait
+  (rappel 0,15)** sur les 89 segments refusés par l'humain : la barre est dans
+  `judge.md`/le modèle (E.17.4 ter, territoire opérateur). Effet mesuré après
+  recalibration des contrôles : **κ test 0,127 → 0,203** (exactitude 0,39 → 0,69) ;
+  garde 0,35 toujours franchie par le déficit de rappel du juge.
 - **D-J2 (application du jeu B-8)** : l'application manuelle des valeurs calibrées
   (`ts-2026-10-30`) est **reportée** jusqu'au verdict de capacité de D-J1 (la
   calibration a été mesurée avec l'ancien juge).
