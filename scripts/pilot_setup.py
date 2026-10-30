@@ -10,6 +10,15 @@ Crée (idempotent) le backend OpenRouter à partir de `FACTORY_LLM_BASE_URL` /
 modèles avec les métadonnées **publiées** (listing + models.dev + SDK), assigne les
 rôles et pose les réglages du pilote. Seuls le listing public de modèles et
 `models.dev` sont interrogés : aucun appel de génération, aucun coût.
+
+**Garde anti-re-clé (30/10, incident `max_token`)** : un modèle déjà enregistré
+et un rôle déjà assigné au même modèle sont **conservés tels quels** — jamais
+réécrits. Le spec effectif d'un rôle (`model|max_token|thinking|…`) entre dans
+toutes les clés d'idempotence : re-relancer ce script sur une base vivante
+re-cléait tout l'historique (un changement de `max_token` invalide le corpus
+comme un changement de modèle). Seul un **changement de modèle** (décision
+explicite, ex. D-J1) réassigne un rôle ; pour tout autre ajustement de spec,
+la webui admin est la seule voie.
 """
 
 from __future__ import annotations
@@ -41,10 +50,13 @@ MODELS: dict[str, ModelSpec] = {
     "deepseek/deepseek-v4.1-flash-1017": ModelSpec(thinking=False),
     "qwen/qwen3.8-flash": ModelSpec(thinking=True),
     "z-ai/glm-5.3-flash": ModelSpec(thinking=True, effort="medium"),
+    # D-J1 (30/10) : nouveau juge — garde de capacité B-8 en sortie.
+    "openai/gpt-6.1-sol": ModelSpec(thinking=True),
 }
 
-#: rôle → (modèle, max_token). Familles : translator/analyst/council = xiaomi, judge = deepseek,
-#: namer = qwen, reviewer = z-ai (judge ≠ translator ; namer ≠ reviewer ≠ council).
+#: rôle → (modèle, max_token). Familles : translator/analyst/council = xiaomi, judge = openai
+#: (D-J1, 30/10 : ≠ translator ≠ annotateur anthropic), namer = qwen, reviewer = z-ai
+#: (namer ≠ reviewer ≠ council).
 ROLES: dict[str, tuple[str, int]] = {
     "translator": ("xiaomi/mimo-v2.6-pro", 32768),
     "analyst": ("xiaomi/mimo-v2.6-pro", 16384),
@@ -52,7 +64,7 @@ ROLES: dict[str, tuple[str, int]] = {
     "extractor": ("xiaomi/mimo-v2.6-flash", 16384),
     "summarizer": ("xiaomi/mimo-v2.6-flash", 8192),
     "chapter_rule_generator": ("xiaomi/mimo-v2.6-flash", 4096),
-    "judge": ("deepseek/deepseek-v4.1-flash-1017", 16384),
+    "judge": ("openai/gpt-6.1-sol", 16384),
     "namer": ("qwen/qwen3.8-flash", 16384),
     "reviewer": ("z-ai/glm-5.3-flash", 16384),
     # Rôle requis par `config_ready` ; le gate `second_chance_enabled` reste fermé.
@@ -105,10 +117,18 @@ async def main() -> int:
                 print(f"backend créé : {backend.id}")
             listing = await catalog_mod.fetch_provider_models(backend, api_key=settings.llm_api_key)
             dev_data = await catalog_mod.fetch_models_dev()
+            existing_models = {
+                m.model_name for m in await cs.list_models(session, backend_id=backend.id)
+            }
             for name, spec in MODELS.items():
                 if name not in listing["models"]:
                     print(f"ERREUR : modèle absent du listing OpenRouter : {name}")
                     return 1
+                if name in existing_models:
+                    # Garde anti-re-clé : le spec d'un modèle déjà enregistré
+                    # porte des clés d'idempotence — jamais réécrit ici.
+                    print(f"modèle {name} : déjà enregistré — conservé (jamais re-clé)")
+                    continue
                 enriched = catalog_mod.enrich_fields(
                     details=listing["details"].get(name),
                     dev=catalog_mod.models_dev_card(dev_data, name, bucket="openrouter"),
@@ -138,7 +158,15 @@ async def main() -> int:
                     f"structuré {enriched['supports_structured_output']}, "
                     f"profil {enriched['reasoning_options']}, thinking {spec.thinking}"
                 )
+            resolved = await cs.effective_models(session)
             for role, (model, max_token) in ROLES.items():
+                current = resolved.roles.get(role)
+                if current is not None and current.model == model:
+                    # Garde anti-re-clé : un rôle déjà assigné au même modèle
+                    # conserve son spec exact (max_token, thinking…) — le
+                    # réécrire re-cléait tout l'historique (invariant 6).
+                    print(f"rôle {role} : déjà assigné ({model}) — conservé (jamais re-clé)")
+                    continue
                 await cs.save_role(
                     session, role, backend_id=backend.id, model=model, max_token=max_token, bump=False
                 )

@@ -32,6 +32,7 @@ from factory.logging import configure_logging
 from factory.models.ir import WORK_ID_PATTERN
 from factory.orchestration.manager import CLI_TRIGGERED_BY, JobError, JobManager
 from factory.orchestration.temporal import RealTemporalBridge
+from factory.translation import pipeline as translation_pipeline
 
 app = typer.Typer(help="Pipeline de traduction de web-novels de toute langue source vers toute langue cible.")
 
@@ -1046,6 +1047,75 @@ def repair_eval(
             )
             if report.arbitration.get("note"):
                 typer.echo(f"note : {report.arbitration['note']}")
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
+def _parse_chapter_indices(spec: str) -> set[int]:
+    out: set[int] = set()
+    try:
+        for part in spec.split(","):
+            part = part.strip()
+            if not part:
+                continue
+            if "-" in part:
+                lo, hi = part.split("-", 1)
+                out.update(range(int(lo), int(hi) + 1))
+            else:
+                out.add(int(part))
+    except ValueError:
+        raise typer.BadParameter(f"indices de chapitres illisibles : {spec!r}") from None
+    return out
+
+
+@app.command()
+def rejudge(
+    work_id: Annotated[str, typer.Argument(help="ID de l'œuvre (fenêtres publiées)")],
+    chapters: Annotated[
+        str | None,
+        typer.Option(help="Limiter aux chapitres (ex : 1-5 ou 3,7 ; défaut : tous)"),
+    ] = None,
+) -> None:
+    """Re-juge les fenêtres publiées avec le rôle `judge` courant (D-J1).
+
+    Remplace la paire QA de chaque fenêtre (une paire par fenêtre, BF-10) sans
+    **jamais** toucher aux traductions publiées : pas de réparation, pas de
+    re-traduction — verdict consultatif (W9). Sert au changement de juge (garde
+    de capacité B-8) et au re-juge après évolution de `judge.md` (empreinte de
+    contenu dans les clés). Scène B-7 rejouée du cache d'idempotence.
+    """
+    if not WORK_ID_PATTERN.match(work_id):
+        raise typer.BadParameter("identifiant d'œuvre invalide (1–32 car. [A-Za-z0-9_-])")
+    chapter_indices = _parse_chapter_indices(chapters) if chapters else None
+
+    async def run() -> None:
+        settings = get_settings()
+        engine = make_engine(settings)
+        await ensure_schema(engine)
+        sessions = make_session_factory(engine)
+        try:
+            async with session_scope(sessions) as session:
+                work = await persist.load_work(session, work_id)
+                if work is None:
+                    raise typer.BadParameter(f"œuvre inconnue : {work_id}")
+                models = await effective_models(session)
+            gateway = build_gateway(settings, models, sessions, run_id=f"rejudge-{work_id}")
+            async with session_scope(sessions) as session:
+                counts = await translation_pipeline.rejudge_windows(
+                    session,
+                    sessions,
+                    work,
+                    gateway,
+                    settings,
+                    models,
+                    chapter_indices=chapter_indices,
+                )
+            typer.echo(
+                f"fenêtres re-jugées : {counts['windows']} "
+                f"(ignorées : {counts['skipped']}, passes de juge : {counts['judge_calls']})"
+            )
         finally:
             await engine.dispose()
 

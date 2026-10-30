@@ -525,6 +525,167 @@ async def evaluate_candidate(
     return checks, judge_outcome.result, decision
 
 
+async def rejudge_windows(
+    session: AsyncSession,
+    session_factory: async_sessionmaker[AsyncSession],
+    work: Work,
+    gateway: LlmGateway,
+    settings: Settings,
+    models: ModelsConfig,
+    *,
+    chapter_indices: set[int] | None = None,
+) -> dict[str, int]:
+    """Re-juge les fenêtres publiées avec le rôle `judge` courant — sans réparation (D-J1).
+
+    Remplace la paire QA de chaque fenêtre : les lignes `qa_results`
+    (`deterministic` + `judge`) des lignes **publiées machine** du chapitre
+    sont supprimées, puis la paire est ré-écrite sur la première ligne publiée
+    machine — la convention « une paire par fenêtre » (29/10) tient, jamais
+    deux verdicts coexistants. Les traductions publiées ne sont **jamais**
+    touchées (pas de réparation, pas de re-traduction) : le verdict reste
+    consultatif (W9). Les textes jugés sont ceux **publiés** (éditions humaines
+    comprises) ; la scène (B-7) passe par `analyze_scene` — rejouée du cache
+    d'idempotence quand la fenêtre l'a déjà produite. Retourne les compteurs :
+    `windows`, `skipped`, `judge_calls` (0 en intégralité cache).
+    """
+    bible = await persist.load_bible(session, work.id)
+    if bible is None:
+        raise ValueError(f"bible introuvable pour l'œuvre {work.id} (pré-passe requis)")
+    alias_index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
+    prompt_version = settings.prompts_version
+    scene_prompt, _translate_prompt, judge_prompt, _repair_prompt, judge_confirm_prompt = _format_prompts(
+        scene_mod.load_scene_prompt(settings.prompts_dir, prompt_version),
+        "",
+        judge_mod.load_judge_prompt(settings.prompts_dir, prompt_version),
+        "",
+        judge_mod.load_judge_confirm_prompt(settings.prompts_dir, prompt_version),
+        work.source_language,
+        work.target_language,
+    )
+    analyst_model = models.get("analyst").spec
+    analyst_model_plain = without_thinking(models.get("analyst")).spec
+    translator_cfg = models.get("translator")
+    judge_model = models.get("judge").spec
+    threshold_set_id = build_threshold_set(settings).id
+    counts = {"windows": 0, "skipped": 0, "judge_calls": 0}
+    for chapter in work.chapters:
+        if chapter_indices is not None and chapter.index not in chapter_indices:
+            continue
+        rows = (
+            (
+                await session.execute(
+                    select(Translation)
+                    .where(
+                        Translation.segment_id.in_([s.id for s in chapter.segments]),
+                        Translation.status.in_(FINAL_STATUSES),
+                    )
+                    .order_by(
+                        Translation.segment_id,
+                        Translation.attempt.desc(),
+                        Translation.id.desc(),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        published: dict[str, Translation] = {}
+        for row in rows:
+            published.setdefault(row.segment_id, row)
+        if not published:
+            counts["skipped"] += 1
+            continue
+        window = Window(work_id=work.id, chapter_index=chapter.index, segments=tuple(chapter.segments))
+        context, _eff_cfg, _effort = await _build_window_context(
+            session,
+            work,
+            bible,
+            alias_index,
+            window,
+            translator_cfg=translator_cfg,
+            prompt_version=prompt_version,
+            effort_window=window,
+        )
+        translations = {seg_id: row.texte for seg_id, row in published.items()}
+        scene: SceneAnalysis = await scene_mod.analyze_scene(
+            gateway, session, context,
+            scene_prompt=scene_prompt, prompt_version=prompt_version, analyst_model=analyst_model,
+            analyst_model_plain=analyst_model_plain,
+            bible_version=bible.version,
+        )
+        checks = deterministic.run_deterministic_checks(
+            window,
+            translations,
+            bible,
+            alias_index,
+            source_language=work.source_language,
+            target_language=work.target_language,
+            generic=_generic_thresholds(settings),
+        )
+        judge_outcome = await judge_mod.judge_window(
+            gateway, session, context, translations,
+            judge_prompt=judge_prompt, confirm_prompt=judge_confirm_prompt,
+            prompt_version=prompt_version, judge_model=judge_model,
+            passes=settings.judge_passes, target_language=work.target_language,
+            scene=scene,
+            bible_version=bible.version,
+            session_factory=session_factory,
+            concurrency=settings.llm_phase_concurrency,
+        )
+        decision = routing.route(checks, judge_outcome.result)
+        # Ancre : première ligne publiée **machine** (les lignes humaines gardent
+        # leur propre QA — convention BF-10) ; une fenêtre entièrement humaine
+        # n'a pas de paire machine à remplacer.
+        anchor = next(
+            (
+                published[sid]
+                for sid in window.segment_ids
+                if sid in published
+                and (published[sid].model or "").split("|", 1)[0] != "human"
+            ),
+            None,
+        )
+        if anchor is None:
+            counts["skipped"] += 1
+            continue
+        # Une paire par fenêtre : l'ancienne paire (toutes ancres du chapitre) est
+        # retirée avant réécriture — jamais deux verdicts coexistants.
+        for row in rows:
+            if (row.model or "").split("|", 1)[0] == "human":
+                continue
+            for qa in (
+                await session.execute(
+                    select(QaResult).where(
+                        QaResult.translation_id == row.id,
+                        QaResult.kind.in_(("deterministic", "judge")),
+                    )
+                )
+            ).scalars():
+                await session.delete(qa)
+        await _persist_qa(
+            session, translation_id=anchor.id, kind="deterministic",
+            checks=checks, score=None, verdict=decision.value, judge_model=None,
+            threshold_set=threshold_set_id,
+        )
+        await _persist_qa(
+            session, translation_id=anchor.id, kind="judge",
+            checks=None,
+            score=routing.score(
+                judge_outcome.result,
+                source_units=_window_source_units(window, work.source_language),
+            ),
+            verdict=decision.value, judge_model=judge_model,
+            judge_passes=[p.to_dict() for p in judge_outcome.passes],
+            judge_result=judge_outcome.result,
+            score_version=routing.SCORE_VERSION,
+            threshold_set=threshold_set_id,
+        )
+        await session.commit()
+        counts["windows"] += 1
+        counts["judge_calls"] += len(judge_outcome.passes)
+    return counts
+
+
 async def _persist_qa(
     session: AsyncSession,
     *,

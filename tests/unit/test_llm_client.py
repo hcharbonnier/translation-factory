@@ -29,6 +29,7 @@ from factory.llm.client import (
     LlmTruncatedError,
     ReasoningMandatory,
     Usage,
+    _request_temperature,
     _sdk_failure_callback,
     _wire_model,
     parse_completion,
@@ -681,3 +682,22 @@ async def test_complete_resilient_replay_carries_rejection_detail(
     assert "register.dominant" in second[-1]["content"]
     assert "surnaturel" in second[-1]["content"]
     assert plan.messages[-1]["content"] == "x", "jamais de mutation du plan partagé"
+
+
+def test_request_temperature_gpt_reasoning_family() -> None:
+    """D-J1 (30/10, fournisseur réel) : la famille GPT-5+ raisonnante
+    n'accepte `temperature` qu'à 1 — ailleurs, la demande part telle quelle."""
+    assert _request_temperature("openai/gpt-6.1-sol", 0.0, None) == 1.0
+    assert _request_temperature("openai/gpt-6.1-sol", 0.0, {}) == 1.0
+    assert _request_temperature("openai/gpt-6.1-sol", 1.0, None) == 1.0
+    assert (
+        _request_temperature("openai/gpt-6.1-sol", 0.0, {"thinking": {"type": "disabled"}})
+        == 0.0
+    ), "kill-switch : raisonnement coupé, contrainte levée"
+    assert (
+        _request_temperature("openai/gpt-6.1-sol", 0.0, {"reasoning_effort": "none"})
+        == 0.0
+    ), "effort none explicite : raisonnement résolu à none, contrainte levée"
+    assert (
+        _request_temperature("xiaomi/mimo-v2.6-pro", 0.0, {"reasoning_effort": "high"}) == 0.0
+    ), "hors famille GPT-5+ : la température demandée part à l'identique"

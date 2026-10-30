@@ -475,6 +475,39 @@ def _responses_output_text(data: dict[str, Any], *, structured: bool) -> str:
     return message_content({"content": "\n".join(parts)})
 
 
+def _request_temperature(
+    model: str, temperature: float, thinking: dict[str, Any] | None
+) -> float:
+    """Température réellement émissible : contrainte des modèles raisonnants GPT-5+.
+
+    Vérifié fournisseur réel (30/10, D-J1) : `openai/gpt-6.1-sol` — comme toute
+    la famille GPT-5/o-series mappée par le SDK — n'accepte `temperature` qu'à
+    **1** tant que le raisonnement est actif (`UnsupportedParamsError` sinon) ;
+    `reasoning_effort="none"` explicite ou le kill-switch `thinking: false`
+    lèvent la contrainte. Le régime natif de ces modèles est `temperature=1` :
+    la variation entre passes est celle que l'agrégation C2.1 attend. Hors
+    famille, la température demandée part telle quelle. Prédicat emprunté au
+    SDK (le routeur de mapping lui-même) : la signature est surveillée, un
+    changement SDK casse visiblement ici et nulle part ailleurs.
+    """
+    if temperature == 1.0:
+        return temperature
+    if thinking and thinking.get("thinking") == {"type": "disabled"}:
+        return temperature
+    if thinking and thinking.get("reasoning_effort") == "none":
+        return temperature
+    try:
+        from litellm.llms.openai.chat.gpt_5_transformation import OpenAIGPT5Config
+    except Exception:  # pragma: no cover — signature SDK : la requête part telle quelle
+        return temperature
+    try:
+        if OpenAIGPT5Config.is_model_gpt_5_model(model=model):
+            return 1.0
+    except Exception:  # pragma: no cover — idem
+        pass
+    return temperature
+
+
 def thinking_params(role: RoleConfig) -> dict[str, Any]:
     """Leviers de raisonnement **natifs** du SDK, par requête (D-M21, annexe 1c).
 
@@ -1284,7 +1317,11 @@ class LlmGateway:
         attempt_id: str = "",
         conn: BackendConn | None = None,
     ) -> tuple[str, Usage, int, float]:
-        body: dict[str, Any] = {"model": model, "messages": messages, "temperature": temperature}
+        body: dict[str, Any] = {
+            "model": model,
+            "messages": messages,
+            "temperature": _request_temperature(model, temperature, thinking),
+        }
         if max_tokens is not None:
             body["max_tokens"] = max_tokens
         if response_format is not None:

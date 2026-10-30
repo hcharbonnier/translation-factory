@@ -257,6 +257,26 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       unique. 30/10 : **jeux datés écrits par B-8** — `threshold_set_from_values` (même
       empreinte que le jeu courant) + artefact `zh-fr.thresholds.json` portant le jeu candidat.
       **Reste** : constantes de routage (`routing.py`) → `Settings` — `test_thresholds.py`
+- [x] **Décisions opérateur du 30/10 (plan §4.5 D-J1…D-J4)** : juge basculé sur
+      `openai/gpt-6.1-sol` (`pilot_setup`, familles respectées ≠ translator ≠ annotateur) ;
+      ligne « Entrée » de `judge.md` rafraîchie (blocs B-7, grille et seuils inchangés) ;
+      proxy `claude-sonnet-5.5` = relecture de référence du jeu annoté (D-P2 étendue).
+      **Incident `max_token` (30/10, résolu)** : un re-run de `pilot_setup` a posé les
+      `max_token` du script sur des rôles historiquement dépourvus → specs de rôle changés
+      → **tout l'espace de clés d'idempotence du corpus divergeait** (scènes/traductions non
+      rejouables, `context_hash` non reproduit). Restauration des specs historiques
+      (`max_token = NULL`, sauf rôle `judge`) + **garde anti-re-clé** dans `pilot_setup`
+      (un modèle enregistré / un rôle assigné au même modèle est conservé tel quel ; seul
+      un changement de modèle réassigne). Correctif passerelle associé :
+      `_request_temperature` (famille GPT-5+ raisonnante = `temperature=1` seule —
+      `UnsupportedParamsError` vérifié fournisseur réel ; `test_llm_client.py`).
+      **Piège documenté** : les clés de scène portent le prompt **formaté**
+      (`_format_prompts`, placeholders de langues), jamais le fichier brut.
+      **Mesure de capacité du nouveau juge (30/10, re-juge complet des deux œuvres,
+      jeu reconstruit)** : κ dev **0,168** / κ test **0,127** — **la garde refuse aussi
+      `gpt-6.1-sol`** (κ < 0,6) ; le balayage B-8 retient les valeurs opérationnelles
+      (25/5/1/0, échec 10, confiance 0,6) — D-J2 sans objet. Arbitrage opérateur ouvert
+      (contrôle humain / autre modèle / relecture humaine du jeu — κ inter-modèles).
 
 ### J3 — Robustesse source et sortie *(promus)*
 

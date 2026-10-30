@@ -368,6 +368,31 @@ chapitre/œuvre jamais traduits (E-4 ○).
   référence publique** pour le score d'évaluation (rôle programmatique `annotator`,
   `output_mode="auto"` — Claude refuse le `tool_choice` forcé).
 
+#### Décisions opérateur du 30/10 (juge, calibration, relecture)
+
+- **D-J1 (nouveau juge)** : le rôle `judge` passe à `openai/gpt-6.1-sol` (remplace
+  `deepseek/deepseek-v4.1-flash-1017`). Familles respectées : ≠ `xiaomi` (translator),
+  ≠ `anthropic` (annotateur du jeu — l'accord reste inter-modèles, jamais auto-référent).
+  La **garde de capacité** (κ ≥ `Settings.judge_kappa_min`) est la porte : la mesure
+  sur jeu annoté décide de l'éligibilité du nouveau juge, comme elle a refusé l'ancien.
+  **Mesure 30/10 (re-juge des deux œuvres, jeu reconstruit)** : κ dev **0,168** /
+  κ test **0,127** — **la garde refuse aussi `gpt-6.1-sol`** (κ < 0,6) ; le balayage
+  B-8 retient par ailleurs les valeurs opérationnelles (poids 25/5/1/0, échec 10,
+  confiance 0,6) — rien à appliquer. Arbitrage opérateur ouvert : contrôle humain,
+  autre modèle, ou re-calibration après relecture humaine du jeu (le κ est un accord
+  **inter-modèles**, il mesure aussi les écarts de l'annotateur proxy).
+- **D-J2 (application du jeu B-8)** : l'application manuelle des valeurs calibrées
+  (`ts-2026-10-30`) est **reportée** jusqu'au verdict de capacité de D-J1 (la
+  calibration a été mesurée avec l'ancien juge).
+- **D-J3 (`judge.md`)** : feu vert pour rafraîchir la ligne « Entrée » du prompt du
+  juge (blocs B-7 : arc, continuité, scène compacte) — **grille et seuils inchangés**
+  (E.17.4 ter respectée pour ce qui décide des verdicts) ; coût nul, le re-juge D-J1
+  re-clé tout de même (`prompt_fingerprint` + modèle).
+- **D-J4 (relecture du jeu annoté)** : le proxy `anthropic/claude-sonnet-5.5` **remplace
+  l'humain** pour la relecture du jeu annoté (D-P2 étendue, 30/10) — les κ inter-modèles
+  sont la mesure de référence ; la relecture humaine reste une amélioration souhaitable,
+  plus une exigence.
+
 ---
 
 ## 5. Feuille de route
