@@ -277,6 +277,15 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       `gpt-6.1-sol`** (κ < 0,6) ; le balayage B-8 retient les valeurs opérationnelles
       (25/5/1/0, échec 10, confiance 0,6) — D-J2 sans objet. Arbitrage opérateur ouvert
       (contrôle humain / autre modèle / relecture humaine du jeu — κ inter-modèles).
+      **D-J5 (30/10)** : garde abaissée à **0,35** (configurable/modifiable admin,
+      `SETTING_SCHEMAS`), rôle `judge` revenu à `deepseek` ; **re-mesure fraîche
+      (messages B-7 + judge.md courants)** : κ dev 0,168 / test 0,127–0,149 —
+      **deepseek refusé lui aussi** en l'état ; le **juge seul** donne κ ≈ 0,00–0,02
+      (il accepte quasi tout, 86 % refusés par l'humain) — les contrôles portent le
+      peu d'accord. Le 0,357 du matin (état pré-B-7/pré-B-9) n'est pas reproductible.
+      Points ouverts : sévérité du juge (contexte B-7), calibration des contrôles
+      (bornes zh→fr du ratio sous-calibrées 4,4–6,2 vs 4,0 ; `names` bloquant sans
+      sonde FP).
 
 ### J3 — Robustesse source et sortie *(promus)*
 

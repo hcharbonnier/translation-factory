@@ -42,6 +42,7 @@ def test_setting_schemas_inventory() -> None:
         "judge_passes",
         "judge_passes_reinforced",
         "judge_disagreement_rejudge",
+        "judge_kappa_min",
         "thresholds_fixed_at",
         "generic_copy_of_source_ratio",
         "generic_ngram_min_repeats",

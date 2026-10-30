@@ -218,6 +218,7 @@ SETTINGS_FIELDS: dict[str, str] = {
     "judge_passes": "judge_passes",
     "judge_passes_reinforced": "judge_passes_reinforced",
     "judge_disagreement_rejudge": "judge_disagreement_rejudge",
+    "judge_kappa_min": "judge_kappa_min",
     "thresholds_fixed_at": "thresholds_fixed_at",
     "generic_copy_of_source_ratio": "generic_copy_of_source_ratio",
     "generic_ngram_min_repeats": "generic_ngram_min_repeats",
@@ -289,6 +290,17 @@ def _specs() -> tuple[SettingSpec, ...]:
             minimum=0.0,
             maximum=0.5,
             order=42,
+        ),
+        # Garde de capacité du juge (B-8, D-J5) : κ minimal par paire — en
+        # dessous, le rôle `judge` n'est pas éligible à porter le routage seul.
+        # Configurable et modifiable par l'admin (30/10 : abaissé à 0,35).
+        SettingSpec(
+            "judge_kappa_min",
+            "float",
+            _default("judge_kappa_min"),
+            minimum=0.0,
+            maximum=1.0,
+            order=43,
         ),
         SettingSpec(
             "thresholds_fixed_at",

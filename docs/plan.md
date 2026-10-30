@@ -381,6 +381,22 @@ chapitre/œuvre jamais traduits (E-4 ○).
   confiance 0,6) — rien à appliquer. Arbitrage opérateur ouvert : contrôle humain,
   autre modèle, ou re-calibration après relecture humaine du jeu (le κ est un accord
   **inter-modèles**, il mesure aussi les écarts de l'annotateur proxy).
+- **D-J5 (garde de capacité, 30/10)** : `Settings.judge_kappa_min` **abaissé à 0,35**
+  (était 0,6, pré-enregistré) — changement de protocole tracé, la valeur est
+  **configurable et modifiable** par l'admin (`SETTING_SCHEMAS`, D-M26). L'option
+  retenue qualifie `deepseek` (κ test 0,357) mais pas `gpt-6.1-sol` (0,127) : le rôle
+  `judge` **revient à `deepseek/deepseek-v4.1-flash-1017`** (seul mesuré éligible) ;
+  `gpt-6.1-sol` reste enregistré, sa mesure tracée. **Re-mesure du 30/10 (re-juge
+  complet, messages B-7 + `judge.md` courants)** : κ dev **0,168** / test **0,127–0,149**
+  — **deepseek est refusé lui aussi** sous l'état courant du pipeline. Décomposition
+  : le **juge seul** (contrôles neutralisés) donne κ ≈ **0,00–0,02** — il accepte
+  quasi tout (1 défaut majoritaire pour 100 segments quand l'humain en refuse 86) ;
+  les contrôles (`ratio` warning 59/100, `names` bloquant 32/100) portent le peu
+  d'accord (κ complet 0,15). Le 0,357 du matin datait de l'état antérieur
+  (messages pré-B-7, contrôles pré-B-9) — non reproductible en l'état. La question
+  ouverte est celle de la **sévérité du juge** (contexte B-7 dilue-t-il son
+  attention ?) et de la **calibration des contrôles** (bornes zh→fr du ratio
+  sous-calibrées : 4,4–6,2 observés vs 4,0 ; `names` bloquant sans sonde FP).
 - **D-J2 (application du jeu B-8)** : l'application manuelle des valeurs calibrées
   (`ts-2026-10-30`) est **reportée** jusqu'au verdict de capacité de D-J1 (la
   calibration a été mesurée avec l'ancien juge).
