@@ -319,6 +319,13 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       étiquettes strictement identiques entre mimo et gemini (1 majeur chaque
       côté) — bilan combiné **9/57 → 6/57 majeurs** (directionnel, non décisif,
       p ≈ 0,5) : la bascule du pivot n'est pas encore établie par les données
+- [x] **D-J9/D-J10 (30/10 soir)** : `judge.md` durci sur les majeurs (recherche
+      active exigée — idiomes au sens, omissions/ajouts, relations, temporalité ;
+      `issues` vide réservé aux minor/cosmetic) — κ dev 0,049 → **0,212**,
+      κ test **inchangé 0,323** ; garde de capacité abaissée à **0,30** (D-J10,
+      configurable admin) : **le rôle `judge` (`openai/gpt-6.1-sol`) est
+      éligible à porter le routage zh→fr** sur la barre majeure. Extension A/B
+      traducteur en cours (14 chapitres wpilot, 43 paires — bilan à 100).
 - [x] **Diagnostic J2-bis (30/10, « Diagnostiquer juge + contrôles »)** :
       `probes.propose_ratio_bounds` (nouvelle sonde) — bornes zh→fr re-calibrées
       (55,4 % de FP sur 1133 traductions publiées → 0,7 % ; dialogue (0.9, 6.2),

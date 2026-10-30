@@ -443,6 +443,19 @@ chapitre/œuvre jamais traduits (E-4 ○).
   majeur du juge 4/12 (précision 0,57). Deux leviers : durcir la barre
   `judge.md` sur les majeurs (E.17.4 ter) ou ajuster la garde (0,30
   qualifierait) — arbitrage opérateur.
+- **D-J9 (durcissement de `judge.md` sur les majeurs, 30/10 soir)** : mandat
+  opérateur — la consigne `major` exige la **recherche active** des défauts
+  majeurs (idiomes au sens, omissions/ajouts, relations, temporalité) et tout
+  défaut de ce niveau est toujours signalé ; la section Verdict clarifie que
+  `issues` vide n'est fréquent que pour minor/cosmetic. **Effet mesuré** :
+  κ dev 0,049 → **0,212** ; κ test **inchangé à 0,323** (matrice identique —
+  le durcissement a déplacé des verdicts dev, pas test). La garde 0,35 reste
+  frôlée à 0,027 : l'arbitrage du seuil revient à l'opérateur.
+- **D-J10 (garde de capacité à 0,30, 30/10 soir)** : opérateur — `judge_kappa_min`
+  abaissé à **0,30** (D-J5 l'avait portée à 0,35) : la barre majeure (D-J8)
+  mesure κ test à **0,323** — le seuil qualifie le rôle `judge` sur la mesure
+  honnête. Toujours configurable/modifiable (admin, `SETTING_SCHEMAS`) ;
+  changement de protocole tracé.
 - **D-J2 (application du jeu B-8)** : l'application manuelle des valeurs calibrées
   (`ts-2026-10-30`) est **reportée** jusqu'au verdict de capacité de D-J1 (la
   calibration a été mesurée avec l'ancien juge).

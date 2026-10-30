@@ -109,12 +109,13 @@ class Settings(BaseSettings):
     # Garde de capacité du juge (B-8, plan §5) : kappa minimal **par paire**
     # mesuré sur jeu annoté ; en dessous, le rôle `judge` n'est pas éligible à
     # porter le routage seul (ses verdicts ne font qu'accepter/flagguer sous
-    # contrôle humain). Fixé à 0,6 le 30/10 (κ visé J1, accord substantiel),
-    # **abaissé à 0,35 le 30/10 par décision opérateur (D-J5)** — changement de
-    # protocole tracé (plan §4.5). **Configurable et modifiable** par l'admin
-    # (`SETTING_SCHEMAS`, D-M26) ; la mesure reste celle de
-    # `evaluation/calibration.capacity_verdict`, jamais réputée.
-    judge_kappa_min: Annotated[float, Field(ge=0.0, le=1.0)] = 0.35
+    # contrôle humain). Fixé à 0,6 le 30/10 (κ visé J1), abaissé à 0,35 le
+    # 30/10 (D-J5), puis **0,30 (D-J10, 30/10 soir)** : la barre majeure (D-J8)
+    # mesure κ test à 0,323 — le seuil qualifie le juge sur la mesure honnête.
+    # **Configurable et modifiable** par l'admin (`SETTING_SCHEMAS`, D-M26) ;
+    # la mesure reste celle de `evaluation/calibration.capacity_verdict`,
+    # jamais réputée.
+    judge_kappa_min: Annotated[float, Field(ge=0.0, le=1.0)] = 0.30
     # Date de fixation des seuils (`ThresholdSet`, plan §2.1) : ISO `AAAA-MM-JJ`.
     # Toute modification d'un seuil doit la **remonter** (la même date avec des
     # valeurs différentes reste détectée par l'empreinte, mais l'historique des

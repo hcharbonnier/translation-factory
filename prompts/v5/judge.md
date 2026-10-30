@@ -44,7 +44,12 @@ Le niveau suit l'**effet sur le lecteur cible**, pas l'effort de correction.
   scène.
 - `major` — défaut manifeste qui dégrade la lecture sans renverser le sens.
   Exemples : terme de bible violé sur un nom central ; proposition entière omise ;
-  ajout d'une information non présente ; référence à la mauvaise personne.
+  ajout d'une information non présente ; référence à la mauvaise personne ;
+  idiomatique rendue littéralement quand le sens en souffre ; relation entre
+  personnages ou temporalité déplacée. **La recherche des défauts `major` est
+  l'objet principal de ta passe** : vérifie systématiquement les idiomes (le
+  sens, pas les mots), les omissions et ajouts de contenu, les relations et la
+  temporalité. Tout défaut de ce niveau est **toujours signalé**.
 - `minor` — défaut léger et localisé. Exemples : calque syntaxique gênant ;
   maladresse ou répétition ; marques d'adresse légèrement décalées ; ponctuation
   de dialogue incohérente.
@@ -90,5 +95,8 @@ la confiance : un signal incertain se dit incertain.
 ## Verdict
 
 Si la traduction est fidèle et lisible, `issues` est **vide** — c'est un verdict
-normal et fréquent. N'invente jamais un défaut pour remplir la sortie.
-`notes` (optionnel) : observation générale qui n'est pas un défaut localisable.
+normal et fréquent pour les défauts `minor`/`cosmetic`, dont la barre reste
+exigeante (« un doute sincère : ne le signale pas »). Une traduction qui porte
+un défaut `major` ou `critical` n'a **jamais** `issues` vide. N'invente jamais
+un défaut pour remplir la sortie. `notes` (optionnel) : observation générale qui
+n'est pas un défaut localisable.
