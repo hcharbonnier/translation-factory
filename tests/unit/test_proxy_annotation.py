@@ -201,3 +201,67 @@ async def test_fill_refuses_republished_text_and_keeps_partial_rows(
         )
     assert info.value.partial[0] == kept, "les lignes annotées survivent à l'échec"
     assert info.value.partial[1] == stale
+
+
+async def test_fill_candidates_proxy_needs_no_published_row_and_keys_by_text(
+    session: AsyncSession,
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path,
+) -> None:
+    """Banc A/B : un candidat n'a pas de ligne publiée et sa clé porte son
+    texte — rejeu idempotent par candidat, jamais de partage d'étiquette."""
+    await _seed(session)
+    await session.commit()
+    bodies: list[dict] = []
+
+    def handler(model: str, body: dict) -> str:
+        bodies.append(body)
+        return json.dumps({"issues": [], "notes": None})
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path, models=_models())
+    rows = [
+        SheetRow(
+            segment_id="w1.c0001.p00099",
+            split="dev",
+            segment_type="narration",
+            source="source muette",
+            target="candidat A",
+        ),
+        SheetRow(
+            segment_id="w1.c0001.p00001",
+            split="dev",
+            segment_type="dialogue",
+            source="source 1",
+            target="candidat B",
+        ),
+    ]
+    filled = await proxy.fill_candidates_proxy(
+        gateway, session_factory, rows,
+        source_language="zh-s", target_language="fr", model="m/proxy",
+    )
+    assert [r.human for r in filled] == ["accepted", "accepted"]
+    assert len(bodies) == 2, "p00099 n'a aucune ligne publiée — le candidat n'en a pas besoin"
+    assert "candidat A" in bodies[0]["messages"][-1]["content"]
+    again = await proxy.fill_candidates_proxy(
+        gateway, session_factory, rows,
+        source_language="zh-s", target_language="fr", model="m/proxy",
+    )
+    assert [r.human for r in again] == ["accepted", "accepted"]
+    assert len(bodies) == 2, "rejeu du cache d'idempotence"
+    await proxy.fill_candidates_proxy(
+        gateway,
+        session_factory,
+        [
+            SheetRow(
+                segment_id="w1.c0001.p00099",
+                split="dev",
+                segment_type="narration",
+                source="source muette",
+                target="candidat A bis",
+            )
+        ],
+        source_language="zh-s",
+        target_language="fr",
+        model="m/proxy",
+    )
+    assert len(bodies) == 3, "texte candidat différent = clé différente = nouvel appel"

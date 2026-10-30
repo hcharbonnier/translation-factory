@@ -236,6 +236,78 @@ async def fill_sheet_proxy(
     return [filled.get(row.segment_id, row) for row in rows]
 
 
+async def fill_candidates_proxy(
+    gateway: LlmGateway,
+    session_factory: async_sessionmaker[AsyncSession],
+    rows: list[SheetRow],
+    *,
+    source_language: str,
+    target_language: str,
+    model: str = DEFAULT_PROXY_MODEL,
+    concurrency: int = 4,
+) -> list[SheetRow]:
+    """Étiquette des **candidats** (banc A/B) — même grille que `fill_sheet_proxy`.
+
+    Différences assumées : pas d'exigence de texte publié (le candidat n'est pas
+    en base) et la clé d'idempotence porte l'**empreinte du texte candidat**
+    (digest, jamais le texte brut) au lieu de l'ID de ligne publiée — un
+    candidat étiqueté deux fois garde son étiquette, deux candidats différents
+    ne se la partagent jamais. Même modèle, même prompt, même décision E.6
+    mécanique : la comparaison avec le jeu reste appariée et honnête.
+    """
+    todo = [row for row in rows if not row.human]
+    filled: dict[str, SheetRow] = {}
+    if todo:
+        fingerprint = prompt_fingerprint(SYSTEM_PROMPT)
+        sem = asyncio.Semaphore(concurrency)
+
+        async def _one(row: SheetRow) -> tuple[str, SheetRow]:
+            async with sem, session_factory() as call_session:
+                result, _call = await gateway.complete(
+                    session=call_session,
+                    role="annotator",
+                    messages=build_annotation_messages(
+                        row.source, row.target, source_language, target_language
+                    ),
+                    schema=ProxyAnnotation,
+                    idempotency_key=idempotency_key(
+                        "annotate-candidate",
+                        row.segment_id,
+                        prompt_fingerprint(row.target),
+                        model,
+                        source_language,
+                        target_language,
+                        fingerprint,
+                    ),
+                    prompt_version=PROXY_ANNOTATION_VERSION,
+                    temperature=0.0,
+                )
+                await call_session.commit()
+            return row.segment_id, replace(
+                row,
+                human=human_decision(result.issues),
+                notes=_render_notes(result),
+            )
+
+        outcomes = await asyncio.gather(*(_one(r) for r in todo), return_exceptions=True)
+        errors: list[str] = []
+        for outcome in outcomes:
+            if isinstance(outcome, BaseException):
+                if not isinstance(outcome, Exception):
+                    raise outcome
+                errors.append(str(outcome))
+            else:
+                filled[outcome[0]] = outcome[1]
+        if errors:
+            raise ProxyAnnotationError(
+                f"{len(errors)} candidat(s) non annotés sur {len(todo)} "
+                f"({len(filled)} annotés ; les appels réussis sont repris par le cache "
+                "d'idempotence au prochain passage) : " + " ; ".join(errors[:5]),
+                partial=[filled.get(row.segment_id, row) for row in rows],
+            )
+    return [filled.get(row.segment_id, row) for row in rows]
+
+
 __all__ = [
     "DEFAULT_PROXY_EFFORT",
     "DEFAULT_PROXY_MODEL",
@@ -245,6 +317,7 @@ __all__ = [
     "ProxyIssue",
     "SYSTEM_PROMPT",
     "build_annotation_messages",
+    "fill_candidates_proxy",
     "fill_sheet_proxy",
     "human_decision",
 ]

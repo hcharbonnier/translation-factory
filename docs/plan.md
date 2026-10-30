@@ -409,6 +409,16 @@ chapitre/œuvre jamais traduits (E-4 ○).
   `judge.md`/le modèle (E.17.4 ter, territoire opérateur). Effet mesuré après
   recalibration des contrôles : **κ test 0,127 → 0,203** (exactitude 0,39 → 0,69) ;
   garde 0,35 toujours franchie par le déficit de rappel du juge.
+- **D-J6 (re-mesure de `gpt-6.1-sol`, 30/10)** : choix opérateur de le re-mesurer
+  sous les contrôles recalibrés (son κ initial 0,127 était masqué par `names`
+  bloquant + `ratio` à 55 % de FP). Verdict : **κ test 0,039** (exactitude 0,34) —
+  **pire que `deepseek` (0,203)** sous le même état ; sa « sévérité » d'avant
+  n'était que l'artefact des contrôles : ses défauts major tombent à côté
+  (3 des 6 `repair` humains manqués, 18 refus humains acceptés). Le rôle `judge`
+  reste sur `openai/gpt-6.1-sol` (décision opérateur) mais **aucun des deux juges
+  mesurés n'est éligible** (garde 0,35) : le plafond de rappel est structurel,
+  pas un choix de modèle parmi les deux. Reste : durcir `judge.md` (E.17.4 ter),
+  tester `gemini-3-pro` en juge, ou contrôle humain assumé.
 - **D-J2 (application du jeu B-8)** : l'application manuelle des valeurs calibrées
   (`ts-2026-10-30`) est **reportée** jusqu'au verdict de capacité de D-J1 (la
   calibration a été mesurée avec l'ancien juge).

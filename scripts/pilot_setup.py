@@ -50,15 +50,15 @@ MODELS: dict[str, ModelSpec] = {
     "deepseek/deepseek-v4.1-flash-1017": ModelSpec(thinking=False),
     "qwen/qwen3.8-flash": ModelSpec(thinking=True),
     "z-ai/glm-5.3-flash": ModelSpec(thinking=True, effort="medium"),
-    # D-J1 (30/10) : mesuré comme juge puis **refusé par la garde de capacité**
-    # (κ test 0,127 < 0,35, D-J5) — resté enregistré pour la trace.
+    # D-J1/D-J6 (30/10) : juge — κ initial masqué par les contrôles non
+    # recalibrés, re-mesuré après B-9/J2-bis.
     "openai/gpt-6.1-sol": ModelSpec(thinking=True),
 }
 
 #: rôle → (modèle, max_token). Familles : translator/analyst/council = xiaomi,
-#: judge = deepseek (D-J5, 30/10 : seul mesuré éligible à la garde 0,35 ;
-#: ≠ translator ≠ annotateur anthropic), namer = qwen, reviewer = z-ai
-#: (namer ≠ reviewer ≠ council).
+#: judge = openai (D-J6, 30/10 : re-mesuré sous contrôles recalibrés — son κ
+#: initial était masqué par `names`/`ratio` ; ≠ translator ≠ annotateur
+#: anthropic), namer = qwen, reviewer = z-ai (namer ≠ reviewer ≠ council).
 ROLES: dict[str, tuple[str, int]] = {
     "translator": ("xiaomi/mimo-v2.6-pro", 32768),
     "analyst": ("xiaomi/mimo-v2.6-pro", 16384),
@@ -66,7 +66,7 @@ ROLES: dict[str, tuple[str, int]] = {
     "extractor": ("xiaomi/mimo-v2.6-flash", 16384),
     "summarizer": ("xiaomi/mimo-v2.6-flash", 8192),
     "chapter_rule_generator": ("xiaomi/mimo-v2.6-flash", 4096),
-    "judge": ("deepseek/deepseek-v4.1-flash-1017", 16384),
+    "judge": ("openai/gpt-6.1-sol", 16384),
     "namer": ("qwen/qwen3.8-flash", 16384),
     "reviewer": ("z-ai/glm-5.3-flash", 16384),
     # Rôle requis par `config_ready` ; le gate `second_chance_enabled` reste fermé.

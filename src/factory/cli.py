@@ -1123,6 +1123,105 @@ def rejudge(
 
 
 @app.command()
+def translator_ab(
+    work_id: Annotated[str, typer.Argument(help="ID de l'œuvre")],
+    model: Annotated[
+        str, typer.Argument(help="Modèle traducteur candidat (ex. google/gemini-3.1-pro-preview)")
+    ],
+    games: Annotated[
+        list[Path], typer.Argument(help="Jeux annotés JSONL (lignes du jeu, étiquettes publiées)")
+    ],
+    chapters: Annotated[
+        str | None,
+        typer.Option(help="Limiter aux chapitres (ex : 1-3 ; défaut : tous ceux du jeu)"),
+    ] = None,
+) -> None:
+    """Banc A/B de traducteurs : même source, deux modèles, même proxy (D-P2).
+
+    Re-traduit les segments du jeu avec le candidat via la **route réelle**
+    (aucune ligne publiée touchée, clés dédiées `ab-…`), les fait étiqueter par
+    le proxy `claude-sonnet-5.5` (grille E.6, à l'aveugle comme le jeu) et
+    compare **par segment** à l'étiquette publiée : taux de refus, table
+    appariée, améliorations/dégradations. Le rôle `translator` étant le pivot
+    (invalidation du corpus), la bascule se décide sur ce rapport — application
+    manuelle ensuite.
+    """
+    if not WORK_ID_PATTERN.match(work_id):
+        raise typer.BadParameter("identifiant d'œuvre invalide (1–32 car. [A-Za-z0-9_-])")
+    chapter_indices = _parse_chapter_indices(chapters) if chapters else None
+    from factory.evaluation import translator_ab as ab_mod
+    from factory.llm.roles import ModelsConfig, RoleConfig
+
+    async def run() -> None:
+        settings = get_settings()
+        engine = make_engine(settings)
+        await ensure_schema(engine)
+        sessions = make_session_factory(engine)
+        try:
+            game_rows = ab_mod.game_rows_from_jsonl([str(p) for p in games])
+            async with session_scope(sessions) as session:
+                work = await persist.load_work(session, work_id)
+                if work is None:
+                    raise typer.BadParameter(f"œuvre inconnue : {work_id}")
+                models = await effective_models(session)
+            translator_cfg = models.get("translator")
+            models = ModelsConfig(
+                version=models.version,
+                roles={
+                    **models.roles,
+                    # D-M17 : le routage est par rôle — le candidat **est** le
+                    # rôle translator de ce gateway (aucune bascule silencieuse).
+                    "translator": RoleConfig(
+                        model=model,
+                        thinking=translator_cfg.thinking,
+                        reasoning_effort=translator_cfg.reasoning_effort,
+                        reasoning_budget=translator_cfg.reasoning_budget,
+                        max_token=translator_cfg.max_token,
+                        effort_ladder=translator_cfg.effort_ladder,
+                        output_mode=translator_cfg.output_mode,
+                        backend_id=translator_cfg.backend_id,
+                    ),
+                    "annotator": RoleConfig(
+                        model=ab_mod.ANNOTATOR_MODEL,
+                        thinking=True,
+                        reasoning_effort=proxy_annotation.DEFAULT_PROXY_EFFORT,
+                        output_mode="auto",
+                    ),
+                },
+            )
+            gateway = build_gateway(settings, models, sessions, run_id=f"ab-{work_id}")
+            async with session_scope(sessions) as session:
+                report = await ab_mod.run_translator_ab(
+                    session,
+                    sessions,
+                    work,
+                    gateway,
+                    settings,
+                    models,
+                    translator_model=model,
+                    game_rows=game_rows,
+                    chapter_indices=chapter_indices,
+                )
+            data = report.as_dict()
+            typer.echo(f"segments appariés : {report.n} ({model})")
+            typer.echo(
+                f"refus publiée : {report.published_rejected} "
+                f"({data['published_rejection_rate']:.2%}) — "
+                f"refus candidat : {report.candidate_rejected} "
+                f"({data['candidate_rejection_rate']:.2%})"
+            )
+            typer.echo(f"améliorations : {report.improved} — dégradations : {report.degraded}")
+            out = settings.artifacts_dir / "eval" / f"translator-ab-{work_id}.json"
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+            typer.echo(f"rapport : {out}")
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
+@app.command()
 def worker() -> None:
     """Lance le worker Temporal (M3) : poll le task queue, exécute les activités."""
     from factory.temporal.app import run_worker

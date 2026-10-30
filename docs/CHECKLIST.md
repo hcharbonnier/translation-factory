@@ -286,6 +286,21 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       Points ouverts : sévérité du juge (contexte B-7), calibration des contrôles
       (bornes zh→fr du ratio sous-calibrées 4,4–6,2 vs 4,0 ; `names` bloquant sans
       sonde FP).
+- [x] **D-J6 + banc A/B traducteur (30/10 soir, « Diagnostiquer » puis choix
+      opérateur `gemini-3.1-pro-preview` / `gpt-6.1-sol`)** : re-mesure de
+      `gpt-6.1-sol` sous contrôles recalibrés — **κ test 0,039** (pire que
+      `deepseek` 0,203) : sa « sévérité » n'était que l'artefact des contrôles
+      (`names` bloquant), ses majors tombent à côté — **aucun des deux juges
+      n'est éligible** (garde 0,35), le plafond est structurel (rappel).
+      **Banc A/B traducteur** livré (`evaluation/translator_ab.py` +
+      CLI `translator-ab` + `proxy_annotation.fill_candidates_proxy`) : le
+      candidat **est** le rôle `translator` du gateway (D-M17 — piège trouvé et
+      corrigé : `translate_window` route par rôle, un swap silencieux traduisait
+      avec mimo sous les clés du candidat), route réelle, étiquetage proxy E.6
+      identique au jeu (clé par empreinte de texte candidat), rapport apparié
+      (taux de refus, améliorations/dégradations). Mesure en cours sur wwitness
+      (40 paires) — `test_proxy_annotation.py` (variante candidate), l'A/B est
+      rejouable sans coût (clés dédiées).
 - [x] **Diagnostic J2-bis (30/10, « Diagnostiquer juge + contrôles »)** :
       `probes.propose_ratio_bounds` (nouvelle sonde) — bornes zh→fr re-calibrées
       (55,4 % de FP sur 1133 traductions publiées → 0,7 % ; dialogue (0.9, 6.2),
