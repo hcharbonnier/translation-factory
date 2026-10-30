@@ -708,6 +708,14 @@ def calibrate(
     annotations: Annotated[
         Path, typer.Argument(exists=True, help="Jeu annoté JSONL (≥ 30 segments)")
     ],
+    test: Annotated[
+        Path | None,
+        typer.Option("--test", help="Pli de test JSONL : lance le balayage B-8 sur ce pli dev")
+    ] = None,
+    pair: Annotated[
+        str | None,
+        typer.Option(help="Paire de langues pour la garde de capacité (défaut : nom du fichier)")
+    ] = None,
 ) -> None:
     """Calibration du juge (C2.1) : accord juge/humain + seuil de confiance suggéré.
 
@@ -715,10 +723,16 @@ def calibrate(
     désaccord inter-passes vs confiance auto-déclarée (H14) quand les lignes
     portent les votes V-8a (`passes`).
 
-    Le recalibrage est manuel : reportez le seuil suggéré dans
-    `qa/routing.CONFIDENCE_THRESHOLD` (protocole dans `evaluation/calibration.py`).
+    B-8 (avec `--test`) : balayage des quatre décideurs (poids MQM, seuil
+    d'échec, confiance, mode de confirmation) **sur dev**, évaluation du jeu
+    retenu **sur test**, précision de la confirmation (H15), garde de capacité
+    du juge (kappa minimal par paire, `Settings.judge_kappa_min`) ; le résultat
+    est écrit en `artifacts/annotations/<paire>.thresholds.json` (ThresholdSet
+    daté + rapports). Le recalibrage est manuel : reportez les valeurs dans
+    `Settings` / `qa/routing` (protocole dans `evaluation/calibration.py`).
     """
     from factory.evaluation import calibration
+    from factory.qa import thresholds as thresholds_mod
 
     data = calibration.load_annotations(annotations)
     threshold, report = calibration.suggest_confidence_threshold(data)
@@ -738,6 +752,45 @@ def calibrate(
             "H14 non mesuré : le jeu annoté ne porte pas de votes par passe "
             "(re-générer par annotate-merge — V-8)"
         )
+    if test is None:
+        return
+    test_data = calibration.load_annotations(test)
+    settings = get_settings()
+    sweep = calibration.sweep_thresholds(data)
+    test_report = calibration.replay_agreement(test_data, sweep.best.params)
+    typer.echo("")
+    typer.echo("== balayage des seuils (B-8) ==")
+    typer.echo(calibration.format_sweep(sweep, test_report))
+    typer.echo("")
+    typer.echo("== précision de la confirmation (B-8, H15) ==")
+    typer.echo(calibration.format_confirmation(calibration.confirmation_precision(data)))
+    pair_name = pair or annotations.name.split(".")[0]
+    capacity = calibration.capacity_verdict(
+        test_report, pair=pair_name, minimum=settings.judge_kappa_min
+    )
+    typer.echo("")
+    typer.echo("== garde de capacité du juge (B-8) ==")
+    typer.echo(calibration.format_capacity(capacity))
+    values = thresholds_mod.threshold_values(settings)
+    values.update(sweep.best.params.threshold_values())
+    from datetime import date as _date
+
+    threshold_set = thresholds_mod.threshold_set_from_values(
+        values, fixed_at=_date.today().isoformat()
+    )
+    artifact = {
+        "threshold_set": threshold_set.to_dict(),
+        "sweep": sweep.to_dict(),
+        "test": test_report.to_dict(),
+        "confirmation": calibration.confirmation_precision(data).to_dict(),
+        "capacity": capacity.to_dict(),
+    }
+    out = settings.artifacts_dir / "annotations" / f"{pair_name}.thresholds.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(artifact, ensure_ascii=False, indent=1), encoding="utf-8")
+    typer.echo("")
+    typer.echo(f"jeu daté : {threshold_set.id} → {out}")
+    typer.echo("application manuelle : reporter les valeurs dans Settings / qa/routing")
 
 
 @app.command()

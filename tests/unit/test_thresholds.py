@@ -62,6 +62,7 @@ def test_threshold_values_read_each_single_source() -> None:
         "judge_passes",
         "judge_passes_reinforced",
         "judge_disagreement_rejudge",
+        "judge_kappa_min",
     }
 
 
@@ -101,3 +102,16 @@ def test_to_dict_is_serializable_and_complete() -> None:
     assert data["id"] == build_threshold_set(_settings()).id
     assert data["fixed_at"] == "2026-10-27"
     assert isinstance(data["values"], dict)
+
+
+def test_threshold_set_from_values_matches_build_encoding() -> None:
+    """B-8 : un jeu balayé puis retenu s'encode **comme** le jeu courant —
+    même empreinte, même identifiant, jamais deux encodages d'un même jeu."""
+    settings = _settings()
+    built = build_threshold_set(settings)
+    from factory.qa.thresholds import threshold_set_from_values
+
+    rebuilt = threshold_set_from_values(built.values, fixed_at=built.fixed_at)
+    assert rebuilt == built
+    with pytest.raises(ValueError, match="fixed_at"):
+        threshold_set_from_values(built.values, fixed_at="30/10/2026")

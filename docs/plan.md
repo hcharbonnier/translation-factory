@@ -24,10 +24,10 @@ par paire de langues ; zh→fr reste le cas de référence et le test de non-ré
 | Socle (ingestion, pré-passe, traduction, QA, export, orchestration, webui, séries, couche LiteLLM) | **Livré** | `CHECKLIST.md` §1–§8 |
 | Nommage des entités (`N1`–`N9`) | **Livré** | décisions §4.2 ; reste le protocole d'évaluation (§7) |
 | Lot A (corrections de correction) | **Livré** | `A-1`…`A-8` ; reste : calibrer la marge de seconde chance |
-| Lot B (QA SOTA) | **Presque livré** | `B-1`…`B-5`, `B-6` (gradation) livrés ; restent `B-6` (collecte, re-juge), `B-7`, `B-8`, `B-9` (reste) |
+| Lot B (QA SOTA) | **Livré** | `B-1`…`B-9` (B-6/B-7/B-8/B-9 clôturés 30/10) ; reste : constantes de routage → `Settings` (reliquat `ThresholdSet`) |
 | Lots C, D, E (reste), F, G | **À faire** | §5 |
-| Validation des hypothèses | `V-1`…`V-7`, `V-11` livrés | restent `V-8a`, `V-8`, `V-9`, `V-10`, `V-13`+ ; `V-12` différé |
-| **Mesure sur données réelles** | **Jamais faite** | pilote 20 chapitres, jeu annoté, fumée E2E non-chinoise : tous ouverts |
+| Validation des hypothèses | `V-1`…`V-8`, `V-8a`, `V-11`, `V-13` livrés | restent `V-9`, `V-10`, `V-15` ; `V-12` différé |
+| **Mesure sur données réelles** | **Pilote + jeu annoté faits** | pilote 20 chapitres (3 chaînes), jeu annoté zh→fr (39 dev / 61 test), Stage 1 : faits ; restent : relecture humaine du jeu, témoin de contamination absent (E-3) |
 
 **Constat directeur** : le code livré a dépassé la mesure. Le plan qualité posait « le lot B
 rend la qualité mesurable, à livrer avant d'ajuster les prompts » ; or la calibration (`B-8`)
@@ -194,7 +194,7 @@ chapitre/œuvre jamais traduits (E-4 ○).
 | A9 | `check_dialogue_punctuation` : seulement `"` / `«` | B-9 (dépend E-1) | ✔ (30/10 : `TypographyProfile.dialogue_quotes` de la **cible** — `fr` « " ” », `none` couverture historique ; cible sans profil = inerte ; autres langues avec E-1) |
 | A10 | `check_tu_vous` : fenêtre entière, `ton`, règles sans date | B-9 | ✔ |
 | A11 | Le juge ne reçoit ni arc, ni continuité, ni scène | B-7 | ✔ (29/10 : arc, continuité, scène compacte en tête des messages, par lot ; `JUDGE_MESSAGE_VERSION = 2` dans `judge_key` ; `judge.md` non édité — E.17.4 ter : décision opérateur, sa ligne « Entrée » reste à rafraîchir à l'occasion d'une re-calibration) |
-| A12 | Routage non gradué ; confiance 0,6 non calibrée | B-6, B-8 | ◐ (gradation ✔ ; re-juge, calibration ○) |
+| A12 | Routage non gradué ; confiance 0,6 non calibrée | B-6, B-8 | ✔ (gradation + re-juge B-6 ✔ ; calibration B-8 livrée 30/10 : balayage des 4 décideurs dev/test, seuil de confiance 0,75 dev / κ test 0,302, **garde de capacité refuse le juge actuel pour zh→fr** (κ < 0,6) ; application manuelle des valeurs en attente — règle opérationnelle inchangée) |
 | A13 | Contrôles absents (délimiteurs, méta-texte, mojibake, n-grammes) | B-5 | ✔ |
 
 ### 3.4 Pré-passe, bible, contexte
@@ -633,7 +633,7 @@ peut pas être automatisé.
 | **H12** | Détection des crédits de traducteur (E-5b) : précision/rappel | M | ○ **V-14** (J3) |
 | **H13** | Accords de genre (C-4) : banc contrastif construit (pronoms de sujet nul, participes) | M | ○ **V-15** (J6) |
 | **H14** | Le désaccord inter-passes discrimine mieux que la confiance auto-déclarée | M/J | ✔ **confirmé faiblement, avec données (V-8, 30/10, jeu annoté zh→fr)** : exactitude balancée désaccord 0,514 (dev) / 0,537 (test) vs confiance 0,500 / 0,500 (aucune confiance < 0,6 → le discriminateur confiance ne signale rien) ; précision du désaccord = 1,0 mais rappel faible (0,03/0,07) — les deux discriminateurs sont pauvres, le désaccord est simplement le moins mauvais. Matière : votes V-8a (`issue_keys` par passe, périmètre segment) |
-| **H15** | Précision de la passe de confirmation (confirmés vs jugement humain) | J | ○ `B-8` (J2) |
+| **H15** | Précision de la passe de confirmation (confirmés vs jugement humain) | J | ◐ **mesuré 30/10 (B-8) : mécanisme quasi inexercé par ce jeu** — 0 défaut confirmé, 1 infirmé (dev, alignement 0,0) sur 100 segments annotés ; le plancher `critical` hors majorité et les escalades à minorité ne se déclenchent presque jamais (désaccord inter-passes rare) — pas de conclusion sur la précision, mesure à reprendre sur un jeu qui exerce la confirmation (re-juge renforcé, secondes chances) |
 
 **Non automatisable en CI** (encadré, pas tranché) : H8, H9, H14 (corrélation à l'humain), H15, le
 jeu annoté lui-même. Les encadrer (mesure reproductible, seuil fixé avant, `skipped` explicite) ne

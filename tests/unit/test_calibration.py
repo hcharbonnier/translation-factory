@@ -364,3 +364,158 @@ def test_format_reliability_and_discriminants_documentable() -> None:
     comparison = calibration.compare_discriminants(data, confidence_threshold=0.6)
     text14 = calibration.format_discriminants(comparison)
     assert "H14 : le désaccord inter-passes discrimine mieux" in text14
+
+
+# --- B-8 : balayage des seuils, modes de confirmation, H15, capacité ---------
+
+
+def _issue(index: int, severity: QaSeverity) -> QaIssue:
+    return QaIssue(
+        segment_id=f"w1.c0001.p{index:05d}",
+        category=QaCategory.ACCURACY,
+        severity=severity,
+        description="",
+    )
+
+
+def test_replay_machine_penalty_rule() -> None:
+    """Règle de rejeu B-8 : l'escalade `repair` est une **pénalité**
+    (poids ≥ seuil d'échec) — la différence documentée avec `route`
+    (coupes de sévérité) ; les autres branches sont identiques."""
+    major = _issue(0, QaSeverity.MAJOR)
+    item = _annot(0, RoutingDecision.REPAIR, 0.9, issues=[major])
+    params = calibration.ThresholdParams()  # (25, 5, 1, 0) seuil 10, confiance 0,6
+    assert calibration._replay_machine(item, params) == RoutingDecision.ACCEPTED, (
+        "5 < 10 : un major isolé n'escalade pas — documenté contre route()"
+    )
+    strict = calibration.ThresholdParams(fail_threshold=5.0)
+    assert calibration._replay_machine(item, strict) == RoutingDecision.REPAIR
+    heavy = calibration.ThresholdParams(weight_major=10.0)
+    assert calibration._replay_machine(item, heavy) == RoutingDecision.REPAIR
+    blocked = _annot(
+        1, RoutingDecision.REPAIR, 0.9,
+        checks=(DeterministicCheck(name="alignment", passed=False),),
+    )
+    assert calibration._replay_machine(blocked, params) == RoutingDecision.REPAIR
+
+
+def test_mode_issues_reconstruction_from_votes() -> None:
+    """Modes de confirmation reconstruits depuis les votes V-8a (B-8)."""
+    escalation = (
+        calibration.PassVotes(issue_keys=(("w1.c0001.p00000", "accuracy", "major"),)),
+        calibration.PassVotes(issue_keys=(("w1.c0001.p00000", "accuracy", "minor"),)),
+        calibration.PassVotes(issue_keys=(("w1.c0001.p00000", "accuracy", "minor"),)),
+    )
+    confirmed = _annot(
+        0, RoutingDecision.FLAGGED, 0.9, passes=escalation, issues=[_issue(0, QaSeverity.MAJOR)]
+    )
+    actuel = calibration._mode_issues(confirmed, "actuel")
+    assert [i.severity for i in actuel] == [QaSeverity.MAJOR]
+    plancher = calibration._mode_issues(confirmed, "plancher")
+    assert [(i.severity, i.needs_confirmation) for i in plancher] == [
+        (QaSeverity.MAJOR, True)
+    ], "escalade à minorité : conservée, marquée pour la confirmation"
+    majorite = calibration._mode_issues(confirmed, "majorité")
+    assert [i.severity for i in majorite] == [QaSeverity.MINOR], (
+        "majorité stricte : le niveau majoritaire tombe (agrégation sans perte)"
+    )
+    # Plancher `critical` hors majorité (1/3 votes) : la majorité l'écarte.
+    floor_votes = (
+        calibration.PassVotes(issue_keys=(("w1.c0001.p00001", "accuracy", "critical"),)),
+        calibration.PassVotes(issue_keys=()),
+        calibration.PassVotes(issue_keys=()),
+    )
+    floor_item = _annot(1, RoutingDecision.FLAGGED, 0.9, passes=floor_votes)
+    assert len(calibration._mode_issues(floor_item, "plancher")) == 1
+    assert calibration._mode_issues(floor_item, "majorité") == []
+
+
+def test_sweep_thresholds_finds_data_agreeing_candidate() -> None:
+    """Balayage B-8 : le jeu où « major → repair » et « rien → accepted » est
+    retrouvé ; le tri déterministe garde le candidat le plus proche du jeu
+    opérationnel (poids 25/5/1/0, mode actuel)."""
+    data = []
+    for i in range(15):
+        data.append(_annot(i, RoutingDecision.ACCEPTED, 0.9))
+    for i in range(15, 30):
+        data.append(_annot(i, RoutingDecision.REPAIR, 0.9, issues=[_issue(i, QaSeverity.MAJOR)]))
+    sweep = calibration.sweep_thresholds(data)
+    assert sweep.n_dev == 30
+    grid = (
+        len(calibration.SWEEP_WEIGHTS)
+        * len(calibration.SWEEP_FAIL_THRESHOLDS)
+        * len(calibration.SWEEP_CONFIDENCE)
+        * len(calibration.CONFIRM_MODES)
+    )
+    assert sweep.tested == grid
+    best = sweep.best
+    assert best.dev.kappa == pytest.approx(1.0)
+    assert best.params == calibration.ThresholdParams(
+        weight_critical=25.0,
+        weight_major=5.0,
+        weight_minor=1.0,
+        weight_cosmetic=0.0,
+        fail_threshold=5.0,
+        confidence_threshold=0.6,
+        confirm_mode="actuel",
+    ), "à κ égal, le plus proche du jeu opérationnel (seuil d'échec 5 = poids major)"
+    again = calibration.sweep_thresholds(data)
+    assert again.best == best, "balayage déterministe"
+
+
+def test_confirmation_precision_alignment() -> None:
+    """H15 : confirmés vs jugement humain — au segment (étiquettes du jeu)."""
+    floor_votes = (
+        calibration.PassVotes(issue_keys=(("w1.c0001.p00000", "accuracy", "critical"),)),
+        calibration.PassVotes(issue_keys=()),
+        calibration.PassVotes(issue_keys=()),
+    )
+    confirmed_kept = _annot(
+        0, RoutingDecision.REPAIR, 0.9, passes=floor_votes, issues=[_issue(0, QaSeverity.CRITICAL)]
+    )
+    confirmed_bad = _annot(
+        1, RoutingDecision.ACCEPTED, 0.9,
+        passes=(
+            calibration.PassVotes(issue_keys=(("w1.c0001.p00001", "accuracy", "critical"),)),
+            calibration.PassVotes(issue_keys=()),
+            calibration.PassVotes(issue_keys=()),
+        ),
+        issues=[_issue(1, QaSeverity.CRITICAL)],
+    )
+    infirmed_right = _annot(
+        2, RoutingDecision.ACCEPTED, 0.9,
+        passes=(
+            calibration.PassVotes(issue_keys=(("w1.c0001.p00002", "accuracy", "critical"),)),
+            calibration.PassVotes(issue_keys=()),
+            calibration.PassVotes(issue_keys=()),
+        ),
+        issues=[],
+    )
+    data = [confirmed_kept, confirmed_bad, infirmed_right] + [
+        _annot(i, RoutingDecision.ACCEPTED, 0.9) for i in range(3, 30)
+    ]
+    report = calibration.confirmation_precision(data)
+    assert report.n_with_votes == 3
+    assert report.confirmed_defects == 2
+    assert report.confirmed_segments == 2
+    assert report.confirmed_alignment == pytest.approx(0.5), (
+        "un confirmé sur deux est contredit par l'humain"
+    )
+    assert report.infirmed_defects == 1
+    assert report.infirmed_alignment == pytest.approx(1.0)
+
+
+def test_capacity_verdict_gate() -> None:
+    """Garde de capacité (B-8) : κ minimal par paire — en dessous, pas
+    d'éligibilité à porter le routage ; jamais « éligible » sans κ."""
+    data = _clean(15, RoutingDecision.ACCEPTED, 0.9) + _clean(15, RoutingDecision.FLAGGED, 0.1)
+    report = calibration.agreement(data, 0.5)
+    assert report.kappa == pytest.approx(1.0)
+    assert calibration.capacity_verdict(report, pair="zh-fr", minimum=0.6).eligible
+    weak = calibration.capacity_verdict(report, pair="zh-fr", minimum=1.5)
+    assert not weak.eligible
+    undefined = calibration.CapacityReport(
+        pair="zh-fr", kappa=None, minimum=0.6, n=30, eligible=False
+    )
+    assert not undefined.eligible, "jamais éligible sans kappa mesuré"
+    assert "PAS éligible" in calibration.format_capacity(weak)

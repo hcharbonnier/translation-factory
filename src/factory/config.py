@@ -106,6 +106,13 @@ class Settings(BaseSettings):
     judge_disagreement_rejudge: Annotated[float, Field(ge=0.0, le=0.5)] = (
         JUDGE_DISAGREEMENT_REJUDGE_DEFAULT
     )
+    # Garde de capacité du juge (B-8, plan §5) : kappa minimal **par paire**
+    # mesuré sur jeu annoté ; en dessous, le rôle `judge` n'est pas éligible à
+    # porter le routage seul (ses verdicts ne font qu'accepter/flagguer sous
+    # contrôle humain). Seuil **fixé avant mesure** le 30/10/2026, aligné sur
+    # le κ visé par J1 (≥ 0.6, accord substantiel) ; la mesure est celle de
+    # `evaluation/calibration.capacity_verdict`, jamais réputée.
+    judge_kappa_min: Annotated[float, Field(ge=0.0, le=1.0)] = 0.6
     # Date de fixation des seuils (`ThresholdSet`, plan §2.1) : ISO `AAAA-MM-JJ`.
     # Toute modification d'un seuil doit la **remonter** (la même date avec des
     # valeurs différentes reste détectée par l'empreinte, mais l'historique des

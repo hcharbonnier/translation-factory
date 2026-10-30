@@ -166,7 +166,7 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       `calibrate`, deux fichiers dev/test) — `tests/unit/test_annotation.py`
 - [x] `scripts/pilot_report.py` : bilan en lecture seule (coûts/jetons par run et rôle, statuts, provenance V-8a) — 27/10
 
-### J2 — Clôture du lot B *(ouvert le 29/10)*
+### J2 — Clôture du lot B *(terminé le 30/10)*
 
 - [x] **B-6 reste** — 29/10 : collecte exhaustive par contrôle (`segment_ids` complets,
       `details` bornés à 5 fragments + reliquat compté — `test_deterministic.py`) ; **re-juge
@@ -197,8 +197,25 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       re-dérivables gratis (clés `repair-eval-score` inchangées, servies depuis
       le cache) — `test_judge.py` (6 tests B-7), `test_judge_batching.py`
       (2 tests)
-- [ ] **B-8** calibration (dev/test, `ThresholdSet` daté estampillé sur `qa_results`, garde de
-      capacité du juge, précision de la confirmation H15)
+- [x] **B-8** calibration (dev/test, `ThresholdSet` daté estampillé sur `qa_results`, garde de
+      capacité du juge, précision de la confirmation H15) — **30/10** :
+      `calibration.sweep_thresholds` rejoue les **quatre décideurs** (poids MQM, seuil d'échec,
+      seuil de confiance, mode de confirmation reconstruit depuis les votes V-8a : `actuel` /
+      `plancher` / `majorité`) sur **dev** (2 205 candidats, grilles pré-enregistrées),
+      `replay_agreement` évalue sur **test** ; la décision de rejeu est une règle MQM
+      paramétrée (escalade `repair` = pénalité ≥ seuil d'échec), documentée contre la règle
+      opérationnelle `route` (κ de base 0,006 sur dev au seuil 0,6 — la confiance 0,6
+      opérationnelle n'est pas calibrée, A12). Résultat zh→fr : meilleur candidat
+      poids **25/5/1/0**, seuil d'échec **5**, confiance **0,75**, mode `actuel` —
+      κ dev **0,169** (exactitude 0,69), κ test **0,302** (exactitude 0,62) ;
+      `confirmation_precision` (H15) : mécanisme quasi inexercé (0 confirmé, 1 infirmé sur
+      100 segments — registre H15 ◐) ; `capacity_verdict` : **garde de capacité refuse le
+      rôle `judge` pour zh→fr** (κ 0,302 < `Settings.judge_kappa_min` 0,6 pré-enregistré)
+      — contrôle humain requis, le juge n'est pas éligible à porter le routage seul ;
+      `ThresholdSet` daté écrit (`ts-2026-10-30-…`, `threshold_set_from_values` =
+      même empreinte que le jeu courant) → `artifacts/annotations/zh-fr.thresholds.json` ;
+      application **manuelle** des valeurs (doctrine §2.1, règle opérationnelle inchangée) ;
+      `generic_*` hors balayage (figés par V-13) — `test_calibration.py`, `test_thresholds.py`
 - [x] **B-9 reste** — 30/10 : `check_ratio` par **famille de scripts** (`LanguageProfile.ratio_bounds`,
       pré-enregistrées 30/10, han (0.5, 6.0) / latin (0.4, 3.0)) + **borne robuste par médiane
       de fenêtre** (`RATIO_MEDIAN_FACTOR = 4`, paires non calibrées) + **plancher de longueur
@@ -237,8 +254,9 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       `qa/thresholds.py` (identifiant `ts-AAAA-MM-JJ-<empreinte>`, empreinte SHA-256 des valeurs),
       estampille posée sur **toutes** les écritures QA ; **date de fixation**
       `Settings.thresholds_fixed_at` (pré-enregistrée 27/10) ; chaque valeur lue à sa source
-      unique. **Reste** : constantes de routage (`routing.py`) → `Settings` et jeux datés écrits
-      par B-8 (calibration) — `test_thresholds.py`
+      unique. 30/10 : **jeux datés écrits par B-8** — `threshold_set_from_values` (même
+      empreinte que le jeu courant) + artefact `zh-fr.thresholds.json` portant le jeu candidat.
+      **Reste** : constantes de routage (`routing.py`) → `Settings` — `test_thresholds.py`
 
 ### J3 — Robustesse source et sortie *(promus)*
 

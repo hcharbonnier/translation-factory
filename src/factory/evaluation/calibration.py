@@ -20,6 +20,19 @@ Protocole (critère : accord mesuré et documenté) :
    fiabilité) ; `compare_discriminants` confronte le désaccord inter-passes à
    la confiance pour prédire ce que l'humain n'accepte pas — matière : les
    votes par passe (`issue_keys`, V-8a), périmètre segment (B-3).
+5. **B-8** : `sweep_thresholds` rejoue les quatre décideurs — poids MQM,
+   `MQM_FAIL_THRESHOLD`, seuil de confiance, **mode de confirmation** — sur
+   **dev** et `replay_agreement` évalue le jeu retenu sur **test** ; le
+   résultat devient un `ThresholdSet` daté (`qa/thresholds.threshold_set_from_values`)
+   que l'opérateur applique (recalibrage **manuel** : report dans `Settings`,
+   jamais de mutation automatique). La décision de rejeu (`_replay_machine`)
+   est une règle MQM **paramétrée** — l'escalade `repair` est une pénalité
+   `poids ≥ seuil d'échec` — documentée contre la règle opérationnelle
+   (`routing.route` : coupes de sévérité), dont la règle de base reste
+   reproduite par `agreement` (les κ historiques ne bougent pas).
+   `confirmation_precision` mesure la précision de la confirmation (H15) ;
+   `capacity_verdict` applique la **garde de capacité** (kappa minimal par
+   paire : en dessous, le rôle `judge` n'est pas éligible à porter le routage).
 
 Schéma JSONL (`load_annotations`) — une ligne par segment :
 
@@ -52,13 +65,17 @@ l'accord mesuré n'a aucune valeur statistique.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from factory.models.qa import (
+    CheckSeverity,
     DeterministicCheck,
     JudgeResult,
+    QaCategory,
     QaIssue,
+    QaSeverity,
     RoutingDecision,
 )
 from factory.qa import judge as judge_mod
@@ -207,21 +224,18 @@ def _machine(item: AnnotatedSegment, threshold: float) -> RoutingDecision:
     )
 
 
-def agreement(
-    annotations: list[AnnotatedSegment], threshold: float = routing.CONFIDENCE_THRESHOLD
+def _agreement_over(
+    annotations: list[AnnotatedSegment],
+    decide: Callable[[AnnotatedSegment], RoutingDecision],
 ) -> AgreementReport:
-    """Exactitude + kappa de Cohen du juge vs humain à un seuil donné.
-
-    Kappa `None` si indéfini (`pe == 1` : une seule classe des deux côtés).
-    """
-    _check_size(annotations)
+    """Exactitude + kappa de Cohen d'une règle de décision vs humain."""
     n = len(annotations)
     confusion: dict[str, dict[str, int]] = {c.value: {d.value: 0 for d in CLASSES} for c in CLASSES}
     hits = 0
     human_counts = {c: 0 for c in CLASSES}
     machine_counts = {c: 0 for c in CLASSES}
     for item in annotations:
-        machine = _machine(item, threshold)
+        machine = decide(item)
         confusion[item.human.value][machine.value] += 1
         human_counts[item.human] += 1
         machine_counts[machine] += 1
@@ -231,6 +245,19 @@ def agreement(
     pe = sum((human_counts[c] / n) * (machine_counts[c] / n) for c in CLASSES)
     kappa = (po - pe) / (1 - pe) if pe < 1 else None
     return AgreementReport(n=n, accuracy=po, kappa=kappa, confusion=confusion)
+
+
+def agreement(
+    annotations: list[AnnotatedSegment], threshold: float = routing.CONFIDENCE_THRESHOLD
+) -> AgreementReport:
+    """Exactitude + kappa de Cohen du juge vs humain à un seuil donné.
+
+    Règle opérationnelle (`qa/routing.route`) — les κ historiques (J1) se
+    reproduisent exactement par cette fonction. Kappa `None` si indéfini
+    (`pe == 1` : une seule classe des deux côtés).
+    """
+    _check_size(annotations)
+    return _agreement_over(annotations, lambda item: _machine(item, threshold))
 
 
 def suggest_confidence_threshold(
@@ -526,6 +553,450 @@ def format_discriminants(comparison: DiscriminantComparison) -> str:
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------------------
+# B-8 : balayage des quatre décideurs sur dev → évaluation sur test, H15,
+# garde de capacité du juge, ThresholdSet daté.
+# ---------------------------------------------------------------------------
+
+#: Modes de repli des issues pour le balayage (B-8) — reconstruits depuis les
+#: votes par passe (V-8a, périmètre segment) :
+#: - `actuel` : issues enregistrées (agrégation B-4 + confirmation repliée) ;
+#: - `plancher` : agrégation **sans** arbitrage de confirmation — les défauts
+#:   conservés hors majorité (plancher `critical`/escalade à minorité,
+#:   `needs_confirmation`) restent en l'état ;
+#: - `majorité` : majorité stricte sans plancher — sévérité = niveau soutenu
+#:   par la majorité (« agrégation sans perte »), les escalades à minorité
+#:   retombent.
+CONFIRM_MODES: tuple[str, ...] = ("actuel", "plancher", "majorité")
+
+#: Grilles de balayage (pré-enregistrées 30/10, plan §2.1 : valeurs décidées
+#: **avant** mesure, tout candidat hors grille n'existe pas).
+SWEEP_WEIGHTS: tuple[tuple[float, float, float, float], ...] = (
+    (25.0, 5.0, 1.0, 0.0),  # poids MQM opérationnels (B-2)
+    (25.0, 10.0, 1.0, 0.0),
+    (10.0, 3.0, 1.0, 0.0),
+    (25.0, 5.0, 2.0, 0.0),
+    (50.0, 10.0, 1.0, 0.0),
+)
+SWEEP_FAIL_THRESHOLDS: tuple[float, ...] = (2.5, 5.0, 7.5, 10.0, 15.0, 20.0, 25.0)
+SWEEP_CONFIDENCE: tuple[float, ...] = tuple(round(i * 0.05, 2) for i in range(21))
+
+
+@dataclass(frozen=True)
+class ThresholdParams:
+    """Paramètres candidats du balayage B-8 (règle de rejeu MQM)."""
+
+    weight_critical: float = 25.0
+    weight_major: float = 5.0
+    weight_minor: float = 1.0
+    weight_cosmetic: float = 0.0
+    fail_threshold: float = 10.0
+    confidence_threshold: float = routing.CONFIDENCE_THRESHOLD
+    confirm_mode: str = "actuel"
+
+    def weights(self) -> dict[QaSeverity, float]:
+        return {
+            QaSeverity.CRITICAL: self.weight_critical,
+            QaSeverity.MAJOR: self.weight_major,
+            QaSeverity.MINOR: self.weight_minor,
+            QaSeverity.COSMETIC: self.weight_cosmetic,
+        }
+
+    def penalty(self, issues: Sequence[QaIssue]) -> float:
+        weights = self.weights()
+        return sum(weights[i.severity] for i in issues)
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "weight_critical": self.weight_critical,
+            "weight_major": self.weight_major,
+            "weight_minor": self.weight_minor,
+            "weight_cosmetic": self.weight_cosmetic,
+            "fail_threshold": self.fail_threshold,
+            "confidence_threshold": self.confidence_threshold,
+            "confirm_mode": self.confirm_mode,
+        }
+
+    def threshold_values(self) -> dict[str, object]:
+        """Clés `qa/thresholds.threshold_values` portées par ce candidat."""
+        return {
+            "mqm_weight_critical": self.weight_critical,
+            "mqm_weight_major": self.weight_major,
+            "mqm_weight_minor": self.weight_minor,
+            "mqm_weight_cosmetic": self.weight_cosmetic,
+            "mqm_fail_threshold": self.fail_threshold,
+            "confidence_threshold": self.confidence_threshold,
+        }
+
+
+def _passes_judgments(item: AnnotatedSegment) -> list[JudgeResult] | None:
+    """Jugements par passe reconstruits depuis les votes V-8a ; `None` = pas de votes.
+
+    Les `issue_keys` n'ont pas de description (volume borné) — suffisant pour
+    l'agrégation et le routage, qui ne lisent ni description ni citation.
+    """
+    if not item.passes or all(p.issue_keys is None for p in item.passes):
+        return None
+    out: list[JudgeResult] = []
+    for p in item.passes:
+        issues = [
+            QaIssue(
+                segment_id=seg,
+                category=QaCategory(cat),
+                severity=QaSeverity(sev),
+                description="",
+            )
+            for seg, cat, sev in (p.issue_keys or ())
+        ]
+        out.append(JudgeResult(issues=issues, confidence=item.judge.confidence))
+    return out
+
+
+def _mode_issues(item: AnnotatedSegment, mode: str) -> list[QaIssue]:
+    """Issues du segment sous un mode de confirmation (reconstruction V-8a).
+
+    Sans votes (`_passes_judgments` `None`), la reconstruction est impossible :
+    le mode retombe sur les issues enregistrées (jamais supposées), et la ligne
+    reste comptée par le balayage comme non différenciable.
+    """
+    if mode == "actuel":
+        return list(item.judge.issues)
+    passes = _passes_judgments(item)
+    if passes is None:
+        return list(item.judge.issues)
+    if mode == "plancher":
+        return list(judge_mod.aggregate_judge_results(passes).issues)
+    # « majorité » : majorité stricte, sévérité = niveau majoritaire cumulé.
+    majority = len(passes) / 2
+    rank = judge_mod._SEVERITY_RANK
+    votes: dict[tuple[str, QaCategory], int] = {}
+    severity_votes: dict[tuple[str, QaCategory], dict[QaSeverity, int]] = {}
+    for res in passes:
+        rating: dict[tuple[str, QaCategory], QaSeverity] = {}
+        for issue in res.issues:
+            key = (issue.segment_id, issue.category)
+            if key not in rating or rank[issue.severity] > rank[rating[key]]:
+                rating[key] = issue.severity
+        for key, sev in rating.items():
+            votes[key] = votes.get(key, 0) + 1
+            severity_votes.setdefault(key, {})
+            severity_votes[key][sev] = severity_votes[key].get(sev, 0) + 1
+    out: list[QaIssue] = []
+    for (seg, cat), count in votes.items():
+        if count <= majority:
+            continue
+        level = judge_mod._majority_severity(severity_votes[(seg, cat)], majority)
+        if level is None:
+            continue
+        out.append(QaIssue(segment_id=seg, category=cat, severity=level, description=""))
+    return out
+
+
+def _replay_machine(item: AnnotatedSegment, params: ThresholdParams) -> RoutingDecision:
+    """Décision machine de rejeu (B-8) : règle MQM **paramétrée**.
+
+    Documentée contre la règle opérationnelle (`routing.route` : coupes de
+    sévérité « tout `critical`/`major` → repair ») : pour que le balayage
+    « poids MQM → seuil d'échec » ait un sens, la décision de rejeu doit les
+    consommer — l'escalade `repair` est ici une **pénalité**
+    (`Σ poids ≥ seuil d'échec`). Le rejeu ne change pas la règle
+    opérationnelle : il produit le jeu daté que l'opérateur applique
+    (recalibrage manuel). Les autres branches reproduisent `route` (bloquant →
+    repair, warning → flagged, confiance, décompte `minor`).
+    """
+    if any(
+        not c.passed and c.severity == CheckSeverity.BLOCKING for c in item.deterministic
+    ):
+        return RoutingDecision.REPAIR
+    issues = _mode_issues(item, params.confirm_mode)
+    if params.penalty(issues) >= params.fail_threshold:
+        return RoutingDecision.REPAIR
+    if item.judge.confidence < params.confidence_threshold:
+        return RoutingDecision.FLAGGED
+    if sum(1 for i in issues if i.severity == QaSeverity.MINOR) > routing.MINOR_ISSUE_THRESHOLD:
+        return RoutingDecision.FLAGGED
+    if any(not c.passed for c in item.deterministic):
+        return RoutingDecision.FLAGGED
+    return RoutingDecision.ACCEPTED
+
+
+def replay_agreement(
+    annotations: list[AnnotatedSegment], params: ThresholdParams
+) -> AgreementReport:
+    """Accord vs humain sous la règle de rejeu paramétrée (B-8)."""
+    _check_size(annotations)
+    return _agreement_over(annotations, lambda item: _replay_machine(item, params))
+
+
+@dataclass(frozen=True)
+class SweepCandidate:
+    """Un candidat du balayage : paramètres + accord sur dev."""
+
+    params: ThresholdParams
+    dev: AgreementReport
+
+    def to_dict(self) -> dict[str, object]:
+        return {"params": self.params.to_dict(), "dev": self.dev.to_dict()}
+
+
+@dataclass(frozen=True)
+class SweepReport:
+    """Balayage B-8 terminé : meilleur candidat, règle de base, volumes."""
+
+    n_dev: int
+    tested: int
+    best: SweepCandidate
+    #: Règle opérationnelle (`route`) sur le même dev — comparaison honnête.
+    baseline_dev: AgreementReport
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "n_dev": self.n_dev,
+            "tested": self.tested,
+            "best": self.best.to_dict(),
+            "baseline_dev": self.baseline_dev.to_dict(),
+        }
+
+
+def _sweep_key(report: AgreementReport, params: ThresholdParams) -> tuple[float, ...]:
+    """Ordre de tri déterministe : κ → exactitude → proximité du jeu opérationnel
+    (§2.1 : à égalité, le moins d'écart aux valeurs courantes — déviation totale
+    des quatre décideurs, puis le mode `actuel` l'emporte)."""
+    return (
+        report.kappa if report.kappa is not None else 0.0,
+        report.accuracy,
+        -abs(params.confidence_threshold - routing.CONFIDENCE_THRESHOLD),
+        -(
+            abs(params.weight_critical - 25.0)
+            + abs(params.weight_major - 5.0)
+            + abs(params.weight_minor - 1.0)
+            + abs(params.fail_threshold - 10.0)
+        ),
+        float(params.confirm_mode == "actuel"),
+    )
+
+
+def sweep_thresholds(annotations: list[AnnotatedSegment]) -> SweepReport:
+    """Balayage B-8 **sur dev** (§2.1) : poids MQM → seuil d'échec → seuil de
+    confiance → mode de confirmation.
+
+    Objectif : κ du rejeu vs humain. Le jeu retenu devient un `ThresholdSet`
+    daté (application **manuelle** par l'opérateur, jamais de mutation du code
+    opérationnel). Grilles pré-enregistrées (`SWEEP_*`) — le balayage est
+    exhaustif et déterministe.
+    """
+    _check_size(annotations)
+    baseline = _agreement_over(
+        annotations, lambda item: _machine(item, routing.CONFIDENCE_THRESHOLD)
+    )
+    best: SweepCandidate | None = None
+    tested = 0
+    for w_critical, w_major, w_minor, w_cosmetic in SWEEP_WEIGHTS:
+        for fail in SWEEP_FAIL_THRESHOLDS:
+            for conf in SWEEP_CONFIDENCE:
+                for mode in CONFIRM_MODES:
+                    params = ThresholdParams(
+                        w_critical, w_major, w_minor, w_cosmetic, fail, conf, mode
+                    )
+                    report = replay_agreement(annotations, params)
+                    tested += 1
+                    if best is None or _sweep_key(report, params) > _sweep_key(
+                        best.dev, best.params
+                    ):
+                        best = SweepCandidate(params, report)
+    assert best is not None  # grilles non vides
+    return SweepReport(
+        n_dev=len(annotations), tested=tested, best=best, baseline_dev=baseline
+    )
+
+
+@dataclass(frozen=True)
+class ConfirmationReport:
+    """H15 : précision de la passe de confirmation (confirmés vs jugement humain).
+
+    Mesure **au segment** (les étiquettes du jeu sont par segment) : les
+    défauts arbitrés sont ceux marqués `needs_confirmation` par l'agrégation
+    (plancher `critical`, escalade à minorité). Un défaut **confirmé** est
+    retrouvé enregistré au même niveau ; un défaut **infirmé** a disparu ou a
+    été dégradé à son `fallback_severity`. `confirmed_alignment` = part des
+    segments à ≥1 défaut confirmé que l'humain n'a **pas** acceptés ;
+    `infirmed_alignment` = part des segments à ≥1 défaut infirmé que l'humain
+    a acceptés (l'infirmation avait raison). `None` = dénominateur nul.
+    """
+
+    n_with_votes: int
+    confirmed_defects: int
+    confirmed_segments: int
+    confirmed_alignment: float | None
+    infirmed_defects: int
+    infirmed_segments: int
+    infirmed_alignment: float | None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "n_with_votes": self.n_with_votes,
+            "confirmed_defects": self.confirmed_defects,
+            "confirmed_segments": self.confirmed_segments,
+            "confirmed_alignment": (
+                None if self.confirmed_alignment is None else round(self.confirmed_alignment, 4)
+            ),
+            "infirmed_defects": self.infirmed_defects,
+            "infirmed_segments": self.infirmed_segments,
+            "infirmed_alignment": (
+                None if self.infirmed_alignment is None else round(self.infirmed_alignment, 4)
+            ),
+        }
+
+
+def confirmation_precision(annotations: list[AnnotatedSegment]) -> ConfirmationReport:
+    """H15 : mesure la précision de l'arbitrage de confirmation (docstring ci-dessus)."""
+    _check_size(annotations)
+    with_votes = 0
+    confirmed_defects = confirmed_segments = confirmed_aligned = 0
+    infirmed_defects = infirmed_segments = infirmed_aligned = 0
+    for item in annotations:
+        passes = _passes_judgments(item)
+        if passes is None:
+            continue
+        with_votes += 1
+        plancher = judge_mod.aggregate_judge_results(passes).issues
+        recorded = {(i.segment_id, i.category): i for i in item.judge.issues}
+        item_confirmed = 0
+        item_infirmed = 0
+        for issue in plancher:
+            if not issue.needs_confirmation:
+                continue
+            kept = recorded.get((issue.segment_id, issue.category))
+            if kept is not None and kept.severity == issue.severity:
+                item_confirmed += 1
+            else:
+                item_infirmed += 1
+        if item_confirmed:
+            confirmed_defects += item_confirmed
+            confirmed_segments += 1
+            if item.human != RoutingDecision.ACCEPTED:
+                confirmed_aligned += 1
+        if item_infirmed:
+            infirmed_defects += item_infirmed
+            infirmed_segments += 1
+            if item.human == RoutingDecision.ACCEPTED:
+                infirmed_aligned += 1
+    return ConfirmationReport(
+        n_with_votes=with_votes,
+        confirmed_defects=confirmed_defects,
+        confirmed_segments=confirmed_segments,
+        confirmed_alignment=(
+            confirmed_aligned / confirmed_segments if confirmed_segments else None
+        ),
+        infirmed_defects=infirmed_defects,
+        infirmed_segments=infirmed_segments,
+        infirmed_alignment=(
+            infirmed_aligned / infirmed_segments if infirmed_segments else None
+        ),
+    )
+
+
+@dataclass(frozen=True)
+class CapacityReport:
+    """Garde de capacité du juge (B-8) : kappa minimal **par paire**.
+
+    En dessous du seuil (`Settings.judge_kappa_min`, pré-enregistré 30/10),
+    le rôle `judge` **n'est pas éligible à porter le routage seul** : ses
+    verdicts restent sous contrôle humain (§5 B-8). La mesure est toujours
+    celle du jeu annoté — jamais réputée.
+    """
+
+    pair: str
+    kappa: float | None
+    minimum: float
+    n: int
+    eligible: bool
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "pair": self.pair,
+            "kappa": None if self.kappa is None else round(self.kappa, 4),
+            "minimum": self.minimum,
+            "n": self.n,
+            "eligible": self.eligible,
+        }
+
+
+def capacity_verdict(
+    report: AgreementReport, *, pair: str, minimum: float
+) -> CapacityReport:
+    """Éligibilité du rôle `judge` pour la paire : κ mesuré vs κ minimal."""
+    kappa = report.kappa
+    return CapacityReport(
+        pair=pair,
+        kappa=kappa,
+        minimum=minimum,
+        n=report.n,
+        eligible=kappa is not None and kappa >= minimum,
+    )
+
+
+def format_sweep(sweep: SweepReport, test_report: AgreementReport) -> str:
+    """Rend le balayage documentable (B-8)."""
+    best = sweep.best
+    kappa_text = (
+        f"{best.dev.kappa:.3f}" if best.dev.kappa is not None else "indéfini"
+    )
+    test_kappa = (
+        f"{test_report.kappa:.3f}" if test_report.kappa is not None else "indéfini"
+    )
+    base_kappa = (
+        f"{sweep.baseline_dev.kappa:.3f}"
+        if sweep.baseline_dev.kappa is not None
+        else "indéfini"
+    )
+    params = best.params
+    return "\n".join(
+        [
+            f"segments dev : {sweep.n_dev} (candidats testés : {sweep.tested})",
+            f"meilleur candidat : poids MQM {params.weight_critical:g}/{params.weight_major:g}"
+            f"/{params.weight_minor:g}/{params.weight_cosmetic:g}, "
+            f"seuil d'échec {params.fail_threshold:g}, confiance {params.confidence_threshold:.2f}, "
+            f"mode « {params.confirm_mode} »",
+            f"κ dev : {kappa_text} (exactitude {best.dev.accuracy:.3f})",
+            f"κ test : {test_kappa} (exactitude {test_report.accuracy:.3f})",
+            f"règle opérationnelle (route) sur dev : κ {base_kappa}",
+        ]
+    )
+
+
+def format_confirmation(report: ConfirmationReport) -> str:
+    """Rend la précision de la confirmation documentable (H15)."""
+
+    def num(value: float | None) -> str:
+        return "indéfini" if value is None else f"{value:.3f}"
+
+    return "\n".join(
+        [
+            f"segments avec votes V-8a : {report.n_with_votes}",
+            f"confirmés : {report.confirmed_defects} défaut(s) sur "
+            f"{report.confirmed_segments} segment(s) — alignement humain "
+            f"(humain ≠ accepted) : {num(report.confirmed_alignment)}",
+            f"infirmés : {report.infirmed_defects} défaut(s) sur "
+            f"{report.infirmed_segments} segment(s) — alignement humain "
+            f"(humain = accepted) : {num(report.infirmed_alignment)}",
+        ]
+    )
+
+
+def format_capacity(report: CapacityReport) -> str:
+    """Rend la garde de capacité documentable (B-8)."""
+    kappa_text = "indéfini" if report.kappa is None else f"{report.kappa:.3f}"
+    verdict = "éligible à porter le routage" if report.eligible else "PAS éligible (contrôle humain requis)"
+    return "\n".join(
+        [
+            f"paire : {report.pair} (n = {report.n})",
+            f"kappa mesuré : {kappa_text} (minimum : {report.minimum:.2f})",
+            f"garde de capacité : {verdict}",
+        ]
+    )
+
+
 def format_report(report: AgreementReport, threshold: float) -> str:
     """Rend l'accord documentable (critère C2.1 : mesuré et documenté)."""
     kappa_text = (
@@ -547,8 +1018,11 @@ def format_report(report: AgreementReport, threshold: float) -> str:
 __all__ = [
     "AgreementReport",
     "AnnotatedSegment",
-    "CalibrationError",
     "CONFIDENCE_BINS",
+    "CONFIRM_MODES",
+    "CalibrationError",
+    "CapacityReport",
+    "ConfirmationReport",
     "DiscriminantComparison",
     "DiscriminantReport",
     "ECE_MAX",
@@ -556,13 +1030,26 @@ __all__ = [
     "PassVotes",
     "ReliabilityBin",
     "ReliabilityTable",
+    "SWEEP_CONFIDENCE",
+    "SWEEP_FAIL_THRESHOLDS",
+    "SWEEP_WEIGHTS",
+    "SweepCandidate",
+    "SweepReport",
+    "ThresholdParams",
     "agreement",
+    "capacity_verdict",
     "compare_discriminants",
+    "confirmation_precision",
+    "format_capacity",
+    "format_confirmation",
     "format_discriminants",
     "format_reliability",
     "format_report",
+    "format_sweep",
     "load_annotations",
     "loads_annotations",
+    "replay_agreement",
     "reliability_table",
     "suggest_confidence_threshold",
+    "sweep_thresholds",
 ]

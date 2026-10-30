@@ -81,7 +81,20 @@ def threshold_values(settings: Settings) -> dict[str, object]:
         "judge_passes": settings.judge_passes,
         "judge_passes_reinforced": settings.judge_passes_reinforced,
         "judge_disagreement_rejudge": settings.judge_disagreement_rejudge,
+        "judge_kappa_min": settings.judge_kappa_min,
     }
+
+
+def _finish(values: dict[str, object], fixed: date) -> ThresholdSet:
+    payload = json.dumps(values, sort_keys=True, ensure_ascii=False)
+    fingerprint = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    fixed_at = fixed.isoformat()
+    return ThresholdSet(
+        id=f"ts-{fixed_at}-{fingerprint[:12]}",
+        fixed_at=fixed_at,
+        fingerprint=fingerprint,
+        values=values,
+    )
 
 
 def build_threshold_set(settings: Settings) -> ThresholdSet:
@@ -97,13 +110,19 @@ def build_threshold_set(settings: Settings) -> ThresholdSet:
         raise ValueError(
             f"thresholds_fixed_at : date ISO attendue (reçu {settings.thresholds_fixed_at!r})"
         ) from None
-    values = threshold_values(settings)
-    payload = json.dumps(values, sort_keys=True, ensure_ascii=False)
-    fingerprint = hashlib.sha256(payload.encode("utf-8")).hexdigest()
-    fixed_at = fixed.isoformat()
-    return ThresholdSet(
-        id=f"ts-{fixed_at}-{fingerprint[:12]}",
-        fixed_at=fixed_at,
-        fingerprint=fingerprint,
-        values=values,
-    )
+    return _finish(threshold_values(settings), fixed)
+
+
+def threshold_set_from_values(values: dict[str, object], *, fixed_at: str) -> ThresholdSet:
+    """Jeu daté à partir de valeurs déjà agrégées (B-8 : candidat de balayage).
+
+    Même empreinte et même identifiant que `build_threshold_set` : un jeu
+    balayé puis retenu **devient** le jeu qui estampille `qa_results` quand
+    l'opérateur reporte ses valeurs (recalibrage manuel, §2.1) — jamais deux
+    encodages d'un même jeu.
+    """
+    try:
+        fixed = date.fromisoformat(fixed_at)
+    except ValueError:
+        raise ValueError(f"fixed_at : date ISO attendue (reçu {fixed_at!r})") from None
+    return _finish(dict(values), fixed)
