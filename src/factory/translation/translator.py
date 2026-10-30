@@ -52,24 +52,44 @@ class ValidatedTranslation:
     extra_ids: list[str]
 
 
+def normalize_segment_id(value: str) -> str:
+    """Normalise un ID reçu : tolérance d'alignement, jamais de contenu.
+
+    Un modèle qui renvoie les IDs **entre crochets** — la forme visuelle `[id]`
+    de la source, observée sur `gemini-3.1-pro` (30/10, banc A/B) — est
+    apparié après retrait des crochets. Les IDs restent des IDs : aucune
+    transformation de texte de traduction n'est permise ici.
+    """
+    seg_id = value.strip()
+    if seg_id.startswith("[") and seg_id.endswith("]"):
+        seg_id = seg_id[1:-1].strip()
+    return seg_id
+
+
 def validate_translation_output(
     expected_ids: list[str], output: TranslationOutput
 ) -> ValidatedTranslation:
-    """Filtre une sortie structurée sur les IDs de la fenêtre, sans texte comme clé."""
+    """Filtre une sortie structurée sur les IDs de la fenêtre, sans texte comme clé.
+
+    Les IDs reçus passent par `normalize_segment_id` (crochets tolérés) avant
+    appariement ; la première occurrence d'un ID valide est conservée, les
+    doublons et les IDs inventés restent visibles (`_log_alignment_anomalies`).
+    """
     expected = set(expected_ids)
     translations: dict[str, str] = {}
     duplicate_ids: list[str] = []
     extra_ids: list[str] = []
     for item in output.translations:
-        if item.id not in expected:
-            if item.id not in extra_ids:
-                extra_ids.append(item.id)
+        seg_id = normalize_segment_id(item.id)
+        if seg_id not in expected:
+            if seg_id not in extra_ids:
+                extra_ids.append(seg_id)
             continue
-        if item.id in translations:
-            if item.id not in duplicate_ids:
-                duplicate_ids.append(item.id)
+        if seg_id in translations:
+            if seg_id not in duplicate_ids:
+                duplicate_ids.append(seg_id)
             continue
-        translations[item.id] = item.target
+        translations[seg_id] = item.target
     missing_ids = [segment_id for segment_id in expected_ids if segment_id not in translations]
     return ValidatedTranslation(translations, missing_ids, duplicate_ids, extra_ids)
 

@@ -33,7 +33,7 @@ from factory.languages import get_profile
 from factory.llm.client import CallPlan, LlmGateway, idempotency_key, prompt_fingerprint, thinking_replay
 from factory.models.qa import DeterministicCheck, QaIssue
 from factory.models.translation import TranslationOutput
-from factory.translation.translator import expand_constraints
+from factory.translation.translator import expand_constraints, normalize_segment_id
 
 REPAIR_PROMPT_FILE = "repair.md"
 
@@ -345,4 +345,4 @@ async def repair_window(
         bible_version=bible_version,
         replays=[thinking_replay(plan)],
     )
-    return {item.id: item.target for item in output.translations}
+    return {normalize_segment_id(item.id): item.target for item in output.translations}

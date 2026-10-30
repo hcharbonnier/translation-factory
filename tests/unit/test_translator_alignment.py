@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock
 
 from factory.context.assembler import AssembledContext
 from factory.models.translation import SceneAnalysis, TranslationItem, TranslationOutput
+from factory.translation import repair as repair_mod
 from factory.translation import translator
 
 
@@ -56,6 +57,28 @@ def test_validate_output_keeps_window_order_for_missing_ids() -> None:
     )
 
     assert validated.missing_ids == ["s1", "s3"]
+
+
+def test_validate_output_accepts_bracketed_ids() -> None:
+    """Tolérance d'alignement (30/10, banc A/B) : `gemini-3.1-pro` renvoie les
+    IDs dans leur forme visuelle `[id]` — normalisés avant appariement, le
+    contenu des traductions n'est jamais touché."""
+    validated = translator.validate_translation_output(
+        ["wpilot.c0004.p00001", "wpilot.c0004.p00002"],
+        _output(
+            ("[wpilot.c0004.p00001]", "premier"),
+            ("[wpilot.c0004.p00002]", "second"),
+        ),
+    )
+
+    assert validated.translations == {
+        "wpilot.c0004.p00001": "premier",
+        "wpilot.c0004.p00002": "second",
+    }
+    assert validated.missing_ids == []
+    assert validated.extra_ids == []
+    assert translator.normalize_segment_id(" [s1] ") == "s1"
+    assert translator.normalize_segment_id("s1") == "s1"
 
 
 async def test_translate_window_retries_only_missing_segments() -> None:
@@ -122,3 +145,29 @@ async def test_translate_window_does_not_retry_a_complete_output() -> None:
 
     assert result == {"s1": "un"}
     assert complete.await_count == 1
+
+async def test_repair_window_accepts_bracketed_ids(monkeypatch: Any) -> None:
+    """Même tolérance d'alignement sur le chemin de réparation / seconde chance."""
+    monkeypatch.setattr(repair_mod, "build_repair_messages", lambda *a, **k: [])
+    monkeypatch.setattr(repair_mod, "attempt_key_for", lambda *a, **k: "key")
+    monkeypatch.setattr(repair_mod, "thinking_replay", lambda plan: None)
+    gateway = SimpleNamespace(
+        complete_resilient=AsyncMock(return_value=(_output(("[s1]", "corrigé")), SimpleNamespace()))
+    )
+
+    result = await repair_mod.repair_window(
+        cast(Any, gateway),
+        cast(Any, SimpleNamespace()),
+        cast(Any, SimpleNamespace()),
+        cast(Any, SimpleNamespace()),
+        ["s1"],
+        {"s1": "faux"},
+        [],
+        [],
+        repair_prompt="P",
+        prompt_version="v4",
+        translator_model="m",
+        attempt=1,
+    )
+
+    assert result == {"s1": "corrigé"}
