@@ -23,6 +23,7 @@ traduction, aucun signal machine (issues, confiance, contrôles).
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import replace
 from typing import Literal
 
@@ -108,6 +109,32 @@ def human_decision(
     return "accepted"
 
 
+def human_decision_major(
+    issues: list[ProxyIssue],
+) -> Literal["accepted", "repair"]:
+    """Décision mécanique de la **barre majeure** (D-J8, 30/10).
+
+    ≥ 1 défaut `critical`/`major` → `repair` ; sinon `accepted` — les mineurs
+    restent **informatifs** (notes), jamais décisifs. Motivée par le banc A/B
+    (30/10) : la règle E.6 (« tout minor → flagged ») sature à 90 %+ de refus
+    quel que soit le traducteur — elle mesure la densité de remarques, pas la
+    qualité. La barre majeure est celle qui rend κ mesurable et la garde de
+    capacité atteignable.
+    """
+    severities = {issue.severity for issue in issues}
+    if severities & {QaSeverity.CRITICAL, QaSeverity.MAJOR}:
+        return "repair"
+    return "accepted"
+
+
+#: Règles de décision mécanique du proxy, par nom (D-J8 : la barre est un choix,
+#: jamais un comportement caché).
+DECISION_RULES: dict[str, Callable[[list[ProxyIssue]], str]] = {
+    "e6": human_decision,
+    "major": human_decision_major,
+}
+
+
 def build_annotation_messages(
     source: str,
     target: str,
@@ -146,6 +173,7 @@ async def fill_sheet_proxy(
     target_language: str,
     model: str = DEFAULT_PROXY_MODEL,
     concurrency: int = 4,
+    rule: str = "e6",
 ) -> list[SheetRow]:
     """Remplit `human` (et `notes`) des lignes non annotées — idempotent.
 
@@ -156,7 +184,12 @@ async def fill_sheet_proxy(
     Chaque appel a sa session et est commité au fil de l'eau (comme les sondes
     de contamination) : les tentatives survivent à un échec en cours de route et
     le cache d'idempotence reprend les lignes déjà annotées.
+
+    `rule` (D-J8) : la règle de **décision mécanique** appliquée aux issues
+    (`e6` = grille complète, `major` = barre majeure) — elle n'entre pas dans
+    la clé : la même analyse d'issues sert les deux barres, sans nouvel appel.
     """
+    decision = DECISION_RULES[rule]
     todo = [row for row in rows if not row.human]
     filled: dict[str, SheetRow] = {}
     if todo:
@@ -213,7 +246,7 @@ async def fill_sheet_proxy(
                 await call_session.commit()
             return row.segment_id, replace(
                 row,
-                human=human_decision(result.issues),
+                human=decision(result.issues),
                 notes=_render_notes(result),
             )
 
@@ -245,6 +278,7 @@ async def fill_candidates_proxy(
     target_language: str,
     model: str = DEFAULT_PROXY_MODEL,
     concurrency: int = 4,
+    rule: str = "e6",
 ) -> list[SheetRow]:
     """Étiquette des **candidats** (banc A/B) — même grille que `fill_sheet_proxy`.
 
@@ -254,7 +288,9 @@ async def fill_candidates_proxy(
     candidat étiqueté deux fois garde son étiquette, deux candidats différents
     ne se la partagent jamais. Même modèle, même prompt, même décision E.6
     mécanique : la comparaison avec le jeu reste appariée et honnête.
+    `rule` (D-J8) : règle de décision mécanique (`e6`/`major`), hors clé.
     """
+    decision = DECISION_RULES[rule]
     todo = [row for row in rows if not row.human]
     filled: dict[str, SheetRow] = {}
     if todo:
@@ -285,7 +321,7 @@ async def fill_candidates_proxy(
                 await call_session.commit()
             return row.segment_id, replace(
                 row,
-                human=human_decision(result.issues),
+                human=decision(result.issues),
                 notes=_render_notes(result),
             )
 

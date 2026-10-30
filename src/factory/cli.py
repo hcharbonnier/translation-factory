@@ -717,6 +717,10 @@ def calibrate(
         str | None,
         typer.Option(help="Paire de langues pour la garde de capacité (défaut : nom du fichier)")
     ] = None,
+    bar: Annotated[
+        str,
+        typer.Option(help="Barre de décision : e6 (grille complète) ou major (D-J8, la mesure de capacité)"),
+    ] = "e6",
 ) -> None:
     """Calibration du juge (C2.1) : accord juge/humain + seuil de confiance suggéré.
 
@@ -735,7 +739,32 @@ def calibrate(
     from factory.evaluation import calibration
     from factory.qa import thresholds as thresholds_mod
 
+    if bar not in ("e6", "major"):
+        raise typer.BadParameter(f"barre inconnue : {bar!r}")
     data = calibration.load_annotations(annotations)
+    if bar == "major":
+        report = calibration.agreement(data, bar="major")
+        typer.echo("== barre majeure (D-J8) : « défaut majeur ? » ==")
+        typer.echo(calibration.format_report(report, 0.0))
+        settings = get_settings()
+        pair_name = pair or annotations.name.split(".")[0]
+        if test is not None:
+            test_data = calibration.load_annotations(test)
+            test_report = calibration.agreement(test_data, bar="major")
+            typer.echo("")
+            typer.echo("== barre majeure sur le pli test ==")
+            typer.echo(calibration.format_report(test_report, 0.0))
+            capacity = calibration.capacity_verdict(
+                test_report, pair=pair_name, minimum=settings.judge_kappa_min
+            )
+        else:
+            capacity = calibration.capacity_verdict(
+                report, pair=pair_name, minimum=settings.judge_kappa_min
+            )
+        typer.echo("")
+        typer.echo("== garde de capacité du juge (B-8) ==")
+        typer.echo(calibration.format_capacity(capacity))
+        return
     threshold, report = calibration.suggest_confidence_threshold(data)
     typer.echo(calibration.format_report(report, threshold))
     typer.echo("")
@@ -893,6 +922,10 @@ def annotate_fill(
         str, typer.Option(help="Modèle proxy annotateur (autre famille que le traducteur)")
     ] = proxy_annotation.DEFAULT_PROXY_MODEL,
     concurrency: Annotated[int, typer.Option(help="Appels proxy concurrents")] = 4,
+    rule: Annotated[
+        str,
+        typer.Option(help="Règle de décision mécanique : e6 (grille complète) ou major (barre majeure D-J8)"),
+    ] = "e6",
 ) -> None:
     """V-16 : remplit la colonne `human` par un modèle proxy (délégation opérateur).
 
@@ -906,6 +939,8 @@ def annotate_fill(
     """
     if not WORK_ID_PATTERN.match(work_id):
         raise typer.BadParameter("identifiant d'œuvre invalide (1–32 car. [A-Za-z0-9_-])")
+    if rule not in proxy_annotation.DECISION_RULES:
+        raise typer.BadParameter(f"règle de décision inconnue : {rule!r}")
     from factory.evaluation import annotation
     from factory.llm.roles import ModelsConfig, RoleConfig
 
@@ -947,6 +982,7 @@ def annotate_fill(
                     target_language=work.target_language,
                     model=model,
                     concurrency=concurrency,
+                    rule=rule,
                 )
             except proxy_annotation.ProxyAnnotationError as exc:
                 filled, failure = exc.partial, str(exc)

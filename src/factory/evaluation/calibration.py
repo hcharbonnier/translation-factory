@@ -224,6 +224,28 @@ def _machine(item: AnnotatedSegment, threshold: float) -> RoutingDecision:
     )
 
 
+def _machine_major(item: AnnotatedSegment) -> RoutingDecision:
+    """Décision machine de la **barre majeure** (D-J8, 30/10).
+
+    Uniquement l'axe majeur : échec déterministe **bloquant** ou défaut du juge
+    `critical`/`major` → `repair` ; sinon `accepted` — warnings, mineurs et
+    confiance relèvent de la barre E.6, pas de celle-ci. Même question que
+    `human_decision_major` du proxy : κ mesure « ce segment porte-t-il un
+    défaut majeur ? », la seule question que deux étiqueteurs peuvent partager
+    sans saturation (banc A/B : la règle E.6 refuse 90 %+ de tout).
+    """
+    if any(
+        not c.passed and c.severity == CheckSeverity.BLOCKING for c in item.deterministic
+    ):
+        return RoutingDecision.REPAIR
+    if any(
+        issue.severity in (QaSeverity.CRITICAL, QaSeverity.MAJOR)
+        for issue in item.judge.issues
+    ):
+        return RoutingDecision.REPAIR
+    return RoutingDecision.ACCEPTED
+
+
 def _agreement_over(
     annotations: list[AnnotatedSegment],
     decide: Callable[[AnnotatedSegment], RoutingDecision],
@@ -248,15 +270,23 @@ def _agreement_over(
 
 
 def agreement(
-    annotations: list[AnnotatedSegment], threshold: float = routing.CONFIDENCE_THRESHOLD
+    annotations: list[AnnotatedSegment],
+    threshold: float = routing.CONFIDENCE_THRESHOLD,
+    *,
+    bar: str = "e6",
 ) -> AgreementReport:
     """Exactitude + kappa de Cohen du juge vs humain à un seuil donné.
 
     Règle opérationnelle (`qa/routing.route`) — les κ historiques (J1) se
-    reproduisent exactement par cette fonction. Kappa `None` si indéfini
+    reproduisent exactement par cette fonction. `bar="major"` (D-J8) mesure
+    sur la barre majeure : décision machine `_machine_major` (seuil non
+    consommé), face à des étiquettes `human_decision_major` — la question
+    unique « défaut majeur ? » qui ne sature pas. Kappa `None` si indéfini
     (`pe == 1` : une seule classe des deux côtés).
     """
     _check_size(annotations)
+    if bar == "major":
+        return _agreement_over(annotations, _machine_major)
     return _agreement_over(annotations, lambda item: _machine(item, threshold))
 
 

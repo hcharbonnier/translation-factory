@@ -505,6 +505,34 @@ def test_confirmation_precision_alignment() -> None:
     assert report.infirmed_alignment == pytest.approx(1.0)
 
 
+def test_agreement_major_bar_ignores_minors() -> None:
+    """Barre majeure (D-J8) : la question est « défaut majeur ? » — mineurs,
+    warnings et confiance sont hors décision ; κ mesuré sur cette question."""
+    major = _issue(0, QaSeverity.MAJOR)
+    minor = _issue(1, QaSeverity.MINOR)
+    data = [
+        _annot(0, RoutingDecision.REPAIR, 0.9, issues=[major]),
+        _annot(1, RoutingDecision.ACCEPTED, 0.9, issues=[minor]),
+        _annot(2, RoutingDecision.ACCEPTED, 0.9),
+        _annot(
+            3,
+            RoutingDecision.REPAIR,
+            0.9,
+            checks=(DeterministicCheck(name="alignment", passed=False),),
+        ),
+    ] + [
+        _annot(i, RoutingDecision.ACCEPTED, 0.9) for i in range(4, 30)
+    ]
+    report = calibration.agreement(data, bar="major")
+    assert report.accuracy == pytest.approx(1.0), (
+        "mineur → accepté, major/bloquant → repair : les deux côtés disent la même chose"
+    )
+    assert report.kappa == pytest.approx(1.0)
+    flagged = data[0]
+    assert calibration._machine_major(flagged) == RoutingDecision.REPAIR
+    assert calibration._machine_major(data[1]) == RoutingDecision.ACCEPTED
+
+
 def test_capacity_verdict_gate() -> None:
     """Garde de capacité (B-8) : κ minimal par paire — en dessous, pas
     d'éligibilité à porter le routage ; jamais « éligible » sans κ."""

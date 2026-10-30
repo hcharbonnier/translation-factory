@@ -431,6 +431,18 @@ chapitre/œuvre jamais traduits (E-4 ○).
   `repair` (critères H1-H4 du Stage 1), pas au refus E.6. Suite : banc wpilot
   (+60 paires) pour la puissance, puis arbitrage opérateur sur la barre du jeu
   (recaler l'étiquetage au niveau majeur ?) et la bascule du pivot.
+- **D-J8 (barre majeure du jeu annoté, 30/10 soir)** : opérateur — « recaler au
+  niveau majeur ». La règle `human_decision_major` (≥ 1 `critical`/`major` →
+  `repair`, mineurs informatifs) remplace E.6 pour la mesure de capacité ; les
+  mêmes issues proxy servent les deux barres (règle hors clé : re-derivation
+  **gratuite**, appels rejoués du cache). Jeu majeur :
+  `artifacts/annotations/major/` (82 acceptés / 18 repair — 18 % de majeurs,
+  plus de saturation). Machine barre majeure = `_machine_major` (bloquant ou
+  défaut `major+` → `repair`). **Mesure (`gpt-6.1-sol`)** : κ dev 0,049 /
+  **κ test 0,323** (exactitude 0,82) — la garde 0,35 est frôlée à 0,03 ; rappel
+  majeur du juge 4/12 (précision 0,57). Deux leviers : durcir la barre
+  `judge.md` sur les majeurs (E.17.4 ter) ou ajuster la garde (0,30
+  qualifierait) — arbitrage opérateur.
 - **D-J2 (application du jeu B-8)** : l'application manuelle des valeurs calibrées
   (`ts-2026-10-30`) est **reportée** jusqu'au verdict de capacité de D-J1 (la
   calibration a été mesurée avec l'ancien juge).

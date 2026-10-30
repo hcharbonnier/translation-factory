@@ -203,6 +203,30 @@ async def test_fill_refuses_republished_text_and_keeps_partial_rows(
     assert info.value.partial[1] == stale
 
 
+@pytest.mark.parametrize(
+    ("severities", "expected"),
+    [
+        ([], "accepted"),
+        (["cosmetic"], "accepted"),
+        (["minor", "minor"], "accepted"),
+        (["major"], "repair"),
+        (["minor", "major"], "repair"),
+        (["critical"], "repair"),
+    ],
+)
+def test_human_decision_major_bar_is_mechanical(
+    severities: list[str], expected: str
+) -> None:
+    """Barre majeure (D-J8) : les mineurs sont informatifs, jamais décisifs."""
+    issues = [
+        proxy.ProxyIssue(category="accuracy", severity=s, description="x")
+        for s in severities
+    ]
+    assert proxy.human_decision_major(issues) == expected
+    assert proxy.DECISION_RULES["major"] is proxy.human_decision_major
+    assert proxy.DECISION_RULES["e6"] is proxy.human_decision
+
+
 async def test_fill_candidates_proxy_needs_no_published_row_and_keys_by_text(
     session: AsyncSession,
     session_factory: async_sessionmaker[AsyncSession],

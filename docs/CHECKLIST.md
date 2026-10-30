@@ -304,9 +304,18 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       tout traducteur confondu) ; **sur l'axe majeur gemini est meilleur** :
       `repair` 8/40 → 5/40 (−37 %, 6 réparations évitées). Le plafond de κ est
       le **seuil d'étiquetage**, pas le juge ni le traducteur. Complément wpilot
-      (+60 paires) en attente (fenêtres ~50 segments : sortie gemini tronquée,
+      (+60 paires) en attente       (fenêtres ~50 segments : sortie gemini tronquée,
       rejeu idempotent — `--chapters` pour cibler les denses 2/3/5/10/12).
       `test_proxy_annotation.py` (variante candidate), `test_llm_client.py`.
+- [x] **D-J8 barre majeure du jeu (30/10 soir)** : `human_decision_major`
+      (≥ 1 major → `repair`, mineurs informatifs) + `_machine_major` +
+      `annotate-fill --rule major` + `calibrate --bar major` — re-derivation
+      **gratuite** (issues proxy au cache, règle hors clé) ; jeu majeur
+      `artifacts/annotations/major/` (82 acceptés / 18 repair, plus de
+      saturation) ; κ `gpt-6.1-sol` dev 0,049 / **test 0,323** (garde 0,35
+      frôlée à 0,03 ; rappel majeur 4/12, précision 0,57). Arbitrage ouvert :
+      durcir `judge.md` (majeurs) ou garde à 0,30 — `test_proxy_annotation.py`,
+      `test_calibration.py`
 - [x] **Diagnostic J2-bis (30/10, « Diagnostiquer juge + contrôles »)** :
       `probes.propose_ratio_bounds` (nouvelle sonde) — bornes zh→fr re-calibrées
       (55,4 % de FP sur 1133 traductions publiées → 0,7 % ; dialogue (0.9, 6.2),
