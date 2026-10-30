@@ -315,7 +315,10 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       saturation) ; κ `gpt-6.1-sol` dev 0,049 / **test 0,323** (garde 0,35
       frôlée à 0,03 ; rappel majeur 4/12, précision 0,57). Arbitrage ouvert :
       durcir `judge.md` (majeurs) ou garde à 0,30 — `test_proxy_annotation.py`,
-      `test_calibration.py`
+      `test_calibration.py` ; **complément A/B wpilot (2,3,5 — 17 paires)** :
+      étiquettes strictement identiques entre mimo et gemini (1 majeur chaque
+      côté) — bilan combiné **9/57 → 6/57 majeurs** (directionnel, non décisif,
+      p ≈ 0,5) : la bascule du pivot n'est pas encore établie par les données
 - [x] **Diagnostic J2-bis (30/10, « Diagnostiquer juge + contrôles »)** :
       `probes.propose_ratio_bounds` (nouvelle sonde) — bornes zh→fr re-calibrées
       (55,4 % de FP sur 1133 traductions publiées → 0,7 % ; dialogue (0.9, 6.2),
