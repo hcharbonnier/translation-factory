@@ -239,7 +239,9 @@ async def merge_annotations(
     la première ligne publiée, résolue par `context_hash`), puis restreinte au
     **segment** (B-3) : ses propres issues du juge, les contrôles qui le
     concernent (suspects nommés ou fenêtre entière), la confiance et les notes
-    de l'enveloppe partagée. Les lignes sans `human` sont ignorées (comptées par
+    de l'enveloppe partagée, et — V-8 — ses votes par passe (`issue_keys`
+    restreints au segment, `None` pour une passe pré-V-8a : jamais supposée).
+    Les lignes sans `human` sont ignorées (comptées par
     l'appelant via `len`); une décision hors grille, un pli contredit par
     `sha256(chapter_id) mod 2` ou un texte publié différent de la feuille
     (republication entre export et fusion) est refusé (jamais de re-découpage ni
@@ -299,6 +301,7 @@ async def merge_annotations(
         confidence = 0.0
         judge_notes: str | None = None
         checks: list[dict[str, Any]] = []
+        passes: list[dict[str, Any]] = []
         for qa in qa_rows:
             payload = _decode_payload(qa.checks)
             if qa.kind == "judge" and isinstance(payload, dict):
@@ -315,6 +318,25 @@ async def merge_annotations(
                 ]
                 confidence = float(payload.get("confidence") or 0.0)
                 judge_notes = payload.get("notes")
+                # V-8 (H14) : votes par passe, restreints au segment (même
+                # périmètre B-3 : une clé sans `segment_id` vaut pour la
+                # fenêtre entière). `issue_keys` absent = passe pré-V-8a :
+                # `None` explicite, jamais supposée.
+                passes = [
+                    {
+                        "batch_index": int(p.get("batch_index") or 0),
+                        "issue_keys": (
+                            [
+                                list(key)
+                                for key in (p.get("issue_keys") or [])
+                                if len(key) == 3 and (not key[0] or key[0] == segment_id)
+                            ]
+                            if "issue_keys" in p
+                            else None
+                        ),
+                    }
+                    for p in (payload.get("passes") or [])
+                ]
             elif qa.kind == "deterministic" and isinstance(payload, list):
                 # Périmètre du segment (B-3) : un contrôle qui ne suspecte que
                 # d'autres segments ne doute pas de celui-ci ; un contrôle sans
@@ -333,6 +355,7 @@ async def merge_annotations(
                 "confidence": confidence,
                 "notes": judge_notes,
                 "checks": checks,
+                "passes": passes,
             }
         )
     return result

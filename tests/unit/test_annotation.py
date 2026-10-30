@@ -229,7 +229,10 @@ async def test_merge_annotations_builds_calibrate_rows(
     assert set(by_id) == {"w1.c0001.p00001", "w1.c0001.p00002"}
     first, second = by_id["w1.c0001.p00001"], by_id["w1.c0001.p00002"]
     for row in (first, second):
-        assert set(row) == {"segment_id", "human", "issues", "confidence", "notes", "checks"}
+        assert set(row) == {
+            "segment_id", "human", "issues", "confidence", "notes", "checks", "passes",
+        }
+        assert row["passes"] == [], "passes V-8 portées par la fusion (vides ici)"
         assert row["human"] == "flagged"
         assert row["confidence"] == 0.42
         assert row["notes"] == "note du juge", "c'est le notes du juge qui porte ce champ"

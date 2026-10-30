@@ -711,6 +711,10 @@ def calibrate(
 ) -> None:
     """Calibration du juge (C2.1) : accord juge/humain + seuil de confiance suggéré.
 
+    V-8 : table de fiabilité + ECE (seuil pré-enregistré 0,10) et comparaison
+    désaccord inter-passes vs confiance auto-déclarée (H14) quand les lignes
+    portent les votes V-8a (`passes`).
+
     Le recalibrage est manuel : reportez le seuil suggéré dans
     `qa/routing.CONFIDENCE_THRESHOLD` (protocole dans `evaluation/calibration.py`).
     """
@@ -719,6 +723,21 @@ def calibrate(
     data = calibration.load_annotations(annotations)
     threshold, report = calibration.suggest_confidence_threshold(data)
     typer.echo(calibration.format_report(report, threshold))
+    typer.echo("")
+    typer.echo("== fiabilité de la confiance auto-déclarée (V-8, H9) ==")
+    typer.echo(calibration.format_reliability(calibration.reliability_table(data)))
+    has_votes = any(item.passes for item in data)
+    if has_votes:
+        typer.echo("")
+        typer.echo("== désaccord inter-passes vs confiance (V-8, H14) ==")
+        typer.echo(
+            calibration.format_discriminants(calibration.compare_discriminants(data))
+        )
+    else:
+        typer.echo(
+            "H14 non mesuré : le jeu annoté ne porte pas de votes par passe "
+            "(re-générer par annotate-merge — V-8)"
+        )
 
 
 @app.command()

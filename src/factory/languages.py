@@ -200,6 +200,30 @@ _EN_FRONT_RE = re.compile(
 
 _CN_ZERO_CHARS = frozenset("零〇")
 
+# Tables « nombre en lettres » (B-9, pré-enregistrées 30/10) : mots simples et
+# locutions composées figées du français/de l'anglais. Les valeurs ≥ 100
+# (`cent`, `mille`, `hundred`, `thousand`) servent de multiplicateurs ; les
+# chaînes adjacentes se composent dans ``check_numbers`` (« trois cents » = 3
+# × 100, « quatre cent vingt » = 4 × 100 + 20, « vingt-trois » = 20 + 3).
+_FR_NUMBER_WORDS: dict[str, int] = {
+    "zéro": 0, "un": 1, "une": 1, "deux": 2, "trois": 3, "quatre": 4,
+    "cinq": 5, "six": 6, "sept": 7, "huit": 8, "neuf": 9, "dix": 10,
+    "onze": 11, "douze": 12, "treize": 13, "quatorze": 14, "quinze": 15,
+    "seize": 16, "vingt": 20, "trente": 30, "quarante": 40, "cinquante": 50,
+    "soixante": 60, "soixante-dix": 70, "quatre-vingts": 80,
+    "quatre-vingt": 80, "quatre-vingt-dix": 90,
+    "cent": 100, "cents": 100, "mille": 1000,
+}
+_EN_NUMBER_WORDS: dict[str, int] = {
+    "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+    "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11,
+    "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15,
+    "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19,
+    "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60,
+    "seventy": 70, "eighty": 80, "ninety": 90,
+    "hundred": 100, "thousand": 1000,
+}
+
 
 def chinese_to_int(value: str) -> int | None:
     """Convertit un numéro de chapitre arabe ou chinois en entier (None si illisible).
@@ -420,11 +444,21 @@ class TypographyProfile:
     La clé reste portée par ``LanguageProfile.typography`` pour compatibilité ;
     ce registre séparé rend l'identité explicite et évite un dispatch sur le code
     de langue. Les règles effectives restent des fonctions pures de l'export.
+
+    ``dialogue_quotes`` (B-9) : guillemets acceptés dans une **traduction**
+    dont le source portait des guillemets — consultation du profil de la
+    **cible** par ``check_dialogue_punctuation``. Historique (pré-B-9) couvert
+    par ``none`` : `"` et `«` ; ``fr`` ajoute `”` (les modèles sortent des
+    guillemets typographiques que la mise en forme normalisera en `« »`).
+    Les autres langues attendent leurs profils E-1 (le contrôle est inerte
+    pour une cible sans profil de typographie).
     """
 
     code: str
     nbsp_before: tuple[str, ...] = ()
     thin_space_before: tuple[str, ...] = ()
+    #: Guillemets acceptable en sortie d'un dialogue source guillemeté (B-9).
+    dialogue_quotes: tuple[str, ...] = ()
     title_case: str = "title"  # "title" | "sentence"
     dialogue_style: str = "quotes"  # "quotes" | "dash"
     identity: bool = False
@@ -435,8 +469,13 @@ TYPOGRAPHY_REGISTRY: dict[str, TypographyProfile] = {
         code="fr",
         nbsp_before=(":", "»"),
         thin_space_before=(";", "!", "?", "”"),
+        dialogue_quotes=("«", '"', "\u201d"),
     ),
-    "none": TypographyProfile(code="none", identity=True),
+    "none": TypographyProfile(
+        code="none",
+        identity=True,
+        dialogue_quotes=('"', "\u00ab", "\u201d"),
+    ),
 }
 
 
@@ -466,6 +505,27 @@ class LanguageProfile:
     politeness: PolitenessRules | None = None
     term_rules: TermRules = field(default_factory=TermRules)
     dialog_quotes: tuple[str, ...] = ('"',)
+    # --- B-9 : bornes et nombres par famille de scripts (pré-enregistrées 30/10) ---
+    # Bornes statiques du ratio de longueur cible/source, par script du
+    # **source**, pour les paires non calibrées : filet large (le han explose
+    # vers une cible alphabétique et reste ~1 vers une cible CJK), le travail
+    # fin est fait par la borne robuste par médiane de fenêtre
+    # (``check_ratio``). À calibrer depuis la sonde ``ratio_calibration``
+    # (V-7) — la sonde propose, l'opérateur reporte.
+    ratio_bounds: tuple[float, float] = (0.3, 4.0)
+    # Plancher de longueur source : en dessous, le ratio segment est trop
+    # bruité pour porter un signal (2 hanzi → 8 lettres latines).
+    ratio_min_source_chars: int = 30
+    # Séparateurs de **groupement** des nombres : ces caractères entre deux
+    # chiffres reforment un seul nombre (« 10 000 », « 10,000 »). Jamais les
+    # séparateurs décimaux (l'ambiguïté « 1,234 » est documentée E-2 : le sens
+    # relève du LLM + ``check_numbers``).
+    number_separators: tuple[str, ...] = ()
+    # Table « nombre en lettres » optionnelle : mot/locution → valeur. La cible
+    # satisfait un nombre du source en l'écrivant en toutes lettres (« trois
+    # cents ») ; les locutions composées sont des entrées propres
+    # (« quatre-vingts » : 80). Vide par défaut : chaque langue décide.
+    number_words: dict[str, int] = field(default_factory=dict)
     # Seuil d'omission : en dessous, le ratio source/cible est trop bruité
     # (script-dépendant : ~4 mots, soit 20 caractères latins vs ~10 CJK).
     min_omission_chars: int = 20
@@ -497,6 +557,11 @@ def _make_zh_profile(code: str, name: str) -> LanguageProfile:
         politeness=None,
         # Cible CJK : pas de frontières de mots ni de flexion.
         term_rules=TermRules(word_boundaries=False, inflections=(), min_core_len=2),
+        # B-9 : han → cible alphabétique (×3–5) ou CJK (~1) : filet large, la
+        # médiane de fenêtre fait le travail fin ; groupement « , » (web-novels).
+        ratio_bounds=(0.5, 6.0),
+        ratio_min_source_chars=10,
+        number_separators=(",",),
         min_omission_chars=10,
         pseudonyms=_ZH_PSEUDONYMS,
     )
@@ -525,6 +590,9 @@ REGISTRY: dict[str, LanguageProfile] = {
         politeness=None,
         term_rules=TermRules(word_boundaries=False, inflections=(), min_core_len=2),
         dialog_quotes=("「", "」", '"'),
+        ratio_bounds=(0.5, 6.0),
+        ratio_min_source_chars=10,
+        number_separators=(",",),
         min_omission_chars=10,
         pseudonyms=_JA_PSEUDONYMS,
     ),
@@ -546,6 +614,12 @@ REGISTRY: dict[str, LanguageProfile] = {
         residual_re=None,
         politeness=PolitenessRules(markers={"tu": _FR_TU_RE, "vous": _FR_VOUS_RE}),
         term_rules=TermRules(inflections=("es", "s", "x", "e")),
+        # B-9 : latin → latin ~1,1 ; exempter les segments courts du ratio ;
+        # groupement par espace (fine) ; nombres en toutes lettres assumés.
+        ratio_bounds=(0.4, 3.0),
+        ratio_min_source_chars=30,
+        number_separators=(" ", "\u00a0", "\u202f", "\u2009", "'"),
+        number_words=_FR_NUMBER_WORDS,
         pseudonyms=_FR_PSEUDONYMS,
         name_mask="«[NOM]»",
     ),
@@ -567,6 +641,11 @@ REGISTRY: dict[str, LanguageProfile] = {
         residual_re=None,
         politeness=None,
         term_rules=TermRules(inflections=("es", "s")),
+        # B-9 : latin → latin ~1,0 ; groupement « , » ; nombres en lettres assumés.
+        ratio_bounds=(0.4, 3.0),
+        ratio_min_source_chars=30,
+        number_separators=(",",),
+        number_words=_EN_NUMBER_WORDS,
         pseudonyms=_EN_PSEUDONYMS,
     ),
     "other": LanguageProfile(
@@ -588,6 +667,10 @@ REGISTRY: dict[str, LanguageProfile] = {
         typography="none",
         residual_re=_NONLATIN_RESIDUAL_RE,
         politeness=None,
+        # B-9 : famille inconnue : bornes les plus larges, groupements usuels.
+        ratio_bounds=(0.3, 4.0),
+        ratio_min_source_chars=30,
+        number_separators=(",", " ", "\u00a0", "\u202f"),
     ),
 }
 

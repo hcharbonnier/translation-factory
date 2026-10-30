@@ -31,6 +31,7 @@ from factory.llm.config_store import ModelWindowLimits
 from factory.llm.roles import ModelsConfig, RoleConfig
 from factory.models.bible import Bible
 from factory.models.ir import Segment
+from factory.models.translation import SceneAnalysis, Speaker
 from factory.qa import judge as judge_mod
 from tests.helpers import build_stub_gateway, make_transport
 
@@ -395,6 +396,72 @@ async def test_rejudge_after_repair_reuses_cached_unchanged_batches(
     )
     assert len(bodies) == 12, "seul le lot touché est re-jugé ; les autres sont en cache"
     assert len(outcome.passes) == 9, "l'agrégation couvre toujours toute la fenêtre"
+
+
+# --- B-7 : le contexte étendu compte au budget ----------------------------------
+
+
+def _scene_with_speakers(ctx: AssembledContext, long_entity: str) -> SceneAnalysis:
+    return SceneAnalysis(
+        speakers=[
+            Speaker(
+                segment_id=s.id,
+                entity=long_entity,
+                addressed_to=long_entity,
+                politeness=long_entity,
+            )
+            for s in ctx.window.segments
+        ],
+        register_info="registre solennel",
+    )
+
+
+def test_plan_counts_scene_speakers_in_weights() -> None:
+    """B-7 : les locuteurs de la scène gonflent le poids des segments → lots plus petits."""
+    ctx = _context(40)
+    translations = {s.id: "trad" for s in ctx.window.segments}
+    limits = ModelWindowLimits(context_window=8000, max_output_tokens=65_536)
+    plain = _plan(ctx, translations, limits=limits)
+    loaded = judge_mod.plan_judge_batches(
+        ctx,
+        translations,
+        judge_prompt="PROMPT",
+        passes=3,
+        target_language="fr",
+        role=RoleConfig(model="m/judge"),
+        limits=limits,
+        scene=_scene_with_speakers(ctx, "grand-maître au pennant du pavillon des nuages"),
+    )
+    assert [sid for batch in loaded.batches for sid in batch] == ctx.window.segment_ids
+    assert len(loaded.batches) > len(plain.batches), "la scène est comptée, pas offerte"
+    assert max(map(len, loaded.batches)) <= max(map(len, plain.batches))
+
+
+def test_plan_keys_track_scene_and_mute_scene_is_none() -> None:
+    """Deux scènes différentes ne partagent jamais un plan ; muette ≡ absente."""
+    ctx = _context(6)
+    translations = {s.id: "trad" for s in ctx.window.segments}
+    plan_none = _plan(ctx, translations)
+    assert judge_mod.plan_judge_batches(
+        ctx,
+        translations,
+        judge_prompt="PROMPT",
+        passes=3,
+        target_language="fr",
+        role=RoleConfig(model="m/judge"),
+        limits=ModelWindowLimits(),
+        scene=SceneAnalysis(),
+    ).key == plan_none.key, "scène muette ≡ absence de scène (aucun bloc rendu)"
+    assert judge_mod.plan_judge_batches(
+        ctx,
+        translations,
+        judge_prompt="PROMPT",
+        passes=3,
+        target_language="fr",
+        role=RoleConfig(model="m/judge"),
+        limits=ModelWindowLimits(),
+        scene=_scene_with_speakers(ctx, "林黛玉"),
+    ).key != plan_none.key, "une scène qui parle change la clé du plan"
 
 
 # --- sortie tronquée -----------------------------------------------------------

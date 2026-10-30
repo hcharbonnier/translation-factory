@@ -9,10 +9,18 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.context.alias_index import AliasIndex
-from factory.context.assembler import AssembledContext, Continuity, Window, assemble_context
+from factory.context.assembler import (
+    ArcSummary,
+    AssembledContext,
+    Continuity,
+    Window,
+    assemble_context,
+    slice_context,
+)
 from factory.models.bible import Bible, Summary
-from factory.models.ir import Segment
+from factory.models.ir import Arc, Segment
 from factory.models.qa import JudgeResult, QaCategory, QaIssue, QaSeverity
+from factory.models.translation import SceneAnalysis, Speaker
 from factory.qa import judge as judge_mod
 from tests.helpers import build_stub_gateway, make_transport
 
@@ -855,3 +863,186 @@ def test_interpass_disagreement_single_pass_batch() -> None:
     assert (
         judge_mod.interpass_disagreement([_pass(0, (("s1", "accuracy", "major"),))]) == 0.0
     )
+
+
+# --- B-7 : contexte étendu (arc, continuité, scène compacte) ------------------
+
+
+def _context_extended(n_segments: int = 2, chapter_index: int = 2) -> AssembledContext:
+    segments = tuple(
+        Segment(
+            id=f"w1.c{chapter_index:04d}.p{i:05d}",
+            chapter_index=chapter_index,
+            index=i,
+            source_text=f"林黛玉说话{i}。",
+            source_hash=f"{i:064d}",
+            char_count=6,
+        )
+        for i in range(n_segments)
+    )
+    window = Window(work_id="w1", chapter_index=chapter_index, segments=segments)
+    return assemble_context(
+        window=window,
+        bible=Bible(work_id="w1", version=1),
+        alias_index=AliasIndex([]),
+        arc=Arc(index=1, chapter_start=1, chapter_end=10),
+        arc_summary=ArcSummary(ref="w1.a00", version=1, text="Résumé de l'arc du palladium."),
+        continuity=Continuity(
+            prev_summary_text="Résumé du chapitre précédent.",
+            last_translated=(("w1.c0001.p00003", "Dernière ligne traduite."),),
+        ),
+        translator_model="m/translator",
+        prompt_version="v1",
+    )
+
+
+def _scene(*speakers: Speaker, register: str = "") -> SceneAnalysis:
+    return SceneAnalysis(speakers=list(speakers), register_info=register)
+
+
+def test_judge_messages_carry_arc_continuity_and_scene() -> None:
+    """B-7 : le juge voit arc, continuité et scène compacte, en tête, avant le candidat."""
+    ctx = _context_extended()
+    scene = _scene(
+        Speaker(
+            segment_id="w1.c0002.p00000",
+            entity="林黛玉",
+            addressed_to="贾母",
+            politeness="humble",
+        ),
+        register="solennel, récit à la troisième personne",
+    )
+    user = judge_mod.build_judge_messages(ctx, {"s": "x"}, "PROMPT", scene=scene)[1]["content"]
+    assert "== ARC ==" in user
+    assert "Résumé de l'arc du palladium." in user
+    assert "== CONTINUITÉ ==" in user
+    assert "Résumé du chapitre précédent." in user
+    assert "Dernière ligne traduite." in user
+    assert "== ANALYSE DE SCÈNE (compacte) ==" in user
+    assert "Registre : solennel, récit à la troisième personne" in user
+    assert "→ 贾母 (humble)" in user, "locuteur du lot rendu (adresse + politesse)"
+    order = [
+        user.index("== ARC =="),
+        user.index("== ENTITÉS PRÉSENTES"),
+        user.index("== CONTINUITÉ =="),
+        user.index("== ANALYSE DE SCÈNE"),
+        user.index("== FENÊTRE SOURCE"),
+        user.index("== TRADUCTION CANDIDATE =="),
+    ]
+    assert order == sorted(order), "arc → entités → continuité → scène → fenêtre → candidat"
+
+
+def test_judge_messages_mute_scene_omits_block() -> None:
+    """Scène muette (vide ou `None`) : aucun bloc scène, message identique."""
+    ctx = _context_extended()
+    user_empty = judge_mod.build_judge_messages(
+        ctx, {"s": "x"}, "PROMPT", scene=SceneAnalysis()
+    )[1]["content"]
+    assert "ANALYSE DE SCÈNE" not in user_empty
+    user_none = judge_mod.build_judge_messages(ctx, {"s": "x"}, "PROMPT")[1]["content"]
+    assert user_empty == user_none, "une scène vide et une scène absente rendent le même message"
+
+
+def test_judge_scene_block_restricts_speakers_to_lot() -> None:
+    """`slice_context` garde la tête étendue par lot ; la scène ne garde que les locuteurs du lot."""
+    ctx = _context_extended()
+    scene = _scene(
+        Speaker(segment_id="w1.c0002.p00000", entity="林黛玉", politeness="humble"),
+        Speaker(segment_id="w1.c0002.p00001", entity="贾宝玉", politeness="familier"),
+        register="dialogue vif",
+    )
+    lot = slice_context(ctx, ["w1.c0002.p00001"])
+    user = judge_mod.build_judge_messages(lot, {"s": "x"}, "PROMPT", scene=scene)[1]["content"]
+    assert "[w1.c0002.p00001]" in user
+    assert "[w1.c0002.p00000]" not in user, "le lot ne voit que ses locuteurs"
+    assert "Registre : dialogue vif" in user, "registre global conservé par lot"
+    assert "== ARC ==" in user and "== CONTINUITÉ ==" in user, "tête étendue gardée par lot"
+
+
+def test_judge_key_tracks_scene() -> None:
+    """Invariant 6 : changer de scène re-juge, jamais de verdict servi sous une autre scène."""
+    ctx = _context_extended()
+    translations = {"w1.c0002.p00000": "trad"}
+    base = judge_mod.judge_key(ctx, translations, "m/judge", 0, judge_prompt="PROMPT")
+    with_scene = judge_mod.judge_key(
+        ctx,
+        translations,
+        "m/judge",
+        0,
+        judge_prompt="PROMPT",
+        scene=_scene(register="solennel"),
+    )
+    assert base != with_scene, "l'ajout du bloc scène change la clé"
+    changed = judge_mod.judge_key(
+        ctx,
+        translations,
+        "m/judge",
+        0,
+        judge_prompt="PROMPT",
+        scene=_scene(register="familier"),
+    )
+    assert with_scene != changed, "deux scènes différentes, deux clés"
+    assert with_scene == judge_mod.judge_key(
+        ctx,
+        translations,
+        "m/judge",
+        0,
+        judge_prompt="PROMPT",
+        scene=_scene(register="solennel"),
+    ), "clé stable à scène égale"
+    assert base == judge_mod.judge_key(
+        ctx,
+        translations,
+        "m/judge",
+        0,
+        judge_prompt="PROMPT",
+        scene=SceneAnalysis(),
+    ), "scène muette ≡ absence de scène (message identique)"
+
+
+def test_judge_key_tracks_message_format_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Invariant 6 : monter `JUDGE_MESSAGE_VERSION` re-juge toutes les passes mises en cache."""
+    ctx = _context_extended()
+    translations = {"w1.c0002.p00000": "trad"}
+    key_before = judge_mod.judge_key(ctx, translations, "m/judge", 0, judge_prompt="PROMPT")
+    monkeypatch.setattr(
+        judge_mod, "JUDGE_MESSAGE_VERSION", judge_mod.JUDGE_MESSAGE_VERSION + 1
+    )
+    key_after = judge_mod.judge_key(ctx, translations, "m/judge", 0, judge_prompt="PROMPT")
+    assert key_before != key_after, "un verdict de l'ancien format de message n'est jamais rejoué"
+
+
+async def test_judge_window_renders_scene_in_pass_messages(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """`judge_window` plombe la scène jusqu'aux messages de chaque passe."""
+    ctx = _context_extended()
+    translations = {"w1.c0002.p00000": "trad", "w1.c0002.p00001": "trad"}
+    scene = _scene(
+        Speaker(segment_id="w1.c0002.p00000", entity="林黛玉", politeness="humble"),
+        register="solennel",
+    )
+    captured: list[str] = []
+
+    def handler(model: str, body: dict) -> str:
+        captured.append(body["messages"][1]["content"])
+        return json.dumps({"issues": [], "confidence": 0.5, "notes": None})
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    outcome = await judge_mod.judge_window(
+        gateway,
+        session,
+        ctx,
+        translations,
+        judge_prompt="PROMPT",
+        confirm_prompt="CONFIRM",
+        prompt_version="v1",
+        judge_model="m/judge",
+        passes=judge_mod.JUDGE_PASSES_DEFAULT,
+        scene=scene,
+    )
+    assert len(captured) == judge_mod.JUDGE_PASSES_DEFAULT
+    assert all("== ANALYSE DE SCÈNE (compacte) ==" in user for user in captured)
+    assert all("Résumé de l'arc du palladium." in user for user in captured)
+    assert all("== CONTINUITÉ ==" in user for user in captured)
+    assert outcome.result.confidence == pytest.approx(0.5)

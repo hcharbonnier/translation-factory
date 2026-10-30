@@ -19,14 +19,20 @@ passes** est elle aussi marquée pour la confirmation, même sur une clé
 majoritaire (§9 : « confirmation limitée aux critical/major à minorité de
 passes »).
 
+B-7 : le juge reçoit le contexte étendu — **arc** (`blocks[1]`), **continuité**
+(`blocks[3]`) et analyse de scène **compacte** (locuteurs du lot, registre) —
+les éléments variables que le traducteur voyait déjà et sans lesquels le juge
+ne pouvait noter la cohérence d'ensemble qu'avec la fenêtre sous les yeux.
+
 Idempotent : une clé par passe (`context_hash` + empreinte de la traduction +
 modèle juge + index de passe + **nombre total de passes** + **empreinte de la
-table d'amorces** + **empreinte de contenu du prompt**). Les messages portent
+table d'amorces** + **empreinte de contenu du prompt** + **version du format
+des messages** + **empreinte du bloc scène compacte**). Les messages portent
 « (passe i/N) » et l'amorce de la passe : changer le décompte de passes ou
-éditer les amorces change le prompt → change la clé (invariant 6, plus de
-rejeu en cache sous un autre prompt). L'empreinte de contenu du prompt rend
-l'édition en place de `prompts/{version}/judge.md` exactement aussi visible
-qu'un changement de version (§6.1 du plan qualité).
+éditer les amorces ou le format des messages change le prompt → change la clé
+(invariant 6, plus de rejeu en cache sous un autre prompt). L'empreinte de
+contenu du prompt rend l'édition en place de `prompts/{version}/judge.md`
+exactement aussi visible qu'un changement de version (§6.1 du plan qualité).
 Modèles épinglés dans la provenance : chaque passe porte le spec effectif du
 juge (`JudgePass.judge_model`), persisté avec le résultat — la dérive de version
 fournisseur d'un nom de modèle reste traçable (invariant 9).
@@ -68,12 +74,28 @@ from factory.llm.client import (
 from factory.llm.parallel import DEFAULT_PHASE_CONCURRENCY, fan_out, unit_limit, unit_session
 from factory.llm.roles import ModelWindowLimits, RoleConfig, positive_int
 from factory.models.qa import ConfirmationResult, JudgeResult, QaCategory, QaIssue, QaSeverity
+from factory.models.translation import SceneAnalysis, Speaker
 
 JUDGE_PROMPT_FILE = "judge.md"
 JUDGE_CONFIRM_PROMPT_FILE = "judge_confirm.md"
 # Source unique des décomptes de passes (importés par `config.Settings`).
 JUDGE_PASSES_DEFAULT = 3
 JUDGE_PASSES_REINFORCED = 10
+
+#: Version du **format des messages** du juge (`build_judge_messages`).
+#:
+#: B-7 : le juge reçoit le contexte étendu — bloc d'arc (`blocks[1]`), bloc de
+#: continuité (`blocks[3]`) et analyse de scène **compacte** (locuteurs du lot,
+#: registre). Ces contenus sont couverts par le `context_hash` (arc, continuité :
+#: refs + versions + lignes verbatim hachées) ou par l'empreinte dédiée de la
+#: scène, mais la **structure** du message relève du code : cette version entre
+#: dans `judge_key` pour qu'un verdict mis en cache par l'ancien format ne soit
+#: jamais rejoué par le nouveau (invariant 6).
+#:
+#: - `1` = format historique : guide de style, résumés, entités, fenêtre,
+#:   traduction candidate ;
+#: - `2` = B-7 : + arc, continuité, analyse de scène compacte.
+JUDGE_MESSAGE_VERSION = 2
 
 #: Plancher de conservation (B-4) : un `critical` vu par au moins une passe
 #: (deux en mode renforcé, où une passe isolée est trop bruyante) survit à la
@@ -152,20 +174,27 @@ def judge_key(
     passes: int = 1,
     batching_key: str | None = None,
     judge_prompt: str,
+    scene: SceneAnalysis | None = None,
 ) -> str:
     """Clé d'idempotence d'une passe de juge.
 
     `context_hash` + empreinte de la traduction + spec effectif du juge + index
     de passe (C2.1 : une clé par passe) + nombre total de passes + empreinte de
-    la table d'amorces + **empreinte de contenu du prompt** (`judge_prompt`).
+    la table d'amorces + **empreinte de contenu du prompt** (`judge_prompt`) +
+    **version du format des messages** (`JUDGE_MESSAGE_VERSION`, B-7) +
+    **empreinte du bloc scène compacte** (B-7 : le bloc réellement rendu pour
+    les segments du contexte, jamais l'objet ni le texte brut ; `None` et une
+    scène vide donnent la même empreinte, comme elles donnent le même message).
     Le spec du juge entre dans la clé : changer de modèle ou de réglage de
-    raisonnement re-juge (invariant 6) ; changer `passes` ou les amorces aussi,
-    puisque « (passe i/N) » et l'amorce figurent dans le prompt ; éditer
-    `prompts/{version}/judge.md` en place re-juge pareillement (l'empreinte de
-    contenu, pas le seul nom de version — §6.1 du plan qualité).
+    raisonnement re-juge (invariant 6) ; changer `passes`, les amorces, le
+    format des messages ou la scène aussi, puisque tout cela figure dans le
+    prompt ; éditer `prompts/{version}/judge.md` en place re-juge pareillement
+    (l'empreinte de contenu, pas le seul nom de version — §6.1 du plan
+    qualité).
     Le fenêtrage dynamique ajoute l'empreinte versionnée du plan et du lot ; le
     mode fixe n'ajoute rien.
     """
+    scene_block = judge_scene_block(scene, context.window.segment_ids) if scene is not None else ""
     parts = [
         "judge",
         context.context_hash,
@@ -175,10 +204,42 @@ def judge_key(
         str(passes),
         _seeds_digest(),
         prompt_fingerprint(judge_prompt),
+        str(JUDGE_MESSAGE_VERSION),
+        prompt_fingerprint(scene_block) if scene_block else "scene:none",
     ]
     if batching_key is not None:
         parts.append(batching_key)
     return idempotency_key(*parts)
+
+
+def _speaker_line(speaker: Speaker) -> str:
+    target = f" → {speaker.addressed_to}" if speaker.addressed_to else ""
+    return f"  [{speaker.segment_id}] {speaker.entity}{target} ({speaker.politeness})"
+
+
+def judge_scene_block(scene: SceneAnalysis, segment_ids: Sequence[str]) -> str:
+    """Analyse de scène **compacte** pour le juge (B-7) : registre, locuteurs.
+
+    Le traducteur reçoit l'analyse entière (`scene_to_text` : implicites,
+    références, segments à risque) ; le juge n'en a besoin qu'au fil des axes
+    MQM qu'il note : le **registre** (axe `style` — la grille de `judge.md`
+    renvoie déjà à « la scène » pour les marques d'adresse) et les
+    **locuteurs** du lot. Restreinte aux segments demandés — le lot de
+    `judge_window` — dans l'ordre du schéma (déterministe) : rien à dire sur
+    ces segments → bloc vide → section omise, message inchangé par une scène
+    muette.
+    """
+    lines: list[str] = ["== ANALYSE DE SCÈNE (compacte) =="]
+    if scene.register_info:
+        lines.append(f"Registre : {scene.register_info}")
+    wanted = set(segment_ids)
+    speakers = [s for s in scene.speakers if s.segment_id in wanted]
+    if speakers:
+        lines.append("Locuteurs :")
+        lines.extend(_speaker_line(s) for s in speakers)
+    if len(lines) == 1:
+        return ""
+    return "\n".join(lines)
 
 
 def judge_confirm_key(
@@ -218,6 +279,7 @@ def build_judge_messages(
     pass_index: int = 0,
     passes: int = 1,
     target_language: str = "fr",
+    scene: SceneAnalysis | None = None,
 ) -> list[dict[str, str]]:
     """Messages du juge pour une passe ; la langue de sortie est déclarée (v3).
 
@@ -230,7 +292,18 @@ def build_judge_messages(
     le **résumé de l'œuvre précédente** lui parvient de même, pour noter la
     cohérence de suite (continuité du lexique et de la diégèse d'un tome à
     l'autre).
+
+    B-7 — contexte étendu : **arc** (`blocks[1]`), **continuité** (`blocks[3]`)
+    et **scène compacte** (locuteurs du lot, registre) rejoignent la tête des
+    messages, avant la fenêtre et la traduction candidate ; la scène reste
+    « muette » (bloc omis) si l'analyse n'a rien à dire sur les segments du
+    contexte. `slice_context` garde ces blocs en tête de chaque lot, dans le
+    même ordre que les blocs variables du traducteur ; sans eux, le juge ne
+    pouvait pas constater de rupture dans l'enchaînement du récit ni relire
+    les marques d'adresse contre la scène qui les porte.
     """
+    arc_block = context.blocks[1]
+    continuity_block = context.blocks[3]
     window_block = context.blocks[4]
     entities_block = context.blocks[2]
     style_block = context.style_guide
@@ -239,7 +312,13 @@ def build_judge_messages(
         head_blocks.append(f"== SÉRIE (ŒUVRE PRÉCÉDENTE) ==\n{context.prior_work_summary}")
     if context.work_summary:
         head_blocks.append(f"== RÉSUMÉ DE L'ŒUVRE ==\n{context.work_summary}")
+    head_blocks.append(arc_block)
     head_blocks.append(entities_block)
+    head_blocks.append(continuity_block)
+    if scene is not None:
+        scene_block = judge_scene_block(scene, context.window.segment_ids)
+        if scene_block:
+            head_blocks.append(scene_block)
     head_blocks.append(window_block)
     target_name = get_profile(target_language).name
     translations_block = "\n".join(f"[{seg_id}] {fr}" for seg_id, fr in translations.items())
@@ -707,6 +786,7 @@ def plan_judge_batches(
     target_language: str,
     role: RoleConfig,
     limits: ModelWindowLimits,
+    scene: SceneAnalysis | None = None,
 ) -> JudgeBatchPlan:
     """Emballe des paragraphes entiers selon les budgets d'entrée et de sortie.
 
@@ -715,6 +795,13 @@ def plan_judge_batches(
     seul peut dépasser les bornes **qualité** (il reste indivisible), jamais les
     limites techniques estimées. Le dernier lot isolé est rééquilibré quand les
     budgets le permettent. Aucun texte brut n'entre dans la clé du plan.
+
+    B-7 : le contexte étendu compte au budget — l'arc et la continuité via le
+    contexte vide (`base_input` les porte, ils ne dépendent pas du lot), la
+    scène par son **registre** dans `base_input` et ses **locuteurs** dans le
+    poids de chaque segment (`_speaker_line`) ; l'empreinte du bloc de fenêtre
+    entière entre dans la clé du plan (provenance : deux scènes différentes ne
+    partagent jamais un plan).
     """
     if passes < 1:
         raise ValueError("passes doit être >= 1")
@@ -756,13 +843,24 @@ def plan_judge_batches(
                 pass_index=pass_index,
                 passes=passes,
                 target_language=target_language,
+                scene=scene,
             )
         )
         for pass_index in range(passes)
     )
+    # Locuteurs de la scène : une ligne par locuteur, au segment qui la porte
+    # (B-7 : le poids du lot suit ce que le message rend réellement).
+    scene_speaker_tokens: dict[str, int] = {}
+    if scene is not None:
+        for speaker in scene.speakers:
+            line = _speaker_line(speaker) + "\n"
+            scene_speaker_tokens[speaker.segment_id] = (
+                scene_speaker_tokens.get(speaker.segment_id, 0) + _estimated_tokens(line)
+            )
     weights = [
         _estimated_tokens(f"[{segment.id}] {segment.source_text}\n")
         + _estimated_tokens(f"[{segment.id}] {translations.get(segment.id, '')}\n")
+        + scene_speaker_tokens.get(segment.id, 0)
         for segment in context.window.segments
     ]
 
@@ -823,6 +921,7 @@ def plan_judge_batches(
 
     ids = context.window.segment_ids
     batches = tuple(tuple(ids[index] for index in batch) for batch in indexed_batches)
+    scene_block = judge_scene_block(scene, ids) if scene is not None else ""
     key_payload = {
         "version": JUDGE_WINDOWING_VERSION,
         "context_window": context_window,
@@ -831,6 +930,8 @@ def plan_judge_batches(
         "base_input": base_input,
         "quality_input": JUDGE_QUALITY_INPUT_TOKENS,
         "quality_output_cap": quality_output_cap,
+        "message_version": JUDGE_MESSAGE_VERSION,
+        "scene": prompt_fingerprint(scene_block) if scene_block else "none",
     }
     key = idempotency_key(
         "judge-windowing",
@@ -942,6 +1043,7 @@ async def judge_window(
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     concurrency: int = DEFAULT_PHASE_CONCURRENCY,
     batch_size: int | None = None,
+    scene: SceneAnalysis | None = None,
 ) -> JudgeOutcome:
     """Juge la fenêtre en N passes indépendantes agrégées (C2.1, sans perte B-4).
 
@@ -958,6 +1060,12 @@ async def judge_window(
     cache d'idempotence. Un seul paragraphe tronqué reste un échec explicite,
     jamais un verdict sauvagement reconstruit. `passes` reste borné par le
     nombre d'amorces distinctes.
+
+    `scene` (B-7) : analyse de scène de la fenêtre — le juge la reçoit en
+    version **compacte** (locuteurs du lot, registre) dans chaque passe ; `None`
+    (ou une scène muette) n'ajoute aucun bloc. L'empreinte du bloc entre dans
+    les clés : changer de scène re-juge, jamais de verdict servi sous une
+    autre scène (invariant 6).
     """
     if passes < 1:
         raise ValueError("passes doit être >= 1")
@@ -984,6 +1092,7 @@ async def judge_window(
             target_language=target_language,
             role=role_cfg,
             limits=limits,
+            scene=scene,
         )
         batches = [list(batch) for batch in plan.batches]
     else:
@@ -1006,6 +1115,7 @@ async def judge_window(
             passes=passes,
             batching_key=batching_key,
             judge_prompt=judge_prompt,
+            scene=scene,
         )
         try:
             async with unit_session(session_factory, session) as s:
@@ -1024,6 +1134,7 @@ async def judge_window(
                         pass_index=pass_index,
                         passes=passes,
                         target_language=target_language,
+                        scene=scene,
                     ),
                     schema=JudgeResult,
                     idempotency_key=key,

@@ -122,6 +122,24 @@ def test_load_parallel_ignores_unpaired_chapters(tmp_path: Path) -> None:
     assert [row["chapter"] for row in rows] == [1, 2]
 
 
+def test_parallel_chapter_texts_returns_real_texts(tmp_path: Path) -> None:
+    """V-13 : le banc `copy-of-source` fait tourner les contrôles réels —
+    il lui faut le **contenu** des chapitres appariés, pas les compteurs."""
+    zh_path = tmp_path / "zh.epub"
+    en_path = tmp_path / "en.epub"
+    _zh_epub(zh_path)
+    _en_epub(en_path)
+
+    rows = parallel_corpus.parallel_chapter_texts(zh_path, en_path)
+
+    assert [index for index, _src, _tgt, _lang in rows] == [1, 2]
+    index, source, target, language = rows[0]
+    assert index == 1
+    assert source == "他睁开眼睛。", "paratexte « 翻译：某人 » retiré du texte"
+    assert target == "He opened his eyes.", "paratexte « Translator: Someone » retiré"
+    assert language == "en", "langue cible résolue par le parseur"
+
+
 def test_credit_patterns_are_configurable_not_hardcoded(tmp_path: Path) -> None:
     """Le paratexte est configurable : un générique maison (« Fancy Credits »)
     n'est retiré que si l'opérateur passe le motif — jamais par magie."""

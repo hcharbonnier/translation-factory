@@ -25,12 +25,14 @@ def _annot(
     *,
     issues: list[QaIssue] | None = None,
     checks: tuple[DeterministicCheck, ...] = (),
+    passes: tuple[calibration.PassVotes, ...] = (),
 ) -> calibration.AnnotatedSegment:
     return calibration.AnnotatedSegment(
         segment_id=f"w1.c0001.p{index:05d}",
         human=human,
         judge=JudgeResult(issues=issues or [], confidence=confidence),
         deterministic=checks,
+        passes=passes,
     )
 
 
@@ -228,3 +230,137 @@ def test_format_report_documents_agreement() -> None:
     text = calibration.format_report(report, 0.5)
     assert "kappa de Cohen : 1.000" in text
     assert "seuil de confiance : 0.50" in text
+
+
+# --- V-8 (H9, H14) : fiabilité de la confiance, ECE, désaccord inter-passes ---
+
+
+def _votes_major(index: int) -> tuple[calibration.PassVotes, ...]:
+    """Trois passes dont une seule signale un défaut `major+` : dissidence 1/3."""
+    sid = f"w1.c0001.p{index:05d}"
+    key = (sid, "accuracy", "major")
+    return (
+        calibration.PassVotes(issue_keys=(key,)),
+        calibration.PassVotes(issue_keys=()),
+        calibration.PassVotes(issue_keys=()),
+    )
+
+
+def test_reliability_table_known_ece() -> None:
+    """30 segments à 0,9 dont 12 acceptés : taux réel 0,4, ECE = |0,9 − 0,4| = 0,5 —
+    la confiance auto-déclarée survend la réalité, l'ECE le chiffre."""
+    data = _clean(12, RoutingDecision.ACCEPTED, 0.9) + _clean(
+        18, RoutingDecision.FLAGGED, 0.9
+    )
+    table = calibration.reliability_table(data)
+    assert table.n == 30
+    assert table.ece == pytest.approx(0.5)
+    assert table.to_dict()["calibrated"] is False, "0,5 > seuil pré-enregistré 0,10"
+    top = table.bins[-1]
+    assert (top.lo, top.hi) == (0.8, 1.0)
+    assert top.n == 30
+    assert top.accepted_rate == pytest.approx(0.4)
+    assert all(b.n == 0 for b in table.bins[:-1])
+
+
+def test_reliability_table_calibrated_case() -> None:
+    """Bin [0.4, 0.6) : confiance moyenne 0,5, 15/30 acceptés → ECE nul."""
+    data = _clean(15, RoutingDecision.ACCEPTED, 0.5) + _clean(
+        15, RoutingDecision.FLAGGED, 0.5
+    )
+    table = calibration.reliability_table(data)
+    assert table.ece == pytest.approx(0.0)
+    assert table.to_dict()["calibrated"] is True
+
+
+def test_reliability_requires_minimum_annotated_set() -> None:
+    with pytest.raises(calibration.CalibrationError):
+        calibration.reliability_table(_clean(29, RoutingDecision.ACCEPTED, 0.9))
+
+
+def test_compare_discriminants_tie_when_both_perfect() -> None:
+    """Confiance et désaccord tous deux justes : H14 n'est pas tranché en
+    faveur du désaccord (strictement meilleur, pas égal)."""
+    data = []
+    for i in range(15):
+        data.append(_annot(i, RoutingDecision.ACCEPTED, 0.9, passes=(
+            calibration.PassVotes(issue_keys=()),) * 3))
+    for i in range(15, 30):
+        data.append(_annot(i, RoutingDecision.FLAGGED, 0.4, passes=_votes_major(i)))
+    comparison = calibration.compare_discriminants(data, confidence_threshold=0.6)
+    assert comparison.n == 30
+    for report in (comparison.confidence, comparison.disagreement):
+        assert report.precision == pytest.approx(1.0)
+        assert report.recall == pytest.approx(1.0)
+        assert report.balanced_accuracy == pytest.approx(1.0)
+    assert comparison.disagreement_better is False
+
+
+def test_compare_discriminants_disagreement_beats_miscalibrated_confidence() -> None:
+    """H14 : confiance survendue (tout à 0,9 → aucun signal), désaccord net →
+    seul le désaccord retrouve ce que l'humain n'accepte pas."""
+    data = []
+    for i in range(15):
+        data.append(_annot(i, RoutingDecision.ACCEPTED, 0.9, passes=(
+            calibration.PassVotes(issue_keys=()),) * 3))
+    for i in range(15, 30):
+        data.append(_annot(i, RoutingDecision.FLAGGED, 0.9, passes=_votes_major(i)))
+    comparison = calibration.compare_discriminants(data, confidence_threshold=0.6)
+    assert comparison.confidence.flagged == 0
+    assert comparison.confidence.recall == 0.0
+    assert comparison.disagreement.recall == pytest.approx(1.0)
+    assert comparison.disagreement.precision == pytest.approx(1.0)
+    assert comparison.disagreement_better is True
+
+
+def test_compare_discriminants_excludes_lines_without_votes() -> None:
+    """Sans votes V-8a, une ligne sort du dénominateur — jamais supposée
+    d'accord ; le garde de taille s'applique au jeu entier."""
+    data = _clean(30, RoutingDecision.ACCEPTED, 0.9)
+    data[0] = _annot(0, RoutingDecision.FLAGGED, 0.4, passes=_votes_major(0))
+    comparison = calibration.compare_discriminants(data, confidence_threshold=0.6)
+    assert comparison.n == 1
+    assert comparison.disagreement.flagged == 1
+
+
+def test_load_annotations_parses_passes(tmp_path: Path) -> None:
+    """V-8 : `passes` porte les votes par passe (clés restreintes, `None` pré-V-8a)."""
+    path = tmp_path / "ann.jsonl"
+    path.write_text(
+        json.dumps(
+            {
+                "segment_id": "w1.c0001.p00001",
+                "human": "flagged",
+                "confidence": 0.4,
+                "issues": [],
+                "passes": [
+                    {"batch_index": 0, "issue_keys": [["w1.c0001.p00001", "accuracy", "major"]]},
+                    {"batch_index": 0, "issue_keys": []},
+                    {"batch_index": 0, "issue_keys": None},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    data = calibration.load_annotations(path)
+    assert data[0].passes[0].issue_keys == (("w1.c0001.p00001", "accuracy", "major"),)
+    assert data[0].passes[1].issue_keys == ()
+    assert data[0].passes[2].issue_keys is None, "passe pré-V-8a : inconnue, jamais supposée"
+
+
+def test_format_reliability_and_discriminants_documentable() -> None:
+    data = [
+        _annot(i, RoutingDecision.ACCEPTED, 0.9, passes=(
+            calibration.PassVotes(issue_keys=()),) * 3)
+        for i in range(15)
+    ] + [
+        _annot(i, RoutingDecision.FLAGGED, 0.9, passes=_votes_major(i))
+        for i in range(15, 30)
+    ]
+    table = calibration.reliability_table(data)
+    text = calibration.format_reliability(table)
+    assert "ece : 0.400" in text, "15/30 acceptés à 0,9 : |0,9 − 0,5| = 0,4"
+    assert "non calibré" in text
+    comparison = calibration.compare_discriminants(data, confidence_threshold=0.6)
+    text14 = calibration.format_discriminants(comparison)
+    assert "H14 : le désaccord inter-passes discrimine mieux" in text14

@@ -114,6 +114,41 @@ def load_parallel(
     return rows
 
 
+def parallel_chapter_texts(
+    source_path: str | Path,
+    target_path: str | Path,
+    *,
+    target_language: str | None = None,
+    credit_patterns: tuple[re.Pattern[str], ...] = DEFAULT_CREDIT_PATTERNS,
+) -> list[tuple[int, str, str, str]]:
+    """Textes réels des chapitres appariés — le banc V-13 en a besoin.
+
+    Contrairement à ``load_parallel`` (compteurs pour la sonde ratio), le banc
+    ``copy-of-source`` fait tourner les **contrôles réels** sur les textes :
+    il lui faut le contenu, pas les longueurs. Même appariement par index de
+    chapitre, même retrait de paratexte ; retourne
+    ``(index, texte_source, texte_cible, langue cible résolue)``.
+    """
+    source = parse_epub(str(source_path))
+    target = parse_epub(str(target_path), language=target_language)
+    resolved_target = target.language or target_language or ""
+    target_chapters = {chapter.index: chapter for chapter in target.chapters}
+    rows: list[tuple[int, str, str, str]] = []
+    for chapter in source.chapters:
+        other = target_chapters.get(chapter.index)
+        if other is None:
+            continue
+        rows.append(
+            (
+                chapter.index,
+                strip_paratext(chapter.text, credit_patterns),
+                strip_paratext(other.text, credit_patterns),
+                resolved_target,
+            )
+        )
+    return rows
+
+
 def write_jsonl(rows: list[dict[str, Any]], path: str | Path) -> int:
     """Écrit les lignes (une par chapitre apparié) ; retourne le nombre écrit."""
     target = Path(path)

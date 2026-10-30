@@ -189,11 +189,11 @@ chapitre/œuvre jamais traduits (E-4 ○).
 | A4 | Agrégation avec sévérité dans la clé, pas de plancher critical | B-4 | ✔ |
 | A5 | Copie de source / langue de sortie ; amorce « résidus » en 12ᵉ passe | B-5, B-4 | ✔ |
 | A6 | Contrôles s'arrêtent au premier défaut | B-6 | ○ (collecte exhaustive) |
-| A7 | `check_ratio` calibré uniquement zh→fr | B-9 | ○ |
-| A8 | `check_numbers` : `\d+` ASCII, sous-chaîne | B-9 | ○ |
-| A9 | `check_dialogue_punctuation` : seulement `"` / `«` | B-9 (dépend E-1) | ○ |
+| A7 | `check_ratio` calibré uniquement zh→fr | B-9 | ✔ (30/10 : bornes par famille de scripts dans `LanguageProfile` + borne robuste par médiane de fenêtre + plancher de longueur source ; zh→fr inchangé, re-mesuré 0/20 FP zh→en) |
+| A8 | `check_numbers` : `\d+` ASCII, sous-chaîne | B-9 | ✔ (30/10 : frontières `(?<!\d)…(?!\d)`, séparateurs de groupement par profil, numéraux chinois structurés via `chinese_to_int` (unité 十/百/千/万, stoplist lexicalisée), table « en lettres » + composition (« trois cents » = 3×100) fr/en, romains canoniques en cible) |
+| A9 | `check_dialogue_punctuation` : seulement `"` / `«` | B-9 (dépend E-1) | ✔ (30/10 : `TypographyProfile.dialogue_quotes` de la **cible** — `fr` « " ” », `none` couverture historique ; cible sans profil = inerte ; autres langues avec E-1) |
 | A10 | `check_tu_vous` : fenêtre entière, `ton`, règles sans date | B-9 | ✔ |
-| A11 | Le juge ne reçoit ni arc, ni continuité, ni scène | B-7 | ○ |
+| A11 | Le juge ne reçoit ni arc, ni continuité, ni scène | B-7 | ✔ (29/10 : arc, continuité, scène compacte en tête des messages, par lot ; `JUDGE_MESSAGE_VERSION = 2` dans `judge_key` ; `judge.md` non édité — E.17.4 ter : décision opérateur, sa ligne « Entrée » reste à rafraîchir à l'occasion d'une re-calibration) |
 | A12 | Routage non gradué ; confiance 0,6 non calibrée | B-6, B-8 | ◐ (gradation ✔ ; re-juge, calibration ○) |
 | A13 | Contrôles absents (délimiteurs, méta-texte, mojibake, n-grammes) | B-5 | ✔ |
 
@@ -623,16 +623,16 @@ peut pas être automatisé.
 | H2 | Effet du plafond de 100 fusions | M | ✔ sonde `variant_cap` (`V-5`) ; **à adapter à D-3** |
 | H3 | Fuite d'alias à date | P puis M | ◐ `V-4` teste le **filtre** ; la sémantique de **révélation** exige D-4 (test à étendre) |
 | H4 | `context_hash` couvre tout ce que le prompt rend | P | ✔ `V-3` (exhaustivité par mutation + inventaire pydantic) |
-| H5 | Faux positifs de `check_ratio` | M | ✘ **verdict `alert` avec données (27/10, `example/`, 20 chapitres zh→en)** : bornes par défaut 0,5–3,0 signalent **20/20** chapitres (ratio observé 4,20–4,84) ; bornes proposées (famille cjk) 4,21–4,84 (FP 10 % sur le proposé : artefact des quantiles 1/99 % sur n = 20). Confirme que `check_ratio` doit rester `warning` et que toute paire hors `RATIO_BOUNDS` est mal bornée ; **ne calibre pas zh→fr** |
+| H5 | Faux positifs de `check_ratio` | M | ✘ **verdict `alert` avec données (27/10, `example/`, 20 chapitres zh→en)** : bornes par défaut 0,5–3,0 signalent **20/20** chapitres (ratio observé 4,20–4,84) ; bornes proposées (famille cjk) 4,21–4,84 (FP 10 % sur le proposé : artefact des quantiles 1/99 % sur n = 20). Confirme que `check_ratio` doit rester `warning` et que toute paire hors `RATIO_BOUNDS` est mal bornée ; **ne calibre pas zh→fr**. **Corrigé (B-9, 30/10)** : bornes de famille du script source + borne robuste par médiane de fenêtre + plancher de longueur — re-mesuré sur le même corpus : **0/20 FP**, verdict `ok` (sonde sur contrôle réel) |
 | H6 | Faux positifs de `check_tu_vous` | M | ✔ banc construit (`V-6`) ; taux réel = corpus |
 | H7 | Part de `risks` qui escalade | M | ✔ sonde `hard_window_rate` ; **à adapter à F-9** |
 | H8 | Biais de longueur du juge en sélection | J | ○ `V-9` |
-| H9 | Confiance auto-déclarée mal calibrée | J | ○ `V-8` (+ jeu annoté) |
+| H9 | Confiance auto-déclarée mal calibrée | J | ✘ **confirmé avec données (V-8, 30/10, jeu annoté zh→fr)** : ECE = 0,645 (dev, n = 39) / 0,627 (test, n = 61) vs seuil pré-enregistré ≤ 0,10 — la confiance survend : moyenne 0,71–0,74 dans la tranche [0,6, 0,8] pour 9–11 % de segments réellement acceptés par l'humain ; aucune ligne sous 0,6 (le juge ne doute jamais, `confidence` inutile en soi) |
 | H10 | Fréquence de « Quoi? » émis | M | ✔ sonde `typography_delta` ; sans objet pour la correction (E-2 rend la typographie indépendante du modèle) |
 | **H11** | FP/FN de `copy_of_source` / `target_script` / `target_language_id` | M | ○ **V-13** (J2) |
 | **H12** | Détection des crédits de traducteur (E-5b) : précision/rappel | M | ○ **V-14** (J3) |
 | **H13** | Accords de genre (C-4) : banc contrastif construit (pronoms de sujet nul, participes) | M | ○ **V-15** (J6) |
-| **H14** | Le désaccord inter-passes discrimine mieux que la confiance auto-déclarée | M/J | ○ `V-8` (J2) |
+| **H14** | Le désaccord inter-passes discrimine mieux que la confiance auto-déclarée | M/J | ✔ **confirmé faiblement, avec données (V-8, 30/10, jeu annoté zh→fr)** : exactitude balancée désaccord 0,514 (dev) / 0,537 (test) vs confiance 0,500 / 0,500 (aucune confiance < 0,6 → le discriminateur confiance ne signale rien) ; précision du désaccord = 1,0 mais rappel faible (0,03/0,07) — les deux discriminateurs sont pauvres, le désaccord est simplement le moins mauvais. Matière : votes V-8a (`issue_keys` par passe, périmètre segment) |
 | **H15** | Précision de la passe de confirmation (confirmés vs jugement humain) | J | ○ `B-8` (J2) |
 
 **Non automatisable en CI** (encadré, pas tranché) : H8, H9, H14 (corrélation à l'humain), H15, le

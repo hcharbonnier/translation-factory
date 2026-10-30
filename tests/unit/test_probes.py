@@ -142,10 +142,12 @@ def test_ratio_calibration_human_translations_all_in_bounds() -> None:
 
 
 def test_ratio_calibration_flags_are_false_positives_and_alerts() -> None:
-    """Toute traduction humaine signalée est un faux positif : > 5 % ⇒ alert,
-    la sonde propose les quantiles sans jamais muter les bornes."""
+    """Toute traduction humaine signalée est un faux positif : > 5 % ⇒ alert, la sonde
+    propose les bornes par famille sans jamais les muter ; au-delà des bornes
+    de famille du script source (B-9 : han (0.5, 6.0)), c'est un défaut visible
+    du contrôle réel."""
     result = probes.probe_ratio_calibration(
-        _pair_records([2.0] * 10 + [0.2, 6.0])
+        _pair_records([2.0] * 10 + [0.2, 7.0])
     )
 
     assert result.verdict == "alert"
@@ -156,14 +158,21 @@ def test_ratio_calibration_flags_are_false_positives_and_alerts() -> None:
 
 
 def test_ratio_calibration_uses_the_real_check_ratio_bounds() -> None:
-    """La sonde réutilise le contrôle réel : un ratio 3,5 est dans les bornes
-    calibrées zh-s→fr (0.5, 4.0) mais hors bornes par défaut (0.5, 3.0) —
-    la paire du corpus décide, pas une copie des règles."""
+    """La sonde réutilise le contrôle réel : la paire du corpus décide, pas une
+    copie des règles. B-9 : sur paire non calibrée, le repli n'est plus
+    (0.5, 3.0) mais les bornes de famille du script source + médiane de
+    fenêtre — le ratio 3,5 zh→en (le faux positif massif de H5, 20/20
+    chapitres) n'est plus signalé ; un aberrant hors famille l'est toujours."""
     in_fr = probes.probe_ratio_calibration([(100, 350, "zh-s", "fr")])
-    assert in_fr.detail["flagged_current"] == 0
+    assert in_fr.detail["flagged_current"] == 0, "calibré zh→fr : 3,5 ∈ (0.5, 4.0)"
 
     uncalibrated = probes.probe_ratio_calibration([(100, 350, "zh-s", "en")])
-    assert uncalibrated.detail["flagged_current"] == 1
+    assert uncalibrated.detail["flagged_current"] == 0, (
+        "B-9 : 3,5 zh→en ∈ bornes de famille han (0.5, 6.0) — plus de faux positif"
+    )
+
+    aberrant = probes.probe_ratio_calibration([(100, 900, "zh-s", "en")])
+    assert aberrant.detail["flagged_current"] == 1, "9,0 reste hors bornes de famille"
 
 
 def test_ratio_calibration_skipped_without_data() -> None:
@@ -216,3 +225,109 @@ def test_ratio_records_from_jsonl_roundtrip(tmp_path: Path) -> None:
         (100, 250, "zh-s", "en"),
     ]
     assert probes.probe_ratio_calibration(records).n == 2
+
+
+# ---------------------------------------------------------------------------
+# copy-of-source (V-13, H11) : banc FP/FN des contrôles génériques à seuil.
+# ---------------------------------------------------------------------------
+
+
+def _v13_pairs(n: int = 8) -> list[tuple[str, str, str]]:
+    """Paires synthétiques zh→en : de **vraies** traductions (négatifs réels simulés)."""
+    pairs: list[tuple[str, str, str]] = []
+    for i in range(n):
+        zh = (
+            f"他走进第{i}座展厅，看到了一件古老的青铜器，心中感慨不已，"
+            "停下了脚步仔细端详那斑驳的纹路。"
+        )
+        en = (
+            f"He stepped into exhibit hall {i} and paused before an ancient bronze "
+            "vessel, struck by its age, studying its mottled patterns carefully."
+        )
+        pairs.append((zh, en, "en"))
+    return pairs
+
+
+def test_copy_of_source_probe_ok_on_real_translations() -> None:
+    """Banc V-13 sain : vraies traductions sans signalement, copies toutes
+    rattrapées, témoin court laissé en paix → verdict ok."""
+    result = probes.probe_copy_of_source(_v13_pairs())
+    assert result.verdict == "ok"
+    assert result.value == 0.0
+    per = result.detail["per_control"]
+    assert per["copy_of_source"]["fn"] == 0, "cible = source doit toujours être signalée"
+    assert per["target_script"]["fn"] == 0
+    assert result.detail["negatives"] == 8
+    assert result.detail["positives"] == 8
+    assert result.detail["witness"]["ok"] is True
+    measured = probes.generic._lingua_detector()[0] is not None
+    assert result.detail["target_language_id_measured"] is measured
+
+
+def test_copy_of_source_probe_alerts_on_false_positives() -> None:
+    """Une « traduction » qui copie le source n'est pas un négatif : signalée
+    comme faux positif → FP au-dessus du seuil ⇒ alert."""
+    copied = _v13_pairs(6)[0][0]
+    bad = (copied, copied, "en")  # cible = source glissée parmi les négatifs
+    result = probes.probe_copy_of_source(_v13_pairs(6) + [bad])
+    assert result.verdict == "alert"
+    per = result.detail["per_control"]
+    assert per["copy_of_source"]["fp"] == 1
+    assert per["target_script"]["fp"] == 1
+
+
+def test_copy_of_source_probe_alerts_on_false_negatives() -> None:
+    """Seuil impossible (101 %) : les copies passent inaperçues — tout
+    non-signalement d'un positif fabriqué est un faux négatif ⇒ alert."""
+    result = probes.probe_copy_of_source(_v13_pairs(4), copy_ratio=101.0)
+    assert result.verdict == "alert"
+    assert result.detail["per_control"]["copy_of_source"]["fn"] == 4
+    assert result.detail["per_control"]["target_script"]["fn"] == 0, (
+        "le banc isole le contrôle fautif : le script, lui, rattrape les copies"
+    )
+
+
+def test_copy_of_source_probe_skipped_without_records() -> None:
+    """Règle anti-faux-vert : sans corpus réel, la sonde ne valide rien."""
+    result = probes.probe_copy_of_source([])
+    assert result.verdict == "skipped"
+    assert result.value is None
+    assert result.n == 0
+
+
+# ---------------------------------------------------------------------------
+# judge_agreement (V-8, H9) : désaccord inter-passes — dépend de V-8a.
+# ---------------------------------------------------------------------------
+
+
+def test_judge_agreement_measures_windows_with_v8a_votes() -> None:
+    """Fenêtres : l'une unanime, l'autre en dissidence 1/3 (seuil de re-juge),
+    la troisième pré-V-8a — la mesure documente, elle ne note pas."""
+    unanimous = ((), (), ())
+    dissident = (
+        (("w1.c0001.p00001", "accuracy", "major"),),
+        (),
+        (),
+    )
+    result = probes.probe_judge_agreement([unanimous, dissident, (None, None, None)])
+    assert result.verdict == "ok"
+    assert result.n == 3
+    assert result.value == pytest.approx(1 / 9)
+    assert result.detail["windows_with_votes"] == 2
+    assert result.detail["passes_pre_v8a"] == 3, "fenêtre pré-V-8a : trois passes inconnues"
+    assert result.detail["windows_disagreeing"] == 1
+    assert result.detail["windows_reaching_rejudge"] == 1
+    assert result.detail["max_disagreement"] == pytest.approx(1 / 3, abs=1e-4), "arrondi 4 décimales"
+
+
+def test_judge_agreement_skipped_without_windows() -> None:
+    result = probes.probe_judge_agreement([])
+    assert result.verdict == "skipped"
+    assert result.value is None
+
+
+def test_judge_agreement_pre_v8a_alone_is_zero_not_guessed() -> None:
+    """Fenêtre entièrement pré-V-8a : désaccord non calculable → 0 (jamais supposé)."""
+    result = probes.probe_judge_agreement([(None, None, None)])
+    assert result.value == 0.0
+    assert result.detail["windows_with_votes"] == 0

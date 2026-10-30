@@ -3,14 +3,16 @@
 Contrôles transverses, sans paire de langues ni appel LLM (invariant 5) :
 
 - `copy_of_source` — la traduction est une copie de la source (rapidfuzz
-  épinglé, normalisation lettres/chiffres) → `warning` (à requalifier en
-  `blocking` par verdict de sonde V-13, plan §2.2).
+  épinglé, normalisation lettres/chiffres) → `blocking` **depuis le verdict
+  V-13 `ok` avec données (30/10 : 20 chapitres zh↔en réels de ``example/``,
+  0 FP, 0 FN, témoin sain — promotion pré-enregistrée par la doctrine §2.2)**.
 - `target_script` — la traduction est dans le script de la langue cible
   (`LanguageProfile.script`) → `blocking` (objectif : script de sortie
   majoritairement faux).
 - `target_language_id` — la traduction est dans la langue cible (identification
   `lingua`, **optionnelle derrière le drapeau** `generic_lingua_enabled`) →
-  `warning` quand actif (à requalifier par V-13), sinon inerte et explicite.
+  `warning` tant que V-13 ne l'a pas mesurée (30/10 : `lingua` absent de
+  l'environnement de mesure — jamais de promotion sans données).
 - `encoding` — mojibake (remplacement U+FFFD, contrôles C1, séquences
   UTF-8 lues en latin-1) → `blocking`.
 - `meta_text` — marqueurs d'auteur/éditeur (« Translator: », « Note du
@@ -20,11 +22,11 @@ Contrôles transverses, sans paire de langues ni appel LLM (invariant 5) :
 
 Graduation (B-6, plan §2.2) : un contrôle non calibré ne fait jamais réécrire
 du texte ; les `warning` signalent (verdict `flagged`) sans réparation.
-`copy_of_source` et `target_language_id` démarrent `warning` tant que leur taux
-de faux positifs n'est pas mesuré par la sonde `V-13` — leur promotion en
-`blocking` exige un verdict de sonde `ok` avec données. Les seuils
-(`GenericThresholds`) vivent dans `Settings` et sont **fixés avant mesure**
-(calibration B-8) — ce module reste pur : les valeurs lui sont passées.
+La promotion en `blocking` d'un contrôle `warning` exige un verdict de sonde
+`ok` **avec données** — `copy_of_source` l'a obtenu (V-13, 30/10),
+`target_language_id` pas encore. Les seuils (`GenericThresholds`) vivent dans
+`Settings` et sont **fixés avant mesure** (calibration B-8) — ce module reste
+pur : les valeurs lui sont passées.
 """
 
 from __future__ import annotations
@@ -267,7 +269,8 @@ def check_copy_of_source(
     Similarité normalisée ≥ seuil sur un segment d'au moins
     `MIN_COMPARE_CHARS` caractères, **hors** formes de bible conservées par
     décision (`strategie="keep"`, identiques par conception) et hors
-    `author_note` (non traduit).
+    `author_note` (non traduit). `blocking` depuis le verdict V-13 `ok` avec
+    données (30/10) — promotion pré-enregistrée par la doctrine §2.2.
     """
     keep = _keep_forms(bible)
     suspects: list[str] = []
@@ -279,13 +282,12 @@ def check_copy_of_source(
         if fuzz.ratio(src, tgt) >= threshold:
             suspects.append(seg_id)
     if not suspects:
-        return _check("copy_of_source", True, severity=CheckSeverity.WARNING)
+        return _check("copy_of_source", True)
     return _check(
         "copy_of_source",
         False,
         f"{len(suspects)} segment(s) copié(s) de la source (≥ {threshold:.0f} % de similarité)",
         suspects,
-        severity=CheckSeverity.WARNING,
     )
 
 

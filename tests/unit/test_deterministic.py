@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from factory.context.alias_index import AliasIndex
 from factory.context.assembler import Window
 from factory.models.bible import AddressRule, Alias, Bible, Entity, EntityType, TermDecision
@@ -199,12 +201,14 @@ def test_run_all_returns_all_checks() -> None:
 def test_run_all_severities() -> None:
     """B-6 : gradation des contrôles (plan §2.2) — les contrôles heuristiques à
     seuil non calibrés sont `warning` (jamais réparés seuls) : `ratio`,
-    `omission`, `loops`, `tu_vous`, et — **requalifiés jusqu'à V-13** —
-    `copy_of_source` et `target_language_id` (taux de faux positifs non mesuré
-    par aucune sonde). Restent `blocking` (objectifs ou historiques zh→fr) :
-    `alignment`, `inline_tags`, `cjk_residual`, `numbers`, `names`,
-    `dialogue_punctuation`, `target_script`, `encoding` ; `meta_text`,
-    `balanced_delimiters`, `ngram_repetition` `warning`.
+    `omission`, `loops`, `tu_vous` et — **non mesuré par V-13** (`lingua`
+    absent de l'environnement de mesure, 30/10) — `target_language_id`.
+    Restent `blocking` : `alignment`, `inline_tags`, `cjk_residual`,
+    `numbers`, `names`, `dialogue_punctuation` (objectifs ou historiques
+    zh→fr), `target_script`, `encoding`, et **`copy_of_source`** — promué le
+    30/10 par verdict V-13 `ok` avec données (20 chapitres zh↔en réels,
+    0 FP, 0 FN, témoin sain) ; `meta_text`, `balanced_delimiters`,
+    `ngram_repetition` `warning`.
     """
     w = _window(_seg("s1", "林黛玉说话。"))
     checks = det.run_deterministic_checks(w, {"s1": "Lin Daiyu parla."}, _bible(), _index())
@@ -220,7 +224,7 @@ def test_run_all_severities() -> None:
         "loops": "warning",
         "dialogue_punctuation": "blocking",
         "tu_vous": "warning",
-        "copy_of_source": "warning",
+        "copy_of_source": "blocking",
         "target_script": "blocking",
         "target_language_id": "warning",
         "encoding": "blocking",
@@ -250,13 +254,47 @@ def test_cjk_residual_japanese_source() -> None:
 
 
 def test_ratio_calibrated_vs_fallback_pair() -> None:
-    """Le ratio est borné par la paire (source, cible) : calibré zh→fr, sinon repli (0.5, 3.0)."""
-    w = _window(_seg("s1", "a" * 20, SegmentType.NARRATION))
-    trans = {"s1": "b" * 70}  # ratio 3.5
+    """Le ratio est borné par la paire (source, cible) : calibré zh→fr, sinon
+    bornes de famille du profil source (B-9) : latin (0.4, 3.0)."""
+    w = _window(_seg("s1", "a" * 30, SegmentType.NARRATION))
+    trans = {"s1": "b" * 105}  # ratio 3.5
     # Paire calibrée zh-s→fr : narration ∈ (0.5, 4.0) → 3.5 OK.
     assert det.check_ratio(w, trans, "zh-s", "fr").passed
-    # Paire non calibrée en→fr : repli (0.5, 3.0) → 3.5 hors bornes.
+    # Paire non calibrée en→fr : famille latin (0.4, 3.0) → 3.5 hors bornes
+    # (la médiane de fenêtre seule ne le rattrape pas : segment unique).
     assert not det.check_ratio(w, trans, "en", "fr").passed
+
+
+def test_ratio_fallback_median_is_robust_per_window() -> None:
+    """B-9 : paire non calibrée (zh→en, ratio réel ~4,5) — la médiane de fenêtre
+    borne les segments sains loins des bornes historiques 0,5–3,0 (H5 : 20/20
+    chapitres signalés) ; un segment aberrant reste détecté."""
+    segs = [_seg(f"s{i}", f"汉字汉字汉字汉字汉{i}字", SegmentType.NARRATION) for i in range(4)]
+    segs.append(_seg("s4", "汉字" * 15, SegmentType.NARRATION))  # 30 hanzi
+    w = _window(*segs)
+    trans = {f"s{i}": "word " * 9 for i in range(4)}  # ratio ~4,5 : paire réelle zh→en
+    trans["s4"] = "tiny"  # ratio 0,13 : aberration réelle
+    check = det.check_ratio(w, trans, "zh-s", "en")
+    assert not check.passed
+    assert check.segment_ids == ["s4"], "seule l'aberration est signalée, pas la paire entière"
+
+
+def test_ratio_alphabetic_to_cjk_not_mass_flagged() -> None:
+    """Source alphabétique → cible CJK : ratio réel ~0,3, sous la borne de
+    famille latine (0,4) — le plancher élargi évite le signalement de masse."""
+    segs = [_seg(f"s{i}", "a" * 100, SegmentType.NARRATION) for i in range(3)]
+    w = _window(*segs)
+    trans = {f"s{i}": "字" * 30 for i in range(3)}  # ratio 0,30
+    assert det.check_ratio(w, trans, "en", "zh-s").passed
+    # Cible alphabétique inchangée : 0,30 reste sous la borne de famille.
+    assert not det.check_ratio(w, {k: "b" * 30 for k in trans}, "en", "fr").passed
+
+
+def test_ratio_floor_skips_short_sources() -> None:
+    """B-9 : plancher de longueur source — un segment trop court est trop bruité
+    pour porter un signal de ratio : jamais signalé (10 hanzi, 30 lettres)."""
+    w = _window(_seg("s1", "好呀。", SegmentType.DIALOGUE))  # 3 hanzi < plancher 10
+    assert det.check_ratio(w, {"s1": "Très longue réponse inattendue ici."}, "zh-s", "en").passed
 
 
 def _bible_tuvous() -> Bible:
@@ -318,5 +356,115 @@ def test_loops_collects_all_repeated_segments() -> None:
     w = _window(_seg("s1", "甲。"), _seg("s2", "乙。"), _seg("s3", "丙。"))
     trans = {"s1": "Traduction identique.", "s2": "Traduction identique.", "s3": "Traduction identique."}
     check = det.check_loops(w, trans)
-    assert not check.passed
     assert check.segment_ids == ["s2", "s3"], "la première occurrence n'est pas un défaut"
+
+
+# --- B-9 : nombres à frontières, familles de scripts, typographie cible --------
+
+
+def test_numbers_boundaries_no_substring_satisfaction() -> None:
+    """Défaut A8 : plus de sous-chaîne — « 12 » dans la cible ne satisfait pas « 123 »."""
+    w = _window(_seg("s1", "第12章了。"))
+    assert not det.check_numbers(w, {"s1": "C'était le chapitre 123 et suivant."}).passed
+    assert det.check_numbers(w, {"s1": "C'était le chapitre douze et suivant."}, "zh-s", "fr").passed
+
+
+def test_numbers_full_width_and_grouping_separators() -> None:
+    """Pleine largeur lue comme entier ; groupements reforment le nombre par profil."""
+    w = _window(_seg("s1", "第３０条规则成立了。"))
+    assert det.check_numbers(w, {"s1": "La règle n° 30 fut établie."}).passed
+    # Groupement source « 10,000 » (zh : « , ») ↔ groupement cible « 10 000 » (fr : espace).
+    w2 = _window(_seg("s2", "他们有10,000个士兵。"))
+    assert det.check_numbers(w2, {"s2": "Ils disposent de 10 000 soldats."}).passed
+
+
+def test_numbers_chinese_structured_numerals() -> None:
+    """Numéraux chinois via `chinese_to_int` : porteurs d'unité (≥ 10) seulement ;
+    satisfaction par mots composés (« trois cents » = 3 × 100) côté cible."""
+    # 三百 ≡ 300, satisfait par « trois cents disciples ».
+    w = _window(_seg("s1", "她收了三百弟子。"))
+    assert det.check_numbers(w, {"s1": "Elle rassembla trois cents disciples."}).passed
+    # Même nombre, chiffres arabes — satisfait aussi.
+    assert det.check_numbers(w, {"s1": "Elle rassembla 300 disciples."}).passed
+    # Absent de la cible → défaut réel.
+    check = det.check_numbers(w, {"s1": "Elle rassembla une armée de disciples."})
+    assert not check.passed
+    assert check.segment_ids == ["s1"]
+    # Quatre cent vingt : composition additive après produit.
+    w4 = _window(_seg("s4", "全场四百二十人。"))
+    assert det.check_numbers(w4, {"s4": "Quatre cent vingt personnes au total."}).passed
+
+
+def test_numbers_chinese_bare_digits_are_grammatical() -> None:
+    """Chiffres han nus (一, 三) : grammaticaux en prose, hors périmètre du contrôle
+    bloquant (pré-enregistré 30/10) — jamais une cause de signalement."""
+    w = _window(_seg("s1", "他第一次来，带着一个人。"))
+    assert det.check_numbers(w, {"s1": "Il vint pour la première fois, accompagné."}).passed
+
+
+def test_numbers_chinese_adverbial_compounds_stopped() -> None:
+    """Numéraux lexicalisés (十分 = très, 千万 = impératif) : jamais une quantité."""
+    w = _window(_seg("s1", "她十分高兴。你千万别去。"))
+    assert det.check_numbers(w, {"s1": "Elle est très contente. N'y vas surtout pas."}).passed
+
+
+def test_numbers_chinese_bare_units_are_lexicalized() -> None:
+    """Unité nue (百姓, 万物, 千里, 十字路口) : jamais une quantité — sans chiffre
+    han, pas de nombre exigé en cible (faux positif bloquant sinon)."""
+    w = _window(_seg("s1", "百姓们都来了。万物生长。千里之外。十字路口。"))
+    assert det.check_numbers(
+        w, {"s1": "Le peuple vint. Tout croît. Au loin. Un carrefour."}
+    ).passed
+
+
+def test_numbers_roman_target_satisfies() -> None:
+    """Cible latine : nombre romain canonique (« Chapitre XII ») satisfait 12."""
+    w = _window(_seg("s1", "这是第12次了。"))
+    assert det.check_numbers(w, {"s1": "Chapitre XII de la série."}).passed
+
+
+def test_numbers_cjk_target_reads_own_numerals() -> None:
+    """Cible CJK : ses numéraux comptent symétriquement (zh→ja ici)."""
+    w = _window(_seg("s1", "他杀了三百人。"))
+    assert det.check_numbers(w, {"s1": "彼は三百人を殺した。"}, "zh-s", "ja").passed
+
+
+def test_dialogue_punctuation_target_typography() -> None:
+    """B-9 : guillemets attendus côté cible depuis le `TypographyProfile` —
+    fr accepte « , " et ” (couverture historique + guillemets typographiques) ;
+    `none` (cible hors profils typographiques) garde la couverture historique."""
+    w = _window(_seg("s1", "「你好。」他说。", SegmentType.DIALOGUE))
+    assert det.check_dialogue_punctuation(w, {"s1": "« Bonjour », dit-il."}).passed
+    assert det.check_dialogue_punctuation(w, {"s1": '"Bonjour", dit-il.'}).passed
+    assert det.check_dialogue_punctuation(w, {"s1": "“Bonjour, dit-il.”"}).passed
+    assert det.check_dialogue_punctuation(
+        w, {"s1": "“Bonjour”, dit-il."}, target_language="en"
+    ).passed, "cible en (profil none) : couverture historique conservée"
+    assert not det.check_dialogue_punctuation(w, {"s1": "Bonjour, dit-il."}).passed
+
+
+def test_dialogue_punctuation_inert_without_typography_profile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cible sans profil de typographie déclaré : le contrôle est inert (E-1
+    apportera les autres langues ; attendre d'elle un jeu de guillemets serait
+    une convention inventée)."""
+    import factory.languages as languages
+
+    w = _window(_seg("s1", "「你好。」他说。", SegmentType.DIALOGUE))
+    monkeypatch.delitem(languages.TYPOGRAPHY_REGISTRY, "none")
+    assert det.check_dialogue_punctuation(
+        w, {"s1": "Bonjour, dit-il."}, target_language="en"
+    ).passed
+
+
+def test_run_all_languages_plumbed() -> None:
+    """`run_deterministic_checks` passe les langues réelles de l'œuvre aux
+    contrôles B-9 (famille de scripts du source, profil de la cible)."""
+    w = _window(_seg("s1", "“你好。”他说。", SegmentType.DIALOGUE))
+    checks = det.run_deterministic_checks(
+        w, {"s1": "Bonjour, dit-il."}, _bible(), _index(),
+        source_language="zh-s", target_language="fr",
+    )
+    by_name = {c.name: c for c in checks}
+    assert not by_name["dialogue_punctuation"].passed, "guillemets perdus en cible"

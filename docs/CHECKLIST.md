@@ -111,7 +111,9 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       que sur `blocking`
 - [x] **Doctrine de gradation (plan §2.2) appliquée le 29/10** : `copy_of_source` et
       `target_language_id` requalifiés en `warning` jusqu'à `V-13` (faux positifs non mesurés par
-      aucune sonde) ; leur promotion en `blocking` exige un verdict `V-13` `ok` avec données
+      aucune sonde) ; **30/10 (V-13)** : `copy_of_source` **promu `blocking`** (verdict `ok`
+      avec données : 20 chapitres zh↔en réels, 0 FP/0 FN, témoin sain) ; `target_language_id`
+      reste `warning` — `lingua` absent de la mesure, aucune promotion sans données
 - [x] **B-9 (partiel)** `check_tu_vous` par segment, règles à date — `test_tu_vous_cases.py`
 - [ ] Dette : normaliser `qa_results.checks` (stockage double-encodé, les lecteurs décodent deux
       fois — `scripts/pilot_report.py`, `evaluation/annotation.py` ; format applicatif historique)
@@ -175,15 +177,62 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       `test_translation_pipeline.py`. Étendu en revue aux **deux autres portes** qui publient un
       verdict : seconde chance différée (`_run_second_chance_phase`) et re-traduction ciblée
       (`retranslate_segments`) — mêmes garde-fous (une seule bascule, jamais `repair`)
-- [ ] **B-7** contexte étendu du juge (arc `blocks[1]` + continuité `blocks[3]` + scène compacte ;
-      `slice_context` ; `plan_judge_batches`)
+- [x] **B-7** contexte étendu du juge — 30/10 : `build_judge_messages` porte **arc**
+      (`blocks[1]`), **continuité** (`blocks[3]`) et **scène compacte**
+      (`judge_scene_block` : registre + locuteurs du lot, restreinte aux segments
+      du lot, muette si l'analyse n'a rien à dire) en tête de chaque message,
+      avant fenêtre et candidat, dans l'ordre des blocs variables du traducteur ;
+      `slice_context` garde arc/continuité par lot (inchangé) et la scène est
+      filtrée par lot ; `plan_judge_batches` compte la scène (registre dans
+      `base_input`, locuteurs dans le poids de chaque segment, `JUDGE_STRUCTURED_REQUEST_TOKENS`
+      inchangé) et son empreinte + `JUDGE_MESSAGE_VERSION = 2` entrent dans les
+      clés (`judge_key`, clé du plan) : tout verdict de l'ancien format est
+      re-jugé, jamais servi depuis le cache (invariant 6) ; branché sur les
+      portes qui ont la scène sous la main (boucle QA du chapitre, seconde
+      chance via `candidate.scene` ; retouche mono-segment et re-traduction
+      ciblée restent sans scène — `None` ≡ scène muette) ; `judge.md` **non
+      édité** (E.17.4 ter : décision opérateur — sa ligne « Entrée » ne cite
+      pas les nouveaux blocs, à rafraîchir à l'occasion d'une re-calibration) ;
+      `plan_judge_batches` sans scène = plan inchangé ; rapports Stage 1
+      re-dérivables gratis (clés `repair-eval-score` inchangées, servies depuis
+      le cache) — `test_judge.py` (6 tests B-7), `test_judge_batching.py`
+      (2 tests)
 - [ ] **B-8** calibration (dev/test, `ThresholdSet` daté estampillé sur `qa_results`, garde de
       capacité du juge, précision de la confirmation H15)
-- [ ] **B-9 reste** : `check_ratio` par famille de scripts ; `check_numbers` à frontières ;
-      `check_dialogue_punctuation` via `TypographyProfile`
-- [ ] **V-8** `reliability_table` + `ece` + sonde `judge_agreement` (H9, H14)
-- [ ] **V-13** banc FP/FN `copy_of_source` / `target_script` / `target_language_id` (H11) —
-      conditionne la re-promotion de `copy_of_source`/`target_language_id` en `blocking`
+- [x] **B-9 reste** — 30/10 : `check_ratio` par **famille de scripts** (`LanguageProfile.ratio_bounds`,
+      pré-enregistrées 30/10, han (0.5, 6.0) / latin (0.4, 3.0)) + **borne robuste par médiane
+      de fenêtre** (`RATIO_MEDIAN_FACTOR = 4`, paires non calibrées) + **plancher de longueur
+      source** (`ratio_min_source_chars` : 10 han / 30 latin) — re-mesuré sur `example/` zh→en :
+      **0/20 FP** (vs 20/20 avec le repli 0,5–3,0), `zh→fr` calibré inchangé ;
+      `check_numbers` à **frontières** (`(?<!\d)…(?!\d)` — plus de sous-chaîne « 12 »/« 123 »),
+      **séparateurs de groupement** par profil (« 10 000 » ↔ « 10,000 »), **numéraux chinois**
+      via `chinese_to_int` (unité 十/百/千/万里, chiffres nus grammaticaux exclus, stoplist
+      lexicalisée 十分/千万/万千/万岁…), table **« nombre en lettres »** optionnelle par cible
+      (`number_words` fr/en + composition des chaînes : « trois cents » = 3×100,
+      « quatre cent vingt » = 420), **romains canoniques** côté cible ;
+      `check_dialogue_punctuation` via **`TypographyProfile` de la cible**
+      (`dialogue_quotes` : `fr` « " ” », `none` couverture historique ; cible sans profil =
+      inerte — autres langues avec E-1) — `test_deterministic.py`, `test_probes.py`,
+      `test_languages.py`
+- [x] **V-8** `reliability_table` + `ece` (seuil pré-enregistré ≤ 0,10) + sonde
+      `judge_agreement` + comparaison H14 — 30/10 : votes V-8a portés au jeu annoté
+      (`annotate-merge` écrit `passes` restreints au segment, périmètre B-3 ; re-fusion des
+      feuilles, κ inchangés 0,169/0,357) ; **H9 confirmé** : ECE = 0,645 (dev, n = 39) /
+      0,627 (test, n = 61) — confiance survendue (moyenne 0,71–0,74 pour 9–11 % d'acceptés
+      réels), aucune ligne sous 0,6 ; **H14 confirmé faiblement** : désaccord balancé
+      0,514/0,537 vs confiance 0,500/0,500 (précision 1,0, rappel 0,03/0,07 — les deux
+      discriminateurs sont pauvres) ; `calibrate` affiche les deux sections
+      — `test_calibration.py` (7 tests), `test_probes.py` (3 tests)
+- [x] **V-13** banc FP/FN `copy_of_source` / `target_script` / `target_language_id` (H11) —
+      30/10 : `evaluation/probes.probe_copy_of_source` (négatifs réels =
+      `parallel_corpus.parallel_chapter_texts` sur deux EPUB appariés, positifs fabriqués
+      cible = source, témoin épinglé `铁锈湖。 ↔ Lake Rusty.`, garde `MIN_COMPARE_CHARS`)
+      ; **verdict `ok` avec données** sur les 20 chapitres zh↔en réels de `example/`
+      (0 FP, 0 FN sur `copy_of_source` et `target_script` ; `target_language_id` **non
+      mesuré** — `lingua` absent de l'environnement de mesure) → **`copy_of_source` promu
+      `blocking`** (porte pré-enregistrée franchie, doctrine §2.2) ; `target_language_id`
+      reste `warning` (aucune donnée = aucune promotion) ; cas dur latin→latin non couvert
+      (corpus synthétique à construire) — `test_probes.py`, `test_parallel_corpus.py`
 - [x] `ThresholdSet` (partiel) — 29/10 : migration `0022` `qa_results.threshold_set`,
       `qa/thresholds.py` (identifiant `ts-AAAA-MM-JJ-<empreinte>`, empreinte SHA-256 des valeurs),
       estampille posée sur **toutes** les écritures QA ; **date de fixation**
@@ -273,11 +322,15 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       appariement par chapitre) — `test_parallel_corpus.py`
 - [ ] V-12 (différé) aligneur paragraphe monotone — décidé sur les données de V-11
 - [x] V-8a `JudgePass.issue_keys` — 27/10
-- [ ] V-8, V-13 (J2) · V-14 (J3) · V-15 (J6)
+- [x] **V-8** — 30/10 : `reliability_table`/`ece` + sonde `judge_agreement` + comparaison H14
+      (verdicts sur jeu annoté zh→fr, cf. J2) · **V-13** — 30/10 : banc FP/FN, verdict `ok`
+      avec données (cf. J2) · [ ] V-14 (J3) · [ ] V-15 (J6)
 - [ ] V-9 sonde `judge-length-bias` + transport stub biaisé/neutre ; commande `probe` à budget plafonné (H8)
 - [ ] V-10 rapports `artifacts/probes/<work>/<date>.json`, onglet « Sondes » de l'écran Évaluation
 - [!] **Non automatisable en CI** (encadré, pas tranché) : H8, H9, H14 (corrélation humaine), H15 ;
-      jeu annoté humain à constituer par l'opérateur
+      jeu annoté humain à constituer par l'opérateur — *30/10 : H9 et H14 ont reçu leur verdict
+      machine sur le jeu annoté (étiquettes proxy D-P2) ; la corrélation à l'humain attend la
+      relecture humaine du jeu (toujours souhaitable)*
 
 ## 6. Orchestration, reprise, parallélisme — terminé (16–22/10)
 

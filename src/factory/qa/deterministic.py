@@ -2,9 +2,11 @@
 
 Chaque contrôle retourne un `DeterministicCheck` (nom, passé, détails, segments
 suspects). Les contrôles sont purs et testables unitairement. Couvrent :
-alignement, balisage inline, résiduel de script source, ratio de longueur (par
-paire), nombres, noms de bible, omissions, boucles, ponctuation des dialogues,
-vouvoiement (par profil cible).
+alignement, balisage inline, résiduel de script source, ratio de longueur
+(calibré par paire, sinon famille de scripts + borne robuste de fenêtre — B-9),
+nombres (frontières, séparateurs par profil, numéraux chinois, mots — B-9),
+noms de bible, omissions, boucles, ponctuation des dialogues (typographie de
+la cible — B-9), vouvoiement (par profil cible).
 
 `segment_ids` porte les IDs stables des segments fautifs (invariant 1) : la
 réparation ciblée de `translation/pipeline.py` les re-traduit, `details` reste
@@ -14,12 +16,19 @@ lisible.
 from __future__ import annotations
 
 import re
+import statistics
 from collections import Counter
 
 from factory.context.alias_index import AliasIndex
 from factory.context.assembler import Window, _address_rules_a_date
-from factory.languages import get_profile
+from factory.languages import (
+    TYPOGRAPHY_REGISTRY,
+    chinese_to_int,
+    get_profile,
+    roman_to_int,
+)
 from factory.models.bible import AddressRule, Bible
+from factory.models.ir import Segment
 from factory.models.qa import CheckSeverity, DeterministicCheck
 from factory.models.translation import SceneAnalysis
 from factory.qa import term_check
@@ -45,8 +54,34 @@ RATIO_BOUNDS: dict[tuple[str, str], dict[str, tuple[float, float]]] = {
 }
 _DEFAULT_RATIO: tuple[float, float] = (0.5, 3.0)
 
-NUMBER_RE = re.compile(r"\d+")
+# Chiffres à **frontières** (B-9) : `\d` couvre l'ASCII et la pleine largeur
+# (catégorie Nd) ; les bornes excluent la sous-chaîne (« 12 » satisfait
+# désormais « 123 » — le défaut A8 disparaît).
+NUMBER_RE = re.compile(r"(?<!\d)\d+(?!\d)")
 INLINE_TAG_RE = re.compile(r"</?(?:i|b)>|<br/>")
+
+# Numéraux chinois (source) : ensemble fermé du convertisseur `chinese_to_int`.
+# Seuls les nombres **structurés** (portant une unité 十/百/千/万) sont lus :
+# un chiffre han nu (一, 三, 五…) est grammatical en prose (« 一个人 », « 第一 »)
+# et ne porte pas de signal exploitable sur un contrôle bloquant — les
+# quantités < 10 restent hors périmètre (FN assumé, pré-enregistré 30/10).
+CHINESE_NUMERAL_RE = re.compile(r"[零〇一二三四五六七八九十百千万两]+")
+_CHINESE_UNITS = frozenset("十百千万")
+_CHINESE_DIGITS = frozenset("零〇一二三四五六七八九两")
+# Composés figés où le numéral est lexicalisé (adverbe, idiomatique — jamais
+# une quantité) : « 十分 » (très), « 千万 » (impératif), « 万千 » (myriade —
+# 感慨万千), « 万岁 » (vive). Le mécanisme capture le run entier (千万, 万千)
+# ou le run + le caractère qui suit (十|分, 万|岁). Extension par constat
+# (pipeline du 30/10 : 感慨万千) — la liste reste fermée et datée.
+_CN_NUMERAL_STOPLIST = frozenset(
+    {"十分", "千万", "万分", "万一", "百般", "千金", "万千", "万岁", "千岁"}
+)
+
+# Nombres romains en cible (latine) : canoniques stricts (`roman_to_int`),
+# majuscules multi-caractères seulement (« XII » ; « I » seul = pronom anglais,
+# bruit inutile — connaissance limite documentée, le « chapitre I » romain
+# reste non reconnu côté cible).
+ROMAN_RE = re.compile(r"(?<![A-Za-z])([IVXLCDM]{2,})(?![A-Za-z])")
 
 
 def _check(
@@ -69,6 +104,18 @@ def _check(
 #: segments fautifs, `details` n'arbitre que la lisibilité (jamais la
 #: réparation, qui lit `segment_ids`).
 _DETAILS_LIMIT = 5
+
+#: Borne robuste par médiane de fenêtre (B-9, pré-enregistré 30/10) : pour une
+#: paire **non calibrée**, un segment est suspect hors de
+#: [médiane/FACTEUR, médiane×FACTEUR] — la médiane s'adapte à la paire réelle
+#: (H5 : zh→en observé ×4,2–4,8, les bornes historiques 0,5–3,0 signalaient
+#: 20/20 chapitres), la borne statique de famille (`ratio_bounds` du profil)
+#: reste le filet global.
+RATIO_MEDIAN_FACTOR = 4.0
+
+#: Plancher statique du ratio quand un source alphabétique est traduit vers une
+#: cible CJK (caractères cible / caractères source ~0,25–0,45).
+ALPHABETIC_TO_CJK_RATIO_FLOOR = 0.15
 
 
 def _fragments(parts: list[str]) -> str:
@@ -154,25 +201,65 @@ def check_ratio(
 ) -> DeterministicCheck:
     """Le ratio de longueur reste dans les bornes de la paire (source, cible).
 
+    B-9, par ordre de priorité :
+
+    - paire calibrée (`RATIO_BOUNDS`, zh→fr) : bornes par type de segment,
+      comportement historique (non-régression du couple de référence) ;
+    - paire non calibrée : borne statique **par famille de scripts** du source
+      (`LanguageProfile.ratio_bounds` — proposals de la sonde `ratio_calibration`,
+      V-7) **ou** borne robuste par **médiane de fenêtre**
+      (`RATIO_MEDIAN_FACTOR`) : la médiane estime la paire réelle sur les
+      segments sains de la fenêtre elle-même.
+
+    Plancher de longueur source (`ratio_min_source_chars`) : sous le plancher,
+    un segment est trop court pour porter un signal de ratio (2 hanzi → 8
+    lettres latines explose sans être fautif) — il n'est pas mesuré.
+
     Collecte exhaustive (B-6) : tous les segments hors bornes.
     """
-    bounds = RATIO_BOUNDS.get((source_language, target_language))
-    parts: list[str] = []
-    suspects: list[str] = []
+    calibrated = RATIO_BOUNDS.get((source_language, target_language))
+    source_profile = get_profile(source_language)
+    floor = source_profile.ratio_min_source_chars
+    family_lo, family_hi = source_profile.ratio_bounds
+    # Les bornes de famille sont indexées sur le script du source ; une cible
+    # CJK à partir d'un source alphabétique est bien plus courte en caractères
+    # (en→zh ~0,25–0,45) : plancher élargi, la médiane de fenêtre fait le fin.
+    if (
+        get_profile(target_language).script in ("han", "japanese")
+        and source_profile.script not in ("han", "japanese")
+    ):
+        family_lo = min(family_lo, ALPHABETIC_TO_CJK_RATIO_FLOOR)
+    measured: list[tuple[Segment, float]] = []
     for seg in window.segments:
         if seg.type not in TRANSLATED_TYPES:
             continue
-        fr = translations.get(seg.id, "")
-        if seg.char_count == 0:
+        if seg.char_count < floor:
             continue
-        if bounds is not None:
-            lo, hi = bounds.get(seg.type, _DEFAULT_RATIO)
+        fr = translations.get(seg.id, "")
+        measured.append((seg, len(fr) / seg.char_count))
+    if not measured:
+        return _check("ratio", True, severity=CheckSeverity.WARNING)
+    median = statistics.median(ratio for _seg, ratio in measured)
+    parts: list[str] = []
+    suspects: list[str] = []
+    for seg, ratio in measured:
+        if calibrated is not None:
+            lo, hi = calibrated.get(seg.type, _DEFAULT_RATIO)
+            bounds_hint = f" hors bornes [{lo}, {hi}]"
+            out = ratio < lo or ratio > hi
         else:
-            lo, hi = _DEFAULT_RATIO
-        ratio = len(fr) / seg.char_count
-        if ratio < lo or ratio > hi:
+            out = (
+                ratio < family_lo
+                or ratio > family_hi
+                or not median / RATIO_MEDIAN_FACTOR <= ratio <= median * RATIO_MEDIAN_FACTOR
+            )
+            bounds_hint = (
+                f" hors bornes (famille [{family_lo}, {family_hi}], "
+                f"médiane de fenêtre {median:.2f})"
+            )
+        if out:
             suspects.append(seg.id)
-            parts.append(f"{seg.id} : ratio {ratio:.2f} hors bornes [{lo}, {hi}]")
+            parts.append(f"{seg.id} : ratio {ratio:.2f}{bounds_hint}")
     if suspects:
         return _check(
             "ratio", False, _fragments(parts), suspects,
@@ -181,18 +268,147 @@ def check_ratio(
     return _check("ratio", True, severity=CheckSeverity.WARNING)
 
 
-def check_numbers(window: Window, translations: dict[str, str]) -> DeterministicCheck:
-    """Tous les nombres du source apparaissent dans la traduction.
+def _separator_pat(separators: tuple[str, ...]) -> re.Pattern[str] | None:
+    """Motif « séparateur entre deux chiffres » (groupement, B-9) — jamais décimal."""
+    if not separators:
+        return None
+    joined = "|".join(re.escape(sep) for sep in separators)
+    return re.compile(rf"(?<=\d)(?:{joined})(?=\d)")
+
+
+def _digit_ints(text: str, separators: tuple[str, ...]) -> set[int]:
+    """Nombres arabes/pleine largeur à frontières, groupements reforment un nombre."""
+    pattern = _separator_pat(separators)
+    cleaned = pattern.sub("", text) if pattern is not None else text
+    return {int(match) for match in NUMBER_RE.findall(cleaned)}
+
+
+def _chinese_ints(text: str) -> set[int]:
+    """Numéraux chinois structurés (unité 十/百/千/万) via `chinese_to_int` (B-9)."""
+    out: set[int] = set()
+    for match in CHINESE_NUMERAL_RE.finditer(text):
+        token = match.group()
+        if token in _CN_NUMERAL_STOPLIST:
+            continue
+        following = text[match.end() : match.end() + 1]
+        if token + following in _CN_NUMERAL_STOPLIST:
+            continue
+        if not any(unit in token for unit in _CHINESE_UNITS):
+            continue
+        # Une unité nue (百姓, 万物, 千里, 十字路口) est lexicalisée, pas une
+        # quantité : un numéral structuré porte au moins un chiffre han
+        # (三百, 十五, 一万). `百万` nu reste un FN assumé.
+        if not any(digit in token for digit in _CHINESE_DIGITS):
+            continue
+        value = chinese_to_int(token)
+        if value is not None and value > 0:
+            out.add(value)
+    return out
+
+
+def _word_number_runs(text: str, words: dict[str, int]) -> list[list[int]]:
+    """Valeurs des mots-nombres adjacents (une par occurrence, l'ordre du texte)."""
+    if not words:
+        return []
+    pattern = re.compile(
+        r"(?<!\w)(" + "|".join(re.escape(w) for w in sorted(words, key=len, reverse=True)) + r")(?!\w)",
+        re.IGNORECASE,
+    )
+    runs: list[list[int]] = []
+    current: list[int] = []
+    last_end = -1
+    for match in pattern.finditer(text):
+        gap = text[last_end : match.start()] if last_end >= 0 else None
+        separate = gap is not None and gap.strip(" -") not in ("", "et")
+        if separate or not current:
+            if current:
+                runs.append(current)
+            current = []
+        current.append(words[match.group().lower()])
+        last_end = match.end()
+    if current:
+        runs.append(current)
+    return runs
+
+
+def _composed_ints(runs: list[list[int]]) -> set[int]:
+    """Compose les chaînes de mots-nombres : « trois cents » (3×100), « quatre
+    cent vingt » (4×100+20), « vingt-trois » (20+3), « cent un » (100+1).
+
+    Périmètre borné (pré-enregistré 30/10) : un multiplicateur (valeur ≥ 100,
+    portée par la table : `cent`, `mille`, `hundred`, `thousand`) et des
+    quantités additives (≤ 2 mots) autour — les valeurs composées
+    n'alimentent que la **présence** (jamais le signalement côté source), une
+    composition parasite reste sans effet.
+    """
+    out: set[int] = set()
+    for values in runs:
+        out.update(values)
+        if len(values) < 2:
+            continue
+        if values[1] >= 100 and values[0] < 100:
+            head = values[0] * values[1]
+            out.add(head)
+            tails = values[2:]
+            if tails and len(tails) <= 2 and all(0 < v < 100 for v in tails):
+                out.add(head + sum(tails))
+        elif values[0] >= 100:
+            smalls = values[1:]
+            if len(smalls) <= 2 and all(0 < v < 100 for v in smalls):
+                out.add(values[0] + sum(smalls))
+        if len(values) == 2 and all(v < 100 for v in values):
+            out.add(values[0] + values[1])
+    return out
+
+
+def _roman_ints(text: str) -> set[int]:
+    out: set[int] = set()
+    for match in ROMAN_RE.finditer(text):
+        value = roman_to_int(match.group(1))
+        if value is not None:
+            out.add(value)
+    return out
+
+
+def check_numbers(
+    window: Window,
+    translations: dict[str, str],
+    source_language: str = "zh-s",
+    target_language: str = "fr",
+) -> DeterministicCheck:
+    """Tous les nombres du source apparaissent dans la traduction (B-9).
+
+    Extraction à **frontières** des deux côtés (plus de sous-chaîne : « 12 »
+    ne satisfait plus « 123 ») ; les **séparateurs de groupement** par profil
+    (`number_separators`) reforment « 10 000 » / « 10,000 » — les décimaux ne
+    sont jamais reformés (ambiguïté « 1,234 » documentée E-2). Le source
+    chinois porte ses **numéraux structurés** (unité 十/百/千/万, via
+    `chinese_to_int` ; chiffres nus grammaticaux exclus). La cible satisfait
+    aussi par **mots** (table optionnelle `number_words` + composition des
+    chaînes adjacentes : « trois cents ») et par **romains canoniques**
+    (« chapitre XII »). Cible CJK : ses propres numéraux comptent symétriquement.
 
     Collecte exhaustive (B-6) : tous les segments avec nombre absent.
     """
+    source_profile = get_profile(source_language)
+    target_profile = get_profile(target_language)
+    target_cjk = target_profile.script in ("han", "japanese")
     parts: list[str] = []
     suspects: list[str] = []
     for seg in window.segments:
         if seg.type not in TRANSLATED_TYPES:
             continue
         fr = translations.get(seg.id, "")
-        missing = sorted(n for n in set(NUMBER_RE.findall(seg.source_text)) if n not in fr)
+        source_ints = _digit_ints(seg.source_text, source_profile.number_separators)
+        if source_profile.script in ("han", "japanese"):
+            source_ints |= _chinese_ints(seg.source_text)
+        target_ints = _digit_ints(fr, target_profile.number_separators)
+        target_ints |= _composed_ints(_word_number_runs(fr, target_profile.number_words))
+        if target_profile.number_words:
+            target_ints |= _roman_ints(fr)
+        if target_cjk:
+            target_ints |= _chinese_ints(fr)
+        missing = sorted(source_ints - target_ints)
         if missing:
             suspects.append(seg.id)
             parts.append(f"{seg.id} : nombre(s) {missing[:_DETAILS_LIMIT]} absent(s)")
@@ -293,19 +509,42 @@ def check_loops(window: Window, translations: dict[str, str]) -> DeterministicCh
     return _check("loops", True, severity=CheckSeverity.WARNING)
 
 
+def _target_dialogue_quotes(target_language: str) -> tuple[str, ...]:
+    """Guillemets acceptés en cible : `TypographyProfile` de la **langue cible**
+    (B-9). Cible sans profil de typographie : vide — le contrôle est inerte
+    (E-1 apportera les autres langues ; « any cible » n'est pas une convention)."""
+    profile = get_profile(target_language)
+    typography = TYPOGRAPHY_REGISTRY.get(profile.typography)
+    if typography is None:
+        return ()
+    return typography.dialogue_quotes
+
+
 def check_dialogue_punctuation(
-    window: Window, translations: dict[str, str], source_language: str = "zh-s"
+    window: Window,
+    translations: dict[str, str],
+    source_language: str = "zh-s",
+    target_language: str = "fr",
 ) -> DeterministicCheck:
     """Les dialogues du source contenant des guillemets typographiques en gardent en sortie.
 
-    Pour zh : vérifie les guillemets chinois (avant normalisation) ; pour les autres
-    langues : vérifie les guillemets du profil source. Collecte exhaustive (B-6) :
-    tous les dialogues sans guillemets en sortie.
+    Guillemets attendus côté cible : ceux du `TypographyProfile` de la cible
+    (B-9 : `fr` et `none` débloqués, couverture historique `"`/`«` + `”` ; les
+    autres profils arrivent avec E-1). Pour zh : vérifie les guillemets
+    chinois (avant normalisation) ; pour les autres langues : les
+    `dialog_quotes` du profil source. Collecte exhaustive (B-6) : tous les
+    dialogues sans guillemets en sortie.
     """
     if source_language.startswith("zh"):
         src_quote_chars = "\u201c\u201d\u300c\u300d\u300e\u300f"
     else:
         src_quote_chars = "".join(get_profile(source_language).dialog_quotes)
+    dst_quote_chars = _target_dialogue_quotes(target_language)
+    if not dst_quote_chars:
+        # Pas de conventions déclarées pour cette cible : le contrôle est
+        # **inert** (passé), jamais un jeu de guillemets inventé (B-9 : les
+        # autres langues attendent leurs profils E-1).
+        return _check("dialogue_punctuation", True)
     parts: list[str] = []
     suspects: list[str] = []
     for seg in window.segments:
@@ -313,7 +552,7 @@ def check_dialogue_punctuation(
             continue
         fr = translations.get(seg.id, "")
         has_src_quotes = any(q in seg.source_text for q in src_quote_chars)
-        has_dst_quotes = any(q in fr for q in ('"', "\u00ab"))
+        has_dst_quotes = any(q in fr for q in dst_quote_chars)
         if has_src_quotes and not has_dst_quotes:
             suspects.append(seg.id)
             parts.append(f"{seg.id} : dialogue sans guillemets en sortie")
@@ -440,11 +679,11 @@ def run_deterministic_checks(
         check_inline_tags(window, translations),
         check_cjk_residual(window, translations, source_language),
         check_ratio(window, translations, source_language, target_language),
-        check_numbers(window, translations),
+        check_numbers(window, translations, source_language, target_language),
         check_names(window, translations, bible, alias_index, target_language),
         check_omission(window, translations, source_language),
         check_loops(window, translations),
-        check_dialogue_punctuation(window, translations, source_language),
+        check_dialogue_punctuation(window, translations, source_language, target_language),
         check_tu_vous(window, translations, bible, alias_index, target_language, scene=scene),
         *run_generic_checks(
             window, translations, source_language, target_language, generic, bible=bible

@@ -17,9 +17,12 @@ from typing import Literal
 from factory.context import assembler
 from factory.context.assembler import Window
 from factory.export.typography import apply_typography
+from factory.languages import get_profile
 from factory.models.bible import Bible
 from factory.models.ir import Segment, SegmentType
+from factory.models.qa import DeterministicCheck
 from factory.prepass import reduce
+from factory.qa import generic, judge
 from factory.qa.deterministic import check_ratio
 
 ProbeVerdict = Literal["ok", "alert", "skipped"]
@@ -301,3 +304,237 @@ def ratio_records_from_jsonl(
                 )
             )
     return records
+
+
+# ---------------------------------------------------------------------------
+# copy-of-source (V-13, H11) : banc faux positifs / faux négatifs des contrôles
+# génériques à seuil — conditionne leur promotion en `blocking` (doctrine §2.2).
+# ---------------------------------------------------------------------------
+
+#: Témoin épinglé (V-13) : une cible courte de noms propres n'est pas une copie
+#: — la garde `MIN_COMPARE_CHARS` des trois contrôles doit la laisser passer.
+_WITNESS = ("铁锈湖。", "Lake Rusty.", "en")
+
+_CONTROLS = ("copy_of_source", "target_script", "target_language_id")
+
+
+def _v13_window(index: int, text: str) -> Window:
+    return Window(
+        work_id="probe",
+        chapter_index=0,
+        segments=(
+            Segment(
+                id=f"probe.v13.{index:05d}",
+                chapter_index=0,
+                index=1,
+                source_text=text,
+                source_hash="h" * 64,
+                char_count=len(text),
+                type=SegmentType.NARRATION,
+            ),
+        ),
+    )
+
+
+def probe_copy_of_source(
+    records: Iterable[tuple[str, str, str]],
+    *,
+    threshold: float = 0.05,
+    copy_ratio: float = generic.DEFAULT_COPY_OF_SOURCE_RATIO,
+    lingua_min_confidence: float = 0.5,
+) -> ProbeResult:
+    """Banc FP/FN de `copy_of_source`, `target_script`, `target_language_id` (V-13).
+
+    Chaque enregistrement est ``(source, traduction, langue cible)`` — une
+    **vraie** traduction (négatifs réels : chapitres appariés de deux EPUB via
+    ``parallel_corpus.parallel_chapter_texts``) : une vraie traduction n'est
+    jamais fautive, tout signalement est un **faux positif**. Les **positifs
+    sont fabriqués** : cible = source (copie non traduite) — tout
+    non-signalement est un **faux négatif**. Témoin épinglé :
+    ``铁锈湖。 ↔ Lake Rusty.`` — cible courte de noms propres, jamais une
+    copie ; son signalement est un défaut du banc.
+
+    `target_language_id` n'est mesuré que si ``lingua`` est installé (sinon
+    **skipped** pour ce contrôle, jamais un faux vert). Verdict ``ok`` ⟺ FP ≤
+    ``threshold`` par contrôle mesuré **et** FN = 0 **et** témoin sain — c'est
+    ce verdict qui conditionne la promotion de `copy_of_source` /
+    `target_language_id` en `blocking` (doctrine §2.2 : sur verdict avec
+    données, jamais par défaut). Le cas dur **latin→latin** (copie fr→en) n'est
+    pas couvert : corpus synthétique à construire ; un ``ok`` ici ne promet
+    rien sur ce cas (§8).
+    """
+    entries = list(records)
+    if not entries:
+        return ProbeResult(
+            "copy-of-source",
+            None,
+            threshold,
+            "skipped",
+            0,
+            {"note": "aucune traduction réelle à mesurer"},
+            threshold_fixed_on="2026-10-30",
+        )
+    lingua_ready = generic._lingua_detector()[0] is not None
+    fp = {name: 0 for name in _CONTROLS}
+    fn = {name: 0 for name in _CONTROLS}
+    negatives = 0
+    positives = 0
+    fp_samples: dict[str, list[str]] = {name: [] for name in _CONTROLS}
+    fn_samples: dict[str, list[str]] = {name: [] for name in _CONTROLS}
+
+    def run_control(
+        name: str, window: Window, translation: str, target_language: str
+    ) -> DeterministicCheck:
+        if name == "copy_of_source":
+            return generic.check_copy_of_source(
+                window, {window.segment_ids[0]: translation}, threshold=copy_ratio
+            )
+        profile = get_profile(target_language)
+        if name == "target_script":
+            return generic.check_target_script(window, {window.segment_ids[0]: translation}, profile)
+        return generic.check_target_language_id(
+            window,
+            {window.segment_ids[0]: translation},
+            profile,
+            enabled=True,
+            min_confidence=lingua_min_confidence,
+        )
+
+    measured = tuple(
+        name for name in _CONTROLS if name != "target_language_id" or lingua_ready
+    )
+    # Négatifs réels : toute alerte est un faux positif.
+    for index, (source, target, target_language) in enumerate(entries):
+        window = _v13_window(index, source)
+        negatives += 1
+        for name in measured:
+            if not run_control(name, window, target, target_language).passed:
+                fp[name] += 1
+                if len(fp_samples[name]) < 10:
+                    fp_samples[name].append(window.segment_ids[0])
+        # Positif fabriqué : cible = source — seule une source assez longue
+        # porte un signal (garde MIN_COMPARE_CHARS, pas un faux négatif).
+        if len(generic._normalized(source)) >= generic.MIN_COMPARE_CHARS:
+            positives += 1
+            for name in measured:
+                if run_control(name, window, source, target_language).passed:
+                    fn[name] += 1
+                    if len(fn_samples[name]) < 10:
+                        fn_samples[name].append(window.segment_ids[0])
+    # Témoin : cible courte de noms propres — les trois contrôles la laissent passer.
+    witness_window = _v13_window(99999, _WITNESS[0])
+    witness_ok = all(
+        run_control(name, witness_window, _WITNESS[1], _WITNESS[2]).passed for name in measured
+    )
+    rates = {name: (fp[name] / negatives if negatives else 0.0) for name in _CONTROLS}
+    value = max(rates.values())
+    fn_total = sum(fn[name] for name in _CONTROLS)
+    verdict: ProbeVerdict = (
+        "ok"
+        if all(rate <= threshold for rate in rates.values()) and fn_total == 0 and witness_ok
+        else "alert"
+    )
+    return ProbeResult(
+        name="copy-of-source",
+        value=value,
+        threshold=threshold,
+        verdict=verdict,
+        n=negatives,
+        detail={
+            "per_control": {
+                name: {
+                    "fp": fp[name],
+                    "fn": fn[name],
+                    "fp_rate": round(rates[name], 4),
+                    "fp_sample": fp_samples[name],
+                    "fn_sample": fn_samples[name],
+                }
+                for name in _CONTROLS
+            },
+            "negatives": negatives,
+            "positives": positives,
+            "target_language_id_measured": lingua_ready,
+            "witness": {
+                "case": "铁锈湖。 ↔ Lake Rusty.",
+                "ok": witness_ok,
+            },
+            "positives_note": "fabriqués : cible = source",
+            "known_limit": "cas dur latin→latin non couvert (copie fr→en : corpus synthétique à construire)",
+            "promotion": (
+                "copy_of_source / target_language_id → blocking sur verdict ok (doctrine §2.2)"
+            ),
+        },
+        threshold_fixed_on="2026-10-30",
+    )
+
+
+# ---------------------------------------------------------------------------
+# judge_agreement (V-8, H9) : désaccord inter-passes — dépend de V-8a.
+# ---------------------------------------------------------------------------
+
+
+def probe_judge_agreement(
+    records: Iterable[Iterable[tuple[tuple[str, str, str], ...] | None]],
+) -> ProbeResult:
+    """Désaccord inter-passes du juge (V-8, H9) — matière : votes V-8a.
+
+    Chaque enregistrement = les votes d'une fenêtre : pour chaque passe, ses
+    `issue_keys` (V-8a) ou `None` (passe pré-V-8a, inconnue). Le désaccord se
+    calcule par le contrôle réel (`judge.interpass_disagreement` : fraction
+    maximale de passes en dissidence sur une clé `major+`, par lot). Mesure
+    **informative** (comme `typography_delta`) : elle documente la stabilité
+    des passes (part des fenêtres atteignant le seuil de re-juge, pré-enregistré
+    le 29/10) — H9 lui-même (la confiance est-elle calibrée ?) se tranche par
+    `calibration.reliability_table`/`ece` sur jeu annoté, pas ici.
+    """
+    windows = [list(votes) for votes in records]
+    if not windows:
+        return ProbeResult(
+            "judge_agreement", None, None, "skipped", 0,
+            {"note": "aucune fenêtre avec votes à mesurer"},
+        )
+    pre_v8a = sum(1 for votes in windows for v in votes if v is None)
+    measurable = sum(1 for votes in windows if any(v is not None for v in votes))
+    values: list[float] = []
+    reaching = 0
+    disagreeing = 0
+    for votes in windows:
+        passes = [
+            judge.JudgePass(
+                index=index,
+                judge_model="",
+                idempotency_key="",
+                confidence=0.0,
+                issue_count=0,
+                batch_index=0,
+                issue_keys=v,
+            )
+            for index, v in enumerate(votes)
+        ]
+        disagreement = judge.interpass_disagreement(passes)
+        values.append(disagreement)
+        if disagreement > 0:
+            disagreeing += 1
+        if disagreement >= judge.JUDGE_DISAGREEMENT_REJUDGE_DEFAULT:
+            reaching += 1
+    n = len(windows)
+    mean = sum(values) / n
+    return ProbeResult(
+        name="judge_agreement",
+        value=mean,
+        threshold=None,
+        verdict="ok",
+        n=n,
+        detail={
+            "windows": n,
+            "windows_with_votes": measurable,
+            "passes_pre_v8a": pre_v8a,
+            "mean_disagreement": round(mean, 4),
+            "max_disagreement": round(max(values), 4),
+            "windows_disagreeing": disagreeing,
+            "windows_reaching_rejudge": reaching,
+            "rejudge_threshold": round(judge.JUDGE_DISAGREEMENT_REJUDGE_DEFAULT, 4),
+            "note": "mesure informative : H9 se tranche par reliability_table/ece (calibration)",
+        },
+        threshold_fixed_on="2026-10-30",
+    )
