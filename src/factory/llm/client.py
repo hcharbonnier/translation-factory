@@ -378,6 +378,11 @@ def parse_completion(
     return content, parse_usage(data.get("usage")), latency_ms, cost
 
 
+def _is_openrouter(conn: BackendConn) -> bool:
+    """Le backend est-il OpenRouter ? (mapping transport du kill-switch, sonde 01/11)."""
+    return "openrouter.ai" in (conn.base_url or "")
+
+
 def _uses_responses_api(conn: BackendConn) -> bool:
     """Le backend parle-t-il le protocole OpenAI **Responses** (§0.6) ?
 
@@ -1517,6 +1522,16 @@ class LlmGateway:
             # (UnsupportedParamsError) alors que nos passerelles l'attendent
             # dans le corps. `extra_body` le porte **tel quel** (annexe 1c).
             params.setdefault("extra_body", {})["thinking"] = body["thinking"]
+            if body["thinking"] == {"type": "disabled"} and _is_openrouter(target):
+                # Kill-switch OpenRouter (sonde du 01/11/2026) : `thinking:
+                # disabled` y est **ignoré** — la pensée tourne et le raisonnement
+                # est facturé (12 tokens de raisonnement mesurés pour une réponse
+                # de 3 tokens). Le levier natif du endpoint est
+                # `reasoning: {"enabled": false}` (0 token de raisonnement, mesuré).
+                # Mapping **transport** du kill-switch SDK vers le fil du provider,
+                # périmètre D-M21 : les leviers restent ceux du SDK, la conversion
+                # par provider est l'affaire du transport (le SDK ne mappe pas ce cas).
+                params["extra_body"]["reasoning"] = {"enabled": False}
 
         start = time.perf_counter()
         try:

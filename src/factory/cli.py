@@ -20,6 +20,7 @@ from factory.db.migrate import prepare_schema, upgrade_schema_sync
 from factory.db.orm import LlmCall, Segment
 from factory.db.orm import Work as WorkRow
 from factory.evaluation import bench as bench_mod
+from factory.evaluation import chapter_ab as chab_mod
 from factory.evaluation import proxy_annotation
 from factory.evaluation import repair_eval as repair_eval_mod
 from factory.ingestion import pipeline
@@ -1171,19 +1172,54 @@ def translator_ab(
         str | None,
         typer.Option(help="Limiter aux chapitres (ex : 1-3 ; défaut : tous ceux du jeu)"),
     ] = None,
+    prompt: Annotated[
+        Path | None,
+        typer.Option(
+            help="Variante de prompt hors prompts/{version}/ (jeton "
+            "__TRANSLATE_CONSTRAINTS__ obligatoire), journalisée lab:<fichier>"
+        ),
+    ] = None,
+    thinking: Annotated[
+        bool | None,
+        typer.Option(
+            "--thinking/--no-thinking",
+            help="Bascule la pensée du candidat (défaut : réglage du rôle) — "
+            "le spec change, les clés d'idempotence des configs sont distinctes",
+        ),
+    ] = None,
+    label: Annotated[
+        str | None,
+        typer.Option(
+            help="Étiquette de config : run_id=ab-<label> (coût par config) et "
+            "rapport translator-ab-<œuvre>-<label>.json — un label = une config, jamais réutilisé"
+        ),
+    ] = None,
+    judge_score: Annotated[
+        bool,
+        typer.Option(
+            "--judge-score",
+            help="Note en plus les traductions publiée et candidat 0-10 (rôle "
+            "judge, aveugle, barème ancré) — indicateur exploratoire continu",
+        ),
+    ] = False,
 ) -> None:
     """Banc A/B de traducteurs : même source, deux modèles, même proxy (D-P2).
 
     Re-traduit les segments du jeu avec le candidat via la **route réelle**
     (aucune ligne publiée touchée, clés dédiées `ab-…`), les fait étiqueter par
     le proxy `claude-sonnet-5.5` (grille E.6, à l'aveugle comme le jeu) et
-    compare **par segment** à l'étiquette publiée : taux de refus, table
-    appariée, améliorations/dégradations. Le rôle `translator` étant le pivot
-    (invalidation du corpus), la bascule se décide sur ce rapport — application
-    manuelle ensuite.
+    compare **par segment** à l'étiquette publiée : barre majeure (`repair`,
+    l'axe de qualité), refus E.6 (saturant, informatif), table appariée,
+    améliorations/dégradations, coût du run par rôle. Le rôle `translator` étant
+    le pivot (invalidation du corpus), la bascule se décide sur ce rapport —
+    application manuelle ensuite.
     """
     if not WORK_ID_PATTERN.match(work_id):
         raise typer.BadParameter("identifiant d'œuvre invalide (1–32 car. [A-Za-z0-9_-])")
+    if label is not None and not WORK_ID_PATTERN.match(label):
+        raise typer.BadParameter("étiquette invalide (1–32 car. [A-Za-z0-9_-])")
+    if prompt is not None and not prompt.is_file():
+        raise typer.BadParameter(f"fichier de variante introuvable : {prompt}")
     chapter_indices = _parse_chapter_indices(chapters) if chapters else None
     from factory.evaluation import translator_ab as ab_mod
     from factory.llm.roles import ModelsConfig, RoleConfig
@@ -1207,15 +1243,8 @@ def translator_ab(
                     **models.roles,
                     # D-M17 : le routage est par rôle — le candidat **est** le
                     # rôle translator de ce gateway (aucune bascule silencieuse).
-                    "translator": RoleConfig(
-                        model=model,
-                        thinking=translator_cfg.thinking,
-                        reasoning_effort=translator_cfg.reasoning_effort,
-                        reasoning_budget=translator_cfg.reasoning_budget,
-                        max_token=translator_cfg.max_token,
-                        effort_ladder=translator_cfg.effort_ladder,
-                        output_mode=translator_cfg.output_mode,
-                        backend_id=translator_cfg.backend_id,
+                    "translator": ab_mod.candidate_translator_config(
+                        translator_cfg, model, thinking
                     ),
                     "annotator": RoleConfig(
                         model=ab_mod.ANNOTATOR_MODEL,
@@ -1225,7 +1254,8 @@ def translator_ab(
                     ),
                 },
             )
-            gateway = build_gateway(settings, models, sessions, run_id=f"ab-{work_id}")
+            ab_run_id = f"ab-{label}" if label is not None else f"ab-{work_id}"
+            gateway = build_gateway(settings, models, sessions, run_id=ab_run_id)
             async with session_scope(sessions) as session:
                 report = await ab_mod.run_translator_ab(
                     session,
@@ -1237,17 +1267,220 @@ def translator_ab(
                     translator_model=model,
                     game_rows=game_rows,
                     chapter_indices=chapter_indices,
+                    prompt_file=prompt,
+                    label=label,
+                    with_judge_score=judge_score,
                 )
             data = report.as_dict()
             typer.echo(f"segments appariés : {report.n} ({model})")
             typer.echo(
-                f"refus publiée : {report.published_rejected} "
+                f"majeurs publiée : {report.published_majors} "
+                f"({data['published_major_rate']:.2%}) — "
+                f"majeurs candidat : {report.candidate_majors} "
+                f"({data['candidate_major_rate']:.2%})"
+            )
+            typer.echo(
+                f"refus E.6 publiée : {report.published_rejected} "
                 f"({data['published_rejection_rate']:.2%}) — "
-                f"refus candidat : {report.candidate_rejected} "
+                f"refus E.6 candidat : {report.candidate_rejected} "
                 f"({data['candidate_rejection_rate']:.2%})"
             )
-            typer.echo(f"améliorations : {report.improved} — dégradations : {report.degraded}")
-            out = settings.artifacts_dir / "eval" / f"translator-ab-{work_id}.json"
+            typer.echo(
+                f"majeurs — améliorations : {report.major_improved} — "
+                f"dégradations : {report.major_degraded}"
+            )
+            typer.echo(
+                f"refus E.6 — améliorations : {report.improved} — "
+                f"dégradations : {report.degraded}"
+            )
+            if report.judge_n:
+                typer.echo(
+                    f"note juge 0-10 ({report.judge_n} paires) : "
+                    f"publiée {report.judge_published_mean:.2f} — "
+                    f"candidat {report.judge_candidate_mean:.2f} "
+                    f"(Δ {report.judge_delta_mean:+.2f}) — "
+                    f"victoires/défaites/égalités : "
+                    f"{report.judge_wins}/{report.judge_losses}/{report.judge_ties}"
+                )
+            for role, u in sorted(report.usage.items()):
+                typer.echo(
+                    f"usage[{role}] : {u['calls']} appel(s) — in {u['input_tokens']} — "
+                    f"out {u['output_tokens']} — raisonnement {u['reasoning_tokens']} — "
+                    f"USD {u['cost_usd']:.6f}"
+                )
+            out = settings.artifacts_dir / "eval" / (
+                f"translator-ab-{work_id}-{label}.json"
+                if label is not None
+                else f"translator-ab-{work_id}.json"
+            )
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+            typer.echo(f"rapport : {out}")
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
+@app.command()
+def chapter_ab(
+    work_id: Annotated[str, typer.Argument(help="ID de l'œuvre")],
+    model: Annotated[
+        str, typer.Argument(help="Modèle traducteur candidat (ex. xiaomi/mimo-v2.6-pro)")
+    ],
+    games: Annotated[
+        list[Path], typer.Argument(help="Jeux annotés JSONL (lignes du jeu)")
+    ],
+    prompt: Annotated[
+        Path,
+        typer.Option(
+            help="Prompt de la route chapitre (contrat de sortie libre, jeton "
+            "__TRANSLATE_CONSTRAINTS__ obligatoire) — ex. prompts/lab/chapter-v5.md"
+        ),
+    ],
+    chapters: Annotated[
+        str | None,
+        typer.Option(help="Limiter aux chapitres (ex : 1-3 ; défaut : ceux du jeu)"),
+    ] = None,
+    thinking: Annotated[
+        bool | None,
+        typer.Option(
+            "--thinking/--no-thinking",
+            help="Bascule la pensée du candidat (défaut : réglage du rôle)",
+        ),
+    ] = None,
+    label: Annotated[
+        str | None,
+        typer.Option(help="Étiquette de config : run_id=chab-<label>, rapport dédié"),
+    ] = None,
+    judge_score: Annotated[
+        bool,
+        typer.Option(
+            "--judge-score",
+            help="Note 0-10 du juge (aveugle) sur les paires fondues/extraites",
+        ),
+    ] = False,
+) -> None:
+    """Banc « chapitre entier » : le chapitre est traduit en une fois, en texte libre.
+
+    La route segmentée (commande `translator-ab`) impose un segment par segment ;
+    ici le modèle reçoit le chapitre continu et rend une traduction continue, dont
+    les traductions par segment sont **extraites** par alignement monotone à
+    transitions m-n : fusions 2-1 / 1-2 détectées, côté source fusionné pour
+    garder des paires 1-1. Comparaison appariée avec les traductions publiées
+    fondues (proxy E.6 + juge 0-10, aveugle) ; la qualité d'alignement (types de
+    transition) est rapportée **à part** de la qualité de traduction.
+    """
+    if not WORK_ID_PATTERN.match(work_id):
+        raise typer.BadParameter("identifiant d'œuvre invalide (1–32 car. [A-Za-z0-9_-])")
+    if label is not None and not WORK_ID_PATTERN.match(label):
+        raise typer.BadParameter("étiquette invalide (1–32 car. [A-Za-z0-9_-])")
+    if not prompt.is_file():
+        raise typer.BadParameter(f"fichier de prompt introuvable : {prompt}")
+    chapter_indices = _parse_chapter_indices(chapters) if chapters else None
+
+    from factory.evaluation import translator_ab as ab_mod
+    from factory.llm.roles import ModelsConfig, RoleConfig
+
+    async def run() -> None:
+        settings = get_settings()
+        configure_logging(settings.log_level)
+        engine = make_engine(settings)
+        await ensure_schema(engine)
+        sessions = make_session_factory(engine)
+        try:
+            game_rows = ab_mod.game_rows_from_jsonl([str(p) for p in games])
+            async with session_scope(sessions) as session:
+                work = await persist.load_work(session, work_id)
+                if work is None:
+                    raise typer.BadParameter(f"œuvre inconnue : {work_id}")
+                models = await effective_models(session)
+            translator_cfg = models.get("translator")
+            models = ModelsConfig(
+                version=models.version,
+                roles={
+                    **models.roles,
+                    # D-M17 : le candidat **est** le rôle translator du gateway.
+                    "translator": ab_mod.candidate_translator_config(
+                        translator_cfg, model, thinking
+                    ),
+                    "annotator": RoleConfig(
+                        model=ab_mod.ANNOTATOR_MODEL,
+                        thinking=True,
+                        reasoning_effort=proxy_annotation.DEFAULT_PROXY_EFFORT,
+                        output_mode="auto",
+                    ),
+                },
+            )
+            chab_run_id = f"chab-{label}" if label is not None else f"chab-{work_id}"
+            # json_mode=False : la traduction libre sort en **texte** — le
+            # fallback `response_format: json_object` du gateway contraindrait
+            # le modèle en JSON et l'effondrerait en dictionnaire dégénéré.
+            gateway = build_gateway(
+                settings, models, sessions, run_id=chab_run_id, json_mode=False
+            )
+            async with session_scope(sessions) as session:
+                report = await chab_mod.run_chapter_ab(
+                    session,
+                    sessions,
+                    work,
+                    gateway,
+                    settings,
+                    models,
+                    translator_model=model,
+                    game_rows=game_rows,
+                    chapter_indices=chapter_indices,
+                    prompt_file=prompt,
+                    label=label,
+                    with_judge_score=judge_score,
+                )
+            data = report.as_dict()
+            typer.echo(f"groupes appariés : {report.n} ({model})")
+            typer.echo(
+                f"alignement (tous groupes) : {dict(sorted(report.alignment_kinds.items()))}"
+            )
+            typer.echo(
+                f"alignement (groupes du jeu) : "
+                f"{dict(sorted(report.alignment_kinds_game.items()))}"
+            )
+            for err in report.chapter_errors:
+                typer.echo(f"alerte : {err}")
+            typer.echo(
+                f"majeurs publiée : {report.published_majors} "
+                f"({data['published_major_rate']:.2%}) — "
+                f"majeurs candidat : {report.candidate_majors} "
+                f"({data['candidate_major_rate']:.2%})"
+            )
+            typer.echo(
+                f"refus E.6 publiée : {report.published_rejected} "
+                f"({data['published_rejection_rate']:.2%}) — "
+                f"refus E.6 candidat : {report.candidate_rejected} "
+                f"({data['candidate_rejection_rate']:.2%})"
+            )
+            typer.echo(
+                f"majeurs — améliorations : {report.major_improved} — "
+                f"dégradations : {report.major_degraded}"
+            )
+            if report.judge_n:
+                typer.echo(
+                    f"note juge 0-10 ({report.judge_n} paires) : "
+                    f"publiée {report.judge_published_mean:.2f} — "
+                    f"candidat {report.judge_candidate_mean:.2f} "
+                    f"(Δ {report.judge_delta_mean:+.2f}) — "
+                    f"victoires/défaites/égalités : "
+                    f"{report.judge_wins}/{report.judge_losses}/{report.judge_ties}"
+                )
+            for role, u in sorted(report.usage.items()):
+                typer.echo(
+                    f"usage[{role}] : {u['calls']} appel(s) — in {u['input_tokens']} — "
+                    f"out {u['output_tokens']} — raisonnement {u['reasoning_tokens']} — "
+                    f"USD {u['cost_usd']:.6f}"
+                )
+            out = settings.artifacts_dir / "eval" / (
+                f"chapter-ab-{work_id}-{label}.json"
+                if label is not None
+                else f"chapter-ab-{work_id}.json"
+            )
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
             typer.echo(f"rapport : {out}")

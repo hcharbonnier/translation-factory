@@ -686,7 +686,8 @@ async def test_partial_repair_targets_only_suspects(file_engine, tmp_path: Path)
     contrôle `warning` et ne répare plus seul — voir
     `test_warning_only_failure_flags_without_repair`.)
 
-    - le message de réparation nomme le segment suspect et n'emporte que lui ;
+        - le message de réparation nomme le segment suspect, avec ses voisins
+          sains en lecture seule (cadre v2 : style, continuité, cohérence) ;
     - les segments intacts gardent modèle traducteur + tentative 1 ;
     - le segment réparé porte le modèle de réparation (escaladé) + sa tentative ;
     - la clé de ligne dérive du matériel pré-réparation (pas du QA post-réparation).
@@ -729,8 +730,12 @@ async def test_partial_repair_targets_only_suspects(file_engine, tmp_path: Path)
         repair_user = repair_bodies[0]["messages"][1]["content"]
         assert SEG2 in repair_user, "le message nomme le segment suspect"
         assert "segments suspects" in repair_user, "les suspects des contrôles sont nommés"
-        assert SEG1 not in repair_user and SEG3 not in repair_user, (
-            "réparation ciblée : les segments sains ne sont pas envoyés"
+        # Cadre v2 : les segments sains entrent en **voisins** (lecture seule,
+        # « ne pas modifier ») mais ne sont jamais des cibles de correction.
+        assert f"[{SEG1}] voisin" in repair_user and f"[{SEG3}] voisin" in repair_user
+        assert "ne pas modifier" in repair_user
+        assert f"[{SEG1}] source :" not in repair_user and f"[{SEG3}] source :" not in repair_user, (
+            "réparation ciblée : les segments sains ne sont pas des cibles"
         )
 
         rows = {
@@ -769,12 +774,14 @@ async def test_partial_repair_targets_only_suspects(file_engine, tmp_path: Path)
             [SEG2], [], [DeterministicCheck(name="cjk_residual", passed=False)]
         )
         expected = idempotency_key(
-            "repair", repaired.context_hash, pre_material, "1", repaired.model, prompt_fp, SEG2
+            "repair", repaired.context_hash, pre_material, "1", repaired.model, prompt_fp,
+            f"msg:{repair_mod.ATTEMPT_MESSAGE_VERSION}", SEG2,
         )
         assert repaired.idempotency_key == expected
         post_material = repair_mod._issues_digest([SEG2], [], [])
         assert repaired.idempotency_key != idempotency_key(
-            "repair", repaired.context_hash, post_material, "1", repaired.model, prompt_fp, SEG2
+            "repair", repaired.context_hash, post_material, "1", repaired.model, prompt_fp,
+            f"msg:{repair_mod.ATTEMPT_MESSAGE_VERSION}", SEG2,
         )
 
 

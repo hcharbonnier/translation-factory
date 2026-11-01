@@ -33,6 +33,7 @@ def build_gateway(
     *,
     run_id: str | None = None,
     limiter: Limiter | None = None,
+    json_mode: bool | None = None,
 ) -> LlmGateway:
     # Plafond de requêtes concurrentes vers le backend (`llm_max_concurrency`,
     # 0 = illimité) : file d'attente dans la passerelle. Un limiteur partagé
@@ -62,7 +63,14 @@ def build_gateway(
         # qui, en `response_format: json_object`, place le JSON dans `reasoning` et
         # laisse `content` vide — le mode JSON est désactivé quand la surcharge est
         # active (`models.dev_override`) : le prompt impose déjà le JSON strict.
-        json_mode=not models.dev_override,
+        # `json_mode` explicite (route chapitre : sortie texte libre) : un appel
+        # sans schéma ne doit jamais être contraint en JSON — le fallback
+        # `response_format: json_object` y ferait s'effondrer le modèle en
+        # dictionnaire dégénéré (mesuré : 11 129 tokens de raisonnement pour
+        # 78 octets de sortie).
+        json_mode=(
+            (not models.dev_override) if json_mode is None else json_mode
+        ),
         limiter=limiter,
         timeout=settings.llm_timeout,
     )

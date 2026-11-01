@@ -40,6 +40,15 @@ REPAIR_PROMPT_FILE = "repair.md"
 # Nombre maximal de rondes de réparation (tentatives numérotées 1..N).
 MAX_REPAIR_ATTEMPTS = 2
 
+#: Version du **format des messages** de réparation (patron `JUDGE_MESSAGE_VERSION`).
+#: Le format (blocs de contexte injectés) ne figure dans la clé qu'à travers
+#: cette constante : la changer re-joue toute tentative (jamais un rejeu d'une
+#: réparation produite avec un autre format de message — invariant 6). La v2
+#: ajoute au bloc entités le préfixe stable (style, noyau de bible), l'arc, la
+#: continuité et les voisins directs des segments fautifs (constat étape 2 :
+#: la réparation aveugle au style/voisinage introduisait des défauts).
+ATTEMPT_MESSAGE_VERSION = 2
+
 
 def load_repair_prompt(prompts_dir: str | Path, version: str) -> str:
     """Prompt de réparation, fragment de contraintes inclus (F2, R7).
@@ -107,6 +116,7 @@ def _attempt_key(
         str(attempt),
         translator_model,
         prompt_fingerprint(repair_prompt),
+        f"msg:{ATTEMPT_MESSAGE_VERSION}",
     ]
     if segment_id is not None:
         parts.append(segment_id)
@@ -247,9 +257,19 @@ def build_repair_messages(
     target_language: str = "fr",
 ) -> list[dict[str, str]]:
     """Messages de réparation ; la langue de sortie est déclarée (v3) et les
-    segments suspects des contrôles déterministes sont nommés."""
+    segments suspects des contrôles déterministes sont nommés.
+
+    Depuis `ATTEMPT_MESSAGE_VERSION` 2, le cadre est **celui de la passe de
+    traduction** : préfixe stable (consignes, guide de style, noyau de bible),
+    bloc d'arc, entités (décisions + matrice d'appel), continuité — puis les
+    segments fautifs avec leurs **voisins directs** (source + traduction
+    actuelle, « ne pas modifier »). Sans ce cadre, la réparation corrigeait le
+    défaut signalé en cassant le style, la politesse ou la cohérence de registre
+    qu'elle ne pouvait pas voir (constat étape 2, split test).
+    """
     segment_by_id = {s.id: s for s in window.segments}
     failed_set = set(failed_ids)
+    ordered_ids = [s.id for s in window.segments]
     issue_by_segment: dict[str, list[str]] = {}
     for issue in issues:
         if issue.segment_id in failed_set:
@@ -263,12 +283,30 @@ def build_repair_messages(
     ]
     target_name = get_profile(target_language).name
 
-    parts = [context.blocks[2], ""]  # bloc entités (décisions + matrice d'appel)
-    parts.append("== SEGMENTS À CORRIGER ==")
+    parts = [context.blocks[0], "", context.blocks[1], ""]
+    parts.append(context.blocks[2])
+    parts.append("")
+    parts.append(context.blocks[3])
+    parts.append("")
+    parts.append("== SEGMENTS À CORRIGER (voisins pour la cohérence, ne pas modifier) ==")
     for seg_id in failed_ids:
         seg = segment_by_id.get(seg_id)
         if seg is None:
             continue
+        pos = ordered_ids.index(seg_id) if seg_id in ordered_ids else -1
+        for neighbor_id in (
+            ordered_ids[pos - 1] if pos > 0 else None,
+            ordered_ids[pos + 1] if pos < len(ordered_ids) - 1 else None,
+        ):
+            if neighbor_id is None or neighbor_id in failed_set:
+                continue
+            neighbor = segment_by_id.get(neighbor_id)
+            if neighbor is None:
+                continue
+            parts.append(
+                f"[{neighbor_id}] voisin : {neighbor.source_text} "
+                f"→ {translations.get(neighbor_id, '')}"
+            )
         parts.append(f"[{seg_id}] source : {seg.source_text}")
         parts.append(f"[{seg_id}] traduction actuelle : {translations.get(seg_id, '')}")
         for desc in issue_by_segment.get(seg_id, []):

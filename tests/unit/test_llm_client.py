@@ -9,6 +9,7 @@ stub, par le client lui-même (invariant 9).
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 from typing import Any
 
@@ -276,7 +277,42 @@ async def test_thinking_levers_reach_the_sdk(
     assert "thinking" not in seen[0], "levier porté par extra_body, pas comme paramètre"
     assert seen[0]["_skip_mcp_handler"] is True, "pont MCP du SDK désactivé (dépendance absente)"
     assert "reasoning" not in seen[0] and "enable_thinking" not in str(seen[0]), (
-        "plus de dialecte maison (D-M21)"
+        "plus de dialecte maison (D-M21) — sauf mapping transport OpenRouter (test dédié)"
+    )
+
+
+async def test_openrouter_kill_switch_maps_to_native_reasoning_lever(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Kill-switch OpenRouter (sonde 01/11/2026) : `thinking: disabled` y est
+    ignoré (la pensée tourne, raisonnement facturé) — le transport mappe le
+    kill-switch SDK vers le levier natif `reasoning: {"enabled": false}`
+    (0 token de raisonnement, mesuré). Mapping **par provider** : aucun autre
+    backend ne reçoit le champ `reasoning` (D-M21)."""
+    seen: list[dict[str, Any]] = []
+
+    async def fake_acompletion(**kwargs: Any) -> _FakeResponse:
+        seen.append(kwargs)
+        return _FakeResponse(_chat())
+
+    monkeypatch.setattr("factory.llm.client.litellm.acompletion", fake_acompletion)
+    models = ModelsConfig(
+        version=1,
+        roles={"extractor": RoleConfig(model="m/e", thinking=False)},
+    )
+    gateway = build_stub_gateway(session, never_called(), str(tmp_path), models=models)
+    gateway._transport = None
+    gateway._default_conn = dataclasses.replace(
+        gateway._default_conn, base_url="https://openrouter.ai/api/v1"
+    )
+    await gateway.complete(
+        session=session, role="extractor", messages=_messages(), schema=A, idempotency_key="k-or"
+    )
+    assert seen[0]["extra_body"]["thinking"] == {"type": "disabled"}, (
+        "le kill-switch SDK part toujours tel quel"
+    )
+    assert seen[0]["extra_body"]["reasoning"] == {"enabled": False}, (
+        "levier natif OpenRouter : seule façon mesurée de couper la pensée"
     )
 
 
