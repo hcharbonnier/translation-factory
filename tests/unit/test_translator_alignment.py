@@ -81,6 +81,28 @@ def test_validate_output_accepts_bracketed_ids() -> None:
     assert translator.normalize_segment_id("s1") == "s1"
 
 
+def test_validate_output_accepts_typed_bracketed_ids() -> None:
+    """D-J11 (bascule gemini) : gemini **annote** parfois la clé d'un suffixe
+    `|type` (observé chapitre 12 du banc, ex. `[id|dialogue]`) — seul le
+    préfixe avant le premier `|` est retenu ; un ID segment ne contient
+    jamais `|`, le contenu des traductions n'est jamais touché."""
+    validated = translator.validate_translation_output(
+        ["wpilot.c0012.p00005", "wpilot.c0012.p00006"],
+        _output(
+            ("[wpilot.c0012.p00005|dialogue]", "premier"),
+            ("wpilot.c0012.p00006|narration", "second"),
+        ),
+    )
+
+    assert validated.translations == {
+        "wpilot.c0012.p00005": "premier",
+        "wpilot.c0012.p00006": "second",
+    }
+    assert validated.missing_ids == []
+    assert validated.extra_ids == []
+    assert translator.normalize_segment_id("[ s1 | dialogue ]") == "s1"
+
+
 async def test_translate_window_retries_only_missing_segments() -> None:
     context = cast(
         AssembledContext,

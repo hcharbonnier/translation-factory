@@ -456,6 +456,56 @@ chapitre/œuvre jamais traduits (E-4 ○).
   mesure κ test à **0,323** — le seuil qualifie le rôle `judge` sur la mesure
   honnête. Toujours configurable/modifiable (admin, `SETTING_SCHEMAS`) ;
   changement de protocole tracé.
+- **D-J11 (bascule du pivot traducteur, 01/11)** : opérateur — `translator`
+  passe de `xiaomi/mimo-v2.6-pro` à **`google/gemini-3.1-pro-preview`**
+  (`pilot_setup` ROLES ; seul un changement de modèle réassigne un rôle).
+  **Données (banc A/B apparié, 100 paires, proxy E.6 identique, route réelle)** :
+  wwitness (ch. 1-3, 40 paires) 8 → 5 majeurs ; wpilot ch. 2/3/5 (17) 1 → 1
+  identique ; wpilot ch. 1/4/6/9-20 (43) 9 → 5 — **combiné 18 → 11 (−39 %)**,
+  11 améliorations / 4 dégradations (McNemar sur discordants, **p ≈ 0,12** —
+  suggestif, sous le seuil usuel), 3 runs dans le même sens (2 gains, 1 nul) ;
+  refus E.6 saturés des deux côtés (89 → 91) — l'axe mineur ne discrimine
+  rien. **Arbitrage assumé** : direction des données vs coût/invalidation,
+  pas une évidence statistique — le corpus pilote est le moment le moins cher
+  pour basculer, l'invalidation croissant avec la taille du corpus.
+  **Spec déployé = spec mesuré** : `thinking:on` (hérité de la base au banc),
+  `max_token = None` (historique incident `max_token`) →
+  `bk_…:google/gemini-3.1-pro-preview|thinking:on`. Divergence assumée :
+  l'échelle d'escalade `('low', 'high')` (profil effort publié) remplace
+  l'échelle vide du banc (mimo toggle) — les fenêtres difficiles escaladent
+  désormais. **Conséquences** : (a) invalidation du corpus — spec dans le
+  `context_hash` (invariant 6), 23 chapitres stale (wpilot 20 + wwitness 3),
+  re-traduction au prochain passage du pipeline ; (b) tolérance d'alignement
+  `[id|type]` ajoutée à `normalize_segment_id` (quirk observé chapitre 12 du
+  banc : gemini annote la clé d'un suffixe `|type`) ; (c)
+  `second_chance_translator` (z-ai/glm-5.3-flash) n'est plus « strictement
+  plus fort » que le pivot — à requalifier avant toute ouverture du gate ;
+  (d) `budget_usd` réaligné sur D-B1 (1000) dans `pilot_setup` — la base était
+  retombée à 10 après le re-run de l'incident `max_token`. Familles D-M9
+  respectées (judge openai ≠ translator google ; annotateur anthropic). Reste
+  en marge : sorties tronquées sur fenêtres denses (F-7, J3), coût réel gemini
+  à extrapoler au pilote.
+- **D-J12 (re-bascule du pivot : glm-5.3-flash, 01/11)** : opérateur — gemini
+  (D-J11) est **hors budget à l'usage** : 0,30 $ pour la seule traduction du
+  chapitre 1 de `wwitness` (90 segments), soit ~0,003 $/segment hors QA.
+  `translator` = **`z-ai/glm-5.3-flash`** (pivot flash, coût contenu) et
+  `second_chance_translator` = **`deepseek/deepseek-v4.1-flash-1017`** (le
+  pivot et la seconde chance ne peuvent partager une famille — garde D-M9 de
+  `pilot_setup` ; deepseek ≠ z-ai ≠ openai). **Arbitrage coût assumé, sans
+  mesure** : glm-5.3-flash n'a jamais été mesuré comme traducteur (l'A/B
+  100 paires = gemini vs mimo) — D-J11 est tourné sur le budget, pas sur les
+  données. Écart de doctrine tracé : « strictement plus fort que translator »
+  (table des rôles, AGENTS.md) n'est pas établi pour deepseek flash vs glm
+  flash — gate `second_chance_enabled` fermé, coût nul, **requalification
+  exigée avant toute ouverture** (force ET pensée coupée du modèle).
+  **Specs effectifs** : pivot `bk_…:z-ai/glm-5.3-flash|thinking:on` (l'effort
+  `medium` prévu a été refusé à l'enregistrement — glm publie
+  `low/high/max`), seconde chance `…:deepseek-v4.1-flash-1017|thinking:off|
+  max_token:32768`. gemini reste enregistré **sans rôle** (modèle de mesure
+  du banc A/B, reproducible). **Conséquences** : re-invalidation du corpus —
+  les 172 segments gemini publiés (wpilot ch. 1-3, D-J11) sont repris en glm
+  au prochain passage ; re-traduction complète du corpus mesuré dès
+  rechargement de la clé OpenRouter (crédits épuisés 01/11).
 - **D-J2 (application du jeu B-8)** : l'application manuelle des valeurs calibrées
   (`ts-2026-10-30`) est **reportée** jusqu'au verdict de capacité de D-J1 (la
   calibration a été mesurée avec l'ancien juge).

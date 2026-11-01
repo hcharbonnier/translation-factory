@@ -57,12 +57,18 @@ def normalize_segment_id(value: str) -> str:
 
     Un modèle qui renvoie les IDs **entre crochets** — la forme visuelle `[id]`
     de la source, observée sur `gemini-3.1-pro` (30/10, banc A/B) — est
-    apparié après retrait des crochets. Les IDs restent des IDs : aucune
-    transformation de texte de traduction n'est permise ici.
+    apparié après retrait des crochets. D-J11 : gemini parfois **annote** la
+    clé d'un suffixe `|type` (observé chapitre 12 du banc, ex.
+    `[wpilot.c0012.p00005|dialogue]`) ; un ID segment ne contient jamais `|`
+    (`WORK_ID_PATTERN` `[A-Za-z0-9_-]`), seul le préfixe avant le premier `|`
+    est retenu. Les IDs restent des IDs : aucune transformation de texte de
+    traduction n'est permise ici.
     """
     seg_id = value.strip()
     if seg_id.startswith("[") and seg_id.endswith("]"):
         seg_id = seg_id[1:-1].strip()
+    if "|" in seg_id:
+        seg_id = seg_id.split("|", 1)[0].strip()
     return seg_id
 
 

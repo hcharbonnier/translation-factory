@@ -1,8 +1,9 @@
-"""Moteur SQLite dev/pilote : pragmas de concurrence (WAL, timeout de verrou)."""
+"""Moteur SQLite dev/pilote : pragmas de concurrence (WAL, timeout de verrou),
+rattrapage des colonnes de migration (`SQLITE_COLUMN_PATCHES`)."""
 
 from __future__ import annotations
 
-from factory.db.engine import ensure_schema, make_engine
+from factory.db.engine import SQLITE_COLUMN_PATCHES, ensure_schema, make_engine
 
 
 async def test_sqlite_engine_enables_wal_and_busy_timeout(tmp_path) -> None:
@@ -19,3 +20,44 @@ async def test_sqlite_engine_enables_wal_and_busy_timeout(tmp_path) -> None:
         await ensure_schema(engine)
     finally:
         await engine.dispose()
+
+
+async def test_sqlite_column_patches_upgrade_legacy_tables(tmp_path) -> None:
+    """D-J11 (01/11) : une base dev SQLite créée avant la migration `0011`
+    conserve sa table `jobs` sans `progress` — `create_all` ne modifie jamais
+    une table existante. `ensure_schema` doit rattraper **chaque** patch de
+    `SQLITE_COLUMN_PATCHES` (ici le rejeu de `0011`, manquant au lancement de
+    `translate` sur `pilot.db` : « no such column: jobs.progress »), et rester
+    idempotent (rejeu sans erreur, colonnes inchangées)."""
+    path = tmp_path / "legacy.db"
+    engine = make_engine(url=f"sqlite+aiosqlite:///{path}")
+    try:
+        async with engine.begin() as conn:
+            # Table `jobs` dans son état d'avant `0011` (sans `progress`), une
+            # ligne pour vérifier que le rattrapage ne détruit pas les données.
+            await conn.exec_driver_sql(
+                "CREATE TABLE jobs (id VARCHAR(64) PRIMARY KEY, "
+                "work_id VARCHAR(64), stage VARCHAR(32), status VARCHAR(32), "
+                "result JSON, triggered_by VARCHAR(64), error TEXT, "
+                "created_at DATETIME, started_at DATETIME, finished_at DATETIME)"
+            )
+            await conn.exec_driver_sql(
+                "INSERT INTO jobs (id, work_id, stage, status) "
+                "VALUES ('j1', 'w', 'translate', 'finished')"
+            )
+        await ensure_schema(engine)
+        async with engine.connect() as conn:
+            for _table, column, _ddl, _fixes in SQLITE_COLUMN_PATCHES:
+                assert column in await _columns(conn, _table), (
+                    f"colonne de rattrapage manquante après ensure_schema : {_table}.{column}"
+                )
+            rows = (await conn.exec_driver_sql("SELECT id, status FROM jobs")).fetchall()
+            assert rows == [("j1", "finished")]
+        await ensure_schema(engine)  # idempotent
+    finally:
+        await engine.dispose()
+
+
+async def _columns(conn, table: str) -> set[str]:
+    result = await conn.exec_driver_sql(f'PRAGMA table_info("{table}")')
+    return {row["name"] for row in result.mappings()}

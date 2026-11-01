@@ -53,14 +53,27 @@ MODELS: dict[str, ModelSpec] = {
     # D-J1/D-J6 (30/10) : juge — κ initial masqué par les contrôles non
     # recalibrés, re-mesuré après B-9/J2-bis.
     "openai/gpt-6.1-sol": ModelSpec(thinking=True),
+    # D-J11 (01/11) : pivot traducteur — bascule gemini sur le banc A/B apparié
+    # à 100 paires (majeurs 18 → 11, −39 %, McNemar p ≈ 0,12 ; 3 runs cohérents).
+    # Thinking actif : c'est le spec mesuré dans le banc (`thinking:on` hérité
+    # de la base du candidat). D-J12 : gemini reste enregistré (modèle de mesure
+    # du banc), sans rôle — hors budget à l'usage (0,30 $/chapitre traduit).
+    "google/gemini-3.1-pro-preview": ModelSpec(thinking=True),
 }
 
-#: rôle → (modèle, max_token). Familles : translator/analyst/council = xiaomi,
-#: judge = openai (D-J6, 30/10 : re-mesuré sous contrôles recalibrés — son κ
-#: initial était masqué par `names`/`ratio` ; ≠ translator ≠ annotateur
-#: anthropic), namer = qwen, reviewer = z-ai (namer ≠ reviewer ≠ council).
-ROLES: dict[str, tuple[str, int]] = {
-    "translator": ("xiaomi/mimo-v2.6-pro", 32768),
+#: rôle → (modèle, max_token). Familles : translator = z-ai (D-J12),
+#: analyst/council = xiaomi, judge = openai (D-J6, 30/10 : re-mesuré sous
+#: contrôles recalibrés — son κ initial était masqué par `names`/`ratio` ;
+#: ≠ translator ≠ annotateur anthropic), namer = qwen, reviewer = z-ai
+#: (namer ≠ reviewer ≠ council).
+#: D-J12 (01/11) : gemini-3.1-pro (D-J11) est hors budget à l'usage (0,30 $
+#: pour la seule traduction d'un chapitre de 90 segments) → pivot
+#: `z-ai/glm-5.3-flash`, choix **coût assumé sans mesure** (glm n'a jamais
+#: été mesuré comme traducteur — l'A/B 100 paires = gemini vs mimo).
+#: `max_token = None` : spec historique du rôle translator (incident
+#: `max_token`, 30/10), aucun cap arbitraire.
+ROLES: dict[str, tuple[str, int | None]] = {
+    "translator": ("z-ai/glm-5.3-flash", None),
     "analyst": ("xiaomi/mimo-v2.6-pro", 16384),
     "council": ("xiaomi/mimo-v2.6-pro", 16384),
     "extractor": ("xiaomi/mimo-v2.6-flash", 16384),
@@ -70,12 +83,20 @@ ROLES: dict[str, tuple[str, int]] = {
     "namer": ("qwen/qwen3.8-flash", 16384),
     "reviewer": ("z-ai/glm-5.3-flash", 16384),
     # Rôle requis par `config_ready` ; le gate `second_chance_enabled` reste fermé.
-    "second_chance_translator": ("z-ai/glm-5.3-flash", 32768),
+    # D-J12 : pivot glm-5.3-flash → le second chance doit être d'une **autre
+    # famille** que le pivot et le juge (garde D-M9) : `deepseek-v4.1-flash`.
+    # Doctrine « strictement plus fort que translator » non établie (deepseek
+    # flash vs glm flash, aucun des deux mesuré comme traducteur) — gate fermé,
+    # coût nul ; requalification (force ET pensée coupée du modèle) exigée avant
+    # toute ouverture du gate.
+    "second_chance_translator": ("deepseek/deepseek-v4.1-flash-1017", 32768),
 }
 
 #: Réglages du pilote (`.env` contient `FACTORY_SECOND_CHANCE=1` : la base prime, gate fermé).
 SETTINGS: dict[str, object] = {
-    "budget_usd": 10.0,
+    # D-B1 (29/10) : budget levé à 1000 sur l'environnement pilote — le coût
+    # réel du compte OpenRouter n'a pas d'importance pour les runs d'évaluation.
+    "budget_usd": 1000.0,
     "second_chance_enabled": False,
     "generic_lingua_enabled": False,
     "llm_timeout_s": 1800.0,

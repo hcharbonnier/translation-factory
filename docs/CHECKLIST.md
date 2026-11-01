@@ -325,7 +325,40 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       κ test **inchangé 0,323** ; garde de capacité abaissée à **0,30** (D-J10,
       configurable admin) : **le rôle `judge` (`openai/gpt-6.1-sol`) est
       éligible à porter le routage zh→fr** sur la barre majeure. Extension A/B
-      traducteur en cours (14 chapitres wpilot, 43 paires — bilan à 100).
+      traducteur **terminée (01/11, bilan à 100 paires)** : wwitness 40
+      (8 → 5 majeurs), wpilot 2/3/5 17 (1 → 1 identique), wpilot 1/4/6/9-20 43
+      (9 → 5) — **combiné 18 → 11 (−39 %)**, 11 améliorations / 4 dégradations
+      (McNemar p ≈ 0,12), 3 runs même sens, refus E.6 saturés (89 → 91).
+- [x] **D-J11 bascule du pivot traducteur (01/11, plan §4.5)** : opérateur —
+      `translator` = **`google/gemini-3.1-pro-preview`** (`pilot_setup`
+      ROLES + enregistrement du modèle, spec mesuré au banc
+      `thinking:on`, `max_token=None`). Invalidation du corpus assumée :
+      23 chapitres stale (wpilot 20 + wwitness 3, spec dans le
+      `context_hash`) → re-traduction au prochain passage.       Tolérance
+      `[id|type]` ajoutée à `normalize_segment_id` (quirk ch. 12 du banc) ;
+      `second_chance_translator` à requalifier avant ouverture du gate ;
+      `budget_usd` réaligné sur D-B1 (1000, la base était retombée à 10).
+      Reste en marge : sorties tronquées fenêtres denses (F-7/J3), coût réel
+      gemini à extrapoler. **Premier passage de re-traduction (01/11 soir)** :
+      wpilot ch. 1-3 re-traduits (172 segments gemini publiés), reprise
+      **bloquée par les crédits OpenRouter épuisés** (échec du juge en QA :
+      `would exceed your available credits`) — attend rechargement de la clé,
+      reprise idempotente par `translate-factory translate wpilot` puis
+      `wwitness`. Correctif de fond associé : rejeu SQLite de la migration
+      `0011` (`jobs.progress`) dans `SQLITE_COLUMN_PATCHES` (base dev créée
+      avant 0011 → `translate` plantait en « no such column ») —
+      `test_db_engine.py`.
+- [x] **D-J12 re-bascule pivot : glm-5.3-flash (01/11, plan §4.5)** : gemini
+      hors budget à l'usage (0,30 $/chapitre de 90 segments) → pivot
+      **`z-ai/glm-5.3-flash`** (`bk_…:thinking:on` — effort `medium` refusé à
+      l'enregistrement, glm publie `low/high/max`) et seconde chance
+      **`deepseek/deepseek-v4.1-flash-1017`** (autre famille que pivot/juge,
+      garde D-M9 satisfaite ; « strictement plus fort que translator » non
+      établi, gate fermé → requalification exigée avant ouverture). Arbitrage
+      **coût assumé sans mesure** (glm jamais mesuré comme traducteur) ;
+      gemini reste enregistré sans rôle (modèle de mesure du banc). Les 172
+      segments gemini (wpilot ch. 1-3) sont re-invalidés — re-traduction
+      complète du corpus dès rechargement de la clé OpenRouter (à sec).
 - [x] **Diagnostic J2-bis (30/10, « Diagnostiquer juge + contrôles »)** :
       `probes.propose_ratio_bounds` (nouvelle sonde) — bornes zh→fr re-calibrées
       (55,4 % de FP sur 1133 traductions publiées → 0,7 % ; dialogue (0.9, 6.2),

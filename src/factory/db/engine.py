@@ -50,6 +50,11 @@ def make_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession
 #: Une migration qui ajoute une colonne doit être rejouée ici —
 #: (table, colonne, DDL, correctifs de données) ; idempotent.
 SQLITE_COLUMN_PATCHES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
+    # `0011` : la colonne est antérieure au mécanisme de rejeu (créé après
+    # l'incident `works.archived_at`) — une base dev SQLite créée avant
+    # `0011` (ex. `pilot.db`, cf. bascule D-J11 : `translate` → JobManager
+    # → « no such column: jobs.progress ») doit la rattraper comme les autres.
+    ("jobs", "progress", "ALTER TABLE jobs ADD COLUMN progress JSON", ()),
     (
         "llm_models",
         "active",
