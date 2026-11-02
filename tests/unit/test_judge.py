@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.context.alias_index import AliasIndex
@@ -111,6 +112,30 @@ def test_judge_key_tracks_prompt_content() -> None:
     assert k_old == judge_mod.judge_key(
         ctx, translations, "m/judge", 0, judge_prompt="ancien prompt"
     ), "clé stable à prompt égal"
+
+
+def test_judge_result_coerces_stringified_issues() -> None:
+    """D-J15 : `qwen3.8-omni-flash` renvoie parfois `issues` sérialisé en
+    chaîne (`list_type`, pensée on comme off) — le schéma re-parse la liste,
+    contenu inchangé (coercition de structure, invariant 4) ; une chaîne non
+    JSON reste refusée (jamais de verdict creux, le juge est retenté)."""
+    result = JudgeResult.model_validate(
+        {"issues": json.dumps([_issue_payload("omission de X")]), "confidence": 0.7}
+    )
+    assert [i.description for i in result.issues] == ["omission de X"]
+    assert result.issues[0].severity == QaSeverity.MAJOR
+    assert JudgeResult.model_validate({"issues": "[]", "confidence": 0.1}).issues == []
+    with pytest.raises(ValidationError):
+        JudgeResult.model_validate({"issues": "pas du json", "confidence": 0.1})
+
+
+def test_judge_result_rejects_deep_nesting_as_validation_error() -> None:
+    """Une chaîne `issues` pathologique (bombe d'imbrication) déclenche
+    `RecursionError` dans `json.loads` — hors contrat `ValueError` de pydantic.
+    Le validateur la ramène en `ValidationError` (→ `LlmSchemaError` → retry /
+    division du lot), jamais en erreur d'infrastructure (`LlmError`)."""
+    with pytest.raises(ValidationError):
+        JudgeResult.model_validate({"issues": "[" * 5000 + "]" * 5000, "confidence": 0.1})
 
 
 def test_aggregate_majority_and_median() -> None:

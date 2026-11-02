@@ -65,6 +65,8 @@ from factory.context.assembler import AssembledContext, slice_context
 from factory.languages import get_profile
 from factory.llm.client import (
     LlmGateway,
+    LlmResponseError,
+    LlmSchemaError,
     LlmTruncatedError,
     find_llm_call,
     find_llm_call_errors,
@@ -724,17 +726,32 @@ class JudgeBatchPlan:
 
 @dataclass(frozen=True)
 class _TruncatedUnit:
-    """Marque un lot divisible ayant atteint le plafond de sortie."""
+    """Marque un lot divisible à diviser : troncature au plafond de sortie, ou
+    sortie dégradée (`LlmSchemaError`) — deux défaillances de longueur."""
 
     batch_index: int
 
 
-async def _known_truncation(gateway: LlmGateway, session: AsyncSession, key: str) -> str | None:
-    """Événement de troncature déjà journalisé pour cette requête exacte.
+#: Classes re-levées depuis le mémo de défaillance de longueur, par
+#: `error_type` journalisé : la reprise pré-divise sans appel modèle et
+#: re-lève la **bonne** classe (jamais une troncature pour une dégradation).
+_KNOWN_FAILURE_CLASSES: dict[str, type[LlmResponseError]] = {
+    "LlmTruncatedError": LlmTruncatedError,
+    "LlmSchemaError": LlmSchemaError,
+}
+
+
+async def _known_truncation(
+    gateway: LlmGateway, session: AsyncSession, key: str
+) -> tuple[type[LlmResponseError], str] | None:
+    """Défaillance de longueur déjà journalisée pour cette requête exacte.
 
     Les erreurs ne sont pas un cache de succès : seule cette preuve déterministe
-    est utilisée pour pré-diviser un lot. Une panne, un artefact absent ou un
-    autre type d'erreur suit le chemin normal de la passerelle.
+    (troncature ou sortie dégradée) est utilisée pour pré-diviser un lot, avec
+    sa classe d'origine pour la re-lever sans appel modèle — jamais de
+    `LlmTruncatedError` pour une dégradation `LlmSchemaError`. Une panne, un
+    artefact absent ou un autre type d'erreur suit le chemin normal de la
+    passerelle.
     """
     existing = await find_llm_call(session, key)
     if existing is None or existing.status == "ok":
@@ -746,8 +763,15 @@ async def _known_truncation(gateway: LlmGateway, session: AsyncSession, key: str
             payload = gateway.artifacts.load(attempt.payload_ref)
         except (OSError, ValueError, AssertionError):
             continue
-        if payload.get("error_type") == "LlmTruncatedError":
-            return str(payload.get("error") or "réponse structurée tronquée")
+        error_type = str(payload.get("error_type"))
+        error_cls = _KNOWN_FAILURE_CLASSES.get(error_type)
+        if error_cls is not None:
+            default = (
+                "réponse structurée tronquée"
+                if error_type == "LlmTruncatedError"
+                else "sortie structurée dégradée"
+            )
+            return error_cls, str(payload.get("error") or default)
     return None
 
 
@@ -1119,11 +1143,12 @@ async def judge_window(
         )
         try:
             async with unit_session(session_factory, session) as s:
-                known_truncation = await _known_truncation(gateway, s, key)
-                if known_truncation is not None:
+                known_failure = await _known_truncation(gateway, s, key)
+                if known_failure is not None:
                     if len(batch) > 1:
                         return _TruncatedUnit(batch_index)
-                    raise LlmTruncatedError(known_truncation)
+                    error_cls, message = known_failure
+                    raise error_cls(message)
                 result, _call = await gateway.complete(
                     session=s,
                     role="judge",
@@ -1144,7 +1169,19 @@ async def judge_window(
                 )
                 # Au fil de l'eau : la passe (et son cache idempotent) survit à un arrêt.
                 await s.commit()
-        except LlmTruncatedError:
+        except (LlmTruncatedError, LlmSchemaError):
+            # Division du lot — deux défaillances de **longueur** : la
+            # troncature au plafond de sortie, et la dégradation du JSON sur
+            # les longues listes imbriquées (D-J16 : `issues` stringifyé,
+            # interne malformé — observé sur les lots de 25 avec des modèles
+            # flash). Un lot plus court restaure une sortie exploitable ; un
+            # lot réduit à 1 segment qui échoue encore lève (défaillance
+            # réelle du modèle, jamais masquée). Les autres `LlmResponseError`
+            # (auth/crédits, `SDK : …`, réponse vide, `JsonSchemaUnsupported`,
+            # `ReasoningMandatory`) ne dépendent pas de la taille du lot : ils
+            # **propagent** pour un rejeu à lot identique — les diviser ne
+            # ferait qu'amplifier la panne (jusqu'à 2N−1 appels facturés par
+            # lot et par passe).
             if len(batch) <= 1:
                 raise
             return _TruncatedUnit(batch_index)

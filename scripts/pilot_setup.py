@@ -32,6 +32,7 @@ from factory.db.engine import ensure_schema, make_engine, make_session_factory, 
 from factory.llm import catalog as catalog_mod
 from factory.llm import config_store as cs
 from factory.llm.config_store import ConfigError
+from factory.llm.roles import DEFAULT_OUTPUT_MODE
 
 BACKEND_NAME = "openrouter"
 ROLE_FALLBACK_REASON = "pilot-setup"
@@ -59,13 +60,27 @@ MODELS: dict[str, ModelSpec] = {
     # de la base du candidat). D-J12 : gemini reste enregistré (modèle de mesure
     # du banc), sans rôle — hors budget à l'usage (0,30 $/chapitre traduit).
     "google/gemini-3.1-pro-preview": ModelSpec(thinking=True),
+    # D-J13 (01/11) : juge basculé sur gemini-3.8-flash — la QA multi-passes
+    # était le premier poste de coût (450 appels gpt-6.1-sol = 11,29 $ sur une
+    # tentative de 2,5 chapitres). Families : google ≠ z-ai (translator) ≠
+    # deepseek (second_chance) — D-M9 respectée.
+    "google/gemini-3.8-flash": ModelSpec(thinking=True),
+    # D-J14 (01/11) : gemini-3.8-flash (D-J13) consomme encore trop de crédits
+    # → juge sur qwen3.8-omni-flash (flash, bas coût). Familles : qwen ≠ z-ai
+    # (translator) ≠ deepseek (second_chance) ≠ anthropic (annotateur) —
+    # D-M9 respectée ; partage de famille avec le `namer` sans règle contraire.
+    # D-J16 : omni-flash **écarté** — sortie structurée non fiable à volume
+    # (issues stringifyé, listes tronquées — 4 jobs tués) →
+    # `xiaomi/mimo-v2.6-flash`, porteur du contrat « sortie structurée
+    # fiable » (extracteur, rôle le plus appelé), `thinking:off` natif.
+    "qwen/qwen3.8-omni-flash": ModelSpec(thinking=True),
 }
 
 #: rôle → (modèle, max_token). Familles : translator = z-ai (D-J12),
-#: analyst/council = xiaomi, judge = openai (D-J6, 30/10 : re-mesuré sous
-#: contrôles recalibrés — son κ initial était masqué par `names`/`ratio` ;
-#: ≠ translator ≠ annotateur anthropic), namer = qwen, reviewer = z-ai
-#: (namer ≠ reviewer ≠ council).
+#: analyst/council = xiaomi, judge = xiaomi (D-J16, 01/11 :
+#: mimo-v2.6-flash sortie structurée éprouvée — omni-flash écarté,
+#: gemini-3.8-flash trop consommateur ; ≠ translator ≠ annotateur
+#: anthropic), namer = qwen, reviewer = z-ai (namer ≠ reviewer ≠ council).
 #: D-J12 (01/11) : gemini-3.1-pro (D-J11) est hors budget à l'usage (0,30 $
 #: pour la seule traduction d'un chapitre de 90 segments) → pivot
 #: `z-ai/glm-5.3-flash`, choix **coût assumé sans mesure** (glm n'a jamais
@@ -79,7 +94,11 @@ ROLES: dict[str, tuple[str, int | None]] = {
     "extractor": ("xiaomi/mimo-v2.6-flash", 16384),
     "summarizer": ("xiaomi/mimo-v2.6-flash", 8192),
     "chapter_rule_generator": ("xiaomi/mimo-v2.6-flash", 4096),
-    "judge": ("openai/gpt-6.1-sol", 16384),
+    # D-J13/D-J14/D-J16 : le changement de modèle requalifie la garde
+    # `judge_kappa_min` (0,30) — la κ 0,323 mesurée sur gpt-6.1-sol
+    # (D-J6/D-J8) ne porte plus, `calibrate --bar major` doit re-mesurer le
+    # nouveau juge. Transport `json_schema` (D-J16) via `ROLE_OUTPUT_MODES`.
+    "judge": ("xiaomi/mimo-v2.6-flash", 16384),
     "namer": ("qwen/qwen3.8-flash", 16384),
     "reviewer": ("z-ai/glm-5.3-flash", 16384),
     # Rôle requis par `config_ready` ; le gate `second_chance_enabled` reste fermé.
@@ -91,6 +110,15 @@ ROLES: dict[str, tuple[str, int | None]] = {
     # toute ouverture du gate.
     "second_chance_translator": ("deepseek/deepseek-v4.1-flash-1017", 32768),
 }
+
+#: Transport de sortie structurée par rôle (défaut `tool_call`, `roles.py`).
+#: Juge en `json_schema` (D-J16) : les arguments d'un tool call ne sont pas
+#: contraints par grammaire — `issues` y était émis en chaîne, et les longues
+#: listes imbriquées y dégradaient (4 jobs tués). Le `response_format` strict
+#: impose la forme liste ; le spec effectif entre dans les clés d'idempotence
+#: (invariant 6) — le provisioning doit refléter le spec documenté, sinon une
+#: base fraîche réintroduit silencieusement le transport défaillant.
+ROLE_OUTPUT_MODES: dict[str, str] = {"judge": "json_schema"}
 
 #: Réglages du pilote (`.env` contient `FACTORY_SECOND_CHANCE=1` : la base prime, gate fermé).
 SETTINGS: dict[str, object] = {
@@ -191,7 +219,13 @@ async def main() -> int:
                     print(f"rôle {role} : déjà assigné ({model}) — conservé (jamais re-clé)")
                     continue
                 await cs.save_role(
-                    session, role, backend_id=backend.id, model=model, max_token=max_token, bump=False
+                    session,
+                    role,
+                    backend_id=backend.id,
+                    model=model,
+                    max_token=max_token,
+                    output_mode=ROLE_OUTPUT_MODES.get(role, DEFAULT_OUTPUT_MODE),
+                    bump=False,
                 )
             for key, value in SETTINGS.items():
                 await cs.set_setting(session, key, value)

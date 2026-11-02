@@ -26,7 +26,7 @@ from factory.context.assembler import (
     slice_context,
 )
 from factory.db.orm import LlmCall
-from factory.llm.client import LlmError, LlmTruncatedError
+from factory.llm.client import LlmError, LlmResponseError, LlmSchemaError, LlmTruncatedError
 from factory.llm.config_store import ModelWindowLimits
 from factory.llm.roles import ModelsConfig, RoleConfig
 from factory.models.bible import Bible
@@ -513,6 +513,75 @@ async def test_truncated_batch_is_split_into_new_idempotent_calls(
     assert len({p.idempotency_key for p in outcome.passes}) == 2
 
 
+async def test_schema_error_batch_is_split_into_new_idempotent_calls(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """D-J16 : une erreur de parsing/schéma (issues stringifyé sur les longs
+    lots — modèles flash) déclenche la **même division** que la troncature ;
+    le lot réduit rend une sortie exploitable, et les clés sont celles des
+    nouveaux lots. Un singleton qui échoue encore lève (jamais masqué)."""
+    attempted_sizes: list[int] = []
+
+    def handler(model: str, body: dict) -> str:
+        size = _candidate_batch_size(body)
+        attempted_sizes.append(size)
+        if size == 4:
+            raise LlmSchemaError("schéma non conforme : issues stringifyé")
+        return json.dumps({"issues": [], "confidence": 0.9, "notes": None})
+
+    ctx = _context(4)
+    translations = {s.id: "trad" for s in ctx.window.segments}
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    outcome = await judge_mod.judge_window(
+        gateway,
+        session,
+        ctx,
+        translations,
+        judge_prompt="PROMPT",
+        confirm_prompt="CONFIRM",
+        prompt_version="v1",
+        judge_model="m/judge",
+        passes=1,
+        batch_size=4,
+    )
+    assert attempted_sizes == [4, 2, 2]
+    assert len(outcome.passes) == 2
+    assert {p.batch_index for p in outcome.passes} == {0, 1}
+    assert len({p.idempotency_key for p in outcome.passes}) == 2
+
+
+async def test_infra_error_propagates_without_batch_split(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Une panne non liée à la longueur (auth/crédits, rate limit, `SDK : …`)
+    ne déclenche **pas** la division : elle propage pour un rejeu à lot
+    identique — la diviser amplifierait la panne (jusqu'à 2N−1 appels facturés
+    par lot et par passe, sans jamais rendre la sortie exploitable)."""
+    attempted_sizes: list[int] = []
+
+    def handler(model: str, body: dict) -> str:
+        attempted_sizes.append(_candidate_batch_size(body))
+        raise LlmResponseError("SDK : 429 rate limited")
+
+    ctx = _context(4)
+    translations = {s.id: "trad" for s in ctx.window.segments}
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    with pytest.raises(LlmResponseError, match="429"):
+        await judge_mod.judge_window(
+            gateway,
+            session,
+            ctx,
+            translations,
+            judge_prompt="PROMPT",
+            confirm_prompt="CONFIRM",
+            prompt_version="v1",
+            judge_model="m/judge",
+            passes=1,
+            batch_size=4,
+        )
+    assert attempted_sizes == [4]
+
+
 async def test_known_truncation_searches_newer_errors_despite_canceled_and_legacy_rows(
     session: AsyncSession, tmp_path: Path
 ) -> None:
@@ -544,7 +613,10 @@ async def test_known_truncation_searches_newer_errors_despite_canceled_and_legac
         )
     )
     await session.flush()
-    assert await judge_mod._known_truncation(gateway, session, key) == "troncature récente"
+    assert await judge_mod._known_truncation(gateway, session, key) == (
+        LlmTruncatedError,
+        "troncature récente",
+    )
     session.add(LlmCall(role="judge", model="m/judge", idempotency_key=key, status="ok"))
     await session.flush()
     assert await judge_mod._known_truncation(gateway, session, key) is None
@@ -581,6 +653,44 @@ async def test_dynamic_truncated_parent_is_not_retried_on_next_invocation(
         assert len(outcome.passes) == 2
     # Premier appel : 4 → 2 + 2. Second appel : le parent 4 est pré-divisé via
     # l'artefact d'erreur, les deux enfants sont déjà dans le cache de succès.
+    assert attempted_sizes == [4, 2, 2]
+    assert [sid for p in outcome.passes for sid in p.segment_ids] == ctx.window.segment_ids
+
+
+async def test_schema_error_parent_is_predivided_on_next_invocation(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Reprise d'une dégradation de schéma : `LlmSchemaError` laisse le même
+    mémo qu'une troncature — le second appel pré-divise le parent via
+    l'artefact d'erreur **sans re-appel facturé**, et sert les enfants depuis
+    le cache de succès. Sans le mémo, le parent 4 serait re-calé à sa taille
+    connue défaillante (`[4, 2, 2, 4, 2, 2]`)."""
+    attempted_sizes: list[int] = []
+
+    def handler(model: str, body: dict) -> str:
+        size = _candidate_batch_size(body)
+        attempted_sizes.append(size)
+        if size == 4:
+            raise LlmSchemaError("schéma non conforme : issues stringifyé")
+        return json.dumps({"issues": [], "confidence": 0.9, "notes": None})
+
+    ctx = _context(4)
+    translations = {s.id: "trad" for s in ctx.window.segments}
+    models = ModelsConfig(version=1, roles={"judge": RoleConfig(model="m/unknown")})
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path, models=models)
+    for _ in range(2):
+        outcome = await judge_mod.judge_window(
+            gateway,
+            session,
+            ctx,
+            translations,
+            judge_prompt="PROMPT",
+            confirm_prompt="CONFIRM",
+            prompt_version="v1",
+            judge_model="m/unknown",
+            passes=1,
+        )
+        assert len(outcome.passes) == 2
     assert attempted_sizes == [4, 2, 2]
     assert [sid for p in outcome.passes for sid in p.segment_ids] == ctx.window.segment_ids
 

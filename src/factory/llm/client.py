@@ -140,6 +140,20 @@ class LlmTruncatedError(LlmResponseError):
         self.latency_ms = latency_ms
 
 
+class LlmSchemaError(LlmResponseError):
+    """Sortie structurée **dégradée** : JSON absent ou non conforme au schéma.
+
+    Symptôme de longueur sur les longues listes imbriquées (D-J15/D-J16 :
+    `issues` stringifyé, listes tronquées/malformées sur les lots de 25 avec
+    des modèles flash) — un lot plus court rend souvent une sortie exploitable.
+    Contrairement aux pannes d'infrastructure normalisées en `LlmResponseError`
+    (auth/crédits, `SDK : …`, réponse vide) ou aux refus structurels
+    (`JsonSchemaUnsupported`, `ReasoningMandatory`), elle est donc **éligible
+    à la division de lot** côté juge (`judge_window`) ; un singleton qui la
+    reproduit lève telle quelle (défaillance réelle du modèle, jamais masquée).
+    """
+
+
 class JsonSchemaUnsupported(LlmResponseError):
     """Le backend refuse le champ `response_format: json_schema`.
 
@@ -571,13 +585,13 @@ def parse_content(content: str | dict[str, Any], schema: type[BaseModel] | None)
         try:
             data = extract_json(content)
         except NoJsonError as exc:
-            raise LlmResponseError(f"aucun JSON exploitable : {exc}") from exc
+            raise LlmSchemaError(f"aucun JSON exploitable : {exc}") from exc
     if not isinstance(data, dict):
-        raise LlmResponseError(f"schéma non conforme : objet JSON attendu, obtenu {type(data).__name__}")
+        raise LlmSchemaError(f"schéma non conforme : objet JSON attendu, obtenu {type(data).__name__}")
     try:
         return schema.model_validate(data)
     except ValidationError as exc:
-        raise LlmResponseError(f"schéma non conforme : {exc}") from exc
+        raise LlmSchemaError(f"schéma non conforme : {exc}") from exc
 
 
 def _token_count(value: Any) -> int:
@@ -1259,9 +1273,12 @@ class LlmGateway:
                 exc,
                 usage=failure_usage,
                 latency_ms=failure_latency,
-                # Une troncature structurée porte toujours un artefact, même
-                # sans contenu : son type évite de rejouer un parent déjà connu
-                # comme incompressible lors d'une reprise de fenêtrage adaptatif.
+                # Une défaillance de longueur (troncature ou sortie dégradée,
+                # `LlmSchemaError`) porte toujours un artefact, même sans
+                # contenu : son type permet de pré-diviser le lot à la reprise
+                # (`_known_truncation`) sans re-appel facturé, et évite de
+                # rejouer un parent déjà connu comme incompressible lors d'une
+                # reprise de fenêtrage adaptatif.
                 payload_ref=(
                     self.artifacts.store(
                         {
@@ -1270,7 +1287,7 @@ class LlmGateway:
                             "raw": failure_raw,
                         }
                     )
-                    if failure_raw or isinstance(exc, LlmTruncatedError)
+                    if failure_raw or isinstance(exc, (LlmTruncatedError, LlmSchemaError))
                     else None
                 ),
             )

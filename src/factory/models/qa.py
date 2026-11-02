@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from enum import StrEnum
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from pydantic.json_schema import SkipJsonSchema
 
 
@@ -78,6 +79,23 @@ class JudgeResult(BaseModel):
     issues: list[QaIssue] = Field(default_factory=list)
     confidence: float = 0.0
     notes: str | None = None
+
+    @field_validator("issues", mode="before")
+    @classmethod
+    def _coerce_stringified_list(cls, value: object) -> object:
+        """Tolérance de **structure** (D-J15) : `issues` renvoyé sérialisé en
+        chaîne (habitude observée sur `qwen3.8-omni-flash`, pensée on ou off)
+        est re-parsé en liste. Coercition de structure uniquement — le contenu
+        des issues n'est jamais transformé (invariant 4 : sortie structurée,
+        pas de reconstruction de texte) ; une chaîne non exploitable (JSON
+        invalide ou trop imbriqué — `RecursionError`, hors contrat `ValueError`
+        de pydantic) reste une erreur de validation (→ retry du juge)."""
+        if isinstance(value, str):
+            try:
+                return json.loads(value)
+            except (json.JSONDecodeError, RecursionError) as exc:
+                raise ValueError(f"issues non exploitable : {exc}") from exc
+        return value
 
 
 class DeterministicCheck(BaseModel):

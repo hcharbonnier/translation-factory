@@ -359,6 +359,50 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       gemini reste enregistré sans rôle (modèle de mesure du banc). Les 172
       segments gemini (wpilot ch. 1-3) sont re-invalidés — re-traduction
       complète du corpus dès rechargement de la clé OpenRouter (à sec).
+- [x] **D-J13 juge basculé sur gemini-3.8-flash (01/11, plan §4.5)** : la QA
+      multi-passes dominait la dépense (670 appels gpt = 16,79 $ pour 2,5
+      chapitres vs ~0 $ pour la traduction glm) → `judge` =
+      `google/gemini-3.8-flash` (`thinking:on`, `max_token:16384`, familles
+      D-M9 préservées). **κ du nouveau juge non mesurée** : le `calibrate`
+      du 01/11 (0,212/0,323 « éligible ») rejoue les votes `passes` gpt
+      stockés (calibrateur offline) — qualification attendue du cycle
+      re-traduction → ré-export des feuilles → `annotate-fill --rule major`
+      → `calibrate --bar major` ; l'éligibilité D-J10 ne porte plus sur le
+      juge déployé, seuils B-8 à re-vérifier. Reprise de la re-traduction
+      après arrêt propre du job 26 (switch juge à chaud, BF-05 libéré).
+- [x] **D-J14 juge basculé sur qwen3.8-omni-flash (01/11, plan §4.5)** :
+      gemini-3.8-flash (D-J13) consomme trop de crédits → `judge` =
+      `qwen/qwen3.8-omni-flash` (`thinking:on`, `max_token:16384`, profil
+      raisonnement `budget_tokens`) — contraintes vérifiées (qwen ≠ z-ai
+      pivot ≠ deepseek second_chance ≠ anthropic annotateur ; partage de
+      famille avec le `namer` sans règle contraire). gemini-3.8-flash reste
+      enregistré sans rôle. Requalification κ du nouveau juge = cycle
+      complet (D-J13) ; levier de coût restant : `thinking:off`.
+- [x] **D-J15 budget de raisonnement borné sur le juge (01/11, plan §4.5)** :
+      incident qwen3.8-omni-flash `thinking:on` non borné — raisonnement
+      12-14k tokens qui mange le plafond `max_token:16384` (JSON tronqué →
+      « aucun JSON exploitable », job 29) et `issues` stringifyé
+      (`list_type`, job 30). → `reasoning_budget = 4096` (API admin
+      `upsert_model`, spec `budget:4096`, QA re-tirée) : JSON complet sous
+      le plafond, ~60 % de raisonnement en moins. Si le relâchement de
+      schéma persiste : `output_mode:json` ou coercition str→liste.
+      **Révisé la même soirée** : budget = borne douce (raisonnement
+      observé 7-11k malgré `budget:4096`) → **`thinking:off`** définitif
+      (kill-switch D-M21, 0 token de raisonnement) —
+      `…|thinking:off|max_token:16384` ; qualité sans pensée à trancher
+      par le cycle κ.
+- [x] **D-J16 juge basculé sur mimo-v2.6-flash (01/12 nuit, plan §4.5)** :
+      `qwen3.8-omni-flash` écarté (sortie structurée non fiable à volume :
+      `issues` stringifyé puis listes tronquées/malformées — 4 jobs tués) →
+      `judge` = `xiaomi/mimo-v2.6-flash` (contrat « sortie structurée
+      fiable » de l'extracteur, `thinking:off` natif, familles D-M9 OK) —
+      spec `…|thinking:off|max_token:16384`. Coercion `issues` str→liste
+      conservée (`models/qa.py`, `test_judge.py`). Requalification κ =
+      cycle complet (D-J13). **Complément** : division des lots sur erreur
+      de schéma (comme la troncature, `judge.py`) + juge passé en
+      **`output_mode: json_schema`** (le stringifyage venait des arguments
+      de tool call non contraints par grammaire) —
+      `…|thinking:off|max_token:16384|output:json_schema`.
 - [x] **Diagnostic J2-bis (30/10, « Diagnostiquer juge + contrôles »)** :
       `probes.propose_ratio_bounds` (nouvelle sonde) — bornes zh→fr re-calibrées
       (55,4 % de FP sur 1133 traductions publiées → 0,7 % ; dialogue (0.9, 6.2),

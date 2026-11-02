@@ -503,9 +503,94 @@ chapitre/œuvre jamais traduits (E-4 ○).
   `low/high/max`), seconde chance `…:deepseek-v4.1-flash-1017|thinking:off|
   max_token:32768`. gemini reste enregistré **sans rôle** (modèle de mesure
   du banc A/B, reproducible). **Conséquences** : re-invalidation du corpus —
-  les 172 segments gemini publiés (wpilot ch. 1-3, D-J11) sont repris en glm
+  les 172   segments gemini publiés (wpilot ch. 1-3, D-J11) sont repris en glm
   au prochain passage ; re-traduction complète du corpus mesuré dès
   rechargement de la clé OpenRouter (crédits épuisés 01/11).
+- **D-J13 (juge basculé sur gemini-3.8-flash, 01/11)** : opérateur — la QA
+  multi-passes est le **premier poste de coût** du pipeline (670 appels
+  gpt-6.1-sol = 16,79 $ pour 2,5 chapitres de re-traduction, contre ~0 $
+  pour la traduction glm flash) → `judge` = **`google/gemini-3.8-flash`**
+  (`pilot_setup`, spec `bk_…:google/gemini-3.8-flash|thinking:on|
+  max_token:16384`). Familles D-M9 préservées (google ≠ z-ai translator ≠
+  deepseek second_chance ; annotateur anthropic). **Point de mesure à
+  ne pas confondre** : la sortie `calibrate --bar major` du 01/11
+  (κ dev 0,212 / κ test 0,323, « éligible ») **rejoue les votes `passes`
+  stockés dans les feuilles** (calibrateur offline, aucun appel LLM) — ce
+  sont les votes **gpt** (D-J6/D-J8) ; la κ de gemini-3.8-flash n'est
+  **pas encore mesurée**. La qualification se fera sur le cycle complet :
+  re-traduction (QA avec le nouveau juge → votes en base) → ré-export des
+  feuilles (les jeux actuels lient les textes mimo/gemini — « ré-exporter
+  la feuille » dès que la traduction publiée change) → `annotate-fill
+  --rule major` (ré-annotation proxy) → `calibrate --bar major`. Jusque-là,
+  l'éligibilité D-J10 (κ 0,323 ≥ 0,30) **ne porte plus sur le juge
+  déployé**. Les seuils B-8 (`zh-fr.thresholds.json`, confiance 0,60…)
+  calibrés sur les distributions gpt sont à re-vérifier sur les votes du
+  nouveau juge.
+- **D-J14 (juge basculé sur qwen3.8-omni-flash, 01/11)** : opérateur —
+  gemini-3.8-flash (D-J13) consomme encore trop de crédits → `judge` =
+  **`qwen/qwen3.8-omni-flash`** (flash bas coût, spec
+  `bk_…:qwen/qwen3.8-omni-flash|thinking:on|max_token:16384` — profil
+  raisonnement `budget_tokens`, sortie structurée vérifiée à
+  l'enregistrement). **Contraintes vérifiées** : famille qwen ≠ z-ai
+  (translator, invariant 5) ≠ deepseek (second_chance, D-M9) ≠ anthropic
+  (annotateur — l'accord juge↔proxy reste inter-familles) ; partage de
+  famille avec le `namer` sans règle contraire (seuls namer/reviewer/
+  council doivent être distincts entre eux). gemini-3.8-flash reste
+  enregistré sans rôle. La requalification κ (cycle complet, D-J13)
+  s'applique au nouveau juge ; levier de coût restant si besoin :
+  `thinking:off` sur le rôle (spec change, QA re-tirée).
+- **D-J15 (budget de raisonnement borné sur le juge, 01/11)** : incident —
+  `qwen3.8-omni-flash` en `thinking:on` **non borné** échoue en QA par deux
+  modes corrélés à la longueur du raisonnement : (a) **troncature** — le
+  raisonnement (12-14k tokens) mange le plafond `max_token:16384`, le JSON
+  final est perdu (« aucun JSON exploitable », job 29) ; (b) **relâchement
+  de schéma** — `issues` renvoyé sérialisé en chaîne au lieu d'une liste
+  (`list_type`, job 30), sur les sorties les plus bavardes. Décision :
+  `reasoning_budget = 4096` sur le modèle (API admin `upsert_model` — le
+  budget entre dans le spec `budget:4096`, QA re-tirée, rien de qualifié à
+  ce stade). Effets attendus : JSON complet sous le plafond, ~60 % de
+  raisonnement en moins par appel (le raisonnement portait ~85 % des
+  tokens). Si le relâchement de schéma persiste : transport
+  `output_mode:json`, ou coercition `issues` (str → liste) dans le parsing
+  du juge — à tracer alors.
+  **Complément (01/11, même soirée)** : le `reasoning_budget:4096` s'est
+  révélé une **borne douce** (raisonnement observé à 7-11k, max 14 227 —
+  encore au bord du plafond de sortie) et n'a pas éliminé les deux modes
+  d'échec. Décision révisée : **`thinking:off`** sur le modèle (kill-switch
+  raisonnement, sonde D-M21 : 0 token) — spec
+  `bk_…:qwen3.8-omni-flash|thinking:off|max_token:16384`. JSON court et
+  complet, coût raisonnement nul ; qualité du juge sans pensée = non
+  mesurée (comme l'était la version avec pensée) — tranchée par le cycle κ.
+- **D-J16 (juge basculé sur mimo-v2.6-flash, 01/12 nuit)** : `qwen3.8-omni-flash`
+  (D-J14) **écarté** — la sortie structurée n'est pas fiable à volume,
+  quel que soit le réglage de pensée : `issues` sérialisé en chaîne (pensée
+  on ou off), puis **listes stringifyées tronquées/malformées** (JSON
+  invalide au char 975/1714, irrécupérable par coercition) — 4 jobs tués
+  (29, 30, 33-36 hors récupération). Seul `issues` portait le défaut, le
+  verdict par ailleurs correct. Décision : `judge` =
+  **`xiaomi/mimo-v2.6-flash`** — le porteur du contrat « sortie structurée
+  fiable avant tout » (extracteur, rôle le plus appelé de la stack, images
+  de scène imbriquées à volume), `thinking:off` natif (zéro token de
+  raisonnement — coût plancher), famille xiaomi ≠ z-ai (pivot) ≠ deepseek
+  (seconde chance), partage de famille avec analyst/council sans règle
+  contraire. Spec : `bk_…:xiaomi/mimo-v2.6-flash|thinking:off|
+  max_token:16384`. La coercition `issues` str→liste (models/qa.py, D-J15)
+  est **conservée** : tolérance de structure utile pour tout modèle.
+  Alternatives documentées : `qwen/qwen3.8-flash` (même famille, `namer`
+  prouvé) si un juge qwen est préféré. Requalification κ (D-J13, cycle
+  complet) inchangée.
+  **Complément (01/12 nuit)** : la division des lots sur erreur de schéma
+  a été ajoutée au côté de celle de la troncature (`judge.py` — un lot
+  dont le JSON dégrade est découpé comme un lot tronqué, singleton
+  récalcitrant = levée). La cause du stringifyage a été identifiée dans le
+  **transport** : les arguments d'un tool call ne sont pas contraints par
+  grammaire (`tool_call` par défaut) — `issues` peut y être émis en
+  chaîne. Le rôle juge est passé en **`output_mode: json_schema`**
+  (`response_format` strict, décodage contraint : la forme liste est
+  imposée par la grammaire) — spec
+  `…|thinking:off|max_token:16384|output:json_schema`. Rappel : les
+  troncatures observées venaient aussi des verdicts de 25 segments
+  saturant `max_token:16384` — la division automatique les absorbe.
 - **D-J2 (application du jeu B-8)** : l'application manuelle des valeurs calibrées
   (`ts-2026-10-30`) est **reportée** jusqu'au verdict de capacité de D-J1 (la
   calibration a été mesurée avec l'ancien juge).
