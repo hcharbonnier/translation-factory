@@ -35,6 +35,11 @@
       "context": "Label of the checkbox that adds the glossary as an appendix of the exported book, on the export screen.",
       "help": "export.glossary"
     },
+    "export.notes.label": {
+      "text": "Ajouter la section Notes (non traduites)",
+      "context": "Libellé de la case à cocher qui ajoute l'annexe Notes (paratexte retiré à l'ingestion, conservé non traduit) au livre exporté, sur l'écran d'export.",
+      "help": "export.notes"
+    },
     "export.output_dir.label": {
       "text": "Répertoire de sortie",
       "context": "Label of the input that sets where the exported files are written, on the export screen.",

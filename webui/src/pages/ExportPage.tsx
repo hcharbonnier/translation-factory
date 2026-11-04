@@ -30,6 +30,7 @@ export function ExportPage() {
   const { t, locale } = useI18n();
   const [message, setMessage] = useState<string | null>(null);
   const [glossary, setGlossary] = useState(true);
+  const [notes, setNotes] = useState(false);
   const [outputDir, setOutputDir] = useState("");
 
   const work = useQuery({
@@ -43,6 +44,7 @@ export function ExportPage() {
         method: "POST",
         body: JSON.stringify({
           glossary,
+          notes,
           output_dir: outputDir.trim() || null,
         }),
       }),
@@ -92,6 +94,16 @@ export function ExportPage() {
                 <span>
                   {t("export.glossary.label")}
                   <HelpTip topic="export.glossary" />
+                </span>
+              }
+            />
+            <Checkbox
+              checked={notes}
+              onChange={(e) => setNotes(e.target.checked)}
+              label={
+                <span>
+                  {t("export.notes.label")}
+                  <HelpTip topic="export.notes" />
                 </span>
               }
             />

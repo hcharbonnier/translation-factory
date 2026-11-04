@@ -680,6 +680,14 @@
       "warning": "",
       "related": []
     },
+    "export.notes": {
+      "title": "Section Notes",
+      "plain": "Ajouter à la fin du livre une section Notes avec le texte écarté à l'ingestion (crédits de traducteur ou d'éditeur, en-têtes répétés). Les notes sont conservées telles quelles, dans la langue de l'original : elles ne sont jamais traduites.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
     "export.outputDir": {
       "title": "Répertoire de sortie",
       "plain": "Le sous-dossier où déposer les fichiers exportés, dans l'espace de stockage de l'application. Laissez vide pour utiliser le dossier par défaut (« export »).",

@@ -747,6 +747,15 @@ export interface IngestionReport {
   warnings: string[];
 }
 
+// ------------------------------------------------------------------ E-5 : notes d'auteur
+
+export interface AuthorNoteInfo {
+  id: number;
+  chapter_index: number;
+  text: string;
+  cause: string;
+}
+
 export interface ChapterCut {
   line: number;
   number: number;

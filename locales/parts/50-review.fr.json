@@ -25,6 +25,61 @@
       "context": "Message shown in the table of the review screen when the selected chapter contains no paragraph.",
       "help": "review"
     },
+    "review.notes.title": {
+      "text": "Notes d'auteur (retirées à l'ingestion)",
+      "context": "Titre du panneau qui liste les lignes de note d'auteur retirées du chapitre à l'ingestion, sur l'écran de relecture.",
+      "help": "review"
+    },
+    "review.notes.intro": {
+      "text": "Ce texte a été écarté à l'ingestion et ne fait pas partie de la traduction. Il est conservé tel quel, dans la langue de l'original : corrigez-le à la main si la détection automatique s'est trompée.",
+      "context": "Ligne explicative sous le titre du panneau de notes d'auteur, sur l'écran de relecture.",
+      "help": "review"
+    },
+    "review.notes.cause.rule": {
+      "text": "règle de nettoyage",
+      "context": "Libellé de la cause d'une note d'auteur retirée par une règle de nettoyage du profil de langue, sur l'écran de relecture.",
+      "help": "review"
+    },
+    "review.notes.cause.repeated-header": {
+      "text": "en-tête répété",
+      "context": "Libellé de la cause d'une note d'auteur retirée par le repli structurel (même ligne courte en tête de la majorité des chapitres), sur l'écran de relecture.",
+      "help": "review"
+    },
+    "review.notes.btn.edit": {
+      "text": "Modifier",
+      "context": "Bouton qui ouvre l'édition en ligne d'une note d'auteur, sur l'écran de relecture.",
+      "help": "review"
+    },
+    "review.notes.btn.save": {
+      "text": "Enregistrer",
+      "context": "Bouton qui enregistre le texte corrigé d'une note d'auteur, sur l'écran de relecture.",
+      "help": "review"
+    },
+    "review.notes.btn.cancel": {
+      "text": "Annuler",
+      "context": "Bouton qui ferme l'édition en ligne d'une note d'auteur sans enregistrer, sur l'écran de relecture.",
+      "help": "review"
+    },
+    "review.notes.btn.delete": {
+      "text": "Supprimer",
+      "context": "Bouton qui supprime une note d'auteur après confirmation, sur l'écran de relecture.",
+      "help": "review"
+    },
+    "review.notes.confirm.delete_title": {
+      "text": "Supprimer cette note ?",
+      "context": "Titre du dialogue de confirmation qui supprime une note d'auteur, sur l'écran de relecture.",
+      "help": "review"
+    },
+    "review.notes.confirm.delete_message": {
+      "text": "La note est retirée du projet. Le texte d'origine reste dans le fichier importé.",
+      "context": "Message du dialogue de confirmation qui supprime une note d'auteur, sur l'écran de relecture.",
+      "help": "review"
+    },
+    "review.notes.confirm.delete_button": {
+      "text": "Supprimer la note",
+      "context": "Bouton de confirmation du dialogue qui supprime une note d'auteur, sur l'écran de relecture.",
+      "help": "review"
+    },
     "review.char_count": {
       "text": "{count} caractères",
       "context": "Size of the original paragraph, displayed under its text in the source column of the review table.",

@@ -7,15 +7,26 @@ obligatoires (invariant 2). Idempotent : clé sur le `context_hash` + modèle.
 
 from __future__ import annotations
 
+import json
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from factory.context.assembler import AssembledContext
+from factory.context.assembler import AssembledContext, slice_context
 from factory.languages import get_profile
-from factory.llm.client import CallPlan, LlmGateway, idempotency_key, prompt_fingerprint, thinking_replay
+from factory.llm.client import (
+    CallPlan,
+    LlmGateway,
+    LlmTruncatedError,
+    idempotency_key,
+    prompt_fingerprint,
+    thinking_replay,
+)
+from factory.llm.roles import ModelWindowLimits, RoleConfig, positive_int
+from factory.models.ir import Segment
 from factory.models.translation import SceneAnalysis, TranslationOutput
 from factory.translation.scene import scene_to_text
 
@@ -34,6 +45,29 @@ CONSTRAINTS_TOKEN = "__TRANSLATE_CONSTRAINTS__"
 
 # Température basse : la traduction doit être stable et reproductible.
 TRANSLATE_TEMPERATURE = 0.2
+
+# --- F-7 : fenêtrage adaptatif de la traduction ---
+
+#: Version du découpage en sous-fenêtres : entre dans les clés des divisions,
+#: un changement de règle ne réutilise jamais un ancien résultat.
+TRANSLATE_WINDOWING_VERSION = 1
+
+#: Estimation des tokens de **sortie**, modèle `plan_judge_batches` : deux
+#: octets UTF-8 par token (couvre le CJK mieux qu'un ratio en caractères).
+TRANSLATE_UTF8_BYTES_PER_TOKEN = 2
+#: Enveloppe JSON par segment traduit (clé, ponctuation de structure).
+TRANSLATE_OUTPUT_SEGMENT_OVERHEAD_TOKENS = 64
+#: La cible peut être plus longue que la source (han → latin : ×3–5 en
+#: caractères, ~1× en tokens estimés) — marge prise ici.
+TRANSLATE_OUTPUT_EXPANSION = 1.5
+#: Marge de sécurité sur le plafond de sortie.
+TRANSLATE_OUTPUT_SAFETY_RATIO = 0.8
+#: Repli quand ni le rôle ni le modèle ne publient de plafond de sortie.
+TRANSLATE_DEFAULT_OUTPUT_CAP = 16_384
+
+
+class TranslateWindowingError(ValueError):
+    """Le budget de sortie du traducteur n'est pas exploitable (config)."""
 
 logger = logging.getLogger(__name__)
 
@@ -176,6 +210,75 @@ def translation_row_key(
     )
 
 
+def _estimated_output_tokens(text: str) -> int:
+    if not text:
+        return 0
+    size = len(text.encode("utf-8"))
+    return (size + TRANSLATE_UTF8_BYTES_PER_TOKEN - 1) // TRANSLATE_UTF8_BYTES_PER_TOKEN
+
+
+def estimate_output_tokens(segments: Sequence[Segment]) -> int:
+    """Tokens de sortie estimés d'une fenêtre (source × expansion + enveloppe)."""
+    return sum(
+        int(_estimated_output_tokens(segment.source_text) * TRANSLATE_OUTPUT_EXPANSION)
+        + TRANSLATE_OUTPUT_SEGMENT_OVERHEAD_TOKENS
+        for segment in segments
+    )
+
+
+def plan_translation_windows(
+    segments: Sequence[Segment], *, role: RoleConfig, limits: ModelWindowLimits
+) -> tuple[tuple[Segment, ...], ...]:
+    """Découpage a priori des sous-fenêtres de traduction (F-7).
+
+    Modèle `plan_judge_batches` : les segments sont emballés par ordre tant que
+    la **sortie estimée** reste sous le budget (plafond du rôle ∧ plafond du
+    modèle, marge de sécurité). Un segment seul au-dessus du budget reste dans
+    sa propre fenêtre — le repli par division sur `LlmTruncatedError` est le
+    filet : aucune estimation ne borne mathématiquement la verbosité d'un
+    modèle. Déterministe : la partition ne dépend que des textes sources et des
+    plafonds — le replay d'invalidation la rejoue à l'identique.
+    """
+    ordered = sorted(segments, key=lambda segment: segment.index)
+    if not ordered:
+        return ()
+    output_caps = [
+        value
+        for value in (positive_int(role.max_token), positive_int(limits.max_output_tokens))
+        if value is not None
+    ]
+    output_cap = min(output_caps) if output_caps else TRANSLATE_DEFAULT_OUTPUT_CAP
+    budget = int(output_cap * TRANSLATE_OUTPUT_SAFETY_RATIO)
+    if budget <= 0:
+        raise TranslateWindowingError(
+            f"budget de sortie non exploitable : plafond {output_cap} tokens"
+        )
+    units: list[tuple[Segment, ...]] = []
+    current: list[Segment] = []
+    used = 0
+    for segment in ordered:
+        cost = estimate_output_tokens([segment])
+        if current and used + cost > budget:
+            units.append(tuple(current))
+            current = []
+            used = 0
+        current.append(segment)
+        used += cost
+    if current:
+        units.append(tuple(current))
+    return tuple(units)
+
+
+def translation_division_key(base_key: str, segment_ids: Sequence[str]) -> str:
+    """Clé d'une division de fenêtre (F-7) : plan + composition ordonnée (IDs).
+
+    Même régime que `JudgeBatchPlan.batch_key` : aucune division ne partage la
+    clé d'une autre, aucun texte brut n'entre dans le matériau (invariant 1).
+    """
+    membership = json.dumps(list(segment_ids), ensure_ascii=False, separators=(",", ":"))
+    return idempotency_key(base_key, str(TRANSLATE_WINDOWING_VERSION), membership)
+
+
 def build_translate_messages(
     context: AssembledContext,
     scene: SceneAnalysis,
@@ -219,16 +322,127 @@ async def translate_window(
     elle est déjà reflétée par `translator_model` (spec effectif) dans la clé —
     l'override ne fait qu'appliquer le levier côté requête. Les IDs sont validés
     avant toute persistance ; une seconde requête bornée ne vise que les manquants.
+
+    F-7 : la fenêtre est d'abord tentée en une passe ; sur `LlmTruncatedError`
+    (replays épuisés), elle est **divisée en deux** et chaque moitié reprend
+    avec sa propre clé (`translation_division_key`) — un chapitre long ne
+    échoue plus entièrement ; une unité indivisible re-lève la troncature.
     """
+    return await _translate_divided(
+        gateway,
+        session,
+        context,
+        scene,
+        segment_ids=list(context.window.segment_ids),
+        base_key=translation_key(
+            context, analyst_model, translator_model, translate_prompt=translate_prompt
+        ),
+        windowing_key=None,
+        translate_prompt=translate_prompt,
+        prompt_version=prompt_version,
+        translator_model=translator_model,
+        reasoning_effort=reasoning_effort,
+        target_language=target_language,
+        bible_version=bible_version,
+    )
+
+
+async def _translate_divided(
+    gateway: LlmGateway,
+    session: AsyncSession,
+    context: AssembledContext,
+    scene: SceneAnalysis,
+    *,
+    segment_ids: list[str],
+    base_key: str,
+    windowing_key: str | None,
+    translate_prompt: str,
+    prompt_version: str,
+    translator_model: str,
+    reasoning_effort: str | None,
+    target_language: str,
+    bible_version: int | None,
+) -> dict[str, str]:
+    """Traduit un sous-ensemble ; division par deux sur `LlmTruncatedError` (F-7).
+
+    Repli par division (modèle `plan_judge_batches`) : chaque moitié est un
+    appel **différent**, avec sa propre clé — la composition ordonnée des IDs
+    entre dans le matériau (jamais de texte brut, invariant 1). La continuité
+    reste celle de la fenêtre parente (le `context_hash` aussi : les lignes
+    sont persistées sous la fenêtre de traduction, pas sous la division).
+    """
+    key = windowing_key or base_key
+    sub_context = (
+        context
+        if segment_ids == list(context.window.segment_ids)
+        else slice_context(context, segment_ids)
+    )
+    try:
+        return await _translate_call(
+            gateway,
+            session,
+            sub_context,
+            scene,
+            key=key,
+            translate_prompt=translate_prompt,
+            prompt_version=prompt_version,
+            translator_model=translator_model,
+            reasoning_effort=reasoning_effort,
+            target_language=target_language,
+            bible_version=bible_version,
+        )
+    except LlmTruncatedError:
+        if len(segment_ids) < 2:
+            raise
+        half = len(segment_ids) // 2
+        logger.warning(
+            "sortie tronquée : division de la fenêtre (%d segments) en deux moitiés",
+            len(segment_ids),
+        )
+        results: dict[str, str] = {}
+        for part in (segment_ids[:half], segment_ids[half:]):
+            results.update(
+                await _translate_divided(
+                    gateway,
+                    session,
+                    context,
+                    scene,
+                    segment_ids=part,
+                    base_key=base_key,
+                    windowing_key=translation_division_key(base_key, part),
+                    translate_prompt=translate_prompt,
+                    prompt_version=prompt_version,
+                    translator_model=translator_model,
+                    reasoning_effort=reasoning_effort,
+                    target_language=target_language,
+                    bible_version=bible_version,
+                )
+            )
+        return results
+
+
+async def _translate_call(
+    gateway: LlmGateway,
+    session: AsyncSession,
+    context: AssembledContext,
+    scene: SceneAnalysis,
+    *,
+    key: str,
+    translate_prompt: str,
+    prompt_version: str,
+    translator_model: str,
+    reasoning_effort: str | None,
+    target_language: str,
+    bible_version: int | None,
+) -> dict[str, str]:
+    """Une passe de traduction (une clé) : appel, validation, rejeu des manquants."""
     messages = build_translate_messages(
         context, scene, translate_prompt, target_language=target_language
     )
     plan = CallPlan(
         role="translator",
         messages=messages,
-        key=translation_key(
-            context, analyst_model, translator_model, translate_prompt=translate_prompt
-        ),
+        key=key,
         reasoning_effort=reasoning_effort,
     )
     output, _call = await gateway.complete_resilient(
@@ -262,7 +476,7 @@ async def translate_window(
         messages=retry_messages,
         key=idempotency_key(
             "translate-missing",
-            translation_key(context, analyst_model, translator_model, translate_prompt=translate_prompt),
+            key,
             prompt_version,
             translator_model,
             *validated.missing_ids,

@@ -225,8 +225,9 @@ async def test_no_summaries_no_llm_call(session: AsyncSession, tmp_path: Path) -
 
 def test_arc_summary_consumer_reads_stored_ref() -> None:
     """Le consommateur lit la ref produite par le pré-passe (bloc ARC renseigné)."""
+    from factory.context.assembler import arc_summary_for
     from factory.models.bible import Bible, Summary
-    from factory.translation.pipeline import _arc_summary
+    from factory.translation.pipeline import _arc_for
 
     work = _work(n_chapters=2)
     bible = Bible(
@@ -242,8 +243,9 @@ def test_arc_summary_consumer_reads_stored_ref() -> None:
             )
         ],
     )
-    assert _arc_summary(bible, work, 1).text == "Résumé de l'arc 0."
-    assert _arc_summary(bible, work, 3).text is None
+    # Expression de production (replay d'invalidation) : lookup d'arc + lecture.
+    assert arc_summary_for(bible, work.id, _arc_for(work, 1)).text == "Résumé de l'arc 0."
+    assert arc_summary_for(bible, work.id, _arc_for(work, 3)).text is None
 
 
 def test_fold_call_count_matches_chunking() -> None:

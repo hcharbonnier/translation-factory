@@ -523,6 +523,8 @@ class InvalidateOut(BaseModel):
 
 class ExportRequest(BaseModel):
     glossary: bool = True
+    # Annexe « Notes » (E-5) : paratexte retiré à l'ingestion, non traduit.
+    notes: bool = False
     # Relatif au dépôt d'artefacts (jamais de chemin arbitraire, W6.4).
     output_dir: str | None = Field(default=None, max_length=256)
 
@@ -834,6 +836,21 @@ class ParatextNoteOut(BaseModel):
     chapter_index: int
     text: str
     cause: str
+
+
+class AuthorNoteOut(BaseModel):
+    """Note d'auteur persistée (E-5) : affichée/éditée par la webui (relecture)."""
+
+    id: int
+    chapter_index: int
+    text: str
+    cause: str
+
+
+class AuthorNoteEditRequest(BaseModel):
+    """Édition d'une note d'auteur : correction du texte (la cause est immuable)."""
+
+    text: str = Field(min_length=1)
 
 
 class IngestionReportOut(BaseModel):

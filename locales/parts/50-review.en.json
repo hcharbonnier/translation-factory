@@ -25,6 +25,61 @@
       "context": "Message shown in the table of the review screen when the selected chapter contains no paragraph.",
       "help": "review"
     },
+    "review.notes.title": {
+      "text": "Author notes (removed at import)",
+      "context": "Heading of the panel that lists the author-note lines removed from the chapter at import time, on the review screen.",
+      "help": "review"
+    },
+    "review.notes.intro": {
+      "text": "This text was set aside at import and is not part of the translation. It is kept as it is, in the language of the original: fix it by hand if the automatic detection got it wrong.",
+      "context": "Explanatory line under the heading of the author-notes panel on the review screen.",
+      "help": "review"
+    },
+    "review.notes.cause.rule": {
+      "text": "cleaning rule",
+      "context": "Cause label of an author note removed by a language-profile cleaning rule, on the review screen.",
+      "help": "review"
+    },
+    "review.notes.cause.repeated-header": {
+      "text": "repeated header",
+      "context": "Cause label of an author note removed as a structural fallback because the same short line heads most chapters, on the review screen.",
+      "help": "review"
+    },
+    "review.notes.btn.edit": {
+      "text": "Edit",
+      "context": "Button that opens the inline editing of an author note, on the review screen.",
+      "help": "review"
+    },
+    "review.notes.btn.save": {
+      "text": "Save",
+      "context": "Button that saves the edited text of an author note, on the review screen.",
+      "help": "review"
+    },
+    "review.notes.btn.cancel": {
+      "text": "Cancel",
+      "context": "Button that closes the inline editing of an author note without saving, on the review screen.",
+      "help": "review"
+    },
+    "review.notes.btn.delete": {
+      "text": "Delete",
+      "context": "Button that removes an author note after confirmation, on the review screen.",
+      "help": "review"
+    },
+    "review.notes.confirm.delete_title": {
+      "text": "Delete this note?",
+      "context": "Title of the confirmation dialog that deletes an author note, on the review screen.",
+      "help": "review"
+    },
+    "review.notes.confirm.delete_message": {
+      "text": "The note is removed from the project. The original text stays in the imported file.",
+      "context": "Message of the confirmation dialog that deletes an author note, on the review screen.",
+      "help": "review"
+    },
+    "review.notes.confirm.delete_button": {
+      "text": "Delete the note",
+      "context": "Confirm button of the dialog that deletes an author note, on the review screen.",
+      "help": "review"
+    },
     "review.char_count": {
       "text": "{count} characters",
       "context": "Size of the original paragraph, displayed under its text in the source column of the review table.",

@@ -408,10 +408,11 @@ async def run_translate_stage(ctx: StageContext) -> dict[str, Any]:
 
 
 def _export_params_key(params: dict[str, Any]) -> str:
-    """Clé des options d'export qui engagent la sortie (glossaire, répertoire)."""
+    """Clé des options d'export qui engagent la sortie (glossaire, notes, répertoire)."""
     glossary = bool(params.get("glossary", True))
+    notes = bool(params.get("notes", False))
     output = str(params.get("output_dir") or "")
-    return f"glossary={int(glossary)}|output={output}"
+    return f"glossary={int(glossary)}|notes={int(notes)}|output={output}"
 
 
 def _naive_utc(value: datetime | None) -> datetime | None:
@@ -683,10 +684,11 @@ async def run_audit_stage(ctx: StageContext) -> dict[str, Any]:
 
 
 async def run_export_stage(ctx: StageContext) -> dict[str, Any]:
-    """Export EPUB + JSONL bilingue (params : `glossary`, `output_dir`).
+    """Export EPUB + JSONL bilingue (params : `glossary`, `notes`, `output_dir`).
 
     `output_dir` est relatif au dépôt d'artefacts (jamais de chemin arbitraire) ;
-    par défaut `artifacts/export`.
+    par défaut `artifacts/export`. `notes` (E-5) ajoute l'annexe « Notes »
+    (paratexte retiré à l'ingestion, non traduit).
     """
     from factory.export import epub as epub_mod
 
@@ -704,6 +706,7 @@ async def run_export_stage(ctx: StageContext) -> dict[str, Any]:
     else:
         output_dir = artifacts_dir / "export"
     glossary = bool(ctx.params.get("glossary", True))
+    notes = bool(ctx.params.get("notes", False))
     async with ctx.session_factory() as session:
         # Trace de validité (« déjà fait et toujours valide ») : les options
         # qui engagent la sortie font partie de l'empreinte.
@@ -711,7 +714,12 @@ async def run_export_stage(ctx: StageContext) -> dict[str, Any]:
             session, ctx.work_id, params_key=_export_params_key(ctx.params)
         )
         result = await epub_mod.build_epub(
-            session, ctx.work_id, output_dir, glossary=glossary, progress=_checkpointed_progress(ctx)
+            session,
+            ctx.work_id,
+            output_dir,
+            glossary=glossary,
+            notes=notes,
+            progress=_checkpointed_progress(ctx),
         )
         await session.commit()
     await _report(ctx, "export", 1, 1, f"{result.chapter_count} chapitre(s)")

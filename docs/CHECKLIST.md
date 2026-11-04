@@ -463,11 +463,38 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       `strip_repeated_headers`, témoin épinglé « The translator nodded. ») ; verdict `ok`,
       **précision = rappel = 1.0** (banc extraits minimaux versionnés + corpus réel `example/`
       20/20) — §6.1 rang 12
-- [ ] **E-5** notes d'auteur : la persistance (`chapter_author_notes`, cause) est faite par
-      E-5b ; reste la webui (affichage/édition), l'option d'export « section Notes », et les
-      règles `author_note` élargies par profil source
-- [ ] **F-7** fenêtrage adaptatif de la traduction (découpage a priori, repli par division sur
-      `LlmTruncatedError`, continuité intra-chapitre)
+- [x] **E-5** notes d'auteur — **livré le 04/11 (J3)** : la persistance
+      (`chapter_author_notes`, cause) vient d'E-5b. Webui : panneau de l'écran Relecture
+      (affichage + édition du texte, cause immuable, suppression = décision humaine
+      confirmée et tracée — `GET/PATCH/DELETE /author-notes`, `AuthorNoteOut`). Export :
+      option « section Notes » (`build_epub(notes=…)`, annexe **non traduite** — notes
+      verbatim dans la langue source, chapitre + cause, absente si aucune note ; option
+      webui + CLI `--notes` + `notes` dans la clé d'étape export). Règles `author_note`
+      élargies par profil source (`_EN_AUTHOR_NOTE_RE`/`_FR_AUTHOR_NOTE_RE` : marqueurs
+      auteur/éditeur/traducteur ancrés en début de ligne, terminés par deux-points ou fin de
+      ligne — jamais « The author's note was harsh. » ; bloc jusqu'à la ligne vide ; trace du
+      marqueur seul, jamais de note vide ; `other` sans mot-clé). Tests extraits minimaux,
+      export, web.
+- [x] **F-7** fenêtrage adaptatif de la traduction — **livré le 04/11 (J3)** :
+      découpage a priori (`translator.plan_translation_windows`, modèle
+      `plan_judge_batches` : sortie estimée ×1,5 + enveloppe 64 tokens/segment, budget =
+      plafond rôle ∧ modèle × 0,8, `TRANSLATE_WINDOWING_VERSION`, déterministe — segment
+      seul surdimensionné gardé seul) ; **repli par division** sur `LlmTruncatedError`
+      (`_translate_divided` : fenêtre coupée en deux, chaque moitié avec sa propre clé
+      `translation_division_key` — composition ordonnée des IDs ; unité indivisible =
+      re-levée explicite) ; chevauchement de continuité intra-chapitre
+      (`context.continuity.window_tail` : règle **uniforme** partagée avec le replay — les
+      segments traduits qui précèdent la fenêtre, sinon la queue du chapitre précédent) ;
+      `context_hash` par sous-fenêtre (`_translate_chapter` orchestre, `_translate_window_unit`
+      = pipeline complet par fenêtre : scène, QA, juge, réparation, persistance) ; difficulté
+      C2.2 = chapitre entier (même spec pour toutes les sous-fenêtres) ; invalidation par
+      **replay de groupes de hash** (`audit.rebuild_window_context` : chaque groupe de
+      `context_hash` est rejoué comme fenêtre, forme « groupe » ou « chapitre entier » pour
+      les lignes de re-traduction ciblée) ; `rejudge_windows` par groupe de hash (ancrage QA
+      par fenêtre, BF-10) ; `retranslate_segments` publie sous le hash de sa fenêtre (jamais
+      de mélange qui rendrait le chapitre périmé). Un chapitre long ne échoue plus
+      entièrement. Tests : planning, division, continuité, replay, intégration (10 segments →
+      sous-fenêtres, reprise zéro appel).
 
 ### J4 — Lot E : typographie par profil, titres, profils, export
 

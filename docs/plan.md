@@ -26,7 +26,7 @@ par paire de langues ; zh→fr reste le cas de référence et le test de non-ré
 | Lot A (corrections de correction) | **Livré** | `A-1`…`A-8` ; reste : calibrer la marge de seconde chance |
 | Lot B (QA SOTA) | **Livré** | `B-1`…`B-9` (B-6/B-7/B-8/B-9 clôturés 30/10) ; reste : constantes de routage → `Settings` (reliquat `ThresholdSet`) |
 | Lots C, D, E (reste), F, G | **À faire** | §5 |
-| Validation des hypothèses | `V-1`…`V-8`, `V-8a`, `V-11`, `V-13` livrés | restent `V-9`, `V-10`, `V-15` ; `V-12` différé |
+| Validation des hypothèses | `V-1`…`V-8`, `V-8a`, `V-11`, `V-13`, `V-14` livrés | restent `V-10`, `V-15` ; `V-9`, `V-12` livrés 04/11 (E-5, E-5b) |
 | **Mesure sur données réelles** | **Pilote + jeu annoté faits** | pilote 20 chapitres (3 chaînes), jeu annoté zh→fr (39 dev / 61 test), Stage 1 : faits ; restent : relecture humaine du jeu, témoin de contamination absent (E-3) |
 
 **Constat directeur** : le code livré a dépassé la mesure. Le plan qualité posait « le lot B
@@ -155,7 +155,7 @@ code). Légende : ✔ livré · ◐ partiel · ○ à faire.
 | Q4 | Verdict porté par le chapitre entier | B-3 | ✔ |
 | Q5 | Défaut critique vu par une minorité de passes supprimé | B-4 | ✔ |
 | Q6 | Aucune détection de source copiée / langue de sortie | B-5 | ✔ (non calibré, `V-13`) |
-| Q7 | Sortie tronquée sans repli ; alignement non validé | A-3, F-7 | ◐ (A-3 ✔ ; **F-7 promu J3**) |
+| Q7 | Sortie tronquée sans repli ; alignement non validé | A-3, F-7 | ✔ (A-3 ✔ ; F-7 ✔ 04/11) |
 | Q8 | Typographie : seul `fr`, dépendante de la sortie du modèle | E-1, E-2 | ◐ (`fr` ✔ ; autres profils ○) |
 | Q9 | `context_hash` ne couvre pas les alias | A-1 | ✔ |
 | Q10 | Anti-spoiler incomplet | D-1, D-4 | ◐ (alias/décisions à date ✔ ; **révélation d'identité ○**, voir D-1) |
@@ -227,10 +227,10 @@ chapitre/œuvre jamais traduits (E-4 ○).
 | V6 | Typographie : dispatch en dur, pas de normalisation avant `: ; ! ?` | E-1/E-2 | ◐ |
 | V7 | Seconde chance : voir T8 | A-6 | ✔ |
 | V8 | Budget : coutures non comptées ; `BudgetExceeded` retentée | A-5 | ✔ |
-| V9 | Notes d'auteur non persistées | E-5 | ○ |
+| V9 | Notes d'auteur non persistées | E-5 | ✔ (04/11 : table + webui + export « section Notes ») |
 | V10 | Profils absents (`ko`, `ru`, `de`, `es`, `it`, `pt` → `other`) | E-6 | ○ |
 | V11 | EPUB : TOC plate, JSONL pauvre ; tie-break `(attempt, id)` | E-7 (tie-break A-7 ✔) | ◐ |
-| V12 | **Crédits de traducteur/éditeur ingérés comme récit** (mesuré 20/20 chapitres sur `example/`) | E-5b | ○ **promu J3** |
+| V12 | **Crédits de traducteur/éditeur ingérés comme récit** (mesuré 20/20 chapitres sur `example/`) | E-5b | ✔ **04/11** (règle `en`/`fr` + repli structurel, trace `chapter_author_notes`, V-14) |
 | V13 | Aucun aligneur inter-versions | V-11 ✔ ; V-12 différé | ◐ |
 
 ---
@@ -734,9 +734,9 @@ la CHECKLIST, et — dès J2 — une ablation (§7).
   entités (« Strivon », « Ash », « Geoffrey_ »). Tests sur extraits minimaux versionnés (« The
   translator nodded. » conservé ; répétition 20/20 détectée, 2/20 non ; idempotence de `clean`).
   Sonde **V-14** (précision/rappel de la détection).
-- **E-5 — notes d'auteur** : persister `Chapter.author_notes` (table, migration), webui, non
+- **E-5 — notes d'auteur** *(livré le 04/11)* : persister `Chapter.author_notes` (table, migration), webui, non
   traduites par défaut, option d'export « section Notes » ; règles `author_note` par profil source.
-- **F-7 — fenêtrage adaptatif de la traduction** : découpage a priori au-delà d'un seuil estimé de
+- **F-7 — fenêtrage adaptatif de la traduction** *(livré le 04/11)* : découpage a priori au-delà d'un seuil estimé de
   tokens de sortie (modèle `plan_judge_batches`), **repli par division** sur `LlmTruncatedError`,
   chevauchement de continuité intra-chapitre, `context_hash` par sous-fenêtre, `complete_resilient`
   comme pour la scène. Un chapitre long ne doit plus échouer entièrement.

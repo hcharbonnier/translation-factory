@@ -680,6 +680,9 @@ def export(
         typer.Option(help="Répertoire de sortie (défaut : artifacts/export)"),
     ] = None,
     no_glossary: Annotated[bool, typer.Option(help="Sans glossaire en annexe")] = False,
+    notes: Annotated[
+        bool, typer.Option(help="Avec l'annexe « Notes » (paratexte retiré, non traduit)")
+    ] = False,
 ) -> None:
     """Export (M5) : reconstruction EPUB + JSONL bilingue depuis l'IR."""
 
@@ -693,7 +696,9 @@ def export(
                 from factory.export.epub import build_epub
 
                 out = output if output is not None else settings.artifacts_dir / "export"
-                result = await build_epub(session, work_id, out, glossary=not no_glossary)
+                result = await build_epub(
+                    session, work_id, out, glossary=not no_glossary, notes=notes
+                )
                 typer.echo(
                     f"EPUB : {result.epub_path} "
                     f"({result.chapter_count} chapitres, {result.segment_count} segments)"

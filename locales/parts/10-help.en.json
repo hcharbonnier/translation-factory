@@ -680,6 +680,14 @@
       "warning": "",
       "related": []
     },
+    "export.notes": {
+      "title": "Author notes section",
+      "plain": "Add a Notes section at the end of the book with the text set aside at import (translator or editor credits, repeated headers). The notes are kept exactly as they are, in the language of the original: they are never translated.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
     "export.outputDir": {
       "title": "Output directory",
       "plain": "The sub-folder where the exported files are placed, in the application storage space. Leave it empty to use the default folder (\"export\").",

@@ -4,7 +4,8 @@ L'EPUB est reconstruit depuis l'IR : métadonnées DC (titre, auteur, langue cib
 ``work.target_language``, langue source ``work.source_language``), une entrée de TOC
 et un fichier XHTML par chapitre (``lang`` = langue cible), balisage inline préservé
 (``<i>``, ``<b>``, ``</b>``, ``<br/>``), glossaire optionnel en annexe (décisions de
-la bible). Un JSONL bilingue d'alignement (un objet par segment traduit, clés
+la bible), annexe « Notes » optionnelle (paratexte retiré à l'ingestion, non
+traduit — E-5). Un JSONL bilingue d'alignement (un objet par segment traduit, clés
 ``source``/``target``) est écrit à côté. L'export est idempotent : il reconstruit
 depuis l'IR sans LLM, typographie pilotée par le profil de langue cible.
 
@@ -29,6 +30,7 @@ from factory.db import persist
 from factory.db.orm import Chapter, Segment, Translation
 from factory.export.typography import apply_typography
 from factory.models.bible import Bible, TermDecision
+from factory.models.ir import Work
 
 FINAL_STATUSES = ("accepted", "flagged")
 
@@ -68,6 +70,14 @@ _CSS = (
 _CHAPTER_LABEL: dict[str, str] = {"fr": "Chapitre", "en": "Chapter"}
 _GLOSSARY_LABEL: dict[str, str] = {"fr": "Glossaire", "en": "Glossary"}
 
+# Section « Notes » (E-5) : paratexte retiré à l'ingestion (`chapter_author_notes`),
+# conservé **tel quel** — jamais traduit (la revue humaine est sa source de vérité).
+_NOTES_LABEL: dict[str, str] = {"fr": "Notes", "en": "Notes"}
+_NOTES_CAUSE_LABELS: dict[str, dict[str, str]] = {
+    "rule": {"fr": "règle de nettoyage", "en": "cleaning rule"},
+    "repeated-header": {"fr": "en-tête répété", "en": "repeated header"},
+}
+
 
 @dataclass
 class ExportResult:
@@ -79,7 +89,16 @@ class ExportResult:
 
 
 def _escape_html(text: str) -> str:
-    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    # Échappement complet (attributs inclus) : `"` et `'` sont neutralisés pour
+    # qu'une valeur comme `work.source_language` ne puisse pas sortir du
+    # contexte d'attribut (notes.xhtml, `lang="..."`).
+    return (
+        text.replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+        .replace("'", "&#39;")
+    )
 
 
 def _render_paragraph(text: str) -> str:
@@ -155,19 +174,57 @@ def _glossary_item(bible: Bible, css: Any, language: str = "fr") -> Any:
     return item
 
 
+def _notes_item(work: Work, css: Any) -> Any:
+    """Annexe « Notes » : paratexte retiré à l'ingestion, **non traduit** (E-5).
+
+    Les lignes sont rendues verbatim dans la langue source de l'œuvre, groupées
+    par chapitre, avec leur cause (`rule` / `repeated-header`) pour la revue
+    humaine. Absence de note → pas d'annexe.
+    """
+    entries = [
+        (chapter.index, note)
+        for chapter in sorted(work.chapters, key=lambda c: c.index)
+        for note in chapter.author_notes
+    ]
+    if not entries:
+        return None
+    language = work.target_language
+    label = _NOTES_LABEL.get(language, "Notes")
+    chapter_label = _CHAPTER_LABEL.get(language, "Chapitre")
+    rows: list[str] = []
+    for chapter_index, note in entries:
+        cause = _NOTES_CAUSE_LABELS.get(note.cause, {}).get(language, note.cause)
+        rows.append(
+            f"<li><b>{chapter_label} {chapter_index}</b> — "
+            f'<span lang="{_escape_html(work.source_language)}">{_escape_html(note.text)}</span> '
+            f"<i>({_escape_html(cause)})</i></li>"
+        )
+    content = (
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+        f"<h1>{label}</h1><p>{len(rows)} note(s).</p><ul>{''.join(rows)}</ul></body></html>"
+    )
+    item = epub.EpubHtml(title=label, file_name="notes.xhtml", lang=language)
+    item.content = content
+    item.add_item(css)
+    return item
+
+
 async def build_epub(
     session: AsyncSession,
     work_id: str,
     output_dir: str | Path,
     *,
     glossary: bool = True,
+    notes: bool = False,
     progress: ProgressFn | None = None,
 ) -> ExportResult:
     """Reconstruit l'EPUB et le JSONL d'alignement d'une œuvre depuis l'IR.
 
     Écrit ``<output_dir>/<work_id>.epub`` et ``<output_id>.jsonl``. Retourne les
     chemins et les compteurs (chapitres, segments) exportés. `progress` (W6
-    fine) : un palier par chapitre, puis `glossaire` et `écriture`.
+    fine) : un palier par chapitre, puis `notes`, `glossaire` et `écriture`.
+    `notes` (E-5) ajoute l'annexe « Notes » (paratexte retiré à l'ingestion,
+    non traduit) — absente de l'EPUB si aucune note n'a été enregistrée.
     """
     work = await persist.load_work(session, work_id)
     if work is None:
@@ -233,6 +290,14 @@ async def build_epub(
             items.append(item)
             chapter_count += 1
         await _report(progress, "chapitres", done, len(chapters), f"chapitre {ch.index}")
+
+    if notes:
+        await _report(progress, "notes", 0, 1)
+        notes_item = _notes_item(work, css)
+        if notes_item is not None:
+            book.add_item(notes_item)
+            items.append(notes_item)
+        await _report(progress, "notes", 1, 1)
 
     if glossary:
         await _report(progress, "glossaire", 0, 1)

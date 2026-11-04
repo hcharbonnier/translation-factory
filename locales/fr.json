@@ -2,7 +2,7 @@
   "locale": "fr",
   "label": "Français",
   "source_locale": "",
-  "generated_at": "2026-11-04T01:26:25.658Z",
+  "generated_at": "2026-11-04T09:09:04.231Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -2436,6 +2436,61 @@
       "context": "Message shown in the table of the review screen when the selected chapter contains no paragraph.",
       "help": "review"
     },
+    "review.notes.title": {
+      "text": "Notes d'auteur (retirées à l'ingestion)",
+      "context": "Titre du panneau qui liste les lignes de note d'auteur retirées du chapitre à l'ingestion, sur l'écran de relecture.",
+      "help": "review"
+    },
+    "review.notes.intro": {
+      "text": "Ce texte a été écarté à l'ingestion et ne fait pas partie de la traduction. Il est conservé tel quel, dans la langue de l'original : corrigez-le à la main si la détection automatique s'est trompée.",
+      "context": "Ligne explicative sous le titre du panneau de notes d'auteur, sur l'écran de relecture.",
+      "help": "review"
+    },
+    "review.notes.cause.rule": {
+      "text": "règle de nettoyage",
+      "context": "Libellé de la cause d'une note d'auteur retirée par une règle de nettoyage du profil de langue, sur l'écran de relecture.",
+      "help": "review"
+    },
+    "review.notes.cause.repeated-header": {
+      "text": "en-tête répété",
+      "context": "Libellé de la cause d'une note d'auteur retirée par le repli structurel (même ligne courte en tête de la majorité des chapitres), sur l'écran de relecture.",
+      "help": "review"
+    },
+    "review.notes.btn.edit": {
+      "text": "Modifier",
+      "context": "Bouton qui ouvre l'édition en ligne d'une note d'auteur, sur l'écran de relecture.",
+      "help": "review"
+    },
+    "review.notes.btn.save": {
+      "text": "Enregistrer",
+      "context": "Bouton qui enregistre le texte corrigé d'une note d'auteur, sur l'écran de relecture.",
+      "help": "review"
+    },
+    "review.notes.btn.cancel": {
+      "text": "Annuler",
+      "context": "Bouton qui ferme l'édition en ligne d'une note d'auteur sans enregistrer, sur l'écran de relecture.",
+      "help": "review"
+    },
+    "review.notes.btn.delete": {
+      "text": "Supprimer",
+      "context": "Bouton qui supprime une note d'auteur après confirmation, sur l'écran de relecture.",
+      "help": "review"
+    },
+    "review.notes.confirm.delete_title": {
+      "text": "Supprimer cette note ?",
+      "context": "Titre du dialogue de confirmation qui supprime une note d'auteur, sur l'écran de relecture.",
+      "help": "review"
+    },
+    "review.notes.confirm.delete_message": {
+      "text": "La note est retirée du projet. Le texte d'origine reste dans le fichier importé.",
+      "context": "Message du dialogue de confirmation qui supprime une note d'auteur, sur l'écran de relecture.",
+      "help": "review"
+    },
+    "review.notes.confirm.delete_button": {
+      "text": "Supprimer la note",
+      "context": "Bouton de confirmation du dialogue qui supprime une note d'auteur, sur l'écran de relecture.",
+      "help": "review"
+    },
     "review.char_count": {
       "text": "{count} caractères",
       "context": "Size of the original paragraph, displayed under its text in the source column of the review table.",
@@ -2875,6 +2930,11 @@
       "text": "Ajouter le glossaire en annexe",
       "context": "Label of the checkbox that adds the glossary as an appendix of the exported book, on the export screen.",
       "help": "export.glossary"
+    },
+    "export.notes.label": {
+      "text": "Ajouter la section Notes (non traduites)",
+      "context": "Libellé de la case à cocher qui ajoute l'annexe Notes (paratexte retiré à l'ingestion, conservé non traduit) au livre exporté, sur l'écran d'export.",
+      "help": "export.notes"
     },
     "export.output_dir.label": {
       "text": "Répertoire de sortie",
@@ -5588,6 +5648,14 @@
     "export.glossary": {
       "title": "Glossaire en annexe",
       "plain": "Ajouter à la fin du livre la liste des termes retenus (nom d'origine → traduction). Pratique pour un lecteur, inutile si le livre doit rester épuré : la case reste donc décochée par défaut.",
+      "steps": [],
+      "technical": "",
+      "warning": "",
+      "related": []
+    },
+    "export.notes": {
+      "title": "Section Notes",
+      "plain": "Ajouter à la fin du livre une section Notes avec le texte écarté à l'ingestion (crédits de traducteur ou d'éditeur, en-têtes répétés). Les notes sont conservées telles quelles, dans la langue de l'original : elles ne sont jamais traduites.",
       "steps": [],
       "technical": "",
       "warning": "",

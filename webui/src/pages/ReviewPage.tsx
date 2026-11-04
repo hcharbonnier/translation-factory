@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import {
   api,
+  type AuthorNoteInfo,
   type ChapterInfo,
   type ExpressionInfo,
   type ExpressionUsages,
@@ -14,7 +15,7 @@ import {
 } from "../api";
 import { useAuth } from "../auth";
 import { WorkLayout } from "../components/WorkLayout";
-import { ErrorNote, HelpNote, HelpTip, Term } from "../help";
+import { ErrorNote, HelpNote, HelpTip, Term, useConfirm } from "../help";
 import { useI18n } from "../i18n";
 import {
   Button,
@@ -583,6 +584,156 @@ function SegmentRow({
   );
 }
 
+/** Note d'auteur (E-5) : paratexte retiré à l'ingestion, texte éditable. */
+function AuthorNoteRow({
+  note,
+  canEdit,
+  busy,
+  onSave,
+  onDelete,
+}: {
+  note: AuthorNoteInfo;
+  canEdit: boolean;
+  busy: boolean;
+  onSave: (text: string) => void;
+  onDelete: () => void;
+}) {
+  const { t } = useI18n();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(note.text);
+  const cause =
+    note.cause === "rule"
+      ? t("review.notes.cause.rule")
+      : note.cause === "repeated-header"
+        ? t("review.notes.cause.repeated-header")
+        : note.cause;
+  return (
+    <li className="rounded-control border border-line bg-surface-2 px-3.5 py-2.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-medium text-ink-soft">{cause}</span>
+        {canEdit && !editing && (
+          <span className="ml-auto flex items-center gap-2">
+            <Button
+              variant="quiet"
+              size="sm"
+              busy={busy}
+              onClick={() => {
+                setDraft(note.text);
+                setEditing(true);
+              }}
+            >
+              {t("review.notes.btn.edit")}
+            </Button>
+            <Button variant="quiet" size="sm" busy={busy} onClick={onDelete}>
+              {t("review.notes.btn.delete")}
+            </Button>
+          </span>
+        )}
+      </div>
+      {editing ? (
+        <div className="mt-2">
+          <TextArea
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            rows={3}
+            aria-label={t("review.notes.title")}
+          />
+          <div className="mt-2 flex items-center gap-2">
+            <Button
+              variant="primary"
+              size="sm"
+              busy={busy}
+              onClick={() => {
+                onSave(draft);
+                setEditing(false);
+              }}
+            >
+              {t("review.notes.btn.save")}
+            </Button>
+            <Button variant="secondary" size="sm" onClick={() => setEditing(false)}>
+              {t("review.notes.btn.cancel")}
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <p className="mt-1 whitespace-pre-wrap text-sm text-ink">{note.text}</p>
+      )}
+    </li>
+  );
+}
+
+/** Notes d'auteur du chapitre (E-5) : affichage + édition, au-dessus de la vue bilingue. */
+function AuthorNotes({
+  workId,
+  chapterIndex,
+  canEdit,
+}: {
+  workId: string;
+  chapterIndex: number;
+  canEdit: boolean;
+}) {
+  const queryClient = useQueryClient();
+  const confirm = useConfirm();
+  const { t } = useI18n();
+  const [error, setError] = useState<string | null>(null);
+  const notes = useQuery({
+    queryKey: ["author-notes", workId, chapterIndex],
+    queryFn: () =>
+      api<AuthorNoteInfo[]>(`/works/${workId}/chapters/${chapterIndex}/author-notes`),
+  });
+  const invalidate = () =>
+    void queryClient.invalidateQueries({ queryKey: ["author-notes", workId, chapterIndex] });
+  const saveNote = useMutation({
+    mutationFn: (input: { id: number; text: string }) =>
+      api<AuthorNoteInfo>(`/author-notes/${input.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ text: input.text }),
+      }),
+    onSuccess: invalidate,
+    onError: (err) => setError(err instanceof Error ? err.message : t("review.error")),
+  });
+  const deleteNote = useMutation({
+    mutationFn: (id: number) => api<{ ok: boolean }>(`/author-notes/${id}`, { method: "DELETE" }),
+    onSuccess: invalidate,
+    onError: (err) => setError(err instanceof Error ? err.message : t("review.error")),
+  });
+  const items = notes.data ?? [];
+  if (items.length === 0) {
+    return null;
+  }
+  return (
+    <Panel
+      className="mb-5"
+      title={t("review.notes.title")}
+      description={t("review.notes.intro")}
+    >
+      {error && <p className="mb-3 text-xs text-danger">{error}</p>}
+      <ul className="space-y-3">
+        {items.map((note) => (
+          <AuthorNoteRow
+            key={note.id}
+            note={note}
+            canEdit={canEdit}
+            busy={saveNote.isPending || deleteNote.isPending}
+            onSave={(text) => saveNote.mutate({ id: note.id, text })}
+            onDelete={() => {
+              void (async () => {
+                const ok = await confirm({
+                  title: t("review.notes.confirm.delete_title"),
+                  message: t("review.notes.confirm.delete_message"),
+                  confirmLabel: t("review.notes.confirm.delete_button"),
+                  danger: true,
+                });
+                if (ok) deleteNote.mutate(note.id);
+              })();
+            }}
+          />
+        ))}
+      </ul>
+    </Panel>
+  );
+}
+
 export function ReviewPage() {
   const { workId = "" } = useParams();
   const queryClient = useQueryClient();
@@ -633,6 +784,8 @@ export function ReviewPage() {
       <HelpNote topic="review" className="mb-5">
         <p>{t("review.intro")}</p>
       </HelpNote>
+
+      <AuthorNotes workId={workId} chapterIndex={activeChapter} canEdit={canEdit} />
 
       <Panel
         title={t("review.title")}

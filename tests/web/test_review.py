@@ -1311,3 +1311,55 @@ async def test_review_rights(harness: ReviewHarness) -> None:
 
     async with harness.client() as anonymous:
         assert (await anonymous.get("/api/works/w1/chapters/1/segments")).status_code == 401
+
+
+async def test_author_notes_display_edit_delete(harness: ReviewHarness) -> None:
+    """E-5 : notes d'auteur listées, éditées et supprimées depuis la relecture.
+
+    La cause (`rule` / `repeated-header`) est immuable : l'édition ne porte que
+    sur le texte ; la suppression est une décision humaine tracée (audit).
+    """
+    from factory.db.orm import ChapterAuthorNote
+
+    async with harness.session_factory() as session:
+        session.add(ChapterAuthorNote(chapter_id="w1.c0001", text="Translator: Ash", cause="rule"))
+        session.add(
+            ChapterAuthorNote(
+                chapter_id="w1.c0001", text="Fantasy Translations", cause="repeated-header"
+            )
+        )
+        session.add(ChapterAuthorNote(chapter_id="w1.c0002", text="Note de tête", cause="rule"))
+        await session.commit()
+
+    client = harness.client()
+    async with client:
+        headers = await login(client, "admin", "admin")
+
+        notes = (await client.get("/api/works/w1/chapters/1/author-notes")).json()
+        assert [(n["text"], n["cause"], n["chapter_index"]) for n in notes] == [
+            ("Translator: Ash", "rule", 1),
+            ("Fantasy Translations", "repeated-header", 1),
+        ]
+        note_id = notes[0]["id"]
+
+        edited = await client.patch(
+            f"/api/author-notes/{note_id}", headers=headers, json={"text": "Traduction : Ash"}
+        )
+        assert edited.status_code == 200
+        body = edited.json()
+        assert body["text"] == "Traduction : Ash"
+        assert body["cause"] == "rule"
+        assert body["chapter_index"] == 1
+
+        missing = await client.patch(
+            "/api/author-notes/9999", headers=headers, json={"text": "x"}
+        )
+        assert missing.status_code == 404
+
+        deleted = await client.delete(f"/api/author-notes/{note_id}", headers=headers)
+        assert deleted.status_code == 200
+        remaining = (await client.get("/api/works/w1/chapters/1/author-notes")).json()
+        assert [n["text"] for n in remaining] == ["Fantasy Translations"]
+
+        other = (await client.get("/api/works/w1/chapters/2/author-notes")).json()
+        assert [n["text"] for n in other] == ["Note de tête"]

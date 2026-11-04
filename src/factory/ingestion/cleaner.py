@@ -111,9 +111,10 @@ def clean(text: str, language: str = "zh-s") -> tuple[str, list[RemovedLine]]:
             note_match = rules.author_note.match(line)
             if note_match:
                 in_author_note = True
-                rest = line[note_match.end():]
-                if rest:
-                    removed.append(RemovedLine(rest, CAUSE_RULE))
+                # Trace : le texte après le marqueur, ou la ligne du marqueur
+                # elle-même — jamais de retrait sans trace (E-5).
+                rest = line[note_match.end():].strip()
+                removed.append(RemovedLine(rest or line, CAUSE_RULE))
                 continue
         if in_author_note:
             removed.append(RemovedLine(line, CAUSE_RULE))

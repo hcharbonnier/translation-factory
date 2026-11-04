@@ -153,3 +153,64 @@ def test_repeated_header_tag_variant_shares_key() -> None:
     cleaned, removed = strip_repeated_headers(f"{CREDIT_EN_TAGGED}\nLake Rusty.", repeated)
     assert cleaned == "Lake Rusty."
     assert removed == [RemovedLine(CREDIT_EN_TAGGED, CAUSE_REPEATED)]
+
+
+# --- Notes d'auteur par profil source (E-5) : en / fr, jamais dans `other`. ---
+
+
+def test_removes_author_note_en() -> None:
+    text = "Lake Rusty.\n\nAuthor's note: thanks for reading, see you tomorrow.\n\nHe slept."
+    cleaned, notes = clean(text, "en")
+    assert cleaned == "Lake Rusty.\nHe slept."
+    assert notes == [RemovedLine("thanks for reading, see you tomorrow.", CAUSE_RULE)]
+
+
+def test_removes_author_note_en_multiline() -> None:
+    text = (
+        "Lake Rusty.\n\nNote from the author: sorry for the delay.\n"
+        "I will catch up.\n\nHe slept."
+    )
+    cleaned, notes = clean(text, "en")
+    assert cleaned == "Lake Rusty.\nHe slept."
+    assert [n.text for n in notes] == ["sorry for the delay.", "I will catch up."]
+
+
+def test_author_note_marker_only_line_traced() -> None:
+    # Marqueur seul : la ligne du marqueur est la trace (jamais de note vide).
+    cleaned, notes = clean("Note from the author\n\nHe slept.", "en")
+    assert cleaned == "He slept."
+    assert notes == [RemovedLine("Note from the author", CAUSE_RULE)]
+
+
+def test_removes_editor_note_en() -> None:
+    cleaned, notes = clean("Editor's note: fixed a typo.\n\nLake Rusty.", "en")
+    assert cleaned == "Lake Rusty."
+    assert notes == [RemovedLine("fixed a typo.", CAUSE_RULE)]
+
+
+def test_keeps_story_with_author_note_words_en() -> None:
+    # « The author's note was harsh. » : phrase du récit, pas un marqueur.
+    witness = "The author's note was harsh.\nA translator's note sat in the margin."
+    cleaned, notes = clean(witness, "en")
+    assert cleaned == witness
+    assert notes == []
+
+
+def test_removes_author_note_fr() -> None:
+    cleaned, notes = clean("Note de l'auteur : merci de votre lecture.\n\nIl entra.", "fr")
+    assert cleaned == "Il entra."
+    assert notes == [RemovedLine("merci de votre lecture.", CAUSE_RULE)]
+
+
+def test_keeps_story_with_author_note_words_fr() -> None:
+    witness = "La note de l'auteur était sévère."
+    cleaned, notes = clean(witness, "fr")
+    assert cleaned == witness
+    assert notes == []
+
+
+def test_other_profile_has_no_author_note_keyword() -> None:
+    text = "Author's note: thanks for reading.\nLake Rusty."
+    cleaned, notes = clean(text, "other")
+    assert cleaned == text
+    assert notes == []

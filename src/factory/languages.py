@@ -119,6 +119,22 @@ _FR_CREDIT_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Notes d'auteur/traducteur par profil source (E-5) : ancrées en début de ligne
+# comme le marqueur chinois, et terminées par deux-points ou fin de ligne —
+# jamais « Author's note was harsh. » (phrase du récit). Le bloc est consommé
+# jusqu'à la ligne vide suivante (`ingestion/cleaner.py`, régime `author_note`).
+# Pas de mot-clé dans `other` (n'élargir aucun profil sans mesure).
+_EN_AUTHOR_NOTE_RE = re.compile(
+    r"^(?:(?:author|editor|translator)s?[’']?s?\s+notes?|a note from the author"
+    r"|notes? from the (?:author|translator))\s*(?:[:：]\s*|$)",
+    re.IGNORECASE,
+)
+_FR_AUTHOR_NOTE_RE = re.compile(
+    r"^(?:notes? de l[’'](?:auteur|autrice|éditeur|éditrice)|notes? du traducteur"
+    r"|notes? de la traductrice|mot de l[’']auteur)\s*(?:[:：]\s*|$)",
+    re.IGNORECASE,
+)
+
 # Segmentation : patterns système / poésie (typage de segment).
 _ZH_SYSTEM_RE = re.compile(r"系统|【.*?】|叮")
 _ZH_POEM_HINT_RE = re.compile(r"吟|诗|词|歌|赋")
@@ -633,7 +649,7 @@ REGISTRY: dict[str, LanguageProfile] = {
         ),
         front_rules=(_FR_FRONT_RE,),
         volume_rules=tuple(ChapterRule(p, _latin_to_int) for p in _LATIN_VOLUME_RES),
-        cleaner=CleanerRules(credit=_FR_CREDIT_RE),
+        cleaner=CleanerRules(credit=_FR_CREDIT_RE, author_note=_FR_AUTHOR_NOTE_RE),
         segment_rules=SegmentRules(),
         nomenclature="identity",
         typography="fr",
@@ -660,7 +676,7 @@ REGISTRY: dict[str, LanguageProfile] = {
         ),
         front_rules=(_EN_FRONT_RE,),
         volume_rules=tuple(ChapterRule(p, _latin_to_int) for p in _LATIN_VOLUME_RES),
-        cleaner=CleanerRules(credit=_EN_CREDIT_RE),
+        cleaner=CleanerRules(credit=_EN_CREDIT_RE, author_note=_EN_AUTHOR_NOTE_RE),
         segment_rules=SegmentRules(),
         nomenclature="identity",
         typography="none",

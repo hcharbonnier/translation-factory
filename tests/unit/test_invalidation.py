@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from factory.audit.invalidation import find_stale_chapters, invalidate_stale, mark_stale
 from factory.context.alias_index import AliasIndex
 from factory.db import persist
-from factory.db.orm import Base
+from factory.db.orm import Base, Translation
 from factory.llm.roles import RoleConfig
 from factory.models.bible import Alias, Bible, Entity, EntityType, TermDecision
 from factory.models.ir import Arc, Chapter, Segment, SegmentType, Work, source_hash
@@ -416,3 +416,330 @@ async def test_stale_detects_mixed_hashes_in_chapter(db) -> None:
     async with db() as session:
         stale = await find_stale_chapters(session, "w1", bible, index, cfg, "v1")
     assert stale == [1], "un segment frère à l'ancien hash rend le chapitre périmé"
+
+
+# --- F-7 : replay des fenêtres de traduction (groupes de `context_hash`) -------
+
+
+def _three_segment_work() -> Work:
+    return Work(
+        id="w1",
+        title="Test",
+        chapters=[
+            Chapter(
+                index=1,
+                segments=[
+                    Segment(
+                        id=f"w1.c0001.p{i:05d}", chapter_index=1, index=i,
+                        source_text=f"林黛玉{i}。",
+                        source_hash=source_hash(f"林黛玉{i}。"),
+                        char_count=5, type=SegmentType.NARRATION,
+                    )
+                    for i in range(3)
+                ],
+            ),
+        ],
+        arcs=[Arc(index=0, chapter_start=1, chapter_end=1)],
+    )
+
+
+async def test_fresh_with_subwindow_hashes(db) -> None:
+    """F-7 : des lignes portant les hash de leurs sous-fenêtres ne sont pas stale.
+
+    Chaque groupe de `context_hash` est rejoué comme fenêtre de traduction : la
+    continuité intra-chapitre (F-7) est reproductible depuis les lignes sœurs.
+    """
+    from factory.audit.invalidation import rebuild_window_context
+
+    work = _three_segment_work()
+    async with db() as session:
+        await persist.save_work(session, work)
+    bible = _make_bible()
+    index = AliasIndex([("林黛玉", "e1")])
+    cfg = RoleConfig(model="model-x")
+
+    async with db() as session:
+        loaded = await persist.load_work(session, "w1")
+        assert loaded is not None
+        chapter = loaded.chapters[0]
+        # Deux sous-fenêtres : [p0, p1] puis [p2] (avec la continuité de p0–p1).
+        units = ([chapter.segments[0], chapter.segments[1]], [chapter.segments[2]])
+        for unit in units:
+            context, _eff_cfg, _effort = await rebuild_window_context(
+                session, loaded, bible, index, chapter, unit, cfg, "v1"
+            )
+            for seg in unit:
+                session.add(
+                    Translation(
+                        segment_id=seg.id,
+                        attempt=1,
+                        texte=f"T({seg.id})",
+                        context_hash=context.context_hash,
+                        idempotency_key=f"k-{seg.id}",
+                        model=cfg.spec,
+                        prompt_version="v1",
+                        bible_version=1,
+                        status="accepted",
+                    )
+                )
+            await session.commit()
+        stale = await find_stale_chapters(session, "w1", bible, index, cfg, "v1")
+    assert stale == [], "sous-fenêtres reproductibles → pas de stale fantôme"
+
+
+async def test_stale_when_subwindow_hash_wrong(db) -> None:
+    """F-7 : une sous-fenêtre dont le hash ne se rejoue pas rend le chapitre périmé."""
+    from factory.audit.invalidation import rebuild_window_context
+
+    work = _three_segment_work()
+    async with db() as session:
+        await persist.save_work(session, work)
+    bible = _make_bible()
+    index = AliasIndex([("林黛玉", "e1")])
+    cfg = RoleConfig(model="model-x")
+
+    async with db() as session:
+        loaded = await persist.load_work(session, "w1")
+        assert loaded is not None
+        chapter = loaded.chapters[0]
+        context, _eff_cfg, _effort = await rebuild_window_context(
+            session, loaded, bible, index, chapter, chapter.segments[:2], cfg, "v1"
+        )
+        session.add(
+            Translation(
+                segment_id=chapter.segments[0].id,
+                attempt=1,
+                texte="T",
+                context_hash=context.context_hash,
+                idempotency_key="k-0",
+                model=cfg.spec,
+                prompt_version="v1",
+                bible_version=1,
+                status="accepted",
+            )
+        )
+        session.add(
+            Translation(
+                segment_id=chapter.segments[1].id,
+                attempt=1,
+                texte="T",
+                context_hash="hash-corrumpu",
+                idempotency_key="k-1",
+                model=cfg.spec,
+                prompt_version="v1",
+                bible_version=1,
+                status="accepted",
+            )
+        )
+        await session.commit()
+        stale = await find_stale_chapters(session, "w1", bible, index, cfg, "v1")
+    assert stale == [1]
+
+
+async def test_retranslate_style_partial_rows_accepted(db) -> None:
+    """Re-traduction ciblée : lignes partielles sous le hash du **chapitre entier** —
+    le replay accepte aussi cette forme (pas de stale fantôme, `retranslate_segments`)."""
+    from factory.audit.invalidation import rebuild_window_context
+
+    work = _three_segment_work()
+    async with db() as session:
+        await persist.save_work(session, work)
+    bible = _make_bible()
+    index = AliasIndex([("林黛玉", "e1")])
+    cfg = RoleConfig(model="model-x")
+
+    async with db() as session:
+        loaded = await persist.load_work(session, "w1")
+        assert loaded is not None
+        chapter = loaded.chapters[0]
+        context, _eff_cfg, _effort = await rebuild_window_context(
+            session, loaded, bible, index, chapter, chapter.segments, cfg, "v1"
+        )
+        # Seuls deux segments portent des lignes (re-traduction ciblée).
+        for seg in chapter.segments[:2]:
+            session.add(
+                Translation(
+                    segment_id=seg.id,
+                    attempt=2,
+                    texte=f"T({seg.id})",
+                    context_hash=context.context_hash,
+                    idempotency_key=f"k-{seg.id}",
+                    model=cfg.spec,
+                    prompt_version="v1",
+                    bible_version=1,
+                    status="accepted",
+                )
+            )
+        await session.commit()
+        stale = await find_stale_chapters(session, "w1", bible, index, cfg, "v1")
+    assert stale == [], "hash « chapitre entier » sur lignes partielles → accepté"
+
+
+async def test_no_stale_when_row_has_empty_context_hash(db) -> None:
+    """F-7 : une ligne sans provenance (`context_hash` vide) n'invalide jamais le chapitre.
+
+    Édition humaine d'un segment jamais traduit : la ligne finale porte un hash
+    vide, non rejouable — traitée comme « rien à vérifier », pas comme une
+    fenêtre à reproduire (stale fantôme + re-traduction machine de l'édition).
+    """
+    from factory.audit.invalidation import rebuild_window_context
+
+    work = _three_segment_work()
+    async with db() as session:
+        await persist.save_work(session, work)
+    bible = _make_bible()
+    index = AliasIndex([("林黛玉", "e1")])
+    cfg = RoleConfig(model="model-x")
+
+    async with db() as session:
+        loaded = await persist.load_work(session, "w1")
+        assert loaded is not None
+        chapter = loaded.chapters[0]
+        context, _eff_cfg, _effort = await rebuild_window_context(
+            session, loaded, bible, index, chapter, chapter.segments, cfg, "v1"
+        )
+        for seg in chapter.segments[:2]:
+            session.add(
+                Translation(
+                    segment_id=seg.id,
+                    attempt=1,
+                    texte=f"T({seg.id})",
+                    context_hash=context.context_hash,
+                    idempotency_key=f"k-{seg.id}",
+                    model=cfg.spec,
+                    prompt_version="v1",
+                    bible_version=1,
+                    status="accepted",
+                )
+            )
+        # Édition humaine d'un segment jamais traduit : hash vide.
+        session.add(
+            Translation(
+                segment_id=chapter.segments[2].id,
+                attempt=1,
+                texte="Édition humaine",
+                context_hash="",
+                idempotency_key="k-human",
+                model="human",
+                prompt_version="v1",
+                bible_version=1,
+                status="accepted",
+            )
+        )
+        await session.commit()
+        stale = await find_stale_chapters(session, "w1", bible, index, cfg, "v1")
+    assert stale == [], "hash vide = rien à rejouer, jamais un stale fantôme"
+
+
+# --- F-7 : choix de la fenêtre de réparation (forme rejouable) -----------------
+
+
+async def test_repair_window_keeps_group_form_when_stored_hash_reproduces(db) -> None:
+    """Le hash du groupe est reproduit par le groupe : la fenêtre reste le groupe."""
+    from factory.audit.invalidation import rebuild_window_context
+    from factory.translation.pipeline import _repair_window_context
+
+    work = _three_segment_work()
+    async with db() as session:
+        await persist.save_work(session, work)
+    bible = _make_bible()
+    index = AliasIndex([("林黛玉", "e1")])
+    cfg = RoleConfig(model="model-x")
+
+    async with db() as session:
+        loaded = await persist.load_work(session, "w1")
+        assert loaded is not None
+        chapter = loaded.chapters[0]
+        group = list(chapter.segments[:2])
+        group_ctx, _eff_cfg, _effort = await rebuild_window_context(
+            session, loaded, bible, index, chapter, group, cfg, "v1"
+        )
+        context, _eff_cfg, _effort = await _repair_window_context(
+            session, loaded, bible, index, chapter, group, group_ctx.context_hash, cfg, "v1"
+        )
+    assert tuple(context.window.segments) == tuple(group)
+    assert context.context_hash == group_ctx.context_hash
+
+
+async def test_repair_window_falls_back_to_chapter_form_for_chapter_hash(db) -> None:
+    """Lignes partielles sous le hash du chapitre entier : la fenêtre est le chapitre.
+
+    Après re-traduction d'une partie du groupe, la ligne publiée doit rester
+    rejouable (forme « chapitre entier » acceptée par `find_stale_chapters`) —
+    sinon le groupe reformé ne reproduit plus rien : stale fantôme.
+    """
+    from factory.audit.invalidation import rebuild_window_context
+    from factory.translation.pipeline import _repair_window_context
+
+    work = _three_segment_work()
+    async with db() as session:
+        await persist.save_work(session, work)
+    bible = _make_bible()
+    index = AliasIndex([("林黛玉", "e1")])
+    cfg = RoleConfig(model="model-x")
+
+    async with db() as session:
+        loaded = await persist.load_work(session, "w1")
+        assert loaded is not None
+        chapter = loaded.chapters[0]
+        whole_ctx, _eff_cfg, _effort = await rebuild_window_context(
+            session, loaded, bible, index, chapter, chapter.segments, cfg, "v1"
+        )
+        group = list(chapter.segments[:2])
+        context, _eff_cfg, _effort = await _repair_window_context(
+            session, loaded, bible, index, chapter, group, whole_ctx.context_hash, cfg, "v1"
+        )
+    assert tuple(context.window.segments) == tuple(chapter.segments)
+    assert context.context_hash == whole_ctx.context_hash
+
+
+async def test_repair_window_without_provenance_uses_chapter_window(db) -> None:
+    """Cibles sans provenance (hash vide) : repli chapitre entier (ancien comportement)."""
+    from factory.translation.pipeline import _repair_window_context
+
+    work = _three_segment_work()
+    async with db() as session:
+        await persist.save_work(session, work)
+    bible = _make_bible()
+    index = AliasIndex([("林黛玉", "e1")])
+    cfg = RoleConfig(model="model-x")
+
+    async with db() as session:
+        loaded = await persist.load_work(session, "w1")
+        assert loaded is not None
+        chapter = loaded.chapters[0]
+        context, _eff_cfg, _effort = await _repair_window_context(
+            session, loaded, bible, index, chapter, [chapter.segments[0]], None, cfg, "v1"
+        )
+    assert tuple(context.window.segments) == tuple(chapter.segments)
+
+
+async def test_repair_window_keeps_group_form_when_context_changed(db) -> None:
+    """Aucune forme ne reproduit le hash stocké : le formulaire du groupe est utilisé.
+
+    Le chapitre est alors légitimement périmé (contexte réellement changé).
+    """
+    from factory.audit.invalidation import rebuild_window_context
+    from factory.translation.pipeline import _repair_window_context
+
+    work = _three_segment_work()
+    async with db() as session:
+        await persist.save_work(session, work)
+    bible = _make_bible()
+    index = AliasIndex([("林黛玉", "e1")])
+    cfg = RoleConfig(model="model-x")
+
+    async with db() as session:
+        loaded = await persist.load_work(session, "w1")
+        assert loaded is not None
+        chapter = loaded.chapters[0]
+        group = list(chapter.segments[:2])
+        group_ctx, _eff_cfg, _effort = await rebuild_window_context(
+            session, loaded, bible, index, chapter, group, cfg, "v1"
+        )
+        context, _eff_cfg, _effort = await _repair_window_context(
+            session, loaded, bible, index, chapter, group, "hash-périmé", cfg, "v1"
+        )
+    assert tuple(context.window.segments) == tuple(group)
+    assert context.context_hash == group_ctx.context_hash
+

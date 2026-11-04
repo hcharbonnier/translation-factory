@@ -9,7 +9,7 @@ consultée avant tout appel (invariant 6 : invalidation comme dans un build).
 from __future__ import annotations
 
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from typing import Any, cast
@@ -17,20 +17,21 @@ from typing import Any, cast
 from sqlalchemy import CursorResult, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from factory.audit.invalidation import rebuild_window_context
 from factory.config import Settings
 from factory.context.alias_index import AliasIndex
 from factory.context.assembler import (
-    ArcSummary,
     AssembledContext,
-    Continuity,
     Window,
-    arc_summary_for,
-    assemble_context,
     effective_translator,
     is_hard_window,
 )
-from factory.context.continuity import last_translated as load_last_translated
-from factory.context.continuity import previous_summary
+from factory.context.continuity import (
+    current_final_rows,
+    latest_final_by_segment,
+    window_form_candidates,
+    window_groups,
+)
 from factory.db import persist
 from factory.db.orm import Chapter as ChapterRow
 from factory.db.orm import QaResult, Segment, SegmentTerm, Translation
@@ -40,6 +41,7 @@ from factory.llm.parallel import fan_out
 from factory.llm.roles import (
     SECOND_CHANCE_ROLE,
     ModelsConfig,
+    ModelWindowLimits,
     RoleConfig,
     escalate_effort,
     without_thinking,
@@ -274,19 +276,6 @@ def _arc_groups(work: Work, chapters: list[Chapter]) -> list[list[Chapter]]:
     return [groups[key] for key in order]
 
 
-def _arc_summary(bible: Bible, work: Work, chapter_index: int) -> ArcSummary:
-    """Résumé d'arc depuis la bible (`scope="arc"`, ref `{work_id}.a{index:02d}`).
-
-    L'arc est résolu depuis l'œuvre réelle (ses arcs sont consommés tels quels) —
-    pas depuis une reconstruction, qui laisserait le bloc ARC vide. La version
-    du résumé est conservée : elle figure dans l'empreinte du contexte, donc
-    une correction du résumé d'arc ré-invalidates les traductions de l'arc
-    (invariant 6).
-    """
-    arc = _arc_for(work, chapter_index)
-    return arc_summary_for(bible, work.id, arc)
-
-
 async def _is_finalized(session: AsyncSession, context_hash: str, segment_count: int) -> bool:
     """Vrai si tous les segments ont une traduction finale pour ce `context_hash`."""
     count = (
@@ -359,39 +348,25 @@ async def _build_window_context(
     """Assemble le contexte d'une fenêtre (continuité, arc, modèle effectif).
 
     Assemblage unique partagé par la traduction et l'évaluation d'une
-    proposition manuelle. `effort_window` porte le calcul de difficulté (C2.2)
-    quand la fenêtre jugée diffère de la fenêtre réellement traduite : la
-    difficulté se décide sur le chapitre entier, jamais sur le seul segment
-    candidat (le spec effectif entre dans `context_hash`, invariant 6).
+    proposition manuelle — délégué à `rebuild_window_context` (production et
+    replay d'invalidation : même implémentation, sinon les hash deviennent
+    irreproductibles, invariant 6). `effort_window` porte le calcul de
+    difficulté (C2.2) quand la fenêtre jugée diffère de la fenêtre réellement
+    traduite : la difficulté se décide sur le chapitre entier, jamais sur le seul
+    segment candidat (le spec effectif entre dans `context_hash`, invariant 6).
     """
-    arc = _arc_for(work, window.chapter_index)
-    arc_sum = _arc_summary(bible, work, window.chapter_index)
-    prev_ref, prev_version, prev_text = await previous_summary(session, bible, work, window.chapter_index)
-    last_translated = await load_last_translated(session, work, window.chapter_index, 3)
-    continuity = Continuity(
-        prev_summary_ref=prev_ref,
-        prev_summary_version=prev_version,
-        prev_summary_text=prev_text,
-        last_translated=tuple(last_translated),
+    chapter = next(c for c in work.chapters if c.index == window.chapter_index)
+    return await rebuild_window_context(
+        session,
+        work,
+        bible,
+        alias_index,
+        chapter,
+        window.segments,
+        translator_cfg,
+        prompt_version,
+        effort_window=effort_window,
     )
-    # C2.2 : signal de difficulté décidé AVANT l'assemblage — le spec effectif
-    # (escaladé ou non) entre dans `context_hash` et les clés d'idempotence, la
-    # clé diffère donc de la passe basse (invariant 6).
-    eff_cfg, translator_effort = effective_translator(
-        translator_cfg, effort_window or window, bible
-    )
-    translator_model = eff_cfg.spec
-    context = assemble_context(
-        window=window,
-        bible=bible,
-        alias_index=alias_index,
-        arc=arc,
-        arc_summary=arc_sum,
-        continuity=continuity,
-        translator_model=translator_model,
-        prompt_version=prompt_version,
-    )
-    return context, eff_cfg, translator_effort
 
 
 def _window_source_units(window: Window, source_language: str) -> int:
@@ -539,9 +514,11 @@ async def rejudge_windows(
 
     Remplace la paire QA de chaque fenêtre : les lignes `qa_results`
     (`deterministic` + `judge`) des lignes **publiées machine** du chapitre
-    sont supprimées, puis la paire est ré-écrite sur la première ligne publiée
-    machine — la convention « une paire par fenêtre » (29/10) tient, jamais
-    deux verdicts coexistants. Les traductions publiées ne sont **jamais**
+    sont supprimées, puis chaque paire est ré-écrite sur la première ligne
+    publiée machine de sa fenêtre — les fenêtres sont les groupes de
+    `context_hash` réellement produits (F-7) : la convention « une paire par
+    fenêtre » (29/10) tient, jamais deux verdicts coexistants. Les traductions
+    publiées ne sont **jamais**
     touchées (pas de réparation, pas de re-traduction) : le verdict reste
     consultatif (W9). Les textes jugés sont ceux **publiés** (éditions humaines
     comprises) ; la scène (B-7) passe par `analyze_scene` — rejouée du cache
@@ -579,75 +556,19 @@ async def rejudge_windows(
                         Translation.segment_id.in_([s.id for s in chapter.segments]),
                         Translation.status.in_(FINAL_STATUSES),
                     )
-                    .order_by(
-                        Translation.segment_id,
-                        Translation.attempt.desc(),
-                        Translation.id.desc(),
-                    )
                 )
             )
             .scalars()
             .all()
         )
-        published: dict[str, Translation] = {}
-        for row in rows:
-            published.setdefault(row.segment_id, row)
+        published = latest_final_by_segment(rows)
         if not published:
             counts["skipped"] += 1
             continue
-        window = Window(work_id=work.id, chapter_index=chapter.index, segments=tuple(chapter.segments))
-        context, _eff_cfg, _effort = await _build_window_context(
-            session,
-            work,
-            bible,
-            alias_index,
-            window,
-            translator_cfg=translator_cfg,
-            prompt_version=prompt_version,
-            effort_window=window,
-        )
-        translations = {seg_id: row.texte for seg_id, row in published.items()}
-        scene: SceneAnalysis = await scene_mod.analyze_scene(
-            gateway, session, context,
-            scene_prompt=scene_prompt, prompt_version=prompt_version, analyst_model=analyst_model,
-            analyst_model_plain=analyst_model_plain,
-            bible_version=bible.version,
-        )
-        checks = deterministic.run_deterministic_checks(
-            window,
-            translations,
-            bible,
-            alias_index,
-            source_language=work.source_language,
-            target_language=work.target_language,
-            generic=_generic_thresholds(settings),
-        )
-        judge_outcome = await judge_mod.judge_window(
-            gateway, session, context, translations,
-            judge_prompt=judge_prompt, confirm_prompt=judge_confirm_prompt,
-            prompt_version=prompt_version, judge_model=judge_model,
-            passes=settings.judge_passes, target_language=work.target_language,
-            scene=scene,
-            bible_version=bible.version,
-            session_factory=session_factory,
-            concurrency=settings.llm_phase_concurrency,
-        )
-        decision = routing.route(checks, judge_outcome.result)
-        # Ancre : première ligne publiée **machine** (les lignes humaines gardent
-        # leur propre QA — convention BF-10) ; une fenêtre entièrement humaine
-        # n'a pas de paire machine à remplacer.
-        anchor = next(
-            (
-                published[sid]
-                for sid in window.segment_ids
-                if sid in published
-                and (published[sid].model or "").split("|", 1)[0] != "human"
-            ),
-            None,
-        )
-        if anchor is None:
-            counts["skipped"] += 1
-            continue
+        # Fenêtres F-7 : les groupes de `context_hash` des lignes courantes —
+        # chaque fenêtre de traduction réellement produite est re-jugée pour
+        # elle-même.
+        groups = window_groups(chapter.segments, published)
         # Une paire par fenêtre : l'ancienne paire (toutes ancres du chapitre) est
         # retirée avant réécriture — jamais deux verdicts coexistants.
         for row in rows:
@@ -662,27 +583,95 @@ async def rejudge_windows(
                 )
             ).scalars():
                 await session.delete(qa)
-        await _persist_qa(
-            session, translation_id=anchor.id, kind="deterministic",
-            checks=checks, score=None, verdict=decision.value, judge_model=None,
-            threshold_set=threshold_set_id,
-        )
-        await _persist_qa(
-            session, translation_id=anchor.id, kind="judge",
-            checks=None,
-            score=routing.score(
-                judge_outcome.result,
-                source_units=_window_source_units(window, work.source_language),
-            ),
-            verdict=decision.value, judge_model=judge_model,
-            judge_passes=[p.to_dict() for p in judge_outcome.passes],
-            judge_result=judge_outcome.result,
-            score_version=routing.SCORE_VERSION,
-            threshold_set=threshold_set_id,
-        )
-        await session.commit()
-        counts["windows"] += 1
-        counts["judge_calls"] += len(judge_outcome.passes)
+        for group_segments in groups.values():
+            # Le groupe `None` (sans provenance) reste jugeable : la clé ne
+            # sert qu'à délimiter la fenêtre. Les segments sans ligne finale
+            # n'ont pas de texte publié — hors fenêtre.
+            group_segments = [seg for seg in group_segments if seg.id in published]
+            if not group_segments:
+                continue
+            window = Window(
+                work_id=work.id,
+                chapter_index=chapter.index,
+                segments=tuple(group_segments),
+            )
+            effort_window = Window(
+                work_id=work.id,
+                chapter_index=chapter.index,
+                segments=tuple(chapter.segments),
+            )
+            context, _eff_cfg, _effort = await _build_window_context(
+                session,
+                work,
+                bible,
+                alias_index,
+                window,
+                translator_cfg=translator_cfg,
+                prompt_version=prompt_version,
+                effort_window=effort_window,
+            )
+            translations = {seg.id: published[seg.id].texte for seg in group_segments}
+            scene: SceneAnalysis = await scene_mod.analyze_scene(
+                gateway, session, context,
+                scene_prompt=scene_prompt, prompt_version=prompt_version, analyst_model=analyst_model,
+                analyst_model_plain=analyst_model_plain,
+                bible_version=bible.version,
+            )
+            checks = deterministic.run_deterministic_checks(
+                window,
+                translations,
+                bible,
+                alias_index,
+                source_language=work.source_language,
+                target_language=work.target_language,
+                generic=_generic_thresholds(settings),
+            )
+            judge_outcome = await judge_mod.judge_window(
+                gateway, session, context, translations,
+                judge_prompt=judge_prompt, confirm_prompt=judge_confirm_prompt,
+                prompt_version=prompt_version, judge_model=judge_model,
+                passes=settings.judge_passes, target_language=work.target_language,
+                scene=scene,
+                bible_version=bible.version,
+                session_factory=session_factory,
+                concurrency=settings.llm_phase_concurrency,
+            )
+            decision = routing.route(checks, judge_outcome.result)
+            # Ancre : première ligne publiée **machine** (les lignes humaines gardent
+            # leur propre QA — convention BF-10) ; une fenêtre entièrement humaine
+            # n'a pas de paire machine à remplacer.
+            anchor = next(
+                (
+                    published[seg.id]
+                    for seg in window.segments
+                    if (published[seg.id].model or "").split("|", 1)[0] != "human"
+                ),
+                None,
+            )
+            if anchor is None:
+                counts["skipped"] += 1
+                continue
+            await _persist_qa(
+                session, translation_id=anchor.id, kind="deterministic",
+                checks=checks, score=None, verdict=decision.value, judge_model=None,
+                threshold_set=threshold_set_id,
+            )
+            await _persist_qa(
+                session, translation_id=anchor.id, kind="judge",
+                checks=None,
+                score=routing.score(
+                    judge_outcome.result,
+                    source_units=_window_source_units(window, work.source_language),
+                ),
+                verdict=decision.value, judge_model=judge_model,
+                judge_passes=[p.to_dict() for p in judge_outcome.passes],
+                judge_result=judge_outcome.result,
+                score_version=routing.SCORE_VERSION,
+                threshold_set=threshold_set_id,
+            )
+            await session.commit()
+            counts["windows"] += 1
+            counts["judge_calls"] += len(judge_outcome.passes)
     return counts
 
 
@@ -849,7 +838,107 @@ async def _translate_chapter(
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     sub: ChapterSubProgress | None = None,
 ) -> ChapterResult:
+    """Traduit un chapitre par sous-fenêtres adaptatives (F-7).
+
+    Découpage a priori (`plan_translation_windows`) au-delà du seuil estimé de
+    tokens de sortie, repli par division sur `LlmTruncatedError` (dans
+    `translate_window`), chevauchement de continuité intra-chapitre
+    (`window_tail`), `context_hash` par sous-fenêtre. Un chapitre long ne
+    échoue plus entièrement : la plus petite unité non traduite porte la seule
+    défaillance. La difficulté (C2.2) se décide sur le chapitre entier — même
+    spec effectif pour toutes les sous-fenêtres (replay d'invalidation).
+    """
+    chapter_window = Window(
+        work_id=work.id,
+        chapter_index=chapter.index,
+        segments=tuple(chapter.segments),
+    )
+    limits = await _translator_window_limits(session, gateway, translator_cfg)
+    eff_cfg, _effort = effective_translator(translator_cfg, chapter_window, bible)
+    units = translator_mod.plan_translation_windows(chapter.segments, role=eff_cfg, limits=limits)
+    result = ChapterResult(chapter_index=chapter.index, segment_count=len(chapter.segments))
+    skipped = 0
+    for unit_segments in units:
+        unit_skipped = await _translate_window_unit(
+            session,
+            work,
+            bible,
+            alias_index,
+            chapter,
+            unit_segments,
+            gateway=gateway,
+            settings=settings,
+            prompt_version=prompt_version,
+            analyst_model=analyst_model,
+            analyst_model_plain=analyst_model_plain,
+            translator_cfg=translator_cfg,
+            judge_model=judge_model,
+            scene_prompt=scene_prompt,
+            translate_prompt=translate_prompt,
+            judge_prompt=judge_prompt,
+            judge_confirm_prompt=judge_confirm_prompt,
+            repair_prompt=repair_prompt,
+            second_chance_cfg=second_chance_cfg,
+            sc_queue=sc_queue,
+            session_factory=session_factory,
+            sub=sub,
+            chapter_result=result,
+        )
+        skipped += 1 if unit_skipped else 0
+    result.skipped = bool(units) and skipped == len(units)
+    return result
+
+
+async def _translator_window_limits(
+    session: AsyncSession, gateway: LlmGateway, translator_cfg: RoleConfig
+) -> ModelWindowLimits:
+    """Limites de fenêtre du modèle traducteur (épinglées, jamais « illimitées »)."""
+    limits = gateway.models.window_limits.get("translator")
+    if limits is None:
+        from factory.llm.config_store import resolve_model_window_limits
+
+        limits = await resolve_model_window_limits(session, translator_cfg)
+        gateway.models.window_limits["translator"] = limits
+    return limits
+
+
+async def _translate_window_unit(
+    session: AsyncSession,
+    work: Work,
+    bible: Bible,
+    alias_index: AliasIndex,
+    chapter: Chapter,
+    unit_segments: Sequence[IrSegment],
+    *,
+    gateway: LlmGateway,
+    settings: Settings,
+    prompt_version: str,
+    analyst_model: str,
+    analyst_model_plain: str | None = None,
+    translator_cfg: RoleConfig,
+    judge_model: str,
+    scene_prompt: str,
+    translate_prompt: str,
+    judge_prompt: str,
+    judge_confirm_prompt: str | None,
+    repair_prompt: str,
+    second_chance_cfg: RoleConfig | None = None,
+    sc_queue: list[_SecondChanceCandidate] | None = None,
+    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    sub: ChapterSubProgress | None = None,
+    chapter_result: ChapterResult,
+) -> bool:
+    """Traduit une sous-fenêtre ; accumule dans `chapter_result` (F-7).
+
+    Retourne True si la fenêtre était déjà finalisée (saut, zéro appel LLM).
+    """
     window = Window(
+        work_id=work.id,
+        chapter_index=chapter.index,
+        segments=tuple(unit_segments),
+    )
+    # C2.2 : difficulté sur le chapitre entier, jamais sur la seule sous-fenêtre.
+    effort_window = Window(
         work_id=work.id,
         chapter_index=chapter.index,
         segments=tuple(chapter.segments),
@@ -862,6 +951,7 @@ async def _translate_chapter(
         window,
         translator_cfg=translator_cfg,
         prompt_version=prompt_version,
+        effort_window=effort_window,
     )
     translator_model = eff_cfg.spec
 
@@ -873,11 +963,9 @@ async def _translate_chapter(
     # juge, sessions dédiées) — sinon verrou SQLite partagé = deadlock.
     await session.commit()
 
-    result = ChapterResult(
-        chapter_index=chapter.index, segment_count=len(window.segments), context_hash=context.context_hash
-    )
+    if not chapter_result.context_hash:
+        chapter_result.context_hash = context.context_hash
     if await _is_finalized(session, context.context_hash, len(window.segments)):
-        result.skipped = True
         await _sub_emit(sub, "traduction", "déjà finalisé (saut)")
         await sync_chapter_status(session, work.id, chapter.index)
         # Reprise : la fenêtre finalisée `flagged` sans tentative persistée reste
@@ -889,9 +977,9 @@ async def _translate_chapter(
                 source_language=work.source_language,
                 second_chance_cfg=second_chance_cfg,
                 sc_queue=sc_queue,
-                chapter_result=result,
+                chapter_result=chapter_result,
             )
-        return result
+        return True
 
     # 1. Analyse de scène.
     await _sub_emit(sub, "traduction", "analyse de scène")
@@ -996,7 +1084,7 @@ async def _translate_chapter(
             failed_ids = window.segment_ids  # défaut déterministe global → réparer la fenêtre
             failed_set = set(failed_ids)
         repair_round += 1
-        result.repair_attempts += 1
+        chapter_result.repair_attempts += 1
         await _sub_emit(sub, "qa", f"réparation ronde {repair_round} · {len(failed_ids)} segment(s)")
         repaired = await repair_mod.repair_window(
             gateway, session, context, window, failed_ids, translations, judge_result.issues, checks,
@@ -1113,10 +1201,11 @@ async def _translate_chapter(
     )
 
     # Comptage par **segment** (B-3 §1) : plus un bloc `len(window.segment_ids)`.
-    result.accepted = sum(
+    # Accumulation dans l'agrégat du chapitre (F-7 : une fenêtre par sous-fenêtre).
+    chapter_result.accepted += sum(
         1 for st in seg_statuses.values() if st == RoutingDecision.ACCEPTED
     )
-    result.flagged = sum(
+    chapter_result.flagged += sum(
         1 for st in seg_statuses.values() if st == RoutingDecision.FLAGGED
     )
     await sync_chapter_status(session, work.id, chapter.index)
@@ -1139,7 +1228,7 @@ async def _translate_chapter(
         )
         sc_queue.append(
             _SecondChanceCandidate(
-                chapter_result=result,
+                chapter_result=chapter_result,
                 chapter_index=chapter.index,
                 context=context,
                 window=window,
@@ -1171,7 +1260,7 @@ async def _translate_chapter(
                 sc_reasoning_effort=second_chance_cfg.reasoning_effort,
             )
         )
-    return result
+    return False
 
 
 def _sc_targets(
@@ -1608,7 +1697,7 @@ async def _run_second_chance_phase(
                             score_version=routing.SCORE_VERSION,
                             threshold_set=threshold_set_id,
                         )
-                    candidate.chapter_result.second_chance_used = sum(
+                    candidate.chapter_result.second_chance_used += sum(
                         1 for s in sc_records if s in writable_set
                     )
                 elif sc_records:
@@ -1651,14 +1740,21 @@ async def _run_second_chance_phase(
                             threshold_set=threshold_set_id,
                         )
                 # Recomptage par segment de l'état final réellement laissé en
-                # base : verdict publié pour les lignes écrites par la phase,
-                # statut courant inchangé pour les segments gardés par la garde
-                # (jamais contre une édition humaine).
+                # base — sur **tout le chapitre** (F-7 : les sous-fenêtres
+                # partagent un agrégat) : verdict publié pour les lignes écrites
+                # par la phase, statut courant inchangé pour les segments gardés
+                # par la garde (jamais contre une édition humaine).
+                chapter_segments = [
+                    seg.id
+                    for ch in work.chapters
+                    if ch.index == candidate.chapter_index
+                    for seg in ch.segments
+                ]
                 final_rows = (
                     (
                         await sc_session.execute(
                             select(Translation).where(
-                                Translation.segment_id.in_(candidate.window.segment_ids),
+                                Translation.segment_id.in_(chapter_segments),
                                 Translation.status.in_(FINAL_STATUSES),
                             )
                         )
@@ -1674,7 +1770,7 @@ async def _run_second_chance_phase(
                 chapter_result = candidate.chapter_result
                 chapter_result.accepted = 0
                 chapter_result.flagged = 0
-                for seg_id in candidate.window.segment_ids:
+                for seg_id in chapter_segments:
                     state = latest_final.get(seg_id, (0, 0, "flagged"))[2]
                     if state == "accepted":
                         chapter_result.accepted += 1
@@ -1903,6 +1999,39 @@ async def run_translation(
     return result
 
 
+async def _repair_window_context(
+    session: AsyncSession,
+    work: Work,
+    bible: Bible,
+    alias_index: AliasIndex,
+    chapter: Chapter,
+    group_segments: Sequence[IrSegment],
+    stored_hash: str | None,
+    translator_cfg: RoleConfig,
+    prompt_version: str,
+) -> tuple[AssembledContext, RoleConfig, str | None]:
+    """Contexte de réparation d'un groupe ciblé : la forme de fenêtre **rejouable**.
+
+    (F-7) Même jeu de formes que le replay d'invalidation
+    (`window_form_candidates`) : la première forme qui reproduit le hash stocké
+    est utilisée — la ligne publiée porte le hash de la fenêtre réellement
+    traduite, comme ses lignes sœurs (jamais de stale fantôme). Sans provenance
+    (`stored_hash is None`), repli chapitre entier (ancien comportement) ; si
+    aucune forme ne reproduit le hash stocké (contexte réellement changé), le
+    formulaire du groupe : le chapitre est légitimement périmé.
+    """
+    built: list[tuple[AssembledContext, RoleConfig, str | None]] = []
+    for window_segments in window_form_candidates(chapter, group_segments):
+        item = await rebuild_window_context(
+            session, work, bible, alias_index, chapter, window_segments,
+            translator_cfg, prompt_version,
+        )
+        built.append(item)
+        if stored_hash is not None and item[0].context_hash == stored_hash:
+            return item
+    return built[-1] if stored_hash is None else built[0]
+
+
 async def retranslate_segments(
     session: AsyncSession,
     session_factory: async_sessionmaker[AsyncSession],
@@ -1964,50 +2093,63 @@ async def retranslate_segments(
     flagged_count = 0
 
     async def _one(chapter: Chapter) -> None:
+        nonlocal completed_chapters
+        async with session_factory() as session:
+            # Fenêtres = groupes de `context_hash` des lignes publiées (F-7) :
+            # la re-traduction ciblée publie sous le hash de sa fenêtre, comme
+            # ses lignes sœurs — jamais de mélange qui rendrait le chapitre
+            # périmé (invalidation par groupes). Le groupe `None` (sans
+            # provenance : ligne finale absente ou hash vide) retombe sur le
+            # chapitre entier (ancien comportement).
+            current = await current_final_rows(session, chapter.segments)
+            groups = window_groups(chapter.segments, current)
+        for stored_hash, group_segments in groups.items():
+            if any(seg.id in targets for seg in group_segments):
+                await _one_group(chapter, group_segments, stored_hash)
+        completed_chapters += 1
+        if progress is not None:
+            await progress(
+                {
+                    "phase": "re-traduction",
+                    "current": completed_chapters,
+                    "total": len(target_chapters),
+                    "message": f"chapitre {chapter.index}",
+                }
+            )
+
+    async def _one_group(
+        chapter: Chapter, group_segments: list[IrSegment], stored_hash: str | None
+    ) -> None:
         nonlocal completed_chapters, accepted_count, flagged_count
-        chapter_targets = sorted(s.id for s in chapter.segments if s.id in targets)
+        chapter_targets = sorted(s.id for s in group_segments if s.id in targets)
+        if not chapter_targets:
+            return
         if checkpoint is not None:
             await checkpoint()
         async with session_factory() as session:
-            window = Window(work_id=work.id, chapter_index=chapter.index, segments=tuple(chapter.segments))
-            arc = _arc_for(work, chapter.index)
-            arc_sum = _arc_summary(bible, work, chapter.index)
-            prev_ref, prev_version, prev_text = await previous_summary(session, bible, work, chapter.index)
-            last_translated = await load_last_translated(session, work, chapter.index, 3)
-            continuity = Continuity(
-                prev_summary_ref=prev_ref,
-                prev_summary_version=prev_version,
-                prev_summary_text=prev_text,
-                last_translated=tuple(last_translated),
+            # Fenêtre = la forme rejouable (F-7) : le groupe de `context_hash`
+            # tel qu'il est arrivé en base, sinon le chapitre entier (anciennes
+            # lignes d'un seul bloc, cibles sans provenance). La ligne publiée
+            # porte le hash de la fenêtre **réellement traduite**, comme ses
+            # lignes sœurs : après re-traduction partielle, le groupe reformé
+            # rejoue exactement son hash (jamais de stale fantôme).
+            context, eff_cfg, translator_effort = await _repair_window_context(
+                session,
+                work,
+                bible,
+                alias_index,
+                chapter,
+                group_segments,
+                stored_hash,
+                translator_cfg,
+                prompt_version,
             )
-            eff_cfg, translator_effort = effective_translator(translator_cfg, window, bible)
+            window = context.window
             translator_model = eff_cfg.spec
-            context = assemble_context(
-                window=window,
-                bible=bible,
-                alias_index=alias_index,
-                arc=arc,
-                arc_summary=arc_sum,
-                continuity=continuity,
-                translator_model=translator_model,
-                prompt_version=prompt_version,
-            )
+            current = await current_final_rows(session, window.segments)
             translations: dict[str, str] = {}
-            for seg in chapter.segments:
-                row = (
-                    (
-                        await session.execute(
-                            select(Translation)
-                            .where(
-                                Translation.segment_id == seg.id,
-                                Translation.status.in_(FINAL_STATUSES),
-                            )
-                            .order_by(Translation.attempt.desc(), Translation.id.desc())
-                        )
-                    )
-                    .scalars()
-                    .first()
-                )
+            for seg in window.segments:
+                row = current.get(seg.id)
                 translations[seg.id] = row.texte if row is not None else seg.source_text
             # Numérotation sur **toutes** les lignes (brouillons compris) : règle
             # unique partagée avec l'édition humaine (`persist.next_attempt`).
@@ -2150,16 +2292,6 @@ async def retranslate_segments(
                 )
             await sync_chapter_status(session, work.id, chapter.index)
             await session.commit()
-        completed_chapters += 1
-        if progress is not None:
-            await progress(
-                {
-                    "phase": "re-traduction",
-                    "current": completed_chapters,
-                    "total": len(target_chapters),
-                    "message": f"chapitre {chapter.index}",
-                }
-            )
 
     for wave_chapters in waves:
         await fan_out(wave_chapters, _one, limit=max(1, settings.llm_phase_concurrency))

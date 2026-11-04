@@ -20,6 +20,7 @@ from factory.context.alias_index import AliasIndex
 from factory.db import persist
 from factory.db.orm import (
     Chapter,
+    ChapterAuthorNote,
     Entity,
     LlmCall,
     QaResult,
@@ -41,6 +42,8 @@ from factory.web.deps import AuthContext, get_auth, get_session, require_csrf, r
 from factory.web.routers.bible import bible_inputs
 from factory.web.schemas import (
     AuditFindingOut,
+    AuthorNoteEditRequest,
+    AuthorNoteOut,
     ChapterOut,
     ChapterRetranslateRequest,
     ExportRequest,
@@ -312,6 +315,102 @@ async def list_segments(
             )
         )
     return result
+
+
+async def _author_note_or_404(session: AsyncSession, note_id: int) -> ChapterAuthorNote:
+    row = (
+        await session.execute(
+            select(ChapterAuthorNote).where(ChapterAuthorNote.id == note_id)
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="note introuvable")
+    return row
+
+
+@router.get(
+    "/works/{work_id}/chapters/{chapter_index}/author-notes",
+    response_model=list[AuthorNoteOut],
+)
+async def list_author_notes(
+    work_id: str,
+    chapter_index: int,
+    auth: Viewer,
+    session: DbSession,
+) -> list[AuthorNoteOut]:
+    """Notes d'auteur du chapitre (E-5) : paratexte retiré à l'ingestion, trace."""
+    del auth
+    rows = (
+        (
+            await session.execute(
+                select(ChapterAuthorNote)
+                .join(Chapter, ChapterAuthorNote.chapter_id == Chapter.id)
+                .where(Chapter.work_id == work_id, Chapter.index == chapter_index)
+                .order_by(ChapterAuthorNote.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [
+        AuthorNoteOut(id=row.id, chapter_index=chapter_index, text=row.text, cause=row.cause)
+        for row in rows
+    ]
+
+
+@router.patch(
+    "/author-notes/{note_id}",
+    response_model=AuthorNoteOut,
+    dependencies=[Depends(require_csrf)],
+)
+async def edit_author_note(
+    note_id: int,
+    payload: AuthorNoteEditRequest,
+    auth: EditorUser,
+    session: DbSession,
+) -> AuthorNoteOut:
+    """Édition humaine du texte d'une note d'auteur (la cause reste immuable)."""
+    row = await _author_note_or_404(session, note_id)
+    row.text = payload.text
+    chapter = (
+        await session.execute(select(Chapter).where(Chapter.id == row.chapter_id))
+    ).scalar_one()
+    audit_log.record(
+        session,
+        action="author_note.edit",
+        user_id=auth.user.id,
+        entity_type="chapter_author_note",
+        entity_id=str(note_id),
+        detail={"chapter_id": row.chapter_id},
+    )
+    await session.commit()
+    return AuthorNoteOut(
+        id=row.id, chapter_index=chapter.index, text=row.text, cause=row.cause
+    )
+
+
+@router.delete(
+    "/author-notes/{note_id}",
+    dependencies=[Depends(require_csrf)],
+)
+async def delete_author_note(
+    note_id: int,
+    auth: EditorUser,
+    session: DbSession,
+) -> dict[str, bool]:
+    """Retrait d'une note d'auteur (décision humaine tracée — E-5)."""
+    row = await _author_note_or_404(session, note_id)
+    audit_log.record(
+        session,
+        action="author_note.delete",
+        user_id=auth.user.id,
+        entity_type="chapter_author_note",
+        entity_id=str(note_id),
+        detail={"chapter_id": row.chapter_id, "cause": row.cause},
+    )
+    await session.delete(row)
+    await session.commit()
+    return {"ok": True}
 
 
 @router.get(
@@ -1182,7 +1281,11 @@ async def export_work(
         job = await manager.start(
             work_id,
             "export",
-            params={"glossary": payload.glossary, "output_dir": payload.output_dir},
+            params={
+                "glossary": payload.glossary,
+                "notes": payload.notes,
+                "output_dir": payload.output_dir,
+            },
             triggered_by=auth.user.username,
         )
     except JobError as exc:

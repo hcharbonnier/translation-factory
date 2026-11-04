@@ -5,63 +5,107 @@ dépendants sont invalidés : recalcul du `context_hash`, marquage `stale`, file
 re-traduction priorisée. L'invalidation est déterministe et idempotente : la
 cascade (chapitre N → N+1 via `last_translated`) est gérée naturellement car les
 traductions `stale` ne sont plus considérées comme finales.
+
+F-7 : la vérification rejoue les **fenêtres de traduction** telles qu'elles
+sont arrivées en base — les groupes de `context_hash` (sous-fenêtres, divisions,
+re-traductions ciblées) — en reconstruisant pour chacune le même contexte qu'à
+la production (continuité uniforme `window_tail`, difficulté du chapitre
+entier). Un hash est donc reproductible depuis son contenu, quelle que soit la
+partition ; deux formes de fenêtre sont acceptées : le groupe de segments
+lui-même (fenêtres F-7) et le chapitre entier (anciennes lignes et
+re-traductions ciblées de `retranslate_segments`). Les segments sans
+provenance (aucune ligne finale, ou hash vide) n'ont rien à rejouer : ils
+n'invalident jamais le chapitre.
 """
 
 from __future__ import annotations
+
+from collections.abc import Sequence
 
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.context.alias_index import AliasIndex
 from factory.context.assembler import (
+    AssembledContext,
     Continuity,
     Window,
     arc_summary_for,
     assemble_context,
     effective_translator,
 )
-from factory.context.continuity import last_translated as load_last_translated
-from factory.context.continuity import previous_summary
+from factory.context.continuity import (
+    current_final_rows,
+    previous_summary,
+    window_form_candidates,
+    window_groups,
+    window_tail,
+)
 from factory.db import persist
-from factory.db.orm import Chapter, Segment, Translation
+from factory.db.orm import Chapter as ChapterRow
+from factory.db.orm import Segment, Translation
 from factory.llm.roles import RoleConfig
 from factory.models.bible import Bible
-from factory.models.ir import Work
+from factory.models.ir import Chapter, Work
+from factory.models.ir import Segment as IrSegment
 
 FINAL_STATUSES = ("accepted", "flagged")
 LAST_LINES_LIMIT = 3
 
 
-async def _recompute_hash(
+async def rebuild_window_context(
     session: AsyncSession,
     work: Work,
     bible: Bible,
     alias_index: AliasIndex,
-    chapter_index: int,
+    chapter: Chapter,
+    segments: Sequence[IrSegment],
     translator_cfg: RoleConfig,
     prompt_version: str,
-) -> str | None:
-    """Recalcule le `context_hash` d'un chapitre (None si chapitre absent).
+    *,
+    effort_window: Window | None = None,
+    prev_summary: tuple[str | None, int | None, str | None] | None = None,
+) -> tuple[AssembledContext, RoleConfig, str | None]:
+    """Assemble le contexte d'une fenêtre de traduction (F-7, replay exact).
 
-    Mêmes entrées qu'à la traduction (C2.2 : spec effectif du traducteur,
-    escaladé par `effective_translator` si la fenêtre est difficile) — sinon les
-    chapitres durs paraîtraient stale en permanence (invalidation de masse).
+    **Implémentation unique** de l'assemblage : la production (`_build_window_context`)
+    et le replay d'invalidation passent par ici — toute divergence rendrait les
+    hash stockés irreproductibles (invariant 6). Continuité par règle uniforme
+    (`window_tail`), difficulté du chapitre entier (C2.2 : spec effectif,
+    escaladé par `effective_translator` si la fenêtre est difficile — sinon les
+    chapitres durs paraîtraient stale en permanence), arc et résumés à jour.
+    `effort_window` porte le calcul de difficulté quand il diffère de la fenêtre
+    traduite ; `prev_summary` pré-calcule le résumé du chapitre précédent
+    (scopé au chapitre, rejoué par chaque groupe d'un même chapitre).
+    Retourne `(contexte, spec effectif, effort)`.
     """
-    chapter = next((c for c in work.chapters if c.index == chapter_index), None)
-    if chapter is None:
-        return None
-    window = Window(work_id=work.id, chapter_index=chapter_index, segments=tuple(chapter.segments))
-    arc = next((a for a in work.arcs if a.chapter_start <= chapter_index <= a.chapter_end), None)
+    if not segments:
+        raise ValueError("fenêtre vide : rien à rejouer")
+    window = Window(work_id=work.id, chapter_index=chapter.index, segments=tuple(segments))
+    arc = next(
+        (a for a in work.arcs if a.chapter_start <= chapter.index <= a.chapter_end), None
+    )
     arc_sum = arc_summary_for(bible, work.id, arc)
-    prev_ref, prev_version, prev_text = await previous_summary(session, bible, work, chapter_index)
-    last_translated = await load_last_translated(session, work, chapter_index, LAST_LINES_LIMIT)
+    if prev_summary is not None:
+        prev_ref, prev_version, prev_text = prev_summary
+    else:
+        prev_ref, prev_version, prev_text = await previous_summary(
+            session, bible, work, chapter.index
+        )
+    last_translated = await window_tail(
+        session, work, chapter, segments[0].index, LAST_LINES_LIMIT
+    )
     continuity = Continuity(
         prev_summary_ref=prev_ref,
         prev_summary_version=prev_version,
         prev_summary_text=prev_text,
         last_translated=tuple(last_translated),
     )
-    eff_cfg, _effort = effective_translator(translator_cfg, window, bible)
+    if effort_window is None:
+        effort_window = Window(
+            work_id=work.id, chapter_index=chapter.index, segments=tuple(chapter.segments)
+        )
+    eff_cfg, effort = effective_translator(translator_cfg, effort_window, bible)
     context = assemble_context(
         window=window,
         bible=bible,
@@ -72,7 +116,7 @@ async def _recompute_hash(
         translator_model=eff_cfg.spec,
         prompt_version=prompt_version,
     )
-    return context.context_hash
+    return context, eff_cfg, effort
 
 
 async def find_stale_chapters(
@@ -92,15 +136,15 @@ async def find_stale_chapters(
     rows = (
         (
             await session.execute(
-                select(Chapter.index)
-                .join(Segment, Chapter.id == Segment.chapter_id)
+                select(ChapterRow.index)
+                .join(Segment, ChapterRow.id == Segment.chapter_id)
                 .join(Translation, Segment.id == Translation.segment_id)
                 .where(
-                    Chapter.work_id == work_id,
+                    ChapterRow.work_id == work_id,
                     Translation.status.in_(FINAL_STATUSES),
                 )
-                .group_by(Chapter.index)
-                .order_by(Chapter.index)
+                .group_by(ChapterRow.index)
+                .order_by(ChapterRow.index)
             )
         )
         .scalars()
@@ -115,33 +159,51 @@ async def find_stale_chapters(
 
     stale: list[int] = []
     for chapter_index in rows:
-        # Tous les hash **courants** du chapitre (BF-11) : une re-traduction
-        # ciblée peut publier un segment sous un hash nouveau tout en laissant
-        # ses frères à l'ancien — un seul hash (celui de la ligne la plus récente)
-        # masquerait les segments obsolètes. Le chapitre n'est à jour que si
-        # **chaque** ligne finale porte le hash recomputé.
-        stored_hashes = {
-            str(h)
-            for h in (
-                await session.execute(
-                    select(Translation.context_hash)
-                    .join(Segment, Translation.segment_id == Segment.id)
-                    .join(Chapter, Segment.chapter_id == Chapter.id)
-                    .where(
-                        Chapter.work_id == work_id,
-                        Chapter.index == chapter_index,
-                        Translation.status.in_(FINAL_STATUSES),
-                    )
-                )
-            ).scalars()
-            if h
-        }
-        if not stored_hashes:
+        chapter = next((c for c in work.chapters if c.index == chapter_index), None)
+        if chapter is None:
             continue
-        new_hash = await _recompute_hash(
-            session, work, bible, alias_index, chapter_index, translator_cfg, prompt_version
-        )
-        if new_hash is not None and any(h != new_hash for h in stored_hashes):
+        # Fenêtres réellement produites (F-7) : les groupes de `context_hash`
+        # des lignes finales **courantes** (BF-11 : une re-traduction ciblée
+        # peut publier un segment sous un hash nouveau tout en laissant ses
+        # frères à l'ancien — un seul hash masquerait les segments obsolètes).
+        # Chaque groupe est rejoué comme fenêtre de traduction : le chapitre
+        # n'est à jour que si **chaque** fenêtre reproduit son hash, depuis ses
+        # propres segments ou depuis le chapitre entier (anciennes lignes d'un
+        # seul bloc, re-traductions ciblées de `retranslate_segments`). Le
+        # groupe `None` (sans provenance : ligne finale absente ou hash vide —
+        # édition humaine sans tentative antérieure) n'a rien à rejouer : il
+        # n'invalide jamais le chapitre.
+        current = await current_final_rows(session, chapter.segments)
+        if not current:
+            continue
+        groups = window_groups(chapter.segments, current)
+        # Le résumé du chapitre précédent est scopé au chapitre : calculé une
+        # fois, rejoué par chaque groupe.
+        prev = await previous_summary(session, bible, work, chapter.index)
+        fresh = True
+        for context_hash, segments in groups.items():
+            if context_hash is None:
+                continue
+            matched = False
+            for window_segments in window_form_candidates(chapter, segments):
+                context, _eff_cfg, _effort = await rebuild_window_context(
+                    session,
+                    work,
+                    bible,
+                    alias_index,
+                    chapter,
+                    window_segments,
+                    translator_cfg,
+                    prompt_version,
+                    prev_summary=prev,
+                )
+                if context.context_hash == context_hash:
+                    matched = True
+                    break
+            if not matched:
+                fresh = False
+                break
+        if not fresh:
             stale.append(chapter_index)
 
     return stale
@@ -184,7 +246,7 @@ async def mark_stale(
             )
             # W6 : le compteur de chapitres reflète la file de re-traduction.
             await session.execute(
-                update(Chapter).where(Chapter.id == chapter_id).values(status="stale")
+                update(ChapterRow).where(ChapterRow.id == chapter_id).values(status="stale")
             )
             count += n
     await session.flush()

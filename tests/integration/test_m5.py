@@ -261,3 +261,85 @@ async def test_export_progress_per_chapter(db_setup) -> None:
     write = [e for e in events if e["phase"] == "écriture"]
     assert [e["current"] for e in write] == [0, 1]
     assert "segment(s)" in str(write[-1].get("message", ""))
+
+
+async def test_export_notes_section(db_setup) -> None:
+    """E-5 : l'annexe « Notes » rend le paratexte retiré, non traduit ; absente sans option."""
+    from factory.db.orm import ChapterAuthorNote
+
+    tmp_path, factory = db_setup
+    async with factory() as session:
+        session.add(ChapterAuthorNote(chapter_id="w1.c0001", text="Translator: Ash", cause="rule"))
+        session.add(
+            ChapterAuthorNote(chapter_id="w1.c0002", text="Fantasy Translations", cause="repeated-header")
+        )
+        await session.commit()
+        result = await build_epub(session, "w1", tmp_path / "export_notes", notes=True)
+
+    with zipfile.ZipFile(result.epub_path) as z:
+        names = z.namelist()
+        notes_name = next(n for n in names if n.endswith("notes.xhtml"))
+        content = z.read(notes_name).decode("utf-8")
+        # Notes **telles quelles** (langue source), avec leur chapitre et leur cause.
+        assert "Translator: Ash" in content
+        assert "Fantasy Translations" in content
+        assert "Chapitre 1" in content and "Chapitre 2" in content
+        assert "règle de nettoyage" in content and "en-tête répété" in content
+        nav = z.read(next(n for n in names if n.endswith("nav.xhtml"))).decode("utf-8")
+        assert "notes.xhtml" in nav
+
+    async with factory() as session:
+        plain = await build_epub(session, "w1", tmp_path / "export_plain")
+    with zipfile.ZipFile(plain.epub_path) as z:
+        assert not any(n.endswith("notes.xhtml") for n in z.namelist())
+
+
+async def test_export_notes_absent_without_notes(db_setup) -> None:
+    """E-5 : sans note enregistrée, l'option `notes` n'ajoute rien à l'EPUB."""
+    tmp_path, factory = db_setup
+    async with factory() as session:
+        result = await build_epub(session, "w1", tmp_path / "export_none", notes=True)
+    with zipfile.ZipFile(result.epub_path) as z:
+        assert not any(n.endswith("notes.xhtml") for n in z.namelist())
+
+
+def test_notes_item_escapes_attribute_context() -> None:
+    """E-5 : `source_language` hostile ne sort jamais du contexte d'attribut.
+
+    Le `lang="..."` de l'annexe Notes doit échapper les guillemets — sinon un
+    code langue injecté à l'ingestion casse l'attribut du XHTML exporté.
+    """
+    import ebooklib.epub as epub
+
+    from factory.export.epub import _notes_item
+    from factory.models.ir import AuthorNote, Chapter, Segment, SegmentType, Work, source_hash
+
+    hostile = 'x"onfocus="a()'
+    segment = Segment(
+        id="w1.c0001.p00001",
+        chapter_index=1,
+        index=0,
+        source_text="Texte.",
+        source_hash=source_hash("Texte."),
+        char_count=6,
+        type=SegmentType.NARRATION,
+    )
+    work = Work(
+        id="w1",
+        title="Test",
+        source_language=hostile,
+        target_language="fr",
+        chapters=[
+            Chapter(
+                index=1,
+                segments=[segment],
+                author_notes=[AuthorNote(chapter_index=1, text="Translator: Ash", cause="rule")],
+            )
+        ],
+    )
+    item = _notes_item(
+        work, epub.EpubItem(uid="style", file_name="style.css", media_type="text/css", content=b"")
+    )
+    assert item is not None
+    assert f'lang="{hostile}"' not in item.content
+    assert 'lang="x&quot;onfocus=&quot;a()"' in item.content

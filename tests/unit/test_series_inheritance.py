@@ -648,8 +648,8 @@ def test_same_inputs_give_same_hashes() -> None:
 
 
 async def test_recompute_hash_parity_with_prior(session: AsyncSession) -> None:
-    """`invalidation._recompute_hash` et `assemble_context` doivent s'accorder (risque 1)."""
-    from factory.audit.invalidation import _recompute_hash
+    """`invalidation.rebuild_window_context` et `assemble_context` doivent s'accorder (risque 1)."""
+    from factory.audit.invalidation import rebuild_window_context
 
     await _seed_work(session, PARENT)
     await _seed_parent_bible(session)
@@ -663,9 +663,11 @@ async def test_recompute_hash_parity_with_prior(session: AsyncSession) -> None:
     assert bible is not None and bible.prior_summary is not None
     index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
     translator_cfg = default_models().get("translator")
-    recomputed = await _recompute_hash(
-        session, work, bible, index, 1, translator_cfg, "v4"
+    chapter = work.chapters[0]
+    rebuilt, _eff_cfg, _effort = await rebuild_window_context(
+        session, work, bible, index, chapter, chapter.segments, translator_cfg, "v4"
     )
+    recomputed = rebuilt.context_hash
     seg = Segment(
         id=f"{CHILD}.c0001.p00001",
         chapter_index=1,

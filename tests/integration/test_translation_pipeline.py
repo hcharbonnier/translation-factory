@@ -25,7 +25,7 @@ from factory.db.orm import Base, LlmCall, QaResult, Segment, SegmentRisk, Transl
 from factory.db.orm import Chapter as ChapterRow
 from factory.ingestion import pipeline
 from factory.llm.client import Usage, idempotency_key
-from factory.llm.roles import escalate_effort, without_thinking
+from factory.llm.roles import ModelsConfig, RoleConfig, escalate_effort, without_thinking
 from factory.models.qa import DeterministicCheck, QaCategory, QaIssue, QaSeverity
 from factory.prepass import pipeline as prepass_pipeline
 from factory.qa import judge as judge_mod
@@ -33,7 +33,7 @@ from factory.translation import pipeline as translation_pipeline
 from factory.translation import repair as repair_mod
 from factory.translation import scene as scene_mod
 from factory.translation import translator as translator_mod
-from tests.helpers import build_stub_gateway, default_models, make_transport
+from tests.helpers import build_stub_gateway, default_models, make_transport, never_called
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -2170,3 +2170,65 @@ async def test_second_chance_rejudges_on_interpass_disagreement(
         and re.search(r"\(passe \d+/10\)", b["messages"][1]["content"])
     ]
     assert initial_reinforced == [], "phase initiale sans clé major+ : jamais de re-juge"
+
+
+async def test_f7_subwindows_cover_long_chapter(file_engine, tmp_path: Path) -> None:
+    """F-7 : un chapitre long est traduit par sous-fenêtres (`context_hash` par
+    sous-fenêtre) — il ne échoue pas entièrement, et la reprise est gratuite."""
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    long_work = "第一章 醒来\n" + "\n".join(f"他睁开眼睛{i}。" for i in range(10)) + "\n"
+    async with session_factory() as session:
+        path = tmp_path / "long.txt"
+        path.write_text(long_work, encoding="utf-8")
+        work, rep = await pipeline.ingest_file(session, path, work_id="w1")
+        assert not rep.fatal
+        gateway = build_stub_gateway(
+            session, make_transport(_handler), tmp_path / "art", run_id="prepass-w1"
+        )
+        await prepass_pipeline.run_prepass(
+            session, session_factory, work, gateway, _settings(), default_models(), concurrency=2
+        )
+        await session.commit()
+
+    # Plafond de sortie minuscule → chaque segment dans sa propre sous-fenêtre.
+    roles = dict(default_models().roles)
+    roles["translator"] = RoleConfig(model="anthropic/claude-opus-4-1", max_token=100)
+    models = ModelsConfig(version=1, roles=roles)
+
+    async with session_factory() as session:
+        work = await persist.load_work(session, "w1")
+        assert work is not None
+        gateway = build_stub_gateway(
+            session, make_transport(_handler), tmp_path / "art", run_id="translate-w1"
+        )
+        result = await translation_pipeline.run_translation(
+            session, session_factory, work, gateway, _settings(), models
+        )
+        await session.commit()
+        assert result.total_segments == 10
+        assert result.total_accepted + result.total_flagged == 10
+        rows = (
+            (
+                await session.execute(
+                    select(Translation).where(Translation.status.in_(("accepted", "flagged")))
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(rows) == 10
+        # context_hash par sous-fenêtre : plusieurs fenêtres pour un seul chapitre.
+        assert len({r.context_hash for r in rows}) >= 2
+
+    # Reprise : chaque sous-fenêtre finalisée est sautée — zéro appel LLM.
+    async with session_factory() as session:
+        work = await persist.load_work(session, "w1")
+        assert work is not None
+        gateway = build_stub_gateway(
+            session, make_transport(never_called()), tmp_path / "art", run_id="translate-w2"
+        )
+        again = await translation_pipeline.run_translation(
+            session, session_factory, work, gateway, _settings(), models
+        )
+        assert len(again.chapters) == 1
+        assert again.chapters[0].skipped is True
