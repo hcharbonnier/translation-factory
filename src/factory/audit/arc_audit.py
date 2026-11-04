@@ -22,7 +22,7 @@ from factory.models.bible import Bible
 from factory.qa import term_check
 
 FINAL_STATUSES = ("accepted", "flagged")
-TRANSLATED_TYPES = {"dialogue", "narration", "poem", "system"}
+TRANSLATED_TYPES = {"dialogue", "narration", "poem", "system", "title"}
 
 # Progression d'étape (W6 fine) : payload `{phase, current, total, message}`.
 ProgressFn = Callable[[dict[str, Any]], Awaitable[None]]

@@ -363,6 +363,9 @@ function SegmentRow({
                         ? t("review.status.accepted")
                         : tr.status}
                 </Chip>
+                {tr.prompt_outdated && (
+                  <Chip tone="warn">{t("review.status.prompt_outdated")}</Chip>
+                )}
               </div>
             )}
             {pending && <ProposalEvaluation qa={segment.qa} originalQa={segment.original_qa ?? []} />}

@@ -391,6 +391,9 @@ class TranslationOut(BaseModel):
     prompt_version: str | None = None
     bible_version: int | None = None
     created_at: datetime
+    # J4 (plan §2.3) : produite par une version antérieure du prompt —
+    # empreinte de contenu hors des empreintes effectives courantes.
+    prompt_outdated: bool = False
 
 
 class QaOut(BaseModel):

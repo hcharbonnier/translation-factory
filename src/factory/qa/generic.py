@@ -48,7 +48,7 @@ from factory.models.qa import CheckSeverity, DeterministicCheck
 # Types de segments traduits (author_note est conservé tel quel, non traduit) —
 # même périmètre que `qa.deterministic` (déclaré ici pour rester sans dépendance
 # amont ; précedent : `qa.omission`).
-TRANSLATED_TYPES = {"dialogue", "narration", "poem", "system"}
+TRANSLATED_TYPES = {"dialogue", "narration", "poem", "system", "title"}
 
 #: Seuil par défaut de `copy_of_source` (rapidfuzz `fuzz.ratio`, 0–100) : une
 #: vraie traduction partage rarement plus de 90 % des caractères normalisés

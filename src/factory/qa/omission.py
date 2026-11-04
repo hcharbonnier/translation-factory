@@ -40,7 +40,7 @@ MIN_SHORTFALL_CHARS = 15
 # en deçà, repli sur la médiane globale de la fenêtre.
 MIN_STRATUM_SIZE = 3
 
-TRANSLATED_TYPES = ("dialogue", "narration", "poem", "system")
+TRANSLATED_TYPES = ("dialogue", "narration", "poem", "system", "title")
 
 
 def _check(

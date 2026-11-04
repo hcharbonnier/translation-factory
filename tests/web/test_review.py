@@ -88,6 +88,10 @@ async def _build_harness(engine: Any, tmp_path: Any, *, judge_issues: bool = Fal
 
     def respond(model: str, body: dict[str, Any]) -> str:
         del model
+        system = body["messages"][0]["content"]
+        if "m\u00e9tadonn\u00e9es" in system:
+            # Étape « métadonnées » (E-4) : titre/auteur cible pour l'export DC.
+            return json.dumps({"title": "Le R\u00e9veil", "author": "Cao Xueqin"})
         tools = body.get("tools") or []
         name = tools[0]["function"]["name"] if tools else ""
         if name == "judge_output":
@@ -694,10 +698,11 @@ async def test_retranslate_segment_targeted(harness: ReviewHarness) -> None:
             )
             calls = (await session.execute(select(LlmCall))).scalars().all()
         assert {r.status for r in rows} == {"superseded", "accepted"}
-        # 1 réparation (traduction) + les passes du juge (`judge_passes`) — la QA
-        # n'est pas contournée : les appels du juge sont journalisés.
-        assert len(calls) == 4
-        assert [c.role for c in calls].count("translator") == 1
+        # 1 traduction + les passes du juge (`judge_passes`) + l'étape
+        # « métadonnées » (E-4) — la QA n'est pas contournée : les appels du
+        # juge sont journalisés.
+        assert len(calls) == 5
+        assert [c.role for c in calls].count("translator") == 2
         assert [c.role for c in calls].count("judge") == 3
 
 
@@ -1241,12 +1246,12 @@ async def test_llm_costs_endpoint(harness: ReviewHarness) -> None:
         response = await client.get("/api/llm-calls")
         assert response.status_code == 200
         body = response.json()
-        assert body["total_calls"] == 4  # 1 réparation + les passes du juge (BF-04)
+        assert body["total_calls"] == 5  # 1 traduction + passes du juge + métadonnées (E-4)
         roles = {entry["role"] for entry in body["by_role"]}
         assert {"translator", "judge"} <= roles
         assert body["total_cost_usd"] >= 0
         direct_cost = float(body["total_cost_usd"])
-        assert direct_cost == 4.0
+        assert direct_cost == 5.0
 
         # BF-15 : les cinq familles de production entrent une seule fois dans le
         # coût de l'œuvre ; bench et les autres œuvres restent hors périmètre.
@@ -1283,7 +1288,7 @@ async def test_llm_costs_endpoint(harness: ReviewHarness) -> None:
                 )
             await session.commit()
         work = (await client.get("/api/works/w1")).json()
-        assert work["cost_usd"] == direct_cost + sum(extra_costs.values()) == 7.0
+        assert work["cost_usd"] == direct_cost + sum(extra_costs.values()) == 8.0
 
 
 async def test_review_rights(harness: ReviewHarness) -> None:

@@ -66,7 +66,7 @@ def test_profile_ja() -> None:
     assert p.is_cjk
     assert not p.space_aware
     assert p.nomenclature == "hepburn"
-    assert p.typography == "none"
+    assert p.typography == "ja"  # E-1 : profil typographique japonais
     assert p.politeness is None
     assert p.residual_re is not None
     assert "「" in p.dialog_quotes
@@ -108,7 +108,7 @@ def test_profile_en_no_politeness() -> None:
     p = get_profile("en")
     assert p.space_aware
     assert p.politeness is None
-    assert p.typography == "none"
+    assert p.typography == "en"  # E-1 : profil typographique anglais
 
 
 # ---------------------------------------------------------------------------
@@ -154,3 +154,74 @@ def test_detect_source_language_dominant_script() -> None:
     # Inverse : le chinois avec crédits latins reste chinois (dominance CJK).
     zh_text = "他走进了房间，看了看四周。" * 10 + " Translator: X. Editor: Y."
     assert detect_source_language(zh_text) == "zh-s"
+
+
+# ---------------------------------------------------------------------------
+# E-6 : profils declaratifs ko/ru/de/es/it/pt (jeu minimal par profil).
+# ---------------------------------------------------------------------------
+
+
+def test_registry_declares_e6_profiles() -> None:
+    for code, script in (
+        ("de", "latin"),
+        ("es", "latin"),
+        ("it", "latin"),
+        ("pt", "latin"),
+        ("ru", "cyrillic"),
+        ("ko", "korean"),
+    ):
+        p = get_profile(code)
+        assert p.code == code, code
+        assert p.script == script, code
+        assert p.space_aware, code
+        assert not p.is_cjk, code
+        assert p.typography == code, code
+        assert p.politeness is not None, code
+        assert set(p.politeness.markers) == {"tu", "vous"}, code
+        assert p.term_rules.inflections, code
+        assert p.dialog_quotes, code
+
+
+def test_e6_chapter_rules_match() -> None:
+    cases = {
+        "de": "Kapitel 3: Die Ruckkehr",
+        "es": "Capitulo 12 - El regreso",
+        "it": "Capitolo 7. Il ritorno",
+        "pt": "Capitulo 4",
+        "ru": (
+            "\u0413\u043b\u0430\u0432\u0430 9. "
+            "\u0412\u043e\u0437\u0432\u0440\u0430\u0449\u0435\u043d\u0438\u0435"
+        ),
+        "ko": "\uc81c12\uc7a5 \ub3cc\uc544\uc628 \ub0a0",
+    }
+    for code, line in cases.items():
+        profile = get_profile(code)
+        matched = [
+            rule.parse_number(rule.pattern.match(line).group(1))
+            for rule in profile.chapter_rules
+            if rule.pattern.match(line)
+        ]
+        assert matched, code
+        assert any(value is not None for value in matched), code
+
+
+def test_e6_politeness_forms_for_prompts() -> None:
+    assert get_profile("de").politeness.forms == {"tu": "du", "vous": "Sie"}
+    assert get_profile("ru").politeness.markers["vous"].search("\u0412\u044b \u043f\u0440\u0430\u0432\u044b")
+    assert get_profile("es").politeness.markers["vous"].search("usted decide")
+
+
+def test_e6_inflections_cover_inflected_forms() -> None:
+    from factory.qa import term_check
+
+    assert term_check._suffix_pattern(get_profile("de").term_rules)  # noqa: SLF001
+    assert term_check._suffix_pattern(get_profile("ru").term_rules)  # noqa: SLF001
+
+
+def test_fallback_registry_only_reports_real_gaps() -> None:
+    from factory.languages import fallback_language_codes
+
+    # Les profils E-6 ne tombent plus en repli ; les langues sans profil restent
+    # rapportees (avertissement visible, D-Q9).
+    assert fallback_language_codes(source="ko", target="pt") == {}
+    assert fallback_language_codes(source="sv") == {"source": "sv"}

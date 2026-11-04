@@ -336,6 +336,27 @@ async def run_translate_stage(ctx: StageContext) -> dict[str, Any]:
             work = _filter_chapters(work, wanted)
         gateway = await ctx.gateway_factory(f"translate-{ctx.work_id}")
         models = gateway.models
+
+        async def _metadata_step() -> None:
+            """Étape « métadonnées » (E-4) : titre/auteur cible pour l'export DC.
+
+            Idempotente (clé sur hash des sources + empreinte du prompt) : un
+            re-run sans changement ne rappelle pas le modèle. Erreurs LLM
+            propagées — le job les rejoue, la traduction déjà committée tient.
+            """
+            from factory.translation import metadata as metadata_step
+
+            await metadata_step.translate_work_metadata(
+                session,
+                gateway,
+                models,
+                work_id=work.id,
+                title=work.title,
+                author=work.author or "",
+                source_language=work.source_language,
+                target_language=work.target_language,
+            )
+
         if bool(ctx.params.get("force")):
             requested_segments = ctx.params.get("segment_ids")
             segment_ids = (
@@ -355,6 +376,7 @@ async def run_translate_stage(ctx: StageContext) -> dict[str, Any]:
                 progress=ctx.progress,
             )
             await session.commit()
+            await _metadata_step()
             return {
                 "work_id": ctx.work_id,
                 "chapters": len(work.chapters),
@@ -390,6 +412,7 @@ async def run_translate_stage(ctx: StageContext) -> dict[str, Any]:
         )
         sc_cost_usd = sc_cost_after - sc_cost_before
         await session.commit()
+        await _metadata_step()
     return {
         "work_id": result.work_id,
         "chapters": len(result.chapters),

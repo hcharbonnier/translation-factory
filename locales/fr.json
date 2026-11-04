@@ -2,7 +2,7 @@
   "locale": "fr",
   "label": "Français",
   "source_locale": "",
-  "generated_at": "2026-11-04T09:09:04.231Z",
+  "generated_at": "2026-11-04T20:50:47.190Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -2515,6 +2515,11 @@
       "text": "signalé",
       "context": "Status of a translation marked as doubtful in the review table.",
       "help": "review.flag"
+    },
+    "review.status.prompt_outdated": {
+      "text": "produit par une version antérieure du prompt",
+      "context": "Chip shown in the review table when a published translation was produced under an earlier content version of the prompt than the current one (J4).",
+      "help": "review.retranslate"
     },
     "review.qa.score": {
       "text": "note {score}",

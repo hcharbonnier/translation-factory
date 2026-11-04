@@ -147,6 +147,26 @@ class ChapterAuthorNote(Base):
     chapter: Mapped[Chapter] = relationship(back_populates="author_notes")
 
 
+class WorkMetadata(Base):
+    """Traduction des métadonnées d'œuvre (E-4 : étape « métadonnées »).
+
+    ``field`` : `title` | `author` — forme cible du titre et de l'auteur pour
+    l'export (DC). Append-only : la dernière ligne par champ fait foi
+    (invariant 9, provenance complète : modèle et version de prompt).
+    """
+
+    __tablename__ = "work_metadata"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    work_id: Mapped[str] = mapped_column(ForeignKey("works.id"), index=True)
+    field: Mapped[str] = mapped_column(String(16))
+    source_text: Mapped[str] = mapped_column(String(1024))
+    target_text: Mapped[str] = mapped_column(String(1024))
+    model: Mapped[str] = mapped_column(String(256), default="")
+    prompt_version: Mapped[str] = mapped_column(String(32), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class Entity(Base):
     __tablename__ = "entities"
 
@@ -353,6 +373,10 @@ class Translation(Base):
     # D-M24) — la plus grosse table, jamais de parcours complet en admin.
     model: Mapped[str | None] = mapped_column(String(256), index=True)
     prompt_version: Mapped[str | None] = mapped_column(String(32))
+    # Empreinte de contenu du prompt effectif (invariant 6, plan §2.3) : un
+    # écart avec l'empreinte courante signale « produit par une version
+    # antérieure du prompt » (écran de relecture, J4). Nullable, sans backfill.
+    prompt_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
     bible_version: Mapped[int | None] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String(16), default="draft")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

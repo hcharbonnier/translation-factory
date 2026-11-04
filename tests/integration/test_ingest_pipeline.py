@@ -94,6 +94,9 @@ async def test_three_works_ingested_without_loss(db_session: AsyncSession, tmp_p
         for raw_ch in raw.chapters:
             cleaned, _notes = cleaner.clean(normalizer.normalize(raw_ch.text, "zh-s"))
             expected_lines = [line for line in cleaned.split("\n") if line.strip()]
+            if raw_ch.title:
+                # E-4 : le titre du chapitre est le segment `title` (index 0).
+                expected_lines.insert(0, raw_ch.title.strip())
             chapter_id = f"w{key}.c{raw_ch.index:04d}"
             segments = (
                 (
@@ -124,6 +127,7 @@ async def test_ads_and_author_notes_removed(db_session: AsyncSession, tmp_path: 
     )
     texts = [s.source_text for s in chapter1]
     assert texts == [
+        "醒来",  # segment `title` (E-4)
         "他睁开眼睛,发现自己躺在一张陌生的床上.",
         '"你醒了."一个声音从门外传来.',
         "【系统提示:任务一已完成,奖励铜币十枚.】",
@@ -147,7 +151,7 @@ async def test_segment_types(db_session: AsyncSession, tmp_path: Path) -> None:
         .scalars()
         .all()
     )
-    assert [s.type for s in segments] == ["narration", "dialogue", "system"]
+    assert [s.type for s in segments] == ["title", "narration", "dialogue", "system"]
 
 
 async def test_arcs_created(db_session: AsyncSession, tmp_path: Path) -> None:
@@ -230,7 +234,9 @@ async def test_epub_language_survives_pipeline(db_session: AsyncSession, tmp_pat
     assert not rep.fatal
     assert work.source_language == "en"
     assert [c.index for c in work.chapters] == [1]
-    assert work.chapters[0].segments[0].source_text.startswith("English narration")
+    assert any(
+        s.source_text.startswith("English narration") for s in work.chapters[0].segments
+    )
 
 
 async def test_counts_consistent(db_session: AsyncSession, tmp_path: Path) -> None:

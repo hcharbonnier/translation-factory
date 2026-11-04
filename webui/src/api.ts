@@ -315,6 +315,8 @@ export interface TranslationInfo {
   prompt_version: string | null;
   bible_version: number | null;
   created_at: string;
+  /** J4 (plan §2.3) : produite par une version antérieure du prompt. */
+  prompt_outdated: boolean;
 }
 
 export interface QaResultInfo {

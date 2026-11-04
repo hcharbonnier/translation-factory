@@ -24,6 +24,7 @@ class SegmentType(StrEnum):
     POEM = "poem"
     SYSTEM = "system"
     AUTHOR_NOTE = "author_note"
+    TITLE = "title"  # titre de chapitre traduisible (E-4)
 
 
 def segment_id(work_id: str, chapter_index: int, segment_index: int) -> str:

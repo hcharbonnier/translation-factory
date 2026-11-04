@@ -268,6 +268,67 @@ def series(
     asyncio.run(_with_db(run))
 
 
+@app.command()
+def titles(
+    work_id: Annotated[str, typer.Argument(help="ID de l'œuvre dont on crée les segments `title`")],
+) -> None:
+    """Migration E-4 : segments `title` pour une œuvre déjà ingérée.
+
+    Chaque chapitre titré sans segment d'index 0 reçoit un segment `title`
+    (`p00000`, type `title`) — les segments existants gardent leurs IDs
+    (invariant 1). La traduction de ces segments suit par le pipeline normal
+    (`translate`) : bible, juge, hash comme les autres. La ré-ingestion crée
+    ces segments directement ; cette commande est le chemin de migration.
+    """
+    from factory.db.orm import Chapter as ChapterRow
+    from factory.models.ir import source_hash
+
+    async def run(session: AsyncSession) -> None:
+        chapters = (
+            (
+                await session.execute(
+                    select(ChapterRow)
+                    .where(ChapterRow.work_id == work_id)
+                    .order_by(ChapterRow.index)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if not chapters:
+            raise typer.BadParameter(f"œuvre introuvable : {work_id}")
+        created = 0
+        for chapter in chapters:
+            title = (chapter.title or "").strip()
+            if not title:
+                continue
+            existing = (
+                await session.execute(
+                    select(func.count(Segment.id)).where(
+                        Segment.chapter_id == chapter.id, Segment.index == 0
+                    )
+                )
+            ).scalar_one()
+            if int(existing or 0):
+                continue
+            session.add(
+                Segment(
+                    id=f"{work_id}.c{chapter.index:04d}.p00000",
+                    chapter_id=chapter.id,
+                    index=0,
+                    source_text=title,
+                    source_hash=source_hash(title),
+                    char_count=len(title),
+                    type="title",
+                )
+            )
+            created += 1
+        await session.commit()
+        typer.echo(f"{created} segment(s) `title` créé(s) pour {work_id}")
+
+    asyncio.run(_with_db(run))
+
+
 inherit_app = typer.Typer(help="Héritage inter-œuvres (série littéraire).")
 app.add_typer(inherit_app, name="inherit")
 

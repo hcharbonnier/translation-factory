@@ -105,6 +105,11 @@
       "context": "Status of a translation marked as doubtful in the review table.",
       "help": "review.flag"
     },
+    "review.status.prompt_outdated": {
+      "text": "produced under an earlier prompt version",
+      "context": "Chip shown in the review table when a published translation was produced under an earlier content version of the prompt than the current one (J4).",
+      "help": "review.retranslate"
+    },
     "review.qa.score": {
       "text": "score {score}",
       "context": "Score of an automatic check on a paragraph, shown in the QA column of the review table.",

@@ -743,6 +743,12 @@ la CHECKLIST, et — dès J2 — une ablation (§7).
 
 ### J4 — Lot E : typographie par profil, titres, profils, export
 
+> **Livré le 04/11/2026** (E-1/E-2 hors-`fr`, E-4, E-6, E-7, indicateur de prompt) :
+> migration `0024` (`work_metadata` + `translations.prompt_fingerprint`) ; l'étape
+> « métadonnées » est un sous-temps du stage `translate` (local/jobs) **et** une activité
+> `work_metadata_activity` du workflow durable ; les `ratio_bounds` des profils E-6 sont
+> provisoires (calibration V-7).
+
 - **E-1** `TypographyProfile` : profils `en`, `es`, `de`, `it`, `ru`, `ja`, `zh`/`ko` ; `other` =
   identité **déclarée** ; casse de titre `sentence | title`, `dialogue_style quotes | dash`.
 - **E-2** Répartition (D-Q5) appliquée à `fr` (livrée) puis aux autres profils. Points tranchés :
@@ -1013,7 +1019,7 @@ sont attribués à la fusion (jamais réservés d'avance). Prévues, par jalon :
 |---|---|
 | J2 | `qa_results.threshold_set` (estampille du `ThresholdSet`, §2.1) |
 | J3 | `chapter_author_notes` (E-5/E-5b, cause) ; drapeau/segment `title` si E-4 y est avancé |
-| J4 | segment `title` (E-4) |
+| J4 | `work_metadata` (E-4, étape « métadonnées ») + `translations.prompt_fingerprint` (§2.3) — `0024` |
 | J5 | `entities.gender` + `gender_from_chapter`, marqueurs de personne, `disambiguator`, `alias_of` daté, `supersedes`/`statut`/`camp` des faits (D-5) |
 | J6 | état de fin d'arc structuré (D-7) |
 | J8 | `audit_findings` (G-1) |

@@ -448,13 +448,15 @@ def test_dialogue_punctuation_target_typography() -> None:
 def test_dialogue_punctuation_inert_without_typography_profile(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Cible sans profil de typographie déclaré : le contrôle est inert (E-1
-    apportera les autres langues ; attendre d'elle un jeu de guillemets serait
-    une convention inventée)."""
+    """Cible sans profil de typographie **enregistré** : le contrôle est inert
+
+    (E-1 a livré les profils : `en` porte son jeu de guillemets ; seul un
+    profil absent du registre de typographie reste muet — jamais un jeu de
+    guillemets inventé)."""
     import factory.languages as languages
 
     w = _window(_seg("s1", "「你好。」他说。", SegmentType.DIALOGUE))
-    monkeypatch.delitem(languages.TYPOGRAPHY_REGISTRY, "none")
+    monkeypatch.delitem(languages.TYPOGRAPHY_REGISTRY, "en")
     assert det.check_dialogue_punctuation(
         w, {"s1": "Bonjour, dit-il."}, target_language="en"
     ).passed

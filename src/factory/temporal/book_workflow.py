@@ -25,6 +25,7 @@ from factory.temporal.activities.translation import (
     BookSummary,
     budget_status_activity,
     summarize_activity,
+    work_metadata_activity,
 )
 from factory.temporal.arc_workflow import ArcWorkflow
 
@@ -197,6 +198,16 @@ class BookWorkflow:
         await self._wait_while_paused()
         await workflow.execute_activity(
             arc_audit_activity,
+            args=[work_id],
+            start_to_close_timeout=ACTIVITY_TIMEOUT,
+            retry_policy=RETRY_POLICY,
+        )
+
+        # E-4 : étape « métadonnées » (titre/auteur cible pour l'export DC),
+        # idempotente — une reprise ne rappelle pas le modèle sans changement.
+        await self._wait_while_paused()
+        await workflow.execute_activity(
+            work_metadata_activity,
             args=[work_id],
             start_to_close_timeout=ACTIVITY_TIMEOUT,
             retry_policy=RETRY_POLICY,

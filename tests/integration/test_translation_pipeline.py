@@ -109,7 +109,12 @@ def _handler(model: str, body: dict) -> str:
         translations = []
         for match in re.finditer(r"\[(w1\.c\d+\.p\d+)(?:\|[^\]]+)?\]\s*(.+)", window_block):
             seg_id, source = match.group(1), match.group(2).strip()
-            fr = "Lin Daiyu." if "林黛玉" in source else "Il vint."
+            if seg_id.endswith(".p00000"):
+                fr = "Titre."  # segment `title` (E-4) : texte distinct (sinon `check_loops`)
+            elif "林黛玉" in source:
+                fr = "Lin Daiyu."
+            else:
+                fr = "Il vint."
             translations.append({"id": seg_id, "target": fr})
         return json.dumps({"translations": translations}, ensure_ascii=False)
     if "résumé de synthèse" in system:
@@ -169,7 +174,7 @@ async def test_translation_pipeline(file_engine, tmp_path: Path) -> None:
         await session.commit()
 
         assert len(result.chapters) == 2
-        assert result.total_segments == 4  # 2 segments par chapitre
+        assert result.total_segments == 6  # 3 segments par chapitre (2 corps + titre E-4)
         assert result.total_accepted + result.total_flagged == result.total_segments
         # A-8 (D-Q9) : œuvre à arc unique — la passe de couture est inutile,
         # son saut est porté par le bilan du job, jamais silencieux ; les
@@ -180,7 +185,7 @@ async def test_translation_pipeline(file_engine, tmp_path: Path) -> None:
         # Les traductions sont persistées avec le terme de bible respecté.
         translations = (await session.execute(select(Translation))).scalars().all()
         final = [t for t in translations if t.status in ("accepted", "flagged")]
-        assert len(final) == 4
+        assert len(final) == 6
         for t in final:
             assert t.context_hash
             assert t.idempotency_key
@@ -275,7 +280,7 @@ async def test_stop_keeps_finalized_chapters_and_reuses_paid_calls(
             for t in (await session.execute(select(Translation))).scalars().all()
             if t.status in ("accepted", "flagged")
         ]
-        assert len(final) == 2, "le chapitre 1 finalisé doit rester en base"
+        assert len(final) == 3, "le chapitre 1 finalisé doit rester en base"
 
     # --- Passe 2 : relance -------------------------------------------------
     replayed: list[str] = []
@@ -373,7 +378,7 @@ async def test_run_translation_multi_arc_reaches_fixed_point(file_engine, tmp_pa
             session, session_factory, work2, gateway, _settings(), default_models()
         )
         await session.commit()
-        assert result.total_segments == 8
+        assert result.total_segments == 12
         assert result.total_accepted + result.total_flagged == result.total_segments
         # Multi-arcs : la passe de couture (stabilisation M4) a bien tourné.
         assert result.seam_skipped is False
@@ -384,8 +389,8 @@ async def test_run_translation_multi_arc_reaches_fixed_point(file_engine, tmp_pa
                 select(Translation).where(Translation.status.in_(("accepted", "flagged")))
             )
         ).scalars().all()
-        assert len(finals) == 8, "une seule ligne finale par segment"
-        assert len({t.segment_id for t in finals}) == 8
+        assert len(finals) == 12, "une seule ligne finale par segment"
+        assert len({t.segment_id for t in finals}) == 12
         rows_before = len((await session.execute(select(Translation))).scalars().all())
 
     def _boom(model: str, body: dict) -> str:
@@ -626,6 +631,7 @@ LONG_WORK = """第一章 窗前
 林黛玉说她已经等了很久很久的时间了。
 """
 
+SEG0 = "w1.c0001.p00000"  # segment `title` (E-4)
 SEG1 = "w1.c0001.p00001"
 SEG2 = "w1.c0001.p00002"
 SEG3 = "w1.c0001.p00003"
@@ -641,6 +647,7 @@ def _long_work_handler(model: str, body: dict) -> str:
         return json.dumps(
             {
                 "translations": [
+                    {"id": SEG0, "target": "Devant la fen\u00eatre."},
                     {"id": SEG1, "target": "Il ouvrit les yeux sur le paysage dehors."},
                     {
                         "id": SEG2,
@@ -720,7 +727,7 @@ async def test_partial_repair_targets_only_suspects(file_engine, tmp_path: Path)
             session, "w1", 1, gateway=gateway, settings=_settings(), models=default_models()
         )
         await session.commit()
-        assert result.accepted == 3
+        assert result.accepted == 4
         assert result.repair_attempts == 1
 
         repair_bodies = [
@@ -743,7 +750,7 @@ async def test_partial_repair_targets_only_suspects(file_engine, tmp_path: Path)
             for t in (await session.execute(select(Translation))).scalars().all()
             if t.status in ("accepted", "flagged")
         }
-        assert set(rows) == {SEG1, SEG2, SEG3}
+        assert set(rows) == {SEG0, SEG1, SEG2, SEG3}
         translator_spec = default_models().get("translator").spec
         repair_spec = escalate_effort(default_models().get("translator"))[0].spec
         # Segments intacts : ligne initiale (modèle traducteur, tentative 1).
@@ -793,6 +800,7 @@ def _omission_only_handler(model: str, body: dict) -> str:
         return json.dumps(
             {
                 "translations": [
+                    {"id": SEG0, "target": "Le paysage."},
                     {"id": SEG1, "target": "Il ouvrit les yeux sur le paysage dehors."},
                     {"id": SEG2, "target": "Il y songea."},  # cible trop courte : omission
                     {"id": SEG3, "target": "Lin Daiyu dit qu'elle avait attendu très longtemps déjà."},
@@ -842,7 +850,7 @@ async def test_warning_only_failure_flags_without_repair(file_engine, tmp_path: 
         assert result.repair_attempts == 0
         # B-3 : le doute est **localisé** (SEG2 suspecté par l'omission) — les
         # segments sains sont publiés `accepted`, seul SEG2 est `flagged`.
-        assert result.accepted == 2
+        assert result.accepted == 3
         assert result.flagged == 1
         repair_bodies = [
             b for b in bodies if any("Réparation ciblée" in m["content"] for m in b["messages"])
@@ -914,9 +922,9 @@ async def test_repair_stops_after_two_rounds(file_engine, tmp_path: Path) -> Non
         await session.commit()
         assert result.repair_attempts == 2, "exactement 2 rondes de réparation"
         # B-3 : le défaut persistant est **localisé** (SEG1) — seul SEG1 est
-        # publié `flagged`, SEG2 (sans signal) reste `accepted`.
+        # publié `flagged`, SEG2 et le titre (sans signal) restent `accepted`.
         assert result.flagged == 1
-        assert result.accepted == 1
+        assert result.accepted == 2
 
         repair_bodies = [
             b for b in bodies if any("Réparation ciblée" in m["content"] for m in b["messages"])
@@ -1093,7 +1101,7 @@ async def test_qa_progress_reports_repair_rounds(file_engine, tmp_path: Path) ->
         # juge) et le segment du chapitre 2 suspecté par `names` sont seuls
         # `flagged` ; les deux segments sans signal restent `accepted`.
         assert result.total_flagged == 2
-        assert result.total_accepted == 2
+        assert result.total_accepted == 4
 
         qa_messages = [str(e.get("message", "")) for e in events if e["phase"] == "qa"]
         assert any("réparation ronde 1" in m for m in qa_messages)
@@ -1153,7 +1161,19 @@ def _second_chance_handler(*, judge_flags_sc: bool):
         if model == SC_MODEL and "Réparation ciblée" in system:
             pairs = re.findall(r"\[(w1\.c\d+\.p\d+)\] source : (.+)", user)
             return json.dumps(
-                {"translations": [{"id": sid, "target": _sc_text(src)} for sid, src in pairs]},
+                {
+                    "translations": [
+                        {
+                            "id": sid,
+                            "target": (
+                                "Sc Titre."  # segment `title` (E-4) : texte distinct
+                                if sid.endswith(".p00000")
+                                else _sc_text(src)
+                            ),
+                        }
+                        for sid, src in pairs
+                    ]
+                },
                 ensure_ascii=False,
             )
         # Traduction initiale : dispatchée ici — le prompt de traduction cite
@@ -1162,7 +1182,14 @@ def _second_chance_handler(*, judge_flags_sc: bool):
         if "traducteur littéraire" in system:
             window_block = user.split("== FENÊTRE SOURCE")[1]
             translations = [
-                {"id": m.group(1), "target": _base_text(m.group(2).strip())}
+                {
+                    "id": m.group(1),
+                    "target": (
+                        "Titre."  # segment `title` (E-4) : texte distinct (sinon `check_loops`)
+                        if m.group(1).endswith(".p00000")
+                        else _base_text(m.group(2).strip())
+                    ),
+                }
                 for m in re.finditer(r"\[(w1\.c\d+\.p\d+)(?:\|[^\]]+)?\]\s*(.+)", window_block)
             ]
             return json.dumps({"translations": translations}, ensure_ascii=False)
@@ -1200,15 +1227,15 @@ async def test_second_chance_rescues_flagged_window(file_engine, tmp_path: Path)
 
         # Le candidat de seconde chance (accepted) l'emporte sur le candidat
         # initial (flagged) : publié, compté.
-        assert result.total_accepted == result.total_segments == 4
+        assert result.total_accepted == result.total_segments == 6
         assert result.total_flagged == 0
-        assert result.total_second_chance == 4
+        assert result.total_second_chance == 6
         assert result.total_second_chance_attempts == 2  # une tentative par fenêtre (2 chapitres)
         assert result.total_repairs == 0
 
         rows = (await session.execute(select(Translation))).scalars().all()
         final = [t for t in rows if t.status in ("accepted", "flagged")]
-        assert len(final) == 4
+        assert len(final) == 6
         for t in final:
             assert t.model == SC_MODEL, "ligne publiée = spec du modèle de seconde chance"
             assert t.attempt == 2, "tentative = max + 1 (lignes précédentes conservées)"
@@ -1249,20 +1276,20 @@ async def test_second_chance_keeps_initial_candidate_when_still_flagged(
 
         # Toujours flaggé des deux côtés, scores égaux → statu quo (jamais
         # contre le verdict du juge, jamais de rejeu du candidat initial).
-        assert result.total_flagged == result.total_segments == 4
+        assert result.total_flagged == result.total_segments == 6
         assert result.total_second_chance == 0
         assert result.total_second_chance_attempts == 2  # bornage : une tentative par fenêtre
 
         rows = (await session.execute(select(Translation))).scalars().all()
         final = [t for t in rows if t.status in ("accepted", "flagged")]
-        assert len(final) == 4
+        assert len(final) == 6
         for t in final:
             assert t.model == "anthropic/claude-opus-4-1", "candidat initial conservé"
             assert t.attempt == 1
             assert t.status == "flagged"
         # La tentative écartée est conservée, jamais publiée (invariant 9).
         discarded = [t for t in rows if t.model == SC_MODEL]
-        assert len(discarded) == 4
+        assert len(discarded) == 6
         assert all(t.status == "superseded" and t.attempt == 2 for t in discarded)
 
         # Bornage : une seule tentative de seconde chance par fenêtre (2 chapitres).
@@ -1306,7 +1333,7 @@ async def test_second_chance_gate_off_is_a_noop(file_engine, tmp_path: Path) -> 
         )
         await session.commit()
 
-        assert result.total_flagged == result.total_segments == 4
+        assert result.total_flagged == result.total_segments == 6
         assert result.total_second_chance == 0
         assert result.total_second_chance_attempts == 0
 
@@ -1488,7 +1515,7 @@ async def test_second_chance_guard_respects_human_edit(file_engine, tmp_path: Pa
     assert seg_free, "au moins un segment intact dans la fenêtre"
     seg_free = seg_free[0]
     assert result.second_chance_attempts == 1
-    assert result.second_chance_used == 1
+    assert result.second_chance_used == 2
 
     async with session_factory() as session:
         rows = (await session.execute(select(Translation))).scalars().all()
@@ -1529,7 +1556,7 @@ async def test_second_chance_guard_respects_pending_draft(file_engine, tmp_path:
     assert seg_free, "au moins un segment intact dans la fenêtre"
     seg_free = seg_free[0]
     assert result.second_chance_attempts == 1
-    assert result.second_chance_used == 1
+    assert result.second_chance_used == 2
 
     async with session_factory() as session:
         rows = (await session.execute(select(Translation))).scalars().all()
@@ -1709,7 +1736,7 @@ async def test_second_chance_guard_rechecked_before_writes(
     seg_edited = edited[0]
     seg_free = [s for s in captured[0].sc_targets if s != seg_edited][0]
     assert result.second_chance_attempts == 1
-    assert result.second_chance_used == 1
+    assert result.second_chance_used == 2
 
     async with session_factory() as session:
         rows = (await session.execute(select(Translation))).scalars().all()
@@ -1832,13 +1859,32 @@ async def test_second_chance_replaces_pre_sc_qa_on_republished_row(
         if model == SC_MODEL and "Réparation ciblée" in system:
             pairs = re.findall(r"\[(w1\.c\d+\.p\d+)\] source : (.+)", user)
             return json.dumps(
-                {"translations": [{"id": sid, "target": _sc_text(src)} for sid, src in pairs]},
+                {
+                    "translations": [
+                        {
+                            "id": sid,
+                            "target": (
+                                "Sc Titre."  # segment `title` (E-4) : texte distinct
+                                if sid.endswith(".p00000")
+                                else _sc_text(src)
+                            ),
+                        }
+                        for sid, src in pairs
+                    ]
+                },
                 ensure_ascii=False,
             )
         if "traducteur littéraire" in system:
             window_block = user.split("== FENÊTRE SOURCE")[1]
             translations = [
-                {"id": m.group(1), "target": _base_text(m.group(2).strip())}
+                {
+                    "id": m.group(1),
+                    "target": (
+                        "Titre."  # segment `title` (E-4) : texte distinct (sinon `check_loops`)
+                        if m.group(1).endswith(".p00000")
+                        else _base_text(m.group(2).strip())
+                    ),
+                }
                 for m in re.finditer(r"\[(w1\.c\d+\.p\d+)(?:\|[^\]]+)?\]\s*(.+)", window_block)
             ]
             return json.dumps({"translations": translations}, ensure_ascii=False)
@@ -1911,7 +1957,13 @@ def _disagreement_handler(*, silent_confidence: float = 0.3):
             translations = []
             for match in re.finditer(r"\[(w1\.c\d+\.p\d+)(?:\|[^\]]+)?\]\s*(.+)", window_block):
                 seg_id, source = match.group(1), match.group(2).strip()
-                fr = '"Bonjour," dit Lin Daiyu.' if "林黛玉" in source else "Il ouvrit les yeux."
+                if seg_id.endswith(".p00000"):
+                    # Segment `title` (E-4) : texte distinct (sinon `check_loops`).
+                    fr = "Le paysage."
+                elif "林黛玉" in source:
+                    fr = '"Bonjour," dit Lin Daiyu.'
+                else:
+                    fr = "Il ouvrit les yeux."
                 translations.append({"id": seg_id, "target": fr})
             return json.dumps({"translations": translations}, ensure_ascii=False)
         if "Analyse la scène de la fenêtre source" in user:
@@ -1995,7 +2047,7 @@ async def test_flagged_window_rejudges_on_interpass_disagreement(
         )
         await session.commit()
         assert result.repair_attempts == 0
-        assert result.accepted == 2, "le re-juge renforcé tranche : fenêtre saine"
+        assert result.accepted == 3, "le re-juge renforcé tranche : fenêtre saine"
 
     judge_bodies = [
         b for b in bodies if any("correcteur bilingue" in m["content"] for m in b["messages"])
@@ -2042,7 +2094,7 @@ async def test_flagged_window_without_disagreement_does_not_rejudge(
             session, "w1", 1, gateway=gateway, settings=_settings(), models=default_models()
         )
         await session.commit()
-        assert result.flagged == 2, "verdict défavorable sans signal localisable : fenêtre entière"
+        assert result.flagged == 3, "verdict défavorable sans signal localisable : fenêtre entière"
 
     judge_bodies = [
         b for b in bodies if any("correcteur bilingue" in m["content"] for m in b["messages"])
@@ -2064,14 +2116,33 @@ def _sc_disagreement_handler():
         if "traducteur littéraire" in system:
             window_block = user.split("== FENÊTRE SOURCE")[1]
             translations = [
-                {"id": m.group(1), "target": _base_text(m.group(2).strip())}
+                {
+                    "id": m.group(1),
+                    "target": (
+                        "Titre."  # segment `title` (E-4) : texte distinct (sinon `check_loops`)
+                        if m.group(1).endswith(".p00000")
+                        else _base_text(m.group(2).strip())
+                    ),
+                }
                 for m in re.finditer(r"\[(w1\.c\d+\.p\d+)(?:\|[^\]]+)?\]\s*(.+)", window_block)
             ]
             return json.dumps({"translations": translations}, ensure_ascii=False)
         if model == SC_MODEL and "Réparation ciblée" in system:
             pairs = re.findall(r"\[(w1\.c\d+\.p\d+)\] source : (.+)", user)
             return json.dumps(
-                {"translations": [{"id": sid, "target": _sc_text(src)} for sid, src in pairs]},
+                {
+                    "translations": [
+                        {
+                            "id": sid,
+                            "target": (
+                                "Sc Titre."  # segment `title` (E-4) : texte distinct
+                                if sid.endswith(".p00000")
+                                else _sc_text(src)
+                            ),
+                        }
+                        for sid, src in pairs
+                    ]
+                },
                 ensure_ascii=False,
             )
         if "correcteur bilingue" in system:
@@ -2136,13 +2207,13 @@ async def test_second_chance_rejudges_on_interpass_disagreement(
             session, session_factory, work, gateway, _sc_settings(), default_models()
         )
         await session.commit()
-        assert result.total_second_chance == 4, "candidat de seconde chance publié après re-juge"
+        assert result.total_second_chance == 6, "candidat de seconde chance publié après re-juge"
         assert result.total_flagged == 0, "fenêtre saine après re-juge renforcé"
         assert result.total_second_chance_attempts == 2, "une tentative par fenêtre (2 chapitres)"
 
     rows = (await session.execute(select(Translation))).scalars().all()
     final = [t for t in rows if t.status in ("accepted", "flagged")]
-    assert len(final) == 4
+    assert len(final) == 6
     for t in final:
         assert t.model == SC_MODEL and t.status == "accepted"
 
@@ -2205,8 +2276,8 @@ async def test_f7_subwindows_cover_long_chapter(file_engine, tmp_path: Path) -> 
             session, session_factory, work, gateway, _settings(), models
         )
         await session.commit()
-        assert result.total_segments == 10
-        assert result.total_accepted + result.total_flagged == 10
+        assert result.total_segments == 11
+        assert result.total_accepted + result.total_flagged == 11
         rows = (
             (
                 await session.execute(
@@ -2216,7 +2287,7 @@ async def test_f7_subwindows_cover_long_chapter(file_engine, tmp_path: Path) -> 
             .scalars()
             .all()
         )
-        assert len(rows) == 10
+        assert len(rows) == 11
         # context_hash par sous-fenêtre : plusieurs fenêtres pour un seul chapitre.
         assert len({r.context_hash for r in rows}) >= 2
 

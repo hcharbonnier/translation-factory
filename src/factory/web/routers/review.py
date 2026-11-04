@@ -145,8 +145,11 @@ async def _run_translation_job(
     return JobOut.model_validate(finished)
 
 
-def _translation_out(row: Translation) -> TranslationOut:
-    return TranslationOut.model_validate(row)
+def _translation_out(row: Translation, prompt_fingerprints: set[str] | None = None) -> TranslationOut:
+    out = TranslationOut.model_validate(row)
+    if prompt_fingerprints is not None and row.prompt_fingerprint is not None:
+        out.prompt_outdated = row.prompt_fingerprint not in prompt_fingerprints
+    return out
 
 
 def _current_translation(rows: Sequence[Translation]) -> Translation | None:
@@ -263,12 +266,17 @@ async def list_chapters(
 
 @router.get("/works/{work_id}/chapters/{chapter_index}/segments", response_model=list[SegmentOut])
 async def list_segments(
+    request: Request,
     work_id: str,
     chapter_index: int,
     auth: Viewer,
     session: DbSession,
 ) -> list[SegmentOut]:
-    """Vue bilingue : source + dernière traduction + historique + résultats QA."""
+    """Vue bilingue : source + dernière traduction + historique + résultats QA.
+
+    J4 (plan §2.3) : chaque ligne porte `prompt_outdated` — « produit par une
+    version antérieure du prompt » quand son empreinte de contenu sort des
+    empreintes effectives courantes (traduction/réparation)."""
     del auth
     chapter_id = f"{work_id}.c{chapter_index:04d}"
     segments = (
@@ -282,6 +290,7 @@ async def list_segments(
         .scalars()
         .all()
     )
+    current_fps = await _current_prompt_fingerprints(request, session, work_id)
     result: list[SegmentOut] = []
     for seg in segments:
         rows = (
@@ -308,13 +317,37 @@ async def list_segments(
                 type=seg.type,
                 source_text=seg.source_text,
                 char_count=seg.char_count,
-                translation=_translation_out(current) if current is not None else None,
-                history=[_translation_out(r) for r in rows],
+                translation=_translation_out(current, current_fps) if current is not None else None,
+                history=[_translation_out(r, current_fps) for r in rows],
                 qa=qa_rows,
                 original_qa=original_qa,
             )
         )
     return result
+
+
+async def _current_prompt_fingerprints(
+    request: Request, session: AsyncSession, work_id: str
+) -> set[str] | None:
+    """Empreintes des prompts effectifs courants de l'œuvre (J4).
+
+    `None` = indéterminé (œuvre ou prompt introuvable) : aucun drapeau n'est
+    posé — jamais d'invention de provenance."""
+    settings = await effective_settings(session, _manager(request).settings)
+    work = (
+        await session.execute(select(Work).where(Work.id == work_id))
+    ).scalar_one_or_none()
+    if work is None:
+        return None
+    try:
+        return translation_pipeline.production_prompt_fingerprints(
+            settings.prompts_dir,
+            settings.prompts_version,
+            source_language=work.source_language,
+            target_language=work.target_language,
+        )
+    except (OSError, ValueError):
+        return None
 
 
 async def _author_note_or_404(session: AsyncSession, note_id: int) -> ChapterAuthorNote:
@@ -1178,7 +1211,7 @@ async def retranslate_chapter(
             detail={"force": True, "job_id": forced_job.id},
         )
         await session.commit()
-        return await list_segments(work_id, chapter_index, auth, session)
+        return await list_segments(request, work_id, chapter_index, auth, session)
     try:
         job = await manager.start(
             work_id,

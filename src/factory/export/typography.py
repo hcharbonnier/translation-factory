@@ -1,10 +1,12 @@
-"""Typographie française déterministe (invariant 7 : hors LLM).
+"""Typographie déterministe par profil de langue cible (invariant 7 : hors LLM).
 
 Transforme la sortie brute du traducteur (guillemets droits neutres ``"..."``,
-apostrophes droites) en typographie française éditoriale. Chaque fonction est pure
-et testable unitairement, sans LLM. :func:`apply_typography` est idempotent.
+apostrophes droites) en typographie éditoriale de la cible, selon le
+`TypographyProfile` déclaré (E-1/E-2 : registre des profils). Chaque fonction
+est pure et testable unitairement, sans LLM. :func:`apply_typography` est
+idempotent pour tout profil du registre.
 
-Règles :
+Profil de référence ``fr`` :
 - guillemets ``« »`` (espace insécable intérieure, U+00A0) ; niveau imbriqué ``“ „"`` (U+202F) ;
 - conversion des guillemets droits, curly et chinois (``" " " " « » 「 」``) ;
 - espace insécable (U+00A0) avant ``:``, espace insécable fine (U+202F) avant ``; ! ?`` ;
@@ -14,6 +16,21 @@ Règles :
 - nombres : séparateur de milliers français (``1,234,567`` → ``1 234 567``) ;
 - ordinaux anglais résiduels (``1st`` → ``1er``, ``Nth`` → ``Ne``) ;
 - casse des titres (:func:`title_case`).
+
+Règles communes aux autres profils (E-2, points tranchés) :
+- espaces avant ``: ; ! ?`` et guillemets fermants = déterministe **par
+  normalisation puis insertion** (gardes : ``://``, ``\\d:\\d``, nombres,
+  balisage, code) — le profil insère sa propre espace (``fr``) ou **retire**
+  l'espace parasite (les autres : ``« Bonjour »`` → ``«Bonjour »``) ;
+- guillemets/apostrophes/suspensions/tirets = déterministe, paire de
+  guillemets et espacement internes portés par le profil ;
+- **casse des titres** = convention portée par le profil (``fr`` garde
+  ``title``, les autres ``sentence`` : première lettre seulement) ;
+- **`1,234` conservé** hors ``fr`` (ambiguïté décimale documentée) — le sens
+  relève du LLM + ``check_numbers`` ; ordinaux : ``fr`` seul ;
+- **tiret de dialogue** = décision de profil (``dialogue_style``) : le
+  post-traitement convertit les formes (``--``, tiret initial de dialogue)
+  vers la convention de la cible (``dash_spacing``).
 
 Le balisage inline de l'IR (``<i>``, ``<b>``, ``</b>``, ``<br/>``) est préservé : aucune
 de ces fonctions n'agit sur les jetons ASCII de balisage.
@@ -32,11 +49,10 @@ APOSTROPHE = "\u2019"  # '
 EM_DASH = "\u2014"  # —
 ELLIPSIS = "\u2026"  # …
 
-# Guillemets français déjà en place (laisrés tels quels → idempotence).
-_FRENCH_QUOTES = "\u00ab\u00bb\u201c\u201d"  # « » " "
-# Guillemets explicites à convertir (ouverture / fermeture) autres que le guillemet droit.
-_EXPLICIT_OPEN = "\u201c\u300c\u201e"  # " 「 „
-_EXPLICIT_CLOSE = "\u201d\u300d"  # " 」
+# Guillemets convertis par rôle quand ils ne sont pas canoniques pour le profil
+# cible (la paire du profil est laissée telle quelle → idempotence).
+_QUOTE_OPENS = "\u201c\u300c\u201e"  # " 「 „
+_QUOTE_CLOSES = "\u201d\u300d"  # " 」
 
 _LETTER = "A-Za-zÀ-ÖØ-öø-ÿ"
 _APOS_RE = re.compile(rf"(?<=[{_LETTER}])'(?=[{_LETTER}])")
@@ -45,6 +61,16 @@ _SPACES = (" ", NBSP, NNBSP)
 _THOUSANDS_RE = re.compile(r"(?<!\d)(\d{1,3})(?:,\d{3}){2,}(?!\d)")
 _ORDINAL_RE = re.compile(r"\b(\d+)(st|nd|rd|th)\b", re.IGNORECASE)
 _DASH_SPAN_RE = re.compile(rf"(?<=[{_LETTER}])[–—](?=[{_LETTER}])")
+_LEADING_DASH_RE = re.compile(r"^([\s\u00a0\u202f]*)[-–—][\s\u00a0\u202f]*")
+
+# Marques sensibles à l'espace **avant** (univers de normalisation E-2) : un
+# profil qui ne les déclare pas dans `nbsp_before`/`thin_space_before` y retire
+# l'espace (« Quoi ! » → « Quoi! ») — jamais pour `fr`, qui les déclare toutes.
+_SPACE_BEFORE_MARKS = (":", ";", "!", "?")
+# Guillemets droits : devant une lettre collée (CJK) ou une ponctuation
+# d'ouverture, le rôle n'est pas déductible de la position — parité.
+_CJK_LETTER_RE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]")
+_PARITY_PREV_CHARS = ":：；;，,、"
 
 _TITLE_FUNCTION_WORDS = {
     "a", "à", "au", "aux", "c", "ce", "cet", "cette", "ces", "de", "des", "du", "en",
@@ -59,35 +85,57 @@ def fix_apostrophes(text: str) -> str:
     return _APOS_RE.sub(APOSTROPHE, text)
 
 
-def _is_opening_straight(text: str, i: int) -> bool:
-    """Un guillemet droit est ouvrant s'il suit le début, une espace ou une ouverture."""
+def _straight_quote_role(text: str, i: int) -> bool | None:
+    """Rôle d'un guillemet droit : ``True`` ouvrant, ``False`` fermant, ``None`` = à la profondeur.
+
+    Décidé par la position (début, espace, ouverture) ou son contraire ; les
+    contextes **collés** (« 他说"你好"。 », « dit :"x" ») ne sont pas déductibles
+    et alternent selon la profondeur courante — les CJK n'espacent pas leurs
+    guillemets.
+    """
     if i == 0:
         return True
     prev = text[i - 1]
-    if prev.isspace():
+    if prev.isspace() or prev in "([{":
         return True
-    return prev in "([{"
+    if _CJK_LETTER_RE.match(prev) or prev in _PARITY_PREV_CHARS:
+        return None
+    return False
 
 
-def convert_quotes(text: str) -> str:
-    """Guillemets droits/curly/chinois → guillemets français imbriqués.
+def _is_opening_straight(text: str, i: int) -> bool:
+    """Un guillemet droit est ouvrant s'il suit le début, une espace ou une ouverture."""
+    return _straight_quote_role(text, i) is not False
 
-    Niveau 0 : ``« »`` (espace insécable U+00A0) ; niveau imbriqué : ``“ „"``
-    (espace fine insécable U+202F). Les guillemets français déjà présents sont
-    laissés tels quels (idempotence). Le balisage inline est inchangé.
+
+def convert_quotes(text: str, profile: TypographyProfile | None = None) -> str:
+    """Guillemets droits/curly/chinois → la paire canonique du profil cible.
+
+    Niveau 0 : paire principale du profil (``fr`` : ``« »``, espace insécable
+    U+00A0) ; niveau imbriqué : paire secondaire (``fr`` : ``“ ”``, espace fine
+    U+202F). Les guillemets canoniques du profil déjà présents sont laissés tels
+    quels (idempotence). Le balisage inline est inchangé.
     """
+    profile = profile or TYPOGRAPHY_REGISTRY["fr"]
+    canonical = {
+        ch
+        for ch in (profile.quote_open, profile.quote_close, profile.nested_open, profile.nested_close)
+        if ch
+    }
     out: list[str] = []
     depth = 0
     n = len(text)
     for i, ch in enumerate(text):
-        if ch in _FRENCH_QUOTES:
+        if ch in canonical:
             out.append(ch)
             continue
         if ch == '"':
-            opening = _is_opening_straight(text, i)
-        elif ch in _EXPLICIT_OPEN:
+            role = _straight_quote_role(text, i)
+            # Contexte collé non déductible : ouvrant au niveau 0, fermant sinon.
+            opening = (depth == 0) if role is None else role
+        elif ch in _QUOTE_OPENS:
             opening = True
-        elif ch in _EXPLICIT_CLOSE:
+        elif ch in _QUOTE_CLOSES:
             opening = False
         else:
             out.append(ch)
@@ -95,39 +143,50 @@ def convert_quotes(text: str) -> str:
 
         if opening:
             if depth == 0:
-                out.append("\u00ab")
-                if i + 1 < n and not text[i + 1].isspace():
-                    out.append(NBSP)
+                out.append(profile.quote_open)
+                space = profile.quote_space
+                if space and i + 1 < n and not text[i + 1].isspace():
+                    out.append(space)
                 depth = 1
             else:
-                out.append("\u201c")
-                if i + 1 < n and not text[i + 1].isspace():
-                    out.append(NNBSP)
+                out.append(profile.nested_open)
+                space = profile.nested_space
+                if space and i + 1 < n and not text[i + 1].isspace():
+                    out.append(space)
                 depth = min(depth + 1, 2)
         else:
             if depth >= 2:
-                if out and not out[-1].isspace():
-                    out.append(NNBSP)
-                out.append("\u201d")
+                if out and not out[-1].isspace() and profile.nested_space:
+                    out.append(profile.nested_space)
+                out.append(profile.nested_close)
                 depth = max(depth - 1, 1)
             else:
-                if out and not out[-1].isspace():
-                    out.append(NBSP)
-                out.append("\u00bb")
+                if out and not out[-1].isspace() and profile.quote_space:
+                    out.append(profile.quote_space)
+                out.append(profile.quote_close)
                 depth = 0
     return "".join(out)
 
 
 def fix_spacing(text: str, *, profile: TypographyProfile | None = None) -> str:
-    """Normalise puis insère les espaces françaises, sans dépendre du modèle.
+    """Normalise puis insère les espaces du profil, sans dépendre du modèle.
 
-    Les URLs et les horodatages sont laissés intacts. Les guillemets externes
-    utilisent U+00A0, le niveau imbriqué et ``; ! ?`` U+202F. Toutes les variantes
-    ASCII/NBSP/NNBSP aboutissent ainsi à la même forme, de façon idempotente.
+    Les URLs et les horodatages sont laissés intacts. Côté insertion, le profil
+    déclare ses marques (``fr`` : U+00A0 avant ``: »``, U+202F avant ``; ! ?``)
+    et l'espace interne de ses guillemets ; les marques **non** déclarées de
+    l'univers ``: ; ! ?`` et les guillemets fermants du profil voient l'espace
+    parasite **retiré** (normalisation puis insertion, E-2). Toutes les
+    variantes ASCII/NBSP/NNBSP aboutissent à la même forme, de façon idempotente.
     """
     profile = profile or TYPOGRAPHY_REGISTRY["fr"]
-    closing = set(profile.nbsp_before) | set(profile.thin_space_before)
-    opening = {"«": NBSP, "“": NNBSP}
+    opening: dict[str, str] = {}
+    if profile.quote_open:
+        opening[profile.quote_open] = profile.quote_space
+    if profile.nested_open and profile.nested_open not in opening:
+        opening[profile.nested_open] = profile.nested_space
+    close_marks = {
+        mark for mark in (profile.quote_close, profile.nested_close) if mark and mark not in "'’"
+    }
     out: list[str] = []
     i = 0
     while i < len(text):
@@ -143,7 +202,13 @@ def fix_spacing(text: str, *, profile: TypographyProfile | None = None) -> str:
                 out.extend(text[i + 1 : end])
             i = end
             continue
-        if ch not in closing:
+        if ch in profile.nbsp_before:
+            insert = NBSP
+        elif ch in profile.thin_space_before:
+            insert = NNBSP
+        elif ch in _SPACE_BEFORE_MARKS or ch in close_marks:
+            insert = ""  # normalisation : espace parasite retiré
+        else:
             out.append(ch)
             i += 1
             continue
@@ -162,7 +227,7 @@ def fix_spacing(text: str, *, profile: TypographyProfile | None = None) -> str:
         )
         glued = previous in ("!", "?", ";", ":") and ch in ("!", "?")
         if previous and previous not in "([{«“" and not colon_guard and not glued:
-            out.append(NBSP if ch in profile.nbsp_before else NNBSP)
+            out.append(insert)
         else:
             out.extend(run)
         out.append(ch)
@@ -170,10 +235,22 @@ def fix_spacing(text: str, *, profile: TypographyProfile | None = None) -> str:
     return "".join(out)
 
 
-def normalize_dashes(text: str) -> str:
-    """Tirets : ``--``/``---`` → ``—`` ; espace autour d'un tiret isolé entre lettres."""
+def normalize_dashes(text: str, *, profile: TypographyProfile | None = None) -> str:
+    """Tirets : ``--``/``---`` → ``—`` ; espacement et dialogue selon le profil.
+
+    ``dash_spacing="spaced"`` (fr, ru, de) : espace autour d'un tiret isolé
+    entre lettres ; ``"glued"`` (raya espagnole, CJK) : forme laissée collée.
+    Les profils ``dialogue_style="dash"`` convertissent le tiret **initial** de
+    dialogue (``-``, ``–``, ``—``) vers la forme canonique de la cible — le
+    post-traitement convertit, le LLM reste libre de la ponctuation (E-2).
+    """
+    profile = profile or TYPOGRAPHY_REGISTRY["fr"]
     text = text.replace("---", EM_DASH).replace("--", EM_DASH)
-    text = _DASH_SPAN_RE.sub(f" {EM_DASH} ", text)
+    if profile.dash_spacing == "spaced":
+        text = _DASH_SPAN_RE.sub(f" {EM_DASH} ", text)
+    if profile.dialogue_style == "dash":
+        lead = " " if profile.dash_spacing == "spaced" else ""
+        text = _LEADING_DASH_RE.sub(lambda m: f"{m.group(1)}{EM_DASH}{lead}", text, count=1)
     return text
 
 
@@ -201,7 +278,7 @@ def format_ordinals(text: str) -> str:
 
 
 def title_case(title: str) -> str:
-    """Casse les mots sans toucher aux balises ni aux espaces typographiques."""
+    """Casse des titres façon français (mots-outils en basse casse, tags préservés)."""
     title = title.strip()
     if not title:
         return title
@@ -221,6 +298,41 @@ def title_case(title: str) -> str:
                 continue
             out.append(_title_word(token, word_index == 0))
             word_index += 1
+    return "".join(out)
+
+
+def sentence_case(title: str) -> str:
+    """Casse de phrase (E-1) : première lettre en majuscule, reste inchangé.
+
+    Un titre commençant par un chiffre ou une balise sans mot suivant est laissé
+    tel quel ; idempotent. Les conventions de casse finales (noms propres,
+    noms communs) relèvent du LLM — la déterministe n'impose que la première
+    lettre (« comportement spécifié et testé », plan E-2).
+    """
+    title = title.strip()
+    if not title:
+        return title
+    out: list[str] = []
+    text_seen = False
+    for part in _INLINE_TAG_SPLIT_RE.split(title):
+        if not part:
+            continue
+        if _INLINE_TAG_SPLIT_RE.fullmatch(part):
+            out.append(part)
+            continue
+        if text_seen:
+            out.append(part)
+            continue
+        text_seen = True
+        for i, ch in enumerate(part):
+            if ch.isalpha():
+                out.append(part[:i] + ch.upper() + part[i + 1 :])
+                break
+            if ch.isalnum():
+                out.append(part)
+                break
+        else:
+            out.append(part)
     return "".join(out)
 
 
@@ -253,22 +365,26 @@ def _first_letter_lower(s: str) -> str:
     return s
 
 
-def _apply_typography_fr(
+def _apply_profile(
     text: str, profile: TypographyProfile, *, is_title: bool = False
 ) -> str:
-    """Pipeline de typographie française (invariant 7 : déterministe, idempotent).
+    """Pipeline de typographie du profil (invariant 7 : déterministe, idempotent).
 
-    Ordre : apostrophes → guillemets → espaces → tirets → nombres → ordinaux
-    (→ casse des titres si ``is_title``).
+    Ordre : apostrophes → guillemets → espaces → tirets → suspensions
+    → nombres/ordinaux (profils déclarés) → casse des titres si ``is_title``.
     """
     text = fix_apostrophes(text)
-    text = convert_quotes(text)
+    text = convert_quotes(text, profile)
     text = fix_spacing(text, profile=profile)
-    text = normalize_dashes(text)
+    text = normalize_dashes(text, profile=profile)
     text = format_ellipsis(text)
-    text = format_numbers(text)
-    text = format_ordinals(text)
-    if is_title and profile.title_case == "title":
+    if profile.format_numbers:
+        text = format_numbers(text)
+    if profile.format_ordinals:
+        text = format_ordinals(text)
+    if is_title and profile.title_case == "sentence":
+        text = sentence_case(text)
+    elif is_title:
         text = title_case(text)
     return text
 
@@ -276,14 +392,13 @@ def _apply_typography_fr(
 def apply_typography(text: str, language: str = "fr", *, is_title: bool = False) -> str:
     """Applique le profil déclaré par la langue cible, locales normalisées.
 
-    ``fr`` exécute le pipeline français ; ``none`` est une identité déclarée.
-    Un profil ajouté au registre des langues sans typographie connue est une
-    erreur de configuration, pas une dégradation silencieuse.
+    ``none`` est une identité déclarée (profil ``other``) ; les autres profils
+    du registre exécutent le pipeline général. Un profil ajouté au registre des
+    langues sans typographie enregistrée est une erreur de configuration, pas
+    une dégradation silencieuse.
     """
     language_profile = get_profile(language)
     profile = TYPOGRAPHY_REGISTRY[language_profile.typography]
     if profile.identity:
         return text
-    if profile.code == "fr":
-        return _apply_typography_fr(text, profile, is_title=is_title)
-    raise ValueError(f"profil typographique non implémenté : {profile.code}")
+    return _apply_profile(text, profile, is_title=is_title)

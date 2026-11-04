@@ -159,7 +159,7 @@ async def test_export_epub_valid(db_setup) -> None:
 
     assert result.epub_path.exists()
     assert result.chapter_count == 3
-    assert result.segment_count == 5
+    assert result.segment_count == 8  # 5 segments de corps + 3 titres (E-4)
 
     with zipfile.ZipFile(result.epub_path) as z:
         names = z.namelist()
@@ -184,21 +184,89 @@ async def test_export_epub_valid(db_setup) -> None:
 
 
 async def test_export_jsonl_alignment(db_setup) -> None:
-    """Le JSONL bilingue contient un objet par segment traduit, source↔cible alignés."""
+    """Le JSONL bilingue contient un objet par segment traduit, source↔cible alignés.
+
+    E-7 : chaque ligne porte la provenance de la traduction publiée
+    (`context_hash`, modèle, statut, auteur de la décision)."""
     tmp_path, factory = db_setup
     async with factory() as session:
         result = await build_epub(session, "w1", tmp_path / "export")
 
     lines = [ln for ln in result.jsonl_path.read_text(encoding="utf-8").splitlines() if ln]
-    assert len(lines) == 5
+    assert len(lines) == 8  # 5 segments de corps + 3 titres (E-4)
     records = [json.loads(ln) for ln in lines]
     for rec in records:
-        assert set(rec) == {"id", "chapter", "segment", "type", "source", "target"}
+        assert set(rec) == {
+            "id", "chapter", "segment", "type", "source", "target",
+            "context_hash", "model", "status", "author",
+        }
         assert rec["source"] and rec["target"]
+        assert rec["context_hash"]
+        assert rec["model"]
+        assert rec["status"] in ("accepted", "flagged")
+        assert rec["author"] == "machine"
     # Le dialogue du chapitre 1 est typographié (guillemets français) dans l'alignement.
     dialogue = next(r for r in records if r["id"] == "w1.c0001.p00002")
     assert dialogue["type"] == "dialogue"
     assert "\u00ab" in dialogue["target"] and "\u00bb" in dialogue["target"]
+    # E-4 : les titres sont des segments `title` (index 0), traduits comme les autres.
+    titles = [r for r in records if r["type"] == "title"]
+    assert len(titles) == 3
+    assert all(r["segment"] == 0 and r["id"].endswith(".p00000") for r in titles)
+    assert all(r["target"] for r in titles)
+
+
+async def test_export_title_segment_heading(db_setup) -> None:
+    """E-4 : le segment `title` traduit devient le titre du chapitre (h1)."""
+    tmp_path, factory = db_setup
+    async with factory() as session:
+        result = await build_epub(session, "w1", tmp_path / "export_titles")
+
+    with zipfile.ZipFile(result.epub_path) as z:
+        ch1 = z.read(
+            next(n for n in z.namelist() if n.endswith("chapter_0001.xhtml"))
+        ).decode("utf-8")
+    # Titre traduit (stub) en h1, casse de titre ; jamais redoublé en paragraphe
+    # (le <title> du document porte le même intitulé, par design).
+    assert "<h1>Il Vint.</h1>" in ch1
+    assert "<p>Il Vint.</p>" not in ch1
+
+
+async def test_export_toc_hierarchical(db_setup) -> None:
+    """E-7 : la TOC de l'EPUB est hiérarchique — une section nommée par arc."""
+    from sqlalchemy import select
+
+    from factory.db.orm import Arc as ArcRow
+
+    tmp_path, factory = db_setup
+    async with factory() as session:
+        arc_rows = (
+            (await session.execute(select(ArcRow).where(ArcRow.work_id == "w1"))).scalars().all()
+        )
+        assert arc_rows
+        arc_rows[0].name = "Volume 1 \u2014 Premi\u00e8re partie"
+        arc_rows[0].chapter_end = 2
+        session.add(
+            ArcRow(
+                id="w1.a02",
+                work_id="w1",
+                index=2,
+                name="Volume 2 \u2014 La mont\u00e9e",
+                chapter_start=3,
+                chapter_end=3,
+            )
+        )
+        await session.commit()
+        result = await build_epub(session, "w1", tmp_path / "export_arcs")
+
+    with zipfile.ZipFile(result.epub_path) as z:
+        nav = z.read(next(n for n in z.namelist() if n.endswith("nav.xhtml"))).decode("utf-8")
+    assert "Volume 1 \u2014 Premi\u00e8re partie" in nav
+    assert "Volume 2 \u2014 La mont\u00e9e" in nav
+    assert "chapter_0001.xhtml" in nav and "chapter_0003.xhtml" in nav
+    # Structure imbriquée : les chapitres suivent leur section dans le nav.
+    assert nav.index("Volume 1") < nav.index("chapter_0001.xhtml")
+    assert nav.index("Volume 2") < nav.index("chapter_0003.xhtml")
 
 
 async def test_export_idempotent(db_setup) -> None:
@@ -208,7 +276,7 @@ async def test_export_idempotent(db_setup) -> None:
     async with factory() as session:
         first = await build_epub(session, "w1", out)
         second = await build_epub(session, "w1", out)
-    assert first.segment_count == second.segment_count == 5
+    assert first.segment_count == second.segment_count == 8
     assert first.chapter_count == second.chapter_count == 3
     assert second.epub_path.exists() and second.jsonl_path.exists()
 

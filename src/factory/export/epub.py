@@ -1,13 +1,15 @@
 """Reconstruction EPUB + JSONL bilingue (M5, invariants 1 & 7 : IDs stables, hors LLM).
 
 L'EPUB est reconstruit depuis l'IR : métadonnées DC (titre, auteur, langue cible
-``work.target_language``, langue source ``work.source_language``), une entrée de TOC
-et un fichier XHTML par chapitre (``lang`` = langue cible), balisage inline préservé
-(``<i>``, ``<b>``, ``</b>``, ``<br/>``), glossaire optionnel en annexe (décisions de
-la bible), annexe « Notes » optionnelle (paratexte retiré à l'ingestion, non
-traduit — E-5). Un JSONL bilingue d'alignement (un objet par segment traduit, clés
-``source``/``target``) est écrit à côté. L'export est idempotent : il reconstruit
-depuis l'IR sans LLM, typographie pilotée par le profil de langue cible.
+``work.target_language``, langue source ``work.source_language``), TOC
+hiérarchique arc → chapitre (E-7) et un fichier XHTML par chapitre (``lang`` =
+langue cible), balisage inline préservé (``<i>``, ``<b>``, ``</b>``, ``<br/>``),
+glossaire optionnel en annexe (décisions de la bible), annexe « Notes »
+optionnelle (paratexte retiré à l'ingestion, non traduit — E-5). Un JSONL
+bilingue d'alignement (un objet par segment traduit, clés ``source``/``target``
++ provenance E-7 : ``context_hash``, ``model``, ``status``, ``author``) est
+écrit à côté. L'export est idempotent : il reconstruit depuis l'IR sans LLM,
+typographie pilotée par le profil de langue cible.
 
 Règle de sélection : la « traduction finale » d'un segment est la tentative la plus
 haute parmi les statuts ``accepted`` / ``flagged`` (même règle que l'audit M4).
@@ -17,7 +19,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -29,8 +31,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from factory.db import persist
 from factory.db.orm import Chapter, Segment, Translation
 from factory.export.typography import apply_typography
+from factory.languages import get_profile
 from factory.models.bible import Bible, TermDecision
-from factory.models.ir import Work
+from factory.models.ir import Arc, SegmentType, Work
+from factory.models.ir import Chapter as ChapterIR
 
 FINAL_STATUSES = ("accepted", "flagged")
 
@@ -65,14 +69,27 @@ _CSS = (
     "li { margin: 0.25em 0; }\n"
 )
 
-# Libellés de structure par langue cible (décision §2.8 du rapport multilingue) :
-# français inchangé ; anglais fourni ; défaut = libellé français.
-_CHAPTER_LABEL: dict[str, str] = {"fr": "Chapitre", "en": "Chapter"}
-_GLOSSARY_LABEL: dict[str, str] = {"fr": "Glossaire", "en": "Glossary"}
+# Libellés de structure : issus du profil de langue **cible** (E-4). Les dicts
+# `_CHAPTER_LABEL`/`_GLOSSARY_LABEL` historiques sont levés — chaque profil
+# porte ses libellés ; replis : générique « #N » pour le chapitre, libellés
+# français historiques pour les annexes.
+
+
+def _chapter_label(language: str, chapter_index: int) -> str:
+    template = get_profile(language).chapter_label
+    return template.format(n=chapter_index) if template else f"#{chapter_index}"
+
+
+def _glossary_label(language: str) -> str:
+    return get_profile(language).glossary_label or "Glossaire"
+
+
+def _notes_label(language: str) -> str:
+    return get_profile(language).notes_label or "Notes"
+
 
 # Section « Notes » (E-5) : paratexte retiré à l'ingestion (`chapter_author_notes`),
 # conservé **tel quel** — jamais traduit (la revue humaine est sa source de vérité).
-_NOTES_LABEL: dict[str, str] = {"fr": "Notes", "en": "Notes"}
 _NOTES_CAUSE_LABELS: dict[str, dict[str, str]] = {
     "rule": {"fr": "règle de nettoyage", "en": "cleaning rule"},
     "repeated-header": {"fr": "en-tête répété", "en": "repeated header"},
@@ -115,15 +132,33 @@ def _clean(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def _chapter_title(chapter_index: int, title: str | None, language: str = "fr") -> str:
-    if title:
-        return apply_typography(title, language=language, is_title=True)
-    label = _CHAPTER_LABEL.get(language, "Chapitre")
-    return f"{label} {chapter_index}"
+def _chapter_heading(
+    chapter: ChapterIR,
+    translations: dict[str, Translation],
+    language: str,
+) -> str:
+    """Titre de chapitre (E-4) : segment `title` traduit, titre source, libellé du profil.
+
+    Le segment `title` (index 0) suit le pipeline normal (bible, juge, hash) ;
+    sans traduction publiée, repli sur le titre source typographié, puis sur le
+    libellé du profil cible (`chapter_label`), repli générique ``#N``.
+    """
+    title_seg = next((s for s in chapter.segments if s.type == SegmentType.TITLE), None)
+    if title_seg is not None:
+        row = translations.get(title_seg.id)
+        if row is not None:
+            return apply_typography(row.texte, language=language, is_title=True)
+    if chapter.title:
+        return apply_typography(chapter.title, language=language, is_title=True)
+    return _chapter_label(language, chapter.index)
 
 
-async def _load_final_translations(session: AsyncSession, work_id: str) -> dict[str, str]:
-    """Traduction finale par segment (tentative la plus haute parmi ``accepted``/``flagged``)."""
+async def _load_final_translations(session: AsyncSession, work_id: str) -> dict[str, Translation]:
+    """Ligne finale par segment (tentative la plus haute parmi ``accepted``/``flagged``).
+
+    Retourne la **ligne** complète (E-7 : `context_hash`, modèle, statut,
+    auteur de la décision pour le JSONL de provenance), pas seulement le texte.
+    """
     rows = (
         (
             await session.execute(
@@ -136,7 +171,7 @@ async def _load_final_translations(session: AsyncSession, work_id: str) -> dict[
         .scalars()
         .all()
     )
-    best: dict[str, tuple[int, int, str]] = {}
+    best: dict[str, tuple[int, int, Translation]] = {}
     for t in rows:
         # Tie-break `(attempt, id)` : même règle que le pipeline — deux
         # tentatives de même numéro ne se départagent jamais par l'ordre de
@@ -144,15 +179,68 @@ async def _load_final_translations(session: AsyncSession, work_id: str) -> dict[
         key = (t.attempt, t.id)
         cur = best.get(t.segment_id)
         if cur is None or key > (cur[0], cur[1]):
-            best[t.segment_id] = (t.attempt, t.id, t.texte)
+            best[t.segment_id] = (t.attempt, t.id, t)
     return {sid: v[2] for sid, v in best.items()}
+
+
+def _translation_author(row: Translation) -> str:
+    """Auteur de la décision de publication : ``human`` (édition) ou ``machine``.
+
+    Les éditions humaines portent un modèle ``human``/``human|<modèle>``
+    (`db.persist`) ; tout le reste vient du modèle de traduction.
+    """
+    return "human" if (row.model or "").split("|", 1)[0] == "human" else "machine"
+
+
+def _arc_by_chapter(arcs: Sequence[Arc], chapters: Sequence[ChapterIR]) -> dict[int, Arc]:
+    """Arc de chaque chapitre : premier arc dont la tranche le contient (déterministe)."""
+    out: dict[int, Arc] = {}
+    for ch in chapters:
+        for arc in arcs:
+            if arc.chapter_start <= ch.index <= arc.chapter_end:
+                out[ch.index] = arc
+                break
+    return out
+
+
+def _toc_by_arc(
+    arc_of: dict[int, Arc],
+    chapter_items: Sequence[tuple[int, Any]],
+    annex_items: Sequence[Any],
+) -> list[Any]:
+    """TOC hiérarchique (E-7) : une section par arc contenant ses chapitres.
+
+    Les chapitres hors de toute tranche d'arc restent au premier niveau ; les
+    annexes (glossaire, notes) sont hors sections. Un arc sans nom reprend le
+    repli générique ``#N`` (convention des libellés sans profil) ; le cas
+    dégénéré — un arc unique non nommé couvrant tout — reste à plat (aucune
+    structure à afficher).
+    """
+    groups: list[tuple[Arc | None, list[Any]]] = []
+    for ch_index, item in chapter_items:
+        arc = arc_of.get(ch_index)
+        if groups and groups[-1][0] is arc:
+            groups[-1][1].append(item)
+        else:
+            groups.append((arc, [item]))
+    toc: list[Any] = []
+    if len(groups) == 1 and (groups[0][0] is None or not groups[0][0].name):
+        toc.extend(groups[0][1])
+    else:
+        for arc, kids in groups:
+            if arc is None:
+                toc.extend(kids)
+            else:
+                toc.append((epub.Section(arc.name or f"#{arc.index}"), tuple(kids)))
+    toc.extend(annex_items)
+    return toc
 
 
 def _glossary_item(bible: Bible, css: Any, language: str = "fr") -> Any:
     """Annexe glossaire : terme source (canonique) → forme cible fixée par la bible."""
     if not bible.decisions:
         return None
-    label = _GLOSSARY_LABEL.get(language, "Glossaire")
+    label = _glossary_label(language)
     entity_by_id = {e.id: e for e in bible.entities}
 
     def _key(d: TermDecision) -> str:
@@ -189,13 +277,12 @@ def _notes_item(work: Work, css: Any) -> Any:
     if not entries:
         return None
     language = work.target_language
-    label = _NOTES_LABEL.get(language, "Notes")
-    chapter_label = _CHAPTER_LABEL.get(language, "Chapitre")
+    label = _notes_label(language)
     rows: list[str] = []
     for chapter_index, note in entries:
         cause = _NOTES_CAUSE_LABELS.get(note.cause, {}).get(language, note.cause)
         rows.append(
-            f"<li><b>{chapter_label} {chapter_index}</b> — "
+            f"<li><b>{_escape_html(_chapter_label(language, chapter_index))}</b> — "
             f'<span lang="{_escape_html(work.source_language)}">{_escape_html(note.text)}</span> '
             f"<i>({_escape_html(cause)})</i></li>"
         )
@@ -231,15 +318,24 @@ async def build_epub(
         raise ValueError(f"œuvre introuvable : {work_id}")
     translations = await _load_final_translations(session, work_id)
     bible = await persist.load_bible(session, work_id) if glossary else None
+    # E-4 : forme cible du titre/auteur (étape « métadonnées »), repli source.
+    metadata = await persist.latest_work_metadata(session, work_id)
+    meta_title = metadata.get("title")
+    meta_author = metadata.get("author")
+    target_title = (meta_title.target_text if meta_title else "") or work.title
+    target_author = (meta_author.target_text if meta_author else "") or work.author
 
     book = epub.EpubBook()
     book.set_identifier(work.id)
-    book.set_title(work.title)
+    book.set_title(target_title)
     book.set_language(work.target_language)
-    if work.author:
-        book.add_author(work.author)
+    if target_author:
+        book.add_author(target_author)
     book.add_metadata("DC", "source-language", work.source_language)
-    book.add_metadata("DC", "description", f"Traduction automatique : {work.title}")
+    description = get_profile(work.target_language).description_template.format(
+        title=target_title
+    )
+    book.add_metadata("DC", "description", description)
 
     css = epub.EpubItem(
         uid="style", file_name="style/default.css", media_type="text/css", content=_CSS
@@ -247,21 +343,27 @@ async def build_epub(
     book.add_item(css)
 
     items: list[Any] = []
+    chapter_items: list[tuple[int, Any]] = []
+    annex_items: list[Any] = []
     jsonl_lines: list[str] = []
     segment_count = 0
     chapter_count = 0
 
     chapters = sorted(work.chapters, key=lambda c: c.index)
+    arc_of = _arc_by_chapter(work.arcs, chapters)
     await _report(progress, "chapitres", 0, len(chapters))
     for done, ch in enumerate(chapters, start=1):
-        title = _chapter_title(ch.index, ch.title, work.target_language)
+        title = _chapter_heading(ch, translations, work.target_language)
         paragraphs: list[str] = []
         for seg in sorted(ch.segments, key=lambda s: s.index):
-            texte = translations.get(seg.id)
-            if texte is None:
+            row = translations.get(seg.id)
+            if row is None:
                 continue
+            texte = row.texte
             published = apply_typography(texte, language=work.target_language)
-            paragraphs.append(_render_paragraph(published))
+            if seg.type != SegmentType.TITLE:
+                # Le segment `title` est rendu comme titre (h1), jamais paragraphe.
+                paragraphs.append(_render_paragraph(published))
             jsonl_lines.append(
                 json.dumps(
                     {
@@ -271,6 +373,11 @@ async def build_epub(
                         "type": seg.type,
                         "source": _clean(seg.source_text),
                         "target": _clean(published),
+                        # E-7 : provenance de la ligne publiée (invariant 9).
+                        "context_hash": row.context_hash,
+                        "model": row.model,
+                        "status": row.status,
+                        "author": _translation_author(row),
                     },
                     ensure_ascii=False,
                 )
@@ -288,6 +395,7 @@ async def build_epub(
             item.add_item(css)
             book.add_item(item)
             items.append(item)
+            chapter_items.append((ch.index, item))
             chapter_count += 1
         await _report(progress, "chapitres", done, len(chapters), f"chapitre {ch.index}")
 
@@ -297,6 +405,7 @@ async def build_epub(
         if notes_item is not None:
             book.add_item(notes_item)
             items.append(notes_item)
+            annex_items.append(notes_item)
         await _report(progress, "notes", 1, 1)
 
     if glossary:
@@ -306,13 +415,18 @@ async def build_epub(
             if gloss is not None:
                 book.add_item(gloss)
                 items.append(gloss)
+                annex_items.append(gloss)
         await _report(progress, "glossaire", 1, 1)
 
     if not items:
         raise ValueError(f"aucun contenu traduit à exporter pour {work_id}")
 
     book.spine = items
-    book.toc = items
+    # E-7 : TOC hiérarchique arc → chapitre ; les annexes restent hors sections
+    # et les chapitres hors de toute tranche d'arc au premier niveau.
+    book.toc = tuple(
+        _toc_by_arc(arc_of, chapter_items, annex_items)
+    )
     book.add_item(epub.EpubNcx())
     book.add_item(epub.EpubNav())
 

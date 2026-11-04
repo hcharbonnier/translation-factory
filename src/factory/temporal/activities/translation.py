@@ -26,6 +26,7 @@ from factory.llm.client import role_usage
 from factory.llm.config_store import effective_models, effective_settings
 from factory.llm.roles import SECOND_CHANCE_ROLE
 from factory.temporal.deps import get_deps
+from factory.translation import metadata as metadata_step
 from factory.translation.pipeline import ChapterResult, retranslate_segments, translate_chapter
 
 # Bornes par activité (M3) : timeout de fermeture + retry avec backoff.
@@ -90,6 +91,31 @@ async def translate_chapter_activity(
             session, work_id, chapter_index,
             gateway=gateway, settings=settings, models=gateway.models,
             session_factory=deps.sessions,
+        )
+
+
+@activity.defn
+async def work_metadata_activity(work_id: str) -> None:
+    """Étape « métadonnées » (E-4) : titre et auteur de l'œuvre en langue cible.
+
+    Idempotente (clé sur hash des sources + empreinte du prompt) : re-jouée par
+    reprise Temporal, elle ne rappelle pas le modèle sans changement.
+    """
+    deps = get_deps()
+    async with session_scope(deps.sessions) as session:
+        gateway = await deps.gateway_factory(f"translate-{work_id}")
+        work = await persist.load_work(session, work_id)
+        if work is None:
+            raise ValueError(f"œuvre introuvable : {work_id}")
+        await metadata_step.translate_work_metadata(
+            session,
+            gateway,
+            gateway.models,
+            work_id=work.id,
+            title=work.title,
+            author=work.author or "",
+            source_language=work.source_language,
+            target_language=work.target_language,
         )
 
 

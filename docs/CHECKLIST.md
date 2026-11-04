@@ -27,7 +27,8 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       requalifié en responsabilité admin (D-M9) ; invariant 6 renforcé par l'empreinte de contenu
       des prompts (27/10)
 - [x] Règle multilingue : aucune règle linguistique codée en dur hors `factory/languages.py`
-      (exemption assumée : libellés d'export `_CHAPTER_LABEL`/`_GLOSSARY_LABEL`, jusqu'à E-4)
+      (exemption `fr` des libellés d'export levée à E-4 : `chapter_label`/`glossary_label`/
+      `notes_label`/`description_template` par profil)
 - [!] **Écart connu** : invariant 8 (audit → re-traduction ciblée) non tenu tant que `G-1` n'existe
       pas ; à mentionner dans `AGENTS.md`
 - [ ] Sauvegarde `pg_dump` planifiée + test de restauration
@@ -501,12 +502,35 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
 - [x] **E-1/E-2 (`fr`)** `TypographyProfile` (`fr` corrigé, `none` identité déclarée),
       `apply_typography` via `get_profile`, normalisation puis insertion des espaces
       `: ; ! ? »` — `test_typography_properties.py`, `test_typography.py`
-- [ ] **E-1/E-2 reste** : profils `en`, `es`, `de`, `it`, `ru`, `ja`, `zh`/`ko` ; casse de titre
-      `sentence` ; `dialogue_style` `dash`
-- [ ] **E-4** titres traduits (segment `title`, libellés par profil, métadonnées d'œuvre)
-- [ ] **E-6** profils `ko`, `ru`, `de`, `es`, `it`, `pt` (déclaratifs, jeu minimal de tests)
-- [ ] **E-7** TOC hiérarchique, JSONL complet
-- [ ] Indicateur « produit par une version antérieure du prompt » (écran de relecture, plan §2.3)
+- [x] **E-1/E-2 reste** : profils `en`, `es`, `de`, `it`, `ru`, `ja`, `zh`/`ko` (+`pt`) au
+      registre de typographie — paire de guillemets + espacement internes par profil,
+      casse de titre `sentence`, `dialogue_style` `dash` (es/ru : tiret de dialogue converti
+      par le post-traitement, `dash_spacing` spaced/glued), `1,234` conservé hors `fr`,
+      ordinaux `fr` seul. Guillemets droits collés au CJK : rôle par profondeur.
+      `test_typography.py` + propriétés dérivées du registre (`test_typography_properties.py`)
+- [x] **E-4** titres traduits : segment `title` (index `p00000`, invariant 1 — les segments
+      existants gardent leurs IDs), créé à la ré-ingestion (`attach_title_segment`) ou par
+      `factory titles <work_id>` ; traduit, jugé, haché comme les autres (`TRANSLATED_TYPES`
+      étendu) ; rendu en `h1` (jamais en paragraphe). Libellés par profil cible
+      (`chapter_label` gabarit `{n}`, repli générique `#N` ; glossaire/notes/description DC).
+      Étape « métadonnées » (titre/auteur d'œuvre, rôle `translator`, prompt en code
+      `METADATA_PROMPT_VERSION`, table `work_metadata` append-only) — branchée sur le stage
+      `translate` et l'activité `work_metadata_activity` du workflow durable ; export hors
+      LLM (repli source). Migration 0024
+- [x] **E-6** profils `ko`, `ru`, `de`, `es`, `it`, `pt` déclaratifs : chapitrage (latins
+      partagés `_LATIN_CHAPTER_RES`, `Глава`, `제N장`), T-V (`PolitenessRules.forms` pour les
+      prompts), flexions (`TermRules.inflections`), `dialog_quotes`, `script`, ratios par
+      famille provisoires (à calibrer V-7), `number_separators` par famille ; jeu minimal de
+      tests par profil (`test_languages.py`) ; `other` = repli visible (`fallback_language_codes`
+      ne rapporte plus que les langues hors registre)
+- [x] **E-7** TOC hiérarchique arc → chapitre (sections nommées, repli `#N`, cas unique non
+      nommé à plat) ; JSONL complet : `context_hash`, `model`, `status`, `author`
+      (`human`/`machine`, auteur de la décision) — `test_m5.py`
+- [x] Indicateur « produit par une version antérieure du prompt » (plan §2.3) :
+      `translations.prompt_fingerprint` (migration 0024, nullable sans backfill),
+      `prompt_outdated` calculé contre les empreintes effectives courantes
+      (`production_prompt_fingerprints` : traduction + réparation, placeholders de langue
+      remplacés) ; chip `warn` sur l'écran de relecture (API + webui)
 
 ### J5 — Pré-passe v2 (un seul schéma d'extraction)
 

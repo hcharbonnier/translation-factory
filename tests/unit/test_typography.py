@@ -118,13 +118,74 @@ def test_apply_typography_title() -> None:
     assert typ.apply_typography("le retour du roi", is_title=True) == "Le Retour du Roi"
 
 
-def test_apply_typography_identity_non_fr() -> None:
-    """Hors-fr (en/other/none), la typographie est une identité : texte inchangé, idempotent."""
+def test_apply_typography_identity_declared() -> None:
+    """`other`/`none` = identité **déclarée** : texte inchangé, idempotent (E-1)."""
     src = '"Il dit : l\'épée--trancha." 1,234,567 le retour du roi'
-    for lang in ("en", "other", "none"):
+    for lang in ("other", "none"):
         once = typ.apply_typography(src, language=lang)
         assert once == src, lang
         assert typ.apply_typography(once, language=lang) == once, lang
+
+
+def test_apply_typography_en() -> None:
+    """Profil anglais (E-1) : guillemets « » → “ ”, casse de phrase, pas de
+    séparateur de milliers ni d'ordinaux français."""
+    src = '"Il dit : l\'épée--trancha." 1,234,567 the 1st floor'
+    out = typ.apply_typography(src, language="en")
+    assert out.startswith("\u201c") and "trancha.\u201d" in out
+    assert f"l{AP}épée {EM} trancha" in out
+    assert "1,234,567" in out  # ambiguïté décimale : conservé (E-2)
+    assert "1st" in out  # pas d'ordinal français en cible anglaise
+    assert typ.apply_typography(out, language="en") == out
+
+
+def test_apply_typography_en_glues_quotes() -> None:
+    """Hors fr, l'espace parasite avant ``:`` et l'espace interne des guillemets sont retirés."""
+    out = typ.apply_typography('"Bonjour : oui"', language="en")
+    assert out == "\u201cBonjour: oui\u201d"
+
+
+def test_apply_typography_sentence_case_titles() -> None:
+    """Casse de titre `sentence` (E-1) : première lettre seulement."""
+    assert typ.apply_typography("le retour du roi", language="en", is_title=True) == (
+        "Le retour du roi"
+    )
+    assert typ.apply_typography("1er étage", language="en", is_title=True) == "1er étage"
+    assert typ.apply_typography("<i>le</i> retour", language="en", is_title=True) == (
+        "<i>Le</i> retour"
+    )
+
+
+def test_apply_typography_dash_dialogue_es() -> None:
+    """Profil espagnol (dialogue_style `dash`) : tiret initial converti, collé."""
+    out = typ.apply_typography("-Hola, dijo.", language="es")
+    assert out == "\u2014Hola, dijo."
+    out2 = typ.apply_typography("\u2014 Hola.", language="es")
+    assert out2 == "\u2014Hola."
+    assert typ.apply_typography(out, language="es") == out
+
+
+def test_apply_typography_dash_dialogue_ru_spaced() -> None:
+    """Russe : tiret de dialogue espacé (convention « — Привет »)."""
+    out = typ.apply_typography("-Привет!", language="ru")
+    assert out == "\u2014 Привет!"
+    assert typ.apply_typography(out, language="ru") == out
+
+
+def test_apply_typography_ja_quotes() -> None:
+    """Profil japonais : guillemets droits/curly → 「…」, pas d'espace interne."""
+    out = typ.apply_typography('"こんにちは"', language="ja")
+    assert out == "\u300cこんにちは\u300d"
+    out2 = typ.apply_typography("\u300e こん \u300f", language="ja")
+    assert out2 == "\u300eこん\u300f"  # espaces internes retirés (collé)
+    assert typ.apply_typography(out, language="ja") == out
+
+
+def test_apply_typography_zh_straight_quotes_cjk_glued() -> None:
+    """Guillemets droits collés à du CJK : rôle par profondeur, pas « fermant » partout."""
+    out = typ.apply_typography('他说"你好"。', language="zh-s")
+    assert out == "他说\u201c你好\u201d。"
+    assert typ.apply_typography(out, language="zh-s") == out
 
 
 def test_apply_typography_fr_default_and_explicit() -> None:

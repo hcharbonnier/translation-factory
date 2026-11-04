@@ -42,6 +42,7 @@ from factory.temporal.activities.translation import (
     budget_status_activity,
     summarize_activity,
     translate_chapter_activity,
+    work_metadata_activity,
 )
 from factory.temporal.app import WORKFLOWS
 from factory.temporal.book_workflow import ArcInfo, BookWorkflow
@@ -78,7 +79,11 @@ def _handler(model: str, body: dict[str, Any]) -> str:
         translations = []
         for match in re.finditer(r"\[(w1\.c\d+\.p\d+)(?:\|[^\]]+)?\]\s*(.+)", window_block):
             seg_id, source = match.group(1), match.group(2).strip()
-            if "林黛玉" in source:
+            if seg_id.endswith(".p00000"):
+                # Segment `title` (E-4) : traduction distincte — sinon `check_loops`
+                # signale la répétition titre/corps et la fenêtre part en seconde chance.
+                fr = "Titre."
+            elif "林黛玉" in source:
                 fr = "Lin Daiyu."
             elif "洛阳城" in source:
                 fr = "Luoyang (ville)"
@@ -134,6 +139,8 @@ def _handler(model: str, body: dict[str, Any]) -> str:
         return json.dumps({"type": "character", "reason": "ok"}, ensure_ascii=False)
     if "résumé de synthèse" in system:
         return json.dumps({"summary": "Résumé de synthèse."}, ensure_ascii=False)
+    if "métadonnées" in system:
+        return json.dumps({"title": "Le Réveil", "author": "Cao Xueqin"}, ensure_ascii=False)
     raise AssertionError(f"prompt inattendu : {system[:60]}")
 
 
@@ -263,7 +270,7 @@ async def test_book_workflow_completes(temporal_env) -> None:
     client, counter, tmp_path, session_factory = temporal_env
     worker = _make_worker(
         client, [translate_chapter_activity, budget_status_activity, summarize_activity,
-                 seam_activity, arc_audit_activity, invalidate_activity]
+                 seam_activity, arc_audit_activity, invalidate_activity, work_metadata_activity]
     )
     async with worker:
         arcs = [
@@ -277,9 +284,9 @@ async def test_book_workflow_completes(temporal_env) -> None:
             task_queue=TASK_QUEUE,
         )
         result = cast(BookSummary, await handle.result())
-    assert result.total_segments == 8
-    assert result.total_accepted + result.total_flagged == 8
-    assert counter["n"] == 20  # 5 appels/chapitre (scène + traduction + 3 passes de juge)
+    assert result.total_segments == 12
+    assert result.total_accepted + result.total_flagged == 12
+    assert counter["n"] == 21  # 5 appels/chapitre (scène + traduction + 3 passes de juge) + métadonnées
 
 
 async def test_continue_as_new(temporal_env) -> None:
@@ -287,7 +294,7 @@ async def test_continue_as_new(temporal_env) -> None:
     client, counter, tmp_path, session_factory = temporal_env
     worker = _make_worker(
         client, [translate_chapter_activity, budget_status_activity, summarize_activity,
-                 seam_activity, arc_audit_activity, invalidate_activity]
+                 seam_activity, arc_audit_activity, invalidate_activity, work_metadata_activity]
     )
     async with worker:
         arcs = [
@@ -301,8 +308,8 @@ async def test_continue_as_new(temporal_env) -> None:
             task_queue=TASK_QUEUE,
         )
         result = cast(BookSummary, await handle.result())
-    assert result.total_segments == 8
-    assert counter["n"] == 20
+    assert result.total_segments == 12
+    assert counter["n"] == 21
 
 
 async def test_worker_crash_recovery_no_duplicates(db_setup) -> None:
@@ -313,7 +320,7 @@ async def test_worker_crash_recovery_no_duplicates(db_setup) -> None:
     env = await WorkflowEnvironment.start_local()
     try:
         activities = [translate_chapter_activity, budget_status_activity, summarize_activity,
-                      seam_activity, arc_audit_activity, invalidate_activity]
+                      seam_activity, arc_audit_activity, invalidate_activity, work_metadata_activity]
 
         worker1 = _make_worker(env.client, activities)
         wt1 = asyncio.create_task(worker1.run())
@@ -345,9 +352,9 @@ async def test_worker_crash_recovery_no_duplicates(db_setup) -> None:
         await handle.signal("resume")
         result = cast(BookSummary, await asyncio.wait_for(handle.result(), timeout=60))
 
-        assert result.total_segments == 4
-        assert counter["n"] == 10
-        assert await _final_count(session_factory, "w1") == 4
+        assert result.total_segments == 6
+        assert counter["n"] == 11
+        assert await _final_count(session_factory, "w1") == 6
 
         await worker2.shutdown()
         with contextlib.suppress(asyncio.CancelledError, Exception):
@@ -376,8 +383,11 @@ async def test_activity_idempotent_on_retry(temporal_env) -> None:
             raise RuntimeError("crash simulé après commit")
         return result
 
-    worker = _make_worker(client, [flaky_translate, budget_status_activity, summarize_activity,
-                                   seam_activity, arc_audit_activity, invalidate_activity])
+    worker = _make_worker(
+        client, [flaky_translate, budget_status_activity, summarize_activity,
+                 seam_activity, arc_audit_activity, invalidate_activity,
+                 work_metadata_activity]
+    )
     async with worker:
         arcs = [ArcInfo(arc_id="w1.a00", arc_index=0, chapter_indices=[1])]
         handle = await client.start_workflow(
@@ -387,9 +397,9 @@ async def test_activity_idempotent_on_retry(temporal_env) -> None:
             task_queue=TASK_QUEUE,
         )
         result = cast(BookSummary, await handle.result())
-    assert result.total_segments == 2
-    assert counter["n"] == 5  # pas 10 : le retry ne re-appelle pas le LLM
-    assert await _final_count(session_factory, "w1") == 2
+    assert result.total_segments == 3
+    assert counter["n"] == 6  # pas 12 : le retry ne re-appelle pas le LLM (+ métadonnées)
+    assert await _final_count(session_factory, "w1") == 3
 
 
 async def test_budget_stop_signal(db_setup) -> None:
@@ -406,7 +416,7 @@ async def test_budget_stop_signal(db_setup) -> None:
     try:
         worker = _make_worker(
             env.client, [translate_chapter_activity, budget_status_activity, summarize_activity,
-                         seam_activity, arc_audit_activity, invalidate_activity]
+                         seam_activity, arc_audit_activity, invalidate_activity, work_metadata_activity]
         )
         async with worker:
             arcs = [
@@ -424,8 +434,8 @@ async def test_budget_stop_signal(db_setup) -> None:
             with pytest.raises(Exception) as exc_info:
                 await asyncio.wait_for(handle.result(), timeout=60)
         assert "run stoppé" in str(exc_info.value.cause)
-        assert counter["n"] == 5  # seul le chapitre 1 (5 appels)
-        assert await _final_count(session_factory, "w1") == 2
+        assert counter["n"] == 5  # seul le chapitre 1 (5 appels) — pas de métadonnées (échec)
+        assert await _final_count(session_factory, "w1") == 3
     finally:
         await env.shutdown()
 
@@ -480,7 +490,7 @@ async def test_pause_between_batches_stops_new_arcs(db_setup) -> None:
         worker = _make_worker(
             env.client,
             [counting_translate, budget_status_activity, summarize_activity,
-             seam_activity, arc_audit_activity, invalidate_activity],
+             seam_activity, arc_audit_activity, invalidate_activity, work_metadata_activity],
         )
         async with worker:
             arcs = [
@@ -502,13 +512,13 @@ async def test_pause_between_batches_stops_new_arcs(db_setup) -> None:
             # Frontière de lot : la pause bloque — aucun chapitre suivant ne démarre.
             await asyncio.sleep(1.0)
             assert starts == [1], "aucun nouveau lot d'arcs pendant la pause"
-            assert await _final_count(session_factory, "w1") == 2
+            assert await _final_count(session_factory, "w1") == 3
 
             await handle.signal("resume")
             result = cast(BookSummary, await asyncio.wait_for(handle.result(), timeout=90))
-        assert result.total_segments == 6
+        assert result.total_segments == 9
         assert starts == [1, 2, 3]
-        assert counter["n"] == 15  # 3 chapitres × 5 appels — rien de perdu, rien de doublé
+        assert counter["n"] == 16  # 3 chapitres × 5 appels + métadonnées — rien de perdu, rien de doublé
     finally:
         await env.shutdown()
 
@@ -542,6 +552,7 @@ async def test_pause_between_seams_blocks_the_next_activity(temporal_env) -> Non
             blocking_seam,
             arc_audit_activity,
             invalidate_activity,
+            work_metadata_activity,
         ],
     )
     async with worker:
@@ -596,6 +607,7 @@ async def test_last_batch_seam_stabilizes_cascade(temporal_env) -> None:
             recording_seam,
             arc_audit_activity,
             invalidate_activity,
+            work_metadata_activity,
         ],
     )
     async with worker:
@@ -633,7 +645,7 @@ async def test_only_chapters_scope_limits_activities(temporal_env) -> None:
 
     worker = _make_worker(
         client, [counting_translate, budget_status_activity, summarize_activity,
-                 seam_activity, arc_audit_activity, invalidate_activity]
+                 seam_activity, arc_audit_activity, invalidate_activity, work_metadata_activity]
     )
     async with worker:
         # Ce que `build_arcs(work, {"only_chapters": [2]})` produit : l'arc 0
@@ -647,9 +659,9 @@ async def test_only_chapters_scope_limits_activities(temporal_env) -> None:
         )
         result = cast(BookSummary, await handle.result())
     assert starts == [2]
-    assert result.total_segments == 2
-    assert await _final_count(session_factory, "w1") == 2
-    assert counter["n"] == 5  # un seul chapitre traduit
+    assert result.total_segments == 3
+    assert await _final_count(session_factory, "w1") == 3
+    assert counter["n"] == 6  # un seul chapitre traduit (+ métadonnées)
 
 
 async def test_force_retranslates_finalized_chapters(db_setup) -> None:

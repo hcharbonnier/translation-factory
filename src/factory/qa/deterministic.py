@@ -36,7 +36,7 @@ from factory.qa.generic import GenericThresholds, run_generic_checks
 from factory.qa.omission import check_omission
 
 # Types de segments traduits (author_note est conservé tel quel, non traduit).
-TRANSLATED_TYPES = {"dialogue", "narration", "poem", "system"}
+TRANSLATED_TYPES = {"dialogue", "narration", "poem", "system", "title"}
 
 # Bornes du ratio longueur par paire (source, cible) et par type.
 # Le français est plus verbeux que le chinois ; les segments courts ont un ratio élevé.
@@ -526,8 +526,8 @@ def check_loops(window: Window, translations: dict[str, str]) -> DeterministicCh
 
 def _target_dialogue_quotes(target_language: str) -> tuple[str, ...]:
     """Guillemets acceptés en cible : `TypographyProfile` de la **langue cible**
-    (B-9). Cible sans profil de typographie : vide — le contrôle est inerte
-    (E-1 apportera les autres langues ; « any cible » n'est pas une convention)."""
+    (B-9/E-1). Cible sans profil de typographie enregistré : vide — le contrôle
+    est inerte (« any cible » n'est pas une convention)."""
     profile = get_profile(target_language)
     typography = TYPOGRAPHY_REGISTRY.get(profile.typography)
     if typography is None:
@@ -544,9 +544,9 @@ def check_dialogue_punctuation(
     """Les dialogues du source contenant des guillemets typographiques en gardent en sortie.
 
     Guillemets attendus côté cible : ceux du `TypographyProfile` de la cible
-    (B-9 : `fr` et `none` débloqués, couverture historique `"`/`«` + `”` ; les
-    autres profils arrivent avec E-1). Pour zh : vérifie les guillemets
-    chinois (avant normalisation) ; pour les autres langues : les
+    (B-9/E-1 : `fr`, `en`, `es`, `de`, `it`, `ru`, `pt`, `ja`, `zh`, `ko` ;
+    couverture historique `"`/`«` + `”` pour `fr`/`none`). Pour zh : vérifie les
+    guillemets chinois (avant normalisation) ; pour les autres langues : les
     `dialog_quotes` du profil source. Collecte exhaustive (B-6) : tous les
     dialogues sans guillemets en sortie.
     """

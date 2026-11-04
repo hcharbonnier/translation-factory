@@ -12,6 +12,7 @@ import json
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, cast
 
 from sqlalchemy import CursorResult, delete, func, select, update
@@ -36,7 +37,7 @@ from factory.db import persist
 from factory.db.orm import Chapter as ChapterRow
 from factory.db.orm import QaResult, Segment, SegmentTerm, Translation
 from factory.languages import fallback_language_codes, get_profile
-from factory.llm.client import LlmGateway
+from factory.llm.client import LlmGateway, prompt_fingerprint
 from factory.llm.parallel import fan_out
 from factory.llm.roles import (
     SECOND_CHANCE_ROLE,
@@ -94,12 +95,52 @@ def _politeness_rules_block(target_language: str) -> str:
     profile = get_profile(target_language)
     if profile.politeness is None:
         return ""
-    forms = " » ou « ".join(sorted(profile.politeness.markers))
+    rules = profile.politeness
+    forms = " » ou « ".join(rules.forms.get(role, role) for role in sorted(rules.markers))
     return (
         f"# - Vouvoiement ({profile.name}) : appliquer strictement la matrice d'appel — "
         f"« {forms} » selon le couple de personnages ; ne jamais mélanger les formes "
         "à l'intérieur d'un même couple."
     )
+
+
+def _format_prompt_text(prompt: str, source_language: str, target_language: str) -> str:
+    """Remplace les placeholders de langue d'un template de prompt."""
+    src = get_profile(source_language).name
+    tgt = get_profile(target_language).name
+    return (
+        prompt.replace("__SOURCE_LANGUAGE__", src)
+        .replace("__TARGET_LANGUAGE__", tgt)
+        .replace("__POLITENESS_RULES__", _politeness_rules_block(target_language))
+    )
+
+
+def production_prompt_fingerprints(
+    prompts_dir: str | Path,
+    prompt_version: str,
+    *,
+    source_language: str,
+    target_language: str,
+) -> set[str]:
+    """Empreintes des prompts **effectifs** qui produisent les lignes de traduction.
+
+    Une ligne est produite par le prompt de traduction ou par celui de réparation
+    (réparation ciblée, seconde chance) ; son empreinte stockée compare à cet
+    ensemble — un écart signale « produit par une version antérieure du prompt »
+    (écran de relecture, plan §2.3, J4). Un prompt absent de la version ne
+    contribue pas (prompts antérieurs à son fichier).
+    """
+    from factory.translation.repair import load_repair_prompt
+    from factory.translation.translator import load_translate_prompt
+
+    out: set[str] = set()
+    for loader in (load_translate_prompt, load_repair_prompt):
+        try:
+            raw = loader(prompts_dir, prompt_version)
+        except FileNotFoundError:
+            continue
+        out.add(prompt_fingerprint(_format_prompt_text(raw, source_language, target_language)))
+    return out
 
 
 def _format_prompts(
@@ -117,16 +158,9 @@ def _format_prompts(
     `None` traverse tel quel — aucune confirmation sans prompt (jamais d'appel
     avec un template vide).
     """
-    src = get_profile(source_language).name
-    tgt = get_profile(target_language).name
-    politeness_rules = _politeness_rules_block(target_language)
 
     def _fmt(p: str) -> str:
-        return (
-            p.replace("__SOURCE_LANGUAGE__", src)
-            .replace("__TARGET_LANGUAGE__", tgt)
-            .replace("__POLITENESS_RULES__", politeness_rules)
-        )
+        return _format_prompt_text(p, source_language, target_language)
 
     return (
         _fmt(scene_prompt),
@@ -167,6 +201,9 @@ class _AttemptRecord:
     attempt: int
     model: str
     texte: str
+    #: Empreinte de contenu du prompt de production (J4, invariant 6) — portée
+    #: jusqu'à la ligne persistée pour l'indicateur de relecture.
+    prompt_fingerprint: str = ""
 
 
 @dataclass
@@ -304,6 +341,7 @@ async def _persist_translation(
     prompt_version: str,
     bible_version: int,
     status: str,
+    prompt_fingerprint: str | None = None,
 ) -> Translation:
     existing = (
         (
@@ -328,6 +366,7 @@ async def _persist_translation(
         prompt_version=prompt_version,
         bible_version=bible_version,
         status=status,
+        prompt_fingerprint=prompt_fingerprint or None,
     )
     session.add(row)
     await session.flush()
@@ -1103,6 +1142,7 @@ async def _translate_window_unit(
                 ),
                 attempt=repair_round,
                 model=repair_model,
+                prompt_fingerprint=prompt_fingerprint(repair_prompt),
                 texte=texte,
             )
         translations = {
@@ -1166,6 +1206,7 @@ async def _translate_window_unit(
                 ),
                 attempt=1,
                 model=translator_model,
+                prompt_fingerprint=prompt_fingerprint(translate_prompt),
                 texte=translations.get(seg_id, ""),
             )
         row = await _persist_translation(
@@ -1179,6 +1220,7 @@ async def _translate_window_unit(
             prompt_version=prompt_version,
             bible_version=bible.version,
             status=seg_statuses[seg_id].value,
+            prompt_fingerprint=record.prompt_fingerprint or None,
         )
         initial_rows[seg_id] = record
         published_row_ids[seg_id] = row.id
@@ -1425,6 +1467,7 @@ async def _recover_sc_candidate(
                     attempt=current[seg].attempt,
                     model=current[seg].model or "",
                     texte=current[seg].texte,
+                    prompt_fingerprint=current[seg].prompt_fingerprint or "",
                 )
                 for seg in window.segment_ids
             },
@@ -1546,6 +1589,7 @@ async def _run_second_chance_phase(
                             repair_prompt=repair_prompt,
                         ),
                         attempt=sc_attempt,
+                        prompt_fingerprint=prompt_fingerprint(repair_prompt),
                         model=candidate.sc_model,
                         texte=texte,
                     )
@@ -1670,6 +1714,7 @@ async def _run_second_chance_phase(
                             prompt_version=prompt_version,
                             bible_version=bible.version,
                             status=sc_statuses[seg_id].value,
+                            prompt_fingerprint=record.prompt_fingerprint or None,
                         )
                         if final_row_id == 0:
                             final_row_id = row.id
@@ -1720,6 +1765,7 @@ async def _run_second_chance_phase(
                             prompt_version=prompt_version,
                             bible_version=bible.version,
                             status="superseded",
+                            prompt_fingerprint=rec.prompt_fingerprint or None,
                         )
                         if sc_row_id == 0:
                             sc_row_id = row.id
@@ -2265,6 +2311,7 @@ async def retranslate_segments(
                     prompt_version=prompt_version,
                     bible_version=bible.version,
                     status=publish_status,
+                    prompt_fingerprint=prompt_fingerprint(repair_prompt),
                 )
                 published_rows.append(row.id)
                 done[seg_id] = texte

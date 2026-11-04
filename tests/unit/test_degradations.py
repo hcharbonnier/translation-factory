@@ -90,8 +90,10 @@ def test_variant_pairs_dropped_counts_above_cap() -> None:
 
 def test_fallback_language_codes_reports_unregistered_only() -> None:
     """Seules les langues hors registre sont rapportées (repli `other`)."""
-    assert fallback_language_codes(source="ko", target="fr") == {"source": "ko"}
+    assert fallback_language_codes(source="sv", target="fr") == {"source": "sv"}
     assert fallback_language_codes(source="zh-s", target="fr") == {}
+    # E-6 : ko/ru/de/es/it/pt sont des profils déclarés — plus de repli.
+    assert fallback_language_codes(source="ko", target="pt") == {}
     # Normalisation appliquée avant confrontation au registre.
     assert fallback_language_codes(source="en_US", target="fr-CA") == {}
     assert fallback_language_codes(source="eng", target="fra") == {}

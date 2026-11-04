@@ -104,3 +104,30 @@ def attach_author_notes(chapter: Chapter, notes: Iterable[RemovedLine]) -> Chapt
         for note in notes
     ]
     return chapter
+
+
+def attach_title_segment(work_id: str, chapter: Chapter) -> Segment | None:
+    """Segment `title` (E-4) : le titre du chapitre devient un segment traduisible.
+
+    Index 0 (``p00000``) : les segments existants gardent leurs IDs — aucune
+    renumérotation (invariant 1). Le segment suit le pipeline normal (bible,
+    juge, hash) ; absence de titre → aucun segment. Créé à l'ingestion ; les
+    œuvres déjà ingérées passent par la commande de migration (`cli`).
+    """
+    title = (chapter.title or "").strip()
+    if not title:
+        return None
+    if any(seg.index == 0 for seg in chapter.segments):
+        return None
+    seg = Segment(
+        id=segment_id(work_id, chapter.index, 0),
+        chapter_index=chapter.index,
+        index=0,
+        source_text=title,
+        source_hash=source_hash(title),
+        char_count=len(title),
+        type=SegmentType.TITLE,
+    )
+    chapter.segments.insert(0, seg)
+    chapter.char_count += seg.char_count
+    return seg

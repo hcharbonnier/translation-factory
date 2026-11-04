@@ -28,6 +28,7 @@ from factory.db.orm import Summary as SummaryRow
 from factory.db.orm import TermDecision as TermDecisionRow
 from factory.db.orm import Translation as TranslationRow
 from factory.db.orm import Work as WorkRow
+from factory.db.orm import WorkMetadata as WorkMetadataRow
 from factory.db.orm import WorkRelation as WorkRelationRow
 from factory.db.orm import utcnow
 from factory.models.bible import (
@@ -155,6 +156,53 @@ def _parse_evidence(raw: str | None, from_chapter: int | None) -> list[RelationE
         chapter, quote = item.get("c"), item.get("q")
         if isinstance(chapter, int) and isinstance(quote, str) and quote:
             out.append(RelationEvidence(chapter=chapter, quote=quote))
+    return out
+
+
+async def save_work_metadata(
+    session: AsyncSession,
+    work_id: str,
+    *,
+    title: tuple[str, str],
+    author: tuple[str, str],
+    model: str,
+    prompt_version: str,
+) -> None:
+    """Enregistre la forme cible du titre et de l'auteur (E-4, append-only).
+
+    Chaque champ est une paire `(source, cible)` ; la dernière ligne par champ
+    fait foi (`latest_work_metadata`). La provenance (modèle, version de prompt)
+    est portée par la ligne (invariant 9).
+    """
+    for field, (source_text, target_text) in (("title", title), ("author", author)):
+        session.add(
+            WorkMetadataRow(
+                work_id=work_id,
+                field=field,
+                source_text=source_text,
+                target_text=target_text,
+                model=model,
+                prompt_version=prompt_version,
+            )
+        )
+
+
+async def latest_work_metadata(session: AsyncSession, work_id: str) -> dict[str, WorkMetadataRow]:
+    """Dernière ligne `work_metadata` par champ (`title`/`author`) ; `{}` si absente."""
+    rows = (
+        (
+            await session.execute(
+                select(WorkMetadataRow)
+                .where(WorkMetadataRow.work_id == work_id)
+                .order_by(WorkMetadataRow.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    out: dict[str, WorkMetadataRow] = {}
+    for row in rows:
+        out[row.field] = row
     return out
 
 

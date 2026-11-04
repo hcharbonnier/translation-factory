@@ -27,7 +27,7 @@ from factory.ingestion import arcs as arcs_mod
 from factory.ingestion import cleaner, normalizer, report
 from factory.ingestion.encoding import decode_text
 from factory.ingestion.parser import ParsedWork, parse_epub, parse_text
-from factory.ingestion.segmenter import attach_author_notes, segment_chapter
+from factory.ingestion.segmenter import attach_author_notes, attach_title_segment, segment_chapter
 from factory.models.ir import Work
 from factory.models.relations import RelationKind
 
@@ -118,6 +118,7 @@ async def build_ir(
         cleaned, extra = cleaner.strip_repeated_headers(cleaned, repeated)
         chapter = segment_chapter(work_id, raw.index, cleaned, language=language)
         chapter.title = raw.title
+        attach_title_segment(work_id, chapter)
         attach_author_notes(chapter, [*notes, *extra])
         chapters.append(chapter)
 
