@@ -37,6 +37,7 @@ from factory.web.schemas import (
     ChapterRuleSuggestionOut,
     IngestionReportOut,
     JobOut,
+    ParatextNoteOut,
     Role,
 )
 
@@ -68,6 +69,10 @@ def report_out(rep: report_mod.IngestionReport, title: str | None = None) -> Ing
         renumbered=rep.renumbered,
         chapter_regex=rep.chapter_regex,
         warnings=list(rep.warnings),
+        paratext=[
+            ParatextNoteOut(chapter_index=note.chapter_index, text=note.text, cause=note.cause)
+            for note in rep.paratext
+        ],
     )
 
 

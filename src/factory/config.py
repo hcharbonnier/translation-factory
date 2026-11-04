@@ -7,6 +7,7 @@ from typing import Annotated
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from factory.ingestion.cleaner import PARATEXT_REPEAT_RATIO_DEFAULT
 from factory.qa.judge import (
     JUDGE_DISAGREEMENT_REJUDGE_DEFAULT,
     JUDGE_PASSES_DEFAULT,
@@ -132,6 +133,14 @@ class Settings(BaseSettings):
     # Seuil de confiance de l'identification (0–1) : en dessous, le segment est
     # indéterminé — jamais signalé.
     generic_lingua_min_confidence: Annotated[float, Field(ge=0.0, le=1.0)] = 0.5
+
+    # Paratexte de traducteur/éditeur (E-5b, plan §6.3) : part des chapitres en
+    # tête desquels une même ligne courte répétée est du paratexte (repli
+    # structurel, cause `repeated-header`). Valeur de départ pré-enregistrée
+    # (80 %, 27/10/2026), confirmée par la sonde V-14 (20/20 détecté, 2/20 non).
+    paratext_repeat_ratio: Annotated[float, Field(ge=0.0, le=1.0)] = (
+        PARATEXT_REPEAT_RATIO_DEFAULT
+    )
 
     # Webui (W1/W5) : cookies de session et durée de vie. `web_cookie_secure=True`
     # par défaut (HTTPS délégué au reverse proxy) ; les navigateurs acceptent

@@ -14,6 +14,7 @@ from factory.db.orm import AddressRule as AddressRuleRow
 from factory.db.orm import Alias as AliasRow
 from factory.db.orm import Arc as ArcRow
 from factory.db.orm import Chapter as ChapterRow
+from factory.db.orm import ChapterAuthorNote as ChapterAuthorNoteRow
 from factory.db.orm import CharacterFact as CharacterFactRow
 from factory.db.orm import Entity as EntityRow
 from factory.db.orm import EntityRelation as EntityRelationRow
@@ -43,7 +44,7 @@ from factory.models.bible import (
     Summary,
     TermDecision,
 )
-from factory.models.ir import Arc, Chapter, Segment, SegmentType
+from factory.models.ir import Arc, AuthorNote, Chapter, Segment, SegmentType
 from factory.models.ir import Work as WorkIR
 from factory.models.relations import RelationKind, WorkRelation
 
@@ -114,6 +115,21 @@ async def load_work(
                     type=SegmentType(s.type),
                 )
             )
+        notes = (
+            (
+                await session.execute(
+                    select(ChapterAuthorNoteRow)
+                    .where(ChapterAuthorNoteRow.chapter_id == ch.id)
+                    .order_by(ChapterAuthorNoteRow.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        chapter.author_notes = [
+            AuthorNote(chapter_index=ch.index, text=note.text, cause=note.cause)
+            for note in notes
+        ]
         work.chapters.append(chapter)
     return work
 
@@ -744,6 +760,9 @@ async def save_work(session: AsyncSession, work: WorkIR) -> None:
         )
         for model in (SegmentRiskRow, SegmentTermRow, TranslationRow):
             await session.execute(delete(model).where(model.segment_id.in_(segment_ids)))
+        await session.execute(
+            delete(ChapterAuthorNoteRow).where(ChapterAuthorNoteRow.chapter_id.in_(chapter_ids))
+        )
         await session.execute(delete(SegmentRow).where(SegmentRow.chapter_id.in_(chapter_ids)))
         await session.execute(delete(ChapterRow).where(ChapterRow.work_id == work.id))
         await session.execute(delete(ArcRow).where(ArcRow.work_id == work.id))
@@ -794,6 +813,14 @@ async def save_work(session: AsyncSession, work: WorkIR) -> None:
                 status="ingested",
             )
         )
+        for note in chapter.author_notes:
+            session.add(
+                ChapterAuthorNoteRow(
+                    chapter_id=chapter_id,
+                    text=note.text,
+                    cause=note.cause,
+                )
+            )
         for segment in chapter.segments:
             tags = _inline_tags(segment.source_text)
             session.add(

@@ -100,6 +100,25 @@ _ZH_WATERMARK_RE = re.compile(
 )
 _ZH_AUTHOR_NOTE_RE = re.compile(r"^(作者说|作者的话|作者有话说|作者的话|后记|本章说|本章说|编后记)[:：]?\s*")
 
+# Paratexte de traducteur/éditeur (E-5b) : crédits ancrés en début de ligne,
+# ligne courte (garde de longueur dans `ingestion/cleaner.py`). Deux formes :
+# le nom de rôle exige les deux-points (« Editor: … » — jamais « The editor
+# looked up. »), les formes « …ed by » n'en ont pas (« Translated by … »).
+# Chaque profil porte SES mots-clés : jamais un mot-clé d'une langue dans le
+# chemin par défaut de `other` (le repli structurel y fait le travail).
+_EN_CREDIT_RE = re.compile(
+    r"^(?:translat(?:ed|ion|or|ors)|edit(?:ed|or|ors)|proofread(?:er|ers|ing)?|"
+    r"typeset(?:ter|by)?|tlc|qc)\s*(?:by)?\s*[:：]|^(?:translated|edited|proofread|"
+    r"typeset|revised)\s+by\b",
+    re.IGNORECASE,
+)
+_FR_CREDIT_RE = re.compile(
+    r"^(?:traduction|traducteur(?:trice)?|éditeur(?:trice)?|relecture)\s*[:：]"
+    r"|^(?:traduit(?:e)?|édité(?:e)?|relu(?:e)?)\s+par\b"
+    r"|^relecture\s+par\b",
+    re.IGNORECASE,
+)
+
 # Segmentation : patterns système / poésie (typage de segment).
 _ZH_SYSTEM_RE = re.compile(r"系统|【.*?】|叮")
 _ZH_POEM_HINT_RE = re.compile(r"吟|诗|词|歌|赋")
@@ -386,12 +405,19 @@ class ChapterRule:
 
 @dataclass(frozen=True)
 class CleanerRules:
-    """Patterns de nettoyage (pubs / filigranes / notes d'auteur). Les URLs sont
-    retirées quel que soit le profil (règle universelle)."""
+    """Patterns de nettoyage (pubs / filigranes / notes d'auteur / crédits). Les
+    URLs sont retirées quel que soit le profil (règle universelle).
+
+    ``credit`` (E-5b) : paratexte de traducteur/éditeur, ancré en début de
+    ligne — **uniquement** sur les profils portant les mots-clés (`en`, `fr`) ;
+    jamais de mot-clé d'une langue dans le chemin par défaut de `other` (y
+    compris via `detect_source_language`, qui résout latin → `en`/`fr`).
+    """
 
     ad_line: re.Pattern[str] | None = None
     watermark: re.Pattern[str] | None = None
     author_note: re.Pattern[str] | None = None
+    credit: re.Pattern[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -607,7 +633,7 @@ REGISTRY: dict[str, LanguageProfile] = {
         ),
         front_rules=(_FR_FRONT_RE,),
         volume_rules=tuple(ChapterRule(p, _latin_to_int) for p in _LATIN_VOLUME_RES),
-        cleaner=None,
+        cleaner=CleanerRules(credit=_FR_CREDIT_RE),
         segment_rules=SegmentRules(),
         nomenclature="identity",
         typography="fr",
@@ -634,7 +660,7 @@ REGISTRY: dict[str, LanguageProfile] = {
         ),
         front_rules=(_EN_FRONT_RE,),
         volume_rules=tuple(ChapterRule(p, _latin_to_int) for p in _LATIN_VOLUME_RES),
-        cleaner=None,
+        cleaner=CleanerRules(credit=_EN_CREDIT_RE),
         segment_rules=SegmentRules(),
         nomenclature="identity",
         typography="none",

@@ -436,10 +436,36 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
 
 ### J3 — Robustesse source et sortie *(promus)*
 
-- [ ] **E-5b** paratexte de traducteur/éditeur : règle de profil (`en`, `fr`, …) + repli structurel
-      (≥ 80 % des chapitres) ; rien supprimé sans trace ; constat mesuré 20/20 chapitres sur `example/`
-- [ ] **V-14** sonde de détection des crédits (H12)
-- [ ] **E-5** notes d'auteur persistées (`chapter_author_notes`), webui, option d'export
+- [x] **E-5b** paratexte de traducteur/éditeur — **livré le 04/11** : règle de profil
+      (`CleanerRules.credit` sur `en`/`fr`, ancrée en début de ligne, ligne ≤ 160 car., vue de
+      matching insensible au balisage inline et aux NBSP — variante `<b>Translator: </b>` du ch. 3
+      couverte ; jamais de mot-clé d'une langue dans `other`) + repli structurel agnostique du
+      script (`detect_repeated_headers`/`strip_repeated_headers` : même ligne courte répétée en
+      tête (3 premières lignes non vides) de ≥ 80 % des chapitres **et** ≥ 2 chapitres,
+      `Settings.paratext_repeat_ratio=0.80` ; retrait à l'en-tête seul) ; rien supprimé sans trace
+      (`RemovedLine(text, cause)` → `chapter_author_notes`, migration `0023` **provisoire** —
+      numéro attribué à la fusion, plan §8) ; rapport d'ingestion enrichi (« paratexte retiré :
+      N ligne(s) (rule/repeated-header) — relecture humaine » + échantillons, `paratext` dans
+      `IngestionReportOut`) ; constat mesuré 20/20 chapitres sur `example/` ; tests extraits
+      minimaux versionnés (« The translator nodded. » conservé ; 20/20 détecté, 2/20 non ;
+      idempotence de `clean` ; `other` sans mot-clé) + persistance round-trip/purge. **Ops
+      pilote 04/11** : wpilot-en re-ingéré (1052→1032 segments, trace `rule: 20`, traductions
+      invalidées comme prévu) ; wpilot re-exporté (990 segments) → wpilot-fr re-ingéré (source =
+      traduction glm, plus l'ancienne ; traductions invalidées) — sauvegardes
+      `archive/pilot-j3-20261104.db` + `archive/wpilot-export-pre-j3-20261104.epub` ; jeux
+      annotés κ **préservés** (wpilot/wwitness non touchés). Reliquat : entités de crédits
+      (« Strivon, Ash », « Geoffrey_ », « Lancent ») en bible v6 de wpilot-en — inertes (plus
+      d'occurrence source), prunées au prochain pré-passe (`prepass.reduce`) ; limites connues
+      documentées dans la sonde (litanie de tête ≥ 80 % retirée — revue humaine ; « Traduit par
+      … » initial court retiré — pas de restriction de région)
+- [x] **V-14** sonde de détection des crédits (H12) — **faite le 04/11** avec E-5b : sonde
+      `probe_credits` (banc FP/FN sur le pipeline réel `clean` + `detect_repeated_headers` +
+      `strip_repeated_headers`, témoin épinglé « The translator nodded. ») ; verdict `ok`,
+      **précision = rappel = 1.0** (banc extraits minimaux versionnés + corpus réel `example/`
+      20/20) — §6.1 rang 12
+- [ ] **E-5** notes d'auteur : la persistance (`chapter_author_notes`, cause) est faite par
+      E-5b ; reste la webui (affichage/édition), l'option d'export « section Notes », et les
+      règles `author_note` élargies par profil source
 - [ ] **F-7** fenêtrage adaptatif de la traduction (découpage a priori, repli par division sur
       `LlmTruncatedError`, continuité intra-chapitre)
 
@@ -518,7 +544,9 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
 - [x] V-8a `JudgePass.issue_keys` — 27/10
 - [x] **V-8** — 30/10 : `reliability_table`/`ece` + sonde `judge_agreement` + comparaison H14
       (verdicts sur jeu annoté zh→fr, cf. J2) · **V-13** — 30/10 : banc FP/FN, verdict `ok`
-      avec données (cf. J2) · [ ] V-14 (J3) · [ ] V-15 (J6)
+      avec données (cf. J2) · **V-14** — 04/11 : sonde `credits` (H12), verdict `ok`,
+      précision = rappel = 1.0 (banc extraits minimaux versionnés + corpus réel `example/`
+      20/20, témoin « The translator nodded. » conservé ; cf. J3) · [ ] V-15 (J6)
 - [ ] V-9 sonde `judge-length-bias` + transport stub biaisé/neutre ; commande `probe` à budget plafonné (H8)
 - [ ] V-10 rapports `artifacts/probes/<work>/<date>.json`, onglet « Sondes » de l'écran Évaluation
 - [!] **Non automatisable en CI** (encadré, pas tranché) : H8, H9, H14 (corrélation humaine), H15 ;

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from factory.models.ir import Chapter
+from factory.models.ir import AuthorNote, Chapter
 
 
 @dataclass
@@ -33,6 +33,9 @@ class IngestionReport:
     renumbered: bool = False
     chapter_regex: str | None = None
     warnings: list[str] = field(default_factory=list)
+    # Paratexte retiré (E-5b) : trace complète pour la revue humaine — jamais de
+    # suppression silencieuse (cause `rule` | `repeated-header`).
+    paratext: list[AuthorNote] = field(default_factory=list)
 
     @property
     def empty_work(self) -> bool:
@@ -65,6 +68,18 @@ class IngestionReport:
             lines.append("  chapitres renumérotés séquentiellement")
         if self.chapter_regex:
             lines.append(f"  règle de titres fournie : {self.chapter_regex}")
+        if self.paratext:
+            by_cause: dict[str, int] = {}
+            for note in self.paratext:
+                by_cause[note.cause] = by_cause.get(note.cause, 0) + 1
+            causes = ", ".join(f"{cause}: {count}" for cause, count in sorted(by_cause.items()))
+            lines.append(
+                f"  paratexte retiré : {len(self.paratext)} ligne(s) ({causes}) — relecture humaine"
+            )
+            for note in self.paratext[:5]:
+                lines.append(
+                    f"    ch. {note.chapter_index} [{note.cause}] {note.text[:80]}"
+                )
         for warning in self.warnings:
             lines.append(f"  AVERTISSEMENT : {warning}")
         return "\n".join(lines)
@@ -116,6 +131,7 @@ def build_report(
         renumbered=renumbered,
         chapter_regex=chapter_regex,
         warnings=list(warnings or ()),
+        paratext=[note for c in chapters for note in c.author_notes],
     )
 
 

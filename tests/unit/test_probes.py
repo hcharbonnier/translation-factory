@@ -418,3 +418,95 @@ def test_probe_judge_severity_diagnostic() -> None:
     assert result.detail["recall_on_human_refusals"] == pytest.approx(1 / 3, abs=1e-4)
     assert result.detail["precision_of_judge_flags"] == pytest.approx(0.5)
     assert result.verdict == "ok", "diagnostic : la sonde ne tranche pas"
+
+
+# ---------------------------------------------------------------------------
+# credits (V-14, H12) : banc FP/FN de la détection des crédits (E-5b).
+# Extraits minimaux versionnés — le corpus réel (example/) est git-ignoré.
+# ---------------------------------------------------------------------------
+
+_CREDIT_EN = "Translator:\u00a0Strivon, Ash\u00a0\u00a0Editor:\u00a0Geoffrey_, Lancent"
+_CREDIT_STRUCTURAL = "Courtesy of the translation team."
+_CREDITS_WITNESS = "The translator nodded."
+
+
+def test_probe_credits_rule_bank_is_ok() -> None:
+    """Crédits réels (règle `en`) sur 20 chapitres + témoin épinglé."""
+    chapters = [
+        (f"c{i}", f"{_CREDIT_EN}\nThe hero {i} nodded.\nStory beat {i}.") for i in range(20)
+    ]
+    chapters.append(("w1", f"{_CREDIT_EN}\n{_CREDITS_WITNESS}\nLake Rusty."))
+    expected = [(f"c{i}", _CREDIT_EN) for i in range(20)] + [("w1", _CREDIT_EN)]
+    result = probes.probe_credits(chapters, expected, language="en")
+    assert result.verdict == "ok"
+    assert result.value == 1.0
+    assert result.threshold == 1.0
+    assert result.detail["precision"] == 1.0
+    assert result.detail["recall"] == 1.0
+    assert result.detail["witness"]["ok"] is True
+    assert result.detail["fn"] == 0
+
+
+def test_probe_credits_structural_bank_is_ok() -> None:
+    """Crédits sans mot-clé connu : repli structurel 20/20 (cause `repeated-header`)."""
+    chapters = [
+        (f"o{i}", f"{_CREDIT_STRUCTURAL}\nStory beat {i}.") for i in range(20)
+    ]
+    expected = [(f"o{i}", _CREDIT_STRUCTURAL) for i in range(20)]
+    result = probes.probe_credits(chapters, expected, language="en")
+    assert result.verdict == "ok"
+    assert result.value == 1.0
+    assert result.detail["repeated_keys"] == [
+        "Courtesy of the translation team."
+    ]
+
+
+def test_probe_credits_2_of_20_repetition_is_not_paratext() -> None:
+    """Seuil 80 % (fixé par V-14) : 2/20 répétitions n'est pas du paratexte."""
+    chapters = [
+        (f"c{i}", f"{_CREDIT_EN}\nThe hero {i} nodded.") for i in range(20)
+    ]
+    chapters[0] = ("c0", f"{_CREDIT_EN}\n{_CREDIT_STRUCTURAL}\nThe hero 0 nodded.")
+    chapters[1] = ("c1", f"{_CREDIT_EN}\n{_CREDIT_STRUCTURAL}\nThe hero 1 nodded.")
+    expected = [(f"c{i}", _CREDIT_EN) for i in range(20)]
+    result = probes.probe_credits(chapters, expected, language="en")
+    assert result.verdict == "ok"
+    assert result.detail["fp"] == 0
+    assert result.detail["repeated_keys"] == []
+
+
+def test_probe_credits_alerts_on_false_negatives() -> None:
+    """Un paratexte attendu non détecté (1/20, sans mot-clé) est un FN."""
+    chapters = [
+        (f"c{i}", f"{_CREDIT_EN}\nThe hero {i} nodded.") for i in range(20)
+    ]
+    chapters[3] = ("c3", f"{_CREDIT_EN}\nBrought to you by volunteers.\nThe hero 3 nodded.")
+    expected = [(f"c{i}", _CREDIT_EN) for i in range(20)] + [
+        ("c3", "Brought to you by volunteers.")
+    ]
+    result = probes.probe_credits(chapters, expected, language="en")
+    assert result.verdict == "alert"
+    assert result.detail["fn"] == 1
+    assert result.detail["recall"] == pytest.approx(20 / 21, abs=1e-4)
+
+
+def test_probe_credits_alerts_on_false_positives() -> None:
+    """Une litanie de récit en tête de 20/20 chapitres est retirée (FP connu)."""
+    chapters = [
+        (f"c{i}", f"Night fell over the city.\nThe hero {i} nodded.") for i in range(20)
+    ]
+    chapters[0] = (
+        "c0",
+        f"Night fell over the city.\n{_CREDIT_EN}\nThe hero 0 nodded.",
+    )
+    expected = [("c0", _CREDIT_EN)]
+    result = probes.probe_credits(chapters, expected, language="en")
+    assert result.verdict == "alert"
+    assert result.detail["fp"] == 20
+
+
+def test_probe_credits_skipped_without_data() -> None:
+    assert probes.probe_credits([], [], language="en").verdict == "skipped"
+    assert (
+        probes.probe_credits([("c0", "Text.")], [], language="en").verdict == "skipped"
+    )

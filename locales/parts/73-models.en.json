@@ -920,6 +920,16 @@
       "context": "Setting help text for the language identification confidence threshold.",
       "help": "models.settings"
     },
+    "settings.paratext_repeat_ratio.label": {
+      "text": "Paratext: repeated-header ratio",
+      "context": "Setting label: chapter share that makes a repeated short head line paratext.",
+      "help": "models.settings"
+    },
+    "settings.paratext_repeat_ratio.help": {
+      "text": "Fixed before measurement (E-5b, V-14). A same short line at the head of at least this share of chapters is paratext (structural fallback, removed with trace).",
+      "context": "Setting help text for the repeated-header paratext ratio.",
+      "help": "models.settings"
+    },
     "settings.artifacts_dir.label": {
       "text": "Artifacts folder",
       "context": "Setting label: where prompts and LLM payloads are archived.",

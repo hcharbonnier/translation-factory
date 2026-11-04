@@ -18,6 +18,7 @@ from factory.context import assembler
 from factory.context.alias_index import AliasIndex
 from factory.context.assembler import Window
 from factory.export.typography import apply_typography
+from factory.ingestion import cleaner
 from factory.languages import get_profile
 from factory.models.bible import Bible
 from factory.models.ir import Segment, SegmentType
@@ -801,4 +802,106 @@ def probe_judge_agreement(
             "note": "mesure informative : H9 se tranche par reliability_table/ece (calibration)",
         },
         threshold_fixed_on="2026-10-30",
+    )
+
+
+# ---------------------------------------------------------------------------
+# credits (V-14, H12) : précision/rappel de la détection du paratexte de
+# traducteur/éditeur (E-5b) — règle de profil + repli structurel.
+# ---------------------------------------------------------------------------
+
+#: Témoin épinglé (V-14) : une phrase du récit qui mentionne le traducteur
+#: n'est jamais du paratexte — son retrait est un défaut du banc.
+_CREDITS_WITNESS = "The translator nodded."
+
+
+def probe_credits(
+    chapters: Iterable[tuple[str, str]],
+    expected: Iterable[tuple[str, str]],
+    *,
+    language: str,
+    repeat_ratio: float = cleaner.PARATEXT_REPEAT_RATIO_DEFAULT,
+) -> ProbeResult:
+    """Banc FP/FN de la détection des crédits (V-14, H12) — correctif E-5b.
+
+    `chapters` : ``(chapter_id, text)`` — corpus réel (constat humain, ex. les
+    20 chapitres de ``example/``) ou banc à extraits minimaux versionnés ;
+    `expected` : ``(chapter_id, ligne)`` = le paratexte **réellement** présent
+    (tout couple hors `expected` est du récit). La détection mesurée est celle
+    du pipeline réel : ``cleaner.clean`` (règle de profil) puis
+    ``detect_repeated_headers`` / ``strip_repeated_headers`` (repli
+    structurel). Tout retrait hors `expected` est un **faux positif** ; tout
+    couple `expected` non retiré est un **faux négatif**. Témoin épinglé :
+    ``_CREDITS_WITNESS`` doit survivre — son retrait compte pour un FP.
+
+    Verdict ``ok`` ⟺ FP = 0 **et** FN = 0 **et** au moins un paratexte attendu
+    — jamais ``ok`` sans données. Seuil fixé avant mesure (2026-11-04) :
+    précision = rappel = 100 % sur le banc construit (régime ``tu_vous``,
+    plan §6.3). Limites connues : une ligne de tête répétée sur ≥ ``ratio``
+    des chapitres est retirée même si elle est du récit (repli structurel —
+    revue humaine via le rapport d'ingestion), et un verset initial « Traduit
+    par … » court de l'histoire est retiré par la règle (ancrage en début de
+    ligne, pas de région de tête).
+    """
+    entries = [(chapter_id, text) for chapter_id, text in chapters]
+    truth = {(chapter_id, line) for chapter_id, line in expected}
+    if not entries or not truth:
+        return ProbeResult(
+            "credits",
+            None,
+            1.0,
+            "skipped",
+            0,
+            {"note": "aucun corpus ou paratexte attendu à mesurer"},
+            threshold_fixed_on="2026-11-04",
+        )
+    cleaned_texts: list[str] = []
+    rule_notes: list[tuple[str, list[cleaner.RemovedLine]]] = []
+    for chapter_id, text in entries:
+        cleaned, notes = cleaner.clean(text, language)
+        cleaned_texts.append(cleaned)
+        rule_notes.append((chapter_id, notes))
+    repeated = cleaner.detect_repeated_headers(cleaned_texts, min_ratio=repeat_ratio)
+    removed: set[tuple[str, str]] = set()
+    for (chapter_id, notes), cleaned in zip(rule_notes, cleaned_texts, strict=True):
+        _kept, extra = cleaner.strip_repeated_headers(cleaned, repeated)
+        for note in [*notes, *extra]:
+            removed.add((chapter_id, note.text))
+    fp_pairs = sorted(removed - truth)
+    fn_pairs = sorted(truth - removed)
+    tp = len(removed & truth)
+    witness_kept = cleaner.clean(_CREDITS_WITNESS, language)[0] == _CREDITS_WITNESS
+    if not witness_kept:
+        fp_pairs.append(("witness", _CREDITS_WITNESS))
+    fp = len(fp_pairs)
+    fn = len(fn_pairs)
+    precision = tp / len(removed) if removed else 1.0
+    recall = tp / len(truth)
+    verdict: ProbeVerdict = "ok" if fp == 0 and fn == 0 and witness_kept else "alert"
+    return ProbeResult(
+        name="credits",
+        value=round(min(precision, recall), 4),
+        threshold=1.0,
+        verdict=verdict,
+        n=len(truth),
+        detail={
+            "precision": round(precision, 4) if removed else None,
+            "recall": round(recall, 4),
+            "tp": tp,
+            "fp": fp,
+            "fp_sample": [{"chapter": c, "line": t} for c, t in fp_pairs[:10]],
+            "fn": fn,
+            "fn_sample": [{"chapter": c, "line": t} for c, t in fn_pairs[:10]],
+            "detected": len(removed),
+            "expected": len(truth),
+            "repeat_ratio": repeat_ratio,
+            "repeated_keys": sorted(repeated),
+            "witness": {"case": _CREDITS_WITNESS, "ok": witness_kept},
+            "known_limit": (
+                "repli structurel : une ligne de tête répétée ≥ ratio est retirée "
+                "même si elle est du récit ; règle : « Traduit par … » en tête de "
+                "phrase du récit, court, est retiré (pas de région de tête)"
+            ),
+        },
+        threshold_fixed_on="2026-11-04",
     )

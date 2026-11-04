@@ -43,8 +43,15 @@ def chapter_hash(chapter: Chapter) -> str:
 
 
 class AuthorNote(BaseModel):
+    """Paratexte retiré à l'ingestion, tracé (E-5b : rien supprimé sans trace).
+
+    ``cause`` : ``rule`` (règle de profil) | ``repeated-header`` (repli
+    structurel) — persistée telle quelle dans ``chapter_author_notes``.
+    """
+
     chapter_index: int
     text: str
+    cause: str = "rule"
 
 
 class Segment(BaseModel):

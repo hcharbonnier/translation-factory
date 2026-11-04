@@ -828,6 +828,14 @@ class ConfigVersionsOut(BaseModel):
 # ------------------------------------------------------------------ W6 : import
 
 
+class ParatextNoteOut(BaseModel):
+    """Paratexte retiré à l'ingestion (E-5b) : trace pour la revue humaine."""
+
+    chapter_index: int
+    text: str
+    cause: str
+
+
 class IngestionReportOut(BaseModel):
     work_id: str
     title: str | None = None
@@ -845,6 +853,7 @@ class IngestionReportOut(BaseModel):
     renumbered: bool = False
     chapter_regex: str | None = None
     warnings: list[str] = []
+    paratext: list[ParatextNoteOut] = []
 
 
 class ChapterCutOut(BaseModel):

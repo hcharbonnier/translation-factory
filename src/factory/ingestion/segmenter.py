@@ -10,7 +10,9 @@ dialogue par les guillemets du profil).
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 
+from factory.ingestion.cleaner import RemovedLine
 from factory.languages import get_profile
 from factory.models.ir import (
     AuthorNote,
@@ -96,8 +98,9 @@ def segment_chapter(work_id: str, chapter_index: int, text: str, language: str =
     )
 
 
-def attach_author_notes(chapter: Chapter, notes: list[str]) -> Chapter:
+def attach_author_notes(chapter: Chapter, notes: Iterable[RemovedLine]) -> Chapter:
     chapter.author_notes = [
-        AuthorNote(chapter_index=chapter.index, text=note) for note in notes
+        AuthorNote(chapter_index=chapter.index, text=note.text, cause=note.cause)
+        for note in notes
     ]
     return chapter

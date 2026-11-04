@@ -20,6 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.bible import inherit as inherit_mod
+from factory.config import get_settings
 from factory.db import persist
 from factory.db.orm import Work as WorkRow
 from factory.ingestion import arcs as arcs_mod
@@ -67,6 +68,7 @@ async def build_ir(
     source_file: str | None = None,
     target_language: str = "fr",
     progress: ProgressFn | None = None,
+    paratext_repeat_ratio: float | None = None,
 ) -> Work:
     """Transforme un ParsedWork en IR complète (segments, arcs).
 
@@ -74,17 +76,29 @@ async def build_ir(
     chapitre, sous-échantillonné (~100 événements au plus) ; les points
     ``await`` laissent aussi l'event loop servir les requêtes en cours pendant
     une ingestion longue.
+
+    Paratexte (E-5b) : les règles de profil passent dans ``cleaner.clean``, puis
+    le **repli structurel** — une même ligne courte répétée en tête de
+    ``≥ paratext_repeat_ratio`` des chapitres — est détecté sur les textes
+    nettoyés puis retiré ; tout retrait est tracé dans ``chapter.author_notes``
+    avec sa cause (``rule`` | ``repeated-header``). Le ratio vient de
+    ``Settings.paratext_repeat_ratio`` (valeur de départ pré-enregistrée 80 %,
+    fixée par la sonde V-14) ; ``None`` = valeur par défaut du module.
     """
-    chapters = []
+    ratio = (
+        cleaner.PARATEXT_REPEAT_RATIO_DEFAULT
+        if paratext_repeat_ratio is None
+        else paratext_repeat_ratio
+    )
     total = len(parsed.chapters)
     step = max(1, total // 100)
+    cleaned_texts: list[str] = []
+    rule_notes: list[list[cleaner.RemovedLine]] = []
     for i, raw in enumerate(parsed.chapters, start=1):
         text = normalizer.normalize(raw.text, language)
         cleaned, notes = cleaner.clean(text, language)
-        chapter = segment_chapter(work_id, raw.index, cleaned, language=language)
-        chapter.title = raw.title
-        attach_author_notes(chapter, notes)
-        chapters.append(chapter)
+        cleaned_texts.append(cleaned)
+        rule_notes.append(notes)
         if progress is not None and (i % step == 0 or i == total):
             await _notify(
                 progress,
@@ -95,6 +109,17 @@ async def build_ir(
                     "message": raw.title or "",
                 },
             )
+
+    # Repli structurel (E-5b) : détection corpus, retrait par chapitre.
+    repeated = cleaner.detect_repeated_headers(cleaned_texts, min_ratio=ratio)
+
+    chapters = []
+    for raw, cleaned, notes in zip(parsed.chapters, cleaned_texts, rule_notes, strict=True):
+        cleaned, extra = cleaner.strip_repeated_headers(cleaned, repeated)
+        chapter = segment_chapter(work_id, raw.index, cleaned, language=language)
+        chapter.title = raw.title
+        attach_author_notes(chapter, [*notes, *extra])
+        chapters.append(chapter)
 
     # Frontières naturelles d'arc : ouvertures de volume vues par le parser
     # (couche `volume_rules`), jamais devinées sur les titres.
@@ -189,6 +214,7 @@ async def ingest_file(
         source_file=str(path),
         target_language=tgt,
         progress=progress,
+        paratext_repeat_ratio=get_settings().paratext_repeat_ratio,
     )
     work.source_sha256 = source_sha256
 

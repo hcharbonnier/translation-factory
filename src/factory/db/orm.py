@@ -110,6 +110,9 @@ class Chapter(Base):
 
     work: Mapped[Work] = relationship(back_populates="chapters")
     segments: Mapped[list[Segment]] = relationship(back_populates="chapter")
+    author_notes: Mapped[list[ChapterAuthorNote]] = relationship(
+        back_populates="chapter"
+    )
 
 
 class Segment(Base):
@@ -125,6 +128,23 @@ class Segment(Base):
     inline_tags: Mapped[str | None] = mapped_column(Text)  # JSON list de jetons
 
     chapter: Mapped[Chapter] = relationship(back_populates="segments")
+
+
+class ChapterAuthorNote(Base):
+    """Paratexte retiré à l'ingestion, tracé (E-5/E-5b : rien sans trace).
+
+    ``cause`` : `rule` (règle de profil) | `repeated-header` (repli structurel).
+    Append-only par remplacement d'œuvre : `save_work` purge et recrée.
+    """
+
+    __tablename__ = "chapter_author_notes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    chapter_id: Mapped[str] = mapped_column(ForeignKey("chapters.id"), index=True)
+    text: Mapped[str] = mapped_column(Text)
+    cause: Mapped[str] = mapped_column(String(24), default="rule")
+
+    chapter: Mapped[Chapter] = relationship(back_populates="author_notes")
 
 
 class Entity(Base):

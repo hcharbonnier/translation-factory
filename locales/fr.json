@@ -2,7 +2,7 @@
   "locale": "fr",
   "label": "Français",
   "source_locale": "",
-  "generated_at": "2026-10-29T12:34:20.385Z",
+  "generated_at": "2026-11-04T01:26:25.658Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -4352,6 +4352,16 @@
     "settings.generic_lingua_min_confidence.help": {
       "text": "Fixé avant mesure (calibration B-8). Sous ce seuil, le segment est indéterminé et jamais signalé.",
       "context": "Aide du réglage de seuil de confiance de l'identification de langue.",
+      "help": "models.settings"
+    },
+    "settings.paratext_repeat_ratio.label": {
+      "text": "Paratexte : ratio de répétition d'en-tête",
+      "context": "Libellé de réglage : part des chapitres qui fait d'une ligne de tête courte répétée du paratexte.",
+      "help": "models.settings"
+    },
+    "settings.paratext_repeat_ratio.help": {
+      "text": "Fixé avant mesure (E-5b, V-14). Une même ligne courte en tête d'au moins cette part des chapitres est du paratexte (repli structurel, retiré avec trace).",
+      "context": "Aide du réglage de ratio de paratexte répété.",
       "help": "models.settings"
     },
     "settings.artifacts_dir.label": {

@@ -224,6 +224,7 @@ SETTINGS_FIELDS: dict[str, str] = {
     "generic_ngram_min_repeats": "generic_ngram_min_repeats",
     "generic_lingua_enabled": "generic_lingua_enabled",
     "generic_lingua_min_confidence": "generic_lingua_min_confidence",
+    "paratext_repeat_ratio": "paratext_repeat_ratio",
     "artifacts_dir": "artifacts_dir",
     "prompts_dir": "prompts_dir",
     "archive_dir": "archive_dir",
@@ -332,6 +333,17 @@ def _specs() -> tuple[SettingSpec, ...]:
             minimum=0.0,
             maximum=1.0,
             order=47,
+        ),
+        # Paratexte répété (E-5b, plan §6.3) : part des chapitres porteuse d'une
+        # même ligne de tête courte pour qu'elle soit du paratexte (repli
+        # structurel). Fixée par la sonde V-14 (20/20 détecté, 2/20 non).
+        SettingSpec(
+            "paratext_repeat_ratio",
+            "float",
+            _default("paratext_repeat_ratio"),
+            minimum=0.0,
+            maximum=1.0,
+            order=48,
         ),
         SettingSpec("artifacts_dir", "path", _default("artifacts_dir"), order=50),
         SettingSpec("prompts_dir", "path", _default("prompts_dir"), order=51),

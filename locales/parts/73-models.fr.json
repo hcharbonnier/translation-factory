@@ -920,6 +920,16 @@
       "context": "Aide du réglage de seuil de confiance de l'identification de langue.",
       "help": "models.settings"
     },
+    "settings.paratext_repeat_ratio.label": {
+      "text": "Paratexte : ratio de répétition d'en-tête",
+      "context": "Libellé de réglage : part des chapitres qui fait d'une ligne de tête courte répétée du paratexte.",
+      "help": "models.settings"
+    },
+    "settings.paratext_repeat_ratio.help": {
+      "text": "Fixé avant mesure (E-5b, V-14). Une même ligne courte en tête d'au moins cette part des chapitres est du paratexte (repli structurel, retiré avec trace).",
+      "context": "Aide du réglage de ratio de paratexte répété.",
+      "help": "models.settings"
+    },
     "settings.artifacts_dir.label": {
       "text": "Dossier des artefacts",
       "context": "Libellé de réglage : où les prompts et payloads LLM sont archivés.",
