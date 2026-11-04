@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import importlib
 import json
+import pkgutil
 import re
 from collections.abc import Callable
 from pathlib import Path
@@ -25,6 +27,7 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner
 
+import factory.temporal.activities as activities_pkg
 from factory.config import Settings
 from factory.db.engine import session_scope
 from factory.db.orm import Base, Chapter, Segment, Translation
@@ -44,7 +47,7 @@ from factory.temporal.activities.translation import (
     translate_chapter_activity,
     work_metadata_activity,
 )
-from factory.temporal.app import WORKFLOWS
+from factory.temporal.app import ACTIVITIES, WORKFLOWS
 from factory.temporal.book_workflow import ArcInfo, BookWorkflow
 from factory.temporal.deps import get_deps
 from factory.translation.pipeline import ChapterResult, translate_chapter
@@ -701,3 +704,19 @@ async def test_force_retranslates_finalized_chapters(db_setup) -> None:
             .all()
         )
     assert max(r.attempt for r in rows) == 2, "force : nouvelles tentatives publiées"
+
+
+def test_all_defined_activities_registered_on_worker() -> None:
+    """Toute activité définie est enregistrée sur le worker de production.
+
+    Un workflow qui schedule une activité absente de `ACTIVITIES` échoue en
+    production (« not registered ») alors que les tests passent — leurs workers
+    sont construits à la main.
+    """
+    registered = set(ACTIVITIES)
+    for info in pkgutil.iter_modules(activities_pkg.__path__):
+        module = importlib.import_module(f"{activities_pkg.__name__}.{info.name}")
+        for obj in vars(module).values():
+            if getattr(obj, "__temporal_activity_definition", None) is not None:
+                name = getattr(obj, "__name__", obj)
+                assert obj in registered, f"activité non enregistrée sur le worker : {name}"

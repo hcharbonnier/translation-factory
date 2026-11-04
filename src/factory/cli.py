@@ -281,7 +281,7 @@ def titles(
     ces segments directement ; cette commande est le chemin de migration.
     """
     from factory.db.orm import Chapter as ChapterRow
-    from factory.models.ir import source_hash
+    from factory.models.ir import SegmentType, segment_id, source_hash
 
     async def run(session: AsyncSession) -> None:
         chapters = (
@@ -313,15 +313,17 @@ def titles(
                 continue
             session.add(
                 Segment(
-                    id=f"{work_id}.c{chapter.index:04d}.p00000",
+                    id=segment_id(work_id, chapter.index, 0),
                     chapter_id=chapter.id,
                     index=0,
                     source_text=title,
                     source_hash=source_hash(title),
                     char_count=len(title),
-                    type="title",
+                    type=SegmentType.TITLE.value,
                 )
             )
+            chapter.char_count += len(title)
+            chapter.segment_count += 1
             created += 1
         await session.commit()
         typer.echo(f"{created} segment(s) `title` créé(s) pour {work_id}")

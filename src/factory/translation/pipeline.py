@@ -611,7 +611,7 @@ async def rejudge_windows(
         # Une paire par fenêtre : l'ancienne paire (toutes ancres du chapitre) est
         # retirée avant réécriture — jamais deux verdicts coexistants.
         for row in rows:
-            if (row.model or "").split("|", 1)[0] == "human":
+            if persist.is_human_model(row.model):
                 continue
             for qa in (
                 await session.execute(
@@ -683,7 +683,7 @@ async def rejudge_windows(
                 (
                     published[seg.id]
                     for seg in window.segments
-                    if (published[seg.id].model or "").split("|", 1)[0] != "human"
+                    if not persist.is_human_model(published[seg.id].model)
                 ),
                 None,
             )
@@ -2300,6 +2300,11 @@ async def retranslate_segments(
                 # Une seule ligne courante par segment : finales **et** brouillons
                 # précédents restent consultables mais sont supplantés (invariant 9).
                 await persist.supersede_open_translations(session, seg_id)
+                if seg_id in repaired:
+                    seg_fingerprint: str | None = prompt_fingerprint(repair_prompt)
+                else:
+                    prev_row = current.get(seg_id)
+                    seg_fingerprint = prev_row.prompt_fingerprint if prev_row is not None else None
                 row = await _persist_translation(
                     session,
                     segment_id=seg_id,
@@ -2311,7 +2316,7 @@ async def retranslate_segments(
                     prompt_version=prompt_version,
                     bible_version=bible.version,
                     status=publish_status,
-                    prompt_fingerprint=prompt_fingerprint(repair_prompt),
+                    prompt_fingerprint=seg_fingerprint,
                 )
                 published_rows.append(row.id)
                 done[seg_id] = texte

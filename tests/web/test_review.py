@@ -82,8 +82,14 @@ class ReviewHarness:
 
 
 @contextlib.asynccontextmanager
-async def _build_harness(engine: Any, tmp_path: Any, *, judge_issues: bool = False) -> Any:
-    """Poste de relecture stub ; `judge_issues=True` = le juge remonte un problème majeur."""
+async def _build_harness(
+    engine: Any, tmp_path: Any, *, judge_issues: bool = False, partial_repair: bool = False
+) -> Any:
+    """Poste de relecture stub ; `judge_issues=True` = le juge remonte un problème majeur.
+
+    `partial_repair=True` : la réparation renvoie une sortie **partielle** (aucun
+    segment) — repli sur le texte courant (provenance reportée, invariant 9).
+    """
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
     def respond(model: str, body: dict[str, Any]) -> str:
@@ -92,6 +98,8 @@ async def _build_harness(engine: Any, tmp_path: Any, *, judge_issues: bool = Fal
         if "m\u00e9tadonn\u00e9es" in system:
             # Étape « métadonnées » (E-4) : titre/auteur cible pour l'export DC.
             return json.dumps({"title": "Le R\u00e9veil", "author": "Cao Xueqin"})
+        if partial_repair and "R\u00e9paration cibl\u00e9e" in system:
+            return json.dumps({"translations": []})
         tools = body.get("tools") or []
         name = tools[0]["function"]["name"] if tools else ""
         if name == "judge_output":
@@ -204,6 +212,13 @@ async def harness(engine, tmp_path) -> ReviewHarness:
 async def flag_harness(engine, tmp_path) -> ReviewHarness:
     """Même poste, mais le juge remonte un problème **majeur** (BF-04)."""
     async with _build_harness(engine, tmp_path, judge_issues=True) as built:
+        yield built
+
+
+@pytest_asyncio.fixture
+async def partial_repair_harness(engine, tmp_path) -> ReviewHarness:
+    """Même poste, mais la réparation renvoie une sortie partielle (vide)."""
+    async with _build_harness(engine, tmp_path, partial_repair=True) as built:
         yield built
 
 
@@ -704,6 +719,43 @@ async def test_retranslate_segment_targeted(harness: ReviewHarness) -> None:
         assert len(calls) == 5
         assert [c.role for c in calls].count("translator") == 2
         assert [c.role for c in calls].count("judge") == 3
+        # Provenance : la ligne produite par le prompt de réparation porte son
+        # empreinte (plan §2.3).
+        assert next(r for r in rows if r.status == "accepted").prompt_fingerprint
+
+
+async def test_retranslate_partial_repair_carries_previous_fingerprint(
+    partial_repair_harness: ReviewHarness,
+) -> None:
+    """Sortie de réparation partielle : repli sur le texte courant, provenance reportée.
+
+    Le texte non produit par le prompt de réparation ne porte **pas** son
+    empreinte — sinon l'indicateur « produit par une version antérieure du
+    prompt » ne peut plus signaler la ligne (invariant 9, plan §2.3).
+    """
+    client = partial_repair_harness.client()
+    async with client:
+        headers = await login(client, "admin", "admin")
+        response = await client.post(
+            f"/api/segments/{SEGMENTS[0]}/retranslate", headers=headers
+        )
+        assert response.status_code == 200
+        body = response.json()
+        assert body["translation"]["texte"] == "traduction 0"
+
+        async with partial_repair_harness.session_factory() as session:
+            rows = (
+                (
+                    await session.execute(
+                        select(Translation).where(Translation.segment_id == SEGMENTS[0])
+                    )
+                )
+                .scalars()
+                .all()
+            )
+    current_row = next(r for r in rows if r.status in ("accepted", "flagged"))
+    assert current_row.texte == "traduction 0"
+    assert current_row.prompt_fingerprint is None
 
 
 async def test_retranslate_with_judge_issue_is_flagged(flag_harness: ReviewHarness) -> None:

@@ -172,6 +172,13 @@ def test_apply_typography_dash_dialogue_ru_spaced() -> None:
     assert typ.apply_typography(out, language="ru") == out
 
 
+def test_apply_typography_leading_minus_number_not_dialogue() -> None:
+    """Signe moins initial devant un nombre : jamais converti en tiret de dialogue."""
+    assert typ.apply_typography("-5 puntos", language="es") == "-5 puntos"
+    assert typ.apply_typography("-5 градусов", language="ru") == "-5 градусов"
+    assert typ.apply_typography("- 5 mètres", language="fr") == "- 5 mètres"
+
+
 def test_apply_typography_ja_quotes() -> None:
     """Profil japonais : guillemets droits/curly → 「…」, pas d'espace interne."""
     out = typ.apply_typography('"こんにちは"', language="ja")

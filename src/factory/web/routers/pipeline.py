@@ -136,7 +136,7 @@ async def _translation_stats(session: AsyncSession, work_id: str) -> Translation
         if is_flagged:
             flagged += n
         root = (model or "").split("|", 1)[0]
-        if root == "human":
+        if persist.is_human_model(model):
             continue
         if root in sc_roots:
             sc_used += n
@@ -370,7 +370,7 @@ async def get_config_drift(work_id: str, auth: Viewer, session: DbSession) -> Co
         # Une retouche humaine (`model="human"`) n'est jamais « dépréciée » :
         # elle n'est produite par aucun rôle et ne peut être re-traitée (même
         # périmètre que `_translation_stats`, racine de spec avant `|`).
-        if spec not in current_specs and (spec or "").split("|", 1)[0] != "human"
+        if spec not in current_specs and not persist.is_human_model(spec)
     ]
     stale_segments = sum(int(entry["segments"]) for entry in stale_specs)
     stale_chapters = 0

@@ -32,6 +32,7 @@ from factory.temporal.activities.translation import (
     budget_status_activity,
     summarize_activity,
     translate_chapter_activity,
+    work_metadata_activity,
 )
 from factory.temporal.arc_workflow import ArcWorkflow
 from factory.temporal.book_workflow import BookWorkflow
@@ -44,6 +45,7 @@ ACTIVITIES: list[Callable[..., Any]] = [
     translate_chapter_activity,
     budget_status_activity,
     summarize_activity,
+    work_metadata_activity,
     seam_activity,
     arc_audit_activity,
     invalidate_activity,

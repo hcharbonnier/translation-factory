@@ -189,7 +189,7 @@ def _translation_author(row: Translation) -> str:
     Les éditions humaines portent un modèle ``human``/``human|<modèle>``
     (`db.persist`) ; tout le reste vient du modèle de traduction.
     """
-    return "human" if (row.model or "").split("|", 1)[0] == "human" else "machine"
+    return "human" if persist.is_human_model(row.model) else "machine"
 
 
 def _arc_by_chapter(arcs: Sequence[Arc], chapters: Sequence[ChapterIR]) -> dict[int, Arc]:

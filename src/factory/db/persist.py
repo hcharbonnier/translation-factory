@@ -50,6 +50,15 @@ from factory.models.ir import Work as WorkIR
 from factory.models.relations import RelationKind, WorkRelation
 
 
+def is_human_model(model: str | None) -> bool:
+    """Retouche humaine : modèle ``human``/``human|<modèle>`` (racine avant ``|``).
+
+    Convention unique partagée par la persistance, la relecture web, la fusion
+    V-16 et l'export JSONL — une seule parse de la marque, jamais recopiée.
+    """
+    return (model or "").split("|", 1)[0] == "human"
+
+
 async def load_work(
     session: AsyncSession,
     work_id: str,
@@ -711,7 +720,7 @@ async def qa_rows_for_translation(
     départage les publications. Partagée par la relecture web et la fusion V-16
     (`evaluation/annotation.py`).
     """
-    if row.status == "draft" or (row.model or "").split("|", 1)[0] == "human":
+    if row.status == "draft" or is_human_model(row.model):
         return list(
             (
                 await session.execute(

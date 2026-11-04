@@ -20,7 +20,7 @@ from temporalio.common import RetryPolicy
 
 from factory.db import persist
 from factory.db.engine import session_scope
-from factory.db.orm import Chapter, LlmCall, Segment, Translation
+from factory.db.orm import Chapter, LlmCall, Segment, Translation, Work
 from factory.llm.budget import Budget, BudgetExceeded
 from factory.llm.client import role_usage
 from factory.llm.config_store import effective_models, effective_settings
@@ -104,7 +104,7 @@ async def work_metadata_activity(work_id: str) -> None:
     deps = get_deps()
     async with session_scope(deps.sessions) as session:
         gateway = await deps.gateway_factory(f"translate-{work_id}")
-        work = await persist.load_work(session, work_id)
+        work = await session.get(Work, work_id)
         if work is None:
             raise ValueError(f"œuvre introuvable : {work_id}")
         await metadata_step.translate_work_metadata(

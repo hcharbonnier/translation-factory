@@ -61,7 +61,7 @@ _SPACES = (" ", NBSP, NNBSP)
 _THOUSANDS_RE = re.compile(r"(?<!\d)(\d{1,3})(?:,\d{3}){2,}(?!\d)")
 _ORDINAL_RE = re.compile(r"\b(\d+)(st|nd|rd|th)\b", re.IGNORECASE)
 _DASH_SPAN_RE = re.compile(rf"(?<=[{_LETTER}])[–—](?=[{_LETTER}])")
-_LEADING_DASH_RE = re.compile(r"^([\s\u00a0\u202f]*)[-–—][\s\u00a0\u202f]*")
+_LEADING_DASH_RE = re.compile(r"^([\s\u00a0\u202f]*)[-–—](?![\s\u00a0\u202f]*\d)[\s\u00a0\u202f]*")
 
 # Marques sensibles à l'espace **avant** (univers de normalisation E-2) : un
 # profil qui ne les déclare pas dans `nbsp_before`/`thin_space_before` y retire
@@ -101,11 +101,6 @@ def _straight_quote_role(text: str, i: int) -> bool | None:
     if _CJK_LETTER_RE.match(prev) or prev in _PARITY_PREV_CHARS:
         return None
     return False
-
-
-def _is_opening_straight(text: str, i: int) -> bool:
-    """Un guillemet droit est ouvrant s'il suit le début, une espace ou une ouverture."""
-    return _straight_quote_role(text, i) is not False
 
 
 def convert_quotes(text: str, profile: TypographyProfile | None = None) -> str:
