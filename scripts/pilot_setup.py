@@ -77,10 +77,11 @@ MODELS: dict[str, ModelSpec] = {
 }
 
 #: rôle → (modèle, max_token). Familles : translator = z-ai (D-J12),
-#: analyst/council = xiaomi, judge = xiaomi (D-J16, 01/11 :
-#: mimo-v2.6-flash sortie structurée éprouvée — omni-flash écarté,
-#: gemini-3.8-flash trop consommateur ; ≠ translator ≠ annotateur
-#: anthropic), namer = qwen, reviewer = z-ai (namer ≠ reviewer ≠ council).
+#: analyst/council = xiaomi, judge = qwen (D-J17, 03/11 :
+#: mimo-v2.6-flash|thinking:off écarté par la requalification κ — rappel
+#: majeur 0/11, κ test −0,084 ; ≠ translator z-ai ≠ annotateur anthropic
+#: ≠ second_chance deepseek), namer = qwen (partage de famille avec le
+#: juge sans règle contraire), reviewer = z-ai (namer ≠ reviewer ≠ council).
 #: D-J12 (01/11) : gemini-3.1-pro (D-J11) est hors budget à l'usage (0,30 $
 #: pour la seule traduction d'un chapitre de 90 segments) → pivot
 #: `z-ai/glm-5.3-flash`, choix **coût assumé sans mesure** (glm n'a jamais
@@ -94,11 +95,19 @@ ROLES: dict[str, tuple[str, int | None]] = {
     "extractor": ("xiaomi/mimo-v2.6-flash", 16384),
     "summarizer": ("xiaomi/mimo-v2.6-flash", 8192),
     "chapter_rule_generator": ("xiaomi/mimo-v2.6-flash", 4096),
-    # D-J13/D-J14/D-J16 : le changement de modèle requalifie la garde
+    # D-J13/D-J14/D-J16/D-J17 : le changement de modèle requalifie la garde
     # `judge_kappa_min` (0,30) — la κ 0,323 mesurée sur gpt-6.1-sol
     # (D-J6/D-J8) ne porte plus, `calibrate --bar major` doit re-mesurer le
     # nouveau juge. Transport `json_schema` (D-J16) via `ROLE_OUTPUT_MODES`.
-    "judge": ("xiaomi/mimo-v2.6-flash", 16384),
+    # D-J17 (03/11, opérateur) : mimo-v2.6-flash|thinking:off écarté par la
+    # requalification κ (κ test −0,084, rappel majeur 0/11 — le thinking:off
+    # est porté par le modèle, partagé avec extractor/summarizer : impossible
+    # à réactiver pour le seul juge) → qwen/qwen3.8-flash (candidat documenté
+    # D-J16, `namer` prouvé, thinking:on). `max_token: 32768` : la pensée du
+    # modèle (~15k tokens par verdict) mangeait `16384` entier (mode de panne
+    # D-J15, 13/15 appels tronqués en fumée) — le plafond est levé au rôle,
+    # jamais au modèle (le `namer` partage qwen3.8-flash).
+    "judge": ("qwen/qwen3.8-flash", 32768),
     "namer": ("qwen/qwen3.8-flash", 16384),
     "reviewer": ("z-ai/glm-5.3-flash", 16384),
     # Rôle requis par `config_ready` ; le gate `second_chance_enabled` reste fermé.

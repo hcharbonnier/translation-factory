@@ -403,6 +403,26 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       **`output_mode: json_schema`** (le stringifyage venait des arguments
       de tool call non contraints par grammaire) —
       `…|thinking:off|max_token:16384|output:json_schema`.
+- [x] **D-J17 requalification κ du juge (03/11, opérateur, plan §4.5)** :
+      cycle complet D-J13 exécuté sur le jeu **apparié à D-J8** (mêmes 100
+      segments — wpilot 60 + wwitness 40, plis 39 dev / 61 test — refaits sur
+      corpus glm ; labels proxy servis du cache, votes uniformisés par
+      `rejudge` sur les 23 fenêtres). `mimo-v2.6-flash|thinking:off` :
+      κ test **−0,084**, rappel majeur **0/11** → **PAS éligible** (garde
+      0,30) ; cause = sous-déclaration de sévérité (pas d'alignement ni
+      d'agrégation), `thinking:off` porté par le modèle (partagé avec
+      extractor/summarizer). B-8 re-sweepé : poids `25/5/1/0`, seuil 10,
+      confiance 0,75→0,80 ; ECE 0,69 (H9) ; H14/H15 sans signal. Bascule
+      **`judge` = `qwen/qwen3.8-flash`** (candidat D-J16) — pensée ~15-22k
+      tokens → **`max_token:32768` au rôle** (mode D-J15, 13/15 appels
+      tronqués à 16384 ; `pilot_setup` ROLES mis à jour), transport
+      `json_schema` conservé : κ test **−0,011**, rappel **1/11**,
+      précision 1/6. **Décision opérateur : juge qwen3.8-flash retenu,
+      explicitement « pas au niveau »** — garde non franchie, verdicts
+      sous contrôle humain, requalification à reprendre avec un modèle
+      plus fort (seul gpt-6.1-sol qualifié à ce jour, κ 0,323 sur anciens
+      textes). Jeux du 30/10 archivés (`artifacts/annotations-archive-
+      20261030/`, hors git).
 - [x] **Diagnostic J2-bis (30/10, « Diagnostiquer juge + contrôles »)** :
       `probes.propose_ratio_bounds` (nouvelle sonde) — bornes zh→fr re-calibrées
       (55,4 % de FP sur 1133 traductions publiées → 0,7 % ; dialogue (0.9, 6.2),

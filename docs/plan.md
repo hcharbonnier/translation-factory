@@ -591,6 +591,42 @@ chapitre/œuvre jamais traduits (E-4 ○).
   `…|thinking:off|max_token:16384|output:json_schema`. Rappel : les
   troncatures observées venaient aussi des verdicts de 25 segments
   saturant `max_token:16384` — la division automatique les absorbe.
+- **D-J17 (requalification κ du juge — 03/11, opérateur)** : le cycle
+  complet (D-J13) est exécuté le 03/11 sur le **jeu apparié à D-J8**
+  (mêmes 100 segments — wpilot 60 + wwitness 40, plis 39 dev / 61 test —
+  refaits sur le corpus glm : feuilles neuves, labels proxy servis du cache
+  d'idempotence, règle hors clé) ; votes de juge **uniformisés** par
+  `rejudge` sur les 23 fenêtres (la paire QA est une par fenêtre, BF-10).
+  `xiaomi/mimo-v2.6-flash|thinking:off|…|json_schema` : κ test **−0,084**
+  (dev −0,040), rappel majeur **0/11**, précision 0/3 → **PAS éligible**
+  pour la garde `judge_kappa_min` (0,30). Diagnostic : sous-déclaration
+  de **sévérité** (14 majors émis sur 1133 segments ; 32 votes major en
+  passes contre 653 minor ; ni alignement — 0 `segment_id` quirky — ni
+  agrégation — 2 clés perdues sur 32 — en cause). Le `thinking:off` est
+  porté par le **modèle** (partagé avec extractor/summarizer) : il ne
+  peut pas être réactivé pour le seul juge. B-8 re-sweepé sur les
+  nouvelles distributions (règle e6, fills en cache) : poids MQM
+  `25/5/1/0` ré-affirmés, seuil d'échec 10, confiance 0,75 → 0,80 ;
+  ECE 0,64-0,69 (H9 tient) ; H14/H15 sans signal (0 confirmation
+  exercée). **Bascule `judge` = `qwen/qwen3.8-flash`** (candidat
+  documenté D-J16, `namer` prouvé — décision opérateur) : la pensée du
+  modèle (~15-22k tokens par verdict) mangeait `max_token:16384` entier
+  (mode de panne D-J15, 13/15 appels tronqués en fumée) → **plafond du
+  rôle porté à `32768`** (jamais au modèle — le `namer` partage
+  qwen3.8-flash ; provisionné dans `pilot_setup` ROLES), transport
+  `json_schema` conservé. Résultat : κ test **−0,011** (dev −0,040),
+  rappel majeur **1/11**, précision 1/6 — le qwen émet des majors
+  (3 major + 1 critical sur l'échantillon, contre 1 pour mimo) mais
+  reste sous la barre. **Décision opérateur (03/11) : le juge reste
+  `qwen/qwen3.8-flash`, explicitement noté « pas au niveau »** — la
+  garde 0,30 n'est pas franchie, les verdicts du juge restent sous
+  contrôle humain (le flag reste une donnée de comparaison, jamais une
+  garantie) ; requalification à reprendre dès qu'un modèle plus fort est
+  disponible (seul gpt-6.1-sol a été qualifié : κ 0,323, sur anciens
+  textes — coût QA ~16,79 $ / 2,5 chapitres, ce que D-J13 chassait).
+  Jeux annotés du 30/10 archivés dans `artifacts/annotations-archive-
+  20261030/` (artefacts hors git) — les jeux liés aux textes publiés
+  sont stales à chaque re-traduction (« ré-exporter la feuille »).
 - **D-J2 (application du jeu B-8)** : l'application manuelle des valeurs calibrées
   (`ts-2026-10-30`) est **reportée** jusqu'au verdict de capacité de D-J1 (la
   calibration a été mesurée avec l'ancien juge).
@@ -672,6 +708,18 @@ la CHECKLIST, et — dès J2 — une ablation (§7).
   à construire par corpus synthétique en→fr). Verdict `ok` requis pour garder un de ces contrôles
   en `blocking` (§2.2).
 - **A-6 (reste)** : calibrer `second_chance_min_gain` en contexte réel (A/B).
+- **K3 — requalification κ du juge (03/11, D-J17 — mesure faite, dette
+  actée)** : cycle complet D-J13 exécuté sur le jeu apparié D-J8 (39 dev /
+  61 test, corpus glm, votes uniformisés par `rejudge`, fills proxy en
+  cache). Mimo-flash non éligible (κ test −0,084, rappel 0/11) → juge
+  basculé sur `qwen/qwen3.8-flash|thinking:on|max_token:32768|json_schema`
+  : κ test **−0,011** (rappel 1/11) — **toujours sous la garde 0,30**,
+  juge retenu mais explicitement « pas au niveau » (décision opérateur).
+  Conséquence opérationnelle : verdicts du juge sous contrôle humain
+  (flag = donnée de comparaison, jamais une garantie) ; la requalification
+  reprendra avec un modèle plus fort. B-8 re-sweepé : poids `25/5/1/0`,
+  seuil d'échec 10, confiance 0,80 (application manuelle toujours la
+  règle, D-J2).
 
 ### J3 — Robustesse source et sortie *(promu : défauts de classe A)*
 
