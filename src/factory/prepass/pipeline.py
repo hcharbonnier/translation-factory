@@ -43,9 +43,10 @@ class PrepassResult:
     #: Résumés de synthèse bornés mécaniquement (sortie hors budget) : la
     #: dégradation est visible dans le bilan du job (invariant 9).
     degraded_folds: int = 0
-    #: Dégradations visibles (D-Q9, A-8) : paires de variantes jamais examinées
-    #: (plafond de fusions), formes extraites introuvables dans le texte, et
-    #: langues servies par le profil de repli `other`.
+    #: Dégradations visibles (D-Q9, A-8) : paires de variantes **sans verdict**
+    #: (reliquat du traitement par lots, D-3 — jamais fusionnées), formes
+    #: extraites introuvables dans le texte, et langues servies par le profil de
+    #: repli `other`.
     variant_pairs_dropped: int = 0
     unfound_forms: list[str] = field(default_factory=list)
     profile_fallbacks: dict[str, str] = field(default_factory=dict)
@@ -197,12 +198,9 @@ async def run_prepass(
         checkpoint=checkpoint,
         progress=_map_progress if progress is not None else None,
     )
-    # A-8 (D-Q9) : dégradations de la réduction mesurées sur les mêmes
-    # regroupements que la réduction qui suit (fonctions pures, sans LLM) —
-    # paires de variantes coupées par le plafond, formes extraites
-    # introuvables dans le texte (hallucinations d'extraction).
-    probe_groups = reduce_mod.mention_groups(extractions)
-    variant_pairs_dropped = reduce_mod.variant_pairs_dropped(probe_groups)
+    # A-8 (D-Q9) : dégradations de la réduction visibles au bilan — formes
+    # extraites introuvables dans le texte (hallucinations d'extraction) ; le
+    # reliquat de variantes (D-3) est mesuré après la réduction elle-même.
     unfound = reduce_mod.unfound_forms(work, extractions)
 
     # 2. Résumés hiérarchiques : réduction chapitre → arc → œuvre (invariant 3).
@@ -268,16 +266,18 @@ async def run_prepass(
     await _report("réduction", 0, 1, "persistance des entités et faits")
     await reduce_mod.persist_entities(session, work, entities)
     await reduce_mod.persist_facts(session, work, extractions, entities)
+    await reduce_mod.persist_person_markers(session, work, extractions, entities)
     await reduce_mod.persist_address_rules(session, work, extractions, entities)
     await reduce_mod.persist_relations(session, work, extractions, entities)
     await reduce_mod.persist_risks(session, work, extractions)
     reduce_message = "persistance des entités et faits"
+    variant_pairs_dropped = entities.reliquat
     if variant_pairs_dropped or unfound:
         parts: list[str] = []
         if variant_pairs_dropped:
             parts.append(
                 f"{variant_pairs_dropped} paire(s) de variantes "
-                "non examinée(s) (plafond de fusions)"
+                "sans verdict (reliquat, jamais fusionnées)"
             )
         if unfound:
             parts.append(f"{len(unfound)} forme(s) extraite(s) introuvable(s) dans le texte")
@@ -287,6 +287,23 @@ async def run_prepass(
     # (verrou partagé = deadlock sur timeout).
     await session.commit()
     await _report("réduction", 1, 1, reduce_message)
+
+    # 3b. Fold des fiches de faits (D-5) : plafond K, contradictions supersedées.
+    folded_facts = await reduce_mod.fold_facts(
+        gateway,
+        session,
+        work,
+        entities,
+        prompt_version=prompt_version,
+        model=analyst_model,
+        model_plain=analyst_model_plain,
+        progress=progress,
+        session_factory=session_factory,
+        concurrency=concurrency,
+    )
+    if folded_facts:
+        await session.commit()
+        await _report("réduction", 1, 1, f"{folded_facts} fait(s) replié(s) (fiches bornées)")
 
     # 4. Nomenclature : décisions par ordre de fréquence (règles déterministes).
     await _tick()

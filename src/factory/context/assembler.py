@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 from factory.context.alias_index import AliasIndex
 from factory.llm.roles import RoleConfig, escalate_effort
 from factory.models.bible import (
+    FACT_CARD_LIMIT,
     AddressRule,
     Alias,
     Bible,
@@ -62,7 +63,7 @@ LAST_LINES_LIMIT = 3
 #:   F9/R13) et préfixe-scène sans guide de style (F10/R12).
 # : 3 = A-1/A-2 + D-1/F-3/A-7 (hash alias/noyau/résumés, anti-spoiler,
 #   type de segment et typos de rendu ; montée groupée documentée par les plans).
-CONTEXT_RENDER_VERSION = 3
+CONTEXT_RENDER_VERSION = 4
 
 #: Budget du résumé de l'œuvre dans le préfixe stable (caractères).
 #:
@@ -285,14 +286,23 @@ def _core_decisions(
     return decisions[: max(0, limit)]
 
 
-def _facts_a_date(bible: Bible, entity_id: str, chapter_index: int) -> list[str]:
-    return [
-        f.fact
+def _facts_a_date(bible: Bible, entity_id: str, chapter_index: int) -> list[CharacterFact]:
+    """Faits de l'entité révélés à date, fiche **bornée** (D-5).
+
+    Dernière version de chaque fait courant, du plus récent au plus ancien à
+    date ; au-delà de `FACT_CARD_LIMIT`, le surplus ancien est écarté (borne
+    visible et partagée avec le fold de la pré-passe — jamais un plafond
+    silencieux).
+    """
+    facts = [
+        f
         for f in bible.facts
         if f.entity_id == entity_id
         and f.revealed_at_chapter is not None
         and f.revealed_at_chapter <= chapter_index
     ]
+    facts.sort(key=lambda f: (-f.revealed_at_chapter, -(f.version or 1), -(f.id or 0)))
+    return facts[:FACT_CARD_LIMIT]
 
 
 def _address_rules_a_date(bible: Bible, present: set[str], chapter_index: int) -> list[AddressRule]:
@@ -397,10 +407,13 @@ _STYLE_GUIDE_FIELDS: tuple[tuple[str, str], ...] = (
     ("voice", "voix"),
     ("tense", "temps"),
     ("register_by_scene", "registres par scène"),
-    ("chengyu", "chengyu"),
+    # D-6 : libellé neutre (l'ancienne clé zh-specific `chengyu` reste lisible —
+    # `_block_style_guide` la normalise en `idioms_fixed_expressions`).
+    ("idioms_fixed_expressions", "expressions idiomatiques et figées"),
     ("poetry", "poésie"),
     ("onomatopoeia", "onomatopées"),
     ("system_messages", "messages système"),
+    ("address_and_names", "noms et formes d'appel"),
 )
 
 
@@ -429,6 +442,10 @@ def _block_style_guide(bible: Bible) -> str:
     """
     parts = ["== GUIDE DE STYLE =="]
     content = dict(bible.style_guide.content) if bible.style_guide is not None else {}
+    # Lecture tolérante des anciens guides (D-6) : la clé historique `chengyu`
+    # est l'ancien nom de `idioms_fixed_expressions`.
+    if "idioms_fixed_expressions" not in content and "chengyu" in content:
+        content["idioms_fixed_expressions"] = content.pop("chengyu")
     if not content:
         parts.append("(aucun guide de style)")
         return "\n".join(parts)
@@ -593,8 +610,15 @@ def _block_entities(
             forms = aliases_by_entity.get(eid, [])
             alias_part = f" — alias : {', '.join(forms)}" if forms else ""
             parts.append(f"- {label} → {fr} ({etype}){alias_part}")
-            for fact in _facts_a_date(bible, eid, chapter_index):
-                parts.append(f"    fait : {fact}")
+            facts = _facts_a_date(bible, eid, chapter_index)
+            statut = next((f.statut for f in facts if f.statut), None)
+            camp = next((f.camp for f in facts if f.camp), None)
+            if statut:
+                parts.append(f"    statut : {statut}")
+            if camp:
+                parts.append(f"    camp : {camp}")
+            for fact in facts:
+                parts.append(f"    fait : {fact.fact}")
     else:
         parts.append("(aucune entité connue dans la fenêtre)")
     parts.append("")

@@ -18,7 +18,7 @@ from factory.models.prepass import (
     RegisterInfo,
 )
 from factory.prepass import reduce as reduce_mod
-from tests.helpers import build_stub_gateway, make_transport, never_called
+from tests.helpers import alias_batch_response, build_stub_gateway, make_transport, never_called
 
 
 def _ext(entities: list[ExtractedEntity], summary: str = "Résumé.") -> ChapterExtraction:
@@ -29,8 +29,8 @@ def _ext(entities: list[ExtractedEntity], summary: str = "Résumé.") -> Chapter
     )
 
 
-def _char(zh: str) -> ExtractedEntity:
-    return ExtractedEntity(form=zh, type=EntityType.CHARACTER, role="protagonist")
+def _char(zh: str, **kwargs: object) -> ExtractedEntity:
+    return ExtractedEntity(form=zh, type=EntityType.CHARACTER, role="protagonist", **kwargs)
 
 
 def test_group_by_form() -> None:
@@ -139,7 +139,7 @@ async def test_variant_merge_llm_confirmed(session: AsyncSession, tmp_path: Path
 
     def handler(model: str, body: dict) -> str:
         assert "même entité" in body["messages"][0]["content"]
-        return '{"same_entity": true, "reason": "surnom"}'
+        return alias_batch_response([("黛玉", "林黛玉", True)])
 
     gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
     work = Work(id="w1", title="T")
@@ -160,27 +160,51 @@ async def test_variant_merge_llm_confirmed(session: AsyncSession, tmp_path: Path
 
 
 async def test_variant_not_merged_when_distinct(session: AsyncSession, tmp_path: Path) -> None:
-    """`Han` ⊂ `Hannah` : contenance n'est pas une fusion — le LLM dit non."""
+    """`Daiyu` ⊂ `Lin Daiyu` borné par le mot : le LLM peut dire non (homonymes)."""
 
     def handler(model: str, body: dict) -> str:
-        return '{"same_entity": false, "reason": "homonymes"}'
+        return alias_batch_response([("daiyu", "lin daiyu", False)])
 
     gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
     work = Work(id="w1", title="T")
     await persist.save_work(session, work)
     extractions = {
-        1: _ext([_char("Han")]),
-        2: _ext([_char("Hannah")]),
+        1: _ext([_char("Daiyu")]),
+        2: _ext([_char("Lin Daiyu")]),
     }
     resolved = await reduce_mod.resolve_entities(
         gateway, session, work, extractions, prompt_version="v1", model="m"
     )
     assert len(resolved) == 2
-    assert {e.canonical_form for e in resolved} == {"Han", "Hannah"}
+    assert {e.canonical_form for e in resolved} == {"Daiyu", "Lin Daiyu"}
+
+
+def test_variant_candidates_respect_word_boundaries() -> None:
+    """D-2 : « Han » ⊂ « Hannah » n'est même pas un candidat (frontières de mot).
+
+    « Daiyu » ⊂ « Lin Daiyu » reste candidat (mot entier) ; les scripts sans
+    espaces gardent la contenance brute (« 黛玉 » ⊂ « 林黛玉 »).
+    """
+
+    def m(form: str) -> reduce_mod._Mention:
+        return reduce_mod._Mention(
+            form=form, type=EntityType.CHARACTER, chapter=1, role="protagonist"
+        )
+
+    groups = {"han": [m("Han")], "hannah": [m("Hannah")]}
+    assert reduce_mod.variant_candidates(groups) == []
+    groups = {"daiyu": [m("Daiyu")], "lin daiyu": [m("Lin Daiyu")]}
+    assert reduce_mod.variant_candidates(groups) == [("daiyu", "lin daiyu")]
+    groups = {"黛玉": [m("黛玉")], "林黛玉": [m("林黛玉")]}
+    assert reduce_mod.variant_candidates(groups) == [("黛玉", "林黛玉")]
 
 
 async def test_orthographic_variant_no_llm(session: AsyncSession, tmp_path: Path) -> None:
-    """Variante orthographique : fusion par règle, jamais de LLM."""
+    """Variante orthographique : fusion par règle, jamais de LLM.
+
+    D-2 : la casse seule est non significative ; les espaces internes ne le
+    sont plus en script à espaces (« LinDaiyu » ≢ « Lin Daiyu »).
+    """
     gateway = build_stub_gateway(session, never_called(), tmp_path)
     work = Work(id="w1", title="T")
     await persist.save_work(session, work)
@@ -192,17 +216,20 @@ async def test_orthographic_variant_no_llm(session: AsyncSession, tmp_path: Path
     resolved = await reduce_mod.resolve_entities(
         gateway, session, work, extractions, prompt_version="v1", model="m"
     )
-    assert len(resolved) == 1
-    assert set(resolved[0].aliases) == {"Lin Daiyu", "LIN DAIYU", "LinDaiyu"}
+    assert len(resolved) == 2, "« LinDaiyu » est une surface distincte (D-2)"
+    merged = next(e for e in resolved if len(e.aliases) == 2)
+    assert set(merged.aliases) == {"Lin Daiyu", "LIN DAIYU"}
+    other = next(e for e in resolved if len(e.aliases) == 1)
+    assert set(other.aliases) == {"LinDaiyu"}
 
 
 async def test_variant_merge_idempotent(session: AsyncSession, tmp_path: Path) -> None:
-    """La clé d'idempotence par paire empêche une re-fusion (reprise sans doublon)."""
+    """La clé d'idempotence par lot empêche une re-fusion (reprise sans doublon)."""
     calls = {"n": 0}
 
     def handler(model: str, body: dict) -> str:
         calls["n"] += 1
-        return '{"same_entity": true}'
+        return alias_batch_response([("黛玉", "林黛玉", True)])
 
     gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
     work = Work(id="w1", title="T")
@@ -223,7 +250,7 @@ async def test_persist_entities_stores_all_aliases(session: AsyncSession, tmp_pa
     """Toutes les surfaces fusionnées deviennent des alias (Aho-Corasick matche)."""
 
     def handler(model: str, body: dict) -> str:
-        return '{"same_entity": true}'
+        return alias_batch_response([("黛玉", "林黛玉", True)])
 
     gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
     work = Work(id="w1", title="T")
@@ -251,7 +278,7 @@ async def test_facts_attached_to_merged_entity(session: AsyncSession, tmp_path: 
     """Un fait portant un surnom rejoint l'entité fusionnée (pas d'ID orphelin)."""
 
     def handler(model: str, body: dict) -> str:
-        return '{"same_entity": true}'
+        return alias_batch_response([("黛玉", "林黛玉", True)])
 
     gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
     work = Work(id="w1", title="T")
@@ -280,11 +307,18 @@ async def test_facts_attached_to_merged_entity(session: AsyncSession, tmp_path: 
     assert facts[0].entity_id == reduce_mod.entity_id("w1", "林黛玉")
 
 
-def test_compact_strips_apostrophes_like_spaces() -> None:
-    """Équivalence orthographique complète : apostrophes retirées comme espaces."""
-    assert reduce_mod._compact("l'Ordre") == reduce_mod._compact("lOrdre")
+def test_compact_script_aware_keeps_latin_spaces() -> None:
+    """D-2 : clé de variante par script — latin garde espaces et apostrophes.
+
+    « Ma Ry » ≠ « Mary », « l'Ordre » ≠ « lOrdre » ; les apostrophes courbe et
+    droite restent équivalentes entre elles ; les scripts sans espaces effacent
+    espaces et apostrophes (« 林 黛 玉 » ≡ « 林黛玉 »).
+    """
+    assert reduce_mod._compact("Ma Ry") != reduce_mod._compact("Mary")
+    assert reduce_mod._compact("l'Ordre") != reduce_mod._compact("lOrdre")
     assert reduce_mod._compact("l\u2019Ordre") == reduce_mod._compact("L'ORDRE")
-    assert reduce_mod._compact("Lin Daiyu") == reduce_mod._compact("LinDaiyu")
+    assert reduce_mod._compact("Lin Daiyu") == reduce_mod._compact("LIN DAIYU")
+    assert reduce_mod._compact("林 黛 玉") == reduce_mod._compact("林黛玉")
 
 
 def test_rejected_pair_blocks_transitive_merge() -> None:
@@ -308,61 +342,63 @@ def test_rejected_pair_blocks_transitive_merge() -> None:
 async def test_multi_candidate_merges_keep_first_ranked(
     session: AsyncSession, tmp_path: Path
 ) -> None:
-    """Une courte forme à deux candidates confirmées rejoint la première (rang de
-    fréquence déterministe), pas la dernière assignée."""
+    """Une courte forme à deux candidates confirmées rejoint la première (rang
+    déterministe), pas la dernière assignée."""
 
     def handler(model: str, body: dict) -> str:
-        return '{"same_entity": true}'
+        return alias_batch_response([("黛玉", "林黛玉", True), ("黛玉", "贾黛玉", True)])
 
     gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
     work = Work(id="w1", title="T")
     await persist.save_work(session, work)
     extractions = {
-        1: _ext([_char("abcd")]),
-        2: _ext([_char("abcd")]),
-        3: _ext([_char("ab")]),
-        4: _ext([_char("xabcd")]),
+        1: _ext([_char("林黛玉")]),
+        2: _ext([_char("林黛玉")]),
+        3: _ext([_char("黛玉")]),
+        4: _ext([_char("贾黛玉")]),
     }
     verdicts = await reduce_mod.resolve_variants(
         gateway,
         session,
         work,
         reduce_mod.group_by_form(reduce_mod._collect_mentions(extractions)),
+        extractions,
         prompt_version="v1",
         model="m",
     )
-    assert verdicts.merges["ab"] == "abcd", "la candidate la mieux classée l'emporte"
+    assert verdicts.merges["黛玉"] == "林黛玉", "la candidate la mieux classée l'emporte"
 
 
 async def test_multi_candidate_merges_keep_first_ranked_parallel(
     session: AsyncSession, session_factory, tmp_path: Path
 ) -> None:
-    """Idem en parallèle (session par validation) : le rang de fréquence décide,
+    """Idem en parallèle (session par lot) : le rang déterministe décide,
     jamais l'ordre d'arrivée des réponses."""
 
     def handler(model: str, body: dict) -> str:
-        return '{"same_entity": true}'
+        return alias_batch_response([("黛玉", "林黛玉", True), ("黛玉", "贾黛玉", True)])
 
     gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
     work = Work(id="w1", title="T")
     await persist.save_work(session, work)
     await session.commit()
     extractions = {
-        1: _ext([_char("abcd")]),
-        2: _ext([_char("abcd")]),
-        3: _ext([_char("ab")]),
-        4: _ext([_char("xabcd")]),
+        1: _ext([_char("林黛玉")]),
+        2: _ext([_char("林黛玉")]),
+        3: _ext([_char("黛玉")]),
+        4: _ext([_char("贾黛玉")]),
     }
     verdicts = await reduce_mod.resolve_variants(
         gateway,
         session,
         work,
         reduce_mod.group_by_form(reduce_mod._collect_mentions(extractions)),
+        extractions,
         prompt_version="v1",
         model="m",
         session_factory=session_factory,
     )
-    assert verdicts.merges["ab"] == "abcd", "la candidate la mieux classée l'emporte"
+    assert verdicts.merges["黛玉"] == "林黛玉", "la candidate la mieux classée l'emporte"
 
 
 async def test_compact_type_conflict_split_when_not_same_entity(
@@ -380,8 +416,8 @@ async def test_compact_type_conflict_split_when_not_same_entity(
     work = Work(id="w1", title="T")
     await persist.save_work(session, work)
     extractions = {
-        1: _ext([ExtractedEntity(form="La Croix", type=EntityType.PLACE, role="mention")]),
-        2: _ext([ExtractedEntity(form="LaCroix", type=EntityType.FACTION, role="mention")]),
+        1: _ext([ExtractedEntity(form="LaCroix", type=EntityType.PLACE, role="mention")]),
+        2: _ext([ExtractedEntity(form="LACROIX", type=EntityType.FACTION, role="mention")]),
     }
     resolved = await reduce_mod.resolve_entities(
         gateway, session, work, extractions, prompt_version="v1", model="m"
@@ -523,8 +559,8 @@ async def test_resolve_progress_segments_by_request_type(
         system = body["messages"][0]["content"]
         if "ambigu" in system:
             return '{"type": "character", "reason": "personnage"}'
-        assert "contenance" in system or "m\u00eame entit\u00e9" in system
-        return '{"same_entity": true}'
+        assert "m\u00eame entit\u00e9" in system
+        return alias_batch_response([("han", "han solo", True)])
 
     gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
     work = Work(id="w1", title="T")
@@ -556,7 +592,7 @@ async def test_resolve_progress_segments_by_request_type(
     assert [(e["current"], e["total"]) for e in events] == [(0, 1), (1, 1), (0, 1), (1, 1)]
     assert all(e["phase"] == "réduction" for e in events)
     assert events[0]["message"] == "validation des variantes"
-    assert events[1]["message"] == "variante han ⊂ hansolo", "formes compactées"
+    assert events[1]["message"] == "lot de 1 paire(s)", "un lot par appel (D-3)"
     assert events[2]["message"] == "validation des types"
 
 
@@ -603,7 +639,7 @@ async def test_variant_truncation_is_repaired_without_thinking(
         bodies.append(body)
         if len(bodies) == 1:
             raise LlmTruncatedError("réponse structurée tronquée")
-        return '{"same_entity": true, "reason": "surnom"}'
+        return alias_batch_response([("黛玉", "林黛玉", True)])
 
     # Rôle sans repli : la troncature remonte à l'appelant, qui la répare.
     models = ModelsConfig(
@@ -631,3 +667,161 @@ async def test_variant_truncation_is_repaired_without_thinking(
     assert bodies[1].get("thinking") == {"type": "disabled"}, (
         "kill-switch natif du SDK (D-M21) : plus de dialecte maison"
     )
+
+
+# --- D-3 : contexte des fusions et bilan du reliquat -------------------------
+
+
+def test_alias_messages_carry_excerpts_and_extracted_context() -> None:
+    """D-3 : 2–3 extraits (`segment_id`) et les faits/relations déjà extraits."""
+    from factory.models.ir import Chapter, Segment
+
+    segment = Segment(
+        id="w1.c0001.p00001",
+        chapter_index=1,
+        index=1,
+        source_text="黛玉 revint au manoir pour la cérémonie du thé.",
+        source_hash="h",
+        char_count=24,
+    )
+    work = Work(
+        id="w1",
+        title="T",
+        chapters=[Chapter(index=1, char_count=24, segments=[segment])],
+    )
+    extractions = {
+        1: ChapterExtraction(
+            entities=[_char("林黛玉"), _char("黛玉")],
+            facts=[ExtractedFact(entity="黛玉", fact="sœur cadette")],
+            register_info=RegisterInfo(dominant="martial"),
+            summary="Résumé.",
+        )
+    }
+    groups = reduce_mod.group_by_form(reduce_mod._collect_mentions(extractions))
+    messages = reduce_mod._alias_messages(
+        work, extractions, groups, [("黛玉", "林黛玉")]
+    )
+    user = messages[1]["content"]
+    assert "[w1.c0001.p00001]" in user, "extraits datés par segment_id"
+    assert "fait ch.1 : sœur cadette" in user, "contexte extrait déjà connu"
+
+
+async def test_variant_reliquat_counts_undecided_pairs(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """D-3 : une paire sans verdict est le reliquat — jamais fusionnée (A-8)."""
+
+    def handler(model: str, body: dict) -> str:
+        # Un seul verdict pour deux paires : la seconde reste au reliquat.
+        return alias_batch_response([("黛玉", "林黛玉", True)])
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    work = Work(id="w1", title="T")
+    await persist.save_work(session, work)
+    extractions = {
+        1: _ext([_char("林黛玉"), _char("贾黛玉")]),
+        2: _ext([_char("黛玉")]),
+    }
+    outcome = await reduce_mod.resolve_entities(
+        gateway, session, work, extractions, prompt_version="v1", model="m"
+    )
+    assert outcome.reliquat == 1
+    # Le reliquat n'est jamais fusionné : « 贾黛玉 » reste une entité distincte.
+    assert {e.canonical_form for e in outcome} == {"林黛玉", "贾黛玉"}
+
+
+# --- D-4 : homonymes (split) et lien d'alias daté ---------------------------
+
+
+async def test_homonym_split_when_disambiguators_diverge(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """D-4 : même forme, désambiguïsants divergents → séparation validée (LLM)."""
+
+    def handler(model: str, body: dict) -> str:
+        assert "homonyme" in body["messages"][0]["content"]
+        return '{"split": true, "reason": "deux personnages distincts"}'
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    work = Work(id="w1", title="T")
+    await persist.save_work(session, work)
+    extractions = {
+        1: _ext([_char("Han", disambiguator="le mendiant")]),
+        2: _ext([_char("Han", disambiguator="l'empereur")]),
+        3: _ext([_char("Han")]),
+    }
+    resolved = await reduce_mod.resolve_entities(
+        gateway, session, work, extractions, prompt_version="v1", model="m"
+    )
+    assert len(resolved) == 2
+    disambiguators = {e.disambiguator for e in resolved}
+    assert disambiguators == {"le mendiant", "l'empereur"}
+    # Les mentions nues rejoignent le sous-groupe majoritaire (déterministe).
+    total = sum(len(e.chapters) for e in resolved)
+    assert total == 3
+
+
+async def test_homonym_kept_when_split_refused(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """D-4 : `split=false` garde une seule entité (le désambiguïsant dominant)."""
+
+    def handler(model: str, body: dict) -> str:
+        return '{"split": false, "reason": "même personne, deux titres"}'
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    work = Work(id="w1", title="T")
+    await persist.save_work(session, work)
+    extractions = {
+        1: _ext([_char("Han", disambiguator="le mendiant")]),
+        2: _ext([_char("Han", disambiguator="l'empereur")]),
+    }
+    resolved = await reduce_mod.resolve_entities(
+        gateway, session, work, extractions, prompt_version="v1", model="m"
+    )
+    assert len(resolved) == 1
+    assert resolved[0].disambiguator == "le mendiant"
+
+
+async def test_alias_of_link_dated_at_revelation(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """D-4 : `alias_of` est daté du chapitre de révélation, pas de la 1re occurrence.
+
+    « le vieux mendiant » (ch1) = « l'Empereur » révélé au ch50 : le lien porte
+    50, jamais 1 — les deux entités restent distinctes (pas de fusion).
+    """
+    gateway = build_stub_gateway(session, never_called(), tmp_path)
+    work = Work(id="w1", title="T")
+    await persist.save_work(session, work)
+    extractions = {
+        1: _ext([_char("le vieux mendiant")]),
+        5: _ext([_char("l'Empereur")]),
+        50: _ext([_char("le vieux mendiant", alias_of="l'Empereur")]),
+    }
+    resolved = await reduce_mod.resolve_entities(
+        gateway, session, work, extractions, prompt_version="v1", model="m"
+    )
+    by_form = {e.canonical_form: e for e in resolved}
+    assert set(by_form) == {"le vieux mendiant", "l'Empereur"}
+    source = by_form["le vieux mendiant"]
+    assert source.alias_of_form == "l'Empereur"
+    assert source.alias_of_chapter == 50, "le chapitre de révélation, pas le ch1"
+    assert source.first_chapter == 1, "la surface reste datée de sa 1re occurrence"
+
+
+async def test_alias_of_link_dropped_when_unresolved(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """D-4 : une cible non résolue ne crée aucun lien (jamais d'ID orphelin)."""
+    gateway = build_stub_gateway(session, never_called(), tmp_path)
+    work = Work(id="w1", title="T")
+    await persist.save_work(session, work)
+    extractions = {
+        1: _ext([_char("le vieux mendiant", alias_of="神秘人")]),
+    }
+    resolved = await reduce_mod.resolve_entities(
+        gateway, session, work, extractions, prompt_version="v1", model="m"
+    )
+    assert resolved[0].alias_of_form is None
+    assert resolved[0].alias_of_chapter is None

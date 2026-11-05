@@ -53,15 +53,19 @@ def load_extract_prompt(prompts_dir: str | Path, version: str) -> str | None:
 def format_extract_prompt(
     prompt_text: str, source_language: str = "zh-s", target_language: str = "fr"
 ) -> str:
-    """Formate le prompt d'extraction : langues et libellés T-V du profil cible.
+    """Formate le prompt d'extraction : langues, libellés T-V et drapeaux de genre.
 
     `__T_V_LABELS__` reçoit les étiquettes canoniques du profil (`tu`/`vous` pour
     le français) ; sans distinction T-V côté cible, le prompt invite à n'extraire
     des `address_forms` que si la **source** en porte une (schéma canonique).
+    C-1 (D-Q1) : `__GENDERED_SOURCE__` et `__HAS_GRAMMATICAL_GENDER__` sont
+    pilotés par les drapeaux du profil — jamais par la paire de langues.
     """
-    src = get_profile(source_language).name
-    tgt = get_profile(target_language).name
-    politeness = get_profile(target_language).politeness
+    src_profile = get_profile(source_language)
+    tgt_profile = get_profile(target_language)
+    src = src_profile.name
+    tgt = tgt_profile.name
+    politeness = tgt_profile.politeness
     labels = politeness.labels if politeness is not None else ()
     if labels:
         t_v = (
@@ -77,10 +81,35 @@ def format_extract_prompt(
             "(étiquettes canoniques `tu` = informel, `vous` = formel), sinon "
             "liste vide."
         )
+    if src_profile.gendered_source:
+        gendered_source = (
+            "La langue source marque le genre (pronom écrit, désinence) : relever "
+            "`gender` avec `gender_evidence` = fragment source exact qui le prouve. "
+            "Sans preuve dans le chapitre : `unknown` — ne jamais deviner."
+        )
+    else:
+        gendered_source = (
+            "La langue source ne marque pas le genre de façon fiable : ne renseigner "
+            "`gender` que sur une preuve textuelle explicite (`gender_evidence`), "
+            "sinon `unknown` — ne jamais deviner."
+        )
+    if tgt_profile.has_grammatical_gender:
+        gendered_target = (
+            "La cible accorde le genre (déterminants, participes) : le genre des "
+            "personnages est une donnée de traduction critique — extraire chaque "
+            "observation avec sa preuve."
+        )
+    else:
+        gendered_target = (
+            "La cible n'accorde pas le genre grammatical ; les pronoms restent à "
+            "choisir — extraire le genre observé avec sa preuve, sans inventer."
+        )
     return (
         prompt_text.replace("__SOURCE_LANGUAGE__", src)
         .replace("__TARGET_LANGUAGE__", tgt)
         .replace("__T_V_LABELS__", t_v)
+        .replace("__GENDERED_SOURCE__", gendered_source)
+        .replace("__HAS_GRAMMATICAL_GENDER__", gendered_target)
     )
 
 

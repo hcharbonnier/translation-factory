@@ -114,3 +114,62 @@ async def test_style_guide_key_covers_input_version(
         gateway, session, work, extractions, prompt_version="v1", model="m/a"
     )
     assert calls == 2, "format d'entrée différent → nouvel appel (invariant 6)"
+
+
+# --- D-6 : extraits source stratifiés et libellés neutres --------------------
+
+
+def test_source_excerpts_carry_segment_id_and_are_capped() -> None:
+    """D-6 : 3–6 extraits source stratifiés, datés par `segment_id`."""
+    from factory.models.ir import Chapter, Segment
+
+    def chapter(index: int) -> Chapter:
+        segments = [
+            Segment(
+                id=f"w1.c{index:04d}.p00001",
+                chapter_index=index,
+                index=1,
+                source_text=f"texte représentatif du chapitre {index}",
+                source_hash="h",
+                char_count=32,
+            )
+        ]
+        return Chapter(index=index, char_count=32, segments=segments)
+
+    work = Work(id="w1", title="T", chapters=[chapter(i) for i in range(1, 31)])
+    extractions = _extractions(30)
+    excerpts = style_mod.source_excerpts(work, extractions)
+    assert 3 <= len(excerpts) <= 6
+    assert all(line.startswith("[w1.c") for line in excerpts), "segment_id daté"
+    assert excerpts == style_mod.source_excerpts(work, extractions), "déterministe"
+
+
+def test_build_style_messages_include_source_excerpts() -> None:
+    """D-6 : les extraits source s'ajoutent aux résumés échantillonnés."""
+    from factory.models.ir import Chapter, Segment
+
+    segment = Segment(
+        id="w1.c0001.p00001",
+        chapter_index=1,
+        index=1,
+        source_text="黛玉 revint au manoir.",
+        source_hash="h",
+        char_count=12,
+    )
+    work = Work(
+        id="w1",
+        title="T",
+        chapters=[Chapter(index=1, char_count=12, segments=[segment])],
+    )
+    messages = style_mod.build_style_messages(work, _extractions(6))
+    user = messages[1]["content"]
+    assert "Extraits source (segment_id)" in user
+    assert "[w1.c0001.p00001]" in user
+
+
+def test_system_prompt_is_neutral_and_names_new_fields() -> None:
+    """D-6 : rendu neutre — pas de règle linguistique en dur, champs nommés."""
+    prompt = style_mod.build_system_prompt("zh-s", "fr")
+    assert "chengyu" not in prompt, "libellé zh-specific levé"
+    assert "idioms_fixed_expressions" in prompt
+    assert "address_and_names" in prompt

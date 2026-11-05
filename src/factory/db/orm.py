@@ -176,6 +176,17 @@ class Entity(Base):
     canonical_form: Mapped[str] = mapped_column(String(256))
     first_chapter: Mapped[int | None] = mapped_column(Integer)
     revealed_at_chapter: Mapped[int | None] = mapped_column(Integer)
+    # C-2 : genre réduit (vote majoritaire pondéré par les preuves) + régime
+    # courant (`gender_from_chapter` = chapitre d'entrée de la transition).
+    gender: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    gender_from_chapter: Mapped[int | None] = mapped_column(Integer)
+    # D-4 : homonyme discriminé + lien d'alias daté (révélation d'identité).
+    # `alias_of` = ID de l'entité cible — intégrité portée par le code (comme
+    # `supersedes_id`), pas de FK : la cible peut être élaguée sans casser la
+    # source (append-only, jamais de suppression de ligne).
+    disambiguator: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    alias_of: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    alias_of_from_chapter: Mapped[int | None] = mapped_column(Integer)
     # Héritage inter-œuvres (série, WorkRelation) : ligne copiée depuis la bible
     # d'une œuvre antérieure (`auteur="inherited"`). Pas de FK — comme
     # `supersedes_id`, la provenance survit à la purge de la source ; l'intégrité
@@ -250,6 +261,44 @@ class CharacterFact(Base):
     # telle quelle, l'intégrité est portée par le code (append-only, jamais de
     # suppression de ligne).
     supersedes_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # D-5 : fold de faits — remplacement d'un **lot** (condensé pré-passe) et
+    # facettes structurées (statut / camp de l'entité à la date du fait).
+    supersedes_ids: Mapped[list[int] | None] = mapped_column(JsonType, nullable=True)
+    statut: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    camp: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Héritage inter-œuvres (série) — cf. `Entity.origin_work_id`.
+    origin_work_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    origin_ref_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+class PersonMarker(Base):
+    """Marqueur de personne (C-2, append-only) : genre, auto-désignation, honorifique.
+
+    Une ligne par observation datée — la matière du vote de genre
+    (`kind="gender"`), de l'auto-désignation (`kind="self_ref"`) et de
+    l'honorifique (`kind="honorific"`, `peer_entity_id` = locuteur).
+    """
+
+    __tablename__ = "person_markers"
+    __table_args__ = (
+        UniqueConstraint(
+            "entity_id", "kind", "form", "chapter", "version", name="uq_person_marker_obs"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("entities.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    form: Mapped[str] = mapped_column(String(256))
+    chapter: Mapped[int] = mapped_column(Integer)
+    gender: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    register: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    peer_entity_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    evidence: Mapped[str] = mapped_column(Text, default="")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    # Provenance : prepass (extraction) | human (webui) | inherited. Invariant 9.
+    auteur: Mapped[str] = mapped_column(String(16), default="prepass")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     # Héritage inter-œuvres (série) — cf. `Entity.origin_work_id`.
     origin_work_id: Mapped[str | None] = mapped_column(String(32), nullable=True)

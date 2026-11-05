@@ -18,7 +18,7 @@ from factory.models.prepass import (
     RegisterInfo,
 )
 from factory.prepass import reduce as reduce_mod
-from tests.helpers import build_stub_gateway, make_transport, never_called
+from tests.helpers import alias_batch_response, build_stub_gateway, make_transport, never_called
 
 
 def _ext(
@@ -91,7 +91,7 @@ async def test_address_forms_attached_to_merged_variants(
     """Les formes extraites rattachent l'entité par sa variante (canonique)."""
 
     def handler(model: str, body: dict) -> str:
-        return '{"same_entity": true}'
+        return alias_batch_response([("黛玉", "林黛玉", True)])
 
     gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
     work = Work(id="w1", title="T")

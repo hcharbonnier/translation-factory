@@ -19,6 +19,7 @@ from factory.db.orm import CharacterFact as CharacterFactRow
 from factory.db.orm import Entity as EntityRow
 from factory.db.orm import EntityRelation as EntityRelationRow
 from factory.db.orm import Job as JobRow
+from factory.db.orm import PersonMarker as PersonMarkerRow
 from factory.db.orm import QaResult as QaResultRow
 from factory.db.orm import Segment as SegmentRow
 from factory.db.orm import SegmentRisk as SegmentRiskRow
@@ -39,6 +40,7 @@ from factory.models.bible import (
     Entity,
     EntityRelation,
     EntityType,
+    PersonMarker,
     RelationEvidence,
     SegmentRisk,
     StyleGuide,
@@ -258,7 +260,9 @@ def _bible_version(
     """Version de bible : décisions, style, faits **et alias** courants.
 
     Les alias sont rendus dans le prompt : les ignorer laisserait une traduction
-    périmée après leur édition (invariant 6).
+    périmée après leur édition (invariant 6). Les marqueurs de personne (C-2) ne
+    sont pas encore rendus : leur ref de `context_hash` arrive avec le rendu de
+    genre (J6, `entity_refs` gagne `gv`) — rien à invalider avant.
     """
     version = max((d.version for d in latest_decision.values()), default=0)
     if style_version is not None:
@@ -377,6 +381,17 @@ async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
         .scalars()
         .all()
     )
+    marker_rows = (
+        (
+            await session.execute(
+                select(PersonMarkerRow)
+                .where(PersonMarkerRow.entity_id.in_(entity_ids))
+                .order_by(PersonMarkerRow.entity_id, PersonMarkerRow.kind, PersonMarkerRow.version)
+            )
+        )
+        .scalars()
+        .all()
+    )
     address_rows = (
         (
             await session.execute(
@@ -430,8 +445,11 @@ async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
     latest_decision, latest_alias = _latest_term_rows(decision_rows, alias_rows)
 
     # Faits courants : les lignes remplacées par une édition (`supersedes_id`)
-    # sortent de la vue (l'historique reste en base, append-only).
+    # ou par un fold de la pré-passe (`supersedes_ids`, D-5) sortent de la vue
+    # (l'historique reste en base, append-only).
     superseded_ids = {f.supersedes_id for f in fact_rows if f.supersedes_id is not None}
+    for f in fact_rows:
+        superseded_ids.update(f.supersedes_ids or ())
     current_facts = [f for f in fact_rows if f.id not in superseded_ids]
 
     # Dernier résumé par (scope, ref_id).
@@ -460,6 +478,11 @@ async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
                 canonical_form=e.canonical_form,
                 first_chapter=e.first_chapter,
                 revealed_at_chapter=e.revealed_at_chapter,
+                gender=e.gender,
+                gender_from_chapter=e.gender_from_chapter,
+                disambiguator=e.disambiguator,
+                alias_of=e.alias_of,
+                alias_of_from_chapter=e.alias_of_from_chapter,
                 origin_work_id=e.origin_work_id,
                 origin_ref_id=e.origin_ref_id,
             )
@@ -506,10 +529,31 @@ async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
                 version=f.version,
                 auteur=f.auteur,
                 supersedes_id=f.supersedes_id,
+                supersedes_ids=list(f.supersedes_ids or ()),
+                statut=f.statut,
+                camp=f.camp,
                 origin_work_id=f.origin_work_id,
                 origin_ref_id=f.origin_ref_id,
             )
             for f in current_facts
+        ],
+        person_markers=[
+            PersonMarker(
+                id=m.id,
+                entity_id=m.entity_id,
+                kind=m.kind,
+                form=m.form,
+                chapter=m.chapter,
+                gender=m.gender,
+                register_info=m.register,
+                peer_entity_id=m.peer_entity_id,
+                evidence=m.evidence,
+                version=m.version,
+                auteur=m.auteur,
+                origin_work_id=m.origin_work_id,
+                origin_ref_id=m.origin_ref_id,
+            )
+            for m in marker_rows
         ],
         address_rules=[
             AddressRule(

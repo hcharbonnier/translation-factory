@@ -64,28 +64,32 @@ def test_unfound_forms_deterministic_order() -> None:
     assert reduce_mod.unfound_forms(work, extractions) == ["Beta", "Zeta"]
 
 
-def test_variant_pairs_dropped_zero_under_cap() -> None:
-    """Sous le plafond : aucune paire coupée, le bilan est à zéro."""
-    extractions = {
-        1: _ext([_char("林黛玉")]),
-        2: _ext([_char("黛玉")]),
-    }
-    groups = reduce_mod.mention_groups(extractions)
-    assert reduce_mod.variant_pairs_dropped(groups) == 0
+def test_variant_batch_plan_covers_all_candidates() -> None:
+    """D-3 : le plan de lots couvre **toutes** les paires — reliquat structurel nul.
 
-
-def test_variant_pairs_dropped_counts_above_cap() -> None:
-    """Au-delà du plafond de fusions : le bilan porte le nombre exact de paires
-    jamais examinées (la longue traîne coupée par fréquence décroissante).
-
-    Formes `a000`…`a104` ⊂ `a000zz`…`a104zz` : exactement 105 paires, sans
-    appariement croisé (indices à zéro non significatif).
+    Le plafond silencieux de 100 est remplacé par un traitement par lots :
+    105 candidats → 11 lots, aucune paire hors traitement (seuil pré-enregistré
+    « reliquat = 0 » : si un plafond revient, cette couverture casse).
     """
-    entities = [_char(f"a{i:03d}") for i in range(105)]
-    entities += [_char(f"a{i:03d}zz") for i in range(105)]
+    entities = [_char(f"名{i:03d}") for i in range(105)]
+    entities += [_char(f"名{i:03d}号") for i in range(105)]
     extractions = {1: _ext(entities)}
     groups = reduce_mod.mention_groups(extractions)
-    assert reduce_mod.variant_pairs_dropped(groups) == 5
+    candidates = reduce_mod.variant_candidates(groups)
+    assert len(candidates) == 105
+    batches = reduce_mod.variant_batch_plan(candidates)
+    scheduled = [pair for batch in batches for pair in batch]
+    assert sorted(scheduled) == sorted(candidates), "aucune paire hors du plan de lots"
+    assert len(batches) == 11, "lots de 10 — la traîne reste couverte"
+    assert all(len(batch) <= 10 for batch in batches)
+
+
+def test_variant_min_len_by_script() -> None:
+    """D-3 : seuil de longueur par script (profil source), pas une constante globale."""
+    from factory.languages import get_profile
+
+    assert get_profile("zh-s").term_rules.variant_min_len == 2
+    assert get_profile("en").term_rules.variant_min_len >= 2
 
 
 def test_fallback_language_codes_reports_unregistered_only() -> None:

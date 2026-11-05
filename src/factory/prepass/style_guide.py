@@ -16,30 +16,28 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from factory.db.orm import StyleGuide
 from factory.languages import get_profile
 from factory.llm.client import CallPlan, LlmGateway, idempotency_key
-from factory.models.ir import Work
+from factory.models.ir import SegmentType, Work
 from factory.models.prepass import ChapterExtraction, StyleGuideContent
 
 
 def build_system_prompt(source_language: str = "zh-s", target_language: str = "fr") -> str:
+    """Prompt du guide de style — rendu **neutre** (D-6).
+
+    Les conventions sont celles du schéma (`idioms_fixed_expressions`,
+    `address_and_names`…), jamais une règle linguistique en dur par langue
+    (invariant : toute règle linguistique vit dans `factory/languages.py`).
+    """
     src = get_profile(source_language).name
     tgt = get_profile(target_language).name
-    conventions = ""
-    if source_language.startswith("zh"):
-        conventions = (
-            " la convention pour les chengyu (expressions de quatre caractères), "
-            "la poésie, les onomatopées,"
-        )
-    elif source_language == "ja":
-        conventions = (
-            " la convention pour les suffixes honorifiques (-san, -sama, -kun, -chan…), "
-            "les onomatopées (gitaigo/giongo),"
-        )
     return (
         f"Tu rédiges le guide de style d'un pipeline de traduction d'une œuvre en {src} vers "
-        f"{tgt}. À partir des registres et des extraits fournis, définis : la voix narrative, le "
-        "temps de narration, le registre par type de scène (dialogue, narration, poème, message "
-        f"système){conventions} et les messages système. Langue de sortie : les libellés du "
-        f"guide (voix, registres, conventions) sont rédigés en {tgt}. "
+        f"{tgt}. À partir des registres, des résumés et des extraits source fournis, définis : "
+        "la voix narrative, le temps de narration, le registre par type de scène (dialogue, "
+        "narration, poème, message système), les expressions idiomatiques et figées "
+        "(`idioms_fixed_expressions`), la poésie, les onomatopées, les messages système, "
+        "et les noms et formes d'appel (`address_and_names` : tutoiement, honorifiques, "
+        "auto-désignations). Langue de sortie : les libellés du guide (voix, registres, "
+        f"conventions) sont rédigés en {tgt}. "
         "Réponds UNIQUEMENT en JSON conforme au schéma."
     )
 
@@ -62,13 +60,20 @@ def _register_distribution(extractions: dict[int, ChapterExtraction]) -> dict[st
 #: - `2` = échantillon stratifié par registre dominant, réparti sur l'œuvre (R15) ;
 #: - `3` = + guide hérité d'une œuvre de série en entrée (enrichissement plutôt
 #:   que réécriture — la base stylistique est celle de la série, invariant 2).
-STYLE_INPUT_VERSION = 3
+#: - `4` = + extraits **source** stratifiés (`segment_id`, D-6) en plus des
+#:   résumés ; libellés de schéma neutres (`idioms_fixed_expressions`,
+#:   `address_and_names`).
+STYLE_INPUT_VERSION = 4
 
 #: Nombre maximal d'extraits (résumés de chapitre) fournis au rédacteur du guide.
 #: R15 : 3 extraits (les 3 premiers chapitres) ne couvrent ni la distribution des
 #: registres ni la longueur de l'œuvre — le guide était rédigé sur un échantillon
 #: biaisé.
 STYLE_SAMPLE_LIMIT = 12
+
+#: Extraits **source** stratifiés (D-6) : 3 à 6, avec leur `segment_id`.
+STYLE_EXCERPT_LIMIT = 6
+STYLE_EXCERPT_CHARS = 200
 
 
 def _spread(values: list[int], take: int) -> list[int]:
@@ -109,6 +114,34 @@ def sample_chapters(
     return sorted(picked)
 
 
+def source_excerpts(
+    work: Work, extractions: dict[int, ChapterExtraction], limit: int = STYLE_EXCERPT_LIMIT
+) -> list[str]:
+    """Extraits source stratifiés avec `segment_id` (D-6, déterministe).
+
+    Un extrait par chapitre de l'échantillon stratifié (registres répartis sur
+    l'œuvre), tiré du segment le plus long du chapitre — le plus représentatif ;
+    3 à 6 extraits, jamais plus.
+    """
+    chapters_by_index = {c.index: c for c in work.chapters}
+    picked = _spread(sample_chapters(extractions), max(3, limit))
+    lines: list[str] = []
+    for idx in picked[:limit]:
+        chapter = chapters_by_index.get(idx)
+        if chapter is None:
+            continue
+        segments = [s for s in chapter.segments if s.type is not SegmentType.TITLE] or list(
+            chapter.segments
+        )
+        if not segments:
+            continue
+        seg = max(segments, key=lambda s: s.char_count)
+        text = seg.source_text[:STYLE_EXCERPT_CHARS].replace("\n", " ").strip()
+        if text:
+            lines.append(f"[{seg.id}] {text}")
+    return lines
+
+
 def build_style_messages(
     work: Work,
     extractions: dict[int, ChapterExtraction],
@@ -119,11 +152,14 @@ def build_style_messages(
         f"Chapitre {idx} (registre {extractions[idx].register_info.dominant}) : {extractions[idx].summary}"
         for idx in sample_chapters(extractions)
     ]
+    excerpts = source_excerpts(work, extractions)
     user = (
         f"Œuvre : {work.title}\n"
         f"Distribution des registres : {dist}\n"
         f"Extraits :\n" + "\n".join(samples)
     )
+    if excerpts:
+        user += "\nExtraits source (segment_id) :\n" + "\n".join(excerpts)
     if inherited_content:
         # Série littéraire : le guide de l'œuvre de référence est la **base** —
         # on l'enrichit et on l'adapte à ce tome, on ne le réécrit pas.

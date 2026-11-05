@@ -58,3 +58,56 @@ def test_extract_json_address_forms_optional() -> None:
     assert "address_forms" not in schema["required"], "optionnel : liste vide si source sans T-V"
     form_schema = schema["properties"]["address_forms"]["items"]["properties"]["form"]
     assert form_schema["enum"] == ["tu", "vous"]
+
+
+# --- C-1 : genre, honorifiques, auto-désignations (schéma v5) ----------------
+
+
+def test_extract_prompt_gender_placeholders_follow_profile_flags() -> None:
+    """C-1 : les drapeaux de profil pilotent le prompt (jamais la paire)."""
+    text = (PROMPTS_DIR / "v5" / "extract.md").read_text(encoding="utf-8")
+    assert "__GENDERED_SOURCE__" in text
+    assert "__HAS_GRAMMATICAL_GENDER__" in text
+    zh_fr = map_mod.format_extract_prompt(text, "zh-s", "fr")
+    assert "__GENDERED_SOURCE__" not in zh_fr
+    assert "marque le genre" in zh_fr, "gendered_source (zh-s) = True"
+    assert "accorde le genre" in zh_fr, "has_grammatical_gender (fr) = True"
+    zh_en = map_mod.format_extract_prompt(text, "zh-s", "en")
+    assert "n'accorde pas le genre grammatical" in zh_en
+    sv_fr = map_mod.format_extract_prompt(text, "sv", "fr")
+    assert "ne marque pas le genre de façon fiable" in sv_fr, "repli `other` : ne pas deviner"
+
+
+def test_extract_json_mirrors_c1_d4_d5_fields() -> None:
+    """Le miroir `extract.json` porte les champs du schéma d'extraction (C-1/D-4/D-5)."""
+    import json
+
+    schema = json.loads((PROMPTS_DIR / "v5" / "extract.json").read_text(encoding="utf-8"))
+    entity_props = schema["properties"]["entities"]["items"]["properties"]
+    assert entity_props["gender"]["enum"] == [
+        "masculine",
+        "feminine",
+        "neuter",
+        "plural",
+        "unknown",
+    ]
+    assert "gender_evidence" in entity_props
+    assert "disambiguator" in entity_props
+    assert "alias_of" in entity_props
+    fact_props = schema["properties"]["facts"]["items"]["properties"]
+    assert {"statut", "camp"} <= set(fact_props)
+    address_props = schema["properties"]["address_forms"]["items"]["properties"]
+    assert "honorific" in address_props
+    assert "self_refs" in schema["properties"]
+    self_ref_props = schema["properties"]["self_refs"]["items"]["properties"]
+    assert {"entity", "form", "register"} <= set(self_ref_props)
+    # Miroir du modèle Pydantic réellement consommé par le map (outil structuré).
+    from typing import get_args
+
+    from factory.models.prepass import ChapterExtraction
+
+    fields = ChapterExtraction.model_fields
+    assert {"entities", "relations", "facts", "address_forms", "self_refs"} <= set(fields)
+    entity_model = get_args(fields["entities"].annotation)[0]
+    for field in ("gender", "gender_evidence", "disambiguator", "alias_of"):
+        assert field in entity_model.model_fields

@@ -9,6 +9,10 @@ from pydantic import BaseModel, Field
 
 from factory.models.relations import RelationKind
 
+#: Plafond de faits rendus par fiche à date (D-5) — et déclencheur du fold de
+#: faits de la pré-passe. Valeur de départ pré-enregistrée, à calibrer.
+FACT_CARD_LIMIT = 8
+
 
 class EntityType(StrEnum):
     CHARACTER = "character"
@@ -26,6 +30,20 @@ class Entity(BaseModel):
     canonical_form: str
     first_chapter: int | None = None
     revealed_at_chapter: int | None = None
+    # --- C-2 (D-Q1) : genre réduit (vote majoritaire pondéré par les preuves) ---
+    # `gender` = régime courant ; `gender_from_chapter` = chapitre d'entrée de ce
+    # régime (une transition explicite l'emporte à date). `None` = non décidé
+    # (jamais deviné, invariant 2).
+    gender: str | None = None
+    gender_from_chapter: int | None = None
+    # --- D-4 : homonymes et révélation d'identité ---
+    # `disambiguator` : discriminant d'homonyme (« le mendiant » vs « l'empereur »).
+    # `alias_of` : entité cible dont **cette** entité est un alias, lien daté
+    # `alias_of_from_chapter` (chapitre de révélation, jamais la première
+    # occurrence de la surface).
+    disambiguator: str | None = None
+    alias_of: str | None = None
+    alias_of_from_chapter: int | None = None
     # Héritage inter-œuvres (série) : ligne copiée depuis une œuvre antérieure
     # (`auteur="inherited"`) — `origin_ref_id` = ID de la ligne source. Même
     # régime sur toutes les familles de la bible.
@@ -79,6 +97,36 @@ class CharacterFact(BaseModel):
     version: int = 1
     auteur: str = "prepass"  # prepass (extraction) | human (webui) | inherited
     supersedes_id: int | None = None
+    # D-5 : fold de faits — `supersedes_ids` remplace un **lot** de faits
+    # (condensé de la pré-passe) ; les facettes structurées `statut`/`camp`
+    # posent le statut et le camp de l'entité à la date du fait.
+    supersedes_ids: list[int] = Field(default_factory=list)
+    statut: str | None = None
+    camp: str | None = None
+    origin_work_id: str | None = None
+    origin_ref_id: str | None = None
+
+
+class PersonMarker(BaseModel):
+    """Marqueur de personne (C-2, append-only) : genre, auto-désignation, honorifique.
+
+    Une ligne par observation datée : c'est la matière du vote de genre
+    (`kind="gender"`), de l'auto-désignation (`kind="self_ref"`, `register`) et
+    de l'honorifique (`kind="honorific"`, `peer_entity_id` = locuteur). Les
+    versions 1..n par observation rendent la ref de `context_hash` unique.
+    """
+
+    id: int | None = None
+    entity_id: str
+    kind: str  # gender | self_ref | honorific
+    form: str
+    chapter: int
+    gender: str | None = None
+    register_info: str | None = None
+    peer_entity_id: str | None = None
+    evidence: str = ""
+    version: int = 1
+    auteur: str = "prepass"  # prepass (extraction) | human (webui) | inherited
     origin_work_id: str | None = None
     origin_ref_id: str | None = None
 
@@ -176,6 +224,7 @@ class Bible(BaseModel):
     relations: list[EntityRelation] = Field(default_factory=list)
     address_rules: list[AddressRule] = Field(default_factory=list)
     risks: list[SegmentRisk] = Field(default_factory=list)
+    person_markers: list[PersonMarker] = Field(default_factory=list)
     style_guide: StyleGuide | None = None
     summaries: list[Summary] = Field(default_factory=list)
     #: Série littéraire : résumé d'œuvre de la source de lecture (relation

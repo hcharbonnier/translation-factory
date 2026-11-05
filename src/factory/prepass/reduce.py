@@ -2,16 +2,22 @@
 
 Regroupement en deux étages (toutes langues, aucune règle par paire) :
 
-1. **Variante orthographique** (règle) : casse, espaces et apostrophes non
-   significatifs — « Lin Daiyu » ≡ « LIN DAIYU » ≡ « LinDaiyu ».
+1. **Variante orthographique** (règle) : casse non significative partout ; espaces
+   et apostrophes non significatifs **seulement en script sans espaces** (D-2) —
+   « 林 黛 玉 » ≡ « 林黛玉 », mais « Ma Ry » ≢ « Mary ».
 2. **Variante par contenance** (validée par LLM, rôle `analyst`) : une forme
    courte contenue dans une forme longue (`黛玉` ⊂ `林黛玉`) peut être un surnom
    de la même entité — ou une entité distincte (`Han` ⊂ `Hannah`). Chaque fusion
-   est décidée par le LLM, jamais par la règle (invariant 2 : la bible décide).
+   est décidée par le LLM, jamais par la règle (invariant 2 : la bible décide) ;
+   les validations sont traitées **par lots** (D-3) avec contexte (extraits,
+   relations, faits) et bilan du reliquat — aucun plafond silencieux.
 
-Puis résolution de type (règle d'abord, validation LLM des conflits), fréquences
-et 1re apparition. La forme canonique est la surface la plus fréquente du
-groupe (déterministe) ; toutes les surfaces du groupe deviennent des alias.
+Puis : séparation des homonymes (D-4, validation LLM `split` sur
+désambiguïsants divergents), liens d'alias **datés** (`alias_of` : la date de la
+fusion est le chapitre de révélation de l'identité), genre réduit (C-2 : vote
+majoritaire pondéré par les preuves, une transition explicite l'emporte à date),
+fréquences et 1re apparition. La forme canonique est la surface la plus fréquente
+du groupe (déterministe) ; toutes les surfaces du groupe deviennent des alias.
 """
 
 from __future__ import annotations
@@ -32,19 +38,38 @@ from factory.db.orm import (
     CharacterFact,
     Entity,
     EntityRelation,
+    PersonMarker,
     SegmentRisk,
     SegmentTerm,
     TermDecision,
 )
+from factory.languages import (
+    alias_form_word_bounded,
+    alias_match_word_bounded,
+    compact_form_key,
+    get_profile,
+)
 from factory.llm.client import CallPlan, LlmGateway, idempotency_key
 from factory.llm.parallel import DEFAULT_PHASE_CONCURRENCY, fan_out, unit_limit, unit_session
-from factory.models.bible import EntityType
+from factory.models.bible import FACT_CARD_LIMIT, EntityType
 from factory.models.ir import Work
-from factory.models.prepass import AliasResolution, ChapterExtraction, TypeResolution
+from factory.models.prepass import (
+    AliasBatchResolution,
+    ChapterExtraction,
+    EntitySplit,
+    FactFold,
+    TypeResolution,
+)
 
-# Bornes de coût de la validation de variantes (le reste reste non fusionné).
+#: Forme courte minimale d'une paire de fusion, repli hors profil (D-3).
 _MIN_VARIANT_LEN = 2
-_MAX_VARIANT_VALIDATIONS = 100
+#: Taille d'un lot de validation de variantes (D-3 : traitement par lots —
+#: un appel couvre plusieurs paires, la traîne n'est plus coupée par un plafond).
+_VARIANT_BATCH_SIZE = 10
+#: Extrait de contexte par forme dans les messages de fusion (D-3).
+_FORM_EXCERPT_LIMIT = 3
+#: Longueur maximale d'un extrait de contexte (autour de la première occurrence).
+_EXCERPT_RADIUS = 60
 
 # Palier de progression de la réduction : événement `{phase, current, total, message}`.
 ReduceProgressFn = Callable[[dict[str, Any]], Awaitable[None]]
@@ -70,6 +95,14 @@ class ResolvedEntity:
     chapters: list[int] = field(default_factory=list)
     # Toutes les surfaces du groupe (canonique incluse) → chapitres d'apparition.
     aliases: dict[str, list[int]] = field(default_factory=dict)
+    # C-2 : genre réduit (régime courant) + chapitre d'entrée du régime.
+    gender: str | None = None
+    gender_from_chapter: int | None = None
+    # D-4 : discriminant d'homonyme et lien d'alias daté (forme cible, chapitre
+    # de révélation — la cible est résolue en ID à la persistance).
+    disambiguator: str | None = None
+    alias_of_form: str | None = None
+    alias_of_chapter: int | None = None
 
 
 @dataclass
@@ -78,6 +111,18 @@ class _Mention:
     type: EntityType
     chapter: int
     role: str
+    # C-1/D-4 : genre observé (avec preuve) et désambiguïsant de la surface.
+    gender: str = "unknown"
+    gender_evidence: str = ""
+    disambiguator: str = ""
+
+
+@dataclass
+class _AliasLinkObs:
+    """Observation d'un lien `alias_of` (D-4) : (forme cible, chapitres de révélation)."""
+
+    target_form: str
+    chapters: list[int] = field(default_factory=list)
 
 
 @dataclass
@@ -90,10 +135,25 @@ class _RelObs:
 
 @dataclass
 class VariantVerdicts:
-    """Verdicts de fusion par contenance : confirmées et rejetées (LLM)."""
+    """Verdicts de fusion par contenance : confirmées, rejetées, sans verdict.
+
+    `undecided` = le **reliquat** (D-3, A-8) : paires jamais tranchées (lot
+    échoué, verdict manquant) — jamais fusionnées, comptées au bilan.
+    """
 
     merges: dict[str, str] = field(default_factory=dict)  # courte -> longue
     rejected: set[tuple[str, str]] = field(default_factory=set)
+    undecided: list[tuple[str, str]] = field(default_factory=list)
+
+
+class ResolvedEntities(list[ResolvedEntity]):
+    """Entités résolues + bilan du reliquat de variantes (D-3).
+
+    Liste simple (les appels historiques la consomment telle quelle) portant
+    `reliquat` = paires de variantes sans verdict, jamais fusionnées (A-8).
+    """
+
+    reliquat: int = 0
 
 
 def entity_id(work_id: str, canonical_form: str) -> str:
@@ -108,15 +168,14 @@ def entity_id(work_id: str, canonical_form: str) -> str:
 
 
 def _compact(form: str) -> str:
-    """Clé de variante orthographique : casse, espaces et apostrophes non significatifs.
+    """Clé de variante orthographique (D-2, `languages.compact_form_key`).
 
-    Neutre en langue : « Lin Daiyu » ≡ « LinDaiyu » ≡ « LIN DAIYU » ; « l'Ordre »
-    ≡ « lOrdre » ≡ « l’Ordre » (apostrophe droite, courbe ou ʼ) ; « 林 黛 玉 » ≡
-    « 林黛玉 ». Les apostrophes sont retirées comme les espaces : l'équivalence
-    doit être complète, pas à moitié.
+    Casse non significative partout ; apostrophes et espaces internes non
+    significatifs **seulement en script sans espaces** : « Lin Daiyu » ≢
+    « LinDaiyu », « Ma Ry » ≢ « Mary », mais « 林 黛 玉 » ≡ « 林黛玉 ». La clé
+    dérive les IDs d'entité : sa stabilité est celle de l'invariant 6.
     """
-    form = form.replace("\u2019", "'").replace("\u02bc", "'")
-    return re.sub(r"[\s']+", "", form).casefold()
+    return compact_form_key(form)
 
 
 #: Préfixe d'identifiant de segment dans l'entrée du map : `[w001.c0002.p00012]`.
@@ -159,6 +218,9 @@ def _collect_mentions(extractions: dict[int, ChapterExtraction]) -> list[_Mentio
                     type=ent.type,
                     chapter=chapter_index,
                     role=ent.role,
+                    gender=ent.gender,
+                    gender_evidence=ent.gender_evidence,
+                    disambiguator=ent.disambiguator.strip(),
                 )
             )
     return mentions
@@ -182,16 +244,53 @@ def mention_groups(extractions: dict[int, ChapterExtraction]) -> dict[str, list[
     return group_by_form(_collect_mentions(extractions))
 
 
-def variant_pairs_dropped(groups: dict[str, list[_Mention]]) -> int:
-    """Paires de fusion jamais examinées par le plafond `_MAX_VARIANT_VALIDATIONS`.
+def variant_candidates(
+    groups: dict[str, list[_Mention]], *, min_len: int = _MIN_VARIANT_LEN
+) -> list[tuple[str, str]]:
+    """Paires (courte, longue) en contenance stricte — candidats de fusion.
 
-    Le plafond coupe la longue traîne des candidats de fusion (par fréquence
-    décroissante) : les paires écartées ne sont **jamais** validées par le LLM.
-    Cette fonction rend la coupe visible dans le bilan du job (A-8) — même
-    liste de candidats, même plafond que `_validate_variants`.
+    Unicité de la paire, tri déterministe par fréquence décroissante puis formes.
+    Seuil de longueur par script (D-3, `TermRules.variant_min_len`) : les formes
+    trop courtes sont exclues (bruit dans toutes les langues). Frontières de mot
+    (D-2) : une forme n'est candidate que si elle apparaît comme **mot entier**
+    dans la longue (« Han » ⊂ « Hannah » n'est même pas un candidat — « Daiyu »
+    ⊂ « Lin Daiyu » le reste) ; les scripts sans espaces gardent la contenance
+    brute.
     """
-    candidates = variant_candidates(groups)
-    return max(0, len(candidates) - _MAX_VARIANT_VALIDATIONS)
+    keys = sorted(groups)
+    pairs: set[tuple[str, str]] = set()
+    for short in keys:
+        if len(short) < min_len:
+            continue
+        for long in keys:
+            if short == long or short not in long:
+                continue
+            # D-2 : frontières de mot pour les formes de script à espaces
+            # (« Han » ⊂ « Hannah » n'est pas candidat) ; sous-chaîne brute pour
+            # les scripts sans espaces (« 黛玉 » ⊂ « 林黛玉 »).
+            if alias_match_word_bounded(short) and not alias_form_word_bounded(
+                long, short, long.index(short)
+            ):
+                continue
+            pairs.add((short, long))
+
+    def rank(pair: tuple[str, str]) -> tuple[int, str, str]:
+        short, long = pair
+        freq = min(len(groups[short]), len(groups[long]))
+        return (-freq, short, long)
+
+    return sorted(pairs, key=rank)
+
+
+def variant_batch_plan(
+    candidates: list[tuple[str, str]], *, batch_size: int = _VARIANT_BATCH_SIZE
+) -> list[list[tuple[str, str]]]:
+    """Partition déterministe des candidats en lots de validation (D-3).
+
+    Couverture **totale** : aucune paire n'est écartée par le plan de lots (le
+    reliquat ne peut venir que d'un lot sans verdict, jamais d'un plafond).
+    """
+    return [candidates[i : i + batch_size] for i in range(0, len(candidates), batch_size)]
 
 
 def unfound_forms(work: Work, extractions: dict[int, ChapterExtraction]) -> list[str]:
@@ -220,30 +319,6 @@ def unfound_forms(work: Work, extractions: dict[int, ChapterExtraction]) -> list
 def is_ambiguous(group: list[_Mention]) -> bool:
     """Ambiguïté : même forme, mais types en conflit entre chapitres."""
     return len({m.type for m in group}) > 1
-
-
-def variant_candidates(groups: dict[str, list[_Mention]]) -> list[tuple[str, str]]:
-    """Paires (courte, longue) en contenance stricte — candidats de fusion.
-
-    Unicité de la paire, tri déterministe par fréquence décroissante puis formes.
-    Les formes trop courtes (1 caractère) sont exclues : bruit dans toutes les
-    langues.
-    """
-    keys = sorted(groups)
-    pairs: set[tuple[str, str]] = set()
-    for short in keys:
-        if len(short) < _MIN_VARIANT_LEN:
-            continue
-        for long in keys:
-            if short != long and short in long:
-                pairs.add((short, long))
-
-    def rank(pair: tuple[str, str]) -> tuple[int, str, str]:
-        short, long = pair
-        freq = min(len(groups[short]), len(groups[long]))
-        return (-freq, short, long)
-
-    return sorted(pairs, key=rank)
 
 
 def merge_groups(
@@ -309,6 +384,7 @@ async def resolve_variants(
     session: AsyncSession,
     work: Work,
     groups: dict[str, list[_Mention]],
+    extractions: dict[int, ChapterExtraction],
     *,
     prompt_version: str,
     model: str,
@@ -317,39 +393,44 @@ async def resolve_variants(
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     concurrency: int = DEFAULT_PHASE_CONCURRENCY,
 ) -> VariantVerdicts:
-    """Fusion par contenance validée par LLM (rôle `analyst`).
+    """Fusion par contenance validée par LLM (rôle `analyst`), **par lots** (D-3).
 
-    Retourne les verdicts : `{forme courte: forme longue}` pour chaque fusion
-    confirmée (la **première** candidate confirmée l'emporte — ordre de fréquence
-    déterministe, jamais la dernière assignée) et les paires explicitement
-    rejetées (qui bloquent toute fusion transitive dans `merge_groups`).
-    Chaque paire est une décision unique et idempotente
-    (`(work, paire, prompt_version, model)`) — jamais de fusion automatique
-    (`Han` ⊂ `Hannah` n'est pas une variante).
+    Tous les candidats sont couverts par le plan de lots — aucun plafond
+    silencieux ; le reliquat (paires sans verdict) est compté, jamais fusionné.
+    Chaque lot porte, par paire, 2–3 extraits (`segment_id` + court texte) et
+    les relations/faits déjà extraits pour ces formes. Retourne les verdicts :
+    `{forme courte: forme longue}` pour chaque fusion confirmée (la
+    **première** candidate confirmée l'emporte — ordre de fréquence
+    déterministe) et les paires explicitement rejetées (qui bloquent toute
+    fusion transitive dans `merge_groups`). Chaque lot est une décision unique
+    et idempotente (`(work, lot, prompt_version, model)`) — jamais de fusion
+    automatique (`Han` ⊂ `Hannah` n'est pas une variante).
 
     `model_plain` : spec du rôle **sans trace de raisonnement** — le repli d'une
     troncature (la trace peut boucler : w009, 21/10). C'est un *appel
     différent*, il porte donc sa propre clé d'idempotence (invariant 6).
     """
     verdicts = VariantVerdicts()
-    candidates = variant_candidates(groups)
-    if len(candidates) > _MAX_VARIANT_VALIDATIONS:
-        candidates = candidates[:_MAX_VARIANT_VALIDATIONS]
-    await _reduce_report(progress, 0, len(candidates), "validation des variantes")
+    min_len = get_profile(work.source_language).term_rules.variant_min_len
+    candidates = variant_candidates(groups, min_len=min_len)
+    batches = variant_batch_plan(candidates)
+    await _reduce_report(progress, 0, len(batches), "validation des variantes")
     done = 0
 
-    async def _one(indexed: tuple[int, tuple[str, str]]) -> tuple[str, str, bool]:
+    async def _one(batch: list[tuple[str, str]]) -> list[tuple[str, str, bool | None]]:
         nonlocal done
-        _rank, (short, long) = indexed
-        key = idempotency_key("reduce-alias", work.id, f"{short}->{long}", prompt_version, model)
-        messages = _alias_messages(groups, short, long)
+        digest = hashlib.sha256(
+            "\n".join(f"{short}->{long}" for short, long in batch).encode("utf-8")
+        ).hexdigest()[:16]
+        messages = _alias_messages(work, extractions, groups, batch)
+        key = idempotency_key("reduce-alias-batch", work.id, digest, prompt_version, model)
         replays = (
             [
                 CallPlan(
                     role="analyst",
                     messages=messages,
                     key=idempotency_key(
-                        "reduce-alias", work.id, f"{short}->{long}", prompt_version, model_plain
+                        "reduce-alias-batch", work.id, digest, prompt_version, model_plain
                     ),
                     thinking=False,
                 )
@@ -358,37 +439,104 @@ async def resolve_variants(
             else []
         )
         async with unit_session(session_factory, session) as s:
-            decision, _call = await gateway.complete_resilient(
+            result, _call = await gateway.complete_resilient(
                 session=s,
                 plan=CallPlan(role="analyst", messages=messages, key=key),
-                schema=AliasResolution,
+                schema=AliasBatchResolution,
                 prompt_version=prompt_version,
                 replays=replays,
             )
             # Au fil de l'eau : la validation (et son cache) survit à un arrêt.
             await s.commit()
         done += 1
-        await _reduce_report(progress, done, len(candidates), f"variante {short} ⊂ {long}")
-        return short, long, decision.same_entity
+        await _reduce_report(progress, done, len(batches), f"lot de {len(batch)} paire(s)")
+        answered: dict[tuple[str, str], bool] = {}
+        for verdict in result.verdicts:
+            pair = (verdict.short, verdict.long)
+            answered.setdefault(pair, verdict.same_entity)
+            answered.setdefault((pair[1], pair[0]), verdict.same_entity)
+        return [(short, long, answered.get((short, long))) for short, long in batch]
 
-    # Paires indépendantes (clé par paire) : validation en parallèle, verdicts
+    # Lots indépendants (clé par lot) : validation en parallèle, verdicts
     # collectés dans l'ordre de fréquence — la **première** candidate confirmée
     # l'emporte, jamais la première revenue du réseau.
-    resolved_pairs = await fan_out(
-        list(enumerate(candidates)), _one, limit=unit_limit(session_factory, concurrency)
+    resolved_batches = await fan_out(
+        batches, _one, limit=unit_limit(session_factory, concurrency)
     )
-    for short, long, same_entity in resolved_pairs:
-        if same_entity:
-            if short not in verdicts.merges:
-                verdicts.merges[short] = long
-        else:
-            verdicts.rejected.add((short, long))
+    for batch in resolved_batches:
+        for short, long, same_entity in batch:
+            if same_entity is None:
+                verdicts.undecided.append((short, long))
+            elif same_entity:
+                if short not in verdicts.merges:
+                    verdicts.merges[short] = long
+            else:
+                verdicts.rejected.add((short, long))
     return verdicts
 
 
+def _form_excerpts(work: Work, form: str, limit: int = _FORM_EXCERPT_LIMIT) -> list[str]:
+    """Extraits `[segment_id] …texte…` contenant la forme (D-3, déterministe).
+
+    2–3 extraits courts autour de la première occurrence de chaque segment, dans
+    l'ordre des segments : le LLM décide sur du contexte daté, pas sur des
+    surfaces nues.
+    """
+    if not form:
+        return []
+    excerpts: list[str] = []
+    for chapter in work.chapters:
+        for seg in chapter.segments:
+            index = seg.source_text.find(form)
+            if index < 0:
+                continue
+            start = max(0, index - _EXCERPT_RADIUS)
+            end = min(len(seg.source_text), index + len(form) + _EXCERPT_RADIUS)
+            fragment = seg.source_text[start:end].replace("\n", " ").strip()
+            excerpts.append(f"[{seg.id}] …{fragment}…")
+            if len(excerpts) >= limit:
+                return excerpts
+    return excerpts
+
+
+def _form_extracted_context(
+    extractions: dict[int, ChapterExtraction], surfaces: set[str], limit: int = 6
+) -> list[str]:
+    """Relations/faits déjà extraits mentionnant les formes (D-3, borné)."""
+    lines: list[str] = []
+    for chapter_index in sorted(extractions):
+        extraction = extractions[chapter_index]
+        for rel in extraction.relations:
+            if rel.subject in surfaces or rel.object in surfaces:
+                lines.append(
+                    f"relation ch.{chapter_index} : {rel.subject} — {rel.relation} → "
+                    f"{rel.object} ({rel.evidence})"
+                )
+        for fact in extraction.facts:
+            if fact.entity in surfaces:
+                suffix = ""
+                if fact.statut:
+                    suffix += f" [statut : {fact.statut}]"
+                if fact.camp:
+                    suffix += f" [camp : {fact.camp}]"
+                lines.append(f"fait ch.{chapter_index} : {fact.fact}{suffix}")
+        if len(lines) >= limit:
+            break
+    return lines[:limit]
+
+
 def _alias_messages(
-    groups: dict[str, list[_Mention]], short: str, long: str
+    work: Work,
+    extractions: dict[int, ChapterExtraction],
+    groups: dict[str, list[_Mention]],
+    batch: list[tuple[str, str]],
 ) -> list[dict[str, str]]:
+    """Messages de validation d'un lot de paires (D-3).
+
+    Par paire : description des deux groupes, 2–3 extraits source datés
+    (`segment_id`) et les relations/faits déjà extraits pour ces formes.
+    """
+
     def describe(key: str) -> str:
         group = groups[key]
         types = sorted({m.type.value for m in group})
@@ -399,6 +547,29 @@ def _alias_messages(
             f"{len(chapters)} chapitre(s) {chapters[:12]}"
         )
 
+    def side_context(key: str) -> str:
+        surfaces = sorted({m.form for m in groups[key]})
+        excerpts: list[str] = []
+        for surface in surfaces[:2]:
+            excerpts.extend(_form_excerpts(work, surface))
+        rendered = " | ".join(excerpts) if excerpts else "(aucun)"
+        lines = [f"extraits : {rendered}"]
+        extracted = _form_extracted_context(extractions, set(surfaces))
+        if extracted:
+            lines.append("contexte extrait : " + " ; ".join(extracted))
+        return "\n".join(lines)
+
+    pairs_text = "\n\n".join(
+        f"Paire {index + 1} —\n"
+        f"Forme courte : {describe(short)}\n{side_context(short)}\n"
+        f"Forme longue : {describe(long)}\n{side_context(long)}\n"
+        f"→ même entité ?"
+        for index, (short, long) in enumerate(batch)
+    )
+    verdicts_text = "\n".join(
+        f'- short: "{short}", long: "{long}", same_entity: true|false'
+        for short, long in batch
+    )
     return [
         {
             "role": "system",
@@ -406,17 +577,16 @@ def _alias_messages(
                 "Tu résous des variantes de noms d'entités dans une œuvre narrative, "
                 "quelle que soit la langue. Deux formes extraites peuvent désigner la "
                 "même entité (surnom, forme abrégée, variante) ou deux entités "
-                "distinctes (homonymes). Décide si les deux formes désignent la même "
-                "entité."
+                "distinctes (homonymes). Pour chaque paire, décide si les deux formes "
+                "désignent la même entité, en t'appuyant sur les extraits et le "
+                "contexte fournis. Réponds avec un verdict pour **chaque** paire, "
+                "identifiée par ses formes exactes (short/long) :"
+                f"\n{verdicts_text}"
             ),
         },
         {
             "role": "user",
-            "content": (
-                f"Forme courte : {describe(short)}.\n"
-                f"Forme longue : {describe(long)}.\n"
-                "S'agit-il de la même entité ?"
-            ),
+            "content": pairs_text,
         },
     ]
 
@@ -433,7 +603,7 @@ async def resolve_entities(
     progress: ReduceProgressFn | None = None,
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     concurrency: int = DEFAULT_PHASE_CONCURRENCY,
-) -> list[ResolvedEntity]:
+) -> ResolvedEntities:
     mentions = _collect_mentions(extractions)
     groups = group_by_form(mentions)
     verdicts = await resolve_variants(
@@ -441,6 +611,7 @@ async def resolve_entities(
         session,
         work,
         groups,
+        extractions,
         prompt_version=prompt_version,
         model=model,
         model_plain=model_plain,
@@ -449,6 +620,19 @@ async def resolve_entities(
         concurrency=concurrency,
     )
     groups = merge_groups(groups, verdicts.merges, verdicts.rejected)
+    groups = await _split_homonyms(
+        gateway,
+        session,
+        work,
+        extractions,
+        groups,
+        prompt_version=prompt_version,
+        model=model,
+        model_plain=model_plain,
+        progress=progress,
+        session_factory=session_factory,
+        concurrency=concurrency,
+    )
     ambiguous_groups = [
         (_key, group) for _key, group in groups.items() if len({m.type for m in group}) > 1
     ]
@@ -464,7 +648,7 @@ async def resolve_entities(
         canonical = _canonical_surface(group)
         async with unit_session(session_factory, session) as s:
             same_entity, etype = await _validate_type(
-                gateway, s, work, canonical, group, prompt_version, model, model_plain
+                gateway, s, work, extractions, canonical, group, prompt_version, model, model_plain
             )
             await s.commit()
         type_done += 1
@@ -491,9 +675,54 @@ async def resolve_entities(
         else:
             for t in sorted(types, key=lambda t: t.value):
                 resolved.append(_resolved_from_group([m for m in group if m.type == t], t))
+    _apply_alias_links(resolved, extractions)
     # Ordre décroissant de fréquence (stabilité : puis forme canonique).
     resolved.sort(key=lambda e: (-e.frequency, e.canonical_form))
-    return resolved
+    outcome = ResolvedEntities(resolved)
+    outcome.reliquat = len(verdicts.undecided)
+    return outcome
+
+
+def reduce_gender(votes: list[tuple[int, str, int]]) -> tuple[str | None, int | None]:
+    """Réduction du genre (C-2) : vote majoritaire pondéré par les preuves.
+
+    `votes` = (chapitre, valeur, poids) hors `unknown` — le poids double quand
+    une preuve source (`gender_evidence`) accompagne l'observation. Les votes
+    sont agrégés par chapitre (majorité pondérée ; égalité → `unknown`), puis
+    compressés en régimes contigus (report avant dans les trous) : une
+    **transition explicite** (un régime plus récent non-`unknown`) l'emporte à
+    date — le régime courant fait foi et son chapitre d'entrée est
+    `gender_from_chapter`. Rien n'est inventé : sans vote, `(None, None)`.
+    """
+    per_chapter: dict[int, dict[str, int]] = {}
+    for chapter, value, weight in votes:
+        if value == "unknown":
+            continue
+        counts = per_chapter.setdefault(chapter, {})
+        counts[value] = counts.get(value, 0) + weight
+    if not per_chapter:
+        return None, None
+    by_chapter: dict[int, str] = {}
+    for chapter, counts in per_chapter.items():
+        ranked = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        if len(ranked) > 1 and ranked[0][1] == ranked[1][1]:
+            by_chapter[chapter] = "unknown"
+        else:
+            by_chapter[chapter] = ranked[0][0]
+    chapters = sorted(by_chapter)
+    current_value = by_chapter[chapters[0]]
+    last_value: str | None = None
+    last_start: int | None = None
+    if current_value != "unknown":
+        last_value, last_start = current_value, chapters[0]
+    for chapter in chapters[1:]:
+        value = by_chapter[chapter]
+        if value == current_value:
+            continue
+        current_value = value
+        if value != "unknown":
+            last_value, last_start = value, chapter
+    return last_value, last_start
 
 
 def _resolved_from_group(group: list[_Mention], etype: EntityType) -> ResolvedEntity:
@@ -505,6 +734,14 @@ def _resolved_from_group(group: list[_Mention], etype: EntityType) -> ResolvedEn
             aliases[m.form].append(m.chapter)
     for form in aliases:
         aliases[form].sort()
+    gender, gender_from = reduce_gender(
+        [(m.chapter, m.gender, 2 if m.gender_evidence else 1) for m in group]
+    )
+    disambiguators = [m.disambiguator for m in group if m.disambiguator]
+    disambiguator: str | None = None
+    if disambiguators:
+        distinct = sorted(set(disambiguators))
+        disambiguator = max(distinct, key=lambda d: (disambiguators.count(d), d))
     return ResolvedEntity(
         canonical_form=_canonical_surface(group),
         type=etype,
@@ -513,13 +750,179 @@ def _resolved_from_group(group: list[_Mention], etype: EntityType) -> ResolvedEn
         frequency=len(chapters),
         chapters=chapters,
         aliases=aliases,
+        gender=gender,
+        gender_from_chapter=gender_from,
+        disambiguator=disambiguator,
     )
+
+
+async def _split_homonyms(
+    gateway: LlmGateway,
+    session: AsyncSession,
+    work: Work,
+    extractions: dict[int, ChapterExtraction],
+    groups: dict[str, list[_Mention]],
+    *,
+    prompt_version: str,
+    model: str,
+    model_plain: str | None = None,
+    progress: ReduceProgressFn | None = None,
+    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    concurrency: int = DEFAULT_PHASE_CONCURRENCY,
+) -> dict[str, list[_Mention]]:
+    """Séparation d'homonymes (D-4) : même forme, désambiguïsants divergents.
+
+    Un groupe compact portant plusieurs désambiguïsants non vides est un
+    candidat d'homonymie (« Han le mendiant » ≠ « Han l'empereur ») : le LLM
+    valide la **séparation** (`EntitySplit`, avec extraits et contexte) — jamais
+    de scission automatique, jamais de fusion silencieuse (invariant 2). Si
+    `split`, le groupe est partitionné par désambiguïsant ; les mentions nues
+    (sans discriminant) rejoignent le sous-groupe majoritaire (déterministe).
+    """
+    candidates: list[tuple[str, list[str]]] = []
+    for key, group in groups.items():
+        distinct = sorted({m.disambiguator for m in group if m.disambiguator})
+        if len(distinct) > 1:
+            candidates.append((key, distinct))
+    if not candidates:
+        return groups
+    await _reduce_report(progress, 0, len(candidates), "validation des homonymes")
+    done = 0
+
+    async def _one(item: tuple[str, list[str]]) -> tuple[str, bool]:
+        nonlocal done
+        key, distinct = item
+        async with unit_session(session_factory, session) as s:
+            split = await _validate_split(
+                gateway, s, work, extractions, groups[key], distinct, prompt_version, model, model_plain
+            )
+            await s.commit()
+        done += 1
+        await _reduce_report(progress, done, len(candidates), f"homonymes : {groups[key][0].form}")
+        return key, split
+
+    split_by_key = dict(
+        await fan_out(candidates, _one, limit=unit_limit(session_factory, concurrency))
+    )
+    out = dict(groups)
+    for key, distinct in candidates:
+        if not split_by_key.get(key):
+            continue
+        group = out.pop(key)
+        counts = {d: sum(1 for m in group if m.disambiguator == d) for d in distinct}
+        home = max(sorted(counts), key=lambda d: (counts[d], d))
+        for m in group:
+            bucket = m.disambiguator if m.disambiguator in counts else home
+            out.setdefault(f"{key}\u0000{bucket}", []).append(m)
+    return out
+
+
+async def _validate_split(
+    gateway: LlmGateway,
+    session: AsyncSession,
+    work: Work,
+    extractions: dict[int, ChapterExtraction],
+    group: list[_Mention],
+    disambiguators: list[str],
+    prompt_version: str,
+    model: str,
+    model_plain: str | None = None,
+) -> bool:
+    """Validation LLM de séparation d'homonymes (D-4) : `split` = deux entités."""
+    surfaces = sorted({m.form for m in group})
+    excerpts: list[str] = []
+    for surface in surfaces[:2]:
+        excerpts.extend(_form_excerpts(work, surface))
+    context = _form_extracted_context(extractions, set(surfaces))
+    content = (
+        f"Forme : {surfaces}. Désambiguïsants observés : {disambiguators}.\n"
+        f"Extraits : {' | '.join(excerpts) if excerpts else '(aucun)'}\n"
+        f"Contexte extrait : {' ; '.join(context) if context else '(aucun)'}\n"
+        "Ces désambiguïsants désignent-ils deux entités distinctes (homonymes) ? "
+        "Réponds split=true pour deux entités distinctes, split=false pour une seule."
+    )
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "Tu résous une ambiguïté d'entité dans une œuvre narrative : une même "
+                "surface forme avec plusieurs désambiguïsants (« le mendiant » / "
+                "« l'empereur ») peut désigner un homonyme (deux entités) ou une seule "
+                "entité décrite de deux façons."
+            ),
+        },
+        {"role": "user", "content": content},
+    ]
+    key = idempotency_key(
+        "reduce-split", work.id, _compact(surfaces[0]), prompt_version, model
+    )
+    replays = (
+        [
+            CallPlan(
+                role="analyst",
+                messages=messages,
+                key=idempotency_key(
+                    "reduce-split", work.id, _compact(surfaces[0]), prompt_version, model_plain
+                ),
+                thinking=False,
+            )
+        ]
+        if model_plain and model_plain != model
+        else []
+    )
+    decision, _call = await gateway.complete_resilient(
+        session=session,
+        plan=CallPlan(role="analyst", messages=messages, key=key),
+        schema=EntitySplit,
+        prompt_version=prompt_version,
+        replays=replays,
+    )
+    return decision.split
+
+
+def _apply_alias_links(
+    resolved: list[ResolvedEntity], extractions: dict[int, ChapterExtraction]
+) -> None:
+    """Liens d'alias datés (D-4) : `alias_of` = révélation d'identité, datée.
+
+    Une extraction « cette forme est un alias de la forme X » (chapitre c) crée
+    un lien **daté** entre les deux entités résolues : la date du lien est le
+    chapitre de révélation `c` (jamais la première occurrence de la surface).
+    Le lien n'est pas une fusion : les deux entités restent distinctes (chacune
+    garde ses alias et ses faits à date) — c'est le consommateur du lien (rendu
+    à date) qui décide de les présenter comme une identité à partir de `c`.
+    Un lien dont les deux formes aboutissent à la **même** entité est ignoré
+    (déjà fusionnées) ; une forme non résolue est ignorée (invariant 3).
+    """
+    canonical_by_key = {
+        _compact(form): ent.canonical_form for ent in resolved for form in ent.aliases
+    }
+    by_canonical = {ent.canonical_form: ent for ent in resolved}
+    links: dict[str, _AliasLinkObs] = {}
+    for chapter_index in sorted(extractions):
+        for ent in extractions[chapter_index].entities:
+            if not ent.alias_of:
+                continue
+            source = canonical_by_key.get(_compact(strip_segment_id_prefix(ent.form)))
+            target = canonical_by_key.get(_compact(strip_segment_id_prefix(ent.alias_of)))
+            if source is None or target is None or source == target:
+                continue
+            obs = links.setdefault(source, _AliasLinkObs(target_form=target))
+            if chapter_index not in obs.chapters:
+                obs.chapters.append(chapter_index)
+    for source, obs in links.items():
+        entity = by_canonical.get(source)
+        if entity is None:
+            continue
+        entity.alias_of_form = obs.target_form
+        entity.alias_of_chapter = min(obs.chapters)
 
 
 async def _validate_type(
     gateway: LlmGateway,
     session: AsyncSession,
     work: Work,
+    extractions: dict[int, ChapterExtraction],
     source: str,
     group: list[_Mention],
     prompt_version: str,
@@ -530,10 +933,16 @@ async def _validate_type(
 
     Retourne `(same_entity, type)` ; si `same_entity` est faux, le groupe est
     scindé par type en amont (chaque sous-groupe garde son type observé).
+    D-3 : le message porte les extraits (`segment_id` + court texte) et les
+    relations/faits déjà extraits pour ces formes.
     `model_plain` : repli sans trace de raisonnement (troncature, invariant 6).
     """
     types = sorted({m.type.value for m in group})
     surfaces = sorted({m.form for m in group})
+    excerpts: list[str] = []
+    for surface in surfaces[:2]:
+        excerpts.extend(_form_excerpts(work, surface))
+    context = _form_extracted_context(extractions, set(surfaces))
     messages = [
         {
             "role": "system",
@@ -546,7 +955,11 @@ async def _validate_type(
         },
         {
             "role": "user",
-            "content": f"Formes : {surfaces}. Types observés : {types}.",
+            "content": (
+                f"Formes : {surfaces}. Types observés : {types}.\n"
+                f"Extraits : {' | '.join(excerpts) if excerpts else '(aucun)'}\n"
+                f"Contexte extrait : {' ; '.join(context) if context else '(aucun)'}"
+            ),
         },
     ]
     key = idempotency_key("reduce-type", work.id, _compact(source), prompt_version, model)
@@ -612,7 +1025,7 @@ async def persist_entities(
         eid for eid in existing_ids if eid not in derived_ids and eid not in inherited_ids
     ]
     if stale_ids:
-        for model in (Alias, CharacterFact, TermDecision, SegmentTerm):
+        for model in (Alias, CharacterFact, PersonMarker, TermDecision, SegmentTerm):
             await session.execute(delete(model).where(model.entity_id.in_(stale_ids)))
         await session.execute(
             delete(AddressRule).where(
@@ -660,6 +1073,11 @@ async def persist_entities(
     }
     for ent in entities:
         eid = entity_id(work.id, ent.canonical_form)
+        alias_of_id: str | None = None
+        if ent.alias_of_form is not None:
+            candidate = entity_id(work.id, ent.alias_of_form)
+            if candidate in derived_ids and candidate != eid:
+                alias_of_id = candidate
         existing = await session.get(Entity, eid)
         if existing is None:
             session.add(
@@ -670,6 +1088,11 @@ async def persist_entities(
                     canonical_form=ent.canonical_form,
                     first_chapter=ent.first_chapter,
                     revealed_at_chapter=ent.revealed_at_chapter,
+                    gender=ent.gender,
+                    gender_from_chapter=ent.gender_from_chapter,
+                    disambiguator=ent.disambiguator,
+                    alias_of=alias_of_id,
+                    alias_of_from_chapter=ent.alias_of_chapter if alias_of_id else None,
                 )
             )
         elif existing.origin_work_id is None:
@@ -677,6 +1100,11 @@ async def persist_entities(
             existing.canonical_form = ent.canonical_form
             existing.first_chapter = ent.first_chapter
             existing.revealed_at_chapter = ent.revealed_at_chapter
+            existing.gender = ent.gender
+            existing.gender_from_chapter = ent.gender_from_chapter
+            existing.disambiguator = ent.disambiguator
+            existing.alias_of = alias_of_id
+            existing.alias_of_from_chapter = ent.alias_of_chapter if alias_of_id else None
         for form, chapters in ent.aliases.items():
             if (eid, form) in protected_forms:
                 continue
@@ -744,10 +1172,354 @@ async def persist_facts(
                     fact=fact.fact,
                     revealed_at_chapter=chapter_index,
                     version=version,
+                    statut=fact.statut or None,
+                    camp=fact.camp or None,
                 )
             )
             seen.add((eid, fact.fact))
     await session.flush()
+
+async def persist_person_markers(
+    session: AsyncSession,
+    work: Work,
+    extractions: dict[int, ChapterExtraction],
+    entities: list[ResolvedEntity],
+) -> int:
+    """Persiste les marqueurs de personne (C-2, append-only, `auteur="prepass"`).
+
+    Une ligne par observation datée : genre (`kind="gender"`, `gender`,
+    `evidence` = preuve source), auto-désignation (`kind="self_ref"`,
+    `register`) et honorifique (`kind="honorific"`, `peer_entity_id` = locuteur,
+    entité = interlocuteur). Les formes sont rattachées aux entités par leur
+    variante (canonique) ; une forme non résolue est ignorée (invariant 3).
+    Idempotent : une observation déjà présente n'est pas réécrite (identité =
+    entité, nature, forme, chapitre) ; les versions 1..n par observation
+    rendent la ref de `context_hash` (marqueur, version) unique.
+    """
+    canonical_by_key = {
+        _compact(form): ent.canonical_form for ent in entities for form in ent.aliases
+    }
+    eid_by_canonical = {
+        ent.canonical_form: entity_id(work.id, ent.canonical_form) for ent in entities
+    }
+    if not eid_by_canonical:
+        return 0
+    observations: list[tuple[str, str, str, int, str | None, str | None, str | None, str]] = []
+    # (eid, kind, form, chapter, gender, register, peer, evidence)
+    for chapter_index in sorted(extractions):
+        extraction = extractions[chapter_index]
+        for ent in extraction.entities:
+            canonical = _canonical_of(canonical_by_key, ent.form)
+            if canonical is None or ent.gender == "unknown":
+                continue
+            observations.append(
+                (
+                    eid_by_canonical[canonical],
+                    "gender",
+                    strip_segment_id_prefix(ent.form),
+                    chapter_index,
+                    ent.gender,
+                    None,
+                    None,
+                    ent.gender_evidence,
+                )
+            )
+        for self_ref in extraction.self_refs:
+            canonical = _canonical_of(canonical_by_key, self_ref.entity)
+            if canonical is None or not self_ref.form:
+                continue
+            observations.append(
+                (
+                    eid_by_canonical[canonical],
+                    "self_ref",
+                    self_ref.form,
+                    chapter_index,
+                    None,
+                    self_ref.register_info or None,
+                    None,
+                    "",
+                )
+            )
+        for addr in extraction.address_forms:
+            if not addr.honorific:
+                continue
+            addressee = _canonical_of(canonical_by_key, addr.object)
+            speaker = _canonical_of(canonical_by_key, addr.subject)
+            if addressee is None or speaker is None:
+                continue
+            observations.append(
+                (
+                    eid_by_canonical[addressee],
+                    "honorific",
+                    addr.honorific,
+                    chapter_index,
+                    None,
+                    None,
+                    eid_by_canonical[speaker],
+                    addr.evidence,
+                )
+            )
+
+    eid_list = tuple(eid_by_canonical.values())
+    existing = (
+        (
+            await session.execute(
+                select(PersonMarker).where(PersonMarker.entity_id.in_(eid_list))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    seen = {
+        (m.entity_id, m.kind, m.form, m.chapter, m.gender, m.register, m.peer_entity_id)
+        for m in existing
+    }
+    next_version: dict[tuple[str, str, str], int] = {}
+    for m in existing:
+        key = (m.entity_id, m.kind, m.form)
+        next_version[key] = max(next_version.get(key, 0), m.version) + 1
+
+    written = 0
+    for eid, kind, form, chapter, gender, register, peer, evidence in observations:
+        identity = (eid, kind, form, chapter, gender, register, peer)
+        if identity in seen:
+            continue
+        key = (eid, kind, form)
+        version = next_version.get(key, 1)
+        next_version[key] = version + 1
+        session.add(
+            PersonMarker(
+                entity_id=eid,
+                kind=kind,
+                form=form,
+                chapter=chapter,
+                gender=gender,
+                register=register,
+                peer_entity_id=peer,
+                evidence=evidence,
+                version=version,
+            )
+        )
+        seen.add(identity)
+        written += 1
+    await session.flush()
+    return written
+
+
+async def fold_facts(
+    gateway: LlmGateway,
+    session: AsyncSession,
+    work: Work,
+    entities: list[ResolvedEntity],
+    *,
+    prompt_version: str,
+    model: str,
+    model_plain: str | None = None,
+    fact_limit: int = FACT_CARD_LIMIT,
+    progress: ReduceProgressFn | None = None,
+    session_factory: async_sessionmaker[AsyncSession] | None = None,
+    concurrency: int = DEFAULT_PHASE_CONCURRENCY,
+) -> int:
+    """Fold périodique des fiches (D-5) : plafond `fact_limit`, contradictions.
+
+    Pour chaque entité dont les faits **courants** dépassent le plafond, un appel
+    `analyst` (idempotent par (œuvre, entité, contenu, prompt, modèle)) retourne
+    un condensé borné et les contradictions : le fait `replacement` survit tel
+    quel (daté comme au départ), le fait `superseded` sort de la vue. Les
+    condensés remplacent le reste du lot (`supersedes_ids` = le lot replié,
+    append-only) et sont datés du **plus grand** chapitre de leurs sources —
+    jamais antérieur (invariant 3). Un condensé vide est un no-op (jamais de
+    perte sèche). Retourne le nombre d'écritures.
+    """
+    eid_list = tuple(entity_id(work.id, ent.canonical_form) for ent in entities)
+    if not eid_list:
+        return 0
+    rows = (
+        (
+            await session.execute(
+                select(CharacterFact).where(CharacterFact.entity_id.in_(eid_list))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    superseded_ids: set[int] = set()
+    for f in rows:
+        if f.supersedes_id is not None:
+            superseded_ids.add(f.supersedes_id)
+        superseded_ids.update(f.supersedes_ids or ())
+    current_by_entity: dict[str, list[CharacterFact]] = {}
+    for f in rows:
+        if f.id in superseded_ids:
+            continue
+        current_by_entity.setdefault(f.entity_id, []).append(f)
+    all_by_entity: dict[str, list[CharacterFact]] = {}
+    for f in rows:
+        all_by_entity.setdefault(f.entity_id, []).append(f)
+    targets: list[tuple[str, list[CharacterFact], list[CharacterFact]]] = [
+        (eid, sorted(facts, key=lambda f: (f.revealed_at_chapter, f.id or 0)), all_by_entity[eid])
+        for eid, facts in sorted(current_by_entity.items())
+        if len(facts) > fact_limit
+    ]
+    if not targets:
+        return 0
+    await _reduce_report(progress, 0, len(targets), "fold des fiches de faits")
+    done = 0
+
+    async def _one(item: tuple[str, list[CharacterFact], list[CharacterFact]]) -> int:
+        nonlocal done
+        eid, facts, all_rows = item
+        digest = hashlib.sha256(
+            "\n".join(f"{f.id}:{f.fact}" for f in facts).encode("utf-8")
+        ).hexdigest()[:16]
+        messages = _fact_fold_messages(facts, fact_limit)
+        key = idempotency_key("reduce-fact-fold", work.id, eid, digest, prompt_version, model)
+        replays = (
+            [
+                CallPlan(
+                    role="analyst",
+                    messages=messages,
+                    key=idempotency_key(
+                        "reduce-fact-fold", work.id, eid, digest, prompt_version, model_plain
+                    ),
+                    thinking=False,
+                )
+            ]
+            if model_plain and model_plain != model
+            else []
+        )
+        async with unit_session(session_factory, session) as s:
+            fold, _call = await gateway.complete_resilient(
+                session=s,
+                plan=CallPlan(role="analyst", messages=messages, key=key),
+                schema=FactFold,
+                prompt_version=prompt_version,
+                replays=replays,
+            )
+            written = _apply_fact_fold(s, eid, facts, fold, all_rows)
+            await s.commit()
+        done += 1
+        await _reduce_report(progress, done, len(targets), f"fiche : {facts[0].fact[:24]}…")
+        return written
+
+    written = await fan_out(targets, _one, limit=unit_limit(session_factory, concurrency))
+    return sum(written)
+
+
+def _fact_fold_messages(
+    facts: list[CharacterFact], fact_limit: int
+) -> list[dict[str, str]]:
+    listed = "\n".join(f"- ({f.revealed_at_chapter}) {f.fact}" for f in facts)
+    return [
+        {
+            "role": "system",
+            "content": (
+                "Tu entretiens une fiche de personnage d'une œuvre narrative : une "
+                "liste de faits datés. Tu condenses les faits anciens en un nombre "
+                "borné de faits fidèles (même langue que les faits), et tu repères "
+                "les contradictions : quand deux faits se contredisent, seul le vrai "
+                "survit (`replacement`), l'autre est remplacé (`superseded`)."
+            ),
+        },
+        {
+            "role": "user",
+            "content": (
+                f"Faits (chapitre) :\n{listed}\n\n"
+                f"Condense en au plus {fact_limit} faits (`condensed`), couvrant "
+                "l'information de la liste ; pour chaque condensé, "
+                "`revealed_at_chapter` = le plus grand chapitre des faits qu'il "
+                "condense. Liste `superseded` : les contradictions (le texte de "
+                "`replacement` doit être un fait de la liste ou de `condensed`)."
+            ),
+        },
+    ]
+
+
+def _apply_fact_fold(
+    session: AsyncSession,
+    eid: str,
+    facts: list[CharacterFact],
+    fold: FactFold,
+    all_rows: list[CharacterFact],
+) -> int:
+    """Application d'un fold de faits (D-5) : survivants, condensés, contradictions.
+
+    Les faits cités comme `replacement` survivent tels quels (datés comme au
+    départ) ; le reste du lot est replié par les condensés, datés du **plus
+    grand** chapitre replié — jamais antérieur (invariant 3). Une contradiction
+    hors condensé insère une copie du survivant qui remplace le contraduit.
+    Un condensé vide est un no-op (jamais de perte sèche). Idempotent : une
+    écriture déjà présente (même texte, mêmes lignes remplacées) n'est pas
+    réécrite.
+    """
+    existing_identity = {
+        (f.fact, tuple(sorted(f.supersedes_ids or ()))) for f in all_rows if f.supersedes_ids
+    }
+    next_version = max((f.version for f in all_rows), default=0) + 1
+    survivors_text = {link.replacement for link in fold.superseded}
+    survivor_rows = {f.fact: f for f in facts if f.fact in survivors_text}
+    written = 0
+
+    # Contradictions : le survivant est ré-écrit pour remplacer le contraduit.
+    replaced_by_text: dict[str, list[int]] = {}
+    for link in fold.superseded:
+        for f in facts:
+            if f.fact == link.superseded and f.id is not None:
+                replaced_by_text.setdefault(link.replacement, []).append(f.id)
+    contradicted_ids: set[int] = set()
+    for replacement_text, replaced_ids in sorted(replaced_by_text.items()):
+        survivor = survivor_rows.get(replacement_text)
+        if survivor is None or survivor.id is None:
+            continue
+        target = sorted({*replaced_ids, survivor.id})
+        contradicted_ids.update(replaced_ids)
+        if (replacement_text, tuple(target)) in existing_identity:
+            continue
+        session.add(
+            CharacterFact(
+                entity_id=eid,
+                fact=survivor.fact,
+                revealed_at_chapter=survivor.revealed_at_chapter,
+                version=next_version,
+                statut=survivor.statut,
+                camp=survivor.camp,
+                supersedes_ids=target,
+            )
+        )
+        existing_identity.add((replacement_text, tuple(target)))
+        next_version += 1
+        written += 1
+
+    if not fold.condensed:
+        return written
+    folded = [
+        f
+        for f in facts
+        if f.fact not in survivors_text and f.id not in contradicted_ids and f.id is not None
+    ]
+    if not folded:
+        return written
+    folded_ids = sorted(f.id for f in folded if f.id is not None)
+    max_chapter = max(f.revealed_at_chapter for f in folded)
+    for condensed in fold.condensed:
+        if (condensed.fact, tuple(folded_ids)) in existing_identity:
+            continue
+        session.add(
+            CharacterFact(
+                entity_id=eid,
+                fact=condensed.fact,
+                revealed_at_chapter=condensed.revealed_at_chapter or max_chapter,
+                version=next_version,
+                statut=condensed.statut or None,
+                camp=condensed.camp or None,
+                supersedes_ids=list(folded_ids),
+            )
+        )
+        existing_identity.add((condensed.fact, tuple(folded_ids)))
+        next_version += 1
+        written += 1
+    return written
+
 
 async def persist_address_rules(
     session: AsyncSession,

@@ -93,6 +93,65 @@ SQLITE_COLUMN_PATCHES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
         "ALTER TABLE qa_results ADD COLUMN threshold_set VARCHAR(64)",
         (),
     ),
+    # `0024` (J4) : empreinte de prompt sur les traductions — colonne ajoutée
+    # sans rejeu déclaré, rattrapée ici (doctrine : toute colonne de migration
+    # figure dans les correctifs SQLite).
+    (
+        "translations",
+        "prompt_fingerprint",
+        "ALTER TABLE translations ADD COLUMN prompt_fingerprint VARCHAR(64)",
+        (),
+    ),
+    # `0025` (J5, pré-passe v2) : genre, homonymes, lien d'alias daté, faits
+    # bornés (la table `person_markers` est créée par `create_all`).
+    (
+        "entities",
+        "gender",
+        "ALTER TABLE entities ADD COLUMN gender VARCHAR(16)",
+        (),
+    ),
+    (
+        "entities",
+        "gender_from_chapter",
+        "ALTER TABLE entities ADD COLUMN gender_from_chapter INTEGER",
+        (),
+    ),
+    (
+        "entities",
+        "disambiguator",
+        "ALTER TABLE entities ADD COLUMN disambiguator VARCHAR(128)",
+        (),
+    ),
+    (
+        "entities",
+        "alias_of",
+        "ALTER TABLE entities ADD COLUMN alias_of VARCHAR(40)",
+        (),
+    ),
+    (
+        "entities",
+        "alias_of_from_chapter",
+        "ALTER TABLE entities ADD COLUMN alias_of_from_chapter INTEGER",
+        (),
+    ),
+    (
+        "character_facts",
+        "supersedes_ids",
+        "ALTER TABLE character_facts ADD COLUMN supersedes_ids JSON",
+        (),
+    ),
+    (
+        "character_facts",
+        "statut",
+        "ALTER TABLE character_facts ADD COLUMN statut VARCHAR(64)",
+        (),
+    ),
+    (
+        "character_facts",
+        "camp",
+        "ALTER TABLE character_facts ADD COLUMN camp VARCHAR(128)",
+        (),
+    ),
 )
 
 

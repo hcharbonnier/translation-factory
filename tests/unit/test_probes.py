@@ -33,35 +33,41 @@ def _window(chapter: int, segment_type: SegmentType = SegmentType.NARRATION) -> 
     return Window(work_id="w1", chapter_index=chapter, segments=(segment,))
 
 
-def test_variant_cap_exact_drop_and_frequency_order(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_variant_cap_residual_zero_without_silent_cap() -> None:
+    """D-3 : la sonde mesure le reliquat — le plan de lots couvre tous les candidats."""
     groups = {
-        "Han": [_mention("Han")] * 5,
-        "Hannah": [_mention("Hannah")] * 3,
-        "Han Solo": [_mention("Han Solo")],
+        "han": [_mention("Han")] * 5,
+        "hannah": [_mention("Hannah")] * 3,
+        "han solo": [_mention("Han Solo")],
     }
-    candidates = reduce.variant_candidates(groups)
-    monkeypatch.setattr(reduce, "_MAX_VARIANT_VALIDATIONS", 1)
-
     result = probes.probe_variant_cap(groups)
 
-    dropped = candidates[1:]
-    assert result.verdict == "alert"
-    assert result.value == 0.5
-    assert result.detail["dropped_pairs"] == [
-        {"short": short, "long": long} for short, long in dropped
-    ]
-    assert result.detail["max_freq_dropped"] == 1
+    assert result.verdict == "ok"
+    assert result.value == 0.0
+    assert result.detail["residual"] == 0
+    assert result.detail["residual_pairs"] == []
     assert probes.probe_variant_cap(groups).to_dict() == result.to_dict()
 
 
-def test_variant_cap_without_loss(monkeypatch: pytest.MonkeyPatch) -> None:
-    groups = {"Han": [_mention("Han")], "Hannah": [_mention("Hannah")]}
-    monkeypatch.setattr(reduce, "_MAX_VARIANT_VALIDATIONS", 100)
+def test_variant_cap_alerts_when_pairs_escape_the_plan(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Un plafond qui revient (paires hors lots) réveille la sonde (reliquat > 0)."""
+    groups = {
+        "名000": [_mention("名000")],
+        "名000号": [_mention("名000号")],
+        "名001": [_mention("名001")],
+        "名001号": [_mention("名001号")],
+    }
+
+    def capped(candidates: list, *, batch_size: int = 10) -> list:
+        return [candidates[:1]]
+
+    monkeypatch.setattr(reduce, "variant_batch_plan", capped)
 
     result = probes.probe_variant_cap(groups)
 
-    assert result.value == 0.0
-    assert result.verdict == "ok"
+    assert result.verdict == "alert"
+    assert result.detail["residual"] == 1
+    assert result.detail["max_freq_residual"] == 1
 
 
 def test_hard_window_rate_and_causes() -> None:

@@ -532,15 +532,35 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       (`production_prompt_fingerprints` : traduction + réparation, placeholders de langue
       remplacés) ; chip `warn` sur l'écran de relecture (API + webui)
 
-### J5 — Pré-passe v2 (un seul schéma d'extraction)
+### J5 — Pré-passe v2 (un seul schéma d'extraction) — **livré le 04/11**
 
-- [ ] **C-1/C-2** genre, honorifique, auto-désignation : extraction, persistance versionnée, vote
-      pondéré par les preuves
-- [ ] **D-2** index d'alias source-aware (« Han » ≠ « Hannah ») ; `_compact` latin
-- [ ] **D-3** fusions avec contexte, sans plafond silencieux (adapter la sonde `variant_cap`)
-- [ ] **D-4** homonymes, titres évolutifs, **lien daté `alias_of(from_chapter)`** (révélation d'identité)
-- [ ] **D-5** fiches à date bornées, `supersedes`
-- [ ] **D-6** guide de style sur extraits source
+- [x] **C-1/C-2** genre, honorifique, auto-désignation : extraction (`gender` + preuve,
+      `disambiguator`, `alias_of`, `honorific`, `self_refs`, `statut`/`camp`), persistance
+      versionnée (table `person_markers` append-only, `entities.gender` + `gender_from_chapter`),
+      vote pondéré par les preuves (`reduce_gender` : évidence × 2, transition explicite l'emporte
+      à date) ; prompts v5 paramétrés par les drapeaux de profil (`gendered_source`,
+      `has_grammatical_gender`) — `test_person_markers.py`, `test_extract_prompt.py`
+- [x] **D-2** index d'alias source-aware : frontières de mots par script (`AliasIndex(
+      source_language=…)` = règle du profil source, repli par script de la forme) — « Han » ≠
+      « Hannah », « Ma Ry » ≠ « Mary » ; `_compact` latin garde espaces/apostrophes
+      (`languages.compact_form_key`) — `test_alias_index.py`, `test_reduce.py`
+- [x] **D-3** fusions avec contexte (extraits `segment_id` + relations/faits dans `_alias_messages`
+      et `_validate_type`), sans plafond silencieux : lots `AliasBatchResolution` à couverture
+      totale, **reliquat** compté (`ResolvedEntities.reliquat`, bilan A-8) ; seuil de longueur par
+      script (`TermRules.variant_min_len`) ; sonde `variant_cap` adaptée (reliquat structurel = 0)
+      — `test_degradations.py`, `test_probes.py`, `test_reduce.py`
+- [x] **D-4** homonymes (`disambiguator` + validation LLM `EntitySplit`), **lien daté
+      `alias_of`/`alias_of_from_chapter`** (révélation d'identité, deux entités distinctes — pas de
+      fusion ; H3 étendu) — `test_reduce.py`, `test_alias_anti_spoiler.py`
+- [x] **D-5** fiches à date bornées (`FACT_CARD_LIMIT = 8`), fold périodique (`fold_facts` :
+      condensé daté du plus grand chapitre replié, contradictions → survivant conservé),
+      `supersedes_ids`, facettes `statut`/`camp` — `test_fact_fold.py`, `test_assembler.py`
+- [x] **D-6** guide de style sur extraits source stratifiés (`source_excerpts`, `segment_id`),
+      `idioms_fixed_expressions` + `address_and_names`, rendu neutre, lecture tolérante de
+      `chengyu` — `test_style_guide.py`, `test_assembler.py`
+- [x] Migration `0025` (nullable, sans backfill) + correctifs SQLite (`SQLITE_COLUMN_PATCHES`,
+      dont le rejeu manquant de `0024.translations.prompt_fingerprint`) ; `CONTEXT_RENDER_VERSION`
+      → 4 (campagne 1)
 
 ### J6 — Assemblage du contexte et rendu (campagne 1, `CONTEXT_RENDER_VERSION` → 4)
 

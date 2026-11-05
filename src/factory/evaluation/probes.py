@@ -55,24 +55,32 @@ class ProbeResult:
 
 
 def probe_variant_cap(groups: dict[str, list[reduce._Mention]]) -> ProbeResult:
-    """Part exacte des paires de variantes jamais examinées par le plafond."""
+    """Reliquat de variantes : paires de candidats hors du plan de lots (D-3).
+
+    Le plafond silencieux de 100 est remplacé par un traitement par lots à
+    couverture **totale** (`variant_batch_plan`) : le reliquat structurel doit
+    être nul (seuil pré-enregistré « reliquat = 0 »). Si un plafond revient, la
+    traîne des candidats le révèle ici (part des paires jamais traitées).
+    """
     candidates = reduce.variant_candidates(groups)
-    cap = reduce._MAX_VARIANT_VALIDATIONS
-    dropped = candidates[cap:]
-    max_freq_dropped = max(
-        (min(len(groups[short]), len(groups[long])) for short, long in dropped),
+    batches = reduce.variant_batch_plan(candidates)
+    scheduled = {pair for batch in batches for pair in batch}
+    residual = [pair for pair in candidates if pair not in scheduled]
+    max_freq_residual = max(
+        (min(len(groups[short]), len(groups[long])) for short, long in residual),
         default=0,
     )
     return ProbeResult(
         name="variant_cap",
-        value=len(dropped) / max(1, len(candidates)),
+        value=len(residual) / max(1, len(candidates)),
         threshold=0.0,
-        verdict="alert" if dropped else "ok",
+        verdict="alert" if residual else "ok",
         n=len(candidates),
         detail={
-            "dropped": len(dropped),
-            "dropped_pairs": [{"short": short, "long": long} for short, long in dropped],
-            "max_freq_dropped": max_freq_dropped,
+            "residual": len(residual),
+            "residual_pairs": [{"short": short, "long": long} for short, long in residual],
+            "max_freq_residual": max_freq_residual,
+            "batches": len(batches),
         },
     )
 

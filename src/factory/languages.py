@@ -553,6 +553,11 @@ class TermRules:
     word_boundaries: bool = True
     inflections: tuple[str, ...] = ()
     min_core_len: int = 4
+    # Seuil de longueur par script (D-3) : forme courte minimale d'une paire de
+    # fusion de variantes. Deux hanzi sont le plus court nom chinois crédible ;
+    # deux lettres latines (« Ma ») sont du bruit. Valeurs de départ
+    # pré-enregistrées, à calibrer comme les autres seuils (§2.1 du plan).
+    variant_min_len: int = 2
 
 
 @dataclass(frozen=True)
@@ -774,6 +779,14 @@ class LanguageProfile:
     glossary_label: str | None = None
     notes_label: str | None = None
     description_template: str = "Traduction automatique : {title}"
+    # --- C-1 (D-Q1) : drapeaux de genre, jamais la paire de langues ----------
+    # `gendered_source` : la source marque le genre (pronom écrit, désinence) —
+    # l'extraction y relève les preuves de genre au lieu de deviner.
+    # `has_grammatical_gender` : la cible accorde le genre (déterminants,
+    # participes) — la QA y contrôle les accords (C-4/V-15). Les deux démarrent
+    # faux : `other` ne devine rien (« unknown plutôt qu'inventer »).
+    gendered_source: bool = False
+    has_grammatical_gender: bool = False
 
 
 def _make_zh_profile(code: str, name: str) -> LanguageProfile:
@@ -808,6 +821,7 @@ def _make_zh_profile(code: str, name: str) -> LanguageProfile:
         glossary_label="术语表",
         notes_label="注释",
         description_template="自动翻译：{title}",
+        gendered_source=True,
     )
 
 
@@ -843,6 +857,7 @@ REGISTRY: dict[str, LanguageProfile] = {
         glossary_label="用語集",
         notes_label="注釈",
         description_template="自動翻訳：{title}",
+        gendered_source=True,
     ),
     "fr": LanguageProfile(
         code="fr",
@@ -873,6 +888,8 @@ REGISTRY: dict[str, LanguageProfile] = {
         chapter_label="Chapitre {n}",
         glossary_label="Glossaire",
         notes_label="Notes",
+        gendered_source=True,
+        has_grammatical_gender=True,
     ),
     "en": LanguageProfile(
         code="en",
@@ -902,6 +919,7 @@ REGISTRY: dict[str, LanguageProfile] = {
         glossary_label="Glossary",
         notes_label="Notes",
         description_template="Automatic translation: {title}",
+        gendered_source=True,
     ),
     # --- E-6 : profils déclaratifs (chapitrage latin partagé, T-V, flexions) ---
     # `cleaner` et `segment_rules` restent vides : pas de mot-clé sans mesure
@@ -940,6 +958,8 @@ REGISTRY: dict[str, LanguageProfile] = {
         glossary_label="Glossar",
         notes_label="Anmerkungen",
         description_template="Automatische Übersetzung: {title}",
+        gendered_source=True,
+        has_grammatical_gender=True,
     ),
     "es": LanguageProfile(
         code="es",
@@ -972,6 +992,8 @@ REGISTRY: dict[str, LanguageProfile] = {
         glossary_label="Glosario",
         notes_label="Notas",
         description_template="Traducción automática: {title}",
+        gendered_source=True,
+        has_grammatical_gender=True,
     ),
     "it": LanguageProfile(
         code="it",
@@ -1004,6 +1026,8 @@ REGISTRY: dict[str, LanguageProfile] = {
         glossary_label="Glossario",
         notes_label="Note",
         description_template="Traduzione automatica: {title}",
+        gendered_source=True,
+        has_grammatical_gender=True,
     ),
     "pt": LanguageProfile(
         code="pt",
@@ -1036,6 +1060,8 @@ REGISTRY: dict[str, LanguageProfile] = {
         glossary_label="Glossário",
         notes_label="Notas",
         description_template="Tradução automática: {title}",
+        gendered_source=True,
+        has_grammatical_gender=True,
     ),
     "ru": LanguageProfile(
         code="ru",
@@ -1067,6 +1093,8 @@ REGISTRY: dict[str, LanguageProfile] = {
         glossary_label="Словарь",
         notes_label="Примечания",
         description_template="Автоматический перевод: {title}",
+        gendered_source=True,
+        has_grammatical_gender=True,
     ),
     "ko": LanguageProfile(
         code="ko",
@@ -1101,6 +1129,7 @@ REGISTRY: dict[str, LanguageProfile] = {
         glossary_label="용어집",
         notes_label="메모",
         description_template="자동 번역: {title}",
+        gendered_source=True,
     ),
     "other": LanguageProfile(
         code="other",
@@ -1224,6 +1253,67 @@ def pseudonyms_for(code: str | None) -> tuple[str, ...]:
     """Pseudonymes de substitution pour un profil ; repli neutre si non listé."""
     profile = get_profile(code)
     return profile.pseudonyms or _GENERIC_PSEUDONYMS
+
+
+# ---------------------------------------------------------------------------
+# Variantes orthographiques et index d'alias (D-2 : règles par script).
+# ---------------------------------------------------------------------------
+
+# Scripts **sans espaces** (han + kana) : les mots s'y collent, la correspondance
+# y reste une sous-chaîne et la clé de compaction y efface les espaces
+# (« 林 黛 玉 » ≡ « 林黛玉 »). Les scripts à espaces (latin, cyrillique, grec,
+# hangul, arabe, hébreu…) gardent frontières de mots, apostrophes et espaces
+# internes : « Ma Ry » ≠ « Mary », « Han » ≠ « Hannah », « l'Ordre » ≠ « lOrdre ».
+_SPACELESS_SCRIPT_RE = re.compile(
+    r"[\u3005\u3007\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff66-\uff9f]"
+)
+#: Frontière de mot : lettre/chiffre (Unicode) ou marque insécable de mot.
+_WORD_EDGE_RE = re.compile(r"\w", re.UNICODE)
+
+
+def form_uses_spaces(form: str) -> bool:
+    """Vrai si la forme relève d'un script à espaces (latin, cyrillique…)."""
+    return _SPACELESS_SCRIPT_RE.search(form) is None
+
+
+def compact_form_key(form: str) -> str:
+    """Clé de variante orthographique (D-2), neutre en langue.
+
+    Casse non significative partout ; apostrophe courbe/apostrophe droite
+    normalisées. Scripts **à espaces** (latin…) : espaces internes et
+    apostrophes **conservés** (« Ma Ry » ≠ « Mary ») — seules les suites
+    d'espaces sont resserrées. Scripts sans espaces (han, kana) : espaces et
+    apostrophes retirés (« 林 黛 玉 » ≡ « 林黛玉 »).
+    """
+    normalized = form.replace("\u2019", "'").replace("\u02bc", "'")
+    if form_uses_spaces(normalized):
+        return re.sub(r"\s+", " ", normalized).casefold().strip()
+    return re.sub(r"[\s']+", "", normalized).casefold()
+
+
+def alias_match_word_bounded(form: str, *, word_boundaries: bool | None = None) -> bool:
+    """Un match d'alias de cette forme exige-t-il les frontières de mots ?
+
+    `word_boundaries` porte la règle du **profil source**
+    (`TermRules.word_boundaries`) ; sans profil (repli), la décision est prise
+    par script de la forme : les formes de script à espaces sont bornées, les
+    formes de script sans espaces restent des sous-chaînes.
+    """
+    if word_boundaries is not None:
+        return word_boundaries
+    return form_uses_spaces(form)
+
+
+def alias_form_word_bounded(text: str, form: str, start: int) -> bool:
+    """Vrai si l'occurrence `text[start:start+len(form)]` respecte les frontières.
+
+    Le voisin immédiat ne doit pas être un caractère de mot (`\\w` Unicode) :
+    « Han » dans « Hannah » est refusé, « Han » dans « Han Solo » accepté.
+    """
+    end = start + len(form)
+    if start > 0 and _WORD_EDGE_RE.match(text[start - 1]):
+        return False
+    return not (end < len(text) and _WORD_EDGE_RE.match(text[end]))
 
 
 # ---------------------------------------------------------------------------

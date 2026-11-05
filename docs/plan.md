@@ -101,8 +101,10 @@ CHECKLIST.
 
 ### 2.3 Versions de rendu et invalidation  *(R-1, R-6)*
 
-- `CONTEXT_RENDER_VERSION` est à **3** (hash alias/noyau/résumés, anti-spoiler, type de segment,
-  typos). Le texte « une seule montée » est abandonné : les lots C (genre, matrice dirigée),
+- `CONTEXT_RENDER_VERSION` est à **4** (hash alias/noyau/résumés, anti-spoiler, type de segment,
+  typos ; **J5** : fiche de faits bornée + facettes `statut`/`camp`, guide de style à libellés
+  neutres — campagne 1). Le texte « une seule montée » est abandonné : les lots C (genre, matrice
+  dirigée),
   D (rendu neutre, budget de préfixe, état de fin d'arc) et F (étiquette « source non traduite »)
   **changent le rendu** et doivent monter la version. Doctrine : **les montées sont cumulatives et
   annoncées ; la re-traduction est groupée par l'opérateur** à la fin d'une campagne de lots
@@ -201,16 +203,16 @@ chapitre/œuvre jamais traduits (E-4 ○).
 
 | # | Constat | Lot | État |
 |---|---|---|---|
-| P1 | Aucun genre/pronom/honorifique/auto-désignation | C | ○ |
-| P2 | Index d'alias = sous-chaîne brute ; `_compact` retire espaces et apostrophes | D-2 | ○ |
+| P1 | Aucun genre/pronom/honorifique/auto-désignation | C | ◐ *données C-1/C-2 livrées (J5), rendu C-3 en J6* |
+| P2 | Index d'alias = sous-chaîne brute ; `_compact` retire espaces et apostrophes | D-2 | ✔ *(04/11 : frontières de mots par script, `_compact` latin conservateur)* |
 | P3 | Pas d'enrichissement continu (invariant 2) | D-9 | ○ |
 | P4 | Anti-spoiler : alias/décisions/entités | D-1, D-4 | ◐ |
-| P5 | Plafond de 100 fusions silencieux | D-3 (bilan A-8 ✔) | ◐ |
-| P6 | Fusions/types validés sans contexte | D-3 | ○ |
-| P7 | Homonymes et titres évolutifs fusionnent | D-4 | ○ |
-| P8 | Fiches à date sans plafond ni contradiction | D-5 | ○ |
+| P5 | Plafond de 100 fusions silencieux | D-3 (bilan A-8 ✔) | ✔ *(04/11 : lots à couverture totale, reliquat compté)* |
+| P6 | Fusions/types validés sans contexte | D-3 | ✔ *(04/11 : extraits `segment_id` + relations/faits dans les messages)* |
+| P7 | Homonymes et titres évolutifs fusionnent | D-4 | ✔ *(04/11 : `disambiguator` + validation `split`)* |
+| P8 | Fiches à date sans plafond ni contradiction | D-5 | ✔ *(04/11 : plafond + fold + `supersedes`)* |
 | P9 | Matrice d'appel symétrique ; seul tu/vous | C-3 | ○ |
-| P10 | Guide de style orienté zh, sans extraits source | D-6 | ○ |
+| P10 | Guide de style orienté zh, sans extraits source | D-6 | ✔ *(04/11 : rendu neutre, extraits stratifiés, `address_and_names`)* |
 | P11 | Résumés : plafonds, troncature par la fin, pas d'état de fin d'arc | D-7 | ○ |
 | P12 | `core_limit` inopérant ; noyau mal ordonné ; pas de budget de préfixe | A-2 ✔, D-8 | ◐ |
 | P13 | Hygiène extraction (`extract.md` « v3 », docstring, `zh`) | A-7 | ✔ |
@@ -771,10 +773,42 @@ la CHECKLIST, et — dès J2 — une ablation (§7).
   auteur de la décision.
 - **Écran de relecture** : indicateur « produit par une version antérieure du prompt » (§2.3).
 
-### J5 — Pré-passe v2 *(un seul changement de schéma d'extraction)*
+### J5 — Pré-passe v2 *(un seul changement de schéma d'extraction)* — **livré le 04/11**
 
 Regroupe C-1/C-2, D-2, D-3, D-4, D-5, D-6 ; **un seul rejeu** de la pré-passe pour les œuvres déjà
 traitées. Migrations nullables, sans backfill.
+
+*Note de livraison (J5, 04/11) :* tout le périmètre ci-dessous est en place. **C-1** : schéma
+d'extraction étendu (`gender` + `gender_evidence`, `disambiguator`, `alias_of`, `honorific`,
+`self_refs`, `statut`/`camp` des faits) dans `models/prepass.py`, `prompts/v5/extract.md/.json` et
+`format_extract_prompt` (placeholders `__GENDERED_SOURCE__` / `__HAS_GRAMMATICAL_GENDER__`, drapeaux
+`LanguageProfile.gendered_source` / `.has_grammatical_gender`, repli `other` = ne pas deviner).
+**C-2** : table `person_markers` (append-only : votes de genre, auto-désignations, honorifiques),
+`entities.gender` + `gender_from_chapter` réduits par `reduce_gender` (vote majoritaire pondéré par
+les preuves — évidence source × 2 ; une transition explicite l'emporte à date). **D-2** :
+`languages.compact_form_key` (latin garde espaces/apostrophes : « Ma Ry » ≠ « Mary » ; han/kana
+effacent : « 林 黛 玉 » ≡ « 林黛玉 »), `AliasIndex` à frontières de mots (`source_language` = règle
+du profil source, repli par script de la forme) — « Han » ≠ « Hannah » à l'index et même plus
+candidat de fusion (contenance bornée par le mot). **D-3** : `_alias_messages` et `_validate_type`
+portent 2–3 extraits `segment_id` + les relations/faits déjà extraits ; validation par **lots**
+(`AliasBatchResolution`, `_VARIANT_BATCH_SIZE = 10`) à couverture totale — le plafond 100 est
+tombé, le **reliquat** (paires sans verdict) est compté (`ResolvedEntities.reliquat`, bilan A-8) ;
+seuil de longueur par script (`TermRules.variant_min_len`) ; sonde `variant_cap` adaptée (reliquat
+structurel, seuil 0). **D-4** : `EntitySplit` (validation LLM de séparation d'homonymes sur
+désambiguïsants divergents), lien **daté** `entities.alias_of` + `alias_of_from_chapter` (la date
+est le chapitre de révélation, jamais la première occurrence — les deux entités restent distinctes,
+pas de fusion ; test H3 étendu). **D-5** : `CharacterFact.statut`/`camp`/`supersedes_ids`, fold
+périodique `fold_facts` (au-delà de `models.bible.FACT_CARD_LIMIT = 8` : condensé daté du plus
+grand chapitre replié, contradictions → le survivant est conservé, `FactFold`), fiche bornée à la
+lecture (`_facts_a_date`). **D-6** : guide de style sur extraits source stratifiés
+(`source_excerpts`, `segment_id`), `StyleGuideContent.idioms_fixed_expressions` +
+`address_and_names`, prompt neutre (plus de règle zh/ja en dur), lecture tolérante de l'ancienne
+clé `chengyu`. `CONTEXT_RENDER_VERSION` → 4 (campagne 1). Migration : `0025` (`entities.gender`,
+`gender_from_chapter`, `disambiguator`, `alias_of`, `alias_of_from_chapter`,
+`character_facts.supersedes_ids`/`statut`/`camp`, table `person_markers`) + rejeu SQLite de
+`0024` (`translations.prompt_fingerprint`, colonne livrée sans correctif) dans
+`SQLITE_COLUMN_PATCHES`. Reste à J6 : rendu du genre (`entity_refs.gv`, C-3), QA d'accord (C-4),
+consommation du lien `alias_of` dans le rendu et l'index (D-1).
 
 - **C-1 schéma d'extraction** : `ExtractedEntity.gender ∈ {masculine, feminine, neuter, plural,
   unknown}` + `gender_evidence` (fragment source) ; `ExtractedAddress.honorific` ; `ExtractedSelfRef`
@@ -909,7 +943,7 @@ peut pas être automatisé.
 | # | Hypothèse | Classe | État |
 |---|---|---|---|
 | H1 | Idempotence NBSP/U+202F avant `»`, par profil | P | ✔ `V-2` (inventaire dérivé du registre) |
-| H2 | Effet du plafond de 100 fusions | M | ✔ sonde `variant_cap` (`V-5`) ; **à adapter à D-3** |
+| H2 | Effet du plafond de 100 fusions | M | ✔ sonde `variant_cap` (`V-5`), adaptée au reliquat (J5) ; **reliquat = 0 à confirmer sur données réelles** |
 | H3 | Fuite d'alias à date | P puis M | ◐ `V-4` teste le **filtre** ; la sémantique de **révélation** exige D-4 (test à étendre) |
 | H4 | `context_hash` couvre tout ce que le prompt rend | P | ✔ `V-3` (exhaustivité par mutation + inventaire pydantic) |
 | H5 | Faux positifs de `check_ratio` | M | ✘ **verdict `alert` avec données (27/10, `example/`, 20 chapitres zh→en)** : bornes par défaut 0,5–3,0 signalent **20/20** chapitres (ratio observé 4,20–4,84) ; bornes proposées (famille cjk) 4,21–4,84 (FP 10 % sur le proposé : artefact des quantiles 1/99 % sur n = 20). Confirme que `check_ratio` doit rester `warning` et que toute paire hors `RATIO_BOUNDS` est mal bornée ; **ne calibre pas zh→fr**. **Corrigé (B-9, 30/10)** : bornes de famille du script source + borne robuste par médiane de fenêtre + plancher de longueur — re-mesuré sur le même corpus : **0/20 FP**, verdict `ok` (sonde sur contrôle réel) |
@@ -1020,7 +1054,7 @@ sont attribués à la fusion (jamais réservés d'avance). Prévues, par jalon :
 | J2 | `qa_results.threshold_set` (estampille du `ThresholdSet`, §2.1) |
 | J3 | `chapter_author_notes` (E-5/E-5b, cause) ; drapeau/segment `title` si E-4 y est avancé |
 | J4 | `work_metadata` (E-4, étape « métadonnées ») + `translations.prompt_fingerprint` (§2.3) — `0024` |
-| J5 | `entities.gender` + `gender_from_chapter`, marqueurs de personne, `disambiguator`, `alias_of` daté, `supersedes`/`statut`/`camp` des faits (D-5) |
+| J5 | `entities.gender` + `gender_from_chapter`, marqueurs de personne, `disambiguator`, `alias_of` daté, `supersedes`/`statut`/`camp` des faits (D-5) — `0025` *(livré 04/11)* |
 | J6 | état de fin d'arc structuré (D-7) |
 | J8 | `audit_findings` (G-1) |
 

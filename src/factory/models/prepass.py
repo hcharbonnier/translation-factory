@@ -26,6 +26,19 @@ class ExtractedEntity(BaseModel):
     form: str
     type: EntityType
     role: EntityRole
+    # C-1 (D-Q1) : genre grammatical observé **avec la preuve source** —
+    # `unknown` par défaut, jamais deviné (« unknown plutôt qu'inventer »).
+    # `plural` couvre les collectifs (factions, foules).
+    gender: Literal["masculine", "feminine", "neuter", "plural", "unknown"] = "unknown"
+    gender_evidence: str = ""
+    # D-4 : discriminant d'homonyme (« le mendiant » / « l'empereur ») — deux
+    # formes identiques avec des désambiguïsants divergents sont des homonymes,
+    # pas une seule entité.
+    disambiguator: str = ""
+    # D-4 : lien d'alias daté — « cette forme est un alias de la forme X »,
+    # observé dans **ce** chapitre : le chapitre de révélation de l'identité,
+    # jamais la première occurrence de la surface.
+    alias_of: str | None = None
 
     @field_validator("role", mode="before")
     @classmethod
@@ -56,6 +69,10 @@ class ExtractedRelation(BaseModel):
 class ExtractedFact(BaseModel):
     entity: str
     fact: str
+    # D-5 : facettes structurées de la fiche — quand non vides, le fait pose
+    # aussi le statut (« mort ») ou le camp (« Empire ») de l'entité à sa date.
+    statut: str = ""
+    camp: str = ""
 
 
 class ExtractedAddress(BaseModel):
@@ -71,6 +88,19 @@ class ExtractedAddress(BaseModel):
     object: str
     form: Literal["tu", "vous"]
     evidence: str = ""
+    # C-1 : honorifique de surface employé par `subject` vers `object`
+    # (« 様 », « Monsieur ») — marqueur de personne persisté daté (C-2).
+    honorific: str = ""
+
+
+class ExtractedSelfRef(BaseModel):
+    """Auto-désignation (C-1) : « 俺 »/« 僕 »/« 私 », « je »/« moi » + registre."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    entity: str
+    form: str
+    register_info: str = Field(default="", alias="register")
 
 
 class RegisterInfo(BaseModel):
@@ -92,6 +122,7 @@ class ChapterExtraction(BaseModel):
     relations: list[ExtractedRelation] = Field(default_factory=list)
     facts: list[ExtractedFact] = Field(default_factory=list)
     address_forms: list[ExtractedAddress] = Field(default_factory=list)
+    self_refs: list[ExtractedSelfRef] = Field(default_factory=list)
     register_info: RegisterInfo = Field(
         default_factory=lambda: RegisterInfo(dominant="mixed"), alias="register"
     )
@@ -100,15 +131,22 @@ class ChapterExtraction(BaseModel):
 
 
 class StyleGuideContent(BaseModel):
-    """Guide de style (rôle `analyst`) : voix, temps, registre, conventions."""
+    """Guide de style (rôle `analyst`) : voix, temps, registre, conventions.
+
+    D-6 : `idioms_fixed_expressions` remplace l'ancien libellé zh-specific
+    `chengyu` (lecture tolérante des anciens guides) ; `address_and_names`
+    porte les noms et formes d'appel (tutoiement, honorifiques,
+    auto-désignations).
+    """
 
     voice: str
     tense: str
     register_by_scene: dict[str, str] = Field(default_factory=dict)
-    chengyu: str = ""
+    idioms_fixed_expressions: str = ""
     poetry: str = ""
     onomatopoeia: str = ""
     system_messages: str = ""
+    address_and_names: str = ""
 
 
 class ReviewVerdict(BaseModel):
@@ -185,6 +223,66 @@ class AliasResolution(BaseModel):
 
     same_entity: bool
     reason: str | None = None
+
+
+class AliasVerdict(BaseModel):
+    """Verdict unitaire d'une paire de variantes dans un lot (D-3)."""
+
+    short: str
+    long: str
+    same_entity: bool
+    reason: str = ""
+
+
+class AliasBatchResolution(BaseModel):
+    """Lot de verdicts de fusion par contenance (D-3 : traitement par lots).
+
+    Un lot répond pour plusieurs paires d'un coup : la traîne des candidats
+    n'est plus coupée par un plafond silencieux (100) — le reliquat (paires
+    sans verdict, lots échoués) est compté et rendu visible (A-8).
+    """
+
+    verdicts: list[AliasVerdict] = Field(default_factory=list)
+
+
+class EntitySplit(BaseModel):
+    """Validation de séparation d'homonymes (D-4) : `split` = deux entités."""
+
+    split: bool
+    reason: str = ""
+
+
+class CondensedFact(BaseModel):
+    """Condensé d'un fold de faits (D-5) : remplace un lot de faits.
+
+    `revealed_at_chapter` = le **plus grand** chapitre des faits condensés (jamais
+    antérieur : un condensé ne divulgue rien avant que ses sources soient
+    révélées — invariant 3).
+    """
+
+    fact: str
+    statut: str = ""
+    camp: str = ""
+    revealed_at_chapter: int | None = None
+
+
+class SupersedeLink(BaseModel):
+    """Contradiction résolue par le fold (D-5) : `replacement` remplace `superseded`."""
+
+    superseded: str
+    replacement: str
+
+
+class FactFold(BaseModel):
+    """Sortie du fold de faits par entité (D-5) : condensé + contradictions.
+
+    `superseded` : les faits **contradictoires** (`superseded`) sont remplacés par
+    le fait survivant (`replacement`) ; le survivant est conservé tel quel, daté
+    comme au départ.
+    """
+
+    condensed: list[CondensedFact] = Field(default_factory=list)
+    superseded: list[SupersedeLink] = Field(default_factory=list)
 
 
 class SummaryFold(BaseModel):

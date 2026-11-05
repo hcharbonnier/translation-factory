@@ -622,3 +622,86 @@ def test_effective_translator_escalates_hard_windows() -> None:
     h_base = assemble_context(window=w, bible=_bible(), translator_model=cfg.spec, **kwargs)
     h_hard = assemble_context(window=w, bible=_bible(), translator_model=hard_cfg.spec, **kwargs)
     assert h_hard.context_hash != h_base.context_hash, "clé ≠ passe basse"
+
+
+# --- D-5 : fiche bornée, facettes statut/camp --------------------------------
+
+
+def test_facts_card_is_bounded() -> None:
+    """D-5 : au-delà de `FACT_CARD_LIMIT`, la fiche montre les faits récents."""
+    from factory.models.bible import FACT_CARD_LIMIT
+
+    bible = _bible()
+    bible.facts = [
+        CharacterFact(entity_id="w1.e1", fact=f"fait {i}", revealed_at_chapter=i, version=i)
+        for i in range(1, 10)
+    ]
+    ctx = assemble_context(
+        window=_window("林黛玉。", chapter_index=10),
+        bible=bible,
+        alias_index=_index(),
+        arc=None,
+        arc_summary=None,
+        continuity=Continuity(),
+        translator_model="m/translator",
+        prompt_version="v1",
+    )
+    block = ctx.blocks[2]
+    assert block.count("fait :") == FACT_CARD_LIMIT
+    assert "fait 9" in block
+    assert "fait 1" not in block, "le surplus ancien est écarté (borne visible)"
+
+
+def test_statut_and_camp_rendered() -> None:
+    """D-5 : les facettes structurées apparaissent en tête de fiche."""
+    bible = _bible()
+    bible.facts = [
+        CharacterFact(
+            entity_id="w1.e1",
+            fact="a rejoint l'Empire",
+            revealed_at_chapter=1,
+            statut="vivant",
+            camp="Empire",
+        )
+    ]
+    ctx = assemble_context(
+        window=_window("林黛玉。", chapter_index=2),
+        bible=bible,
+        alias_index=_index(),
+        arc=None,
+        arc_summary=None,
+        continuity=Continuity(),
+        translator_model="m/translator",
+        prompt_version="v1",
+    )
+    block = ctx.blocks[2]
+    assert "statut : vivant" in block
+    assert "camp : Empire" in block
+
+
+def test_style_guide_legacy_chengyu_rendered_neutral() -> None:
+    """D-6 : lecture tolérante des anciens guides (`chengyu`) et libellés neutres."""
+    bible = _bible()
+    bible.style_guide = StyleGuide(
+        work_id="w1",
+        version=1,
+        content={
+            "voice": "3e personne",
+            "chengyu": "expressions de quatre caractères",
+            "address_and_names": "tutoiement, honorifiques -sama",
+        },
+    )
+    ctx = assemble_context(
+        window=_window("林黛玉。", chapter_index=2),
+        bible=bible,
+        alias_index=_index(),
+        arc=None,
+        arc_summary=None,
+        continuity=Continuity(),
+        translator_model="m/translator",
+        prompt_version="v1",
+    )
+    block = ctx.blocks[0]
+    assert "expressions idiomatiques et figées : expressions de quatre caractères" in block
+    assert "chengyu :" not in block
+    assert "noms et formes d'appel : tutoiement, honorifiques -sama" in block

@@ -40,6 +40,24 @@ def make_transport(
     return transport
 
 
+def alias_batch_response(verdicts: list[tuple[str, str, bool]]) -> str:
+    """Réponse stub d'un lot de validation de variantes (D-3).
+
+    `verdicts` = (forme courte, forme longue, même entité ?) — les verdicts
+    sont rattachés à leur paire par les formes exactes, jamais par l'ordre.
+    """
+    import json
+
+    return json.dumps(
+        {
+            "verdicts": [
+                {"short": short, "long": long, "same_entity": same}
+                for short, long, same in verdicts
+            ]
+        }
+    )
+
+
 def never_called() -> Transport:
     async def transport(model: str, body: dict[str, Any]) -> tuple[str, Usage, int, float]:
         raise AssertionError(f"transport stub appelé de façon inattendue ({model})")
