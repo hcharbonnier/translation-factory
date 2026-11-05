@@ -18,7 +18,8 @@ l'empreinte restent identiques à l'ancien format).
 Le `context_hash` est calculé sur les blocs 1–5 + version de prompt + config de
 rôle, en s'appuyant uniquement sur des IDs et des versions (invariant 1 : jamais
 de texte brut dans une clé de cache). L'empreinte scène (`scene_hash`) couvre les
-entrées **réelles** du message de scène (R12/F10 : sans le guide de style, sans
+entrées **réelles** du message de scène (R12/F10 : sans le guide de style — F-4 :
+l'extrait voix/temps injecté est couvert par son empreinte de contenu —, sans
 le modèle traducteur).
 """
 
@@ -74,7 +75,12 @@ LAST_LINES_LIMIT = 3
 # : 5 = rendu de genre et matrice d'appel dirigée (J6, C-3/P9) : ligne
 #   `genre :` / pronoms attendus, lien d'alias daté consommé (D-1), état de fin
 #   d'arc (D-7), noyau composite et budget de préfixe (D-8).
-CONTEXT_RENDER_VERSION = 5
+# : 6 = F-4 (J7, campagne 2) : le préfixe-scène porte l'extrait voix/temps du
+#   guide de style. Les autres changements de rendu de la campagne 2 (F-8)
+#   montent **cumulativement** dans cette version — la re-traduction est groupée
+#   en fin de campagne, aucun changement intermédiaire n'a besoin d'une clé
+#   distincte.
+CONTEXT_RENDER_VERSION = 6
 
 #: Budget de base du résumé de l'œuvre dans le préfixe stable (caractères).
 #:
@@ -214,15 +220,19 @@ class AssembledContext:
     #: reçoit pour noter la cohérence de suite / d'univers.
     prior_work_summary: str = ""
     #: Préfixe de l'analyse de scène : identique au préfixe stable **moins le
-    #: guide de style** (R12/F10 : le style est l'affaire du traducteur et du
-    #: juge, pas de l'analyste de scène).
+    #: guide de style**, plus l'extrait **voix/temps** (F-4) — le guide complet
+    #: reste l'affaire du traducteur et du juge (R12/F10 : ~1 370 tok sans
+    #: utilité mesurée côté analyste), mais la voix et le temps du récit
+    #: conditionnent l'analyse de registre.
     scene_prefix: str = ""
     #: Empreinte des **entrées réelles** du message de scène (clé de
     #: `translation.scene.scene_key`) : mêmes refs/versions que le
-    #: `context_hash`, moins le guide de style (absent du préfixe-scène) et moins
-    #: le modèle traducteur (l'appel est identifié par le modèle analyste). Sans
-    #: cette empreinte dédiée, une retouche de style changeait la clé de scène et
-    #: re-payait l'analyse pour un message identique.
+    #: `context_hash`, moins le guide de style (absent du préfixe-scène — la
+    #: version agrégée de la bible la maxe, elle est remplacée par la composante
+    #: décisions + faits, plus l'empreinte de contenu de l'extrait voix/temps
+    #: F-4) et moins le modèle traducteur (l'appel est identifié par le modèle
+    #: analyste). Sans cette empreinte dédiée, une retouche de style changeait
+    #: la clé de scène et re-payait l'analyse pour un message identique.
     scene_hash: str = ""
 
     @property
@@ -625,6 +635,28 @@ def _block_style_guide(bible: Bible) -> str:
         if key not in known and content[key]:
             parts.extend(_style_field_lines(key, content[key]))
     return "\n".join(parts)
+
+
+#: Facettes du guide de style utiles à l'analyse de scène (F-4) : voix et temps
+#: du récit — « au moins voice/tense » (plan J7), le guide complet reste hors du
+#: préfixe-scène (R12/F10).
+_SCENE_STYLE_FIELDS: tuple[tuple[str, str], ...] = (("voice", "voix"), ("tense", "temps"))
+
+
+def _style_voice_tense_block(bible: Bible) -> str:
+    """Extrait voix/temps du guide de style pour le préfixe-scène (F-4).
+
+    Rendu **strictement identique** pour le message de scène et l'empreinte de
+    contenu qui le couvre (`scene_hash`) : une seule source de vérité, jamais
+    deux rendus qui pourraient diverger.
+    """
+    content = dict(bible.style_guide.content) if bible.style_guide is not None else {}
+    lines = ["== VOIX ET TEMPS DU RÉCIT =="]
+    for key, label in _SCENE_STYLE_FIELDS:
+        value = content.get(key)
+        if value:
+            lines.extend(_style_field_lines(label, value))
+    return "\n".join(lines) if len(lines) > 1 else ""
 
 
 def _core_line(
@@ -1142,6 +1174,7 @@ def _context_hashes(
     bible: Bible,
     target_language: str,
     core_lines: Sequence[str],
+    voice_tense_block: str,
 ) -> tuple[str, str]:
     """Empreintes du contexte : `(context_hash, scene_hash)`.
 
@@ -1162,13 +1195,16 @@ def _context_hashes(
     un changement d'entrée (invariant 6).
 
     `scene_hash` couvre les **entrées réelles du message de scène** (R12/F10) :
-    mêmes refs, mais **sans le guide de style** (absent du préfixe-scène — la
-    version agrégée de la bible la maxe, elle est remplacée par la composante
-    décisions + faits) et **sans le modèle traducteur** (l'appel de scène est
-    identifié par le modèle analyste dans `scene_key`). Sinon une retouche de
-    style changeait la clé de scène et re-payait l'analyse pour un message
-    identique. Le modèle traducteur et la version agrégée restent couverts par
-    `context_hash` (le préfixe stable porte le guide de style).
+    mêmes refs, mais **sans le guide de style complet** (absent du préfixe-scène
+    — la version agrégée de la bible la maxe, elle est remplacée par la
+    composante décisions + faits) et **sans le modèle traducteur** (l'appel de
+    scène est identifié par le modèle analyste dans `scene_key`). L'extrait
+    voix/temps injecté (F-4) entre par son **empreinte de contenu** (`vt`, même
+    régime que les citations hachées) : une retouche de `voice`/`tense` re-paie
+    l'analyse (le message change), une retouche des autres facettes du guide
+    non (message identique — R12/F10 préservé). Le modèle traducteur et la
+    version agrégée restent couverts par `context_hash` (le préfixe stable porte
+    le guide de style).
     """
     fact_versions: dict[str, int] = {}
     for f in facts:
@@ -1353,6 +1389,11 @@ def _context_hashes(
         "kind": "scene",
         **refs,
         "bible_data_version": data_version,
+        # Extrait voix/temps du préfixe-scène (F-4) : empreinte de contenu du
+        # bloc **tel que rendu** — une retouche de `voice`/`tense` change le
+        # message de scène, elle doit re-payer l'analyse ; les autres facettes
+        # du guide, absentes du message, ne le doivent pas (R12/F10).
+        "vt": {"h": hashlib.sha256(voice_tense_block.encode("utf-8")).hexdigest()},
         "prompt_version": prompt_version,
         "context_render": CONTEXT_RENDER_VERSION,
     }
@@ -1417,6 +1458,9 @@ def assemble_context(
     work_for_hash = WorkSummary(
         ref=work_sum.ref, version=work_sum.version, text=parts.work_text
     )
+    # F-4 : extrait voix/temps du guide, en tête du préfixe-scène (à la place
+    # du guide complet). Rendu unique partagé avec l'empreinte `scene_hash`.
+    voice_tense = _style_voice_tense_block(bible)
 
     blocks = [
         _render_prefix_parts(parts, with_style=True),
@@ -1454,6 +1498,7 @@ def assemble_context(
         translator_model=translator_model,
         bible=bible,
         target_language=target_language,
+        voice_tense_block=voice_tense,
     )
     return AssembledContext(
         work_id=window.work_id,
@@ -1468,6 +1513,10 @@ def assemble_context(
         style_guide=_block_style_guide(bible),
         work_summary=parts.work_text,
         prior_work_summary=parts.prior_text,
-        scene_prefix=_render_prefix_parts(parts, with_style=False),
+        scene_prefix="\n\n".join(
+            block
+            for block in (voice_tense, _render_prefix_parts(parts, with_style=False))
+            if block
+        ),
         scene_hash=scene_hash,
     )

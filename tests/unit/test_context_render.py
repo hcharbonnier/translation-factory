@@ -1,5 +1,6 @@
 """Tests du rendu du contexte : guide de style structuré (R13/F9), version de
-rendu dans l'empreinte (N3), préfixe-scène sans guide de style (R12/F10)."""
+rendu dans l'empreinte (N3), préfixe-scène sans guide complet — extrait
+voix/temps (R12/F10, F-4)."""
 
 from __future__ import annotations
 
@@ -25,7 +26,7 @@ def _segment(index: int = 1) -> Segment:
     )
 
 
-def _bible(*, style: dict | None = None, work_summary: str = "") -> Bible:
+def _bible(*, style: dict | None = None, work_summary: str = "", style_version: int = 1) -> Bible:
     summaries = []
     if work_summary:
         summaries.append(
@@ -33,8 +34,8 @@ def _bible(*, style: dict | None = None, work_summary: str = "") -> Bible:
         )
     return Bible(
         work_id="w1",
-        version=1,
-        style_guide=StyleGuide(work_id="w1", version=1, content=style) if style else None,
+        version=style_version,
+        style_guide=StyleGuide(work_id="w1", version=style_version, content=style) if style else None,
         summaries=summaries,
     )
 
@@ -102,7 +103,7 @@ def test_context_hash_covers_render_version(monkeypatch) -> None:
     assert before != after, "la version de rendu doit invalider l'empreinte"
 
 
-# --- R12/F10 : préfixe-scène sans guide de style ------------------------------
+# --- R12/F10 + F-4 : préfixe-scène, guide réduit à voix/temps ------------------
 
 
 def test_scene_prefix_excludes_style_guide() -> None:
@@ -115,6 +116,48 @@ def test_scene_prefix_excludes_style_guide() -> None:
     assert "GUIDE DE STYLE" not in ctx.scene_prefix
     assert "NOYAU DE LA BIBLE" in ctx.scene_prefix
     assert "Résumé de l'œuvre." in ctx.scene_prefix
-    # Le préfixe stable (traducteur) garde, lui, le guide de style.
+    # Le préfixe stable (traducteur) garde, lui, le guide de style complet.
     assert "GUIDE DE STYLE" in ctx.stable_prefix
-    assert ctx.stable_prefix.endswith(ctx.scene_prefix)
+    # Le préfixe-scène = extrait voix/temps + le corps du préfixe stable.
+    assert ctx.scene_prefix.endswith(ctx.stable_prefix.split("\n\n", 1)[1])
+
+
+def test_scene_prefix_carries_voice_tense_extract() -> None:
+    """F-4 : `voice`/`tense` entrent dans le préfixe-scène (au moins)."""
+    ctx = _context(_bible(style={"voice": "3e personne", "tense": "passé", "poetry": "rime"}))
+    assert "== VOIX ET TEMPS DU RÉCIT ==" in ctx.scene_prefix
+    assert "voix : 3e personne" in ctx.scene_prefix
+    assert "temps : passé" in ctx.scene_prefix
+    assert "rime" not in ctx.scene_prefix, "les autres facettes restent hors du préfixe-scène"
+    assert "rime" in ctx.style_guide, "le guide complet reste au traducteur et au juge"
+
+
+def test_scene_prefix_voice_tense_block_is_omitted_when_absent() -> None:
+    ctx = _context(_bible(style={"poetry": "rime"}))
+    assert "VOIX ET TEMPS DU RÉCIT" not in ctx.scene_prefix
+    assert ctx.scene_prefix, "le reste du préfixe-scène est intact"
+
+
+def test_scene_hash_covers_voice_tense_content() -> None:
+    """F-4 : retoucher `voice` change le message de scène → nouvelle empreinte.
+
+    Régime contenu (comme les citations hachées) : c'est le bloc **rendu** qui
+    entre dans la clé, pas la version agrégée du guide.
+    """
+    before = _context(_bible(style={"voice": "3e personne", "tense": "passé"}))
+    edited = _context(_bible(style={"voice": "1re personne", "tense": "passé"}))
+    assert before.scene_hash != edited.scene_hash, "le message de scène a changé"
+    same = _context(_bible(style={"voice": "3e personne", "tense": "passé"}))
+    assert before.scene_hash == same.scene_hash, "empreinte stable à message égal"
+
+
+def test_scene_hash_ignores_style_facets_outside_the_message() -> None:
+    """R12/F10 préservé : les facettes hors voix/temps ne re-paient pas l'analyse."""
+    before = _context(_bible(style={"voice": "3e personne", "poetry": "rime"}, style_version=1))
+    edited = _context(
+        _bible(style={"voice": "3e personne", "poetry": "vers libre"}, style_version=2)
+    )
+    assert before.scene_hash == edited.scene_hash, "message de scène identique"
+    assert before.context_hash != edited.context_hash, (
+        "la traduction reste invalidée (guide dans le préfixe stable)"
+    )

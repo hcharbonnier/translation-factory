@@ -28,8 +28,10 @@ def scene_key(context: AssembledContext, analyst_model: str, *, scene_prompt: st
     """Clé d'idempotence de l'analyse de scène (empreinte scène + modèle analyste).
 
     L'empreinte `AssembledContext.scene_hash` couvre les entrées **réelles** du
-    message de scène (R12/F10 : sans le guide de style) — une retouche de style
-    ne doit pas re-payer l'analyse pour un message identique. Le modèle traducteur
+    message de scène (R12/F10 : sans le guide de style complet — F-4 : l'extrait
+    voix/temps injecté est couvert par son empreinte de contenu) — une retouche
+    des facettes du guide absentes du message ne doit pas re-payer l'analyse
+    pour un message identique. Le modèle traducteur
     n'entre pas dans la clé : l'appel est porté par le modèle analyste, lié ici.
     L'empreinte de **contenu** du prompt (`scene_prompt`) invalide l'analyse lors
     d'une édition en place de `prompts/{version}/scene.md` (invariant 6, §6.1).
@@ -40,9 +42,10 @@ def scene_key(context: AssembledContext, analyst_model: str, *, scene_prompt: st
 
 
 def build_scene_messages(context: AssembledContext, scene_prompt: str) -> list[dict[str, str]]:
-    # R12/F10 : l'analyse de scène reçoit le préfixe-scène (sans guide de style)
-    # — le style est l'affaire du traducteur et du juge. Le guide (~1 370 tok)
-    # représentait 15 % de l'entrée de l'appel sans jamais y être utile.
+    # R12/F10 : l'analyse de scène reçoit le préfixe-scène, guide de style réduit
+    # à l'extrait voix/temps (F-4) — le guide complet (~1 370 tok) représentait
+    # 15 % de l'entrée de l'appel sans jamais y être utile ; il reste l'affaire
+    # du traducteur et du juge.
     user = (
         f"{context.scene_prefix}\n\n{context.variable_blocks}\n\n"
         "Analyse la scène de la fenêtre source (bloc FENÊTRE SOURCE) et réponds en JSON."

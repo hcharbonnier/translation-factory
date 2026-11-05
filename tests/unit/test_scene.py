@@ -48,7 +48,7 @@ def test_scene_messages_include_context() -> None:
 
 
 def test_scene_messages_exclude_style_guide() -> None:
-    """R12/F10 : l'analyse de scène ne reçoit pas le guide de style (~1 370 tok)."""
+    """R12/F10/F-4 : pas de guide complet, mais l'extrait voix/temps (F-4)."""
     from factory.models.bible import StyleGuide
 
     seg = Segment(
@@ -76,11 +76,16 @@ def test_scene_messages_exclude_style_guide() -> None:
         prompt_version="v1",
     )
     user = scene_mod.build_scene_messages(ctx, "PROMPT_SCÈNE")[1]["content"]
-    assert "GUIDE DE STYLE" not in user
+    assert "GUIDE DE STYLE" not in user, "le guide complet reste hors du message de scène"
+    assert "voix : 3e personne" in user, "F-4 : voix/temps dans le préfixe-scène"
     assert "NOYAU DE LA BIBLE" in user
 
 
-def _context_variant(source_hash: str = "h" * 64, style_version: int | None = None) -> object:
+def _context_variant(
+    source_hash: str = "h" * 64,
+    style_version: int | None = None,
+    style_content: dict | None = None,
+) -> object:
     seg = Segment(
         id="w1.c0002.p00001",
         chapter_index=2,
@@ -96,7 +101,13 @@ def _context_variant(source_hash: str = "h" * 64, style_version: int | None = No
             work_id="w1",
             version=style_version,
             style_guide=StyleGuide(
-                work_id="w1", version=style_version, content={"voice": f"voix {style_version}"}
+                work_id="w1",
+                version=style_version,
+                content=(
+                    style_content
+                    if style_content is not None
+                    else {"voice": f"voix {style_version}"}
+                ),
             ),
         )
     return assemble_context(
@@ -112,15 +123,29 @@ def _context_variant(source_hash: str = "h" * 64, style_version: int | None = No
 
 
 def test_scene_key_stable_under_style_edit() -> None:
-    """Une retouche de guide de style ne re-paie pas l'analyse de scène.
+    """Une retouche du guide hors voix/temps ne re-paie pas l'analyse de scène.
 
-    Le préfixe-scène ne porte pas le guide (R12/F10) : l'empreinte scène ignore
-    donc sa version, alors que le `context_hash` (traduction) change bien.
+    Le préfixe-scène ne porte pas le guide complet (R12/F10) : l'empreinte scène
+    ignore donc les facettes absentes du message, alors que le `context_hash`
+    (traduction) change bien.
     """
-    a = _context_variant(style_version=1)
-    b = _context_variant(style_version=2)
+    a = _context_variant(style_version=1, style_content={"poetry": "rime"})
+    b = _context_variant(style_version=2, style_content={"poetry": "vers libre"})
     assert a.context_hash != b.context_hash, "la traduction est invalidée (guide dans le préfixe stable)"
     assert scene_mod.scene_key(a, "m/analyst", scene_prompt="PROMPT") == scene_mod.scene_key(
+        b, "m/analyst", scene_prompt="PROMPT"
+    )
+
+
+def test_scene_key_tracks_voice_tense_edit() -> None:
+    """F-4 : voix/temps entrent dans le préfixe-scène — la retouche re-paie l'analyse.
+
+    Le message de scène change : la clé doit changer (invariant 6). Le régime
+    est **contenu** (l'empreinte du bloc rendu), pas la version agrégée.
+    """
+    a = _context_variant(style_version=1, style_content={"voice": "3e personne", "tense": "passé"})
+    b = _context_variant(style_version=1, style_content={"voice": "1re personne", "tense": "passé"})
+    assert scene_mod.scene_key(a, "m/analyst", scene_prompt="PROMPT") != scene_mod.scene_key(
         b, "m/analyst", scene_prompt="PROMPT"
     )
 

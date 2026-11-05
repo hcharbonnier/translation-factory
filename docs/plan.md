@@ -169,10 +169,10 @@ chapitre/œuvre jamais traduits (E-4 ○).
 
 | # | Constat | Lot | État |
 |---|---|---|---|
-| T1 | Prompts `translate*.md` minces (dialogues, onomatopées, idiomes, poésie, titres…) | F-1 | ○ |
-| T2 | Aucune consigne sur le bloc « analyse de scène » | F-2 | ○ |
+| T1 | Prompts `translate*.md` minces (dialogues, onomatopées, idiomes, poésie, titres…) | F-1 | ✔ (05/11 : blocs de règles par profil) |
+| T2 | Aucune consigne sur le bloc « analyse de scène » | F-2 | ✔ (05/11 soir : consignes `intent` + politesse par locuteur) |
 | T3 | Type de segment absent de la fenêtre | F-3 | ✔ |
-| T4 | L'analyste ne reçoit pas le guide de style | F-4 | ○ |
+| T4 | L'analyste ne reçoit pas le guide de style | F-4 | ✔ (05/11 soir : extrait voix/temps dans le préfixe-scène) |
 | T5 | Réparation appauvrie (ni style, scène, continuité, voisinage) | F-5 | ○ |
 | T6 | Défaut sans `segment_ids` → réparation de la fenêtre entière | F-6 | ○ |
 | T7 | Continuité en début d'arc : verbatim = texte source non étiqueté | F-8 | ○ |
@@ -939,6 +939,7 @@ chapitres, pas les scènes.
   `Speaker.politeness` énuméré, aligné sur la matrice d'appel ; `speakers[].entity` inconnus →
   candidats du delta (D-9). — **livré le 05/11 soir** (note ci-dessous).
 - **F-4** `scene_prefix` inclut au moins `voice`/`tense` ; retirer « Pas de guide de style ».
+  — **livré le 05/11 soir** (note ci-dessous).
 - **F-5** `build_repair_messages` : préfixe stable, scène, continuité, **voisinage** (±2 segments
   avec leur traduction courante) ; `retranslate_segments` : « autre formulation, même fidélité »
   plutôt que `issues=[]`.
@@ -1005,6 +1006,22 @@ formatés). Tests : `tests/unit/test_scene_reading.py` — vocabulaire de polite
 accepté/refusé, énumération dans le schéma strict, consignes présentes dans `scene.md` et le
 fragment partagé (rendues dans `translate.md` **et** `repair.md`), surface non rattachée →
 candidat delta.
+
+*Note de livraison (F-4, 05/11 soir) :* l'analyste reçoit **voix et temps du récit** (T4). Le
+préfixe-scène porte désormais un extrait « VOIX ET TEMPS DU RÉCIT » (facettes `voice`/`tense`
+du guide de style — « au moins voice/tense »), en tête du préfixe à la place du guide complet :
+le guide reste réservé au traducteur et au juge (R12/F10 préservé pour le reste — les ~1 370 tok
+mesurés inutiles côté analyse le restent), et la mention « Pas de guide de style » est retirée de
+`scene.md`. *Cadrage des clés* : le `scene_payload` porte l'**empreinte de contenu** du bloc
+rendu (`vt`, même régime que les citations hachées) — une retouche de `voice`/`tense` re-paie
+l'analyse (le message de scène change), une retouche des autres facettes du guide non (message
+identique, R12/F10 : l'optimisation « pas de re-paiement pour un message identique » est
+préservée). `CONTEXT_RENDER_VERSION` **5 → 6** (F-4) : les changements de rendu de la campagne 2
+montent **cumulativement** dans cette version — F-8 ne montera pas à 7 (la re-traduction est
+groupée en fin de campagne 2, aucun changement intermédiaire n'a besoin d'une clé distincte).
+Tests : `tests/unit/test_context_render.py` (extrait voix/temps rendu ou omis, couverture `vt`,
+facettes hors message stables), `tests/unit/test_scene.py` (message de scène, clé de scène sur
+retouche voix/temps).
 
 ### J8 — Lot G : audit, dérive, boucle fermée
 

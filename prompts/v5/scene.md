@@ -1,9 +1,9 @@
 # Prompt v4 — Analyse de scène (rôle analyste)
 #
 # Entrée : une fenêtre de traduction (segments source avec IDs) + contexte assemblé
-# (noyau de bible, résumé de l'œuvre, bloc d'arc, entités présentes avec alias et
-# fiches à date, continuité, dernières lignes traduites). Pas de guide de style :
-# le style est l'affaire du traducteur et du juge.
+# (voix et temps du récit, noyau de bible, résumé de l'œuvre, bloc d'arc, entités
+# présentes avec alias et fiches à date, continuité, dernières lignes traduites).
+# Le guide de style complet est réservé au traducteur et au juge.
 #
 # Tu prépares la traduction d'une fenêtre d'œuvre en __SOURCE_LANGUAGE__.
 # Analyse la scène. Langue de sortie : les libellés textuels (`register`,

@@ -595,7 +595,12 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       (`tu`/`vous`, `familier`/`neutre`/`respectueux`/`honorifique`, `unknown`) ;
       `speakers[].entity` non rattaché = forme de surface → candidats delta (D-9) ; couvert
       par `prompt_fingerprint` — `tests/unit/test_scene_reading.py`
-- [ ] **F-4** guide de style à l'analyste ; **F-5** réparation à
+- [x] **F-4** voix/temps à l'analyste — **livré le 05/11 soir** : extrait « VOIX ET TEMPS DU
+      RÉCIT » (facettes `voice`/`tense` du guide) en tête du préfixe-scène, guide complet
+      réservé au traducteur/juge (R12/F10 préservé) ; mention « Pas de guide de style »
+      retirée de `scene.md` ; clé de scène = empreinte de contenu du bloc rendu (`vt`) ;
+      `CONTEXT_RENDER_VERSION` 5 → 6 (F-8 montera cumulativement dans la même version)
+- [ ] **F-5** réparation à
       contexte complet ; **F-6** réparation locale ; **F-8** continuité étiquetée *(étiquette
       « source non traduite » livrée 05/11 avec J6 — reste : omettre le verbatim au premier
       passage)* ; **F-9** escalade proportionnelle + température par rôle (adapter la sonde
