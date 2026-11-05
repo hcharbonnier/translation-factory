@@ -583,11 +583,17 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
 
 ### J7 — Lot F : prompts, scène, réparation (campagne 2)
 
-- [ ] **F-1** prompt de traduction par blocs de profil ; **F-2** lecture de la scène ; **F-4** guide
-      de style à l'analyste ; **F-5** réparation à contexte complet ; **F-6** réparation locale ;
-      **F-8** continuité étiquetée *(étiquette « source non traduite » livrée 05/11 avec J6 —
-      reste : omettre le verbatim au premier passage)* ; **F-9** escalade proportionnelle +
-      température par rôle (adapter la sonde `hard_window_rate`) ; **F-10** politesse par profil cible
+- [x] **F-1** prompt de traduction par blocs de profil — **livré le 05/11** : 12 blocs de règles
+      par sujet dans le fragment partagé `translate-constraints.md` (R7/F2, traduction +
+      réparation), renseignés par le profil cible (`translate_rule_blocks`) — dialogues dérivés
+      du `TypographyProfile`, genre dérivé de `has_grammatical_gender`, sujets écrits portés par
+      `TranslateRules` (défauts génériques + surcharge fr) ; couvert par `prompt_fingerprint`
+      (sans migration ni montée de `CONTEXT_RENDER_VERSION`) — `tests/unit/test_translate_rules.py`
+- [ ] **F-2** lecture de la scène ; **F-4** guide de style à l'analyste ; **F-5** réparation à
+      contexte complet ; **F-6** réparation locale ; **F-8** continuité étiquetée *(étiquette
+      « source non traduite » livrée 05/11 avec J6 — reste : omettre le verbatim au premier
+      passage)* ; **F-9** escalade proportionnelle + température par rôle (adapter la sonde
+      `hard_window_rate`) ; **F-10** politesse par profil cible
 
 ### J8 — Lot G : audit
 

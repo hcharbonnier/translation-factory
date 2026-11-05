@@ -934,7 +934,7 @@ chapitres, pas les scènes.
   fidélité/naturalité, voix et temps, dialogues via `TypographyProfile`, onomatopées, idiomes
   « adapter vs gloser selon `intent` », humour, poésie, messages système, pensées, titres et segments
   courts, répétitions voulues, genre/pronoms) ; `__DIALOGUE_RULES__`, `__IDIOM_RULES__`,
-  `__NARRATIVE_TENSE__` renseignés par le profil.
+  `__NARRATIVE_TENSE__` renseignés par le profil. — **livré le 05/11** (note ci-dessous).
 - **F-2** consigne explicite sur `intent` preserve/adapt/gloss et politesse par locuteur ;
   `Speaker.politeness` énuméré, aligné sur la matrice d'appel ; `speakers[].entity` inconnus →
   candidats du delta (D-9).
@@ -953,6 +953,34 @@ chapitres, pas les scènes.
 - **F-10** `PolitenessRules` étendu aux profils T-V morphologiques (es, de, it, ru, pt) ; rendu
   « MATRICE D'APPEL » et marqueurs lus du profil **cible** ; plus de « tu/vous » en dur dans
   `pipeline.py`.
+
+*Note de livraison (F-1, 05/11) :* le **fragment de contraintes partagé**
+(`prompts/{version}/translate-constraints.md`, inclus par `translate.md` **et** `repair.md` —
+R7/F2 : la réparation suit les mêmes règles) porte désormais douze **blocs de règles par sujet**,
+remplis par le profil **cible** au formatage (`pipeline._format_prompt_text` →
+`languages.translate_rule_blocks`) : `__FIDELITY_RULES__` (arbitrage fidélité/naturalité),
+`__NARRATIVE_TENSE__` (voix et temps), `__DIALOGUE_RULES__`, `__ONOMATOPOEIA_RULES__`,
+`__IDIOM_RULES__` (« adapter vs gloser selon `intent` » — le bloc parle `preserve`/`adapt`/
+`gloss`, le vocabulaire de `SceneReference.intent`), `__HUMOR_RULES__`, `__POETRY_RULES__`,
+`__SYSTEM_RULES__`, `__THOUGHTS_RULES__`, `__TITLE_RULES__`, `__REPETITION_RULES__`,
+`__GENDER_RULES__`. **Dérivés du profil** (jamais dupliqués en texte) : les dialogues lisent
+`TypographyProfile.dialogue_style` (guillemets `« … »` / `“ … ”` / `「…」` selon la cible, ou
+tiret cadratin pour les cibles rayées es/ru ; les cibles guillemetées sortent en guillemets
+droits neutres, la typographie étant appliquée en post-traitement, et une cible d'identité n'a
+aucun post-traitement) et le genre lit `has_grammatical_gender`
+(la règle d'accord pronoms/déterminants/participes n'existe que pour une cible à genre
+grammatical). **Écrits par sujet** : `TranslateRules` (champs avec défauts génériques valides
+pour toute cible, champ vide = bloc retiré) ; le profil de référence `fr` surcharge
+`narrative_tense` (narration aux temps du passé — le chinois ne marque pas le temps : la cible
+fixe le temps du récit, le guide de style prime s'il fixe voix et temps). Les blocs ne
+dépendent que de la **cible** (jamais du source). **Invalidation** : sans migration ni montée de
+`CONTEXT_RENDER_VERSION` — les blocs vivent dans le **prompt**, couverts par `prompt_fingerprint`
+(invariant 6 : toute édition de `TranslateRules` ou du fragment re-clé traduction/réparation ;
+`production_prompt_fingerprints` voit les mêmes textes formatés). Écart assumé : les sujets non
+encore outillés côté scene/segment (pensées, messages système) ne sont pas distingués par
+`SegmentType` — le bloc reste générique tant que le typage ne les expose pas (F-9). Tests :
+`tests/unit/test_translate_rules.py` (miroir jetons ↔ blocs, dérivation typographie/genre,
+surcharge fr, pas de jeton nu vers le LLM pour tout profil, v1–v4 figés).
 
 ### J8 — Lot G : audit, dérive, boucle fermée
 

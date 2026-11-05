@@ -581,6 +581,79 @@ class GenderRules:
 
 
 @dataclass(frozen=True)
+class TranslateRules:
+    """Consignes de traduction par sujet, paramétrées par profil cible (F-1).
+
+    Blocs injectés dans `prompts/{version}/translate-constraints.md` — fragment
+    partagé par `translate.md` et `repair.md` (R7/F2 : la réparation suit les
+    mêmes règles que la passe de traduction) — via les placeholders
+    `__…_RULES__` / `__NARRATIVE_TENSE__`, remplis par `translate_rule_blocks`.
+
+    Chaque champ est le bloc rendu tel quel (lignes `# - …`) ; chaîne vide =
+    bloc absent (le placeholder est retiré). Les défauts portent les consignes
+    **génériques**, valides pour toute cible ; un profil les surcharge par ses
+    conventions (le français est le profil de référence).
+
+    Dialogues et genre ne sont pas des champs : ils sont **dérivés** du profil
+    (`dialogue_rules_block` ← `TypographyProfile`, `gender_rules_block` ←
+    `has_grammatical_gender`).
+    """
+
+    fidelity: str = (
+        "# - Arbitrage fidélité/naturalité : la fidélité au sens prime ; viser\n"
+        "#   une lecture naturelle dans la langue cible, sans trahir le sens,\n"
+        "#   les connotations ni le registre."
+    )
+    narrative_tense: str = (
+        "# - Voix et temps : conserver la voix (active/passive) et le temps du\n"
+        "#   récit ; ne pas moderniser ni déplacer le temps sans raison\n"
+        "#   textuelle ; si le guide de style fixe voix et temps, ils priment."
+    )
+    idioms: str = (
+        "# - Idiomes et expressions figées : traiter selon l'intention de\n"
+        "#   l'analyse de scène — `preserve` : garder la forme source\n"
+        "#   (transcription) ; `adapt` : équivalent idiomatique de la cible ;\n"
+        "#   `gloss` : adapter en glissant une brève glose. Sans intention\n"
+        "#   marquée : adapter si un équivalent existe, gloser sinon. Les\n"
+        "#   expressions figées imposées par le guide de style priment."
+    )
+    onomatopoeia: str = (
+        "# - Onomatopées : les rendre par une onomatopée naturelle de la cible\n"
+        "#   quand elle existe, sinon les transcrire ; ne jamais les laisser\n"
+        "#   dans la langue source."
+    )
+    humor: str = (
+        "# - Humour : préserver l'effet comique (jeu de mots, ironie, décalage)\n"
+        "#   plutôt que la lettre ; adapter plutôt que commenter ou gloser."
+    )
+    poetry: str = (
+        "# - Poésie et vers : conserver la structure (vers, strophes,\n"
+        "#   répétitions) et la densité ; privilégier l'effet poétique sur la\n"
+        "#   littéralité."
+    )
+    system_messages: str = (
+        "# - Messages système : registre neutre et technique (interfaces,\n"
+        "#   notifications, mentions de système) ; concision, aucune\n"
+        "#   coloration littéraire."
+    )
+    thoughts: str = (
+        "# - Pensées et monologue intérieur : conserver la fluidité et la voix\n"
+        "#   intérieure ; ne pas ajouter de guillemets de citation là où le\n"
+        "#   source n'en porte pas."
+    )
+    titles: str = (
+        "# - Titres et segments courts : rester concis et idiomatiques ; ne pas\n"
+        "#   développer un titre en phrase, ne pas remplir un segment court de\n"
+        "#   remplissage."
+    )
+    repetitions: str = (
+        "# - Répétitions voulues : conserver les répétitions du source\n"
+        "#   (anaphores, insistance, effets de style) ; ne pas les lisser par\n"
+        "#   souci de variété."
+    )
+
+
+@dataclass(frozen=True)
 class TermRules:
     """Vérification des termes de bible dans le texte cible (profil de langue cible).
 
@@ -831,6 +904,98 @@ class LanguageProfile:
     has_grammatical_gender: bool = False
     # C-3/C-4 : pronoms attendus et marqueurs d'accord de la **cible**.
     gender_rules: GenderRules | None = None
+    # --- F-1 : consignes de traduction par sujet (blocs de prompt) -----------
+    # Règles **écrites** du prompt traducteur/réparation, par sujet (arbitrage
+    # fidélité/naturalité, voix et temps, idiomes, onomatopées, humour, poésie,
+    # messages système, pensées, titres, répétitions voulues). Défauts
+    # génériques dans `TranslateRules` ; chaque profil surcharge par ses
+    # conventions. Les dialogues et le genre sont dérivés (TypographyProfile,
+    # GenderRules) — jamais dupliqués ici.
+    translate_rules: TranslateRules = field(default_factory=TranslateRules)
+
+
+def dialogue_rules_block(target: LanguageProfile) -> str:
+    """Bloc de consignes de dialogue du prompt, dérivé du profil de typographie.
+
+    F-1 (`__DIALOGUE_RULES__`, renseigné par le profil) : la convention de
+    réplique de la **cible** vient de `TypographyProfile.dialogue_style`
+    (guillemets ou tiret cadratin) — jamais une convention en dur. Les cibles
+    guillemetées sortent en guillemets droits neutres (la typographie est
+    appliquée en post-traitement) ; les cibles rayées sortent en tiret
+    cadratin ; une cible d'identité (`TypographyProfile.identity`) n'a aucun
+    post-traitement — jamais de ponctuation du script source.
+    """
+    typo = TYPOGRAPHY_REGISTRY.get(target.typography)
+    if typo is None or typo.identity:
+        return (
+            "# - Dialogues : conserver la structure de réplique du source\n"
+            "#   (guillemets ou tirets) sans jamais garder la ponctuation du\n"
+            "#   script source ; les guillemets sortent en guillemets droits\n"
+            "#   neutres — aucune typographie de cible déclarée, aucun post-traitement."
+        )
+    if typo.dialogue_style == "dash":
+        return (
+            f"# - Dialogues ({target.name}) : chaque réplique est introduite par\n"
+            "#   un tiret de dialogue cadratin (—), sans guillemets de réplique ;\n"
+            "#   toute citation enchâssée sort en guillemets droits neutres, la\n"
+            "#   typographie est appliquée en post-traitement."
+        )
+    quotes = f"{typo.quote_open}…{typo.quote_close}" if typo.quote_open else "« … »"
+    return (
+        f"# - Dialogues ({target.name}) : les répliques sont encadrées de\n"
+        f"#   guillemets (convention {quotes} en sortie normalisée) ; sortir en\n"
+        "#   guillemets droits neutres, la typographie est appliquée en\n"
+        "#   post-traitement."
+    )
+
+
+def gender_rules_block(target: LanguageProfile) -> str:
+    """Bloc de consignes de genre du prompt, dérivé du profil cible (F-1).
+
+    `__GENDER_RULES__`, renseigné par le profil : la règle d'accord n'a de
+    sens que pour une cible à genre grammatical (`has_grammatical_gender`) ;
+    sinon elle se réduit au respect des pronoms fournis.
+    """
+    if target.has_grammatical_gender:
+        return (
+            "# - Respecter le genre fourni (si présent) : quand une entité porte\n"
+            "#   `genre :` et `pronoms attendus`, accorder pronoms, déterminants et\n"
+            "#   participes en conséquence ; ne jamais imposer d'accord de genre\n"
+            "#   là où aucun n'est fourni."
+        )
+    return (
+        "# - Respecter les pronoms fournis (si présent) : employer les pronoms\n"
+        "#   indiqués (`pronoms attendus`) ; ne pas introduire de distinction de\n"
+        "#   genre là où la cible n'en porte pas."
+    )
+
+
+def translate_rule_blocks(target: LanguageProfile) -> dict[str, str]:
+    """Blocs de règles de traduction par placeholder, pour un profil cible (F-1).
+
+    Renseigne les jetons `__…_RULES__` / `__NARRATIVE_TENSE__` de
+    `prompts/{version}/translate-constraints.md` — fragment partagé par
+    `translate.md` et `repair.md` (R7/F2 : la réparation suit les mêmes
+    règles) — depuis le profil : champs de `TranslateRules` pour les sujets
+    écrits, blocs **dérivés** pour les dialogues (`TypographyProfile`) et le
+    genre (`has_grammatical_gender`). Un champ vide rend un bloc vide (le
+    jeton est retiré), comme `__POLITENESS_RULES__`.
+    """
+    rules = target.translate_rules
+    return {
+        "__FIDELITY_RULES__": rules.fidelity,
+        "__NARRATIVE_TENSE__": rules.narrative_tense,
+        "__DIALOGUE_RULES__": dialogue_rules_block(target),
+        "__ONOMATOPOEIA_RULES__": rules.onomatopoeia,
+        "__IDIOM_RULES__": rules.idioms,
+        "__HUMOR_RULES__": rules.humor,
+        "__POETRY_RULES__": rules.poetry,
+        "__SYSTEM_RULES__": rules.system_messages,
+        "__THOUGHTS_RULES__": rules.thoughts,
+        "__TITLE_RULES__": rules.titles,
+        "__REPETITION_RULES__": rules.repetitions,
+        "__GENDER_RULES__": gender_rules_block(target),
+    }
 
 
 def _make_zh_profile(code: str, name: str) -> LanguageProfile:
@@ -936,6 +1101,17 @@ REGISTRY: dict[str, LanguageProfile] = {
         has_grammatical_gender=True,
         gender_rules=GenderRules(
             pronouns=_FR_GENDER_PRONOUNS, markers=_FR_GENDER_MARKERS
+        ),
+        # F-1 : le français littéraire se cale sur les temps du passé (le
+        # chinois ne marque pas le temps : la cible fixe le temps du récit).
+        translate_rules=TranslateRules(
+            narrative_tense=(
+                "# - Voix et temps : narration aux temps du passé — imparfait\n"
+                "#   pour la description, passé simple ou passé composé pour\n"
+                "#   l'action selon le registre ; conserver la voix (active/\n"
+                "#   passive) du récit ; si le guide de style fixe voix et temps,\n"
+                "#   ils priment."
+            ),
         ),
     ),
     "en": LanguageProfile(

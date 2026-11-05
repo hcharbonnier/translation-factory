@@ -36,7 +36,7 @@ from factory.context.continuity import (
 from factory.db import persist
 from factory.db.orm import Chapter as ChapterRow
 from factory.db.orm import QaResult, Segment, SegmentTerm, Translation
-from factory.languages import fallback_language_codes, get_profile
+from factory.languages import fallback_language_codes, get_profile, translate_rule_blocks
 from factory.llm.client import LlmGateway, prompt_fingerprint
 from factory.llm.parallel import fan_out
 from factory.llm.roles import (
@@ -110,14 +110,22 @@ def _politeness_rules_block(target_language: str) -> str:
 
 
 def _format_prompt_text(prompt: str, source_language: str, target_language: str) -> str:
-    """Remplace les placeholders de langue d'un template de prompt."""
+    """Remplace les placeholders de langue et de règles d'un template de prompt.
+
+    F-1 : les blocs de règles (`__…_RULES__`, `__NARRATIVE_TENSE__`) sont
+    renseignés par le profil **cible** (`translate_rule_blocks`) — dialogues et
+    genre dérivés du profil, sujets écrits portés par `TranslateRules`.
+    """
     src = get_profile(source_language).name
-    tgt = get_profile(target_language).name
-    return (
+    target = get_profile(target_language)
+    out = (
         prompt.replace("__SOURCE_LANGUAGE__", src)
-        .replace("__TARGET_LANGUAGE__", tgt)
+        .replace("__TARGET_LANGUAGE__", target.name)
         .replace("__POLITENESS_RULES__", _politeness_rules_block(target_language))
     )
+    for token, block in translate_rule_blocks(target).items():
+        out = out.replace(token, block)
+    return out
 
 
 def production_prompt_fingerprints(
