@@ -1062,6 +1062,11 @@ async def persist_entities(
     hérité (append-only, invariant 9) ; au pire elle cesse de le re-dériver, il
     reste servi tel quel. Leurs alias `human`/`inherited` survivent à la
     reconstruction de la projection `prepass`, comme les éditions webui.
+
+    **Découverte delta (D-9)** : même régime que l'héritage — les entités
+    découvertes entre lots d'arcs (`auteur="delta"`) sont hors périmètre de
+    l'élagage et leurs alias survivent à toute reconstruction : la
+    re-dérivation ne détruit jamais une découverte (append-only, invariant 9).
     """
     derived_ids = {entity_id(work.id, ent.canonical_form) for ent in entities}
     existing_rows = (
@@ -1074,8 +1079,19 @@ async def persist_entities(
     )
     inherited_ids = {eid for eid, origin in existing_rows if origin is not None}
     existing_ids = [eid for eid, _origin in existing_rows]
+    delta_ids = set(
+        (
+            await session.execute(
+                select(Alias.entity_id).where(
+                    Alias.entity_id.in_(existing_ids), Alias.auteur == "delta"
+                )
+            )
+        ).scalars()
+    ) if existing_ids else set()
     stale_ids = [
-        eid for eid in existing_ids if eid not in derived_ids and eid not in inherited_ids
+        eid
+        for eid in existing_ids
+        if eid not in derived_ids and eid not in inherited_ids and eid not in delta_ids
     ]
     if stale_ids:
         for model in (Alias, CharacterFact, PersonMarker, TermDecision, SegmentTerm):
@@ -1100,8 +1116,9 @@ async def persist_entities(
     if existing_ids:
         keep_ids = [eid for eid in existing_ids if eid in derived_ids]
         if keep_ids:
-            # Les alias édités depuis la webui (`auteur="human"`) et les alias
-            # hérités d'une série (`auteur="inherited"`) sont conservés : seule la
+            # Les alias édités depuis la webui (`auteur="human"`), les alias
+            # hérités d'une série (`auteur="inherited"`) et les alias découverts
+            # par le delta (`auteur="delta"`, D-9) sont conservés : seule la
             # projection dérivée du pré-passe est re-construite (même régime que
             # les lignes `human` de la matrice d'appel).
             await session.execute(
@@ -1130,7 +1147,8 @@ async def persist_entities(
             (
                 await session.execute(
                     select(Alias).where(
-                        Alias.entity_id.in_(eid_list), Alias.auteur.in_(("human", "inherited"))
+                        Alias.entity_id.in_(eid_list),
+                        Alias.auteur.in_(("human", "inherited", "delta")),
                     )
                 )
             )

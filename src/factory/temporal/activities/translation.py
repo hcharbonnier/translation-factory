@@ -20,7 +20,7 @@ from temporalio.common import RetryPolicy
 
 from factory.db import persist
 from factory.db.engine import session_scope
-from factory.db.orm import Chapter, LlmCall, Segment, Translation, Work
+from factory.db.orm import Alias, Chapter, Entity, LlmCall, Segment, Translation, Work
 from factory.llm.budget import Budget, BudgetExceeded
 from factory.llm.client import role_usage
 from factory.llm.config_store import effective_models, effective_settings
@@ -146,6 +146,10 @@ class BookSummary:
     second_chance_used: int = 0
     second_chance_attempts: int = 0
     second_chance_cost_usd: float = 0.0
+    # D-9 : entités découvertes par les phases delta (append-only, non décidées
+    # jusqu'au namer) — agrégé depuis la base (idempotent), jamais un cumul de
+    # résultats d'activités.
+    delta_entities: int = 0
 
 
 @activity.defn
@@ -223,6 +227,14 @@ async def summarize_activity(work_id: str) -> BookSummary:
             second_attempts, second_cost_usd = await role_usage(
                 session, run_id=sc_run_ids, role=SECOND_CHANCE_ROLE
             )
+        delta_entities = (
+            await session.execute(
+                select(func.count(func.distinct(Alias.entity_id)))
+                .select_from(Alias)
+                .join(Entity, Alias.entity_id == Entity.id)
+                .where(Entity.work_id == work_id, Alias.auteur == "delta")
+            )
+        ).scalar_one()
         return BookSummary(
             work_id=work_id,
             total_segments=total,
@@ -232,4 +244,5 @@ async def summarize_activity(work_id: str) -> BookSummary:
             second_chance_used=second_used,
             second_chance_attempts=second_attempts,
             second_chance_cost_usd=second_cost_usd,
+            delta_entities=delta_entities,
         )

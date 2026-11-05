@@ -24,6 +24,7 @@ from factory.llm.factory import build_gateway
 from factory.temporal import deps as deps_mod
 from factory.temporal.activities.audit import (
     arc_audit_activity,
+    delta_discovery_activity,
     invalidate_activity,
     seam_activity,
 )
@@ -48,6 +49,7 @@ ACTIVITIES: list[Callable[..., Any]] = [
     work_metadata_activity,
     seam_activity,
     arc_audit_activity,
+    delta_discovery_activity,
     invalidate_activity,
     export_activity,
 ]

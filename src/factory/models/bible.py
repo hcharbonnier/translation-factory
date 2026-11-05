@@ -96,7 +96,7 @@ class Alias(BaseModel):
     to_chapter: int | None = None
     frequency: int = 0
     version: int = 1
-    auteur: str = "prepass"  # prepass (dérivation) | human (webui) | inherited
+    auteur: str = "prepass"  # prepass (dérivation) | human (webui) | inherited | delta (D-9)
     origin_work_id: str | None = None
     origin_ref_id: str | None = None
 

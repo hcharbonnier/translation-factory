@@ -897,8 +897,34 @@ avec dégradation déterministe (noyau périphérique d'abord, puis résumés) e
 `CONTEXT_RENDER_VERSION` → 5. *Doctrine* : l'état de fin d'arc n'a **pas** de migration — dérivé
 de la bible (source unique, invariant 3), sa ref `arc_state` digère le texte rendu (invariant 6
 exact, sans sur-invalidation ; idem `gv`/`ao`) — le créneau « migration J6 » du tableau §8 est
-consommé par `niveau`/`role` (`0026`). Le créneau restant de D-9 et la seconde clause de F-8
-(omettre le verbatim au premier passage) restent à J7.
+consommé par `niveau`/`role` (`0026`). La seconde clause de F-8 (omettre le verbatim au premier
+passe) reste à J7 ; D-9 est livré séparément (note ci-dessous).
+
+*Note de livraison (D-9, 05/11) :* la **découverte delta d'entités** est en place. Deux canaux :
+(1) **locuteurs de la scène** — les `speakers[].entity` non triviaux sont collectés pendant la
+traduction et la couture (`ChapterResult.delta_speakers` ; le rendu de surface des locuteurs non
+rattachés viendra avec F-2) ; (2) **balayage d'extraction delta** — un appel `extractor` léger par
+chapitre du lot (`prompts/{version}/delta-extract.md`, schéma miroir `delta-extract.json` ↔
+`DeltaExtraction`, idempotent par clé d'idempotence, température 0), diffé contre les formes
+connues (`prepass.delta.candidate_entities`, clés compactes). **Sémantique** : append-only
+(`auteur="delta"` en `version` 1 — jamais de saut du `bible_version` agrégé, donc aucune stale
+fantôme), daté par **balayage du texte source** (`form_usage` — même appariement que la détection
+de présence : l'anti-spoiler est exact), aucune décision écrite (non décidée jusqu'au `namer`),
+aucune fusion de variantes (comme le reliquat du pré-passe). **Protection** : entités et alias
+`delta` survivent à toute re-dérivation (`persist_entities` : élagage et `protected_forms`, même
+régime que `inherited`). **Orchestration** : `run_delta_phase` à chaque frontière de lot du
+`BookWorkflow` (« entre deux lots et en fin de run » — le balayage de chaque lot s'exécute à sa
+frontière, dernière comprise ; les arcs d'un lot partent de la même version) et en fin de run
+local (un seul lot) — puis `invalidate_stale` ne marque que les fenêtres dont le texte contient la
+nouvelle forme. **Sans migration** (la provenance tient dans la colonne `auteur` existante) ;
+`CONTEXT_RENDER_VERSION` inchangé (aucun libellé ni constante de rendu touchés). Bilan visible :
+`DeltaPhaseResult` (échecs de balayage annoncés, jamais bloquants — A-8), `BookSummary.delta_entities`,
+`TranslationResult.delta_new_entities`. **Écarts assumés** : (a) aucune fusion de variantes — une
+forme non résolue devient sa propre entité (arbitrage ultérieur par le `namer`/les outils de
+fusion ; doctrine « jamais de fusion automatique ») ; (b) le canal scène ne vaut que les formes
+réellement émises par l'analyste — leur rendu pour les locuteurs non rattachés est F-2 (J7) ;
+(c) les scènes des fenêtres sautées (rejeu idempotent) ne sont pas revues — le balayage couvre les
+chapitres, pas les scènes.
 
 ### J7 — Lot F : prompts, scène, réparation *(campagne 2)*
 

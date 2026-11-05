@@ -133,6 +133,25 @@ class ChapterExtraction(BaseModel):
     risks: list[RiskNote] = Field(default_factory=list)
 
 
+class DeltaEntity(BaseModel):
+    """Surface d'entité du balayage delta (D-9) : forme exacte + type."""
+
+    form: str
+    type: EntityType
+
+
+class DeltaExtraction(BaseModel):
+    """Sortie structurée du balayage delta d'entités (D-9, rôle `extractor`).
+
+    Volontairement étroite (une seule sortie) : le delta cherche des **formes**
+    nouvelles, pas des décisions. Le type accompagne la forme pour la
+    priorisation du noyau (D-8) ; genre, rôle et liens d'alias restent hors
+    périmètre (jamais devinés, jamais tranchés ici — invariant 2).
+    """
+
+    entities: list[DeltaEntity] = Field(default_factory=list)
+
+
 class StyleGuideContent(BaseModel):
     """Guide de style (rôle `analyst`) : voix, temps, registre, conventions.
 

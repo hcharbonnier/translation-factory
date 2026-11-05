@@ -122,3 +122,50 @@ def test_extract_json_mirrors_c1_d4_d5_fields() -> None:
     assert self_ref_model.model_fields["register_info"].alias == "register", (
         "le JSON miroir expose `register` — l'alias du modèle doit le refléter"
     )
+
+
+# --- D-9 : balayage delta (`delta-extract.json` ↔ `DeltaExtraction`) --------
+
+
+def test_delta_extract_json_mirrors_model() -> None:
+    """Le miroir `delta-extract.json` épingle le schéma du balayage delta (D-9)."""
+    import json
+
+    schema = json.loads((PROMPTS_DIR / "v5" / "delta-extract.json").read_text(encoding="utf-8"))
+    assert schema["title"] == "DeltaExtraction"
+    assert schema["required"] == ["entities"]
+    item = schema["properties"]["entities"]["items"]
+    assert item["required"] == ["form", "type"]
+    assert item["properties"]["type"]["enum"] == [
+        "character",
+        "place",
+        "faction",
+        "item",
+        "technique",
+        "title",
+    ]
+
+    from factory.models.prepass import DeltaExtraction
+
+    fields = DeltaExtraction.model_fields
+    assert "entities" in fields
+    from typing import get_args
+
+    entity_model = get_args(fields["entities"].annotation)[0]
+    assert set(entity_model.model_fields) == {"form", "type"}
+    from factory.models.bible import EntityType
+
+    assert [t.value for t in EntityType] == item["properties"]["type"]["enum"], (
+        "l'énum du JSON miroir et `EntityType` divergent"
+    )
+
+
+def test_delta_prompt_ships_and_formats_languages() -> None:
+    from factory.prepass.delta import format_delta_prompt, load_delta_extract_prompt
+
+    text = load_delta_extract_prompt(PROMPTS_DIR, "v5")
+    assert text is not None
+    assert "Balayage delta" in text
+    formatted = format_delta_prompt(text, "zh-s", "fr")
+    assert "__SOURCE_LANGUAGE__" not in formatted
+    assert "chinois simplifié" in formatted and "français" in formatted

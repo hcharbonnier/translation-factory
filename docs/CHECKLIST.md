@@ -561,7 +561,7 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       dont le rejeu manquant de `0024.translations.prompt_fingerprint`) ; `CONTEXT_RENDER_VERSION`
       → 4 (campagne 1)
 
-### J6 — Assemblage du contexte et rendu (campagne 1, `CONTEXT_RENDER_VERSION` → 5) — **livré le 05/11 (hors D-9)**
+### J6 — Assemblage du contexte et rendu (campagne 1, `CONTEXT_RENDER_VERSION` → 5) — **livré le 05/11**
 
 - [x] **C-3** rendu genre (`genre :` + pronoms attendus, régime à date — `gv`/`ao` dans
       `entity_refs`) + matrice d'appel dirigée avec niveau (P9, migration `0026`) ; **C-4**
@@ -572,9 +572,14 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       étendu à la cible) ; **D-7** résumés par la tête + état de fin d'arc dérivé (ref `arc_state`)
       + plafond proportionnel + repli `bound_summary` mesuré ; **D-8** noyau composite (rôle
       protagoniste, `entities.role`) et budget de préfixe à dégradation visible
-- [ ] **D-9** delta d'entités entre lots d'arcs (subsume C3.4) — **reste** : mécanique de
-      découverte (canal : locuteurs inconnus de la scène + balayage delta), phase entre deux lots
-      d'arcs et en fin de run, append-only `auteur="delta"`
+- [x] **D-9** delta d'entités entre lots d'arcs (subsume C3.4) — **livré** : canaux locuteurs de
+      la scène (`ChapterResult.delta_speakers`, surface attendue de F-2) + balayage d'extraction
+      delta (`delta-extract.md` ↔ `DeltaExtraction`, un appel `extractor` par chapitre, idempotent),
+      phase à chaque frontière de lot (`BookWorkflow`, « entre deux lots et en fin de run ») et en
+      fin de run local (`prepass.delta.run_delta_phase`), append-only `auteur="delta"` en `version`
+      1 (non décidée jusqu'au `namer`, survivant à la re-dérivation — `persist_entities`),
+      daté par balayage du texte source (anti-spoiler exact), invalidation ciblée (`invalidate_stale`
+      ne marque que les fenêtres contenant la forme) — sans migration
 
 ### J7 — Lot F : prompts, scène, réparation (campagne 2)
 

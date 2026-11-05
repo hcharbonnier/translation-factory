@@ -15,8 +15,11 @@ from dataclasses import dataclass
 from temporalio import workflow
 from temporalio.exceptions import ApplicationError
 
+from factory.prepass.delta import DeltaObservation
 from factory.temporal.activities.audit import (
+    DELTA_ACTIVITY_TIMEOUT,
     arc_audit_activity,
+    delta_discovery_activity,
     seam_activity,
 )
 from factory.temporal.activities.translation import (
@@ -28,6 +31,7 @@ from factory.temporal.activities.translation import (
     work_metadata_activity,
 )
 from factory.temporal.arc_workflow import ArcWorkflow
+from factory.translation.pipeline import ChapterResult
 
 
 class BudgetStopped(ApplicationError):
@@ -94,17 +98,21 @@ class BookWorkflow:
         self._paused = True
         await self._wait_while_paused()
 
-    async def _seam_arc(self, work_id: str, arc: ArcInfo, seam_chapters: int) -> None:
+    async def _seam_arc(
+        self, work_id: str, arc: ArcInfo, seam_chapters: int
+    ) -> list[ChapterResult]:
         """Stabilise une couture et sa cascade N-1 → N, au plus une fois par chapitre.
 
         Les `seam_chapters` premiers chapitres sont toujours réévalués. Si le
         dernier chapitre d'un paquet change, le paquet suivant est réévalué ;
         sinon son contexte est stable et la cascade s'arrête. Une activité qui
         ne renvoie aucun résultat arrête également la progression (comportement
-        conservateur, sans réinventer d'état).
+        conservateur, sans réinventer d'état). Retourne les résultats de
+        couture (D-9 : leurs locuteurs alimentent le balayage delta).
         """
+        collected: list[ChapterResult] = []
         if seam_chapters <= 0 or arc.arc_index == 0:
-            return
+            return collected
         position = 0
         rounds = 0
         max_rounds = (len(arc.chapter_indices) + seam_chapters - 1) // seam_chapters
@@ -117,10 +125,12 @@ class BookWorkflow:
                 start_to_close_timeout=ACTIVITY_TIMEOUT,
                 retry_policy=RETRY_POLICY,
             )
+            collected.extend(results)
             rounds += 1
             position += len(indices)
             if not results or results[-1].skipped:
                 break
+        return collected
 
     @workflow.run
     async def run(
@@ -148,7 +158,7 @@ class BookWorkflow:
                 )
                 for arc in batch
             ]
-            await asyncio.gather(*handles)
+            batch_results = await asyncio.gather(*handles)
 
             has_more = offset < len(arcs)
             # La pause manuelle reste une frontière **entre lots**. Le budget et
@@ -177,8 +187,34 @@ class BookWorkflow:
                 await self._wait_while_paused()
 
             # M4/A-4 : couture du dernier lot incluse, puis cascade bornée.
+            seam_results: list[ChapterResult] = []
             for arc in batch:
-                await self._seam_arc(work_id, arc, seam_chapters)
+                seam_results.extend(await self._seam_arc(work_id, arc, seam_chapters))
+
+            # D-9 : balayage delta à la frontière de lot — « entre deux lots et
+            # en fin de run » (le balayage de chaque lot s'exécute à sa
+            # frontière, dernière comprise ; un lot = `arc_concurrency` arcs
+            # partageant la même version de bible, invariant 8). Append-only :
+            # aucune décision n'est modifiée, les découvertes restent non
+            # décidées jusqu'au namer ; `invalidate_stale` ne marque que les
+            # fenêtres dont le texte contient la nouvelle forme.
+            observations = [
+                DeltaObservation(form=form, chapter=result.chapter_index)
+                for results in (*batch_results, seam_results)
+                for result in results
+                for form in result.delta_speakers
+            ]
+            await self._wait_while_paused()
+            await workflow.execute_activity(
+                delta_discovery_activity,
+                args=[
+                    work_id,
+                    [index for arc in batch for index in arc.chapter_indices],
+                    observations,
+                ],
+                start_to_close_timeout=DELTA_ACTIVITY_TIMEOUT,
+                retry_policy=RETRY_POLICY,
+            )
 
             if has_more:
                 workflow.continue_as_new(

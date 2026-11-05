@@ -52,6 +52,11 @@ from factory.models.ir import Arc, Chapter, Work
 from factory.models.ir import Segment as IrSegment
 from factory.models.qa import DeterministicCheck, JudgeResult, QaIssue, RoutingDecision
 from factory.models.translation import SceneAnalysis
+from factory.prepass.delta import (
+    DeltaObservation,
+    run_delta_phase,
+    speaker_observations,
+)
 from factory.qa import deterministic, routing
 from factory.qa import judge as judge_mod
 from factory.qa.generic import GenericThresholds
@@ -185,6 +190,10 @@ class ChapterResult:
     second_chance_attempts: int = 0
     context_hash: str = ""
     skipped: bool = False
+    # D-9 : formes de locuteurs de l'analyse de scène non triviales (hors
+    # « unknown »), collectées pour la découverte delta en frontière de lot.
+    # Le diff contre les formes connues est fait par `prepass.delta`.
+    delta_speakers: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -256,6 +265,9 @@ class TranslationResult:
     # servies par le profil de repli `other` (typographie identité, QA dégradée).
     seam_skipped: bool = False
     profile_fallbacks: dict[str, str] = field(default_factory=dict)
+    # D-9 : entités découvertes par la phase delta de fin de run (append-only,
+    # non décidées jusqu'au namer) — annoncées dans le bilan, jamais silencieux.
+    delta_new_entities: list[str] = field(default_factory=list)
 
     @property
     def total_segments(self) -> int:
@@ -1029,6 +1041,12 @@ async def _translate_window_unit(
         bible_version=bible.version,
     )
     await session.commit()
+
+    # D-9 : canal « locuteurs de la scène » — les formes non triviales voyagent
+    # avec le résultat du chapitre jusqu'à la phase delta (frontière de lot).
+    chapter_result.delta_speakers.extend(
+        obs.form for obs in speaker_observations(scene, chapter.index)
+    )
 
     # C2.2 : `scene.risk_segments` arrive après l'assemblage — ses risques ne
     # peuvent escalader que la réparation (le spec effectif entre dans
@@ -1856,7 +1874,8 @@ async def run_translation(
     phases émises : `traduction` (un palier par chapitre traduit), puis
     `couture` (stabilisation M4, un palier par chapitre vérifié, œuvres
     multi-arcs uniquement), puis `qa` (seconde chance différée, un palier par
-    candidat traité). Progression fine intra-chapitre : `traduction`
+    candidat traité), puis `delta` (D-9, un palier par chapitre balayé).
+    Progression fine intra-chapitre : `traduction`
     (scène, passe, finalisation) et `qa` (juge, réparation, verdict) — le
     message porte le chapitre et la sous-étape, l'échelle reste les chapitres.
 
@@ -2003,6 +2022,11 @@ async def run_translation(
                     # arc restent dues pour l'ablation (et leur coût est dans
                     # `llm_calls`).
                     chapter_result.second_chance_attempts += previous.second_chance_attempts
+                    # D-9 : les locuteurs vus par la passe de couture s'ajoutent
+                    # à ceux de la passe arc (fenêtres sautées = non re-vues).
+                    chapter_result.delta_speakers = list(
+                        dict.fromkeys([*chapter_result.delta_speakers, *previous.delta_speakers])
+                    )
                 by_index[chapter_result.chapter_index] = chapter_result
             if progress is not None:
                 await progress(
@@ -2040,6 +2064,30 @@ async def run_translation(
         checkpoint=checkpoint,
         progress=progress,
     )
+
+    # D-9 : phase delta en fin de run — le run local est un **seul** lot d'arcs
+    # (`fan_out` parallèle, tous les arcs partent de la même version de bible) ;
+    # le chemin Temporal, découpé en lots (`arc_concurrency`), exécute la même
+    # phase à chaque frontière de lot. Le balayage couvre tous les chapitres
+    # (idempotent, cache par clé) et les locuteurs collectés par les passes
+    # arc et couture ; les découvertes sont append-only et non décidées.
+    delta_observations = [
+        DeltaObservation(form=form, chapter=by_index[index].chapter_index)
+        for index in sorted(by_index)
+        for form in by_index[index].delta_speakers
+    ]
+    delta_result = await run_delta_phase(
+        session,
+        session_factory,
+        work,
+        chapters,
+        speaker_observations=delta_observations,
+        gateway=gateway,
+        settings=settings,
+        models=models,
+        progress=progress,
+    )
+    result.delta_new_entities = delta_result.new_entity_ids
 
     result.chapters.extend(by_index[index] for index in sorted(by_index))
     return result

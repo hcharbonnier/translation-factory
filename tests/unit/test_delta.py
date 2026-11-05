@@ -1,0 +1,486 @@
+"""Unit tests : découverte delta d'entités (D-9, append-only)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from sqlalchemy import select
+
+from factory.audit.invalidation import find_stale_chapters
+from factory.context.alias_index import AliasIndex
+from factory.db import persist
+from factory.db.orm import Alias as AliasRow
+from factory.db.orm import Entity as EntityRow
+from factory.db.orm import TermDecision as DecisionRow
+from factory.llm.roles import RoleConfig
+from factory.models.bible import EntityType
+from factory.models.ir import Arc, Chapter, Segment, SegmentType, Work, source_hash
+from factory.models.prepass import DeltaEntity, DeltaExtraction
+from factory.models.translation import SceneAnalysis, Speaker
+from factory.prepass import delta as delta_mod
+from factory.prepass.reduce import ResolvedEntity, persist_entities
+from tests.helpers import build_stub_gateway, default_models, make_transport
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _seg(text: str, chapter_index: int, part: int = 1) -> Segment:
+    return Segment(
+        id=f"w1.c{chapter_index:04d}.p{part:05d}",
+        chapter_index=chapter_index,
+        index=part - 1,
+        source_text=text,
+        source_hash=source_hash(text),
+        char_count=len(text),
+        type=SegmentType.NARRATION,
+    )
+
+
+def _make_work() -> Work:
+    return Work(
+        id="w1",
+        title="Test",
+        chapters=[
+            Chapter(index=1, segments=[_seg("林黛玉醒来。", 1)]),
+            Chapter(index=2, segments=[_seg("他来到洛阳城。", 2)]),
+            Chapter(index=3, segments=[_seg("他离开洛阳城。", 3)]),
+        ],
+        arcs=[Arc(index=0, chapter_start=1, chapter_end=3)],
+    )
+
+
+async def _setup(session_factory) -> Work:
+    work = _make_work()
+    async with session_factory() as session:
+        await persist.save_work(session, work)
+        await persist_entities(
+            session,
+            work,
+            [
+                ResolvedEntity(
+                    canonical_form="林黛玉",
+                    type=EntityType.CHARACTER,
+                    first_chapter=1,
+                    revealed_at_chapter=1,
+                    frequency=1,
+                    chapters=[1],
+                    aliases={"林黛玉": [1]},
+                )
+            ],
+        )
+        await session.commit()
+    return work
+
+
+# --- filtres et agrégation (purs) -------------------------------------------
+
+
+def test_clean_form_filters_noise() -> None:
+    assert delta_mod.clean_form("  林黛玉 ") == "林黛玉"
+    assert delta_mod.clean_form("[w001.c0001.p00001] 王林") == "王林"
+    for noise in ("", "   ", "unknown", "Unknown", "INCONNU", "inconnue", "a\nb", "x" * 200):
+        assert delta_mod.clean_form(noise) is None, noise
+
+
+@pytest.mark.parametrize("raw,expected", [("未知", "未知"), ("  unknown  ", None)])
+def test_clean_form_keeps_non_latin_surfaces(raw: str, expected: str | None) -> None:
+    assert delta_mod.clean_form(raw) == expected
+
+
+def test_speaker_observations_collects_non_trivial_forms() -> None:
+    scene = SceneAnalysis(
+        speakers=[
+            Speaker(segment_id="s1", entity="unknown"),
+            Speaker(segment_id="s2", entity="王林"),
+            Speaker(segment_id="s3", entity="王林"),
+            Speaker(segment_id="s4", entity="  "),
+        ]
+    )
+    obs = delta_mod.speaker_observations(scene, chapter_index=7)
+    assert [(o.form, o.chapter, o.source) for o in obs] == [("王林", 7, "scene")]
+    assert obs[0].type == EntityType.CHARACTER.value
+
+
+def test_sweep_observations_strips_segment_ids() -> None:
+    extraction = DeltaExtraction(
+        entities=[
+            DeltaEntity(form="[w001.c0002.p00001] 洛阳城", type=EntityType.PLACE),
+            DeltaEntity(form="洛阳城", type=EntityType.PLACE),
+        ]
+    )
+    obs = delta_mod.sweep_observations(extraction, chapter_index=2)
+    assert [(o.form, o.type, o.source) for o in obs] == [
+        ("洛阳城", "place", "sweep"),
+    ], "même forme nettoyée → une seule observation"
+
+
+def test_candidate_entities_skips_known_forms() -> None:
+    obs = [
+        delta_mod.DeltaObservation(form="林黛玉", chapter=1),
+        delta_mod.DeltaObservation(form="洛阳城", chapter=2, type="place"),
+    ]
+    cands = delta_mod.candidate_entities(obs, known_forms={"林黛玉"})
+    assert [c.canonical_form for c in cands] == ["洛阳城"]
+    assert cands[0].type == "place"
+
+
+def test_candidate_entities_groups_variants_and_picks_canonical() -> None:
+    obs = [
+        delta_mod.DeltaObservation(form="Wang Lin", chapter=1),
+        delta_mod.DeltaObservation(form="wang lin", chapter=2),
+        delta_mod.DeltaObservation(form="Wang Lin", chapter=3),
+    ]
+    cands = delta_mod.candidate_entities(obs, known_forms=set())
+    assert len(cands) == 1
+    assert cands[0].canonical_form == "Wang Lin", "surface la plus fréquente"
+    assert sorted(cands[0].forms) == ["Wang Lin", "wang lin"]
+    assert cands[0].first_chapter == 1
+
+
+def test_candidate_entities_type_majority_deterministic() -> None:
+    obs = [
+        delta_mod.DeltaObservation(form="玄天剑", chapter=1, type="item"),
+        delta_mod.DeltaObservation(form="玄天剑", chapter=2, type="item"),
+        delta_mod.DeltaObservation(form="玄天剑", chapter=3, type="technique"),
+    ]
+    cands = delta_mod.candidate_entities(obs, known_forms=set())
+    assert cands[0].type == "item"
+    tie = [
+        delta_mod.DeltaObservation(form="玄天剑", chapter=1, type="item"),
+        delta_mod.DeltaObservation(form="玄天剑", chapter=2, type="technique"),
+    ]
+    assert delta_mod.candidate_entities(tie, known_forms=set())[0].type == "item", (
+        "ex æquo → valeur d'énumération triée, jamais l'ordre des canaux"
+    )
+
+
+def test_form_usage_dates_by_text_occurrences() -> None:
+    work = _make_work()
+    usage = delta_mod.form_usage(work, ["洛阳城", "林黛玉", "forme absente"])
+    assert usage["洛阳城"] == [2, 3]
+    assert usage["林黛玉"] == [1]
+    assert usage["forme absente"] == []
+
+
+# --- persistance (append-only, non décidé) ----------------------------------
+
+
+async def test_persist_delta_entities_append_only_undecided(session_factory) -> None:
+    work = await _setup(session_factory)
+    obs = [delta_mod.DeltaObservation(form="洛阳城", chapter=2, type="place")]
+    async with session_factory() as session:
+        result = await delta_mod.persist_delta_entities(session, work, obs)
+        await session.commit()
+    assert len(result.new_entity_ids) == 1
+
+    async with session_factory() as session:
+        entity = await session.get(EntityRow, result.new_entity_ids[0])
+        assert entity is not None
+        assert entity.type == "place"
+        assert entity.first_chapter == 2, "daté par le texte, pas par le canal"
+        assert entity.gender is None and entity.role is None
+        assert entity.alias_of is None
+        aliases = (
+            (await session.execute(select(AliasRow).where(AliasRow.entity_id == entity.id)))
+            .scalars()
+            .all()
+        )
+        assert len(aliases) == 1
+        assert aliases[0].auteur == "delta"
+        assert aliases[0].version == 1, "jamais de saut du bible_version agrégé"
+        assert (aliases[0].from_chapter, aliases[0].to_chapter) == (2, 3)
+        decisions = (
+            (
+                await session.execute(
+                    select(DecisionRow).where(DecisionRow.entity_id == entity.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert decisions == [], "non décidée jusqu'au namer (invariant 2)"
+
+    # Idempotence : un second passage ne redécouvre rien.
+    async with session_factory() as session:
+        again = await delta_mod.persist_delta_entities(session, work, obs)
+        await session.commit()
+    assert again.new_entity_ids == []
+
+
+async def test_persist_delta_dating_prefers_text_over_observation(session_factory) -> None:
+    """Anti-spoiler exact : la date suit les occurrences du texte source.
+
+    Une forme observée par la scène au chapitre 3 mais présente dans le texte
+    dès le chapitre 1 est datée du texte — la fiche entre au premier emploi
+    réel, jamais avant, jamais après.
+    """
+    work = await _setup(session_factory)
+    work.chapters[0].segments.append(_seg("林平之走了。", 1, part=2))
+    obs = [delta_mod.DeltaObservation(form="林平之", chapter=3, type="character")]
+    async with session_factory() as session:
+        result = await delta_mod.persist_delta_entities(session, work, obs)
+        await session.commit()
+    async with session_factory() as session:
+        entity = await session.get(EntityRow, result.new_entity_ids[0])
+        assert entity is not None
+        assert entity.first_chapter == 1
+        alias = (
+            (await session.execute(select(AliasRow).where(AliasRow.entity_id == entity.id)))
+            .scalars()
+            .one()
+        )
+        assert (alias.from_chapter, alias.to_chapter) == (1, 1)
+        assert alias.frequency == 1
+
+
+async def test_persist_delta_form_absent_from_text_keeps_observation_date(
+    session_factory,
+) -> None:
+    """Locuteur jamais nommé dans le texte (pronoms seuls) : daté de l'observation."""
+    work = await _setup(session_factory)
+    obs = [delta_mod.DeltaObservation(form="王林", chapter=3)]
+    async with session_factory() as session:
+        result = await delta_mod.persist_delta_entities(session, work, obs)
+        await session.commit()
+    async with session_factory() as session:
+        entity = await session.get(EntityRow, result.new_entity_ids[0])
+        assert entity is not None
+        assert entity.first_chapter == 3
+        alias = (
+            (await session.execute(select(AliasRow).where(AliasRow.entity_id == entity.id)))
+            .scalars()
+            .one()
+        )
+        assert (alias.from_chapter, alias.to_chapter) == (None, None)
+
+
+async def test_rederivation_never_deletes_delta_rows(session_factory) -> None:
+    """La re-dérivation du pré-passe préserve les découvertes delta (append-only)."""
+    work = await _setup(session_factory)
+    obs = [delta_mod.DeltaObservation(form="洛阳城", chapter=2, type="place")]
+    async with session_factory() as session:
+        result = await delta_mod.persist_delta_entities(session, work, obs)
+        await session.commit()
+    eid = result.new_entity_ids[0]
+
+    # Re-dérivation SANS la forme delta : l'entité et son alias survivent.
+    async with session_factory() as session:
+        await persist_entities(
+            session,
+            work,
+            [
+                ResolvedEntity(
+                    canonical_form="林黛玉",
+                    type=EntityType.CHARACTER,
+                    first_chapter=1,
+                    revealed_at_chapter=1,
+                    frequency=1,
+                    chapters=[1],
+                    aliases={"林黛玉": [1]},
+                )
+            ],
+        )
+        await session.commit()
+    async with session_factory() as session:
+        assert await session.get(EntityRow, eid) is not None
+        rows = (
+            (await session.execute(select(AliasRow).where(AliasRow.entity_id == eid)))
+            .scalars()
+            .all()
+        )
+        assert [(r.alias_form, r.auteur) for r in rows] == [("洛阳城", "delta")]
+
+    # Re-dérivation AVEC la forme comme alias d'un groupe : la ligne `delta`
+    # survit à la reconstruction de la projection (protected_forms).
+    async with session_factory() as session:
+        await persist_entities(
+            session,
+            work,
+            [
+                ResolvedEntity(
+                    canonical_form="洛阳城",
+                    type=EntityType.PLACE,
+                    first_chapter=2,
+                    revealed_at_chapter=2,
+                    frequency=2,
+                    chapters=[2, 3],
+                    aliases={"洛阳城": [2, 3]},
+                )
+            ],
+        )
+        await session.commit()
+    async with session_factory() as session:
+        rows = (
+            (await session.execute(select(AliasRow).where(AliasRow.entity_id == eid)))
+            .scalars()
+            .all()
+        )
+        assert ("洛阳城", "delta") in [(r.alias_form, r.auteur) for r in rows]
+        assert await session.get(EntityRow, eid) is not None
+
+
+# --- invalidation ciblée ----------------------------------------------------
+
+
+async def _translate_with_bible(session_factory, work, translator_cfg, prompt_version="v1"):
+    """Traduit les fenêtres 1-3 avec la bible courante (hash réels stockés).
+
+    Même chemin d'assemblage que l'invalidation (`rebuild_window_context`) :
+    chaque chapitre est construit avec la continuité réellement persistée par
+    les précédents — sinon le hash stocké diverge et tout paraît stale.
+    """
+    from factory.audit.invalidation import rebuild_window_context
+    from factory.db.orm import Translation
+
+    async with session_factory() as session:
+        bible = await persist.load_bible(session, work.id)
+        assert bible is not None
+        index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
+        for chapter in work.chapters:
+            context, eff_cfg, _effort = await rebuild_window_context(
+                session,
+                work,
+                bible,
+                index,
+                chapter,
+                list(chapter.segments),
+                translator_cfg,
+                prompt_version,
+            )
+            session.add(
+                Translation(
+                    segment_id=chapter.segments[0].id,
+                    attempt=1,
+                    texte="traduction",
+                    context_hash=context.context_hash,
+                    idempotency_key=f"key-{chapter.index}",
+                    model=eff_cfg.spec,
+                    prompt_version=prompt_version,
+                    bible_version=bible.version,
+                    status="accepted",
+                )
+            )
+            await session.commit()
+
+
+async def test_delta_marks_only_windows_containing_new_form(session_factory) -> None:
+    """Promesse D-9 : l'invalidation ne touche que les fenêtres contenant la forme."""
+    work = await _setup(session_factory)
+    cfg = RoleConfig(model="model-x")
+    await _translate_with_bible(session_factory, work, cfg)
+
+    async with session_factory() as session:
+        await delta_mod.persist_delta_entities(
+            session,
+            work,
+            [delta_mod.DeltaObservation(form="洛阳城", chapter=2, type="place")],
+        )
+        await session.commit()
+
+    async with session_factory() as session:
+        bible = await persist.load_bible(session, work.id)
+        assert bible is not None
+        index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
+        stale = await find_stale_chapters(session, "w1", bible, index, cfg, "v1")
+    assert stale == [2, 3], "seules les fenêtres dont le texte contient « 洛阳城 »"
+
+
+async def test_no_false_stale_when_delta_finds_nothing(session_factory) -> None:
+    """Aucune découverte → aucune marque : pas de stale fantôme."""
+    work = await _setup(session_factory)
+    cfg = RoleConfig(model="model-x")
+    await _translate_with_bible(session_factory, work, cfg)
+
+    async with session_factory() as session:
+        result = await delta_mod.persist_delta_entities(
+            session,
+            work,
+            [delta_mod.DeltaObservation(form="林黛玉", chapter=1)],
+        )
+        await session.commit()
+    assert result.new_entity_ids == [], "forme déjà connue → rien à découvrir"
+
+    async with session_factory() as session:
+        bible = await persist.load_bible(session, work.id)
+        assert bible is not None
+        index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
+        stale = await find_stale_chapters(session, "w1", bible, index, cfg, "v1")
+    assert stale == []
+
+
+# --- phase complète (balayage stub + persistance) ---------------------------
+
+
+def _delta_handler(model: str, body: dict) -> str:
+    import json
+
+    system = body["messages"][0]["content"]
+    assert "Balayage delta" in system
+    user = body["messages"][1]["content"]
+    if "Chapitre 2" in user:
+        return json.dumps({"entities": [{"form": "洛阳城", "type": "place"}]})
+    return json.dumps({"entities": []})
+
+
+async def test_run_delta_phase_discovers_persists_and_reports(
+    session_factory, tmp_path
+) -> None:
+    from factory.config import Settings
+
+    work = await _setup(session_factory)
+    settings = Settings(
+        prompts_dir=REPO_ROOT / "prompts", artifacts_dir=tmp_path / "artifacts"
+    )
+    gateway = build_stub_gateway(
+        None, make_transport(_delta_handler), tmp_path / "art", run_id="translate-w1"
+    )
+    async with session_factory() as session:
+        result = await delta_mod.run_delta_phase(
+            session,
+            session_factory,
+            work,
+            list(work.chapters),
+            speaker_observations=[delta_mod.DeltaObservation(form="王林", chapter=3)],
+            gateway=gateway,
+            settings=settings,
+            models=default_models(),
+        )
+    assert result.sweep_skipped is False
+    assert result.sweep_failures == []
+    assert sorted(result.new_forms) == ["洛阳城", "王林"]
+    assert len(result.new_entity_ids) == 2
+    assert result.invalidated_chapters == [], "aucune traduction stockée → rien à marquer"
+
+
+async def test_run_delta_phase_sweep_failure_is_announced_not_blocking(
+    session_factory, tmp_path
+) -> None:
+    from factory.config import Settings
+
+    def handler(model: str, body: dict) -> str:
+        if "Balayage delta" in body["messages"][0]["content"]:
+            raise RuntimeError("backend en panne")
+        return "{}"
+
+    work = await _setup(session_factory)
+    settings = Settings(
+        prompts_dir=REPO_ROOT / "prompts", artifacts_dir=tmp_path / "artifacts"
+    )
+    gateway = build_stub_gateway(
+        None, make_transport(handler), tmp_path / "art", run_id="translate-w1"
+    )
+    async with session_factory() as session:
+        result = await delta_mod.run_delta_phase(
+            session,
+            session_factory,
+            work,
+            list(work.chapters),
+            speaker_observations=[delta_mod.DeltaObservation(form="王林", chapter=3)],
+            gateway=gateway,
+            settings=settings,
+            models=default_models(),
+        )
+    assert len(result.sweep_failures) == 3
+    assert all(cause for _index, cause in result.sweep_failures)
+    assert result.new_forms == ["王林"], "le canal 1 (scène) survit à l'échec du balayage"

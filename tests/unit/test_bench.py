@@ -287,6 +287,8 @@ def _handler(model: str, body: dict) -> str:
             {"register": "neutre", "speakers": [], "implicits": [], "references": [], "risk_segments": []},
             ensure_ascii=False,
         )
+    if "Balayage delta" in system:
+        return json.dumps({"entities": []}, ensure_ascii=False)
     if "Traduis la fenêtre source" in user:
         translations = [
             {"id": seg_id, "target": "Lin Daiyu vint." if "林黛玉" in source else "Il vint."}
