@@ -75,11 +75,13 @@ def test_future_alias_is_never_rendered(revealed: int, chapter: int) -> None:
     chapter=st.integers(min_value=1, max_value=30),
 )
 def test_identity_reveal_link_never_leaks_before_its_date(reveal: int, chapter: int) -> None:
-    """H3 étendu (D-4) : le lien `alias_of` daté ne mêle jamais les identités.
+    """H3 étendu (D-4/D-1) : le lien `alias_of` daté ne fuite jamais avant sa date.
 
     « le vieux mendiant » (dès le ch1) est un alias de « l'Empereur » (révélé au
-    chapitre `reveal`) : les deux entités restent distinctes et la carte du
-    mendiant ne contient jamais l'identité ni les faits de l'Empereur.
+    chapitre `reveal`) : avant la révélation, les deux entités restent distinctes
+    et la carte du mendiant ne contient ni l'identité ni les faits de l'Empereur ;
+    à partir de la révélation (D-1 « reste »), le lien est **consommé** —
+    l'identité est rendue et la fiche de l'Empereur amorce la fenêtre.
     """
     bible = Bible(
         work_id="w1",
@@ -135,5 +137,18 @@ def test_identity_reveal_link_never_leaks_before_its_date(reveal: int, chapter: 
         translator_model="m/translator",
         prompt_version="v4",
     )
-    assert "l'Empereur" not in context.blocks[2], "identité jamais divulguée par la carte"
-    assert "règne sur l'Empire" not in context.blocks[2], "faits de l'identité jamais attirés"
+    if chapter < reveal:
+        assert context.present_entity_ids == ["e_beggar"]
+        assert "l'Empereur" not in context.blocks[2], "identité jamais divulguée par la carte"
+        assert "règne sur l'Empire" not in context.blocks[2], "faits de l'identité jamais attirés"
+    else:
+        # D-1 : à la révélation, le lien est consommé dans le rendu.
+        assert "alias de l'Empereur" in context.blocks[2]
+        if chapter >= 5:
+            # La fiche de l'Empereur rejoint la fenêtre (index) — ses faits
+            # restent bornés à leur propre date de révélation.
+            assert context.present_entity_ids == ["e_beggar", "e_emperor"]
+            assert "règne sur l'Empire" in context.blocks[2]
+        else:
+            assert context.present_entity_ids == ["e_beggar"]
+            assert "règne sur l'Empire" not in context.blocks[2]

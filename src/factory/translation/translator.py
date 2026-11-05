@@ -26,6 +26,7 @@ from factory.llm.client import (
     thinking_replay,
 )
 from factory.llm.roles import ModelWindowLimits, RoleConfig, positive_int
+from factory.llm.tokens import estimate_tokens
 from factory.models.ir import Segment
 from factory.models.translation import SceneAnalysis, TranslationOutput
 from factory.translation.scene import scene_to_text
@@ -52,9 +53,6 @@ TRANSLATE_TEMPERATURE = 0.2
 #: un changement de règle ne réutilise jamais un ancien résultat.
 TRANSLATE_WINDOWING_VERSION = 1
 
-#: Estimation des tokens de **sortie**, modèle `plan_judge_batches` : deux
-#: octets UTF-8 par token (couvre le CJK mieux qu'un ratio en caractères).
-TRANSLATE_UTF8_BYTES_PER_TOKEN = 2
 #: Enveloppe JSON par segment traduit (clé, ponctuation de structure).
 TRANSLATE_OUTPUT_SEGMENT_OVERHEAD_TOKENS = 64
 #: La cible peut être plus longue que la source (han → latin : ×3–5 en
@@ -211,10 +209,7 @@ def translation_row_key(
 
 
 def _estimated_output_tokens(text: str) -> int:
-    if not text:
-        return 0
-    size = len(text.encode("utf-8"))
-    return (size + TRANSLATE_UTF8_BYTES_PER_TOKEN - 1) // TRANSLATE_UTF8_BYTES_PER_TOKEN
+    return estimate_tokens(text)
 
 
 def estimate_output_tokens(segments: Sequence[Segment]) -> int:

@@ -175,7 +175,7 @@ def test_dialogue_punctuation_pass() -> None:
 def test_run_all_returns_all_checks() -> None:
     w = _window(_seg("s1", "林黛玉说话。"))
     checks = det.run_deterministic_checks(w, {"s1": "Lin Daiyu parla."}, _bible(), _index())
-    assert len(checks) == 17
+    assert len(checks) == 18
     assert [c.name for c in checks] == [
         "alignment",
         "inline_tags",
@@ -187,6 +187,7 @@ def test_run_all_returns_all_checks() -> None:
         "loops",
         "dialogue_punctuation",
         "tu_vous",
+        "gender_agreement",
         "copy_of_source",
         "target_script",
         "target_language_id",
@@ -201,7 +202,8 @@ def test_run_all_returns_all_checks() -> None:
 def test_run_all_severities() -> None:
     """B-6 : gradation des contrôles (plan §2.2) — les contrôles heuristiques à
     seuil non calibrés sont `warning` (jamais réparés seuls) : `ratio`,
-    `omission`, `loops`, `tu_vous` et — **non mesuré par V-13** (`lingua`
+    `omission`, `loops`, `tu_vous`, `gender_agreement` (C-4 : promotion en
+    `blocking` subordonnée à la mesure V-15/H13) et — **non mesuré par V-13** (`lingua`
     absent de l'environnement de mesure, 30/10) — `target_language_id`.
     Restent `blocking` : `alignment`, `inline_tags`, `cjk_residual`,
     `numbers`, `dialogue_punctuation` (objectifs ou historiques zh→fr),
@@ -226,6 +228,7 @@ def test_run_all_severities() -> None:
         "loops": "warning",
         "dialogue_punctuation": "blocking",
         "tu_vous": "warning",
+        "gender_agreement": "warning",
         "copy_of_source": "blocking",
         "target_script": "blocking",
         "target_language_id": "warning",

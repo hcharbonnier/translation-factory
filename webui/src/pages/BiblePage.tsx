@@ -181,6 +181,20 @@ function EntityEditor({
     onError,
   });
 
+  // C-5 : le genre est une décision humaine (append-only, jamais re-tranchée).
+  const saveGender = useMutation({
+    mutationFn: (gender: string | null) =>
+      api(`/works/${workId}/bible/entities/${entity.id}/gender`, {
+        method: "PATCH",
+        body: JSON.stringify({ gender, from_chapter: null, invalidate: true }),
+      }),
+    onSuccess: () => {
+      setError(null);
+      invalidate();
+    },
+    onError,
+  });
+
   return (
     <Panel
       title={
@@ -221,6 +235,26 @@ function EntityEditor({
 
       <div className="grid gap-5 lg:grid-cols-2">
         <div className="space-y-3.5">
+          <HelpField
+            topic="bible.gender"
+            label={t("bible.entity.gender.label")}
+            hint={t("bible.entity.gender.hint")}
+          >
+            <Select
+              className="mt-1"
+              value={entity.gender ?? ""}
+              disabled={!canEdit || saveGender.isPending}
+              onChange={(e) =>
+                saveGender.mutate(e.target.value === "" ? null : e.target.value)
+              }
+            >
+              <option value="">{t("bible.entity.gender.unknown")}</option>
+              <option value="feminine">{t("bible.entity.gender.feminine")}</option>
+              <option value="masculine">{t("bible.entity.gender.masculine")}</option>
+              <option value="neuter">{t("bible.entity.gender.neuter")}</option>
+              <option value="plural">{t("bible.entity.gender.plural")}</option>
+            </Select>
+          </HelpField>
           <HelpField
             topic="bible.targetForm"
             label={t("bible.entity.target_form.label")}
@@ -701,6 +735,8 @@ export function BiblePage() {
   const undecidedCount = bible.data.entities.filter(
     (e) => e.current_decision === null,
   ).length;
+  // C-5 : entités sans genre décidé — jamais devinées.
+  const unknownGenderCount = bible.data.unknown_gender_count;
 
   const matchesDecisionFilter = (e: BibleEntity) => {
     const d = e.current_decision;
@@ -750,6 +786,16 @@ export function BiblePage() {
             {undecidedCount > 0
               ? t("bible.undecided.count", { count: undecidedCount })
               : t("bible.undecided.none")}
+          </span>
+        </HelpNote>
+      </div>
+
+      <div className="mb-5">
+        <HelpNote tone={unknownGenderCount > 0 ? "warning" : "info"} topic="bible.gender">
+          <span className="flex flex-wrap items-center gap-2">
+            {unknownGenderCount > 0
+              ? t("bible.gender.unknown_count", { count: unknownGenderCount })
+              : t("bible.gender.none_unknown")}
           </span>
         </HelpNote>
       </div>

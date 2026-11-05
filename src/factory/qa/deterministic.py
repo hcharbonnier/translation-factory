@@ -20,14 +20,19 @@ import statistics
 from collections import Counter
 
 from factory.context.alias_index import AliasIndex
-from factory.context.assembler import Window, _address_rules_a_date
+from factory.context.assembler import (
+    Window,
+    _address_rules_a_date,
+    _entity_visible,
+    _genders_a_date,
+)
 from factory.languages import (
     TYPOGRAPHY_REGISTRY,
     chinese_to_int,
     get_profile,
     roman_to_int,
 )
-from factory.models.bible import AddressRule, Bible
+from factory.models.bible import GENDER_LABELS, AddressRule, Bible
 from factory.models.ir import Segment
 from factory.models.qa import CheckSeverity, DeterministicCheck
 from factory.models.translation import SceneAnalysis
@@ -677,6 +682,101 @@ def check_tu_vous(
     return _check("tu_vous", False, details, segment_ids, severity=CheckSeverity.WARNING)
 
 
+#: Contre-genres pour le contrôle d'accord (C-4) : seul le couple
+#: masculin/féminin porte un contraste observable en cible.
+_OPPOSITE_GENDER = {"masculine": "feminine", "feminine": "masculine"}
+
+
+def _segment_gendered_entities(
+    alias_index: AliasIndex,
+    bible: Bible,
+    segment: Segment,
+    chapter_index: int,
+    genders: dict[str, str | None],
+) -> list[tuple[str, str]]:
+    """Entités **genrées** (masculin/féminin à date) attribuées au segment source.
+
+    Attribution par détection d'alias dans le texte source (jamais
+    devinée) ; un genre neutre, pluriel ou non décidé ne porte aucune
+    expectation d'accord et sort du contrôle. La visibilité à date est celle
+    de l'assemblage (`_entity_visible`), les régimes sont résolus une fois
+    par fenêtre (`genders`).
+    """
+    entities = {entity.id: entity for entity in bible.entities}
+    found: dict[str, str] = {}
+    for match in alias_index.detect(segment.source_text):
+        entity = entities.get(match.entity_id)
+        if entity is None or match.entity_id in found:
+            continue
+        if not _entity_visible(entity, chapter_index):
+            continue
+        gender = genders.get(match.entity_id)
+        if gender is not None and gender in _OPPOSITE_GENDER:
+            found[match.entity_id] = gender
+    return sorted(found.items())
+
+
+def check_gender_agreement(
+    window: Window,
+    translations: dict[str, str],
+    bible: Bible,
+    alias_index: AliasIndex,
+    target_language: str = "fr",
+) -> DeterministicCheck:
+    """Contrôle d'accord de genre par segment (C-4/V-15) — `warning`, jamais réparateur.
+
+    Heuristique volontairement étroite : un segment attribué à une **seule**
+    entité de genre décidé ne doit porter **aucun** marqueur du genre opposé
+    sans **aucun** marqueur du genre attendu (pronoms sujet, participes —
+    `GenderRules.markers`). Seule la contradiction franche signale : cas mixte,
+    entité neutre/plurielle, plusieurs entités genrées ou genre non décidé
+    restent inertes. Inerte si la cible n'a pas de genre grammatical ou si le
+    profil n'a pas de marqueurs (autres cibles : calibrage V-15 en attente —
+    jamais un marqueur approximatif). Démarre `warning` : la promotion en
+    `blocking` suppose la mesure V-15/H13 (§2.2 du plan).
+    """
+    rules = get_profile(target_language).gender_rules
+    if rules is None or not rules.markers:
+        return _check("gender_agreement", True, severity=CheckSeverity.WARNING)
+    entities = {entity.id: entity for entity in bible.entities}
+    genders = _genders_a_date(bible, window.chapter_index)
+    failures: list[tuple[str, str, str]] = []
+    for segment in window.segments:
+        text = translations.get(segment.id)
+        if text is None:
+            continue
+        gendered = _segment_gendered_entities(
+            alias_index, bible, segment, window.chapter_index, genders
+        )
+        if len(gendered) != 1:
+            continue
+        entity_id, gender = gendered[0]
+        opposite = _OPPOSITE_GENDER[gender]
+        expected_re = rules.markers.get(gender)
+        opposite_re = rules.markers.get(opposite)
+        if expected_re is None or opposite_re is None:
+            continue
+        if not opposite_re.search(text) or expected_re.search(text):
+            continue
+        entity = entities.get(entity_id)
+        label = entity.canonical_form if entity is not None else entity_id
+        failures.append((segment.id, label, gender))
+    if not failures:
+        return _check("gender_agreement", True, severity=CheckSeverity.WARNING)
+    segment_ids = list(dict.fromkeys(segment_id for segment_id, _label, _gender in failures))
+    details = _fragments(
+        [
+            f"{segment_id} : {label} ({GENDER_LABELS[gender]}) : accords"
+            f" « {GENDER_LABELS[_OPPOSITE_GENDER[gender]]} » sans aucun accord"
+            f" « {GENDER_LABELS[gender]} »"
+            for segment_id, label, gender in failures
+        ]
+    )
+    return _check(
+        "gender_agreement", False, details, segment_ids, severity=CheckSeverity.WARNING
+    )
+
+
 def run_deterministic_checks(
     window: Window,
     translations: dict[str, str],
@@ -700,6 +800,7 @@ def run_deterministic_checks(
         check_loops(window, translations),
         check_dialogue_punctuation(window, translations, source_language, target_language),
         check_tu_vous(window, translations, bible, alias_index, target_language, scene=scene),
+        check_gender_agreement(window, translations, bible, alias_index, target_language),
         *run_generic_checks(
             window, translations, source_language, target_language, generic, bible=bible
         ),

@@ -1034,6 +1034,17 @@
         "stage.prepass",
         "bible"
       ]
+    },
+    "bible.gender": {
+      "title": "Genre",
+      "plain": "Le régime de genre du personnage, daté : il n'entre dans le contexte de traduction qu'à partir du chapitre qui le révèle. Jamais deviné — non décidé vaut toujours mieux qu'un pronom faux propagé dans tout le livre.",
+      "technical": "Le régime dérive des marqueurs de personne du pré-passe (majorité pondérée) ; une édition humaine est une décision que le pré-passe ne re-tranche jamais. La ligne de genre rendue est versionnée dans l'empreinte du contexte (gv).",
+      "steps": [],
+      "warning": "",
+      "related": [
+        "bible.targetForm",
+        "bible.strategy"
+      ]
     }
   }
 }

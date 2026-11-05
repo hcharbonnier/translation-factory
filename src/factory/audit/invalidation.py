@@ -85,6 +85,15 @@ async def rebuild_window_context(
     arc = next(
         (a for a in work.arcs if a.chapter_start <= chapter.index <= a.chapter_end), None
     )
+    # D-7 : l'arc précédent amorce l'arc par son état de fin (invariant 8) —
+    # dérivé de la bible, jamais des traductions de l'arc précédent.
+    prev_arc = None
+    if arc is not None:
+        prev_arc = max(
+            (a for a in work.arcs if a.chapter_end < arc.chapter_start),
+            key=lambda a: a.chapter_end,
+            default=None,
+        )
     arc_sum = arc_summary_for(bible, work.id, arc)
     if prev_summary is not None:
         prev_ref, prev_version, prev_text = prev_summary
@@ -115,6 +124,8 @@ async def rebuild_window_context(
         continuity=continuity,
         translator_model=eff_cfg.spec,
         prompt_version=prompt_version,
+        prev_arc=prev_arc,
+        target_language=work.target_language,
     )
     return context, eff_cfg, effort
 

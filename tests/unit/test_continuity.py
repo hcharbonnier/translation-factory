@@ -78,4 +78,4 @@ async def test_last_translated_uses_previous_chapter_id_not_an_id_pattern(
     )
     await session.flush()
 
-    assert await last_translated(session, _work(), 20, 3) == [("segment-a", "traduit")]
+    assert await last_translated(session, _work(), 20, 3) == [("segment-a", "traduit", True)]

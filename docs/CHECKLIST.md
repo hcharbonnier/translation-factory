@@ -1,4 +1,4 @@
-# Checklist d'avancement — état consolidé au 29/10/2026
+# Checklist d'avancement — état consolidé au 05/11/2026
 
 Checklist **unique** du projet. Elle absorbe `CHECKLIST-migration-litellm.md` (supprimée le
 27/10) et suit le **plan unique** `docs/plan.md` (qui remplace `plan-qualite-pipeline.md`,
@@ -8,11 +8,10 @@ Checklist **unique** du projet. Elle absorbe `CHECKLIST-migration-litellm.md` (s
 Convention : `- [x]` fait · `- [ ]` à faire · `- [!]` alerte. Preuve = code + test présents.
 Les identifiants (`B-6`, `J2`, `V-8a`, `H11`…) renvoient à `docs/plan.md`.
 
-Compteur de non-régression faisant foi : **1342 tests verts** (1 skip ; exécution complète le
-29/10 soir, post-Stage-1 + barre E.17.4 bis `major` + correctif fusion QA de fenêtre) ·
-`mypy --strict` (**152 fichiers**) ·
-`ruff` · `i18n:check` **rejoué le 29/10** (917 chaînes, parité en/fr OK) ; build webui
-(`tsc`/`vite`) **rejoué le 29/10** (vert). Flaky corrigé le 29/10 :
+Compteur de non-régression faisant foi : **1596 tests verts** (1 skip ; exécution complète le
+05/11, post-J6) · `mypy --strict` (**163 fichiers**) ·
+`ruff` · bundles i18n **rejoués le 05/11** (941 chaînes, parité en/fr OK) ; webui
+(`tsc`/`test:pure`) **rejoués le 05/11** (vert). Flaky corrigé le 29/10 :
 `test_stop_active_refuses_unconfirmed_conflicts_over_api` (événement `held` partagé jamais
 re-nettoyé entre deux attentes — course sur le statut `running` sous charge). *(Piège
 méthodologique avéré à trois reprises : un handover « non committé » décrivait un état déjà
@@ -562,19 +561,28 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       dont le rejeu manquant de `0024.translations.prompt_fingerprint`) ; `CONTEXT_RENDER_VERSION`
       → 4 (campagne 1)
 
-### J6 — Assemblage du contexte et rendu (campagne 1, `CONTEXT_RENDER_VERSION` → 4)
+### J6 — Assemblage du contexte et rendu (campagne 1, `CONTEXT_RENDER_VERSION` → 5) — **livré le 05/11 (hors D-9)**
 
-- [ ] **C-3** rendu genre + matrice d'appel dirigée ; **C-4** contrôle d'accord (`warning` puis
-      `blocking` après sonde `V-15`/H13) ; **C-5** webui genre ; **C-6** prompt
-- [ ] **D-1 reste** (consommer `alias_of`) ; **D-7** résumés par la tête + état de fin d'arc ;
-      **D-8** noyau et budget de préfixe ; **D-9** delta d'entités entre lots d'arcs (subsume C3.4)
+- [x] **C-3** rendu genre (`genre :` + pronoms attendus, régime à date — `gv`/`ao` dans
+      `entity_refs`) + matrice d'appel dirigée avec niveau (P9, migration `0026`) ; **C-4**
+      contrôle d'accord (`check_gender_agreement`, `warning`, banc contrastif **V-15** vert ;
+      promotion `blocking` à arbitrer après mesure) ; **C-5** webui genre (`edit_gender`
+      append-only + indicateur « N entités de genre inconnu ») ; **C-6** prompt
+- [x] **D-1 reste** (consommation de `alias_of` : ligne d'identité à la révélation, `present`
+      étendu à la cible) ; **D-7** résumés par la tête + état de fin d'arc dérivé (ref `arc_state`)
+      + plafond proportionnel + repli `bound_summary` mesuré ; **D-8** noyau composite (rôle
+      protagoniste, `entities.role`) et budget de préfixe à dégradation visible
+- [ ] **D-9** delta d'entités entre lots d'arcs (subsume C3.4) — **reste** : mécanique de
+      découverte (canal : locuteurs inconnus de la scène + balayage delta), phase entre deux lots
+      d'arcs et en fin de run, append-only `auteur="delta"`
 
 ### J7 — Lot F : prompts, scène, réparation (campagne 2)
 
 - [ ] **F-1** prompt de traduction par blocs de profil ; **F-2** lecture de la scène ; **F-4** guide
       de style à l'analyste ; **F-5** réparation à contexte complet ; **F-6** réparation locale ;
-      **F-8** continuité étiquetée ; **F-9** escalade proportionnelle + température par rôle (adapter
-      la sonde `hard_window_rate`) ; **F-10** politesse par profil cible
+      **F-8** continuité étiquetée *(étiquette « source non traduite » livrée 05/11 avec J6 —
+      reste : omettre le verbatim au premier passage)* ; **F-9** escalade proportionnelle +
+      température par rôle (adapter la sonde `hard_window_rate`) ; **F-10** politesse par profil cible
 
 ### J8 — Lot G : audit
 

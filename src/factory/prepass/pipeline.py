@@ -43,6 +43,9 @@ class PrepassResult:
     #: Résumés de synthèse bornés mécaniquement (sortie hors budget) : la
     #: dégradation est visible dans le bilan du job (invariant 9).
     degraded_folds: int = 0
+    #: Caractères amputés par la borne de repli des pliages (D-7/A-8) : le
+    #: repli mécanique est mesuré, pas seulement signalé.
+    summary_chars_dropped: int = 0
     #: Dégradations visibles (D-Q9, A-8) : paires de variantes **sans verdict**
     #: (reliquat du traitement par lots, D-3 — jamais fusionnées), formes
     #: extraites introuvables dans le texte, et langues servies par le profil de
@@ -237,13 +240,15 @@ async def run_prepass(
         concurrency=concurrency,
     )
     degraded_folds = arc_outcome.degraded + work_outcome.degraded
+    summary_chars_dropped = arc_outcome.dropped_chars + work_outcome.dropped_chars
     await session.commit()
     if degraded_folds:
         await _report(
             "résumés",
             done_folds,
             total_folds,
-            f"{degraded_folds} résumé(s) borné(s) (sortie hors budget)",
+            f"{degraded_folds} résumé(s) borné(s) (sortie hors budget, "
+            f"{summary_chars_dropped} caractères retirés)",
         )
 
     # 3. Reduce : résolution d'entités, fréquences, 1re apparition.
@@ -449,6 +454,7 @@ async def run_prepass(
         composite_issue_count=len(outcome.remaining_composite_issues),
         run_id=run_id,
         degraded_folds=degraded_folds,
+        summary_chars_dropped=summary_chars_dropped,
         variant_pairs_dropped=variant_pairs_dropped,
         unfound_forms=unfound,
         profile_fallbacks=profile_fallbacks,

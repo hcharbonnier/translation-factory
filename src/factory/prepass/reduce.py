@@ -52,7 +52,7 @@ from factory.languages import (
 )
 from factory.llm.client import CallPlan, LlmGateway, idempotency_key
 from factory.llm.parallel import DEFAULT_PHASE_CONCURRENCY, fan_out, unit_limit, unit_session
-from factory.models.bible import FACT_CARD_LIMIT, EntityType
+from factory.models.bible import FACT_CARD_LIMIT, EntityType, reduce_gender
 from factory.models.ir import Work
 from factory.models.prepass import (
     AliasBatchResolution,
@@ -99,6 +99,8 @@ class ResolvedEntity:
     # C-2 : genre réduit (régime courant) + chapitre d'entrée du régime.
     gender: str | None = None
     gender_from_chapter: int | None = None
+    # D-8 : rôle narratif réduit (heuristique de priorité du noyau de bible).
+    role: str | None = None
     # D-4 : discriminant d'homonyme et lien d'alias daté (forme cible, chapitre
     # de révélation — la cible est résolue en ID à la persistance).
     disambiguator: str | None = None
@@ -738,48 +740,6 @@ async def resolve_entities(
     return outcome
 
 
-def reduce_gender(votes: list[tuple[int, str, int]]) -> tuple[str | None, int | None]:
-    """Réduction du genre (C-2) : vote majoritaire pondéré par les preuves.
-
-    `votes` = (chapitre, valeur, poids) hors `unknown` — le poids double quand
-    une preuve source (`gender_evidence`) accompagne l'observation. Les votes
-    sont agrégés par chapitre (majorité pondérée ; égalité → `unknown`), puis
-    compressés en régimes contigus (report avant dans les trous) : une
-    **transition explicite** (un régime plus récent non-`unknown`) l'emporte à
-    date — le régime courant fait foi et son chapitre d'entrée est
-    `gender_from_chapter`. Rien n'est inventé : sans vote, `(None, None)`.
-    """
-    per_chapter: dict[int, dict[str, int]] = {}
-    for chapter, value, weight in votes:
-        if value == "unknown":
-            continue
-        counts = per_chapter.setdefault(chapter, {})
-        counts[value] = counts.get(value, 0) + weight
-    if not per_chapter:
-        return None, None
-    by_chapter: dict[int, str] = {}
-    for chapter, counts in per_chapter.items():
-        ranked = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
-        if len(ranked) > 1 and ranked[0][1] == ranked[1][1]:
-            by_chapter[chapter] = "unknown"
-        else:
-            by_chapter[chapter] = ranked[0][0]
-    chapters = sorted(by_chapter)
-    current_value = by_chapter[chapters[0]]
-    last_value: str | None = None
-    last_start: int | None = None
-    if current_value != "unknown":
-        last_value, last_start = current_value, chapters[0]
-    for chapter in chapters[1:]:
-        value = by_chapter[chapter]
-        if value == current_value:
-            continue
-        current_value = value
-        if value != "unknown":
-            last_value, last_start = value, chapter
-    return last_value, last_start
-
-
 def _resolved_from_group(
     group: list[_Mention], etype: EntityType, *, split: bool = False
 ) -> ResolvedEntity:
@@ -794,6 +754,7 @@ def _resolved_from_group(
     gender, gender_from = reduce_gender(
         [(m.chapter, m.gender, 2 if m.gender_evidence else 1) for m in group]
     )
+    role = _reduce_role(group)
     disambiguators = [m.disambiguator for m in group if m.disambiguator]
     disambiguator: str | None = None
     if disambiguators:
@@ -816,8 +777,26 @@ def _resolved_from_group(
         aliases=aliases,
         gender=gender,
         gender_from_chapter=gender_from,
+        role=role,
         disambiguator=disambiguator,
     )
+
+
+_ROLE_RANK = {"protagonist": 3, "antagonist": 2, "secondary": 1, "mention": 0}
+
+
+def _reduce_role(group: list[_Mention]) -> str | None:
+    """Rôle narratif réduit (D-8) : majorité simple, ex æquo → rang le plus haut.
+
+    Heuristique de priorisation du noyau de bible (« priorité
+    `role == protagonist` ») — jamais une décision de terminologie.
+    """
+    counts: dict[str, int] = {}
+    for mention in group:
+        counts[mention.role] = counts.get(mention.role, 0) + 1
+    if not counts:
+        return None
+    return max(counts, key=lambda role: (counts[role], _ROLE_RANK.get(role, -1)))
 
 
 async def _split_homonyms(
@@ -1131,6 +1110,20 @@ async def persist_entities(
         await session.flush()
 
     eid_list = [entity_id(work.id, ent.canonical_form) for ent in entities]
+    # Une édition humaine du genre (C-5, marqueur `auteur="human"`) est une
+    # **décision** (invariant 2) : jamais re-tranchée par une re-dérivation du
+    # pré-passe — le régime humain est conservé tel quel.
+    human_gender_ids = set(
+        (
+            await session.execute(
+                select(PersonMarker.entity_id).where(
+                    PersonMarker.entity_id.in_(eid_list),
+                    PersonMarker.kind == "gender",
+                    PersonMarker.auteur == "human",
+                )
+            )
+        ).scalars()
+    )
     protected_forms = {
         (a.entity_id, a.alias_form)
         for a in (
@@ -1164,6 +1157,7 @@ async def persist_entities(
                     revealed_at_chapter=ent.revealed_at_chapter,
                     gender=ent.gender,
                     gender_from_chapter=ent.gender_from_chapter,
+                    role=ent.role,
                     disambiguator=ent.disambiguator,
                     alias_of=alias_of_id,
                     alias_of_from_chapter=ent.alias_of_chapter if alias_of_id else None,
@@ -1174,8 +1168,10 @@ async def persist_entities(
             existing.canonical_form = ent.canonical_form
             existing.first_chapter = ent.first_chapter
             existing.revealed_at_chapter = ent.revealed_at_chapter
-            existing.gender = ent.gender
-            existing.gender_from_chapter = ent.gender_from_chapter
+            if eid not in human_gender_ids:
+                existing.gender = ent.gender
+                existing.gender_from_chapter = ent.gender_from_chapter
+            existing.role = ent.role
             existing.disambiguator = ent.disambiguator
             existing.alias_of = alias_of_id
             existing.alias_of_from_chapter = ent.alias_of_chapter if alias_of_id else None
@@ -1611,8 +1607,8 @@ async def persist_address_rules(
     eid_by_canonical = {
         ent.canonical_form: entity_id(work.id, ent.canonical_form) for ent in entities
     }
-    # (couple) -> {chapitre -> forme en vigueur ce chapitre-là} (dernière gagne).
-    per_chapter: dict[tuple[str, str], dict[int, str]] = {}
+    # (couple) -> {chapitre -> (forme, niveau) en vigueur ce chapitre-là}.
+    per_chapter: dict[tuple[str, str], dict[int, tuple[str, str]]] = {}
     for chapter_index in sorted(extractions):
         for addr in extractions[chapter_index].address_forms:
             a = _canonical_of(canonical_by_key, addr.subject)
@@ -1620,7 +1616,7 @@ async def persist_address_rules(
             if a is None or b is None or a == b:
                 continue
             key = (eid_by_canonical[a], eid_by_canonical[b])
-            per_chapter.setdefault(key, {})[chapter_index] = addr.form
+            per_chapter.setdefault(key, {})[chapter_index] = (addr.form, addr.niveau)
 
     written = 0
     for (eid_a, eid_b), by_chapter in sorted(per_chapter.items()):
@@ -1640,7 +1636,7 @@ async def persist_address_rules(
         # `inherited` survivent — et leurs numéros de version restent réservés
         # (contrainte unique (entity_a, entity_b, version)).
         existing = [r for r in pair_rows if r.auteur == "prepass"]
-        current = [(r.form, r.from_chapter, r.to_chapter) for r in existing]
+        current = [(r.form, r.niveau, r.from_chapter, r.to_chapter) for r in existing]
         if current == ranges:
             continue
         if existing:
@@ -1652,12 +1648,15 @@ async def persist_address_rules(
                 )
             )
         start = max((r.version for r in pair_rows), default=0) + 1
-        for version, (form, from_chapter, to_chapter) in enumerate(ranges, start=start):
+        for version, (form, niveau, from_chapter, to_chapter) in enumerate(
+            ranges, start=start
+        ):
             session.add(
                 AddressRule(
                     entity_a=eid_a,
                     entity_b=eid_b,
                     form=form,
+                    niveau=niveau,
                     from_chapter=from_chapter,
                     to_chapter=to_chapter,
                     version=version,
@@ -1669,27 +1668,31 @@ async def persist_address_rules(
     return written
 
 
-def _form_ranges(by_chapter: dict[int, str]) -> list[tuple[str, int | None, int | None]]:
-    """Compresse {chapitre: forme} en plages contiguës `(forme, de, à)`.
+def _form_ranges(
+    by_chapter: dict[int, tuple[str, str]],
+) -> list[tuple[str, str, int | None, int | None]]:
+    """Compresse {chapitre: (forme, niveau)} en plages contiguës `(forme, niveau, de, à)`.
 
     La forme en vigueur d'un chapitre sans observation est celle du chapitre
     observé le plus proche en amont (report avant) ; la dernière plage reste
-    ouverte (`à = None`). Ordre déterministe : croissant par chapitre.
+    ouverte (`à = None`). Ordre déterministe : croissant par chapitre. P9 : le
+    niveau de registre participe de l'identité de la plage — une alternance de
+    niveau découpe la plage comme une alternance de forme.
     """
     if not by_chapter:
         return []
     chapters = sorted(by_chapter)
-    ranges: list[tuple[str, int | None, int | None]] = []
-    current_form = by_chapter[chapters[0]]
+    ranges: list[tuple[str, str, int | None, int | None]] = []
+    current_form, current_niveau = by_chapter[chapters[0]]
     current_start = chapters[0]
     for ch in chapters[1:]:
-        form = by_chapter[ch]
-        if form == current_form:
+        form, niveau = by_chapter[ch]
+        if (form, niveau) == (current_form, current_niveau):
             continue
-        ranges.append((current_form, current_start, ch - 1))
-        current_form = form
+        ranges.append((current_form, current_niveau, current_start, ch - 1))
+        current_form, current_niveau = form, niveau
         current_start = ch
-    ranges.append((current_form, current_start, None))
+    ranges.append((current_form, current_niveau, current_start, None))
     return ranges
 
 

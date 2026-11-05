@@ -914,7 +914,7 @@ def _context_extended(n_segments: int = 2, chapter_index: int = 2) -> AssembledC
         arc_summary=ArcSummary(ref="w1.a00", version=1, text="Résumé de l'arc du palladium."),
         continuity=Continuity(
             prev_summary_text="Résumé du chapitre précédent.",
-            last_translated=(("w1.c0001.p00003", "Dernière ligne traduite."),),
+            last_translated=(("w1.c0001.p00003", "Dernière ligne traduite.", True),),
         ),
         translator_model="m/translator",
         prompt_version="v1",

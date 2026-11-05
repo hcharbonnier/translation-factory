@@ -147,6 +147,8 @@ export interface AddressRuleInfo {
   entity_a: string;
   entity_b: string;
   form: string;
+  /** P9 : niveau de registre de l'appel (`null` = non observé). */
+  niveau: string | null;
   from_chapter: number | null;
   to_chapter: number | null;
   version: number;
@@ -201,6 +203,11 @@ export interface BibleEntity {
   first_chapter: number | null;
   revealed_at_chapter: number | null;
   frequency: number;
+  /** C-5 : régime de genre courant (`null` = non décidé, jamais deviné). */
+  gender: string | null;
+  gender_from_chapter: number | null;
+  /** D-8 : rôle narratif réduit. */
+  role: string | null;
   aliases: AliasInfo[];
   current_decision: DecisionVersion | null;
 }
@@ -221,6 +228,8 @@ export interface BibleData {
   style_auteur: string | null;
   address_rules: AddressRuleInfo[];
   relations: RelationInfo[];
+  /** C-5 : entités sans genre décidé (indicateur « N entités de genre inconnu »). */
+  unknown_gender_count: number;
 }
 
 export interface Impact {

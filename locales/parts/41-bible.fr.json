@@ -744,6 +744,51 @@
       "text": "Aucun repli « identité » restant à re-trancher.",
       "context": "Note affichée quand la migration identité est demandée mais qu'il ne reste aucun repli.",
       "help": "bible.naming"
+    },
+    "bible.entity.gender.label": {
+      "text": "Genre",
+      "context": "Libellé du sélecteur de genre de l'éditeur d'entité (C-5).",
+      "help": "bible.gender"
+    },
+    "bible.entity.gender.hint": {
+      "text": "Régime de genre de l'entité, daté du chapitre indiqué. Jamais deviné : laisser non décidé tant que le texte ne le révèle pas.",
+      "context": "Aide sous le sélecteur de genre de l'éditeur d'entité.",
+      "help": "bible.gender"
+    },
+    "bible.entity.gender.unknown": {
+      "text": "Non décidé",
+      "context": "Option du sélecteur de genre : aucun genre décidé.",
+      "help": "bible.gender"
+    },
+    "bible.entity.gender.feminine": {
+      "text": "Féminin",
+      "context": "Option du sélecteur de genre : régime féminin.",
+      "help": "bible.gender"
+    },
+    "bible.entity.gender.masculine": {
+      "text": "Masculin",
+      "context": "Option du sélecteur de genre : régime masculin.",
+      "help": "bible.gender"
+    },
+    "bible.entity.gender.neuter": {
+      "text": "Neutre",
+      "context": "Option du sélecteur de genre : régime neutre.",
+      "help": "bible.gender"
+    },
+    "bible.entity.gender.plural": {
+      "text": "Pluriel",
+      "context": "Option du sélecteur de genre : régime pluriel (collectif).",
+      "help": "bible.gender"
+    },
+    "bible.gender.unknown_count": {
+      "text": "{count} entités de genre inconnu.",
+      "context": "Indicateur au-dessus des onglets du glossaire : entités sans genre décidé (C-5).",
+      "help": "bible.gender"
+    },
+    "bible.gender.none_unknown": {
+      "text": "Toutes les entités ont un genre décidé.",
+      "context": "Indicateur au-dessus des onglets du glossaire quand tous les genres sont décidés.",
+      "help": "bible.gender"
     }
   }
 }

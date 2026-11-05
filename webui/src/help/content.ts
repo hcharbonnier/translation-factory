@@ -114,6 +114,7 @@ export const HELP_TOPIC_GROUPS: Record<string, HelpGroup["key"]> = {
   "bible.synonyms": "bible",
   "bible.alias": "bible",
   "bible.facts": "bible",
+  "bible.gender": "bible",
   "bible.address": "bible",
   "bible.relations": "bible",
   "bible.style": "bible",

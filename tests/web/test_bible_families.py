@@ -1,7 +1,9 @@
-"""W6.2 : familles de bible éditables — alias, faits, matrice, relations, style.
+"""W6.2 : familles de bible éditables — alias, faits, matrice, relations, style, genre.
 
 Régime versionné partagé (invariants 2/6/9) : append-only (`auteur="human"`),
 verrou optimiste (`expected_version`), invalidation (`invalidate_stale`).
+C-5 : le genre est une **décision** humaine (marqueur de personne `human`),
+jamais re-tranchée par le pré-passe.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ from factory.db import persist
 from factory.db.orm import Alias as AliasRow
 from factory.db.orm import CharacterFact as CharacterFactRow
 from factory.db.orm import Entity as EntityRow
+from factory.db.orm import PersonMarker as PersonMarkerRow
 from factory.db.orm import Translation
 from factory.models.ir import Arc, Chapter, Segment, SegmentType, Work, source_hash
 from factory.orchestration.manager import JobManager
@@ -186,6 +189,51 @@ async def test_fact_edit_supersedes_previous_row(harness: Harness) -> None:
     by_id = {r.id: r for r in rows}
     assert by_id[second["id"]].supersedes_id == first["id"]
     assert by_id[first["id"]].fact == "fait initial"
+
+
+async def test_gender_edit_is_a_human_decision(harness: Harness) -> None:
+    """C-5 : le genre s'édite (`auteur="human"`), append-only, jamais deviné."""
+    async with harness.client() as client:
+        headers = await login(client, "admin", "admin")
+        edited = await client.patch(
+            "/api/works/w1/bible/entities/e1/gender",
+            headers=headers,
+            json={"gender": "feminine", "from_chapter": 1},
+        )
+        assert edited.status_code == 200, edited.text
+        body = edited.json()
+        assert body["family"] == "gender"
+        assert body["row"]["auteur"] == "human"
+
+        overview = (await client.get("/api/works/w1/bible")).json()
+        genders = {e["id"]: e["gender"] for e in overview["entities"]}
+        assert genders == {"e1": "feminine", "e2": None}
+        assert overview["unknown_gender_count"] == 1
+
+        # `gender=None` efface le régime : décision tracée, jamais devinée.
+        erased = await client.patch(
+            "/api/works/w1/bible/entities/e1/gender",
+            headers=headers,
+            json={"gender": None},
+        )
+        assert erased.status_code == 200, erased.text
+        assert erased.json()["row"]["auteur"] == "human"
+        assert erased.json()["row"]["version"] == 2
+        overview = (await client.get("/api/works/w1/bible")).json()
+        genders = {e["id"]: e["gender"] for e in overview["entities"]}
+        assert genders == {"e1": None, "e2": None}
+        assert overview["unknown_gender_count"] == 2
+
+    # Append-only : les marqueurs humains persistent (décision, invariant 2/9).
+    async with harness.session_factory() as session:
+        markers = (
+            (await session.execute(select(PersonMarkerRow).order_by(PersonMarkerRow.id)))
+            .scalars()
+            .all()
+        )
+    assert [m.auteur for m in markers] == ["human", "human"]
+    assert markers[0].gender == "feminine"
+    assert markers[1].gender is None
 
 
 async def test_address_rule_edit_appends_new_version(harness: Harness) -> None:

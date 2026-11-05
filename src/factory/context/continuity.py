@@ -64,8 +64,14 @@ async def previous_summary(
 
 async def last_translated(
     session: AsyncSession, work: Work, chapter_index: int, limit: int
-) -> list[tuple[str, str]]:
-    """Derniers segments du chapitre précédent, traduits si disponibles."""
+) -> list[tuple[str, str, bool]]:
+    """Derniers segments du chapitre précédent `(id, texte, traduit)`.
+
+    F-8 : le drapeau `traduit` distingue le verbatim d'une traduction réelle du
+    repli sur la source (chapitre précédent non traduit — arcs parallèles) : le
+    bloc de continuité étiquette « source non traduite » au lieu de faire
+    passer une source pour une traduction.
+    """
     previous = await _previous_chapter_row(session, work, chapter_index)
     if previous is None:
         return []
@@ -81,14 +87,18 @@ async def last_translated(
         .scalars()
         .all()
     )
-    result: list[tuple[str, str]] = []
+    result: list[tuple[str, str, bool]] = []
     for segment in reversed(segments):
-        result.append((segment.id, await final_text(session, segment)))
+        result.append((segment.id, *(await final_text(session, segment))))
     return result
 
 
-async def final_text(session: AsyncSession, segment: Segment | IrSegment) -> str:
-    """Texte final d'un segment (tentative la plus haute), repli sur la source."""
+async def final_text(session: AsyncSession, segment: Segment | IrSegment) -> tuple[str, bool]:
+    """Texte final d'un segment `(texte, traduit)` ; repli sur la source.
+
+    Le repli retourne `traduit=False` (jamais une source présentée comme une
+    traduction — F-8, invariant 3).
+    """
     translation = (
         (
             await session.execute(
@@ -103,7 +113,9 @@ async def final_text(session: AsyncSession, segment: Segment | IrSegment) -> str
         .scalars()
         .first()
     )
-    return translation.texte if translation is not None else segment.source_text
+    if translation is not None:
+        return translation.texte, True
+    return segment.source_text, False
 
 
 def latest_final_by_segment(rows: Iterable[Translation]) -> dict[str, Translation]:
@@ -188,14 +200,15 @@ async def window_tail(
     chapter: Chapter,
     first_segment_index: int,
     limit: int = 3,
-) -> list[tuple[str, str]]:
+) -> list[tuple[str, str, bool]]:
     """Continuité intra-chapitre d'une fenêtre (F-7) : les segments qui précèdent.
 
     Règle **uniforme** (traduction comme replay d'invalidation) : les `limit`
     derniers segments **avant** la fenêtre, dans l'ordre du chapitre, avec leur
-    traduction finale (repli source) — le chevauchement de continuité
-    intra-chapitre. Fenêtre en tête de chapitre → la queue du chapitre précédent
-    (`last_translated`) : le comportement historique est retrouvé à l'identique.
+    traduction finale `(id, texte, traduit)` (repli source signalé — F-8) — le
+    chevauchement de continuité intra-chapitre. Fenêtre en tête de chapitre →
+    la queue du chapitre précédent (`last_translated`) : le comportement
+    historique est retrouvé à l'identique.
     """
     preceding = [
         segment
@@ -205,4 +218,4 @@ async def window_tail(
     if not preceding:
         return await last_translated(session, work, chapter.index, limit)
     tail = preceding[-limit:]
-    return [(segment.id, await final_text(session, segment)) for segment in tail]
+    return [(segment.id, *(await final_text(session, segment))) for segment in tail]

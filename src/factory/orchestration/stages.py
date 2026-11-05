@@ -268,6 +268,7 @@ async def run_prepass_stage(ctx: StageContext) -> dict[str, Any]:
         "collision_count": result.collision_count,
         "composite_issue_count": result.composite_issue_count,
         "degraded_folds": result.degraded_folds,
+        "summary_chars_dropped": result.summary_chars_dropped,
         # Dégradations visibles (A-8, D-Q9) : rien ne se dégrade en silence.
         "variant_pairs_dropped": result.variant_pairs_dropped,
         "unfound_forms": len(result.unfound_forms),

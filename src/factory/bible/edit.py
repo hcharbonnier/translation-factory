@@ -22,6 +22,9 @@ Régime par famille (W6, rapport de parité §4.3) :
 - **relations** : versionnée par (sujet, objet, libellé) ; l'édition révise les
   preuves et la datation ; un libellé nouveau est une évolution (POST), jamais
   une réécriture de l'historique ;
+- **genre** (C-5) : append-only par marqueur de personne `auteur="human"` (le
+  régime à date en dérive) ; la colonne de régime courant suit ; une
+  re-dérivation du pré-passe ne l'écrase jamais ;
 - **guide de style** : versionné par œuvre ; édition = nouvelle version.
 """
 
@@ -42,6 +45,7 @@ from factory.db.orm import Alias as AliasRow
 from factory.db.orm import CharacterFact as CharacterFactRow
 from factory.db.orm import Entity as EntityRow
 from factory.db.orm import EntityRelation as EntityRelationRow
+from factory.db.orm import PersonMarker as PersonMarkerRow
 from factory.db.orm import Segment
 from factory.db.orm import StyleGuide as StyleGuideRow
 from factory.db.orm import TermDecision as TermDecisionRow
@@ -533,6 +537,66 @@ async def edit_alias(
         invalidate=invalidate,
     )
     return row, impact
+
+
+async def edit_gender(
+    session: AsyncSession,
+    work_id: str,
+    bible: Bible,
+    alias_index: AliasIndex,
+    translator_cfg: RoleConfig,
+    prompt_version: str,
+    entity_id: str,
+    gender: str | None,
+    *,
+    from_chapter: int | None = None,
+    invalidate: bool = True,
+    auteur: str = "human",
+) -> tuple[PersonMarkerRow, Impact | None]:
+    """Édition humaine du genre (C-5) : **décision**, jamais re-tranchée.
+
+    Append-only : un marqueur de personne `auteur="human"` porte la décision —
+    le régime à date en dérive (`models.bible.gender_at_date`) — et la colonne
+    de régime courant de l'entité est alignée pour l'affichage. Une re-dérivation
+    du pré-passe ne l'écrase pas (garde des marqueurs humains,
+    `prepass.reduce.persist_entities`). `gender=None` (ou `unknown`) efface le
+    régime : non décidé, jamais deviné.
+    """
+    if gender not in (None, "unknown", "masculine", "feminine", "neuter", "plural"):
+        raise InvalidEdit(f"genre inconnu : {gender}")
+    row = await entity_or_404(session, work_id, entity_id)
+    entry = from_chapter if from_chapter is not None else (row.first_chapter or 1)
+    version = (
+        await session.execute(
+            select(func.coalesce(func.max(PersonMarkerRow.version), 0)).where(
+                PersonMarkerRow.entity_id == entity_id, PersonMarkerRow.kind == "gender"
+            )
+        )
+    ).scalar_one() + 1
+    marker = PersonMarkerRow(
+        entity_id=entity_id,
+        kind="gender",
+        form="genre (webui)",
+        chapter=entry,
+        gender=gender,
+        evidence="",
+        version=version,
+        auteur=auteur,
+    )
+    session.add(marker)
+    row.gender = gender if gender not in (None, "unknown") else None
+    row.gender_from_chapter = entry
+    await session.flush()
+    impact = await _apply_edit(
+        session,
+        work_id,
+        bible,
+        alias_index,
+        translator_cfg,
+        prompt_version,
+        invalidate=invalidate,
+    )
+    return marker, impact
 
 
 async def _latest_fact_version(session: AsyncSession, entity_id: str) -> int:

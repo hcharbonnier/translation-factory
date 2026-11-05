@@ -306,12 +306,17 @@ async def test_summary_fold_plan_matches_emitted_ticks(
 
 
 def test_bound_summary_cuts_on_a_sentence_boundary() -> None:
-    """La coupe de sécurité se fait sur une fin de phrase, jamais dans un mot."""
+    """La borne de repli coupe **par la tête** (D-7), sur une fin de phrase.
+
+    La fin du résumé est conservée telle quelle (jamais la fin de l'arc) ; la
+    tête est recalée sur une fin de phrase, jamais dans un mot.
+    """
     text = "Première phrase. Deuxième phrase. Troisième phrase."
     bounded, dropped = summaries_mod.bound_summary(text, limit=25)
+    assert bounded == "Troisième phrase."
     assert bounded.endswith(".")
     assert dropped == len(text) - len(bounded)
-    assert text.startswith(bounded)
+    assert text.endswith(bounded)
 
 
 def test_bound_summary_keeps_short_text_untouched() -> None:

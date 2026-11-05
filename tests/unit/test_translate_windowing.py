@@ -219,7 +219,7 @@ async def test_window_tail_prefers_intra_chapter_translations(
         assert loaded is not None
         chapter2 = next(c for c in loaded.chapters if c.index == 2)
         tail = await window_tail(session, loaded, chapter2, 3, 3)
-        assert tail == [(f"w1.c0002.p{i:05d}", f"T{i}") for i in (0, 1, 2)]
+        assert tail == [(f"w1.c0002.p{i:05d}", f"T{i}", True) for i in (0, 1, 2)]
 
 
 async def test_window_tail_falls_back_to_previous_chapter(
@@ -236,4 +236,4 @@ async def test_window_tail_falls_back_to_previous_chapter(
         assert loaded is not None
         chapter2 = next(c for c in loaded.chapters if c.index == 2)
         tail = await window_tail(session, loaded, chapter2, 0, 3)
-        assert tail == [("w1.c0001.p00000", "Chapitre précédent.")]
+        assert tail == [("w1.c0001.p00000", "Chapitre précédent.", False)]

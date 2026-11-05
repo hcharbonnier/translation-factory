@@ -25,8 +25,8 @@ par paire de langues ; zh→fr reste le cas de référence et le test de non-ré
 | Nommage des entités (`N1`–`N9`) | **Livré** | décisions §4.2 ; reste le protocole d'évaluation (§7) |
 | Lot A (corrections de correction) | **Livré** | `A-1`…`A-8` ; reste : calibrer la marge de seconde chance |
 | Lot B (QA SOTA) | **Livré** | `B-1`…`B-9` (B-6/B-7/B-8/B-9 clôturés 30/10) ; reste : constantes de routage → `Settings` (reliquat `ThresholdSet`) |
-| Lots C, D, E (reste), F, G | **À faire** | §5 |
-| Validation des hypothèses | `V-1`…`V-8`, `V-8a`, `V-11`, `V-13`, `V-14` livrés | restent `V-10`, `V-15` ; `V-9`, `V-12` livrés 04/11 (E-5, E-5b) |
+| Lots C, D (hors D-9), E (reste), F, G | **Partiel** | §5 — C/D livrés (J5 04/11 + J6 05/11, reste D-9) ; F, G à faire |
+| Validation des hypothèses | `V-1`…`V-8`, `V-8a`, `V-11`, `V-13`, `V-14` livrés | reste `V-10` ; `V-15` livré 05/11 (banc contrastif C-4) ; `V-9`, `V-12` livrés 04/11 (E-5, E-5b) |
 | **Mesure sur données réelles** | **Pilote + jeu annoté faits** | pilote 20 chapitres (3 chaînes), jeu annoté zh→fr (39 dev / 61 test), Stage 1 : faits ; restent : relecture humaine du jeu, témoin de contamination absent (E-3) |
 
 **Constat directeur** : le code livré a dépassé la mesure. Le plan qualité posait « le lot B
@@ -203,18 +203,18 @@ chapitre/œuvre jamais traduits (E-4 ○).
 
 | # | Constat | Lot | État |
 |---|---|---|---|
-| P1 | Aucun genre/pronom/honorifique/auto-désignation | C | ◐ *données C-1/C-2 livrées (J5), rendu C-3 en J6* |
+| P1 | Aucun genre/pronom/honorifique/auto-désignation | C | ✔ *(04/11 données C-1/C-2, 05/11 rendu C-3/C-4/C-5/C-6)* |
 | P2 | Index d'alias = sous-chaîne brute ; `_compact` retire espaces et apostrophes | D-2 | ✔ *(04/11 : frontières de mots par script, `_compact` latin conservateur)* |
 | P3 | Pas d'enrichissement continu (invariant 2) | D-9 | ○ |
-| P4 | Anti-spoiler : alias/décisions/entités | D-1, D-4 | ◐ |
+| P4 | Anti-spoiler : alias/décisions/entités | D-1, D-4 | ✔ *(04/11 D-4, 05/11 : lien `alias_of` consommé à sa date)* |
 | P5 | Plafond de 100 fusions silencieux | D-3 (bilan A-8 ✔) | ✔ *(04/11 : lots à couverture totale, reliquat compté)* |
 | P6 | Fusions/types validés sans contexte | D-3 | ✔ *(04/11 : extraits `segment_id` + relations/faits dans les messages)* |
 | P7 | Homonymes et titres évolutifs fusionnent | D-4 | ✔ *(04/11 : `disambiguator` + validation `split`)* |
 | P8 | Fiches à date sans plafond ni contradiction | D-5 | ✔ *(04/11 : plafond + fold + `supersedes`)* |
-| P9 | Matrice d'appel symétrique ; seul tu/vous | C-3 | ○ |
+| P9 | Matrice d'appel symétrique ; seul tu/vous | C-3 | ✔ *(05/11 : dirigée `A → B`, niveau `familier/neutre/respectueux/honorifique`)* |
 | P10 | Guide de style orienté zh, sans extraits source | D-6 | ✔ *(04/11 : rendu neutre, extraits stratifiés, `address_and_names`)* |
-| P11 | Résumés : plafonds, troncature par la fin, pas d'état de fin d'arc | D-7 | ○ |
-| P12 | `core_limit` inopérant ; noyau mal ordonné ; pas de budget de préfixe | A-2 ✔, D-8 | ◐ |
+| P11 | Résumés : plafonds, troncature par la fin, pas d'état de fin d'arc | D-7 | ✔ *(05/11 : troncature par la tête, état de fin d'arc dérivé, plafond proportionnel, repli mesuré)* |
+| P12 | `core_limit` inopérant ; noyau mal ordonné ; pas de budget de préfixe | A-2 ✔, D-8 | ✔ *(05/11 : critère composite + rôle protagoniste, budget de préfixe à dégradation visible)* |
 | P13 | Hygiène extraction (`extract.md` « v3 », docstring, `zh`) | A-7 | ✔ |
 
 ### 3.5 Aval
@@ -838,7 +838,7 @@ consommation du lien `alias_of` dans le rendu et l'index (D-1).
   résumés ; `chengyu` → `idioms_fixed_expressions` ; champ `address_and_names` ; rendu neutre ;
   lecture tolérante des anciens guides.
 
-### J6 — Assemblage du contexte et rendu *(campagne 1 : monte `CONTEXT_RENDER_VERSION` à 4)*
+### J6 — Assemblage du contexte et rendu *(campagne 1 : monte `CONTEXT_RENDER_VERSION` à 5)* — **livré le 05/11 (hors D-9)**
 
 - **C-3 rendu et hash** : ligne d'entité `genre : féminin` / pronoms attendus ; `entity_refs` gagne
   `gv` (version de genre) ; matrice d'appel **dirigée** (`A → B : vous`) avec plage et niveau
@@ -865,6 +865,40 @@ consommation du lien `alias_of` dans le rendu et l'index (D-1).
   (`auteur="delta"`), ne modifient aucune décision existante ; `invalidate_stale` ne marque que les
   chapitres dont la fenêtre **contient** la nouvelle forme (le `context_hash` ne porte que les
   entités `present`) ; une entité `delta` reste **non décidée** jusqu'au `namer`.
+
+*Note de livraison (J6, 05/11) :* le périmètre est en place **hors D-9** (reste à concevoir la
+mécanique de découverte delta — cf. CHECKLIST). **C-3** : ligne d'entité `genre :` + `pronoms
+attendus` (régime **à date** via `models.bible.gender_at_date` : marqueurs ≤ N, décision humaine
+sans vote, repli sur la colonne de régime ; anti-spoiler strict), `entity_refs` gagne `gv`
+(digest de la ligne rendue — clé **que si** rendue) et `ao` (lien d'alias daté), plus `t` (type
+rendu) ; matrice d'appel **dirigée** (`A → B : forme employée par A vers B`) avec niveau
+(`ExtractedAddress.niveau` extrait, `address_matrix.niveau` — P9, migration `0026`). **C-4** :
+`check_gender_agreement` (marqueurs par profil cible `GenderRules` — fr : pronoms sujets +
+participes au verbe être ; autres cibles inertes en attente de calibrage, jamais un marqueur
+approximatif), `warning` par défaut (promotion `blocking` subordonnée à la mesure), banc
+contrastif **V-15** (`test_gender_agreement_cases.py`, précision = rappel = 100 % sur l'enveloppe,
+demi-erreur « il est venue » = FN documenté). **C-5** : `edit_gender` (marqueur
+`auteur="human"` append-only — jamais re-tranché, garde dans `persist_entities`), route
+`PATCH …/entities/{id}/gender`, sélecteur webui + indicateur « N entités de genre inconnu ».
+**C-6** : `translate-constraints.md` (respecter genre/pronoms fournis). **D-1 (reste)** :
+`alias_of(from_chapter)` **consommé** — ligne `identité : alias de X (révélé au chapitre N)` dès la
+révélation, `present` étendu à la cible à la révélation (pas avant) ; test H3 étendu. **D-7** :
+troncature **par la tête** partagée (`languages.truncate_head` — `_clip_summary` et
+`bound_summary`, jamais la fin de l'arc), **état de fin d'arc** dérivé de la bible à la date de fin
+(entités actives bornées au critère composite, fiches retenues, matrice) injecté dans le bloc
+d'arc de l'arc suivant (invariant 8), plafond de résumé d'œuvre **proportionnel**
+(`WORK_SUMMARY_CHARS_PER_ARC`), repli `bound_summary` **mesuré** (`FoldOutcome.dropped_chars` →
+`PrepassResult.summary_chars_dropped`). **D-8** : noyau composite (`ENTITY_TYPE_WEIGHTS`, priorité
+`role == protagonist` — `entities.role` réduit au pré-passe, migration `0026`), lignes avec alias
+et stratégie (les refs `core` digèrent la ligne rendue), budget de préfixe `PREFIX_BUDGET_TOKENS`
+avec dégradation déterministe (noyau périphérique d'abord, puis résumés) et **notes visibles**.
+**F-8 première clause (tirée de J7)** : le repli sur la source de la continuité est étiqueté
+`(source non traduite)` (`window_tail`/`last_translated` portent `(id, texte, traduit)`).
+`CONTEXT_RENDER_VERSION` → 5. *Doctrine* : l'état de fin d'arc n'a **pas** de migration — dérivé
+de la bible (source unique, invariant 3), sa ref `arc_state` digère le texte rendu (invariant 6
+exact, sans sur-invalidation ; idem `gv`/`ao`) — le créneau « migration J6 » du tableau §8 est
+consommé par `niveau`/`role` (`0026`). Le créneau restant de D-9 et la seconde clause de F-8
+(omettre le verbatim au premier passage) restent à J7.
 
 ### J7 — Lot F : prompts, scène, réparation *(campagne 2)*
 
@@ -954,7 +988,7 @@ peut pas être automatisé.
 | H10 | Fréquence de « Quoi? » émis | M | ✔ sonde `typography_delta` ; sans objet pour la correction (E-2 rend la typographie indépendante du modèle) |
 | **H11** | FP/FN de `copy_of_source` / `target_script` / `target_language_id` | M | ○ **V-13** (J2) |
 | **H12** | Détection des crédits de traducteur (E-5b) : précision/rappel | M | ● **V-14 (04/11) : verdict `ok`, précision = rappel = 1,0** — banc extraits minimaux versionnés + corpus réel `example/` (20/20, témoin « The translator nodded. » conservé) ; seuil 80 % de répétition confirmé (20/20 détecté, 2/20 non) |
-| **H13** | Accords de genre (C-4) : banc contrastif construit (pronoms de sujet nul, participes) | M | ○ **V-15** (J6) |
+| **H13** | Accords de genre (C-4) : banc contrastif construit (pronoms de sujet nul, participes) | M | ✔ **V-15** *(livré 05/11 : banc construit, précision = rappel = 100 % sur l'enveloppe ; promotion du contrôle en `blocking` à arbitrer après mesure sur réel)* |
 | **H14** | Le désaccord inter-passes discrimine mieux que la confiance auto-déclarée | M/J | ✔ **confirmé faiblement, avec données (V-8, 30/10, jeu annoté zh→fr)** : exactitude balancée désaccord 0,514 (dev) / 0,537 (test) vs confiance 0,500 / 0,500 (aucune confiance < 0,6 → le discriminateur confiance ne signale rien) ; précision du désaccord = 1,0 mais rappel faible (0,03/0,07) — les deux discriminateurs sont pauvres, le désaccord est simplement le moins mauvais. Matière : votes V-8a (`issue_keys` par passe, périmètre segment) |
 | **H15** | Précision de la passe de confirmation (confirmés vs jugement humain) | J | ◐ **mesuré 30/10 (B-8) : mécanisme quasi inexercé par ce jeu** — 0 défaut confirmé, 1 infirmé (dev, alignement 0,0) sur 100 segments annotés ; le plancher `critical` hors majorité et les escalades à minorité ne se déclenchent presque jamais (désaccord inter-passes rare) — pas de conclusion sur la précision, mesure à reprendre sur un jeu qui exerce la confirmation (re-juge renforcé, secondes chances) |
 
@@ -1004,6 +1038,7 @@ les tranche pas.
 | `hard_window_rate` | ≤ 0,5 | sonde | pré-enregistré |
 | `ratio_calibration` | FP ≤ 5 % **par paire mesurée** | sonde | un `ok` zh→en n'établit rien sur zh→fr |
 | `tu_vous` (banc construit) | précision = rappel = 100 % | test | cas à verdict connu |
+| `gender_agreement` (banc contrastif V-15, livré 05/11) | précision = rappel = 100 % sur l'enveloppe | test | cas construits (pronoms de sujet nuls, participes) ; demi-erreur « il est venue » = FN documenté |
 | Calibration juge | ECE ≤ 0,10 ; kappa ≥ seuil `calibration.py` | `calibration.py` | — |
 | `judge-length-bias` | `p > 0,05` | sonde | — |
 | Paratexte répété (E-5b) | ≥ 80 % des chapitres | `Settings` | fixé par V-14 |
@@ -1055,7 +1090,7 @@ sont attribués à la fusion (jamais réservés d'avance). Prévues, par jalon :
 | J3 | `chapter_author_notes` (E-5/E-5b, cause) ; drapeau/segment `title` si E-4 y est avancé |
 | J4 | `work_metadata` (E-4, étape « métadonnées ») + `translations.prompt_fingerprint` (§2.3) — `0024` |
 | J5 | `entities.gender` + `gender_from_chapter`, marqueurs de personne, `disambiguator`, `alias_of` daté, `supersedes`/`statut`/`camp` des faits (D-5) — `0025` *(livré 04/11)* |
-| J6 | état de fin d'arc structuré (D-7) |
+| J6 | `address_matrix.niveau` (P9), `entities.role` (D-8) — `0026` *(livré 05/11)* ; l'état de fin d'arc structuré (D-7) est **dérivé** de la bible à sa date (source unique, invariant 3) — pas de colonne, sa ref `arc_state` digère le texte rendu |
 | J8 | `audit_findings` (G-1) |
 
 V-8a n'a pas de migration (champ JSON optionnel dans la provenance du juge).

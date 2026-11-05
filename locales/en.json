@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-11-04T20:50:47.181Z",
+  "generated_at": "2026-11-05T11:43:57.028Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -2410,6 +2410,51 @@
       "text": "No identity fallback left to re-decide.",
       "context": "Note shown when the identity migration is requested but no fallback remains.",
       "help": "bible.naming"
+    },
+    "bible.entity.gender.label": {
+      "text": "Gender",
+      "context": "Label of the gender selector of the entity editor (C-5).",
+      "help": "bible.gender"
+    },
+    "bible.entity.gender.hint": {
+      "text": "Gender regime of the entity, dated from the given chapter. Never guessed: leave it undecided until the text reveals it.",
+      "context": "Hint shown under the gender selector of the entity editor.",
+      "help": "bible.gender"
+    },
+    "bible.entity.gender.unknown": {
+      "text": "Undecided",
+      "context": "Gender selector option: no decided gender.",
+      "help": "bible.gender"
+    },
+    "bible.entity.gender.feminine": {
+      "text": "Feminine",
+      "context": "Gender selector option: feminine regime.",
+      "help": "bible.gender"
+    },
+    "bible.entity.gender.masculine": {
+      "text": "Masculine",
+      "context": "Gender selector option: masculine regime.",
+      "help": "bible.gender"
+    },
+    "bible.entity.gender.neuter": {
+      "text": "Neuter",
+      "context": "Gender selector option: neuter regime.",
+      "help": "bible.gender"
+    },
+    "bible.entity.gender.plural": {
+      "text": "Plural",
+      "context": "Gender selector option: plural (collective) regime.",
+      "help": "bible.gender"
+    },
+    "bible.gender.unknown_count": {
+      "text": "{count} entities have an unknown gender.",
+      "context": "Header indicator above the glossary tabs: entities without a decided gender (C-5).",
+      "help": "bible.gender"
+    },
+    "bible.gender.none_unknown": {
+      "text": "Every entity has a decided gender.",
+      "context": "Header indicator above the glossary tabs when every gender is decided.",
+      "help": "bible.gender"
     },
     "review.title": {
       "text": "Review",
@@ -6011,6 +6056,17 @@
         "import.file",
         "stage.prepass",
         "bible"
+      ]
+    },
+    "bible.gender": {
+      "title": "Gender",
+      "plain": "The gender regime of the character, dated: it enters the translation context only from the chapter where the text reveals it. It is never guessed — undecided is always better than a wrong pronoun spread across the book.",
+      "technical": "The regime derives from the person markers of the pre-pass (weighted majority); a human edit is a decision that the pre-pass never overrides. The rendered gender line is versioned in the context hash (gv).",
+      "steps": [],
+      "warning": "",
+      "related": [
+        "bible.targetForm",
+        "bible.strategy"
       ]
     },
     "models.overview": {

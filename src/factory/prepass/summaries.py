@@ -29,7 +29,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.db.orm import Summary
-from factory.languages import get_profile
+from factory.languages import get_profile, truncate_head
 from factory.llm.client import CallPlan, LlmGateway, idempotency_key
 from factory.llm.parallel import DEFAULT_PHASE_CONCURRENCY, fan_out, unit_limit, unit_session
 from factory.models.ir import Arc, Work
@@ -67,10 +67,13 @@ class FoldOutcome:
     `degraded` > 0 : des résumés ont dépassé le budget de sortie et ont été
     bornés mécaniquement après une réparation restée insuffisante — le contenu
     est utilisable mais amputé (invariant 9 : la dégradation est visible).
+    `dropped_chars` cumule les caractères amputés par cette borne (A-8) :
+    le repli mécanique est mesuré, pas seulement signalé.
     """
 
     units: int
     degraded: int = 0
+    dropped_chars: int = 0
     summary: str | None = None
 
 
@@ -140,21 +143,18 @@ def build_fold_messages(
 
 
 def bound_summary(text: str, limit: int = MAX_SUMMARY_CHARS) -> tuple[str, int]:
-    """Borne un résumé hors budget : coupe sur une fin de phrase. `(texte, retiré)`.
+    """Borne un résumé hors budget **par la tête** (D-7). `(texte, retiré)`.
 
-    Garde-fou de **dernier recours** : la coupe se fait sur la dernière fin de
-    phrase avant la limite (jamais au milieu d'un mot), et le nombre de
-    caractères retirés est renvoyé — un résumé amputé est une dégradation
-    visible (invariant 9), pas un résumé como par le pipeline.
+    Garde-fou de **dernier recours** : la fin du résumé (qui mène au point
+    d'entrée de l'arc suivant) est conservée, le début cède — jamais la fin de
+    l'arc — la tête étant recalée sur une fin de phrase (jamais au milieu d'un
+    mot). Le nombre de caractères retirés est renvoyé et compté dans le bilan
+    de la phase (`FoldOutcome.dropped_chars`) : un résumé amputé est une
+    dégradation **visible** (A-8, invariant 9), pas un résumé comme par le
+    pipeline. Implémentation partagée avec la troncature du préfixe stable
+    (`languages.truncate_head`).
     """
-    if len(text) <= limit:
-        return text, 0
-    cut = text[:limit]
-    for sep in (". ", ".\n", " !", " ?", "…"):
-        index = cut.rfind(sep)
-        if index > 0:
-            return cut[: index + 1], len(text) - (index + 1)
-    return cut, len(text) - limit
+    return truncate_head(text, limit)
 
 
 def _inputs_digest(entries: list[tuple[str, int, str]]) -> str:
@@ -223,8 +223,8 @@ async def _fold_call(
     key: str,
     role: str,
     thinking: bool | None = None,
-) -> tuple[str, bool]:
-    """Un pliage : résumés → résumé condensé. Retourne `(texte, dégradé)`.
+) -> tuple[str, bool, int]:
+    """Un pliage : résumés → résumé condensé. `(texte, dégradé, caractères retirés)`.
 
     Le pliage est **borné** et **réparé** :
 
@@ -275,7 +275,7 @@ async def _fold_call(
     )
     summary = decision.summary
     if len(summary) <= MAX_SUMMARY_CHARS:
-        return summary, False
+        return summary, False, 0
 
     # Hors budget malgré tout : le modèle a reproduit au lieu de condenser. On lui
     # redemande un résumé plus court (appel distinct, clé distincte).
@@ -287,9 +287,9 @@ async def _fold_call(
     )
     summary = decision.summary
     if len(summary) <= MAX_SUMMARY_CHARS:
-        return summary, False
-    bounded, _dropped = bound_summary(summary)
-    return bounded, True
+        return summary, False, 0
+    bounded, dropped = bound_summary(summary)
+    return bounded, True, dropped
 
 
 async def _fold(
@@ -307,7 +307,7 @@ async def _fold(
     progress: FoldProgressFn | None = None,
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     concurrency: int = 1,
-) -> tuple[str, int]:
+) -> tuple[str, int, int]:
     """Réduction d'une liste de résumés (map-reduce par lots de `CHUNK`).
 
     La clé du pliage final est chaînée sur l'empreinte des **entrées réelles**
@@ -317,11 +317,13 @@ async def _fold(
 
     Les lots d'un même niveau sont indépendants : ils tournent en parallèle
     (`concurrency`, session DB par lot) ; les niveaux restent séquentiels (un
-    niveau pliage le précédent). Retourne `(résumé, résumés bornés)`.
+    niveau pliage le précédent). Retourne `(résumé, résumés bornés, caractères
+    retirés)`.
     """
     planned = fold_call_count(len(entries))
     done = 0
     degraded = 0
+    dropped_chars = 0
 
     async def _tick() -> None:
         nonlocal done
@@ -337,7 +339,9 @@ async def _fold(
             (step, i // CHUNK, current[i : i + CHUNK]) for i in range(0, len(current), CHUNK)
         ]
 
-        async def _one(indexed: tuple[int, int, list[tuple[str, int, str]]]) -> tuple[str, int, str, bool]:
+        async def _one(
+            indexed: tuple[int, int, list[tuple[str, int, str]]],
+        ) -> tuple[str, int, str, bool, int]:
             step_idx, i, chunk = indexed
             digest = _inputs_digest(chunk)
             key = idempotency_key(
@@ -345,7 +349,7 @@ async def _fold(
                 FOLD_PROMPT_VERSION, prompt_version, model,
             )
             async with unit_session(session_factory, session) as s:
-                summary, bounded = await _fold_call(
+                summary, bounded, dropped = await _fold_call(
                     gateway,
                     s,
                     work,
@@ -360,16 +364,17 @@ async def _fold(
                 # arrêt — la reprise rejoue sans re-générer (invariant 6).
                 await s.commit()
             await _tick()
-            return (f"{key_tag}.s{step_idx}.{i}", 1, summary, bounded)
+            return (f"{key_tag}.s{step_idx}.{i}", 1, summary, bounded, dropped)
 
         folded = await fan_out(indexed_chunks, _one, limit=unit_limit(session_factory, concurrency))
         degraded += sum(1 for item in folded if item[3])
-        current = [(ref, version, text) for ref, version, text, _bounded in folded]
+        dropped_chars += sum(item[4] for item in folded)
+        current = [(ref, version, text) for ref, version, text, _bounded, _dropped in folded]
         step += 1
     key = idempotency_key(
         "prepass-fold", work.id, key_tag, root_digest, FOLD_PROMPT_VERSION, prompt_version, model
     )
-    summary, bounded = await _fold_call(
+    summary, bounded, dropped = await _fold_call(
         gateway,
         session,
         work,
@@ -382,7 +387,7 @@ async def _fold(
     )
     await session.commit()
     await _tick()
-    return summary, degraded + (1 if bounded else 0)
+    return summary, degraded + (1 if bounded else 0), dropped_chars + dropped
 
 
 def _arc_entries(
@@ -454,11 +459,11 @@ async def build_arc_summaries(
     limit = unit_limit(session_factory, concurrency)
     chunk_parallelism = max(1, limit // min(limit, max(1, len(active))))
 
-    async def _one(item: tuple[Arc, list[tuple[str, int, str]]]) -> tuple[int, int]:
+    async def _one(item: tuple[Arc, list[tuple[str, int, str]]]) -> tuple[int, int, int]:
         arc, entries = item
         label = f"l'arc {arc.name or arc.index}, chapitres {arc.chapter_start}-{arc.chapter_end}"
         async with unit_session(session_factory, session) as s:
-            summary, degraded = await _fold(
+            summary, degraded, dropped = await _fold(
                 gateway,
                 s,
                 work,
@@ -475,12 +480,13 @@ async def build_arc_summaries(
             )
             await store_summary(s, work.id, "arc", arc_ref_id(work.id, arc.index), summary)
             await s.commit()
-        return 1, degraded
+        return 1, degraded, dropped
 
     counts = await fan_out(active, _one, limit=limit)
     return FoldOutcome(
-        units=sum(unit for unit, _degraded in counts),
-        degraded=sum(degraded for _unit, degraded in counts),
+        units=sum(unit for unit, _degraded, _dropped in counts),
+        degraded=sum(degraded for _unit, degraded, _dropped in counts),
+        dropped_chars=sum(dropped for _unit, _degraded, dropped in counts),
     )
 
 
@@ -505,7 +511,7 @@ async def build_work_summary(
         label = "l'œuvre entière, par chapitres"
     if not entries:
         return FoldOutcome(units=0)
-    summary, degraded = await _fold(
+    summary, degraded, dropped = await _fold(
         gateway,
         session,
         work,
@@ -522,4 +528,6 @@ async def build_work_summary(
     )
     await store_summary(session, work.id, "work", work_ref_id(work.id), summary)
     await session.commit()
-    return FoldOutcome(units=1, degraded=degraded, summary=summary)
+    return FoldOutcome(
+        units=1, degraded=degraded, dropped_chars=dropped, summary=summary
+    )

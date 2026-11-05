@@ -270,6 +270,10 @@ class EntityOut(BaseModel):
     first_chapter: int | None = None
     revealed_at_chapter: int | None = None
     frequency: int = 0
+    # C-5 : genre éditable (régime courant) et rôle narratif (D-8).
+    gender: str | None = None
+    gender_from_chapter: int | None = None
+    role: str | None = None
     aliases: list[AliasOut] = []
     current_decision: DecisionVersionOut | None = None
 
@@ -290,6 +294,8 @@ class BibleOut(BaseModel):
     style_auteur: str | None = None
     address_rules: list[AddressRuleOut] = []
     relations: list[RelationOut] = []
+    # C-5 : entités sans genre décidé (jamais deviné) — indicateur webui.
+    unknown_gender_count: int = 0
 
 
 class DecisionEditRequest(BaseModel):
@@ -956,6 +962,19 @@ class FactEditRequest(BaseModel):
     reason: str | None = Field(default=None, max_length=512)
 
 
+class GenderEditRequest(BaseModel):
+    """Édition du genre d'une entité (C-5) : décision humaine, jamais re-tranchée.
+
+    `gender=None` efface le régime (non décidé — jamais deviné) ; `from_chapter`
+    date l'entrée du régime (défaut : première apparition de l'entité).
+    """
+
+    gender: Literal["masculine", "feminine", "neuter", "plural"] | None = None
+    from_chapter: int | None = Field(default=None, ge=1)
+    invalidate: bool = True
+    reason: str | None = Field(default=None, max_length=512)
+
+
 class AddressRuleOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -963,6 +982,8 @@ class AddressRuleOut(BaseModel):
     entity_a: str
     entity_b: str
     form: str
+    # P9 : niveau de registre de l'appel (`None` = non observé).
+    niveau: str | None = None
     from_chapter: int | None = None
     to_chapter: int | None = None
     version: int

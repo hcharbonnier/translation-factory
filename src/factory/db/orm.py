@@ -181,6 +181,8 @@ class Entity(Base):
     # courant (`gender_from_chapter` = chapitre d'entrée de la transition).
     gender: Mapped[str | None] = mapped_column(String(16), nullable=True)
     gender_from_chapter: Mapped[int | None] = mapped_column(Integer)
+    # D-8 : rôle narratif réduit (heuristique de priorité du noyau de bible).
+    role: Mapped[str | None] = mapped_column(String(16), nullable=True)
     # D-4 : homonyme discriminé + lien d'alias daté (révélation d'identité).
     # `alias_of` = ID de l'entité cible — intégrité portée par le code (comme
     # `supersedes_id`), pas de FK : la cible peut être élaguée sans casser la
@@ -370,6 +372,9 @@ class AddressRule(Base):
     entity_a: Mapped[str] = mapped_column(ForeignKey("entities.id"), index=True)
     entity_b: Mapped[str] = mapped_column(ForeignKey("entities.id"), index=True)
     form: Mapped[str] = mapped_column(String(8))
+    # P9 : niveau de registre de l'appel (familier | neutre | respectueux |
+    # honorifique) — `None` = non observé (ligne antérieure à la colonne).
+    niveau: Mapped[str | None] = mapped_column(String(16), nullable=True)
     from_chapter: Mapped[int | None] = mapped_column(Integer)
     to_chapter: Mapped[int | None] = mapped_column(Integer)
     version: Mapped[int] = mapped_column(Integer, default=1)

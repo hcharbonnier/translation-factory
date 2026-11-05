@@ -192,10 +192,33 @@ def test_context_hash_changes_with_continuity() -> None:
     h1 = assemble_context(window=_window("林黛玉。"), continuity=Continuity(), **kwargs).context_hash
     h2 = assemble_context(
         window=_window("林黛玉。"),
-        continuity=Continuity(last_translated=(("w1.c0001.p00001", "bonjour"),)),
+        continuity=Continuity(last_translated=(("w1.c0001.p00001", "bonjour", True),)),
         **kwargs,
     ).context_hash
     assert h1 != h2
+
+
+def test_source_fallback_is_labelled_not_presented_as_translated() -> None:
+    """F-8 : le repli sur la source est étiqueté « source non traduite »."""
+    ctx = assemble_context(
+        window=_window("林黛玉。"),
+        bible=_bible(),
+        alias_index=_index(),
+        arc=None,
+        arc_summary=None,
+        continuity=Continuity(
+            last_translated=(
+                ("w1.c0001.p00001", "texte source non traduit", False),
+                ("w1.c0001.p00002", "ligne traduite", True),
+            )
+        ),
+        translator_model="m/translator",
+        prompt_version="v1",
+    )
+    block = ctx.blocks[3]
+    assert "[w1.c0001.p00001] (source non traduite) texte source non traduit" in block
+    assert "[w1.c0001.p00002] ligne traduite" in block
+    assert "(source non traduite) ligne traduite" not in block
 
 
 def test_facts_a_date_filtered() -> None:

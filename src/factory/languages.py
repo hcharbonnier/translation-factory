@@ -170,6 +170,29 @@ _NONLATIN_RESIDUAL_RE = re.compile(
 # attribution grammaticale, ils produisent trop de faux positifs (« un ton »).
 _FR_TU_RE = re.compile(r"\b(?:tu|te|toi|t'\w+)\b", re.IGNORECASE)
 _FR_VOUS_RE = re.compile(r"\b(vous|votre|vos|vôtre)\b", re.IGNORECASE)
+# C-4 : marqueurs d'accord de genre français — pronoms sujets et participes au
+# verbe être (« est tombé » / « est tombée »). Heuristique volontairement
+# étroite : le contrôle d'accord ne signale qu'une contradiction franche, les
+# déterminants et adjectifs (accord avec le nom, pas avec la personne) sont
+# exclus du signal. À calibrer sur le banc contrastif V-15.
+_FR_GENDER_MARKERS: dict[str, re.Pattern[str]] = {
+    "masculine": re.compile(
+        r"\b(?:il|ils)\b"
+        r"|\b(?:est|était|sont|étaient)\s+\w+(?:é|és|is|us|u)\b",
+        re.IGNORECASE,
+    ),
+    "feminine": re.compile(
+        r"\b(?:elle|elles)\b"
+        r"|\b(?:est|était|sont|étaient)\s+\w+(?:ée|ées|ie|ies|ue|ues)\b",
+        re.IGNORECASE,
+    ),
+}
+_FR_GENDER_PRONOUNS: dict[str, tuple[str, ...]] = {
+    "masculine": ("il", "le", "lui"),
+    "feminine": ("elle", "la", "lui"),
+    "plural": ("ils", "elles", "les"),
+    "neuter": (),
+}
 
 # Pseudonymes de substitution (sondes de contamination) : listes stables par
 # langue, indexées par ordre d'entité trié (déterminisme, invariant 1).
@@ -539,6 +562,25 @@ class PolitenessRules:
 
 
 @dataclass(frozen=True)
+class GenderRules:
+    """Marqueurs de genre du profil **cible** (C-3 rendu, C-4 QA d'accord).
+
+    Les clés sont les étiquettes canoniques de genre de l'extraction
+    (`masculine`, `feminine`, `neuter`, `plural`) — jamais de devinette sur la
+    valeur. ``pronouns`` : pronoms attendus par genre, rendus dans le prompt
+    (C-3 « pronoms attendus ») ; ``markers`` : marqueurs d'accord (pronoms
+    sujet, participes au verbe être) alimentant le contrôle d'accord
+    `check_gender_agreement` (C-4) — qui ne signale qu'une contradiction
+    franche (marqueurs du genre opposé présents **et** aucun marqueur du genre
+    attendu). Un dictionnaire ``markers`` vide rend le contrôle inerte : les
+    autres cibles attendent leur calibrage (V-15), pas une approximation.
+    """
+
+    pronouns: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    markers: dict[str, re.Pattern[str]] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class TermRules:
     """Vérification des termes de bible dans le texte cible (profil de langue cible).
 
@@ -787,6 +829,8 @@ class LanguageProfile:
     # faux : `other` ne devine rien (« unknown plutôt qu'inventer »).
     gendered_source: bool = False
     has_grammatical_gender: bool = False
+    # C-3/C-4 : pronoms attendus et marqueurs d'accord de la **cible**.
+    gender_rules: GenderRules | None = None
 
 
 def _make_zh_profile(code: str, name: str) -> LanguageProfile:
@@ -890,6 +934,9 @@ REGISTRY: dict[str, LanguageProfile] = {
         notes_label="Notes",
         gendered_source=True,
         has_grammatical_gender=True,
+        gender_rules=GenderRules(
+            pronouns=_FR_GENDER_PRONOUNS, markers=_FR_GENDER_MARKERS
+        ),
     ),
     "en": LanguageProfile(
         code="en",
@@ -960,6 +1007,16 @@ REGISTRY: dict[str, LanguageProfile] = {
         description_template="Automatische Übersetzung: {title}",
         gendered_source=True,
         has_grammatical_gender=True,
+        # Pronoms rendus (C-3) ; `markers` vide = QA d'accord inerte en attente
+        # de calibrage (V-15) — jamais de marqueur approximatif.
+        gender_rules=GenderRules(
+            pronouns={
+                "masculine": ("er", "ihn", "ihm"),
+                "feminine": ("sie", "ihr"),
+                "neuter": ("es", "ihm"),
+                "plural": ("sie", "ihnen"),
+            }
+        ),
     ),
     "es": LanguageProfile(
         code="es",
@@ -994,6 +1051,13 @@ REGISTRY: dict[str, LanguageProfile] = {
         description_template="Traducción automática: {title}",
         gendered_source=True,
         has_grammatical_gender=True,
+        gender_rules=GenderRules(
+            pronouns={
+                "masculine": ("él", "lo", "le"),
+                "feminine": ("ella", "la", "le"),
+                "plural": ("ellos", "ellas", "los", "las"),
+            }
+        ),
     ),
     "it": LanguageProfile(
         code="it",
@@ -1028,6 +1092,13 @@ REGISTRY: dict[str, LanguageProfile] = {
         description_template="Traduzione automatica: {title}",
         gendered_source=True,
         has_grammatical_gender=True,
+        gender_rules=GenderRules(
+            pronouns={
+                "masculine": ("lui", "lo"),
+                "feminine": ("lei", "la"),
+                "plural": ("loro", "li", "le"),
+            }
+        ),
     ),
     "pt": LanguageProfile(
         code="pt",
@@ -1062,6 +1133,13 @@ REGISTRY: dict[str, LanguageProfile] = {
         description_template="Tradução automática: {title}",
         gendered_source=True,
         has_grammatical_gender=True,
+        gender_rules=GenderRules(
+            pronouns={
+                "masculine": ("ele", "o", "lhe"),
+                "feminine": ("ela", "a", "lhe"),
+                "plural": ("eles", "elas", "os", "as"),
+            }
+        ),
     ),
     "ru": LanguageProfile(
         code="ru",
@@ -1095,6 +1173,14 @@ REGISTRY: dict[str, LanguageProfile] = {
         description_template="Автоматический перевод: {title}",
         gendered_source=True,
         has_grammatical_gender=True,
+        gender_rules=GenderRules(
+            pronouns={
+                "masculine": ("он", "его", "ему"),
+                "feminine": ("она", "её", "ей"),
+                "neuter": ("оно", "его"),
+                "plural": ("они", "их"),
+            }
+        ),
     ),
     "ko": LanguageProfile(
         code="ko",
@@ -1393,3 +1479,41 @@ def detect_source_language(text: str) -> str:
     if dominant == "latin":
         return "fr" if _FR_MARKERS_RE.search(sample) else "en"
     return _FALLBACK_CODE
+
+
+#: Séparateurs de fin de phrase pour la troncature déterministe des résumés —
+#: ponctuation de fin de phrase par script (latin + CJK).
+_SENTENCE_ENDS: tuple[str, ...] = (". ", ".\n", "。", "！", "？", " !", " ?", "…")
+
+
+def truncate_head(text: str, limit: int) -> tuple[str, int]:
+    """Tronque **par la tête** (D-7) : la fin est conservée, le début cède.
+
+    Jamais la fin d'un arc : la traîne du résumé — qui mène au point d'entrée
+    suivant — est gardée telle quelle, c'est le contexte lointain qui cède. La
+    tête est recalée **après** la première fin de phrase de la fenêtre
+    tronquée (jamais un mot coupé), à défaut sur le premier espace. Retourne
+    `(texte conservé, caractères retirés)` — la dégradation n'est jamais
+    silencieuse (A-8).
+
+    Partagée par la troncature du préfixe stable (`context.assembler`) et la
+    borne de repli des pliages (`prepass.summaries.bound_summary`) : une seule
+    implémentation, jamais deux qui divergeraient.
+    """
+    if limit < 1:
+        raise ValueError(f"limite de troncature invalide : {limit}")
+    if len(text) <= limit:
+        return text, 0
+    cut = text[-limit:]
+    starts = [
+        index + len(sep.rstrip())
+        for sep in _SENTENCE_ENDS
+        if (index := cut.find(sep)) >= 0
+    ]
+    if starts:
+        kept = cut[min(starts) :].strip()
+    else:
+        space = cut.find(" ")
+        kept = (cut[space + 1 :] if space >= 0 else cut).strip()
+    kept = kept or cut.strip()
+    return kept, len(text) - len(kept)

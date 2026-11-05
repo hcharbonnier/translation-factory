@@ -357,6 +357,7 @@ async def _copy_entities(
         ).scalars()
     )
     id_map: dict[str, str] = {}
+    created: list[tuple[EntityRow, Any]] = []
     for entity in parent.entities:
         if entity.id not in selected:
             report.skipped += 1
@@ -366,20 +367,34 @@ async def _copy_entities(
         if child_entity_id in existing_ids:
             report.skipped += 1
             continue
-        session.add(
-            EntityRow(
-                id=child_entity_id,
-                work_id=child_id,
-                type=entity.type.value,
-                canonical_form=entity.canonical_form,
-                first_chapter=REVEALED_BEFORE,
-                revealed_at_chapter=REVEALED_BEFORE,
-                origin_work_id=parent.work_id,
-                origin_ref_id=entity.id,
-            )
+        row = EntityRow(
+            id=child_entity_id,
+            work_id=child_id,
+            type=entity.type.value,
+            canonical_form=entity.canonical_form,
+            first_chapter=REVEALED_BEFORE,
+            revealed_at_chapter=REVEALED_BEFORE,
+            # C-2/D-8 : le genre et le rôle connus de l'œuvre de référence sont
+            # **révélés avant** le tome héritier (jamais re-tranchés, invariant 2).
+            gender=entity.gender,
+            gender_from_chapter=(
+                REVEALED_BEFORE if entity.gender is not None else entity.gender_from_chapter
+            ),
+            role=entity.role,
+            disambiguator=entity.disambiguator,
+            origin_work_id=parent.work_id,
+            origin_ref_id=entity.id,
         )
+        session.add(row)
+        created.append((row, entity))
         existing_ids.add(child_entity_id)
         report.entities += 1
+    # D-4 : les liens d'alias sont remappés sur les IDs de l'œuvre héritière —
+    # la cible doit elle aussi avoir été copiée pour que le lien survive.
+    for row, entity in created:
+        if entity.alias_of and entity.alias_of in id_map:
+            row.alias_of = id_map[entity.alias_of]
+            row.alias_of_from_chapter = REVEALED_BEFORE
     return id_map
 
 

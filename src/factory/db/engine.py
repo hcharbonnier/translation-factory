@@ -152,6 +152,19 @@ SQLITE_COLUMN_PATCHES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
         "ALTER TABLE character_facts ADD COLUMN camp VARCHAR(128)",
         (),
     ),
+    # `0026` (J6) : niveau d'appel dirigé (P9), rôle narratif du noyau (D-8).
+    (
+        "address_matrix",
+        "niveau",
+        "ALTER TABLE address_matrix ADD COLUMN niveau VARCHAR(16)",
+        (),
+    ),
+    (
+        "entities",
+        "role",
+        "ALTER TABLE entities ADD COLUMN role VARCHAR(16)",
+        (),
+    ),
 )
 
 

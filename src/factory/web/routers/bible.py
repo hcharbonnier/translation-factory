@@ -47,6 +47,7 @@ from factory.web.schemas import (
     FactCreateRequest,
     FactEditRequest,
     FactOut,
+    GenderEditRequest,
     ImpactOut,
     ProposalsApplyOut,
     ProposalsApplyRequest,
@@ -111,6 +112,9 @@ def _entity_out(bible: Bible, entity: Any) -> EntityOut:
         first_chapter=entity.first_chapter,
         revealed_at_chapter=entity.revealed_at_chapter,
         frequency=max((a.frequency for a in aliases), default=0),
+        gender=entity.gender,
+        gender_from_chapter=entity.gender_from_chapter,
+        role=entity.role,
         aliases=[AliasOut.model_validate(a) for a in aliases],
         current_decision=current_out,
     )
@@ -206,6 +210,11 @@ async def get_bible(
         style_auteur=bible.style_guide.auteur if bible.style_guide else None,
         address_rules=[AddressRuleOut.model_validate(r) for r in address_rows],
         relations=[_relation_out(r, _evidence_dicts(bible, r)) for r in relation_rows],
+        # C-5 : sans régime de genre décidé, l'entité reste à qualifier —
+        # jamais devinée.
+        unknown_gender_count=sum(
+            1 for e in bible.entities if e.gender in (None, "unknown")
+        ),
     )
 
 
@@ -779,6 +788,53 @@ async def patch_bible_fact(
         detail={"work_id": work_id, "version": row.version, "reason": payload.reason},
     )
     return _family_out("fact", row, impact)
+
+
+@router.patch(
+    "/works/{work_id}/bible/entities/{entity_id}/gender",
+    response_model=BibleEditOut,
+    dependencies=[Depends(require_csrf)],
+)
+async def patch_entity_gender(
+    work_id: str,
+    entity_id: str,
+    payload: GenderEditRequest,
+    request: Request,
+    auth: EditorUser,
+    session: DbSession,
+) -> BibleEditOut:
+    bible, index, translator_cfg, prompt_version = await bible_inputs(
+        session, work_id, _settings_of(request)
+    )
+    try:
+        row, impact = await edit_mod.edit_gender(
+            session,
+            work_id,
+            bible,
+            index,
+            translator_cfg,
+            prompt_version,
+            entity_id,
+            payload.gender,
+            from_chapter=payload.from_chapter,
+            invalidate=payload.invalidate,
+        )
+    except (EntityNotFound, RowNotFound, InvalidEdit) as exc:
+        raise _edit_http_error(exc) from exc
+    audit.record(
+        session,
+        action="bible.gender_edit",
+        user_id=auth.user.id,
+        entity_type="person_marker",
+        entity_id=str(row.id),
+        detail={
+            "work_id": work_id,
+            "entity_id": entity_id,
+            "gender": payload.gender,
+            "reason": payload.reason,
+        },
+    )
+    return _family_out("gender", row, impact)
 
 
 @router.post(

@@ -1034,6 +1034,17 @@
         "stage.prepass",
         "bible"
       ]
+    },
+    "bible.gender": {
+      "title": "Gender",
+      "plain": "The gender regime of the character, dated: it enters the translation context only from the chapter where the text reveals it. It is never guessed — undecided is always better than a wrong pronoun spread across the book.",
+      "technical": "The regime derives from the person markers of the pre-pass (weighted majority); a human edit is a decision that the pre-pass never overrides. The rendered gender line is versioned in the context hash (gv).",
+      "steps": [],
+      "warning": "",
+      "related": [
+        "bible.targetForm",
+        "bible.strategy"
+      ]
     }
   }
 }

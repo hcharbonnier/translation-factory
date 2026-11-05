@@ -40,6 +40,9 @@ en __SOURCE_LANGUAGE__ vers __TARGET_LANGUAGE__.
    - `subject`, `object` : alias exacts ; `evidence` : fragment court.
    - `honorific` : honorifique de surface employé par `subject` vers `object`
      (« 様 », « Monsieur ») ; vide si aucun.
+   - `niveau` : niveau de registre de l'appel au-delà du T-V — `familier`,
+     `neutre`, `respectueux` ou `honorifique` (« neutre » quand rien ne se
+     dégage du texte).
    - __T_V_LABELS__
 5. `self_refs` : auto-désignations observées (« 俺 »/« 僕 »/« 私 », « je »/« moi »).
    - `entity` : alias exact de l'entité qui se désigne ainsi ; `form` : la forme exacte ;

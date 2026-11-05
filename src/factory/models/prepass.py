@@ -91,6 +91,9 @@ class ExtractedAddress(BaseModel):
     # C-1 : honorifique de surface employé par `subject` vers `object`
     # (« 様 », « Monsieur ») — marqueur de personne persisté daté (C-2).
     honorific: str = ""
+    # P9 : niveau de registre de l'appel, au-delà du T-V. Observé dans le texte
+    # (honorifique, emphase, distance) ; « neutre » quand rien ne se dégage.
+    niveau: Literal["familier", "neutre", "respectueux", "honorifique"] = "neutre"
 
 
 class ExtractedSelfRef(BaseModel):

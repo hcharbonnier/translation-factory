@@ -10,7 +10,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from factory.db import persist
 from factory.db.orm import Entity as EntityRow
 from factory.db.orm import PersonMarker as PersonMarkerRow
-from factory.models.bible import EntityType
+from factory.models.bible import (
+    EntityType,
+    PersonMarker,
+    gender_at_date,
+    genders_at_date,
+)
 from factory.models.ir import Work
 from factory.models.prepass import (
     ChapterExtraction,
@@ -81,6 +86,68 @@ def test_reduce_gender_no_votes_is_undecided() -> None:
     """Rien observé = rien décidé (jamais deviné, invariant 2)."""
     assert reduce_mod.reduce_gender([]) == (None, None)
     assert reduce_mod.reduce_gender([(1, "unknown", 1)]) == (None, None)
+
+
+# --- gender_at_date : régime à date, décision humaine -----------------------
+
+
+def test_gender_at_date_human_erase_is_a_decision() -> None:
+    """C-5 : `gender=None` humain efface le régime — les votes ne reviennent pas."""
+    markers = [
+        PersonMarker(
+            id=1,
+            entity_id="w1.e1",
+            kind="gender",
+            form="Han",
+            gender="masculine",
+            chapter=1,
+            version=1,
+            auteur="prepass",
+        ),
+        PersonMarker(
+            id=2,
+            entity_id="w1.e1",
+            kind="gender",
+            form="genre (webui)",
+            gender=None,
+            chapter=2,
+            version=2,
+            auteur="human",
+        ),
+    ]
+    # Anti-spoiler : avant l'effacement, l'observation reste en vigueur.
+    assert gender_at_date(markers, "w1.e1", 1) == "masculine"
+    # À date, l'effacement est une décision : jamais re-tranchée par les votes.
+    assert gender_at_date(markers, "w1.e1", 2) == "unknown"
+    assert genders_at_date(markers, 2) == {"w1.e1": "unknown"}
+
+
+def test_gender_at_date_last_human_decision_wins() -> None:
+    """Le dernier marqueur humain l'emporte, y compris pour effacer un choix antérieur."""
+    markers = [
+        PersonMarker(
+            id=1,
+            entity_id="w1.e1",
+            kind="gender",
+            form="Han",
+            gender="feminine",
+            chapter=2,
+            version=1,
+            auteur="human",
+        ),
+        PersonMarker(
+            id=2,
+            entity_id="w1.e1",
+            kind="gender",
+            form="genre (webui)",
+            gender=None,
+            chapter=5,
+            version=2,
+            auteur="human",
+        ),
+    ]
+    assert gender_at_date(markers, "w1.e1", 4) == "feminine"
+    assert gender_at_date(markers, "w1.e1", 5) == "unknown"
 
 
 # --- persistance : marqueurs append-only + genre sur l'entité ---------------
