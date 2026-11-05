@@ -198,23 +198,47 @@ class BookWorkflow:
             # aucune décision n'est modifiée, les découvertes restent non
             # décidées jusqu'au namer ; `invalidate_stale` ne marque que les
             # fenêtres dont le texte contient la nouvelle forme.
-            observations = [
-                DeltaObservation(form=form, chapter=result.chapter_index)
-                for results in (*batch_results, seam_results)
-                for result in results
-                for form in result.delta_speakers
-            ]
-            await self._wait_while_paused()
-            await workflow.execute_activity(
-                delta_discovery_activity,
-                args=[
-                    work_id,
-                    [index for arc in batch for index in arc.chapter_indices],
-                    observations,
-                ],
-                start_to_close_timeout=DELTA_ACTIVITY_TIMEOUT,
-                retry_policy=RETRY_POLICY,
-            )
+            #
+            # `workflow.patched` : les runs déjà en vol ont un historique qui
+            # contient les activités de fin (audit/métadonnées) sans ce
+            # balayage ; sans marqueur, leur rejeu diverge (NonDeterminismError).
+            if workflow.patched("d9-delta-discovery"):
+                observations = [
+                    DeltaObservation(form=form, chapter=result.chapter_index)
+                    for results in (*batch_results, seam_results)
+                    for result in results
+                    for form in result.delta_speakers
+                ]
+                await self._wait_while_paused()
+                delta_outcome = await workflow.execute_activity(
+                    delta_discovery_activity,
+                    args=[
+                        work_id,
+                        [index for arc in batch for index in arc.chapter_indices],
+                        observations,
+                    ],
+                    start_to_close_timeout=DELTA_ACTIVITY_TIMEOUT,
+                    retry_policy=RETRY_POLICY,
+                )
+                # A-8 : échecs de balayage et canal 2 inactif ne sont jamais
+                # silencieux (le résultat d'activité n'est pas un bilan
+                # persistant — on le trace explicitement).
+                if isinstance(delta_outcome, dict):
+                    sweep_failures = delta_outcome.get("sweep_failures") or []
+                    sweep_skipped = bool(delta_outcome.get("sweep_skipped"))
+                else:
+                    sweep_failures = getattr(delta_outcome, "sweep_failures", [])
+                    sweep_skipped = bool(getattr(delta_outcome, "sweep_skipped", False))
+                if sweep_failures:
+                    workflow.logger.warning(
+                        "delta : %d chapitre(s) non balayé(s) — %s",
+                        len(sweep_failures),
+                        sweep_failures[:3],
+                    )
+                if sweep_skipped:
+                    workflow.logger.warning(
+                        "delta : balayage désactivé (prompt delta absent ou opt-out)"
+                    )
 
             if has_more:
                 workflow.continue_as_new(

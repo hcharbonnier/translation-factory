@@ -46,6 +46,7 @@ from factory.context.alias_index import AliasIndex
 from factory.db import persist
 from factory.db.orm import Alias, Entity
 from factory.languages import compact_form_key, get_profile
+from factory.llm.budget import BudgetExceeded
 from factory.llm.client import CallPlan, LlmGateway, idempotency_key, prompt_fingerprint
 from factory.llm.parallel import fan_out, unit_limit, unit_session
 from factory.llm.roles import ModelsConfig
@@ -53,6 +54,7 @@ from factory.models.bible import EntityType
 from factory.models.ir import Chapter, Work, chapter_hash
 from factory.models.prepass import DeltaExtraction
 from factory.models.translation import SceneAnalysis
+from factory.orchestration.errors import JobCanceled
 from factory.prepass.map import MAP_INPUT_VERSION, ProgressFn, _chapter_text
 from factory.prepass.reduce import entity_id, strip_segment_id_prefix
 
@@ -93,6 +95,12 @@ class _Candidate:
 class DeltaPersistResult:
     new_entity_ids: list[str] = field(default_factory=list)
     new_forms: list[str] = field(default_factory=list)
+    #: Chapitres dont le texte contient une forme d'une **nouvelle** entité :
+    #: seuls ceux-là peuvent changer de `context_hash` (invalidation ciblée).
+    new_entity_chapters: list[int] = field(default_factory=list)
+    #: Une variante exacte a été rattachée à une entité connue : toute fenêtre
+    #: où cette entité est présente change de ref d'alias (invalidation large).
+    added_aliases: bool = False
 
 
 @dataclass
@@ -219,9 +227,40 @@ def form_usage(work: Work, forms: list[str]) -> dict[str, list[int]]:
     return usage
 
 
+async def known_form_targets(session: AsyncSession, work_id: str) -> dict[str, list[str]]:
+    """Clé compacte → IDs des entités connues, alias et formes canoniques.
+
+    Une clé partagée par plusieurs entités signale un homonyme scindé (D-4) :
+    le delta ne rattache jamais de variante à un groupe ambigu.
+    """
+    alias_rows = (
+        await session.execute(
+            select(Alias.alias_form, Alias.entity_id)
+            .join(Entity, Alias.entity_id == Entity.id)
+            .where(Entity.work_id == work_id)
+        )
+    ).all()
+    canonical_rows = (
+        await session.execute(
+            select(Entity.canonical_form, Entity.id).where(Entity.work_id == work_id)
+        )
+    ).all()
+    targets: dict[str, set[str]] = {}
+    for form, eid in (*alias_rows, *canonical_rows):
+        key = compact_form_key(form)
+        if key:
+            targets.setdefault(key, set()).add(eid)
+    return {key: sorted(ids) for key, ids in targets.items()}
+
+
 async def known_entity_forms(session: AsyncSession, work_id: str) -> set[str]:
     """Clés compactes de toutes les formes déjà connues (alias + formes canoniques)."""
-    alias_forms = (
+    return set(await known_form_targets(session, work_id))
+
+
+async def _known_alias_forms(session: AsyncSession, work_id: str) -> set[str]:
+    """Formes exactes déjà présentes dans la table d'alias (détection Aho-Corasick)."""
+    return set(
         (
             await session.execute(
                 select(Alias.alias_form)
@@ -232,20 +271,6 @@ async def known_entity_forms(session: AsyncSession, work_id: str) -> set[str]:
         .scalars()
         .all()
     )
-    canonical_forms = (
-        (
-            await session.execute(
-                select(Entity.canonical_form).where(Entity.work_id == work_id)
-            )
-        )
-        .scalars()
-        .all()
-    )
-    return {
-        key
-        for key in (compact_form_key(f) for f in (*alias_forms, *canonical_forms))
-        if key
-    }
 
 
 async def persist_delta_entities(
@@ -257,12 +282,35 @@ async def persist_delta_entities(
     (`form_usage`), `auteur="delta"` en `version` 1 (jamais de saut du
     `bible_version` agrégé → aucune stale fantôme). Une entité déjà présente
     n'est jamais modifiée.
+
+    Une surface **exacte** nouvelle dont la clé compacte ne désigne qu'une
+    entité connue (ex. `WANG LIN` pour `Wang Lin`) est rattachée à cette entité
+    comme alias `delta` : sans cette ligne, la détection exacte ne verrait pas
+    la graphie et la fiche manquerait dans ces fenêtres.
     """
-    known = await known_entity_forms(session, work.id)
+    targets = await known_form_targets(session, work.id)
+    known = set(targets)
+    alias_forms = await _known_alias_forms(session, work.id)
     candidates = candidate_entities(observations, known)
-    if not candidates:
+    variants: dict[str, list[str]] = {}
+    for obs in observations:
+        if not obs.form or obs.form in alias_forms:
+            continue
+        ids = targets.get(compact_form_key(obs.form))
+        if not ids or len(ids) != 1:
+            continue
+        forms = variants.setdefault(ids[0], [])
+        if obs.form not in forms:
+            forms.append(obs.form)
+    if not candidates and not variants:
         return DeltaPersistResult()
-    usage = form_usage(work, [form for cand in candidates for form in cand.forms])
+    usage = form_usage(
+        work,
+        [
+            *(form for cand in candidates for form in cand.forms),
+            *(form for forms in variants.values() for form in forms),
+        ],
+    )
     result = DeltaPersistResult()
     for cand in candidates:
         eid = entity_id(work.id, cand.canonical_form)
@@ -299,8 +347,30 @@ async def persist_delta_entities(
                     auteur=DELTA_AUTHOR,
                 )
             )
+            result.new_entity_chapters.extend(chapters)
         result.new_entity_ids.append(eid)
         result.new_forms.append(cand.canonical_form)
+    for eid in sorted(variants):
+        for form in sorted(variants[eid]):
+            chapters = usage.get(form) or []
+            if not chapters:
+                # Surface observée mais absente du texte balayé : aucun lien de
+                # détection possible, on n'écrit pas d'alias fantôme.
+                continue
+            session.add(
+                Alias(
+                    entity_id=eid,
+                    alias_form=form,
+                    from_chapter=min(chapters),
+                    to_chapter=max(chapters),
+                    frequency=max(len(chapters), 1),
+                    version=1,
+                    auteur=DELTA_AUTHOR,
+                )
+            )
+            result.added_aliases = True
+            result.new_forms.append(form)
+    result.new_entity_chapters = sorted(set(result.new_entity_chapters))
     await session.flush()
     return result
 
@@ -440,6 +510,11 @@ async def run_delta_phase(
                     )
                     await unit.commit()
                     outcome: DeltaExtraction | str = extraction
+                except (BudgetExceeded, JobCanceled):
+                    # Plafond de budget / annulation : jamais un « échec de
+                    # chapitre » best-effort — le run doit s'arrêter.
+                    await unit.rollback()
+                    raise
                 except Exception as exc:
                     # Balayage best-effort : un échec de chapitre est annoncé
                     # dans le bilan (`sweep_failures`), jamais bloquant.
@@ -460,7 +535,7 @@ async def run_delta_phase(
         for index, outcome in await fan_out(
             sorted(chapters, key=lambda c: c.index),
             _one,
-            limit=unit_limit(session_factory, 4),
+            limit=unit_limit(session_factory, settings.llm_phase_concurrency),
         ):
             if isinstance(outcome, str):
                 result.sweep_failures.append((index, outcome))
@@ -470,22 +545,28 @@ async def run_delta_phase(
     persisted = await persist_delta_entities(session, work, observations)
     result.new_entity_ids = persisted.new_entity_ids
     result.new_forms = persisted.new_forms
-    await session.commit()
 
-    if persisted.new_entity_ids:
-        # Invalidation ciblée (promesse D-9) : seul le `context_hash` des
-        # fenêtres dont le texte contient la nouvelle forme change —
-        # `find_stale_chapters` ne marque que celles-ci.
+    # Persistance et invalidation dans la **même transaction** : si l'activité
+    # est rejouée (timeout, redémarrage), le retry ne peut pas trouver les
+    # formes déjà connues et sauter silencieusement l'invalidation.
+    if persisted.new_entity_ids or persisted.added_aliases:
         bible = await persist.load_bible(session, work.id)
         if bible is not None:
             alias_index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
-            result.invalidated_chapters = await invalidate_stale(
-                session,
-                work.id,
-                bible,
-                alias_index,
-                models.get("translator"),
-                prompt_version,
-            )
-            await session.commit()
+            # Entités nouvelles : seules les fenêtres dont le texte contient
+            # une de leurs formes peuvent changer. Variante ajoutée à une
+            # entité connue : la ref d'alias de l'entité change dans **toutes**
+            # les fenêtres où elle est présente — invalidation non bornée.
+            scope = None if persisted.added_aliases else persisted.new_entity_chapters
+            if scope is None or scope:
+                result.invalidated_chapters = await invalidate_stale(
+                    session,
+                    work.id,
+                    bible,
+                    alias_index,
+                    models.get("translator"),
+                    prompt_version,
+                    chapter_indices=scope,
+                )
+    await session.commit()
     return result

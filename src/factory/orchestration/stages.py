@@ -316,11 +316,14 @@ async def run_rename_stage(ctx: StageContext) -> dict[str, Any]:
 
 
 async def run_translate_stage(ctx: StageContext) -> dict[str, Any]:
-    """Traduction (params : `only_chapters`, `segment_ids`, `force`).
+    """Traduction (params : `only_chapters`, `segment_ids`, `force`, `delta_sweep`).
 
     Sans `force` : l'idempotence saute les chapitres finalisés — seuls les
     segments `stale` ou manquants sont traités. Avec `force` : re-traduction
     ciblée (nouvelles `attempt`) des segments des chapitres sélectionnés.
+    `delta_sweep` (défaut `true`) coupe la découverte delta (D-9) — opt-out
+    explicite du balayage `extractor` par chapitre (coût du backfill initial),
+    annoncé dans le bilan (`delta_sweep_skipped`).
     Le mode durable (Temporal) est piloté par le pont du gestionnaire de jobs.
     """
     from factory.translation import pipeline as translation_pipeline
@@ -330,6 +333,10 @@ async def run_translate_stage(ctx: StageContext) -> dict[str, Any]:
         work = await persist.load_work(session, ctx.work_id)
         if work is None:
             raise ValueError(f"œuvre introuvable : {ctx.work_id}")
+        # Date du delta (D-9) calculée sur l'œuvre complète, même quand la
+        # traduction est bornée (`chapters` / `only_chapters`) : les alias
+        # écrits sont permanents et ne doivent pas être datés de la fenêtre.
+        full_work = work
         work = _chapter_selection(work, ctx.params.get("chapters"))
         only = ctx.params.get("only_chapters")
         if only:
@@ -407,6 +414,8 @@ async def run_translate_stage(ctx: StageContext) -> dict[str, Any]:
             models,
             checkpoint=ctx.checkpoint,
             progress=ctx.progress,
+            delta_work=full_work,
+            delta_sweep=bool(ctx.params.get("delta_sweep", True)),
         )
         _sc_calls, sc_cost_after = await role_usage(
             session, run_id=f"translate-{ctx.work_id}", role=SECOND_CHANCE_ROLE
@@ -428,6 +437,11 @@ async def run_translate_stage(ctx: StageContext) -> dict[str, Any]:
         # unique) et langues servies par le profil de repli `other`.
         "seam_skipped": result.seam_skipped,
         "profile_fallbacks": result.profile_fallbacks,
+        # D-9 : bilan de la découverte delta (jamais silencieux).
+        "delta_new_entities": len(result.delta_new_entities),
+        "delta_sweep_failures": len(result.delta_sweep_failures),
+        "delta_sweep_skipped": result.delta_sweep_skipped,
+        "delta_invalidated_chapters": result.delta_invalidated_chapters,
     }
 
 

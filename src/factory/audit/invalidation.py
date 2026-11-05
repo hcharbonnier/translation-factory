@@ -137,30 +137,39 @@ async def find_stale_chapters(
     alias_index: AliasIndex,
     translator_cfg: RoleConfig,
     prompt_version: str,
+    *,
+    chapter_indices: Sequence[int] | None = None,
 ) -> list[int]:
     """Retourne les indices de chapitres dont le `context_hash` a changé.
+
+    `chapter_indices` restreint la vérification à un périmètre connu (delta
+    D-9 : seules les fenêtres contenant une nouvelle forme peuvent changer) —
+    sans lui, tous les chapitres traduits sont rejoués.
 
     La file des chapitres traduits est sondée **avant** tout chargement : sans
     traduction finale, rien à comparer, et le roman entier ne paie jamais le
     voyage en mémoire (R7) — seuls les chapitres recomputés sont chargés.
     """
-    rows = (
-        (
-            await session.execute(
-                select(ChapterRow.index)
-                .join(Segment, ChapterRow.id == Segment.chapter_id)
-                .join(Translation, Segment.id == Translation.segment_id)
-                .where(
-                    ChapterRow.work_id == work_id,
-                    Translation.status.in_(FINAL_STATUSES),
-                )
-                .group_by(ChapterRow.index)
-                .order_by(ChapterRow.index)
-            )
+    if chapter_indices is not None:
+        scope = sorted({int(index) for index in chapter_indices})
+        if not scope:
+            return []
+    else:
+        scope = None
+    query = (
+        select(ChapterRow.index)
+        .join(Segment, ChapterRow.id == Segment.chapter_id)
+        .join(Translation, Segment.id == Translation.segment_id)
+        .where(
+            ChapterRow.work_id == work_id,
+            Translation.status.in_(FINAL_STATUSES),
         )
-        .scalars()
-        .all()
+        .group_by(ChapterRow.index)
+        .order_by(ChapterRow.index)
     )
+    if scope is not None:
+        query = query.where(ChapterRow.index.in_(scope))
+    rows = (await session.execute(query)).scalars().all()
     if not rows:
         return []
 
@@ -271,10 +280,18 @@ async def invalidate_stale(
     alias_index: AliasIndex,
     translator_cfg: RoleConfig,
     prompt_version: str,
+    *,
+    chapter_indices: Sequence[int] | None = None,
 ) -> list[int]:
     """Trouve et marque les chapitres stale. Retourne la file priorisée de re-traduction."""
     stale = await find_stale_chapters(
-        session, work_id, bible, alias_index, translator_cfg, prompt_version
+        session,
+        work_id,
+        bible,
+        alias_index,
+        translator_cfg,
+        prompt_version,
+        chapter_indices=chapter_indices,
     )
     if stale:
         await mark_stale(session, work_id, stale)

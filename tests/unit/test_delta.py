@@ -484,3 +484,113 @@ async def test_run_delta_phase_sweep_failure_is_announced_not_blocking(
     assert len(result.sweep_failures) == 3
     assert all(cause for _index, cause in result.sweep_failures)
     assert result.new_forms == ["王林"], "le canal 1 (scène) survit à l'échec du balayage"
+
+
+async def test_persist_delta_links_exact_variant_to_known_entity(session_factory) -> None:
+    """Une graphie exacte nouvelle (même clé compacte) devient un alias `delta`."""
+    work = Work(
+        id="w1",
+        title="Test",
+        chapters=[Chapter(index=1, segments=[_seg("HAN arrive.", 1)])],
+        arcs=[Arc(index=0, chapter_start=1, chapter_end=1)],
+    )
+    async with session_factory() as session:
+        await persist.save_work(session, work)
+        await persist_entities(
+            session,
+            work,
+            [
+                ResolvedEntity(
+                    canonical_form="Han",
+                    type=EntityType.CHARACTER,
+                    first_chapter=1,
+                    revealed_at_chapter=1,
+                    frequency=1,
+                    chapters=[1],
+                    aliases={"Han": [1]},
+                )
+            ],
+        )
+        await session.commit()
+
+    async with session_factory() as session:
+        entity = (
+            await session.execute(
+                select(EntityRow).where(EntityRow.work_id == "w1")
+            )
+        ).scalar_one()
+        result = await delta_mod.persist_delta_entities(
+            session, work, [delta_mod.DeltaObservation(form="HAN", chapter=1)]
+        )
+        await session.commit()
+    assert result.new_entity_ids == [], "même clé compacte : aucune entité nouvelle"
+    assert result.added_aliases is True
+    assert result.new_forms == ["HAN"]
+
+    async with session_factory() as session:
+        rows = (
+            (await session.execute(select(AliasRow).where(AliasRow.entity_id == entity.id)))
+            .scalars()
+            .all()
+        )
+        variant = next(row for row in rows if row.alias_form == "HAN")
+        assert variant.auteur == "delta"
+        assert (variant.from_chapter, variant.to_chapter) == (1, 1)
+
+
+async def test_find_stale_chapters_can_be_scoped(session_factory) -> None:
+    """D-9 : l'invalidation ciblée ne rejoue que les chapitres du périmètre."""
+    work = await _setup(session_factory)
+    cfg = RoleConfig(model="model-x")
+    await _translate_with_bible(session_factory, work, cfg)
+
+    async with session_factory() as session:
+        await delta_mod.persist_delta_entities(
+            session,
+            work,
+            [delta_mod.DeltaObservation(form="洛阳城", chapter=2, type="place")],
+        )
+        await session.commit()
+
+    async with session_factory() as session:
+        bible = await persist.load_bible(session, work.id)
+        assert bible is not None
+        index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
+        outside = await find_stale_chapters(
+            session, "w1", bible, index, cfg, "v1", chapter_indices=[1]
+        )
+        inside = await find_stale_chapters(
+            session, "w1", bible, index, cfg, "v1", chapter_indices=[2, 3]
+        )
+    assert outside == [], "le chapitre 1 ne contient pas la nouvelle forme"
+    assert inside == [2, 3]
+
+
+async def test_sweep_budget_exceeded_propagates(
+    session_factory, tmp_path, monkeypatch
+) -> None:
+    """Un plafond de budget n'est jamais converti en échec de chapitre best-effort."""
+    from factory.config import Settings
+    from factory.llm.budget import BudgetExceeded
+
+    work = await _setup(session_factory)
+    settings = Settings(
+        prompts_dir=REPO_ROOT / "prompts", artifacts_dir=tmp_path / "artifacts"
+    )
+
+    async def _boom(*_args, **_kwargs):
+        raise BudgetExceeded("plafond atteint")
+
+    monkeypatch.setattr(delta_mod, "sweep_chapter", _boom)
+    async with session_factory() as session:
+        with pytest.raises(BudgetExceeded):
+            await delta_mod.run_delta_phase(
+                session,
+                session_factory,
+                work,
+                list(work.chapters),
+                speaker_observations=[],
+                gateway=None,  # jamais atteint : balayage monkeypatché
+                settings=settings,
+                models=default_models(),
+            )

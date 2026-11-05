@@ -268,6 +268,11 @@ class TranslationResult:
     # D-9 : entités découvertes par la phase delta de fin de run (append-only,
     # non décidées jusqu'au namer) — annoncées dans le bilan, jamais silencieux.
     delta_new_entities: list[str] = field(default_factory=list)
+    #: Échecs du balayage delta par chapitre (`(index, cause)`) et canal 2
+    #: inactif (prompt absent ou opt-out) : dégradation visible (A-8).
+    delta_sweep_failures: list[tuple[int, str]] = field(default_factory=list)
+    delta_sweep_skipped: bool = False
+    delta_invalidated_chapters: list[int] = field(default_factory=list)
 
     @property
     def total_segments(self) -> int:
@@ -1864,6 +1869,8 @@ async def run_translation(
     *,
     checkpoint: Callable[[], Awaitable[None]] | None = None,
     progress: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+    delta_work: Work | None = None,
+    delta_sweep: bool = True,
 ) -> TranslationResult:
     """Traduit l'œuvre chapitre par chapitre (M2).
 
@@ -2068,26 +2075,35 @@ async def run_translation(
     # D-9 : phase delta en fin de run — le run local est un **seul** lot d'arcs
     # (`fan_out` parallèle, tous les arcs partent de la même version de bible) ;
     # le chemin Temporal, découpé en lots (`arc_concurrency`), exécute la même
-    # phase à chaque frontière de lot. Le balayage couvre tous les chapitres
+    # phase à chaque frontière de lot. Le balayage couvre les chapitres du run
     # (idempotent, cache par clé) et les locuteurs collectés par les passes
     # arc et couture ; les découvertes sont append-only et non décidées.
+    # `delta_work` est l'œuvre **complète** : un run borné (`only_chapters`,
+    # échantillon pilote) daterait sinon les alias de la seule fenêtre traduite,
+    # dates permanentes qui masqueraient l'entité hors fenêtre.
     delta_observations = [
         DeltaObservation(form=form, chapter=by_index[index].chapter_index)
         for index in sorted(by_index)
         for form in by_index[index].delta_speakers
     ]
-    delta_result = await run_delta_phase(
-        session,
-        session_factory,
-        work,
-        chapters,
-        speaker_observations=delta_observations,
-        gateway=gateway,
-        settings=settings,
-        models=models,
-        progress=progress,
-    )
-    result.delta_new_entities = delta_result.new_entity_ids
+    if delta_sweep:
+        delta_result = await run_delta_phase(
+            session,
+            session_factory,
+            delta_work if delta_work is not None else work,
+            chapters,
+            speaker_observations=delta_observations,
+            gateway=gateway,
+            settings=settings,
+            models=models,
+            progress=progress,
+        )
+        result.delta_new_entities = delta_result.new_entity_ids
+        result.delta_sweep_failures = delta_result.sweep_failures
+        result.delta_sweep_skipped = delta_result.sweep_skipped
+        result.delta_invalidated_chapters = delta_result.invalidated_chapters
+    else:
+        result.delta_sweep_skipped = True
 
     result.chapters.extend(by_index[index] for index in sorted(by_index))
     return result
