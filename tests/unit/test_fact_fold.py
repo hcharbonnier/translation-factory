@@ -82,6 +82,30 @@ def test_apply_fact_fold_condensed_supersedes_batch() -> None:
     assert row.revealed_at_chapter == 9, "jamais antérieur aux sources (invariant 3)"
 
 
+def test_apply_fact_fold_condensed_date_clamped_to_sources() -> None:
+    """Invariant 3 : une date de condensé trop ancienne est bornée aux sources.
+
+    La borne « jamais antérieur au plus grand chapitre replié » est appliquée
+    par le code, jamais confiée au seul prompt du fold.
+    """
+
+    class _StubSession:
+        def __init__(self) -> None:
+            self.added: list[CharacterFactRow] = []
+
+        def add(self, row: CharacterFactRow) -> None:
+            self.added.append(row)
+
+    facts = [
+        CharacterFactRow(id=1, entity_id="e1", fact="a", revealed_at_chapter=1, version=1),
+        CharacterFactRow(id=2, entity_id="e1", fact="b", revealed_at_chapter=9, version=2),
+    ]
+    fold = FactFold(condensed=[CondensedFact(fact="condensé", revealed_at_chapter=1)])
+    stub = _StubSession()
+    reduce_mod._apply_fact_fold(stub, "e1", facts, fold, facts)  # type: ignore[arg-type]
+    assert stub.added[0].revealed_at_chapter == 9, "le modèle ne peut pas dater le condensé avant ses sources"
+
+
 def test_apply_fact_fold_empty_is_noop() -> None:
     """Un fold vide (ni condensé, ni contradiction) n'écrit rien."""
 

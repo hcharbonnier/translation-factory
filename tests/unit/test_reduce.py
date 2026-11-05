@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db import persist
+from factory.db.orm import Entity as EntityRow
 from factory.llm.client import LlmTruncatedError
 from factory.llm.roles import ModelsConfig, RoleConfig
 from factory.models.bible import EntityType
@@ -197,6 +200,25 @@ def test_variant_candidates_respect_word_boundaries() -> None:
     assert reduce_mod.variant_candidates(groups) == [("daiyu", "lin daiyu")]
     groups = {"黛玉": [m("黛玉")], "林黛玉": [m("林黛玉")]}
     assert reduce_mod.variant_candidates(groups) == [("黛玉", "林黛玉")]
+
+
+def test_variant_candidate_whole_word_occurrence_beyond_first() -> None:
+    """D-2 : une occurrence entière **plus loin** suffit pour la candidature.
+
+    « han » est noyé dans « hannah » à la première occurrence mais apparaît
+    comme mot entier ensuite (« hannah han ») : la paire reste candidate —
+    sinon elle disparaît silencieusement, sans même rejoindre le reliquat.
+    """
+
+    def m(form: str) -> reduce_mod._Mention:
+        return reduce_mod._Mention(
+            form=form, type=EntityType.CHARACTER, chapter=1, role="protagonist"
+        )
+
+    groups = {"han": [m("Han")], "hannah han": [m("Hannah Han")]}
+    assert reduce_mod.variant_candidates(groups) == [("han", "hannah han")]
+    groups = {"han": [m("Han")], "hannah": [m("Hannah")]}
+    assert reduce_mod.variant_candidates(groups) == []
 
 
 async def test_orthographic_variant_no_llm(session: AsyncSession, tmp_path: Path) -> None:
@@ -730,6 +752,37 @@ async def test_variant_reliquat_counts_undecided_pairs(
     assert {e.canonical_form for e in outcome} == {"林黛玉", "贾黛玉"}
 
 
+async def test_variant_reliquat_counts_pairs_left_out_of_plan(
+    session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D-3 : une paire jamais planifiée rejoint le reliquat — jamais fusionnée.
+
+    Un plafond ressuscité dans le plan de lots ne peut plus faire disparaître
+    des candidats en silence : tout candidat sans verdict est compté (A-8).
+    """
+
+    def capped(candidates: list, *, batch_size: int = 10) -> list:
+        return [candidates[:1]]
+
+    monkeypatch.setattr(reduce_mod, "variant_batch_plan", capped)
+
+    def handler(model: str, body: dict) -> str:
+        return alias_batch_response([("黛玉", "林黛玉", True)])
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    work = Work(id="w1", title="T")
+    await persist.save_work(session, work)
+    extractions = {
+        1: _ext([_char("林黛玉"), _char("贾黛玉")]),
+        2: _ext([_char("黛玉")]),
+    }
+    outcome = await reduce_mod.resolve_entities(
+        gateway, session, work, extractions, prompt_version="v1", model="m"
+    )
+    assert outcome.reliquat == 1, "la paire hors plan est comptée, jamais fusionnée"
+    assert {e.canonical_form for e in outcome} == {"林黛玉", "贾黛玉"}
+
+
 # --- D-4 : homonymes (split) et lien d'alias daté ---------------------------
 
 
@@ -759,6 +812,45 @@ async def test_homonym_split_when_disambiguators_diverge(
     # Les mentions nues rejoignent le sous-groupe majoritaire (déterministe).
     total = sum(len(e.chapters) for e in resolved)
     assert total == 3
+
+
+async def test_homonym_split_persists_distinct_entities(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """D-4 : les partitions d'un split persistent en entités **distinctes**.
+
+    Les deux partitions portent la même surface : le désambiguïsant entre dans
+    la forme canonique (donc dans `entity_id`), sinon les deux entités
+    dériveraient le même ID et s'écraseraient à la persistance (alias et faits
+    mélangés — les deux personnages fusionnés en silence).
+    """
+
+    def handler(model: str, body: dict) -> str:
+        return '{"split": true, "reason": "deux personnages distincts"}'
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    work = Work(id="w1", title="T")
+    await persist.save_work(session, work)
+    extractions = {
+        1: _ext([_char("Han", disambiguator="le mendiant")]),
+        2: _ext([_char("Han", disambiguator="le mendiant")]),
+        3: _ext([_char("Han", disambiguator="l'empereur")]),
+    }
+    resolved = await reduce_mod.resolve_entities(
+        gateway, session, work, extractions, prompt_version="v1", model="m"
+    )
+    assert {e.canonical_form for e in resolved} == {"Han le mendiant", "Han l'empereur"}
+    await reduce_mod.persist_entities(session, work, resolved)
+    await session.commit()
+    rows = (
+        (await session.execute(select(EntityRow).where(EntityRow.work_id == "w1"))).scalars().all()
+    )
+    assert len(rows) == 2, "les deux homonymes persistent en lignes distinctes"
+    assert {r.canonical_form for r in rows} == {"Han le mendiant", "Han l'empereur"}
+    assert {r.disambiguator for r in rows} == {"le mendiant", "l'empereur"}
+    assert {r.id for r in rows} == {
+        reduce_mod.entity_id("w1", e.canonical_form) for e in resolved
+    }, "chaque partition dérive son propre ID d'entité"
 
 
 async def test_homonym_kept_when_split_refused(

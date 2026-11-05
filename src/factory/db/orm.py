@@ -8,6 +8,7 @@ Contraintes clés :
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -270,6 +271,23 @@ class CharacterFact(Base):
     # Héritage inter-œuvres (série) — cf. `Entity.origin_work_id`.
     origin_work_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     origin_ref_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+def current_fact_rows(rows: Sequence[CharacterFact]) -> list[CharacterFact]:
+    """Faits courants d'une entité : les remplacés sortent de la vue (D-5).
+
+    Une ligne remplacée par une édition (`supersedes_id`) ou par un fold de la
+    pré-passe (`supersedes_ids`) n'est plus servie ; l'historique reste en base
+    (append-only, invariant 9). Partagé par le fold pré-passe et le chargement
+    de la bible : une seule définition du « fait courant », pour que le plafond
+    de fiche et la fiche rendue ne divergent jamais.
+    """
+    superseded: set[int] = set()
+    for f in rows:
+        if f.supersedes_id is not None:
+            superseded.add(f.supersedes_id)
+        superseded.update(f.supersedes_ids or ())
+    return [f for f in rows if f.id not in superseded]
 
 
 class PersonMarker(Base):

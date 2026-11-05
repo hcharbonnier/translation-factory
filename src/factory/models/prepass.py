@@ -214,17 +214,6 @@ class TypeResolution(BaseModel):
     reason: str | None = None
 
 
-class AliasResolution(BaseModel):
-    """Deux formes désignent-elles la même entité ? (rôle `analyst`).
-
-    Fusion par contenance uniquement (`黛玉` ⊂ `林黛玉`) — jamais automatique :
-    `Han` ⊂ `Hannah` n'est pas une variante. Toute paire de langues.
-    """
-
-    same_entity: bool
-    reason: str | None = None
-
-
 class AliasVerdict(BaseModel):
     """Verdict unitaire d'une paire de variantes dans un lot (D-3)."""
 

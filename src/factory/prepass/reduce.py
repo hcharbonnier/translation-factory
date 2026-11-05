@@ -42,9 +42,10 @@ from factory.db.orm import (
     SegmentRisk,
     SegmentTerm,
     TermDecision,
+    current_fact_rows,
 )
 from factory.languages import (
-    alias_form_word_bounded,
+    alias_form_word_bounded_anywhere,
     alias_match_word_bounded,
     compact_form_key,
     get_profile,
@@ -208,6 +209,20 @@ def _canonical_of(canonical_by_key: dict[str, str], form: str) -> str | None:
     return canonical_by_key.get(_compact(strip_segment_id_prefix(form)))
 
 
+def _canonical_index(entities: list[ResolvedEntity]) -> dict[str, str]:
+    """Variante compacte → forme canonique ; homonymes scindés → majoritaire (D-4).
+
+    Les deux partitions d'un split couvrent les mêmes surfaces ; une forme nue
+    (fait, relation, marqueur) rejoint le sous-groupe majoritaire, comme les
+    mentions nues — déterministe (fréquence décroissante, puis forme canonique).
+    """
+    index: dict[str, str] = {}
+    for ent in sorted(entities, key=lambda e: (-e.frequency, e.canonical_form)):
+        for form in ent.aliases:
+            index.setdefault(_compact(form), ent.canonical_form)
+    return index
+
+
 def _collect_mentions(extractions: dict[int, ChapterExtraction]) -> list[_Mention]:
     mentions: list[_Mention] = []
     for chapter_index in sorted(extractions):
@@ -268,8 +283,8 @@ def variant_candidates(
             # D-2 : frontières de mot pour les formes de script à espaces
             # (« Han » ⊂ « Hannah » n'est pas candidat) ; sous-chaîne brute pour
             # les scripts sans espaces (« 黛玉 » ⊂ « 林黛玉 »).
-            if alias_match_word_bounded(short) and not alias_form_word_bounded(
-                long, short, long.index(short)
+            if alias_match_word_bounded(short) and not alias_form_word_bounded_anywhere(
+                long, short
             ):
                 continue
             pairs.add((short, long))
@@ -392,6 +407,7 @@ async def resolve_variants(
     progress: ReduceProgressFn | None = None,
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     concurrency: int = DEFAULT_PHASE_CONCURRENCY,
+    excerpt_cache: dict[tuple[str, int], list[str]] | None = None,
 ) -> VariantVerdicts:
     """Fusion par contenance validée par LLM (rôle `analyst`), **par lots** (D-3).
 
@@ -422,7 +438,7 @@ async def resolve_variants(
         digest = hashlib.sha256(
             "\n".join(f"{short}->{long}" for short, long in batch).encode("utf-8")
         ).hexdigest()[:16]
-        messages = _alias_messages(work, extractions, groups, batch)
+        messages = _alias_messages(work, extractions, groups, batch, excerpt_cache=excerpt_cache)
         key = idempotency_key("reduce-alias-batch", work.id, digest, prompt_version, model)
         replays = (
             [
@@ -472,18 +488,32 @@ async def resolve_variants(
                     verdicts.merges[short] = long
             else:
                 verdicts.rejected.add((short, long))
+    # Paires jamais planifiées (traînées d'un plafond ressuscité, lot omis) :
+    # sans verdict, jamais fusionnées — comptées au reliquat (D-3, A-8).
+    scheduled = {pair for batch in batches for pair in batch}
+    verdicts.undecided.extend(pair for pair in candidates if pair not in scheduled)
     return verdicts
 
 
-def _form_excerpts(work: Work, form: str, limit: int = _FORM_EXCERPT_LIMIT) -> list[str]:
+def _form_excerpts(
+    work: Work,
+    form: str,
+    limit: int = _FORM_EXCERPT_LIMIT,
+    cache: dict[tuple[str, int], list[str]] | None = None,
+) -> list[str]:
     """Extraits `[segment_id] …texte…` contenant la forme (D-3, déterministe).
 
     2–3 extraits courts autour de la première occurrence de chaque segment, dans
     l'ordre des segments : le LLM décide sur du contexte daté, pas sur des
-    surfaces nues.
+    surfaces nues. `cache` (clé `(forme, limite)`) évite de re-parcourir tout le
+    corpus à chaque appel : une même surface est demandée par paire, par lot et
+    par phase (lecture seule — le résultat n'est jamais muté par les appelants).
     """
     if not form:
         return []
+    cache_key = (form, limit)
+    if cache is not None and cache_key in cache:
+        return cache[cache_key]
     excerpts: list[str] = []
     for chapter in work.chapters:
         for seg in chapter.segments:
@@ -495,7 +525,11 @@ def _form_excerpts(work: Work, form: str, limit: int = _FORM_EXCERPT_LIMIT) -> l
             fragment = seg.source_text[start:end].replace("\n", " ").strip()
             excerpts.append(f"[{seg.id}] …{fragment}…")
             if len(excerpts) >= limit:
-                return excerpts
+                break
+        if len(excerpts) >= limit:
+            break
+    if cache is not None:
+        cache[cache_key] = excerpts
     return excerpts
 
 
@@ -530,6 +564,8 @@ def _alias_messages(
     extractions: dict[int, ChapterExtraction],
     groups: dict[str, list[_Mention]],
     batch: list[tuple[str, str]],
+    *,
+    excerpt_cache: dict[tuple[str, int], list[str]] | None = None,
 ) -> list[dict[str, str]]:
     """Messages de validation d'un lot de paires (D-3).
 
@@ -551,7 +587,7 @@ def _alias_messages(
         surfaces = sorted({m.form for m in groups[key]})
         excerpts: list[str] = []
         for surface in surfaces[:2]:
-            excerpts.extend(_form_excerpts(work, surface))
+            excerpts.extend(_form_excerpts(work, surface, cache=excerpt_cache))
         rendered = " | ".join(excerpts) if excerpts else "(aucun)"
         lines = [f"extraits : {rendered}"]
         extracted = _form_extracted_context(extractions, set(surfaces))
@@ -606,6 +642,9 @@ async def resolve_entities(
 ) -> ResolvedEntities:
     mentions = _collect_mentions(extractions)
     groups = group_by_form(mentions)
+    # Un seul cache d'extraits pour toute la réduction : chaque surface est
+    # scannée une fois dans le corpus, partagée entre variantes, splits et types.
+    excerpt_cache: dict[tuple[str, int], list[str]] = {}
     verdicts = await resolve_variants(
         gateway,
         session,
@@ -618,6 +657,7 @@ async def resolve_entities(
         progress=progress,
         session_factory=session_factory,
         concurrency=concurrency,
+        excerpt_cache=excerpt_cache,
     )
     groups = merge_groups(groups, verdicts.merges, verdicts.rejected)
     groups = await _split_homonyms(
@@ -632,6 +672,7 @@ async def resolve_entities(
         progress=progress,
         session_factory=session_factory,
         concurrency=concurrency,
+        excerpt_cache=excerpt_cache,
     )
     ambiguous_groups = [
         (_key, group) for _key, group in groups.items() if len({m.type for m in group}) > 1
@@ -648,7 +689,16 @@ async def resolve_entities(
         canonical = _canonical_surface(group)
         async with unit_session(session_factory, session) as s:
             same_entity, etype = await _validate_type(
-                gateway, s, work, extractions, canonical, group, prompt_version, model, model_plain
+                gateway,
+                s,
+                work,
+                extractions,
+                canonical,
+                group,
+                prompt_version,
+                model,
+                model_plain,
+                excerpt_cache=excerpt_cache,
             )
             await s.commit()
         type_done += 1
@@ -665,16 +715,21 @@ async def resolve_entities(
     }
     resolved: list[ResolvedEntity] = []
     for _key, group in groups.items():
+        # Une clé composée (`\0` séparateur, D-4) marque une partition de split
+        # d'homonymes : le désambiguïsant doit distinguer les identités.
+        split = "\0" in _key
         types = {m.type for m in group}
         if len(types) == 1:
-            resolved.append(_resolved_from_group(group, next(iter(types))))
+            resolved.append(_resolved_from_group(group, next(iter(types)), split=split))
             continue
         same_entity, etype = verdicts_by_key[_key]
         if same_entity:
-            resolved.append(_resolved_from_group(group, etype))
+            resolved.append(_resolved_from_group(group, etype, split=split))
         else:
             for t in sorted(types, key=lambda t: t.value):
-                resolved.append(_resolved_from_group([m for m in group if m.type == t], t))
+                resolved.append(
+                    _resolved_from_group([m for m in group if m.type == t], t, split=split)
+                )
     _apply_alias_links(resolved, extractions)
     # Ordre décroissant de fréquence (stabilité : puis forme canonique).
     resolved.sort(key=lambda e: (-e.frequency, e.canonical_form))
@@ -725,7 +780,9 @@ def reduce_gender(votes: list[tuple[int, str, int]]) -> tuple[str | None, int | 
     return last_value, last_start
 
 
-def _resolved_from_group(group: list[_Mention], etype: EntityType) -> ResolvedEntity:
+def _resolved_from_group(
+    group: list[_Mention], etype: EntityType, *, split: bool = False
+) -> ResolvedEntity:
     chapters = sorted({m.chapter for m in group})
     aliases: dict[str, list[int]] = {}
     for m in group:
@@ -742,8 +799,15 @@ def _resolved_from_group(group: list[_Mention], etype: EntityType) -> ResolvedEn
     if disambiguators:
         distinct = sorted(set(disambiguators))
         disambiguator = max(distinct, key=lambda d: (disambiguators.count(d), d))
+    canonical = _canonical_surface(group)
+    # D-4 : les partitions d'un split d'homonymes partagent la même surface — le
+    # désambiguïsant entre dans la forme canonique (donc dans la dérivation de
+    # `entity_id`) pour que les deux entités restent **distinctes** à la
+    # persistance, chacune avec ses alias et ses faits à date.
+    if split and disambiguator:
+        canonical = f"{canonical} {disambiguator}"
     return ResolvedEntity(
-        canonical_form=_canonical_surface(group),
+        canonical_form=canonical,
         type=etype,
         first_chapter=chapters[0],
         revealed_at_chapter=chapters[0],
@@ -769,6 +833,7 @@ async def _split_homonyms(
     progress: ReduceProgressFn | None = None,
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     concurrency: int = DEFAULT_PHASE_CONCURRENCY,
+    excerpt_cache: dict[tuple[str, int], list[str]] | None = None,
 ) -> dict[str, list[_Mention]]:
     """Séparation d'homonymes (D-4) : même forme, désambiguïsants divergents.
 
@@ -794,7 +859,16 @@ async def _split_homonyms(
         key, distinct = item
         async with unit_session(session_factory, session) as s:
             split = await _validate_split(
-                gateway, s, work, extractions, groups[key], distinct, prompt_version, model, model_plain
+                gateway,
+                s,
+                work,
+                extractions,
+                groups[key],
+                distinct,
+                prompt_version,
+                model,
+                model_plain,
+                excerpt_cache=excerpt_cache,
             )
             await s.commit()
         done += 1
@@ -827,12 +901,13 @@ async def _validate_split(
     prompt_version: str,
     model: str,
     model_plain: str | None = None,
+    excerpt_cache: dict[tuple[str, int], list[str]] | None = None,
 ) -> bool:
     """Validation LLM de séparation d'homonymes (D-4) : `split` = deux entités."""
     surfaces = sorted({m.form for m in group})
     excerpts: list[str] = []
     for surface in surfaces[:2]:
-        excerpts.extend(_form_excerpts(work, surface))
+        excerpts.extend(_form_excerpts(work, surface, cache=excerpt_cache))
     context = _form_extracted_context(extractions, set(surfaces))
     content = (
         f"Forme : {surfaces}. Désambiguïsants observés : {disambiguators}.\n"
@@ -894,9 +969,7 @@ def _apply_alias_links(
     Un lien dont les deux formes aboutissent à la **même** entité est ignoré
     (déjà fusionnées) ; une forme non résolue est ignorée (invariant 3).
     """
-    canonical_by_key = {
-        _compact(form): ent.canonical_form for ent in resolved for form in ent.aliases
-    }
+    canonical_by_key = _canonical_index(resolved)
     by_canonical = {ent.canonical_form: ent for ent in resolved}
     links: dict[str, _AliasLinkObs] = {}
     for chapter_index in sorted(extractions):
@@ -928,6 +1001,7 @@ async def _validate_type(
     prompt_version: str,
     model: str,
     model_plain: str | None = None,
+    excerpt_cache: dict[tuple[str, int], list[str]] | None = None,
 ) -> tuple[bool, EntityType]:
     """Conflit de type sur un groupe compact : même entité ? et lequel des types ?
 
@@ -941,7 +1015,7 @@ async def _validate_type(
     surfaces = sorted({m.form for m in group})
     excerpts: list[str] = []
     for surface in surfaces[:2]:
-        excerpts.extend(_form_excerpts(work, surface))
+        excerpts.extend(_form_excerpts(work, surface, cache=excerpt_cache))
     context = _form_extracted_context(extractions, set(surfaces))
     messages = [
         {
@@ -1135,9 +1209,7 @@ async def persist_facts(
     nouveau ou révisé est ajouté en `max(version) + 1` — la version alimente la
     `bible_version` et les refs du `context_hash` (invariant 6).
     """
-    canonical_by_key = {
-        _compact(form): ent.canonical_form for ent in entities for form in ent.aliases
-    }
+    canonical_by_key = _canonical_index(entities)
     eid_by_canonical = {
         ent.canonical_form: entity_id(work.id, ent.canonical_form) for ent in entities
     }
@@ -1196,9 +1268,7 @@ async def persist_person_markers(
     entité, nature, forme, chapitre) ; les versions 1..n par observation
     rendent la ref de `context_hash` (marqueur, version) unique.
     """
-    canonical_by_key = {
-        _compact(form): ent.canonical_form for ent in entities for form in ent.aliases
-    }
+    canonical_by_key = _canonical_index(entities)
     eid_by_canonical = {
         ent.canonical_form: entity_id(work.id, ent.canonical_form) for ent in entities
     }
@@ -1343,15 +1413,8 @@ async def fold_facts(
         .scalars()
         .all()
     )
-    superseded_ids: set[int] = set()
-    for f in rows:
-        if f.supersedes_id is not None:
-            superseded_ids.add(f.supersedes_id)
-        superseded_ids.update(f.supersedes_ids or ())
     current_by_entity: dict[str, list[CharacterFact]] = {}
-    for f in rows:
-        if f.id in superseded_ids:
-            continue
+    for f in current_fact_rows(rows):
         current_by_entity.setdefault(f.entity_id, []).append(f)
     all_by_entity: dict[str, list[CharacterFact]] = {}
     for f in rows:
@@ -1508,7 +1571,9 @@ def _apply_fact_fold(
             CharacterFact(
                 entity_id=eid,
                 fact=condensed.fact,
-                revealed_at_chapter=condensed.revealed_at_chapter or max_chapter,
+                # Invariant 3 : jamais antérieur au plus grand chapitre replié —
+                # la borne est appliquée ici, jamais confiée au seul prompt.
+                revealed_at_chapter=max(condensed.revealed_at_chapter or 0, max_chapter),
                 version=next_version,
                 statut=condensed.statut or None,
                 camp=condensed.camp or None,
@@ -1542,9 +1607,7 @@ async def persist_address_rules(
     `prepass` du couple (projection dérivée, comme les alias) — les lignes
     `human` (webui) sont conservées.
     """
-    canonical_by_key = {
-        _compact(form): ent.canonical_form for ent in entities for form in ent.aliases
-    }
+    canonical_by_key = _canonical_index(entities)
     eid_by_canonical = {
         ent.canonical_form: entity_id(work.id, ent.canonical_form) for ent in entities
     }
@@ -1650,9 +1713,7 @@ async def persist_relations(
     (nouveau libellé, nouvelles citations, apparition plus précoce) est ajouté en
     `max(version) + 1` — jamais de perte sur re-exécution incrémentale.
     """
-    canonical_by_key = {
-        _compact(form): ent.canonical_form for ent in entities for form in ent.aliases
-    }
+    canonical_by_key = _canonical_index(entities)
     eid_by_canonical = {
         ent.canonical_form: entity_id(work.id, ent.canonical_form) for ent in entities
     }

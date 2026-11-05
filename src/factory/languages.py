@@ -1316,6 +1316,22 @@ def alias_form_word_bounded(text: str, form: str, start: int) -> bool:
     return not (end < len(text) and _WORD_EDGE_RE.match(text[end]))
 
 
+def alias_form_word_bounded_anywhere(text: str, form: str) -> bool:
+    """Vrai si **une** occurrence de `form` dans `text` respecte les frontières.
+
+    La première occurrence peut être noyée dans un mot plus long
+    (« han » dans « hannah han ») : seule l'existence d'une occurrence entière
+    compte pour la candidature de fusion (D-2) — sinon la paire disparaît
+    silencieusement, sans même rejoindre le reliquat.
+    """
+    start = text.find(form)
+    while start >= 0:
+        if alias_form_word_bounded(text, form, start):
+            return True
+        start = text.find(form, start + 1)
+    return False
+
+
 # ---------------------------------------------------------------------------
 # Détection de la langue source (par script, robuste, sans dépendance).
 # ---------------------------------------------------------------------------

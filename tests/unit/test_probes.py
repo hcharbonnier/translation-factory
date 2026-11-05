@@ -70,6 +70,21 @@ def test_variant_cap_alerts_when_pairs_escape_the_plan(monkeypatch: pytest.Monke
     assert result.detail["max_freq_residual"] == 1
 
 
+def test_variant_cap_min_len_threads_profile_threshold() -> None:
+    """La sonde mesure le même ensemble que le réducteur : `min_len` est porté.
+
+    Sans ce seuil, `resolve_variants` (profil `TermRules.variant_min_len`) et la
+    sonde (défaut) mesurent deux ensembles de candidats différents.
+    """
+    groups = {
+        "han": [_mention("Han")] * 2,
+        "hannah han": [_mention("Hannah Han")],
+    }
+
+    assert probes.probe_variant_cap(groups).n == 1
+    assert probes.probe_variant_cap(groups, min_len=4).n == 0
+
+
 def test_hard_window_rate_and_causes() -> None:
     bible = Bible(
         work_id="w1",

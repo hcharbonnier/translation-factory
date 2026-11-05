@@ -54,15 +54,21 @@ class ProbeResult:
         }
 
 
-def probe_variant_cap(groups: dict[str, list[reduce._Mention]]) -> ProbeResult:
+def probe_variant_cap(
+    groups: dict[str, list[reduce._Mention]], *, min_len: int = reduce._MIN_VARIANT_LEN
+) -> ProbeResult:
     """Reliquat de variantes : paires de candidats hors du plan de lots (D-3).
 
     Le plafond silencieux de 100 est remplacé par un traitement par lots à
     couverture **totale** (`variant_batch_plan`) : le reliquat structurel doit
-    être nul (seuil pré-enregistré « reliquat = 0 »). Si un plafond revient, la
-    traîne des candidats le révèle ici (part des paires jamais traitées).
+    être nul (seuil pré-enregistré « reliquat = 0 »). Un plafond introduit dans
+    le plan de lots laisse ici une traîne de candidats ; un plafond en amont du
+    plan (candidats écartés avant lots) ne peut être vu que par le reliquat A-8
+    de `resolve_variants` — ce probe mesure le plan, pas le réducteur. `min_len`
+    doit porter le seuil du profil source (`TermRules.variant_min_len`) pour
+    mesurer le même ensemble de candidats que `resolve_variants`.
     """
-    candidates = reduce.variant_candidates(groups)
+    candidates = reduce.variant_candidates(groups, min_len=min_len)
     batches = reduce.variant_batch_plan(candidates)
     scheduled = {pair for batch in batches for pair in batch}
     residual = [pair for pair in candidates if pair not in scheduled]

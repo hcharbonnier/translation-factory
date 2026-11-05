@@ -31,7 +31,7 @@ from factory.db.orm import Translation as TranslationRow
 from factory.db.orm import Work as WorkRow
 from factory.db.orm import WorkMetadata as WorkMetadataRow
 from factory.db.orm import WorkRelation as WorkRelationRow
-from factory.db.orm import utcnow
+from factory.db.orm import current_fact_rows, utcnow
 from factory.models.bible import (
     AddressRule,
     Alias,
@@ -446,11 +446,9 @@ async def load_bible(session: AsyncSession, work_id: str) -> Bible | None:
 
     # Faits courants : les lignes remplacées par une édition (`supersedes_id`)
     # ou par un fold de la pré-passe (`supersedes_ids`, D-5) sortent de la vue
-    # (l'historique reste en base, append-only).
-    superseded_ids = {f.supersedes_id for f in fact_rows if f.supersedes_id is not None}
-    for f in fact_rows:
-        superseded_ids.update(f.supersedes_ids or ())
-    current_facts = [f for f in fact_rows if f.id not in superseded_ids]
+    # (l'historique reste en base, append-only). Définition partagée avec le
+    # fold pré-passe (`factory.db.orm.current_fact_rows`, D-5).
+    current_facts = current_fact_rows(fact_rows)
 
     # Dernier résumé par (scope, ref_id).
     latest_summary: dict[tuple[str, str], SummaryRow] = {}

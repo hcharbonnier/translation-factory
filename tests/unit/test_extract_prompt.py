@@ -111,3 +111,14 @@ def test_extract_json_mirrors_c1_d4_d5_fields() -> None:
     entity_model = get_args(fields["entities"].annotation)[0]
     for field in ("gender", "gender_evidence", "disambiguator", "alias_of"):
         assert field in entity_model.model_fields
+    # L'énum de genre est dupliquée (JSON miroir ↔ `Literal` du modèle consommé) :
+    # les deux bords sont épinglés, sinon une dérive d'un seul côté passe inaperçue
+    # et casse (ou accepte) des sorties d'extraction entières.
+    gender_args = list(get_args(entity_model.model_fields["gender"].annotation))
+    assert gender_args == entity_props["gender"]["enum"], (
+        "le Literal du modèle et l'énum du JSON miroir divergent"
+    )
+    self_ref_model = get_args(fields["self_refs"].annotation)[0]
+    assert self_ref_model.model_fields["register_info"].alias == "register", (
+        "le JSON miroir expose `register` — l'alias du modèle doit le refléter"
+    )
