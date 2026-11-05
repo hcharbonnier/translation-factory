@@ -10,13 +10,24 @@
 # `implicits`, `note`, `note` de `references`) sont rédigés en __TARGET_LANGUAGE__.
 # Analyse la scène :
 #
-# 1. `speakers` : pour chaque segment de dialogue, qui parle (`entity` = alias exact de la
-#    bible, ou `unknown`), à qui, et le niveau de politesse attendu selon la
-#    matrice d'appel fournie (si présente).
+# 1. `speakers` : pour chaque segment de dialogue, qui parle, à qui, et sa
+#    politesse.
+#    - `entity` : l'alias exact de la bible si le locuteur s'y rattache ; sinon
+#      la forme de surface lue dans la source (les locuteurs non rattachés
+#      alimentent la découverte de nouvelles entités) ; `unknown` seulement si
+#      aucune forme n'est lisible.
+#    - `politeness` : la politesse du locuteur vers son interlocuteur, dans le
+#      vocabulaire de la matrice d'appel — forme T-V (`tu` = informel,
+#      `vous` = formel) ou niveau de registre (`familier`, `neutre`,
+#      `respectueux`, `honorifique`) — d'après la matrice d'appel fournie
+#      (si présente) et la scène ; `unknown` si rien ne se dégage.
 # 2. `register` : registre de la scène et consignes de ton pour le traducteur.
 # 3. `implicits` : implicites narratifs, sous-entendus, non-dits importants.
 # 4. `references` : références culturelles, historiques, expressions idiomatiques,
-#    poésie — avec une note sur l'intention (à préserver, à adapter, à gloser).
+#    poésie — avec leur intention de traitement `intent`, exactement :
+#    `preserve` (conserver la forme source : translittération ou calque assumé),
+#    `adapt` (transposer dans la culture cible) ou `gloss` (rendre avec une
+#    glose brève).
 # 5. `risk_segments` : IDs des segments à risque et pourquoi.
 #
 # Règles :

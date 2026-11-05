@@ -589,7 +589,13 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       du `TypographyProfile`, genre dérivé de `has_grammatical_gender`, sujets écrits portés par
       `TranslateRules` (défauts génériques + surcharge fr) ; couvert par `prompt_fingerprint`
       (sans migration ni montée de `CONTEXT_RENDER_VERSION`) — `tests/unit/test_translate_rules.py`
-- [ ] **F-2** lecture de la scène ; **F-4** guide de style à l'analyste ; **F-5** réparation à
+- [x] **F-2** lecture de la scène — **livré le 05/11 soir** : consigne contraignante dans le
+      fragment partagé (`intent` preserve/adapt/gloss + politesse par locuteur, matrice
+      d'appel prime) ; `Speaker.politeness` énuméré sur le vocabulaire de la matrice
+      (`tu`/`vous`, `familier`/`neutre`/`respectueux`/`honorifique`, `unknown`) ;
+      `speakers[].entity` non rattaché = forme de surface → candidats delta (D-9) ; couvert
+      par `prompt_fingerprint` — `tests/unit/test_scene_reading.py`
+- [ ] **F-4** guide de style à l'analyste ; **F-5** réparation à
       contexte complet ; **F-6** réparation locale ; **F-8** continuité étiquetée *(étiquette
       « source non traduite » livrée 05/11 avec J6 — reste : omettre le verbatim au premier
       passage)* ; **F-9** escalade proportionnelle + température par rôle (adapter la sonde

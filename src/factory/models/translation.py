@@ -13,12 +13,25 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class Speaker(BaseModel):
-    """Locuteur d'un segment de dialogue (analyse de scène)."""
+    """Locuteur d'un segment de dialogue (analyse de scène).
+
+    `entity` : alias exact de la bible si le locuteur s'y rattache ; sinon la
+    **forme de surface** lue dans la source (F-2 : les locuteurs non rattachés
+    alimentent la découverte delta, D-9) ; `unknown` seulement si aucune forme
+    n'est lisible.
+
+    `politeness` (F-2, énuméré) : vocabulaire de la matrice d'appel — forme T-V
+    canonique (`tu` = informel, `vous` = formel) ou niveau de registre
+    (`familier`/`neutre`/`respectueux`/`honorifique`) ; `unknown` quand rien ne
+    se dégue.
+    """
 
     segment_id: str
-    entity: str  # alias exact de la bible, ou "unknown"
+    entity: str  # alias exact de la bible, forme de surface si non rattaché, ou "unknown"
     addressed_to: str | None = None
-    politeness: str = "unknown"
+    politeness: Literal[
+        "unknown", "tu", "vous", "familier", "neutre", "respectueux", "honorifique"
+    ] = "unknown"
 
 
 class SceneReference(BaseModel):

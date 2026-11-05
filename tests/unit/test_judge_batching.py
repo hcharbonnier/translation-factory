@@ -408,7 +408,7 @@ def _scene_with_speakers(ctx: AssembledContext, long_entity: str) -> SceneAnalys
                 segment_id=s.id,
                 entity=long_entity,
                 addressed_to=long_entity,
-                politeness=long_entity,
+                politeness="respectueux",
             )
             for s in ctx.window.segments
         ],
@@ -430,7 +430,9 @@ def test_plan_counts_scene_speakers_in_weights() -> None:
         target_language="fr",
         role=RoleConfig(model="m/judge"),
         limits=limits,
-        scene=_scene_with_speakers(ctx, "grand-maître au pennant du pavillon des nuages"),
+        scene=_scene_with_speakers(
+            ctx, "grand-maître au pennant du pavillon des nuages et de la pagode interdite"
+        ),
     )
     assert [sid for batch in loaded.batches for sid in batch] == ctx.window.segment_ids
     assert len(loaded.batches) > len(plain.batches), "la scène est comptée, pas offerte"

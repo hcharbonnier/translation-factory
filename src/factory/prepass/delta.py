@@ -5,8 +5,9 @@ lot (invariant 8) : le delta s'exécute **entre** deux lots d'arcs et en fin de
 run, jamais pendant qu'un lot lit la bible. Deux canaux de découverte :
 
 1. **Locuteurs de la scène** : les `speakers[].entity` de l'analyse de scène qui
-   ne se rattachent à aucun alias connu (le prompt de scène peut rendre une
-   surface même quand l'analyste ne la rattache pas — F-2 enrichira ce canal).
+   ne se rattachent à aucun alias connu (F-2 : le prompt de scène rend la forme
+   de surface des locuteurs non rattachés — ces surfaces deviennent des
+   candidats).
 2. **Balayage d'extraction delta** : un appel `extractor` léger par chapitre du
    lot (`prompts/{version}/delta-extract.md`, sorties structurées
    `DeltaExtraction`), diffé contre les formes connues de la bible.
@@ -130,7 +131,9 @@ def clean_form(raw: str) -> str | None:
 def speaker_observations(scene: SceneAnalysis, chapter_index: int) -> list[DeltaObservation]:
     """Canal 1 : formes de locuteurs non triviales de l'analyse de scène.
 
-    Le diff contre les formes connues est fait par `persist_delta_entities` (la
+    F-2 : `Speaker.entity` porte la forme de surface des locuteurs non
+    rattachés — le canal les capte tels quels. Le diff contre les formes
+    connues est fait par `persist_delta_entities` (la
     bible peut avoir changé entre la traduction et la frontière de lot) — ici,
     on ne filtre que le bruit évident.
     """

@@ -933,7 +933,7 @@ def test_judge_messages_carry_arc_continuity_and_scene() -> None:
             segment_id="w1.c0002.p00000",
             entity="林黛玉",
             addressed_to="贾母",
-            politeness="humble",
+            politeness="respectueux",
         ),
         register="solennel, récit à la troisième personne",
     )
@@ -945,7 +945,7 @@ def test_judge_messages_carry_arc_continuity_and_scene() -> None:
     assert "Dernière ligne traduite." in user
     assert "== ANALYSE DE SCÈNE (compacte) ==" in user
     assert "Registre : solennel, récit à la troisième personne" in user
-    assert "→ 贾母 (humble)" in user, "locuteur du lot rendu (adresse + politesse)"
+    assert "→ 贾母 (respectueux)" in user, "locuteur du lot rendu (adresse + politesse)"
     order = [
         user.index("== ARC =="),
         user.index("== ENTITÉS PRÉSENTES"),
@@ -972,7 +972,7 @@ def test_judge_scene_block_restricts_speakers_to_lot() -> None:
     """`slice_context` garde la tête étendue par lot ; la scène ne garde que les locuteurs du lot."""
     ctx = _context_extended()
     scene = _scene(
-        Speaker(segment_id="w1.c0002.p00000", entity="林黛玉", politeness="humble"),
+        Speaker(segment_id="w1.c0002.p00000", entity="林黛玉", politeness="respectueux"),
         Speaker(segment_id="w1.c0002.p00001", entity="贾宝玉", politeness="familier"),
         register="dialogue vif",
     )
@@ -1044,7 +1044,7 @@ async def test_judge_window_renders_scene_in_pass_messages(
     ctx = _context_extended()
     translations = {"w1.c0002.p00000": "trad", "w1.c0002.p00001": "trad"}
     scene = _scene(
-        Speaker(segment_id="w1.c0002.p00000", entity="林黛玉", politeness="humble"),
+        Speaker(segment_id="w1.c0002.p00000", entity="林黛玉", politeness="respectueux"),
         register="solennel",
     )
     captured: list[str] = []

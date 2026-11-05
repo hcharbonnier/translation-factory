@@ -937,7 +937,7 @@ chapitres, pas les scènes.
   `__NARRATIVE_TENSE__` renseignés par le profil. — **livré le 05/11** (note ci-dessous).
 - **F-2** consigne explicite sur `intent` preserve/adapt/gloss et politesse par locuteur ;
   `Speaker.politeness` énuméré, aligné sur la matrice d'appel ; `speakers[].entity` inconnus →
-  candidats du delta (D-9).
+  candidats du delta (D-9). — **livré le 05/11 soir** (note ci-dessous).
 - **F-4** `scene_prefix` inclut au moins `voice`/`tense` ; retirer « Pas de guide de style ».
 - **F-5** `build_repair_messages` : préfixe stable, scène, continuité, **voisinage** (±2 segments
   avec leur traduction courante) ; `retranslate_segments` : « autre formulation, même fidélité »
@@ -981,6 +981,30 @@ encore outillés côté scene/segment (pensées, messages système) ne sont pas 
 `SegmentType` — le bloc reste générique tant que le typage ne les expose pas (F-9). Tests :
 `tests/unit/test_translate_rules.py` (miroir jetons ↔ blocs, dérivation typographie/genre,
 surcharge fr, pas de jeton nu vers le LLM pour tout profil, v1–v4 figés).
+
+*Note de livraison (F-2, 05/11 soir) :* la **lecture de la scène** est contraignante (T2).
+Trois volets. (1) **Consignes** : le fragment partagé `translate-constraints.md` (R7/F2 :
+traduction **et** réparation) porte la consigne de lecture du bloc ANALYSE DE SCÈNE —
+l'intention `intent` de chaque référence est contraignante (`preserve` conserver la forme
+source, `adapt` transposer dans la culture cible, `gloss` rendre avec une glose brève ;
+vocabulaire exact de `SceneReference.intent`) et le registre de chaque réplique suit la
+**politesse par locuteur** (la matrice d'appel fournie prime) ; `scene.md` décrit le même
+vocabulaire côté analyste. (2) **`Speaker.politeness` énuméré** : `Literal` aligné sur le
+vocabulaire de la matrice d'appel — formes T-V canoniques `tu`/`vous` et niveaux
+`familier`/`neutre`/`respectueux`/`honorifique`, repli `unknown` (jamais une décision) — le
+schéma strict envoyé au modèle porte l'énumération (décodeur guidé), et la sortie structurée
+refuse le texte libre hors vocabulaire. (3) **Locuteurs non rattachés → candidats delta** :
+`Speaker.entity` porte la **forme de surface** lue dans la source quand le locuteur ne se
+rattache à aucun alias (`unknown` seulement si aucune forme n'est lisible) ; ces surfaces
+sont captées par le canal scène de D-9 (`speaker_observations` → `candidate_entities`),
+fermant l'écart (b) de la note D-9. *Invalidation* : sans migration ni montée de
+`CONTEXT_RENDER_VERSION` — `scene.md` et le fragment vivent dans les prompts, couverts par
+`prompt_fingerprint` (`scene_key` inclut l'empreinte de contenu de `scene.md` : toute
+édition en place re-joue l'analyse ; `production_prompt_fingerprints` voit les mêmes textes
+formatés). Tests : `tests/unit/test_scene_reading.py` — vocabulaire de politesse
+accepté/refusé, énumération dans le schéma strict, consignes présentes dans `scene.md` et le
+fragment partagé (rendues dans `translate.md` **et** `repair.md`), surface non rattachée →
+candidat delta.
 
 ### J8 — Lot G : audit, dérive, boucle fermée
 
