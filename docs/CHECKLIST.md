@@ -610,9 +610,11 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       (segments à risque de la scène) ou dégradation en `warning` (aucune réparation,
       publication `flagged`) ; `_sc_targets`/B-3 inchangés (tension notée) —
       `tests/unit/test_repair_targets.py`
-- [ ] **F-8** continuité étiquetée *(étiquette
-      « source non traduite » livrée 05/11 avec J6 — reste : omettre le verbatim au premier
-      passage)* ; **F-9** escalade proportionnelle + température par rôle (adapter la sonde
+- [x] **F-8** continuité complète — **livré le 06/11** : clause 2 — au premier passage (rien de
+      traduit avant la fenêtre), la section verbatim est omise entièrement (pas de source nu) ;
+      le mélange reste étiqueté `(source non traduite)` (clause 1, J6) ; amorce d'arc D-7 (J6) ;
+      `CONTEXT_RENDER_VERSION` reste à 6 (montées cumulatives) — `tests/unit/test_assembler.py`
+- [ ] **F-9** escalade proportionnelle + température par rôle (adapter la sonde
       `hard_window_rate`) ; **F-10** politesse par profil cible
 
 ### J8 — Lot G : audit

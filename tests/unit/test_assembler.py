@@ -221,6 +221,34 @@ def test_source_fallback_is_labelled_not_presented_as_translated() -> None:
     assert "(source non traduite) ligne traduite" not in block
 
 
+def test_verbatim_is_omitted_at_first_passage() -> None:
+    """F-8 : au premier passage (rien de traduit avant la fenêtre), pas de verbatim.
+
+    Du source nu n'aide pas la continuité de style : la section entière est
+    omise, jamais affichée — même étiquetée.
+    """
+    ctx = assemble_context(
+        window=_window("林黛玉。"),
+        bible=_bible(),
+        alias_index=_index(),
+        arc=None,
+        arc_summary=None,
+        continuity=Continuity(
+            last_translated=(
+                ("w1.c0001.p00001", "texte source non traduit", False),
+                ("w1.c0001.p00002", "autre source nu", False),
+            )
+        ),
+        translator_model="m/translator",
+        prompt_version="v1",
+    )
+    block = ctx.blocks[3]
+    assert "== CONTINUITÉ ==" in block
+    assert "Dernières lignes traduites" not in block
+    assert "texte source non traduit" not in block
+    assert "autre source nu" not in block
+
+
 def test_facts_a_date_filtered() -> None:
     # Au chapitre 2, seul le fait révélé au ch1 est divulgué (pas celui du ch5).
     ctx = assemble_context(

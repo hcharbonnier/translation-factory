@@ -175,7 +175,7 @@ chapitre/œuvre jamais traduits (E-4 ○).
 | T4 | L'analyste ne reçoit pas le guide de style | F-4 | ✔ (05/11 soir : extrait voix/temps dans le préfixe-scène) |
 | T5 | Réparation appauvrie (ni style, scène, continuité, voisinage) | F-5 | ✔ (06/11 : scène + voisinage ±2 + but reformulate) |
 | T6 | Défaut sans `segment_ids` → réparation de la fenêtre entière | F-6 | ✔ (06/11 : locus probables ou warning) |
-| T7 | Continuité en début d'arc : verbatim = texte source non étiqueté | F-8 | ○ |
+| T7 | Continuité en début d'arc : verbatim = texte source non étiqueté | F-8 | ✔ (06/11 : omission au premier passage) |
 | T8 | Seconde chance : statut publié, marge, `reasoning_effort` | A-6 | ✔ (marge à calibrer) |
 | T9 | `is_hard_window` : un segment escalade tout le chapitre ; heuristiques POEM/SYSTEM propres au zh | F-9 | ○ |
 | T10 | Hardcodés zh→fr en chemin générique (tu/vous, politesse, `chengyu`) | F-10 | ○ (typos A-7 ✔) |
@@ -948,6 +948,7 @@ chapitres, pas les scènes.
   (note ci-dessous).
 - **F-8** le bloc continuité **étiquette** « source non traduite » quand N-1 est absent (ou omet
   le verbatim au premier passage) ; l'état de fin d'arc (D-7) amorce l'arc.
+  — **livré le 06/11** (note ci-dessous).
 - **F-9** `is_hard_window` : escalade **proportionnelle** (part de segments `poem`/`system`) ;
   `scene.risk_segments` peut escalader la passe initiale par un second appel ciblé ; heuristiques
   `POEM`/`SYSTEM` déplacées en règles de profil (`SegmentRules`) ; température **par rôle**
@@ -1067,6 +1068,22 @@ révèle. Tests : `tests/unit/test_repair_targets.py` (cibles localisées, attri
 ordre de fenêtre, warning sans locus, `minor` seul) et `test_translation_pipeline.py` (défaut
 persistant non localisé → deux rondes ciblant le seul locus, voisins en lecture seule, jamais la
 fenêtre ; sans locus → `repair_attempts == 0`, publication `flagged`).
+
+*Note de livraison (F-8, 06/11) :* la **continuité** est complète (T7). La clause 1 (étiquette
+« source non traduite ») et l'amorce d'arc par l'état de fin d'arc D-7 étaient livrées avec J6 ;
+la **clause 2** arrive ici : au **premier passage** — aucun segment du voisinage n'est encore
+traduit (N-1 en cours, arcs parallèles) — la section « Dernières lignes traduites (verbatim) »
+est **omise entièrement** : du source nu n'aide pas la continuité de style et n'a rien à faire
+dans un bloc « traduit ». Le cas **mixte** (voisinage partiellement traduit) reste affiché, repli
+étiqueté `(source non traduite)` : les deux clauses coexistent, jamais un repli présenté comme
+une traduction (invariant 3). *Décision tranchée* : « premier passage » = l'état où rien n'est
+encore traduit avant la fenêtre — le seul découpage où les deux clauses du plan restent vivantes
+(l'étiquette de la clause 1 ne peut pas disparaître). *Doctrine de version* : changement de
+rendu, mais `CONTEXT_RENDER_VERSION` reste à **6** (montées cumulatives campagne 2, note F-4 :
+la re-traduction est groupée en fin de campagne — aucun corpus à l'échelle n'est encore traduit,
+la montée F-4 invalide déjà tout). Tests : `tests/unit/test_assembler.py` (omission au premier
+passage ; étiquetage du mélange inchangé) ; l'amorce D-7 reste épingle par
+`tests/unit/test_arc_end_state.py`.
 
 ### J8 — Lot G : audit, dérive, boucle fermée
 

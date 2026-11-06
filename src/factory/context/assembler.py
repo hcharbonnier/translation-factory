@@ -1048,7 +1048,12 @@ def _block_continuity(continuity: Continuity, prior_text: str | None = None) -> 
         parts.append(f"Résumé de l'œuvre précédente : {prior_text}")
     else:
         parts.append("Résumé du chapitre précédent : (début de l’œuvre)")
-    if continuity.last_translated:
+    # F-8 : au **premier passage** (rien n'est encore traduit avant la fenêtre —
+    # N-1 en cours ou arcs parallèles), la section entière est omise : du source
+    # nu n'aide pas la continuité de style. Le mélange (partiellement traduit)
+    # reste affiché, repli étiqueté.
+    has_translated = any(translated for _id, _text, translated in continuity.last_translated)
+    if continuity.last_translated and has_translated:
         parts.append("Dernières lignes traduites (verbatim) :")
         for seg_id, fr, translated in continuity.last_translated:
             # F-8 : un repli sur la source est étiqueté, jamais présenté comme
