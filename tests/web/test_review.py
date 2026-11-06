@@ -713,12 +713,14 @@ async def test_retranslate_segment_targeted(harness: ReviewHarness) -> None:
             )
             calls = (await session.execute(select(LlmCall))).scalars().all()
         assert {r.status for r in rows} == {"superseded", "accepted"}
-        # 1 traduction + les passes du juge (`judge_passes`) + l'étape
-        # « métadonnées » (E-4) — la QA n'est pas contournée : les appels du
-        # juge sont journalisés.
-        assert len(calls) == 5
+        # 1 analyse de scène (F-5 : le cadre de la tentative la porte — rejouée
+        # du cache quand la fenêtre l'a déjà produite) + 1 traduction + les
+        # passes du juge (`judge_passes`) + l'étape « métadonnées » (E-4) — la
+        # QA n'est pas contournée : les appels du juge sont journalisés.
+        assert len(calls) == 6
         assert [c.role for c in calls].count("translator") == 2
         assert [c.role for c in calls].count("judge") == 3
+        assert [c.role for c in calls].count("analyst") == 1
         # Provenance : la ligne produite par le prompt de réparation porte son
         # empreinte (plan §2.3).
         assert next(r for r in rows if r.status == "accepted").prompt_fingerprint
@@ -1298,12 +1300,14 @@ async def test_llm_costs_endpoint(harness: ReviewHarness) -> None:
         response = await client.get("/api/llm-calls")
         assert response.status_code == 200
         body = response.json()
-        assert body["total_calls"] == 5  # 1 traduction + passes du juge + métadonnées (E-4)
+        assert (
+            body["total_calls"] == 6
+        )  # 1 analyse de scène (F-5) + 1 traduction + passes du juge + métadonnées (E-4)
         roles = {entry["role"] for entry in body["by_role"]}
         assert {"translator", "judge"} <= roles
         assert body["total_cost_usd"] >= 0
         direct_cost = float(body["total_cost_usd"])
-        assert direct_cost == 5.0
+        assert direct_cost == 6.0
 
         # BF-15 : les cinq familles de production entrent une seule fois dans le
         # coût de l'œuvre ; bench et les autres œuvres restent hors périmètre.
@@ -1340,7 +1344,7 @@ async def test_llm_costs_endpoint(harness: ReviewHarness) -> None:
                 )
             await session.commit()
         work = (await client.get("/api/works/w1")).json()
-        assert work["cost_usd"] == direct_cost + sum(extra_costs.values()) == 8.0
+        assert work["cost_usd"] == direct_cost + sum(extra_costs.values()) == 9.0
 
 
 async def test_review_rights(harness: ReviewHarness) -> None:

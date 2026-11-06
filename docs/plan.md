@@ -173,7 +173,7 @@ chapitre/œuvre jamais traduits (E-4 ○).
 | T2 | Aucune consigne sur le bloc « analyse de scène » | F-2 | ✔ (05/11 soir : consignes `intent` + politesse par locuteur) |
 | T3 | Type de segment absent de la fenêtre | F-3 | ✔ |
 | T4 | L'analyste ne reçoit pas le guide de style | F-4 | ✔ (05/11 soir : extrait voix/temps dans le préfixe-scène) |
-| T5 | Réparation appauvrie (ni style, scène, continuité, voisinage) | F-5 | ○ |
+| T5 | Réparation appauvrie (ni style, scène, continuité, voisinage) | F-5 | ✔ (06/11 : scène + voisinage ±2 + but reformulate) |
 | T6 | Défaut sans `segment_ids` → réparation de la fenêtre entière | F-6 | ○ |
 | T7 | Continuité en début d'arc : verbatim = texte source non étiqueté | F-8 | ○ |
 | T8 | Seconde chance : statut publié, marge, `reasoning_effort` | A-6 | ✔ (marge à calibrer) |
@@ -942,7 +942,7 @@ chapitres, pas les scènes.
   — **livré le 05/11 soir** (note ci-dessous).
 - **F-5** `build_repair_messages` : préfixe stable, scène, continuité, **voisinage** (±2 segments
   avec leur traduction courante) ; `retranslate_segments` : « autre formulation, même fidélité »
-  plutôt que `issues=[]`.
+  plutôt que `issues=[]`. — **livré le 06/11** (note ci-dessous).
 - **F-6** un défaut sans `segment_ids` n'entraîne plus la réparation de la fenêtre entière :
   attribution déterministe au segment le plus probable ou `warning`.
 - **F-8** le bloc continuité **étiquette** « source non traduite » quand N-1 est absent (ou omet
@@ -1022,6 +1022,30 @@ groupée en fin de campagne 2, aucun changement intermédiaire n'a besoin d'une 
 Tests : `tests/unit/test_context_render.py` (extrait voix/temps rendu ou omis, couverture `vt`,
 facettes hors message stables), `tests/unit/test_scene.py` (message de scène, clé de scène sur
 retouche voix/temps).
+
+*Note de livraison (F-5, 06/11) :* la **tentative guidée** porte le cadre complet de la passe de
+traduction (T5). (1) **Message** : `build_repair_messages` injecte l'**analyse de scène** (le même
+bloc `scene_to_text` que la traduction, après la continuité) et étend le **voisinage à ±2
+segments** avec leur traduction courante (« ne pas modifier ») — préfixe stable, arc, entités et
+continuité étaient déjà en place (v2). (2) **But** : `goal="reformulate"` pour
+`retranslate_segments` (W4) — « autre formulation, même fidélité » au lieu de « Corrige
+UNIQUEMENT les segments listés » ; `goal="repair"` (défaut) conserve la correction pour les rondes
+QA et la seconde chance. (3) **Clés (invariant 6)** : `ATTEMPT_MESSAGE_VERSION` **2 → 3** ; le
+matériel de `_attempt_key` porte désormais `goal:{…}` et l'**empreinte de contenu du bloc scène
+rendu** (`_scene_block_fingerprint`, même régime que `judge_key`/B-7) — corriger et reformuler
+sont deux demandes, deux analyses de scène sont deux messages : jamais un rejeu. (4) **Câblage** :
+la boucle QA et la seconde chance passent leur scène (déjà en main) ; `retranslate_segments`
+appelle `analyze_scene` (rejoué du cache `scene_key` — zéro appel LLM quand la fenêtre l'a déjà
+produite) et branche la scène sur son QA de publication (déterministes + juge, y compris le
+re-juge) — `judge_key` couvre le bloc scène, aucun trou invariant 6. *Compteurs* : le flux W4
+compte un appel `analyst` de plus dans les tests (`test_review.py`, mis à jour et documenté) —
+en production il est rejoué du cache pour une fenêtre déjà traduite. *Écart signalé (pré-existant
+v2, hors F-5)* : les traductions voisines rendues dans le message ne sont pas dans la clé (régime
+« dérivé » : (contexte, défauts, tentative) les détermine dans le flux normal) — à trancher si un
+flux les fait varier à clé constante. Tests : `tests/unit/test_repair_frame.py` (bloc scène
+ordonné/omis, voisinage ±2 et ses bornes, segment fautif jamais voisin, buts `repair` /
+`reformulate`, matériel de clé `goal` + scène) ; mises à jour : `test_translation_pipeline.py`
+(matériel de clé étendu), `test_review.py` (compteurs d'appels).
 
 ### J8 — Lot G : audit, dérive, boucle fermée
 

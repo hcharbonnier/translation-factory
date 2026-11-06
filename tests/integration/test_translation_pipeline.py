@@ -27,6 +27,7 @@ from factory.ingestion import pipeline
 from factory.llm.client import Usage, idempotency_key
 from factory.llm.roles import ModelsConfig, RoleConfig, escalate_effort, without_thinking
 from factory.models.qa import DeterministicCheck, QaCategory, QaIssue, QaSeverity
+from factory.models.translation import SceneAnalysis
 from factory.prepass import pipeline as prepass_pipeline
 from factory.qa import judge as judge_mod
 from factory.translation import pipeline as translation_pipeline
@@ -780,15 +781,22 @@ async def test_partial_repair_targets_only_suspects(file_engine, tmp_path: Path)
         pre_material = repair_mod._issues_digest(
             [SEG2], [], [DeterministicCheck(name="cjk_residual", passed=False)]
         )
+        # F-5 : le matériel porte en plus le but (`goal:repair`) et l'empreinte du
+        # bloc scène rendu (la scène stub de ce flux : registre `martial`,
+        # segment à risque SEG2).
+        goal_part = "goal:repair"
+        scene_part = repair_mod._scene_block_fingerprint(
+            SceneAnalysis(register_info="martial", risk_segments=[SEG2])
+        )
         expected = idempotency_key(
             "repair", repaired.context_hash, pre_material, "1", repaired.model, prompt_fp,
-            f"msg:{repair_mod.ATTEMPT_MESSAGE_VERSION}", SEG2,
+            f"msg:{repair_mod.ATTEMPT_MESSAGE_VERSION}", goal_part, scene_part, SEG2,
         )
         assert repaired.idempotency_key == expected
         post_material = repair_mod._issues_digest([SEG2], [], [])
         assert repaired.idempotency_key != idempotency_key(
             "repair", repaired.context_hash, post_material, "1", repaired.model, prompt_fp,
-            f"msg:{repair_mod.ATTEMPT_MESSAGE_VERSION}", SEG2,
+            f"msg:{repair_mod.ATTEMPT_MESSAGE_VERSION}", goal_part, scene_part, SEG2,
         )
 
 

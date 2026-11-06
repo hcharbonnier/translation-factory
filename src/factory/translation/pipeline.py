@@ -1162,6 +1162,7 @@ async def _translate_window_unit(
             translator_model=repair_model, attempt=repair_round,
             reasoning_effort=repair_effort, target_language=work.target_language,
             bible_version=bible.version,
+            scene=scene,
         )
         for seg_id, texte in repaired.items():
             if seg_id not in failed_set:
@@ -1169,7 +1170,7 @@ async def _translate_window_unit(
             repaired_rows[seg_id] = _AttemptRecord(
                 idempotency_key=repair_mod.repair_row_key(
                     context, failed_ids, judge_result.issues, checks, repair_round, repair_model, seg_id,
-                    repair_prompt=repair_prompt,
+                    repair_prompt=repair_prompt, scene=scene,
                 ),
                 attempt=repair_round,
                 model=repair_model,
@@ -1608,6 +1609,7 @@ async def _run_second_chance_phase(
                     bible_version=bible.version,
                     role=SECOND_CHANCE_ROLE,
                     key_namespace="second_chance",
+                    scene=candidate.scene,
                 )
                 sc_records: dict[str, _AttemptRecord] = {}
                 for seg_id, texte in sc_texts.items():
@@ -1617,7 +1619,7 @@ async def _run_second_chance_phase(
                         idempotency_key=repair_mod.second_chance_row_key(
                             candidate.context, eligible, issues_f, checks_f,
                             sc_attempt, candidate.sc_model, seg_id,
-                            repair_prompt=repair_prompt,
+                            repair_prompt=repair_prompt, scene=candidate.scene,
                         ),
                         attempt=sc_attempt,
                         prompt_fingerprint=prompt_fingerprint(repair_prompt),
@@ -2164,12 +2166,13 @@ async def retranslate_segments(
 ) -> dict[str, Any]:
     """Re-traduction ciblée (webui W4) : **nouvelles tentatives** pour les segments donnés.
 
-    Réutilise la mécanique de réparation ciblée (`repair_window`) : une clé
-    d'idempotence par tentative → nouvelle ligne `translations`
-    (`attempt = max + 1`), les lignes précédentes restent consultables
-    (provenance intacte, invariant 9). Groupé par chapitre pour ne reconstruire
-    le contexte qu'une fois par fenêtre. `progress` (W6) : un événement par
-    chapitre traité.
+    Réutilise la mécanique de réparation ciblée (`repair_window`) en but
+    `reformulate` (F-5 : « autre formulation, même fidélité » — pas de défaut à
+    corriger, une reformulation à demander) : une clé d'idempotence par
+    tentative → nouvelle ligne `translations` (`attempt = max + 1`), les lignes
+    précédentes restent consultables (provenance intacte, invariant 9). Groupé
+    par chapitre pour ne reconstruire le contexte qu'une fois par fenêtre.
+    `progress` (W6) : un événement par chapitre traité.
     """
     bible = await persist.load_bible(session, work.id)
     if bible is None:
@@ -2177,7 +2180,7 @@ async def retranslate_segments(
 
     alias_index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
     prompt_version = settings.prompts_version
-    _, _, judge_prompt, repair_prompt, judge_confirm_prompt = _format_prompts(
+    scene_prompt, _, judge_prompt, repair_prompt, judge_confirm_prompt = _format_prompts(
         scene_mod.load_scene_prompt(settings.prompts_dir, prompt_version),
         translator_mod.load_translate_prompt(settings.prompts_dir, prompt_version),
         judge_mod.load_judge_prompt(settings.prompts_dir, prompt_version),
@@ -2186,6 +2189,8 @@ async def retranslate_segments(
         work.source_language,
         work.target_language,
     )
+    analyst_model = models.get("analyst").spec
+    analyst_model_plain = without_thinking(models.get("analyst")).spec
     translator_cfg = models.get("translator")
     judge_model = models.get("judge").spec
     threshold_set_id = build_threshold_set(settings).id
@@ -2285,6 +2290,19 @@ async def retranslate_segments(
                         ),
                     }
                 )
+            # F-5 : l'analyse de scène alimente le cadre de la tentative (le
+            # même bloc que la passe de traduction) — rejouée du cache
+            # d'idempotence quand la fenêtre l'a déjà produite (zéro appel LLM).
+            scene = await scene_mod.analyze_scene(
+                gateway,
+                session,
+                context,
+                scene_prompt=scene_prompt,
+                prompt_version=prompt_version,
+                analyst_model=analyst_model,
+                analyst_model_plain=analyst_model_plain,
+                bible_version=bible.version,
+            )
             repaired = await repair_mod.repair_window(
                 gateway,
                 session,
@@ -2301,6 +2319,8 @@ async def retranslate_segments(
                 reasoning_effort=translator_effort,
                 target_language=work.target_language,
                 bible_version=bible.version,
+                scene=scene,
+                goal="reformulate",
             )
             # Frontière d'étape : libère les écritures avant la ronde de QA
             # (les passes du juge tournent sur leurs propres sessions).
@@ -2317,7 +2337,7 @@ async def retranslate_segments(
             checks = deterministic.run_deterministic_checks(
                 window, window_texts, bible, alias_index,
                 source_language=work.source_language, target_language=work.target_language,
-                generic=_generic_thresholds(settings),
+                scene=scene, generic=_generic_thresholds(settings),
             )
             judge_passes = (
                 settings.judge_passes_reinforced
@@ -2329,6 +2349,7 @@ async def retranslate_segments(
                 judge_prompt=judge_prompt, confirm_prompt=judge_confirm_prompt,
                 prompt_version=prompt_version, judge_model=judge_model,
                 passes=judge_passes, target_language=work.target_language,
+                scene=scene,
                 bible_version=bible.version,
                 session_factory=session_factory,
                 concurrency=settings.llm_phase_concurrency,
@@ -2352,6 +2373,7 @@ async def retranslate_segments(
                         prompt_version=prompt_version, judge_model=judge_model,
                         passes=settings.judge_passes_reinforced,
                         target_language=work.target_language,
+                        scene=scene,
                         bible_version=bible.version,
                         session_factory=session_factory,
                         concurrency=settings.llm_phase_concurrency,
@@ -2367,7 +2389,7 @@ async def retranslate_segments(
                 texte = window_texts[seg_id]
                 key = repair_mod.repair_row_key(
                     context, chapter_targets, [], [], attempt, translator_model, seg_id,
-                    repair_prompt=repair_prompt,
+                    repair_prompt=repair_prompt, scene=scene, goal="reformulate",
                 )
                 # Une seule ligne courante par segment : finales **et** brouillons
                 # précédents restent consultables mais sont supplantés (invariant 9).

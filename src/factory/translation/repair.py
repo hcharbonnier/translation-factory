@@ -6,12 +6,20 @@ réécriture systématique). Les termes de la bible restent obligatoires. Jusqu'
 1..`MAX_REPAIR_ATTEMPTS`) : si la première ne corrige pas le défaut, une
 seconde ronde relance, jamais une troisième.
 
+F-5 : les messages portent le **cadre complet de la passe de traduction** —
+préfixe stable, arc, entités, continuité, **analyse de scène**, puis les
+segments fautifs avec leur **voisinage ±2** (source + traduction courante). Le
+`goal` différencie la réparation (« corrige le défaut ») de la re-traduction
+ciblée W4 (`retranslate_segments` : « autre formulation, même fidélité ») —
+deux demandes distinctes, deux clés distinctes.
+
 Idempotent : clé sur le `context_hash` + segments fautifs + défauts + tentative
-+ modèle. Le digest des défauts ne porte que des **IDs et catégories**
-(segment, catégorie, gravité, noms des contrôles en échec) — jamais la
-description libre du juge (texte LLM, non déterministe d'une passe à l'autre) ;
-la clé de ligne de persistance dérive du **même matériel pré-réparation** que la
-clé d'appel, plus l'ID du segment (invariant 1 et invariant 6).
++ modèle + `goal` + **empreinte du bloc scène rendu**. Le digest des défauts ne
+porte que des **IDs et catégories** (segment, catégorie, gravité, noms des
+contrôles en échec) — jamais la description libre du juge (texte LLM, non
+déterministe d'une passe à l'autre) ; la clé de ligne de persistance dérive du
+**même matériel pré-réparation** que la clé d'appel, plus l'ID du segment
+(invariant 1 et invariant 6).
 
 La même mécanique sert la tentative de **seconde chance** des segments flaggés
 (`repair_window(role=SECOND_CHANCE_ROLE, key_namespace="second_chance")`) :
@@ -25,6 +33,7 @@ import hashlib
 import json
 from collections.abc import Callable
 from pathlib import Path
+from typing import Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -32,7 +41,8 @@ from factory.context.assembler import AssembledContext, Window
 from factory.languages import get_profile
 from factory.llm.client import CallPlan, LlmGateway, idempotency_key, prompt_fingerprint, thinking_replay
 from factory.models.qa import DeterministicCheck, QaIssue
-from factory.models.translation import TranslationOutput
+from factory.models.translation import SceneAnalysis, TranslationOutput
+from factory.translation.scene import scene_to_text
 from factory.translation.translator import expand_constraints, normalize_segment_id
 
 REPAIR_PROMPT_FILE = "repair.md"
@@ -40,14 +50,21 @@ REPAIR_PROMPT_FILE = "repair.md"
 # Nombre maximal de rondes de réparation (tentatives numérotées 1..N).
 MAX_REPAIR_ATTEMPTS = 2
 
+#: But d'une tentative guidée (F-5) : `repair` = corriger le défaut signalé ;
+#: `reformulate` = re-traduction ciblée (W4) — autre formulation, même fidélité.
+RepairGoal = Literal["repair", "reformulate"]
+
 #: Version du **format des messages** de réparation (patron `JUDGE_MESSAGE_VERSION`).
 #: Le format (blocs de contexte injectés) ne figure dans la clé qu'à travers
 #: cette constante : la changer re-joue toute tentative (jamais un rejeu d'une
 #: réparation produite avec un autre format de message — invariant 6). La v2
 #: ajoute au bloc entités le préfixe stable (style, noyau de bible), l'arc, la
 #: continuité et les voisins directs des segments fautifs (constat étape 2 :
-#: la réparation aveugle au style/voisinage introduisait des défauts).
-ATTEMPT_MESSAGE_VERSION = 2
+#: la réparation aveugle au style/voisinage introduisait des défauts). La v3
+#: (F-5) ajoute l'analyse de scène (cadre complet de la passe de traduction),
+#: étend le voisinage à ±2 segments avec leur traduction courante, et ouvre le
+#: but `reformulate` (re-traduction ciblée : autre formulation, même fidélité).
+ATTEMPT_MESSAGE_VERSION = 3
 
 
 def load_repair_prompt(prompts_dir: str | Path, version: str) -> str:
@@ -87,6 +104,19 @@ def _issues_digest(failed_ids: list[str], issues: list[QaIssue], failures: list[
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def _scene_block_fingerprint(scene: SceneAnalysis | None) -> str:
+    """Empreinte du bloc scène **tel que rendu** dans le message (F-5).
+
+    Même régime que `judge_key` (B-7) : le bloc réellement injecté entre dans la
+    clé, jamais l'objet ni le texte brut. `None` (aucun bloc) et une scène vide
+    (bloc nu `== ANALYSE DE SCÈNE ==`) **ne** sont **pas** équivalents ici — et
+    ne rendent pas le même message : les empreintes diffèrent, comme il faut.
+    Sans elle, une analyse de scène renouvelée (édition de `scene.md`, nouvelle
+    révélation) laissait servir une tentative produite avec un autre bloc.
+    """
+    return prompt_fingerprint(scene_to_text(scene)) if scene is not None else "scene:none"
+
+
 def _attempt_key(
     namespace: str,
     context: AssembledContext,
@@ -98,6 +128,8 @@ def _attempt_key(
     segment_id: str | None = None,
     *,
     repair_prompt: str,
+    scene: SceneAnalysis | None = None,
+    goal: RepairGoal = "repair",
 ) -> str:
     """Clé d'idempotence d'une tentative guidée (réparation **ou** seconde chance).
 
@@ -108,6 +140,8 @@ def _attempt_key(
     L'empreinte de **contenu** du prompt de réparation (`repair_prompt`, fragment
     de contraintes développé inclus) entre dans la clé : une édition en place de
     `prompts/{version}/repair.md` re-joue la tentative (invariant 6, §6.1).
+    F-5 : le `goal` (corriger vs reformuler) et le bloc scène rendu entrent dans
+    le matériel — deux demandes différentes sont deux appels, jamais un rejeu.
     """
     parts = [
         namespace,
@@ -117,6 +151,8 @@ def _attempt_key(
         translator_model,
         prompt_fingerprint(repair_prompt),
         f"msg:{ATTEMPT_MESSAGE_VERSION}",
+        f"goal:{goal}",
+        _scene_block_fingerprint(scene),
     ]
     if segment_id is not None:
         parts.append(segment_id)
@@ -132,6 +168,8 @@ def repair_key(
     translator_model: str,
     *,
     repair_prompt: str,
+    scene: SceneAnalysis | None = None,
+    goal: RepairGoal = "repair",
 ) -> str:
     """Clé d'idempotence d'une ronde de réparation (appel LLM, par fenêtre).
 
@@ -141,7 +179,7 @@ def repair_key(
     """
     return _attempt_key(
         "repair", context, failed_ids, issues, failures, attempt, translator_model,
-        repair_prompt=repair_prompt,
+        repair_prompt=repair_prompt, scene=scene, goal=goal,
     )
 
 
@@ -155,6 +193,8 @@ def repair_row_key(
     segment_id: str,
     *,
     repair_prompt: str,
+    scene: SceneAnalysis | None = None,
+    goal: RepairGoal = "repair",
 ) -> str:
     """Clé d'idempotence d'une ligne de réparation (par segment, UNIQUE en base).
 
@@ -164,7 +204,7 @@ def repair_row_key(
     """
     return _attempt_key(
         "repair", context, failed_ids, issues, failures, attempt, translator_model, segment_id,
-        repair_prompt=repair_prompt,
+        repair_prompt=repair_prompt, scene=scene, goal=goal,
     )
 
 
@@ -177,6 +217,8 @@ def second_chance_key(
     translator_model: str,
     *,
     repair_prompt: str,
+    scene: SceneAnalysis | None = None,
+    goal: RepairGoal = "repair",
 ) -> str:
     """Clé d'idempotence de la tentative de seconde chance (appel LLM, par fenêtre).
 
@@ -187,7 +229,7 @@ def second_chance_key(
     """
     return _attempt_key(
         "second_chance", context, failed_ids, issues, failures, attempt, translator_model,
-        repair_prompt=repair_prompt,
+        repair_prompt=repair_prompt, scene=scene, goal=goal,
     )
 
 
@@ -201,6 +243,8 @@ def second_chance_row_key(
     segment_id: str,
     *,
     repair_prompt: str,
+    scene: SceneAnalysis | None = None,
+    goal: RepairGoal = "repair",
 ) -> str:
     """Clé d'idempotence d'une ligne de seconde chance (par segment, UNIQUE en base).
 
@@ -210,7 +254,7 @@ def second_chance_row_key(
     """
     return _attempt_key(
         "second_chance", context, failed_ids, issues, failures, attempt, translator_model, segment_id,
-        repair_prompt=repair_prompt,
+        repair_prompt=repair_prompt, scene=scene, goal=goal,
     )
 
 
@@ -234,6 +278,8 @@ def attempt_key_for(
     translator_model: str,
     *,
     repair_prompt: str,
+    scene: SceneAnalysis | None = None,
+    goal: RepairGoal = "repair",
 ) -> str:
     """Clé d'appel d'une tentative guidée, déléguée au constructeur public du namespace."""
     builder = _ATTEMPT_KEY_BUILDERS.get(key_namespace)
@@ -241,7 +287,7 @@ def attempt_key_for(
         raise ValueError(f"namespace de clé inconnu : {key_namespace!r}")
     return builder(
         context, failed_ids, issues, failures, attempt, translator_model,
-        repair_prompt=repair_prompt,
+        repair_prompt=repair_prompt, scene=scene, goal=goal,
     )
 
 
@@ -254,7 +300,9 @@ def build_repair_messages(
     failures: list[DeterministicCheck],
     repair_prompt: str,
     *,
+    scene: SceneAnalysis | None = None,
     target_language: str = "fr",
+    goal: RepairGoal = "repair",
 ) -> list[dict[str, str]]:
     """Messages de réparation ; la langue de sortie est déclarée (v3) et les
     segments suspects des contrôles déterministes sont nommés.
@@ -266,6 +314,13 @@ def build_repair_messages(
     actuelle, « ne pas modifier »). Sans ce cadre, la réparation corrigeait le
     défaut signalé en cassant le style, la politesse ou la cohérence de registre
     qu'elle ne pouvait pas voir (constat étape 2, split test).
+
+    `ATTEMPT_MESSAGE_VERSION` 3 (F-5) ajoute l'**analyse de scène** (le même
+    bloc que la passe de traduction, après la continuité), étend le voisinage à
+    **±2 segments** avec leur traduction courante, et ouvre `goal` :
+    `repair` = « Corrige UNIQUEMENT les segments listés » ; `reformulate`
+    (re-traduction ciblée W4) = « autre formulation, même fidélité » — la
+    demande n'est pas la même, la clé d'idempotence ne l'est pas non plus.
     """
     segment_by_id = {s.id: s for s in window.segments}
     failed_set = set(failed_ids)
@@ -288,16 +343,22 @@ def build_repair_messages(
     parts.append("")
     parts.append(context.blocks[3])
     parts.append("")
-    parts.append("== SEGMENTS À CORRIGER (voisins pour la cohérence, ne pas modifier) ==")
+    if scene is not None:
+        parts.append(scene_to_text(scene))
+        parts.append("")
+    if goal == "repair":
+        parts.append("== SEGMENTS À CORRIGER (voisins pour la cohérence, ne pas modifier) ==")
+    else:
+        parts.append("== SEGMENTS À REFORMULER (voisins pour la cohérence, ne pas modifier) ==")
     for seg_id in failed_ids:
         seg = segment_by_id.get(seg_id)
         if seg is None:
             continue
         pos = ordered_ids.index(seg_id) if seg_id in ordered_ids else -1
-        for neighbor_id in (
-            ordered_ids[pos - 1] if pos > 0 else None,
-            ordered_ids[pos + 1] if pos < len(ordered_ids) - 1 else None,
-        ):
+        for offset in (-2, -1, 1, 2):
+            neighbor_id = (
+                ordered_ids[pos + offset] if 0 <= pos + offset < len(ordered_ids) else None
+            )
             if neighbor_id is None or neighbor_id in failed_set:
                 continue
             neighbor = segment_by_id.get(neighbor_id)
@@ -314,10 +375,14 @@ def build_repair_messages(
     if failure_labels:
         parts.append(f"Contrôles déterministes en échec : {', '.join(failure_labels)}")
     parts.append("")
-    parts.append(
-        f"Langue de sortie : {target_name}.\n"
-        "Corrige UNIQUEMENT les segments listés. Réponds UNIQUEMENT avec le JSON."
-    )
+    if goal == "repair":
+        instruction = "Corrige UNIQUEMENT les segments listés. Réponds UNIQUEMENT avec le JSON."
+    else:
+        instruction = (
+            "Reformule UNIQUEMENT les segments listés : autre formulation, même fidélité "
+            "(mêmes informations, même style, même longueur). Réponds UNIQUEMENT avec le JSON."
+        )
+    parts.append(f"Langue de sortie : {target_name}.\n{instruction}")
     return [{"role": "system", "content": repair_prompt}, {"role": "user", "content": "\n".join(parts)}]
 
 
@@ -340,6 +405,8 @@ async def repair_window(
     bible_version: int | None = None,
     role: str = "translator",
     key_namespace: str = "repair",
+    scene: SceneAnalysis | None = None,
+    goal: RepairGoal = "repair",
 ) -> dict[str, str]:
     """Répare les segments fautifs ; retourne {segment_id: texte corrigé}.
 
@@ -355,6 +422,10 @@ async def repair_window(
     rôle est journalisé tel quel dans `llm_calls` (invariant 9) et la clé
     d'idempotence reste dans son namespace (`second_chance_key`), avec le spec
     du rôle dédié et l'index de tentative (invariant 6).
+
+    `scene` porte l'analyse de scène de la fenêtre (F-5) — le même bloc que la
+    passe de traduction ; `goal="reformulate"` demande une **autre formulation à
+    fidélité égale** (re-traduction ciblée W4) au lieu de corriger un défaut.
     """
     plan = CallPlan(
         role=role,
@@ -366,11 +437,13 @@ async def repair_window(
             issues,
             failures,
             repair_prompt,
+            scene=scene,
             target_language=target_language,
+            goal=goal,
         ),
         key=attempt_key_for(
             key_namespace, context, failed_ids, issues, failures, attempt, translator_model,
-            repair_prompt=repair_prompt,
+            repair_prompt=repair_prompt, scene=scene, goal=goal,
         ),
         reasoning_effort=reasoning_effort,
     )

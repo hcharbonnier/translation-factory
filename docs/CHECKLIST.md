@@ -600,8 +600,12 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       réservé au traducteur/juge (R12/F10 préservé) ; mention « Pas de guide de style »
       retirée de `scene.md` ; clé de scène = empreinte de contenu du bloc rendu (`vt`) ;
       `CONTEXT_RENDER_VERSION` 5 → 6 (F-8 montera cumulativement dans la même version)
-- [ ] **F-5** réparation à
-      contexte complet ; **F-6** réparation locale ; **F-8** continuité étiquetée *(étiquette
+- [x] **F-5** tentative guidée à contexte complet — **livré le 06/11** : analyse de scène dans le
+      cadre de réparation (bloc de la passe de traduction), voisinage ±2 avec traduction
+      courante, `goal="reformulate"` pour `retranslate_segments` (« autre formulation, même
+      fidélité ») ; `ATTEMPT_MESSAGE_VERSION` 3 + `goal` et empreinte du bloc scène rendu dans
+      les clés — `tests/unit/test_repair_frame.py`
+- [ ] **F-6** réparation locale ; **F-8** continuité étiquetée *(étiquette
       « source non traduite » livrée 05/11 avec J6 — reste : omettre le verbatim au premier
       passage)* ; **F-9** escalade proportionnelle + température par rôle (adapter la sonde
       `hard_window_rate`) ; **F-10** politesse par profil cible

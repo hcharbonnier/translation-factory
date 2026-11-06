@@ -1,0 +1,209 @@
+"""Tests F-5 : cadre complet de la tentative guidée (scène, voisinage ±2, but).
+
+La réparation porte le cadre de la passe de traduction — préfixe stable, arc,
+entités, continuité, **analyse de scène** — puis les segments fautifs avec leur
+voisinage **±2** (source + traduction courante, « ne pas modifier »). Le `goal`
+différencie la correction d'un défaut (`repair`) de la re-traduction ciblée W4
+(`reformulate` : « autre formulation, même fidélité ») : deux demandes
+distinctes, deux clés d'idempotence distinctes (invariant 6).
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any, cast
+
+from factory.models.translation import SceneAnalysis, Speaker
+from factory.translation import repair as repair_mod
+from factory.translation.repair import build_repair_messages
+
+
+def _context() -> SimpleNamespace:
+    return SimpleNamespace(
+        blocks=[
+            "PREFIX (consignes + guide de style + noyau de bible)",
+            "ARC",
+            "ENTITÉS (décisions + matrice d'appel)",
+            "CONTINUITÉ",
+            "[fenêtre]",
+        ],
+        context_hash="hash",
+    )
+
+
+def _window(size: int = 6) -> SimpleNamespace:
+    segs = [SimpleNamespace(id=f"s{i}", source_text=f"source {i}") for i in range(1, size + 1)]
+    return SimpleNamespace(segments=segs)
+
+
+def _translations(size: int = 6) -> dict[str, str]:
+    return {f"s{i}": f"t{i}" for i in range(1, size + 1)}
+
+
+def _scene() -> SceneAnalysis:
+    return SceneAnalysis(
+        register_info="dialogue vif",
+        speakers=[Speaker(segment_id="s3", entity="林黛玉", addressed_to="贾宝玉")],
+    )
+
+
+def test_repair_messages_carry_the_scene_block() -> None:
+    """F-5 : l'analyse de scène (bloc de la passe de traduction) entre dans le cadre."""
+    messages = build_repair_messages(
+        cast(Any, _context()),
+        cast(Any, _window()),
+        ["s3"],
+        _translations(),
+        [],
+        [],
+        "PROMPT",
+        scene=_scene(),
+    )
+    user = messages[1]["content"]
+    assert "== ANALYSE DE SCÈNE ==" in user
+    assert "dialogue vif" in user
+    assert "林黛玉" in user
+    order = (user.index("CONTINUITÉ"), user.index("ANALYSE DE SCÈNE"), user.index("SEGMENTS"))
+    assert order == tuple(sorted(order)), "scène après la continuité, avant les segments"
+
+
+def test_repair_messages_skip_the_scene_block_without_scene() -> None:
+    user = build_repair_messages(
+        cast(Any, _context()),
+        cast(Any, _window()),
+        ["s3"],
+        _translations(),
+        [],
+        [],
+        "PROMPT",
+    )[1]["content"]
+    assert "ANALYSE DE SCÈNE" not in user
+
+
+def test_neighborhood_spans_two_segments_with_current_translations() -> None:
+    """F-5 : voisinage ±2 avec la traduction courante ; au-delà, rien."""
+    user = build_repair_messages(
+        cast(Any, _context()),
+        cast(Any, _window()),
+        ["s3"],
+        _translations(),
+        [],
+        [],
+        "PROMPT",
+    )[1]["content"]
+    for neighbor, text in (("s1", "t1"), ("s2", "t2"), ("s4", "t4"), ("s5", "t5")):
+        assert f"[{neighbor}] voisin : source {neighbor[1:]} → {text}" in user
+    assert "[s6] voisin" not in user, "hors voisinage ±2"
+    assert "[s3] source : source 3" in user
+    assert "[s3] traduction actuelle : t3" in user
+
+
+def test_failed_segments_are_never_rendered_as_neighbors() -> None:
+    user = build_repair_messages(
+        cast(Any, _context()),
+        cast(Any, _window()),
+        ["s3", "s4"],
+        _translations(),
+        [],
+        [],
+        "PROMPT",
+    )[1]["content"]
+    assert "[s3] voisin" not in user
+    assert "[s4] voisin" not in user
+    assert "[s3] source : source 3" in user
+    assert "[s4] source : source 4" in user
+
+
+def test_reformulate_goal_asks_another_formulation() -> None:
+    """F-5 : `retranslate_segments` demande « autre formulation, même fidélité »."""
+    user = build_repair_messages(
+        cast(Any, _context()),
+        cast(Any, _window()),
+        ["s3"],
+        _translations(),
+        [],
+        [],
+        "PROMPT",
+        goal="reformulate",
+    )[1]["content"]
+    assert "SEGMENTS À REFORMULER" in user
+    assert "autre formulation, même fidélité" in user
+    assert "Corrige UNIQUEMENT" not in user
+
+
+def test_repair_goal_keeps_the_correction_instruction() -> None:
+    user = build_repair_messages(
+        cast(Any, _context()),
+        cast(Any, _window()),
+        ["s3"],
+        _translations(),
+        [],
+        [],
+        "PROMPT",
+    )[1]["content"]
+    assert "SEGMENTS À CORRIGER" in user
+    assert "Corrige UNIQUEMENT les segments listés" in user
+    assert "autre formulation" not in user
+
+
+def test_goal_and_scene_enter_the_key() -> None:
+    """Deux demandes distinctes : jamais le même cache (invariant 6)."""
+    ctx = cast(Any, _context())
+    base = repair_mod.repair_key(ctx, ["s3"], [], [], 1, "m", repair_prompt="P")
+    assert (
+        repair_mod.repair_key(ctx, ["s3"], [], [], 1, "m", repair_prompt="P", goal="reformulate")
+        != base
+    )
+    assert (
+        repair_mod.repair_row_key(
+            ctx, ["s3"], [], [], 1, "m", "s3", repair_prompt="P", goal="reformulate"
+        )
+        != repair_mod.repair_row_key(ctx, ["s3"], [], [], 1, "m", "s3", repair_prompt="P")
+    )
+    assert repair_mod.repair_key(ctx, ["s3"], [], [], 1, "m", repair_prompt="P", scene=_scene()) != base
+    assert repair_mod.second_chance_key(
+        ctx, ["s3"], [], [], 1, "m", repair_prompt="P", scene=_scene()
+    ) != repair_mod.second_chance_key(ctx, ["s3"], [], [], 1, "m", repair_prompt="P")
+
+
+def test_scene_fingerprint_tracks_the_rendered_block() -> None:
+    """L'empreinte suit le bloc rendu : `None` ≠ scène vide ≠ autre scène."""
+    ctx = cast(Any, _context())
+    without = repair_mod.repair_key(ctx, ["s3"], [], [], 1, "m", repair_prompt="P")
+    empty = repair_mod.repair_key(
+        ctx, ["s3"], [], [], 1, "m", repair_prompt="P", scene=SceneAnalysis()
+    )
+    filled = repair_mod.repair_key(
+        ctx, ["s3"], [], [], 1, "m", repair_prompt="P", scene=_scene()
+    )
+    assert len({without, empty, filled}) == 3
+    again = repair_mod.repair_key(
+        ctx,
+        ["s3"],
+        [],
+        [],
+        1,
+        "m",
+        repair_prompt="P",
+        scene=SceneAnalysis(
+            register_info="dialogue vif",
+            speakers=[Speaker(segment_id="s3", entity="林黛玉", addressed_to="贾宝玉")],
+        ),
+    )
+    assert again == filled, "même bloc rendu → même clé (déterminisme)"
+
+
+def test_attempt_key_for_forwards_goal_and_scene() -> None:
+    """Le dispatch public partage le matériel exact des constructeurs (contrat)."""
+    ctx = cast(Any, _context())
+    scene = _scene()
+    assert repair_mod.attempt_key_for(
+        "repair", ctx, ["s3"], [], [], 1, "m", repair_prompt="P", scene=scene, goal="reformulate"
+    ) == repair_mod.repair_key(
+        ctx, ["s3"], [], [], 1, "m", repair_prompt="P", scene=scene, goal="reformulate"
+    )
+    assert repair_mod.attempt_key_for(
+        "second_chance", ctx, ["s3"], [], [], 1, "m", repair_prompt="P", scene=scene
+    ) == repair_mod.second_chance_key(
+        ctx, ["s3"], [], [], 1, "m", repair_prompt="P", scene=scene
+    )
