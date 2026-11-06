@@ -79,6 +79,7 @@ class AuditSummary:
     rounds: int = 0
     repaired_segments: int = 0
     remaining_blocking: int = 0
+    style_drifts: int = 0
 
 
 @activity.defn
@@ -117,6 +118,7 @@ async def arc_audit_activity(work_id: str) -> AuditSummary:
             rounds=loop.rounds,
             repaired_segments=len(loop.repaired_segments),
             remaining_blocking=loop.unresolved_findings,
+            style_drifts=sum(1 for finding in findings if finding.kind == "style_drift"),
         )
 
 

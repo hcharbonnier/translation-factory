@@ -83,6 +83,19 @@ class Settings(BaseSettings):
     # s'arrête aussi dès que les écarts `blocking` ne baissent plus.
     audit_max_rounds: Annotated[int, Field(ge=0, le=10)] = 2
 
+    # --- G-2 : audit de dérive stylistique (seuils pré-enregistrés §6.3) -----
+    # z-score borné (|z| <= 3) au-delà duquel un arc dérive ; nombre minimal
+    # d'arcs mesurés pour que la dispersion soit interprétable.
+    style_drift_z: Annotated[float, Field(ge=1.0, le=6.0)] = 2.5
+    style_drift_min_arcs: Annotated[int, Field(ge=2, le=20)] = 3
+    # Étage LLM échantillonné (rôle `analyst`) : frontières d'arcs auditées,
+    # segments de chaque côté, longueur minimale d'un extrait. `max_pairs=0`
+    # ou `enabled=False` coupe l'étage LLM (l'étage déterministe reste actif).
+    style_audit_enabled: bool = True
+    style_audit_max_pairs: Annotated[int, Field(ge=0, le=50)] = 8
+    style_audit_segments: Annotated[int, Field(ge=1, le=10)] = 3
+    style_audit_min_chars: Annotated[int, Field(ge=0, le=5000)] = 200
+
     # Revue de nomenclature à couverture complète (plan nommage N3) : borne de
     # coût optionnelle — les décisions sont relues par fréquence décroissante
     # jusqu'à cette borne ; défaut illimité (plus de plafond implicite de 200).

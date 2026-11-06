@@ -265,7 +265,11 @@ async def test_fill_candidates_proxy_needs_no_published_row_and_keys_by_text(
     )
     assert [r.human for r in filled] == ["accepted", "accepted"]
     assert len(bodies) == 2, "p00099 n'a aucune ligne publiée — le candidat n'en a pas besoin"
-    assert "candidat A" in bodies[0]["messages"][-1]["content"]
+    # `gather` ne garantit pas l'ordre des appels : chaque candidat doit être
+    # envoyé, jamais « le premier corps est la première ligne ».
+    contents = [body["messages"][-1]["content"] for body in bodies]
+    assert any("candidat A" in content for content in contents)
+    assert any("candidat B" in content for content in contents)
     again = await proxy.fill_candidates_proxy(
         gateway, session_factory, rows,
         source_language="zh-s", target_language="fr", model="m/proxy",

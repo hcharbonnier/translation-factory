@@ -134,9 +134,9 @@ CHECKLIST.
 ### 2.5 Écarts connus assumés
 
 - **Dérive stylistique et tu/vous localisés** : la boucle audit → re-traduction est fermée
-  (G-1, 06/11) pour les écarts `blocking` portés par un segment ; l'audit de style (G-2), le
-  tu/vous à date et par segment (G-3) et la couverture des futurs types `blocking` (G-4) restent
-  à livrer.
+  (G-1, 06/11) pour les écarts `blocking` portés par un segment ; l'audit de dérive stylistique
+  (G-2, 06/11 : stylométrie déterministe + LLM échantillonné) est livré, le tu/vous à date et par
+  segment (G-3) et la couverture des futurs types `blocking` (G-4) restent à livrer.
 - **Auto-préférence** : juge, confirmation et seconde chance restent d'une autre famille que le
   traducteur ; garde-fou porté par l'admin (D-M9), jamais vérifié par le code.
 - La **confirmation `B-4` est faite par le même modèle** que celui qui a signalé le défaut, avec
@@ -224,7 +224,7 @@ chapitre/œuvre jamais traduits (E-4 ○).
 | # | Constat | Lot | État |
 |---|---|---|---|
 | V1 | Audit en lecture seule | G-1 | ✔ (06/11 : audit fermé, re-traduction ciblée bornée) |
-| V2 | Pas d'audit de style/ton/continuité/dérive | G-2 | ○ |
+| V2 | Pas d'audit de style/ton/continuité/dérive | G-2 | ✔ (06/11 : stylométrie déterministe + audit LLM échantillonné aux frontières d'arcs) |
 | V3 | Titres jamais traduits ; libellés d'export en français | E-4 | ○ |
 | V4 | Couture Temporal sautée pour le dernier lot | A-4 | ✔ |
 | V5 | `context_hash` : alias, textes de résumés ; `_prev_summary` dupliqué | A-1 | ✔ |
@@ -1127,7 +1127,7 @@ prompt change → `prompt_fingerprint` nouveau, re-traduction groupée en fin de
 F-8/F-9 ; `CONTEXT_RENDER_VERSION` reste **6** (aucun `_block_*` modifié). Tests :
 `test_prompt_formatting.py` (rendu de/es/it/pt/ru/ko, retrait hors T-V), `test_repair_messages.py`.
 
-### J8 — Lot G : audit, dérive, boucle fermée *(G-1 livré 06/11 ; G-2/G-3/G-4 à faire)*
+### J8 — Lot G : audit, dérive, boucle fermée *(G-1/G-2 livrés 06/11 ; G-3/G-4 à faire)*
 
 - **G-1** audit → `AuditFinding.segment_id` → `invalidate_stale` ciblé → `retranslate_segments` →
   ré-audit ; `audit_max_rounds` = 2, arrêt si les écarts ne baissent plus ; budget agrégé avec les
@@ -1150,18 +1150,41 @@ un `blocking` sans segment (tu/vous agrégé) est rapporté tant que G-3 ne le l
 L'invalidation est **par segment** (`audit/invalidation.mark_segments_stale`, appelée par
 `retranslate_segments(invalidate=True)` juste avant la publication) : le groupe `F-7`
 garde son hash, seules les lignes ciblées passent `stale`, le chapitre n'est jamais
-invalidé en bloc. `Settings.audit_max_rounds` (2, pré-enregistré §6.3 ; 0 = lecture
-seule) borne les rondes ; la boucle s'arrête dès que le nombre d'écarts `blocking` ne
-baisse plus (`stop_reason` `clean|reported|max_rounds|no_progress|disabled` — `reported`
-signale un `blocking` non localisé, ex. tu/vous agrégé en attente de G-3). Chaque ronde
-est persistée dans `audit_findings` (migration `0028` : `round`, `kind`, `severity`,
-`entity_id`, `segment_id`, `details`, `status` ∈ `open|reported|repaired|remaining`).
-Les appels de correction portent le run `audit-{work_id}`, agrégé au budget avec
-`translate-`/`seam-` (A-5) et au coût par œuvre de la webui. L'audit n'étant plus en
-lecture seule, `STAGE_CONFLICTS["audit"]` le verrouille comme `translate`. Tests :
-`test_arc_audit.py` (gravité/cibles), `test_m4.py` (correction effective et arrêt sans
-progrès), `test_rename.py` (matrice de verrous), chemin Temporal inchangé
+invalidé en bloc. `Settings.audit_max_rounds` (2, pré-enregistré §6.3 ; 0 = correction
+désactivée, l'audit stylistique G-2 restant actif) borne les rondes ; la boucle s'arrête dès que
+le nombre d'écarts `blocking` ne baisse plus (`stop_reason`
+`clean|reported|max_rounds|no_progress|disabled` — `reported` signale un `blocking` non localisé,
+ex. tu/vous agrégé en attente de G-3). Chaque ronde est persistée dans `audit_findings`
+(migration `0028` : `round`, `kind`, `severity`, `entity_id`, `segment_id`, `details`, `status`
+∈ `open|reported|repaired|remaining`). Les appels de correction portent le run
+`audit-{work_id}`, agrégé au budget avec `translate-`/`seam-` (A-5) et au coût par œuvre de la
+webui. L'audit n'étant plus en lecture seule, `STAGE_CONFLICTS["audit"]` le verrouille comme
+`translate`. Tests : `test_arc_audit.py` (gravité/cibles), `test_m4.py` (correction effective et
+arrêt sans progrès), `test_rename.py` (matrice de verrous), chemin Temporal inchangé
 (`arc_audit_activity` appelle la même boucle).
+
+*Note de livraison (G-2, 06/11) :* l'audit se complète de deux étages dans
+`factory/audit/style.py`. (1) **Déterministe** : par chapitre puis par arc, longueur moyenne de
+phrase, part de dialogue, ratio cible/source, richesse lexicale (Herdan) et densité de
+ponctuation, avec une tokenisation par profil cible (`space_aware` : mots ; CJK : caractères).
+Les arcs sont comparés par z-score **borné** (|z| ≤ 3, `style_drift_z` = 2,5,
+`style_drift_min_arcs` = 3) ; un `AuditFinding(kind="style_drift")` `warning` est émis par arc
+dérivant, sans `segment_id` — une dérive s'instruit (guide de style, décision éditoriale), elle
+ne se re-traduit pas automatiquement (G-4). Un outlier unique n'atteint 2,5 qu'à partir de 8 arcs
+mesurés (z = √(n-1)) ; en dessous, l'étage LLM reste le seul signal. (2) **LLM échantillonné** :
+aux frontières d'arcs (fin N-1 / début N), le rôle `analyst` compare les extraits traduits au
+guide de style et rend un verdict structuré (`drift`, `severity`, `observations`, `confidence`) ;
+l'échantillonnage est déterministe et borné (`style_audit_max_pairs` = 8, `_segments` = 3,
+`_min_chars` = 200). La clé d'idempotence porte l'empreinte du prompt
+(`prompts/v5/style_audit.md`), la version du guide, le modèle et les IDs/hashes des extraits
+(invariant 6) ; le run reste `audit-{work_id}` (budget A-5). `audit_work` reste une **lecture**
+(la vue d'audit de la webui ne déclenche aucun appel LLM) ; l'étage LLM vit dans
+`run_audit_correction` et se coupe par `style_audit_enabled=False` (les scénarios d'orchestration
+qui comptent les appels le désactivent). Les verdicts LLM sont des `warning` persistés en ronde 0
+(`audit_findings`) et ne rouvrent aucune traduction. Tests : `test_style_audit.py` (métriques,
+z-score, échantillonnage, clés, déterminisme), `test_m4.py` (verdict LLM = warning persisté,
+aucune re-traduction). Ajouter le prompt d'audit ne touche aucun prompt de traduction :
+`CONTEXT_RENDER_VERSION` reste 6 et aucune invalidation n'est requise.
 
 ### J9 — SOTA avancé : décisions à prendre sur données (ex-C3)
 
@@ -1239,7 +1262,7 @@ les tranche pas.
   A5/H11 (négatifs réels), cas `Lake Rusty.`. Inutile pour H1/H3/H4/H6/H7. Un aligneur paragraphe
   (`V-12`) reste **différé**, décidé sur les données de `V-11`.
 
-### 6.3 Seuils : valeurs de départ pré-enregistrées (27/10/2026)
+### 6.3 Seuils : valeurs de départ pré-enregistrées (27/10/2026, complété 06/11/2026)
 
 | Seuil | Valeur de départ | Où | Régime |
 |---|---|---|---|
@@ -1252,6 +1275,9 @@ les tranche pas.
 | `generic_lingua_enabled` / `_min_confidence` | faux / 0,5 | `Settings` | fixé par V-13 |
 | `naming_confidence_threshold` | 0,6 | `Settings` | fixé avant mesure ; critère d'acceptation §7 |
 | `audit_max_rounds` | 2 | `Settings` (G-1) | pré-enregistré ; livré 06/11 |
+| `style_drift_z` (G-2) | 2,5 (z borné à ±3) | `audit/style.py`, `Settings` | **pré-enregistré le 06/11/2026** ; un outlier unique n'atteint 2,5 qu'à partir de 8 arcs mesurés (z = √(n-1)) |
+| `style_drift_min_arcs` (G-2) | 3 | `Settings` | pré-enregistré 06/11 (garde de dispersion) |
+| `style_audit_max_pairs` / `_segments` / `_min_chars` (G-2) | 8 / 3 / 200 | `Settings` | pré-enregistré 06/11 (borne de coût, extraits non bruités) |
 | `judge_passes` / `judge_passes_reinforced` / max | 3 / 10 / 10 | `Settings` | — |
 | Désaccord inter-passes (re-juge B-6) | 1/3 de dissidence sur une clé `major+` | `Settings.judge_disagreement_rejudge` | **fixé avant mesure le 29/10/2026** (J2) — avec 3 passes, toute clé `major+` non unanime l'atteint |
 | `variant_cap` | reliquat = 0 | sonde | pré-enregistré |
@@ -1568,7 +1594,7 @@ paire) · clés d'idempotence du juge · fenêtrage dynamique et repli par divis
 | `prepass/{map,reduce,style_guide,summaries}.py` | J5, J6 | extraction enrichie, fusions avec contexte, `alias_of` daté, guide sur extraits, résumés par la tête |
 | `export/typography.py`, `languages.py`, `export/epub.py` | J4 | profils, titres traduits, libellés, TOC hiérarchique, JSONL complet |
 | `ingestion/cleaner.py`, `languages.py` (`CleanerRules`) | J3 | paratexte de traducteur (E-5b), notes d'auteur |
-| `audit/{arc_audit,invalidation,closed_loop}.py`, `temporal/{book_workflow,activities/*}.py` | J8 | boucle fermée, dérive, règles à date, budget agrégé |
+| `audit/{arc_audit,invalidation,closed_loop,style,findings}.py`, `temporal/{book_workflow,activities/*}.py` | J8 | boucle fermée, dérive, règles à date, budget agrégé |
 | `db/orm.py`, `db/persist.py` + migrations | J2–J8 | §8 |
 | `evaluation/{probes,calibration,parallel_corpus}.py`, `cli.py` (`probe`), `config.py` | J1–J3 | sondes V-8…V-15, `reliability_table`/`ece`, `ThresholdSet`, seuils |
 | `web/routers/…evaluation…`, `webui/…`, `locales/parts/*.en.json` | J6, V-10 | genre éditable, onglet « Sondes », résultats d'audit |

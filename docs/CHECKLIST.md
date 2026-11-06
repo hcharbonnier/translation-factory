@@ -8,10 +8,10 @@ Checklist **unique** du projet. Elle absorbe `CHECKLIST-migration-litellm.md` (s
 Convention : `- [x]` fait · `- [ ]` à faire · `- [!]` alerte. Preuve = code + test présents.
 Les identifiants (`B-6`, `J2`, `V-8a`, `H11`…) renvoient à `docs/plan.md`.
 
-Compteur de non-régression faisant foi : **1703 tests verts** (1 skip ; exécution complète le
-06/11, post-J8/G-1) · `mypy --strict` (**165 fichiers**) ·
+Compteur de non-régression faisant foi : **1714 tests verts** (1 skip ; exécution complète le
+06/11, post-J8/G-2) · `mypy --strict` (**167 fichiers**) ·
 `ruff` · bundles i18n **rejoués le 05/11** (941 chaînes, parité en/fr OK) ; webui
-(`tsc`/`test:pure`) **rejoués le 05/11** (vert ; aucun changement webui en G-1). Flaky corrigé le 29/10 :
+(`tsc`/`test:pure`) **rejoués le 05/11** (vert ; aucun changement webui en G-2). Flaky corrigé le 29/10 :
 `test_stop_active_refuses_unconfirmed_conflicts_over_api` (événement `held` partagé jamais
 re-nettoyé entre deux attentes — course sur le statut `running` sous charge). *(Piège
 méthodologique avéré à trois reprises : un handover « non committé » décrivait un état déjà
@@ -643,7 +643,7 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       en dur dans `pipeline.py` ; profil sans distinction T-V → jeton retiré ;
       `CONTEXT_RENDER_VERSION` reste à 6 (rendu dans le prompt, couvert par
       `prompt_fingerprint`) — `test_prompt_formatting.py`, `test_repair_messages.py`
-### J8 — Lot G : audit — **en cours** (G-1 livré le 06/11)
+### J8 — Lot G : audit — **en cours** (G-1 et G-2 livrés le 06/11)
 
 - [x] **G-1** boucle audit → correction → ré-audit bornée, persistée (`audit_findings`) ; ferme l'écart
       sur l'invariant 8 — **livré le 06/11** : `factory/audit/closed_loop.py` (`audit_max_rounds` = 2,
@@ -655,9 +655,17 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       `audit-{work_id}` agrégé au budget avec `translate-`/`seam-` (A-5) et au coût de la webui ;
       l'audit n'étant plus en lecture seule, `STAGE_CONFLICTS["audit"]` le verrouille comme
       `translate` — `test_m4.py`, `test_arc_audit.py`, `test_rename.py`
-- [ ] **G-2** dérive stylistique (stylométrie + LLM échantillonné) ; **G-3** tu/vous et noms à date et
-      par segment ; **G-4** seuls les écarts `blocking` rouvrent une traduction (sélection déjà
-      appliquée par G-1, reste à couvrir les futurs types d'audit)
+- [x] **G-2** dérive stylistique — **livré le 06/11** : `factory/audit/style.py` (métriques
+      déterministes chapitre/arc — longueur de phrase, part de dialogue, ratio cible/source,
+      richesse lexicale, ponctuation — z-score borné `style_drift_z` = 2,5, `style_drift_min_arcs`
+      = 3 ; `AuditFinding(kind="style_drift")` warning sans `segment_id`) + étage LLM échantillonné
+      (frontières d'arcs, rôle `analyst`, `prompts/v5/style_audit.md`, borné par
+      `style_audit_max_pairs`/`_segments`/`_min_chars`, clé sur IDs/hashes + empreinte de prompt) ;
+      l'étage LLM vit dans `run_audit_correction` (pas dans `audit_work`, qui reste une lecture) et
+      se coupe par `style_audit_enabled=False`. Tests : `test_style_audit.py` (unitaire + intégration),
+      `test_m4.py` (verdict LLM = warning persisté, aucune re-traduction)
+- [ ] **G-3** tu/vous et noms à date et par segment ; **G-4** seuls les écarts `blocking` rouvrent
+      une traduction (sélection déjà appliquée par G-1/G-2, reste à couvrir les futurs types d'audit)
 
 ### J9 — SOTA avancé (décisions écrites, plan §5/J9)
 

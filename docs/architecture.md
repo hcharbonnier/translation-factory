@@ -213,7 +213,7 @@ Après traduction d'un arc, une activité interroge la base :
 • apparition de nouvelles entités sans décision enregistrée ;
 • dérive de style mesurée sur échantillons (longueur moyenne des phrases, lexique, ponctuation).
 
-Depuis G-1, l'audit n'est plus en lecture seule : les écarts `blocking` localisés sont invalidés au niveau du segment, re-traduits avec les mêmes garde-fous que la production puis re-audités, bornés par `audit_max_rounds` (2) et arrêtés dès que les écarts ne baissent plus. Les rondes sont persistées (`audit_findings`) ; les `warning` sont rapportés sans réécriture.
+Depuis G-1, l'audit n'est plus en lecture seule : les écarts `blocking` localisés sont invalidés au niveau du segment, re-traduits avec les mêmes garde-fous que la production puis re-audités, bornés par `audit_max_rounds` (2) et arrêtés dès que les écarts ne baissent plus. Les rondes sont persistées (`audit_findings`) ; les `warning` sont rapportés sans réécriture. G-2 ajoute la dérive stylistique : métriques déterministes par chapitre et par arc (longueur de phrase, part de dialogue, ratio cible/source, richesse lexicale, ponctuation) comparées arc à arc par z-score borné, et verdict LLM échantillonné aux frontières d'arcs (rôle `analyst`, guide de style) — les deux en `warning`, sans re-traduction automatique.
 10.2 Invalidation façon système de build
 Si une décision de bible change (nouvelle version d'un term_decision, d'une règle d'appellation, du guide de style), le système :
 1. retrouve via segment_terms les segments dépendants ;

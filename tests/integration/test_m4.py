@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest_asyncio
-from sqlalchemy import select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from factory.audit.arc_audit import audit_work
@@ -22,7 +22,9 @@ from factory.audit.closed_loop import run_audit_correction
 from factory.audit.invalidation import invalidate_stale
 from factory.context.alias_index import AliasIndex
 from factory.db import persist
+from factory.db.orm import Arc as ArcRow
 from factory.db.orm import AuditFindingRow, Base, Segment, SegmentTerm, TermDecision, Translation
+from factory.db.orm import Chapter as ChapterRow
 from factory.ingestion import pipeline
 from factory.llm.client import Usage
 from factory.prepass import pipeline as prepass_pipeline
@@ -105,6 +107,11 @@ def _handler(model: str, body: dict[str, Any]) -> str:
         return json.dumps({"type": "character", "reason": "ok"}, ensure_ascii=False)
     if "résumé de synthèse" in system:
         return json.dumps({"summary": "Résumé de synthèse."}, ensure_ascii=False)
+    if "analyste stylistique" in system:
+        return json.dumps(
+            {"drift": False, "severity": "none", "observations": [], "confidence": 0.9},
+            ensure_ascii=False,
+        )
     raise AssertionError(f"prompt inattendu : {system[:60]}")
 
 
@@ -463,3 +470,95 @@ async def test_audit_closed_loop_stops_when_findings_do_not_decrease(db_setup) -
         ).scalars().all()
         assert rows
         assert all(row.status == "remaining" for row in rows)
+
+
+def _style_drift_handler(model: str, body: dict[str, Any]) -> str:
+    system = body["messages"][0]["content"]
+    if "analyste stylistique" in system:
+        return json.dumps(
+            {
+                "drift": True,
+                "severity": "major",
+                "observations": ["registre relâché au début de l'arc suivant"],
+                "confidence": 0.8,
+            },
+            ensure_ascii=False,
+        )
+    return _handler(model, body)
+
+
+def _gateway_with(tmp_path: Path, handler):
+    async def _make():
+        return build_stub_gateway(
+            None, make_transport(handler), tmp_path / "art", run_id="audit-w1"
+        )
+
+    return _make
+
+
+async def test_style_audit_llm_reports_without_retranslating(db_setup) -> None:
+    """G-2 : un verdict de dérive est un `warning` persisté, jamais une re-traduction."""
+    tmp_path, factory = db_setup
+    async with factory() as session:
+        # Deux arcs (le pré-passe n'en crée qu'un sur 4 chapitres) : une frontière.
+        session.add_all(
+            [
+                ArcRow(id="w1.s1", work_id="w1", index=1, chapter_start=1, chapter_end=2),
+                ArcRow(id="w1.s2", work_id="w1", index=2, chapter_start=3, chapter_end=4),
+            ]
+        )
+        await session.flush()
+        await session.execute(
+            update(ChapterRow)
+            .where(ChapterRow.work_id == "w1", ChapterRow.index <= 2)
+            .values(arc_id="w1.s1")
+        )
+        await session.execute(
+            update(ChapterRow)
+            .where(ChapterRow.work_id == "w1", ChapterRow.index >= 3)
+            .values(arc_id="w1.s2")
+        )
+        await session.execute(
+            delete(ArcRow).where(
+                ArcRow.work_id == "w1", ArcRow.id.notin_(["w1.s1", "w1.s2"])
+            )
+        )
+        await session.commit()
+        translations_before = (
+            await session.execute(select(func.count(Translation.id)))
+        ).scalar_one()
+
+    settings = _settings(tmp_path).model_copy(
+        update={"style_audit_min_chars": 0, "style_audit_segments": 1}
+    )
+    async with factory() as session:
+        loop = await run_audit_correction(
+            session,
+            factory,
+            "w1",
+            settings,
+            _gateway_with(tmp_path, _style_drift_handler),
+        )
+
+    assert loop.stop_reason == "clean"
+    assert loop.rounds == 0
+    assert any(
+        finding.kind == "style_drift" and finding.severity == "warning"
+        for finding in loop.findings
+    )
+
+    async with factory() as session:
+        translations_after = (
+            await session.execute(select(func.count(Translation.id)))
+        ).scalar_one()
+        assert translations_after == translations_before
+        rows = (
+            await session.execute(
+                select(AuditFindingRow).where(
+                    AuditFindingRow.work_id == "w1",
+                    AuditFindingRow.kind == "style_drift",
+                )
+            )
+        ).scalars().all()
+        assert rows
+        assert all(row.round == 0 and row.status == "reported" for row in rows)

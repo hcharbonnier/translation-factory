@@ -27,7 +27,13 @@ from typing import Any
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from factory.audit.arc_audit import WARNING, AuditFinding, audit_work
+from factory.audit.arc_audit import audit_work, load_final_translation_rows
+from factory.audit.findings import WARNING, AuditFinding
+from factory.audit.style import (
+    audit_style_llm,
+    load_style_audit_prompt,
+    sample_style_boundaries,
+)
 from factory.config import Settings
 from factory.context.alias_index import AliasIndex
 from factory.db import persist
@@ -182,12 +188,13 @@ async def run_audit_correction(
 ) -> AuditLoopResult:
     """Audite, rouvre les segments `blocking`, re-traduit et re-audite (G-1).
 
-    `gateway_factory` est appelée **seulement** si une correction est nécessaire
-    (aucun modèle requis pour un audit propre). L'IR de l'œuvre n'est chargée
-    qu'au lancement de la première ronde de correction : un audit propre (le
-    régime courant) ne paie pas le chargement complet de l'œuvre. `max_rounds`
-    défaut : `settings.audit_max_rounds` (2, pré-enregistré §6.3) ; `0` rend
-    l'audit lecture seule.
+    Depuis G-2, l'audit inclut un étage LLM échantillonné (rôle `analyst`) aux
+    frontières d'arcs ; `settings.style_audit_enabled=False` le désactive
+    complètement (aucun modèle requis). L'IR de l'œuvre n'est chargée que si
+    l'audit stylistique LLM est actif ou si une correction est réellement
+    lancée. `max_rounds` défaut : `settings.audit_max_rounds` (2, pré-enregistré
+    §6.3) ; `0` rend la correction seule lecture seule (l'audit stylistique
+    reste actif).
     """
     bible = await persist.load_bible(session, work_id)
     if bible is None:
@@ -196,20 +203,70 @@ async def run_audit_correction(
     limit = settings.audit_max_rounds if max_rounds is None else max_rounds
     limit = max(0, int(limit))
 
-    result = await audit_work(session, work_id, bible, alias_index, progress=progress)
+    gateway: LlmGateway | None = None
+
+    async def _gateway() -> LlmGateway:
+        nonlocal gateway
+        if gateway is None:
+            gateway = await gateway_factory()
+        return gateway
+
+    work: Work | None = None
+    deterministic = await audit_work(
+        session,
+        work_id,
+        bible,
+        alias_index,
+        progress=progress,
+        style_z=settings.style_drift_z,
+        style_min_arcs=settings.style_drift_min_arcs,
+    )
+    style_findings: list[AuditFinding] = []
+    if settings.style_audit_enabled and settings.style_audit_max_pairs > 0:
+        work = await persist.load_work(session, work_id)
+        if work is None:
+            raise ValueError(f"œuvre introuvable : {work_id}")
+        segment_ids = [
+            segment.id for chapter in work.chapters for segment in chapter.segments
+        ]
+        finals = await load_final_translation_rows(session, segment_ids)
+        # Aucun extrait jugeable (œuvre mono-arc, traductions trop courtes) :
+        # aucun appel LLM, aucun modèle requis.
+        samples = sample_style_boundaries(
+            work,
+            finals,
+            segments=settings.style_audit_segments,
+            min_chars=settings.style_audit_min_chars,
+            max_pairs=settings.style_audit_max_pairs,
+        )
+        if samples:
+            style_findings = await audit_style_llm(
+                session,
+                work,
+                bible,
+                settings,
+                await _gateway(),
+                finals,
+                prompt=load_style_audit_prompt(
+                    settings.prompts_dir, settings.prompts_version
+                ),
+                progress=progress,
+            )
+        await session.commit()
+
+    round0 = deterministic.findings + style_findings
+    result = deterministic
     loop = AuditLoopResult(
         work_id=work_id,
         segments_checked=result.segments_checked,
-        initial_findings=len(result.findings),
-        final_findings=len(result.findings),
+        initial_findings=len(round0),
+        final_findings=len(round0),
         initial_blocking=len(result.blocking_findings()),
         final_blocking=len(result.blocking_findings()),
-        findings=result.findings,
-        persisted=await _persist_round(session, work_id, 0, result.findings),
+        findings=round0,
+        persisted=await _persist_round(session, work_id, 0, round0),
     )
     await session.commit()
-
-    work: Work | None = None
     while True:
         targets = result.blocking_targets()
         loop.findings = result.findings
@@ -244,7 +301,7 @@ async def run_audit_correction(
             work = await persist.load_work(session, work_id)
             if work is None:
                 raise ValueError(f"œuvre introuvable : {work_id}")
-        gateway = await gateway_factory()
+        gateway = await _gateway()
         summary = await retranslate_segments(
             session,
             session_factory,
@@ -262,7 +319,15 @@ async def run_audit_correction(
         # Les sessions de re-traduction ont commité : la nôtre termine sa
         # transaction avant de rejouer l'audit (aucun instantané périmé).
         await session.commit()
-        current = await audit_work(session, work_id, bible, alias_index, progress=progress)
+        current = await audit_work(
+            session,
+            work_id,
+            bible,
+            alias_index,
+            progress=progress,
+            style_z=settings.style_drift_z,
+            style_min_arcs=settings.style_drift_min_arcs,
+        )
         # Un segment n'est « réparé » que si aucun écart `blocking` ne le vise
         # plus : une re-traduction qui n'a pas corrigé l'écart reste comptée
         # comme non résolue (le statut persisté le dit aussi).
@@ -280,8 +345,8 @@ async def run_audit_correction(
 
     await _close_open(session, work_id)
     await session.commit()
-    loop.findings = result.findings
-    loop.final_findings = len(result.findings)
+    loop.findings = result.findings + style_findings
+    loop.final_findings = len(loop.findings)
     loop.final_blocking = len(result.blocking_findings())
     loop.segments_checked = result.segments_checked
     loop.unresolved = result.blocking_targets()

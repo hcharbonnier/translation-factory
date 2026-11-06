@@ -155,7 +155,13 @@ def _handler(model: str, body: dict[str, Any]) -> str:
 
 
 def _settings(artifacts_dir: Path) -> Settings:
-    return Settings(prompts_dir=REPO_ROOT / "prompts", artifacts_dir=artifacts_dir)
+    # G-2 : l'audit stylistique LLM est couvert par les tests dédiés ; les
+    # scénarios d'orchestration comptent les appels, on le coupe ici.
+    return Settings(
+        prompts_dir=REPO_ROOT / "prompts",
+        artifacts_dir=artifacts_dir,
+        style_audit_enabled=False,
+    )
 
 
 def make_counting_transport(

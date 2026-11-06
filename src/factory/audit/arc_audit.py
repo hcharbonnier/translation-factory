@@ -2,20 +2,24 @@
 
 Vérifie la cohérence terminologique sur l'ensemble des traductions finales :
 variantes de terme (même entité traduite différemment), entités sans décision,
-incohérences tu/vous. Résultats exploitables pour l'invalidation ciblée : la
-boucle fermée (`closed_loop.py`, G-1) rouvre les écarts `blocking` localisés.
+incohérences tu/vous. Depuis G-2, y ajoute la **stylométrie déterministe**
+(par chapitre puis par arc, z-score borné). Résultats exploitables pour
+l'invalidation ciblée : la boucle fermée (`closed_loop.py`, G-1) rouvre les
+écarts `blocking` localisés.
 """
 
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from factory.audit import style
+from factory.audit.findings import AuditFinding, AuditResult
 from factory.context.alias_index import AliasIndex
+from factory.db.orm import Arc as ArcRow
 from factory.db.orm import Chapter, Segment, Translation
 from factory.db.orm import Work as WorkRow
 from factory.languages import get_profile
@@ -24,18 +28,6 @@ from factory.qa import term_check
 
 FINAL_STATUSES = ("accepted", "flagged")
 TRANSLATED_TYPES = {"dialogue", "narration", "poem", "system", "title"}
-
-#: Gravité d'un signalement (G-4) : seuls les `blocking` rouvrent une
-#: traduction ciblée (`audit/closed_loop.py`) ; les `warning` sont rapportés
-#: sans réécriture. Une entité sans décision ne peut pas être corrigée par une
-#: re-traduction (il manque une décision de bible) : elle reste `warning`.
-FINDING_SEVERITY: dict[str, str] = {
-    "term_variant": "blocking",
-    "tu_vous": "blocking",
-    "new_entity": "warning",
-}
-BLOCKING = "blocking"
-WARNING = "warning"
 
 # Progression d'étape (W6 fine) : payload `{phase, current, total, message}`.
 ProgressFn = Callable[[dict[str, Any]], Awaitable[None]]
@@ -52,52 +44,37 @@ async def _report(
     await progress(payload)
 
 
-@dataclass
-class AuditFinding:
-    kind: str  # term_variant | new_entity | tu_vous (| style_drift, G-2)
-    entity_id: str | None = None
-    segment_id: str | None = None
-    details: str = ""
+async def load_final_translation_rows(
+    session: AsyncSession, segment_ids: Sequence[str]
+) -> dict[str, tuple[int, str]]:
+    """Meilleure ligne finale par segment : `(id de ligne, texte)`.
 
-    @property
-    def severity(self) -> str:
-        """`blocking` (rouvre une traduction) ou `warning` (rapporté, G-4)."""
-        return FINDING_SEVERITY.get(self.kind, WARNING)
-
-    @property
-    def blocking(self) -> bool:
-        return self.severity == BLOCKING
-
-
-@dataclass
-class AuditResult:
-    work_id: str
-    findings: list[AuditFinding] = field(default_factory=list)
-    segments_checked: int = 0
-
-    @property
-    def term_variants(self) -> list[AuditFinding]:
-        return [f for f in self.findings if f.kind == "term_variant"]
-
-    @property
-    def new_entities(self) -> list[AuditFinding]:
-        return [f for f in self.findings if f.kind == "new_entity"]
-
-    @property
-    def tu_vous_issues(self) -> list[AuditFinding]:
-        return [f for f in self.findings if f.kind == "tu_vous"]
-
-    def blocking_findings(self) -> list[AuditFinding]:
-        return [f for f in self.findings if f.blocking]
-
-    def blocking_targets(self) -> list[str]:
-        """Segments à rouvrir : IDs stables triés, jamais de texte brut (inv. 1).
-
-        Un signalement `blocking` sans segment (agrégat, ex. tu/vous d'arc) ne
-        cible rien : il est rapporté, la correction ciblée attend G-3.
-        """
-        return sorted({f.segment_id for f in self.findings if f.blocking and f.segment_id})
-
+    Tie-break `(attempt, id)` : même règle que le pipeline et l'export — deux
+    tentatives de même numéro ne se départagent jamais par l'ordre de la
+    requête SQL (déterminisme de l'audit et de l'échantillonnage stylistique).
+    """
+    ids = list(segment_ids)
+    if not ids:
+        return {}
+    rows = (
+        (
+            await session.execute(
+                select(Translation).where(
+                    Translation.segment_id.in_(ids),
+                    Translation.status.in_(FINAL_STATUSES),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    best: dict[str, tuple[int, int, str]] = {}
+    for row in rows:
+        key = (row.attempt, row.id)
+        current = best.get(row.segment_id)
+        if current is None or key > (current[0], current[1]):
+            best[row.segment_id] = (row.attempt, row.id, row.texte)
+    return {sid: (value[1], value[2]) for sid, value in best.items()}
 
 
 def check_term_variants(
@@ -259,12 +236,18 @@ async def audit_work(
     alias_index: AliasIndex,
     *,
     progress: ProgressFn | None = None,
+    style_z: float | None = None,
+    style_min_arcs: int | None = None,
 ) -> AuditResult:
     """Audit de cohérence déterministe sur l'ensemble des traductions finales de l'œuvre.
 
     `progress` (W6 fine) : un palier par chapitre pour les contrôles
     `variantes terminologiques` et `entités sans décision`, une phase simple
-    pour `tu/vous` — payload `{phase, current, total, message}`.
+    pour `tu/vous`, puis un palier par chapitre pour `stylométrie` et une phase
+    `dérive stylistique` — payload `{phase, current, total, message}`.
+
+    `style_z` / `style_min_arcs` : seuils G-2 (défauts pré-enregistrés dans
+    `audit/style.py`, surchargeables par les `Settings` de l'appelant).
     """
     target_language = "fr"
     work_row = await session.get(WorkRow, work_id)
@@ -286,36 +269,23 @@ async def audit_work(
     if not segment_ids:
         return AuditResult(work_id=work_id)
 
-    translation_rows = (
-        (
-            await session.execute(
-                select(Translation).where(
-                    Translation.segment_id.in_(segment_ids),
-                    Translation.status.in_(FINAL_STATUSES),
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
-    best: dict[str, tuple[int, int, str]] = {}
-    for t in translation_rows:
-        # Tie-break `(attempt, id)` : même règle que le pipeline et l'export —
-        # deux tentatives de même numéro ne se départagent jamais par l'ordre
-        # de la requête SQL (déterminisme de l'audit).
-        key = (t.attempt, t.id)
-        cur = best.get(t.segment_id)
-        if cur is None or key > (cur[0], cur[1]):
-            best[t.segment_id] = (t.attempt, t.id, t.texte)
-    translations = {sid: v[2] for sid, v in best.items()}
+    translation_rows = await load_final_translation_rows(session, segment_ids)
+    translations = {sid: value[1] for sid, value in translation_rows.items()}
 
     # Regroupement par chapitre (ordre d'index) : paliers de progression et
     # parcours déterministe, indépendant de l'ordre de la requête SQL.
     chapter_rows = (
-        (await session.execute(select(Chapter.id, Chapter.index).where(Chapter.work_id == work_id)))
+        (
+            await session.execute(
+                select(Chapter.id, Chapter.index, Chapter.arc_id).where(
+                    Chapter.work_id == work_id
+                )
+            )
+        )
         .all()
     )
-    index_by_id = {str(cid): int(idx) for cid, idx in chapter_rows}
+    index_by_id = {str(cid): int(idx) for cid, idx, _ in chapter_rows}
+    arc_by_chapter = {str(cid): arc_id for cid, _, arc_id in chapter_rows}
     rows_by_chapter: dict[str, list[Segment]] = {}
     for seg in segment_rows:
         rows_by_chapter.setdefault(seg.chapter_id, []).append(seg)
@@ -345,6 +315,39 @@ async def audit_work(
     await _report(progress, "tu/vous", 0, 1)
     findings.extend(check_tu_vous(segment_rows, translations, bible, alias_index, target_language))
     await _report(progress, "tu/vous", 1, 1)
+
+    # G-2 : stylométrie déterministe par chapitre puis par arc, z-score borné.
+    profile = get_profile(target_language)
+    await _report(progress, "stylométrie", 0, total)
+    chapter_metrics: dict[str, style.StyleMetrics] = {}
+    for k, cid in enumerate(ordered_ids, start=1):
+        chapter_metrics[cid] = style.chapter_style_metrics(
+            rows_by_chapter.get(cid, []), translations, profile
+        )
+        await _report(progress, "stylométrie", k, total, f"chapitre {index_by_id[cid]}")
+
+    arc_rows = (
+        (await session.execute(select(ArcRow.id, ArcRow.index, ArcRow.name).where(ArcRow.work_id == work_id)))
+        .all()
+    )
+    arcs_by_index: dict[int, style.ArcStyle] = {}
+    for arc_id, arc_index, arc_name in arc_rows:
+        metrics = style.StyleMetrics()
+        for cid, c_arc in arc_by_chapter.items():
+            if str(c_arc) == str(arc_id) and cid in chapter_metrics:
+                metrics = metrics.merge(chapter_metrics[cid])
+        if metrics.measured:
+            arcs_by_index[int(arc_index)] = style.ArcStyle(
+                index=int(arc_index), name=arc_name, metrics=metrics
+            )
+    await _report(progress, "dérive stylistique", 0, 1)
+    drifts = style.detect_style_drift(
+        [arcs_by_index[index] for index in sorted(arcs_by_index)],
+        z_threshold=style.STYLE_DRIFT_Z if style_z is None else style_z,
+        min_arcs=style.STYLE_DRIFT_MIN_ARCS if style_min_arcs is None else style_min_arcs,
+    )
+    findings.extend(style.style_drift_findings(drifts))
+    await _report(progress, "dérive stylistique", 1, 1)
 
     return AuditResult(
         work_id=work_id,
