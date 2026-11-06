@@ -119,3 +119,5 @@ def test_v5_repair_prompt_expands_politeness_rules() -> None:
     assert "Vouvoiement" in repair_prompt
     assert "matrice d'appel" in repair_prompt
     assert "style" in repair_prompt
+    assert "reformuler" in repair_prompt, "le but reformulate est couvert par le prompt système"
+    assert "Tu corriges UNIQUEMENT" not in repair_prompt

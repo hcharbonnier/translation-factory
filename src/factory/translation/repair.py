@@ -324,6 +324,7 @@ def build_repair_messages(
     """
     segment_by_id = {s.id: s for s in window.segments}
     failed_set = set(failed_ids)
+    rendered_neighbors: set[str] = set()
     ordered_ids = [s.id for s in window.segments]
     issue_by_segment: dict[str, list[str]] = {}
     for issue in issues:
@@ -359,11 +360,16 @@ def build_repair_messages(
             neighbor_id = (
                 ordered_ids[pos + offset] if 0 <= pos + offset < len(ordered_ids) else None
             )
-            if neighbor_id is None or neighbor_id in failed_set:
+            if (
+                neighbor_id is None
+                or neighbor_id in failed_set
+                or neighbor_id in rendered_neighbors
+            ):
                 continue
             neighbor = segment_by_id.get(neighbor_id)
             if neighbor is None:
                 continue
+            rendered_neighbors.add(neighbor_id)
             parts.append(
                 f"[{neighbor_id}] voisin : {neighbor.source_text} "
                 f"→ {translations.get(neighbor_id, '')}"

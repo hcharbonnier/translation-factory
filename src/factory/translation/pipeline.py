@@ -1038,6 +1038,12 @@ async def _translate_window_unit(
         if sc_queue is not None and second_chance_cfg is not None:
             await _recover_sc_candidate(
                 session, window, context,
+                gateway=gateway,
+                scene_prompt=scene_prompt,
+                prompt_version=prompt_version,
+                analyst_model=analyst_model,
+                analyst_model_plain=analyst_model_plain,
+                bible_version=bible.version,
                 source_language=work.source_language,
                 second_chance_cfg=second_chance_cfg,
                 sc_queue=sc_queue,
@@ -1415,6 +1421,12 @@ async def _recover_sc_candidate(
     window: Window,
     context: AssembledContext,
     *,
+    gateway: LlmGateway,
+    scene_prompt: str,
+    prompt_version: str,
+    analyst_model: str,
+    analyst_model_plain: str | None,
+    bible_version: int | None,
     source_language: str,
     second_chance_cfg: RoleConfig,
     sc_queue: list[_SecondChanceCandidate],
@@ -1430,6 +1442,11 @@ async def _recover_sc_candidate(
     le contexte est celui assemblé pour le chapitre (identique à la passe de
     traduction, invariant 6). Une édition ou un brouillon humain rend la
     fenêtre inéligible (jamais contre une décision humaine).
+
+    F-5 : l'analyse de scène est reconstruite ici (rejouée du cache
+    `scene_key` quand la fenêtre a déjà été traduite — zéro appel LLM). Sans
+    elle, la tentative de seconde chance reprise divergerait du flux normal
+    (bloc scène vide, clé d'idempotence différente → jamais rejouée).
     """
     if any(c.chapter_index == window.chapter_index for c in sc_queue):
         return False  # déjà collecté par ce run (la couture re-voit les chapitres)
@@ -1483,6 +1500,13 @@ async def _recover_sc_candidate(
             passes = len(payload.get("passes") or [])
             if passes >= 1:
                 judge_passes = passes
+    scene = await scene_mod.analyze_scene(
+        gateway, session, context,
+        scene_prompt=scene_prompt, prompt_version=prompt_version,
+        analyst_model=analyst_model, analyst_model_plain=analyst_model_plain,
+        bible_version=bible_version,
+    )
+    await session.commit()
     sc_targets = _sc_targets(window, list(judge.issues), checks)
     sc_queue.append(
         _SecondChanceCandidate(
@@ -1490,7 +1514,7 @@ async def _recover_sc_candidate(
             chapter_index=window.chapter_index,
             context=context,
             window=window,
-            scene=SceneAnalysis(),
+            scene=scene,
             sc_targets=sc_targets,
             issues=list(judge.issues),
             checks=checks,
@@ -2305,6 +2329,13 @@ async def retranslate_segments(
                 analyst_model_plain=analyst_model_plain,
                 bible_version=bible.version,
             )
+            # C2.2 : mêmes leviers que la passe normale — un risque de scène
+            # escalade la reformulation (spec effectif dans la clé) ; le QA de
+            # publication reprend aussi le mode renforcé (voir plus bas).
+            repair_cfg, repair_effort = (
+                escalate_effort(eff_cfg) if scene.risk_segments else (eff_cfg, translator_effort)
+            )
+            repair_model = repair_cfg.spec
             repaired = await repair_mod.repair_window(
                 gateway,
                 session,
@@ -2316,9 +2347,9 @@ async def retranslate_segments(
                 [],
                 repair_prompt=repair_prompt,
                 prompt_version=prompt_version,
-                translator_model=translator_model,
+                translator_model=repair_model,
                 attempt=attempt,
-                reasoning_effort=translator_effort,
+                reasoning_effort=repair_effort,
                 target_language=work.target_language,
                 bible_version=bible.version,
                 scene=scene,
@@ -2343,7 +2374,7 @@ async def retranslate_segments(
             )
             judge_passes = (
                 settings.judge_passes_reinforced
-                if is_hard_window(window, bible)
+                if is_hard_window(window, bible) or scene.risk_segments
                 else settings.judge_passes
             )
             judge_outcome = await judge_mod.judge_window(
@@ -2389,8 +2420,9 @@ async def retranslate_segments(
             published_rows: list[int] = []
             for seg_id in chapter_targets:
                 texte = window_texts[seg_id]
+                row_model = repair_model if seg_id in repaired else translator_model
                 key = repair_mod.repair_row_key(
-                    context, chapter_targets, [], [], attempt, translator_model, seg_id,
+                    context, chapter_targets, [], [], attempt, row_model, seg_id,
                     repair_prompt=repair_prompt, scene=scene, goal="reformulate",
                 )
                 # Une seule ligne courante par segment : finales **et** brouillons
@@ -2408,7 +2440,7 @@ async def retranslate_segments(
                     texte=texte,
                     context_hash=context.context_hash,
                     idempotency_key=key,
-                    model=translator_model,
+                    model=row_model,
                     prompt_version=prompt_version,
                     bible_version=bible.version,
                     status=publish_status,

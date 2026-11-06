@@ -114,6 +114,23 @@ def test_failed_segments_are_never_rendered_as_neighbors() -> None:
     assert "[s4] source : source 4" in user
 
 
+def test_shared_neighbor_is_rendered_once() -> None:
+    """Un voisin commun à deux segments fautifs n'est rendu qu'une fois."""
+    user = build_repair_messages(
+        cast(Any, _context()),
+        cast(Any, _window(7)),
+        ["s1", "s4"],
+        _translations(7),
+        [],
+        [],
+        "PROMPT",
+    )[1]["content"]
+    assert user.count("[s2] voisin") == 1
+    assert user.count("[s3] voisin") == 1
+    assert user.count("[s5] voisin") == 1
+    assert user.count("[s6] voisin") == 1
+
+
 def test_reformulate_goal_asks_another_formulation() -> None:
     """F-5 : `retranslate_segments` demande « autre formulation, même fidélité »."""
     user = build_repair_messages(
