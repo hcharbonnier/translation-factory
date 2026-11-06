@@ -605,7 +605,12 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       courante, `goal="reformulate"` pour `retranslate_segments` (« autre formulation, même
       fidélité ») ; `ATTEMPT_MESSAGE_VERSION` 3 + `goal` et empreinte du bloc scène rendu dans
       les clés — `tests/unit/test_repair_frame.py`
-- [ ] **F-6** réparation locale ; **F-8** continuité étiquetée *(étiquette
+- [x] **F-6** réparation locale — **livré le 06/11** : `qa/routing.repair_targets` — un défaut
+      sans segment n'élargit plus la cible : attribution déterministe aux locus probables
+      (segments à risque de la scène) ou dégradation en `warning` (aucune réparation,
+      publication `flagged`) ; `_sc_targets`/B-3 inchangés (tension notée) —
+      `tests/unit/test_repair_targets.py`
+- [ ] **F-8** continuité étiquetée *(étiquette
       « source non traduite » livrée 05/11 avec J6 — reste : omettre le verbatim au premier
       passage)* ; **F-9** escalade proportionnelle + température par rôle (adapter la sonde
       `hard_window_rate`) ; **F-10** politesse par profil cible

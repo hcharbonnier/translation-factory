@@ -19,6 +19,7 @@ from factory.models.qa import (
     CheckSeverity,
     DeterministicCheck,
     JudgeResult,
+    QaIssue,
     QaSeverity,
     RoutingDecision,
 )
@@ -94,6 +95,45 @@ def route(
         # Seulement des échecs `warning` : signalés, jamais réparés (B-6).
         return RoutingDecision.FLAGGED
     return RoutingDecision.ACCEPTED
+
+
+def repair_targets(
+    window_ids: Sequence[str],
+    issues: Sequence[QaIssue],
+    checks: Sequence[DeterministicCheck],
+    *,
+    risk_segments: Sequence[str] = (),
+) -> list[str]:
+    """Cibles de réparation **localisées** (F-6) : jamais la fenêtre entière.
+
+    Un défaut **sans segment** (issue du juge sans ID valide, contrôle global
+    sans suspect nommé) n'entraîne plus la réparation de la fenêtre entière
+    (T6) :
+
+    - les défauts localisés nomment leurs segments (comportement inchangé) ;
+    - sans **aucun** signal localisé, les défauts non localisés s'attribuent
+      aux **locus probables** déterministes — les segments à risque de
+      l'analyse de scène présents dans la fenêtre (déclarés avant traduction ;
+      l'attribution ne relance jamais un appel LLM) ;
+    - sans locus : le défaut dégrade en `warning` : la liste est **vide**, la
+      fenêtre se publie `flagged` avec son score, sans réparation (jamais de
+      réécriture systématique — invariant 5).
+    """
+    window_set = set(window_ids)
+    named = {i.segment_id for i in issues if i.segment_id in window_set} | {
+        sid for c in checks if not c.passed for sid in c.segment_ids if sid in window_set
+    }
+    if named:
+        return sorted(named)
+    # Un défaut réparable sans segment (`major+` du juge ou contrôle en échec) :
+    # locus probables, sinon `warning`.
+    defects = any(i.severity in (QaSeverity.CRITICAL, QaSeverity.MAJOR) for i in issues) or any(
+        not c.passed for c in checks
+    )
+    if defects:
+        risk = set(risk_segments)
+        return [sid for sid in window_ids if sid in risk]
+    return []
 
 
 def segment_statuses(

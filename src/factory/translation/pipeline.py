@@ -1142,17 +1142,19 @@ async def _translate_window_unit(
         # Réparation ciblée : segments signalés par le juge ∪ suspects des
         # contrôles déterministes en échec (`segment_ids`) ; la fenêtre entière
         # seulement s'il n'existe aucun signal de segment.
-        window_ids = set(window.segment_ids)
-        failed_set = {
-            i.segment_id for i in judge_result.issues if i.segment_id in window_ids
-        } | {
-            sid for c in checks if not c.passed for sid in c.segment_ids if sid in window_ids
-        }
-        if failed_set:
-            failed_ids = sorted(failed_set)
-        else:
-            failed_ids = window.segment_ids  # défaut déterministe global → réparer la fenêtre
-            failed_set = set(failed_ids)
+        # F-6 : réparation **locale** — les segments signalés par le juge ∪
+        # suspects des contrôles déterministes ; un défaut sans segment
+        # n'entraîne plus la réparation de la fenêtre entière (T6) : il
+        # s'attribue aux locus probables (segments à risque de la scène) ou
+        # dégrade en `warning` (`repair_targets`).
+        failed_ids = routing.repair_targets(
+            window.segment_ids, judge_result.issues, checks,
+            risk_segments=scene.risk_segments,
+        )
+        if not failed_ids:
+            await _sub_emit(sub, "qa", "défauts non localisés : warning (aucune réparation)")
+            break
+        failed_set = set(failed_ids)
         repair_round += 1
         chapter_result.repair_attempts += 1
         await _sub_emit(sub, "qa", f"réparation ronde {repair_round} · {len(failed_ids)} segment(s)")

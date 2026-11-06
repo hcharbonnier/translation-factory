@@ -800,6 +800,133 @@ async def test_partial_repair_targets_only_suspects(file_engine, tmp_path: Path)
         )
 
 
+def _unattributed_judge_handler(risk: list[str]):
+    """Stub F-6 : défaut du juge **sans segment** (persistant), scène avec locus `risk`.
+
+    Traductions saines (aucun contrôle ne nomme de suspect) : seul le défaut
+    non localisé du juge déclenche le routage `repair` — la cible dépend des
+    locus probables (`risk`), jamais de la fenêtre entière.
+    """
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        user = body["messages"][1]["content"]
+        if "traducteur littéraire" in system and "FENÊTRE SOURCE" in user:
+            window_block = user.split("== FENÊTRE SOURCE")[1]
+            translations = []
+            for match in re.finditer(r"\[(w1\.c\d+\.p\d+)(?:\|[^\]]+)?\]\s*(.+)", window_block):
+                seg_id, source = match.group(1), match.group(2).strip()
+                if seg_id == SEG0:
+                    fr = "Chapitre : le réveil."
+                elif "林黛玉" in source:
+                    fr = '"Bonjour," dit Lin Daiyu.'
+                else:
+                    fr = "Il ouvrit les yeux."
+                translations.append({"id": seg_id, "target": fr})
+            return json.dumps({"translations": translations}, ensure_ascii=False)
+        if "Analyse la scène de la fenêtre source" in user:
+            return json.dumps(
+                {
+                    "register": "martial",
+                    "speakers": [],
+                    "implicits": [],
+                    "references": [],
+                    "risk_segments": risk,
+                },
+                ensure_ascii=False,
+            )
+        if "correcteur bilingue" in system:
+            return json.dumps(
+                {
+                    "issues": [
+                        {
+                            "segment_id": "",
+                            "category": "accuracy",
+                            "severity": "major",
+                            "description": "défaut global non localisé",
+                        }
+                    ],
+                    "confidence": 0.9,
+                    "notes": "",
+                },
+                ensure_ascii=False,
+            )
+        if "Réparation ciblée" in system:
+            seg_ids = re.findall(r"\[(w1\.c\d+\.p\d+)\]", user)
+            return json.dumps(
+                {"translations": [{"id": sid, "target": "Il ouvrit les yeux."} for sid in seg_ids]},
+                ensure_ascii=False,
+            )
+        return _handler(model, body)
+
+    return handler
+
+
+async def test_unattributed_defect_repairs_risk_locus_only(file_engine, tmp_path: Path) -> None:
+    """F-6 : défaut sans segment → réparation du **locus probable** (scène), pas la fenêtre."""
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    await _ingest_and_prepass(session_factory, tmp_path)
+    bodies: list[dict] = []
+    handler = _unattributed_judge_handler([SEG1])
+
+    def capture(model: str, body: dict) -> str:
+        bodies.append(body)
+        return handler(model, body)
+
+    async with session_factory() as session:
+        gateway = build_stub_gateway(
+            session, make_transport(capture), tmp_path / "art", run_id="translate-w1"
+        )
+        result = await translation_pipeline.translate_chapter(
+            session, "w1", 1, gateway=gateway, settings=_settings(), models=default_models()
+        )
+        await session.commit()
+        assert result.repair_attempts == 2, "les rondes ciblent le locus, jamais la fenêtre"
+        assert result.flagged == 3, "défaut persistant non localisable : fenêtre flagged (B-3)"
+
+    repair_bodies = [
+        b for b in bodies if any("Réparation ciblée" in m["content"] for m in b["messages"])
+    ]
+    assert len(repair_bodies) == 2
+    for body in repair_bodies:
+        repair_user = body["messages"][1]["content"]
+        assert f"[{SEG1}] source :" in repair_user, "le locus probable est la seule cible"
+        assert f"[{SEG0}] source :" not in repair_user
+        assert f"[{SEG2}] source :" not in repair_user
+        assert f"[{SEG0}] voisin" in repair_user, "voisinage ±2 inchangé"
+        assert f"[{SEG2}] voisin" in repair_user
+
+
+async def test_unattributed_defect_without_locus_flags_without_repair(
+    file_engine, tmp_path: Path
+) -> None:
+    """F-6 : sans locus probable, le défaut dégrade en `warning` — aucune réparation."""
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    await _ingest_and_prepass(session_factory, tmp_path)
+    bodies: list[dict] = []
+    handler = _unattributed_judge_handler([])
+
+    def capture(model: str, body: dict) -> str:
+        bodies.append(body)
+        return handler(model, body)
+
+    async with session_factory() as session:
+        gateway = build_stub_gateway(
+            session, make_transport(capture), tmp_path / "art", run_id="translate-w1"
+        )
+        result = await translation_pipeline.translate_chapter(
+            session, "w1", 1, gateway=gateway, settings=_settings(), models=default_models()
+        )
+        await session.commit()
+        assert result.repair_attempts == 0, "jamais la réparation de la fenêtre entière"
+        assert result.flagged == 3, "défaut non localisable : la fenêtre reste flagged (B-3)"
+
+    repair_bodies = [
+        b for b in bodies if any("Réparation ciblée" in m["content"] for m in b["messages"])
+    ]
+    assert repair_bodies == [], "aucune réparation déclenchée par un défaut non localisable"
+
+
 def _omission_only_handler(model: str, body: dict) -> str:
     """Stub : omission seule sur SEG2 (contrôle `warning` depuis la gradation B-6)."""
     system = body["messages"][0]["content"]

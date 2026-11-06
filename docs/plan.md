@@ -174,7 +174,7 @@ chapitre/œuvre jamais traduits (E-4 ○).
 | T3 | Type de segment absent de la fenêtre | F-3 | ✔ |
 | T4 | L'analyste ne reçoit pas le guide de style | F-4 | ✔ (05/11 soir : extrait voix/temps dans le préfixe-scène) |
 | T5 | Réparation appauvrie (ni style, scène, continuité, voisinage) | F-5 | ✔ (06/11 : scène + voisinage ±2 + but reformulate) |
-| T6 | Défaut sans `segment_ids` → réparation de la fenêtre entière | F-6 | ○ |
+| T6 | Défaut sans `segment_ids` → réparation de la fenêtre entière | F-6 | ✔ (06/11 : locus probables ou warning) |
 | T7 | Continuité en début d'arc : verbatim = texte source non étiqueté | F-8 | ○ |
 | T8 | Seconde chance : statut publié, marge, `reasoning_effort` | A-6 | ✔ (marge à calibrer) |
 | T9 | `is_hard_window` : un segment escalade tout le chapitre ; heuristiques POEM/SYSTEM propres au zh | F-9 | ○ |
@@ -944,7 +944,8 @@ chapitres, pas les scènes.
   avec leur traduction courante) ; `retranslate_segments` : « autre formulation, même fidélité »
   plutôt que `issues=[]`. — **livré le 06/11** (note ci-dessous).
 - **F-6** un défaut sans `segment_ids` n'entraîne plus la réparation de la fenêtre entière :
-  attribution déterministe au segment le plus probable ou `warning`.
+  attribution déterministe au segment le plus probable ou `warning`. — **livré le 06/11**
+  (note ci-dessous).
 - **F-8** le bloc continuité **étiquette** « source non traduite » quand N-1 est absent (ou omet
   le verbatim au premier passage) ; l'état de fin d'arc (D-7) amorce l'arc.
 - **F-9** `is_hard_window` : escalade **proportionnelle** (part de segments `poem`/`system`) ;
@@ -1046,6 +1047,26 @@ flux les fait varier à clé constante. Tests : `tests/unit/test_repair_frame.py
 ordonné/omis, voisinage ±2 et ses bornes, segment fautif jamais voisin, buts `repair` /
 `reformulate`, matériel de clé `goal` + scène) ; mises à jour : `test_translation_pipeline.py`
 (matériel de clé étendu), `test_review.py` (compteurs d'appels).
+
+*Note de livraison (F-6, 06/11) :* la réparation est **locale** (T6). `qa/routing.repair_targets`
+remplace le repli « défaut global → réparer la fenêtre » de la boucle QA : les défauts
+**localisés** nomment leurs segments (inchangé) ; un défaut **sans segment** (issue du juge sans
+ID valide, contrôle global sans suspect nommé) n'élargit plus la cible à la fenêtre — sans aucun
+signal localisé, il s'attribue aux **locus probables** déterministes, les segments à risque de
+l'analyse de scène présents dans la fenêtre (déclarés avant traduction ; l'attribution ne relance
+jamais un appel LLM) ; sans locus, le défaut dégrade en `warning` : aucune réparation, la fenêtre
+se publie `flagged` avec son score (jamais de réécriture systématique — invariant 5).
+*Décisions tranchées* : (a) « le segment le plus probable » = les segments à risque de la scène
+(seule probabilité déterministe déjà disponible, déclarée à date par l'analyste) ; (b) un signal
+localisé suffit et n'élargit **jamais** aux locus ; (c) un `minor` seul ne cible jamais
+(graduation B-6) ; (d) `_sc_targets` (seconde chance) et le flaguage `segment_statuses` (B-3 :
+verdict non localisable → fenêtre entière flaggée) restent **inchangés** — B-3 porte sur les
+statuts de publication, pas sur le ciblage de réparation, et son repli fenêtre entière est
+quasi injoignable ; la tension F-6/B-3 sur la seconde chance reste à trancher si la campagne 2 la
+révèle. Tests : `tests/unit/test_repair_targets.py` (cibles localisées, attribution aux locus et
+ordre de fenêtre, warning sans locus, `minor` seul) et `test_translation_pipeline.py` (défaut
+persistant non localisé → deux rondes ciblant le seul locus, voisins en lecture seule, jamais la
+fenêtre ; sans locus → `repair_attempts == 0`, publication `flagged`).
 
 ### J8 — Lot G : audit, dérive, boucle fermée
 
