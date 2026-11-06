@@ -23,9 +23,11 @@ from factory.audit.invalidation import invalidate_stale
 from factory.context.alias_index import AliasIndex
 from factory.db import persist
 from factory.db.orm import AddressRule as AddressRuleRow
+from factory.db.orm import Alias as AliasRow
 from factory.db.orm import Arc as ArcRow
 from factory.db.orm import AuditFindingRow, Base, Segment, SegmentTerm, TermDecision, Translation
 from factory.db.orm import Chapter as ChapterRow
+from factory.db.orm import Entity as EntityRow
 from factory.ingestion import pipeline
 from factory.llm.client import Usage
 from factory.prepass import pipeline as prepass_pipeline
@@ -647,3 +649,74 @@ async def test_audit_localizes_tu_vous_and_closed_loop_repairs_it(db_setup) -> N
         ).scalars().all()
         assert rows
         assert any(row.round == 0 and row.status == "repaired" for row in rows)
+
+async def test_warning_only_audit_does_not_retranslate(db_setup) -> None:
+    """G-4 : un `new_entity` warning est rapporté et persisté, jamais re-traduit."""
+    tmp_path, factory = db_setup
+    async with factory() as session:
+        session.add(
+            EntityRow(
+                id="e-new",
+                work_id="w1",
+                type="character",
+                canonical_form="新",
+                first_chapter=2,
+                revealed_at_chapter=2,
+            )
+        )
+        session.add(AliasRow(entity_id="e-new", alias_form="新", version=1, auteur="test"))
+        session.add(
+            Segment(
+                id="w1.c0002.p09999",
+                chapter_id="w1.c0002",
+                index=9999,
+                source_text="新",
+                source_hash="h-new",
+                char_count=1,
+                type="narration",
+            )
+        )
+        session.add(
+            Translation(
+                segment_id="w1.c0002.p09999",
+                attempt=1,
+                texte="Nouveau.",
+                context_hash="ctx-new",
+                idempotency_key="k-new",
+                status="accepted",
+            )
+        )
+        await session.commit()
+        before = (await session.execute(select(func.count(Translation.id)))).scalar_one()
+
+    settings = _settings(tmp_path).model_copy(update={"style_audit_enabled": False})
+    async with factory() as session:
+        loop = await run_audit_correction(
+            session, factory, "w1", settings, _audit_gateway(tmp_path, "X")
+        )
+
+    assert loop.rounds == 0
+    assert loop.unresolved == []
+    warnings = [
+        finding
+        for finding in loop.findings
+        if finding.kind == "new_entity" and finding.entity_id == "e-new"
+    ]
+    assert warnings
+    assert warnings[0].severity == "warning"
+    assert warnings[0].segment_id == "w1.c0002.p09999"
+
+    async with factory() as session:
+        after = (await session.execute(select(func.count(Translation.id)))).scalar_one()
+        assert after == before, "aucune re-traduction pour un warning"
+        rows = (
+            await session.execute(
+                select(AuditFindingRow).where(
+                    AuditFindingRow.work_id == "w1",
+                    AuditFindingRow.kind == "new_entity",
+                    AuditFindingRow.entity_id == "e-new",
+                )
+            )
+        ).scalars().all()
+        assert rows
+        assert all(row.status == "reported" for row in rows)

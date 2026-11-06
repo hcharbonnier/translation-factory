@@ -11,10 +11,13 @@ from dataclasses import dataclass, field
 
 #: Gravité d'un signalement (G-4) : seuls les `blocking` rouvrent une
 #: traduction ciblée (`audit/closed_loop.py`) ; les `warning` sont rapportés
-#: sans réécriture. Une entité sans décision ne peut pas être corrigée par une
-#: re-traduction (il manque une décision de bible) : elle reste `warning`.
-#: Une dérive stylistique est un signal d'arc (guide de style, décision
-#: éditoriale), pas un défaut de segment : `warning` également.
+#: sans réécriture. **Point unique de décision** : ajouter un type d'audit
+#: `blocking` exige une entrée ici *et* un test de sélection ; un type inconnu
+#: retombe sur `warning` (jamais de réécriture par défaut).
+#: Une entité sans décision ne peut pas être corrigée par une re-traduction (il
+#: manque une décision de bible) : elle reste `warning`. Une dérive stylistique
+#: est un signal d'arc (guide de style, décision éditoriale), pas un défaut de
+#: segment : `warning` également.
 FINDING_SEVERITY: dict[str, str] = {
     "term_variant": "blocking",
     "tu_vous": "blocking",

@@ -135,9 +135,9 @@ CHECKLIST.
 
 - **Dérive stylistique et tu/vous localisés** : la boucle audit → re-traduction est fermée
   (G-1, 06/11) pour les écarts `blocking` portés par un segment ; la dérive stylistique
-  (G-2, 06/11 : stylométrie déterministe + LLM échantillonné) et le tu/vous à date et par segment
-  (G-3, 06/11 : matrice d'appel datée, signalement ciblé) sont livrés ; la couverture des futurs
-  types `blocking` (G-4) reste à livrer.
+  (G-2, 06/11), le tu/vous à date et par segment (G-3, 06/11) et la sélection stricte
+  `blocking`/`warning` (G-4, 06/11 : point unique de gravité, type inconnu = `warning`) sont
+  livrés. J8 est terminé.
 - **Auto-préférence** : juge, confirmation et seconde chance restent d'une autre famille que le
   traducteur ; garde-fou porté par l'admin (D-M9), jamais vérifié par le code.
 - La **confirmation `B-4` est faite par le même modèle** que celui qui a signalé le défaut, avec
@@ -1128,7 +1128,7 @@ prompt change → `prompt_fingerprint` nouveau, re-traduction groupée en fin de
 F-8/F-9 ; `CONTEXT_RENDER_VERSION` reste **6** (aucun `_block_*` modifié). Tests :
 `test_prompt_formatting.py` (rendu de/es/it/pt/ru/ko, retrait hors T-V), `test_repair_messages.py`.
 
-### J8 — Lot G : audit, dérive, boucle fermée *(G-1/G-2/G-3 livrés 06/11 ; G-4 à faire)*
+### J8 — Lot G : audit, dérive, boucle fermée *(terminé le 06/11 : G-1 → G-4 livrés)*
 
 - **G-1** audit → `AuditFinding.segment_id` → `invalidate_stale` ciblé → `retranslate_segments` →
   ré-audit ; `audit_max_rounds` = 2, arrêt si les écarts ne baissent plus ; budget agrégé avec les
@@ -1203,6 +1203,16 @@ les deux entités du couple sont détectées (jamais à tout le chapitre), ce qu
 positifs sans attribution fine. Tests : `test_arc_audit.py` (décision à date, alias non révélé,
 règle datée, localisation par segment), `test_m4.py` (boucle fermée : un écart `tu/vous` ciblé
 est re-traduit puis disparaît, ronde `repaired` persistée).
+
+*Note de livraison (G-4, 06/11) :* la sélection est centralisée dans
+`factory/audit/findings.py` (`FINDING_SEVERITY`) : `term_variant`/`tu_vous` = `blocking`,
+`new_entity`/`style_drift` = `warning`, **type inconnu = `warning`**. `AuditResult.blocking_targets`
+ne retient que les `blocking` porteurs d'un `segment_id` ; un `blocking` sans segment (agrégat)
+reste rapporté (`stop_reason="reported"`). La boucle ne re-traduit donc jamais un `new_entity` ni
+une dérive stylistique. Ajouter un futur type `blocking` exige une entrée dans la map **et** un
+test de sélection (la couverture est un test explicite, pas une convention implicite). Tests :
+`test_arc_audit.py` (type inconnu = warning, jamais ciblé), `test_m4.py` (audit warning-only :
+`new_entity` persisté `reported`, aucune re-traduction, `rounds=0`).
 
 ### J9 — SOTA avancé : décisions à prendre sur données (ex-C3)
 

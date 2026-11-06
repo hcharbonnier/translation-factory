@@ -314,3 +314,16 @@ def test_new_entity_at_date_is_localized() -> None:
     )
     assert len(shown) == 1
     assert shown[0].segment_id == "s2"
+
+def test_unknown_audit_kind_is_warning_and_never_targets() -> None:
+    """G-4 : un futur type d'audit ne rouvre rien par défaut."""
+    from factory.audit.arc_audit import AuditFinding
+
+    result = AuditResult(
+        work_id="w1",
+        findings=[
+            AuditFinding(kind="future_signal", entity_id="e1", segment_id="s1", details="x")
+        ],
+    )
+    assert result.findings[0].severity == "warning"
+    assert result.blocking_targets() == []

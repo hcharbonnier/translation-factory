@@ -8,10 +8,10 @@ Checklist **unique** du projet. Elle absorbe `CHECKLIST-migration-litellm.md` (s
 Convention : `- [x]` fait · `- [ ]` à faire · `- [!]` alerte. Preuve = code + test présents.
 Les identifiants (`B-6`, `J2`, `V-8a`, `H11`…) renvoient à `docs/plan.md`.
 
-Compteur de non-régression faisant foi : **1719 tests verts** (1 skip ; exécution complète le
-06/11, post-J8/G-3) · `mypy --strict` (**167 fichiers**) ·
+Compteur de non-régression faisant foi : **1721 tests verts** (1 skip ; exécution complète le
+06/11, post-J8/G-4) · `mypy --strict` (**167 fichiers**) ·
 `ruff` · bundles i18n **rejoués le 05/11** (941 chaînes, parité en/fr OK) ; webui
-(`tsc`/`test:pure`) **rejoués le 05/11** (vert ; aucun changement webui en G-3). Flaky corrigé le 29/10 :
+(`tsc`/`test:pure`) **rejoués le 05/11** (vert ; aucun changement webui en G-4). Flaky corrigé le 29/10 :
 `test_stop_active_refuses_unconfirmed_conflicts_over_api` (événement `held` partagé jamais
 re-nettoyé entre deux attentes — course sur le statut `running` sous charge). *(Piège
 méthodologique avéré à trois reprises : un handover « non committé » décrivait un état déjà
@@ -28,8 +28,9 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
 - [x] Règle multilingue : aucune règle linguistique codée en dur hors `factory/languages.py`
       (exemption `fr` des libellés d'export levée à E-4 : `chapter_label`/`glossary_label`/
       `notes_label`/`description_template` par profil)
-- [x] Invariant 8 **bouclé** (G-1, 06/11) : audit → invalidation ciblée → re-traduction →
-      ré-audit, borné et persisté ; `AGENTS.md` mis à jour
+- [x] Invariant 8 **bouclé et J8 terminé** (G-1 → G-4, 06/11) : audit → invalidation ciblée →
+      re-traduction → ré-audit, borné et persisté ; dérive stylistique, tu/vous et noms à date et
+      par segment ; seuls les `blocking` localisés rouvrent ; `AGENTS.md` mis à jour
 - [ ] Sauvegarde `pg_dump` planifiée + test de restauration
 
 ## 1. Socle pipeline — terminé (M0–M5, 15–16/10)
@@ -643,7 +644,7 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       en dur dans `pipeline.py` ; profil sans distinction T-V → jeton retiré ;
       `CONTEXT_RENDER_VERSION` reste à 6 (rendu dans le prompt, couvert par
       `prompt_fingerprint`) — `test_prompt_formatting.py`, `test_repair_messages.py`
-### J8 — Lot G : audit — **en cours** (G-1, G-2 et G-3 livrés le 06/11)
+### J8 — Lot G : audit — **terminé** (G-1 → G-4 livrés le 06/11)
 
 - [x] **G-1** boucle audit → correction → ré-audit bornée, persistée (`audit_findings`) ; ferme l'écart
       sur l'invariant 8 — **livré le 06/11** : `factory/audit/closed_loop.py` (`audit_max_rounds` = 2,
@@ -673,8 +674,13 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       segment** — chaque écart devient un `blocking` avec `segment_id`, rouvrable par G-1.
       Tests : `test_arc_audit.py` (date, révélation, localisation), `test_m4.py` (boucle fermée :
       un `tu/vous` ciblé est re-traduit, la ronde passe `repaired`)
-- [ ] **G-4** seuls les écarts `blocking` rouvrent une traduction (sélection déjà appliquée par
-      G-1/G-2/G-3, reste à couvrir les futurs types d'audit)
+- [x] **G-4** seuls les écarts `blocking` rouvrent une traduction — **livré le 06/11** : gravité
+      centralisée dans `audit/findings.py` (`FINDING_SEVERITY`), `new_entity`/`style_drift` =
+      `warning`, **type inconnu = warning** (jamais de réécriture par défaut) ; `blocking_targets`
+      ne retient que les `blocking` avec `segment_id`, un agrégat reste rapporté
+      (`stop_reason="reported"`). Ajouter un futur type `blocking` exige une entrée dans la map et
+      un test de sélection. Tests : `test_arc_audit.py` (type inconnu), `test_m4.py` (audit
+      warning-only : `new_entity` `reported`, aucune re-traduction, `rounds=0`)
 
 ### J9 — SOTA avancé (décisions écrites, plan §5/J9)
 
