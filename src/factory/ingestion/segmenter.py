@@ -64,7 +64,7 @@ def classify_segment(text: str, language: str = "zh-s") -> SegmentType:
     if (
         rules is not None
         and rules.poem_hint is not None
-        and len(stripped) <= 20
+        and len(stripped) <= rules.poem_max_chars
         and rules.poem_hint.search(stripped)
     ):
         return SegmentType.POEM

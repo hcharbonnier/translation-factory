@@ -533,10 +533,18 @@ class CleanerRules:
 
 @dataclass(frozen=True)
 class SegmentRules:
-    """Patterns de typage de segment (système / poésie). Défaut : narration/dialogue."""
+    """Patterns de typage de segment (système / poésie). Défaut : narration/dialogue.
+
+    Le profil porte **toute** l'heuristique de typage (F-9, T9) : motifs
+    `system`/`poem_hint` propres au script et longueur maximale d'une ligne de
+    poésie (`poem_max_chars`, 20 par défaut — un vers court, jamais un
+    paragraphe qui contient un mot poétique). Un profil sans règle ne type que
+    le dialogue (guillemets) et la narration.
+    """
 
     system: re.Pattern[str] | None = None
     poem_hint: re.Pattern[str] | None = None
+    poem_max_chars: int = 20
 
 
 @dataclass(frozen=True)

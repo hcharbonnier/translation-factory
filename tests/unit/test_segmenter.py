@@ -47,6 +47,32 @@ def test_type_poem() -> None:
     assert classify_segment("吟一首诗，歌大风") == SegmentType.POEM
 
 
+def test_poem_heuristic_is_carried_by_the_profile(monkeypatch) -> None:
+    """F-9 : le typage poésie est une règle de **profil** (motif + longueur).
+
+    Un profil dont la longueur maximale est plus stricte ne type plus la même
+    ligne : aucun seuil de longueur ne reste en dur dans le chemin générique.
+    """
+    import re
+    from dataclasses import replace
+
+    from factory import languages
+    from factory.ingestion import segmenter
+
+    profile = replace(
+        languages.get_profile("zh-s"),
+        segment_rules=languages.SegmentRules(
+            poem_hint=re.compile("诗"),
+            poem_max_chars=5,
+        ),
+    )
+    monkeypatch.setattr(segmenter, "get_profile", lambda _code="zh-s": profile)
+
+    assert segmenter.classify_segment("吟一首诗") == SegmentType.POEM
+    assert segmenter.classify_segment("吟一首诗，歌大风") == SegmentType.NARRATION
+    assert languages.SegmentRules().poem_max_chars == 20
+
+
 def test_inline_tags_balanced() -> None:
     tags = validate_inline_tags("他<i>低声</i>说，<b>别动</b>。", "w001.c0001.p00001")
     assert tags == ["<i>", "</i>", "<b>", "</b>"]

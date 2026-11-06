@@ -627,7 +627,10 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
             effort escaladé d'un cran) ; provenance des textes publiés portée par
             `repaired_rows` (modèle réel + clé de ligne) — `test_repair_frame.py`,
             `test_translation_pipeline.py`
-      - [ ] volet 3 — `SegmentRules` : heuristique poème portée par le profil
+      - [x] volet 3 — `SegmentRules` : le profil porte désormais **toute**
+            l'heuristique de typage poésie (motif `poem_hint` + longueur
+            `poem_max_chars`, 20 par défaut) ; plus de seuil de longueur en dur
+            dans `segmenter.classify_segment` — `test_segmenter.py`
       - [ ] volet 4 — température par rôle (`RoleConfig`, webui, gateway)
 
 ### J8 — Lot G : audit
