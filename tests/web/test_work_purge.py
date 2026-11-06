@@ -12,7 +12,7 @@ from typing import Any
 import httpx
 from sqlalchemy import func, select
 
-from factory.db.orm import Alias, AuditLog, Entity, LlmCall
+from factory.db.orm import Alias, AuditFindingRow, AuditLog, Entity, LlmCall
 from factory.db.orm import Arc as ArcRow
 from factory.db.orm import Chapter as ChapterRow
 from factory.db.orm import Job as JobRow
@@ -35,6 +35,16 @@ async def test_purge_archived_work_cleans_database(client: httpx.AsyncClient, ap
             Entity(id="e1", work_id=work_id, type="character", canonical_form="林", first_chapter=1)
         )
         session.add(Alias(entity_id="e1", alias_form="小林"))
+        session.add(
+            AuditFindingRow(
+                work_id=work_id,
+                round=0,
+                kind="term_variant",
+                severity="blocking",
+                details="test",
+                status="repaired",
+            )
+        )
         session.add(LlmCall(run_id=f"prepass-{work_id}", role="extracteur", model="m"))
         await session.commit()
 
@@ -50,11 +60,21 @@ async def test_purge_archived_work_cleans_database(client: httpx.AsyncClient, ap
     assert body["deleted"]["segments"] >= 2
     assert body["deleted"]["entities"] == 1
     assert body["deleted"]["aliases"] == 1
+    assert body["deleted"]["audit_findings"] == 1
     assert body["kept"] == ["audit_log", "llm_calls", "runs"]
 
     # Hiérarchie entièrement purgée, journaux partagés intacts.
     async with app.state.session_factory() as session:
-        for model in (WorkRow, ChapterRow, SegmentRow, ArcRow, Entity, Alias, JobRow):
+        for model in (
+            WorkRow,
+            ChapterRow,
+            SegmentRow,
+            ArcRow,
+            Entity,
+            Alias,
+            JobRow,
+            AuditFindingRow,
+        ):
             count = (await session.execute(select(func.count()).select_from(model))).scalar_one()
             assert int(count) == 0, f"{model.__tablename__} : {count} ligne(s) restante(s)"
         llm_calls = (await session.execute(select(func.count()).select_from(LlmCall))).scalar_one()

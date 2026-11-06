@@ -18,7 +18,7 @@ from typing import Any, cast
 from sqlalchemy import CursorResult, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from factory.audit.invalidation import rebuild_window_context
+from factory.audit.invalidation import mark_segments_stale, rebuild_window_context
 from factory.config import Settings
 from factory.context.alias_index import AliasIndex
 from factory.context.assembler import (
@@ -2244,6 +2244,7 @@ async def retranslate_segments(
     *,
     checkpoint: Callable[[], Awaitable[None]] | None = None,
     progress: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+    invalidate: bool = False,
 ) -> dict[str, Any]:
     """Re-traduction ciblée (webui W4) : **nouvelles tentatives** pour les segments donnés.
 
@@ -2254,6 +2255,11 @@ async def retranslate_segments(
     précédentes restent consultables (provenance intacte, invariant 9). Groupé
     par chapitre pour ne reconstruire le contexte qu'une fois par fenêtre.
     `progress` (W6) : un événement par chapitre traité.
+    `invalidate` (G-1) : marque `stale` les lignes finales **des seuls segments
+    ciblés** juste avant leur remplacement. L'invalidation intervient après la
+    reconstruction de la fenêtre (`F-7`) : le groupe garde son hash et ses
+    lignes sœurs restent intactes — une invalidation préalable ferait tomber le
+    chapitre entier dans le repli « chapitre » et élargirait la re-traduction.
     """
     bible = await persist.load_bible(session, work.id)
     if bible is None:
@@ -2473,6 +2479,15 @@ async def retranslate_segments(
                 judge_result, source_units=_window_source_units(window, work.source_language)
             )
             published_rows: list[int] = []
+            # G-1 : invalidation ciblée, au moment de la publication (la
+            # fenêtre est déjà reconstruite, son hash ne bouge pas). Une
+            # tentative qui échoue avant ce point ne laisse donc jamais un
+            # segment `stale` sans texte final : l'ancienne ligne reste
+            # courante et sera ré-auditée.
+            if invalidate:
+                await mark_segments_stale(
+                    session, work.id, chapter.index, chapter_targets
+                )
             for seg_id in chapter_targets:
                 texte = window_texts[seg_id]
                 row_model = repair_model if seg_id in repaired else translator_model

@@ -18,7 +18,6 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.config import Settings
-from factory.context.alias_index import AliasIndex
 from factory.db import persist
 from factory.llm.artifacts import artifact_id
 from factory.llm.client import LlmGateway, role_usage
@@ -692,31 +691,58 @@ async def _translation_pending(
 
 
 async def run_audit_stage(ctx: StageContext) -> dict[str, Any]:
-    """Audit de cohérence par œuvre (déterministe, sans LLM — M4).
+    """Audit de cohérence par œuvre + boucle fermée (M4, G-1).
 
-    Progression fine (W6) : un palier par chapitre pour les contrôles
-    `variantes terminologiques` et `entités sans décision`, phase `tu/vous`.
+    L'audit déterministe rapporte ; les écarts `blocking` qui portent un
+    segment sont invalidés **ciblé**, re-traduits puis re-audités (borné par
+    `audit_max_rounds`, arrêt si les écarts ne baissent plus). Les rondes sont
+    persistées dans `audit_findings`. Progression fine (W6) : un palier par
+    chapitre pour les contrôles, phase `tu/vous`, puis une phase par ronde de
+    correction.
     """
-    from factory.audit import arc_audit
+    from factory.audit import closed_loop
 
     async with ctx.session_factory() as session:
         bible = await persist.load_bible(session, ctx.work_id)
         if bible is None:
             raise ValueError(f"bible introuvable pour l'œuvre {ctx.work_id} (pré-passe requis)")
-        alias_index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
-        # Empreinte des entrées calculée **avant** l'audit : elle sert de trace
-        # de validité au pipeline complet (voir `_last_inputs_stamp`).
-        inputs = await _work_inputs_stamp(session, ctx.work_id)
-        result = await arc_audit.audit_work(
-            session, ctx.work_id, bible, alias_index, progress=_checkpointed_progress(ctx)
+        if not await persist.work_exists(session, ctx.work_id):
+            raise ValueError(f"œuvre introuvable : {ctx.work_id}")
+
+        async def _gateway() -> Any:
+            return await ctx.gateway_factory(f"audit-{ctx.work_id}")
+
+        result = await closed_loop.run_audit_correction(
+            session,
+            ctx.session_factory,
+            ctx.work_id,
+            ctx.settings,
+            _gateway,
+            checkpoint=ctx.checkpoint,
+            progress=_checkpointed_progress(ctx),
         )
         await session.commit()
-        await _report(ctx, "audit", 1, 1, f"{len(result.findings)} signalement(s)")
+    # Empreinte des entrées **après** la boucle : la correction change les
+    # traductions, donc l'état sur lequel l'audit s'est conclu. Une exécution
+    # suivante sur ce même état saute l'étape (`_work_inputs_stamp`).
+    async with ctx.session_factory() as session:
+        inputs = await _work_inputs_stamp(session, ctx.work_id)
+    await _report(
+        ctx,
+        "audit",
+        1,
+        1,
+        f"{len(result.findings)} signalement(s), {result.rounds} ronde(s)",
+    )
     return {
         "work_id": result.work_id,
         "segments_checked": result.segments_checked,
         "findings": len(result.findings),
-        "finding_kinds": sorted({f.kind for f in result.findings}),
+        "finding_kinds": sorted({finding.kind for finding in result.findings}),
+        "rounds": result.rounds,
+        "repaired_segments": len(result.repaired_segments),
+        "unresolved": len(result.unresolved),
+        "remaining_blocking": result.unresolved_findings,
         "inputs": inputs,
     }
 

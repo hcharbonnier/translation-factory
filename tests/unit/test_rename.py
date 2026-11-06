@@ -884,15 +884,17 @@ def test_rename_stage_booleans_and_locking() -> None:
         "prepass",
         "rename",
         "translate",
+        "audit",
         "export",
         "bench",
         "pipeline",
     ):
         assert other in STAGE_CONFLICTS["rename"]
-    assert "audit" not in STAGE_CONFLICTS["rename"], "audit reste lecture seule"
-    for other in ("ingest", "prepass", "translate", "export", "bench", "pipeline"):
+    # G-1 : l'audit fermé invalide et re-traduit des segments — il n'est plus
+    # une lecture seule et se verrouille comme `translate`.
+    for other in ("ingest", "prepass", "rename", "translate", "export", "bench", "pipeline"):
         assert "rename" in STAGE_CONFLICTS[other]
-    assert "rename" not in STAGE_CONFLICTS["audit"]
-    # Régression : le jeu de conflits d'`audit` est inchangé par l'ajout de
-    # `rename` — `pipeline` y reste (l'audit d'une chaîne en cours).
-    assert STAGE_CONFLICTS["audit"] == frozenset({"ingest", "audit", "pipeline"})
+    assert "rename" in STAGE_CONFLICTS["audit"]
+    assert STAGE_CONFLICTS["audit"] == frozenset(
+        {"ingest", "prepass", "rename", "translate", "audit", "export", "bench", "pipeline"}
+    )

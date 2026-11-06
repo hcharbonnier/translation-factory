@@ -164,3 +164,26 @@ def test_audit_result_properties() -> None:
     assert len(result.new_entities) == 1
     assert len(result.tu_vous_issues) == 1
     assert len(result.findings) == 3
+
+
+def test_finding_severity_and_blocking_targets() -> None:
+    """G-4 : seuls les `blocking` avec segment rouvrent une traduction."""
+    from factory.audit.arc_audit import AuditFinding
+
+    result = AuditResult(
+        work_id="w1",
+        findings=[
+            AuditFinding(kind="term_variant", entity_id="e1", segment_id="s1", details="x"),
+            AuditFinding(kind="term_variant", entity_id="e1", segment_id="s1", details="x"),
+            AuditFinding(kind="tu_vous", entity_id="e2", details="agrégat sans segment"),
+            AuditFinding(kind="new_entity", entity_id="e3", details="sans décision"),
+        ],
+    )
+    assert [f.severity for f in result.findings] == [
+        "blocking",
+        "blocking",
+        "blocking",
+        "warning",
+    ]
+    assert result.blocking_targets() == ["s1"]
+    assert len(result.blocking_findings()) == 3

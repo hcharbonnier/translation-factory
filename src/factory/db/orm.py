@@ -475,6 +475,32 @@ class QaResult(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class AuditFindingRow(Base):
+    """Signalement de l'audit de cohérence, **persisté par ronde** (G-1).
+
+    Append-only (invariant 9) : une ronde d'audit n'écrase jamais la précédente.
+    `status` trace ce que la boucle fermée a fait du signalement :
+    `reported` (warning, jamais de réécriture, G-4), `repaired` (absent de la
+    ronde suivante), `remaining` (toujours présent à la fin de la boucle
+    bornée) ; `open` n'existe qu'entre la détection et la ronde suivante.
+    """
+
+    __tablename__ = "audit_findings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    work_id: Mapped[str] = mapped_column(ForeignKey("works.id"), index=True)
+    round: Mapped[int] = mapped_column(Integer, default=0)
+    kind: Mapped[str] = mapped_column(String(32))
+    severity: Mapped[str] = mapped_column(String(16), default="warning")
+    entity_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    segment_id: Mapped[str | None] = mapped_column(
+        String(56), ForeignKey("segments.id"), nullable=True, index=True
+    )
+    details: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(16), default="open", index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class LlmCall(Base):
     __tablename__ = "llm_calls"
 

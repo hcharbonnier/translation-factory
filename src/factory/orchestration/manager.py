@@ -43,22 +43,18 @@ STAGES = tuple(REGISTRY.keys())
 # Tout ce qui n'est pas déclaré compatible est incompatible — deux exécutions
 # concurrentes sur une même œuvre sont donc refusées par défaut (doubles
 # exécutions, bible en cours de modification pendant une traduction, export d'un
-# état partiellement traduit). Paires explicitement sûres, seules déclarées
-# compatibles : `audit` (lecture seule, résultats dans son propre job) avec
-# `prepass`, `translate`, `export` ou `bench`. Une étape inconnue est traitée
-# comme incompatible avec tout.
-STAGE_CONFLICTS: dict[str, frozenset[str]] = {
-    "ingest": frozenset({"ingest", "prepass", "rename", "translate", "audit", "export", "bench", "pipeline"}),
-    "prepass": frozenset({"ingest", "prepass", "rename", "translate", "export", "bench", "pipeline"}),
-    "rename": frozenset({"ingest", "prepass", "rename", "translate", "export", "bench", "pipeline"}),
-    "translate": frozenset({"ingest", "prepass", "rename", "translate", "export", "bench", "pipeline"}),
-    "audit": frozenset({"ingest", "audit", "pipeline"}),
-    "export": frozenset({"ingest", "prepass", "rename", "translate", "export", "bench", "pipeline"}),
-    "bench": frozenset({"ingest", "prepass", "rename", "translate", "export", "bench", "pipeline"}),
-    "pipeline": frozenset(
-        {"ingest", "prepass", "rename", "translate", "audit", "export", "bench", "pipeline"}
-    ),
-}
+# état partiellement traduit). Depuis G-1, `audit` n'est plus une lecture seule
+# (sa boucle fermée invalide et re-traduit des segments) : il est verrouillé
+# comme les autres étapes de production. Une étape inconnue est traitée comme
+# incompatible avec tout.
+#
+# Matrice **dérivée d'un seul ensemble** : pas de copie littérale par étape —
+# une édition partielle des copies créerait un verrou asymétrique (une direction
+# acceptée, l'inverse refusé). Une future paire réellement sûre se déclare comme
+# exception littérale, **dans les deux sens** (le verrou est lu depuis l'entrée
+# de l'étape lancée seulement).
+_ALL_STAGES: frozenset[str] = frozenset(STAGES)
+STAGE_CONFLICTS: dict[str, frozenset[str]] = {stage: _ALL_STAGES for stage in STAGES}
 
 # Arrêt **demandé** d'un job exécuté par un autre processus : le drapeau est
 # persisté, l'exécutant s'y soumet à son prochain point de contrôle. L'état
@@ -187,8 +183,9 @@ class JobManager:
         """Jobs actifs qui verrouillent le lancement de `stage` (BF-05).
 
         Matrice de dépendances `STAGE_CONFLICTS` : une étape incompatible avec
-        `stage` (ou inconnue) la verrouille ; une étape déclarée compatible
-        (paires sûres autour de `audit`, lecture seule) ne la verrouille pas.
+        `stage` (ou inconnue) la verrouille. Depuis G-1, `audit` n'est plus une
+        lecture seule : il écrit des traductions (boucle fermée), donc il est
+        verrouillé comme `translate`.
         """
         conflicts: list[Job] = []
         for job in active:

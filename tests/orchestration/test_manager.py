@@ -326,12 +326,25 @@ def _hold_stage(held: asyncio.Event, release: asyncio.Event) -> Any:
     return stage
 
 
-async def test_stop_active_stops_every_confirmed_conflict(engine) -> None:
+async def test_stop_active_stops_every_confirmed_conflict(engine, monkeypatch) -> None:
     """`stop_active` arrête **tous** les conflits confirmés — pas seulement le premier.
 
-    Deux étapes compatibles de la matrice (audit + translate, paire sûre) peuvent
-    tourner ensemble : lancer `pipeline` les verrouille toutes les deux.
+    Le test porte sur l'arrêt multi-conflits, pas sur la matrice : depuis G-1
+    (`audit` écrit des traductions) aucune paire de production n'est compatible,
+    on rétablit donc **localement** l'ancienne paire `audit` + `translate` pour
+    pouvoir placer deux jobs actifs, puis `pipeline` les verrouille toutes les
+    deux.
     """
+    from factory.orchestration.manager import STAGE_CONFLICTS
+
+    monkeypatch.setitem(
+        STAGE_CONFLICTS, "audit", frozenset({"ingest", "audit", "pipeline"})
+    )
+    monkeypatch.setitem(
+        STAGE_CONFLICTS,
+        "translate",
+        frozenset({"ingest", "prepass", "rename", "translate", "export", "bench", "pipeline"}),
+    )
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-multi")
     held_a, held_b = asyncio.Event(), asyncio.Event()
@@ -368,12 +381,23 @@ async def test_stop_active_stops_every_confirmed_conflict(engine) -> None:
     assert (await manager.get(second.id)).status == "canceled"
 
 
-async def test_stop_active_refuses_unconfirmed_conflicts(engine) -> None:
+async def test_stop_active_refuses_unconfirmed_conflicts(engine, monkeypatch) -> None:
     """L'arrêt est lié aux jobs **confirmés** (`stop_job_ids`) : jamais d'arrêt silencieux.
 
     Un conflit apparu entre l'affichage et la confirmation (ou non nommé dans le
-    dialogue) n'est pas arrêté — refus explicite **avant** tout arrêt.
+    dialogue) n'est pas arrêté — refus explicite **avant** tout arrêt. Même
+    paire compatible locale que le test précédent (matrice G-1).
     """
+    from factory.orchestration.manager import STAGE_CONFLICTS
+
+    monkeypatch.setitem(
+        STAGE_CONFLICTS, "audit", frozenset({"ingest", "audit", "pipeline"})
+    )
+    monkeypatch.setitem(
+        STAGE_CONFLICTS,
+        "translate",
+        frozenset({"ingest", "prepass", "rename", "translate", "export", "bench", "pipeline"}),
+    )
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-bind")
     held_a, held_b = asyncio.Event(), asyncio.Event()
@@ -803,13 +827,23 @@ async def test_gate_raises_job_canceled(engine, flag: str) -> None:
 
 
 async def test_conflict_matrix_refuses_unsafe_stage_pairs(engine) -> None:
-    """BF-05 : pré-passe+traduction et traduction+export sont incompatibles.
+    """BF-05 : pré-passe+traduction, pré-passe+audit et traduction+export sont incompatibles.
 
     La matrice de dépendances est explicite et sûre : par défaut tout est
     incompatible (doubles exécutions, bible en cours de modification pendant une
-    traduction, export d'un état partiellement traduit). Seules les paires sûres
-    autour de `audit` (lecture seule) tournent ensemble.
+    traduction, export d'un état partiellement traduit). Depuis G-1, l'audit
+    n'est plus une lecture seule (sa boucle fermée écrit des traductions) :
+    aucune paire d'étapes de production n'est déclarée compatible.
     """
+    from factory.orchestration.manager import STAGE_CONFLICTS
+
+    # Symétrie de la matrice (BF-05) : un conflit déclaré dans un seul sens
+    # serait un verrou asymétrique — une direction accepterait ce que l'autre
+    # refuse. Le test détecte toute édition partielle de la matrice.
+    for stage, incompatible in STAGE_CONFLICTS.items():
+        for other in incompatible:
+            assert other in STAGE_CONFLICTS, f"{other} hors matrice (conflit de {stage})"
+            assert stage in STAGE_CONFLICTS[other], f"conflit asymétrique : {stage} ↔ {other}"
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await seed_work(session_factory, "w-matrix")
     held, release = asyncio.Event(), asyncio.Event()
@@ -832,16 +866,15 @@ async def test_conflict_matrix_refuses_unsafe_stage_pairs(engine) -> None:
     # Export pendant une pré-passe : glossaire figé, pas d'état partiel.
     with pytest.raises(InvalidJobState, match="incompatible"):
         await manager.start("w-matrix", "export", params={})
+    # G-1 : l'audit écrit des traductions — il est verrouillé comme `translate`.
+    with pytest.raises(InvalidJobState, match="incompatible"):
+        await manager.start("w-matrix", "audit", params={})
     # Deux lancements de la même étape : un seul job accepté.
     with pytest.raises(InvalidJobState, match="déjà en cours"):
         await manager.start("w-matrix", "prepass", params={})
-    # Paire sûre : l'audit (lecture seule) partage la matrice avec la pré-passe.
-    audit_job = await manager.start("w-matrix", "audit", params={})
 
-    await manager.stop(audit_job.id)
     await manager.stop(prepass_job.id)
     release.set()
-    await asyncio.wait_for(manager.wait(audit_job.id), timeout=15)
     await asyncio.wait_for(manager.wait(prepass_job.id), timeout=15)
 
 

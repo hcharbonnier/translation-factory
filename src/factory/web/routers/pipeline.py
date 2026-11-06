@@ -177,9 +177,10 @@ async def _work_state(session: AsyncSession, work: WorkRow) -> dict[str, Any]:
         .all()
     )
     # Coût par œuvre (BF-15) : périmètre unique des runs de production —
-    # pré-passe, traduction, coutures Temporal, re-traductions et relecture
-    # (`prepass-`/`translate-`/`seam-`/`retranslate-`/`review-`). Un appel
-    # appartient à un seul run : sommer ce périmètre ne double jamais rien.
+    # pré-passe, traduction, coutures Temporal, re-traductions, relecture
+    # **et corrections de la boucle d'audit** (G-1, A-5)
+    # (`prepass-`/`translate-`/`seam-`/`retranslate-`/`review-`/`audit-`).
+    # Un appel appartient à un seul run : sommer ce périmètre ne double jamais rien.
     cost = (
         await session.execute(
             select(func.coalesce(func.sum(LlmCall.cost_usd), 0.0)).where(
@@ -190,6 +191,7 @@ async def _work_state(session: AsyncSession, work: WorkRow) -> dict[str, Any]:
                         f"seam-{work.id}",
                         f"retranslate-{work.id}",
                         f"review-{work.id}",
+                        f"audit-{work.id}",
                     ]
                 )
             )

@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from factory.db.orm import AddressRule as AddressRuleRow
 from factory.db.orm import Alias as AliasRow
 from factory.db.orm import Arc as ArcRow
+from factory.db.orm import AuditFindingRow, current_fact_rows, utcnow
 from factory.db.orm import Chapter as ChapterRow
 from factory.db.orm import ChapterAuthorNote as ChapterAuthorNoteRow
 from factory.db.orm import CharacterFact as CharacterFactRow
@@ -31,7 +32,6 @@ from factory.db.orm import Translation as TranslationRow
 from factory.db.orm import Work as WorkRow
 from factory.db.orm import WorkMetadata as WorkMetadataRow
 from factory.db.orm import WorkRelation as WorkRelationRow
-from factory.db.orm import current_fact_rows, utcnow
 from factory.models.bible import (
     AddressRule,
     Alias,
@@ -59,6 +59,16 @@ def is_human_model(model: str | None) -> bool:
     V-16 et l'export JSONL — une seule parse de la marque, jamais recopiée.
     """
     return (model or "").split("|", 1)[0] == "human"
+
+
+async def work_exists(session: AsyncSession, work_id: str) -> bool:
+    """Existence d'une œuvre — garde-fou léger, sans reconstruction de l'IR.
+
+    Pour les étapes qui n'ont besoin de l'IR que conditionnellement (audit
+    fermé G-1) : le contrôle `œuvre introuvable` ne doit pas payer le
+    chargement complet du roman.
+    """
+    return (await session.get(WorkRow, work_id)) is not None
 
 
 async def load_work(
@@ -841,7 +851,8 @@ async def save_work(session: AsyncSession, work: WorkIR) -> None:
 
     La ligne `works` est mise à jour **en place** (jamais supprimée) : `jobs`,
     entités et bible la référencent (FK stricte sur PG, provenance invariant 9).
-    Les dépendances des segments (QA, traductions, termes, risques) sont purgées
+    Les dépendances des segments (QA, traductions, termes, risques, signalements
+    d'audit) sont purgées
     avant recréation — sur **tous** les chapitres existants de l'œuvre, pas
     seulement ceux de la nouvelle IR (un fichier tronqué ne doit pas laisser
     d'orphelins). La bible est conservée.
@@ -849,8 +860,8 @@ async def save_work(session: AsyncSession, work: WorkIR) -> None:
     existing = await session.get(WorkRow, work.id)
     if existing is not None:
         # Dépendances des segments d'abord (FK stricte sur PG) : QA, risques,
-        # termes de segment et traductions — sinon la ré-ingestion casse sur
-        # `qa_results` puis `segment_risks`.
+        # termes de segment, traductions et signalements d'audit — sinon la
+        # ré-ingestion casse sur `qa_results` puis `segment_risks`.
         chapter_ids = select(ChapterRow.id).where(ChapterRow.work_id == work.id)
         segment_ids = select(SegmentRow.id).where(SegmentRow.chapter_id.in_(chapter_ids))
         translation_ids = select(TranslationRow.id).where(
@@ -858,6 +869,9 @@ async def save_work(session: AsyncSession, work: WorkIR) -> None:
         )
         await session.execute(
             delete(QaResultRow).where(QaResultRow.translation_id.in_(translation_ids))
+        )
+        await session.execute(
+            delete(AuditFindingRow).where(AuditFindingRow.work_id == work.id)
         )
         for model in (SegmentRiskRow, SegmentTermRow, TranslationRow):
             await session.execute(delete(model).where(model.segment_id.in_(segment_ids)))
@@ -1055,9 +1069,10 @@ async def purge_work(session: AsyncSession, work_id: str) -> dict[str, int]:
     relations inter-œuvres (`work_relations`, les deux sens — l'appelant refuse
     une purge qui orphelinerait une œuvre fille, `work_dependents`), IR
     (`segments`, `chapitres`, `arcs`), dépendances des segments (traductions,
-    QA, risques, termes), bible (`entities` + alias, décisions, faits, relations,
-    matrice d'adressage), résumés, style guide, `jobs` (résultats de bench
-    inclus), puis la fiche `works`. Renvoie le compte supprimé par table.
+    QA, risques, termes, signalements d'audit), bible (`entities` + alias,
+    décisions, faits, relations, matrice d'adressage), résumés, style guide,
+    `jobs` (résultats de bench inclus), puis la fiche `works`. Renvoie le compte
+    supprimé par table.
 
     Conservés volontairement (voir `PURGE_KEPT_TABLES`) : `audit_log`
     (append-only — la purge y est tracée avec ses volumes) et `llm_calls`/`runs`
@@ -1100,6 +1115,11 @@ async def purge_work(session: AsyncSession, work_id: str) -> dict[str, int]:
                     SegmentTermRow.entity_id.in_(entity_ids),
                 )
             ),
+        ),
+        (
+            # G-1 : signalements d'audit (FK `works` **et** `segments`).
+            "audit_findings",
+            delete(AuditFindingRow).where(AuditFindingRow.work_id == work_id),
         ),
         ("segments", delete(SegmentRow).where(SegmentRow.chapter_id.in_(chapter_ids))),
         ("chapters", delete(ChapterRow).where(ChapterRow.work_id == work_id)),

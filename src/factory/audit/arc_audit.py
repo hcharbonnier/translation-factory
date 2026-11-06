@@ -2,7 +2,8 @@
 
 Vérifie la cohérence terminologique sur l'ensemble des traductions finales :
 variantes de terme (même entité traduite différemment), entités sans décision,
-incohérences tu/vous. Résultats exploitables pour l'invalidation ciblée.
+incohérences tu/vous. Résultats exploitables pour l'invalidation ciblée : la
+boucle fermée (`closed_loop.py`, G-1) rouvre les écarts `blocking` localisés.
 """
 
 from __future__ import annotations
@@ -24,6 +25,18 @@ from factory.qa import term_check
 FINAL_STATUSES = ("accepted", "flagged")
 TRANSLATED_TYPES = {"dialogue", "narration", "poem", "system", "title"}
 
+#: Gravité d'un signalement (G-4) : seuls les `blocking` rouvrent une
+#: traduction ciblée (`audit/closed_loop.py`) ; les `warning` sont rapportés
+#: sans réécriture. Une entité sans décision ne peut pas être corrigée par une
+#: re-traduction (il manque une décision de bible) : elle reste `warning`.
+FINDING_SEVERITY: dict[str, str] = {
+    "term_variant": "blocking",
+    "tu_vous": "blocking",
+    "new_entity": "warning",
+}
+BLOCKING = "blocking"
+WARNING = "warning"
+
 # Progression d'étape (W6 fine) : payload `{phase, current, total, message}`.
 ProgressFn = Callable[[dict[str, Any]], Awaitable[None]]
 
@@ -41,10 +54,19 @@ async def _report(
 
 @dataclass
 class AuditFinding:
-    kind: str  # term_variant | new_entity | tu_vous
+    kind: str  # term_variant | new_entity | tu_vous (| style_drift, G-2)
     entity_id: str | None = None
     segment_id: str | None = None
     details: str = ""
+
+    @property
+    def severity(self) -> str:
+        """`blocking` (rouvre une traduction) ou `warning` (rapporté, G-4)."""
+        return FINDING_SEVERITY.get(self.kind, WARNING)
+
+    @property
+    def blocking(self) -> bool:
+        return self.severity == BLOCKING
 
 
 @dataclass
@@ -64,6 +86,18 @@ class AuditResult:
     @property
     def tu_vous_issues(self) -> list[AuditFinding]:
         return [f for f in self.findings if f.kind == "tu_vous"]
+
+    def blocking_findings(self) -> list[AuditFinding]:
+        return [f for f in self.findings if f.blocking]
+
+    def blocking_targets(self) -> list[str]:
+        """Segments à rouvrir : IDs stables triés, jamais de texte brut (inv. 1).
+
+        Un signalement `blocking` sans segment (agrégat, ex. tu/vous d'arc) ne
+        cible rien : il est rapporté, la correction ciblée attend G-3.
+        """
+        return sorted({f.segment_id for f in self.findings if f.blocking and f.segment_id})
+
 
 
 def check_term_variants(

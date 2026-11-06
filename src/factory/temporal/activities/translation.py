@@ -127,7 +127,13 @@ async def budget_status_activity(work_id: str) -> str:
         settings = await effective_settings(session, deps.settings)
         budget = Budget(
             settings.budget_usd,
-            run_id=(f"translate-{work_id}", f"seam-{work_id}"),
+            # A-5 : le plafond agrège tous les runs de production — traduction,
+            # coutures **et** corrections de la boucle d'audit (G-1, A-5).
+            run_id=(
+                f"translate-{work_id}",
+                f"seam-{work_id}",
+                f"audit-{work_id}",
+            ),
         )
         return await budget.status(session)
 

@@ -133,8 +133,10 @@ CHECKLIST.
 
 ### 2.5 Écarts connus assumés
 
-- **Invariant 8** (« audit global → re-traduction ciblée ») **n'est pas tenu** tant que `G-1`
-  n'existe pas : l'audit est en lecture seule. À mentionner dans `AGENTS.md`.
+- **Dérive stylistique et tu/vous localisés** : la boucle audit → re-traduction est fermée
+  (G-1, 06/11) pour les écarts `blocking` portés par un segment ; l'audit de style (G-2), le
+  tu/vous à date et par segment (G-3) et la couverture des futurs types `blocking` (G-4) restent
+  à livrer.
 - **Auto-préférence** : juge, confirmation et seconde chance restent d'une autre famille que le
   traducteur ; garde-fou porté par l'admin (D-M9), jamais vérifié par le code.
 - La **confirmation `B-4` est faite par le même modèle** que celui qui a signalé le défaut, avec
@@ -152,7 +154,7 @@ code). Légende : ✔ livré · ◐ partiel · ○ à faire.
 | # | Défaut | Lot | État |
 |---|---|---|---|
 | Q1 | Aucun genre grammatical / pronom / honorifique dans extraction, bible, rendu, hash | C | ○ |
-| Q2 | Audit de cohérence en lecture seule : rien ne re-traduit (invariant 8 non bouclé) | G-1 | ○ |
+| Q2 | Audit de cohérence en lecture seule : rien ne re-traduit (invariant 8 non bouclé) | G-1 | ✔ (06/11 : boucle bornée, invalidation ciblée, rondes persistées) |
 | Q3 | Prompt du juge quasi inexistant, score ad hoc | B-1, B-2 | ✔ (calibration `B-8` ○) |
 | Q4 | Verdict porté par le chapitre entier | B-3 | ✔ |
 | Q5 | Défaut critique vu par une minorité de passes supprimé | B-4 | ✔ |
@@ -221,7 +223,7 @@ chapitre/œuvre jamais traduits (E-4 ○).
 
 | # | Constat | Lot | État |
 |---|---|---|---|
-| V1 | Audit en lecture seule | G-1 | ○ |
+| V1 | Audit en lecture seule | G-1 | ✔ (06/11 : audit fermé, re-traduction ciblée bornée) |
 | V2 | Pas d'audit de style/ton/continuité/dérive | G-2 | ○ |
 | V3 | Titres jamais traduits ; libellés d'export en français | E-4 | ○ |
 | V4 | Couture Temporal sautée pour le dernier lot | A-4 | ✔ |
@@ -246,8 +248,10 @@ chapitre/œuvre jamais traduits (E-4 ○).
   injectées dans la ligne d'entité, contrôlées par la QA quand la cible a du genre ; pilotés par
   drapeaux de profil (`has_grammatical_gender` cible, `gendered_source` source), jamais par paire.
 - **D-Q2** Fermer la boucle d'audit : audit → segments en écart → re-traduction ciblée → ré-audit,
-  **bornée** (`audit_max_rounds`, arrêt si les écarts ne baissent plus). L'audit reste lecture
-  seule ; le workflow orchestre la correction.
+  **bornée** (`audit_max_rounds`, arrêt si les écarts ne baissent plus). Depuis G-1 (06/11), l'audit
+  n'est plus en lecture seule : le service d'audit (`audit/closed_loop.py`) porte la correction
+  ciblée, déclenchée par le stage local et par l'activité Temporal de fin de run ; les rondes sont
+  persistées (`audit_findings`).
 - **D-Q3** Le juge suit un **protocole MQM explicite** (prompt versionné, `quote`, échelle de
   confiance), un **score normalisé par volume source**, un **verdict par segment**, une
   **agrégation sans perte** pour `critical`/`major`.
@@ -1123,7 +1127,7 @@ prompt change → `prompt_fingerprint` nouveau, re-traduction groupée en fin de
 F-8/F-9 ; `CONTEXT_RENDER_VERSION` reste **6** (aucun `_block_*` modifié). Tests :
 `test_prompt_formatting.py` (rendu de/es/it/pt/ru/ko, retrait hors T-V), `test_repair_messages.py`.
 
-### J8 — Lot G : audit, dérive, boucle fermée
+### J8 — Lot G : audit, dérive, boucle fermée *(G-1 livré 06/11 ; G-2/G-3/G-4 à faire)*
 
 - **G-1** audit → `AuditFinding.segment_id` → `invalidate_stale` ciblé → `retranslate_segments` →
   ré-audit ; `audit_max_rounds` = 2, arrêt si les écarts ne baissent plus ; budget agrégé avec les
@@ -1137,6 +1141,27 @@ F-8/F-9 ; `CONTEXT_RENDER_VERSION` reste **6** (aucun `_block_*` modifié). Test
 - **G-3** audit tu/vous et noms alignés sur les règles **à date** et **par segment** (même fonction
   que le prompt et la QA).
 - **G-4** seuls les écarts `blocking` rouvrent une traduction ; les `warning` sont rapportés.
+
+*Note de livraison (G-1, 06/11) :* `factory/audit/closed_loop.py` exécute la boucle
+`audit_work` → cibles `blocking` portées par un `segment_id` → `retranslate_segments` →
+ré-audit. `AuditFinding.severity` (G-4) est dérivée du type : `term_variant`/`tu_vous`
+sont `blocking`, `new_entity` reste `warning` (une re-traduction ne décide pas un terme) ;
+un `blocking` sans segment (tu/vous agrégé) est rapporté tant que G-3 ne le localise pas.
+L'invalidation est **par segment** (`audit/invalidation.mark_segments_stale`, appelée par
+`retranslate_segments(invalidate=True)` juste avant la publication) : le groupe `F-7`
+garde son hash, seules les lignes ciblées passent `stale`, le chapitre n'est jamais
+invalidé en bloc. `Settings.audit_max_rounds` (2, pré-enregistré §6.3 ; 0 = lecture
+seule) borne les rondes ; la boucle s'arrête dès que le nombre d'écarts `blocking` ne
+baisse plus (`stop_reason` `clean|reported|max_rounds|no_progress|disabled` — `reported`
+signale un `blocking` non localisé, ex. tu/vous agrégé en attente de G-3). Chaque ronde
+est persistée dans `audit_findings` (migration `0028` : `round`, `kind`, `severity`,
+`entity_id`, `segment_id`, `details`, `status` ∈ `open|reported|repaired|remaining`).
+Les appels de correction portent le run `audit-{work_id}`, agrégé au budget avec
+`translate-`/`seam-` (A-5) et au coût par œuvre de la webui. L'audit n'étant plus en
+lecture seule, `STAGE_CONFLICTS["audit"]` le verrouille comme `translate`. Tests :
+`test_arc_audit.py` (gravité/cibles), `test_m4.py` (correction effective et arrêt sans
+progrès), `test_rename.py` (matrice de verrous), chemin Temporal inchangé
+(`arc_audit_activity` appelle la même boucle).
 
 ### J9 — SOTA avancé : décisions à prendre sur données (ex-C3)
 
@@ -1226,7 +1251,7 @@ les tranche pas.
 | `generic_ngram_min_repeats` | 3 | `Settings` | fixé par sonde |
 | `generic_lingua_enabled` / `_min_confidence` | faux / 0,5 | `Settings` | fixé par V-13 |
 | `naming_confidence_threshold` | 0,6 | `Settings` | fixé avant mesure ; critère d'acceptation §7 |
-| `audit_max_rounds` | 2 | `Settings` (G-1) | pré-enregistré |
+| `audit_max_rounds` | 2 | `Settings` (G-1) | pré-enregistré ; livré 06/11 |
 | `judge_passes` / `judge_passes_reinforced` / max | 3 / 10 / 10 | `Settings` | — |
 | Désaccord inter-passes (re-juge B-6) | 1/3 de dissidence sur une clé `major+` | `Settings.judge_disagreement_rejudge` | **fixé avant mesure le 29/10/2026** (J2) — avec 3 passes, toute clé `major+` non unanime l'atteint |
 | `variant_cap` | reliquat = 0 | sonde | pré-enregistré |
@@ -1287,7 +1312,7 @@ sont attribués à la fusion (jamais réservés d'avance). Prévues, par jalon :
 | J4 | `work_metadata` (E-4, étape « métadonnées ») + `translations.prompt_fingerprint` (§2.3) — `0024` |
 | J5 | `entities.gender` + `gender_from_chapter`, marqueurs de personne, `disambiguator`, `alias_of` daté, `supersedes`/`statut`/`camp` des faits (D-5) — `0025` *(livré 04/11)* |
 | J6 | `address_matrix.niveau` (P9), `entities.role` (D-8) — `0026` *(livré 05/11)* ; l'état de fin d'arc structuré (D-7) est **dérivé** de la bible à sa date (source unique, invariant 3) — pas de colonne, sa ref `arc_state` digère le texte rendu |
-| J8 | `audit_findings` (G-1) |
+| J8 | `audit_findings` (G-1) — `0028` *(livré 06/11, rondes et statuts persistés)* |
 
 V-8a n'a pas de migration (champ JSON optionnel dans la provenance du juge).
 
@@ -1543,7 +1568,7 @@ paire) · clés d'idempotence du juge · fenêtrage dynamique et repli par divis
 | `prepass/{map,reduce,style_guide,summaries}.py` | J5, J6 | extraction enrichie, fusions avec contexte, `alias_of` daté, guide sur extraits, résumés par la tête |
 | `export/typography.py`, `languages.py`, `export/epub.py` | J4 | profils, titres traduits, libellés, TOC hiérarchique, JSONL complet |
 | `ingestion/cleaner.py`, `languages.py` (`CleanerRules`) | J3 | paratexte de traducteur (E-5b), notes d'auteur |
-| `audit/{arc_audit,invalidation}.py`, `temporal/{book_workflow,activities/*}.py` | J8 | boucle fermée, dérive, règles à date, budget agrégé |
+| `audit/{arc_audit,invalidation,closed_loop}.py`, `temporal/{book_workflow,activities/*}.py` | J8 | boucle fermée, dérive, règles à date, budget agrégé |
 | `db/orm.py`, `db/persist.py` + migrations | J2–J8 | §8 |
 | `evaluation/{probes,calibration,parallel_corpus}.py`, `cli.py` (`probe`), `config.py` | J1–J3 | sondes V-8…V-15, `reliability_table`/`ece`, `ThresholdSet`, seuils |
 | `web/routers/…evaluation…`, `webui/…`, `locales/parts/*.en.json` | J6, V-10 | genre éditable, onglet « Sondes », résultats d'audit |

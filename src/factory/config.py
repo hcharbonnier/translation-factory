@@ -77,6 +77,12 @@ class Settings(BaseSettings):
     # change le protocole de comparaison et doit être tracée comme telle.
     second_chance_min_gain: Annotated[float, Field(ge=0.0, le=1.0)] = 0.05
 
+    # Boucle d'audit fermée (G-1, invariant 8) : nombre maximal de rondes
+    # audit → invalidation ciblée → re-traduction → ré-audit. **Pré-enregistré
+    # à 2** (plan §6.3) ; 0 rend l'audit strictement lecture seule. La boucle
+    # s'arrête aussi dès que les écarts `blocking` ne baissent plus.
+    audit_max_rounds: Annotated[int, Field(ge=0, le=10)] = 2
+
     # Revue de nomenclature à couverture complète (plan nommage N3) : borne de
     # coût optionnelle — les décisions sont relues par fréquence décroissante
     # jusqu'à cette borne ; défaut illimité (plus de plafond implicite de 200).

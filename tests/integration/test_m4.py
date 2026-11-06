@@ -18,10 +18,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from factory.audit.arc_audit import audit_work
+from factory.audit.closed_loop import run_audit_correction
 from factory.audit.invalidation import invalidate_stale
 from factory.context.alias_index import AliasIndex
 from factory.db import persist
-from factory.db.orm import Base, SegmentTerm, Translation
+from factory.db.orm import AuditFindingRow, Base, Segment, SegmentTerm, TermDecision, Translation
 from factory.ingestion import pipeline
 from factory.llm.client import Usage
 from factory.prepass import pipeline as prepass_pipeline
@@ -314,3 +315,151 @@ async def test_audit_progress_per_chapter(db_setup) -> None:
         assert all(str(e.get("message", "")).startswith("chapitre ") for e in seg[1:]), phase
     tu = [e for e in events if e["phase"] == "tu/vous"]
     assert [e["current"] for e in tu] == [0, 1]
+
+
+def _repair_handler(target: str):
+    """Stub : la réparation ciblée rend toujours `target` pour les segments visés."""
+
+    def handler(model: str, body: dict[str, Any]) -> str:
+        system = body["messages"][0]["content"]
+        if "Réparation ciblée" in system:
+            user = body["messages"][1]["content"]
+            seg_ids = re.findall(r"\[(w1\.c\d+\.p\d+)\]", user)
+            return json.dumps(
+                {"translations": [{"id": sid, "target": target} for sid in seg_ids]},
+                ensure_ascii=False,
+            )
+        return _handler(model, body)
+
+    return handler
+
+
+async def _break_term_variant(session) -> str:
+    """Crée un écart de terme mesurable : décision « Lin Daiyu », texte sans le terme."""
+    bible = await persist.load_bible(session, "w1")
+    assert bible is not None
+    entity = next(e for e in bible.entities if e.canonical_form == "林黛玉")
+    versions = [d.version for d in bible.decisions if d.entity_id == entity.id]
+    session.add(
+        TermDecision(
+            entity_id=entity.id,
+            target_form="Lin Daiyu",
+            version=max(versions, default=0) + 1,
+            auteur="test",
+        )
+    )
+    await session.flush()
+    segment = (
+        await session.execute(select(Segment).where(Segment.source_text.contains("林黛玉")))
+    ).scalars().first()
+    assert segment is not None
+    row = (
+        await session.execute(
+            select(Translation).where(
+                Translation.segment_id == segment.id,
+                Translation.status.in_(("accepted", "flagged")),
+            )
+        )
+    ).scalars().first()
+    assert row is not None
+    row.texte = "Elle parla."
+    await session.commit()
+    return segment.id
+
+
+def _audit_gateway(tmp_path: Path, target: str):
+    async def _make():
+        return build_stub_gateway(
+            None,
+            make_transport(_repair_handler(target)),
+            tmp_path / "art",
+            run_id="audit-w1",
+        )
+
+    return _make
+
+
+async def test_audit_closed_loop_repairs_blocking_finding(db_setup) -> None:
+    """G-1 : un écart `blocking` rouvre le segment, le re-traduit, le ré-audite."""
+    tmp_path, factory = db_setup
+    async with factory() as session:
+        segment_id = await _break_term_variant(session)
+
+    async with factory() as session:
+        loop = await run_audit_correction(
+            session,
+            factory,
+            "w1",
+            _settings(tmp_path),
+            _audit_gateway(tmp_path, "Lin Daiyu."),
+        )
+
+    assert loop.rounds == 1
+    assert loop.stop_reason == "clean"
+    assert loop.unresolved == []
+    assert segment_id in loop.repaired_segments
+    assert loop.retranslated_segments >= 1
+
+    async with factory() as session:
+        current = (
+            await session.execute(
+                select(Translation).where(
+                    Translation.segment_id == segment_id,
+                    Translation.status.in_(("accepted", "flagged")),
+                )
+            )
+        ).scalars().first()
+        assert current is not None
+        assert "Lin Daiyu" in current.texte
+        # Invalidation **ciblée** : l'ancienne ligne du seul segment visé est
+        # `stale`, ses voisines restent finales (jamais le chapitre entier).
+        segment_rows = (
+            await session.execute(
+                select(Translation).where(Translation.segment_id == segment_id)
+            )
+        ).scalars().all()
+        assert [row.status for row in segment_rows].count("stale") == 1
+        rows = (
+            await session.execute(
+                select(AuditFindingRow).where(AuditFindingRow.work_id == "w1")
+            )
+        ).scalars().all()
+        assert rows
+        assert any(
+            row.kind == "term_variant" and row.round == 0 and row.status == "repaired"
+            for row in rows
+        )
+        assert all(row.status != "open" for row in rows)
+
+
+async def test_audit_closed_loop_stops_when_findings_do_not_decrease(db_setup) -> None:
+    """G-1 : arrêt dès que les écarts ne baissent plus (pas de seconde ronde)."""
+    tmp_path, factory = db_setup
+    async with factory() as session:
+        segment_id = await _break_term_variant(session)
+
+    async with factory() as session:
+        loop = await run_audit_correction(
+            session,
+            factory,
+            "w1",
+            _settings(tmp_path),
+            _audit_gateway(tmp_path, "Elle parla."),
+        )
+
+    assert loop.rounds == 1
+    assert loop.stop_reason == "no_progress"
+    assert loop.unresolved == [segment_id]
+
+    async with factory() as session:
+        rows = (
+            await session.execute(
+                select(AuditFindingRow).where(
+                    AuditFindingRow.work_id == "w1",
+                    AuditFindingRow.round == 0,
+                    AuditFindingRow.kind == "term_variant",
+                )
+            )
+        ).scalars().all()
+        assert rows
+        assert all(row.status == "remaining" for row in rows)

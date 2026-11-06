@@ -2,7 +2,9 @@
 
 Sans état, idempotentes. La couture retraduit les premiers chapitres de l'arc
 suivant avec les vraies traductions de l'arc précédent (invariant 8). L'audit
-et l'invalidation sont des contrôles déterministes sur les traductions finales.
+est déterministe puis **fermé** (G-1) : les écarts `blocking` localisés sont
+invalidés ciblé, re-traduits et re-audités (LLM du run `audit-{work_id}`) ;
+l'invalidation `invalidate_activity` reste le recalcul complet par hash.
 La découverte delta enrichit la bible entre deux lots d'arcs et en fin de run
 (append-only, invariant 9).
 """
@@ -11,11 +13,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import timedelta
+from typing import Any
 
 from temporalio import activity
 from temporalio.common import RetryPolicy
 
-from factory.audit.arc_audit import audit_work
+from factory.audit.closed_loop import run_audit_correction
 from factory.audit.invalidation import invalidate_stale
 from factory.context.alias_index import AliasIndex
 from factory.db import persist
@@ -71,24 +74,49 @@ class AuditSummary:
     term_variants: int
     new_entities: int
     tu_vous_issues: int
+    # G-1 : boucle fermée — rondes exécutées, segments corrigés par une
+    # re-traduction ciblée et écarts `blocking` encore présents en fin de boucle.
+    rounds: int = 0
+    repaired_segments: int = 0
+    remaining_blocking: int = 0
 
 
 @activity.defn
 async def arc_audit_activity(work_id: str) -> AuditSummary:
-    """Audit de cohérence (M4) : contrôles déterministes sur les traductions finales."""
+    """Audit de cohérence + boucle fermée (M4, G-1) : contrôles déterministes,
+    invalidation ciblée, re-traduction et ré-audit bornés.
+
+    Les appels de correction portent le `run_id` `audit-{work_id}` : leur coût
+    entre dans le budget du run au même titre que la traduction et la couture
+    (`budget_status_activity`), invariant 9.
+    """
     deps = get_deps()
     async with session_scope(deps.sessions) as session:
-        bible = await persist.load_bible(session, work_id)
-        if bible is None:
+        if not await persist.work_exists(session, work_id):
             return AuditSummary(work_id, 0, 0, 0, 0)
-        alias_index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
-        result = await audit_work(session, work_id, bible, alias_index)
+        # Réglages effectifs (D-M23) : `app_settings` prime sur `.env`.
+        settings = await effective_settings(session, deps.settings)
+
+        async def _gateway() -> Any:
+            return await deps.gateway_factory(f"audit-{work_id}")
+
+        loop = await run_audit_correction(
+            session,
+            deps.sessions,
+            work_id,
+            settings,
+            _gateway,
+        )
+        findings = loop.findings
         return AuditSummary(
             work_id=work_id,
-            total_findings=len(result.findings),
-            term_variants=len(result.term_variants),
-            new_entities=len(result.new_entities),
-            tu_vous_issues=len(result.tu_vous_issues),
+            total_findings=len(findings),
+            term_variants=sum(1 for finding in findings if finding.kind == "term_variant"),
+            new_entities=sum(1 for finding in findings if finding.kind == "new_entity"),
+            tu_vous_issues=sum(1 for finding in findings if finding.kind == "tu_vous"),
+            rounds=loop.rounds,
+            repaired_segments=len(loop.repaired_segments),
+            remaining_blocking=loop.unresolved_findings,
         )
 
 

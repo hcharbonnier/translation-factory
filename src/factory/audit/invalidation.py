@@ -273,6 +273,53 @@ async def mark_stale(
     return count
 
 
+async def mark_segments_stale(
+    session: AsyncSession,
+    work_id: str,
+    chapter_index: int,
+    segment_ids: Sequence[str],
+) -> int:
+    """Invalidation **ciblée** de segments (G-1) : seules leurs lignes finales
+    passent `stale`, jamais le chapitre entier.
+
+    Utilisée par la boucle d'audit avant la re-traduction ciblée : les autres
+    segments du chapitre gardent leur ligne finale et leurs fenêtres (`F-7`) —
+    une invalidation de chapitre ferait tomber toutes les fenêtres du chapitre
+    et re-traduirait bien plus que les écarts constatés. Le chapitre passe en
+    `stale` pour refléter la file, `sync_chapter_status` le refixe après
+    publication.
+    """
+    targets = sorted({str(segment_id) for segment_id in segment_ids})
+    if not targets:
+        return 0
+    chapter_id = f"{work_id}.c{chapter_index:04d}"
+    count = int(
+        (
+            await session.execute(
+                select(func.count(Translation.id)).where(
+                    Translation.status.in_(FINAL_STATUSES),
+                    Translation.segment_id.in_(targets),
+                )
+            )
+        ).scalar_one()
+    )
+    if not count:
+        return 0
+    await session.execute(
+        update(Translation)
+        .where(
+            Translation.status.in_(FINAL_STATUSES),
+            Translation.segment_id.in_(targets),
+        )
+        .values(status="stale")
+    )
+    await session.execute(
+        update(ChapterRow).where(ChapterRow.id == chapter_id).values(status="stale")
+    )
+    await session.flush()
+    return count
+
+
 async def invalidate_stale(
     session: AsyncSession,
     work_id: str,

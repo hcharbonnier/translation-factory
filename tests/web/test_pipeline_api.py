@@ -287,11 +287,13 @@ async def test_job_conflicts_endpoint_reports_the_full_lock(
             assert conflicts[0]["stage"] == "prepass"
             assert conflicts[0]["hard_stoppable"] is True
 
-        # `audit` (lecture seule) est une paire sûre de la matrice avec `prepass` :
-        # pas de conflit — les autres combinaisons sont bloquées par défaut (BF-05).
-        assert (
+        # G-1 : l'audit n'est plus une lecture seule (il écrit des traductions) —
+        # il conflit comme les autres étapes de production (BF-05).
+        audit_conflicts = (
             await client.get("/api/works/w1/jobs/conflicts?stage=audit", headers=headers)
-        ).json() == []
+        ).json()
+        assert [c["id"] for c in audit_conflicts] == [job_id]
+        assert audit_conflicts[0]["hard_stoppable"] is True
 
         bad = await client.get("/api/works/w1/jobs/conflicts?stage=inconnue", headers=headers)
         assert bad.status_code == 400
@@ -303,9 +305,24 @@ async def test_job_conflicts_endpoint_reports_the_full_lock(
 
 
 async def test_stop_active_refuses_unconfirmed_conflicts_over_api(
-    harness: PipelineHarness,
+    harness: PipelineHarness, monkeypatch
 ) -> None:
-    """`stop_job_ids` lie l'arrêt aux jobs confirmés : refus avant tout arrêt sinon."""
+    """`stop_job_ids` lie l'arrêt aux jobs confirmés : refus avant tout arrêt sinon.
+
+    Depuis G-1, `audit` et `translate` ne peuvent plus tourner ensemble : on
+    rétablit localement cette paire pour placer deux jobs actifs et éprouver
+    l'arrêt multi-conflits (le comportement testé est celui de `stop_active`).
+    """
+    from factory.orchestration.manager import STAGE_CONFLICTS
+
+    monkeypatch.setitem(
+        STAGE_CONFLICTS, "audit", frozenset({"ingest", "audit", "pipeline"})
+    )
+    monkeypatch.setitem(
+        STAGE_CONFLICTS,
+        "translate",
+        frozenset({"ingest", "prepass", "rename", "translate", "export", "bench", "pipeline"}),
+    )
     client = harness.client()
     async with client:
         headers = await login(client, "admin", "admin")

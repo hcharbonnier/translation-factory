@@ -253,7 +253,8 @@ class BookWorkflow:
                     )
                 )
 
-        # M4 : audit de cohérence (lecture seule, à la fin du run).
+        # M4/G-1 : audit de cohérence **fermé** à la fin du run — les écarts
+        # `blocking` sont invalidés ciblé, re-traduits et re-audités (borné).
         # Les activités finales suivent la même frontière de pause (BF-01).
         await self._wait_while_paused()
         await workflow.execute_activity(
