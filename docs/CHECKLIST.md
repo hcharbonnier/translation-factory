@@ -614,8 +614,8 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       traduit avant la fenêtre), la section verbatim est omise entièrement (pas de source nu) ;
       le mélange reste étiqueté `(source non traduite)` (clause 1, J6) ; amorce d'arc D-7 (J6) ;
       `CONTEXT_RENDER_VERSION` reste à 6 (montées cumulatives) — `tests/unit/test_assembler.py`
-- [x] **F-9** escalade proportionnelle + température par rôle (adapter la sonde
-      `hard_window_rate`) ; **F-10** politesse par profil cible
+- [x] **F-9** escalade proportionnelle + température par rôle (sonde
+      `hard_window_rate` adaptée) — **livré le 06/11** :
       - [x] volet 1 — escalade **proportionnelle** : `hard_window_steps` (part de
             `poem`/`system` ≥ `HARD_WINDOW_SHARE` = 0,2 ; ≥ 0,5 → deux crans,
             sommet de l'échelle), note de risque = un cran ; sonde
@@ -636,8 +636,7 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
             défauts `translator`/`second_chance_translator` = 0,2, spec (invariant 6),
             webui (champ + aperçu d'impact), garde des modèles raisonnants conservée
             — `test_config_store.py`, `test_llm_client.py`, `test_llm_config.py`
-      - [ ] **F-10** politesse par profil cible (restant de J7)
-
+- [ ] **F-10** politesse par profil cible (restant de J7)
 ### J8 — Lot G : audit
 
 - [ ] **G-1** boucle audit → correction → ré-audit bornée, persistée (`audit_findings`) ; ferme l'écart
