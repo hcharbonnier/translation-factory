@@ -112,7 +112,9 @@ def probe_hard_window_rate(
         share = assembler.hard_segment_share(window)
         has_type = share >= assembler.HARD_WINDOW_SHARE
         has_risk = bool(assembler.window_risk_notes(window, bible))
-        if not (has_type or has_risk):
+        # Verdict = règle de production elle-même (jamais une recopie de sa
+        # frontière) ; `has_type`/`has_risk` ne servent qu'au détail des causes.
+        if not assembler.is_hard_window(window, bible):
             if share > 0:
                 causes["below_share"] += 1
             continue

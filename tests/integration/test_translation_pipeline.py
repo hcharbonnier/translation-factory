@@ -577,6 +577,88 @@ async def test_scene_risks_trigger_targeted_second_pass(file_engine, tmp_path: P
     assert bodies.index(reformulate_bodies[0]) < judge_index
 
 
+async def test_scene_risk_second_pass_keeps_effort_at_ladder_top(
+    file_engine, tmp_path: Path
+) -> None:
+    """F-9 (correctif revue) : au sommet de l'échelle, le second appel ciblé
+    porte quand même l'effort du spec.
+
+    `escalate_effort` est un no-op au palier de tête : `repair_effort` est alors
+    `None`, mais `repair_model` (le spec) enregistré en clé `scene_risk` et en
+    provenance prétend `effort:<sommet>`. La requête doit l'envoyer
+    explicitement — sinon elle retombe sur l'effort de base du rôle.
+    """
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    await _ingest_and_prepass(session_factory, tmp_path)
+
+    async with session_factory() as session:
+        seg = (await session.execute(select(Segment).order_by(Segment.id))).scalars().first()
+        assert seg is not None
+        seg_id = seg.id
+        # Note de risque du pré-passe → fenêtre dure (1 cran)…
+        session.add(
+            SegmentRisk(
+                segment_id=seg_id,
+                note="jeu de mots intraduisible",
+                chapter_index=1,
+                version=1,
+                auteur="prepass",
+            )
+        )
+        await session.commit()
+
+    bodies: list[dict] = []
+
+    def handler(model: str, body: dict) -> str:
+        bodies.append(body)
+        user = body["messages"][1]["content"]
+        if "Analyse la scène de la fenêtre source" in user:
+            return json.dumps(
+                {
+                    "register": "martial",
+                    "speakers": [],
+                    "implicits": [],
+                    "references": [],
+                    "risk_segments": [seg_id],
+                },
+                ensure_ascii=False,
+            )
+        return _handler(model, body)
+
+    # …couplée à une échelle courte `low → high` : le cran d'escalade atteint
+    # **le sommet**, où `escalate_effort` n'a plus rien à ajouter.
+    roles = dict(default_models().roles)
+    roles["translator"] = RoleConfig(
+        model="anthropic/claude-opus-4-1",
+        reasoning_effort="low",
+        effort_ladder=("low", "high"),
+    )
+    models = ModelsConfig(version=1, roles=roles)
+
+    async with session_factory() as session:
+        gateway = build_stub_gateway(
+            session, make_transport(handler), tmp_path / "art",
+            run_id="translate-w1", models=models,
+        )
+        result = await translation_pipeline.translate_chapter(
+            session, "w1", 1, gateway=gateway, settings=_settings(), models=models
+        )
+        await session.commit()
+    assert result.repair_attempts == 0
+
+    reformulate_bodies = [
+        b
+        for b in bodies
+        if any("Réparation ciblée" in m["content"] for m in b["messages"])
+        and "SEGMENTS À REFORMULER" in b["messages"][1]["content"]
+    ]
+    assert len(reformulate_bodies) == 1
+    assert reformulate_bodies[0].get("reasoning_effort") == "high", (
+        "le second appel ciblé porte l'effort du spec escaladé (sommet "
+        "`high`), jamais l'effort de base du rôle (`low`)"
+    )
+
+
 # --- Tests ciblés (correctifs de revue) : clés de réparation, persistance,    ---
 # --- ciblage des suspects, arrêt après 2 rondes, passes de juge renforcées.   ---
 

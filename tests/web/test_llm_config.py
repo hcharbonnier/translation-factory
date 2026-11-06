@@ -396,6 +396,14 @@ async def test_role_structural_validation(harness: LlmHarness) -> None:
             json={"backend_id": backend["id"], "model": "m/j", "temperature": 2.5},
         )
         assert bad_temperature.status_code == 422
+        bool_temperature = await client.put(
+            "/api/llm/roles/judge",
+            headers=headers,
+            json={"backend_id": backend["id"], "model": "m/j", "temperature": True},
+        )
+        assert bool_temperature.status_code == 422, (
+            "un booléen n'est pas une température (contrat `_check_temperature`)"
+        )
         unknown = await client.put(
             "/api/llm/roles/pirate",
             headers=headers,

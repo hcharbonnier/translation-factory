@@ -749,7 +749,7 @@ class RoleSaveRequest(BaseModel):
     backend_id: str = Field(min_length=1, max_length=64)
     model: str = Field(min_length=1, max_length=256)
     max_token: int | None = Field(default=None, gt=0)
-    temperature: float | None = Field(default=None, ge=0, le=2)
+    temperature: float | None = Field(default=None, ge=0, le=2, allow_inf_nan=False, strict=True)
     effort_ladder: list[str] | None = None
     output_mode: str = Field(default="tool_call", max_length=16)
     reason: str | None = Field(default=None, max_length=255)

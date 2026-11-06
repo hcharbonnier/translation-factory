@@ -1111,7 +1111,8 @@ async def _translate_window_unit(
             gateway, session, context, window, risk_targets, translations, [], [],
             repair_prompt=repair_prompt, prompt_version=prompt_version,
             translator_model=repair_model, attempt=SCENE_RISK_ATTEMPT,
-            reasoning_effort=repair_effort, target_language=work.target_language,
+            reasoning_effort=repair_effort or repair_cfg.reasoning_effort,
+            target_language=work.target_language,
             bible_version=bible.version,
             key_namespace="scene_risk", scene=scene, goal="reformulate",
         )
@@ -1213,7 +1214,8 @@ async def _translate_window_unit(
             gateway, session, context, window, failed_ids, translations, judge_result.issues, checks,
             repair_prompt=repair_prompt, prompt_version=prompt_version,
             translator_model=repair_model, attempt=repair_round,
-            reasoning_effort=repair_effort, target_language=work.target_language,
+            reasoning_effort=repair_effort or repair_cfg.reasoning_effort,
+            target_language=work.target_language,
             bible_version=bible.version,
             scene=scene,
         )
@@ -2394,7 +2396,7 @@ async def retranslate_segments(
                 prompt_version=prompt_version,
                 translator_model=repair_model,
                 attempt=attempt,
-                reasoning_effort=repair_effort,
+                reasoning_effort=repair_effort or repair_cfg.reasoning_effort,
                 target_language=work.target_language,
                 bible_version=bible.version,
                 scene=scene,
