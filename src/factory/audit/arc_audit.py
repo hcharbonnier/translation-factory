@@ -10,8 +10,8 @@ l'invalidation ciblée : la boucle fermée (`closed_loop.py`, G-1) rouvre les
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Sequence
-from typing import Any
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from typing import Any, cast
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,12 +19,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from factory.audit import style
 from factory.audit.findings import AuditFinding, AuditResult
 from factory.context.alias_index import AliasIndex
+from factory.context.assembler import (
+    Window,
+    _address_rules_a_date,
+    _decision_by_entity,
+    _present_entities_at_date,
+)
 from factory.db.orm import Arc as ArcRow
 from factory.db.orm import Chapter, Segment, Translation
 from factory.db.orm import Work as WorkRow
 from factory.languages import get_profile
-from factory.models.bible import Bible
+from factory.models.bible import Bible, TermDecision
+from factory.models.ir import Segment as IRSegment
 from factory.qa import term_check
+from factory.qa.deterministic import _tu_vous_violates
 
 FINAL_STATUSES = ("accepted", "flagged")
 TRANSLATED_TYPES = {"dialogue", "narration", "poem", "system", "title"}
@@ -83,6 +91,9 @@ def check_term_variants(
     bible: Bible,
     alias_index: AliasIndex,
     target_language: str = "fr",
+    *,
+    decisions: Mapping[str, TermDecision] | None = None,
+    visible_entities: set[str] | None = None,
 ) -> list[AuditFinding]:
     """Même entité traduite différemment : le terme de bible est absent de la traduction.
 
@@ -90,10 +101,19 @@ def check_term_variants(
     profil de langue cible, jamais de sous-chaîne) ; les insertions parasites
     (bon terme présent + noyau résiduel hors de la forme décidée) sont signalées
     comme variantes.
+
+    G-3 : `decisions` est la **carte à date** (`_decision_by_entity`) et
+    `visible_entities` les entités révélées au chapitre (prompt et QA) — sans
+    quoi une décision future ou un alias non encore révélé produirait un faux
+    écart. Par défaut (appels historiques) : toutes les décisions, sans filtre.
     """
-    decision_by_entity = {d.entity_id: d for d in bible.decisions}
+    decision_by_entity = (
+        dict(decisions)
+        if decisions is not None
+        else {d.entity_id: d for d in bible.decisions}
+    )
     entity_by_id = {e.id: e for e in bible.entities}
-    decided_forms = tuple(d.target_form for d in bible.decisions)
+    decided_forms = tuple(d.target_form for d in decision_by_entity.values())
     aliases_by_entity: dict[str, list[str]] = {}
     for a in bible.aliases:
         aliases_by_entity.setdefault(a.entity_id, []).append(a.alias_form)
@@ -104,7 +124,10 @@ def check_term_variants(
         fr = translations.get(seg.id)
         if fr is None:
             continue
-        for entity_id in alias_index.entities_in(seg.source_text):
+        entity_ids = alias_index.entities_in(seg.source_text)
+        if visible_entities is not None:
+            entity_ids &= visible_entities
+        for entity_id in entity_ids:
             decision = decision_by_entity.get(entity_id)
             if decision is None:
                 continue
@@ -151,20 +174,29 @@ def check_new_entities(
     bible: Bible,
     alias_index: AliasIndex,
     seen: set[str] | None = None,
+    *,
+    decided: set[str] | None = None,
+    visible_entities: set[str] | None = None,
 ) -> list[AuditFinding]:
-    """Entités présentes dans le source mais sans décision de terminologie.
+    """Entités présentes dans le source mais sans décision de terminologie **à date**.
 
     `seen` (optionnel) partage la déduplication entre plusieurs lots de segments
-    — une entité ne donne qu'un signalement sur toute l'œuvre.
+    — une entité ne donne qu'un signalement sur toute l'œuvre. G-3 : `decided`
+    est la carte des décisions valides au chapitre et `visible_entities` les
+    entités révélées (prompt et QA) ; une entité non encore révélée n'est pas
+    signalée, et le signalement porte le **segment** de première apparition.
     """
-    decided = {d.entity_id for d in bible.decisions}
+    decided_set = decided if decided is not None else {d.entity_id for d in bible.decisions}
     entity_by_id = {e.id: e for e in bible.entities}
     findings: list[AuditFinding] = []
     if seen is None:
         seen = set()
     for seg in segments:
-        for entity_id in alias_index.entities_in(seg.source_text):
-            if entity_id in seen or entity_id in decided:
+        entity_ids = alias_index.entities_in(seg.source_text)
+        if visible_entities is not None:
+            entity_ids &= visible_entities
+        for entity_id in entity_ids:
+            if entity_id in seen or entity_id in decided_set:
                 continue
             seen.add(entity_id)
             ent = entity_by_id.get(entity_id)
@@ -173,6 +205,7 @@ def check_new_entities(
                 AuditFinding(
                     kind="new_entity",
                     entity_id=entity_id,
+                    segment_id=seg.id,
                     details=f"entité « {label} » sans décision",
                 )
             )
@@ -185,47 +218,75 @@ def check_tu_vous(
     bible: Bible,
     alias_index: AliasIndex,
     target_language: str = "fr",
+    *,
+    chapter_index: int | None = None,
+    present: set[str] | None = None,
 ) -> list[AuditFinding]:
-    """Incohérences de vouvoiement par rapport à la matrice d'appel.
+    """Incohérences T-V **par segment**, règles **à date** (G-3).
 
-    Actif uniquement si le profil de langue cible définit des marqueurs.
+    Même résolution que le prompt (`_address_rules_a_date`) et même prédicat de
+    violation que la QA (`_tu_vous_violates`). Contrairement à la QA, l'audit
+    n'a pas d'analyse de scène : une règle n'est appliquée qu'aux segments où
+    **les deux entités du couple** sont détectées (jamais à tout le chapitre),
+    et chaque segment fautif devient un signalement ciblé (`segment_id`), donc
+    rouvrable par la boucle fermée.
+
+    `present` (G-3) : entités révélées au chapitre (`_present_entities_at_date`,
+    le même filtre que le prompt) ; à défaut, toutes les entités détectées dans
+    les segments fournis (appel historique).
     """
     profile = get_profile(target_language)
     if profile.politeness is None:
         return []
     markers = profile.politeness.markers
     entity_by_id = {e.id: e for e in bible.entities}
+
+    # Regroupement par chapitre : l'appelant peut fournir un chapitre précis,
+    # sinon on lit `chapter_index` (IR) — l'audit passe toujours par chapitre.
+    groups: dict[int, list[Segment]] = {}
+    for seg in segments:
+        idx = chapter_index if chapter_index is not None else int(
+            getattr(seg, "chapter_index", 0)
+        )
+        groups.setdefault(idx, []).append(seg)
+
     findings: list[AuditFinding] = []
-    for rule in bible.address_rules:
-        present_in: list[str] = []
-        for seg in segments:
-            if seg.type not in TRANSLATED_TYPES:
-                continue
-            entities = alias_index.entities_in(seg.source_text)
-            if rule.entity_a in entities and rule.entity_b in entities:
-                present_in.append(seg.id)
-        if not present_in:
+    for idx, group in sorted(groups.items()):
+        chapter_present = (
+            set(present)
+            if present is not None
+            else alias_index.entities_in("\n".join(s.source_text for s in group))
+        )
+        rules = _address_rules_a_date(bible, chapter_present, idx)
+        if not rules:
             continue
-        fr_text = " ".join(translations.get(sid, "") for sid in present_in)
-        has_tu = bool(markers.get("tu") and markers["tu"].search(fr_text))
-        has_vous = bool(markers.get("vous") and markers["vous"].search(fr_text))
-        a = entity_by_id.get(rule.entity_a)
-        b = entity_by_id.get(rule.entity_b)
-        label = f"{a.canonical_form if a else rule.entity_a}↔{b.canonical_form if b else rule.entity_b}"
-        if rule.form == "tu" and has_vous and not has_tu:
-            findings.append(
-                AuditFinding(
-                    kind="tu_vous", entity_id=rule.entity_a,
-                    details=f"{label} : « vous » mais règle « tu »",
-                )
+        for rule in rules:
+            a = entity_by_id.get(rule.entity_a)
+            b = entity_by_id.get(rule.entity_b)
+            label = (
+                f"{a.canonical_form if a else rule.entity_a}"
+                f"↔{b.canonical_form if b else rule.entity_b}"
             )
-        elif rule.form == "vous" and has_tu and not has_vous:
-            findings.append(
-                AuditFinding(
-                    kind="tu_vous", entity_id=rule.entity_a,
-                    details=f"{label} : « tu » mais règle « vous »",
+            for seg in group:
+                if seg.type not in TRANSLATED_TYPES:
+                    continue
+                text = translations.get(seg.id)
+                if text is None:
+                    continue
+                entities = alias_index.entities_in(seg.source_text)
+                if rule.entity_a not in entities or rule.entity_b not in entities:
+                    continue
+                if not _tu_vous_violates(rule, text, markers):
+                    continue
+                wrong = "vous" if rule.form == "tu" else "tu"
+                findings.append(
+                    AuditFinding(
+                        kind="tu_vous",
+                        entity_id=rule.entity_a,
+                        segment_id=seg.id,
+                        details=f"{label} : « {wrong} » mais règle « {rule.form} »",
+                    )
                 )
-            )
     return findings
 
 
@@ -292,12 +353,37 @@ async def audit_work(
     ordered_ids = [cid for cid, _ in sorted(index_by_id.items(), key=lambda t: t[1])]
     total = len(ordered_ids)
 
+    # G-3 : contexte **à date** par chapitre — mêmes filtres que le prompt
+    # (`_present_entities_at_date`) et mêmes décisions que l'assemblage
+    # (`_decision_by_entity`, plages `valid_from/to`). Les audits historiques
+    # (sans ces filtres) signalaient des décisions et des alias futurs.
+    chapter_context: dict[str, tuple[int, set[str], dict[str, TermDecision]]] = {}
+    for cid in ordered_ids:
+        chapter_index = index_by_id[cid]
+        window = Window(
+            work_id=work_id,
+            chapter_index=chapter_index,
+            segments=cast(tuple[IRSegment, ...], tuple(rows_by_chapter.get(cid, []))),
+        )
+        chapter_context[cid] = (
+            chapter_index,
+            set(_present_entities_at_date(alias_index, window, bible)),
+            _decision_by_entity(bible, chapter_index),
+        )
+
     findings: list[AuditFinding] = []
     await _report(progress, "variantes terminologiques", 0, total)
     for k, cid in enumerate(ordered_ids, start=1):
+        _, visible, decisions = chapter_context[cid]
         findings.extend(
             check_term_variants(
-                rows_by_chapter.get(cid, []), translations, bible, alias_index, target_language
+                rows_by_chapter.get(cid, []),
+                translations,
+                bible,
+                alias_index,
+                target_language,
+                decisions=decisions,
+                visible_entities=visible,
             )
         )
         await _report(
@@ -307,13 +393,33 @@ async def audit_work(
     await _report(progress, "entités sans décision", 0, total)
     seen: set[str] = set()
     for k, cid in enumerate(ordered_ids, start=1):
+        _, visible, decisions = chapter_context[cid]
         findings.extend(
-            check_new_entities(rows_by_chapter.get(cid, []), bible, alias_index, seen=seen)
+            check_new_entities(
+                rows_by_chapter.get(cid, []),
+                bible,
+                alias_index,
+                seen=seen,
+                decided=set(decisions),
+                visible_entities=visible,
+            )
         )
         await _report(progress, "entités sans décision", k, total, f"chapitre {index_by_id[cid]}")
 
     await _report(progress, "tu/vous", 0, 1)
-    findings.extend(check_tu_vous(segment_rows, translations, bible, alias_index, target_language))
+    for cid in ordered_ids:
+        chapter_index, visible, _ = chapter_context[cid]
+        findings.extend(
+            check_tu_vous(
+                rows_by_chapter.get(cid, []),
+                translations,
+                bible,
+                alias_index,
+                target_language,
+                chapter_index=chapter_index,
+                present=visible,
+            )
+        )
     await _report(progress, "tu/vous", 1, 1)
 
     # G-2 : stylométrie déterministe par chapitre puis par arc, z-score borné.

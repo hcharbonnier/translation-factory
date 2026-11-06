@@ -20,10 +20,16 @@ from factory.models.bible import (
 from factory.models.ir import Segment, SegmentType
 
 
-def _seg(sid: str, text: str, seg_type: SegmentType = SegmentType.NARRATION) -> Segment:
+def _seg(
+    sid: str,
+    text: str,
+    seg_type: SegmentType = SegmentType.NARRATION,
+    *,
+    chapter_index: int = 1,
+) -> Segment:
     return Segment(
         id=sid,
-        chapter_index=1,
+        chapter_index=chapter_index,
         index=0,
         source_text=text,
         source_hash="h",
@@ -187,3 +193,124 @@ def test_finding_severity_and_blocking_targets() -> None:
     ]
     assert result.blocking_targets() == ["s1"]
     assert len(result.blocking_findings()) == 3
+
+def test_term_variant_uses_decisions_at_date() -> None:
+    """G-3 : une décision valide au chapitre 2 ne juge pas le chapitre 1."""
+    from factory.context.assembler import _decision_by_entity
+
+    bible = _bible()
+    bible.decisions = [
+        TermDecision(
+            id="d1",
+            entity_id="e1",
+            target_form="Lin Daiyu",
+            version=1,
+            valid_from_chapter=2,
+        )
+    ]
+    early = check_term_variants(
+        [_seg("s1", "林黛玉说了一句话。", chapter_index=1)],
+        {"s1": "Elle dit quelque chose."},
+        bible,
+        _alias_index(),
+        decisions=_decision_by_entity(bible, 1),
+        visible_entities={"e1"},
+    )
+    assert early == []
+    late = check_term_variants(
+        [_seg("s2", "林黛玉说了一句话。", chapter_index=2)],
+        {"s2": "Elle dit quelque chose."},
+        bible,
+        _alias_index(),
+        decisions=_decision_by_entity(bible, 2),
+        visible_entities={"e1"},
+    )
+    assert len(late) == 1 and late[0].segment_id == "s2"
+
+
+def test_term_variant_ignores_unrevealed_entity() -> None:
+    """G-3 : un alias non encore révélé n'entre pas dans l'audit."""
+    segments = [_seg("s1", "林黛玉说了一句话。", chapter_index=1)]
+    hidden = check_term_variants(
+        segments,
+        {"s1": "Elle dit quelque chose."},
+        _bible(),
+        _alias_index(),
+        visible_entities=set(),
+    )
+    assert hidden == []
+    shown = check_term_variants(
+        segments,
+        {"s1": "Elle dit quelque chose."},
+        _bible(),
+        _alias_index(),
+        visible_entities={"e1"},
+    )
+    assert len(shown) == 1
+
+
+def test_tu_vous_rule_at_date_and_segment_localized() -> None:
+    """G-3 : règle en vigueur au chapitre, signalement sur le seul segment fautif."""
+    bible = Bible(
+        work_id="w1",
+        version=1,
+        entities=[
+            Entity(id="e1", work_id="w1", type=EntityType.CHARACTER, canonical_form="甲"),
+            Entity(id="e2", work_id="w1", type=EntityType.CHARACTER, canonical_form="乙"),
+        ],
+        aliases=[
+            Alias(entity_id="e1", alias_form="甲", frequency=5),
+            Alias(entity_id="e2", alias_form="乙", frequency=5),
+        ],
+        address_rules=[
+            AddressRule(
+                entity_a="e1", entity_b="e2", form="tu", version=1, from_chapter=2
+            ),
+        ],
+    )
+    index = AliasIndex([("甲", "e1"), ("乙", "e2")])
+    before = check_tu_vous(
+        [_seg("s0", "甲对乙说：你走吧。", SegmentType.DIALOGUE, chapter_index=1)],
+        {"s0": "甲 dit à 乙 : vous partez."},
+        bible,
+        index,
+        chapter_index=1,
+        present={"e1", "e2"},
+    )
+    assert before == []
+    findings = check_tu_vous(
+        [
+            _seg("s1", "甲对乙说：你走吧。", SegmentType.DIALOGUE, chapter_index=2),
+            _seg("s2", "甲对乙说：你走吧。", SegmentType.DIALOGUE, chapter_index=2),
+        ],
+        {"s1": "甲 dit à 乙 : vous partez.", "s2": "甲 dit à 乙 : tu pars."},
+        bible,
+        index,
+        chapter_index=2,
+        present={"e1", "e2"},
+    )
+    assert [f.segment_id for f in findings] == ["s1"]
+    assert findings[0].kind == "tu_vous"
+
+
+def test_new_entity_at_date_is_localized() -> None:
+    """G-3 : entité non révélée invisible ; signalement porté par le segment."""
+    bible = _bible()
+    bible.decisions = []
+    index = _alias_index()
+    hidden = check_new_entities(
+        [_seg("s1", "林黛玉说了一句话。", chapter_index=1)],
+        bible,
+        index,
+        visible_entities=set(),
+    )
+    assert hidden == []
+    shown = check_new_entities(
+        [_seg("s2", "林黛玉说了一句话。", chapter_index=3)],
+        bible,
+        index,
+        decided=set(),
+        visible_entities={"e1"},
+    )
+    assert len(shown) == 1
+    assert shown[0].segment_id == "s2"

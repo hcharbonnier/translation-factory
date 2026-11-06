@@ -22,6 +22,7 @@ from factory.audit.closed_loop import run_audit_correction
 from factory.audit.invalidation import invalidate_stale
 from factory.context.alias_index import AliasIndex
 from factory.db import persist
+from factory.db.orm import AddressRule as AddressRuleRow
 from factory.db.orm import Arc as ArcRow
 from factory.db.orm import AuditFindingRow, Base, Segment, SegmentTerm, TermDecision, Translation
 from factory.db.orm import Chapter as ChapterRow
@@ -562,3 +563,87 @@ async def test_style_audit_llm_reports_without_retranslating(db_setup) -> None:
         ).scalars().all()
         assert rows
         assert all(row.round == 0 and row.status == "reported" for row in rows)
+
+
+async def test_audit_localizes_tu_vous_and_closed_loop_repairs_it(db_setup) -> None:
+    """G-3 : règle à date + signalement **par segment**, puis réparation ciblée."""
+    tmp_path, factory = db_setup
+    async with factory() as session:
+        bible = await persist.load_bible(session, "w1")
+        assert bible is not None
+        entity_a = next(e for e in bible.entities if e.canonical_form == "林黛玉")
+        entity_b = next(e for e in bible.entities if e.canonical_form == "洛阳城")
+        terms = [
+            decision.target_form
+            for entity_id in (entity_a.id, entity_b.id)
+            for decision in bible.decisions
+            if decision.entity_id == entity_id
+        ]
+        segment_id = "w1.c0001.p09999"
+        session.add(
+            AddressRuleRow(
+                entity_a=entity_a.id,
+                entity_b=entity_b.id,
+                form="tu",
+                version=1,
+                auteur="test",
+            )
+        )
+        session.add(
+            Segment(
+                id=segment_id,
+                chapter_id="w1.c0001",
+                index=9999,
+                source_text="林黛玉对洛阳城说：你走吧。",
+                source_hash="h-addr",
+                char_count=14,
+                type="dialogue",
+            )
+        )
+        session.add(
+            Translation(
+                segment_id=segment_id,
+                attempt=1,
+                texte=" ".join(terms) + " : vous partez.",
+                context_hash="ctx-addr",
+                idempotency_key="k-addr",
+                status="accepted",
+            )
+        )
+        await session.commit()
+
+    repaired = "Tu pars, " + " ".join(terms) + "."
+    async with factory() as session:
+        loop = await run_audit_correction(
+            session,
+            factory,
+            "w1",
+            _settings(tmp_path),
+            _audit_gateway(tmp_path, repaired),
+        )
+
+    assert loop.rounds == 1
+    assert loop.stop_reason == "clean"
+    assert segment_id in loop.repaired_segments
+    async with factory() as session:
+        current = (
+            await session.execute(
+                select(Translation).where(
+                    Translation.segment_id == segment_id,
+                    Translation.status.in_(("accepted", "flagged")),
+                )
+            )
+        ).scalars().first()
+        assert current is not None
+        assert "Tu pars" in current.texte
+        rows = (
+            await session.execute(
+                select(AuditFindingRow).where(
+                    AuditFindingRow.work_id == "w1",
+                    AuditFindingRow.kind == "tu_vous",
+                    AuditFindingRow.segment_id == segment_id,
+                )
+            )
+        ).scalars().all()
+        assert rows
+        assert any(row.round == 0 and row.status == "repaired" for row in rows)

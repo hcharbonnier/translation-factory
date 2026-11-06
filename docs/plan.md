@@ -134,9 +134,10 @@ CHECKLIST.
 ### 2.5 Écarts connus assumés
 
 - **Dérive stylistique et tu/vous localisés** : la boucle audit → re-traduction est fermée
-  (G-1, 06/11) pour les écarts `blocking` portés par un segment ; l'audit de dérive stylistique
-  (G-2, 06/11 : stylométrie déterministe + LLM échantillonné) est livré, le tu/vous à date et par
-  segment (G-3) et la couverture des futurs types `blocking` (G-4) restent à livrer.
+  (G-1, 06/11) pour les écarts `blocking` portés par un segment ; la dérive stylistique
+  (G-2, 06/11 : stylométrie déterministe + LLM échantillonné) et le tu/vous à date et par segment
+  (G-3, 06/11 : matrice d'appel datée, signalement ciblé) sont livrés ; la couverture des futurs
+  types `blocking` (G-4) reste à livrer.
 - **Auto-préférence** : juge, confirmation et seconde chance restent d'une autre famille que le
   traducteur ; garde-fou porté par l'admin (D-M9), jamais vérifié par le code.
 - La **confirmation `B-4` est faite par le même modèle** que celui qui a signalé le défaut, avec
@@ -1127,7 +1128,7 @@ prompt change → `prompt_fingerprint` nouveau, re-traduction groupée en fin de
 F-8/F-9 ; `CONTEXT_RENDER_VERSION` reste **6** (aucun `_block_*` modifié). Tests :
 `test_prompt_formatting.py` (rendu de/es/it/pt/ru/ko, retrait hors T-V), `test_repair_messages.py`.
 
-### J8 — Lot G : audit, dérive, boucle fermée *(G-1/G-2 livrés 06/11 ; G-3/G-4 à faire)*
+### J8 — Lot G : audit, dérive, boucle fermée *(G-1/G-2/G-3 livrés 06/11 ; G-4 à faire)*
 
 - **G-1** audit → `AuditFinding.segment_id` → `invalidate_stale` ciblé → `retranslate_segments` →
   ré-audit ; `audit_max_rounds` = 2, arrêt si les écarts ne baissent plus ; budget agrégé avec les
@@ -1185,6 +1186,23 @@ qui comptent les appels le désactivent). Les verdicts LLM sont des `warning` pe
 z-score, échantillonnage, clés, déterminisme), `test_m4.py` (verdict LLM = warning persisté,
 aucune re-traduction). Ajouter le prompt d'audit ne touche aucun prompt de traduction :
 `CONTEXT_RENDER_VERSION` reste 6 et aucune invalidation n'est requise.
+
+*Note de livraison (G-3, 06/11) :* l'audit est désormais **daté** et **localisé par segment**.
+`audit_work` construit, par chapitre, le même contexte que l'assemblage
+(`_present_entities_at_date` → entités révélées, alias visibles, `alias_of` daté) et la même
+carte de décisions (`_decision_by_entity` → `valid_from_chapter`/`valid_to_chapter`, version la
+plus haute) ; ces filtres sont passés aux contrôles. `check_term_variants` ne juge plus une
+entité avec une décision future ou un alias non révélé (fini les faux écarts sur les noms à
+date) ; `check_new_entities` ne signale une entité qu'à partir de sa révélation et porte le
+`segment_id` de première apparition (warning, jamais de réouverture). `check_tu_vous` applique
+la matrice d'appel **en vigueur au chapitre** (`_address_rules_a_date`, la fonction du prompt et
+de la QA) et le prédicat de violation de la QA (`_tu_vous_violates`) ; chaque segment fautif
+devient un signalement `blocking` avec `segment_id` (rouvrable par G-1), au lieu d'un agrégat
+sans cible. L'audit n'a pas l'analyse de scène : une règle n'est appliquée qu'aux segments où
+les deux entités du couple sont détectées (jamais à tout le chapitre), ce qui borne les faux
+positifs sans attribution fine. Tests : `test_arc_audit.py` (décision à date, alias non révélé,
+règle datée, localisation par segment), `test_m4.py` (boucle fermée : un écart `tu/vous` ciblé
+est re-traduit puis disparaît, ronde `repaired` persistée).
 
 ### J9 — SOTA avancé : décisions à prendre sur données (ex-C3)
 
