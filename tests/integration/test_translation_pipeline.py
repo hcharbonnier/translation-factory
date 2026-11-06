@@ -484,11 +484,13 @@ async def test_hard_window_escalates_effort(file_engine, tmp_path: Path) -> None
     assert stale == [], "invalidation de masse si le spec escaladé n'est pas reproduit"
 
 
-async def test_scene_risks_escalate_repair_only(file_engine, tmp_path: Path) -> None:
-    """C2.2 : `scene.risk_segments` (post-analyse) n'escalade que la réparation.
+async def test_scene_risks_trigger_targeted_second_pass(file_engine, tmp_path: Path) -> None:
+    """F-9/C2.2 : `scene.risk_segments` escalade la passe initiale.
 
-    La traduction reste en passe basse (le contexte est déjà assemblé) ; le
-    corps de réparation, lui, porte l'effort élevé.
+    L'analyse de scène arrive après l'assemblage : les segments à risque sont
+    re-traduits par un **second appel ciblé** (`goal="reformulate"`) à effort
+    élevé, avant la QA ; la passe initiale, elle, reste en effort bas. La
+    réparation QA conserve l'escalade des risques de scène.
     """
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
@@ -549,13 +551,30 @@ async def test_scene_risks_escalate_repair_only(file_engine, tmp_path: Path) -> 
     repair_bodies = [
         b for b in bodies if any("Réparation ciblée" in m["content"] for m in b["messages"])
     ]
+    reformulate_bodies = [
+        b
+        for b in repair_bodies
+        if "SEGMENTS À REFORMULER" in b["messages"][1]["content"]
+    ]
+    repair_round_bodies = [
+        b for b in repair_bodies if "SEGMENTS À CORRIGER" in b["messages"][1]["content"]
+    ]
     assert translate_bodies and repair_bodies
     assert all("reasoning_effort" not in b for b in translate_bodies), (
-        "la traduction reste en passe basse (contexte déjà assemblé)"
+        "la passe initiale reste en effort bas (contexte déjà assemblé)"
     )
-    assert any(b.get("reasoning_effort") == "high" for b in repair_bodies), (
-        "les risques de scène n'escaladent que la réparation"
+    assert len(reformulate_bodies) == 1, "un seul second appel ciblé par fenêtre"
+    assert reformulate_bodies[0].get("reasoning_effort") == "high", (
+        "les risques de scène escaladent le second appel ciblé"
     )
+    assert any(b.get("reasoning_effort") == "high" for b in repair_round_bodies), (
+        "la réparation QA conserve l'escalade des risques de scène"
+    )
+    # Ordre : second appel ciblé avant la première passe du juge.
+    judge_index = next(
+        i for i, b in enumerate(bodies) if "correcteur bilingue" in b["messages"][0]["content"]
+    )
+    assert bodies.index(reformulate_bodies[0]) < judge_index
 
 
 # --- Tests ciblés (correctifs de revue) : clés de réparation, persistance,    ---
@@ -676,6 +695,20 @@ def _long_work_handler(model: str, body: dict) -> str:
         return json.dumps({"issues": [], "confidence": 0.9, "notes": "ok"}, ensure_ascii=False)
     if "Réparation ciblée" in system:
         seg_ids = re.findall(r"\[(w1\.c\d+\.p\d+)\]", user)
+        if "SEGMENTS À REFORMULER" in user:
+            # F-9 : le second appel ciblé de scène ne corrige pas le défaut dans
+            # ce scénario — la QA doit encore le voir et déclencher la ronde.
+            return json.dumps(
+                {
+                    "translations": [
+                        {
+                            "id": SEG2,
+                            "target": "Il se remémora la pluie de la veille avec émotion, à 昨夜.",
+                        }
+                    ]
+                },
+                ensure_ascii=False,
+            )
         return json.dumps(
             {
                 "translations": [
@@ -732,7 +765,10 @@ async def test_partial_repair_targets_only_suspects(file_engine, tmp_path: Path)
         assert result.repair_attempts == 1
 
         repair_bodies = [
-            b for b in bodies if any("Réparation ciblée" in m["content"] for m in b["messages"])
+            b
+            for b in bodies
+            if any("Réparation ciblée" in m["content"] for m in b["messages"])
+            and "SEGMENTS À CORRIGER" in b["messages"][1]["content"]
         ]
         assert len(repair_bodies) == 1
         repair_user = repair_bodies[0]["messages"][1]["content"]
@@ -885,7 +921,10 @@ async def test_unattributed_defect_repairs_risk_locus_only(file_engine, tmp_path
         assert result.flagged == 3, "défaut persistant non localisable : fenêtre flagged (B-3)"
 
     repair_bodies = [
-        b for b in bodies if any("Réparation ciblée" in m["content"] for m in b["messages"])
+        b
+        for b in bodies
+        if any("Réparation ciblée" in m["content"] for m in b["messages"])
+        and "SEGMENTS À CORRIGER" in b["messages"][1]["content"]
     ]
     assert len(repair_bodies) == 2
     for body in repair_bodies:
@@ -943,6 +982,12 @@ def _omission_only_handler(model: str, body: dict) -> str:
             },
             ensure_ascii=False,
         )
+    if "Réparation ciblée" in system and "SEGMENTS À REFORMULER" in user:
+        # F-9 : le second appel ciblé ne corrige pas l'omission dans ce scénario.
+        return json.dumps(
+            {"translations": [{"id": SEG2, "target": "Il y songea."}]},
+            ensure_ascii=False,
+        )
     return _long_work_handler(model, body)
 
 
@@ -988,7 +1033,10 @@ async def test_warning_only_failure_flags_without_repair(file_engine, tmp_path: 
         assert result.accepted == 3
         assert result.flagged == 1
         repair_bodies = [
-            b for b in bodies if any("Réparation ciblée" in m["content"] for m in b["messages"])
+            b
+            for b in bodies
+            if any("Réparation ciblée" in m["content"] for m in b["messages"])
+            and "SEGMENTS À CORRIGER" in b["messages"][1]["content"]
         ]
         assert repair_bodies == [], "aucune réparation déclenchée par un contrôle warning"
 

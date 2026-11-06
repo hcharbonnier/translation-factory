@@ -183,6 +183,32 @@ def test_goal_and_scene_enter_the_key() -> None:
     ) != repair_mod.second_chance_key(ctx, ["s3"], [], [], 1, "m", repair_prompt="P")
 
 
+def test_scene_risk_namespace_is_distinct() -> None:
+    """F-9 : le second appel ciblé de scène a ses propres clés (jamais un rejeu)."""
+    ctx = cast(Any, _context())
+    scene = SceneAnalysis(register_info="martial", risk_segments=["s3"])
+    call = repair_mod.scene_risk_key(
+        ctx, ["s3"], [], [], 1, "m", repair_prompt="P", scene=scene, goal="reformulate"
+    )
+    assert call != repair_mod.repair_key(
+        ctx, ["s3"], [], [], 1, "m", repair_prompt="P", scene=scene, goal="reformulate"
+    )
+    assert call != repair_mod.second_chance_key(
+        ctx, ["s3"], [], [], 1, "m", repair_prompt="P", scene=scene, goal="reformulate"
+    )
+    assert call == repair_mod.attempt_key_for(
+        "scene_risk", ctx, ["s3"], [], [], 1, "m",
+        repair_prompt="P", scene=scene, goal="reformulate",
+    )
+    row = repair_mod.scene_risk_row_key(
+        ctx, ["s3"], [], [], 1, "m", "s3", repair_prompt="P", scene=scene, goal="reformulate"
+    )
+    assert row != call, "clé de ligne = clé d'appel + segment"
+    assert repair_mod.scene_risk_row_key(
+        ctx, ["s3"], [], [], 1, "m", "s4", repair_prompt="P", scene=scene, goal="reformulate"
+    ) != row
+
+
 def test_scene_fingerprint_tracks_the_rendered_block() -> None:
     """L'empreinte suit le bloc rendu : `None` ≠ scène vide ≠ autre scène."""
     ctx = cast(Any, _context())

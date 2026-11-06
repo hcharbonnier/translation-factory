@@ -69,6 +69,11 @@ from factory.translation import translator as translator_mod
 #: (`persist.OPEN_STATUSES`) — jamais réécrit ici (invariant 9).
 FINAL_STATUSES = persist.FINAL_STATUSES
 OPEN_STATUSES = persist.OPEN_STATUSES
+#: Index de tentative du **second appel ciblé** des segments à risque de scène
+#: (F-9) : c'est le premier texte publié pour ces segments (la passe initiale
+#: n'a pas persisté de ligne), donc tentative 1 — son namespace de clé le
+#: distingue de la passe basse et des rondes de réparation.
+SCENE_RISK_ATTEMPT = 1
 
 # Sous-événements de progression intra-chapitre (W6 fine) : `(phase, message)`.
 # L'échelle `current`/`total` reste celle de l'étape appelante (chapitres) — le
@@ -1086,6 +1091,47 @@ async def _translate_window_unit(
     )
     await session.commit()
 
+    # 2 bis. F-9 : `scene.risk_segments` escalade la passe initiale par un
+    # **second appel ciblé**. L'analyse de scène arrive après l'assemblage du
+    # contexte : le spec escaladé ne peut pas entrer dans son `context_hash`,
+    # donc l'escalade est un appel distinct (namespace `scene_risk`,
+    # `goal="reformulate"`), uniquement sur les segments à risque de la fenêtre.
+    # `repaired_rows` porte la provenance des textes ainsi produits.
+    repaired_rows: dict[str, _AttemptRecord] = {}
+    risk_targets = [
+        seg_id for seg_id in window.segment_ids if seg_id in set(scene.risk_segments)
+    ]
+    if risk_targets:
+        await _sub_emit(
+            sub,
+            "traduction",
+            f"second appel ciblé (scène) : {len(risk_targets)} segment(s) à risque",
+        )
+        risk_texts = await repair_mod.repair_window(
+            gateway, session, context, window, risk_targets, translations, [], [],
+            repair_prompt=repair_prompt, prompt_version=prompt_version,
+            translator_model=repair_model, attempt=SCENE_RISK_ATTEMPT,
+            reasoning_effort=repair_effort, target_language=work.target_language,
+            bible_version=bible.version,
+            key_namespace="scene_risk", scene=scene, goal="reformulate",
+        )
+        for seg_id in risk_targets:
+            if seg_id not in risk_texts:
+                continue
+            translations[seg_id] = risk_texts[seg_id]
+            repaired_rows[seg_id] = _AttemptRecord(
+                idempotency_key=repair_mod.scene_risk_row_key(
+                    context, risk_targets, [], [], SCENE_RISK_ATTEMPT,
+                    repair_model, seg_id,
+                    repair_prompt=repair_prompt, scene=scene, goal="reformulate",
+                ),
+                attempt=SCENE_RISK_ATTEMPT,
+                model=repair_model,
+                prompt_fingerprint=prompt_fingerprint(repair_prompt),
+                texte=risk_texts[seg_id],
+            )
+        await session.commit()
+
     # 3. QA déterministe + juge multi-pass, boucle de réparation (max
     # `MAX_REPAIR_ATTEMPTS` rondes de réparation).
     # C2.1 : mode renforcé sur les fenêtres à enjeu (difficulté C2.2 ou risques
@@ -1102,7 +1148,6 @@ async def _translate_window_unit(
     repair_round = 0
     # Segments réellement réparés : clé + spec de la **dernière ronde** qui les
     # a touchés, calculés sur son QA pré-réparation (invariant 6 et 9).
-    repaired_rows: dict[str, _AttemptRecord] = {}
     while True:
         await _sub_emit(sub, "qa", f"vérifications déterministes + juge ({judge_passes} passe(s))")
         checks = deterministic.run_deterministic_checks(

@@ -258,13 +258,61 @@ def second_chance_row_key(
     )
 
 
+def scene_risk_key(
+    context: AssembledContext,
+    failed_ids: list[str],
+    issues: list[QaIssue],
+    failures: list[DeterministicCheck],
+    attempt: int,
+    translator_model: str,
+    *,
+    repair_prompt: str,
+    scene: SceneAnalysis | None = None,
+    goal: RepairGoal = "repair",
+) -> str:
+    """Clé du **second appel ciblé** des segments à risque de la scène (F-9).
+
+    `scene.risk_segments` est connu avant la passe de traduction mais après
+    l'assemblage du contexte : le spec escaladé ne peut pas entrer dans le
+    `context_hash` de la passe initiale. Le second appel est donc une tentative
+    guidée distincte (namespace `scene_risk`, goal `reformulate`, matériel de
+    défauts vide) — jamais un rejeu de la réparation QA.
+    """
+    return _attempt_key(
+        "scene_risk", context, failed_ids, issues, failures, attempt, translator_model,
+        repair_prompt=repair_prompt, scene=scene, goal=goal,
+    )
+
+
+def scene_risk_row_key(
+    context: AssembledContext,
+    failed_ids: list[str],
+    issues: list[QaIssue],
+    failures: list[DeterministicCheck],
+    attempt: int,
+    translator_model: str,
+    segment_id: str,
+    *,
+    repair_prompt: str,
+    scene: SceneAnalysis | None = None,
+    goal: RepairGoal = "repair",
+) -> str:
+    """Clé de ligne du second appel ciblé (provenance du texte publié, F-9)."""
+    return _attempt_key(
+        "scene_risk", context, failed_ids, issues, failures, attempt, translator_model, segment_id,
+        repair_prompt=repair_prompt, scene=scene, goal=goal,
+    )
+
+
 #: Construction des clés d'appel par namespace : `repair_window` passe par l'API
-#: publique (`repair_key` / `second_chance_key`), jamais `_attempt_key`
-#: directement — le contrat de clés épinglé par les tests est celui exécuté en
-#: production. Un namespace inconnu est une erreur (jamais un repli silencieux).
+#: publique (`repair_key` / `second_chance_key` / `scene_risk_key`), jamais
+#: `_attempt_key` directement — le contrat de clés épinglé par les tests est
+#: celui exécuté en production. Un namespace inconnu est une erreur (jamais un
+#: repli silencieux).
 _ATTEMPT_KEY_BUILDERS: dict[str, Callable[..., str]] = {
     "repair": repair_key,
     "second_chance": second_chance_key,
+    "scene_risk": scene_risk_key,
 }
 
 

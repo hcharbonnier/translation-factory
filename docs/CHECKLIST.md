@@ -622,7 +622,11 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
             `hard_window_rate` alignée sur la règle de production
             (`below_share` compte le signal isolé supprimé) — `test_assembler.py`,
             `test_roles.py`, `test_probes.py`
-      - [ ] volet 2 — `scene.risk_segments` → second appel ciblé sur la passe initiale
+      - [x] volet 2 — `scene.risk_segments` escalade la **passe initiale** par un
+            second appel ciblé (namespace de clé `scene_risk`, `goal="reformulate"`,
+            effort escaladé d'un cran) ; provenance des textes publiés portée par
+            `repaired_rows` (modèle réel + clé de ligne) — `test_repair_frame.py`,
+            `test_translation_pipeline.py`
       - [ ] volet 3 — `SegmentRules` : heuristique poème portée par le profil
       - [ ] volet 4 — température par rôle (`RoleConfig`, webui, gateway)
 
