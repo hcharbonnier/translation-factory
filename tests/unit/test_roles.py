@@ -87,6 +87,29 @@ def test_escalate_effort_changes_spec() -> None:
     assert escalated.spec == "m/x|thinking:on|effort:high"
 
 
+def test_escalate_effort_steps_are_proportional() -> None:
+    """F-9 : `steps=2` vise le sommet de l'échelle, un cran à la fois sinon."""
+    base = RoleConfig(model="m/x")
+    escalated, effort = escalate_effort(base, steps=2)
+    assert effort == "xhigh"
+    assert escalated.spec == "m/x|thinking:on|effort:xhigh"
+
+    from_mid, effort = escalate_effort(RoleConfig(model="m/x", reasoning_effort="mid"), steps=2)
+    assert effort == "xhigh" and from_mid.reasoning_effort == "xhigh"
+
+    from_high, effort = escalate_effort(RoleConfig(model="m/x", reasoning_effort="high"), steps=2)
+    assert effort == "xhigh" and from_high.reasoning_effort == "xhigh"
+
+    at_top = RoleConfig(model="m/x", thinking=True, reasoning_effort="xhigh")
+    assert escalate_effort(at_top, steps=2) == (at_top, None), "le sommet reste un plafond"
+
+    qwen = RoleConfig(
+        model="m/x", reasoning_effort="low", effort_ladder=("low", "mid", "xhigh")
+    )
+    assert escalate_effort(qwen, steps=2)[1] == "xhigh", "l'échelle du rôle prime"
+
+
+
 def test_escalate_effort_respects_thinking_kill_switch() -> None:
     """`thinking: false` explicite : kill-switch opérateur, jamais outrepassé."""
     off = RoleConfig(model="m/x", thinking=False)

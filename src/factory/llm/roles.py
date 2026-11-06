@@ -192,11 +192,11 @@ def without_thinking(cfg: RoleConfig) -> RoleConfig:
     return replace(cfg, thinking=False, reasoning_effort=None, reasoning_budget=None)
 
 
-def escalate_effort(role: RoleConfig) -> tuple[RoleConfig, str | None]:
+def escalate_effort(role: RoleConfig, *, steps: int = 1) -> tuple[RoleConfig, str | None]:
     """Escalade l'effort de raisonnement d'un rôle pour une fenêtre difficile (C2.2).
 
     L'échelle est celle du rôle (`effort_ladder`, défaut
-    `low → mid → high → xhigh`) : la fenêtre difficile vise l'avant-dernier palier
+    `low → mid → high → xhigh`) : une fenêtre difficile vise l'avant-dernier palier
     du ladder, la suivante le dernier. Avec le défaut, cela reproduit exactement
     l'échelle historique `None`/`low`/`mid` → `high`, `high` → `xhigh`. Un ladder
     sans « high » (famille Qwen3 : chat templates low/medium/xhigh, où « high »
@@ -208,12 +208,17 @@ def escalate_effort(role: RoleConfig) -> tuple[RoleConfig, str | None]:
     Retourne la config escaladée (`replace` : le spec change, invariant 6) et
     l'effort à passer à l'appel via `gateway.complete(reasoning_effort=...)` ;
     `(role, None)` s'il n'y a rien à faire.
+
+    `steps` (F-9) rend l'escalade **proportionnelle** : 1 cran = comportement
+    historique (avant-dernier palier puis dernier), 2 crans = viser directement
+    le sommet (une fenêtre dont les segments durs pèsent la moitié). Le sommet
+    reste un plafond : au-delà, la config est rendue inchangée.
     """
     if role.thinking is False:
         return role, None
     if len(role.effort_ladder) < 2:
         return role, None
-    target = _next_effort(role.reasoning_effort, role.effort_ladder)
+    target = _escalation_target(role.reasoning_effort, role.effort_ladder, max(1, steps))
     if target is None:
         return role, None
     return replace(role, reasoning_effort=target), target
@@ -241,31 +246,35 @@ def _effort_rank(value: str) -> float:
     return _RANK_HINTS.get(value, _RANK_UNKNOWN)
 
 
-def _next_effort(current: str | None, ladder: tuple[str, ...]) -> str | None:
-    """Palier suivant sur l'échelle `ladder` : avant-dernier, puis dernier.
+def _escalation_target(current: str | None, ladder: tuple[str, ...], steps: int) -> str | None:
+    """Palier visé après `steps` crans d'escalade (F-9, `escalate_effort`).
 
-    `current=None` (effort non réglé) est traité sous le premier palier ;
-    `None` en retour = sommet atteint, rien à escalader. Le rang vient d'abord
-    de la position dans l'échelle (vocabulaire provider, D-M16) ; un palier
-    hors échelle est comparé via l'ordre usuel des efforts (`_RANK_HINTS`).
+    Le premier cran vise l'avant-dernier palier (`ladder[-2]`, comportement
+    historique) ; les suivants montent d'un palier, jusqu'au sommet. `current`
+    hors échelle est situé par `_RANK_HINTS` (vocabulaire provider, D-M16).
+    `None` en retour = sommet atteint, rien à escalader.
     """
     if len(ladder) < 2:
         return None
-    hard, top = ladder[-2], ladder[-1]
+    hard_idx = len(ladder) - 2
+    top_idx = len(ladder) - 1
     if current is None:
-        return hard
-    if current in ladder:
+        start = hard_idx
+    elif current in ladder:
         idx = ladder.index(current)
-        if idx < ladder.index(hard):
-            return hard
-        if idx < ladder.index(top):
-            return top
-        return None
-    if _effort_rank(current) < _effort_rank(hard):
-        return hard
-    if _effort_rank(current) < _effort_rank(top):
-        return top
-    return None
+        if idx >= top_idx:
+            return None
+        start = max(idx + 1, hard_idx)
+    else:
+        rank = _effort_rank(current)
+        found = next(
+            (i for i, value in enumerate(ladder) if _effort_rank(value) > rank),
+            None,
+        )
+        if found is None:
+            return None
+        start = max(found, hard_idx)
+    return ladder[min(start + max(1, steps) - 1, top_idx)]
 
 
 def ensure_effort_ladder_ordered(role: str, ladder: Any) -> None:

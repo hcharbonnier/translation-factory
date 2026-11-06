@@ -107,6 +107,15 @@ ARC_STATE_ENTITY_LIMIT = 20
 # Types de segments signalant une fenêtre difficile (C2.2 : escalade d'effort).
 HARD_SEGMENT_TYPES = (SegmentType.POEM, SegmentType.SYSTEM)
 
+#: Part de segments durs à partir de laquelle une fenêtre est escaladée (F-9,
+#: T9) : une fenêtre n'est plus déclarée difficile par **un seul** segment
+#: `poem`/`system`, mais quand ces segments pèsent réellement dans le chapitre.
+#: Valeur de départ pré-enregistrée le 06/11/2026 (plan §6.3).
+HARD_WINDOW_SHARE = 0.2
+#: Part à partir de laquelle l'escalade va jusqu'au sommet de l'échelle (deux
+#: crans au lieu d'un) — proportionnalité de l'effort, pas seulement du signal.
+HARD_WINDOW_FULL_SHARE = 0.5
+
 
 @dataclass(frozen=True)
 class Window:
@@ -547,17 +556,47 @@ def window_risk_notes(window: Window, bible: Bible) -> list[SegmentRisk]:
     )
 
 
+def hard_segment_share(window: Window) -> float:
+    """Part des segments `poem`/`system` dans la fenêtre (F-9, T9).
+
+    Le signal de difficulté est **proportionnel** : un poème isolé dans une
+    fenêtre longue ne fait pas basculer tout le chapitre ; une fenêtre où ils
+    pèsent au moins `HARD_WINDOW_SHARE` est escaladée. Fenêtre vide → 0.
+    """
+    total = len(window.segments)
+    if not total:
+        return 0.0
+    hard = sum(1 for segment in window.segments if segment.type in HARD_SEGMENT_TYPES)
+    return hard / total
+
+
+def hard_window_steps(window: Window, bible: Bible) -> int:
+    """Crans d'escalade d'effort d'une fenêtre (C2.2, F-9) : 0, 1 ou 2.
+
+    - 0 : ni part de segments durs suffisante, ni note de risque persistée ;
+    - 1 : signal présent (`HARD_WINDOW_SHARE`) ou note de risque ;
+    - 2 : part `poem`/`system` ≥ `HARD_WINDOW_FULL_SHARE` — l'effort va au
+      sommet de l'échelle du rôle (`escalate_effort(..., steps=2)`).
+
+    Une note de risque est déjà un signal **localisé** : elle vaut toujours au
+    moins un cran, jamais deux à elle seule.
+    """
+    share = hard_segment_share(window)
+    risk = bool(window_risk_notes(window, bible))
+    if share < HARD_WINDOW_SHARE and not risk:
+        return 0
+    return 2 if share >= HARD_WINDOW_FULL_SHARE else 1
+
+
 def is_hard_window(window: Window, bible: Bible) -> bool:
     """Signal de difficulté d'une fenêtre (C2.2), décidé avant assemblage.
 
-    Segments `poem`/`system` dans la fenêtre OU notes de risque du pré-passe
-    persistées pour la fenêtre. Indépendant de `scene.risk_segments` (post-
-    analyse de scène) : ce dernier arrive après l'assemblage et ne peut
-    escalader que la réparation.
+    Part de segments `poem`/`system` au seuil `HARD_WINDOW_SHARE` OU notes de
+    risque du pré-passe persistées pour la fenêtre. Indépendant de
+    `scene.risk_segments` (post-analyse de scène), qui peut escalader la passe
+    initiale par un second appel ciblé (F-9) et la réparation.
     """
-    return any(seg.type in HARD_SEGMENT_TYPES for seg in window.segments) or bool(
-        window_risk_notes(window, bible)
-    )
+    return hard_window_steps(window, bible) > 0
 
 
 def effective_translator(
@@ -565,16 +604,19 @@ def effective_translator(
 ) -> tuple[RoleConfig, str | None]:
     """Spec effectif du traducteur pour la fenêtre (C2.2) + effort à envoyer.
 
-    Fenêtre difficile → escalade d'effort (`escalate_effort`, échelle
-    None/low/mid → `high`, `high` → `xhigh`) ; le spec escaladé entre dans les
-    clés d'idempotence et dans le `context_hash` via
+    Fenêtre difficile → escalade **proportionnelle** (`hard_window_steps`) :
+    un cran (`escalate_effort`, échelle None/low/mid → `high`, `high` →
+    `xhigh`) pour un signal modéré, deux crans (sommet de l'échelle) quand les
+    segments durs pèsent la moitié de la fenêtre. Le spec escaladé entre dans
+    les clés d'idempotence et dans le `context_hash` via
     `assemble_context(translator_model=...)` — la clé diffère de la passe basse
     (invariant 6). Partagé avec `audit.invalidation._recompute_hash` : mêmes
     entrées, mêmes sorties, sinon tout paraît stale en permanence.
     """
-    if not is_hard_window(window, bible):
+    steps = hard_window_steps(window, bible)
+    if not steps:
         return cfg, None
-    return escalate_effort(cfg)
+    return escalate_effort(cfg, steps=steps)
 
 
 #: Champs du guide de style (`StyleGuideContent`), dans l'ordre de rendu, avec

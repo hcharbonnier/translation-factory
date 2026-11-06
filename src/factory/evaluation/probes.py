@@ -94,19 +94,31 @@ def probe_variant_cap(
 def probe_hard_window_rate(
     windows: Iterable[Window], bible: Bible, *, threshold: float = 0.5
 ) -> ProbeResult:
-    """Part des fenêtres escaladées, avec cause de l'escalade."""
+    """Part des fenêtres escaladées, avec cause de l'escalade (F-9).
+
+    La sonde suit exactement la règle de production (`assembler.hard_window_steps`) :
+    une fenêtre compte comme escaladée si la part de segments `poem`/`system`
+    atteint `HARD_WINDOW_SHARE` ou si une note de risque est persistée. Un
+    segment dur isolé sous le seuil est compté à part (`below_share`) : c'est
+    précisément le faux signal que F-9 supprime.
+    """
     total = 0
     hard = 0
-    causes = {"type": 0, "risk_note": 0, "both": 0}
+    causes = {"type": 0, "risk_note": 0, "both": 0, "below_share": 0}
     hard_chapters: list[int] = []
+    shares: list[float] = []
     for window in windows:
         total += 1
-        has_type = any(segment.type in assembler.HARD_SEGMENT_TYPES for segment in window.segments)
+        share = assembler.hard_segment_share(window)
+        has_type = share >= assembler.HARD_WINDOW_SHARE
         has_risk = bool(assembler.window_risk_notes(window, bible))
         if not (has_type or has_risk):
+            if share > 0:
+                causes["below_share"] += 1
             continue
         hard += 1
         hard_chapters.append(window.chapter_index)
+        shares.append(round(share, 4))
         causes["both" if has_type and has_risk else "type" if has_type else "risk_note"] += 1
     if total == 0:
         return ProbeResult("hard_window_rate", None, threshold, "skipped", 0, {"causes": causes})
@@ -117,7 +129,7 @@ def probe_hard_window_rate(
         threshold=threshold,
         verdict="alert" if value > threshold else "ok",
         n=total,
-        detail={"hard": hard, "causes": causes, "chapters": hard_chapters},
+        detail={"hard": hard, "causes": causes, "chapters": hard_chapters, "shares": shares},
     )
 
 

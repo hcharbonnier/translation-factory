@@ -1193,6 +1193,7 @@ les tranche pas.
 | Désaccord inter-passes (re-juge B-6) | 1/3 de dissidence sur une clé `major+` | `Settings.judge_disagreement_rejudge` | **fixé avant mesure le 29/10/2026** (J2) — avec 3 passes, toute clé `major+` non unanime l'atteint |
 | `variant_cap` | reliquat = 0 | sonde | pré-enregistré |
 | `hard_window_rate` | ≤ 0,5 | sonde | pré-enregistré |
+| `hard_window_share` (F-9) | 0,2 (≥ 0,5 : deux crans d'escalade) | `context/assembler.py` | **pré-enregistré le 06/11/2026** |
 | `ratio_calibration` | FP ≤ 5 % **par paire mesurée** | sonde | un `ok` zh→en n'établit rien sur zh→fr |
 | `tu_vous` (banc construit) | précision = rappel = 100 % | test | cas à verdict connu |
 | `gender_agreement` (banc contrastif V-15, livré 05/11) | précision = rappel = 100 % sur l'enveloppe | test | cas construits (pronoms de sujet nuls, participes) ; demi-erreur « il est venue » = FN documenté |

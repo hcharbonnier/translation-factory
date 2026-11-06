@@ -488,6 +488,47 @@ def test_hard_window_signal() -> None:
     assert is_hard_window(_window("林黛玉来到洛阳城。"), bible)
 
 
+def _typed_window(types: list[SegmentType], chapter_index: int = 2) -> Window:
+    segments = tuple(
+        Segment(
+            id=f"w1.c{chapter_index:04d}.p{i:05d}",
+            chapter_index=chapter_index,
+            index=i,
+            source_text=f"segment {i}",
+            source_hash=source_hash(f"segment {i}"),
+            char_count=9,
+            type=seg_type,
+        )
+        for i, seg_type in enumerate(types, start=1)
+    )
+    return Window(work_id="w1", chapter_index=chapter_index, segments=segments)
+
+
+def test_hard_window_is_proportional() -> None:
+    """F-9/T9 : un segment dur isolé n'escalade plus tout le chapitre.
+
+    Seuil pré-enregistré `HARD_WINDOW_SHARE` = 20 % : 1 poème sur 10 segments
+    (10 %) ne déclenche rien ; 1 sur 5 (20 %) escalade d'un cran ; la moitié de
+    segments durs escalade de deux crans (sommet de l'échelle).
+    """
+    isolated = _typed_window([SegmentType.POEM] + [SegmentType.NARRATION] * 9)
+    assert not is_hard_window(isolated, _bible())
+    assert effective_translator(RoleConfig(model="m/t"), isolated, _bible()) == (
+        RoleConfig(model="m/t"),
+        None,
+    )
+
+    shared = _typed_window([SegmentType.POEM] + [SegmentType.NARRATION] * 4)
+    assert is_hard_window(shared, _bible())
+    _, effort = effective_translator(RoleConfig(model="m/t"), shared, _bible())
+    assert effort == "high", "un cran : part au seuil"
+
+    full = _typed_window([SegmentType.POEM] * 2 + [SegmentType.NARRATION] * 2)
+    assert is_hard_window(full, _bible())
+    _, top_effort = effective_translator(RoleConfig(model="m/t"), full, _bible())
+    assert top_effort == "xhigh", "deux crans : part ≥ 50 %"
+
+
 def _bible_with_work_summary(version: int = 1, text: str = "Lin Daiyu quitte Luoyang.") -> Bible:
     bible = _bible()
     bible.summaries.append(
@@ -655,9 +696,8 @@ def test_effective_translator_escalates_hard_windows() -> None:
     easy_cfg, easy_effort = effective_translator(cfg, _window("林黛玉来到洛阳城。"), _bible())
     assert (easy_cfg, easy_effort) == (cfg, None)
 
-    hard_cfg, effort = effective_translator(
-        cfg, _window("明月几时有。", seg_type=SegmentType.POEM), _bible()
-    )
+    hard_window = _typed_window([SegmentType.POEM] + [SegmentType.NARRATION] * 4)
+    hard_cfg, effort = effective_translator(cfg, hard_window, _bible())
     assert effort == "high"
     assert hard_cfg.spec == "m/t|thinking:on|effort:high"
     assert hard_cfg.spec != cfg.spec
@@ -669,9 +709,12 @@ def test_effective_translator_escalates_hard_windows() -> None:
         continuity=Continuity(),
         prompt_version="v1",
     )
-    w = _window("明月几时有。", seg_type=SegmentType.POEM)
-    h_base = assemble_context(window=w, bible=_bible(), translator_model=cfg.spec, **kwargs)
-    h_hard = assemble_context(window=w, bible=_bible(), translator_model=hard_cfg.spec, **kwargs)
+    h_base = assemble_context(
+        window=hard_window, bible=_bible(), translator_model=cfg.spec, **kwargs
+    )
+    h_hard = assemble_context(
+        window=hard_window, bible=_bible(), translator_model=hard_cfg.spec, **kwargs
+    )
     assert h_hard.context_hash != h_base.context_hash, "clé ≠ passe basse"
 
 

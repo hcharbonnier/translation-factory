@@ -33,6 +33,18 @@ def _window(chapter: int, segment_type: SegmentType = SegmentType.NARRATION) -> 
     return Window(work_id="w1", chapter_index=chapter, segments=(segment,))
 
 
+def _segment(chapter: int, segment_type: SegmentType, *, index: int) -> Segment:
+    return Segment(
+        id=f"s{chapter}.p{index:05d}",
+        chapter_index=chapter,
+        index=index,
+        source_text="texte",
+        source_hash="h" * 64,
+        char_count=5,
+        type=segment_type,
+    )
+
+
 def test_variant_cap_residual_zero_without_silent_cap() -> None:
     """D-3 : la sonde mesure le reliquat — le plan de lots couvre tous les candidats."""
     groups = {
@@ -102,7 +114,34 @@ def test_hard_window_rate_and_causes() -> None:
 
     assert result.value == 0.5
     assert result.verdict == "ok"
-    assert result.detail["causes"] == {"type": 1, "risk_note": 0, "both": 1}
+    assert result.detail["causes"] == {
+        "type": 1,
+        "risk_note": 0,
+        "both": 1,
+        "below_share": 0,
+    }
+    assert result.detail["shares"] == [1.0, 1.0]
+
+
+def test_hard_window_rate_counts_isolated_hard_segment_below_share() -> None:
+    """F-9 : un segment dur isolé sous le seuil n'est pas une fenêtre escaladée."""
+    bible = Bible(work_id="w1", version=1)
+    segments = [
+        _segment(1, SegmentType.POEM, index=1),
+        *[_segment(1, SegmentType.NARRATION, index=i) for i in range(2, 11)],
+    ]
+    window = probes.Window(work_id="w1", chapter_index=1, segments=tuple(segments))
+
+    result = probes.probe_hard_window_rate([window], bible)
+
+    assert result.value == 0.0
+    assert result.detail["causes"] == {
+        "type": 0,
+        "risk_note": 0,
+        "both": 0,
+        "below_share": 1,
+    }
+    assert result.detail["shares"] == []
 
 
 def test_hard_window_rate_alerts_above_threshold_and_skips_empty_input() -> None:

@@ -616,6 +616,15 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       `CONTEXT_RENDER_VERSION` reste à 6 (montées cumulatives) — `tests/unit/test_assembler.py`
 - [ ] **F-9** escalade proportionnelle + température par rôle (adapter la sonde
       `hard_window_rate`) ; **F-10** politesse par profil cible
+      - [x] volet 1 — escalade **proportionnelle** : `hard_window_steps` (part de
+            `poem`/`system` ≥ `HARD_WINDOW_SHARE` = 0,2 ; ≥ 0,5 → deux crans,
+            sommet de l'échelle), note de risque = un cran ; sonde
+            `hard_window_rate` alignée sur la règle de production
+            (`below_share` compte le signal isolé supprimé) — `test_assembler.py`,
+            `test_roles.py`, `test_probes.py`
+      - [ ] volet 2 — `scene.risk_segments` → second appel ciblé sur la passe initiale
+      - [ ] volet 3 — `SegmentRules` : heuristique poème portée par le profil
+      - [ ] volet 4 — température par rôle (`RoleConfig`, webui, gateway)
 
 ### J8 — Lot G : audit
 
