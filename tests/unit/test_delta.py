@@ -83,6 +83,19 @@ def test_clean_form_filters_noise() -> None:
         assert delta_mod.clean_form(noise) is None, noise
 
 
+@pytest.mark.parametrize(
+    "raw", ["他", "她", "我", "你", "he", "elle", "they", "Ich", "私", "彼"]
+)
+def test_clean_form_rejects_pronouns_and_single_char_surfaces(raw: str) -> None:
+    """F-2 : une surface pronominale n'est jamais un candidat delta.
+
+    Sans ce garde, `他` (sous-chaîne pour les scripts sans espaces) matcherait
+    presque tout le corpus : entité parasite et invalidation de tous les
+    chapitres via `new_entity_chapters`.
+    """
+    assert delta_mod.clean_form(raw) is None
+
+
 @pytest.mark.parametrize("raw,expected", [("未知", "未知"), ("  unknown  ", None)])
 def test_clean_form_keeps_non_latin_surfaces(raw: str, expected: str | None) -> None:
     assert delta_mod.clean_form(raw) == expected

@@ -124,12 +124,12 @@ def test_gender_rules_follow_target_grammar() -> None:
     assert "pronoms" in en and "accorder pronoms" not in en, "en : pronoms seuls"
 
 
-def test_idioms_rule_matches_scene_intent_literals() -> None:
-    """`__IDIOM_RULES__` parle le vocabulaire de `SceneReference.intent`."""
+def test_idioms_rule_references_scene_intent() -> None:
+    """`__IDIOM_RULES__` renvoie à la définition unique de `SceneReference.intent` (F-2)."""
     block = translate_rule_blocks(get_profile("fr"))["__IDIOM_RULES__"]
-    for literal in ("preserve", "adapt", "gloss"):
-        assert literal in block, f"intention `{literal}` non couverte"
-    assert "gloser" in block, "adapter vs gloser selon `intent`"
+    assert "`intent`" in block, "l'intention de scène est la source unique"
+    assert "analyse de scène" in block.lower(), "la règle renvoie à la consigne"
+    assert "gloser" in block, "repli sans intention marquée"
 
 
 def test_fr_overrides_narrative_tense() -> None:

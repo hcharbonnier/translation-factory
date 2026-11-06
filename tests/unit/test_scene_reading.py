@@ -94,3 +94,20 @@ def test_unattached_speaker_surface_becomes_delta_candidate() -> None:
     candidates = delta_mod.candidate_entities(obs, known_forms={"林黛玉"})
     assert [c.canonical_form for c in candidates] == ["洛璃"]
     assert candidates[0].first_chapter == 3
+
+
+def test_pronoun_speaker_surface_never_becomes_delta_candidate() -> None:
+    """F-2 : un pronom n'est pas une forme — jamais une entité parasite.
+
+    Une surface comme `他` serait sinon un alias sous-chaîne présent dans tout
+    le corpus (`new_entity_chapters` = tous les chapitres).
+    """
+    scene = SceneAnalysis(
+        speakers=[
+            Speaker(segment_id="s1", entity="他"),
+            Speaker(segment_id="s2", entity="elle"),
+            Speaker(segment_id="s3", entity="洛璃"),
+        ]
+    )
+    obs = delta_mod.speaker_observations(scene, chapter_index=4)
+    assert [o.form for o in obs] == ["洛璃"]

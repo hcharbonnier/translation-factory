@@ -610,12 +610,11 @@ class TranslateRules:
         "#   textuelle ; si le guide de style fixe voix et temps, ils priment."
     )
     idioms: str = (
-        "# - Idiomes et expressions figées : traiter selon l'intention de\n"
-        "#   l'analyse de scène — `preserve` : garder la forme source\n"
-        "#   (transcription) ; `adapt` : équivalent idiomatique de la cible ;\n"
-        "#   `gloss` : adapter en glissant une brève glose. Sans intention\n"
-        "#   marquée : adapter si un équivalent existe, gloser sinon. Les\n"
-        "#   expressions figées imposées par le guide de style priment."
+        "# - Idiomes et expressions figées : traiter selon l'intention `intent`\n"
+        "#   de l'analyse de scène (définition unique dans la consigne « Analyse\n"
+        "#   de scène » du prompt). Sans intention marquée : adapter si un\n"
+        "#   équivalent existe, gloser sinon. Les expressions figées imposées\n"
+        "#   par le guide de style priment."
     )
     onomatopoeia: str = (
         "# - Onomatopées : les rendre par une onomatopée naturelle de la cible\n"

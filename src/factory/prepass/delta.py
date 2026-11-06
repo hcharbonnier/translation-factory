@@ -46,7 +46,7 @@ from factory.config import Settings
 from factory.context.alias_index import AliasIndex
 from factory.db import persist
 from factory.db.orm import Alias, Entity
-from factory.languages import compact_form_key, get_profile
+from factory.languages import compact_form_key, form_uses_spaces, get_profile
 from factory.llm.budget import BudgetExceeded
 from factory.llm.client import CallPlan, LlmGateway, idempotency_key, prompt_fingerprint
 from factory.llm.parallel import fan_out, unit_limit, unit_session
@@ -67,6 +67,22 @@ DELTA_EXTRACT_PROMPT_FILE = "delta-extract.md"
 #: Formes de repli de `Speaker.entity` : aucun rattachement connu, aucune
 #: surface exploitable — jamais un candidat delta.
 _NON_FORMS = frozenset({"unknown", "inconnu", "inconnue", "inconnus", "inconnues"})
+
+#: Pronoms et mots grammaticaux courants : jamais une forme d'entité (F-2). Une
+#: surface pronominale — sous-chaîne pour les scripts sans espaces — matcherait
+#: presque tout le corpus, créerait une entité parasite et invaliderait le
+#: corpus entier (`new_entity_chapters`). Clés compactes.
+_NON_NAME_FORMS = frozenset(
+    {
+        "我", "你", "您", "他", "她", "它", "牠", "祂", "咱", "俺",
+        "我们", "你们", "他们", "她们", "它们", "咱们",
+        "私", "僕", "彼", "彼女", "あなた",
+        "i", "me", "we", "us", "you", "he", "him", "she", "her", "it",
+        "they", "them",
+        "je", "tu", "il", "elle", "on", "nous", "vous", "ils", "elles",
+        "ich", "du", "er", "sie", "es", "wir", "ihr",
+    }
+)
 
 #: Longueur maximale d'une surface candidate (garde-fou anti-bruit).
 _MAX_FORM_LEN = 120
@@ -124,6 +140,14 @@ def clean_form(raw: str) -> str | None:
     if not form or form.casefold() in _NON_FORMS:
         return None
     if "\n" in form or len(form) > _MAX_FORM_LEN:
+        return None
+    key = compact_form_key(form)
+    if not key or key in _NON_NAME_FORMS:
+        return None
+    # Scripts sans espaces : un caractère isolé (他, kana) est un pronom ou une
+    # particule, jamais un nom — deux caractères est le minimum crédible, même
+    # seuil que `TermRules.variant_min_len` (D-3).
+    if not form_uses_spaces(form) and len(key) < 2:
         return None
     return form
 

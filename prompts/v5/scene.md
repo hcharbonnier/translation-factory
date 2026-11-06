@@ -13,9 +13,11 @@
 # 1. `speakers` : pour chaque segment de dialogue, qui parle, à qui, et sa
 #    politesse.
 #    - `entity` : l'alias exact de la bible si le locuteur s'y rattache ; sinon
-#      la forme de surface lue dans la source (les locuteurs non rattachés
-#      alimentent la découverte de nouvelles entités) ; `unknown` seulement si
-#      aucune forme n'est lisible.
+#      la forme de surface **nommée** lue dans la source (nom propre ou
+#      périphrase nominale désignant une personne — les locuteurs non rattachés
+#      alimentent la découverte de nouvelles entités). Un pronom (`他`, `elle`,
+#      `he`…) ou un mot grammatical n'est jamais une forme : répondre `unknown`.
+#      `unknown` seulement si aucune désignation nommée n'est lisible.
 #    - `politeness` : la politesse du locuteur vers son interlocuteur, dans le
 #      vocabulaire de la matrice d'appel — forme T-V (`tu` = informel,
 #      `vous` = formel) ou niveau de registre (`familier`, `neutre`,
