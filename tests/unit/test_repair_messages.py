@@ -116,7 +116,7 @@ def test_v5_repair_prompt_expands_politeness_rules() -> None:
         "fr",
     )
     assert "__POLITENESS_RULES__" not in repair_prompt
-    assert "Vouvoiement" in repair_prompt
+    assert "MATRICE D'APPEL" in repair_prompt
     assert "matrice d'appel" in repair_prompt
     assert "style" in repair_prompt
     assert "reformuler" in repair_prompt, "le but reformulate est couvert par le prompt système"

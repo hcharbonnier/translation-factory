@@ -178,7 +178,7 @@ chapitre/œuvre jamais traduits (E-4 ○).
 | T7 | Continuité en début d'arc : verbatim = texte source non étiqueté | F-8 | ✔ (06/11 : omission au premier passage) |
 | T8 | Seconde chance : statut publié, marge, `reasoning_effort` | A-6 | ✔ (marge à calibrer) |
 | T9 | `is_hard_window` : un segment escalade tout le chapitre ; heuristiques POEM/SYSTEM propres au zh | F-9 | ○ |
-| T10 | Hardcodés zh→fr en chemin générique (tu/vous, politesse, `chengyu`) | F-10 | ○ (typos A-7 ✔) |
+| T10 | Hardcodés zh→fr en chemin générique (tu/vous, politesse, `chengyu`) | F-10 | ✔ (06/11 ; typos A-7 ✔) |
 | T11 | Température 0,2 en dur | F-9 | ○ |
 
 ### 3.3 QA
@@ -956,7 +956,7 @@ chapitres, pas les scènes.
   — **livré le 06/11** (note ci-dessous).
 - **F-10** `PolitenessRules` étendu aux profils T-V morphologiques (es, de, it, ru, pt) ; rendu
   « MATRICE D'APPEL » et marqueurs lus du profil **cible** ; plus de « tu/vous » en dur dans
-  `pipeline.py`.
+  `pipeline.py`. — **livré le 06/11** (note ci-dessous).
 
 *Note de livraison (F-1, 05/11) :* le **fragment de contraintes partagé**
 (`prompts/{version}/translate-constraints.md`, inclus par `translate.md` **et** `repair.md` —
@@ -1109,6 +1109,19 @@ re-traiter, groupé en fin de campagne 2 comme les changements de rendu ; `CONTE
 reste à **6** (aucun `_block_*` modifié). Tests : `test_assembler.py`, `test_roles.py`,
 `test_probes.py`, `test_repair_frame.py`, `test_translation_pipeline.py`, `test_segmenter.py`,
 `test_config_store.py`, `test_llm_client.py`, `test_llm_config.py`.
+
+*Note de livraison (F-10, 06/11) :* les profils T-V morphologiques portaient déjà leurs marqueurs
+(E-6, `_DE/ES/IT/PT/RU_TU_RE` et `_VOUS_RE`, `ko` inclus) ; le restant était le **rendu**. Le bloc
+`__POLITENESS_RULES__` (inclus par `translate.md` et `repair.md`) devient `# - MATRICE D'APPEL
+(<langue cible>)` : les rôles sont itérés sur `PolitenessRules.markers`, les formes affichées lues
+dans `PolitenessRules.forms` (défaut : l'étiquette canonique), et l'étiquette canonique n'est
+rappelée entre parenthèses que si la forme affichée en diffère (`de` : « du » (tu) / « Sie »
+(vous)). Un profil sans distinction T-V (`en`, `zh`, `ja`, `other`) retire le jeton ; `pipeline.py`
+ne contient plus aucune paire de formes en dur. Les marqueurs de QA/audit lisaient déjà le profil
+cible (F-2/E-6), le prompt d'extraction aussi (`__T_V_LABELS__`). *Invalidation* : le texte du
+prompt change → `prompt_fingerprint` nouveau, re-traduction groupée en fin de campagne 2 avec
+F-8/F-9 ; `CONTEXT_RENDER_VERSION` reste **6** (aucun `_block_*` modifié). Tests :
+`test_prompt_formatting.py` (rendu de/es/it/pt/ru/ko, retrait hors T-V), `test_repair_messages.py`.
 
 ### J8 — Lot G : audit, dérive, boucle fermée
 

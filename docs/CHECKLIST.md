@@ -636,7 +636,13 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
             défauts `translator`/`second_chance_translator` = 0,2, spec (invariant 6),
             webui (champ + aperçu d'impact), garde des modèles raisonnants conservée
             — `test_config_store.py`, `test_llm_client.py`, `test_llm_config.py`
-- [ ] **F-10** politesse par profil cible (restant de J7)
+- [x] **F-10** politesse par profil cible — **livré le 06/11** : le bloc
+      `__POLITENESS_RULES__` (traduction + réparation) rend « MATRICE D'APPEL »
+      depuis les rôles/formes du profil **cible** (étiquette canonique rappelée
+      seulement si la forme affichée en diffère) ; plus aucune paire de formes
+      en dur dans `pipeline.py` ; profil sans distinction T-V → jeton retiré ;
+      `CONTEXT_RENDER_VERSION` reste à 6 (rendu dans le prompt, couvert par
+      `prompt_fingerprint`) — `test_prompt_formatting.py`, `test_repair_messages.py`
 ### J8 — Lot G : audit
 
 - [ ] **G-1** boucle audit → correction → ré-audit bornée, persistée (`audit_findings`) ; ferme l'écart

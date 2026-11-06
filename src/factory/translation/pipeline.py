@@ -97,19 +97,27 @@ def _generic_thresholds(settings: Settings) -> GenericThresholds:
 
 
 def _politeness_rules_block(target_language: str) -> str:
-    """Bloc de règles de vouvoiement pour le prompt traducteur, selon le profil cible.
+    """Bloc « MATRICE D'APPEL » du prompt traducteur, selon le profil cible.
 
-    Injecté seulement si le profil de langue cible définit des marqueurs de
-    vouvoiement (ex. fr → tu/vous) ; chaîne vide sinon (le placeholder est supprimé).
+    Injecté seulement si le profil de langue cible définit une distinction T-V
+    (`PolitenessRules`) ; chaîne vide sinon (le placeholder est supprimé). Les
+    rôles et les formes affichées sont lus du profil — aucune paire de formes
+    n'est codée en dur ici. Quand la forme affichée diffère de l'étiquette
+    canonique (`de` : ``du`` / ``Sie``), l'étiquette est rappelée entre
+    parenthèses pour que le traducteur la relie à la matrice fournie.
     """
     profile = get_profile(target_language)
     if profile.politeness is None:
         return ""
     rules = profile.politeness
-    forms = " » ou « ".join(rules.forms.get(role, role) for role in sorted(rules.markers))
+    forms = " ou ".join(
+        f"« {rules.forms.get(role, role)} »"
+        + ("" if rules.forms.get(role, role) == role else f" ({role})")
+        for role in sorted(rules.markers)
+    )
     return (
-        f"# - Vouvoiement ({profile.name}) : appliquer strictement la matrice d'appel — "
-        f"« {forms} » selon le couple de personnages ; ne jamais mélanger les formes "
+        f"# - MATRICE D'APPEL ({profile.name}) : appliquer strictement la forme de "
+        f"chaque couple de personnages — {forms} ; ne jamais mélanger les formes "
         "à l'intérieur d'un même couple."
     )
 

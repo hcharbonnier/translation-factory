@@ -1,17 +1,44 @@
-"""Tests du formatage des prompts : placeholders de langue et vouvoiement conditionnel."""
+"""Tests du formatage des prompts : placeholders de langue et matrice d'appel conditionnelle."""
+
+import pytest
 
 from factory.translation.pipeline import _format_prompts, _politeness_rules_block
 
 
 def test_politeness_block_injected_for_fr() -> None:
     block = _politeness_rules_block("fr")
-    assert "tu" in block and "vous" in block
-    assert "matrice d'appel" in block
+    assert "MATRICE D'APPEL" in block
+    assert "« tu »" in block and "« vous »" in block
+    assert "français" in block
 
 
-def test_politeness_block_empty_outside_fr() -> None:
-    for lang in ("en", "other", "none"):
+def test_politeness_block_empty_without_tv_profile() -> None:
+    for lang in ("en", "zh-s", "ja", "other", "none"):
         assert _politeness_rules_block(lang) == "", lang
+
+
+@pytest.mark.parametrize(
+    ("lang", "informal", "formal"),
+    (
+        ("de", "du", "Sie"),
+        ("es", "tú", "usted"),
+        ("it", "tu", "Lei"),
+        ("pt", "tu", "você"),
+        ("ru", "ты", "вы"),
+        ("ko", "반말", "존댓말"),
+    ),
+)
+def test_politeness_block_reads_forms_from_target_profile(
+    lang: str, informal: str, formal: str
+) -> None:
+    """Le rendu vient du profil cible, jamais d'une paire de formes codée en dur."""
+    block = _politeness_rules_block(lang)
+    assert "MATRICE D'APPEL" in block
+    assert f"« {informal} »" in block
+    assert f"« {formal} »" in block
+    for canonical, display in (("tu", informal), ("vous", formal)):
+        if display != canonical:
+            assert f"({canonical})" in block, "étiquette canonique rappelée"
 
 
 def test_format_prompts_replaces_placeholders() -> None:
