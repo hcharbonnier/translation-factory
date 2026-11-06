@@ -175,6 +175,13 @@ def test_output_mode_in_spec() -> None:
     assert RoleConfig(model="m/x", output_mode="auto").spec == "m/x|output:auto"
 
 
+def test_temperature_in_spec_only_when_set() -> None:
+    """F-9 : une température réglée change la requête, donc le spec (invariant 6)."""
+    assert RoleConfig(model="m/x").spec == "m/x"
+    assert RoleConfig(model="m/x", temperature=0.2).spec == "m/x|temp:0.2"
+    assert RoleConfig(model="m/x", temperature=1.0).spec == "m/x|temp:1"
+
+
 def test_effort_ladder_not_in_spec() -> None:
     """Le ladder ne change pas la requête : absent du spec (invariant 6)."""
     plain = RoleConfig(model="m/x", thinking=True, reasoning_effort="mid")

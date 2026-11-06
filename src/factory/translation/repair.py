@@ -506,7 +506,6 @@ async def repair_window(
         plan=plan,
         schema=TranslationOutput,
         prompt_version=prompt_version,
-        temperature=0.2,
         bible_version=bible_version,
         replays=[thinking_replay(plan)],
     )

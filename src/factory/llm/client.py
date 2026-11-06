@@ -1013,13 +1013,20 @@ class LlmGateway:
         schema: type[T],
         idempotency_key: str,
         prompt_version: str | None = None,
-        temperature: float = 0.0,
+        temperature: float | None = None,
         max_tokens: int | None = None,
         max_attempts: int | None = None,
         reasoning_effort: str | None = None,
         thinking: bool | None = None,
         bible_version: int | None = None,
     ) -> tuple[T, LlmCall]:
+        """Appel LLM structuré, journalisé et idempotent.
+
+        `temperature=None` (défaut) applique la température du rôle (F-9, T11) :
+        valeur réglée en base, sinon défaut du rôle (`translator` 0,2), sinon
+        0,0. Une valeur explicite reste un override d'appel (outils
+        d'évaluation), qu'il appartient à l'appelant de refléter dans sa clé.
+        """
         parsed, call = await self._complete(
             session=session,
             role=role,
@@ -1045,7 +1052,7 @@ class LlmGateway:
         messages: list[dict[str, str]],
         idempotency_key: str,
         prompt_version: str | None = None,
-        temperature: float = 0.0,
+        temperature: float | None = None,
         max_tokens: int | None = None,
         max_attempts: int | None = None,
         reasoning_effort: str | None = None,
@@ -1077,7 +1084,7 @@ class LlmGateway:
         schema: type[T],
         prompt_version: str | None = None,
         replays: Sequence[CallPlan] = (),
-        temperature: float = 0.0,
+        temperature: float | None = None,
         bible_version: int | None = None,
     ) -> tuple[T, LlmCall]:
         """Appel LLM avec repli **nommé** sur sortie inexploitable.
@@ -1137,7 +1144,7 @@ class LlmGateway:
         schema: type[BaseModel] | None,
         idempotency_key: str,
         prompt_version: str | None,
-        temperature: float,
+        temperature: float | None,
         max_tokens: int | None,
         max_attempts: int,
         reasoning_effort: str | None = None,
@@ -1152,6 +1159,11 @@ class LlmGateway:
         await self.budget.check(session)
 
         role_cfg = self.models.get(role)
+        # F-9 (T11) : température **par rôle** — un appel sans valeur explicite
+        # prend celle du rôle (réglée en base ou défaut du rôle), puis 0,0 pour
+        # les rôles sans réglage (comportement historique).
+        if temperature is None:
+            temperature = role_cfg.temperature if role_cfg.temperature is not None else 0.0
         # Override d'effort par appel (C2.2) : appliqué sur la config résolue du
         # rôle, avant `thinking_params` — le gateway est le seul à résoudre le
         # rôle en interne. La clé d'idempotence reflète le spec effectif calculé

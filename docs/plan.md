@@ -953,6 +953,7 @@ chapitres, pas les scènes.
   `scene.risk_segments` peut escalader la passe initiale par un second appel ciblé ; heuristiques
   `POEM`/`SYSTEM` déplacées en règles de profil (`SegmentRules`) ; température **par rôle**
   (`RoleConfig`, vérifiée avec le mode de thinking). La sonde `hard_window_rate` est adaptée.
+  — **livré le 06/11** (note ci-dessous).
 - **F-10** `PolitenessRules` étendu aux profils T-V morphologiques (es, de, it, ru, pt) ; rendu
   « MATRICE D'APPEL » et marqueurs lus du profil **cible** ; plus de « tu/vous » en dur dans
   `pipeline.py`.
@@ -1084,6 +1085,30 @@ la re-traduction est groupée en fin de campagne — aucun corpus à l'échelle 
 la montée F-4 invalide déjà tout). Tests : `tests/unit/test_assembler.py` (omission au premier
 passage ; étiquetage du mélange inchangé) ; l'amorce D-7 reste épingle par
 `tests/unit/test_arc_end_state.py`.
+
+*Note de livraison (F-9, 06/11) :* quatre volets, un commit par volet pour l'ablation. (1) **Escalade
+proportionnelle** : `hard_segment_share` remplace le signal « un segment suffit » ; une fenêtre est
+difficile à partir de `HARD_WINDOW_SHARE` = 0,2 de segments `poem`/`system` (seuil pré-enregistré,
+§6.3), et escalade de **deux crans** (sommet de l'échelle du rôle) à partir de 0,5 ; une note de
+risque localisée vaut toujours un cran. `escalate_effort` gagne `steps` ; la sonde
+`hard_window_rate` suit la règle de production et compte le signal isolé supprimé (`below_share`).
+(2) **Risques de scène** : l'analyse arrive après l'assemblage du contexte, donc le spec escaladé ne
+peut pas entrer dans le `context_hash` de la passe initiale — les segments à risque sont re-traduits
+par un **second appel ciblé** (`goal="reformulate"`, namespace de clé `scene_risk`) avant la QA, avec
+la provenance réelle du texte publié (`repaired_rows` : spec escaladé et clé de ligne). (3) **Typage
+par profil** : `SegmentRules.poem_max_chars` porte la dernière heuristique restée en dur (longueur
+d'une ligne de poésie) ; le profil décide du typage, le code générique ne connaît aucun motif de
+script. (4) **Température par rôle** : `RoleConfig.temperature` (nullable) et
+`llm_roles.temperature` (migration 0027) ; `DEFAULT_ROLE_TEMPERATURES` fixe le traducteur et la
+seconde chance à 0,2 (comportement historique), les autres rôles restent à 0,0 ; une valeur réglée
+entre dans le `spec` (invariant 6), et `llm.client._request_temperature` conserve la garde des
+modèles raisonnants (température forcée à 1 tant que la pensée est active). Édition webui (champ
+« Température », aperçu d'impact, retrait = défaut du rôle). *Invalidation* : les `spec` des rôles de
+traduction gagnent `temp:0.2` et l'escalade change de crans sur certaines fenêtres — corpus à
+re-traiter, groupé en fin de campagne 2 comme les changements de rendu ; `CONTEXT_RENDER_VERSION`
+reste à **6** (aucun `_block_*` modifié). Tests : `test_assembler.py`, `test_roles.py`,
+`test_probes.py`, `test_repair_frame.py`, `test_translation_pipeline.py`, `test_segmenter.py`,
+`test_config_store.py`, `test_llm_client.py`, `test_llm_config.py`.
 
 ### J8 — Lot G : audit, dérive, boucle fermée
 

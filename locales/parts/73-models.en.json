@@ -490,6 +490,16 @@
       "context": "Form label: the maximum output tokens for the role's calls.",
       "help": "models.roles"
     },
+    "models.roles.field.temperature": {
+      "text": "Temperature",
+      "context": "Form label: the sampling temperature for the role's calls.",
+      "help": "models.roles"
+    },
+    "models.roles.field.temperature_hint": {
+      "text": "Between 0 and 2. Empty = role default (translation: 0.2; others: 0). A set value enters the effective identifier and re-processes the role. With reasoning active, some models force 1.",
+      "context": "Hint under the temperature input of a role.",
+      "help": "models.impact"
+    },
     "models.roles.field.ladder": {
       "text": "Effort ladder",
       "context": "Form label: the ordered effort steps used to escalate on hard windows.",

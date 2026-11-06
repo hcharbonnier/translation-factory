@@ -675,6 +675,9 @@ class LlmRole(Base):
     backend_id: Mapped[str] = mapped_column(ForeignKey("llm_backends.id"), index=True)
     model: Mapped[str] = mapped_column(String(256))
     max_token: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    #: Température du rôle (F-9, T11) : `NULL` = défaut du rôle
+    #: (`roles.DEFAULT_ROLE_TEMPERATURES`), jamais une valeur inventée.
+    temperature: Mapped[float | None] = mapped_column(Float, nullable=True)
     effort_ladder: Mapped[list[str] | None] = mapped_column(JsonType)
     output_mode: Mapped[str] = mapped_column(String(16), default="tool_call")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

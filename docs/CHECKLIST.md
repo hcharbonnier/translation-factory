@@ -614,7 +614,7 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       traduit avant la fenêtre), la section verbatim est omise entièrement (pas de source nu) ;
       le mélange reste étiqueté `(source non traduite)` (clause 1, J6) ; amorce d'arc D-7 (J6) ;
       `CONTEXT_RENDER_VERSION` reste à 6 (montées cumulatives) — `tests/unit/test_assembler.py`
-- [ ] **F-9** escalade proportionnelle + température par rôle (adapter la sonde
+- [x] **F-9** escalade proportionnelle + température par rôle (adapter la sonde
       `hard_window_rate`) ; **F-10** politesse par profil cible
       - [x] volet 1 — escalade **proportionnelle** : `hard_window_steps` (part de
             `poem`/`system` ≥ `HARD_WINDOW_SHARE` = 0,2 ; ≥ 0,5 → deux crans,
@@ -631,7 +631,12 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
             l'heuristique de typage poésie (motif `poem_hint` + longueur
             `poem_max_chars`, 20 par défaut) ; plus de seuil de longueur en dur
             dans `segmenter.classify_segment` — `test_segmenter.py`
-      - [ ] volet 4 — température par rôle (`RoleConfig`, webui, gateway)
+      - [x] volet 4 — température **par rôle** : `RoleConfig.temperature` +
+            `llm_roles.temperature` (migration 0027, NULL = défaut du rôle),
+            défauts `translator`/`second_chance_translator` = 0,2, spec (invariant 6),
+            webui (champ + aperçu d'impact), garde des modèles raisonnants conservée
+            — `test_config_store.py`, `test_llm_client.py`, `test_llm_config.py`
+      - [ ] **F-10** politesse par profil cible (restant de J7)
 
 ### J8 — Lot G : audit
 

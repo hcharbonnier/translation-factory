@@ -269,7 +269,6 @@ async def map_chapter(
         plan=plan,
         schema=ChapterExtraction,
         prompt_version=prompt_version,
-        temperature=0.0,
         replays=[repair],
     )
     await _store_chapter_summary(session, work.id, chapter, extraction)

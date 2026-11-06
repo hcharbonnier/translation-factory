@@ -718,7 +718,6 @@ async def _review(
                 plan=plan,
                 schema=ReviewResult,
                 prompt_version=prompt_version,
-                temperature=0.0,
                 replays=[thinking_replay(plan)],
             )
             await s.commit()
@@ -795,7 +794,6 @@ async def _council_batch(
         plan=plan,
         schema=CouncilBatchDecision,
         prompt_version=prompt_version,
-        temperature=0.0,
         replays=[thinking_replay(plan)],
     )
     return {d.entity_id: d for d in batch.decisions}

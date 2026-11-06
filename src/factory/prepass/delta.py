@@ -477,7 +477,6 @@ async def sweep_chapter(
         plan=plan,
         schema=DeltaExtraction,
         prompt_version=prompt_version,
-        temperature=0.0,
         replays=[repair],
     )
     return extraction

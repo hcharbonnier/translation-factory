@@ -1314,6 +1314,7 @@ function RoleCard({
     backend_id: role.backend_id ?? backends[0]?.id ?? "",
     model: role.model ?? "",
     max_token: role.max_token ?? "",
+    temperature: role.temperature ?? "",
     effort_ladder: role.effort_ladder.join(", "),
     output_mode: role.output_mode,
     reason: "",
@@ -1365,6 +1366,7 @@ function RoleCard({
       backend_id: form.backend_id,
       model: form.model,
       max_token: form.max_token ? Number(form.max_token) : null,
+      temperature: form.temperature === "" ? null : Number(form.temperature),
       effort_ladder: ladder.length ? ladder : null,
       output_mode: form.output_mode,
       reason: form.reason || null,
@@ -1383,6 +1385,10 @@ function RoleCard({
                 // → le spec change et invalide). L'aperçu doit projeter ce
                 // retrait, pas « conserver la valeur courante ».
                 { clear_max_token: "true" }),
+            ...(body.temperature === null
+              ? // Champ vidé : retrait du réglage (le défaut du rôle s'applique).
+                { clear_temperature: "true" }
+              : { temperature: String(body.temperature) }),
             ...(ladder.length ? { effort_ladder: ladder.join(",") } : {}),
             output_mode: String(body.output_mode),
           }),
@@ -1479,6 +1485,21 @@ function RoleCard({
             disabled={!canWrite}
           />
         </Field>
+        <HelpField
+          topic="models.impact"
+          label={t("models.roles.field.temperature")}
+          hint={t("models.roles.field.temperature_hint")}
+        >
+          <TextInput
+            type="number"
+            min={0}
+            max={2}
+            step={0.1}
+            value={form.temperature}
+            onChange={(e) => setForm({ ...form, temperature: e.target.value })}
+            disabled={!canWrite}
+          />
+        </HelpField>
         <HelpField
           topic="models.impact"
           label={t("models.roles.field.ladder")}

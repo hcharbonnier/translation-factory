@@ -551,6 +551,8 @@ export interface LlmRoleAssignment {
   reasoning_effort: string | null;
   reasoning_budget: number | null;
   max_token: number | null;
+  /** Température effective du rôle (F-9) : null si aucun réglage. */
+  temperature: number | null;
   effort_ladder: string[];
   output_mode: string;
   guide_key: string;

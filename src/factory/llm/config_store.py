@@ -42,6 +42,7 @@ from factory.llm import secrets as _sec
 from factory.llm.roles import (
     DEFAULT_EFFORT_LADDER,
     DEFAULT_OUTPUT_MODE,
+    DEFAULT_ROLE_TEMPERATURES,
     OUTPUT_MODES,
     ModelsConfig,
     ModelWindowLimits,
@@ -820,6 +821,7 @@ async def save_role(
     backend_id: str,
     model: str,
     max_token: int | None = None,
+    temperature: float | None = None,
     effort_ladder: list[str] | None = None,
     output_mode: str = DEFAULT_OUTPUT_MODE,
     updated_by: int | None = None,
@@ -828,7 +830,8 @@ async def save_role(
 ) -> LlmRole:
     """Affectation d'un modèle à un rôle — validation **structurelle** (D-M9).
 
-    Les contrats bloquants (§6.4) : `max_token` entier > 0 ;
+    Les contrats bloquants (§6.4) : `max_token` entier > 0 ; `temperature`
+    nombre dans [0, 2] (plage des providers, jamais une valeur inventée) ;
     `output_mode ∈ {tool_call, json_schema, auto}` ; `effort_ladder` liste
     d'au moins 2 paliers distincts, croissante selon les options publiées du
     modèle quand elles existent.
@@ -841,6 +844,7 @@ async def save_role(
         isinstance(max_token, bool) or not isinstance(max_token, int) or max_token <= 0
     ):
         raise ConfigError(f"rôle `{role}` : `max_token` doit être un entier > 0")
+    _check_temperature(role, temperature)
     if output_mode not in OUTPUT_MODES:
         raise ConfigError(
             f"rôle `{role}` : `output_mode` invalide : {output_mode!r} "
@@ -855,6 +859,7 @@ async def save_role(
     row.backend_id = backend_id
     row.model = model
     row.max_token = max_token
+    row.temperature = temperature
     row.effort_ladder = ladder
     row.output_mode = output_mode
     row.updated_by = updated_by
@@ -862,6 +867,22 @@ async def save_role(
     if bump:
         await bump_config_version(session, changed_by=updated_by, reason=reason or f"role:{role}")
     return row
+
+
+def _check_temperature(role: str, temperature: float | None) -> None:
+    """`temperature` : nombre dans [0, 2], `bool` exclu (F-9, T11).
+
+    `None` = pas de réglage explicite : le défaut du rôle s'applique au
+    chargement. La contrainte des modèles raisonnants (température forcée à 1
+    quand la pensée est active) est appliquée à la requête, pas ici : elle
+    dépend du modèle réellement appelé.
+    """
+    if temperature is None:
+        return
+    if isinstance(temperature, bool) or not isinstance(temperature, (int, float)):
+        raise ConfigError(f"rôle `{role}` : `temperature` doit être un nombre")
+    if not 0.0 <= float(temperature) <= 2.0:
+        raise ConfigError(f"rôle `{role}` : `temperature` doit être dans [0, 2]")
 
 
 def _check_effort_ladder(
@@ -1026,6 +1047,11 @@ def _role_config(row: LlmRole, model_row: LlmModel | None) -> RoleConfig:
         reasoning_effort=model_row.reasoning_effort if model_row is not None else None,
         reasoning_budget=model_row.reasoning_budget if model_row is not None else None,
         max_token=row.max_token,
+        temperature=(
+            row.temperature
+            if row.temperature is not None
+            else DEFAULT_ROLE_TEMPERATURES.get(row.role)
+        ),
         effort_ladder=ladder,
         output_mode=row.output_mode,
         backend_id=row.backend_id,
@@ -1202,6 +1228,7 @@ async def config_snapshot(session: AsyncSession) -> dict[str, Any]:
             "reasoning_effort": cfg.reasoning_effort,
             "reasoning_budget": cfg.reasoning_budget,
             "max_token": cfg.max_token,
+            "temperature": cfg.temperature,
             "effort_ladder": list(cfg.effort_ladder),
             "output_mode": cfg.output_mode,
             "window_limits": config.window_limits.get(name, ModelWindowLimits()).to_dict(),
@@ -1393,6 +1420,8 @@ async def role_impact(
     model: str | None = None,
     max_token: int | None = None,
     clear_max_token: bool = False,
+    temperature: float | None = None,
+    clear_temperature: bool = False,
     effort_ladder: list[str] | None = None,
     output_mode: str | None = None,
 ) -> dict[str, Any]:
@@ -1403,14 +1432,18 @@ async def role_impact(
     (invariant 6 : ils seraient re-traités, comme dans un build). Pour
     `translator`, l'impact est **global** → confirmation explicite côté UI.
 
-    Absence de paramètre = conserver la valeur courante ; `clear_max_token`
-    projette explicitement le **retrait** du plafond (comme `save_role` avec
-    `max_token=None`) — le retrait change le `spec` et invalide.
+    Absence de paramètre = conserver la valeur courante ; `clear_max_token` /
+    `clear_temperature` projettent explicitement le **retrait** du réglage
+    (comme `save_role` avec la valeur `None`) — le retrait change le `spec` et
+    invalide, ou retombe sur le défaut du rôle.
     """
     if role not in KNOWN_ROLES:
         raise NotFoundError(f"rôle inconnu : {role}")
     if clear_max_token and max_token is not None:
         raise ConfigError("clear_max_token et max_token sont exclusifs")
+    if clear_temperature and temperature is not None:
+        raise ConfigError("clear_temperature et temperature sont exclusifs")
+    _check_temperature(role, temperature)
     # Référence = la config qui a produit les traductions publiées : la même
     # résolution que `get_config_drift` (§7.4) — surcharge dev comprise.
     current = (await effective_models(session)).roles.get(role)
@@ -1446,6 +1479,12 @@ async def role_impact(
         if output_mode is not None
         else (stored.output_mode if stored is not None else DEFAULT_OUTPUT_MODE)
     )
+    if clear_temperature:
+        projected_temperature: float | None = None
+    elif temperature is not None:
+        projected_temperature = float(temperature)
+    else:
+        projected_temperature = stored.temperature if stored is not None else None
     model_row = (
         await get_model(session, target_backend, target_model) if target_backend is not None else None
     )
@@ -1458,6 +1497,7 @@ async def role_impact(
         backend_id=target_backend,
         model=target_model,
         max_token=projected_max_token,
+        temperature=projected_temperature,
         effort_ladder=projected_ladder,
         output_mode=projected_output_mode,
     )

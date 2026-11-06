@@ -344,12 +344,19 @@ async def test_role_save_refused_without_backend_then_works(harness: LlmHarness)
         saved = await client.put(
             "/api/llm/roles/judge",
             headers=headers,
-            json={"backend_id": backend["id"], "model": "m/j", "reason": "calibrage"},
+            json={
+                "backend_id": backend["id"],
+                "model": "m/j",
+                "temperature": 0.3,
+                "reason": "calibrage",
+            },
         )
         assert saved.status_code == 200, saved.text
         body = saved.json()
         assert body["assigned"] is True
+        assert body["temperature"] == 0.3
         assert body["spec"].startswith(backend["id"] + ":m/j")
+        assert body["spec"].endswith("|temp:0.3")
         assert body["guide_key"] == "models.guide.judge"
 
         roles = (await client.get("/api/llm/roles", headers=headers)).json()
@@ -357,6 +364,7 @@ async def test_role_save_refused_without_backend_then_works(harness: LlmHarness)
         assert len(roles) == 10
         assert all(r["guide_key"] == f"models.guide.{r['role']}" for r in roles)
         assert {r["role"] for r in roles if r["assigned"]} == {"judge"}
+        assert {r["role"]: r["temperature"] for r in roles}["judge"] == 0.3
         # N6 : le repli du rôle optionnel est exposé à l'UI — le badge
         # « non affecté » ne doit pas alarmer quand `analyst` prend le relais.
         fallbacks = {r["role"]: r["fallback"] for r in roles}
@@ -382,6 +390,12 @@ async def test_role_structural_validation(harness: LlmHarness) -> None:
             json={"backend_id": backend["id"], "model": "m/j", "max_token": 0},
         )
         assert bad_token.status_code == 422
+        bad_temperature = await client.put(
+            "/api/llm/roles/judge",
+            headers=headers,
+            json={"backend_id": backend["id"], "model": "m/j", "temperature": 2.5},
+        )
+        assert bad_temperature.status_code == 422
         unknown = await client.put(
             "/api/llm/roles/pirate",
             headers=headers,
@@ -456,6 +470,20 @@ async def test_role_impact_counts_and_unchanged(harness: LlmHarness) -> None:
         assert changed["global_impact"] is False
         assert changed["segments"] == 1 and changed["chapters"] == 1
         assert "comme dans un build" in changed["message"]
+
+        temp_projected = (
+            await client.get(
+                "/api/llm/roles/second_chance_translator/impact",
+                headers=headers,
+                params={
+                    "backend_id": backend["id"],
+                    "model": "m/other",
+                    "temperature": 0.9,
+                },
+            )
+        ).json()
+        assert temp_projected["changed"] is True
+        assert temp_projected["new_spec"].endswith("|temp:0.9")
 
         # `translator` : impact **global** → confirmation explicite ; un compte
         # exact demanderait un parcours complet de `translations` (§7.4).

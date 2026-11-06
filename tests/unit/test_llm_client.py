@@ -130,6 +130,47 @@ def _sealed_key(api_key: str) -> dict[str, Any]:
     return {"api_key_enc": token, "key_hint": sec.hint(api_key), "key_cipher_id": cipher}
 
 
+async def test_role_temperature_applies_when_call_omits_it(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """F-9/T11 : la température du rôle s'applique ; un override d'appel prime."""
+    seen: list[dict[str, Any]] = []
+
+    def handler(model: str, body: dict[str, Any]) -> str:
+        del model
+        seen.append(body)
+        return '{"a": 1}'
+
+    models = ModelsConfig(
+        version=1,
+        roles={
+            "translator": RoleConfig(model="m/t", temperature=0.2),
+            "judge": RoleConfig(model="m/j"),
+        },
+    )
+    gateway = build_stub_gateway(
+        session, make_transport(handler), str(tmp_path), models=models
+    )
+    await gateway.complete(
+        session=session, role="translator", messages=_messages(), schema=A, idempotency_key="k1"
+    )
+    await gateway.complete(
+        session=session, role="judge", messages=_messages(), schema=A, idempotency_key="k2"
+    )
+    await gateway.complete(
+        session=session,
+        role="translator",
+        messages=_messages(),
+        schema=A,
+        idempotency_key="k3",
+        temperature=1.0,
+    )
+
+    assert seen[0]["temperature"] == 0.2, "température du rôle traducteur"
+    assert seen[1]["temperature"] == 0.0, "rôle sans réglage : comportement historique"
+    assert seen[2]["temperature"] == 1.0, "override d'appel prioritaire"
+
+
 async def test_sdk_model_keeps_unknown_provider_ids_verbatim(
     session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

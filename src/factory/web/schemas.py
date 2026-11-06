@@ -560,6 +560,7 @@ class RoleConfigOut(BaseModel):
     reasoning_effort: str | None = None
     reasoning_budget: int | None = None
     max_token: int | None = None
+    temperature: float | None = None
 
 
 class LlmConfigOut(BaseModel):
@@ -735,6 +736,7 @@ class RoleAssignmentOut(BaseModel):
     reasoning_effort: str | None = None
     reasoning_budget: int | None = None
     max_token: int | None = None
+    temperature: float | None = None
     effort_ladder: list[str] = []
     output_mode: str = "tool_call"
     guide_key: str = ""
@@ -747,6 +749,7 @@ class RoleSaveRequest(BaseModel):
     backend_id: str = Field(min_length=1, max_length=64)
     model: str = Field(min_length=1, max_length=256)
     max_token: int | None = Field(default=None, gt=0)
+    temperature: float | None = Field(default=None, ge=0, le=2)
     effort_ladder: list[str] | None = None
     output_mode: str = Field(default="tool_call", max_length=16)
     reason: str | None = Field(default=None, max_length=255)

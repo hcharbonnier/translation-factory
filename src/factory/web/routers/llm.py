@@ -185,6 +185,7 @@ async def get_llm_config(request: Request, auth: Viewer, session: DbSession) -> 
             reasoning_effort=cfg.reasoning_effort,
             reasoning_budget=cfg.reasoning_budget,
             max_token=cfg.max_token,
+            temperature=cfg.temperature,
         )
         for name, cfg in sorted(models.roles.items())
     ]
@@ -644,6 +645,7 @@ async def list_roles(auth: Viewer, session: DbSession) -> list[RoleAssignmentOut
                 reasoning_effort=cfg.reasoning_effort if cfg is not None else None,
                 reasoning_budget=cfg.reasoning_budget if cfg is not None else None,
                 max_token=row.max_token if row is not None else None,
+                temperature=cfg.temperature if cfg is not None else None,
                 effort_ladder=list(row.effort_ladder) if row is not None and row.effort_ladder else [],
                 output_mode=row.output_mode if row is not None else "tool_call",
                 guide_key=f"models.guide.{role}",
@@ -684,6 +686,7 @@ async def save_role(
             backend_id=payload.backend_id,
             model=payload.model,
             max_token=payload.max_token,
+            temperature=payload.temperature,
             effort_ladder=payload.effort_ladder,
             output_mode=payload.output_mode,
             updated_by=auth.user.id,
@@ -712,6 +715,7 @@ async def save_role(
         reasoning_effort=after.reasoning_effort if after is not None else None,
         reasoning_budget=after.reasoning_budget if after is not None else None,
         max_token=row.max_token,
+        temperature=after.temperature if after is not None else None,
         effort_ladder=list(row.effort_ladder) if row.effort_ladder else [],
         output_mode=row.output_mode,
         guide_key=f"models.guide.{role}",
@@ -729,14 +733,17 @@ async def role_impact(
     model: str | None = Query(default=None),
     max_token: int | None = Query(default=None),
     clear_max_token: bool = Query(default=False),
+    temperature: float | None = Query(default=None),
+    clear_temperature: bool = Query(default=False),
     output_mode: str | None = Query(default=None),
     effort_ladder: str | None = Query(default=None),
 ) -> RoleImpactOut:
     """Rayon d'invalidation du changement projeté (§7.4, D-M24) : `spec` identique
     → « aucun effet » ; différent → volume de segments re-traités, comme dans un
     build. Pour `translator`, l'impact est global → confirmation explicite.
-    Paramètres absents = valeurs conservées ; `clear_max_token=true` projette le
-    retrait du plafond (comme la sauvegarde avec `max_token` absent du corps)."""
+    Paramètres absents = valeurs conservées ; `clear_max_token=true` /
+    `clear_temperature=true` projettent le retrait du réglage (comme la
+    sauvegarde avec la valeur absente du corps)."""
     del auth
     try:
         result = await cs.role_impact(
@@ -746,6 +753,8 @@ async def role_impact(
             model=model,
             max_token=max_token,
             clear_max_token=clear_max_token,
+            temperature=temperature,
+            clear_temperature=clear_temperature,
             output_mode=output_mode,
             effort_ladder=(
                 [item.strip() for item in effort_ladder.split(",") if item.strip()]

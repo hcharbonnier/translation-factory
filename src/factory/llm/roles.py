@@ -48,6 +48,15 @@ from typing import Any
 #: dans `llm_calls.role`.
 SECOND_CHANCE_ROLE = "second_chance_translator"
 
+#: Température par défaut des rôles de traduction (F-9, T11) : basse, pour une
+#: sortie stable et reproductible. Les autres rôles gardent la valeur historique
+#: d'appel (0,0) tant que l'admin n'a rien fixé. Une valeur explicite en base
+#: (`llm_roles.temperature`) prime ; `None` retombe sur ce défaut de rôle.
+DEFAULT_ROLE_TEMPERATURES: dict[str, float] = {
+    "translator": 0.2,
+    SECOND_CHANCE_ROLE: 0.2,
+}
+
 #: Transports de sortie structurée (invariant 4 : « sortie structurée en JSON schema »).
 #:
 #: - `tool_call` — function calling (`tools` + `tool_choice`) : la réponse revient dans
@@ -80,6 +89,13 @@ class RoleConfig:
     reasoning_effort: str | None = None
     reasoning_budget: int | None = None
     max_token: int | None = None
+    #: Température du rôle (F-9, T11). `None` = pas de réglage : l'appelant
+    #: garde la valeur historique (0,0), sauf défaut de rôle
+    #: (`DEFAULT_ROLE_TEMPERATURES`, résolu au chargement de la base). La
+    #: contrainte des modèles raisonnants (famille GPT-5+) est appliquée au
+    #: moment de la requête par `llm.client._request_temperature` : une
+    #: température ≠ 1 y est ramenée à 1 tant que la pensée est active.
+    temperature: float | None = None
     effort_ladder: tuple[str, ...] = DEFAULT_EFFORT_LADDER
     output_mode: str = DEFAULT_OUTPUT_MODE
     # Backend ayant servi la requête (`llm_backends.id`, id stable `bk_…`, D-M8) :
@@ -96,7 +112,9 @@ class RoleConfig:
         `thinking`/`reasoning_effort`/`reasoning_budget`/`max_token`/`output_mode`
         change l'identifiant → les segments déjà traités par le rôle sont
         invalidés et re-traités, comme dans un build. Sans réglage : identique
-        au `model` (rétro-compatibilité).
+        au `model` (rétro-compatibilité). `temperature` (F-9) n'entre dans le
+        spec que lorsqu'elle est **réglée** (`None` = comportement historique
+        de l'appel) : une valeur explicite change la requête, donc la clé.
 
         Chaque composant ne figure que s'il change la requête : `thinking:on`
         quand il est posé (ou qu'un `reasoning_effort`/`reasoning_budget`
@@ -125,6 +143,8 @@ class RoleConfig:
             parts.append(f"budget:{self.reasoning_budget}")
         if self.max_token is not None:
             parts.append(f"max_token:{self.max_token}")
+        if self.temperature is not None:
+            parts.append(f"temp:{self.temperature:g}")
         if self.output_mode != DEFAULT_OUTPUT_MODE:
             parts.append(f"output:{self.output_mode}")
         return "|".join(parts)

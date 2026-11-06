@@ -2,7 +2,7 @@
   "locale": "fr",
   "label": "Français",
   "source_locale": "",
-  "generated_at": "2026-11-05T11:43:57.039Z",
+  "generated_at": "2026-11-06T13:09:35.152Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -4033,6 +4033,16 @@
       "text": "Plafond de sortie (tokens)",
       "context": "Libellé de champ : le plafond de tokens de sortie des appels du rôle.",
       "help": "models.roles"
+    },
+    "models.roles.field.temperature": {
+      "text": "Température",
+      "context": "Libellé de champ : la température d'échantillonnage des appels du rôle.",
+      "help": "models.roles"
+    },
+    "models.roles.field.temperature_hint": {
+      "text": "Entre 0 et 2. Vide = défaut du rôle (traduction : 0,2 ; autres : 0). Une valeur réglée entre dans l'identifiant effectif et re-traite le rôle. Raisonnement actif : certains modèles forcent 1.",
+      "context": "Aide sous le champ de température d'un rôle.",
+      "help": "models.impact"
     },
     "models.roles.field.ladder": {
       "text": "Échelle d'escalade",

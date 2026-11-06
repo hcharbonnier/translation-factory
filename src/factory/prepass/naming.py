@@ -498,7 +498,6 @@ async def name_entities(
                 plan=plan,
                 schema=NamingBatch,
                 prompt_version=prompt_version,
-                temperature=0.0,
                 replays=[repair],
             )
             await s.commit()
@@ -671,7 +670,6 @@ async def rename_entities(
                 plan=plan,
                 schema=NamingBatch,
                 prompt_version=prompt_version,
-                temperature=0.0,
                 replays=[repair],
             )
             await s.commit()

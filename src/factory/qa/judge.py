@@ -1021,7 +1021,6 @@ async def _confirm_pending(
                 schema=ConfirmationResult,
                 idempotency_key=key,
                 prompt_version=prompt_version,
-                temperature=0.0,
                 bible_version=bible_version,
             )
             await s.commit()
@@ -1164,8 +1163,7 @@ async def judge_window(
                     schema=JudgeResult,
                     idempotency_key=key,
                     prompt_version=prompt_version,
-                    temperature=0.0,
-                    bible_version=bible_version,
+                        bible_version=bible_version,
                 )
                 # Au fil de l'eau : la passe (et son cache idempotent) survit à un arrêt.
                 await s.commit()

@@ -490,6 +490,16 @@
       "context": "Libellé de champ : le plafond de tokens de sortie des appels du rôle.",
       "help": "models.roles"
     },
+    "models.roles.field.temperature": {
+      "text": "Température",
+      "context": "Libellé de champ : la température d'échantillonnage des appels du rôle.",
+      "help": "models.roles"
+    },
+    "models.roles.field.temperature_hint": {
+      "text": "Entre 0 et 2. Vide = défaut du rôle (traduction : 0,2 ; autres : 0). Une valeur réglée entre dans l'identifiant effectif et re-traite le rôle. Raisonnement actif : certains modèles forcent 1.",
+      "context": "Aide sous le champ de température d'un rôle.",
+      "help": "models.impact"
+    },
     "models.roles.field.ladder": {
       "text": "Échelle d'escalade",
       "context": "Libellé de champ : les paliers d'effort ordonnés utilisés pour escalader sur les fenêtres difficiles.",

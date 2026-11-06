@@ -44,9 +44,6 @@ CONSTRAINTS_PROMPT_FILE = "translate-constraints.md"
 #: Jeton d'inclusion du fragment dans les prompts (`translate.md`, `repair.md`).
 CONSTRAINTS_TOKEN = "__TRANSLATE_CONSTRAINTS__"
 
-# Température basse : la traduction doit être stable et reproductible.
-TRANSLATE_TEMPERATURE = 0.2
-
 # --- F-7 : fenêtrage adaptatif de la traduction ---
 
 #: Version du découpage en sous-fenêtres : entre dans les clés des divisions,
@@ -445,7 +442,6 @@ async def _translate_call(
         plan=plan,
         schema=TranslationOutput,
         prompt_version=prompt_version,
-        temperature=TRANSLATE_TEMPERATURE,
         bible_version=bible_version,
         replays=[thinking_replay(plan)],
     )
@@ -483,7 +479,6 @@ async def _translate_call(
         plan=retry_plan,
         schema=TranslationOutput,
         prompt_version=prompt_version,
-        temperature=TRANSLATE_TEMPERATURE,
         bible_version=bible_version,
         replays=[thinking_replay(retry_plan)],
     )

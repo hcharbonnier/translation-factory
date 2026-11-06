@@ -522,7 +522,7 @@ async def test_spec_carries_backend_id(session: AsyncSession) -> None:
     config = await cs.load_models_config(session)
     cfg = config.get("translator")
     assert cfg.backend_id == backend.id
-    assert cfg.spec == f"{backend.id}:m/t|thinking:on|effort:high|max_token:4096"
+    assert cfg.spec == f"{backend.id}:m/t|thinking:on|effort:high|max_token:4096|temp:0.2"
     assert "affiché" not in cfg.spec
     # Renommer le backend (D-M19) : le `spec` ne bouge pas.
     await cs.update_backend(session, backend.id, name="autre")
@@ -550,7 +550,60 @@ async def test_thinking_comes_from_model_not_role(session: AsyncSession) -> None
     config = await cs.load_models_config(session)
     assert config.get("translator").thinking is True
     assert config.get("judge").thinking is True
-    assert config.get("translator").spec == config.get("judge").spec
+    # F-9 : le traducteur porte sa température par défaut (0,2), le juge aucune —
+    # le mode de pensée, lui, reste porté par le modèle.
+    assert config.get("translator").spec == config.get("judge").spec + "|temp:0.2"
+
+
+async def test_role_temperature_default_override_and_clear(session: AsyncSession) -> None:
+    """F-9/T11 : température par rôle — défaut, override explicite, retrait, bornes."""
+    backend = await _backend(session)
+    await cs.upsert_model(session, backend.id, model_name="m/t")
+    await cs.save_role(session, "translator", backend_id=backend.id, model="m/t")
+    cfg = (await cs.load_models_config(session)).get("translator")
+    assert cfg.temperature == 0.2, "défaut du rôle traducteur"
+    assert cfg.spec.endswith("|temp:0.2")
+
+    await cs.save_role(
+        session, "translator", backend_id=backend.id, model="m/t", temperature=0.7
+    )
+    cfg = (await cs.load_models_config(session)).get("translator")
+    assert cfg.temperature == 0.7
+    assert cfg.spec.endswith("|temp:0.7")
+
+    # Retrait : le défaut du rôle reprend (jamais une valeur inventée persistée).
+    await cs.save_role(session, "translator", backend_id=backend.id, model="m/t")
+    assert (await cs.load_models_config(session)).get("translator").temperature == 0.2
+
+    await cs.save_role(session, "judge", backend_id=backend.id, model="m/t")
+    judge = (await cs.load_models_config(session)).get("judge")
+    assert judge.temperature is None and "temp:" not in judge.spec
+
+    for bad in (-0.1, 2.5, True):
+        with pytest.raises(cs.ConfigError, match="temperature"):
+            await cs.save_role(
+                session, "judge", backend_id=backend.id, model="m/t", temperature=bad
+            )
+
+
+async def test_role_impact_projects_temperature(session: AsyncSession) -> None:
+    """F-9 : l'aperçu d'impact projette la température comme `save_role`."""
+    backend = await _backend(session)
+    await cs.upsert_model(session, backend.id, model_name="m/t")
+    await cs.save_role(session, "translator", backend_id=backend.id, model="m/t")
+
+    impact = await cs.role_impact(session, "translator", temperature=0.9)
+    assert impact["changed"] is True
+    assert impact["new_spec"].endswith("|temp:0.9")
+
+    unchanged = await cs.role_impact(session, "translator", temperature=0.2)
+    assert unchanged["changed"] is False, "0,2 est déjà le défaut du rôle"
+    assert await cs.role_impact(session, "translator", clear_temperature=True) == unchanged
+
+    with pytest.raises(cs.ConfigError, match="exclusifs"):
+        await cs.role_impact(
+            session, "translator", temperature=0.5, clear_temperature=True
+        )
 
 
 async def test_ladder_filtered_on_published_values(session: AsyncSession) -> None:
@@ -612,7 +665,8 @@ async def test_version_bump_and_snapshot_without_secret(session: AsyncSession) -
     assert "sk-1234567890ab" not in str(snapshot)
     assert snapshot["backends"][0]["key_set"] is True
     assert snapshot["settings"]["budget_usd"] == 42.0
-    assert snapshot["roles"]["translator"]["spec"].endswith("m/t")
+    assert snapshot["roles"]["translator"]["spec"].endswith("m/t|temp:0.2")
+    assert snapshot["roles"]["translator"]["temperature"] == 0.2
     versions = await cs.list_config_versions(session)
     assert [v.version for v in versions] == [3, 2, 1]
     assert versions[0].changed_by == 3
