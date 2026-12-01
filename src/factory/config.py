@@ -137,6 +137,24 @@ class Settings(BaseSettings):
     # la mesure reste celle de `evaluation/calibration.capacity_verdict`,
     # jamais réputée.
     judge_kappa_min: Annotated[float, Field(ge=0.0, le=1.0)] = 0.30
+    # Seuils de routage et de score QA (plan §2.1) : valeurs **pre-enregistrees**
+    # le 27/10/2026, deplacees dans les reglages typés (admin, base) sans
+    # changer leur valeur. `qa.routing` les lit par ces champs ; sans reglage
+    # disponible, il retombe sur ses constantes historiques (memes valeurs).
+    # Poids MQM : critical 25 / major 5 / minor 1 / cosmetic 0.
+    mqm_weight_critical: Annotated[float, Field(ge=0.0)] = 25.0
+    mqm_weight_major: Annotated[float, Field(ge=0.0)] = 5.0
+    mqm_weight_minor: Annotated[float, Field(ge=0.0)] = 1.0
+    mqm_weight_cosmetic: Annotated[float, Field(ge=0.0)] = 0.0
+    # Densite de points MQM pour 100 unites source a partir de laquelle le
+    # score tombe a 0 (recalibrable par `evaluation/calibration.py`).
+    mqm_fail_threshold: Annotated[float, Field(gt=0.0)] = 10.0
+    # Confiance du juge en dessous de laquelle une fenetre est `flagged`.
+    confidence_threshold: Annotated[float, Field(ge=0.0, le=1.0)] = 0.6
+    # Nombre de defauts `minor` au-dela duquel une fenetre ou un segment est
+    # `flagged`.
+    minor_issue_threshold: Annotated[int, Field(ge=0)] = 3
+
     # Date de fixation des seuils (`ThresholdSet`, plan §2.1) : ISO `AAAA-MM-JJ`.
     # Toute modification d'un seuil doit la **remonter** (la même date avec des
     # valeurs différentes reste détectée par l'empreinte, mais l'historique des

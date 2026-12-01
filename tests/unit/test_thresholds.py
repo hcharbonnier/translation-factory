@@ -13,7 +13,6 @@ import re
 import pytest
 
 from factory.config import Settings
-from factory.models.qa import QaSeverity
 from factory.qa import routing
 from factory.qa.thresholds import build_threshold_set, threshold_values
 
@@ -35,13 +34,13 @@ def test_threshold_set_id_is_timestamped_and_stable() -> None:
 def test_threshold_values_read_each_single_source() -> None:
     settings = _settings()
     values = threshold_values(settings)
-    assert values["mqm_weight_critical"] == routing.MQM_SEVERITY_WEIGHT[QaSeverity.CRITICAL]
-    assert values["mqm_weight_major"] == routing.MQM_SEVERITY_WEIGHT[QaSeverity.MAJOR]
-    assert values["mqm_weight_minor"] == routing.MQM_SEVERITY_WEIGHT[QaSeverity.MINOR]
-    assert values["mqm_weight_cosmetic"] == routing.MQM_SEVERITY_WEIGHT[QaSeverity.COSMETIC]
-    assert values["mqm_fail_threshold"] == routing.MQM_FAIL_THRESHOLD
-    assert values["confidence_threshold"] == routing.CONFIDENCE_THRESHOLD
-    assert values["minor_issue_threshold"] == routing.MINOR_ISSUE_THRESHOLD
+    assert values["mqm_weight_critical"] == settings.mqm_weight_critical
+    assert values["mqm_weight_major"] == settings.mqm_weight_major
+    assert values["mqm_weight_minor"] == settings.mqm_weight_minor
+    assert values["mqm_weight_cosmetic"] == settings.mqm_weight_cosmetic
+    assert values["mqm_fail_threshold"] == settings.mqm_fail_threshold
+    assert values["confidence_threshold"] == settings.confidence_threshold
+    assert values["minor_issue_threshold"] == settings.minor_issue_threshold
     assert values["score_reference_units"] == routing.SCORE_REFERENCE_UNITS
     assert values["generic_copy_of_source_ratio"] == settings.generic_copy_of_source_ratio
     assert values["judge_disagreement_rejudge"] == settings.judge_disagreement_rejudge
@@ -74,16 +73,19 @@ def test_changing_any_threshold_changes_the_id() -> None:
     assert build_threshold_set(_settings(judge_passes=5)).id != base
 
 
-def test_changing_routing_constants_changes_the_id(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_changing_routing_settings_changes_the_id() -> None:
     base = build_threshold_set(_settings()).id
-    monkeypatch.setattr(routing, "MINOR_ISSUE_THRESHOLD", routing.MINOR_ISSUE_THRESHOLD + 1)
-    changed_minor = build_threshold_set(_settings()).id
-    monkeypatch.setattr(routing, "SCORE_REFERENCE_UNITS", routing.SCORE_REFERENCE_UNITS + 1)
-    changed_units = build_threshold_set(_settings()).id
-    assert changed_minor != base, "seuil de routage : l'empreinte suit la valeur exécutée"
-    assert changed_units != changed_minor, "constante de score : idem"
+    changed_confidence = build_threshold_set(_settings(confidence_threshold=0.7)).id
+    changed_minor = build_threshold_set(_settings(minor_issue_threshold=4)).id
+    changed_weight = build_threshold_set(_settings(mqm_weight_major=6.0)).id
+    changed_fail = build_threshold_set(_settings(mqm_fail_threshold=12.0)).id
+    assert changed_confidence != base, "seuil de confiance : l'empreinte suit la valeur executee"
+    assert changed_minor != base, "seuil de minor : idem"
+    assert changed_weight != base, "poids MQM : idem"
+    assert changed_fail != base, "seuil d'echec MQM : idem"
+    assert routing.SCORE_REFERENCE_UNITS == 100, (
+        "constante de score hors reglages : toujours le volume nominal pre-enregistre"
+    )
 
 
 def test_fix_date_is_part_of_the_id() -> None:

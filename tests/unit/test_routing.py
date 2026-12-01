@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from factory.config import Settings
 from factory.models.qa import (
     CheckSeverity,
     DeterministicCheck,
@@ -117,6 +118,72 @@ def test_count_source_units_words_vs_cjk() -> None:
 def test_score_none_judge_is_one() -> None:
     assert routing.score(None) == 1.0
     assert routing.score(None, source_units=1) == 1.0
+
+
+# ---------------------------------------------------------------------------
+# Seuils en reglages types : valeurs par defaut identiques aux constantes
+# pre-enregistrees, surcharge par `Settings`, verdicts inchanges sans surcharge.
+# ---------------------------------------------------------------------------
+
+
+def test_defaults_match_preregistered_values() -> None:
+    settings = Settings()
+    assert routing.severity_weights(settings) == routing.MQM_SEVERITY_WEIGHT
+    assert settings.mqm_weight_critical == 25.0
+    assert settings.mqm_weight_major == 5.0
+    assert settings.mqm_weight_minor == 1.0
+    assert settings.mqm_weight_cosmetic == 0.0
+    assert settings.mqm_fail_threshold == 10.0
+    assert settings.confidence_threshold == 0.6
+    assert settings.minor_issue_threshold == 3
+
+
+def test_routing_outcomes_unchanged_without_override() -> None:
+    assert (
+        routing.route([_ok()], JudgeResult(issues=[], confidence=0.59))
+        == RoutingDecision.FLAGGED
+    )
+    assert (
+        routing.route([_ok()], JudgeResult(issues=[], confidence=0.6))
+        == RoutingDecision.ACCEPTED
+    )
+    minors = [_issue(QaSeverity.MINOR) for _ in range(3)]
+    assert (
+        routing.route([_ok()], JudgeResult(issues=minors, confidence=0.9))
+        == RoutingDecision.ACCEPTED
+    )
+
+
+def test_confidence_threshold_override_via_settings() -> None:
+    judge = JudgeResult(issues=[], confidence=0.9)
+    strict = Settings(confidence_threshold=0.95)
+    loose = Settings(confidence_threshold=0.5)
+    assert routing.route([_ok()], judge, settings=strict) == RoutingDecision.FLAGGED
+    assert routing.route([_ok()], judge, settings=loose) == RoutingDecision.ACCEPTED
+
+
+def test_minor_threshold_override_via_settings() -> None:
+    judge = JudgeResult(
+        issues=[_issue(QaSeverity.MINOR) for _ in range(2)], confidence=0.9
+    )
+    strict = Settings(minor_issue_threshold=1)
+    assert routing.route([_ok()], judge, settings=strict) == RoutingDecision.FLAGGED
+    statuses = routing.segment_statuses(["s1"], [], judge, settings=strict)
+    assert statuses["s1"] == RoutingDecision.FLAGGED
+    assert routing.segment_statuses(["s1"], [], judge)["s1"] == RoutingDecision.ACCEPTED
+
+
+def test_score_weights_and_fail_threshold_override_via_settings() -> None:
+    major = JudgeResult(issues=[_issue(QaSeverity.MAJOR)], confidence=0.9)
+    assert routing.score(major) == 0.5
+    assert routing.score(major, settings=Settings(mqm_weight_major=10.0)) == 0.0
+    assert routing.score(major, settings=Settings(mqm_fail_threshold=20.0)) == 0.75
+    assert (
+        routing.score(
+            major, settings=Settings(mqm_weight_major=0.0)
+        )
+        == 1.0
+    )
 
 
 # ---------------------------------------------------------------------------

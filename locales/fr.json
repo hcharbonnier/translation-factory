@@ -2,7 +2,7 @@
   "locale": "fr",
   "label": "Français",
   "source_locale": "",
-  "generated_at": "2026-12-01T23:00:31.897Z",
+  "generated_at": "2026-12-01T23:17:39.438Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -4857,6 +4857,76 @@
     "settings.judge_kappa_min.help": {
       "text": "Abaissé ou relevé uniquement par une décision opérateur tracée (D-J5, D-J10). Un juge sous la garde reste sous contrôle humain ; ses verdicts restent des données de comparaison.",
       "context": "Aide du réglage de garde de capacité du juge.",
+      "help": "models.settings"
+    },
+    "settings.mqm_weight_critical.label": {
+      "text": "Poids MQM : critique",
+      "context": "Libellé de réglage : points de pénalité MQM d'un défaut critique.",
+      "help": "models.settings"
+    },
+    "settings.mqm_weight_critical.help": {
+      "text": "Points de pénalité par défaut critique dans le score MQM. Valeur pré-enregistrée (plan §2.1).",
+      "context": "Aide du réglage de poids MQM critique.",
+      "help": "models.settings"
+    },
+    "settings.mqm_weight_major.label": {
+      "text": "Poids MQM : majeur",
+      "context": "Libellé de réglage : points de pénalité MQM d'un défaut majeur.",
+      "help": "models.settings"
+    },
+    "settings.mqm_weight_major.help": {
+      "text": "Points de pénalité par défaut majeur dans le score MQM. Valeur pré-enregistrée (plan §2.1).",
+      "context": "Aide du réglage de poids MQM majeur.",
+      "help": "models.settings"
+    },
+    "settings.mqm_weight_minor.label": {
+      "text": "Poids MQM : mineur",
+      "context": "Libellé de réglage : points de pénalité MQM d'un défaut mineur.",
+      "help": "models.settings"
+    },
+    "settings.mqm_weight_minor.help": {
+      "text": "Points de pénalité par défaut mineur dans le score MQM. Valeur pré-enregistrée (plan §2.1).",
+      "context": "Aide du réglage de poids MQM mineur.",
+      "help": "models.settings"
+    },
+    "settings.mqm_weight_cosmetic.label": {
+      "text": "Poids MQM : cosmétique",
+      "context": "Libellé de réglage : points de pénalité MQM d'un défaut cosmétique.",
+      "help": "models.settings"
+    },
+    "settings.mqm_weight_cosmetic.help": {
+      "text": "Points de pénalité par défaut cosmétique. La valeur standard est 0 : le défaut est consigné mais n'abaisse pas le score.",
+      "context": "Aide du réglage de poids MQM cosmétique.",
+      "help": "models.settings"
+    },
+    "settings.mqm_fail_threshold.label": {
+      "text": "Seuil d'échec MQM",
+      "context": "Libellé de réglage : densité de pénalité à laquelle le score MQM tombe à 0.",
+      "help": "models.settings"
+    },
+    "settings.mqm_fail_threshold.help": {
+      "text": "Densité de pénalité en points MQM pour 100 unités source à laquelle le score tombe à 0. Fixé avant mesure ; un recalibrage change le jeu de seuils.",
+      "context": "Aide du réglage de seuil d'échec MQM.",
+      "help": "models.settings"
+    },
+    "settings.confidence_threshold.label": {
+      "text": "Seuil de confiance du juge",
+      "context": "Libellé de réglage : confiance du juge en dessous de laquelle une fenêtre est flaggée.",
+      "help": "models.settings"
+    },
+    "settings.confidence_threshold.help": {
+      "text": "Une fenêtre dont la confiance du juge est en dessous de cette valeur est flaggée, score conservé. Fixé avant mesure (plan §2.1).",
+      "context": "Aide du réglage de seuil de confiance du juge.",
+      "help": "models.settings"
+    },
+    "settings.minor_issue_threshold.label": {
+      "text": "Seuil de défauts mineurs",
+      "context": "Libellé de réglage : nombre de défauts mineurs au-delà duquel une fenêtre ou un segment est flaggé.",
+      "help": "models.settings"
+    },
+    "settings.minor_issue_threshold.help": {
+      "text": "Une fenêtre ou un segment portant plus de défauts mineurs que ce seuil est flaggé. Fixé avant mesure (plan §2.1).",
+      "context": "Aide du réglage de seuil de défauts mineurs.",
       "help": "models.settings"
     },
     "error.validation.min_length": {
