@@ -24,6 +24,7 @@ from factory.llm.client import LlmGateway, role_usage
 from factory.llm.config_store import effective_models
 from factory.llm.roles import SECOND_CHANCE_ROLE
 from factory.orchestration.errors import JobCanceled
+from factory.orchestration.guards import ModelDriftGuard
 
 Checkpoint = Callable[[], Awaitable[None]]
 ProgressFn = Callable[[dict[str, Any]], Awaitable[None]]
@@ -79,6 +80,7 @@ class StageContext:
     # Registre d'étapes du gestionnaire : le pipeline complet enchaîne **ces**
     # exécutables (pas le registre global) — les tests injectent leurs fakes.
     runners: dict[str, StageRunner] | None = None
+    model_guard: ModelDriftGuard | None = None
 
 
 @dataclass
@@ -956,6 +958,8 @@ async def run_pipeline_stage(ctx: StageContext) -> dict[str, Any]:
     skipped: list[str] = ["ingest"] if chapter_count > 0 else []
     for index, stage in enumerate(planned, start=1):
         await ctx.checkpoint()
+        if ctx.model_guard is not None:
+            await ctx.model_guard.check(ctx.session_factory)
         reason = await _already_done(stage)
         if reason is not None:
             skipped.append(stage)
@@ -980,6 +984,8 @@ async def run_pipeline_stage(ctx: StageContext) -> dict[str, Any]:
         "steps": len(executed),
         "results": results,
     }
+    if ctx.model_guard is not None and ctx.model_guard.divergences:
+        summary["model_drift"] = ctx.model_guard.divergences
     if executed:
         summary["completed"] = " → ".join(executed)
     if skipped:
