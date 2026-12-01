@@ -117,6 +117,96 @@ def test_ensure_schema_completes_missing_columns_dev_sqlite(tmp_path: Path) -> N
     assert read_state() == (columns, states)
 
 
+def test_ensure_schema_replays_0023_0029_on_legacy_sqlite(tmp_path: Path) -> None:
+    """Une base dev SQLite anterieure a la chaine `0023`-`0029` doit atteindre le
+    schema d'une base neuve via `ensure_schema` seul : la colonne `temperature`
+    de `0027` (absente des correctifs historiques) et l'index composite `0029`
+    (qu'un `create_all` sur une table existante ne cree jamais)."""
+    import asyncio
+
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from factory.db.engine import ensure_schema
+
+    db = tmp_path / "legacy-chain.db"
+    setup = create_engine(f"sqlite:///{db}", future=True)
+    try:
+        with setup.begin() as conn:
+            # `llm_roles` avant `0027` (sans `temperature`).
+            conn.execute(
+                text(
+                    "CREATE TABLE llm_roles ("
+                    " role VARCHAR(32) PRIMARY KEY,"
+                    " backend_id VARCHAR(64) NOT NULL,"
+                    " model VARCHAR(256) NOT NULL,"
+                    " max_token INTEGER,"
+                    " effort_ladder JSON,"
+                    " output_mode VARCHAR(16) NOT NULL DEFAULT 'tool_call',"
+                    " updated_at DATETIME NOT NULL,"
+                    " updated_by INTEGER)"
+                )
+            )
+            # `audit_findings` avant `0029` (colonnes de `0028`, sans l'index
+            # composite que la migration ajoute).
+            conn.execute(
+                text(
+                    "CREATE TABLE audit_findings ("
+                    " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                    " work_id VARCHAR(32) NOT NULL,"
+                    " round INTEGER NOT NULL,"
+                    " kind VARCHAR(32) NOT NULL,"
+                    " severity VARCHAR(16) NOT NULL,"
+                    " entity_id VARCHAR(40),"
+                    " segment_id VARCHAR(56),"
+                    " details TEXT NOT NULL,"
+                    " status VARCHAR(16) NOT NULL,"
+                    " created_at DATETIME NOT NULL)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO audit_findings "
+                    "(work_id, round, kind, severity, details, status, created_at) "
+                    "VALUES ('w1', 1, 'style', 'warning', 'd', 'reported', '2026-12-01')"
+                )
+            )
+    finally:
+        setup.dispose()
+
+    async def run() -> None:
+        engine = create_async_engine(f"sqlite+aiosqlite:///{db}")
+        try:
+            await ensure_schema(engine)
+        finally:
+            await engine.dispose()
+
+    def read_state() -> tuple[set[str], set[str], int]:
+        check = create_engine(f"sqlite:///{db}", future=True)
+        try:
+            with check.connect() as conn:
+                temp_columns = {
+                    row[1] for row in conn.exec_driver_sql("PRAGMA table_info(llm_roles)")
+                }
+                indexes = {
+                    row[1] for row in conn.exec_driver_sql("PRAGMA index_list(audit_findings)")
+                }
+                rows = conn.exec_driver_sql("SELECT COUNT(*) FROM audit_findings").scalar_one()
+            return temp_columns, indexes, rows
+        finally:
+            check.dispose()
+
+    asyncio.run(run())
+    columns, indexes, rows = read_state()
+    assert "temperature" in columns, "la colonne de la migration 0027 est rejouee"
+    assert "ix_audit_findings_work_round" in indexes, (
+        "l'index de la migration 0029 est rejoue sur une base existante"
+    )
+    assert rows == 1, "le rattrapage ne detruit pas les donnees"
+    # Idempotence : un second passage ne duplique ni colonne ni index.
+    asyncio.run(run())
+    assert read_state() == (columns, indexes, rows)
+
+
 def _psycopg_url(url: str) -> str:
     return url.replace("postgresql://", "postgresql+psycopg://")
 

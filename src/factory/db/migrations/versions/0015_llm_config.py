@@ -1,9 +1,9 @@
-"""Migration de la configuration LLM vers la base â€” tables `llm_backends`,
+"""Migration de la configuration LLM vers la base - tables `llm_backends`,
 `llm_models`, `llm_roles`, `app_settings`, `llm_config_versions`.
 
 La configuration LLM quitte `models.yaml` / `.env` pour la base (D-M1) : la
-webui est le seul Ã©diteur, la base est la source de vÃ©ritÃ©. Les secrets sont
-chiffrÃ©s au repos (D-M3) ; la version de configuration est un compteur
+webui est le seul editeur, la base est la source de verite. Les secrets sont
+chiffres au repos (D-M3) ; la version de configuration est un compteur
 applicatif (D-M4). Sans restore (D-M19) : `llm_config_versions` est un
 journal d'audit.
 
