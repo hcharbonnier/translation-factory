@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
+import pytest
+
 from factory.export import typography as typ
+
+_GOLDEN_ROOT = Path(__file__).resolve().parent.parent / "golden" / "typography"
+_GOLDEN_CASES = sorted(_GOLDEN_ROOT.glob("*/*.in.txt"))
 
 NBSP = "\u00a0"
 NNBSP = "\u202f"
@@ -203,3 +210,25 @@ def test_apply_typography_fr_default_and_explicit() -> None:
     assert typ.apply_typography(src, language="fr") == expected
     once = typ.apply_typography(src)
     assert typ.apply_typography(once) == once  # idempotence du pipeline fr
+
+
+def test_golden_fixtures_exist() -> None:
+    """Les paires (input, expected) couvrent au moins le profil de reference et un autre."""
+    profiles = {path.parent.name for path in _GOLDEN_CASES}
+    assert {"fr", "en", "other"} <= profiles
+
+
+@pytest.mark.parametrize(
+    "in_path",
+    _GOLDEN_CASES,
+    ids=lambda path: f"{path.parent.name}/{path.name.removesuffix('.in.txt')}",
+)
+def test_typography_golden(in_path: Path) -> None:
+    """Sortie exacte par profil, puis idempotence : appliquer deux fois = une fois."""
+    profile = in_path.parent.name
+    expected_path = in_path.with_name(f"{in_path.name.removesuffix('.in.txt')}.out.txt")
+    source = in_path.read_text(encoding="utf-8")
+    expected = expected_path.read_text(encoding="utf-8")
+    actual = typ.apply_typography(source, language=profile)
+    assert actual == expected
+    assert typ.apply_typography(actual, language=profile) == actual
