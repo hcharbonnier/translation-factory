@@ -136,6 +136,15 @@ def test_defaults_match_preregistered_values() -> None:
     assert settings.mqm_fail_threshold == 10.0
     assert settings.confidence_threshold == 0.6
     assert settings.minor_issue_threshold == 3
+    assert routing.MQM_SEVERITY_WEIGHT == {
+        QaSeverity.CRITICAL: 25.0,
+        QaSeverity.MAJOR: 5.0,
+        QaSeverity.MINOR: 1.0,
+        QaSeverity.COSMETIC: 0.0,
+    }
+    assert routing.MQM_FAIL_THRESHOLD == 10.0
+    assert routing.CONFIDENCE_THRESHOLD == 0.6
+    assert routing.MINOR_ISSUE_THRESHOLD == 3
 
 
 def test_routing_outcomes_unchanged_without_override() -> None:

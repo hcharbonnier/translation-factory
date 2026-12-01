@@ -82,6 +82,16 @@ def test_kappa_undefined_single_class() -> None:
     assert swept.kappa is None
 
 
+def test_operational_threshold_override_is_used() -> None:
+    """Le seuil operationnel vient des reglages, jamais fige a la constante."""
+    data = _clean(30, RoutingDecision.ACCEPTED, 0.9)
+    report = calibration.agreement(data, 0.5)
+    text = calibration.format_report(report, 0.5, operational_threshold=0.42)
+    assert "opérationnel : 0.42" in text
+    threshold, _ = calibration.suggest_confidence_threshold(data, operational_threshold=0.8)
+    assert threshold == pytest.approx(0.8), "egalite departagee par le seuil fourni"
+
+
 def test_suggest_confidence_threshold_maximizes_agreement() -> None:
     """Le seuil suggéré sépare au mieux les décisions humaines du jeu annoté.
 

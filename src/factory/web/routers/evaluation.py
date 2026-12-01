@@ -19,8 +19,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from factory.db.orm import Job as JobRow
 from factory.db.orm import Work as WorkRow
 from factory.evaluation import calibration as calibration_mod
+from factory.llm.config_store import effective_settings
 from factory.orchestration.manager import InvalidJobState, JobError, UnknownStage
-from factory.qa import routing
 from factory.web import audit
 from factory.web.deps import AuthContext, get_auth, get_session, require_csrf, require_role
 from factory.web.schemas import (
@@ -132,7 +132,10 @@ async def calibrate_judge(
     """
     try:
         annotations = calibration_mod.loads_annotations(payload.annotations, source="upload")
-        threshold, report = calibration_mod.suggest_confidence_threshold(annotations)
+        settings = await effective_settings(session)
+        threshold, report = calibration_mod.suggest_confidence_threshold(
+            annotations, operational_threshold=settings.confidence_threshold
+        )
     except calibration_mod.CalibrationError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
     audit.record(
@@ -145,12 +148,14 @@ async def calibrate_judge(
     )
     return CalibrationOut(
         suggested_threshold=threshold,
-        operational_threshold=routing.CONFIDENCE_THRESHOLD,
+        operational_threshold=settings.confidence_threshold,
         agreement=AgreementOut(
             n=report.n,
             accuracy=report.accuracy,
             kappa=report.kappa,
             confusion=report.confusion,
         ),
-        report=calibration_mod.format_report(report, threshold),
+        report=calibration_mod.format_report(
+            report, threshold, operational_threshold=settings.confidence_threshold
+        ),
     )

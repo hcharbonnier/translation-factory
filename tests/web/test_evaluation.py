@@ -148,6 +148,22 @@ async def test_calibrate_judge(harness: Harness) -> None:
         assert body["operational_threshold"] > 0
         assert "kappa" in body["report"]
 
+        saved = await client.put(
+            "/api/llm/settings/confidence_threshold",
+            headers=headers,
+            json={"value": 0.8},
+        )
+        assert saved.status_code == 200, saved.text
+        overridden = await client.post(
+            "/api/calibrate",
+            headers=headers,
+            json={"annotations": _annotation_lines(30)},
+        )
+        assert overridden.status_code == 200, overridden.text
+        overridden_body = overridden.json()
+        assert overridden_body["operational_threshold"] == 0.8
+        assert "opérationnel : 0.80" in overridden_body["report"]
+
 
 async def test_calibrate_rejects_small_sample(harness: Harness) -> None:
     async with harness.client() as client:

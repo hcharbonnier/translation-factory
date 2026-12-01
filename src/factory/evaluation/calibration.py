@@ -13,8 +13,8 @@ Protocole (critère : accord mesuré et documenté) :
    segment**, consignés dans un JSONL (une ligne par segment, schéma ci-dessous).
 3. `suggest_confidence_threshold` balaie les seuils et retourne celui qui
    maximise l'accord (kappa de Cohen) sur le jeu annoté. Le recalibrage est
-   **manuel** : l'opérateur reporte la valeur dans `qa/routing.CONFIDENCE_THRESHOLD`
-   — pas de mutation automatique du code.
+   **manuel** : l'opérateur reporte la valeur dans le reglage
+   `confidence_threshold` (admin, base) — pas de mutation automatique du code.
 4. V-8 (H9, H14) : `reliability_table` + `ece` mesurent la calibration de la
    confiance **auto-déclarée** (une confiance honnête prédit sa propre
    fiabilité) ; `compare_discriminants` confronte le désaccord inter-passes à
@@ -293,14 +293,23 @@ def agreement(
 def suggest_confidence_threshold(
     annotations: list[AnnotatedSegment],
     candidates: list[float] | None = None,
+    *,
+    operational_threshold: float | None = None,
 ) -> tuple[float, AgreementReport]:
     """Seuil qui maximise l'accord (kappa) sur le jeu annoté.
 
     Égalité de kappa : l'exactitude départage, puis la proximité avec le seuil
-    opérationnel courant (`routing.CONFIDENCE_THRESHOLD`) — déterministe. Un
-    kappa indéfini (`None`, classe unique) est classé comme 0 pour le balayage.
+    opérationnel courant (`operational_threshold` fourni par l'appelant, à
+    défaut la constante pré-enregistrée `routing.CONFIDENCE_THRESHOLD`) —
+    déterministe. Un kappa indéfini (`None`, classe unique) est classé comme 0
+    pour le balayage.
     """
     _check_size(annotations)
+    reference = (
+        routing.CONFIDENCE_THRESHOLD
+        if operational_threshold is None
+        else operational_threshold
+    )
     thresholds = candidates if candidates is not None else [round(i * 0.05, 2) for i in range(21)]
     if not thresholds:
         raise CalibrationError("aucun seuil candidat")
@@ -310,7 +319,7 @@ def suggest_confidence_threshold(
         key=lambda pair: (
             pair[0].kappa if pair[0].kappa is not None else 0.0,
             pair[0].accuracy,
-            -abs(pair[1] - routing.CONFIDENCE_THRESHOLD),
+            -abs(pair[1] - reference),
         ),
     )
     return best_t, best_report
@@ -1027,14 +1036,24 @@ def format_capacity(report: CapacityReport) -> str:
     )
 
 
-def format_report(report: AgreementReport, threshold: float) -> str:
+def format_report(
+    report: AgreementReport,
+    threshold: float,
+    *,
+    operational_threshold: float | None = None,
+) -> str:
     """Rend l'accord documentable (critère C2.1 : mesuré et documenté)."""
+    reference = (
+        routing.CONFIDENCE_THRESHOLD
+        if operational_threshold is None
+        else operational_threshold
+    )
     kappa_text = (
         f"{report.kappa:.3f}" if report.kappa is not None else "indéfini (classe unique)"
     )
     lines = [
         f"segments annotés : {report.n}",
-        f"seuil de confiance : {threshold:.2f} (opérationnel : {routing.CONFIDENCE_THRESHOLD:.2f})",
+        f"seuil de confiance : {threshold:.2f} (opérationnel : {reference:.2f})",
         f"exactitude : {report.accuracy:.3f}",
         f"kappa de Cohen : {kappa_text}",
         "confusion humain → machine :",
