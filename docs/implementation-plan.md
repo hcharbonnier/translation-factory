@@ -85,7 +85,7 @@ translation-factory/
 │   │   ├── typography.py     # typographie par profil de langue cible (fr = référence)
 │   │   └── epub.py           # reconstruction EPUB + JSONL bilingue
 │   ├── llm/
-│   │   ├── client.py         # enveloppe SDK LiteLLM (acompletion / responses)
+│   │   ├── client.py         # enveloppe SDK LiteLLM (acompletion / aresponses)
 │   │   ├── roles.py          # résolution des rôles (configuration en base)
 │   │   ├── adapter.py        # cache, raisonnement, Batch (drapeau)
 │   │   └── budget.py         # plafond de budget, pause/arrêt
@@ -145,7 +145,7 @@ Implémenté via Alembic, une migration par jalon. Tables (voir `architecture.md
 
 ## 4. Passerelle LLM
 
-- `llm/client.py` enveloppe le **SDK LiteLLM** (`acompletion` / `responses`) ; aucun appel fournisseur spécifique dans le code métier.
+- `llm/client.py` enveloppe le **SDK LiteLLM** (`acompletion` / `aresponses`) ; aucun appel fournisseur spécifique dans le code métier.
 - La configuration (backends, modèles, rôles `extractor`, `analyst`, `translator`, `judge`, `council`...) vit **en base**, éditée par la webui (écran « Modèles ») ; il n'existe plus de `models.yaml` ni de repli `fallback` (D-M29).
 - `llm/adapter.py` encapsule les différences (prompt caching, raisonnement, graine) derrière une interface unique, couverte par `tests/contract/`.
 - Robustesse : retries du SDK LiteLLM uniquement ; détection des réponses vides / tronquées / non conformes au schéma → nouvelle tentative bornée, puis flag (pas de repli de rôle).
