@@ -30,7 +30,7 @@ translation-factory/
 ├── docker-compose.yml
 ├── .env.example
 ├── .gitignore
-├── models.yaml               # rôles → modèles (versionné, dans le manifeste)
+├── (historique : `models.yaml` supprimé — configuration LLM en base, D-M29)
 ├── docs/
 │   ├── architecture.md
 │   ├── implementation-plan.md
@@ -85,8 +85,8 @@ translation-factory/
 │   │   ├── typography.py     # typographie par profil de langue cible (fr = référence)
 │   │   └── epub.py           # reconstruction EPUB + JSONL bilingue
 │   ├── llm/
-│   │   ├── gateway.py        # client OpenAI-compatible (/v1/chat/completions)
-│   │   ├── roles.py          # chargement models.yaml
+│   │   ├── client.py         # enveloppe SDK LiteLLM (acompletion / responses)
+│   │   ├── roles.py          # résolution des rôles (configuration en base)
 │   │   ├── adapter.py        # cache, raisonnement, Batch (drapeau)
 │   │   └── budget.py         # plafond de budget, pause/arrêt
 │   ├── temporal/
@@ -115,7 +115,7 @@ translation-factory/
 |---|---|---|
 | Langage | Python 3.12 | `uv` pour l'environnement et le lockfile |
 | Orchestration | Temporal (Python SDK) | workers Python, `continue-as-new` |
-| Passerelle LLM | Client mince vers une API OpenAI-compatible **distante** | Aucun hébergement LLM dans le projet ; conf via `.env` + `models.yaml` |
+| Passerelle LLM | SDK LiteLLM (`factory/llm/client.py`) vers une API **distante** | Aucun hébergement LLM dans le projet ; conf **en base**, éditée par la webui (D-M29) |
 | BDD | PostgreSQL 16 + pgvector | deux bases : `temporal` et `factory` |
 | ORM / migrations | SQLAlchemy 2.0 (async) + Alembic | `psycopg` comme driver |
 | Validation | Pydantic v2 | schémas JSON des sorties LLM |
@@ -145,10 +145,10 @@ Implémenté via Alembic, une migration par jalon. Tables (voir `architecture.md
 
 ## 4. Passerelle LLM
 
-- `llm/gateway.py` n'appelle que `/v1/chat/completions` (et `/v1/batches` derrière un drapeau `FACTORY_BATCH=1`). Aucun appel fournisseur spécifique dans le code métier.
-- `llm/roles.py` charge `models.yaml` : `extractor`, `analyst`, `translator`, `judge`, `council` → modèle + fallback.
+- `llm/client.py` enveloppe le **SDK LiteLLM** (`acompletion` / `responses`) ; aucun appel fournisseur spécifique dans le code métier.
+- La configuration (backends, modèles, rôles `extractor`, `analyst`, `translator`, `judge`, `council`...) vit **en base**, éditée par la webui (écran « Modèles ») ; il n'existe plus de `models.yaml` ni de repli `fallback` (D-M29).
 - `llm/adapter.py` encapsule les différences (prompt caching, raisonnement, graine) derrière une interface unique, couverte par `tests/contract/`.
-- Robustesse : détection des réponses vides / tronquées / non conformes au schéma → nouvelle tentative bornée, puis repli sur le fallback du rôle.
+- Robustesse : retries du SDK LiteLLM uniquement ; détection des réponses vides / tronquées / non conformes au schéma → nouvelle tentative bornée, puis flag (pas de repli de rôle).
 - `llm/budget.py` : plafond de dollars par run ; signal Temporal `pause` à 90 %, `stop` à 100 %.
 
 ## 5. Workflows Temporal
