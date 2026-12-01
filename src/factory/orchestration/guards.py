@@ -120,5 +120,15 @@ class ModelDriftGuard:
         return fresh
 
     async def check(self, session_factory: async_sessionmaker[AsyncSession]) -> list[dict[str, str | None]]:
-        """Frontiere de run : compare la config active au snapshot initial."""
-        return self.observe(await snapshot_role_specs(session_factory))
+        """Frontiere de run : compare la config active au snapshot initial.
+
+        Fail-open : une lecture de configuration impossible ne doit jamais
+        interrompre le run (la garde est un avertissement, pas une condition
+        d'execution).
+        """
+        try:
+            current = await snapshot_role_specs(session_factory)
+        except Exception:
+            logger.warning("model drift check skipped: role config unreadable", exc_info=True)
+            return []
+        return self.observe(current)
