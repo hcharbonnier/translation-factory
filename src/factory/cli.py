@@ -1565,7 +1565,7 @@ app.add_typer(probe_app, name="probe")
 def _probe_json(path: Path) -> Any:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise typer.BadParameter(f"fichier JSON illisible : {path} ({exc})") from exc
 
 
@@ -1580,7 +1580,7 @@ def _probe_jsonl(path: Path) -> list[dict[str, Any]]:
                 if not isinstance(row, dict):
                     raise typer.BadParameter(f"ligne JSONL non objet dans {path}")
                 rows.append(row)
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise typer.BadParameter(f"fichier JSONL illisible : {path} ({exc})") from exc
     return rows
 
@@ -1589,6 +1589,47 @@ def _probe_field(row: dict[str, Any], key: str) -> Any:
     if key not in row:
         raise typer.BadParameter(f"champ obligatoire absent : {key!r}")
     return row[key]
+
+
+def _probe_as_int(value: Any, label: str) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError) as exc:
+        raise typer.BadParameter(f"{label} : entier attendu ({value!r})") from exc
+
+
+def _probe_int(row: dict[str, Any], key: str) -> int:
+    return _probe_as_int(_probe_field(row, key), key)
+
+
+def _probe_bible(path: Path) -> Any:
+    from pydantic import ValidationError
+
+    from factory.models.bible import Bible
+
+    try:
+        return Bible.model_validate(_probe_json(path))
+    except ValidationError as exc:
+        raise typer.BadParameter(f"bible invalide : {path}") from exc
+
+
+def _probe_segment(value: Any) -> Any:
+    from pydantic import ValidationError
+
+    from factory.models.ir import Segment
+
+    try:
+        return Segment.model_validate(value)
+    except ValidationError as exc:
+        raise typer.BadParameter("segment invalide dans le JSON de fenetres") from exc
+
+
+def _probe_issue_key(key: Any) -> tuple[str, str, str]:
+    if not isinstance(key, (list, tuple)) or len(key) != 3:
+        raise typer.BadParameter(
+            "cle de defaut attendue : (document, categorie, explication)"
+        )
+    return (str(key[0]), str(key[1]), str(key[2]))
 
 
 def _probe_mention(form: str) -> Any:
@@ -1615,7 +1656,10 @@ def _probe_output(
     )
     base = artifacts_dir if artifacts_dir is not None else get_settings().artifacts_dir
     path = probe_report.report_path(base, work, stamp)
-    probe_report.write_report(report, path)
+    try:
+        probe_report.write_report(report, path)
+    except OSError as exc:
+        raise typer.BadParameter(f"rapport non ecrit : {path} ({exc})") from exc
     typer.echo(f"sonde : {result.name} - verdict {result.verdict} - n={result.n}")
     typer.echo(f"rapport : {path}")
     return path
@@ -1648,13 +1692,16 @@ def probe_variant_cap_cmd(
 
     if isinstance(data, dict):
         for form, count in data.items():
-            add(str(form), int(count))
+            add(str(form), _probe_as_int(count, f"occurrences de {form!r}"))
     elif isinstance(data, list):
         for item in data:
             if isinstance(item, str):
                 add(item, 1)
             elif isinstance(item, dict):
-                add(str(_probe_field(item, "form")), int(item.get("count", 1)))
+                add(
+                    str(_probe_field(item, "form")),
+                    _probe_as_int(item.get("count", 1), "count"),
+                )
             else:
                 raise typer.BadParameter("entree de groupe illisible")
     else:
@@ -1687,10 +1734,8 @@ def probe_hard_window_rate_cmd(
 ) -> None:
     """Part des fenetres escaladees, avec cause de l'escalade (F-9)."""
     from factory.context.assembler import Window
-    from factory.models.bible import Bible
-    from factory.models.ir import Segment
 
-    bible = Bible.model_validate(_probe_json(bible_file))
+    bible = _probe_bible(bible_file)
     raw = _probe_json(windows_file)
     if not isinstance(raw, list):
         raise typer.BadParameter("JSON de fenetres attendu : liste")
@@ -1699,12 +1744,12 @@ def probe_hard_window_rate_cmd(
         if not isinstance(entry, dict):
             raise typer.BadParameter("fenetre illisible")
         segments = tuple(
-            Segment.model_validate(segment) for segment in _probe_field(entry, "segments")
+            _probe_segment(segment) for segment in _probe_field(entry, "segments")
         )
         windows.append(
             Window(
                 work_id=str(entry.get("work_id", work)),
-                chapter_index=int(_probe_field(entry, "chapter_index")),
+                chapter_index=_probe_int(entry, "chapter_index"),
                 segments=segments,
             )
         )
@@ -1772,7 +1817,12 @@ def probe_ratio_calibration_cmd(
     ] = None,
 ) -> None:
     """Calibration des bornes de ratio sur des traductions humaines (H5)."""
-    records = probes.ratio_records_from_jsonl(parallel_file)
+    try:
+        records = probes.ratio_records_from_jsonl(parallel_file)
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        raise typer.BadParameter(
+            f"JSONL de ratio illisible : {parallel_file} ({exc})"
+        ) from exc
     result = probes.probe_ratio_calibration(records, threshold=threshold)
     _probe_output(
         result,
@@ -1803,8 +1853,8 @@ def probe_ratio_bounds_cmd(
     records = [
         (
             str(_probe_field(row, "type")),
-            int(_probe_field(row, "source_chars")),
-            int(_probe_field(row, "target_chars")),
+            _probe_int(row, "source_chars"),
+            _probe_int(row, "target_chars"),
             str(row.get("source_language", "")),
             str(row.get("target_language", "")),
         )
@@ -1843,9 +1893,8 @@ def probe_names_cmd(
 ) -> None:
     """Banc FP/FN du controle des noms de bible (J2-bis)."""
     from factory.context.alias_index import AliasIndex
-    from factory.models.bible import Bible
 
-    bible = Bible.model_validate(_probe_json(bible_file))
+    bible = _probe_bible(bible_file)
     aliases = [(entity.canonical_form, entity.id) for entity in bible.entities]
     aliases.extend((alias.alias_form, alias.entity_id) for alias in bible.aliases)
     index = AliasIndex(aliases, source_language=source_language)
@@ -1965,7 +2014,7 @@ def probe_judge_agreement_cmd(
         typer.Argument(
             exists=True,
             help="JSON : liste de fenetres, chaque fenetre = liste de passes "
-            "(cle [document, categorie, explication] ou null)",
+            "(cle (document, categorie, explication) ou null)",
         ),
     ],
     work: Annotated[str, typer.Option(help="ID de l'oeuvre (dossier du rapport)")],
@@ -1989,9 +2038,7 @@ def probe_judge_agreement_cmd(
                 continue
             if not isinstance(vote, list):
                 raise typer.BadParameter("passe illisible : liste de cles attendue")
-            passes.append(
-                tuple((str(key[0]), str(key[1]), str(key[2])) for key in vote)
-            )
+            passes.append(tuple(_probe_issue_key(key) for key in vote))
         windows.append(tuple(passes))
     result = probes.probe_judge_agreement(windows)
     _probe_output(

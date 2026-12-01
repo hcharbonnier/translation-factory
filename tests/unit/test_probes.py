@@ -673,3 +673,145 @@ def test_cli_probe_variant_cap_writes_uniform_report(tmp_path: Path) -> None:
     assert payload["parameters"]["min_len"] == 4
     assert payload["result"]["verdict"] == "ok"
     assert payload["schema_version"] == probe_report.SCHEMA_VERSION
+
+
+def test_probe_report_two_builds_are_byte_stable() -> None:
+    first = probe_report.build_report(
+        _sample_result(),
+        work="w1",
+        parameters={"min_len": 4},
+        timestamp="2026-12-01T12:34:56Z",
+        commit="abc123",
+    )
+    second = probe_report.build_report(
+        _sample_result(),
+        work="w1",
+        parameters={"min_len": 4},
+        timestamp="2026-12-01T12:34:56Z",
+        commit="abc123",
+    )
+
+    assert probe_report.serialize_report(first) == probe_report.serialize_report(
+        second
+    )
+
+
+def test_cli_probe_invalid_json_exits_without_traceback(tmp_path: Path) -> None:
+    groups = tmp_path / "bad.json"
+    groups.write_text("{not json", encoding="utf-8")
+    artifacts = tmp_path / "artifacts"
+
+    outcome = CliRunner().invoke(
+        app,
+        [
+            "probe",
+            "variant-cap",
+            str(groups),
+            "--work",
+            "demo",
+            "--artifacts-dir",
+            str(artifacts),
+        ],
+    )
+
+    assert outcome.exit_code != 0
+    assert "Traceback" not in outcome.output
+    assert not (artifacts / "probes").exists()
+
+
+def test_cli_probe_invalid_ratio_jsonl_exits_without_traceback(tmp_path: Path) -> None:
+    rows = tmp_path / "bad.jsonl"
+    rows.write_text("{not json", encoding="utf-8")
+    artifacts = tmp_path / "artifacts"
+
+    outcome = CliRunner().invoke(
+        app,
+        [
+            "probe",
+            "ratio-calibration",
+            str(rows),
+            "--work",
+            "demo",
+            "--artifacts-dir",
+            str(artifacts),
+        ],
+    )
+
+    assert outcome.exit_code != 0
+    assert "Traceback" not in outcome.output
+    assert not (artifacts / "probes").exists()
+
+
+def test_cli_probe_missing_file_exits_nonzero(tmp_path: Path) -> None:
+    outcome = CliRunner().invoke(
+        app,
+        [
+            "probe",
+            "variant-cap",
+            str(tmp_path / "absent.json"),
+            "--work",
+            "demo",
+        ],
+    )
+
+    assert outcome.exit_code != 0
+    assert "Traceback" not in outcome.output
+
+
+def test_cli_probe_rejects_work_path_traversal(tmp_path: Path) -> None:
+    groups = tmp_path / "groups.json"
+    groups.write_text(json.dumps({"Han": 5, "Hannah": 3}), encoding="utf-8")
+    artifacts = tmp_path / "artifacts"
+
+    outcome = CliRunner().invoke(
+        app,
+        [
+            "probe",
+            "variant-cap",
+            str(groups),
+            "--work",
+            "../escape",
+            "--artifacts-dir",
+            str(artifacts),
+        ],
+    )
+
+    assert outcome.exit_code != 0
+    assert not (tmp_path / "escape").exists()
+    assert not (artifacts / "probes").exists()
+
+
+@pytest.mark.parametrize(
+    ("command", "required"),
+    [
+        ("variant-cap", ["groups_file", "--work"]),
+        ("hard-window-rate", ["windows_file", "bible_file", "--work"]),
+        ("typography-delta", ["records_file", "--language", "--work"]),
+        ("ratio-calibration", ["parallel_file", "--work"]),
+        ("ratio-bounds", ["records_file", "--work"]),
+        ("names", ["records_file", "bible_file", "--work"]),
+        ("judge-severity", ["records_file", "--work"]),
+        ("copy-of-source", ["records_file", "--work"]),
+        ("judge-agreement", ["records_file", "--work"]),
+        ("credits", ["chapters_file", "expected_file", "--language", "--work"]),
+    ],
+)
+def test_cli_probe_help_lists_required_inputs(
+    command: str, required: list[str]
+) -> None:
+    outcome = CliRunner().invoke(app, ["probe", command, "--help"])
+
+    assert outcome.exit_code == 0, outcome.output
+    assert "Usage:" in outcome.output
+    for token in required:
+        assert token in outcome.output
+    assert "required" in outcome.output
+
+
+def test_cli_judge_agreement_help_names_key_shape() -> None:
+    outcome = CliRunner().invoke(app, ["probe", "judge-agreement", "--help"])
+
+    assert outcome.exit_code == 0, outcome.output
+    normalized = " ".join(outcome.output.split())
+    assert "document, categorie," in normalized
+    assert "explication" in normalized
