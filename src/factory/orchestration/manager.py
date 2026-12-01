@@ -613,6 +613,9 @@ class JobManager:
             )
             async with self._session_factory() as session:
                 job_settings = await effective_settings(session, self._settings)
+                run_models = await effective_models(session)
+                await session.commit()
+            model_guard = guards.ModelDriftGuard(guards.role_specs(run_models))
             ctx = StageContext(
                 work_id=work_id,
                 params=params,
@@ -623,8 +626,12 @@ class JobManager:
                 progress=gate.progress,
                 job_id=job_id,
                 runners=self._runners,
+                model_guard=model_guard,
             )
             summary = await self._runners[stage](ctx)
+            await model_guard.check(self._session_factory)
+            if model_guard.divergences:
+                summary = {**summary, "model_drift": model_guard.divergences}
             # Finalisation (BF-07) : l'état demandé pendant la dernière unité fait
             # foi — jamais un `done` qui écraserait un arrêt ou une pause en cours.
             current = (await self.get(job_id)).status

@@ -13,12 +13,16 @@ tous les points d'entrée (Webui, API directe, CLI, Temporal, relecture) :
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Mapping
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.db.orm import AuditLog
+from factory.llm.config_store import effective_models
 
 BUDGET_ACTIONS: dict[str, str] = {
     "budget.pause": "paused",
@@ -47,3 +51,84 @@ async def operator_state(session: AsyncSession) -> tuple[str, datetime | None]:
     if row is None:
         return "running", None
     return BUDGET_ACTIONS.get(row.action, "running"), row.created_at
+
+
+logger = logging.getLogger(__name__)
+
+
+def role_specs(models: Any) -> dict[str, str]:
+    """Spec effectif de chaque role configure (modele + reglages de requete)."""
+    return {role: cfg.spec for role, cfg in models.roles.items()}
+
+
+async def snapshot_role_specs(session_factory: async_sessionmaker[AsyncSession]) -> dict[str, str]:
+    """Snapshot des specs de roles actifs, lu depuis la config en base."""
+    async with session_factory() as session:
+        models = await effective_models(session)
+        await session.commit()
+    return role_specs(models)
+
+
+class ModelDriftGuard:
+    """Compare les specs actifs au snapshot du run, avertit sans jamais arreter.
+
+    Un changement de modele en cours de run coute deja une invalidation
+    (invariant 6) : il est signale une fois par role et par divergence, jamais
+    transforme en echec. La deduplication porte sur `(role, attendu, courant)`,
+    si bien qu'un retour a une valeur deja signalee ne re-avertit pas et qu'une
+    nouvelle valeur signale une nouvelle divergence.
+    """
+
+    def __init__(self, snapshot: Mapping[str, str]) -> None:
+        self._snapshot = dict(snapshot)
+        self._warned: set[tuple[str, str, str]] = set()
+        self._divergences: list[dict[str, str | None]] = []
+
+    @property
+    def snapshot(self) -> dict[str, str]:
+        return dict(self._snapshot)
+
+    @property
+    def divergences(self) -> list[dict[str, str | None]]:
+        return [dict(entry) for entry in self._divergences]
+
+    def observe(self, current: Mapping[str, str]) -> list[dict[str, str | None]]:
+        """Enregistre les divergences nouvelles, journalise, retourne ces dernieres."""
+        fresh: list[dict[str, str | None]] = []
+        for role in sorted(set(self._snapshot) | set(current)):
+            expected = self._snapshot.get(role)
+            actual = current.get(role)
+            if expected == actual:
+                continue
+            key = (role, expected or "", actual or "")
+            if key in self._warned:
+                continue
+            self._warned.add(key)
+            entry: dict[str, str | None] = {
+                "role": role,
+                "expected": expected,
+                "current": actual,
+            }
+            self._divergences.append(entry)
+            fresh.append(entry)
+            logger.warning(
+                "model drift during run: role=%s expected=%s current=%s",
+                role,
+                expected,
+                actual,
+            )
+        return fresh
+
+    async def check(self, session_factory: async_sessionmaker[AsyncSession]) -> list[dict[str, str | None]]:
+        """Frontiere de run : compare la config active au snapshot initial.
+
+        Fail-open : une lecture de configuration impossible ne doit jamais
+        interrompre le run (la garde est un avertissement, pas une condition
+        d'execution).
+        """
+        try:
+            current = await snapshot_role_specs(session_factory)
+        except Exception:
+            logger.warning("model drift check skipped: role config unreadable", exc_info=True)
+            return []
+        return self.observe(current)
