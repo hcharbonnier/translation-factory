@@ -182,12 +182,12 @@ mode guidé, langue — comportement identique, présentation unifiée.
 | **Fiche œuvre** | **Vue pipeline unifiée (§5)** |
 | Lexique (bible) | Onglets internes (entités / matrice / relations / style) en `Tabs` soulignés ; table d'entités + éditeur en deux colonnes ; 5 familles conservées, relookées |
 | Relecture | Sélecteur de chapitre dans l'en-tête du panneau ; lignes segment avec puces de version/modèle/statut ; édition en ligne et 4 commandes conservées |
-| Audit | Panneaux findings / coûts / config LLM avec test par rôle ; « corriger dans le lexique » en lien bouton |
+| Audit | Campagne (lancement, résumé de boucle) + signalements en direct (gravité G-4) + rondes persistées (G-1) + coûts / config LLM avec test par rôle ; « corriger dans le lexique » en lien bouton |
 | Évaluation | Contrôles du banc (échantillon, sondes, témoin) dans le corps, lancement dans l'en-tête ; 8 tuiles de résultat, extrapolation, sous-carte contamination, calibration + rapport |
 | Export | Options + démarrage + zone de résultat (téléchargements EPUB/JSONL, compteurs, erreur) |
 | Provenance | Runs + journal d'appels avec filtres, pagination et dépliage de payload (inchangés fonctionnellement) |
 | Système | Santé, budget (jauge + pause/reprise/arrêt), langues d'interface (traduction LLM, ajout, suppression), sessions |
-| Comptes | Création, rôle, actif, révocation, reset mot de passe, suppression — tous dialogues de conséquences conservés |
+| Comptes | Création, rôle, actif, révocation, reset mot de passe, suppression — tous dialogues de conséquences conservés ; journal d'audit admin en lecture seule |
 | Guide | Cartes de sujets relookées, recherche et ancres `#topic-…` conservées |
 
 ## 8. Parité fonctionnelle
@@ -227,6 +227,7 @@ d'interaction) vérifié fichier par fichier. Seuls des **déplacements** et que
 - `npm run build` (i18n:bundle + `tsc --noEmit` + `vite build`) : **vert**.
 - `pytest tests/web` : **128 tests verts** (contrats API et statique inchangés).
 - Audit de clés i18n : 0 manquant.
+- Synchronisation post-J8 (06/11) : audit G-1/G-4 (gravité, rondes persistées, lancement), réglages `audit_*`/`style_*` et journal d'audit admin ; `npm run build` et tests backend rejoués.
 - Non-régression fonctionnelle : la logique applicative (mutations, payloads,
   confirmations, invalidations, polling d'import, SSE) n'a pas été modifiée — seuls
   le JSX et les classes ont bougé, hors déménagements listés §8.

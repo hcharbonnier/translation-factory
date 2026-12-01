@@ -1617,9 +1617,14 @@ function SettingsTab({
     const raw = rawValue(setting);
     let parsed: unknown = raw;
     if (setting.kind === "int") parsed = raw === "" ? null : Number.parseInt(raw, 10);
+    else if (setting.kind === "int|null") parsed = raw === "" ? null : Number.parseInt(raw, 10);
     else if (setting.kind === "float") parsed = raw === "" ? null : Number.parseFloat(raw);
     else if (setting.kind === "bool") parsed = raw === "true";
     else if (setting.kind === "str|null") parsed = raw === "" ? null : raw;
+    // Un blur sans modification ne doit rien persister : écrire la valeur
+    // affichée créerait une ligne `app_settings` qui prime sur `.env`.
+    const current = setting.value === undefined ? null : setting.value;
+    if (parsed === current || (parsed === "" && current === null)) return;
     saveSetting.mutate({ key: setting.key, value: parsed });
   }
 
@@ -1665,7 +1670,13 @@ function SettingsTab({
                     </Select>
                   ) : (
                     <TextInput
-                      type={setting.kind === "int" || setting.kind === "float" ? "number" : "text"}
+                      type={
+                        setting.kind === "int" ||
+                        setting.kind === "int|null" ||
+                        setting.kind === "float"
+                          ? "number"
+                          : "text"
+                      }
                       value={rawValue(setting)}
                       disabled={!canWrite}
                       onChange={(e) =>

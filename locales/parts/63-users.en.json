@@ -169,6 +169,46 @@
       "text": "The password must contain at least 8 characters.",
       "context": "Validation error shown in the new-password dialog when the entered password is shorter than eight characters.",
       "help": "users.reset"
+    },
+    "users.audit.title": {
+      "text": "Audit log",
+      "context": "Heading of the admin audit log panel, listing the last traced actions.",
+      "help": "users.intro"
+    },
+    "users.audit.intro": {
+      "text": "Read-only trace of the last 100 mutations: who did what, on which entity, with a short before/after detail.",
+      "context": "Description of the admin audit log panel.",
+      "help": "users.intro"
+    },
+    "users.audit.col.date": {
+      "text": "Date",
+      "context": "Audit log column header: when the action happened.",
+      "help": "users.intro"
+    },
+    "users.audit.col.user": {
+      "text": "User",
+      "context": "Audit log column header: identifier of the user who acted.",
+      "help": "users.intro"
+    },
+    "users.audit.col.action": {
+      "text": "Action",
+      "context": "Audit log column header: traced action name.",
+      "help": "users.intro"
+    },
+    "users.audit.col.entity": {
+      "text": "Entity",
+      "context": "Audit log column header: type and identifier of the affected entity.",
+      "help": "users.intro"
+    },
+    "users.audit.col.detail": {
+      "text": "Detail",
+      "context": "Audit log column header: condensed JSON detail of the mutation.",
+      "help": "users.intro"
+    },
+    "users.audit.empty": {
+      "text": "No action recorded yet.",
+      "context": "Empty state of the admin audit log panel.",
+      "help": "users.intro"
     }
   }
 }

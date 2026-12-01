@@ -1,0 +1,8 @@
+// kilo.jsonc
+{
+  "$schema": "https://app.kilo.ai/config.json",
+  "instructions": [
+    ".kilo/rules/*.md"
+  ],
+  "snapshot": false
+}

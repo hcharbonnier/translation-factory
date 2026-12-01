@@ -38,7 +38,17 @@ def test_setting_schemas_inventory() -> None:
         "llm_max_concurrency",
         "llm_phase_concurrency",
         "arc_concurrency",
+        "review_max_decisions",
         "second_chance_enabled",
+        "second_chance_min_gain",
+        "naming_confidence_threshold",
+        "audit_max_rounds",
+        "style_drift_z",
+        "style_drift_min_arcs",
+        "style_audit_enabled",
+        "style_audit_max_pairs",
+        "style_audit_segments",
+        "style_audit_min_chars",
         "judge_passes",
         "judge_passes_reinforced",
         "judge_disagreement_rejudge",
@@ -67,6 +77,10 @@ def test_setting_defaults_are_typed() -> None:
     assert cs.validate_setting("budget_usd", 100.0) == 100.0
     assert cs.validate_setting("judge_passes", 3) == 3
     assert cs.validate_setting("second_chance_enabled", False) is False
+    assert cs.validate_setting("audit_max_rounds", 2) == 2
+    assert cs.validate_setting("style_audit_enabled", False) is False
+    assert cs.validate_setting("review_max_decisions", None) is None
+    assert cs.validate_setting("review_max_decisions", 200) == 200
     assert cs.validate_setting("artifacts_dir", "artifacts").as_posix() == "artifacts"
     assert cs.validate_setting("log_level", "INFO") == "INFO"
     assert cs.validate_setting("dev_override_model", None) is None
@@ -102,6 +116,10 @@ def test_setting_bounds_and_enum() -> None:
         cs.validate_setting("log_level", "VERBOSE")
     with pytest.raises(cs.SettingValidationError, match="minimum"):
         cs.validate_setting("budget_usd", -1.0)
+    with pytest.raises(cs.SettingValidationError, match="minimum"):
+        cs.validate_setting("review_max_decisions", 0)
+    with pytest.raises(cs.SettingValidationError, match="entier attendu"):
+        cs.validate_setting("review_max_decisions", "200")
 
 
 def test_setting_date_is_iso() -> None:

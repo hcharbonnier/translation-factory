@@ -169,6 +169,46 @@
       "text": "Le mot de passe doit contenir au moins 8 caractères.",
       "context": "Validation error shown in the new-password dialog when the entered password is shorter than eight characters.",
       "help": "users.reset"
+    },
+    "users.audit.title": {
+      "text": "Journal d'audit",
+      "context": "Titre du panneau admin du journal d'audit, listant les dernières actions tracées.",
+      "help": "users.intro"
+    },
+    "users.audit.intro": {
+      "text": "Trace en lecture seule des 100 dernières mutations : qui a fait quoi, sur quelle entité, avec un détail avant/après succinct.",
+      "context": "Description du panneau admin du journal d'audit.",
+      "help": "users.intro"
+    },
+    "users.audit.col.date": {
+      "text": "Date",
+      "context": "En-tête de colonne du journal d'audit : date de l'action.",
+      "help": "users.intro"
+    },
+    "users.audit.col.user": {
+      "text": "Utilisateur",
+      "context": "En-tête de colonne du journal d'audit : identifiant de l'utilisateur ayant agi.",
+      "help": "users.intro"
+    },
+    "users.audit.col.action": {
+      "text": "Action",
+      "context": "En-tête de colonne du journal d'audit : nom de l'action tracée.",
+      "help": "users.intro"
+    },
+    "users.audit.col.entity": {
+      "text": "Entité",
+      "context": "En-tête de colonne du journal d'audit : type et identifiant de l'entité affectée.",
+      "help": "users.intro"
+    },
+    "users.audit.col.detail": {
+      "text": "Détail",
+      "context": "En-tête de colonne du journal d'audit : détail JSON condensé de la mutation.",
+      "help": "users.intro"
+    },
+    "users.audit.empty": {
+      "text": "Aucune action enregistrée pour le moment.",
+      "context": "État vide du panneau admin du journal d'audit.",
+      "help": "users.intro"
     }
   }
 }

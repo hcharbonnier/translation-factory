@@ -364,9 +364,23 @@ export function workQueryKey(workId: string) {
 
 export interface AuditFinding {
   kind: string;
+  /** Gravité G-4 : seuls les `blocking` localisés sont re-traduits par l'audit. */
+  severity: "blocking" | "warning";
   entity_id: string | null;
   segment_id: string | null;
   details: string;
+}
+
+/** Ronde d'audit persistée (G-1) : trace append-only de la boucle fermée. */
+export interface AuditFindingRecord {
+  id: number;
+  round: number;
+  kind: string;
+  severity: "blocking" | "warning";
+  entity_id: string | null;
+  segment_id: string | null;
+  details: string;
+  status: "open" | "reported" | "repaired" | "remaining";
 }
 
 export interface LlmCallsStats {

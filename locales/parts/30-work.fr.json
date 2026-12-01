@@ -271,12 +271,12 @@
       "help": "term.attempt"
     },
     "work.stage.audit.what": {
-      "text": "Relit l'œuvre entière et signale les incohérences (noms, tutoiement, variantes).",
+      "text": "Relit l'œuvre entière, signale les incohérences et re-traduit les écarts bloquants rattachés à un paragraphe.",
       "context": "Short description of the audit step, shown under the step name in guided mode on the work page.",
       "help": "stage.audit"
     },
     "work.stage.audit.consequence": {
-      "text": "Relancer l'audit de cohérence (lecture seule).",
+      "text": "Relance l'audit de cohérence ; les écarts bloquants rattachés à un paragraphe sont re-traduits dans des rondes bornées (les avertissements sont seulement rapportés).",
       "context": "Consequence displayed in the confirmation dialog before re-running the audit step on the work page.",
       "help": "stage.audit"
     },

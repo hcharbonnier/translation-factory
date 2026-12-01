@@ -2,7 +2,7 @@
   "locale": "fr",
   "label": "Français",
   "source_locale": "",
-  "generated_at": "2026-11-06T13:09:35.152Z",
+  "generated_at": "2026-11-06T22:41:13.944Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -886,12 +886,12 @@
       "help": "term.attempt"
     },
     "work.stage.audit.what": {
-      "text": "Relit l'œuvre entière et signale les incohérences (noms, tutoiement, variantes).",
+      "text": "Relit l'œuvre entière, signale les incohérences et re-traduit les écarts bloquants rattachés à un paragraphe.",
       "context": "Short description of the audit step, shown under the step name in guided mode on the work page.",
       "help": "stage.audit"
     },
     "work.stage.audit.consequence": {
-      "text": "Relancer l'audit de cohérence (lecture seule).",
+      "text": "Relance l'audit de cohérence ; les écarts bloquants rattachés à un paragraphe sont re-traduits dans des rondes bornées (les avertissements sont seulement rapportés).",
       "context": "Consequence displayed in the confirmation dialog before re-running the audit step on the work page.",
       "help": "stage.audit"
     },
@@ -2456,6 +2456,11 @@
       "context": "Indicateur au-dessus des onglets du glossaire quand tous les genres sont décidés.",
       "help": "bible.gender"
     },
+    "bible.auteur.delta": {
+      "text": "découverte en traduction",
+      "context": "Libellé de provenance d'une entité découverte par la passe delta pendant la traduction (D-9) ; elle reste non décidée jusqu'au namer.",
+      "help": "bible"
+    },
     "review.title": {
       "text": "Relecture",
       "context": "Heading of the review screen, where each translated paragraph is checked side by side with the source text.",
@@ -2592,12 +2597,12 @@
       "help": null
     },
     "audit.intro": {
-      "text": "L'audit relit l'œuvre entière et signale les incohérences. Le meilleur moyen de les corriger est de passer par le vocabulaire de l'œuvre : la correction se répercutera partout, au lieu d'être faite paragraphe par paragraphe.",
-      "context": "Explanatory note at the top of the audit screen, explaining what the audit reports and how to fix the inconsistencies it finds.",
+      "text": "L'audit relit l'œuvre entière et signale les incohérences. Les écarts bloquants rattachés à un paragraphe sont re-traduits dans une boucle bornée ; les avertissements sont seulement rapportés. Corriger la terminologie dans le vocabulaire reste la correction la plus large.",
+      "context": "Note explicative en tête de l'écran d'audit : l'audit signale, re-traduit uniquement les paragraphes porteurs d'un écart bloquant, et la correction par le vocabulaire reste la plus large.",
       "help": "audit"
     },
     "audit.findings.title": {
-      "text": "Signalements",
+      "text": "Signalements actuels",
       "context": "Heading of the table listing the inconsistencies reported by the audit on the audit screen.",
       "help": "audit.findings"
     },
@@ -2760,6 +2765,126 @@
       "text": "erreur",
       "context": "Generic error message displayed when a request on the audit screen fails for an unknown reason.",
       "help": null
+    },
+    "audit.run.title": {
+      "text": "Campagne d'audit",
+      "context": "Titre de la carte de campagne d'audit, qui lance l'étape et résume sa dernière exécution.",
+      "help": "stage.audit"
+    },
+    "audit.run.intro": {
+      "text": "L'audit signale tous les écarts. Les écarts bloquants rattachés à un paragraphe ne rouvrent que ces paragraphes, puis l'œuvre est ré-auditée en rondes bornées. Les avertissements (nouvelles entités, dérive stylistique) sont rapportés et jamais réécrits.",
+      "context": "Explication de la boucle d'audit fermée : re-traduction ciblée des écarts bloquants, rondes bornées, avertissements intacts.",
+      "help": "stage.audit"
+    },
+    "audit.run.button": {
+      "text": "Lancer l'audit",
+      "context": "Bouton qui démarre le job d'audit depuis l'écran d'audit.",
+      "help": "stage.audit"
+    },
+    "audit.run.confirm_title": {
+      "text": "Lancer l'audit de cohérence ?",
+      "context": "Titre du dialogue de confirmation avant de lancer le job d'audit.",
+      "help": "stage.audit"
+    },
+    "audit.run.confirm_message": {
+      "text": "L'audit relit l'œuvre et peut re-traduire les paragraphes porteurs d'un écart bloquant. Rien d'autre n'est réécrit.",
+      "context": "Message du dialogue de confirmation avant de lancer le job d'audit.",
+      "help": "stage.audit"
+    },
+    "audit.run.consequence_blocking": {
+      "text": "les écarts bloquants rattachés à un paragraphe sont re-traduits, jamais le chapitre entier",
+      "context": "Première conséquence listée dans la confirmation de lancement de l'audit.",
+      "help": "stage.audit"
+    },
+    "audit.run.consequence_warning": {
+      "text": "les avertissements (nouvelles entités, dérive stylistique) sont rapportés et jamais réécrits",
+      "context": "Deuxième conséquence listée dans la confirmation de lancement de l'audit.",
+      "help": "stage.audit"
+    },
+    "audit.run.consequence_cost": {
+      "text": "l'exécution est facturée comme une étape de traduction, rondes d'audit comprises",
+      "context": "Troisième conséquence listée dans la confirmation de lancement de l'audit.",
+      "help": "stage.audit"
+    },
+    "audit.run.started": {
+      "text": "Audit lancé : job #{job}. Les rondes se rafraîchissent automatiquement à la fin.",
+      "context": "Message de succès après le démarrage du job d'audit.",
+      "help": "stage.audit"
+    },
+    "audit.run.conflict": {
+      "text": "Un autre job tourne sur cette œuvre : arrêtez-le depuis la fiche œuvre avant de lancer l'audit.",
+      "context": "Erreur affichée quand un autre job verrouille l'œuvre et empêche le lancement de l'audit.",
+      "help": "job"
+    },
+    "audit.run.never": {
+      "text": "Aucun audit n'a encore tourné sur cette œuvre.",
+      "context": "Message affiché quand l'œuvre n'a aucun job d'audit dans son historique.",
+      "help": "stage.audit"
+    },
+    "audit.run.last_summary": {
+      "text": "{rounds} ronde(s) · {repaired} paragraphe(s) réparé(s) · {remaining} écart(s) bloquant(s) restant(s)",
+      "context": "Résumé du dernier job d'audit : rondes exécutées, paragraphes réparés et écarts bloquants encore ouverts.",
+      "help": "stage.audit"
+    },
+    "audit.severity.header": {
+      "text": "Gravité",
+      "context": "En-tête de colonne des tableaux d'audit : écart bloquant ou avertissement.",
+      "help": "audit.findings"
+    },
+    "audit.severity.blocking": {
+      "text": "Bloquant · re-traduit",
+      "context": "Badge de gravité d'un écart qui rouvre le paragraphe visé.",
+      "help": "audit.findings"
+    },
+    "audit.severity.warning": {
+      "text": "Avertissement · rapporté",
+      "context": "Badge de gravité d'un écart rapporté sans aucune réécriture.",
+      "help": "audit.findings"
+    },
+    "audit.history.title": {
+      "text": "Rondes d'audit",
+      "context": "Titre du tableau d'historique d'audit persisté.",
+      "help": "audit.findings"
+    },
+    "audit.history.intro": {
+      "text": "Trace append-only de chaque audit → re-traduction ciblée → ré-audit. Les avertissements sont rapportés ; les écarts bloquants rattachés à un paragraphe sont re-traduits.",
+      "context": "Description du tableau d'historique d'audit persisté.",
+      "help": "audit.findings"
+    },
+    "audit.history.round_header": {
+      "text": "Ronde",
+      "context": "En-tête de colonne de l'historique d'audit : numéro de ronde.",
+      "help": "audit.findings"
+    },
+    "audit.history.status_header": {
+      "text": "Statut",
+      "context": "En-tête de colonne de l'historique d'audit : ce que la boucle a fait de l'écart.",
+      "help": "audit.findings"
+    },
+    "audit.history.empty": {
+      "text": "Aucune ronde d'audit persistée pour l'instant.",
+      "context": "Message affiché quand l'historique d'audit persisté est vide.",
+      "help": "audit.findings"
+    },
+    "audit.status.open": {
+      "text": "Ouvert",
+      "context": "Statut d'un écart bloquant en attente de la ronde suivante.",
+      "help": "audit.findings"
+    },
+    "audit.status.reported": {
+      "text": "Rapporté",
+      "context": "Statut d'un avertissement : rapporté, jamais réécrit.",
+      "help": "audit.findings"
+    },
+    "audit.status.repaired": {
+      "text": "Réparé",
+      "context": "Statut d'un écart disparu après une re-traduction ciblée.",
+      "help": "audit.findings"
+    },
+    "audit.status.remaining": {
+      "text": "Restant",
+      "context": "Statut d'un écart encore présent à l'arrêt de la boucle bornée.",
+      "help": "audit.findings"
     },
     "eval.subtitle": {
       "text": "Banc d'essai (échantillon stratifié, sondes de contamination, extrapolation) et calibration du juge sur jeu annoté (accord humain/machine, seuil suggéré).",
@@ -3375,6 +3500,46 @@
       "text": "Le mot de passe doit contenir au moins 8 caractères.",
       "context": "Validation error shown in the new-password dialog when the entered password is shorter than eight characters.",
       "help": "users.reset"
+    },
+    "users.audit.title": {
+      "text": "Journal d'audit",
+      "context": "Titre du panneau admin du journal d'audit, listant les dernières actions tracées.",
+      "help": "users.intro"
+    },
+    "users.audit.intro": {
+      "text": "Trace en lecture seule des 100 dernières mutations : qui a fait quoi, sur quelle entité, avec un détail avant/après succinct.",
+      "context": "Description du panneau admin du journal d'audit.",
+      "help": "users.intro"
+    },
+    "users.audit.col.date": {
+      "text": "Date",
+      "context": "En-tête de colonne du journal d'audit : date de l'action.",
+      "help": "users.intro"
+    },
+    "users.audit.col.user": {
+      "text": "Utilisateur",
+      "context": "En-tête de colonne du journal d'audit : identifiant de l'utilisateur ayant agi.",
+      "help": "users.intro"
+    },
+    "users.audit.col.action": {
+      "text": "Action",
+      "context": "En-tête de colonne du journal d'audit : nom de l'action tracée.",
+      "help": "users.intro"
+    },
+    "users.audit.col.entity": {
+      "text": "Entité",
+      "context": "En-tête de colonne du journal d'audit : type et identifiant de l'entité affectée.",
+      "help": "users.intro"
+    },
+    "users.audit.col.detail": {
+      "text": "Détail",
+      "context": "En-tête de colonne du journal d'audit : détail JSON condensé de la mutation.",
+      "help": "users.intro"
+    },
+    "users.audit.empty": {
+      "text": "Aucune action enregistrée pour le moment.",
+      "context": "État vide du panneau admin du journal d'audit.",
+      "help": "users.intro"
     },
     "nav.section.library": {
       "text": "Bibliothèque",
@@ -4584,6 +4749,116 @@
       "context": "Aide du réglage de surcharge de modèle dev/test.",
       "help": "models.settings"
     },
+    "settings.review_max_decisions.label": {
+      "text": "Plafond de revue de nomenclature (décisions)",
+      "context": "Libellé de réglage : nombre maximal de décisions relues par la revue de nomenclature.",
+      "help": "models.settings"
+    },
+    "settings.review_max_decisions.help": {
+      "text": "Vide signifie sans plafond. Les décisions sont relues par fréquence décroissante jusqu'à cette borne (N3).",
+      "context": "Aide du réglage de plafond de revue de nomenclature.",
+      "help": "models.settings"
+    },
+    "settings.second_chance_min_gain.label": {
+      "text": "Seconde chance : gain minimal",
+      "context": "Libellé de réglage : gain de score minimal exigé avant que la seconde chance remplace un texte publié.",
+      "help": "models.settings"
+    },
+    "settings.second_chance_min_gain.help": {
+      "text": "Le remplacement n'a lieu que si le nouveau verdict gagne au moins ce gain. Fixé avant mesure (A-6).",
+      "context": "Aide du réglage de gain minimal de seconde chance.",
+      "help": "models.settings"
+    },
+    "settings.naming_confidence_threshold.label": {
+      "text": "Nommage : seuil de confiance",
+      "context": "Libellé de réglage : confiance déclarée en dessous de laquelle une décision de nommage part au conseil.",
+      "help": "models.settings"
+    },
+    "settings.naming_confidence_threshold.help": {
+      "text": "En dessous, la décision est escaladée même si le relecteur est d'accord (D-N6). Fixé avant mesure.",
+      "context": "Aide du réglage de seuil de confiance du nommage.",
+      "help": "models.settings"
+    },
+    "settings.audit_max_rounds.label": {
+      "text": "Rondes de correction de l'audit",
+      "context": "Libellé de réglage : nombre maximal de rondes de correction de l'audit (G-1).",
+      "help": "models.settings"
+    },
+    "settings.audit_max_rounds.help": {
+      "text": "Nombre maximal de rondes audit → re-traduction ciblée → ré-audit. 0 rend l'audit en lecture seule.",
+      "context": "Aide du réglage des rondes de correction de l'audit.",
+      "help": "models.settings"
+    },
+    "settings.style_drift_z.label": {
+      "text": "Dérive stylistique : z-score",
+      "context": "Libellé de réglage : z-score borné au-delà duquel un arc dérive (G-2).",
+      "help": "models.settings"
+    },
+    "settings.style_drift_z.help": {
+      "text": "Fixé avant mesure (plan §6.3). La métrique borne elle-même à 3.",
+      "context": "Aide du réglage de z-score de dérive stylistique.",
+      "help": "models.settings"
+    },
+    "settings.style_drift_min_arcs.label": {
+      "text": "Dérive stylistique : arcs minimaux",
+      "context": "Libellé de réglage : nombre d'arcs mesurés nécessaire pour que la dispersion soit interprétable.",
+      "help": "models.settings"
+    },
+    "settings.style_drift_min_arcs.help": {
+      "text": "En dessous, aucun verdict déterministe de dérive n'est émis.",
+      "context": "Aide du réglage du nombre minimal d'arcs.",
+      "help": "models.settings"
+    },
+    "settings.style_audit_enabled.label": {
+      "text": "Audit stylistique LLM échantillonné",
+      "context": "Libellé de réglage : activer l'étage LLM échantillonné de l'audit stylistique (G-2).",
+      "help": "models.settings"
+    },
+    "settings.style_audit_enabled.help": {
+      "text": "Compare les frontières d'arcs au guide de style avec le rôle analyst. Désactivé, seul l'étage déterministe reste.",
+      "context": "Aide du réglage de l'audit stylistique LLM.",
+      "help": "models.settings"
+    },
+    "settings.style_audit_max_pairs.label": {
+      "text": "Audit stylistique : frontières échantillonnées",
+      "context": "Libellé de réglage : nombre maximal de frontières d'arcs auditées par exécution.",
+      "help": "models.settings"
+    },
+    "settings.style_audit_max_pairs.help": {
+      "text": "0 désactive l'étage LLM. Chaque frontière est facturée comme un appel analyst.",
+      "context": "Aide du réglage des frontières échantillonnées.",
+      "help": "models.settings"
+    },
+    "settings.style_audit_segments.label": {
+      "text": "Audit stylistique : segments par côté",
+      "context": "Libellé de réglage : nombre de segments échantillonnés de chaque côté d'une frontière d'arc.",
+      "help": "models.settings"
+    },
+    "settings.style_audit_segments.help": {
+      "text": "Plus de segments donnent un extrait plus large mais coûtent plus de tokens.",
+      "context": "Aide du réglage des segments par côté.",
+      "help": "models.settings"
+    },
+    "settings.style_audit_min_chars.label": {
+      "text": "Audit stylistique : longueur minimale d'extrait",
+      "context": "Libellé de réglage : longueur minimale d'extrait jugée par l'audit stylistique.",
+      "help": "models.settings"
+    },
+    "settings.style_audit_min_chars.help": {
+      "text": "Les extraits plus courts ne sont pas jugés : ils ne porteraient pas un verdict de style.",
+      "context": "Aide du réglage de longueur minimale d'extrait.",
+      "help": "models.settings"
+    },
+    "settings.judge_kappa_min.label": {
+      "text": "Garde de capacité du juge (kappa)",
+      "context": "Libellé de réglage : kappa inter-évaluateurs minimal pour qualifier le rôle judge.",
+      "help": "models.settings"
+    },
+    "settings.judge_kappa_min.help": {
+      "text": "Abaissé ou relevé uniquement par une décision opérateur tracée (D-J5, D-J10). Un juge sous la garde reste sous contrôle humain ; ses verdicts restent des données de comparaison.",
+      "context": "Aide du réglage de garde de capacité du juge.",
+      "help": "models.settings"
+    },
     "error.validation.min_length": {
       "text": "au moins {count} caractères requis",
       "context": "Validation error shown under a form field: the value is too short. {count} is the minimum number of characters.",
@@ -5167,7 +5442,7 @@
     },
     "stage.audit": {
       "title": "Étape 4 — Audit de cohérence",
-      "plain": "L'audit relit l'œuvre entière et signale les incohérences : un personnage dont le nom change en cours de route, un passage où l'on se tutoie et où l'on vouvoie, un terme traduit de deux façons différentes. L'audit ne modifie rien : il propose.",
+      "plain": "L'audit relit l'œuvre entière et signale les incohérences : un personnage dont le nom change en cours de route, un passage où l'on tutoie et où l'on vouvoie, un terme traduit de deux façons différentes. Les écarts rattachés à un paragraphe et marqués bloquants sont re-traduits dans une boucle bornée ; les avertissements sont seulement rapportés.",
       "steps": [],
       "technical": "",
       "warning": "",
@@ -5584,7 +5859,7 @@
     },
     "audit.findings": {
       "title": "Signalements",
-      "plain": "La liste des anomalies repérées, avec le passage concerné. Corrigez-les à la source, c'est-à-dire dans la bible : la correction se répercutera sur tout le livre.",
+      "plain": "La liste des anomalies repérées, avec le passage concerné. Les écarts bloquants rattachés à un paragraphe sont re-traduits par l'audit ; les avertissements sont seulement rapportés. Corriger la terminologie dans la bible reste la correction qui s'applique partout.",
       "steps": [],
       "technical": "",
       "warning": "",

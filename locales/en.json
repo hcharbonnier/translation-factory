@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-11-06T13:09:35.140Z",
+  "generated_at": "2026-11-06T22:41:13.927Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -886,12 +886,12 @@
       "help": "term.attempt"
     },
     "work.stage.audit.what": {
-      "text": "Re-reads the whole work and reports the inconsistencies (names, form of address, variants).",
+      "text": "Re-reads the whole work, reports inconsistencies and re-translates blocking findings tied to a paragraph.",
       "context": "Short description of the audit step, shown under the step name in guided mode on the work page.",
       "help": "stage.audit"
     },
     "work.stage.audit.consequence": {
-      "text": "Runs the consistency audit again (read-only).",
+      "text": "Re-runs the consistency audit; blocking findings tied to a paragraph are re-translated in bounded rounds (warnings are only reported).",
       "context": "Consequence displayed in the confirmation dialog before re-running the audit step on the work page.",
       "help": "stage.audit"
     },
@@ -2456,6 +2456,11 @@
       "context": "Header indicator above the glossary tabs when every gender is decided.",
       "help": "bible.gender"
     },
+    "bible.auteur.delta": {
+      "text": "discovered during translation",
+      "context": "Provenance label for an entity discovered by the delta pass while translating (D-9); it stays undecided until the namer.",
+      "help": "bible"
+    },
     "review.title": {
       "text": "Review",
       "context": "Heading of the review screen, where each translated paragraph is checked side by side with the source text.",
@@ -2592,12 +2597,12 @@
       "help": null
     },
     "audit.intro": {
-      "text": "The audit re-reads the whole work and reports inconsistencies. The best way to fix them is through the glossary of the work: the fix then applies everywhere, instead of paragraph by paragraph.",
-      "context": "Explanatory note at the top of the audit screen, explaining what the audit reports and how to fix the inconsistencies it finds.",
+      "text": "The audit re-reads the whole work and reports inconsistencies. Blocking findings tied to a paragraph are re-translated in a bounded loop; warnings are only reported. Fixing terminology in the glossary still spreads the correction everywhere.",
+      "context": "Explanatory note at the top of the audit screen: the audit reports findings, re-translates only paragraphs with a blocking finding, and glossary fixes remain the broadest correction.",
       "help": "audit"
     },
     "audit.findings.title": {
-      "text": "Findings",
+      "text": "Current findings",
       "context": "Heading of the table listing the inconsistencies reported by the audit on the audit screen.",
       "help": "audit.findings"
     },
@@ -2760,6 +2765,126 @@
       "text": "error",
       "context": "Generic error message displayed when a request on the audit screen fails for an unknown reason.",
       "help": null
+    },
+    "audit.run.title": {
+      "text": "Audit campaign",
+      "context": "Heading of the audit campaign card, which launches the audit step and summarizes its last run.",
+      "help": "stage.audit"
+    },
+    "audit.run.intro": {
+      "text": "The audit reports every finding. Blocking findings tied to a paragraph reopen only those paragraphs, then the work is audited again in bounded rounds. Warnings (new entities, style drift) are reported and never rewritten.",
+      "context": "Explanation of the closed audit loop: targeted re-translation of blocking findings, bounded rounds, warnings left untouched.",
+      "help": "stage.audit"
+    },
+    "audit.run.button": {
+      "text": "Launch audit",
+      "context": "Button that starts the audit job from the audit screen.",
+      "help": "stage.audit"
+    },
+    "audit.run.confirm_title": {
+      "text": "Launch the consistency audit?",
+      "context": "Title of the confirmation dialog before launching the audit job.",
+      "help": "stage.audit"
+    },
+    "audit.run.confirm_message": {
+      "text": "The audit reads the work and may re-translate the paragraphs carrying a blocking finding. Nothing else is rewritten.",
+      "context": "Message of the confirmation dialog before launching the audit job.",
+      "help": "stage.audit"
+    },
+    "audit.run.consequence_blocking": {
+      "text": "blocking findings tied to a paragraph are re-translated, never the whole chapter",
+      "context": "First consequence listed in the audit launch confirmation.",
+      "help": "stage.audit"
+    },
+    "audit.run.consequence_warning": {
+      "text": "warnings (new entities, style drift) are reported and never rewritten",
+      "context": "Second consequence listed in the audit launch confirmation.",
+      "help": "stage.audit"
+    },
+    "audit.run.consequence_cost": {
+      "text": "the run is billed like a translation step, audit rounds included",
+      "context": "Third consequence listed in the audit launch confirmation.",
+      "help": "stage.audit"
+    },
+    "audit.run.started": {
+      "text": "Audit launched: job #{job}. The rounds refresh automatically when it finishes.",
+      "context": "Success message after starting the audit job.",
+      "help": "stage.audit"
+    },
+    "audit.run.conflict": {
+      "text": "Another job is running on this work: stop it from the pipeline page before launching the audit.",
+      "context": "Error shown when another job locks the work and the audit cannot start.",
+      "help": "job"
+    },
+    "audit.run.never": {
+      "text": "No audit has run on this work yet.",
+      "context": "Message shown when the work has no audit job in its history.",
+      "help": "stage.audit"
+    },
+    "audit.run.last_summary": {
+      "text": "{rounds} round(s) · {repaired} repaired paragraph(s) · {remaining} blocking finding(s) remaining",
+      "context": "Summary of the last audit job: rounds executed, paragraphs repaired and blocking findings still open.",
+      "help": "stage.audit"
+    },
+    "audit.severity.header": {
+      "text": "Severity",
+      "context": "Column header of the audit tables: whether a finding is blocking or a warning.",
+      "help": "audit.findings"
+    },
+    "audit.severity.blocking": {
+      "text": "Blocking · re-translated",
+      "context": "Severity badge for a finding that reopens the paragraph it targets.",
+      "help": "audit.findings"
+    },
+    "audit.severity.warning": {
+      "text": "Warning · reported",
+      "context": "Severity badge for a finding that is reported without rewriting anything.",
+      "help": "audit.findings"
+    },
+    "audit.history.title": {
+      "text": "Audit rounds",
+      "context": "Heading of the persisted audit history table.",
+      "help": "audit.findings"
+    },
+    "audit.history.intro": {
+      "text": "Append-only trace of each audit → targeted re-translation → re-audit. Warnings are reported; blocking findings tied to a paragraph are re-translated.",
+      "context": "Description of the persisted audit history table.",
+      "help": "audit.findings"
+    },
+    "audit.history.round_header": {
+      "text": "Round",
+      "context": "Column header of the persisted audit history: round number.",
+      "help": "audit.findings"
+    },
+    "audit.history.status_header": {
+      "text": "Status",
+      "context": "Column header of the persisted audit history: what the loop did with the finding.",
+      "help": "audit.findings"
+    },
+    "audit.history.empty": {
+      "text": "No persisted audit round yet.",
+      "context": "Message shown when the persisted audit history is empty.",
+      "help": "audit.findings"
+    },
+    "audit.status.open": {
+      "text": "Open",
+      "context": "Status of a blocking finding waiting for the next audit round.",
+      "help": "audit.findings"
+    },
+    "audit.status.reported": {
+      "text": "Reported",
+      "context": "Status of a warning finding: reported, never rewritten.",
+      "help": "audit.findings"
+    },
+    "audit.status.repaired": {
+      "text": "Repaired",
+      "context": "Status of a finding that disappeared after a targeted re-translation.",
+      "help": "audit.findings"
+    },
+    "audit.status.remaining": {
+      "text": "Remaining",
+      "context": "Status of a finding still present when the bounded audit loop stopped.",
+      "help": "audit.findings"
     },
     "eval.subtitle": {
       "text": "Benchmark (stratified sample, contamination probes, extrapolation) and judge calibration on an annotated set (human/machine agreement, suggested threshold).",
@@ -3375,6 +3500,46 @@
       "text": "The password must contain at least 8 characters.",
       "context": "Validation error shown in the new-password dialog when the entered password is shorter than eight characters.",
       "help": "users.reset"
+    },
+    "users.audit.title": {
+      "text": "Audit log",
+      "context": "Heading of the admin audit log panel, listing the last traced actions.",
+      "help": "users.intro"
+    },
+    "users.audit.intro": {
+      "text": "Read-only trace of the last 100 mutations: who did what, on which entity, with a short before/after detail.",
+      "context": "Description of the admin audit log panel.",
+      "help": "users.intro"
+    },
+    "users.audit.col.date": {
+      "text": "Date",
+      "context": "Audit log column header: when the action happened.",
+      "help": "users.intro"
+    },
+    "users.audit.col.user": {
+      "text": "User",
+      "context": "Audit log column header: identifier of the user who acted.",
+      "help": "users.intro"
+    },
+    "users.audit.col.action": {
+      "text": "Action",
+      "context": "Audit log column header: traced action name.",
+      "help": "users.intro"
+    },
+    "users.audit.col.entity": {
+      "text": "Entity",
+      "context": "Audit log column header: type and identifier of the affected entity.",
+      "help": "users.intro"
+    },
+    "users.audit.col.detail": {
+      "text": "Detail",
+      "context": "Audit log column header: condensed JSON detail of the mutation.",
+      "help": "users.intro"
+    },
+    "users.audit.empty": {
+      "text": "No action recorded yet.",
+      "context": "Empty state of the admin audit log panel.",
+      "help": "users.intro"
     },
     "nav.section.library": {
       "text": "Library",
@@ -4584,6 +4749,116 @@
       "context": "Setting help text for the dev/test model override.",
       "help": "models.settings"
     },
+    "settings.review_max_decisions.label": {
+      "text": "Nomenclature review cap (decisions)",
+      "context": "Setting label: maximum number of decisions reviewed in the nomenclature review.",
+      "help": "models.settings"
+    },
+    "settings.review_max_decisions.help": {
+      "text": "Empty means no cap. Decisions are reviewed by descending frequency up to this bound (N3).",
+      "context": "Setting help text for the nomenclature review cap.",
+      "help": "models.settings"
+    },
+    "settings.second_chance_min_gain.label": {
+      "text": "Second chance: minimum gain",
+      "context": "Setting label: minimum score gain required before the second chance replaces a published text.",
+      "help": "models.settings"
+    },
+    "settings.second_chance_min_gain.help": {
+      "text": "Replacement happens only when the new verdict scores at least this much higher. Fixed before measurement (A-6).",
+      "context": "Setting help text for the second-chance minimum gain.",
+      "help": "models.settings"
+    },
+    "settings.naming_confidence_threshold.label": {
+      "text": "Naming: confidence threshold",
+      "context": "Setting label: declared confidence below which an editorial naming decision goes to the council.",
+      "help": "models.settings"
+    },
+    "settings.naming_confidence_threshold.help": {
+      "text": "Below it, the decision is escalated even when the reviewer agrees (D-N6). Fixed before measurement.",
+      "context": "Setting help text for the naming confidence threshold.",
+      "help": "models.settings"
+    },
+    "settings.audit_max_rounds.label": {
+      "text": "Audit correction rounds",
+      "context": "Setting label: maximum number of audit correction rounds (G-1).",
+      "help": "models.settings"
+    },
+    "settings.audit_max_rounds.help": {
+      "text": "Maximum audit → targeted re-translation → re-audit rounds. 0 makes the audit read-only.",
+      "context": "Setting help text for the audit correction rounds.",
+      "help": "models.settings"
+    },
+    "settings.style_drift_z.label": {
+      "text": "Style drift: z-score",
+      "context": "Setting label: bounded z-score above which an arc is considered drifting (G-2).",
+      "help": "models.settings"
+    },
+    "settings.style_drift_z.help": {
+      "text": "Fixed before measurement (plan 6.3). Bounded at 3 by the metric itself.",
+      "context": "Setting help text for the style drift z-score.",
+      "help": "models.settings"
+    },
+    "settings.style_drift_min_arcs.label": {
+      "text": "Style drift: minimum arcs",
+      "context": "Setting label: number of measured arcs required for the dispersion to be interpretable.",
+      "help": "models.settings"
+    },
+    "settings.style_drift_min_arcs.help": {
+      "text": "Below this many measured arcs, no deterministic drift verdict is emitted.",
+      "context": "Setting help text for the minimum arcs.",
+      "help": "models.settings"
+    },
+    "settings.style_audit_enabled.label": {
+      "text": "Sampled LLM style audit",
+      "context": "Setting label: enable the sampled LLM stage of the style audit (G-2).",
+      "help": "models.settings"
+    },
+    "settings.style_audit_enabled.help": {
+      "text": "Compares arc boundaries with the style guide using the analyst role. Off leaves only the deterministic stage.",
+      "context": "Setting help text for the sampled LLM style audit.",
+      "help": "models.settings"
+    },
+    "settings.style_audit_max_pairs.label": {
+      "text": "Style audit: sampled boundaries",
+      "context": "Setting label: maximum number of arc boundaries audited per run.",
+      "help": "models.settings"
+    },
+    "settings.style_audit_max_pairs.help": {
+      "text": "0 disables the LLM stage. Each boundary is billed as an analyst call.",
+      "context": "Setting help text for the sampled boundaries.",
+      "help": "models.settings"
+    },
+    "settings.style_audit_segments.label": {
+      "text": "Style audit: segments per side",
+      "context": "Setting label: number of segments sampled on each side of an arc boundary.",
+      "help": "models.settings"
+    },
+    "settings.style_audit_segments.help": {
+      "text": "More segments give a broader excerpt but cost more tokens.",
+      "context": "Setting help text for segments per side.",
+      "help": "models.settings"
+    },
+    "settings.style_audit_min_chars.label": {
+      "text": "Style audit: minimum excerpt length",
+      "context": "Setting label: minimum excerpt length judged by the style audit.",
+      "help": "models.settings"
+    },
+    "settings.style_audit_min_chars.help": {
+      "text": "Shorter excerpts are not judged; they would not support a style verdict.",
+      "context": "Setting help text for the minimum excerpt length.",
+      "help": "models.settings"
+    },
+    "settings.judge_kappa_min.label": {
+      "text": "Judge capability gate (kappa)",
+      "context": "Setting label: minimum inter-rater kappa required to qualify the judge role.",
+      "help": "models.settings"
+    },
+    "settings.judge_kappa_min.help": {
+      "text": "Raised or lowered only by a traced operator decision (D-J5, D-J10). A judge below the gate stays under human control; its verdicts remain comparison data.",
+      "context": "Setting help text for the judge capability gate.",
+      "help": "models.settings"
+    },
     "error.validation.min_length": {
       "text": "at least {count} characters required",
       "context": "Validation error shown under a form field: the value is too short. {count} is the minimum number of characters.",
@@ -5167,7 +5442,7 @@
     },
     "stage.audit": {
       "title": "Step 4 — Consistency audit",
-      "plain": "The audit reads the whole work again and reports the inconsistencies: a character whose name changes along the way, a passage that mixes informal and formal address, a term translated in two different ways. The audit changes nothing: it only proposes.",
+      "plain": "The audit re-reads the whole work and reports inconsistencies: a character whose name changes along the way, a passage mixing informal and formal address, a term translated in two different ways. Findings tied to a paragraph and marked blocking are re-translated in a bounded loop; warnings are only reported.",
       "steps": [],
       "technical": "",
       "warning": "",
@@ -5584,7 +5859,7 @@
     },
     "audit.findings": {
       "title": "Findings",
-      "plain": "The list of the anomalies found, with the passage concerned. Fix them at the source, that is in the glossary: the correction will spread through the whole book.",
+      "plain": "The list of anomalies found, with the passage concerned. Blocking findings tied to a paragraph are re-translated by the audit; warnings are reported only. Fixing terminology in the glossary still applies the correction everywhere.",
       "steps": [],
       "technical": "",
       "warning": "",

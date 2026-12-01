@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useParams } from "react-router-dom";
-import { api, type LlmCallDetail, type LlmCallPage, type RunInfo } from "../api";
+import { api, type LlmCallDetail, type LlmCallPage, type LlmRoleAssignment, type RunInfo } from "../api";
 import { WorkLayout } from "../components/WorkLayout";
 import { HelpNote, HelpTip } from "../help";
 import { useI18n } from "../i18n";
@@ -21,6 +21,10 @@ export function ProvenancePage() {
   const runs = useQuery({
     queryKey: ["runs", workId],
     queryFn: () => api<RunInfo[]>(`/works/${workId}/runs`),
+  });
+  const roles = useQuery({
+    queryKey: ["llm-roles"],
+    queryFn: () => api<LlmRoleAssignment[]>("/llm/roles"),
   });
 
   const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
@@ -117,10 +121,11 @@ export function ProvenancePage() {
               }}
             >
               <option value="">{t("provenance.calls.filter_all")}</option>
-              <option value="extractor">extractor</option>
-              <option value="translator">translator</option>
-              <option value="judge">judge</option>
-              <option value="auditor">auditor</option>
+              {(roles.data ?? []).map((item) => (
+                <option key={item.role} value={item.role}>
+                  {item.role}
+                </option>
+              ))}
             </Select>
           </label>
           <label className="flex items-center gap-1.5 text-xs font-medium text-ink-soft">

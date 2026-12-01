@@ -486,6 +486,10 @@ class AuditFindingRow(Base):
     """
 
     __tablename__ = "audit_findings"
+    __table_args__ = (
+        # Historique d'audit : filtre par œuvre + tri `round DESC, id`.
+        Index("ix_audit_findings_work_round", "work_id", "round", "id"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     work_id: Mapped[str] = mapped_column(ForeignKey("works.id"), index=True)

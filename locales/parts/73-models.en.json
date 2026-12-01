@@ -1039,6 +1039,116 @@
       "text": "Filled in, every role uses that one model and a dev/test banner appears. Leave empty in normal use.",
       "context": "Setting help text for the dev/test model override.",
       "help": "models.settings"
+    },
+    "settings.review_max_decisions.label": {
+      "text": "Nomenclature review cap (decisions)",
+      "context": "Setting label: maximum number of decisions reviewed in the nomenclature review.",
+      "help": "models.settings"
+    },
+    "settings.review_max_decisions.help": {
+      "text": "Empty means no cap. Decisions are reviewed by descending frequency up to this bound (N3).",
+      "context": "Setting help text for the nomenclature review cap.",
+      "help": "models.settings"
+    },
+    "settings.second_chance_min_gain.label": {
+      "text": "Second chance: minimum gain",
+      "context": "Setting label: minimum score gain required before the second chance replaces a published text.",
+      "help": "models.settings"
+    },
+    "settings.second_chance_min_gain.help": {
+      "text": "Replacement happens only when the new verdict scores at least this much higher. Fixed before measurement (A-6).",
+      "context": "Setting help text for the second-chance minimum gain.",
+      "help": "models.settings"
+    },
+    "settings.naming_confidence_threshold.label": {
+      "text": "Naming: confidence threshold",
+      "context": "Setting label: declared confidence below which an editorial naming decision goes to the council.",
+      "help": "models.settings"
+    },
+    "settings.naming_confidence_threshold.help": {
+      "text": "Below it, the decision is escalated even when the reviewer agrees (D-N6). Fixed before measurement.",
+      "context": "Setting help text for the naming confidence threshold.",
+      "help": "models.settings"
+    },
+    "settings.audit_max_rounds.label": {
+      "text": "Audit correction rounds",
+      "context": "Setting label: maximum number of audit correction rounds (G-1).",
+      "help": "models.settings"
+    },
+    "settings.audit_max_rounds.help": {
+      "text": "Maximum audit → targeted re-translation → re-audit rounds. 0 makes the audit read-only.",
+      "context": "Setting help text for the audit correction rounds.",
+      "help": "models.settings"
+    },
+    "settings.style_drift_z.label": {
+      "text": "Style drift: z-score",
+      "context": "Setting label: bounded z-score above which an arc is considered drifting (G-2).",
+      "help": "models.settings"
+    },
+    "settings.style_drift_z.help": {
+      "text": "Fixed before measurement (plan 6.3). Bounded at 3 by the metric itself.",
+      "context": "Setting help text for the style drift z-score.",
+      "help": "models.settings"
+    },
+    "settings.style_drift_min_arcs.label": {
+      "text": "Style drift: minimum arcs",
+      "context": "Setting label: number of measured arcs required for the dispersion to be interpretable.",
+      "help": "models.settings"
+    },
+    "settings.style_drift_min_arcs.help": {
+      "text": "Below this many measured arcs, no deterministic drift verdict is emitted.",
+      "context": "Setting help text for the minimum arcs.",
+      "help": "models.settings"
+    },
+    "settings.style_audit_enabled.label": {
+      "text": "Sampled LLM style audit",
+      "context": "Setting label: enable the sampled LLM stage of the style audit (G-2).",
+      "help": "models.settings"
+    },
+    "settings.style_audit_enabled.help": {
+      "text": "Compares arc boundaries with the style guide using the analyst role. Off leaves only the deterministic stage.",
+      "context": "Setting help text for the sampled LLM style audit.",
+      "help": "models.settings"
+    },
+    "settings.style_audit_max_pairs.label": {
+      "text": "Style audit: sampled boundaries",
+      "context": "Setting label: maximum number of arc boundaries audited per run.",
+      "help": "models.settings"
+    },
+    "settings.style_audit_max_pairs.help": {
+      "text": "0 disables the LLM stage. Each boundary is billed as an analyst call.",
+      "context": "Setting help text for the sampled boundaries.",
+      "help": "models.settings"
+    },
+    "settings.style_audit_segments.label": {
+      "text": "Style audit: segments per side",
+      "context": "Setting label: number of segments sampled on each side of an arc boundary.",
+      "help": "models.settings"
+    },
+    "settings.style_audit_segments.help": {
+      "text": "More segments give a broader excerpt but cost more tokens.",
+      "context": "Setting help text for segments per side.",
+      "help": "models.settings"
+    },
+    "settings.style_audit_min_chars.label": {
+      "text": "Style audit: minimum excerpt length",
+      "context": "Setting label: minimum excerpt length judged by the style audit.",
+      "help": "models.settings"
+    },
+    "settings.style_audit_min_chars.help": {
+      "text": "Shorter excerpts are not judged; they would not support a style verdict.",
+      "context": "Setting help text for the minimum excerpt length.",
+      "help": "models.settings"
+    },
+    "settings.judge_kappa_min.label": {
+      "text": "Judge capability gate (kappa)",
+      "context": "Setting label: minimum inter-rater kappa required to qualify the judge role.",
+      "help": "models.settings"
+    },
+    "settings.judge_kappa_min.help": {
+      "text": "Raised or lowered only by a traced operator decision (D-J5, D-J10). A judge below the gate stays under human control; its verdicts remain comparison data.",
+      "context": "Setting help text for the judge capability gate.",
+      "help": "models.settings"
     }
   },
   "labels": {

@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
-import { api, type Role, type User } from "../api";
+import { api, type AuditEntry, type Role, type User } from "../api";
 import { HelpField, HelpNote, HelpTip, useConfirm, usePrompt } from "../help";
 import { useI18n } from "../i18n";
 import {
@@ -15,6 +15,7 @@ import {
   TD,
   TH,
   TR,
+  TEmpty,
   TextInput,
   Toolbar,
 } from "../ui";
@@ -33,13 +34,20 @@ export function UsersPage() {
   const confirm = useConfirm();
   const prompt = usePrompt();
   const users = useQuery({ queryKey: ["users"], queryFn: () => api<User[]>("/users") });
+  const auditLog = useQuery({
+    queryKey: ["audit-log"],
+    queryFn: () => api<AuditEntry[]>("/audit-log?limit=100"),
+  });
 
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState<Role>("reader");
   const [error, setError] = useState<string | null>(null);
 
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: ["users"] });
+  const invalidate = () => {
+    void queryClient.invalidateQueries({ queryKey: ["users"] });
+    void queryClient.invalidateQueries({ queryKey: ["audit-log"] });
+  };
 
   const create = useMutation({
     mutationFn: () =>
@@ -278,6 +286,50 @@ export function UsersPage() {
                 </TD>
               </TR>
             ))}
+          </tbody>
+        </Table>
+      </Panel>
+
+      <Panel
+        className="mt-5"
+        padded={false}
+        title={
+          <span className="flex items-center gap-1">
+            {t("users.audit.title")}
+            <HelpTip topic="users.intro" />
+          </span>
+        }
+        description={t("users.audit.intro")}
+      >
+        <Table>
+          <thead>
+            <tr>
+              <TH>{t("users.audit.col.date")}</TH>
+              <TH>{t("users.audit.col.user")}</TH>
+              <TH>{t("users.audit.col.action")}</TH>
+              <TH>{t("users.audit.col.entity")}</TH>
+              <TH>{t("users.audit.col.detail")}</TH>
+            </tr>
+          </thead>
+          <tbody>
+            {auditLog.data?.map((entry) => (
+              <TR key={entry.id}>
+                <TD className="whitespace-nowrap text-xs text-ink-mute">
+                  {new Date(entry.created_at).toLocaleString(locale)}
+                </TD>
+                <TD className="ui-mono text-xs">{entry.user_id ?? "—"}</TD>
+                <TD className="text-xs font-medium">{entry.action}</TD>
+                <TD className="ui-mono text-xs">
+                  {entry.entity_type ? `${entry.entity_type}:${entry.entity_id ?? "—"}` : "—"}
+                </TD>
+                <TD className="max-w-96 truncate text-xs text-ink-mute">
+                  {entry.detail ? JSON.stringify(entry.detail) : "—"}
+                </TD>
+              </TR>
+            ))}
+            {auditLog.data?.length === 0 && (
+              <TEmpty colSpan={5}>{t("users.audit.empty")}</TEmpty>
+            )}
           </tbody>
         </Table>
       </Panel>

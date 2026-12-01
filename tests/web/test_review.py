@@ -16,9 +16,9 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from factory.config import Settings
 from factory.db import persist
 from factory.db.orm import Alias as AliasRow
+from factory.db.orm import AuditFindingRow, Job, LlmCall, QaResult, SegmentTerm, Translation
 from factory.db.orm import Chapter as ChapterRow
 from factory.db.orm import Entity as EntityRow
-from factory.db.orm import Job, LlmCall, QaResult, SegmentTerm, Translation
 from factory.db.orm import Segment as SegmentRow
 from factory.db.orm import TermDecision as TermDecisionRow
 from factory.models.ir import Arc, Chapter, Segment, SegmentType, Work, source_hash
@@ -1260,6 +1260,73 @@ async def test_audit_findings_and_invalidate(harness: ReviewHarness) -> None:
         async with harness.session_factory() as session:
             rows = (await session.execute(select(Translation))).scalars().all()
         assert {r.status for r in rows} == {"stale"}
+
+
+async def test_audit_findings_expose_severity_and_persisted_rounds(
+    harness: ReviewHarness,
+) -> None:
+    """G-1/G-4 : l'API expose la gravité et les rondes persistées (append-only)."""
+    async with harness.session_factory() as session:
+        session.add_all(
+            [
+                AuditFindingRow(
+                    work_id="w1",
+                    round=0,
+                    kind="term_variant",
+                    severity="blocking",
+                    entity_id="e1",
+                    segment_id=SEGMENTS[0],
+                    details="forme parasite",
+                    status="repaired",
+                ),
+                AuditFindingRow(
+                    work_id="w1",
+                    round=0,
+                    kind="new_entity",
+                    severity="warning",
+                    entity_id="e2",
+                    segment_id=None,
+                    details="entité non décidée",
+                    status="reported",
+                ),
+                AuditFindingRow(
+                    work_id="w1",
+                    round=1,
+                    kind="tu_vous",
+                    severity="blocking",
+                    entity_id=None,
+                    segment_id=SEGMENTS[1],
+                    details="tutoiement",
+                    status="remaining",
+                ),
+            ]
+        )
+        await session.commit()
+
+    client = harness.client()
+    async with client:
+        await login(client, "admin", "admin")
+        response = await client.get("/api/works/w1/audit/history")
+        assert response.status_code == 200
+        records = response.json()
+        assert [(r["round"], r["kind"], r["severity"], r["status"]) for r in records] == [
+            (1, "tu_vous", "blocking", "remaining"),
+            (0, "term_variant", "blocking", "repaired"),
+            (0, "new_entity", "warning", "reported"),
+        ]
+        assert records[0]["segment_id"] == SEGMENTS[1]
+        assert records[0]["created_at"]
+
+        limited = await client.get("/api/works/w1/audit/history?limit=1")
+        assert limited.status_code == 200
+        assert len(limited.json()) == 1
+
+        live = await client.get("/api/works/w1/audit")
+        assert live.status_code == 200
+        assert all(item["severity"] in {"blocking", "warning"} for item in live.json())
+
+        missing = await client.get("/api/works/nope/audit/history")
+        assert missing.status_code == 404
 
 
 async def test_export_job_and_artifact_download(harness: ReviewHarness) -> None:

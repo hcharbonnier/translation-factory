@@ -134,7 +134,7 @@
     },
     "stage.audit": {
       "title": "Step 4 — Consistency audit",
-      "plain": "The audit reads the whole work again and reports the inconsistencies: a character whose name changes along the way, a passage that mixes informal and formal address, a term translated in two different ways. The audit changes nothing: it only proposes.",
+      "plain": "The audit re-reads the whole work and reports inconsistencies: a character whose name changes along the way, a passage mixing informal and formal address, a term translated in two different ways. Findings tied to a paragraph and marked blocking are re-translated in a bounded loop; warnings are only reported.",
       "steps": [],
       "technical": "",
       "warning": "",
@@ -551,7 +551,7 @@
     },
     "audit.findings": {
       "title": "Findings",
-      "plain": "The list of the anomalies found, with the passage concerned. Fix them at the source, that is in the glossary: the correction will spread through the whole book.",
+      "plain": "The list of anomalies found, with the passage concerned. Blocking findings tied to a paragraph are re-translated by the audit; warnings are reported only. Fixing terminology in the glossary still applies the correction everywhere.",
       "steps": [],
       "technical": "",
       "warning": "",

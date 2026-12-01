@@ -12,6 +12,7 @@ venv/
 .env
 .env.local
 models.yaml.local
+.kilo/
 
 # Artefacts et données
 artifacts/

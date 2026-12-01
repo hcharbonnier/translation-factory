@@ -103,7 +103,7 @@ class NotFoundError(ConfigError):
 # Schéma typé des réglages d'application (D-M26)
 # ---------------------------------------------------------------------------
 
-SettingKind = Literal["bool", "int", "float", "str", "enum", "path", "str|null", "date"]
+SettingKind = Literal["bool", "int", "float", "str", "enum", "path", "str|null", "int|null", "date"]
 
 
 @dataclass(frozen=True)
@@ -176,6 +176,12 @@ class SettingSpec:
             if not isinstance(value, str):
                 raise SettingValidationError(f"{self.key} : chaîne attendue (reçu {type(value).__name__})")
             return self._check_bounds_str(value)
+        if self.kind == "int|null":
+            if value is None or value == "":
+                return None
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise SettingValidationError(f"{self.key} : entier attendu (reçu {type(value).__name__})")
+            return self._check_bounds(value)
         # kind == "str"
         if not isinstance(value, str):
             raise SettingValidationError(f"{self.key} : chaîne attendue (reçu {type(value).__name__})")
@@ -215,7 +221,17 @@ SETTINGS_FIELDS: dict[str, str] = {
     "llm_max_concurrency": "llm_max_concurrency",
     "llm_phase_concurrency": "llm_phase_concurrency",
     "arc_concurrency": "arc_concurrency",
+    "review_max_decisions": "review_max_decisions",
     "second_chance_enabled": "second_chance",
+    "second_chance_min_gain": "second_chance_min_gain",
+    "naming_confidence_threshold": "naming_confidence_threshold",
+    "audit_max_rounds": "audit_max_rounds",
+    "style_drift_z": "style_drift_z",
+    "style_drift_min_arcs": "style_drift_min_arcs",
+    "style_audit_enabled": "style_audit_enabled",
+    "style_audit_max_pairs": "style_audit_max_pairs",
+    "style_audit_segments": "style_audit_segments",
+    "style_audit_min_chars": "style_audit_min_chars",
     "judge_passes": "judge_passes",
     "judge_passes_reinforced": "judge_passes_reinforced",
     "judge_disagreement_rejudge": "judge_disagreement_rejudge",
@@ -268,7 +284,82 @@ def _specs() -> tuple[SettingSpec, ...]:
         SettingSpec("llm_max_concurrency", "int", _default("llm_max_concurrency"), minimum=0, order=21),
         SettingSpec("llm_phase_concurrency", "int", _default("llm_phase_concurrency"), minimum=1, order=22),
         SettingSpec("arc_concurrency", "int", _default("arc_concurrency"), minimum=1, order=23),
+        SettingSpec(
+            "review_max_decisions",
+            "int|null",
+            _default("review_max_decisions"),
+            minimum=1,
+            order=24,
+        ),
         SettingSpec("second_chance_enabled", "bool", _default("second_chance_enabled"), order=31),
+        SettingSpec(
+            "second_chance_min_gain",
+            "float",
+            _default("second_chance_min_gain"),
+            minimum=0.0,
+            maximum=1.0,
+            order=32,
+        ),
+        SettingSpec(
+            "naming_confidence_threshold",
+            "float",
+            _default("naming_confidence_threshold"),
+            minimum=0.0,
+            maximum=1.0,
+            order=33,
+        ),
+        # Boucle d'audit fermée (G-1) et dérive stylistique (G-2) : réglages
+        # exécutés par le stage `audit`, donc éditables là où vivent les autres
+        # seuils (la webui les affiche sans code dédié).
+        SettingSpec(
+            "audit_max_rounds",
+            "int",
+            _default("audit_max_rounds"),
+            minimum=0,
+            maximum=10,
+            order=34,
+        ),
+        SettingSpec(
+            "style_drift_z",
+            "float",
+            _default("style_drift_z"),
+            minimum=1.0,
+            maximum=6.0,
+            order=35,
+        ),
+        SettingSpec(
+            "style_drift_min_arcs",
+            "int",
+            _default("style_drift_min_arcs"),
+            minimum=2,
+            maximum=20,
+            order=36,
+        ),
+        SettingSpec("style_audit_enabled", "bool", _default("style_audit_enabled"), order=37),
+        SettingSpec(
+            "style_audit_max_pairs",
+            "int",
+            _default("style_audit_max_pairs"),
+            minimum=0,
+            maximum=50,
+            order=38,
+        ),
+        SettingSpec(
+            "style_audit_segments",
+            "int",
+            _default("style_audit_segments"),
+            minimum=1,
+            maximum=10,
+            order=39,
+        ),
+        SettingSpec(
+            "style_audit_min_chars",
+            "int",
+            _default("style_audit_min_chars"),
+            minimum=0,
+            maximum=5000,
+            order=39,
+        ),
         SettingSpec(
             "judge_passes",
             "int",
@@ -413,12 +504,26 @@ async def get_setting(session: AsyncSession, key: str) -> Any:
 
 
 async def all_settings(session: AsyncSession) -> dict[str, Any]:
-    """Tous les réglages, typés, défauts remplis (lecture admin / manifeste)."""
+    """Tous les réglages, typés, défauts remplis (lecture admin / manifeste).
+
+    Une clé absente de `app_settings` prend son défaut **effectif** (résolu
+    depuis `Settings`, donc `.env` compris), jamais le défaut de classe : sinon
+    l'admin affiche une valeur que le pipeline n'utilise pas, et un simple blur
+    la persisterait en base, écrasant la configuration d'exécution.
+    """
+    from factory.config import get_settings
+
+    resolved = get_settings()
     rows = {row.key: row.value for row in await session.scalars(select(AppSetting))}
-    return {
-        key: (spec.validate(rows[key]) if key in rows else spec.validate(spec.default))
-        for key, spec in SETTING_SCHEMAS.items()
-    }
+    values: dict[str, Any] = {}
+    for key, spec in SETTING_SCHEMAS.items():
+        if key in rows:
+            values[key] = spec.validate(rows[key])
+            continue
+        field = SETTINGS_FIELDS.get(key)
+        fallback = getattr(resolved, field, None) if field else None
+        values[key] = spec.validate(fallback if fallback is not None else spec.default)
+    return values
 
 
 async def set_setting(session: AsyncSession, key: str, value: Any, user_id: int | None = None) -> Any:

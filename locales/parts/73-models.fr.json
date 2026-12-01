@@ -1039,6 +1039,116 @@
       "text": "Renseigné, chaque rôle utilise ce modèle unique et une bannière dev/test apparaît. Laisser vide en usage normal.",
       "context": "Aide du réglage de surcharge de modèle dev/test.",
       "help": "models.settings"
+    },
+    "settings.review_max_decisions.label": {
+      "text": "Plafond de revue de nomenclature (décisions)",
+      "context": "Libellé de réglage : nombre maximal de décisions relues par la revue de nomenclature.",
+      "help": "models.settings"
+    },
+    "settings.review_max_decisions.help": {
+      "text": "Vide signifie sans plafond. Les décisions sont relues par fréquence décroissante jusqu'à cette borne (N3).",
+      "context": "Aide du réglage de plafond de revue de nomenclature.",
+      "help": "models.settings"
+    },
+    "settings.second_chance_min_gain.label": {
+      "text": "Seconde chance : gain minimal",
+      "context": "Libellé de réglage : gain de score minimal exigé avant que la seconde chance remplace un texte publié.",
+      "help": "models.settings"
+    },
+    "settings.second_chance_min_gain.help": {
+      "text": "Le remplacement n'a lieu que si le nouveau verdict gagne au moins ce gain. Fixé avant mesure (A-6).",
+      "context": "Aide du réglage de gain minimal de seconde chance.",
+      "help": "models.settings"
+    },
+    "settings.naming_confidence_threshold.label": {
+      "text": "Nommage : seuil de confiance",
+      "context": "Libellé de réglage : confiance déclarée en dessous de laquelle une décision de nommage part au conseil.",
+      "help": "models.settings"
+    },
+    "settings.naming_confidence_threshold.help": {
+      "text": "En dessous, la décision est escaladée même si le relecteur est d'accord (D-N6). Fixé avant mesure.",
+      "context": "Aide du réglage de seuil de confiance du nommage.",
+      "help": "models.settings"
+    },
+    "settings.audit_max_rounds.label": {
+      "text": "Rondes de correction de l'audit",
+      "context": "Libellé de réglage : nombre maximal de rondes de correction de l'audit (G-1).",
+      "help": "models.settings"
+    },
+    "settings.audit_max_rounds.help": {
+      "text": "Nombre maximal de rondes audit → re-traduction ciblée → ré-audit. 0 rend l'audit en lecture seule.",
+      "context": "Aide du réglage des rondes de correction de l'audit.",
+      "help": "models.settings"
+    },
+    "settings.style_drift_z.label": {
+      "text": "Dérive stylistique : z-score",
+      "context": "Libellé de réglage : z-score borné au-delà duquel un arc dérive (G-2).",
+      "help": "models.settings"
+    },
+    "settings.style_drift_z.help": {
+      "text": "Fixé avant mesure (plan §6.3). La métrique borne elle-même à 3.",
+      "context": "Aide du réglage de z-score de dérive stylistique.",
+      "help": "models.settings"
+    },
+    "settings.style_drift_min_arcs.label": {
+      "text": "Dérive stylistique : arcs minimaux",
+      "context": "Libellé de réglage : nombre d'arcs mesurés nécessaire pour que la dispersion soit interprétable.",
+      "help": "models.settings"
+    },
+    "settings.style_drift_min_arcs.help": {
+      "text": "En dessous, aucun verdict déterministe de dérive n'est émis.",
+      "context": "Aide du réglage du nombre minimal d'arcs.",
+      "help": "models.settings"
+    },
+    "settings.style_audit_enabled.label": {
+      "text": "Audit stylistique LLM échantillonné",
+      "context": "Libellé de réglage : activer l'étage LLM échantillonné de l'audit stylistique (G-2).",
+      "help": "models.settings"
+    },
+    "settings.style_audit_enabled.help": {
+      "text": "Compare les frontières d'arcs au guide de style avec le rôle analyst. Désactivé, seul l'étage déterministe reste.",
+      "context": "Aide du réglage de l'audit stylistique LLM.",
+      "help": "models.settings"
+    },
+    "settings.style_audit_max_pairs.label": {
+      "text": "Audit stylistique : frontières échantillonnées",
+      "context": "Libellé de réglage : nombre maximal de frontières d'arcs auditées par exécution.",
+      "help": "models.settings"
+    },
+    "settings.style_audit_max_pairs.help": {
+      "text": "0 désactive l'étage LLM. Chaque frontière est facturée comme un appel analyst.",
+      "context": "Aide du réglage des frontières échantillonnées.",
+      "help": "models.settings"
+    },
+    "settings.style_audit_segments.label": {
+      "text": "Audit stylistique : segments par côté",
+      "context": "Libellé de réglage : nombre de segments échantillonnés de chaque côté d'une frontière d'arc.",
+      "help": "models.settings"
+    },
+    "settings.style_audit_segments.help": {
+      "text": "Plus de segments donnent un extrait plus large mais coûtent plus de tokens.",
+      "context": "Aide du réglage des segments par côté.",
+      "help": "models.settings"
+    },
+    "settings.style_audit_min_chars.label": {
+      "text": "Audit stylistique : longueur minimale d'extrait",
+      "context": "Libellé de réglage : longueur minimale d'extrait jugée par l'audit stylistique.",
+      "help": "models.settings"
+    },
+    "settings.style_audit_min_chars.help": {
+      "text": "Les extraits plus courts ne sont pas jugés : ils ne porteraient pas un verdict de style.",
+      "context": "Aide du réglage de longueur minimale d'extrait.",
+      "help": "models.settings"
+    },
+    "settings.judge_kappa_min.label": {
+      "text": "Garde de capacité du juge (kappa)",
+      "context": "Libellé de réglage : kappa inter-évaluateurs minimal pour qualifier le rôle judge.",
+      "help": "models.settings"
+    },
+    "settings.judge_kappa_min.help": {
+      "text": "Abaissé ou relevé uniquement par une décision opérateur tracée (D-J5, D-J10). Un juge sous la garde reste sous contrôle humain ; ses verdicts restent des données de comparaison.",
+      "context": "Aide du réglage de garde de capacité du juge.",
+      "help": "models.settings"
     }
   },
   "labels": {

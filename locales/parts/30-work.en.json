@@ -271,12 +271,12 @@
       "help": "term.attempt"
     },
     "work.stage.audit.what": {
-      "text": "Re-reads the whole work and reports the inconsistencies (names, form of address, variants).",
+      "text": "Re-reads the whole work, reports inconsistencies and re-translates blocking findings tied to a paragraph.",
       "context": "Short description of the audit step, shown under the step name in guided mode on the work page.",
       "help": "stage.audit"
     },
     "work.stage.audit.consequence": {
-      "text": "Runs the consistency audit again (read-only).",
+      "text": "Re-runs the consistency audit; blocking findings tied to a paragraph are re-translated in bounded rounds (warnings are only reported).",
       "context": "Consequence displayed in the confirmation dialog before re-running the audit step on the work page.",
       "help": "stage.audit"
     },

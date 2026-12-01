@@ -520,9 +520,27 @@ class ChapterRetranslateRequest(BaseModel):
 
 class AuditFindingOut(BaseModel):
     kind: str
+    #: Gravité G-4 : seuls les `blocking` localisés rouvrent une traduction.
+    severity: str = "warning"
     entity_id: str | None = None
     segment_id: str | None = None
     details: str = ""
+
+
+class AuditFindingRecordOut(BaseModel):
+    """Ronde d'audit persistée (G-1) — append-only, jamais réécrite."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    round: int
+    kind: str
+    severity: str
+    entity_id: str | None = None
+    segment_id: str | None = None
+    details: str = ""
+    status: str
+    created_at: datetime
 
 
 class InvalidateOut(BaseModel):

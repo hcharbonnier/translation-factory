@@ -134,7 +134,7 @@
     },
     "stage.audit": {
       "title": "Étape 4 — Audit de cohérence",
-      "plain": "L'audit relit l'œuvre entière et signale les incohérences : un personnage dont le nom change en cours de route, un passage où l'on se tutoie et où l'on vouvoie, un terme traduit de deux façons différentes. L'audit ne modifie rien : il propose.",
+      "plain": "L'audit relit l'œuvre entière et signale les incohérences : un personnage dont le nom change en cours de route, un passage où l'on tutoie et où l'on vouvoie, un terme traduit de deux façons différentes. Les écarts rattachés à un paragraphe et marqués bloquants sont re-traduits dans une boucle bornée ; les avertissements sont seulement rapportés.",
       "steps": [],
       "technical": "",
       "warning": "",
@@ -551,7 +551,7 @@
     },
     "audit.findings": {
       "title": "Signalements",
-      "plain": "La liste des anomalies repérées, avec le passage concerné. Corrigez-les à la source, c'est-à-dire dans la bible : la correction se répercutera sur tout le livre.",
+      "plain": "La liste des anomalies repérées, avec le passage concerné. Les écarts bloquants rattachés à un paragraphe sont re-traduits par l'audit ; les avertissements sont seulement rapportés. Corriger la terminologie dans la bible reste la correction qui s'applique partout.",
       "steps": [],
       "technical": "",
       "warning": "",

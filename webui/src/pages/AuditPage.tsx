@@ -1,20 +1,53 @@
 /** Audit de cohérence : signalements, coûts LLM, configuration des rôles. */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
   api,
+  workQueryKey,
   type AuditFinding,
+  type AuditFindingRecord,
+  type Job,
+  type JobConflict,
   type LlmCallsStats,
   type LlmConfig,
   type LlmTestResult,
+  type WorkDetail,
 } from "../api";
 import { useAuth } from "../auth";
-import { WorkLayout } from "../components/WorkLayout";
+import { WorkLayout, useStatusLabel } from "../components/WorkLayout";
 import { HelpNote, HelpTip, useConfirm } from "../help";
 import { useI18n } from "../i18n";
-import { Button, Panel, Table, TD, TH, TR, TEmpty, Toolbar, buttonClass, cn } from "../ui";
+import { Button, Chip, Panel, Table, TD, TH, TR, TEmpty, Toolbar, buttonClass, cn } from "../ui";
+import { createJobRequest } from "./jobRequests";
+
+const SEVERITY_KEYS: Record<string, string> = {
+  blocking: "audit.severity.blocking",
+  warning: "audit.severity.warning",
+};
+
+const RECORD_STATUS_KEYS: Record<string, string> = {
+  open: "audit.status.open",
+  reported: "audit.status.reported",
+  repaired: "audit.status.repaired",
+  remaining: "audit.status.remaining",
+};
+
+function severityTone(severity: string): "danger" | "warn" {
+  return severity === "blocking" ? "danger" : "warn";
+}
+
+function recordStatusTone(status: string): "ok" | "warn" | "danger" | "neutral" {
+  if (status === "repaired") return "ok";
+  if (status === "remaining") return "danger";
+  if (status === "open") return "warn";
+  return "neutral";
+}
+
+function activeJob(job: Job | undefined): boolean {
+  return job !== undefined && ["pending", "running", "paused", "stopping"].includes(job.status);
+}
 
 function LlmConfigCard() {
   const { hasRole } = useAuth();
@@ -146,6 +179,7 @@ export function AuditPage() {
   const queryClient = useQueryClient();
   const confirm = useConfirm();
   const { t } = useI18n();
+  const statusLabel = useStatusLabel();
   const [message, setMessage] = useState<string | null>(null);
 
   const findings = useQuery({
@@ -156,6 +190,89 @@ export function AuditPage() {
     queryKey: ["llm-calls"],
     queryFn: () => api<LlmCallsStats>("/llm-calls"),
   });
+
+  // La boucle fermée (G-1) écrit des rondes ; l'écran suit le job d'audit via
+  // l'état partagé de l'œuvre (`workQueryKey`, rafraîchi par SSE) et recharge
+  // la trace persistée dès qu'une nouvelle ronde est commitée.
+  const work = useQuery({
+    queryKey: workQueryKey(workId),
+    queryFn: () => api<WorkDetail>(`/works/${workId}`),
+    refetchInterval: (query) =>
+      (query.state.data?.jobs ?? []).some((job) => activeJob(job)) ? 3000 : false,
+  });
+  const auditJob = [...(work.data?.jobs ?? [])]
+    .filter((job) => job.stage === "audit")
+    .sort((a, b) => b.id - a.id)[0];
+  const running = activeJob(auditJob);
+  const history = useQuery({
+    queryKey: ["audit-history", workId],
+    queryFn: () => api<AuditFindingRecord[]>(`/works/${workId}/audit/history`),
+    refetchInterval: running ? 3000 : false,
+  });
+
+  // Dernier rafraîchissement de la trace à la fin du job (le poll s'arrête
+  // avec le statut, la dernière ronde peut avoir été commitée après lui).
+  const previousJobStatus = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const status = auditJob?.status;
+    if (previousJobStatus.current && previousJobStatus.current !== status) {
+      void queryClient.invalidateQueries({ queryKey: ["audit-history", workId] });
+      void queryClient.invalidateQueries({ queryKey: ["audit-findings", workId] });
+    }
+    previousJobStatus.current = status;
+  }, [auditJob?.status, queryClient, workId]);
+
+  const launch = useMutation({
+    mutationFn: (input: { stopActive: boolean; stopJobIds?: number[] }) => {
+      const request = createJobRequest(workId, {
+        stage: "audit",
+        params: {},
+        stopActive: input.stopActive,
+        stopJobIds: input.stopJobIds,
+      });
+      return api<Job>(request.path, request.options);
+    },
+    onSuccess: (job) => {
+      setMessage(t("audit.run.started", { job: job.id }));
+      void queryClient.invalidateQueries({ queryKey: workQueryKey(workId) });
+      void queryClient.invalidateQueries({ queryKey: ["audit-history", workId] });
+    },
+    onError: (err) => setMessage(err instanceof Error ? err.message : t("audit.error")),
+  });
+
+  async function runAudit() {
+    let conflicts: JobConflict[];
+    try {
+      conflicts = await api<JobConflict[]>(`/works/${workId}/jobs/conflicts?stage=audit`);
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : t("audit.error"));
+      return;
+    }
+    // Jobs externes (non arrêtables en force) : on refuse plutôt que d'ignorer
+    // le conflit. Les jobs arrêtables sont repris, comme sur la vue Travail.
+    if (conflicts.some((conflict) => !conflict.hard_stoppable)) {
+      setMessage(t("audit.run.conflict"));
+      return;
+    }
+    const takeover = conflicts.length > 0;
+    const ok = await confirm({
+      title: t("audit.run.confirm_title"),
+      message: t("audit.run.confirm_message"),
+      topic: "stage.audit",
+      consequences: [
+        t("audit.run.consequence_blocking"),
+        t("audit.run.consequence_warning"),
+        t("audit.run.consequence_cost"),
+      ],
+      confirmLabel: t("audit.run.button"),
+    });
+    if (ok) {
+      launch.mutate({
+        stopActive: takeover,
+        stopJobIds: takeover ? conflicts.map((conflict) => conflict.id) : undefined,
+      });
+    }
+  }
 
   const invalidate = useMutation({
     mutationFn: () =>
@@ -206,6 +323,52 @@ export function AuditPage() {
         className="mb-5"
         title={
           <span className="flex items-center gap-1">
+            {t("audit.run.title")}
+            <HelpTip topic="stage.audit" />
+          </span>
+        }
+        actions={
+          canEdit && (
+            <Button size="sm" busy={launch.isPending} onClick={() => void runAudit()}>
+              {t("audit.run.button")}
+              <HelpTip topic="stage.audit" />
+            </Button>
+          )
+        }
+      >
+        <p className="mb-2 text-sm text-ink-soft">{t("audit.run.intro")}</p>
+        {auditJob ? (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-ink-mute">
+            <Chip tone={running ? "run" : auditJob.status === "failed" ? "danger" : "neutral"}>
+              {statusLabel(auditJob.status)}
+            </Chip>
+            <span className="ui-mono">#{auditJob.id}</span>
+            {typeof auditJob.result?.rounds === "number" && (
+              <span>
+                {t("audit.run.last_summary", {
+                  rounds: auditJob.result.rounds,
+                  repaired:
+                    typeof auditJob.result.repaired_segments === "number"
+                      ? auditJob.result.repaired_segments
+                      : 0,
+                  remaining:
+                    typeof auditJob.result.remaining_blocking === "number"
+                      ? auditJob.result.remaining_blocking
+                      : 0,
+                })}
+              </span>
+            )}
+            {auditJob.error && <span className="text-danger">{auditJob.error}</span>}
+          </div>
+        ) : (
+          <p className="text-xs text-ink-mute">{t("audit.run.never")}</p>
+        )}
+      </Panel>
+
+      <Panel
+        className="mb-5"
+        title={
+          <span className="flex items-center gap-1">
             {t("audit.findings.title")}
             <HelpTip topic="audit.findings" />
           </span>
@@ -228,6 +391,7 @@ export function AuditPage() {
         <Table>
           <thead>
             <tr>
+              <TH>{t("audit.severity.header")}</TH>
               <TH>{t("audit.findings.type_header")}</TH>
               <TH>{t("audit.findings.item_header")}</TH>
               <TH>{t("audit.findings.paragraph_header")}</TH>
@@ -238,6 +402,11 @@ export function AuditPage() {
             {findings.data?.map((f, i) => (
               <TR key={i}>
                 <TD>
+                  <Chip tone={severityTone(f.severity)}>
+                    {t(SEVERITY_KEYS[f.severity] ?? "audit.severity.warning")}
+                  </Chip>
+                </TD>
+                <TD>
                   <span className="font-medium">{f.kind}</span>
                 </TD>
                 <TD className="ui-mono text-xs">{f.entity_id ?? "—"}</TD>
@@ -246,7 +415,58 @@ export function AuditPage() {
               </TR>
             ))}
             {findings.data?.length === 0 && (
-              <TEmpty colSpan={4}>{t("audit.findings.empty")}</TEmpty>
+              <TEmpty colSpan={5}>{t("audit.findings.empty")}</TEmpty>
+            )}
+          </tbody>
+        </Table>
+      </Panel>
+
+      <Panel
+        className="mb-5"
+        title={
+          <span className="flex items-center gap-1">
+            {t("audit.history.title")}
+            <HelpTip topic="audit.findings" />
+          </span>
+        }
+        description={t("audit.history.intro")}
+      >
+        <Table>
+          <thead>
+            <tr>
+              <TH>{t("audit.history.round_header")}</TH>
+              <TH>{t("audit.severity.header")}</TH>
+              <TH>{t("audit.history.status_header")}</TH>
+              <TH>{t("audit.findings.type_header")}</TH>
+              <TH>{t("audit.findings.item_header")}</TH>
+              <TH>{t("audit.findings.paragraph_header")}</TH>
+              <TH>{t("audit.findings.detail_header")}</TH>
+            </tr>
+          </thead>
+          <tbody>
+            {history.data?.map((record) => (
+              <TR key={record.id}>
+                <TD className="tabular-nums">{record.round}</TD>
+                <TD>
+                  <Chip tone={severityTone(record.severity)}>
+                    {t(SEVERITY_KEYS[record.severity] ?? "audit.severity.warning")}
+                  </Chip>
+                </TD>
+                <TD>
+                  <Chip tone={recordStatusTone(record.status)}>
+                    {t(RECORD_STATUS_KEYS[record.status] ?? "audit.status.open")}
+                  </Chip>
+                </TD>
+                <TD>
+                  <span className="font-medium">{record.kind}</span>
+                </TD>
+                <TD className="ui-mono text-xs">{record.entity_id ?? "—"}</TD>
+                <TD className="ui-mono text-xs">{record.segment_id ?? "—"}</TD>
+                <TD className="text-xs text-ink-mute">{record.details}</TD>
+              </TR>
+            ))}
+            {history.data?.length === 0 && (
+              <TEmpty colSpan={7}>{t("audit.history.empty")}</TEmpty>
             )}
           </tbody>
         </Table>

@@ -1,12 +1,12 @@
 {
   "strings": {
     "audit.intro": {
-      "text": "L'audit relit l'œuvre entière et signale les incohérences. Le meilleur moyen de les corriger est de passer par le vocabulaire de l'œuvre : la correction se répercutera partout, au lieu d'être faite paragraphe par paragraphe.",
-      "context": "Explanatory note at the top of the audit screen, explaining what the audit reports and how to fix the inconsistencies it finds.",
+      "text": "L'audit relit l'œuvre entière et signale les incohérences. Les écarts bloquants rattachés à un paragraphe sont re-traduits dans une boucle bornée ; les avertissements sont seulement rapportés. Corriger la terminologie dans le vocabulaire reste la correction la plus large.",
+      "context": "Note explicative en tête de l'écran d'audit : l'audit signale, re-traduit uniquement les paragraphes porteurs d'un écart bloquant, et la correction par le vocabulaire reste la plus large.",
       "help": "audit"
     },
     "audit.findings.title": {
-      "text": "Signalements",
+      "text": "Signalements actuels",
       "context": "Heading of the table listing the inconsistencies reported by the audit on the audit screen.",
       "help": "audit.findings"
     },
@@ -169,6 +169,126 @@
       "text": "erreur",
       "context": "Generic error message displayed when a request on the audit screen fails for an unknown reason.",
       "help": null
+    },
+    "audit.run.title": {
+      "text": "Campagne d'audit",
+      "context": "Titre de la carte de campagne d'audit, qui lance l'étape et résume sa dernière exécution.",
+      "help": "stage.audit"
+    },
+    "audit.run.intro": {
+      "text": "L'audit signale tous les écarts. Les écarts bloquants rattachés à un paragraphe ne rouvrent que ces paragraphes, puis l'œuvre est ré-auditée en rondes bornées. Les avertissements (nouvelles entités, dérive stylistique) sont rapportés et jamais réécrits.",
+      "context": "Explication de la boucle d'audit fermée : re-traduction ciblée des écarts bloquants, rondes bornées, avertissements intacts.",
+      "help": "stage.audit"
+    },
+    "audit.run.button": {
+      "text": "Lancer l'audit",
+      "context": "Bouton qui démarre le job d'audit depuis l'écran d'audit.",
+      "help": "stage.audit"
+    },
+    "audit.run.confirm_title": {
+      "text": "Lancer l'audit de cohérence ?",
+      "context": "Titre du dialogue de confirmation avant de lancer le job d'audit.",
+      "help": "stage.audit"
+    },
+    "audit.run.confirm_message": {
+      "text": "L'audit relit l'œuvre et peut re-traduire les paragraphes porteurs d'un écart bloquant. Rien d'autre n'est réécrit.",
+      "context": "Message du dialogue de confirmation avant de lancer le job d'audit.",
+      "help": "stage.audit"
+    },
+    "audit.run.consequence_blocking": {
+      "text": "les écarts bloquants rattachés à un paragraphe sont re-traduits, jamais le chapitre entier",
+      "context": "Première conséquence listée dans la confirmation de lancement de l'audit.",
+      "help": "stage.audit"
+    },
+    "audit.run.consequence_warning": {
+      "text": "les avertissements (nouvelles entités, dérive stylistique) sont rapportés et jamais réécrits",
+      "context": "Deuxième conséquence listée dans la confirmation de lancement de l'audit.",
+      "help": "stage.audit"
+    },
+    "audit.run.consequence_cost": {
+      "text": "l'exécution est facturée comme une étape de traduction, rondes d'audit comprises",
+      "context": "Troisième conséquence listée dans la confirmation de lancement de l'audit.",
+      "help": "stage.audit"
+    },
+    "audit.run.started": {
+      "text": "Audit lancé : job #{job}. Les rondes se rafraîchissent automatiquement à la fin.",
+      "context": "Message de succès après le démarrage du job d'audit.",
+      "help": "stage.audit"
+    },
+    "audit.run.conflict": {
+      "text": "Un autre job tourne sur cette œuvre : arrêtez-le depuis la fiche œuvre avant de lancer l'audit.",
+      "context": "Erreur affichée quand un autre job verrouille l'œuvre et empêche le lancement de l'audit.",
+      "help": "job"
+    },
+    "audit.run.never": {
+      "text": "Aucun audit n'a encore tourné sur cette œuvre.",
+      "context": "Message affiché quand l'œuvre n'a aucun job d'audit dans son historique.",
+      "help": "stage.audit"
+    },
+    "audit.run.last_summary": {
+      "text": "{rounds} ronde(s) · {repaired} paragraphe(s) réparé(s) · {remaining} écart(s) bloquant(s) restant(s)",
+      "context": "Résumé du dernier job d'audit : rondes exécutées, paragraphes réparés et écarts bloquants encore ouverts.",
+      "help": "stage.audit"
+    },
+    "audit.severity.header": {
+      "text": "Gravité",
+      "context": "En-tête de colonne des tableaux d'audit : écart bloquant ou avertissement.",
+      "help": "audit.findings"
+    },
+    "audit.severity.blocking": {
+      "text": "Bloquant · re-traduit",
+      "context": "Badge de gravité d'un écart qui rouvre le paragraphe visé.",
+      "help": "audit.findings"
+    },
+    "audit.severity.warning": {
+      "text": "Avertissement · rapporté",
+      "context": "Badge de gravité d'un écart rapporté sans aucune réécriture.",
+      "help": "audit.findings"
+    },
+    "audit.history.title": {
+      "text": "Rondes d'audit",
+      "context": "Titre du tableau d'historique d'audit persisté.",
+      "help": "audit.findings"
+    },
+    "audit.history.intro": {
+      "text": "Trace append-only de chaque audit → re-traduction ciblée → ré-audit. Les avertissements sont rapportés ; les écarts bloquants rattachés à un paragraphe sont re-traduits.",
+      "context": "Description du tableau d'historique d'audit persisté.",
+      "help": "audit.findings"
+    },
+    "audit.history.round_header": {
+      "text": "Ronde",
+      "context": "En-tête de colonne de l'historique d'audit : numéro de ronde.",
+      "help": "audit.findings"
+    },
+    "audit.history.status_header": {
+      "text": "Statut",
+      "context": "En-tête de colonne de l'historique d'audit : ce que la boucle a fait de l'écart.",
+      "help": "audit.findings"
+    },
+    "audit.history.empty": {
+      "text": "Aucune ronde d'audit persistée pour l'instant.",
+      "context": "Message affiché quand l'historique d'audit persisté est vide.",
+      "help": "audit.findings"
+    },
+    "audit.status.open": {
+      "text": "Ouvert",
+      "context": "Statut d'un écart bloquant en attente de la ronde suivante.",
+      "help": "audit.findings"
+    },
+    "audit.status.reported": {
+      "text": "Rapporté",
+      "context": "Statut d'un avertissement : rapporté, jamais réécrit.",
+      "help": "audit.findings"
+    },
+    "audit.status.repaired": {
+      "text": "Réparé",
+      "context": "Statut d'un écart disparu après une re-traduction ciblée.",
+      "help": "audit.findings"
+    },
+    "audit.status.remaining": {
+      "text": "Restant",
+      "context": "Statut d'un écart encore présent à l'arrêt de la boucle bornée.",
+      "help": "audit.findings"
     }
   }
 }

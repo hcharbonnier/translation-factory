@@ -19,6 +19,7 @@ from factory.config import Settings
 from factory.context.alias_index import AliasIndex
 from factory.db import persist
 from factory.db.orm import (
+    AuditFindingRow,
     Chapter,
     ChapterAuthorNote,
     Entity,
@@ -42,6 +43,7 @@ from factory.web.deps import AuthContext, get_auth, get_session, require_csrf, r
 from factory.web.routers.bible import bible_inputs
 from factory.web.schemas import (
     AuditFindingOut,
+    AuditFindingRecordOut,
     AuthorNoteEditRequest,
     AuthorNoteOut,
     ChapterOut,
@@ -1243,10 +1245,50 @@ async def get_audit_findings(
     result = await arc_audit.audit_work(session, work_id, bible, index)
     return [
         AuditFindingOut(
-            kind=f.kind, entity_id=f.entity_id, segment_id=f.segment_id, details=f.details
+            kind=f.kind,
+            severity=f.severity,
+            entity_id=f.entity_id,
+            segment_id=f.segment_id,
+            details=f.details,
         )
         for f in result.findings
     ]
+
+
+@router.get(
+    "/works/{work_id}/audit/history",
+    response_model=list[AuditFindingRecordOut],
+)
+async def get_audit_history(
+    work_id: str,
+    auth: Viewer,
+    session: DbSession,
+    limit: int = 500,
+) -> list[AuditFindingRecordOut]:
+    """Rondes d'audit persistées (G-1), les plus récentes d'abord.
+
+    La vue d'audit en direct (`/audit`) recalcule l'état courant **sans**
+    appel LLM ; cette route lit la trace append-only des rondes
+    audit → re-traduction ciblée → ré-audit, avec leur gravité (G-4) et leur
+    statut (`open`, `reported`, `repaired`, `remaining`). Aucune écriture.
+    """
+    del auth
+    if await session.get(Work, work_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="œuvre introuvable")
+    bounded = max(1, min(int(limit), 2000))
+    rows = (
+        (
+            await session.execute(
+                select(AuditFindingRow)
+                .where(AuditFindingRow.work_id == work_id)
+                .order_by(AuditFindingRow.round.desc(), AuditFindingRow.id)
+                .limit(bounded)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [AuditFindingRecordOut.model_validate(row) for row in rows]
 
 
 @router.post(

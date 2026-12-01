@@ -1,12 +1,12 @@
 {
   "strings": {
     "audit.intro": {
-      "text": "The audit re-reads the whole work and reports inconsistencies. The best way to fix them is through the glossary of the work: the fix then applies everywhere, instead of paragraph by paragraph.",
-      "context": "Explanatory note at the top of the audit screen, explaining what the audit reports and how to fix the inconsistencies it finds.",
+      "text": "The audit re-reads the whole work and reports inconsistencies. Blocking findings tied to a paragraph are re-translated in a bounded loop; warnings are only reported. Fixing terminology in the glossary still spreads the correction everywhere.",
+      "context": "Explanatory note at the top of the audit screen: the audit reports findings, re-translates only paragraphs with a blocking finding, and glossary fixes remain the broadest correction.",
       "help": "audit"
     },
     "audit.findings.title": {
-      "text": "Findings",
+      "text": "Current findings",
       "context": "Heading of the table listing the inconsistencies reported by the audit on the audit screen.",
       "help": "audit.findings"
     },
@@ -169,6 +169,126 @@
       "text": "error",
       "context": "Generic error message displayed when a request on the audit screen fails for an unknown reason.",
       "help": null
+    },
+    "audit.run.title": {
+      "text": "Audit campaign",
+      "context": "Heading of the audit campaign card, which launches the audit step and summarizes its last run.",
+      "help": "stage.audit"
+    },
+    "audit.run.intro": {
+      "text": "The audit reports every finding. Blocking findings tied to a paragraph reopen only those paragraphs, then the work is audited again in bounded rounds. Warnings (new entities, style drift) are reported and never rewritten.",
+      "context": "Explanation of the closed audit loop: targeted re-translation of blocking findings, bounded rounds, warnings left untouched.",
+      "help": "stage.audit"
+    },
+    "audit.run.button": {
+      "text": "Launch audit",
+      "context": "Button that starts the audit job from the audit screen.",
+      "help": "stage.audit"
+    },
+    "audit.run.confirm_title": {
+      "text": "Launch the consistency audit?",
+      "context": "Title of the confirmation dialog before launching the audit job.",
+      "help": "stage.audit"
+    },
+    "audit.run.confirm_message": {
+      "text": "The audit reads the work and may re-translate the paragraphs carrying a blocking finding. Nothing else is rewritten.",
+      "context": "Message of the confirmation dialog before launching the audit job.",
+      "help": "stage.audit"
+    },
+    "audit.run.consequence_blocking": {
+      "text": "blocking findings tied to a paragraph are re-translated, never the whole chapter",
+      "context": "First consequence listed in the audit launch confirmation.",
+      "help": "stage.audit"
+    },
+    "audit.run.consequence_warning": {
+      "text": "warnings (new entities, style drift) are reported and never rewritten",
+      "context": "Second consequence listed in the audit launch confirmation.",
+      "help": "stage.audit"
+    },
+    "audit.run.consequence_cost": {
+      "text": "the run is billed like a translation step, audit rounds included",
+      "context": "Third consequence listed in the audit launch confirmation.",
+      "help": "stage.audit"
+    },
+    "audit.run.started": {
+      "text": "Audit launched: job #{job}. The rounds refresh automatically when it finishes.",
+      "context": "Success message after starting the audit job.",
+      "help": "stage.audit"
+    },
+    "audit.run.conflict": {
+      "text": "Another job is running on this work: stop it from the pipeline page before launching the audit.",
+      "context": "Error shown when another job locks the work and the audit cannot start.",
+      "help": "job"
+    },
+    "audit.run.never": {
+      "text": "No audit has run on this work yet.",
+      "context": "Message shown when the work has no audit job in its history.",
+      "help": "stage.audit"
+    },
+    "audit.run.last_summary": {
+      "text": "{rounds} round(s) · {repaired} repaired paragraph(s) · {remaining} blocking finding(s) remaining",
+      "context": "Summary of the last audit job: rounds executed, paragraphs repaired and blocking findings still open.",
+      "help": "stage.audit"
+    },
+    "audit.severity.header": {
+      "text": "Severity",
+      "context": "Column header of the audit tables: whether a finding is blocking or a warning.",
+      "help": "audit.findings"
+    },
+    "audit.severity.blocking": {
+      "text": "Blocking · re-translated",
+      "context": "Severity badge for a finding that reopens the paragraph it targets.",
+      "help": "audit.findings"
+    },
+    "audit.severity.warning": {
+      "text": "Warning · reported",
+      "context": "Severity badge for a finding that is reported without rewriting anything.",
+      "help": "audit.findings"
+    },
+    "audit.history.title": {
+      "text": "Audit rounds",
+      "context": "Heading of the persisted audit history table.",
+      "help": "audit.findings"
+    },
+    "audit.history.intro": {
+      "text": "Append-only trace of each audit → targeted re-translation → re-audit. Warnings are reported; blocking findings tied to a paragraph are re-translated.",
+      "context": "Description of the persisted audit history table.",
+      "help": "audit.findings"
+    },
+    "audit.history.round_header": {
+      "text": "Round",
+      "context": "Column header of the persisted audit history: round number.",
+      "help": "audit.findings"
+    },
+    "audit.history.status_header": {
+      "text": "Status",
+      "context": "Column header of the persisted audit history: what the loop did with the finding.",
+      "help": "audit.findings"
+    },
+    "audit.history.empty": {
+      "text": "No persisted audit round yet.",
+      "context": "Message shown when the persisted audit history is empty.",
+      "help": "audit.findings"
+    },
+    "audit.status.open": {
+      "text": "Open",
+      "context": "Status of a blocking finding waiting for the next audit round.",
+      "help": "audit.findings"
+    },
+    "audit.status.reported": {
+      "text": "Reported",
+      "context": "Status of a warning finding: reported, never rewritten.",
+      "help": "audit.findings"
+    },
+    "audit.status.repaired": {
+      "text": "Repaired",
+      "context": "Status of a finding that disappeared after a targeted re-translation.",
+      "help": "audit.findings"
+    },
+    "audit.status.remaining": {
+      "text": "Remaining",
+      "context": "Status of a finding still present when the bounded audit loop stopped.",
+      "help": "audit.findings"
     }
   }
 }

@@ -8,10 +8,10 @@ Checklist **unique** du projet. Elle absorbe `CHECKLIST-migration-litellm.md` (s
 Convention : `- [x]` fait · `- [ ]` à faire · `- [!]` alerte. Preuve = code + test présents.
 Les identifiants (`B-6`, `J2`, `V-8a`, `H11`…) renvoient à `docs/plan.md`.
 
-Compteur de non-régression faisant foi : **1721 tests verts** (1 skip ; exécution complète le
-06/11, post-J8/G-4) · `mypy --strict` (**167 fichiers**) ·
-`ruff` · bundles i18n **rejoués le 05/11** (941 chaînes, parité en/fr OK) ; webui
-(`tsc`/`test:pure`) **rejoués le 05/11** (vert ; aucun changement webui en G-4). Flaky corrigé le 29/10 :
+Compteur de non-régression faisant foi : **1722 tests verts** (1 skip ; exécution complète le
+06/11, post-synchronisation webui) · `mypy --strict` (**167 fichiers**) ·
+`ruff` · bundles i18n **rejoués le 06/11** (998 chaînes, parité en/fr OK) ; webui
+(`tsc`/`test:pure`) **rejoués le 06/11** (vert ; audit G-1/G-4, réglages et journal d'audit synchronisés). Flaky corrigé le 29/10 :
 `test_stop_active_refuses_unconfirmed_conflicts_over_api` (événement `held` partagé jamais
 re-nettoyé entre deux attentes — course sur le statut `running` sous charge). *(Piège
 méthodologique avéré à trois reprises : un handover « non committé » décrivait un état déjà
@@ -681,6 +681,15 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       (`stop_reason="reported"`). Ajouter un futur type `blocking` exige une entrée dans la map et
       un test de sélection. Tests : `test_arc_audit.py` (type inconnu), `test_m4.py` (audit
       warning-only : `new_entity` `reported`, aucune re-traduction, `rounds=0`)
+- [x] **Synchronisation webui post-J8** — **livré le 06/11** : l'écran Audit expose la gravité
+      (`blocking`/`warning`, G-4), les rondes persistées (`GET /works/{id}/audit/history`,
+      statuts `open|reported|repaired|remaining`, G-1) et le lancement du job d'audit ; le texte
+      d'introduction et l'aide ne décrivent plus l'audit comme « lecture seule ». Les réglages
+      récents sont exposés dans `SETTING_SCHEMAS` (`audit_max_rounds`, `style_*`,
+      `second_chance_min_gain`, `naming_confidence_threshold`, `review_max_decisions`) ; le filtre
+      de rôles de Provenance vient de `/llm/roles` ; le journal d'audit admin (`/audit-log`) est
+      affiché. Tests : `test_review.py::test_audit_findings_expose_severity_and_persisted_rounds`,
+      `test_config_store.py`, `test_llm_config.py`.
 
 ### J9 — SOTA avancé (décisions écrites, plan §5/J9)
 

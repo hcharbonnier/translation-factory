@@ -547,6 +547,13 @@ async def test_settings_roundtrip_and_validation(harness: LlmHarness) -> None:
         listing = (await client.get("/api/llm/settings", headers=headers)).json()
         keys = {s["key"] for s in listing["settings"]}
         assert {"budget_usd", "judge_passes", "dev_override_model"} <= keys
+        assert {
+            "audit_max_rounds",
+            "style_drift_z",
+            "style_audit_enabled",
+            "second_chance_min_gain",
+            "naming_confidence_threshold",
+        } <= keys
         judge = next(s for s in listing["settings"] if s["key"] == "judge_passes")
         assert judge["kind"] == "int" and judge["value"] == 3
         assert judge["label_key"] == "settings.judge_passes.label"
