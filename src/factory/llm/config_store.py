@@ -399,7 +399,7 @@ def _specs() -> tuple[SettingSpec, ...]:
             "thresholds_fixed_at",
             "date",
             _default("thresholds_fixed_at"),
-            order=44,
+            order=45,
         ),
         SettingSpec(
             "generic_copy_of_source_ratio",
@@ -407,7 +407,7 @@ def _specs() -> tuple[SettingSpec, ...]:
             _default("generic_copy_of_source_ratio"),
             minimum=50.0,
             maximum=100.0,
-            order=45,
+            order=46,
         ),
         SettingSpec(
             "generic_ngram_min_repeats",
@@ -415,16 +415,16 @@ def _specs() -> tuple[SettingSpec, ...]:
             _default("generic_ngram_min_repeats"),
             minimum=2,
             maximum=10,
-            order=46,
+            order=47,
         ),
-        SettingSpec("generic_lingua_enabled", "bool", _default("generic_lingua_enabled"), order=47),
+        SettingSpec("generic_lingua_enabled", "bool", _default("generic_lingua_enabled"), order=48),
         SettingSpec(
             "generic_lingua_min_confidence",
             "float",
             _default("generic_lingua_min_confidence"),
             minimum=0.0,
             maximum=1.0,
-            order=48,
+            order=49,
         ),
         # Paratexte répété (E-5b, plan §6.3) : part des chapitres porteuse d'une
         # même ligne de tête courte pour qu'elle soit du paratexte (repli
@@ -435,18 +435,18 @@ def _specs() -> tuple[SettingSpec, ...]:
             _default("paratext_repeat_ratio"),
             minimum=0.0,
             maximum=1.0,
-            order=49,
+            order=50,
         ),
-        SettingSpec("artifacts_dir", "path", _default("artifacts_dir"), order=50),
-        SettingSpec("prompts_dir", "path", _default("prompts_dir"), order=51),
-        SettingSpec("archive_dir", "path", _default("archive_dir"), order=52),
-        SettingSpec("locales_dir", "path", _default("locales_dir"), order=53),
+        SettingSpec("artifacts_dir", "path", _default("artifacts_dir"), order=51),
+        SettingSpec("prompts_dir", "path", _default("prompts_dir"), order=52),
+        SettingSpec("archive_dir", "path", _default("archive_dir"), order=53),
+        SettingSpec("locales_dir", "path", _default("locales_dir"), order=54),
         SettingSpec(
             "log_level",
             "enum",
             _default("log_level"),
             choices=("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"),
-            order=60,
+            order=61,
         ),
         SettingSpec(
             "default_target_language",
@@ -454,7 +454,7 @@ def _specs() -> tuple[SettingSpec, ...]:
             _default("default_target_language"),
             minimum=1,
             maximum=16,
-            order=61,
+            order=62,
         ),
         SettingSpec(
             "temporal_address",
@@ -462,11 +462,11 @@ def _specs() -> tuple[SettingSpec, ...]:
             _default("temporal_address"),
             minimum=1,
             restart=True,
-            order=70,
+            order=71,
         ),
-        SettingSpec("web_cookie_secure", "bool", _default("web_cookie_secure"), order=80),
-        SettingSpec("web_session_ttl_hours", "int", _default("web_session_ttl_hours"), minimum=1, order=81),
-        SettingSpec("dev_override_model", "str|null", None, maximum=256, order=90),
+        SettingSpec("web_cookie_secure", "bool", _default("web_cookie_secure"), order=81),
+        SettingSpec("web_session_ttl_hours", "int", _default("web_session_ttl_hours"), minimum=1, order=82),
+        SettingSpec("dev_override_model", "str|null", None, maximum=256, order=91),
     )
 
 

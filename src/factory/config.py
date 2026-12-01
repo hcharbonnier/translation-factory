@@ -80,8 +80,8 @@ class Settings(BaseSettings):
     # Boucle d'audit fermée (G-1, invariant 8) : nombre maximal de rondes
     # audit → invalidation ciblée → re-traduction → ré-audit. **Pré-enregistré
     # à 2** (plan §6.3) ; 0 désactive la boucle de correction (l'audit
-    # stylistique G-2 reste actif). La boucle
-    # s'arrête aussi dès que les écarts `blocking` ne baissent plus.
+    # stylistique G-2 reste actif). La boucle s'arrête aussi dès que les écarts
+    # `blocking` ne baissent plus.
     audit_max_rounds: Annotated[int, Field(ge=0, le=10)] = 2
 
     # --- G-2 : audit de dérive stylistique (seuils pré-enregistrés §6.3) -----
