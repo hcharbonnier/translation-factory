@@ -2,7 +2,15 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
+import pytest
+
 from factory.export import typography as typ
+
+_GOLDEN_ROOT = Path(__file__).resolve().parent.parent / "golden" / "typography"
+_GOLDEN_CASES = sorted(_GOLDEN_ROOT.glob("*/*.in.txt"))
+_GOLDEN_OUTPUTS = sorted(_GOLDEN_ROOT.glob("*/*.out.txt"))
 
 NBSP = "\u00a0"
 NNBSP = "\u202f"
@@ -203,3 +211,57 @@ def test_apply_typography_fr_default_and_explicit() -> None:
     assert typ.apply_typography(src, language="fr") == expected
     once = typ.apply_typography(src)
     assert typ.apply_typography(once) == once  # idempotence du pipeline fr
+
+
+def _golden_case_id(path: Path, suffix: str) -> str:
+    return f"{path.parent.name}/{path.name.removesuffix(suffix)}"
+
+
+def _read_fixture(path: Path) -> str:
+    """Lit une fixture exacte : UTF-8 valide et aucun CR (politique LF du depot)."""
+    raw = path.read_bytes()
+    assert b"\r" not in raw, f"{path}: byte CR interdit (conversion CRLF)"
+    return raw.decode("utf-8")
+
+
+def test_golden_fixtures_exist() -> None:
+    """Les paires (input, expected) couvrent au moins le profil de reference et un autre."""
+    profiles = {path.parent.name for path in _GOLDEN_CASES}
+    assert {"fr", "en", "other"} <= profiles
+
+
+def test_golden_fixtures_are_paired() -> None:
+    """Chaque entree a sa sortie attendue, et reciproquement (pas de fichier orphelin)."""
+    inputs = {_golden_case_id(path, ".in.txt") for path in _GOLDEN_CASES}
+    outputs = {_golden_case_id(path, ".out.txt") for path in _GOLDEN_OUTPUTS}
+    assert inputs == outputs
+
+
+def test_golden_fixtures_are_utf8_lf_with_exact_spacing_bytes() -> None:
+    """Octets verifies : UTF-8 sans CR, et espaces uniquement ASCII, U+00A0 ou U+202F."""
+    allowed_spaces = {" ", NBSP, NNBSP}
+    for path in (*_GOLDEN_CASES, *_GOLDEN_OUTPUTS):
+        text = _read_fixture(path)
+        spaces = {ch for ch in text if ch.isspace()}
+        assert spaces <= allowed_spaces, f"{path}: espaces inattendues {spaces!r}"
+
+    fr_outputs = sorted((_GOLDEN_ROOT / "fr").glob("*.out.txt"))
+    assert any(NBSP.encode("utf-8") in path.read_bytes() for path in fr_outputs)
+    assert any(NNBSP.encode("utf-8") in path.read_bytes() for path in fr_outputs)
+
+
+@pytest.mark.parametrize(
+    "in_path",
+    _GOLDEN_CASES,
+    ids=lambda path: _golden_case_id(path, ".in.txt"),
+)
+def test_typography_golden(in_path: Path) -> None:
+    """Sortie exacte par profil, puis idempotence : appliquer deux fois = une fois."""
+    profile = in_path.parent.name
+    expected_path = in_path.with_name(f"{in_path.name.removesuffix('.in.txt')}.out.txt")
+    assert expected_path.is_file(), f"sortie attendue manquante : {expected_path}"
+    source = _read_fixture(in_path)
+    expected = _read_fixture(expected_path)
+    actual = typ.apply_typography(source, language=profile)
+    assert actual == expected
+    assert typ.apply_typography(actual, language=profile) == actual
