@@ -59,8 +59,8 @@ SQLITE_COLUMN_PATCHES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
         "llm_models",
         "active",
         "ALTER TABLE llm_models ADD COLUMN active BOOLEAN NOT NULL DEFAULT 0",
-        # MÃªme contrat que la migration `0018` : seules les saisies manuelles
-        # Ã©taient des choix explicites de l'admin.
+        # Meme contrat que la migration `0018` : seules les saisies manuelles
+        # etaient des choix explicites de l'admin.
         ("UPDATE llm_models SET active = 1 WHERE source = 'manual'",),
     ),
     (
@@ -165,6 +165,27 @@ SQLITE_COLUMN_PATCHES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
         "ALTER TABLE entities ADD COLUMN role VARCHAR(16)",
         (),
     ),
+    # `0027` (F-9, T11) : temperature par role LLM, nullable sans backfill.
+    (
+        "llm_roles",
+        "temperature",
+        "ALTER TABLE llm_roles ADD COLUMN temperature FLOAT",
+        (),
+    ),
+)
+
+
+#: Index ajoutes par les migrations Alembic, rejoues en dev SQLite (un
+#: `create_all` sur une table existante ne cree pas ses index : une base dev
+#: anterieure a la migration ne les recoit jamais). Une migration qui ajoute
+#: un index doit etre rejouee ici - (index, DDL) ; idempotent.
+SQLITE_INDEX_PATCHES: tuple[tuple[str, str], ...] = (
+    # `0029` (historique d'audit) : filtre par oeuvre + tri `round DESC, id`.
+    (
+        "ix_audit_findings_work_round",
+        "CREATE INDEX ix_audit_findings_work_round "
+        "ON audit_findings (work_id, round, id)",
+    ),
 )
 
 
@@ -185,6 +206,16 @@ async def ensure_schema(engine: AsyncEngine) -> None:
             await conn.exec_driver_sql(ddl)
             for fix in fixes:
                 await conn.exec_driver_sql(fix)
+        for index, ddl in SQLITE_INDEX_PATCHES:
+            exists = (
+                await conn.exec_driver_sql(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?",
+                    (index,),
+                )
+            ).first()
+            if exists is not None:
+                continue
+            await conn.exec_driver_sql(ddl)
 
 
 @asynccontextmanager
