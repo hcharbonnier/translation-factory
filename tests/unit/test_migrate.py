@@ -210,6 +210,7 @@ def test_ensure_schema_replays_0023_0029_on_legacy_sqlite(tmp_path: Path) -> Non
 def _psycopg_url(url: str) -> str:
     return url.replace("postgresql://", "postgresql+psycopg://")
 
+
 def test_upgrade_schema_on_postgresql() -> None:
     dsn = os.environ.get("FACTORY_TEST_PG_URL")
     if not dsn:

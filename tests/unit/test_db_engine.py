@@ -73,6 +73,25 @@ async def _indexes(conn, table: str) -> set[str]:
     return {row["name"] for row in result.mappings()}
 
 
+async def test_sqlite_index_patches_on_fresh_database(tmp_path) -> None:
+    """Base neuve : `create_all` cree la table et ses index ; le rejeu des
+    index doit alors etre un no-op (aucune erreur `index already exists`), y
+    compris au second passage."""
+    path = tmp_path / "fresh.db"
+    engine = make_engine(url=f"sqlite+aiosqlite:///{path}")
+    try:
+        await ensure_schema(engine)
+        async with engine.connect() as conn:
+            indexes = await _indexes(conn, "audit_findings")
+            for name, _ddl in SQLITE_INDEX_PATCHES:
+                assert name in indexes
+        await ensure_schema(engine)
+        async with engine.connect() as conn:
+            assert await _indexes(conn, "audit_findings") == indexes
+    finally:
+        await engine.dispose()
+
+
 async def test_sqlite_index_patches_upgrade_legacy_tables(tmp_path) -> None:
     """`create_all` ne cree pas les index d'une table deja presente : une base
     dev anterieure a `0029` doit recevoir l'index composite via
