@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from factory.db.orm import Chapter, QaResult, Segment, Translation
 from factory.db.orm import Work as WorkRow
 from factory.db.qa_payload import decode_qa_payload, encode_qa_payload
+from factory.web.schemas import QaOut
 
 _PAYLOAD = {
     "passes": [{"batch_index": 0, "issue_keys": [["w1.c0001.p00001", "accuracy", "major"]]}],
@@ -66,6 +67,19 @@ def test_encode_canonical_never_a_json_string() -> None:
     assert encode_qa_payload(_PAYLOAD) == _PAYLOAD
     assert encode_qa_payload(json.dumps(json.dumps(_CHECKS))) == _CHECKS
     assert encode_qa_payload(None) is None
+
+
+def test_qa_out_api_shape_is_object_for_every_storage_form() -> None:
+    """Contrat HTTP : `checks` sort en objet (dict/list), jamais en chaine JSON."""
+    for raw in (json.dumps(_PAYLOAD), json.dumps(json.dumps(_PAYLOAD)), _PAYLOAD):
+        out = QaOut(kind="judge", checks=raw)
+        assert isinstance(out.checks, dict)
+        assert out.checks["issues"][0]["segment_id"] == "w1.c0001.p00001"
+        assert json.loads(out.model_dump_json())["checks"]["confidence"] == 0.42
+    for raw in (json.dumps(_CHECKS), json.dumps(json.dumps(_CHECKS)), _CHECKS):
+        out = QaOut(kind="deterministic", checks=raw)
+        assert isinstance(out.checks, list)
+        assert json.loads(out.model_dump_json())["checks"][0]["name"] == "alignment"
 
 
 async def _seed_translation(session: AsyncSession) -> int:
