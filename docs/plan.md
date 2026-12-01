@@ -24,15 +24,29 @@ par paire de langues ; zh→fr reste le cas de référence et le test de non-ré
 | Socle (ingestion, pré-passe, traduction, QA, export, orchestration, webui, séries, couche LiteLLM) | **Livré** | `CHECKLIST.md` §1–§8 |
 | Nommage des entités (`N1`–`N9`) | **Livré** | décisions §4.2 ; reste le protocole d'évaluation (§7) |
 | Lot A (corrections de correction) | **Livré** | `A-1`…`A-8` ; reste : calibrer la marge de seconde chance |
-| Lot B (QA SOTA) | **Livré** | `B-1`…`B-9` (B-6/B-7/B-8/B-9 clôturés 30/10) ; reste : constantes de routage → `Settings` (reliquat `ThresholdSet`) |
-| Lots C, D (hors D-9), E (reste), F, G | **Partiel** | §5 — C/D livrés (J5 04/11 + J6 05/11, reste D-9) ; F, G à faire |
-| Validation des hypothèses | `V-1`…`V-8`, `V-8a`, `V-11`, `V-13`, `V-14` livrés | reste `V-10` ; `V-15` livré 05/11 (banc contrastif C-4) ; `V-9`, `V-12` livrés 04/11 (E-5, E-5b) |
+| Lot B (QA SOTA) | **Livré** | `B-1`…`B-9` (B-6/B-7/B-8/B-9 clôturés 30/10) ; constantes de routage migrées dans `Settings` (01/12) ; reste : écriture des jeux datés par `B-8` |
+| Lots C, D (D-9 inclus), E, F, G | **Livré** | §5 — J5 04/11, J6 05/11, D-9 05/11, J7 05/11, J8 06/11 |
+| Validation des hypothèses | `V-1`…`V-8`, `V-8a`, `V-11`, `V-13`, `V-14`, `V-15` livrés | `V-10a` (CLI `probe`) livré 01/12 ; `V-10b` (onglet « Sondes ») en attente ; `V-9` non implémenté ; `V-12` différé |
 | **Mesure sur données réelles** | **Pilote + jeu annoté faits** | pilote 20 chapitres (3 chaînes), jeu annoté zh→fr (39 dev / 61 test), Stage 1 : faits ; restent : relecture humaine du jeu, témoin de contamination absent (E-3) |
 
 **Constat directeur** : le code livré a dépassé la mesure. Le plan qualité posait « le lot B
 rend la qualité mesurable, à livrer avant d'ajuster les prompts » ; or la calibration (`B-8`)
 dépend d'un jeu annoté qui n'existe pas, et l'état « 0 » des ablations n'est récupérable que par
 git. La feuille de route (§5) remet donc **la mesure avant la suite**.
+
+### 0.1 Durcissements livrés (01/12/2026)
+
+- `qa_results.checks` : encodage canonique unique (décodeur partagé `db/qa_payload.py`, écriture
+  JSON native) — plus de double encodage.
+- Constantes de routage QA dans `Settings` : poids MQM 25/5/1/0, échec 10,0, confiance 0,6,
+  mineur 3.
+- Garde de dérive de modèle aux frontières d'étape (`ModelDriftGuard`) : `warning` seul,
+  `jobs.result.model_drift`, dédoublonnage, fail-open.
+- CLI `probe` (dix sondes) et rapports JSON uniformes `artifacts/probes/<work>/<date>.json`
+  (V-10a).
+- Goldens de typographie par profil (`fr`, `en`, `other`).
+- Inventaire des chemins de configuration aligné (`deployment.md`, `implementation-plan.md`,
+  `plan-ingestion-txt.md`).
 
 ---
 
@@ -78,9 +92,9 @@ unique :
   reportées à la main, réglages `Settings` en base éditables par l'admin, exigence « `Settings` avec
   date »). Cible : les valeurs vivent dans `Settings` (schéma typé, libellés), l'`ThresholdSet`
   en est l'instantané publié ; `routing.py` lit ce jeu. État J2 : l'instantané lit déjà chaque
-  valeur à sa source unique (l'empreinte ne peut pas diverger des valeurs exécutées) ; restent
-  ouverts la migration des constantes de routage dans `Settings` et l'écriture des jeux datés par
-  B-8 (calibration).
+  valeur à sa source unique (l'empreinte ne peut pas diverger des valeurs exécutées) ; les
+  constantes de routage sont migrées dans `Settings` (01/12) ; reste l'écriture des jeux datés par
+  `B-8` (calibration).
 
 ### 2.2 Graduation des contrôles déterministes  *(R-3)*
 
@@ -101,12 +115,13 @@ CHECKLIST.
 
 ### 2.3 Versions de rendu et invalidation  *(R-1, R-6)*
 
-- `CONTEXT_RENDER_VERSION` est à **4** (hash alias/noyau/résumés, anti-spoiler, type de segment,
+- `CONTEXT_RENDER_VERSION` est à **6** (campagnes 1 et 2 cumulées ; la valeur 4 correspondait à la
+  campagne 1 : hash alias/noyau/résumés, anti-spoiler, type de segment,
   typos ; **J5** : fiche de faits bornée + facettes `statut`/`camp`, guide de style à libellés
-  neutres — campagne 1). Le texte « une seule montée » est abandonné : les lots C (genre, matrice
+  neutres). Le texte « une seule montée » est abandonné : les lots C (genre, matrice
   dirigée),
   D (rendu neutre, budget de préfixe, état de fin d'arc) et F (étiquette « source non traduite »)
-  **changent le rendu** et doivent monter la version. Doctrine : **les montées sont cumulatives et
+  **changent le rendu** et ont monté la version. Doctrine : **les montées sont cumulatives et
   annoncées ; la re-traduction est groupée par l'opérateur** à la fin d'une campagne de lots
   (campagne 1 = J5+J6, campagne 2 = J7). Tant qu'aucun corpus n'est traduit à l'échelle, une
   montée ne coûte rien.
@@ -154,19 +169,19 @@ code). Légende : ✔ livré · ◐ partiel · ○ à faire.
 
 | # | Défaut | Lot | État |
 |---|---|---|---|
-| Q1 | Aucun genre grammatical / pronom / honorifique dans extraction, bible, rendu, hash | C | ○ |
+| Q1 | Aucun genre grammatical / pronom / honorifique dans extraction, bible, rendu, hash | C | ✔ (C-1…C-6, J5/J6 : genre, pronoms, honorifiques, rendu et hash) |
 | Q2 | Audit de cohérence en lecture seule : rien ne re-traduit (invariant 8 non bouclé) | G-1 | ✔ (06/11 : boucle bornée, invalidation ciblée, rondes persistées) |
 | Q3 | Prompt du juge quasi inexistant, score ad hoc | B-1, B-2 | ✔ (calibration `B-8` ○) |
 | Q4 | Verdict porté par le chapitre entier | B-3 | ✔ |
 | Q5 | Défaut critique vu par une minorité de passes supprimé | B-4 | ✔ |
 | Q6 | Aucune détection de source copiée / langue de sortie | B-5 | ✔ (non calibré, `V-13`) |
 | Q7 | Sortie tronquée sans repli ; alignement non validé | A-3, F-7 | ✔ (A-3 ✔ ; F-7 ✔ 04/11) |
-| Q8 | Typographie : seul `fr`, dépendante de la sortie du modèle | E-1, E-2 | ◐ (`fr` ✔ ; autres profils ○) |
+| Q8 | Typographie : seul `fr`, dépendante de la sortie du modèle | E-1, E-2 | ✔ (E-1/E-2 : typographie déterministe par profil ; goldens fr/en/other 01/12) |
 | Q9 | `context_hash` ne couvre pas les alias | A-1 | ✔ |
-| Q10 | Anti-spoiler incomplet | D-1, D-4 | ◐ (alias/décisions à date ✔ ; **révélation d'identité ○**, voir D-1) |
+| Q10 | Anti-spoiler incomplet | D-1, D-4 | ✔ (D-4 + D-1 : lien `alias_of` daté consommé dans le rendu et l'index, J6) |
 
 Fonctionnement : `core_limit` câblé (A-2 ✔) · couture du dernier lot (A-4 ✔) · titres de
-chapitre/œuvre jamais traduits (E-4 ○).
+chapitre/œuvre jamais traduits (E-4 ✔).
 
 ### 3.2 Traduction
 
@@ -193,12 +208,12 @@ chapitre/œuvre jamais traduits (E-4 ○).
 | A3 | Verdict par fenêtre | B-3 | ✔ |
 | A4 | Agrégation avec sévérité dans la clé, pas de plancher critical | B-4 | ✔ |
 | A5 | Copie de source / langue de sortie ; amorce « résidus » en 12ᵉ passe | B-5, B-4 | ✔ |
-| A6 | Contrôles s'arrêtent au premier défaut | B-6 | ○ (collecte exhaustive) |
+| A6 | Contrôles s'arrêtent au premier défaut | B-6 | ✔ (29/10 : collecte exhaustive par contrôle) |
 | A7 | `check_ratio` calibré uniquement zh→fr | B-9 | ✔ (30/10 : bornes par famille de scripts dans `LanguageProfile` + borne robuste par médiane de fenêtre + plancher de longueur source ; zh→fr inchangé, re-mesuré 0/20 FP zh→en) |
 | A8 | `check_numbers` : `\d+` ASCII, sous-chaîne | B-9 | ✔ (30/10 : frontières `(?<!\d)…(?!\d)`, séparateurs de groupement par profil, numéraux chinois structurés via `chinese_to_int` (unité 十/百/千/万, stoplist lexicalisée), table « en lettres » + composition (« trois cents » = 3×100) fr/en, romains canoniques en cible) |
 | A9 | `check_dialogue_punctuation` : seulement `"` / `«` | B-9 (dépend E-1) | ✔ (30/10 : `TypographyProfile.dialogue_quotes` de la **cible** — `fr` « " ” », `none` couverture historique ; cible sans profil = inerte ; autres langues avec E-1) |
 | A10 | `check_tu_vous` : fenêtre entière, `ton`, règles sans date | B-9 | ✔ |
-| A11 | Le juge ne reçoit ni arc, ni continuité, ni scène | B-7 | ✔ (29/10 : arc, continuité, scène compacte en tête des messages, par lot ; `JUDGE_MESSAGE_VERSION = 2` dans `judge_key` ; `judge.md` non édité — E.17.4 ter : décision opérateur, sa ligne « Entrée » reste à rafraîchir à l'occasion d'une re-calibration) |
+| A11 | Le juge ne reçoit ni arc, ni continuité, ni scène | B-7 | ✔ (29/10 : arc, continuité, scène compacte en tête des messages, par lot ; `JUDGE_MESSAGE_VERSION = 2` dans `judge_key` ; `prompts/v5/judge.md` contient déjà sa ligne « Entrée » : guide, résumés, arc, entités) |
 | A12 | Routage non gradué ; confiance 0,6 non calibrée | B-6, B-8 | ✔ (gradation + re-juge B-6 ✔ ; calibration B-8 livrée 30/10 : balayage des 4 décideurs dev/test, seuil de confiance 0,75 dev / κ test 0,302, **garde de capacité refuse le juge actuel pour zh→fr** (κ < 0,6) ; application manuelle des valeurs en attente — règle opérationnelle inchangée) |
 | A13 | Contrôles absents (délimiteurs, méta-texte, mojibake, n-grammes) | B-5 | ✔ |
 
@@ -208,7 +223,7 @@ chapitre/œuvre jamais traduits (E-4 ○).
 |---|---|---|---|
 | P1 | Aucun genre/pronom/honorifique/auto-désignation | C | ✔ *(04/11 données C-1/C-2, 05/11 rendu C-3/C-4/C-5/C-6)* |
 | P2 | Index d'alias = sous-chaîne brute ; `_compact` retire espaces et apostrophes | D-2 | ✔ *(04/11 : frontières de mots par script, `_compact` latin conservateur)* |
-| P3 | Pas d'enrichissement continu (invariant 2) | D-9 | ○ |
+| P3 | Pas d'enrichissement continu (invariant 2) | D-9 | ✔ (05/11 : delta d'entités entre lots d'arcs) |
 | P4 | Anti-spoiler : alias/décisions/entités | D-1, D-4 | ✔ *(04/11 D-4, 05/11 : lien `alias_of` consommé à sa date)* |
 | P5 | Plafond de 100 fusions silencieux | D-3 (bilan A-8 ✔) | ✔ *(04/11 : lots à couverture totale, reliquat compté)* |
 | P6 | Fusions/types validés sans contexte | D-3 | ✔ *(04/11 : extraits `segment_id` + relations/faits dans les messages)* |
@@ -226,14 +241,14 @@ chapitre/œuvre jamais traduits (E-4 ○).
 |---|---|---|---|
 | V1 | Audit en lecture seule | G-1 | ✔ (06/11 : audit fermé, re-traduction ciblée bornée) |
 | V2 | Pas d'audit de style/ton/continuité/dérive | G-2 | ✔ (06/11 : stylométrie déterministe + audit LLM échantillonné aux frontières d'arcs) |
-| V3 | Titres jamais traduits ; libellés d'export en français | E-4 | ○ |
+| V3 | Titres jamais traduits ; libellés d'export en français | E-4 | ✔ (segments `title` traduits ; libellés d'export par profil) |
 | V4 | Couture Temporal sautée pour le dernier lot | A-4 | ✔ |
 | V5 | `context_hash` : alias, textes de résumés ; `_prev_summary` dupliqué | A-1 | ✔ |
 | V6 | Typographie : dispatch en dur, pas de normalisation avant `: ; ! ?` | E-1/E-2 | ◐ |
 | V7 | Seconde chance : voir T8 | A-6 | ✔ |
 | V8 | Budget : coutures non comptées ; `BudgetExceeded` retentée | A-5 | ✔ |
 | V9 | Notes d'auteur non persistées | E-5 | ✔ (04/11 : table + webui + export « section Notes ») |
-| V10 | Profils absents (`ko`, `ru`, `de`, `es`, `it`, `pt` → `other`) | E-6 | ○ |
+| V10 | Profils absents (`ko`, `ru`, `de`, `es`, `it`, `pt` → `other`) | E-6 | ✔ (04/11 : profils déclaratifs) |
 | V11 | EPUB : TOC plate, JSONL pauvre ; tie-break `(attempt, id)` | E-7 (tie-break A-7 ✔) | ◐ |
 | V12 | **Crédits de traducteur/éditeur ingérés comme récit** (mesuré 20/20 chapitres sur `example/`) | E-5b | ✔ **04/11** (règle `en`/`fr` + repli structurel, trace `chapter_author_notes`, V-14) |
 | V13 | Aucun aligneur inter-versions | V-11 ✔ ; V-12 différé | ◐ |
@@ -1283,8 +1298,9 @@ les tranche pas.
   l'humain ; décision d'opérateur ; garde CI par **transport stub biaisé/neutre**.
 - **Critère d'arrêt** d'un ◇ : retiré du plan (◇ → ✔ ou ✘) **seulement** quand son mécanisme a
   produit un verdict **avec données**.
-- **V-10** : rapports JSON + onglet « Sondes » de l'écran Évaluation (travail UI à part entière,
-  l'écran couvre aujourd'hui banc d'essai et calibration).
+- **V-10a** (livré 01/12) : CLI `probe` (dix sondes, 0 LLM) + rapports JSON uniformes
+  `artifacts/probes/<work>/<date>.json`. **V-10b** (en attente) : onglet « Sondes » de l'écran
+  Évaluation (travail UI à part entière ; l'écran couvre aujourd'hui banc d'essai et calibration).
 - **Corpus de référence `example/`** : usage par hypothèse — H5 (quantiles zh→en au niveau
   **chapitre**, robuste à l'alignement ; un appariement par index est **faux** : 990 ¶ zh ↔ 1038 ¶ en),
   A5/H11 (négatifs réels), cas `Lake Rusty.`. Inutile pour H1/H3/H4/H6/H7. Un aligneur paragraphe
@@ -1294,9 +1310,10 @@ les tranche pas.
 
 | Seuil | Valeur de départ | Où | Régime |
 |---|---|---|---|
-| Poids MQM | 25 / 5 / 1 / 0 | `routing.py` → `ThresholdSet` | calibrable (dev/test, §2.1) |
-| `MQM_FAIL_THRESHOLD` | 10,0 | `routing.py` | calibrable |
-| `CONFIDENCE_THRESHOLD` | 0,6 | `routing.py` | calibrable ; **non calibré** |
+| Poids MQM | 25 / 5 / 1 / 0 | `Settings` (repli `routing.py`) → `ThresholdSet` | calibrable (dev/test, §2.1) |
+| `MQM_FAIL_THRESHOLD` | 10,0 | `Settings` (repli `routing.py`) | calibrable |
+| `CONFIDENCE_THRESHOLD` | 0,6 | `Settings` (repli `routing.py`) | calibrable ; **non calibré** |
+| `minor_issue_threshold` | 3 | `Settings` | pré-enregistré ; livré 01/12 |
 | `second_chance_min_gain` | 0,05 | `Settings` | calibrable (A/B) |
 | `generic_copy_of_source_ratio` | 90 (échelle rapidfuzz) | `Settings` | fixé par V-13 |
 | `generic_ngram_min_repeats` | 3 | `Settings` | fixé par sonde |
@@ -1353,8 +1370,12 @@ les tranche pas.
 
 ## 8. Migrations et compatibilité
 
-Dernière migration fusionnée : **`0022`** (`0020` = `term_decisions.confidence`, `0021` =
-`qa_results.score_version`, `0022` = `qa_results.threshold_set`). Chaque migration est
+Dernière migration fusionnée : **`0029`** (index composite `audit_findings.work_id`/`round`).
+La chaîne **`0023`-`0029`** est fusionnée : `0023` notes d'auteur, `0024` métadonnées d'œuvre +
+`prompt_fingerprint`, `0025` pré-passe v2, `0026` `address_matrix.niveau`/`entities.role`, `0027`
+`llm_roles.temperature`, `0028` `audit_findings`, `0029` index d'audit. L'hygiène de rejeu SQLite
+est livrée (01/12) : `llm_roles.temperature` (0027) et l'index composite (0029) sont rejoués par
+`SQLITE_COLUMN_PATCHES`/`SQLITE_INDEX_PATCHES`. Chaque migration est
 **nullable, sans backfill**, `down_revision` =
 dernière réellement fusionnée, toute colonne ajoutée dans `SQLITE_COLUMN_PATCHES` ; les numéros
 sont attribués à la fusion (jamais réservés d'avance). Prévues, par jalon :
@@ -1362,11 +1383,12 @@ sont attribués à la fusion (jamais réservés d'avance). Prévues, par jalon :
 | Jalon | Contenu |
 |---|---|
 | J2 | `qa_results.threshold_set` (estampille du `ThresholdSet`, §2.1) |
-| J3 | `chapter_author_notes` (E-5/E-5b, cause) ; drapeau/segment `title` si E-4 y est avancé |
+| J3 | `chapter_author_notes` (E-5/E-5b, cause) — `0023` *(livré)* ; drapeau/segment `title` si E-4 y est avancé |
 | J4 | `work_metadata` (E-4, étape « métadonnées ») + `translations.prompt_fingerprint` (§2.3) — `0024` |
 | J5 | `entities.gender` + `gender_from_chapter`, marqueurs de personne, `disambiguator`, `alias_of` daté, `supersedes`/`statut`/`camp` des faits (D-5) — `0025` *(livré 04/11)* |
 | J6 | `address_matrix.niveau` (P9), `entities.role` (D-8) — `0026` *(livré 05/11)* ; l'état de fin d'arc structuré (D-7) est **dérivé** de la bible à sa date (source unique, invariant 3) — pas de colonne, sa ref `arc_state` digère le texte rendu |
-| J8 | `audit_findings` (G-1) — `0028` *(livré 06/11, rondes et statuts persistés)* |
+| LLM | `llm_roles.temperature` — `0027` *(livré)* |
+| J8 | `audit_findings` (G-1) — `0028` *(livré 06/11, rondes et statuts persistés)* ; index composite — `0029` *(livré, hygiène SQLite 01/12)* |
 
 V-8a n'a pas de migration (champ JSON optionnel dans la provenance du juge).
 

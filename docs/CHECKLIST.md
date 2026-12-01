@@ -8,10 +8,10 @@ Checklist **unique** du projet. Elle absorbe `CHECKLIST-migration-litellm.md` (s
 Convention : `- [x]` fait · `- [ ]` à faire · `- [!]` alerte. Preuve = code + test présents.
 Les identifiants (`B-6`, `J2`, `V-8a`, `H11`…) renvoient à `docs/plan.md`.
 
-Compteur de non-régression faisant foi : **1722 tests verts** (1 skip ; exécution complète le
-06/11, post-synchronisation webui) · `mypy --strict` (**168 fichiers**) ·
-`ruff` · bundles i18n **rejoués le 06/11** (998 chaînes, parité en/fr OK) ; webui
-(`tsc`/`test:pure`) **rejoués le 06/11** (vert ; audit G-1/G-4, réglages et journal d'audit synchronisés). Flaky corrigé le 29/10 :
+Compteur de non-régression faisant foi : **1794 tests verts** (1 skip ; exécution complète le
+01/12, post-durcissements) · `mypy --strict` (**170 fichiers**) ·
+`ruff` · bundles i18n **rejoués le 01/12** (1012 chaînes, parité en/fr OK) ; webui
+(`tsc`/`test:pure`) **rejoués le 01/12** (vert ; audit G-1/G-4, réglages et journal d'audit synchronisés). Flaky corrigé le 29/10 :
 `test_stop_active_refuses_unconfirmed_conflicts_over_api` (événement `held` partagé jamais
 re-nettoyé entre deux attentes — course sur le statut `running` sous charge). *(Piège
 méthodologique avéré à trois reprises : un handover « non committé » décrivait un état déjà
@@ -86,13 +86,9 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
 - [x] **A-7** hygiène (`extract.md`, docstring, paramètre `source`, tie-break `(attempt, id)`)
 - [x] **A-8** dégradations visibles au bilan (`variant_pairs_dropped`, `unfound_forms`,
       `profile_fallbacks`, `seam_skipped`) — `test_degradations.py`
-- [x] **D-1 (partiel)** anti-spoiler à date : alias, entités, décisions filtrés par
-      `from_chapter`/`first_chapter`/`revealed_at_chapter`/`valid_from_chapter` —
-      `test_alias_anti_spoiler.py`
-- [!] **D-1 : la révélation d'identité n'est pas fermée** (Q10) : `Alias.from_chapter` et
-      `Entity.revealed_at_chapter` sont des *premières apparitions* (`reduce.py`), pas la date d'une
-      fusion d'alias ; le cas « le vieux mendiant = l'Empereur » reste ouvert → `D-4` (J5) + `D-1`
-      reste (J6)
+- [x] **D-1** anti-spoiler à date : alias, entités, décisions filtrés par
+      `from_chapter`/`first_chapter`/`revealed_at_chapter`/`valid_from_chapter` ; lien `alias_of`
+      daté consommé dans le rendu et l'index (J6) — `test_alias_anti_spoiler.py`
 - [x] **F-3** type de segment rendu `[id|type]`
 
 ### 3.2 Lot B — QA SOTA
@@ -116,8 +112,8 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       avec données : 20 chapitres zh↔en réels, 0 FP/0 FN, témoin sain) ; `target_language_id`
       reste `warning` — `lingua` absent de la mesure, aucune promotion sans données
 - [x] **B-9 (partiel)** `check_tu_vous` par segment, règles à date — `test_tu_vous_cases.py`
-- [ ] Dette : normaliser `qa_results.checks` (stockage double-encodé, les lecteurs décodent deux
-      fois — `scripts/pilot_report.py`, `evaluation/annotation.py` ; format applicatif historique)
+- [x] Dette résorbée (01/12) : `qa_results.checks` encodage canonique (`db/qa_payload.py`,
+      écriture JSON native, lecteurs unifiés)
 
 ## 4. Feuille de route restante (suit `docs/plan.md` §5)
 
@@ -725,9 +721,11 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       (verdicts sur jeu annoté zh→fr, cf. J2) · **V-13** — 30/10 : banc FP/FN, verdict `ok`
       avec données (cf. J2) · **V-14** — 04/11 : sonde `credits` (H12), verdict `ok`,
       précision = rappel = 1.0 (banc extraits minimaux versionnés + corpus réel `example/`
-      20/20, témoin « The translator nodded. » conservé ; cf. J3) · [ ] V-15 (J6)
-- [ ] V-9 sonde `judge-length-bias` + transport stub biaisé/neutre ; commande `probe` à budget plafonné (H8)
-- [ ] V-10 rapports `artifacts/probes/<work>/<date>.json`, onglet « Sondes » de l'écran Évaluation
+      20/20, témoin « The translator nodded. » conservé ; cf. J3) · [x] V-15 (J6, livré 05/11 :
+      banc contrastif C-4)
+- [ ] V-9 sonde `judge-length-bias` + transport stub biaisé/neutre ; commande `probe` à budget plafonné (H8) — non implémenté
+- [x] V-10a rapports `artifacts/probes/<work>/<date>.json` + CLI `probe` (dix sondes) — 01/12
+- [ ] V-10b onglet « Sondes » de l'écran Évaluation
 - [!] **Non automatisable en CI** (encadré, pas tranché) : H8, H9, H14 (corrélation humaine), H15 ;
       jeu annoté humain à constituer par l'opérateur — *30/10 : H9 et H14 ont reçu leur verdict
       machine sur le jeu annoté (étiquettes proxy D-P2) ; la corrélation à l'humain attend la
@@ -792,8 +790,8 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       A/B qualité/coût du fenêtrage dynamique contre le mode fixe 25
 - [ ] **Seconde chance — avant activation par défaut** : A/B avec le gate ouvert (taux de flaggés
       résolus sans humain, coût par segment accepté, MQM en aveugle) + recalibration du juge
-- [ ] Docs : `architecture.md` §8.2/8.3 (score MQM, verdict par segment, confirmation, génériques),
-      `deployment.md` (inventaire des variables), `implementation-plan.md` (`models.yaml`, `httpx`)
+- [x] Docs : `architecture.md` §8.2/8.3 (déjà à jour), `deployment.md` (inventaire des
+      variables), `implementation-plan.md` (`models.yaml`, `httpx`) — alignés 01/12
 
 ## 10. Étapes opérateur / hors code (un seul endroit)
 
@@ -820,7 +818,8 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
 - [x] Limites de débit fournisseur (RPM/TPM, backoff) — vécu 28/10 : fenêtres de rejet ~90 s ;
       retries SDK portés à 15 (6 essais ≈ 15 s de patience ne suffisaient pas — `MAX_RETRY_DELAY`
       plafonne le backoff à 8 s)
-- [ ] Modèle épinglé dans le manifeste, alerte sur changement en cours de run
+- [x] Modèle épinglé dans le manifeste, alerte sur changement en cours de run — `ModelDriftGuard`
+      (warning seul, `jobs.result.model_drift`, dédoublonnage, fail-open) 01/12
 - [ ] Faux positifs des contrôles `blocking` récents (sondes V-13) — `copy_of_source` et
       `target_language_id` requalifiés `warning` le 29/10 en attendant V-13 (plan §2.2)
 
@@ -832,7 +831,9 @@ notes `STATUS_*.md` absorbés dans `docs/rapport.md`. Fusion du 27/10 : `plan-qu
 absorbés dans `docs/plan.md` et ce fichier. Dates clés : socle 15/10 · multilingue 16/10 · durable
 16/10 · SOTA 18/10 · webui 18–22/10 · séries 21/10 · parallélisme 20/10 · pipeline complet 22/10 ·
 LiteLLM 25–26/10 · nommage 27/10 · lots A, B-1…B-5, V-1…V-7, V-11 27/10 · pilote J1 28–29/10 ·
-ouverture J2 (B-6 collecte + re-juge, requalification, `ThresholdSet`) + V-16 29/10.
+ouverture J2 (B-6 collecte + re-juge, requalification, `ThresholdSet`) + V-16 29/10 ·
+durcissements post-J8 (qa checks, routage `Settings`, dérive de modèle, probe CLI, goldens
+typographie, config) 01/12.
 
 ## 13. Résultats du pilote J1 (relevés E.5, 28–29/10)
 
@@ -921,3 +922,18 @@ aucune constante de `qa/routing.py` touchée, `judge.md` non édité.
       aucun extrait à livrer.
 - [ ] Livrable conditionnel : extrait de `judge.md` à jour **si et seulement si** des seuils
       ont bougé
+
+## 15. Durcissements post-J8 (01/12/2026)
+
+- [x] `qa_results.checks` canonique : décodeur partagé `db/qa_payload.py`, écriture JSON native,
+      lecteurs unifiés (plus de double encodage)
+- [x] Constantes de routage QA dans `Settings` (poids 25/5/1/0, échec 10,0, confiance 0,6,
+      mineur 3), lues par `qa/routing.py` et `qa/thresholds.py`
+- [x] Garde de dérive de modèle aux frontières d'étape (`ModelDriftGuard`, `warning` seul,
+      `jobs.result.model_drift`, dédoublonnage, fail-open)
+- [x] CLI `probe` (dix sondes) et rapports JSON uniformes `artifacts/probes/<work>/<date>.json`
+      (V-10a)
+- [x] Goldens de typographie par profil (`fr`, `en`, `other`) : sortie exacte + idempotence,
+      garde CRLF
+- [x] Inventaire des chemins de configuration aligné (`deployment.md`, `implementation-plan.md`,
+      `plan-ingestion-txt.md`)
