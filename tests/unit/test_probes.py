@@ -7,10 +7,12 @@ import math
 from pathlib import Path
 
 import pytest
+from typer.testing import CliRunner
 
+from factory.cli import app
 from factory.context.alias_index import AliasIndex
 from factory.context.assembler import Window
-from factory.evaluation import probes
+from factory.evaluation import probe_report, probes
 from factory.models.bible import Bible, Entity, EntityType, SegmentRisk, TermDecision
 from factory.models.ir import Segment, SegmentType
 from factory.prepass import reduce
@@ -570,3 +572,246 @@ def test_probe_credits_skipped_without_data() -> None:
     assert (
         probes.probe_credits([("c0", "Text.")], [], language="en").verdict == "skipped"
     )
+
+
+# ---------------------------------------------------------------------------
+# Rapport uniforme (V-10a) : schema, serialisation deterministe, chemin, CLI.
+# ---------------------------------------------------------------------------
+
+
+def _sample_result() -> probes.ProbeResult:
+    return probes.ProbeResult(
+        name="variant_cap",
+        value=0.0,
+        threshold=0.0,
+        verdict="ok",
+        n=3,
+        detail={"residual": 0},
+        version=2,
+        threshold_fixed_on="2026-10-26",
+    )
+
+
+def test_probe_report_schema_and_roundtrip() -> None:
+    result = _sample_result()
+    report = probe_report.build_report(
+        result,
+        work="w1",
+        parameters={"min_len": 4},
+        timestamp="2026-12-01T12:34:56Z",
+        commit="abc123",
+    )
+
+    assert report["schema"] == "probe-report"
+    assert report["schema_version"] == probe_report.SCHEMA_VERSION
+    assert report["spec_version"] == "V-10a"
+    assert report["probe"] == "variant_cap"
+    assert report["work"] == "w1"
+    assert report["parameters"] == {"min_len": 4}
+    assert report["versions"] == {"probe": 2, "threshold_fixed_on": "2026-10-26"}
+    assert report["commit"] == "abc123"
+    assert report["timestamp"] == "2026-12-01T12:34:56Z"
+    assert report["date"] == "2026-12-01"
+    assert report["verdict"] == "ok"
+    assert report["result"] == result.to_dict()
+
+    loaded = json.loads(probe_report.serialize_report(report))
+    assert loaded == report
+
+
+def test_probe_report_serialization_is_deterministic() -> None:
+    report = probe_report.build_report(
+        _sample_result(),
+        work="w1",
+        parameters={"b": 2, "a": 1},
+        timestamp="2026-12-01T00:00:00Z",
+        commit=None,
+    )
+
+    first = probe_report.serialize_report(report)
+    second = probe_report.serialize_report(report)
+
+    assert first == second
+    assert list(json.loads(first)) == sorted(json.loads(first))
+    assert first.endswith("\n")
+
+
+def test_probe_report_path_layout(tmp_path: Path) -> None:
+    path = probe_report.report_path(
+        tmp_path / "artifacts", "example-zh-en", "2026-12-01T23:59:59Z"
+    )
+
+    assert path == tmp_path / "artifacts" / "probes" / "example-zh-en" / "2026-12-01.json"
+    with pytest.raises(ValueError):
+        probe_report.report_path(tmp_path, "../escape", "2026-12-01T00:00:00Z")
+
+
+def test_cli_probe_variant_cap_writes_uniform_report(tmp_path: Path) -> None:
+    groups = tmp_path / "groups.json"
+    groups.write_text(json.dumps({"Han": 5, "Hannah": 3}), encoding="utf-8")
+    artifacts = tmp_path / "artifacts"
+
+    outcome = CliRunner().invoke(
+        app,
+        [
+            "probe",
+            "variant-cap",
+            str(groups),
+            "--work",
+            "demo",
+            "--artifacts-dir",
+            str(artifacts),
+        ],
+    )
+
+    assert outcome.exit_code == 0, outcome.output
+    files = list((artifacts / "probes" / "demo").glob("*.json"))
+    assert len(files) == 1
+    payload = json.loads(files[0].read_text(encoding="utf-8"))
+    assert payload["probe"] == "variant_cap"
+    assert payload["work"] == "demo"
+    assert payload["parameters"]["min_len"] == 4
+    assert payload["result"]["verdict"] == "ok"
+    assert payload["schema_version"] == probe_report.SCHEMA_VERSION
+
+
+def test_probe_report_two_builds_are_byte_stable() -> None:
+    first = probe_report.build_report(
+        _sample_result(),
+        work="w1",
+        parameters={"min_len": 4},
+        timestamp="2026-12-01T12:34:56Z",
+        commit="abc123",
+    )
+    second = probe_report.build_report(
+        _sample_result(),
+        work="w1",
+        parameters={"min_len": 4},
+        timestamp="2026-12-01T12:34:56Z",
+        commit="abc123",
+    )
+
+    assert probe_report.serialize_report(first) == probe_report.serialize_report(
+        second
+    )
+
+
+def test_cli_probe_invalid_json_exits_without_traceback(tmp_path: Path) -> None:
+    groups = tmp_path / "bad.json"
+    groups.write_text("{not json", encoding="utf-8")
+    artifacts = tmp_path / "artifacts"
+
+    outcome = CliRunner().invoke(
+        app,
+        [
+            "probe",
+            "variant-cap",
+            str(groups),
+            "--work",
+            "demo",
+            "--artifacts-dir",
+            str(artifacts),
+        ],
+    )
+
+    assert outcome.exit_code != 0
+    assert "Traceback" not in outcome.output
+    assert not (artifacts / "probes").exists()
+
+
+def test_cli_probe_invalid_ratio_jsonl_exits_without_traceback(tmp_path: Path) -> None:
+    rows = tmp_path / "bad.jsonl"
+    rows.write_text("{not json", encoding="utf-8")
+    artifacts = tmp_path / "artifacts"
+
+    outcome = CliRunner().invoke(
+        app,
+        [
+            "probe",
+            "ratio-calibration",
+            str(rows),
+            "--work",
+            "demo",
+            "--artifacts-dir",
+            str(artifacts),
+        ],
+    )
+
+    assert outcome.exit_code != 0
+    assert "Traceback" not in outcome.output
+    assert not (artifacts / "probes").exists()
+
+
+def test_cli_probe_missing_file_exits_nonzero(tmp_path: Path) -> None:
+    outcome = CliRunner().invoke(
+        app,
+        [
+            "probe",
+            "variant-cap",
+            str(tmp_path / "absent.json"),
+            "--work",
+            "demo",
+        ],
+    )
+
+    assert outcome.exit_code != 0
+    assert "Traceback" not in outcome.output
+
+
+def test_cli_probe_rejects_work_path_traversal(tmp_path: Path) -> None:
+    groups = tmp_path / "groups.json"
+    groups.write_text(json.dumps({"Han": 5, "Hannah": 3}), encoding="utf-8")
+    artifacts = tmp_path / "artifacts"
+
+    outcome = CliRunner().invoke(
+        app,
+        [
+            "probe",
+            "variant-cap",
+            str(groups),
+            "--work",
+            "../escape",
+            "--artifacts-dir",
+            str(artifacts),
+        ],
+    )
+
+    assert outcome.exit_code != 0
+    assert not (tmp_path / "escape").exists()
+    assert not (artifacts / "probes").exists()
+
+
+@pytest.mark.parametrize(
+    ("command", "required"),
+    [
+        ("variant-cap", ["groups_file", "--work"]),
+        ("hard-window-rate", ["windows_file", "bible_file", "--work"]),
+        ("typography-delta", ["records_file", "--language", "--work"]),
+        ("ratio-calibration", ["parallel_file", "--work"]),
+        ("ratio-bounds", ["records_file", "--work"]),
+        ("names", ["records_file", "bible_file", "--work"]),
+        ("judge-severity", ["records_file", "--work"]),
+        ("copy-of-source", ["records_file", "--work"]),
+        ("judge-agreement", ["records_file", "--work"]),
+        ("credits", ["chapters_file", "expected_file", "--language", "--work"]),
+    ],
+)
+def test_cli_probe_help_lists_required_inputs(
+    command: str, required: list[str]
+) -> None:
+    outcome = CliRunner().invoke(app, ["probe", command, "--help"])
+
+    assert outcome.exit_code == 0, outcome.output
+    assert "Usage:" in outcome.output
+    for token in required:
+        assert token in outcome.output
+    assert "required" in outcome.output
+
+
+def test_cli_judge_agreement_help_names_key_shape() -> None:
+    outcome = CliRunner().invoke(app, ["probe", "judge-agreement", "--help"])
+
+    assert outcome.exit_code == 0, outcome.output
+    normalized = " ".join(outcome.output.split())
+    assert "document, categorie," in normalized
+    assert "explication" in normalized

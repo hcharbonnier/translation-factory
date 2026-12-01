@@ -21,7 +21,7 @@ from factory.db.orm import LlmCall, Segment
 from factory.db.orm import Work as WorkRow
 from factory.evaluation import bench as bench_mod
 from factory.evaluation import chapter_ab as chab_mod
-from factory.evaluation import proxy_annotation
+from factory.evaluation import probe_report, probes, proxy_annotation
 from factory.evaluation import repair_eval as repair_eval_mod
 from factory.ingestion import pipeline
 from factory.ingestion.encoding import decode_text
@@ -1556,6 +1556,542 @@ def chapter_ab(
             await engine.dispose()
 
     asyncio.run(run())
+
+
+probe_app = typer.Typer(help="Sondes de mesure (V-10a) : 0 LLM, rapport JSON uniforme.")
+app.add_typer(probe_app, name="probe")
+
+
+def _probe_json(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise typer.BadParameter(f"fichier JSON illisible : {path} ({exc})") from exc
+
+
+def _probe_jsonl(path: Path) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    try:
+        with path.open(encoding="utf-8") as fh:
+            for line in fh:
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                if not isinstance(row, dict):
+                    raise typer.BadParameter(f"ligne JSONL non objet dans {path}")
+                rows.append(row)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise typer.BadParameter(f"fichier JSONL illisible : {path} ({exc})") from exc
+    return rows
+
+
+def _probe_field(row: dict[str, Any], key: str) -> Any:
+    if key not in row:
+        raise typer.BadParameter(f"champ obligatoire absent : {key!r}")
+    return row[key]
+
+
+def _probe_as_int(value: Any, label: str) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError) as exc:
+        raise typer.BadParameter(f"{label} : entier attendu ({value!r})") from exc
+
+
+def _probe_int(row: dict[str, Any], key: str) -> int:
+    return _probe_as_int(_probe_field(row, key), key)
+
+
+def _probe_bible(path: Path) -> Any:
+    from pydantic import ValidationError
+
+    from factory.models.bible import Bible
+
+    try:
+        return Bible.model_validate(_probe_json(path))
+    except ValidationError as exc:
+        raise typer.BadParameter(f"bible invalide : {path}") from exc
+
+
+def _probe_segment(value: Any) -> Any:
+    from pydantic import ValidationError
+
+    from factory.models.ir import Segment
+
+    try:
+        return Segment.model_validate(value)
+    except ValidationError as exc:
+        raise typer.BadParameter("segment invalide dans le JSON de fenetres") from exc
+
+
+def _probe_issue_key(key: Any) -> tuple[str, str, str]:
+    if not isinstance(key, (list, tuple)) or len(key) != 3:
+        raise typer.BadParameter(
+            "cle de defaut attendue : (document, categorie, explication)"
+        )
+    return (str(key[0]), str(key[1]), str(key[2]))
+
+
+def _probe_mention(form: str) -> Any:
+    from factory.models.bible import EntityType
+    from factory.prepass import reduce
+
+    return reduce._Mention(
+        form=form, type=EntityType.CHARACTER, chapter=1, role="mention"
+    )
+
+
+def _probe_output(
+    result: probes.ProbeResult,
+    *,
+    work: str,
+    parameters: dict[str, Any],
+    artifacts_dir: Path | None,
+) -> Path:
+    if not WORK_ID_PATTERN.match(work):
+        raise typer.BadParameter("identifiant d'oeuvre invalide (1-32 car. [A-Za-z0-9_-])")
+    stamp = probe_report.utc_timestamp()
+    report = probe_report.build_report(
+        result, work=work, parameters=parameters, timestamp=stamp
+    )
+    base = artifacts_dir if artifacts_dir is not None else get_settings().artifacts_dir
+    path = probe_report.report_path(base, work, stamp)
+    try:
+        probe_report.write_report(report, path)
+    except OSError as exc:
+        raise typer.BadParameter(f"rapport non ecrit : {path} ({exc})") from exc
+    typer.echo(f"sonde : {result.name} - verdict {result.verdict} - n={result.n}")
+    typer.echo(f"rapport : {path}")
+    return path
+
+
+@probe_app.command("variant-cap")
+def probe_variant_cap_cmd(
+    groups_file: Annotated[
+        Path,
+        typer.Argument(
+            exists=True,
+            help="JSON : objet {forme: occurrences} ou liste de {form, count}",
+        ),
+    ],
+    work: Annotated[str, typer.Option(help="ID de l'oeuvre (dossier du rapport)")],
+    min_len: Annotated[
+        int, typer.Option(help="Longueur minimale des candidats (seuil du profil source)")
+    ] = 4,
+    artifacts_dir: Annotated[
+        Path | None,
+        typer.Option("--artifacts-dir", help="Racine des rapports (defaut : settings)"),
+    ] = None,
+) -> None:
+    """Reliquat de variantes hors du plan de lots (D-3)."""
+    data = _probe_json(groups_file)
+    groups: dict[str, list[Any]] = {}
+
+    def add(form: str, count: int) -> None:
+        groups.setdefault(form, []).extend(_probe_mention(form) for _ in range(count))
+
+    if isinstance(data, dict):
+        for form, count in data.items():
+            add(str(form), _probe_as_int(count, f"occurrences de {form!r}"))
+    elif isinstance(data, list):
+        for item in data:
+            if isinstance(item, str):
+                add(item, 1)
+            elif isinstance(item, dict):
+                add(
+                    str(_probe_field(item, "form")),
+                    _probe_as_int(item.get("count", 1), "count"),
+                )
+            else:
+                raise typer.BadParameter("entree de groupe illisible")
+    else:
+        raise typer.BadParameter("JSON de groupes attendu : objet ou liste")
+    result = probes.probe_variant_cap(groups, min_len=min_len)
+    _probe_output(
+        result,
+        work=work,
+        parameters={"min_len": min_len, "groups_file": str(groups_file)},
+        artifacts_dir=artifacts_dir,
+    )
+
+
+@probe_app.command("hard-window-rate")
+def probe_hard_window_rate_cmd(
+    windows_file: Annotated[
+        Path,
+        typer.Argument(
+            exists=True,
+            help="JSON : liste de {chapter_index, segments:[{id,index,source_text,...}]}",
+        ),
+    ],
+    bible_file: Annotated[Path, typer.Argument(exists=True, help="JSON de la bible")],
+    work: Annotated[str, typer.Option(help="ID de l'oeuvre (dossier du rapport)")],
+    threshold: Annotated[float, typer.Option(help="Seuil d'alerte")] = 0.5,
+    artifacts_dir: Annotated[
+        Path | None,
+        typer.Option("--artifacts-dir", help="Racine des rapports (defaut : settings)"),
+    ] = None,
+) -> None:
+    """Part des fenetres escaladees, avec cause de l'escalade (F-9)."""
+    from factory.context.assembler import Window
+
+    bible = _probe_bible(bible_file)
+    raw = _probe_json(windows_file)
+    if not isinstance(raw, list):
+        raise typer.BadParameter("JSON de fenetres attendu : liste")
+    windows: list[Window] = []
+    for entry in raw:
+        if not isinstance(entry, dict):
+            raise typer.BadParameter("fenetre illisible")
+        segments = tuple(
+            _probe_segment(segment) for segment in _probe_field(entry, "segments")
+        )
+        windows.append(
+            Window(
+                work_id=str(entry.get("work_id", work)),
+                chapter_index=_probe_int(entry, "chapter_index"),
+                segments=segments,
+            )
+        )
+    result = probes.probe_hard_window_rate(windows, bible, threshold=threshold)
+    _probe_output(
+        result,
+        work=work,
+        parameters={
+            "threshold": threshold,
+            "windows_file": str(windows_file),
+            "bible_file": str(bible_file),
+        },
+        artifacts_dir=artifacts_dir,
+    )
+
+
+@probe_app.command("typography-delta")
+def probe_typography_delta_cmd(
+    records_file: Annotated[
+        Path,
+        typer.Argument(
+            exists=True,
+            help="JSONL : {segment_id, before, published}",
+        ),
+    ],
+    language: Annotated[str, typer.Option(help="Langue cible de la typographie")],
+    work: Annotated[str, typer.Option(help="ID de l'oeuvre (dossier du rapport)")],
+    artifacts_dir: Annotated[
+        Path | None,
+        typer.Option("--artifacts-dir", help="Racine des rapports (defaut : settings)"),
+    ] = None,
+) -> None:
+    """Part de segments dont le texte publie differe de la typographie calculee."""
+    records = [
+        (
+            str(_probe_field(row, "segment_id")),
+            str(_probe_field(row, "before")),
+            str(_probe_field(row, "published")),
+        )
+        for row in _probe_jsonl(records_file)
+    ]
+    result = probes.probe_typography_delta(records, language)
+    _probe_output(
+        result,
+        work=work,
+        parameters={"language": language, "records_file": str(records_file)},
+        artifacts_dir=artifacts_dir,
+    )
+
+
+@probe_app.command("ratio-calibration")
+def probe_ratio_calibration_cmd(
+    parallel_file: Annotated[
+        Path,
+        typer.Argument(
+            exists=True,
+            help="JSONL de parallel_corpus.write_jsonl (source_chars, target_chars, langues)",
+        ),
+    ],
+    work: Annotated[str, typer.Option(help="ID de l'oeuvre (dossier du rapport)")],
+    threshold: Annotated[float, typer.Option(help="Seuil de faux positifs")] = 0.05,
+    artifacts_dir: Annotated[
+        Path | None,
+        typer.Option("--artifacts-dir", help="Racine des rapports (defaut : settings)"),
+    ] = None,
+) -> None:
+    """Calibration des bornes de ratio sur des traductions humaines (H5)."""
+    try:
+        records = probes.ratio_records_from_jsonl(parallel_file)
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        raise typer.BadParameter(
+            f"JSONL de ratio illisible : {parallel_file} ({exc})"
+        ) from exc
+    result = probes.probe_ratio_calibration(records, threshold=threshold)
+    _probe_output(
+        result,
+        work=work,
+        parameters={"threshold": threshold, "parallel_file": str(parallel_file)},
+        artifacts_dir=artifacts_dir,
+    )
+
+
+@probe_app.command("ratio-bounds")
+def probe_ratio_bounds_cmd(
+    records_file: Annotated[
+        Path,
+        typer.Argument(
+            exists=True,
+            help="JSONL : {type, source_chars, target_chars, source_language, target_language}",
+        ),
+    ],
+    work: Annotated[str, typer.Option(help="ID de l'oeuvre (dossier du rapport)")],
+    threshold: Annotated[float, typer.Option(help="Seuil de faux positifs")] = 0.05,
+    margin: Annotated[float, typer.Option(help="Marge d'elargissement des bornes")] = 0.10,
+    artifacts_dir: Annotated[
+        Path | None,
+        typer.Option("--artifacts-dir", help="Racine des rapports (defaut : settings)"),
+    ] = None,
+) -> None:
+    """Bornes de ratio par type proposees sur traductions reelles (V-7)."""
+    records = [
+        (
+            str(_probe_field(row, "type")),
+            _probe_int(row, "source_chars"),
+            _probe_int(row, "target_chars"),
+            str(row.get("source_language", "")),
+            str(row.get("target_language", "")),
+        )
+        for row in _probe_jsonl(records_file)
+    ]
+    result = probes.propose_ratio_bounds(records, threshold=threshold, margin=margin)
+    _probe_output(
+        result,
+        work=work,
+        parameters={
+            "threshold": threshold,
+            "margin": margin,
+            "records_file": str(records_file),
+        },
+        artifacts_dir=artifacts_dir,
+    )
+
+
+@probe_app.command("names")
+def probe_names_cmd(
+    records_file: Annotated[
+        Path,
+        typer.Argument(exists=True, help="JSONL : {segment_id, source, target}"),
+    ],
+    bible_file: Annotated[Path, typer.Argument(exists=True, help="JSON de la bible")],
+    work: Annotated[str, typer.Option(help="ID de l'oeuvre (dossier du rapport)")],
+    source_language: Annotated[
+        str | None, typer.Option(help="Langue source (politique de frontieres d'alias)")
+    ] = None,
+    target_language: Annotated[str, typer.Option(help="Langue cible")] = "fr",
+    threshold: Annotated[float, typer.Option(help="Seuil de faux positifs")] = 0.05,
+    artifacts_dir: Annotated[
+        Path | None,
+        typer.Option("--artifacts-dir", help="Racine des rapports (defaut : settings)"),
+    ] = None,
+) -> None:
+    """Banc FP/FN du controle des noms de bible (J2-bis)."""
+    from factory.context.alias_index import AliasIndex
+
+    bible = _probe_bible(bible_file)
+    aliases = [(entity.canonical_form, entity.id) for entity in bible.entities]
+    aliases.extend((alias.alias_form, alias.entity_id) for alias in bible.aliases)
+    index = AliasIndex(aliases, source_language=source_language)
+    records = [
+        (
+            str(_probe_field(row, "segment_id")),
+            str(_probe_field(row, "source")),
+            str(_probe_field(row, "target")),
+        )
+        for row in _probe_jsonl(records_file)
+    ]
+    result = probes.probe_names(
+        records,
+        bible=bible,
+        alias_index=index,
+        target_language=target_language,
+        threshold=threshold,
+    )
+    _probe_output(
+        result,
+        work=work,
+        parameters={
+            "threshold": threshold,
+            "target_language": target_language,
+            "source_language": source_language,
+            "records_file": str(records_file),
+            "bible_file": str(bible_file),
+        },
+        artifacts_dir=artifacts_dir,
+    )
+
+
+@probe_app.command("judge-severity")
+def probe_judge_severity_cmd(
+    records_file: Annotated[
+        Path,
+        typer.Argument(
+            exists=True,
+            help="JSONL : {segment_id, human_bad, judge_bad}",
+        ),
+    ],
+    work: Annotated[str, typer.Option(help="ID de l'oeuvre (dossier du rapport)")],
+    artifacts_dir: Annotated[
+        Path | None,
+        typer.Option("--artifacts-dir", help="Racine des rapports (defaut : settings)"),
+    ] = None,
+) -> None:
+    """Severite du juge : rappel sur les refus humains et precision (J2-bis)."""
+    records = [
+        (
+            str(_probe_field(row, "segment_id")),
+            bool(_probe_field(row, "human_bad")),
+            bool(_probe_field(row, "judge_bad")),
+        )
+        for row in _probe_jsonl(records_file)
+    ]
+    result = probes.probe_judge_severity(records)
+    _probe_output(
+        result,
+        work=work,
+        parameters={"records_file": str(records_file)},
+        artifacts_dir=artifacts_dir,
+    )
+
+
+@probe_app.command("copy-of-source")
+def probe_copy_of_source_cmd(
+    records_file: Annotated[
+        Path,
+        typer.Argument(exists=True, help="JSONL : {source, target, target_language}"),
+    ],
+    work: Annotated[str, typer.Option(help="ID de l'oeuvre (dossier du rapport)")],
+    threshold: Annotated[float, typer.Option(help="Seuil de faux positifs")] = 0.05,
+    copy_ratio: Annotated[
+        int, typer.Option(help="Ratio de copie (echelle rapidfuzz)")
+    ] = 90,
+    lingua_min_confidence: Annotated[
+        float, typer.Option(help="Confiance minimale du detecteur de langue")
+    ] = 0.5,
+    artifacts_dir: Annotated[
+        Path | None,
+        typer.Option("--artifacts-dir", help="Racine des rapports (defaut : settings)"),
+    ] = None,
+) -> None:
+    """Banc FP/FN de copy_of_source, target_script, target_language_id (V-13)."""
+    records = [
+        (
+            str(_probe_field(row, "source")),
+            str(_probe_field(row, "target")),
+            str(_probe_field(row, "target_language")),
+        )
+        for row in _probe_jsonl(records_file)
+    ]
+    result = probes.probe_copy_of_source(
+        records,
+        threshold=threshold,
+        copy_ratio=copy_ratio,
+        lingua_min_confidence=lingua_min_confidence,
+    )
+    _probe_output(
+        result,
+        work=work,
+        parameters={
+            "threshold": threshold,
+            "copy_ratio": copy_ratio,
+            "lingua_min_confidence": lingua_min_confidence,
+            "records_file": str(records_file),
+        },
+        artifacts_dir=artifacts_dir,
+    )
+
+
+@probe_app.command("judge-agreement")
+def probe_judge_agreement_cmd(
+    records_file: Annotated[
+        Path,
+        typer.Argument(
+            exists=True,
+            help="JSON : liste de fenetres, chaque fenetre = liste de passes "
+            "(cle (document, categorie, explication) ou null)",
+        ),
+    ],
+    work: Annotated[str, typer.Option(help="ID de l'oeuvre (dossier du rapport)")],
+    artifacts_dir: Annotated[
+        Path | None,
+        typer.Option("--artifacts-dir", help="Racine des rapports (defaut : settings)"),
+    ] = None,
+) -> None:
+    """Desaccord inter-passes du juge (V-8, H9), mesure informative."""
+    raw = _probe_json(records_file)
+    if not isinstance(raw, list):
+        raise typer.BadParameter("JSON attendu : liste de fenetres")
+    windows: list[tuple[tuple[tuple[str, str, str], ...] | None, ...]] = []
+    for window in raw:
+        if not isinstance(window, list):
+            raise typer.BadParameter("fenetre illisible : liste de passes attendue")
+        passes: list[tuple[tuple[str, str, str], ...] | None] = []
+        for vote in window:
+            if vote is None:
+                passes.append(None)
+                continue
+            if not isinstance(vote, list):
+                raise typer.BadParameter("passe illisible : liste de cles attendue")
+            passes.append(tuple(_probe_issue_key(key) for key in vote))
+        windows.append(tuple(passes))
+    result = probes.probe_judge_agreement(windows)
+    _probe_output(
+        result,
+        work=work,
+        parameters={"records_file": str(records_file)},
+        artifacts_dir=artifacts_dir,
+    )
+
+
+@probe_app.command("credits")
+def probe_credits_cmd(
+    chapters_file: Annotated[
+        Path,
+        typer.Argument(exists=True, help="JSONL : {chapter_id, text}"),
+    ],
+    expected_file: Annotated[
+        Path,
+        typer.Argument(exists=True, help="JSONL : {chapter_id, line} (paratexte attendu)"),
+    ],
+    work: Annotated[str, typer.Option(help="ID de l'oeuvre (dossier du rapport)")],
+    language: Annotated[str, typer.Option(help="Langue du corpus")],
+    repeat_ratio: Annotated[
+        float, typer.Option(help="Ratio de repetition du repli structurel")
+    ] = 0.8,
+    artifacts_dir: Annotated[
+        Path | None,
+        typer.Option("--artifacts-dir", help="Racine des rapports (defaut : settings)"),
+    ] = None,
+) -> None:
+    """Banc FP/FN de la detection des credits de traducteur/editeur (V-14)."""
+    chapters = [
+        (str(_probe_field(row, "chapter_id")), str(_probe_field(row, "text")))
+        for row in _probe_jsonl(chapters_file)
+    ]
+    expected = [
+        (str(_probe_field(row, "chapter_id")), str(_probe_field(row, "line")))
+        for row in _probe_jsonl(expected_file)
+    ]
+    result = probes.probe_credits(
+        chapters, expected, language=language, repeat_ratio=repeat_ratio
+    )
+    _probe_output(
+        result,
+        work=work,
+        parameters={
+            "language": language,
+            "repeat_ratio": repeat_ratio,
+            "chapters_file": str(chapters_file),
+            "expected_file": str(expected_file),
+        },
+        artifacts_dir=artifacts_dir,
+    )
 
 
 @app.command()
