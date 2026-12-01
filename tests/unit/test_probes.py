@@ -7,10 +7,12 @@ import math
 from pathlib import Path
 
 import pytest
+from typer.testing import CliRunner
 
+from factory.cli import app
 from factory.context.alias_index import AliasIndex
 from factory.context.assembler import Window
-from factory.evaluation import probes
+from factory.evaluation import probe_report, probes
 from factory.models.bible import Bible, Entity, EntityType, SegmentRisk, TermDecision
 from factory.models.ir import Segment, SegmentType
 from factory.prepass import reduce
@@ -570,3 +572,104 @@ def test_probe_credits_skipped_without_data() -> None:
     assert (
         probes.probe_credits([("c0", "Text.")], [], language="en").verdict == "skipped"
     )
+
+
+# ---------------------------------------------------------------------------
+# Rapport uniforme (V-10a) : schema, serialisation deterministe, chemin, CLI.
+# ---------------------------------------------------------------------------
+
+
+def _sample_result() -> probes.ProbeResult:
+    return probes.ProbeResult(
+        name="variant_cap",
+        value=0.0,
+        threshold=0.0,
+        verdict="ok",
+        n=3,
+        detail={"residual": 0},
+        version=2,
+        threshold_fixed_on="2026-10-26",
+    )
+
+
+def test_probe_report_schema_and_roundtrip() -> None:
+    result = _sample_result()
+    report = probe_report.build_report(
+        result,
+        work="w1",
+        parameters={"min_len": 4},
+        timestamp="2026-12-01T12:34:56Z",
+        commit="abc123",
+    )
+
+    assert report["schema"] == "probe-report"
+    assert report["schema_version"] == probe_report.SCHEMA_VERSION
+    assert report["spec_version"] == "V-10a"
+    assert report["probe"] == "variant_cap"
+    assert report["work"] == "w1"
+    assert report["parameters"] == {"min_len": 4}
+    assert report["versions"] == {"probe": 2, "threshold_fixed_on": "2026-10-26"}
+    assert report["commit"] == "abc123"
+    assert report["timestamp"] == "2026-12-01T12:34:56Z"
+    assert report["date"] == "2026-12-01"
+    assert report["verdict"] == "ok"
+    assert report["result"] == result.to_dict()
+
+    loaded = json.loads(probe_report.serialize_report(report))
+    assert loaded == report
+
+
+def test_probe_report_serialization_is_deterministic() -> None:
+    report = probe_report.build_report(
+        _sample_result(),
+        work="w1",
+        parameters={"b": 2, "a": 1},
+        timestamp="2026-12-01T00:00:00Z",
+        commit=None,
+    )
+
+    first = probe_report.serialize_report(report)
+    second = probe_report.serialize_report(report)
+
+    assert first == second
+    assert list(json.loads(first)) == sorted(json.loads(first))
+    assert first.endswith("\n")
+
+
+def test_probe_report_path_layout(tmp_path: Path) -> None:
+    path = probe_report.report_path(
+        tmp_path / "artifacts", "example-zh-en", "2026-12-01T23:59:59Z"
+    )
+
+    assert path == tmp_path / "artifacts" / "probes" / "example-zh-en" / "2026-12-01.json"
+    with pytest.raises(ValueError):
+        probe_report.report_path(tmp_path, "../escape", "2026-12-01T00:00:00Z")
+
+
+def test_cli_probe_variant_cap_writes_uniform_report(tmp_path: Path) -> None:
+    groups = tmp_path / "groups.json"
+    groups.write_text(json.dumps({"Han": 5, "Hannah": 3}), encoding="utf-8")
+    artifacts = tmp_path / "artifacts"
+
+    outcome = CliRunner().invoke(
+        app,
+        [
+            "probe",
+            "variant-cap",
+            str(groups),
+            "--work",
+            "demo",
+            "--artifacts-dir",
+            str(artifacts),
+        ],
+    )
+
+    assert outcome.exit_code == 0, outcome.output
+    files = list((artifacts / "probes" / "demo").glob("*.json"))
+    assert len(files) == 1
+    payload = json.loads(files[0].read_text(encoding="utf-8"))
+    assert payload["probe"] == "variant_cap"
+    assert payload["work"] == "demo"
+    assert payload["parameters"]["min_len"] == 4
+    assert payload["result"]["verdict"] == "ok"
+    assert payload["schema_version"] == probe_report.SCHEMA_VERSION
