@@ -1076,7 +1076,7 @@
       "help": "models.settings"
     },
     "settings.audit_max_rounds.help": {
-      "text": "Nombre maximal de rondes audit → re-traduction ciblée → ré-audit. 0 rend l'audit en lecture seule.",
+      "text": "Nombre maximal de rondes audit -> re-traduction ciblée -> ré-audit. 0 désactive la boucle de correction ; l'audit stylistique échantillonné reste actif.",
       "context": "Aide du réglage des rondes de correction de l'audit.",
       "help": "models.settings"
     },

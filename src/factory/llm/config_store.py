@@ -358,7 +358,7 @@ def _specs() -> tuple[SettingSpec, ...]:
             _default("style_audit_min_chars"),
             minimum=0,
             maximum=5000,
-            order=39,
+            order=40,
         ),
         SettingSpec(
             "judge_passes",
@@ -366,7 +366,7 @@ def _specs() -> tuple[SettingSpec, ...]:
             _default("judge_passes"),
             minimum=1,
             maximum=JUDGE_PASSES_MAX,
-            order=40,
+            order=41,
         ),
         SettingSpec(
             "judge_passes_reinforced",
@@ -374,7 +374,7 @@ def _specs() -> tuple[SettingSpec, ...]:
             _default("judge_passes_reinforced"),
             minimum=1,
             maximum=JUDGE_PASSES_MAX,
-            order=41,
+            order=42,
         ),
         SettingSpec(
             "judge_disagreement_rejudge",
@@ -382,7 +382,7 @@ def _specs() -> tuple[SettingSpec, ...]:
             _default("judge_disagreement_rejudge"),
             minimum=0.0,
             maximum=0.5,
-            order=42,
+            order=43,
         ),
         # Garde de capacité du juge (B-8, D-J5) : κ minimal par paire — en
         # dessous, le rôle `judge` n'est pas éligible à porter le routage seul.
@@ -393,13 +393,13 @@ def _specs() -> tuple[SettingSpec, ...]:
             _default("judge_kappa_min"),
             minimum=0.0,
             maximum=1.0,
-            order=43,
+            order=44,
         ),
         SettingSpec(
             "thresholds_fixed_at",
             "date",
             _default("thresholds_fixed_at"),
-            order=43,
+            order=44,
         ),
         SettingSpec(
             "generic_copy_of_source_ratio",
@@ -407,7 +407,7 @@ def _specs() -> tuple[SettingSpec, ...]:
             _default("generic_copy_of_source_ratio"),
             minimum=50.0,
             maximum=100.0,
-            order=44,
+            order=45,
         ),
         SettingSpec(
             "generic_ngram_min_repeats",
@@ -415,16 +415,16 @@ def _specs() -> tuple[SettingSpec, ...]:
             _default("generic_ngram_min_repeats"),
             minimum=2,
             maximum=10,
-            order=45,
+            order=46,
         ),
-        SettingSpec("generic_lingua_enabled", "bool", _default("generic_lingua_enabled"), order=46),
+        SettingSpec("generic_lingua_enabled", "bool", _default("generic_lingua_enabled"), order=47),
         SettingSpec(
             "generic_lingua_min_confidence",
             "float",
             _default("generic_lingua_min_confidence"),
             minimum=0.0,
             maximum=1.0,
-            order=47,
+            order=48,
         ),
         # Paratexte répété (E-5b, plan §6.3) : part des chapitres porteuse d'une
         # même ligne de tête courte pour qu'elle soit du paratexte (repli
@@ -435,7 +435,7 @@ def _specs() -> tuple[SettingSpec, ...]:
             _default("paratext_repeat_ratio"),
             minimum=0.0,
             maximum=1.0,
-            order=48,
+            order=49,
         ),
         SettingSpec("artifacts_dir", "path", _default("artifacts_dir"), order=50),
         SettingSpec("prompts_dir", "path", _default("prompts_dir"), order=51),

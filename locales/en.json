@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-11-06T22:41:13.927Z",
+  "generated_at": "2026-12-01T23:00:31.884Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -4785,7 +4785,7 @@
       "help": "models.settings"
     },
     "settings.audit_max_rounds.help": {
-      "text": "Maximum audit → targeted re-translation → re-audit rounds. 0 makes the audit read-only.",
+      "text": "Maximum audit -> targeted re-translation -> re-audit rounds. 0 disables the correction loop; the sampled LLM style audit stays active.",
       "context": "Setting help text for the audit correction rounds.",
       "help": "models.settings"
     },

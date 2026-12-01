@@ -9,7 +9,7 @@ Convention : `- [x]` fait · `- [ ]` à faire · `- [!]` alerte. Preuve = code +
 Les identifiants (`B-6`, `J2`, `V-8a`, `H11`…) renvoient à `docs/plan.md`.
 
 Compteur de non-régression faisant foi : **1722 tests verts** (1 skip ; exécution complète le
-06/11, post-synchronisation webui) · `mypy --strict` (**167 fichiers**) ·
+06/11, post-synchronisation webui) · `mypy --strict` (**168 fichiers**) ·
 `ruff` · bundles i18n **rejoués le 06/11** (998 chaînes, parité en/fr OK) ; webui
 (`tsc`/`test:pure`) **rejoués le 06/11** (vert ; audit G-1/G-4, réglages et journal d'audit synchronisés). Flaky corrigé le 29/10 :
 `test_stop_active_refuses_unconfirmed_conflicts_over_api` (événement `held` partagé jamais
