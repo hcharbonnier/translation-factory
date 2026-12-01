@@ -145,14 +145,20 @@ l'anglais (`locales/en.json`) est la langue source.
   base en retard sur le code est mise à niveau, jamais source de 500. `ensure_schema`
   (create_all) n'est prévu que pour le dev SQLite ; après une mise à jour du code,
   redémarrer les services (`docker compose up -d --build`) suffit.
-- **Variables `FACTORY_*`** : `docker-compose.yml` transmet **explicitement** chaque
-  réglage aux conteneurs (`FACTORY_LLM_BASE_URL`/`_API_KEY`/`_TIMEOUT`,
-  `FACTORY_LLM_MAX_CONCURRENCY`, `FACTORY_BUDGET_USD`, `FACTORY_BATCH`,
-  `FACTORY_ARC_CONCURRENCY`, `FACTORY_LOG_LEVEL`). Le fichier `.env` de l'hôte
-  n'est **pas** injecté tel quel : toute nouvelle variable `FACTORY_*` doit être
-  ajoutée au bloc `environment` des services, sinon les conteneurs tournent avec
-  la valeur par défaut (cas de `FACTORY_LLM_MAX_CONCURRENCY`, ignoré avant W6 —
-  plafond de concurrence LLM).
+- **Variables `FACTORY_*`** : la configuration applicative (budget, timeouts,
+  concurrence, passes du juge, logs...) vit dans `app_settings`, édités par la
+  webui (écran « Modèles → Réglages », D-M23). Une variable d'environnement
+  éventuelle ne vaut que comme **défaut de base** tant qu'aucun réglage n'est
+  renseigné : `docker-compose.yml` propage encore explicitement des variables
+  héritées (`FACTORY_LLM_BASE_URL` / `_API_KEY` / `_TIMEOUT`,
+  `FACTORY_BUDGET_USD`, `FACTORY_LLM_MAX_CONCURRENCY`, `FACTORY_ARC_CONCURRENCY`,
+  `FACTORY_LOG_LEVEL`...), mais la base prime toujours. En particulier, la
+  connexion LLM ne se configure plus par ces variables : backends, modèles et
+  rôles se règlent dans la webui (écran « Modèles », D-M29) ; les variables de
+  connexion résiduelles ne servent que d'appel par défaut sans backend rattaché.
+  Le fichier `.env` de l'hôte n'est **pas** injecté tel quel : toute nouvelle
+  variable destinée à servir de défaut de base doit être ajoutée au bloc
+  `environment` des services.
 - **Logs** : `web`, `worker` et `migrate` branchent la racine `logging` sur la
   console standard (`factory/logging.py`, niveau `FACTORY_LOG_LEVEL`, `INFO` par
   défaut) et uvicorn tourne sans configuration propre (`log_config=None`) — avec

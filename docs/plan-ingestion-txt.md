@@ -250,7 +250,7 @@ et l'aperçu humain décident. L'ingestion reste sans appel LLM (D-T5).
 | Étape | Nature | Contenu |
 |---|---|---|
 | E8.1 Candidats | déterministe | payload structuré : clusters de formes (effectif, positions, exemples), lignes candidates numérotées avec 1–2 lignes de contexte (échantillon **réparti** sur tout le fichier), négatifs explicites (séparateurs, TOC, dialogues d'une ligne, numéros de page). Le texte du roman est **non fiable** : délimité comme tel dans le prompt, seule la sortie conforme au schéma a effet (anti-injection). |
-| E8.2 Génération | LLM (rôle `chapter_rule_generator`, modèle configuré dans `models.yaml`) | sortie JSON structurée versionnée (`schema_version`, `pattern`, `examples`) ; un seul appel par proposition. |
+| E8.2 Génération | LLM (rôle `chapter_rule_generator`, modèle assigné dans la webui, écran « Modèles » — config en base, D-M29) | sortie JSON structurée versionnée (`schema_version`, `pattern`, `examples`) ; un seul appel par proposition. |
 | E8.3 Contrôles mécaniques | déterministe | voir liste ci-dessous ; codes de rejet typés. |
 | Aperçu humain | déterministe | chapitres/coupures, **candidats non couverts** (faux négatifs potentiels), trous de numérotation, chapitres anormalement longs, anomalies. |
 
