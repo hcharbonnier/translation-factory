@@ -9,10 +9,12 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
+from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,6 +22,7 @@ from factory.db.orm import Job as JobRow
 from factory.db.orm import Work as WorkRow
 from factory.evaluation import calibration as calibration_mod
 from factory.llm.config_store import effective_settings
+from factory.models.ir import WORK_ID_PATTERN
 from factory.orchestration.manager import InvalidJobState, JobError, UnknownStage
 from factory.web import audit
 from factory.web.deps import AuthContext, get_auth, get_session, require_csrf, require_role
@@ -30,8 +33,13 @@ from factory.web.schemas import (
     CalibrationOut,
     CalibrationRequest,
     JobOut,
+    ProbeReportOut,
+    ProbeReportsOut,
     Role,
 )
+
+PROBES_MAX_LIMIT = 100
+PROBES_DEFAULT_LIMIT = 20
 
 router = APIRouter(prefix="/api", tags=["evaluation"])
 
@@ -112,6 +120,61 @@ async def latest_bench(work_id: str, auth: Viewer, session: DbSession) -> BenchR
             status_code=status.HTTP_404_NOT_FOUND, detail="aucun banc d'essai terminé"
         )
     return bench_out(job.result, job_id=job.id, finished_at=job.finished_at)
+
+
+@router.get("/works/{work_id}/probes", response_model=ProbeReportsOut)
+async def list_probe_reports(
+    work_id: str,
+    request: Request,
+    auth: Viewer,
+    limit: Annotated[int, Query(ge=1, le=PROBES_MAX_LIMIT)] = PROBES_DEFAULT_LIMIT,
+) -> ProbeReportsOut:
+    """Rapports de sondes d'une oeuvre, du plus recent au plus ancien (V-10b).
+
+    Lecture seule des fichiers ``artifacts/probes/<work>/<date>.json`` : un
+    fichier illisible ou dont le JSON n'est pas un objet est ignore, jamais une
+    erreur 500. L'identifiant d'oeuvre est valide puis le repertoire resolu est
+    verifie a l'interieur de ``probes`` (aucune traversee de chemin).
+    """
+    del auth
+    if WORK_ID_PATTERN.match(work_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="oeuvre introuvable")
+
+    settings = request.app.state.orchestrator.settings
+    probes_root = (Path(settings.artifacts_dir) / "probes").resolve()
+    work_root = (probes_root / work_id).resolve()
+    try:
+        work_root.relative_to(probes_root)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="oeuvre introuvable") from exc
+
+    if not work_root.is_dir():
+        return ProbeReportsOut(items=[])
+
+    files = sorted(work_root.glob("*.json"), key=lambda path: path.name, reverse=True)
+    items: list[ProbeReportOut] = []
+    for path in files:
+        if len(items) >= limit:
+            break
+        try:
+            resolved = path.resolve()
+            resolved.relative_to(work_root)
+        except (OSError, ValueError):
+            continue
+        try:
+            payload = json.loads(resolved.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        date = payload.get("date")
+        items.append(
+            ProbeReportOut(
+                date=date if isinstance(date, str) and date else path.stem,
+                report=payload,
+            )
+        )
+    return ProbeReportsOut(items=items)
 
 
 @router.post(

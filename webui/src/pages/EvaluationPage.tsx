@@ -3,7 +3,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useParams } from "react-router-dom";
-import { api, workQueryKey, type BenchResult, type Calibration, type Job, type WorkDetail } from "../api";
+import {
+  api,
+  workQueryKey,
+  type BenchResult,
+  type Calibration,
+  type Job,
+  type ProbeReports,
+  type WorkDetail,
+} from "../api";
 import { useAuth } from "../auth";
 import { WorkLayout } from "../components/WorkLayout";
 import { HelpField, HelpNote, HelpTip } from "../help";
@@ -14,11 +22,17 @@ import {
   Chip,
   EmptyState,
   Panel,
+  Table,
+  Tabs,
+  TD,
+  TH,
+  TR,
   TextArea,
   TextInput,
   Toolbar,
   cn,
 } from "../ui";
+import { probeMeasure, probeVerdictTone } from "./probeReports";
 
 /** Tuile de résultat (statistique ponctuelle du banc d'essai). */
 function Tile({
@@ -53,6 +67,7 @@ export function EvaluationPage() {
   const canEdit = hasRole("editor");
   const queryClient = useQueryClient();
   const { t } = useI18n();
+  const [tab, setTab] = useState<"bench" | "probes">("bench");
   const [error, setError] = useState<string | null>(null);
   const [sampleSize, setSampleSize] = useState(10);
   const [probeSize, setProbeSize] = useState(5);
@@ -68,6 +83,12 @@ export function EvaluationPage() {
     queryKey: ["bench", workId],
     queryFn: () => api<BenchResult>(`/works/${workId}/bench`),
     retry: false,
+  });
+  const probes = useQuery({
+    queryKey: ["probes", workId],
+    queryFn: () => api<ProbeReports>(`/works/${workId}/probes`),
+    retry: false,
+    enabled: tab === "probes",
   });
 
   const onError = (err: unknown) => setError(err instanceof Error ? err.message : t("eval.error"));
@@ -119,7 +140,19 @@ export function EvaluationPage() {
         <p>{t("eval.intro")}</p>
       </HelpNote>
 
-      <Panel
+      <Tabs
+        className="mb-5"
+        value={tab}
+        onChange={(key) => setTab(key as "bench" | "probes")}
+        items={[
+          { key: "bench", label: t("eval.tab.bench") },
+          { key: "probes", label: t("eval.tab.probes") },
+        ]}
+      />
+
+      {tab === "bench" && (
+        <>
+          <Panel
         className="mb-5"
         title={
           <span className="flex items-center gap-1">
@@ -320,6 +353,72 @@ export function EvaluationPage() {
           </div>
         )}
       </Panel>
+        </>
+      )}
+
+      {tab === "probes" && (
+        <Panel
+          title={
+            <span className="flex items-center gap-1">
+              {t("eval.probes.title")}
+              <HelpTip topic="eval.probes" />
+            </span>
+          }
+        >
+          <p className="mb-3 text-sm text-ink-soft">{t("eval.probes.intro")}</p>
+          {probes.isLoading && <p className="text-sm text-ink-mute">{t("eval.probes.loading")}</p>}
+          {probes.isError && <EmptyState>{t("eval.probes.error")}</EmptyState>}
+          {probes.data && probes.data.items.length === 0 && (
+            <EmptyState>{t("eval.probes.empty")}</EmptyState>
+          )}
+          {probes.data && probes.data.items.length > 0 && (
+            <Table>
+              <thead>
+                <tr>
+                  <TH>{t("eval.probes.col.date")}</TH>
+                  <TH>{t("eval.probes.col.probe")}</TH>
+                  <TH>{t("eval.probes.col.verdict")}</TH>
+                  <TH>{t("eval.probes.col.measure")}</TH>
+                  <TH>{t("eval.probes.col.versions")}</TH>
+                  <TH>{t("eval.probes.col.commit")}</TH>
+                </tr>
+              </thead>
+              <tbody>
+                {probes.data.items.map((item) => {
+                  const verdict = item.report.verdict;
+                  const verdictKey =
+                    verdict === "ok"
+                      ? "eval.probes.verdict.ok"
+                      : verdict === "alert"
+                        ? "eval.probes.verdict.alert"
+                        : "eval.probes.verdict.skipped";
+                  return (
+                    <TR key={`${item.date}-${item.report.probe}`}>
+                      <TD className="ui-mono whitespace-nowrap">{item.date}</TD>
+                      <TD className="ui-mono">{item.report.probe}</TD>
+                      <TD>
+                        <Chip tone={probeVerdictTone(verdict)}>{t(verdictKey)}</Chip>
+                      </TD>
+                      <TD className="ui-mono whitespace-nowrap">
+                        {probeMeasure(item.report.result.value, item.report.result.threshold)}
+                      </TD>
+                      <TD className="text-xs text-ink-soft">
+                        {t("eval.probes.versions", {
+                          probe: item.report.versions.probe,
+                          threshold: item.report.versions.threshold_fixed_on ?? "-",
+                        })}
+                      </TD>
+                      <TD className="ui-mono text-xs">
+                        {item.report.commit ? item.report.commit.slice(0, 12) : "-"}
+                      </TD>
+                    </TR>
+                  );
+                })}
+              </tbody>
+            </Table>
+          )}
+        </Panel>
+      )}
     </WorkLayout>
   );
 }

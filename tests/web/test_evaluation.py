@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from factory.config import Settings
 from factory.db.orm import Work as WorkRow
 from factory.evaluation.bench import BenchResult
 from factory.evaluation.contamination import ContaminationReport
@@ -47,34 +49,37 @@ BENCH_RESULT = BenchResult(
 
 
 class Harness:
-    def __init__(self, app: Any, manager: JobManager, session_factory: Any) -> None:
+    def __init__(self, app: Any, manager: JobManager, session_factory: Any, artifacts_dir: Path) -> None:
         self.app = app
         self.manager = manager
         self.session_factory = session_factory
+        self.artifacts_dir = artifacts_dir
 
     def client(self) -> httpx.AsyncClient:
-        return httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=self.app), base_url="http://testserver"
-        )
+        return httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url="http://testserver")
 
 
 @pytest_asyncio.fixture
-async def harness(engine) -> Harness:
+async def harness(engine, tmp_path: Path) -> Harness:
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
     async def fake_bench(ctx: Any) -> dict[str, Any]:
         await ctx.checkpoint()
         return BENCH_RESULT.as_dict()
 
-    manager = JobManager(session_factory, runners={"bench": fake_bench}, poll_interval=0.05)
+    artifacts_dir = tmp_path / "artifacts"
+    manager = JobManager(
+        session_factory,
+        settings=Settings(artifacts_dir=artifacts_dir),
+        runners={"bench": fake_bench},
+        poll_interval=0.05,
+    )
     app = create_app(session_factory, cookie_secure=False, orchestrator=manager)
     async with app.router.lifespan_context(app):
         async with session_factory() as session:
-            session.add(
-                WorkRow(id="w1", title="Test", source_language="zh-s", target_language="fr")
-            )
+            session.add(WorkRow(id="w1", title="Test", source_language="zh-s", target_language="fr"))
             await session.commit()
-        yield Harness(app, manager, session_factory)
+        yield Harness(app, manager, session_factory, artifacts_dir)
 
 
 async def test_bench_job_and_result(harness: Harness) -> None:
@@ -175,3 +180,81 @@ async def test_calibrate_rejects_small_sample(harness: Harness) -> None:
         )
         assert response.status_code == 422
         assert "trop petit" in response.json()["detail"]
+
+
+def _write_probe_report(harness: Harness, date: str, probe: str, verdict: str) -> Path:
+    directory = harness.artifacts_dir / "probes" / "w1"
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f"{date}.json"
+    path.write_text(
+        json.dumps(
+            {
+                "schema": "probe-report",
+                "schema_version": 1,
+                "spec_version": "V-10a",
+                "probe": probe,
+                "work": "w1",
+                "parameters": {"min_len": 4},
+                "versions": {"probe": 2, "threshold_fixed_on": "2026-10-26"},
+                "commit": "abc1234",
+                "timestamp": f"{date}T12:00:00Z",
+                "date": date,
+                "verdict": verdict,
+                "result": {
+                    "name": probe,
+                    "value": 0.25,
+                    "threshold": 0.1,
+                    "verdict": verdict,
+                    "n": 12,
+                    "detail": {},
+                    "version": 2,
+                    "threshold_fixed_on": "2026-10-26",
+                },
+            },
+            sort_keys=True,
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+async def test_probe_reports_empty(harness: Harness) -> None:
+    async with harness.client() as client:
+        await login(client, "admin", "admin")
+        response = await client.get("/api/works/w1/probes")
+        assert response.status_code == 200, response.text
+        assert response.json() == {"items": []}
+
+
+async def test_probe_reports_newest_first_and_skip_malformed(harness: Harness) -> None:
+    _write_probe_report(harness, "2026-11-30", "variant_cap", "ok")
+    _write_probe_report(harness, "2026-12-01", "names", "alert")
+    malformed = harness.artifacts_dir / "probes" / "w1" / "2026-12-02.json"
+    malformed.write_text("{not json", encoding="utf-8")
+    not_object = harness.artifacts_dir / "probes" / "w1" / "2026-12-03.json"
+    not_object.write_text("[]", encoding="utf-8")
+
+    async with harness.client() as client:
+        await login(client, "admin", "admin")
+        response = await client.get("/api/works/w1/probes")
+    assert response.status_code == 200, response.text
+    items = response.json()["items"]
+    assert [item["date"] for item in items] == ["2026-12-01", "2026-11-30"]
+    assert items[0]["report"]["probe"] == "names"
+    assert items[0]["report"]["verdict"] == "alert"
+    assert items[0]["report"]["versions"]["probe"] == 2
+    assert items[1]["report"]["probe"] == "variant_cap"
+
+    async with harness.client() as client:
+        await login(client, "admin", "admin")
+        limited = await client.get("/api/works/w1/probes?limit=1")
+    assert limited.status_code == 200, limited.text
+    assert [item["date"] for item in limited.json()["items"]] == ["2026-12-01"]
+
+
+async def test_probe_reports_reject_traversal(harness: Harness) -> None:
+    async with harness.client() as client:
+        await login(client, "admin", "admin")
+        response = await client.get("/api/works/%2E%2E/probes")
+        assert response.status_code == 404
+        assert response.json()["detail"] == "oeuvre introuvable"

@@ -9,6 +9,15 @@ import assert from "node:assert/strict";
 import { ChaptersParseError, parseChapters } from "../src/pages/chapters.ts";
 import { createJobRequest, jobActionRequest } from "../src/pages/jobRequests.ts";
 import { nextStepFor } from "../src/pages/nextStep.ts";
+import { probeMeasure, probeVerdictTone } from "../src/pages/probeReports.ts";
+
+// --- V-10b : affichage des rapports de sondes --------------------------------
+assert.equal(probeVerdictTone("ok"), "ok", "verdict ok -> ton ok");
+assert.equal(probeVerdictTone("alert"), "danger", "verdict alert -> ton danger");
+assert.equal(probeVerdictTone("skipped"), "neutral", "verdict skipped -> ton neutre");
+assert.equal(probeMeasure(0.25, 0.1), "0.250 / 0.100", "valeur et seuil formates");
+assert.equal(probeMeasure(3, 2), "3 / 2", "entiers sans decimales");
+assert.equal(probeMeasure(null, null), "- / -", "absence de mesure -> tiret");
 
 // --- BF-14 : parsing **strict** du filtre « chapitres » -----------------------
 assert.equal(parseChapters(""), undefined, "saisie vide → aucun filtre");

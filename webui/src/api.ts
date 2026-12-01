@@ -947,3 +947,38 @@ export interface Calibration {
   agreement: Agreement;
   report: string;
 }
+
+/** Rapport de sonde uniforme (V-10a) tel qu'ecrit par le CLI. */
+export interface ProbeReportPayload {
+  schema: string;
+  schema_version: number;
+  spec_version: string;
+  probe: string;
+  work: string;
+  parameters: Record<string, unknown>;
+  versions: { probe: number; threshold_fixed_on: string | null };
+  commit: string | null;
+  timestamp: string;
+  date: string;
+  verdict: string;
+  result: {
+    name: string;
+    value: number | null;
+    threshold: number | null;
+    verdict: string;
+    n: number;
+    detail: Record<string, unknown>;
+    version: number;
+    threshold_fixed_on: string | null;
+  };
+}
+
+export interface ProbeReport {
+  /** Date du fichier de rapport (YYYY-MM-DD, UTC). */
+  date: string;
+  report: ProbeReportPayload;
+}
+
+export interface ProbeReports {
+  items: ProbeReport[];
+}

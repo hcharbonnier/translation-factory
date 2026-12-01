@@ -652,6 +652,16 @@
       "warning": "",
       "related": []
     },
+    "eval.probes": {
+      "title": "Rapports de sondes",
+      "plain": "Une sonde mesure un point du pipeline sur des données réelles et écrit un rapport daté : valeur mesurée, seuil et verdict (ok, alerte ou ignorée). Ignorée signifie que la sonde n'avait pas de données à mesurer ; ce n'est jamais un succès.",
+      "steps": [],
+      "technical": "Les rapports sont des fichiers JSON écrits par le CLI de sondes sous artifacts/probes/<oeuvre>/<date>.json. La webui ne fait que les lire, du plus récent au plus ancien.",
+      "warning": "",
+      "related": [
+        "eval.contamination"
+      ]
+    },
     "export.epub": {
       "title": "Fichier EPUB",
       "plain": "Le livre final, au format EPUB : il s'ouvre sur une liseuse (Kindle, Kobo, application de lecture) et sur tous les lecteurs. La mise en page respecte les usages de la langue cible (espaces insécables, guillemets français, etc.).",
