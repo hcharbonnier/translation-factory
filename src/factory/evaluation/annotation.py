@@ -43,6 +43,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db import persist
 from factory.db.orm import Chapter, Segment, Translation
+from factory.db.qa_payload import decode_qa_payload
 
 #: Types annotables : les strates de l'échantillonnage (AGENTS.md : dialogues,
 #: narration (action/lore), poésie, messages système) — `author_note` exclue.
@@ -303,7 +304,7 @@ async def merge_annotations(
         checks: list[dict[str, Any]] = []
         passes: list[dict[str, Any]] = []
         for qa in qa_rows:
-            payload = _decode_payload(qa.checks)
+            payload = decode_qa_payload(qa.checks)
             if qa.kind == "judge" and isinstance(payload, dict):
                 # B-3 : les issues de l'enveloppe de fenêtre sont restreintes à
                 # celles localisées sur ce segment — « ses propres issues ». Une
@@ -376,19 +377,6 @@ def write_calibrate(
         path.write_text(text, encoding="utf-8", newline="\n")
         written.append(path)
     return written[0], written[1]
-
-
-def _decode_payload(raw: Any) -> Any:
-    """Décode `qa_results.checks` (stockage double-encodé, format applicatif).
-
-    Même convention que `scripts/pilot_report.py` : `json.loads` puis, si le
-    résultat est encore une chaîne, un second `json.loads` — le double encodage
-    est le format historique, normaliser un jour (plan §7 / handover).
-    """
-    data = json.loads(raw) if isinstance(raw, str) else raw
-    if isinstance(data, str):
-        data = json.loads(data)
-    return data
 
 
 __all__ = [

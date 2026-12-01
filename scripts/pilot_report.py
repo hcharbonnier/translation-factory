@@ -8,12 +8,12 @@ mesure fiable : un modèle hors carte du SDK ou local est facturé 0 $ (assumé)
 
 from __future__ import annotations
 
-import json
 import sys
 
 from sqlalchemy import create_engine, text
 
 from factory.config import get_settings
+from factory.db.qa_payload import decode_qa_payload
 
 
 def _sync_url(url: str) -> str:
@@ -81,11 +81,7 @@ def main(work_id: str) -> int:
         for raw, version in payloads:
             if not raw:
                 continue
-            data = json.loads(raw) if isinstance(raw, str) else raw
-            if isinstance(data, str):
-                # Stockage double-encodé (`json.dumps` + colonne `JsonType`) —
-                # format applicatif, les lecteurs décodent deux fois.
-                data = json.loads(data)
+            data = decode_qa_payload(raw)
             if not isinstance(data, dict):
                 continue
             rows_judge += 1

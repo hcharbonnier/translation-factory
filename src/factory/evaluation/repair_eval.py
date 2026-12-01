@@ -59,6 +59,7 @@ from factory.context.alias_index import AliasIndex
 from factory.context.assembler import CONTEXT_RENDER_VERSION, Window
 from factory.db import persist
 from factory.db.orm import LlmCall, QaResult, Translation
+from factory.db.qa_payload import decode_qa_payload
 from factory.evaluation.annotation import split_for
 from factory.llm.client import LlmGateway, idempotency_key, prompt_fingerprint
 from factory.llm.roles import ModelsConfig, RoleConfig
@@ -165,14 +166,6 @@ def e6_verdict(issues: Sequence[QaIssue]) -> Literal["accepted", "flagged", "rep
     if any(w == 1 for w in weights):
         return "flagged"
     return "accepted"
-
-
-def _decode_payload(payload: str | None) -> Any:
-    """Décodage `qa_results.checks` : encodage double historique toléré."""
-    if not payload:
-        return None
-    data = json.loads(payload)
-    return json.loads(data) if isinstance(data, str) else data
 
 
 @dataclass(frozen=True)
@@ -381,7 +374,7 @@ async def select_sample(
     for tr, qa in rows:
         if tr.segment_id in judge_by_segment:
             continue
-        payload = _decode_payload(qa.checks) or {}
+        payload = decode_qa_payload(qa.checks) or {}
         issues = [QaIssue.model_validate(i) for i in payload.get("issues", [])]
         confidence = payload.get("confidence")
         judge_by_segment[tr.segment_id] = (
@@ -407,7 +400,7 @@ async def select_sample(
     for tr, qa in checks_rows:
         if tr.segment_id in checks_by_segment:
             continue
-        payload = _decode_payload(qa.checks) or []
+        payload = decode_qa_payload(qa.checks) or []
         checks_by_segment[tr.segment_id] = [
             DeterministicCheck.model_validate(c) for c in payload
         ]

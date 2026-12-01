@@ -8,7 +8,6 @@ consultée avant tout appel (invariant 6 : invalidation comme dans un build).
 
 from __future__ import annotations
 
-import json
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
@@ -36,6 +35,7 @@ from factory.context.continuity import (
 from factory.db import persist
 from factory.db.orm import Chapter as ChapterRow
 from factory.db.orm import QaResult, Segment, SegmentTerm, Translation
+from factory.db.qa_payload import decode_qa_payload, encode_qa_payload
 from factory.languages import fallback_language_codes, get_profile, translate_rule_blocks
 from factory.llm.client import LlmGateway, prompt_fingerprint
 from factory.llm.parallel import fan_out
@@ -777,25 +777,23 @@ async def _persist_qa(
     le jeu de seuils appliqué : jamais de comparaison entre deux jeux (§2.1).
     """
     if checks is not None:
-        payload = json.dumps([c.model_dump() for c in checks])
+        payload: Any = [c.model_dump() for c in checks]
     elif judge_passes is not None or judge_result is not None:
         # Enveloppe unique pour le juge : passes + issues agrégées + confiance —
         # un seul schéma pour les lecteurs de provenance et l'écran de relecture.
-        payload = json.dumps(
-            {
-                "passes": judge_passes or [],
-                "issues": [i.model_dump() for i in judge_result.issues] if judge_result else [],
-                "confidence": judge_result.confidence if judge_result else None,
-                "notes": judge_result.notes if judge_result else None,
-            }
-        )
+        payload = {
+            "passes": judge_passes or [],
+            "issues": [i.model_dump() for i in judge_result.issues] if judge_result else [],
+            "confidence": judge_result.confidence if judge_result else None,
+            "notes": judge_result.notes if judge_result else None,
+        }
     else:
         payload = None
     session.add(
         QaResult(
             translation_id=translation_id,
             kind=kind,
-            checks=payload,
+            checks=encode_qa_payload(payload),
             score=score,
             score_version=score_version,
             threshold_set=threshold_set,
@@ -1543,10 +1541,10 @@ async def _recover_sc_candidate(
     judge = JudgeResult()
     judge_passes = judge_mod.JUDGE_PASSES_DEFAULT
     for qa in qa_rows:
-        if qa.kind == "deterministic" and qa.checks:
-            checks = [DeterministicCheck.model_validate(c) for c in json.loads(qa.checks)]
-        elif qa.kind == "judge" and qa.checks:
-            payload = json.loads(qa.checks)
+        payload = decode_qa_payload(qa.checks)
+        if qa.kind == "deterministic" and payload:
+            checks = [DeterministicCheck.model_validate(c) for c in payload]
+        elif qa.kind == "judge" and payload:
             judge = JudgeResult(
                 issues=[QaIssue.model_validate(i) for i in payload.get("issues", [])],
                 confidence=float(payload.get("confidence") or 0.0),

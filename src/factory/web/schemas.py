@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-import json
 from datetime import datetime
 from enum import StrEnum
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from factory.db.qa_payload import decode_qa_payload
 
 
 class Role(StrEnum):
@@ -419,13 +420,8 @@ class QaOut(BaseModel):
     @field_validator("checks", mode="before")
     @classmethod
     def _parse_checks(cls, value: Any) -> Any:
-        """`qa_results.checks` est stocké en JSON texte : on le renvoie objet."""
-        if isinstance(value, str):
-            try:
-                return json.loads(value)
-            except json.JSONDecodeError:
-                return value
-        return value
+        """`qa_results.checks` native JSON, ou texte historique : on renvoie objet."""
+        return decode_qa_payload(value)
 
 
 class SegmentOut(BaseModel):

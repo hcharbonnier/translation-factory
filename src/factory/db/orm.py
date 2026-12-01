@@ -460,7 +460,7 @@ class QaResult(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     translation_id: Mapped[int] = mapped_column(ForeignKey("translations.id"), index=True)
     kind: Mapped[str] = mapped_column(String(16))  # deterministic | judge
-    checks: Mapped[str | None] = mapped_column(JsonType)
+    checks: Mapped[Any | None] = mapped_column(JsonType)
     score: Mapped[float | None] = mapped_column(Float)
     # Version du protocole de score (`qa/routing.SCORE_VERSION`, migration 0021) :
     # `NULL` = score historique ; jamais de comparaison entre deux versions.
