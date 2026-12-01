@@ -13,7 +13,8 @@ Le `flagged` n'implique aucun humain : c'est une donnée de comparaison (invaria
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING
 
 from factory.models.qa import (
     CheckSeverity,
@@ -24,12 +25,19 @@ from factory.models.qa import (
     RoutingDecision,
 )
 
+if TYPE_CHECKING:
+    from factory.config import Settings
+
+#: Valeurs **pre-enregistrees** de repli (27/10/2026). Les seuils effectifs
+#: viennent des reglages types (`config.Settings`, base) ; sans reglage
+#: disponible, le routage retombe sur ces constantes — memes valeurs.
 CONFIDENCE_THRESHOLD = 0.6
 MINOR_ISSUE_THRESHOLD = 3
 
 #: Poids MQM standard (lot B-2) : la pénalité est un compte de points MQM,
 #: plus un mélange bespoke gravité × confiance. `cosmetic` ne coûte rien
-#: (notation conservée, sans effet sur le score).
+#: (notation conservée, sans effet sur le score). Valeurs **de repli** : les
+#: poids effectifs viennent des reglages types (`mqm_weight_*`).
 MQM_SEVERITY_WEIGHT: dict[QaSeverity, float] = {
     QaSeverity.CRITICAL: 25.0,
     QaSeverity.MAJOR: 5.0,
@@ -57,6 +65,53 @@ SCORE_VERSION = "mqm1-window"
 SEGMENT_SCORE_VERSION = "mqm1-segment"
 
 
+def _effective_settings(settings: Settings | None) -> Settings | None:
+    """Reglages fournis, sinon ceux de l'application ; `None` si indisponibles."""
+    if settings is not None:
+        return settings
+    try:
+        from factory.config import get_settings
+
+        return get_settings()
+    except Exception:
+        return None
+
+
+def _setting_value[T](settings: Settings | None, name: str, fallback: T) -> T:
+    """Valeur d'un reglage, ou `fallback` si le reglage est absent."""
+    if settings is None:
+        return fallback
+    value = getattr(settings, name, None)
+    return fallback if value is None else value
+
+
+def severity_weights(settings: Settings | None = None) -> dict[QaSeverity, float]:
+    """Poids MQM effectifs, lus dans les reglages (repli constantes)."""
+    resolved = _effective_settings(settings)
+    return {
+        QaSeverity.CRITICAL: float(
+            _setting_value(
+                resolved,
+                "mqm_weight_critical",
+                MQM_SEVERITY_WEIGHT[QaSeverity.CRITICAL],
+            )
+        ),
+        QaSeverity.MAJOR: float(
+            _setting_value(resolved, "mqm_weight_major", MQM_SEVERITY_WEIGHT[QaSeverity.MAJOR])
+        ),
+        QaSeverity.MINOR: float(
+            _setting_value(resolved, "mqm_weight_minor", MQM_SEVERITY_WEIGHT[QaSeverity.MINOR])
+        ),
+        QaSeverity.COSMETIC: float(
+            _setting_value(
+                resolved,
+                "mqm_weight_cosmetic",
+                MQM_SEVERITY_WEIGHT[QaSeverity.COSMETIC],
+            )
+        ),
+    }
+
+
 def count_source_units(text: str, *, is_cjk: bool) -> int:
     """Volume source : caractères (hors espaces) pour le CJK, mots ailleurs.
 
@@ -72,13 +127,26 @@ def route(
     deterministic: list[DeterministicCheck],
     judge: JudgeResult | None,
     *,
-    confidence_threshold: float = CONFIDENCE_THRESHOLD,
+    confidence_threshold: float | None = None,
+    minor_issue_threshold: int | None = None,
+    settings: Settings | None = None,
 ) -> RoutingDecision:
     """Décide le routage d'une traduction candidate à partir des résultats QA.
 
-    `confidence_threshold` est paramétrable pour la calibration (C2.1,
-    `evaluation/calibration.py`) ; le défaut est le seuil opérationnel.
+    `confidence_threshold` et `minor_issue_threshold` sont paramétrables pour la
+    calibration (C2.1, `evaluation/calibration.py`) ; à défaut, les valeurs
+    viennent de `settings` (reglages types en base), elles-memes a defaut des
+    constantes pre-enregistrees de ce module.
     """
+    resolved = _effective_settings(settings)
+    if confidence_threshold is None:
+        confidence_threshold = float(
+            _setting_value(resolved, "confidence_threshold", CONFIDENCE_THRESHOLD)
+        )
+    if minor_issue_threshold is None:
+        minor_issue_threshold = int(
+            _setting_value(resolved, "minor_issue_threshold", MINOR_ISSUE_THRESHOLD)
+        )
     if any(
         not c.passed and c.severity == CheckSeverity.BLOCKING for c in deterministic
     ):
@@ -89,7 +157,7 @@ def route(
         if judge.confidence < confidence_threshold:
             return RoutingDecision.FLAGGED
         minor = sum(1 for i in judge.issues if i.severity == QaSeverity.MINOR)
-        if minor > MINOR_ISSUE_THRESHOLD:
+        if minor > minor_issue_threshold:
             return RoutingDecision.FLAGGED
     if any(not c.passed for c in deterministic):
         # Seulement des échecs `warning` : signalés, jamais réparés (B-6).
@@ -140,12 +208,15 @@ def segment_statuses(
     segment_ids: Sequence[str],
     deterministic: list[DeterministicCheck],
     judge: JudgeResult | None,
+    *,
+    settings: Settings | None = None,
 ) -> dict[str, RoutingDecision]:
     """Verdict **par segment** (lot B-3) : `accepted` ou `flagged`, jamais `repair`.
 
     Un segment est `accepted` s'il n'a aucune issue `major+`, n'est suspecté par
     aucun contrôle déterministe, et reste sous le seuil de `minor`
-    (`MINOR_ISSUE_THRESHOLD`) ; sinon `flagged`. Un échec déterministe **sans
+    (`minor_issue_threshold`, reglage type — constante en repli) ; sinon
+    `flagged`. Un échec déterministe **sans
     suspect nommé** flagge la fenêtre entière, et un verdict de **fenêtre**
     défavorable (`route` : confiance basse…) **sans aucun signal localisable**
     flagge pareillement la fenêtre entière : aucun segment ne se publie
@@ -157,6 +228,11 @@ def segment_statuses(
     `repair` n'existe pas au niveau segment (B-3 §4).
     """
     flagged_all = any(not c.passed and not c.segment_ids for c in deterministic)
+    minor_limit = int(
+        _setting_value(
+            _effective_settings(settings), "minor_issue_threshold", MINOR_ISSUE_THRESHOLD
+        )
+    )
     statuses: dict[str, RoutingDecision] = {
         sid: (RoutingDecision.FLAGGED if flagged_all else RoutingDecision.ACCEPTED)
         for sid in segment_ids
@@ -179,33 +255,51 @@ def segment_statuses(
             elif issue.severity == QaSeverity.MINOR:
                 minors[issue.segment_id] = minors.get(issue.segment_id, 0) + 1
         for sid, count in minors.items():
-            if count > MINOR_ISSUE_THRESHOLD:
+            if count > minor_limit:
                 statuses[sid] = RoutingDecision.FLAGGED
     if (
         all(st == RoutingDecision.ACCEPTED for st in statuses.values())
         and not localized
-        and route(deterministic, judge) != RoutingDecision.ACCEPTED
+        and route(deterministic, judge, settings=settings) != RoutingDecision.ACCEPTED
     ):
         statuses = {sid: RoutingDecision.FLAGGED for sid in segment_ids}
     return statuses
 
 
-def score(judge: JudgeResult | None, *, source_units: int | None = None) -> float:
+def score(
+    judge: JudgeResult | None,
+    *,
+    source_units: int | None = None,
+    weights: Mapping[QaSeverity, float] | None = None,
+    fail_threshold: float | None = None,
+    settings: Settings | None = None,
+) -> float:
     """Score MQM normalisé 0→1 (lot B-2) : 1 − densité de pénalité / seuil d'échec.
 
-    `penalty = Σ poids(sévérité)` (poids MQM), normalisée par le volume source
-    (`source_units` ; sans volume fourni, référence `SCORE_REFERENCE_UNITS`),
-    exprimée en points pour `SCORE_REFERENCE_UNITS` unités puis bornée par
-    `MQM_FAIL_THRESHOLD`. La `confidence` du juge n'entre **plus** dans le score :
-    c'est un signal séparé (`route`, relecture). Signature conservée : un
-    appel `score(judge)` reste valide (normalisation sur volume nominal).
+    `penalty = Σ poids(sévérité)` (poids MQM, reglages types — constante en
+    repli), normalisée par le volume source (`source_units` ; sans volume
+    fourni, référence `SCORE_REFERENCE_UNITS`), exprimée en points pour
+    `SCORE_REFERENCE_UNITS` unités puis bornée par le seuil d'échec
+    (`fail_threshold`, reglage type `mqm_fail_threshold` en repli). La
+    `confidence` du juge n'entre **plus** dans le score : c'est un signal
+    séparé (`route`, relecture). Signature conservée : un appel `score(judge)`
+    reste valide (normalisation sur volume nominal).
     """
     if judge is None:
         return 1.0
-    penalty = sum(MQM_SEVERITY_WEIGHT[i.severity] for i in judge.issues)
+    resolved = _effective_settings(settings)
+    effective_weights = (
+        weights if weights is not None else severity_weights(resolved)
+    )
+    limit = (
+        float(fail_threshold)
+        if fail_threshold is not None
+        else float(_setting_value(resolved, "mqm_fail_threshold", MQM_FAIL_THRESHOLD))
+    )
+    penalty = sum(effective_weights[i.severity] for i in judge.issues)
     units = source_units if source_units is not None and source_units > 0 else SCORE_REFERENCE_UNITS
     density = penalty * SCORE_REFERENCE_UNITS / units
-    return max(0.0, min(1.0, 1.0 - min(1.0, density / MQM_FAIL_THRESHOLD)))
+    return max(0.0, min(1.0, 1.0 - min(1.0, density / limit)))
 
 
 #: Rang d'ordre de préférence entre deux candidats de traduction d'une fenêtre :

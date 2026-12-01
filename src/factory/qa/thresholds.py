@@ -9,20 +9,25 @@ juge, désaccord inter-passes). Son identifiant
 comparaison entre deux jeux de seuils** (§2.1), comme jamais entre deux
 `score_version`.
 
-Régimes des valeurs (§2.1, « une seule maison » en cours) :
-- poids MQM, `MQM_FAIL_THRESHOLD`, `CONFIDENCE_THRESHOLD`,
-  `MINOR_ISSUE_THRESHOLD`, `SCORE_REFERENCE_UNITS` : constantes
-  pré-enregistrées de `qa/routing.py` (source unique, valeurs du 27/10/2026) ;
+Régimes des valeurs (§2.1, « une seule maison ») :
+- poids MQM, `mqm_fail_threshold`, `confidence_threshold`,
+  `minor_issue_threshold` : `config.Settings` (admin, base), valeurs
+  pre-enregistrees du 27/10/2026 — identiques aux constantes historiques de
+  `qa/routing.py`, qui restent le repli quand un reglage est absent ;
+- `SCORE_REFERENCE_UNITS` : constante pré-enregistrée de `qa/routing.py`
+  (volume nominal de normalisation du score) ;
 - seuils `generic_*`, `second_chance_min_gain`, passes du juge, seuil de
   désaccord, date de fixation : `config.Settings` (admin, base).
 
 Chaque valeur est **lue à sa source unique** au moment de la construction :
 l'empreinte ne peut pas diverger des valeurs réellement exécutées. Changer un
 seuil change l'empreinte et donc l'identifiant — la clé de comparaison vole en
-éclats **par construction**. B-8 ajoutera au jeu les valeurs issues de la
-calibration (jeu daté qui estampille alors les `qa_results`) ; la migration des
-constantes de routage vers `Settings` suivra le même chemin, sans jamais
-recopier une valeur à la main.
+éclats **par construction**. Un `ThresholdSet` déjà estampillé sur des
+`qa_results` reste autoritatif : cette construction décrit le jeu **courant**,
+elle ne réécrit jamais un identifiant persisté. B-8 ajoutera au jeu les valeurs
+issues de la calibration (jeu daté qui estampille alors les `qa_results`) ; la
+migration des constantes de routage vers `Settings` suit le même chemin, sans
+jamais recopier une valeur à la main.
 """
 
 from __future__ import annotations
@@ -33,7 +38,6 @@ from dataclasses import dataclass
 from datetime import date
 
 from factory.config import Settings
-from factory.models.qa import QaSeverity
 from factory.qa import routing
 
 
@@ -65,13 +69,13 @@ class ThresholdSet:
 def threshold_values(settings: Settings) -> dict[str, object]:
     """Valeurs canoniques du jeu courant, lues à leur source unique."""
     return {
-        "mqm_weight_critical": routing.MQM_SEVERITY_WEIGHT[QaSeverity.CRITICAL],
-        "mqm_weight_major": routing.MQM_SEVERITY_WEIGHT[QaSeverity.MAJOR],
-        "mqm_weight_minor": routing.MQM_SEVERITY_WEIGHT[QaSeverity.MINOR],
-        "mqm_weight_cosmetic": routing.MQM_SEVERITY_WEIGHT[QaSeverity.COSMETIC],
-        "mqm_fail_threshold": routing.MQM_FAIL_THRESHOLD,
-        "confidence_threshold": routing.CONFIDENCE_THRESHOLD,
-        "minor_issue_threshold": routing.MINOR_ISSUE_THRESHOLD,
+        "mqm_weight_critical": settings.mqm_weight_critical,
+        "mqm_weight_major": settings.mqm_weight_major,
+        "mqm_weight_minor": settings.mqm_weight_minor,
+        "mqm_weight_cosmetic": settings.mqm_weight_cosmetic,
+        "mqm_fail_threshold": settings.mqm_fail_threshold,
+        "confidence_threshold": settings.confidence_threshold,
+        "minor_issue_threshold": settings.minor_issue_threshold,
         "score_reference_units": routing.SCORE_REFERENCE_UNITS,
         "second_chance_min_gain": settings.second_chance_min_gain,
         "generic_copy_of_source_ratio": settings.generic_copy_of_source_ratio,

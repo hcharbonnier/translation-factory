@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-01T23:00:31.884Z",
+  "generated_at": "2026-12-01T23:17:39.416Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -4857,6 +4857,76 @@
     "settings.judge_kappa_min.help": {
       "text": "Raised or lowered only by a traced operator decision (D-J5, D-J10). A judge below the gate stays under human control; its verdicts remain comparison data.",
       "context": "Setting help text for the judge capability gate.",
+      "help": "models.settings"
+    },
+    "settings.mqm_weight_critical.label": {
+      "text": "MQM weight: critical",
+      "context": "Setting label: MQM penalty points for a critical defect.",
+      "help": "models.settings"
+    },
+    "settings.mqm_weight_critical.help": {
+      "text": "Penalty points per critical defect in the MQM score. Pre-registered value (plan 2.1).",
+      "context": "Setting help text for the critical MQM weight.",
+      "help": "models.settings"
+    },
+    "settings.mqm_weight_major.label": {
+      "text": "MQM weight: major",
+      "context": "Setting label: MQM penalty points for a major defect.",
+      "help": "models.settings"
+    },
+    "settings.mqm_weight_major.help": {
+      "text": "Penalty points per major defect in the MQM score. Pre-registered value (plan 2.1).",
+      "context": "Setting help text for the major MQM weight.",
+      "help": "models.settings"
+    },
+    "settings.mqm_weight_minor.label": {
+      "text": "MQM weight: minor",
+      "context": "Setting label: MQM penalty points for a minor defect.",
+      "help": "models.settings"
+    },
+    "settings.mqm_weight_minor.help": {
+      "text": "Penalty points per minor defect in the MQM score. Pre-registered value (plan 2.1).",
+      "context": "Setting help text for the minor MQM weight.",
+      "help": "models.settings"
+    },
+    "settings.mqm_weight_cosmetic.label": {
+      "text": "MQM weight: cosmetic",
+      "context": "Setting label: MQM penalty points for a cosmetic defect.",
+      "help": "models.settings"
+    },
+    "settings.mqm_weight_cosmetic.help": {
+      "text": "Penalty points per cosmetic defect. The standard value is 0: the defect is recorded but does not lower the score.",
+      "context": "Setting help text for the cosmetic MQM weight.",
+      "help": "models.settings"
+    },
+    "settings.mqm_fail_threshold.label": {
+      "text": "MQM fail threshold",
+      "context": "Setting label: penalty density at which the MQM score reaches 0.",
+      "help": "models.settings"
+    },
+    "settings.mqm_fail_threshold.help": {
+      "text": "Penalty density in MQM points per 100 source units at which the score reaches 0. Fixed before measurement; recalibration changes the threshold set.",
+      "context": "Setting help text for the MQM fail threshold.",
+      "help": "models.settings"
+    },
+    "settings.confidence_threshold.label": {
+      "text": "Judge confidence threshold",
+      "context": "Setting label: judge confidence below which a window is flagged.",
+      "help": "models.settings"
+    },
+    "settings.confidence_threshold.help": {
+      "text": "A window whose judge confidence is below this value is flagged with its score kept. Fixed before measurement (plan 2.1).",
+      "context": "Setting help text for the judge confidence threshold.",
+      "help": "models.settings"
+    },
+    "settings.minor_issue_threshold.label": {
+      "text": "Minor defect threshold",
+      "context": "Setting label: number of minor defects above which a window or segment is flagged.",
+      "help": "models.settings"
+    },
+    "settings.minor_issue_threshold.help": {
+      "text": "A window or segment with more minor defects than this is flagged. Fixed before measurement (plan 2.1).",
+      "context": "Setting help text for the minor defect threshold.",
       "help": "models.settings"
     },
     "error.validation.min_length": {

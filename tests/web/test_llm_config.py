@@ -553,10 +553,19 @@ async def test_settings_roundtrip_and_validation(harness: LlmHarness) -> None:
             "style_audit_enabled",
             "second_chance_min_gain",
             "naming_confidence_threshold",
+            "mqm_weight_critical",
+            "mqm_weight_major",
+            "mqm_weight_minor",
+            "mqm_weight_cosmetic",
+            "mqm_fail_threshold",
+            "confidence_threshold",
+            "minor_issue_threshold",
         } <= keys
         judge = next(s for s in listing["settings"] if s["key"] == "judge_passes")
         assert judge["kind"] == "int" and judge["value"] == 3
         assert judge["label_key"] == "settings.judge_passes.label"
+        confidence = next(s for s in listing["settings"] if s["key"] == "confidence_threshold")
+        assert confidence["kind"] == "float" and confidence["value"] == 0.6
 
         saved = await client.put(
             "/api/llm/settings/judge_passes", headers=headers, json={"value": 5}

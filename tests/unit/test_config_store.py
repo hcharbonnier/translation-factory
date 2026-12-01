@@ -39,6 +39,13 @@ def test_setting_schemas_inventory() -> None:
         "llm_phase_concurrency",
         "arc_concurrency",
         "review_max_decisions",
+        "mqm_weight_critical",
+        "mqm_weight_major",
+        "mqm_weight_minor",
+        "mqm_weight_cosmetic",
+        "mqm_fail_threshold",
+        "confidence_threshold",
+        "minor_issue_threshold",
         "second_chance_enabled",
         "second_chance_min_gain",
         "naming_confidence_threshold",
@@ -86,6 +93,31 @@ def test_setting_defaults_are_typed() -> None:
     assert cs.validate_setting("dev_override_model", None) is None
     for key, spec in cs.SETTING_SCHEMAS.items():
         assert cs.validate_setting(key, spec.default) == spec.validate(spec.default)
+
+
+def test_setting_routing_defaults_match_preregistered_values() -> None:
+    assert cs.SETTING_SCHEMAS["mqm_weight_critical"].default == 25.0
+    assert cs.SETTING_SCHEMAS["mqm_weight_major"].default == 5.0
+    assert cs.SETTING_SCHEMAS["mqm_weight_minor"].default == 1.0
+    assert cs.SETTING_SCHEMAS["mqm_weight_cosmetic"].default == 0.0
+    assert cs.SETTING_SCHEMAS["mqm_fail_threshold"].default == 10.0
+    assert cs.SETTING_SCHEMAS["confidence_threshold"].default == 0.6
+    assert cs.SETTING_SCHEMAS["minor_issue_threshold"].default == 3
+    assert cs.validate_setting("mqm_weight_major", 7) == 7.0
+    assert cs.validate_setting("minor_issue_threshold", 4) == 4
+    with pytest.raises(cs.SettingValidationError, match="minimum"):
+        cs.validate_setting("mqm_fail_threshold", 0.0)
+    with pytest.raises(cs.SettingValidationError, match="maximum"):
+        cs.validate_setting("confidence_threshold", 1.1)
+    with pytest.raises(cs.SettingValidationError, match="minimum"):
+        cs.validate_setting("minor_issue_threshold", -1)
+    with pytest.raises(cs.SettingValidationError, match="entier attendu"):
+        cs.validate_setting("minor_issue_threshold", 3.5)
+
+
+def test_setting_orders_are_unique() -> None:
+    orders = [spec.order for spec in cs.SETTING_SCHEMAS.values()]
+    assert len(orders) == len(set(orders))
 
 
 def test_setting_unknown_key_refused() -> None:

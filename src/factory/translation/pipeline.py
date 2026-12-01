@@ -545,7 +545,7 @@ async def evaluate_candidate(
         session_factory=session_factory,
         concurrency=settings.llm_phase_concurrency,
     )
-    decision = routing.route(checks, judge_outcome.result)
+    decision = routing.route(checks, judge_outcome.result, settings=settings)
 
     threshold_set_id = build_threshold_set(settings).id
     await _persist_qa(
@@ -566,6 +566,7 @@ async def evaluate_candidate(
         score=routing.score(
             judge_outcome.result,
             source_units=_window_source_units(window, work.source_language),
+            settings=settings,
         ),
         verdict=decision.value,
         judge_model=judge_model,
@@ -713,7 +714,7 @@ async def rejudge_windows(
                 session_factory=session_factory,
                 concurrency=settings.llm_phase_concurrency,
             )
-            decision = routing.route(checks, judge_outcome.result)
+            decision = routing.route(checks, judge_outcome.result, settings=settings)
             # Ancre : première ligne publiée **machine** (les lignes humaines gardent
             # leur propre QA — convention BF-10) ; une fenêtre entièrement humaine
             # n'a pas de paire machine à remplacer.
@@ -739,6 +740,7 @@ async def rejudge_windows(
                 score=routing.score(
                     judge_outcome.result,
                     source_units=_window_source_units(window, work.source_language),
+                    settings=settings,
                 ),
                 verdict=decision.value, judge_model=judge_model,
                 judge_passes=[p.to_dict() for p in judge_outcome.passes],
@@ -1059,6 +1061,7 @@ async def _translate_window_unit(
                 second_chance_cfg=second_chance_cfg,
                 sc_queue=sc_queue,
                 chapter_result=chapter_result,
+                settings=settings,
             )
         return True
 
@@ -1173,7 +1176,7 @@ async def _translate_window_unit(
             concurrency=settings.llm_phase_concurrency,
         )
         judge_result = judge_outcome.result
-        decision = routing.route(checks, judge_result)
+        decision = routing.route(checks, judge_result, settings=settings)
         # B-6 : re-juge renforcé **avant** publication `flagged`, déclenché par le
         # désaccord inter-passes sur la présence d'un défaut `major+` (jamais la
         # confiance auto-déclarée tant que H9 n'est pas tranchée) ; seuil
@@ -1260,13 +1263,17 @@ async def _translate_window_unit(
     # chance (retenues ou écartées) sont persistées par la phase différée.
     final_status = "accepted" if decision == RoutingDecision.ACCEPTED else "flagged"
     final_score = routing.score(
-        judge_result, source_units=_window_source_units(window, work.source_language)
+        judge_result,
+        source_units=_window_source_units(window, work.source_language),
+        settings=settings,
     )
     # Verdict **par segment** (B-3) : chaque ligne publiée porte le statut de
     # **ses** issues localisées + suspects déterministes — le verdict de fenêtre
     # (`final_status`, agrégat) reste celui de la QA partagée et du routage de
     # réparation (B-3 §4).
-    seg_statuses = routing.segment_statuses(window.segment_ids, checks, judge_result)
+    seg_statuses = routing.segment_statuses(
+        window.segment_ids, checks, judge_result, settings=settings
+    )
     await _sub_emit(
         sub, "qa", f"verdict {final_status} · {len(window.segments)} segment(s)"
     )
@@ -1359,7 +1366,10 @@ async def _translate_window_unit(
         # figé ici pour la phase différée (clés calculées sur ce QA
         # pré-réparation).
         sc_targets = _sc_targets(
-            window, list(judge_result.issues) if judge_result else [], list(checks)
+            window,
+            list(judge_result.issues) if judge_result else [],
+            list(checks),
+            settings=settings,
         )
         sc_queue.append(
             _SecondChanceCandidate(
@@ -1385,6 +1395,7 @@ async def _translate_window_unit(
                 baseline_score=routing.score(
                     judge_result,
                     source_units=_window_source_units(window, work.source_language),
+                    settings=settings,
                 ),
                 baseline_accepted=sum(
                     1 for st in seg_statuses.values() if st == RoutingDecision.ACCEPTED
@@ -1402,6 +1413,8 @@ def _sc_targets(
     window: Window,
     issues: list[QaIssue],
     checks: list[DeterministicCheck],
+    *,
+    settings: Settings,
 ) -> list[str]:
     """Cibles d'une tentative de seconde chance : les segments **douteux** (B-3 §3).
 
@@ -1418,7 +1431,7 @@ def _sc_targets(
         sid for c in checks if not c.passed for sid in c.segment_ids if sid in window_ids
     }
     statuses = routing.segment_statuses(
-        window.segment_ids, checks, JudgeResult(issues=issues)
+        window.segment_ids, checks, JudgeResult(issues=issues), settings=settings
     )
     flagged = {sid for sid, st in statuses.items() if st == RoutingDecision.FLAGGED}
     targets = sorted(signaled | flagged)
@@ -1484,6 +1497,7 @@ async def _recover_sc_candidate(
     second_chance_cfg: RoleConfig,
     sc_queue: list[_SecondChanceCandidate],
     chapter_result: ChapterResult,
+    settings: Settings,
 ) -> bool:
     """Re-collecte un candidat de seconde chance pour une fenêtre finalisée.
 
@@ -1560,7 +1574,7 @@ async def _recover_sc_candidate(
         bible_version=bible_version,
     )
     await session.commit()
-    sc_targets = _sc_targets(window, list(judge.issues), checks)
+    sc_targets = _sc_targets(window, list(judge.issues), checks, settings=settings)
     sc_queue.append(
         _SecondChanceCandidate(
             chapter_result=chapter_result,
@@ -1586,7 +1600,9 @@ async def _recover_sc_candidate(
             published_statuses={seg: current[seg].status for seg in window.segment_ids},
             baseline_decision=RoutingDecision.FLAGGED,
             baseline_score=routing.score(
-                judge, source_units=_window_source_units(window, source_language)
+                judge,
+                source_units=_window_source_units(window, source_language),
+                settings=settings,
             ),
             baseline_accepted=sum(
                 1 for seg in window.segment_ids if current[seg].status == "accepted"
@@ -1729,7 +1745,7 @@ async def _run_second_chance_phase(
                     concurrency=settings.llm_phase_concurrency,
                 )
                 sc_judge = sc_outcome.result
-                sc_decision = routing.route(sc_checks, sc_judge)
+                sc_decision = routing.route(sc_checks, sc_judge, settings=settings)
                 # B-6 : même porte de re-juge que la boucle QA principale — le
                 # verdict `flagged` qui va être comparé (et parfois publié) ici
                 # n'est pas laissé à un jugement en désaccord inter-passes.
@@ -1755,13 +1771,14 @@ async def _run_second_chance_phase(
                             concurrency=settings.llm_phase_concurrency,
                         )
                         sc_judge = sc_outcome.result
-                        sc_decision = routing.route(sc_checks, sc_judge)
+                        sc_decision = routing.route(sc_checks, sc_judge, settings=settings)
                 sc_score = routing.score(
                     sc_judge,
                     source_units=_window_source_units(candidate.window, work.source_language),
+                    settings=settings,
                 )
                 sc_statuses = routing.segment_statuses(
-                    candidate.window.segment_ids, sc_checks, sc_judge
+                    candidate.window.segment_ids, sc_checks, sc_judge, settings=settings
                 )
                 sc_selected = routing.is_better(
                     sc_decision,
@@ -2447,7 +2464,7 @@ async def retranslate_segments(
                 concurrency=settings.llm_phase_concurrency,
             )
             judge_result = judge_outcome.result
-            decision = routing.route(checks, judge_result)
+            decision = routing.route(checks, judge_result, settings=settings)
             # B-6 : même porte de re-juge que la boucle QA principale — un
             # verdict `flagged` n'est publié qu'après re-juge renforcé si le
             # désaccord inter-passes atteint le seuil. Une seule bascule, jamais
@@ -2471,10 +2488,12 @@ async def retranslate_segments(
                         concurrency=settings.llm_phase_concurrency,
                     )
                     judge_result = judge_outcome.result
-                    decision = routing.route(checks, judge_result)
+                    decision = routing.route(checks, judge_result, settings=settings)
             publish_status = "accepted" if decision == RoutingDecision.ACCEPTED else "flagged"
             final_score = routing.score(
-                judge_result, source_units=_window_source_units(window, work.source_language)
+                judge_result,
+                source_units=_window_source_units(window, work.source_language),
+                settings=settings,
             )
             published_rows: list[int] = []
             # G-1 : invalidation ciblée, au moment de la publication (la
