@@ -457,7 +457,8 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
       tronqués à 16384 ; `pilot_setup` ROLES mis à jour), transport
       `json_schema` conservé : κ test **−0,011**, rappel **1/11**,
       précision 1/6. **Décision opérateur : juge qwen3.8-flash retenu,
-      explicitement « pas au niveau »** — garde non franchie, verdicts
+      explicitement « pas au niveau »** (historique : remplace le 02/12/2026,
+      voir §9 et D-J18) — garde non franchie, verdicts
       sous contrôle humain, requalification à reprendre avec un modèle
       plus fort (seul gpt-6.1-sol qualifié à ce jour, κ 0,323 sur anciens
       textes). Jeux du 30/10 archivés (`artifacts/annotations-archive-
@@ -838,6 +839,18 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       et réparées, prompts `v5` (`v1`–`v4` figés), `MAP_INPUT_VERSION=2`, `STYLE_INPUT_VERSION=3`
 - [x] Fenêtrage dynamique du juge (lots contigus bornés par contexte du modèle, `max_token`,
       réserve de raisonnement) — 26/10
+- [x] **Juge sur snapshot 02/12/2026 (D-J18)** : `qwen/qwen3.8-flash` inutilisable
+      (600-850 s/appel, erreurs repetees pendant les campagnes du 02/12) -> role `judge` =
+      **`deepseek/deepseek-v4.1-flash-1017`**, thinking coupe, backend `bk_8257aa914bdc`,
+      `max_token:32768`, `output:json_schema` (spec effectif en base
+      `bk_8257aa914bdc:deepseek/deepseek-v4.1-flash-1017|thinking:off|max_token:32768|output:json_schema`).
+      Fumee via la passerelle : JSON analysable en ~10,9 s, 1,29e-05 USD. D-M9 satisfait :
+      deepseek est une autre famille que le traducteur `z-ai/glm-5.3-flash` (garde-fou porte
+      par l'admin, pas par le code). H8/V-9, la requalification kappa et l'A/B seconde chance
+      se mesurent avec ce juge ; les mesures anterieures doivent nommer leur juge.
+- [ ] **`.venv` racine casse (02/12/2026)** : `litellm.__file__` vaut `None` dans le `.venv`
+      racine ; les venvs de worktree sont sains. Item operationnel ouvert, non corrige dans
+      cette unite (docs seulement).
 - [x] Seconde chance sur les segments flaggés : rôle `second_chance_translator`, gate
       `second_chance_enabled` **off par défaut**, tentative guidée unique, re-QA complet, phase
       différée et groupée, garde anti-écrasement — 22–23/10
@@ -869,7 +882,9 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       annotate-export` (feuille aveugle) → remplissage `human` — **par proxy
       `anthropic/claude-sonnet-5.5`** (`annotate-fill`, délégation opérateur du 29/10, D-P2 ;
       relecture humaine reste souhaitable) → `annotate-merge` →
-      `translate-factory calibrate` / `POST /api/calibrate`
+      `translate-factory calibrate` / `POST /api/calibrate` ; **juge courant au 02/12/2026 :
+      `deepseek/deepseek-v4.1-flash-1017`** (D-J18), toute mesure anterieure doit nommer son
+      juge
 - [x] Pilote de coût 20 chapitres (J1) — 29/10, résultats §13
 - [x] Fumée E2E non-chinoise (J1) — 29/10 (B en→fr, C fr→en), résultats §13
 - [ ] Re-pilote de coût par paire + calibration `RATIO_BOUNDS` sur ja→fr

@@ -284,7 +284,7 @@ sont closes comme telles. **Restent ouverts** : calibration du juge ; metrique d
 **Vocabulaire de raisonnement — deux dialects, un seul réglage** (23/10) : la bascule
 `thinking: false` n'était envoyée qu'en `metadata.enable_thinking`, convention de
 l'inférence locale (vLLM/SGLang/llama.cpp). **OpenRouter ignore ce champ** : le
-juge (`qwen/qwen3.8-flash`, `default_enabled: true`) gardait son raisonnement —
+juge (historique : `qwen/qwen3.8-flash`, `default_enabled: true`, remplace depuis le 02/12/2026, cf. §6.2) gardait son raisonnement —
 mesuré **122 tokens de raisonnement pour 11 tokens de contenu** par appel de juge,
 soit une trace non budgétée sur le rôle le plus sollicité du pipeline. Le backend
 OpenRouter parle l'autre dialecte (`reasoning` : `enabled` + `effort`). La
@@ -366,6 +366,22 @@ reste la sécurité (flux en deux temps inchangé).
   `provider.data_collection: "deny"` et `provider.zdr: true` uniquement pour l'hote exact
   `openrouter.ai` ou `*.openrouter.ai`. Les deux reglages desactives (`null` + `false`)
   n'envoient aucun bloc `provider` ; aucun backend non OpenRouter n'en recoit jamais.
+
+### 6.2 Juge : deepseek (02/12/2026)
+
+Le role `judge` est `deepseek/deepseek-v4.1-flash-1017` (thinking coupe) depuis le
+02/12/2026. `qwen/qwen3.8-flash` est abandonne : 600-850 s de latence par appel et des
+erreurs repetees pendant les campagnes du 02/12 le rendent inutilisable. La ligne du
+role en base (`pilot.db`) porte le backend `bk_8257aa914bdc`, `max_token:32768` et
+`output:json_schema` ; spec effectif :
+`bk_8257aa914bdc:deepseek/deepseek-v4.1-flash-1017|thinking:off|max_token:32768|output:json_schema`.
+Une fumee via la passerelle rend un JSON analysable en ~10,9 s pour 1,29e-05 USD.
+D-M9 est satisfait : le traducteur est `z-ai/glm-5.3-flash`, deepseek est une autre
+famille (garde-fou porte par l'admin, pas par le code). H8/V-9, la requalification
+kappa et l'A/B seconde chance se mesurent avec ce juge ; toute mesure anterieure doit
+nommer son juge. Item operationnel ouvert, non corrige ici : le `.venv` racine a un
+namespace `litellm` casse (`litellm.__file__` vaut `None`) ; les venvs de worktree sont
+sains.
 
 ---
 

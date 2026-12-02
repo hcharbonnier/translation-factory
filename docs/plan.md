@@ -683,6 +683,23 @@ chapitre/œuvre jamais traduits (E-4 ✔).
   Jeux annotés du 30/10 archivés dans `artifacts/annotations-archive-
   20261030/` (artefacts hors git) — les jeux liés aux textes publiés
   sont stales à chaque re-traduction (« ré-exporter la feuille »).
+  **Statut (02/12/2026)** : juge historique, remplace par D-J18 ; qwen
+  n'est plus le juge courant.
+- **D-J18 (juge sur deepseek, 02/12/2026)** : operateur -
+  `qwen/qwen3.8-flash` est **operationnellement inutilisable** (600-850 s de
+  latence par appel, erreurs repetees pendant les campagnes du 02/12). Le role
+  `judge` est fixe a **`deepseek/deepseek-v4.1-flash-1017`**, thinking coupe,
+  sur le backend `bk_8257aa914bdc` ; la ligne du role en base (`pilot.db`) porte
+  `max_token:32768` et `output_mode:json_schema`. Spec effectif :
+  `bk_8257aa914bdc:deepseek/deepseek-v4.1-flash-1017|thinking:off|max_token:32768|output:json_schema`.
+  Verification : un appel de fumee via la passerelle du projet rend un JSON
+  analysable en ~10,9 s pour 1,29e-05 USD. **D-M9** : le traducteur est
+  `z-ai/glm-5.3-flash` ; deepseek appartient a une **autre famille**, le
+  garde-fou inter-familles est donc satisfait (il reste porte par l'admin, pas
+  par le code). **Consequence** : H8/V-9, la requalification kappa et les
+  campagnes A/B de seconde chance se mesurent avec ce juge ; toute mesure
+  anterieure prise avec `qwen/qwen3.8-flash` ou un autre juge doit **nommer son
+  juge**. Le prompt `v5` et le transport `json_schema` sont inchanges.
 - **D-J2 (application du jeu B-8)** : l'application manuelle des valeurs calibrées
   (`ts-2026-10-30`) est **reportée** jusqu'au verdict de capacité de D-J1 (la
   calibration a été mesurée avec l'ancien juge).
@@ -773,6 +790,7 @@ la CHECKLIST, et — dès J2 — une ablation (§7).
   basculé sur `qwen/qwen3.8-flash|thinking:on|max_token:32768|json_schema`
   : κ test **−0,011** (rappel 1/11) — **toujours sous la garde 0,30**,
   juge retenu mais explicitement « pas au niveau » (décision opérateur).
+  **Historique** : qwen n'est plus le juge courant depuis le 02/12/2026 (D-J18).
   Conséquence opérationnelle : verdicts du juge sous contrôle humain
   (flag = donnée de comparaison, jamais une garantie) ; la requalification
   reprendra avec un modèle plus fort. B-8 re-sweepé : poids `25/5/1/0`,
@@ -1762,7 +1780,7 @@ sert du cache et n'est pas refacturé).*
    |---|---|---|---|
    | `translator`, `analyst`, `council` | `xiaomi/mimo-v2.6-pro` | xiaomi | thinking activé (profil `toggle`) |
    | `extractor`, `summarizer`, `chapter_rule_generator` | `xiaomi/mimo-v2.6-flash` | xiaomi | thinking coupé |
-   | `judge` | `deepseek/deepseek-v4.1-flash-1017` | deepseek | thinking coupé |
+   | `judge` | `deepseek/deepseek-v4.1-flash-1017` | deepseek | thinking coupe ; confirme le 02/12/2026 (D-J18), `max_token:32768`, `output:json_schema` |
    | `namer` | `qwen/qwen3.8-flash` | qwen | thinking activé (profil `budget_tokens`, sans budget) |
    | `reviewer`, `second_chance_translator` | `z-ai/glm-5.3-flash` | z-ai | thinking activé (effort `medium` refusé par le profil publié `low/high/max` → thinking seul) |
 
@@ -1774,6 +1792,11 @@ sert du cache et n'est pas refacturé).*
    d'effort exploitable pour `translator` : **pas d'escalade d'effort** sur les fenêtres difficiles
    (profil `toggle`, D-M20) — limite connue de ce pilote. **Le choix du juge est une hypothèse** (petit
    modèle bon marché) : sa capacité se mesure en B-8 (garde de capacité).
+
+   **Etat courant au 02/12/2026** : le role `judge` est `deepseek/deepseek-v4.1-flash-1017`
+   (famille deepseek), thinking coupe, `max_token:32768`, `output:json_schema` ; `qwen/qwen3.8-flash`
+   est abandonne comme juge (600-850 s/appel, erreurs repetees ; D-J18). Le traducteur courant est
+   `z-ai/glm-5.3-flash` (D-J12) ; les autres lignes du tableau restent l'etat du pilote du 27/10.
 4. **Budget** : `budget_usd` = **10** (par run, pause à 90 %). Pire cas des trois chaînes : 30 USD,
    inférieur au crédit restant de la clé. Estimation attendue de quelques dollars (de l'ordre de 0,4 à
    1 M de jetons selon le modèle d'`architecture.md` §13) — **à remplacer par le coût mesuré**.
