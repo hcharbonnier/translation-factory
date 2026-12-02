@@ -80,7 +80,14 @@ def _connect(path: Path) -> sqlite3.Connection:
 
 
 def _is_postgres(raw: str) -> bool:
-    return raw.startswith(("postgresql://", "postgresql+psycopg://", "postgres://"))
+    return raw.startswith(
+        (
+            "postgres://",
+            "postgresql://",
+            "postgresql+psycopg://",
+            "postgresql+psycopg2://",
+        )
+    )
 
 
 def _postgres_url(raw: str) -> str:
@@ -88,8 +95,9 @@ def _postgres_url(raw: str) -> str:
 
     if raw.startswith("postgres://"):
         return "postgresql+psycopg://" + raw[len("postgres://") :]
-    if raw.startswith("postgresql://"):
-        return "postgresql+psycopg://" + raw[len("postgresql://") :]
+    for prefix in ("postgresql://", "postgresql+psycopg2://"):
+        if raw.startswith(prefix):
+            return "postgresql+psycopg://" + raw[len(prefix) :]
     return raw
 
 
@@ -108,10 +116,11 @@ def copy_sqlite_to_database(source: Path, target_url: str) -> dict[str, int]:
     """Copie les lignes pilote d'une base SQLite vers la base cible.
 
     Seules les tables utiles a la mesure sont copiees (oeuvres, arcs, chapitres,
-    segments, entites, alias). La cible est purgee d'abord (ordre inverse des
-    FK) pour rendre l'operation idempotente. Le schema cible suit les modeles
-    ORM courants : les colonnes absentes de la source (migrations posterieures)
-    gardent leur valeur par defaut. Aucun texte n'est imprime.
+    segments, entites, alias). La purge et l'insertion forment **une seule
+    transaction** : une erreur d'insertion annule tout, jamais de chargement
+    partiel. L'ordre de purge suit l'inverse des FK. Le schema cible suit les
+    modeles ORM courants : les colonnes absentes de la source (migrations
+    posterieures) gardent leur valeur par defaut. Aucun texte n'est imprime.
     """
 
     from sqlalchemy import MetaData, Table, create_engine, delete, select
@@ -129,15 +138,17 @@ def copy_sqlite_to_database(source: Path, target_url: str) -> dict[str, int]:
         Alias.__table__,
     ]
     source_engine = create_engine(f"sqlite:///{source.resolve().as_posix()}", future=True)
-    target_engine = create_engine(target_url, future=True)
+    target_engine = create_engine(_postgres_url(target_url), future=True)
     counts: dict[str, int] = {}
     try:
+        # DDL hors transaction de donnees : `create_all` est idempotent et ne
+        # purge rien. La purge + insertion ci-dessous restent atomiques.
         with target_engine.begin() as conn:
             tables[0].metadata.create_all(conn, tables=tables)
-            for table in reversed(tables):
-                conn.execute(delete(table))
         metadata = MetaData()
         with source_engine.connect() as src, target_engine.begin() as dst:
+            for table in reversed(tables):
+                dst.execute(delete(table))
             for table in tables:
                 source_table = Table(table.name, metadata, autoload_with=src)
                 target_columns = {column.name for column in table.columns}
@@ -220,7 +231,7 @@ def measure_postgres(url: str, works: list[str]) -> dict[str, WorkCollisionRepor
 
     from sqlalchemy import create_engine
 
-    engine = create_engine(url, future=True)
+    engine = create_engine(_postgres_url(url), future=True)
     try:
         with engine.connect() as conn:
             conn.exec_driver_sql("SET TRANSACTION READ ONLY")
@@ -242,6 +253,7 @@ def _reports_fingerprint(reports: dict[str, WorkCollisionReport]) -> str:
             "distinct_forms": report.distinct_forms,
             "canonical_forms_not_in_aliases": report.canonical_forms_not_in_aliases,
             "segments": report.segments,
+            "ambiguous_occurrences": dict(sorted(report.ambiguous_occurrences.items())),
             "table_collisions": [
                 [collision.form, list(collision.entity_ids)]
                 for collision in report.table_collisions
@@ -505,7 +517,7 @@ def main() -> int:
     )
     parser.add_argument(
         "--load-from",
-        help="SQLite pilot copy to load into the target database before measuring",
+        help="SQLite pilot copy to load into a PostgreSQL target before measuring",
     )
     parser.add_argument("--works", nargs="+", default=list(DEFAULT_WORKS))
     parser.add_argument("--json-out")
@@ -528,6 +540,8 @@ def main() -> int:
         engine = "PostgreSQL"
         digest_label = "Measured-data fingerprint (sha256)"
     else:
+        if args.load_from:
+            raise SystemExit("--load-from requires a PostgreSQL --db URL")
         path = _db_path(args.db)
         conn = _connect(path)
         try:

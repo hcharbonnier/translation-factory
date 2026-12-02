@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import importlib.util
 import sqlite3
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
+
+import pytest
 
 from factory.evaluation.alias_collisions import (
     ambiguous_forms,
@@ -272,3 +275,87 @@ def test_engine_query_path_matches_sqlite_measurement(tmp_path: Path) -> None:
     assert report.table_collision_count == 1
     assert report.span_collision_count == 1
 
+
+def test_postgres_url_normalisation_never_leaks_password() -> None:
+    module = _measurement_script()
+    for raw in (
+        "postgres://u:secret@127.0.0.1:55433/factory",
+        "postgresql://u:secret@127.0.0.1:55433/factory",
+        "postgresql+psycopg2://u:secret@127.0.0.1:55433/factory",
+    ):
+        assert module._is_postgres(raw)
+        assert module._postgres_url(raw).startswith("postgresql+psycopg://")
+    assert not module._is_postgres("sqlite:///pilot.db")
+    assert "secret" not in module._redacted_database(
+        "postgresql+psycopg://u:secret@127.0.0.1:55433/factory"
+    )
+
+
+def test_copy_pilot_rows_is_idempotent(tmp_path: Path) -> None:
+    module = _measurement_script()
+    source = tmp_path / "source.db"
+    target = tmp_path / "target.db"
+    _write_pilot_source(source)
+
+    first = module.copy_sqlite_to_database(source, f"sqlite:///{target}")
+    second = module.copy_sqlite_to_database(source, f"sqlite:///{target}")
+    assert first == second
+    assert second["aliases"] == 3
+    assert second["entities"] == 2
+
+    conn = sqlite3.connect(target)
+    try:
+        reports = module.measure(conn, ["w"])
+    finally:
+        conn.close()
+    assert reports["w"].table_collision_count == 1
+
+
+def test_copy_pilot_rows_missing_source_exits(tmp_path: Path) -> None:
+    module = _measurement_script()
+    with pytest.raises(SystemExit):
+        module.copy_sqlite_to_database(
+            tmp_path / "absent.db", f"sqlite:///{tmp_path / 'target.db'}"
+        )
+
+
+def test_engine_query_path_empty_and_missing_work(tmp_path: Path) -> None:
+    from sqlalchemy import create_engine
+
+    module = _measurement_script()
+    source = tmp_path / "source.db"
+    target = tmp_path / "target.db"
+    _write_pilot_source(source)
+    module.copy_sqlite_to_database(source, f"sqlite:///{target}")
+
+    engine = create_engine(f"sqlite:///{target}", future=True)
+    try:
+        with engine.connect() as conn:
+            assert module._measure_engine(conn, []) == {}
+            with pytest.raises(SystemExit):
+                module._measure_engine(conn, ["absent"])
+    finally:
+        engine.dispose()
+
+
+def test_reports_fingerprint_is_deterministic_and_covers_occurrences(
+    tmp_path: Path,
+) -> None:
+    from sqlalchemy import create_engine
+
+    module = _measurement_script()
+    source = tmp_path / "source.db"
+    target = tmp_path / "target.db"
+    _write_pilot_source(source)
+    module.copy_sqlite_to_database(source, f"sqlite:///{target}")
+
+    engine = create_engine(f"sqlite:///{target}", future=True)
+    try:
+        with engine.connect() as conn:
+            reports = module._measure_engine(conn, ["w"])
+    finally:
+        engine.dispose()
+    fingerprint = module._reports_fingerprint(reports)
+    assert fingerprint == module._reports_fingerprint(reports)
+    changed = {"w": replace(reports["w"], ambiguous_occurrences={"Han": 99})}
+    assert module._reports_fingerprint(changed) != fingerprint

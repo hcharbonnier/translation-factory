@@ -1140,7 +1140,7 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       and wwitness (28, 29, 143); deterministic Aho-Corasick,
       `scripts/measure_alias_collisions.py`, artifact
       `artifacts/prepass/2026-12-02-alias-collisions.md`. **PostgreSQL re-exercised
-      02/12/2026**: the same pilot rows loaded into a disposable PostgreSQL 16
+      02/12/2026**: the same pilot rows loaded into a disposable PostgreSQL 16.16
       (`postgres:16-alpine`, container removed after use) give the same
       0/0/0 counters on both works, read-only measurement
       (`artifacts/prepass/2026-12-02-alias-collisions-pg.md`). Target-form nomenclature
@@ -1200,7 +1200,7 @@ Chaînes exécutées sur `pilot.db` (copie de conservation : `archive/pilot-j1-2
   Mesure alias source du 02/12/2026 : **0 collision de table et 0 collision d'étendue** sur
   `wpilot` et `wwitness` (`artifacts/prepass/2026-12-02-alias-collisions.md`) ; les 3–5
   ci-dessus sont des collisions de **forme cible** (métrique distincte, close par N3).
-  Re-mesure PostgreSQL du 02/12/2026 (mêmes lignes pilote, PostgreSQL 16 jetable) :
+  Re-mesure PostgreSQL du 02/12/2026 (memes lignes pilote, PostgreSQL 16.16 jetable) :
   **0/0/0** sur les deux oeuvres (`artifacts/prepass/2026-12-02-alias-collisions-pg.md`).
 - **E-5b observé** (B) : crédits « Translator: Strivon, Ash / Editor: Geoffrey_, Lancent » ingérés
   comme récit **et** comme entités (« Ash Strivon » / `namer : transliterate`, « Geoffrey_ » et
