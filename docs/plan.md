@@ -22,7 +22,7 @@ par paire de langues ; zh→fr reste le cas de référence et le test de non-ré
 | Bloc | État | Détail |
 |---|---|---|
 | Socle (ingestion, pré-passe, traduction, QA, export, orchestration, webui, séries, couche LiteLLM) | **Livré** | `CHECKLIST.md` §1–§8 |
-| Nommage des entités (`N1`–`N9`) | **Livré** | décisions §4.2 ; reste le protocole d'évaluation (§7) |
+| Nommage des entités (`N1`–`N9`) | **Livré** | décisions §4.2 ; jeu annote zh->fr livre 02/12 ; reste les ablations du protocole (section 7) |
 | Lot A (corrections de correction) | **Livré** | `A-1`…`A-8` ; reste : calibrer la marge de seconde chance |
 | Lot B (QA SOTA) | **Livré** | `B-1`...`B-9` (B-6/B-7/B-8/B-9 clôturés 30/10) ; constantes de routage migrées dans `Settings` (01/12) ; reste : écriture des jeux datés par `B-8` |
 | Lots C, D (D-9 inclus), E, F, G | **Livré** | §5 : J5 04/11, J6 05/11, D-9 05/11, J7 05/11, J8 06/11 |
@@ -1394,11 +1394,15 @@ les tranche pas.
   jalon : J2 (B clos), J3, J4 (E), J5+J6 (C, D), J7 (F, une sous-étape à la fois), J8 (G).
   Métriques : score MQM humain, kappa juge/humain, FP/FN par contrôle, taux de `flagged`, coût et
   latence, **coût du juge séparément**.
-- **Nommage (reste à faire)** : jeu annoté de noms propres par paire (personnages, lieux, factions,
-  techniques, titres), notation MQM terminologie ; ablation (a) repli identité, (b) mécanique seule,
-  (c) + `namer`, (d) + conseil, sur le pilote ; critère d'acceptation : **0** décision de repli non
-  tranchée persistée et ≥ 90 % des noms communs/toponymes descriptifs du jeu traités (traduits ou
-  `keep` justifié confirmé) ; seuils sans révision après mesure sauf par la voie §2.1.
+- **Nommage** : jeu annote de noms propres par paire **livre le 02/12** pour zh->fr
+  (`tests/fixtures/naming/zh-fr.jsonl`, 108 candidats : wpilot 80, wwitness 28 ; generateur
+  `scripts/build_naming_set.py`) ; extraction deterministe (alias/Aho-Corasick) et etiquettes
+  proxy `anthropic/claude-sonnet-5.5` (D-P2) : **etiquettes machine**, donc accord inter-modeles
+  et non verite humaine ; schema verifie par `tests/unit/test_naming_fixture.py`. **Restent** les
+  ablations (a) repli identite, (b) mecanique seule, (c) + `namer`, (d) + conseil, sur le pilote ;
+  critere d'acceptation : **0** decision de repli non tranchee persistee et >= 90 % des noms
+  communs/toponymes descriptifs du jeu traites (traduits ou `keep` justifie confirme) ; seuils
+  sans revision apres mesure sauf par la voie section 2.1.
 - **Critère d'acceptation global** : kappa juge/humain ≥ seuil sur chaque paire testée ; 0 segment
   « copie de source » non détecté sur le jeu adverse ; 0 écart de genre non signalé sur les
   personnages à genre connu ; rerun sur même œuvre = mêmes clés ; aucune traduction publiée ne
