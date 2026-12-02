@@ -1129,6 +1129,7 @@ async def _translate_window_unit(
             "traduction",
             f"second appel ciblé (scène) : {len(risk_targets)} segment(s) à risque",
         )
+        risk_translations = dict(translations)
         risk_texts = await repair_mod.repair_window(
             gateway, session, context, window, risk_targets, translations, [], [],
             repair_prompt=repair_prompt, prompt_version=prompt_version,
@@ -1147,6 +1148,7 @@ async def _translate_window_unit(
                     context, risk_targets, [], [], SCENE_RISK_ATTEMPT,
                     repair_model, seg_id,
                     repair_prompt=repair_prompt, scene=scene, goal="reformulate",
+                    window=window, translations=risk_translations,
                 ),
                 attempt=SCENE_RISK_ATTEMPT,
                 model=repair_model,
@@ -1248,6 +1250,7 @@ async def _translate_window_unit(
                 idempotency_key=repair_mod.repair_row_key(
                     context, failed_ids, judge_result.issues, checks, repair_round, repair_model, seg_id,
                     repair_prompt=repair_prompt, scene=scene,
+                    window=window, translations=translations,
                 ),
                 attempt=repair_round,
                 model=repair_model,
@@ -1728,6 +1731,7 @@ async def _run_second_chance_phase(
                             candidate.context, eligible, issues_f, checks_f,
                             sc_attempt, candidate.sc_model, seg_id,
                             repair_prompt=repair_prompt, scene=candidate.scene,
+                            window=candidate.window, translations=candidate.translations,
                         ),
                         attempt=sc_attempt,
                         prompt_fingerprint=prompt_fingerprint(repair_prompt),
@@ -2528,6 +2532,7 @@ async def retranslate_segments(
                 key = repair_mod.repair_row_key(
                     context, chapter_targets, [], [], attempt, row_model, seg_id,
                     repair_prompt=repair_prompt, scene=scene, goal="reformulate",
+                    window=window, translations=translations,
                 )
                 # Une seule ligne courante par segment : finales **et** brouillons
                 # précédents restent consultables mais sont supplantés (invariant 9).

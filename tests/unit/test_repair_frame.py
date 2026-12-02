@@ -250,3 +250,52 @@ def test_attempt_key_for_forwards_goal_and_scene() -> None:
     ) == repair_mod.second_chance_key(
         ctx, ["s3"], [], [], 1, "m", repair_prompt="P", scene=scene
     )
+
+
+def test_neighbor_translations_enter_the_key() -> None:
+    """Invariant 6 : le voisinage rendu est dans la cle, pas seulement le contexte."""
+    ctx = cast(Any, _context())
+    window = cast(Any, _window())
+    translations = _translations()
+    base = repair_mod.repair_key(
+        ctx, ["s3"], [], [], 1, "m", repair_prompt="P",
+        window=window, translations=translations,
+    )
+    assert base == repair_mod.repair_key(
+        ctx, ["s3"], [], [], 1, "m", repair_prompt="P",
+        window=cast(Any, _window()), translations=dict(_translations()),
+    ), "voisins inchanges -> meme cle (determinisme)"
+
+    changed_neighbor = {**_translations(), "s2": "t2 retouche"}
+    assert repair_mod.repair_key(
+        ctx, ["s3"], [], [], 1, "m", repair_prompt="P",
+        window=window, translations=changed_neighbor,
+    ) != base, "une retouche d'un voisin rendu rejoue la tentative"
+
+    unrelated = {**_translations(), "s6": "t6 retouche"}
+    assert repair_mod.repair_key(
+        ctx, ["s3"], [], [], 1, "m", repair_prompt="P",
+        window=window, translations=unrelated,
+    ) == base, "hors voisinage rendu (s6) -> meme cle"
+
+    assert repair_mod.repair_row_key(
+        ctx, ["s3"], [], [], 1, "m", "s3", repair_prompt="P",
+        window=window, translations=changed_neighbor,
+    ) != repair_mod.repair_row_key(
+        ctx, ["s3"], [], [], 1, "m", "s3", repair_prompt="P",
+        window=window, translations=translations,
+    )
+
+
+def test_attempt_key_for_forwards_neighbor_material() -> None:
+    """Le dispatch public recoit le voisinage rendu par `repair_window`."""
+    ctx = cast(Any, _context())
+    window = cast(Any, _window())
+    translations = _translations()
+    assert repair_mod.attempt_key_for(
+        "repair", ctx, ["s3"], [], [], 1, "m", repair_prompt="P",
+        window=window, translations=translations,
+    ) == repair_mod.repair_key(
+        ctx, ["s3"], [], [], 1, "m", repair_prompt="P",
+        window=window, translations=translations,
+    )
