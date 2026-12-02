@@ -803,8 +803,8 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       (`{budget_tokens}`) sans effet mesuré (budget 500 → 7 903 tokens de raisonnement). Seul
       `reasoning_effort` (paramètre OpenAI top-level) agit : `none` = 0 token, `low` = borné.
       Posé : `judge=none`, `glm=low`. `tool_choice` (objet) refusé en mode thinking côté Alibaba →
-      `output_mode=json_schema` pour `namer`. Reste à valider : surface exacte `/responses` du SDK ;
-      rendu des coûts à paliers.
+      `output_mode=json_schema` pour `namer`. Instruit le 02/12/2026 (voir §16) : surface
+      `/responses` du SDK et rendu des couts a paliers.
 - [x] Gates VRAM / residence des poids + KV caches / template Nemotron : **non applicables** et
       clos comme tels (doctrine : aucun hebergement LLM dans ce projet, les modeles sont appeles
       par API) ; seule la metrique de bascules reste un element de code futur
@@ -994,3 +994,74 @@ aucune constante de `qa/routing.py` touchée, `judge.md` non édité.
       garde CRLF
 - [x] Inventaire des chemins de configuration aligné (`deployment.md`, `implementation-plan.md`,
       `plan-ingestion-txt.md`)
+
+## 16. Validation des surfaces fournisseur (02/12/2026)
+
+Modele de validation : `deepseek/deepseek-v4-flash` (OpenRouter, live). Choix :
+modele texte standard, present a la fois dans le catalogue OpenRouter et dans la
+carte `model_cost` du SDK, et le moins cher des modeles texte avec
+`reasoning_effort` au taux combine entree+sortie ($0.12 + $0.17 par million de
+tokens constate chez OpenRouter, contre $0.10 + $0.20 pour le contributeur le
+plus proche ; `:free`, `:batch`, contributeur, extraction et modeles hors carte
+SDK exclus). Budget : 4 appels payants factures (6 tentatives), sortie <= 64
+tokens par appel, cout constate < 0,001 USD.
+
+| Surface | Verdict | Modele | Appels | Cout |
+|---|---|---|---|---|
+| chat via `LlmGateway.complete_text` -> `litellm.acompletion` | works ; `llm_calls` porte l'usage (11 in / 2 out) ; cout journalise 0,0 | `deepseek/deepseek-v4-flash` | 1 | ~0,0000014 USD (fournisseur) |
+| `/responses` via `litellm.aresponses` | works apres installation de `mcp` ; BLOCKED sans ce paquet (litellm 1.106.3 importe `litellm.responses.mcp.*` avant de lire `_skip_mcp_handler`) | `deepseek/deepseek-v4-flash` | 1 | ~0,0000014 USD |
+| `reasoning_effort` | works ; `reasoning_effort=low` accepte (23 tokens de sortie, raisonnement compris) | `deepseek/deepseek-v4-flash` | 1 | ~0,0000052 USD (tarif live) |
+| privacy OpenRouter | non verifiable par API ; `/api/v1/auth/key` n'expose aucun champ privacy/training | n/a | 0 | 0 |
+| cache carte SDK | pas de TTL ; carte chargee a l'import, mutation visible dans le processus, processus neuf recharge | n/a | 0 | 0 |
+
+Constats :
+
+- Cout : `litellm.completion_cost` leve `ModelNotMappedError` sur les reponses
+  OpenRouter parce que l'enveloppe force `openai/<modele>` et le SDK choisit le
+  calculateur `openai` sans revenir a l'entree `deepseek/...` pourtant presente
+  dans `model_cost`. `client.sdk_cost` avale l'erreur et retourne 0 $ (D-M22) :
+  `llm_calls.cost_usd` et le budget USD sous-comptent tous les appels
+  OpenRouter. Le fournisseur expose le cout reel dans `usage.cost` /
+  `usage.cost_details` ; l'enveloppe ne le lit pas.
+- Catalogue vs facture : pour `deepseek/deepseek-v4-flash`, `model_cost` porte
+  0,30 / 1,20 USD par million de tokens ; OpenRouter facture 0,12 / 0,17 sur
+  cette route. La carte SDK est donc a la fois mal routee (premier point) et
+  plus chere que le tarif reel.
+- Paliers : `completion_cost` applique correctement les paliers quand il est
+  atteint (verifie hors ligne : cache hit de `gpt-4o-mini`, palier de contexte
+  de `dashscope/qwen-flash` a 300k tokens). `sdk_model_card` n'expose que les
+  tarifs de base ; les champs de palier/cache restent invisibles dans l'ecran
+  Modeles (information seulement, pas de facturation).
+- Cache : `litellm.model_cost` est charge une fois a l'import
+  (`litellm/__init__.py`, URL `model_prices_and_context_window.json`, source
+  remote constatee, revision `dd0bfcf...`). Aucun TTL, aucun appel projet a
+  `refetch_model_cost_map` / `adopt_model_cost_map` ; un redemarrage du
+  processus recharge la carte. `catalog._models_dev_cache` a un TTL 24 h
+  distinct.
+- `responses` : le contrat SDK existe (`OpenRouterResponsesAPIConfig`) et
+  l'appel reel rend `OK` avec usage input/output une fois `mcp` installe. Sans
+  `mcp`, l'import echoue avant tout appel reseau : le protocole
+  `openai_responses` du projet n'est pas utilisable avec les dependances
+  actuelles de `pyproject.toml`. `scripts/validate_llm_provider.py` signale cet
+  etat (`blocked_by_sdk_dependency`).
+
+Checklist operateur privacy OpenRouter (non verifiable par API) :
+
+1. Ouvrir https://openrouter.ai/settings/privacy.
+2. Verifier les deux reglages de training (modeles payants et modeles gratuits) :
+   refuser les fournisseurs qui peuvent entrainer sur les prompts.
+3. Verifier le filtre de retention / data policy et, si requis, n'autoriser que
+   les fournisseurs ZDR ou safety-retention.
+4. Pour un besoin par requete, verifier que l'appel porte
+   `provider.data_collection = "deny"` (et `provider.zdr = true` si exige) ;
+   l'enveloppe actuelle ne les pose pas.
+5. Consigner : date/heure, libelle de la cle (jamais la cle), etats des
+   reglages, et la reponse `/api/v1/auth/key` (`allowed_data_regions`,
+   `effective_budget`, `is_free_tier`) comme preuve de la cle utilisee.
+
+Script reproductible :
+`uv run python scripts/validate_llm_provider.py --model deepseek/deepseek-v4-flash --max-calls 3`
+(lecture `.env`, aucun secret imprime, modele explicite obligatoire - aucun repli
+silencieux vers un modele payant -, garde `CallBudget` devant chacun des trois
+appels reseau, arret sur auth/quota, cap 8 appels).
+
