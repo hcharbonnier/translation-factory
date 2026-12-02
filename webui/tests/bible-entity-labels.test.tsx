@@ -135,7 +135,7 @@ describe("address matrix entity labels", () => {
     const options = screen.getAllByRole("option", { name: "Lin (Lin Xuan)" });
     expect(options.length).toBeGreaterThanOrEqual(2);
     expect(screen.queryByRole("option", { name: "Shan (Shan)" })).toBeNull();
-    expect(screen.getByRole("option", { name: "Shan" })).toBeTruthy();
+    expect(screen.getAllByRole("option", { name: "Shan" }).length).toBeGreaterThanOrEqual(2);
   });
 });
 
