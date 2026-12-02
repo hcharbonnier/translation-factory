@@ -1039,7 +1039,12 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
 - [x] Coût du pilote dans les prévisions (juge séparé inclus) — mesuré §13 : juge ≈ 64–79 % des
       jetons selon la chaîne
 - [ ] Dérive stylistique mesurée sur échantillons à intervalles réguliers
-- [ ] Qualité de la pré-passe (collisions résiduelles = 0)
+- [x] Qualite de la pre-passe (collisions residuelles = 0) -- alias measure 02/12/2026:
+      0 table / 0 span collisions on wpilot (339 entities, 372 current aliases, 990 segments)
+      and wwitness (28, 29, 143); deterministic Aho-Corasick,
+      `scripts/measure_alias_collisions.py`, artifact
+      `artifacts/prepass/2026-12-02-alias-collisions.md`. Target-form nomenclature
+      collisions (A-8) are a separate metric, closed by N3.
 - [ ] Biais du juge calibré (minimum `MIN_ANNOTATED = 30`, calibration 30 dev + 30 test, objectif 200)
 - [x] Limites de débit fournisseur (RPM/TPM, backoff) — vécu 28/10 : fenêtres de rejet ~90 s ;
       retries SDK portés à 15 (6 essais ≈ 15 s de patience ne suffisaient pas — `MAX_RETRY_DELAY`
