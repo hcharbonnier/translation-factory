@@ -23,6 +23,11 @@ import {
   roleReasoningPayload,
 } from "../src/pages/modelReasoning.ts";
 import { probeMeasure, probeVerdictTone } from "../src/pages/probeReports.ts";
+import {
+  computeEta,
+  etaSampleFromProgress,
+  formatEtaParts,
+} from "../src/pages/jobEta.ts";
 import { progressView } from "../src/pages/jobProgress.ts";
 import {
   stagePrerequisites,
@@ -172,6 +177,137 @@ assert.equal(legacy.legacy.count, "1/2", "payload legacy : compteur conserve");
 assert.equal(legacy.legacy.ratio, 0.5, "payload legacy : ratio conserve");
 assert.equal(legacy.legacy.phase, "map", "payload legacy : phase conservee");
 assert.equal(legacy.legacy.message, "chapitre 1", "payload legacy : message conserve");
+
+// --- ETA : estimation pure pilotee par des echantillons horodates -------------
+const etaSample = (seconds, current, total = 10, stage = "translate") => ({
+  at: seconds * 1000,
+  current,
+  total,
+  stage,
+});
+
+assert.equal(computeEta([], 0).remainingMs, null, "0 echantillon -> pas d'estimation");
+assert.equal(
+  computeEta([etaSample(0, 0)], 1000).remainingMs,
+  null,
+  "1 echantillon -> pas d'estimation",
+);
+
+const stable = computeEta([etaSample(0, 0), etaSample(1, 2)], 1000);
+assert.equal(stable.remainingMs, 4000, "rythme stable : 2 unites/s, 8 restantes -> 4 s");
+assert.equal(stable.msPerUnit, 500, "duree par unite : 500 ms");
+
+const early = computeEta([etaSample(0, 0), etaSample(1, 1), etaSample(2, 2)], 2000);
+assert.equal(early.remainingMs, 8000, "avant acceleration : 1 unite/s, 8 restantes -> 8 s");
+const accelerated = computeEta(
+  [
+    etaSample(0, 0),
+    etaSample(1, 1),
+    etaSample(2, 2),
+    etaSample(3, 5),
+    etaSample(4, 8),
+    etaSample(5, 11),
+  ],
+  5000,
+);
+assert.ok(
+  accelerated.remainingMs !== null && accelerated.remainingMs < 1000,
+  "apres acceleration, l'estimation se met a jour au rythme recent",
+);
+
+const totalReset = computeEta(
+  [etaSample(0, 0, 10), etaSample(1, 2, 10), etaSample(2, 3, 20)],
+  2000,
+);
+assert.equal(totalReset.remainingMs, null, "changement de total -> reinitialisation");
+const stageReset = computeEta(
+  [etaSample(0, 0, 10, "a"), etaSample(1, 2, 10, "a"), etaSample(2, 3, 10, "b")],
+  2000,
+);
+assert.equal(stageReset.remainingMs, null, "changement d'etape -> reinitialisation");
+const afterReset = computeEta(
+  [
+    etaSample(0, 0, 10, "a"),
+    etaSample(1, 2, 10, "a"),
+    etaSample(2, 3, 20, "b"),
+    etaSample(3, 5, 20, "b"),
+  ],
+  3000,
+);
+assert.equal(afterReset.remainingMs, 7500, "apres reinitialisation, le nouveau rythme s'applique");
+
+assert.equal(
+  computeEta([etaSample(0, 2), etaSample(1, 0)], 1000).remainingMs,
+  null,
+  "compteur non monotone -> pas d'estimation",
+);
+const nonMonotonic = computeEta(
+  [etaSample(0, 0), etaSample(1, 4), etaSample(2, 1), etaSample(3, 6)],
+  3000,
+);
+assert.ok(
+  nonMonotonic.remainingMs !== null && nonMonotonic.remainingMs > 0,
+  "un echantillon non monotone est ignore, pas transforme en rythme negatif",
+);
+
+assert.equal(
+  computeEta([etaSample(0, 10), etaSample(1, 10)], 1000).remainingMs,
+  0,
+  "total atteint -> 0 ms restant",
+);
+assert.equal(
+  computeEta([etaSample(0, 0), etaSample(1, 0.001)], 1000, { maxRemainingMs: 60_000 })
+    .remainingMs,
+  60_000,
+  "duree absurde -> bornee",
+);
+assert.equal(
+  computeEta([etaSample(0, 0), etaSample(1, 2)], 60_000).remainingMs,
+  null,
+  "echantillons hors fenetre -> plus d'estimation",
+);
+
+const structuredSample = etaSampleFromProgress(
+  {
+    phase: "translate",
+    current: 1,
+    total: 5,
+    overall: { current: 2, total: 10, label: "translate" },
+  },
+  42,
+);
+assert.deepEqual(
+  structuredSample,
+  { at: 42, current: 2, total: 10, stage: "overall:translate" },
+  "jauge globale prioritaire",
+);
+assert.deepEqual(
+  etaSampleFromProgress({ phase: "parsing", current: 1, total: 5 }, 7),
+  { at: 7, current: 1, total: 5, stage: "legacy:parsing" },
+  "repli legacy quand overall est absent",
+);
+assert.equal(
+  etaSampleFromProgress({ phase: "parsing", current: 1 }, 0),
+  null,
+  "sans total, pas d'echantillon",
+);
+
+assert.deepEqual(formatEtaParts(30_000), {
+  key: "work.eta.unit.seconds",
+  params: { count: 30 },
+});
+assert.deepEqual(formatEtaParts(12 * 60_000), {
+  key: "work.eta.unit.minutes",
+  params: { count: 12 },
+});
+assert.deepEqual(formatEtaParts(90 * 60_000), {
+  key: "work.eta.unit.hours_minutes",
+  params: { hours: 1, minutes: 30 },
+});
+assert.deepEqual(formatEtaParts(3599 * 1000), {
+  key: "work.eta.unit.hours",
+  params: { count: 1 },
+});
 
 // --- Prerequis consultatifs de lancement (avertissement seul, jamais un blocage)
 const emptyWork = { chapter_count: 0, chapter_status: {}, bible_version: null };
