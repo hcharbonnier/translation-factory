@@ -44,7 +44,7 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
       re-traduction → ré-audit, borné et persisté ; dérive stylistique, tu/vous et noms à date et
       par segment ; seuls les `blocking` localisés rouvrent ; `AGENTS.md` mis à jour
 - [ ] Sauvegarde `pg_dump` planifiee + drill natif de restauration sur `ai` (scripts livres,
-      drill natif fait 02/12, unites systemd pretes mais non installees - voir §10)
+      drill natif fait 02/12, unites systemd pretes mais non installees - voir section 10)
 
 ## 1. Socle pipeline — terminé (M0–M5, 15–16/10)
 
@@ -1015,9 +1015,10 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       custom de 96 Ko avec mot de passe masque ; `--dry-run` n'a cree aucun fichier et n'a laisse
       fuiter aucun secret ; `restore_db.sh` a restaure dans une cible vide avec des comptes coeur
       identiques et `alembic_version` = `0029` ; une seconde restauration sans `--force` a ete
-      refusee, puis avec `--force` elle a reussi. Ecart assume : l'hote `ai` n'a pas de
-      `postgresql-client` systeme, les scripts ont ete exerces via de fines enveloppes
-      `docker exec` dans le meme conteneur jetable (memes binaires `pg_dump`/`pg_restore`/`psql`)
+      refusee, puis avec `--force` elle a reussi. Ecart assume a l'epoque : l'hote `ai` n'avait
+      alors pas de `postgresql-client` systeme, les scripts ont ete exerces via de fines
+      enveloppes `docker exec` dans le meme conteneur jetable (memes binaires
+      `pg_dump`/`pg_restore`/`psql`)
 - [x] Drill de sauvegarde *natif* sur `ai` (02/12/2026, client systeme + PostgreSQL 16 jetable) :
       `postgresql-client-16` 16.16 installe par APT (deb PGDG local, sans ajout de depot) en plus
       de `postgresql-client-18` ; le drill utilise `/usr/lib/postgresql/16/bin` (major identique au
