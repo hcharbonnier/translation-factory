@@ -297,6 +297,7 @@ async def test_review_judge_chunked_and_progress_segments(
         "current": 1,
         "total": 1,
         "message": "persistance des corrections",
+        "task": {"current": 1, "total": 1, "unit": "calls", "label": "review"},
     }
 
 

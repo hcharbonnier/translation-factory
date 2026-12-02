@@ -38,6 +38,7 @@ from factory.languages import LanguageProfile, get_profile
 from factory.llm.client import LlmGateway, idempotency_key, prompt_fingerprint
 from factory.models.bible import Bible
 from factory.models.ir import Chapter, Work
+from factory.orchestration.progress import counter, progress_event
 
 ProgressFn = Callable[[dict[str, Any]], Awaitable[None]]
 
@@ -549,11 +550,12 @@ async def audit_style_llm(
             findings.append(AuditFinding(kind="style_drift", details=details))
         if progress is not None:
             await progress(
-                {
-                    "phase": "dérive stylistique (LLM)",
-                    "current": k,
-                    "total": total,
-                    "message": f"frontière {sample.prev_index}→{sample.next_index}",
-                }
+                progress_event(
+                    "dérive stylistique (LLM)",
+                    k,
+                    total,
+                    f"frontière {sample.prev_index}→{sample.next_index}",
+                    task=counter(k, total, "calls", "style_drift"),
+                )
             )
     return findings

@@ -52,6 +52,7 @@ from factory.models.ir import Arc, Chapter, Work
 from factory.models.ir import Segment as IrSegment
 from factory.models.qa import DeterministicCheck, JudgeResult, QaIssue, RoutingDecision
 from factory.models.translation import SceneAnalysis
+from factory.orchestration.progress import counter, enrich, progress_event
 from factory.prepass.delta import (
     DeltaObservation,
     run_delta_phase,
@@ -75,15 +76,20 @@ OPEN_STATUSES = persist.OPEN_STATUSES
 #: distingue de la passe basse et des rondes de réparation.
 SCENE_RISK_ATTEMPT = 1
 
-# Sous-événements de progression intra-chapitre (W6 fine) : `(phase, message)`.
-# L'échelle `current`/`total` reste celle de l'étape appelante (chapitres) — le
-# déroulé détaillé (scène, traduction, juge, réparation) voyage dans `message`.
-ChapterSubProgress = Callable[[str, str], Awaitable[None]]
+# Sous-evenements de progression intra-chapitre (W6 fine) : `(phase, message,
+# task)`. L'echelle `current`/`total` reste celle de l'etape appelante
+# (chapitres) ; `task` decrit la fenetre courante.
+ChapterSubProgress = Callable[[str, str, dict[str, Any] | None], Awaitable[None]]
 
 
-async def _sub_emit(sub: ChapterSubProgress | None, phase: str, message: str) -> None:
+async def _sub_emit(
+    sub: ChapterSubProgress | None,
+    phase: str,
+    message: str,
+    task: dict[str, Any] | None = None,
+) -> None:
     if sub is not None:
-        await sub(phase, message)
+        await sub(phase, message, task)
 
 
 def _generic_thresholds(settings: Settings) -> GenericThresholds:
@@ -972,7 +978,31 @@ async def _translate_chapter(
     units = translator_mod.plan_translation_windows(chapter.segments, role=eff_cfg, limits=limits)
     result = ChapterResult(chapter_index=chapter.index, segment_count=len(chapter.segments))
     skipped = 0
-    for unit_segments in units:
+    total_units = len(units)
+    for unit_index, unit_segments in enumerate(units, start=1):
+        unit_sub = sub
+        if sub is not None:
+
+            async def unit_sub(
+                phase: str,
+                message: str,
+                task: dict[str, Any] | None = None,
+                *,
+                _index: int = unit_index,
+                _total: int = total_units,
+            ) -> None:
+                await sub(
+                    phase,
+                    message,
+                    task
+                    or counter(
+                        _index,
+                        _total,
+                        "windows",
+                        "qa" if phase == "qa" else "translation",
+                    ),
+                )
+
         unit_skipped = await _translate_window_unit(
             session,
             work,
@@ -995,7 +1025,7 @@ async def _translate_chapter(
             second_chance_cfg=second_chance_cfg,
             sc_queue=sc_queue,
             session_factory=session_factory,
-            sub=sub,
+            sub=unit_sub,
             chapter_result=result,
         )
         skipped += 1 if unit_skipped else 0
@@ -1673,6 +1703,7 @@ async def _run_second_chance_phase(
     session: AsyncSession | None = None,
     checkpoint: Callable[[], Awaitable[None]] | None = None,
     progress: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+    overall: dict[str, Any] | None = None,
 ) -> None:
     """Phase de seconde chance différée et groupée (invariant 8 : après la
     traduction, avant l'audit de cohérence par arc).
@@ -1997,12 +2028,14 @@ async def _run_second_chance_phase(
 
         if progress is not None:
             await progress(
-                {
-                    "phase": "qa",
-                    "current": i,
-                    "total": total,
-                    "message": f"seconde chance · chapitre {candidate.chapter_index}",
-                }
+                progress_event(
+                    "qa",
+                    i,
+                    total,
+                    f"seconde chance · chapitre {candidate.chapter_index}",
+                    overall=overall,
+                    task=counter(i, total, "chapters", "second_chance"),
+                )
             )
 
 
@@ -2075,28 +2108,48 @@ async def run_translation(
     )
     by_index: dict[int, ChapterResult] = {}
     done = 0
+    total_segments = sum(len(chapter.segments) for chapter in chapters)
+    done_segments = 0
+    # Les arcs traduisent en parallele : la jauge globale ne recule jamais,
+    # meme si un evenement d'un arc demarre avant l'increment du precedent.
+    reported_segments = 0
     # Candidats de seconde chance collectés par les chapitres, traités en fin de
     # run par `_run_second_chance_phase` (lot continu du modèle dédié).
     sc_queue: list[_SecondChanceCandidate] = []
 
+    def _overall() -> dict[str, Any]:
+        nonlocal reported_segments
+        reported_segments = max(reported_segments, done_segments)
+        return counter(reported_segments, total_segments, "segments", "translate")
+
     def _chapter_sub(
-        chapter: Chapter, *, counter: int | None = None, prefix: str = ""
+        chapter: Chapter, *, position: int | None = None, prefix: str = ""
     ) -> ChapterSubProgress:
         """Sous-événements d'un chapitre : échelle globale (chapitres) + détail."""
 
-        async def _sub(phase: str, message: str) -> None:
+        async def _sub(
+            phase: str, message: str, task: dict[str, Any] | None = None
+        ) -> None:
             if progress is None:
                 return
-            current = done if counter is None else counter
+            current = done if position is None else position
             label = f"{prefix}chapitre {chapter.index} · {message}"
             await progress(
-                {"phase": phase, "current": current, "total": len(chapters), "message": label}
+                progress_event(
+                    phase,
+                    current,
+                    len(chapters),
+                    label,
+                    overall=_overall(),
+                    task=task
+                    or counter(current, len(chapters), "chapters", "translation"),
+                )
             )
 
         return _sub
 
     async def _one(group: list[Chapter]) -> list[ChapterResult]:
-        nonlocal done
+        nonlocal done, done_segments
         group_results: list[ChapterResult] = []
         async with session_factory() as session:
             for chapter in group:
@@ -2117,14 +2170,17 @@ async def run_translation(
                 )
                 await session.commit()
                 done += 1
+                done_segments += chapter_result.segment_count
                 if progress is not None:
                     await progress(
-                        {
-                            "phase": "traduction",
-                            "current": done,
-                            "total": len(chapters),
-                            "message": f"chapitre {chapter.index}",
-                        }
+                        progress_event(
+                            "traduction",
+                            done,
+                            len(chapters),
+                            f"chapitre {chapter.index}",
+                            overall=_overall(),
+                            task=counter(done, len(chapters), "chapters", "translation"),
+                        )
                     )
                 group_results.append(chapter_result)
         return group_results
@@ -2168,7 +2224,7 @@ async def run_translation(
                     second_chance_cfg=second_chance_cfg,
                     sc_queue=sc_queue,
                     session_factory=session_factory,
-                    sub=_chapter_sub(chapter, counter=stab_done - 1, prefix="couture · "),
+                    sub=_chapter_sub(chapter, position=stab_done - 1, prefix="couture · "),
                 )
                 await session.commit()
             if not chapter_result.skipped:
@@ -2188,12 +2244,14 @@ async def run_translation(
                 by_index[chapter_result.chapter_index] = chapter_result
             if progress is not None:
                 await progress(
-                    {
-                        "phase": "couture",
-                        "current": stab_done,
-                        "total": len(chapters),
-                        "message": f"chapitre {chapter.index}",
-                    }
+                    progress_event(
+                        "couture",
+                        stab_done,
+                        len(chapters),
+                        f"chapitre {chapter.index}",
+                        overall=_overall(),
+                        task=counter(stab_done, len(chapters), "chapters", "seam"),
+                    )
                 )
     else:
         # A-8 (D-Q9) : œuvre à arc unique — la continuité séquentielle
@@ -2221,6 +2279,7 @@ async def run_translation(
         prompt_version=prompt_version,
         checkpoint=checkpoint,
         progress=progress,
+        overall=_overall(),
     )
 
     # D-9 : phase delta en fin de run — le run local est un **seul** lot d'arcs
@@ -2238,6 +2297,22 @@ async def run_translation(
         for form in by_index[index].delta_speakers
     ]
     if delta_sweep:
+        async def _delta_progress(event: dict[str, Any]) -> None:
+            if progress is None:
+                return
+            await progress(
+                enrich(
+                    event,
+                    overall=_overall(),
+                    task=counter(
+                        int(event.get("current") or 0),
+                        int(event.get("total") or len(chapters)),
+                        "chapters",
+                        "delta",
+                    ),
+                )
+            )
+
         delta_result = await run_delta_phase(
             session,
             session_factory,
@@ -2247,7 +2322,7 @@ async def run_translation(
             gateway=gateway,
             settings=settings,
             models=models,
-            progress=progress,
+            progress=_delta_progress if progress is not None else None,
         )
         result.delta_new_entities = delta_result.new_entity_ids
         result.delta_sweep_failures = delta_result.sweep_failures
@@ -2379,12 +2454,18 @@ async def retranslate_segments(
         completed_chapters += 1
         if progress is not None:
             await progress(
-                {
-                    "phase": "re-traduction",
-                    "current": completed_chapters,
-                    "total": len(target_chapters),
-                    "message": f"chapitre {chapter.index}",
-                }
+                progress_event(
+                    "re-traduction",
+                    completed_chapters,
+                    len(target_chapters),
+                    f"chapitre {chapter.index}",
+                    overall=counter(
+                        completed_chapters, len(target_chapters), "chapters", "translate"
+                    ),
+                    task=counter(
+                        completed_chapters, len(target_chapters), "chapters", "re_translation"
+                    ),
+                )
             )
 
     async def _one_group(
@@ -2427,15 +2508,24 @@ async def retranslate_segments(
 
             if progress is not None:
                 await progress(
-                    {
-                        "phase": "re-traduction",
-                        "current": completed_chapters,
-                        "total": len(target_chapters),
-                        "message": (
+                    progress_event(
+                        "re-traduction",
+                        completed_chapters,
+                        len(target_chapters),
+                        (
                             f"chapitre {chapter.index} · réparation de "
                             f"{len(chapter_targets)} segment(s)"
                         ),
-                    }
+                        overall=counter(
+                            completed_chapters, len(target_chapters), "chapters", "translate"
+                        ),
+                        task=counter(
+                            completed_chapters,
+                            len(target_chapters),
+                            "chapters",
+                            "re_translation",
+                        ),
+                    )
                 )
             # F-5 : l'analyse de scène alimente le cadre de la tentative (le
             # même bloc que la passe de traduction) — rejouée du cache

@@ -25,6 +25,7 @@ from factory.llm.config_store import effective_models
 from factory.llm.roles import SECOND_CHANCE_ROLE, ModelsConfig
 from factory.orchestration.errors import JobCanceled
 from factory.orchestration.guards import ModelDriftGuard
+from factory.orchestration.progress import counter, progress_event
 
 Checkpoint = Callable[[], Awaitable[None]]
 ProgressFn = Callable[[dict[str, Any]], Awaitable[None]]
@@ -41,12 +42,20 @@ async def _noop_progress(event: dict[str, Any]) -> None:
     del event
 
 
-async def _report(ctx: StageContext, phase: str, current: int, total: int, message: str = "") -> None:
-    """Progression grossière (étapes courtes) : un événement `{phase, current, total}`."""
-    payload: dict[str, Any] = {"phase": phase, "current": current, "total": total}
-    if message:
-        payload["message"] = message
-    await ctx.progress(payload)
+async def _report(
+    ctx: StageContext,
+    phase: str,
+    current: int,
+    total: int,
+    message: str = "",
+    *,
+    overall: dict[str, Any] | None = None,
+    task: dict[str, Any] | None = None,
+) -> None:
+    """Progression grossière (etapes courtes), legacy + compteurs structures."""
+    await ctx.progress(
+        progress_event(phase, current, total, message, overall=overall, task=task)
+    )
 
 
 def _checkpointed_progress(ctx: StageContext) -> ProgressFn:
@@ -775,6 +784,8 @@ async def run_audit_stage(ctx: StageContext) -> dict[str, Any]:
         1,
         1,
         f"{len(result.findings)} signalement(s), {result.rounds} ronde(s)",
+        overall=counter(result.segments_checked, result.segments_checked, "segments", "audit"),
+        task=counter(result.rounds, max(1, result.rounds), "rounds", "audit_correction"),
     )
     return {
         "work_id": result.work_id,

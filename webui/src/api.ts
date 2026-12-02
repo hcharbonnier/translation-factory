@@ -25,11 +25,20 @@ export interface AuditEntry {
   created_at: string;
 }
 
+export interface JobProgressCounter {
+  current?: number;
+  total?: number;
+  unit?: string;
+  label?: string;
+}
+
 export interface JobProgress {
   phase?: string;
   current?: number;
   total?: number;
   message?: string;
+  overall?: JobProgressCounter | null;
+  task?: JobProgressCounter | null;
 }
 
 export interface Job {

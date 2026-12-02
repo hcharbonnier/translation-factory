@@ -10,6 +10,7 @@ import { ChaptersParseError, parseChapters } from "../src/pages/chapters.ts";
 import { createJobRequest, jobActionRequest } from "../src/pages/jobRequests.ts";
 import { nextStepFor } from "../src/pages/nextStep.ts";
 import { probeMeasure, probeVerdictTone } from "../src/pages/probeReports.ts";
+import { progressView } from "../src/pages/jobProgress.ts";
 
 // --- V-10b : affichage des rapports de sondes --------------------------------
 assert.equal(probeVerdictTone("ok"), "ok", "verdict ok -> ton ok");
@@ -97,4 +98,54 @@ assert.equal(
   "les priorités stale/flag sont conservées",
 );
 
-console.log("✓ parseChapters (BF-14), jobRequests (BF-08) et nextStepFor (BF-13)");
+// --- W6 detail : jauges globale + tache, repli legacy ------------------------
+const detailed = progressView({
+  phase: "traduction",
+  current: 2,
+  total: 4,
+  message: "chapitre 2",
+  overall: { current: 20, total: 40, unit: "segments", label: "translate" },
+  task: { current: 1, total: 3, unit: "windows", label: "translation" },
+});
+assert.equal(detailed.overall?.count, "20/40", "jauge globale : compteur");
+assert.equal(detailed.overall?.ratio, 0.5, "jauge globale : ratio");
+assert.equal(
+  detailed.overall?.labelKey,
+  "work.progress.stage.translate",
+  "jauge globale : libelle d'etape traduit",
+);
+assert.equal(
+  detailed.overall?.unitKey,
+  "work.progress.unit.segments",
+  "jauge globale : unite traduite",
+);
+assert.equal(detailed.task?.count, "1/3", "jauge de tache : compteur");
+assert.equal(
+  detailed.task?.labelKey,
+  "work.progress.task.translation",
+  "jauge de tache : libelle traduit",
+);
+assert.equal(detailed.task?.unitKey, "work.progress.unit.windows", "jauge de tache : unite");
+
+const unknown = progressView({
+  phase: "custom",
+  current: 0,
+  total: 0,
+  overall: { current: 1, total: 2, unit: "mystery", label: "future" },
+});
+assert.equal(unknown.overall?.labelKey, null, "libelle inconnu : pas de cle");
+assert.equal(unknown.overall?.labelText, "future", "libelle inconnu : texte brut conserve");
+assert.equal(unknown.overall?.unitKey, null, "unite inconnue : pas de cle");
+assert.equal(unknown.overall?.unitText, "mystery", "unite inconnue : texte brut conserve");
+
+const legacy = progressView({ phase: "map", current: 1, total: 2, message: "chapitre 1" });
+assert.equal(legacy.overall, null, "payload legacy : pas de jauge globale");
+assert.equal(legacy.task, null, "payload legacy : pas de jauge de tache");
+assert.equal(legacy.legacy.count, "1/2", "payload legacy : compteur conserve");
+assert.equal(legacy.legacy.ratio, 0.5, "payload legacy : ratio conserve");
+assert.equal(legacy.legacy.phase, "map", "payload legacy : phase conservee");
+assert.equal(legacy.legacy.message, "chapitre 1", "payload legacy : message conserve");
+
+console.log(
+  "parseChapters (BF-14), jobRequests (BF-08), nextStepFor (BF-13) et progressView (W6)",
+);

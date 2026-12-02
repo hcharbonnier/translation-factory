@@ -1,4 +1,4 @@
-﻿"""Pré-passe, orchestration : map → reduce → nomenclature → style → revue → gel.
+"""Pré-passe, orchestration : map → reduce → nomenclature → style → revue → gel.
 
 Gel de la bible v0 : version + manifeste de run (modèles, prompts, config, commit Git)
 pour la reproductibilité et les ablations (invariant 9).
@@ -19,6 +19,7 @@ from factory.languages import fallback_language_codes
 from factory.llm.client import LlmGateway, litellm_version
 from factory.llm.roles import ModelsConfig, ModelWindowLimits, without_thinking
 from factory.models.ir import Work
+from factory.orchestration.progress import counter, enrich, progress_event
 from factory.prepass import map as map_mod
 from factory.prepass import naming as naming_mod
 from factory.prepass import nomenclature
@@ -92,25 +93,52 @@ async def run_prepass(
         if checkpoint is not None:
             await checkpoint()
 
-    # Progression par phase : `current`/`total` sont à l'échelle de la phase
-    # courante (remise à zéro à chaque type de requête), jamais une barre
-    # globale — le front affiche `current/total` de la phase en cours.
+    # Progression par phase : `current`/`total` restent a l'echelle de la phase
+    # courante (compatibilite des clients historiques). Les compteurs structures
+    # ajoutent une jauge globale (chapitres extraits / total) et une jauge de
+    # tache (sous-phase courante).
+    chapters_total = len(work.chapters)
+    chapters_done = 0
 
-    async def _report(phase: str, current: int, total: int, message: str = "") -> None:
+    def _overall() -> dict[str, Any]:
+        return counter(chapters_done, chapters_total, "chapters", "prepass")
+
+    async def _report(
+        phase: str,
+        current: int,
+        total: int,
+        message: str = "",
+        *,
+        task_label: str | None = None,
+        task_unit: str | None = None,
+    ) -> None:
         if progress is not None:
-            payload: dict[str, Any] = {
-                "phase": phase,
-                "current": current,
-                "total": total,
-            }
-            if message:
-                payload["message"] = message
-            await progress(payload)
+            task = counter(current, total, task_unit, task_label) if task_label else None
+            await progress(
+                progress_event(phase, current, total, message, overall=_overall(), task=task)
+            )
 
     async def _map_progress(event: dict[str, Any]) -> None:
-        # Événements du map déjà à l'échelle de la phase (chapitres traités / total).
+        nonlocal chapters_done
+        # Evenements du map deja a l'echelle de la phase (chapitres traites).
+        chapters_done = max(chapters_done, int(event.get("current") or 0))
         if progress is not None:
-            await progress(dict(event))
+            await progress(
+                enrich(
+                    event,
+                    overall=_overall(),
+                    task=counter(
+                        int(event.get("current") or 0),
+                        int(event.get("total") or chapters_total),
+                        "chapters",
+                        "map",
+                    ),
+                )
+            )
+
+    async def _child_progress(event: dict[str, Any]) -> None:
+        if progress is not None:
+            await progress(enrich(event, overall=_overall()))
 
     prompt_version = settings.prompts_version
     # Identifiants effectifs (modèle + raisonnement) : entrent dans les clés
@@ -166,6 +194,8 @@ async def run_prepass(
                     f"({r.entities} entités, {r.decisions} décisions)"
                     for r in inheritance.reports
                 ),
+                task_label="heritage",
+                task_unit="steps",
             )
 
     # 0bis. Dégradation visible (A-8, D-Q9) : langues servies par le profil de
@@ -188,7 +218,9 @@ async def run_prepass(
     system_prompt = map_mod.system_prompt_for(
         settings.prompts_dir, prompt_version, work.source_language, work.target_language
     )
-    await _report("map", 0, len(work.chapters), map_message)
+    await _report(
+        "map", 0, len(work.chapters), map_message, task_label="map", task_unit="chapters"
+    )
     # Chemin unitaire uniquement : le client batch maison est supprimé (annexe 1e).
     extractions = await map_mod.map_work(
         gateway,
@@ -201,6 +233,9 @@ async def run_prepass(
         checkpoint=checkpoint,
         progress=_map_progress if progress is not None else None,
     )
+    # Le map a couvert tous les chapitres (y compris servis par le cache) :
+    # la jauge globale ne reste jamais bloquee sous le total.
+    chapters_done = max(chapters_done, chapters_total)
     # A-8 (D-Q9) : dégradations de la réduction visibles au bilan — formes
     # extraites introuvables dans le texte (hallucinations d'extraction) ; le
     # reliquat de variantes (D-3) est mesuré après la réduction elle-même.
@@ -209,13 +244,27 @@ async def run_prepass(
     # 2. Résumés hiérarchiques : réduction chapitre → arc → œuvre (invariant 3).
     await _tick()
     total_folds = await summaries_mod.summary_fold_plan(session, work)
-    await _report("résumés", 0, total_folds, "réduction chapitre → arc → œuvre")
+    await _report(
+        "résumés",
+        0,
+        total_folds,
+        "réduction chapitre → arc → œuvre",
+        task_label="summaries",
+        task_unit="calls",
+    )
     done_folds = 0
 
     async def _fold_progress(message: str) -> None:
         nonlocal done_folds
         done_folds += 1
-        await _report("résumés", done_folds, total_folds, message)
+        await _report(
+            "résumés",
+            done_folds,
+            total_folds,
+            message,
+            task_label="summaries",
+            task_unit="calls",
+        )
 
     arc_outcome = await summaries_mod.build_arc_summaries(
         gateway,
@@ -249,6 +298,8 @@ async def run_prepass(
             total_folds,
             f"{degraded_folds} résumé(s) borné(s) (sortie hors budget, "
             f"{summary_chars_dropped} caractères retirés)",
+            task_label="summaries",
+            task_unit="calls",
         )
 
     # 3. Reduce : résolution d'entités, fréquences, 1re apparition.
@@ -264,11 +315,18 @@ async def run_prepass(
         prompt_version=prompt_version,
         model=analyst_model,
         model_plain=analyst_model_plain,
-        progress=progress,
+        progress=_child_progress,
         session_factory=session_factory,
         concurrency=concurrency,
     )
-    await _report("réduction", 0, 1, "persistance des entités et faits")
+    await _report(
+        "réduction",
+        0,
+        1,
+        "persistance des entités et faits",
+        task_label="reduction",
+        task_unit="steps",
+    )
     await reduce_mod.persist_entities(session, work, entities)
     await reduce_mod.persist_facts(session, work, extractions, entities)
     await reduce_mod.persist_person_markers(session, work, extractions, entities)
@@ -291,7 +349,9 @@ async def run_prepass(
     # une autre connexion — pendant la transaction, SQLite la bloquerait
     # (verrou partagé = deadlock sur timeout).
     await session.commit()
-    await _report("réduction", 1, 1, reduce_message)
+    await _report(
+        "réduction", 1, 1, reduce_message, task_label="reduction", task_unit="steps"
+    )
 
     # 3b. Fold des fiches de faits (D-5) : plafond K, contradictions supersedées.
     folded_facts = await reduce_mod.fold_facts(
@@ -302,17 +362,31 @@ async def run_prepass(
         prompt_version=prompt_version,
         model=analyst_model,
         model_plain=analyst_model_plain,
-        progress=progress,
+        progress=_child_progress,
         session_factory=session_factory,
         concurrency=concurrency,
     )
     if folded_facts:
         await session.commit()
-        await _report("réduction", 1, 1, f"{folded_facts} fait(s) replié(s) (fiches bornées)")
+        await _report(
+            "réduction",
+            1,
+            1,
+            f"{folded_facts} fait(s) replié(s) (fiches bornées)",
+            task_label="reduction",
+            task_unit="steps",
+        )
 
     # 4. Nomenclature : décisions par ordre de fréquence (règles déterministes).
     await _tick()
-    await _report("nomenclature", 0, 1, "décisions terminologiques")
+    await _report(
+        "nomenclature",
+        0,
+        1,
+        "décisions terminologiques",
+        task_label="nomenclature",
+        task_unit="steps",
+    )
     proposals = nomenclature.build_decisions(entities, work.source_language)
     await nomenclature.persist_decisions(session, work, proposals)
     # La relecture ne reçoit que des décisions réellement tranchées : une entité
@@ -341,11 +415,13 @@ async def run_prepass(
             if reduce_mod.entity_id(work.id, d.entity.canonical_form) not in final_eids
         ]
     await session.commit()
-    await _report("nomenclature", 1, 1)
+    await _report("nomenclature", 1, 1, task_label="nomenclature", task_unit="steps")
 
     # 5. Guide de style (rôle analyst).
     await _tick()
-    await _report("guide de style", 0, 1, "rédaction du guide")
+    await _report(
+        "guide de style", 0, 1, "rédaction du guide", task_label="style", task_unit="steps"
+    )
     await style_mod.build_style_guide(
         gateway,
         session,
@@ -356,7 +432,7 @@ async def run_prepass(
         model_plain=analyst_model_plain,
     )
     await session.commit()
-    await _report("guide de style", 1, 1)
+    await _report("guide de style", 1, 1, task_label="style", task_unit="steps")
 
     # 5bis. Nommage éditorial (rôle `namer`, plan nommage N2/D-N2) : les entités
     # qu'aucune règle mécanique n'a tranchées (profils hors pinyin/hepburn)
@@ -380,6 +456,8 @@ async def run_prepass(
             0,
             f"prompt namer absent de prompts/{prompt_version} : "
             "entités sans règle laissées non décidées",
+            task_label="naming",
+            task_unit="calls",
         )
     else:
         naming_decisions = await naming_mod.name_entities(
@@ -395,7 +473,7 @@ async def run_prepass(
                 reduce_mod.entity_id(work.id, d.entity.canonical_form) for d in decisions
             },
             checkpoint=checkpoint,
-            progress=progress,
+            progress=_child_progress,
             session_factory=session_factory,
             concurrency=concurrency,
         )
@@ -420,7 +498,7 @@ async def run_prepass(
         council_model=council_model,
         max_decisions=settings.review_max_decisions,
         confidence_threshold=settings.naming_confidence_threshold,
-        progress=progress,
+        progress=_child_progress,
         session_factory=session_factory,
         concurrency=concurrency,
     )
@@ -428,11 +506,11 @@ async def run_prepass(
 
     # 7. Gel de la bible v0 + manifeste.
     await _tick()
-    await _report("gel", 0, 1, "gel de la bible v0")
+    await _report("gel", 0, 1, "gel de la bible v0", task_label="freeze", task_unit="steps")
     bible_version, run_entry_id = await _freeze(session, work, settings, models, run_id)
     run_id = run_entry_id
     await session.commit()
-    await _report("gel", 1, 1)
+    await _report("gel", 1, 1, task_label="freeze", task_unit="steps")
 
     entity_count = len(entities)
     decision_count = (

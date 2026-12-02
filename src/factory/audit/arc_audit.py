@@ -31,6 +31,7 @@ from factory.db.orm import Work as WorkRow
 from factory.languages import get_profile
 from factory.models.bible import Bible, TermDecision
 from factory.models.ir import Segment as IRSegment
+from factory.orchestration.progress import counter, progress_event
 from factory.qa import term_check
 from factory.qa.deterministic import _tu_vous_violates
 
@@ -42,14 +43,20 @@ ProgressFn = Callable[[dict[str, Any]], Awaitable[None]]
 
 
 async def _report(
-    progress: ProgressFn | None, phase: str, current: int, total: int, message: str = ""
+    progress: ProgressFn | None,
+    phase: str,
+    current: int,
+    total: int,
+    message: str = "",
+    *,
+    overall: dict[str, Any] | None = None,
+    task: dict[str, Any] | None = None,
 ) -> None:
     if progress is None:
         return
-    payload: dict[str, Any] = {"phase": phase, "current": current, "total": total}
-    if message:
-        payload["message"] = message
-    await progress(payload)
+    await progress(
+        progress_event(phase, current, total, message, overall=overall, task=task)
+    )
 
 
 async def load_final_translation_rows(
@@ -353,6 +360,17 @@ async def audit_work(
     ordered_ids = [cid for cid, _ in sorted(index_by_id.items(), key=lambda t: t[1])]
     total = len(ordered_ids)
 
+    # Jauge globale : chaque controle parcourt tous les segments de l'oeuvre.
+    segment_count = {cid: len(rows_by_chapter.get(cid, [])) for cid in ordered_ids}
+    checks_total = 4 * len(segment_ids)
+    checks_done = 0
+
+    def _overall() -> dict[str, Any]:
+        return counter(checks_done, checks_total, "segments", "audit")
+
+    def _task(current: int, task_total: int, label: str, unit: str = "chapters") -> dict[str, Any]:
+        return counter(current, task_total, unit, label)
+
     # G-3 : contexte **à date** par chapitre — mêmes filtres que le prompt
     # (`_present_entities_at_date`) et mêmes décisions que l'assemblage
     # (`_decision_by_entity`, plages `valid_from/to`). Les audits historiques
@@ -372,7 +390,14 @@ async def audit_work(
         )
 
     findings: list[AuditFinding] = []
-    await _report(progress, "variantes terminologiques", 0, total)
+    await _report(
+        progress,
+        "variantes terminologiques",
+        0,
+        total,
+        overall=_overall(),
+        task=_task(0, total, "audit_checks"),
+    )
     for k, cid in enumerate(ordered_ids, start=1):
         _, visible, decisions = chapter_context[cid]
         findings.extend(
@@ -386,11 +411,25 @@ async def audit_work(
                 visible_entities=visible,
             )
         )
+        checks_done += segment_count[cid]
         await _report(
-            progress, "variantes terminologiques", k, total, f"chapitre {index_by_id[cid]}"
+            progress,
+            "variantes terminologiques",
+            k,
+            total,
+            f"chapitre {index_by_id[cid]}",
+            overall=_overall(),
+            task=_task(k, total, "audit_checks"),
         )
 
-    await _report(progress, "entités sans décision", 0, total)
+    await _report(
+        progress,
+        "entités sans décision",
+        0,
+        total,
+        overall=_overall(),
+        task=_task(0, total, "audit_checks"),
+    )
     seen: set[str] = set()
     for k, cid in enumerate(ordered_ids, start=1):
         _, visible, decisions = chapter_context[cid]
@@ -404,9 +443,20 @@ async def audit_work(
                 visible_entities=visible,
             )
         )
-        await _report(progress, "entités sans décision", k, total, f"chapitre {index_by_id[cid]}")
+        checks_done += segment_count[cid]
+        await _report(
+            progress,
+            "entités sans décision",
+            k,
+            total,
+            f"chapitre {index_by_id[cid]}",
+            overall=_overall(),
+            task=_task(k, total, "audit_checks"),
+        )
 
-    await _report(progress, "tu/vous", 0, 1)
+    await _report(
+        progress, "tu/vous", 0, 1, overall=_overall(), task=_task(0, 1, "tu_vous", "steps")
+    )
     for cid in ordered_ids:
         chapter_index, visible, _ = chapter_context[cid]
         findings.extend(
@@ -420,17 +470,36 @@ async def audit_work(
                 present=visible,
             )
         )
-    await _report(progress, "tu/vous", 1, 1)
+    checks_done += len(segment_ids)
+    await _report(
+        progress, "tu/vous", 1, 1, overall=_overall(), task=_task(1, 1, "tu_vous", "steps")
+    )
 
     # G-2 : stylométrie déterministe par chapitre puis par arc, z-score borné.
     profile = get_profile(target_language)
-    await _report(progress, "stylométrie", 0, total)
+    await _report(
+        progress,
+        "stylométrie",
+        0,
+        total,
+        overall=_overall(),
+        task=_task(0, total, "style_metrics"),
+    )
     chapter_metrics: dict[str, style.StyleMetrics] = {}
     for k, cid in enumerate(ordered_ids, start=1):
         chapter_metrics[cid] = style.chapter_style_metrics(
             rows_by_chapter.get(cid, []), translations, profile
         )
-        await _report(progress, "stylométrie", k, total, f"chapitre {index_by_id[cid]}")
+        checks_done += segment_count[cid]
+        await _report(
+            progress,
+            "stylométrie",
+            k,
+            total,
+            f"chapitre {index_by_id[cid]}",
+            overall=_overall(),
+            task=_task(k, total, "style_metrics"),
+        )
 
     arc_rows = (
         (await session.execute(select(ArcRow.id, ArcRow.index, ArcRow.name).where(ArcRow.work_id == work_id)))
@@ -446,14 +515,18 @@ async def audit_work(
             arcs_by_index[int(arc_index)] = style.ArcStyle(
                 index=int(arc_index), name=arc_name, metrics=metrics
             )
-    await _report(progress, "dérive stylistique", 0, 1)
+    await _report(
+        progress, "dérive stylistique", 0, 1, overall=_overall(), task=_task(0, 1, "style_drift", "steps")
+    )
     drifts = style.detect_style_drift(
         [arcs_by_index[index] for index in sorted(arcs_by_index)],
         z_threshold=style.STYLE_DRIFT_Z if style_z is None else style_z,
         min_arcs=style.STYLE_DRIFT_MIN_ARCS if style_min_arcs is None else style_min_arcs,
     )
     findings.extend(style.style_drift_findings(drifts))
-    await _report(progress, "dérive stylistique", 1, 1)
+    await _report(
+        progress, "dérive stylistique", 1, 1, overall=_overall(), task=_task(1, 1, "style_drift", "steps")
+    )
 
     return AuditResult(
         work_id=work_id,
