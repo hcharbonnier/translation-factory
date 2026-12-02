@@ -180,6 +180,11 @@ export function computeEta(
     return { ...EMPTY, samples: monotonic.length };
   }
 
+  const remainingUnits = Math.max(0, last.total - last.current);
+  if (remainingUnits === 0) {
+    return { remainingMs: 0, msPerUnit: null, samples: monotonic.length };
+  }
+
   const rates: number[] = [];
   for (let index = 1; index < monotonic.length; index += 1) {
     const previous = monotonic[index - 1];
@@ -198,11 +203,6 @@ export function computeEta(
   const rate = median(rates);
   if (!Number.isFinite(rate) || rate <= 0) {
     return { ...EMPTY, samples: monotonic.length };
-  }
-
-  const remainingUnits = Math.max(0, last.total - last.current);
-  if (remainingUnits === 0) {
-    return { remainingMs: 0, msPerUnit: 1 / rate, samples: monotonic.length };
   }
 
   const remaining = remainingUnits / rate;
@@ -229,7 +229,7 @@ export interface EtaLabel {
  * minute form, and above an hour it keeps hours and minutes.
  */
 export function formatEtaParts(remainingMs: number): EtaLabel {
-  const seconds = Math.max(1, Math.round(Math.max(0, remainingMs) / 1000));
+  const seconds = Math.max(0, Math.round(Math.max(0, remainingMs) / 1000));
   if (seconds < 60) {
     return { key: "work.eta.unit.seconds", params: { count: seconds } };
   }
