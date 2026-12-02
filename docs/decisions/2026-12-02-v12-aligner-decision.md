@@ -136,6 +136,13 @@ Scope of the decision:
 - Cost is measured on a light local run; wall-clock varies with machine load and
   is reported as a range.
 
+## Verification
+
+- Focused unit tests (`test_v12_aligner_eval.py`, `test_alignment.py`,
+  `test_parallel_corpus.py`): 22 passed.
+- Full suite on `ai`: 1903 passed, 2 skipped.
+- `ruff check .` on `ai`: clean. `mypy src/factory`: 170 source files, no issues.
+
 ## Reproduction
 
 ```
