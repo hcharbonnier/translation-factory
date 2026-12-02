@@ -406,7 +406,9 @@ clic** (22/10 : enchaînement incrémental, arrêt à la première erreur, « Ar
 lancer » sur job actif), bible éditable complète (5 familles, régime versionné, verrou
 optimiste, invalidation), relecture bilingue (édition humaine, re-traduction ciblée),
 audit/invalidation, export + téléchargements confinés, évaluation (bench, calibration, onglet
-« Sondes » livre le 02/12 : rapports `artifacts/probes` en lecture seule), provenance (journal d'appels, payloads, manifestes de run), budget
+« Sondes » livre le 02/12 : rapports `artifacts/probes` en lecture seule, ecriture protegee
+contre l'ecrasement silencieux - refus par defaut d'un rapport existant, remplacement explicite
+par `--force`, ecriture atomique et contrat de chemin inchange), provenance (journal d'appels, payloads, manifestes de run), budget
 (badges, pause/resume/stop), séries (relations, héritage), archivage/purge, comptes et
 sessions, santé système, aide contextuelle intégrale (mode « mots simples », guide,
 dialogues de conséquences), interface multilingue EN/FR + ajout de langues par le modèle.

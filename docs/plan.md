@@ -1335,7 +1335,10 @@ les tranche pas.
   produit un verdict **avec données**.
 - **V-10a** (livre 01/12) : CLI `probe` (0 LLM hors `judge-length-bias` reel) + rapports JSON
   uniformes `artifacts/probes/<work>/<date>.json` ; onze sous-commandes au 02/12 (V-9 ajoute
-  `judge-length-bias`). **V-10b** (livre 02/12) : onglet "Sondes" de l'ecran
+  `judge-length-bias`). **Garde de non-ecrasement (02/12)** : le writer refuse par defaut un
+  rapport existant (erreur explicite nommant le chemin), `--force` le remplace, l'ecriture est
+  atomique (fichier temporaire + `os.replace`, jamais de fichier partiel) et le contrat de
+  chemin `artifacts/probes/<work>/<date>.json` reste inchange. **V-10b** (livre 02/12) : onglet "Sondes" de l'ecran
   Evaluation, endpoint `GET /api/works/{work_id}/probes` en lecture seule (rapports dates, plus
   recent d'abord, schema inconnu ignore) et tests associes.
 - **Corpus de référence `example/`** : usage par hypothèse — H5 (quantiles zh→en au niveau
