@@ -40,6 +40,30 @@ rejouée (marquée « mesure non rejouée »). Compteur de non-régression **uni
 | SOTA avancé | **À faire** (C3.1–C3.4, QE de triage) | voir §3 |
 | Protocole humain (M6) | **Outillage prêt** (bench stratifié, sondes, calibration κ, manifestes, brouillons) | exécution opérateur (§10) |
 
+### 1.1 Lots fusionnes a `537771a` (02/12/2026)
+
+Cinq lots fusionnes, verifies contre le code ; la verification PostgreSQL (suite PG 1815/0,
+migrations 0001->0029, restauration) reste celle du lot docs precedent, non dupliquee ici.
+
+- **V-9 (instrument)** : sonde `judge_length_bias` et sous-commande `probe judge-length-bias`
+  (`--stub` biaise/neutre, `--threshold`, `--max-items`) ; mesure LLM reelle en campagne
+  separee.
+- **V-13 (corpus latin)** : fixture `v13-latin-copy-corpus.jsonl` (copie 0/25/50/100 %), test
+  detection 100 % / 0 %, correctif `target_script` et detail additif `copy_similarity` ;
+  decision de promotion en attente de mesure.
+- **Garde budget** : `budget_token_cap` opt-in (`int | null`, desactive par defaut, ordre 11),
+  `BudgetExceeded` non retryable nommant le plafond, avertissement unique par run sur les
+  modeles sans cout catalogue quand `budget_usd` est arme.
+- **Voisinage de reparation** : les cles de tentative repair / seconde chance / `scene_risk`
+  incluent une empreinte stable des traductions voisines rendues (hashes seulement, jamais le
+  texte brut) ; `scene_risk` utilise un instantane avant mutation. Re-key assume.
+- **Sauvegarde systemd** (fusion `16f5b11`) : `deploy/factory-backup.service` +
+  `deploy/factory-backup.timer` (quotidien 03:17 UTC, `EnvironmentFile`
+  `/etc/factory/backup.env`, `User=factory`, destination `0700`, installation documentee) ;
+  non installees sur un hote.
+- **Garde budget bornee** : l'avertissement unique par run pour les modeles sans cout catalogue
+  reste dedoublonne sur 1024 runs recents (FIFO), comportement inchange.
+
 ---
 
 ## 2. Acquis — ce qui ne doit pas être remis en cause
@@ -65,7 +89,9 @@ rejouée (marquée « mesure non rejouée »). Compteur de non-régression **uni
    d'opérateur avec `impact_preview`). Un changement de **prompt** (nom de version **ou**
    empreinte de contenu de `prompts/v5/`) change les clés d'appel et de ligne : une relance
    re-joue exactement l'étape concernée, sans marquer `stale` les traductions déjà publiées
-   (`docs/plan.md` §2.3).
+   (`docs/plan.md` §2.3). Depuis le 02/12, les traductions voisines rendues dans le message de
+   reparation entrent aussi dans la cle de tentative (empreinte stable des IDs et hashes,
+   jamais le texte brut) ; re-key assume des tentatives existantes.
 7. **Export typographique déterministe** par profil de langue ; reconstruction EPUB
    depuis l'IR.
 8. **Parallélisme hybride** : bible gelée → arcs en parallèle → audit → re-traduction ciblée.

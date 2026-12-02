@@ -26,7 +26,7 @@ par paire de langues ; zh→fr reste le cas de référence et le test de non-ré
 | Lot A (corrections de correction) | **Livré** | `A-1`…`A-8` ; reste : calibrer la marge de seconde chance |
 | Lot B (QA SOTA) | **Livré** | `B-1`...`B-9` (B-6/B-7/B-8/B-9 clôturés 30/10) ; constantes de routage migrées dans `Settings` (01/12) ; reste : écriture des jeux datés par `B-8` |
 | Lots C, D (D-9 inclus), E, F, G | **Livré** | §5 : J5 04/11, J6 05/11, D-9 05/11, J7 05/11, J8 06/11 |
-| Validation des hypothèses | `V-1`...`V-8`, `V-8a`, `V-11`, `V-13`, `V-14`, `V-15` livrés | `V-10a` (CLI `probe`) livré 01/12 ; `V-10b` (onglet « Sondes ») livré 02/12 ; `V-9` non implémenté ; `V-12` différé |
+| Validation des hypotheses | `V-1`...`V-8`, `V-8a`, `V-11`, `V-14`, `V-15` livres ; `V-13` : corpus latin ferme 02/12, decision de promotion en attente de mesure | `V-10a` (CLI `probe`) livre 01/12 ; `V-10b` (onglet « Sondes ») livre 02/12 ; `V-9` : instrument livre 02/12, mesure LLM reelle en campagne separee ; `V-12` differe |
 | **Mesure sur données réelles** | **Pilote + jeu annoté faits** | pilote 20 chapitres (3 chaînes), jeu annoté zh→fr (39 dev / 61 test), Stage 1 : faits ; restent : relecture humaine du jeu, témoin de contamination absent (E-3) |
 
 **Constat directeur** : le code livré a dépassé la mesure. Le plan qualité posait « le lot B
@@ -47,6 +47,34 @@ git. La feuille de route (§5) remet donc **la mesure avant la suite**.
 - Goldens de typographie par profil (`fr`, `en`, `other`).
 - Inventaire des chemins de configuration aligné (`deployment.md`, `implementation-plan.md`,
   `plan-ingestion-txt.md`).
+
+### 0.2 Lots fusionnes a `537771a` (02/12/2026)
+
+- **V-9 (instrument)** : sonde `judge_length_bias` (nom canonique a underscore), transport stub
+  deterministe `biased` / `neutral`, sous-commande `probe judge-length-bias` (`--stub`,
+  `--threshold`, `--max-items`). La mesure sur LLM reel reste une campagne separee (H8).
+- **V-13 (corpus latin)** : fixture `tests/fixtures/v13-latin-copy-corpus.jsonl` (copie
+  0/25/50/100 %), test que la copie de source detecte 100 % et passe 0 %, correctif du banc
+  (`target_script` faux negatif compte seulement si le script source sort des familles du script
+  cible) et detail additif `copy_similarity`. Decision de promotion en attente de mesure.
+- **Garde budget** : reglage opt-in `budget_token_cap` (`int | null`, desactive par defaut,
+  ordre 11), `BudgetExceeded` non retryable nommant le plafond, avertissement unique par run
+  quand `budget_usd` est arme mais qu'un role utilise un modele sans cout catalogue.
+- **Voisinage de reparation** : les cles de tentative repair / seconde chance / `scene_risk`
+  incluent une empreinte stable des traductions voisines rendues (hashes seulement, jamais le
+  texte brut) ; `scene_risk` utilise un instantane avant mutation. Re-key assume des tentatives
+  existantes, documente ci-dessous (invariant 6).
+- **PostgreSQL** : verification deja consignee par le lot docs precedent (suite PG 1815/0,
+  migrations 0001->0029, restauration) ; non dupliquee ici.
+
+### 0.3 Lots fusionnes a `16f5b11` (02/12/2026)
+
+- **Sauvegarde systemd** : `deploy/factory-backup.service` + `deploy/factory-backup.timer`,
+  execution quotidienne a 03:17 UTC, `EnvironmentFile=/etc/factory/backup.env`,
+  `User=factory`, destination `0700`, installation documentee dans `deploy/README.md`.
+  Unites livrees, non installees sur un hote.
+- **Garde budget (borne)** : deduplication de l'avertissement des modeles sans cout catalogue
+  bornee a 1024 runs recents (FIFO) ; comportement fonctionnel inchange.
 
 ---
 
@@ -107,11 +135,14 @@ Tout contrôle **heuristique à seuil non calibré** démarre `warning` (donnée
 invariant 5) : `ratio`, `omission`, `loops`, `tu_vous`, `meta_text`, `balanced_delimiters`,
 `ngram_repetition`, et — **requalifiés en `warning` le 29/10/2026 jusqu'à `V-13`** —
 `copy_of_source` (similarité à 90 %) et `target_language_id` (lingua) : leur taux de faux
-positifs n'était mesuré par aucune sonde ; leur promotion en `blocking` exige un verdict `V-13`
-`ok` avec données. Les contrôles historiques zh→fr (`numbers`, `names`,
+positifs n'était mesuré par aucune sonde. Depuis, `copy_of_source` a été promu `blocking` le
+30/10 apres un verdict `V-13` `ok` sur 20 chapitres zh<->en (0 FP / 0 FN) ; `target_language_id`
+reste `warning`, sans promotion sans mesure. Les controles historiques zh->fr (`numbers`, `names`,
 `cjk_residual`, `dialogue_punctuation`) restent `blocking` par non-régression. Promotion d'un
 contrôle `warning` → `blocking` : verdict de sonde `ok` sur données réelles, consigné dans la
-CHECKLIST.
+CHECKLIST. Depuis le 02/12, le corpus latin->latin de V-13 est ferme (copie 0/25/50/100 %,
+detection 100 % et 0 % sans alerte) : la decision de promotion de `target_script` /
+`target_language_id` reste en attente de mesure sur ce corpus.
 
 ### 2.3 Versions de rendu et invalidation  *(R-1, R-6)*
 
@@ -174,7 +205,7 @@ code). Légende : ✔ livré · ◐ partiel · ○ à faire.
 | Q3 | Prompt du juge quasi inexistant, score ad hoc | B-1, B-2 | ✔ (calibration `B-8` ○) |
 | Q4 | Verdict porté par le chapitre entier | B-3 | ✔ |
 | Q5 | Défaut critique vu par une minorité de passes supprimé | B-4 | ✔ |
-| Q6 | Aucune détection de source copiée / langue de sortie | B-5 | ✔ (non calibré, `V-13`) |
+| Q6 | Aucune detection de source copiee / langue de sortie | B-5 | ✔ (V-13 : corpus zh<->en et latin fermes ; promotion `target_language_id` en attente de mesure) |
 | Q7 | Sortie tronquée sans repli ; alignement non validé | A-3, F-7 | ✔ (A-3 ✔ ; F-7 ✔ 04/11) |
 | Q8 | Typographie : seul `fr`, dépendante de la sortie du modèle | E-1, E-2 | ✔ (E-1/E-2 : typographie déterministe par profil ; goldens fr/en/other 01/12) |
 | Q9 | `context_hash` ne couvre pas les alias | A-1 | ✔ |
@@ -726,9 +757,11 @@ la CHECKLIST, et — dès J2 — une ablation (§7).
   `judge_agreement` (dépend de V-8a) ; comparaison « désaccord inter-passes vs confiance » (H14).
 - **V-13** : banc faux positifs/faux négatifs de `copy_of_source`, `target_script`,
   `target_language_id` (négatifs réels = traductions anglaises de `example/` ; positifs fabriqués
-  = cible = source ; cas témoin `铁锈湖。` ↔ `Lake Rusty.` ; **ne couvre pas le cas dur latin→latin**,
-  à construire par corpus synthétique en→fr). Verdict `ok` requis pour garder un de ces contrôles
-  en `blocking` (§2.2).
+  = cible = source ; cas temoin epingle (voir `test_probes.py`) ; **02/12 : corpus latin->latin
+  ferme** - fixture `v13-latin-copy-corpus.jsonl` 0/25/50/100 %, detection 100 % et 0 % sans
+  alerte, `copy_similarity`). Decision de promotion de `target_script` /
+  `target_language_id` en attente de mesure sur ce corpus. Verdict `ok` requis pour garder un de
+  ces controles en `blocking` (§2.2).
 - **A-6 (reste)** : calibrer `second_chance_min_gain` en contexte réel (A/B).
 - **K3 — requalification κ du juge (03/11, D-J17 — mesure faite, dette
   actée)** : cycle complet D-J13 exécuté sur le jeu apparié D-J8 (39 dev /
@@ -1271,10 +1304,10 @@ peut pas être automatisé.
 | H5 | Faux positifs de `check_ratio` | M | ✘ **verdict `alert` avec données (27/10, `example/`, 20 chapitres zh→en)** : bornes par défaut 0,5–3,0 signalent **20/20** chapitres (ratio observé 4,20–4,84) ; bornes proposées (famille cjk) 4,21–4,84 (FP 10 % sur le proposé : artefact des quantiles 1/99 % sur n = 20). Confirme que `check_ratio` doit rester `warning` et que toute paire hors `RATIO_BOUNDS` est mal bornée ; **ne calibre pas zh→fr**. **Corrigé (B-9, 30/10)** : bornes de famille du script source + borne robuste par médiane de fenêtre + plancher de longueur — re-mesuré sur le même corpus : **0/20 FP**, verdict `ok` (sonde sur contrôle réel) |
 | H6 | Faux positifs de `check_tu_vous` | M | ✔ banc construit (`V-6`) ; taux réel = corpus |
 | H7 | Part de `risks` qui escalade | M | ✔ sonde `hard_window_rate` ; **à adapter à F-9** |
-| H8 | Biais de longueur du juge en sélection | J | ○ `V-9` |
+| H8 | Biais de longueur du juge en selection | J | ◐ **instrument livre (02/12, `V-9`)** : sonde `judge_length_bias` + stub biaise/neutre + CLI `probe judge-length-bias` ; mesure LLM reelle en campagne separee |
 | H9 | Confiance auto-déclarée mal calibrée | J | ✘ **confirmé avec données (V-8, 30/10, jeu annoté zh→fr)** : ECE = 0,645 (dev, n = 39) / 0,627 (test, n = 61) vs seuil pré-enregistré ≤ 0,10 — la confiance survend : moyenne 0,71–0,74 dans la tranche [0,6, 0,8] pour 9–11 % de segments réellement acceptés par l'humain ; aucune ligne sous 0,6 (le juge ne doute jamais, `confidence` inutile en soi) |
 | H10 | Fréquence de « Quoi? » émis | M | ✔ sonde `typography_delta` ; sans objet pour la correction (E-2 rend la typographie indépendante du modèle) |
-| **H11** | FP/FN de `copy_of_source` / `target_script` / `target_language_id` | M | ○ **V-13** (J2) |
+| **H11** | FP/FN de `copy_of_source` / `target_script` / `target_language_id` | M | ◐ **V-13 : corpus latin->latin ferme (02/12, copie 0/25/50/100 %, detection 100 % / 0 %)** ; decision de promotion en attente de mesure |
 | **H12** | Détection des crédits de traducteur (E-5b) : précision/rappel | M | ● **V-14 (04/11) : verdict `ok`, précision = rappel = 1,0** — banc extraits minimaux versionnés + corpus réel `example/` (20/20, témoin « The translator nodded. » conservé) ; seuil 80 % de répétition confirmé (20/20 détecté, 2/20 non) |
 | **H13** | Accords de genre (C-4) : banc contrastif construit (pronoms de sujet nul, participes) | M | ✔ **V-15** *(livré 05/11 : banc construit, précision = rappel = 100 % sur l'enveloppe ; promotion du contrôle en `blocking` à arbitrer après mesure sur réel)* |
 | **H14** | Le désaccord inter-passes discrimine mieux que la confiance auto-déclarée | M/J | ✔ **confirmé faiblement, avec données (V-8, 30/10, jeu annoté zh→fr)** : exactitude balancée désaccord 0,514 (dev) / 0,537 (test) vs confiance 0,500 / 0,500 (aucune confiance < 0,6 → le discriminateur confiance ne signale rien) ; précision du désaccord = 1,0 mais rappel faible (0,03/0,07) — les deux discriminateurs sont pauvres, le désaccord est simplement le moins mauvais. Matière : votes V-8a (`issue_keys` par passe, périmètre segment) |
@@ -1300,9 +1333,10 @@ les tranche pas.
   l'humain ; décision d'opérateur ; garde CI par **transport stub biaisé/neutre**.
 - **Critère d'arrêt** d'un ◇ : retiré du plan (◇ → ✔ ou ✘) **seulement** quand son mécanisme a
   produit un verdict **avec données**.
-- **V-10a** (livré 01/12) : CLI `probe` (dix sondes, 0 LLM) + rapports JSON uniformes
-  `artifacts/probes/<work>/<date>.json`. **V-10b** (livré 02/12) : onglet « Sondes » de l'écran
-  Évaluation, endpoint `GET /api/works/{work_id}/probes` en lecture seule (rapports dates, plus
+- **V-10a** (livre 01/12) : CLI `probe` (0 LLM hors `judge-length-bias` reel) + rapports JSON
+  uniformes `artifacts/probes/<work>/<date>.json` ; onze sous-commandes au 02/12 (V-9 ajoute
+  `judge-length-bias`). **V-10b** (livre 02/12) : onglet "Sondes" de l'ecran
+  Evaluation, endpoint `GET /api/works/{work_id}/probes` en lecture seule (rapports dates, plus
   recent d'abord, schema inconnu ignore) et tests associes.
 - **Corpus de référence `example/`** : usage par hypothèse — H5 (quantiles zh→en au niveau
   **chapitre**, robuste à l'alignement ; un appariement par index est **faux** : 990 ¶ zh ↔ 1038 ¶ en),
