@@ -29,12 +29,12 @@ from factory.db import persist
 from factory.db.engine import ensure_schema, make_engine, make_session_factory
 from factory.db.orm import LlmCall, Translation
 from factory.evaluation.translator_ab import run_llm_usage
-from factory.llm.client import LlmError
 from factory.llm.budget import BudgetExceeded
 from factory.llm.config_store import effective_models, effective_settings
 from factory.llm.factory import build_gateway
 from factory.llm.roles import SECOND_CHANCE_ROLE, without_thinking
-from factory.qa import deterministic, judge as judge_mod, routing
+from factory.qa import deterministic, routing
+from factory.qa import judge as judge_mod
 from factory.translation import pipeline as translation_pipeline
 from factory.translation import repair as repair_mod
 from factory.translation import scene as scene_mod

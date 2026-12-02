@@ -8,7 +8,7 @@ Checklist **unique** du projet. Elle absorbe `CHECKLIST-migration-litellm.md` (s
 Convention : `- [x]` fait · `- [ ]` à faire · `- [!]` alerte. Preuve = code + test présents.
 Les identifiants (`B-6`, `J2`, `V-8a`, `H11`…) renvoient à `docs/plan.md`.
 
-Reference mesuree le 02/12/2026 sur `ai` a HEAD 513bb12 (a reactualiser a chaque fusion).
+Reference mesuree le 02/12/2026 sur `ai` a HEAD 0196b4b (arbre de fusion ; script-only lint fixes sans impact sur les compteurs ; a reactualiser a chaque fusion).
 Chemin par defaut SQLite : **1896 tests verts, 2 skips** :
 `tests/unit/test_generic.py::test_target_language_id_with_real_lingua` (module optionnel
 `lingua` non installe dans cet environnement ; skip attendu, pas un echec) et
@@ -23,6 +23,8 @@ parite en/fr OK) ; webui (`tsc`/`test:pure`/`i18n:check`) **rejoues le 02/12** s
 re-nettoyé entre deux attentes — course sur le statut `running` sous charge). *(Piège
 méthodologique avéré à trois reprises : un handover « non committé » décrivait un état déjà
 committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
+
+`ruff check .` (scripts inclus) est propre au 02/12/2026.
 
 Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts, 0 skip**
 (mesure PostgreSQL du 02/12, ligne distincte ; detail §10).

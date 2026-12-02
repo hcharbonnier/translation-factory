@@ -6,14 +6,12 @@ import asyncio
 import hashlib
 import json
 import os
-import sys
 from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.engine import make_url
 
 from factory.config import get_settings
-from factory.context.alias_index import AliasIndex
 from factory.context.assembler import Window
 from factory.db import persist
 from factory.db.engine import ensure_schema, make_engine, make_session_factory

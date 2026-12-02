@@ -66,7 +66,10 @@ with con:
         ),
     )
 
-print("judge role after:", dict(con.execute("select role, model from llm_roles where role='judge'").fetchone()))
+print(
+    "judge role after:",
+    dict(con.execute("select role, model from llm_roles where role='judge'").fetchone()),
+)
 print("settings:", [tuple(r) for r in con.execute(
     "select key, value from app_settings where key like 'second_chance%'")])
 print("config version:", version)
