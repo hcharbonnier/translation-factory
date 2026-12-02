@@ -87,6 +87,16 @@ const CONFIDENCE = setting({
   help_key: "settings.confidence_threshold.help",
 });
 
+const TOKEN_CAP = setting({
+  key: "budget_token_cap",
+  kind: "int|null",
+  value: 1000,
+  minimum: 1,
+  order: 11,
+  label_key: "settings.budget_token_cap.label",
+  help_key: "settings.budget_token_cap.help",
+});
+
 let requests: RecordedRequest[] = [];
 
 function mockSettingsFetch() {
@@ -97,7 +107,7 @@ function mockSettingsFetch() {
 
     if (path === "/api/locales") return json({ locales: [] });
     if (path === "/api/llm/settings" && method === "GET") {
-      return json({ settings: [MAX_CONCURRENCY, CONFIDENCE] });
+      return json({ settings: [MAX_CONCURRENCY, CONFIDENCE, TOKEN_CAP] });
     }
     const update = path.match(/^\/api\/llm\/settings\/([^/]+)$/);
     if (update && method === "PUT") {
@@ -176,6 +186,27 @@ describe("SettingsTab numeric bounds", () => {
     await waitFor(() => expect(settingPuts()).toHaveLength(1));
     expect(settingPuts()[0]?.body).toEqual({ value: 4 });
     expect(onError).toHaveBeenCalledWith(null);
+  });
+
+  it("accepts empty only for nullable numeric settings", async () => {
+    const onError = vi.fn();
+    render(wrap(<SettingsTab canWrite onError={onError} />));
+
+    const nullable = (await screen.findByLabelText("Token ceiling (per run)")) as HTMLInputElement;
+    fireEvent.change(nullable, { target: { value: "" } });
+    fireEvent.blur(nullable);
+
+    await waitFor(() => expect(settingPuts()).toHaveLength(1));
+    expect(settingPuts()[0]?.body).toEqual({ value: null });
+
+    const required = (await screen.findByLabelText("LLM concurrency")) as HTMLInputElement;
+    fireEvent.change(required, { target: { value: "" } });
+    fireEvent.blur(required);
+
+    await waitFor(() =>
+      expect(onError).toHaveBeenCalledWith("A value is required for this setting."),
+    );
+    expect(settingPuts()).toHaveLength(1);
   });
 });
 

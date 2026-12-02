@@ -1679,8 +1679,8 @@ export function SettingsTab({
           onError(t("models.settings.value_required"));
           return;
         }
-        if (current === null) return;
         onError(null);
+        if (current === null) return;
         saveSetting.mutate({ key: setting.key, value: null });
         return;
       }
