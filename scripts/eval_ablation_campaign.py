@@ -244,6 +244,7 @@ def _render_markdown(
     comparisons: list[dict[str, Any]],
     duplicate_hashes: list[str],
     evidence_note: str = "",
+    verification_note: str = "",
 ) -> str:
     lines: list[str] = []
     lines.append(f"# Ablation deterministe - {date}")
@@ -456,6 +457,13 @@ def _render_markdown(
     if evidence_note:
         lines.append(f"- Preuve complementaire : {evidence_note}")
     lines.append("")
+    lines.append("## Verification")
+    lines.append("")
+    if verification_note:
+        lines.append(verification_note)
+    else:
+        lines.append("Aucune note de verification fournie.")
+    lines.append("")
     lines.append("## Bloque par le juge et par la depense")
     lines.append("")
     lines.append(
@@ -519,6 +527,11 @@ def main() -> int:
         "--evidence-note",
         default="",
         help="preuve complementaire a citer dans le rapport (emplacements verifies)",
+    )
+    parser.add_argument(
+        "--verification-note",
+        default="",
+        help="resume de verification (tests, lint, typecheck) a citer dans le rapport",
     )
     args = parser.parse_args()
 
@@ -584,6 +597,7 @@ def main() -> int:
         ],
         "duplicate_databases": duplicate_hashes,
         "evidence_note": args.evidence_note,
+        "verification_note": args.verification_note,
     }
     (output_dir / f"{args.date}-deterministic-ablation.json").write_text(
         json.dumps(campaign, ensure_ascii=True, indent=2, sort_keys=True) + "\n",
@@ -597,6 +611,7 @@ def main() -> int:
             comparisons=comparisons,
             duplicate_hashes=duplicate_hashes,
             evidence_note=args.evidence_note,
+            verification_note=args.verification_note,
         ),
         encoding="utf-8",
         newline="\n",
