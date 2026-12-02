@@ -246,7 +246,7 @@
       "help": "models.thinking"
     },
     "models.models.catalog_hint": {
-      "text": "Listés par le fournisseur. Rien ne rejoint l'instance sans votre choix : utilisez Ajouter pour rendre un modèle disponible aux rôles.",
+      "text": "Chargés automatiquement pour le fournisseur sélectionné. Rien ne rejoint l'instance sans votre choix : utilisez Ajouter pour rendre un modèle disponible aux rôles.",
       "context": "Aide sous le titre du panneau du catalogue du fournisseur.",
       "help": "models.thinking"
     },

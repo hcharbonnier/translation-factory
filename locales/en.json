@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-02T10:01:03.258Z",
+  "generated_at": "2026-12-02T21:44:03.501Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -4040,7 +4040,7 @@
       "help": "models.thinking"
     },
     "models.models.catalog_hint": {
-      "text": "Listed by the provider. Nothing joins the instance without your choice: use Add to make a model available to roles.",
+      "text": "Loaded automatically for the selected provider. Nothing joins the instance without your choice: use Add to make a model available to roles.",
       "context": "Hint under the provider catalogue panel title.",
       "help": "models.thinking"
     },

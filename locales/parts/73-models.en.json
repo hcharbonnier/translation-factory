@@ -246,7 +246,7 @@
       "help": "models.thinking"
     },
     "models.models.catalog_hint": {
-      "text": "Listed by the provider. Nothing joins the instance without your choice: use Add to make a model available to roles.",
+      "text": "Loaded automatically for the selected provider. Nothing joins the instance without your choice: use Add to make a model available to roles.",
       "context": "Hint under the provider catalogue panel title.",
       "help": "models.thinking"
     },
