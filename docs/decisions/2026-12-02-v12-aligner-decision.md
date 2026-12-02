@@ -80,7 +80,7 @@ Otherwise defer, naming the failing condition.
 
 | Metric | Positional (current) | Monotone aligner |
 |---|---|---|
-| Matched chapters | 20/20 | 20/20 |
+| Chapters (source/target/matched) | 20/20/20 (100%) | 20/20/20 (100%) |
 | Chapters with count mismatch | 20/20 | 20/20 |
 | Source paragraphs aligned | 990/990 (100%) | 990/990 (100%) |
 | Target paragraphs aligned | 990/1033 (95.84%) | 1033/1033 (100%) |
@@ -91,7 +91,7 @@ Otherwise defer, naming the failing condition.
 | Length deviation, mean | 34.39% | 12.55% |
 | Length deviation, p90 | 61.66% | 25.70% |
 | Numeric anchor hit rate (n=41) | 68.29% | 78.05% |
-| Cost per chapter (wall clock) | under 0.01 ms | about 12 to 22 ms |
+| Cost per chapter (wall clock) | median 0.003 ms | median 9.90 ms, mean 12.55 ms, p90 18.72 ms |
 
 Count mismatch is systematic and directional: every matched chapter has 1 to 4
 more target paragraphs than source paragraphs (target total 1033 versus 990).
@@ -102,8 +102,8 @@ assign a different target to 18.4% of source paragraphs.
 All six pre-registered conditions pass: 100% chapter match, 100% of chapters
 with mismatch, 100% source and target coverage by the aligner, zero
 monotonicity violations, median length deviation lower than positional
-(9.02% versus 13.10%), and cost roughly two orders of magnitude below the
-100 ms/chapter ceiling.
+(9.02% versus 13.10%), and a median cost of 9.90 ms/chapter, an order of
+magnitude below the 100 ms/chapter ceiling.
 
 ## Decision
 
@@ -134,7 +134,7 @@ Scope of the decision:
 - Single 20-chapter zh to en fan-translation pair. The result does not by itself
   establish behaviour on other language pairs or on human translations.
 - Cost is measured on a light local run; wall-clock varies with machine load and
-  is reported as a range.
+  is reported as median, mean and p90.
 
 ## Verification
 

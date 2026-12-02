@@ -15,7 +15,8 @@ Two methods are measured on the same matched chapters:
 
 ``monotone``
     ``alignment.align_paragraphs``: monotone DP over m-n transitions, merged
-    back to 1-1 pairs. Total cover of both sides is guaranteed by construction.
+    back to 1-1 pairs. Total cover of both sides is guaranteed by construction
+    whenever both sides are non-empty.
 
 Metric definitions (pre-registered before the run, see the decision report):
 
@@ -23,13 +24,15 @@ Metric definitions (pre-registered before the run, see the decision report):
   paragraphs.
 - ``target_coverage``: target paragraphs with a source partner / total target
   paragraphs.
-- ``monotonicity_violations``: adjacent pairs where the next first target index
-  is not greater than the previous last target index. 0 expected for both.
+- ``monotonicity_violations``: adjacent groups whose first target index does
+  not strictly increase. Counted per chapter (a global counter would count one
+  false violation per chapter boundary). 0 expected for both methods.
 - ``non_1_1_rate``: monotone groups whose kind is not ``1-1`` / groups.
 - ``pairing_disagreement_rate``: source paragraphs whose positional partner
-  (target index equal to the source index) is not inside the target span the
-  monotone aligner assigns to that source. It measures how often the two
-  methods actually disagree, not which one is right.
+  (target index equal to the source index) is not inside any target span the
+  monotone aligner assigns to that source. Only sources that have a positional
+  partner are compared. It measures how often the two methods actually
+  disagree, not which one is right.
 - ``numeric_anchor``: independent no-LLM check on 1-1 groups whose source
   paragraph contains ASCII digit tokens. It counts how often the positional
   target paragraph and the aligner target paragraph contain at least one of
@@ -39,8 +42,13 @@ Metric definitions (pre-registered before the run, see the decision report):
   (ratio * source_chars)`` with one fixed global ``ratio`` (target/source
   characters over all matched chapters), so positional and aligner are scored
   on the same scale. It is a plausibility proxy, not ground truth.
-- ``cost_ms_per_chapter``: wall time of the method itself. Positional pairing
-  is O(1) bookkeeping; the monotone DP is timed per chapter.
+- ``cost_ms_per_chapter``: wall time of the method itself, summarised over
+  chapters. Positional pairing is O(1) bookkeeping; the monotone DP is timed
+  per chapter.
+
+Empty chapters are handled without crashing: an empty source side yields no
+groups, an empty target side yields no pair, and the chapter is recorded with
+its zero coverage instead of aborting the run.
 
 No LLM, no DB, no network. The corpus is read from a caller-provided directory
 (``example/`` by default) and is never written back or committed.
@@ -65,6 +73,7 @@ from factory.evaluation.parallel_corpus import (
     parallel_chapter_texts,
     write_jsonl,
 )
+from factory.ingestion.parser import parse_epub
 
 DEFAULT_CORPUS = Path("example")
 SOURCE_NAME = "\u4fee\u771f\u56db\u4e07\u5e74_\u7b2c1-20\u7ae0.epub"
@@ -87,7 +96,7 @@ def positional_pairs(n_source: int, n_target: int) -> list[tuple[int, int]]:
 
 
 def monotonicity_violations(pairs: list[tuple[int, int]]) -> int:
-    """Count pairs whose target position does not strictly increase."""
+    """Count pairs whose first target index does not strictly increase."""
     violations = 0
     previous = -1
     for _source_index, target_index in pairs:
@@ -123,6 +132,111 @@ def _summarise(values: list[float]) -> dict[str, float]:
     }
 
 
+def compare_chapter(
+    chapter: int,
+    sources: list[str],
+    targets: list[str],
+    ratio: float,
+) -> dict[str, Any]:
+    """Compare both pairing methods on one chapter, without crashing on empties.
+
+    The returned ``positional`` and ``monotone`` blocks carry raw per-chapter
+    counts and deviation lists; :func:`measure` aggregates them over chapters.
+    """
+    n_source, n_target = len(sources), len(targets)
+    source_lens = [max(1, len(text)) for text in sources]
+    target_lens = [max(1, len(text)) for text in targets]
+
+    started = time.perf_counter()
+    positional = positional_pairs(n_source, n_target)
+    positional_ms = 1000.0 * (time.perf_counter() - started)
+    positional_dev = length_deviation(positional, source_lens, target_lens, ratio)
+
+    started = time.perf_counter()
+    if n_source and n_target:
+        result = align_paragraphs(
+            [(f"c{chapter}.p{i}", text) for i, text in enumerate(sources)],
+            targets,
+        )
+    else:
+        result = None
+    align_ms = 1000.0 * (time.perf_counter() - started)
+    groups = result.groups if result is not None else ()
+
+    monotone_dev: list[float] = []
+    group_targets: list[tuple[int, int]] = []
+    monotone_source = 0
+    monotone_target = 0
+    non_11_groups = 0
+    disagreement = 0
+    compared_sources = 0
+    anchor_supported = 0
+    anchor_positional_hits = 0
+    anchor_monotone_hits = 0
+
+    prefix = f"c{chapter}.p"
+    for group in groups:
+        if group.kind != "1-1":
+            non_11_groups += 1
+        monotone_source += len(group.source_ids)
+        monotone_target += len(group.target_indices)
+        group_targets.append((0, group.target_indices[0]))
+        expected = max(1.0, ratio * len(group.source_text))
+        monotone_dev.append(abs(len(group.target_text) - expected) / expected)
+
+        for source_id in group.source_ids:
+            source_index = int(source_id[len(prefix) :])
+            if source_index >= n_target:
+                continue
+            compared_sources += 1
+            if source_index not in group.target_indices:
+                disagreement += 1
+
+        if group.kind == "1-1":
+            source_index = int(group.source_ids[0][len(prefix) :])
+            target_index = group.target_indices[0]
+            tokens = set(_digit_tokens(group.source_text))
+            if tokens and source_index < n_target:
+                anchor_supported += 1
+                if tokens & set(_digit_tokens(targets[source_index])):
+                    anchor_positional_hits += 1
+                if tokens & set(_digit_tokens(targets[target_index])):
+                    anchor_monotone_hits += 1
+
+    return {
+        "chapter": chapter,
+        "source_paragraphs": n_source,
+        "target_paragraphs": n_target,
+        "count_delta": n_target - n_source,
+        "kind_counts": dict(result.kind_counts) if result is not None else {},
+        "positional": {
+            "source_aligned": len(positional),
+            "target_aligned": len(positional),
+            "violations": monotonicity_violations(positional),
+            "deviations": positional_dev,
+            "cost_ms": positional_ms,
+        },
+        "monotone": {
+            "source_aligned": monotone_source,
+            "target_aligned": monotone_target,
+            "violations": monotonicity_violations(group_targets),
+            "non_1_1_groups": non_11_groups,
+            "groups": len(groups),
+            "deviations": monotone_dev,
+            "disagreement": disagreement,
+            "compared_sources": compared_sources,
+            "anchor_supported": anchor_supported,
+            "anchor_positional_hits": anchor_positional_hits,
+            "anchor_monotone_hits": anchor_monotone_hits,
+            "cost_ms": align_ms,
+        },
+    }
+
+
+def _ratio(values: list[float]) -> float:
+    return values[0] / values[1] if values[1] else math.nan
+
+
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -152,103 +266,34 @@ def measure(
 
     ratio = total_target_chars / total_source_chars if total_source_chars else 1.0
 
-    positional_dev: list[float] = []
-    monotone_dev: list[float] = []
     chapter_rows: list[dict[str, Any]] = []
-    positional_time = 0.0
-    monotone_time = 0.0
-    positional_violations = 0
-    monotone_violations = 0
-    total_groups = 0
-    non_11_groups = 0
-    mismatch_chapters = 0
-    matched_source_paragraphs = 0
-    matched_target_paragraphs = 0
-    positional_source = 0
-    positional_target = 0
-    monotone_source = 0
-    monotone_target = 0
-    disagreement = 0
-    compared_sources = 0
-    anchor_supported = 0
-    anchor_positional_hits = 0
-    anchor_monotone_hits = 0
-
     for row in prepared:
-        sources: list[str] = row["sources"]
-        targets: list[str] = row["targets"]
-        n_source, n_target = len(sources), len(targets)
-        matched_source_paragraphs += n_source
-        matched_target_paragraphs += n_target
-        if n_source != n_target:
-            mismatch_chapters += 1
-        source_lens = [max(1, len(text)) for text in sources]
-        target_lens = [max(1, len(text)) for text in targets]
+        chapter_rows.append(compare_chapter(row["chapter"], row["sources"], row["targets"], ratio))
 
-        started = time.perf_counter()
-        positional = positional_pairs(n_source, n_target)
-        positional_time += time.perf_counter() - started
-        positional_source += len(positional)
-        positional_target += len(positional)
-        deviations = length_deviation(positional, source_lens, target_lens, ratio)
-        positional_dev.extend(deviations)
-        positional_violations += monotonicity_violations(positional)
+    source_total = len(parse_epub(str(source_path)).chapters)
+    target_total = len(parse_epub(str(target_path), language=target_language).chapters)
+    matched = len(chapter_rows)
 
-        started = time.perf_counter()
-        result = (
-            align_paragraphs(
-                [(f"c{row['chapter']}.p{i}", text) for i, text in enumerate(sources)],
-                targets,
-            )
-            if sources
-            else None
-        )
-        elapsed = time.perf_counter() - started
-        monotone_time += elapsed
+    source_paragraphs = sum(row["source_paragraphs"] for row in chapter_rows)
+    target_paragraphs = sum(row["target_paragraphs"] for row in chapter_rows)
+    mismatch_chapters = sum(1 for row in chapter_rows if row["count_delta"] != 0)
 
-        groups = result.groups if result is not None else ()
-        group_targets: list[tuple[int, int]] = []
-        prefix = f"c{row['chapter']}.p"
-        for group in groups:
-            total_groups += 1
-            if group.kind != "1-1":
-                non_11_groups += 1
-            monotone_source += len(group.source_ids)
-            monotone_target += len(group.target_indices)
-            group_targets.append((0, group.target_indices[0]))
-            expected = max(1.0, ratio * len(group.source_text))
-            monotone_dev.append(abs(len(group.target_text) - expected) / expected)
-            for source_id in group.source_ids:
-                source_index = int(source_id[len(prefix) :])
-                compared_sources += 1
-                if source_index not in group.target_indices:
-                    disagreement += 1
-            if group.kind == "1-1":
-                source_index = int(group.source_ids[0][len(prefix) :])
-                target_index = group.target_indices[0]
-                tokens = set(_digit_tokens(group.source_text))
-                if tokens and source_index < n_target:
-                    anchor_supported += 1
-                    if tokens & set(_digit_tokens(targets[source_index])):
-                        anchor_positional_hits += 1
-                    if tokens & set(_digit_tokens(targets[target_index])):
-                        anchor_monotone_hits += 1
-        monotone_violations += monotonicity_violations(group_targets)
+    positional_source = sum(row["positional"]["source_aligned"] for row in chapter_rows)
+    positional_target = sum(row["positional"]["target_aligned"] for row in chapter_rows)
+    monotone_source = sum(row["monotone"]["source_aligned"] for row in chapter_rows)
+    monotone_target = sum(row["monotone"]["target_aligned"] for row in chapter_rows)
+    total_groups = sum(row["monotone"]["groups"] for row in chapter_rows)
+    non_11_groups = sum(row["monotone"]["non_1_1_groups"] for row in chapter_rows)
+    disagreements = sum(row["monotone"]["disagreement"] for row in chapter_rows)
+    compared_sources = sum(row["monotone"]["compared_sources"] for row in chapter_rows)
+    anchor_supported = sum(row["monotone"]["anchor_supported"] for row in chapter_rows)
+    anchor_positional = sum(row["monotone"]["anchor_positional_hits"] for row in chapter_rows)
+    anchor_monotone = sum(row["monotone"]["anchor_monotone_hits"] for row in chapter_rows)
 
-        chapter_rows.append(
-            {
-                "chapter": row["chapter"],
-                "source_paragraphs": n_source,
-                "target_paragraphs": n_target,
-                "count_delta": n_target - n_source,
-                "positional_pairs": len(positional),
-                "monotone_groups": len(groups),
-                "kind_counts": dict(result.kind_counts) if result is not None else {},
-                "align_ms": round(elapsed * 1000.0, 3),
-            }
-        )
-
-    matched = len(chapters)
+    positional_dev = [value for row in chapter_rows for value in row["positional"]["deviations"]]
+    monotone_dev = [value for row in chapter_rows for value in row["monotone"]["deviations"]]
+    positional_cost = [row["positional"]["cost_ms"] for row in chapter_rows]
+    monotone_cost = [row["monotone"]["cost_ms"] for row in chapter_rows]
 
     return {
         "inputs": {
@@ -260,45 +305,36 @@ def measure(
             "target_bytes": target_path.stat().st_size,
         },
         "corpus": {
+            "source_chapters": source_total,
+            "target_chapters": target_total,
             "matched_chapters": matched,
-            "source_chapters": matched,
-            "source_paragraphs": matched_source_paragraphs,
-            "target_paragraphs": matched_target_paragraphs,
+            "match_rate": _ratio([matched, source_total]),
+            "source_paragraphs": source_paragraphs,
+            "target_paragraphs": target_paragraphs,
             "count_mismatch_chapters": mismatch_chapters,
             "global_target_source_ratio": ratio,
         },
         "positional": {
-            "alignment_rate": positional_source / matched_source_paragraphs
-            if matched_source_paragraphs
-            else math.nan,
-            "target_coverage": positional_target / matched_target_paragraphs
-            if matched_target_paragraphs
-            else math.nan,
-            "monotonicity_violations": positional_violations,
+            "alignment_rate": _ratio([positional_source, source_paragraphs]),
+            "target_coverage": _ratio([positional_target, target_paragraphs]),
+            "monotonicity_violations": sum(row["positional"]["violations"] for row in chapter_rows),
             "length_deviation": _summarise(positional_dev),
-            "cost_ms_per_chapter": 1000.0 * positional_time / matched if matched else math.nan,
+            "cost_ms_per_chapter": _summarise(positional_cost),
+            "total_pairs": positional_source,
         },
         "monotone": {
-            "alignment_rate": monotone_source / matched_source_paragraphs
-            if matched_source_paragraphs
-            else math.nan,
-            "target_coverage": monotone_target / matched_target_paragraphs
-            if matched_target_paragraphs
-            else math.nan,
-            "monotonicity_violations": monotone_violations,
-            "non_1_1_rate": non_11_groups / total_groups if total_groups else math.nan,
-            "pairing_disagreement_rate": disagreement / compared_sources if compared_sources else math.nan,
+            "alignment_rate": _ratio([monotone_source, source_paragraphs]),
+            "target_coverage": _ratio([monotone_target, target_paragraphs]),
+            "monotonicity_violations": sum(row["monotone"]["violations"] for row in chapter_rows),
+            "non_1_1_rate": _ratio([non_11_groups, total_groups]),
+            "pairing_disagreement_rate": _ratio([disagreements, compared_sources]),
             "numeric_anchor": {
                 "supported_1_1_groups": anchor_supported,
-                "positional_hit_rate": anchor_positional_hits / anchor_supported
-                if anchor_supported
-                else math.nan,
-                "monotone_hit_rate": anchor_monotone_hits / anchor_supported
-                if anchor_supported
-                else math.nan,
+                "positional_hit_rate": _ratio([anchor_positional, anchor_supported]),
+                "monotone_hit_rate": _ratio([anchor_monotone, anchor_supported]),
             },
             "length_deviation": _summarise(monotone_dev),
-            "cost_ms_per_chapter": 1000.0 * monotone_time / matched if matched else math.nan,
+            "cost_ms_per_chapter": _summarise(monotone_cost),
             "total_groups": total_groups,
             "non_1_1_groups": non_11_groups,
         },
