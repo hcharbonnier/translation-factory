@@ -835,10 +835,13 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
 
 ### J9 — SOTA avancé (décisions écrites, plan §5/J9)
 
-- [ ] Refine source-ancré · exemplaires de style · métriques littéraires · QE neuronale indépendante ·
-      multi-candidats — **chacun intégré à un jalon ou écarté par décision écrite** après J1–J2
-- [ ] Série hors MVP : audit de dérive inter-ouvrages, contexte série dans `extract`, vue groupée,
-      export de glossaire marquant l'hérité
+- [x] Refine source-ancre, exemplaires de style, metriques litteraires, QE neuronale independante,
+      multi-candidats - **decide le 02/12/2026** (plan section 5/J9) : QE -> J10/Q-1 ; exemplaires de
+      style -> J11/S-1 (sous ablation) ; refine, multi-candidats et metriques litteraires **rejetes**
+      avec rationale et consequence
+- [x] Serie hors MVP : audit de derive inter-ouvrages, contexte serie dans `extract`, vue groupee,
+      export de glossaire marquant l'herite - **decide le 02/12/2026** : tous integres a **J12**
+      (ordre S12.1 -> S12.2/S12.3 -> S12.4, plan section 5/J12)
 
 ### Ablations (plan §7)
 
@@ -925,7 +928,7 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
 
 - [x] P0 socle (`0013_work_relations`) · P1 déclaration · P2 héritage du lexique (`auteur="inherited"`,
       jamais re-tranché) · P3 contexte (résumé lu à travers) · P4 webui · P5 tests
-- [ ] Hors MVP : voir J9
+- [x] Hors MVP : decide le 02/12/2026, integre a J12 (plan section 5/J12)
 
 ## 9. Modèles, coûts, schémas de sortie, couche LLM
 
