@@ -14,6 +14,8 @@ import {
 } from "../api";
 import { ErrorNote, HelpField, HelpNote, HelpTip } from "../help";
 import { useI18n } from "../i18n";
+import { JobEtaChip, useJobEta } from "../components/JobEta";
+import { etaSampleFromProgress } from "./jobEta";
 import {
   Button,
   Disclosure,
@@ -208,6 +210,8 @@ export function ImportPage() {
   });
   const current = jobQuery.data?.find((j) => j.id === job?.id) ?? job;
   const running = !!current && JOB_ACTIVE.has(current.status);
+  const eta = useJobEta(current?.progress, current?.status === "running");
+  const etaReady = etaSampleFromProgress(current?.progress, 0) !== null;
 
   // Rapport final : porté par `jobs.result` (provenance incluse : encodage,
   // repli, règle fournie) — lisible après rechargement de la page.
@@ -455,6 +459,11 @@ export function ImportPage() {
               ? ` — ${current.progress.current ?? 0}/${current.progress.total}`
               : ""}
             {current.progress?.message ? ` · ${current.progress.message}` : ""}
+            {current.status === "running" && etaReady && (
+              <span className="ml-2 inline-block align-middle">
+                <JobEtaChip estimate={eta} />
+              </span>
+            )}
           </p>
         )}
       </Panel>

@@ -23,11 +23,13 @@ import {
   type WorkPurge,
 } from "../api";
 import { useAuth } from "../auth";
+import { JobEtaChip, useJobEta } from "../components/JobEta";
 import { TranslationStatsGrid } from "../components/TranslationStatsGrid";
 import { WorkLayout, useStatusLabel } from "../components/WorkLayout";
 import { ErrorNote, HelpNote, HelpTip, Term, useConfirm, useSimpleMode } from "../help";
 import { useI18n } from "../i18n";
 import { ChaptersParseError, parseChapters } from "./chapters";
+import { etaSampleFromProgress } from "./jobEta";
 import { progressView } from "./jobProgress";
 import {
   createJobRequest,
@@ -142,8 +144,17 @@ function fetchConflicts(workId: string, stage: string): Promise<JobConflict[]> {
 }
 
 /** Progression d'un job (W6) : legacy ou jauges globale + tache. */
-function JobProgressBlock({ progress }: { progress: JobProgress }) {
+export function JobProgressBlock({
+  progress,
+  status,
+}: {
+  progress: JobProgress;
+  status?: string;
+}) {
   const { t, label } = useI18n();
+  const running = status === "running";
+  const estimate = useJobEta(progress, running);
+  const hasEtaTarget = etaSampleFromProgress(progress, 0) !== null;
   const { phase, current, total, message } = progress;
   const view = progressView(progress);
   const phaseKey = phase ? PHASE_KEYS[phase] : undefined;
@@ -164,6 +175,7 @@ function JobProgressBlock({ progress }: { progress: JobProgress }) {
           <div className="space-y-1">
             <Progress value={view.overall.ratio} />
             <p className="text-xs text-ink-mute">{text(view.overall)}</p>
+            {running && hasEtaTarget && <JobEtaChip estimate={estimate} />}
           </div>
         )}
         {view.task && (
@@ -186,6 +198,7 @@ function JobProgressBlock({ progress }: { progress: JobProgress }) {
           : ""}
         {message ? ` · ${message}` : ""}
       </p>
+      {running && hasEtaTarget && <JobEtaChip estimate={estimate} />}
     </div>
   );
 }
@@ -929,7 +942,7 @@ export function WorkPage() {
             </p>
             {(pipelineStatus === "running" || pipelineStatus === "paused") && pipelineJob?.progress && (
               <div className="mt-3 max-w-md">
-                <JobProgressBlock progress={pipelineJob.progress} />
+                <JobProgressBlock progress={pipelineJob.progress} status={pipelineStatus} />
               </div>
             )}
             {pipelineJob?.error && (
@@ -1048,7 +1061,7 @@ export function WorkPage() {
                   {simple && <p className="text-xs text-ink-mute">{t(whatKey)}</p>}
 
                   {(status === "running" || status === "paused") && job?.progress && (
-                    <JobProgressBlock progress={job.progress} />
+                        <JobProgressBlock progress={job.progress} status={job.status} />
                   )}
 
                   {job?.error && <p className="text-xs text-danger">{job.error}</p>}
@@ -1216,7 +1229,7 @@ export function WorkPage() {
                   {job.status === "running" || job.status === "paused" ? (
                     job.progress ? (
                       <div className="min-w-44">
-                        <JobProgressBlock progress={job.progress} />
+                    <JobProgressBlock progress={job.progress} status={status} />
                       </div>
                     ) : (
                       "…"

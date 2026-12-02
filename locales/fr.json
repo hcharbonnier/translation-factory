@@ -2,7 +2,7 @@
   "locale": "fr",
   "label": "Français",
   "source_locale": "",
-  "generated_at": "2026-12-02T22:37:12.592Z",
+  "generated_at": "2026-12-02T23:10:22.065Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -1093,6 +1093,36 @@
     "work.progress.unit.steps": {
       "text": "étapes",
       "context": "Unit shown after a progress count: simple steps.",
+      "help": "job.progress"
+    },
+    "work.eta.remaining": {
+      "text": "~ {value} restantes",
+      "context": "Estimated remaining duration of a running job, where {value} is a formatted duration such as 12 min.",
+      "help": "job.progress"
+    },
+    "work.eta.calculating": {
+      "text": "calcul en cours",
+      "context": "Placeholder shown while the remaining duration cannot be estimated yet.",
+      "help": "job.progress"
+    },
+    "work.eta.unit.seconds": {
+      "text": "{count} s",
+      "context": "Duration unit for an estimate under a minute.",
+      "help": "job.progress"
+    },
+    "work.eta.unit.minutes": {
+      "text": "{count} min",
+      "context": "Duration unit for an estimate under an hour.",
+      "help": "job.progress"
+    },
+    "work.eta.unit.hours": {
+      "text": "{count} h",
+      "context": "Duration unit for an estimate above an hour, without minutes.",
+      "help": "job.progress"
+    },
+    "work.eta.unit.hours_minutes": {
+      "text": "{hours} h {minutes} min",
+      "context": "Duration for an estimate above an hour, with hours and minutes.",
       "help": "job.progress"
     },
     "work.btn.open": {
