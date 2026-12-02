@@ -344,6 +344,72 @@ async def test_book_workflow_completes(temporal_env) -> None:
     assert counter["n"] == calls_after_first, "reprise stable : zero appel LLM"
 
 
+async def test_seam_chapters_excluded_from_parallel_arcs(temporal_env) -> None:
+    """F1 : le premier chapitre d'un arc non initial n'est pas traduit en parallele.
+
+    Chapitres 1-2 (arc 0), 3-4 (arc 1) en concurrence 2. Le chapitre 3 (couture)
+    est exclu du child workflow d'arc et n'apparait que dans les activites de
+    couture ordonnees ; le resultat final reste complet et un second run ne
+    produit aucun appel LLM (point fixe idempotent).
+    """
+    client, counter, _tmp_path, session_factory = temporal_env
+    translate_starts: list[int] = []
+    seam_starts: list[int] = []
+
+    @activity.defn(name="translate_chapter_activity")
+    async def recording_translate(
+        work_id: str, chapter_index: int, force: bool = False
+    ) -> ChapterResult:
+        translate_starts.append(chapter_index)
+        return await translate_chapter_activity(work_id, chapter_index, force)
+
+    @activity.defn(name="seam_activity")
+    async def recording_seam(work_id: str, chapter_indices: list[int]) -> list[ChapterResult]:
+        seam_starts.extend(chapter_indices)
+        return await seam_activity(work_id, chapter_indices)
+
+    worker = _make_worker(
+        client,
+        [
+            recording_translate,
+            budget_status_activity,
+            summarize_activity,
+            recording_seam,
+            arc_audit_activity,
+            delta_discovery_activity,
+            invalidate_activity,
+            work_metadata_activity,
+        ],
+    )
+    async with worker:
+        arcs = [
+            ArcInfo(arc_id="w1.a00", arc_index=0, chapter_indices=[1, 2]),
+            ArcInfo(arc_id="w1.a01", arc_index=1, chapter_indices=[3, 4]),
+        ]
+        handle = await client.start_workflow(
+            BookWorkflow.run,
+            args=["w1", arcs, 2, False, 2],
+            id="book-w1",
+            task_queue=TASK_QUEUE,
+        )
+        result = cast(BookSummary, await handle.result())
+        calls_after_first = counter["n"]
+        again = await client.start_workflow(
+            BookWorkflow.run,
+            args=["w1", arcs, 2, False, 2],
+            id="book-w1-again",
+            task_queue=TASK_QUEUE,
+        )
+        await again.result()
+
+    assert result.total_segments == 12
+    assert await _final_count(session_factory, "w1") == 12
+    assert 3 not in translate_starts, "la couture 3 ne passe pas par l'arc parallele"
+    assert 4 in translate_starts
+    assert 3 in seam_starts
+    assert counter["n"] == calls_after_first, "reprise stable : zero appel LLM"
+
+
 async def test_continue_as_new(temporal_env) -> None:
     """4 arcs, concurrency=2 : 2 lots, 1 continue-as-new."""
     client, counter, tmp_path, session_factory = temporal_env
@@ -585,8 +651,12 @@ async def test_pause_between_batches_stops_new_arcs(db_setup) -> None:
             await handle.signal("resume")
             result = cast(BookSummary, await asyncio.wait_for(handle.result(), timeout=90))
         assert result.total_segments == 9
-        assert starts == [1, 2, 3]
-        assert counter["n"] == 19  # 3 chapitres × 5 appels + 3 balayages delta + métadonnées
+        # F1 : les chapitres 2 et 3 sont des coutures (arcs non initiaux) et ne
+        # passent plus par l'activite d'arc parallele ; le point fixe de reprise
+        # les traduit via `seam_activity`. Aucun nouvel arc n'a demarre pendant
+        # la pause (seul le chapitre 1 de l'arc initial a ete lance).
+        assert starts == [1]
+        assert counter["n"] == 19  # 3 chapitres x 5 appels + 3 balayages delta + metadonnees
     finally:
         await env.shutdown()
 

@@ -341,9 +341,11 @@ def _arc_groups(work: Work, chapters: list[Chapter]) -> list[list[Chapter]]:
     Contrainte de continuité (invariant 3) : le chapitre N dépend des
     traductions de N-1 — la chaîne reste séquentielle PAR ARC. Entre arcs,
     l'indépendance est celle de l'invariant 8 (chacun part de ses résumés de
-    pré-passe) : les chapitres de couture retombent sur la source quand l'arc
-    précédent n'est pas fini, puis la stabilisation M4 de `run_translation`
-    reprend le point fixe — le comportement de `BookWorkflow` + invalidation.
+    pré-passe). Les chapitres de couture (premier chapitre d'un arc, dont le
+    prédécesseur est le dernier chapitre de l'arc précédent) sont **exclus** du
+    fan-out parallèle : ils ne sont traduits que dans la passe séquentielle
+    ordonnée (M4 local, `_seam_arc`/stabilisation Temporal). La dépendance
+    inter-arcs n'est donc jamais exécutée dans le bloc concurrent.
     """
     groups: dict[str, list[Chapter]] = {}
     order: list[str] = []
@@ -355,6 +357,37 @@ def _arc_groups(work: Work, chapters: list[Chapter]) -> list[list[Chapter]]:
             order.append(key)
         groups[key].append(chapter)
     return [groups[key] for key in order]
+
+
+def _seam_chapter_indices(
+    groups: Sequence[Sequence[Chapter]],
+) -> set[int]:
+    """Indices des chapitres de couture : premier chapitre d'un arc non initial
+    dont le prédécesseur appartient à un groupe précédent (dépendance réelle).
+
+    Fonction pure et déterministe ; partagée par le run local et par les tests.
+    Un groupe vide (arc sans chapitre restant) est ignoré proprement.
+    """
+    seams: set[int] = set()
+    seen: set[int] = set()
+    for position, group in enumerate(groups):
+        ordered = sorted(group, key=lambda chapter: chapter.index)
+        if position > 0 and ordered and ordered[0].index - 1 in seen:
+            seams.add(ordered[0].index)
+        seen.update(chapter.index for chapter in ordered)
+    return seams
+
+
+def _parallel_arc_groups(
+    groups: Sequence[Sequence[Chapter]], seams: set[int]
+) -> list[list[Chapter]]:
+    """Groupes du fan-out parallèle : coutures retirées, groupes vides ignorés."""
+    parallel: list[list[Chapter]] = []
+    for group in groups:
+        remaining = [chapter for chapter in group if chapter.index not in seams]
+        if remaining:
+            parallel.append(remaining)
+    return parallel
 
 
 def resume_stabilization_order(chapter_indices: Iterable[int]) -> list[int]:
@@ -957,6 +990,7 @@ async def _translate_chapter(
     sc_queue: list[_SecondChanceCandidate] | None = None,
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     sub: ChapterSubProgress | None = None,
+    translator_limits: ModelWindowLimits | None = None,
 ) -> ChapterResult:
     """Traduit un chapitre par sous-fenêtres adaptatives (F-7).
 
@@ -967,13 +1001,21 @@ async def _translate_chapter(
     échoue plus entièrement : la plus petite unité non traduite porte la seule
     défaillance. La difficulté (C2.2) se décide sur le chapitre entier — même
     spec effectif pour toutes les sous-fenêtres (replay d'invalidation).
+
+    `translator_limits` est résolu une seule fois par run (avant le fan-out des
+    arcs) et passé en valeur immuable : aucun chapitre concurrent n'écrit dans
+    l'état partagé de la passerelle (`gateway.models.window_limits`).
     """
     chapter_window = Window(
         work_id=work.id,
         chapter_index=chapter.index,
         segments=tuple(chapter.segments),
     )
-    limits = await _translator_window_limits(session, gateway, translator_cfg)
+    if translator_limits is None:
+        translator_limits = await _translator_window_limits(
+            session, gateway, translator_cfg
+        )
+    limits = translator_limits
     eff_cfg, _effort = effective_translator(translator_cfg, chapter_window, bible)
     units = translator_mod.plan_translation_windows(chapter.segments, role=eff_cfg, limits=limits)
     result = ChapterResult(chapter_index=chapter.index, segment_count=len(chapter.segments))
@@ -1036,13 +1078,17 @@ async def _translate_chapter(
 async def _translator_window_limits(
     session: AsyncSession, gateway: LlmGateway, translator_cfg: RoleConfig
 ) -> ModelWindowLimits:
-    """Limites de fenêtre du modèle traducteur (épinglées, jamais « illimitées »)."""
+    """Limites de fenêtre du modèle traducteur (épinglées, jamais « illimitées »).
+
+    Lecture seule : la valeur deja epinglee par la configuration est preferee ;
+    sinon elle est resolue sans etre ecrite dans l'etat partage de la passerelle.
+    L'appelant resout une fois par run et passe la valeur immuable aux chapitres.
+    """
     limits = gateway.models.window_limits.get("translator")
     if limits is None:
         from factory.llm.config_store import resolve_model_window_limits
 
         limits = await resolve_model_window_limits(session, translator_cfg)
-        gateway.models.window_limits["translator"] = limits
     return limits
 
 
@@ -2102,6 +2148,12 @@ async def run_translation(
 
     chapters = sorted(work.chapters, key=lambda c: c.index)
     groups = _arc_groups(work, chapters)
+    seams = _seam_chapter_indices(groups)
+    parallel_groups = _parallel_arc_groups(groups, seams)
+    # F2 : limites de fenetre resolues une seule fois, avant tout fan-out.
+    # Elles sont passees en valeur immuable a `_translate_chapter` ; aucun
+    # chapitre concurrent ne mute `gateway.models.window_limits`.
+    translator_limits = await _translator_window_limits(session, gateway, translator_cfg)
     result = TranslationResult(work_id=work.id)
     result.profile_fallbacks = fallback_language_codes(
         source=work.source_language, target=work.target_language
@@ -2110,6 +2162,8 @@ async def run_translation(
     done = 0
     total_segments = sum(len(chapter.segments) for chapter in chapters)
     done_segments = 0
+    # Chapitres deja comptes dans la jauge (les coutures ne passent que par M4).
+    counted_chapters: set[int] = set()
     # Les arcs traduisent en parallele : la jauge globale ne recule jamais,
     # meme si un evenement d'un arc demarre avant l'increment du precedent.
     reported_segments = 0
@@ -2167,10 +2221,12 @@ async def run_translation(
                     sc_queue=sc_queue,
                     session_factory=session_factory,
                     sub=_chapter_sub(chapter),
+                    translator_limits=translator_limits,
                 )
                 await session.commit()
                 done += 1
                 done_segments += chapter_result.segment_count
+                counted_chapters.add(chapter.index)
                 if progress is not None:
                     await progress(
                         progress_event(
@@ -2185,25 +2241,26 @@ async def run_translation(
                 group_results.append(chapter_result)
         return group_results
 
-    # Arcs en parallèle (invariant 8, comme `BookWorkflow`) : la continuité
-    # N-1 → N reste séquentielle à l'intérieur d'un arc ; les chapitres de
-    # couture retombent sur la source si l'arc précédent n'est pas fini, puis
-    # sont re-traduits par la couture M4 ci-dessous.
-    for group_results in await fan_out(groups, _one, limit=max(1, settings.arc_concurrency)):
+    # Arcs en parallele (invariant 8, comme `BookWorkflow`) : la continuite
+    # N-1 -> N reste sequentielle a l'interieur d'un arc. Les chapitres de
+    # couture (premier chapitre d'un arc non initial, dependant du dernier
+    # chapitre de l'arc precedent) sont **exclus** de ce fan-out : ils ne sont
+    # traduits que par la passe M4 ordonnee ci-dessous. Un groupe devenu vide
+    # (arc reduit a sa seule couture) est ignore proprement. La dependance
+    # inter-arcs n'est donc jamais executee dans le bloc concurrent.
+    for group_results in await fan_out(
+        parallel_groups, _one, limit=max(1, settings.arc_concurrency)
+    ):
         for chapter_result in group_results:
             by_index[chapter_result.chapter_index] = chapter_result
 
-    # M4 : stabilisation séquentielle sur un point fixe (œuvres multi-arcs).
-    # Les arcs parallèles traduisent parfois une couture avec la continuité
-    # retombée sur la source (invariant 8) ; le `context_hash` inclut la
-    # continuité verbatim (`assembler._context_hash`), donc la moindre
-    # re-traduction d'un chapitre rend le suivant périmé (cascade). Ce parcours
-    # reprend, dans l'ordre de dépendance N-1 → N, tout chapitre dont le
-    # `context_hash` ne correspond plus aux traductions finales réellement
-    # présentes — mécanisme d'`audit/invalidation`, mais en clôture de run :
-    # point fixe déterministe, un re-run complet ne re-traduit plus rien quel
-    # que soit l'entrelacement des arcs (invariant 6). Zéro appel LLM pour un
-    # chapitre déjà finalisé (saut `_is_finalized`).
+    # M4 : stabilisation sequentielle sur un point fixe (oeuvres multi-arcs).
+    # Les coutures exclues du fan-out sont traduites ici, dans l'ordre de
+    # dependance N-1 -> N ; un chapitre non-couture deja finalise est saute
+    # sans appel LLM (`_is_finalized`). Toute re-traduction d'un chapitre rend
+    # le suivant perime (cascade, `context_hash` inclut la continuite verbatim) :
+    # le balayage complet converge vers un point fixe deterministe, identique a
+    # un run sequentiel, quel que soit l'ordonnancement des arcs (invariant 6).
     if len(groups) > 1:
         chapters_by_index = {chapter.index: chapter for chapter in chapters}
         for stab_done, chapter_index in enumerate(
@@ -2225,8 +2282,14 @@ async def run_translation(
                     sc_queue=sc_queue,
                     session_factory=session_factory,
                     sub=_chapter_sub(chapter, position=stab_done - 1, prefix="couture · "),
+                    translator_limits=translator_limits,
                 )
                 await session.commit()
+            if chapter.index not in counted_chapters:
+                # Couture traduite uniquement ici : elle alimente la jauge
+                # globale une seule fois, comme un chapitre de la passe arc.
+                done_segments += chapter_result.segment_count
+                counted_chapters.add(chapter.index)
             if not chapter_result.skipped:
                 previous = by_index.get(chapter_result.chapter_index)
                 if previous is not None:
@@ -2758,13 +2821,15 @@ async def translate_chapter(
         )
     )
     judge_model = models.get("judge").spec
+    translator_cfg = models.get("translator")
+    translator_limits = await _translator_window_limits(session, gateway, translator_cfg)
     sc_queue: list[_SecondChanceCandidate] = []
     result = await _translate_chapter(
         session, work, bible, alias_index, chapter,
         gateway=gateway, settings=settings, prompt_version=prompt_version,
         analyst_model=models.get("analyst").spec,
         analyst_model_plain=without_thinking(models.get("analyst")).spec,
-        translator_cfg=models.get("translator"),
+        translator_cfg=translator_cfg,
         judge_model=judge_model,
         scene_prompt=scene_prompt, translate_prompt=translate_prompt,
         judge_prompt=judge_prompt, judge_confirm_prompt=judge_confirm_prompt,
@@ -2772,6 +2837,7 @@ async def translate_chapter(
         second_chance_cfg=_second_chance_cfg(models, settings),
         sc_queue=sc_queue,
         session_factory=session_factory,
+        translator_limits=translator_limits,
     )
     # Frontière d'étape : la finalisation doit être engagée avant la phase
     # différée — ses sessions ne voient pas les écritures non committées de la

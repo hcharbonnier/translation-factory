@@ -890,6 +890,73 @@ class JobManager:
         await self._bus.publish(work_id, event)
 
 
+def _progress_current(value: Any) -> int | None:
+    """Entier de progression tolere (int, float entier, chaine numerique)."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value) if value.is_integer() else None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _monotone_progress(stored: Any, payload: dict[str, Any]) -> dict[str, Any]:
+    """Clampe une progression pour que la jauge globale ne recule jamais.
+
+    Compare uniquement des evenements du meme job/stage (le job est deja
+    identifie par l'appel ; les labels `overall` differents ne sont pas
+    comparables). Les changements de phase/tache restent autorises : seule la
+    valeur du compteur est clampee. Valeur egale ou superieure : ecriture
+    inchangee (dernier ecrit gagne, comportement historique).
+    """
+    if not isinstance(stored, dict):
+        return payload
+    stored_overall = stored.get("overall")
+    if not isinstance(stored_overall, dict):
+        stored_overall = None
+    new_overall = payload.get("overall")
+    if not isinstance(new_overall, dict):
+        new_overall = None
+    stored_stage = stored_overall.get("label") if stored_overall is not None else None
+    new_stage = new_overall.get("label") if new_overall is not None else None
+    if stored_stage is not None and new_stage is not None and stored_stage != new_stage:
+        return payload
+
+    if new_overall is not None:
+        new_current = _progress_current(new_overall.get("current"))
+        stored_current = _progress_current(
+            stored_overall.get("current") if stored_overall is not None else stored.get("current")
+        )
+        if (
+            new_current is not None
+            and stored_current is not None
+            and new_current < stored_current
+        ):
+            payload = dict(payload)
+            payload["overall"] = {**new_overall, "current": stored_current}
+        return payload
+
+    # Evenement legacy sans `overall` : la comparaison porte sur les `current`
+    # legacy (memes unites) et seulement pour la meme phase. Un changement de
+    # phase (sous-etape) reinitialise legitimement son propre compteur.
+    if stored.get("phase") != payload.get("phase"):
+        return payload
+    new_current = _progress_current(payload.get("current"))
+    stored_current = _progress_current(stored.get("current"))
+    if (
+        new_current is not None
+        and stored_current is not None
+        and new_current < stored_current
+    ):
+        payload = dict(payload)
+        payload["current"] = stored_current
+    return payload
+
+
 class _Gate:
     """Pause coopérative : consulté entre deux unités de travail (D-W3)."""
 
@@ -954,6 +1021,9 @@ class _Gate:
             async with self._session_factory() as session:
                 job = await session.get(Job, self._job_id)
                 if job is not None:
+                    # F4 : la jauge globale ne recule jamais sous des ecritures
+                    # concurrentes ; les changements de phase/tache passent.
+                    payload = _monotone_progress(job.progress, payload)
                     job.progress = {
                         key: payload[key]
                         for key in ("phase", "current", "total", "message", "overall", "task")
