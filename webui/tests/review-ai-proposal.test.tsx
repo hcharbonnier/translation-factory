@@ -161,7 +161,15 @@ function openEditor() {
   fireEvent.click(edit);
 }
 
+class FakeEventSource {
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  close() {
+    // rien a fermer dans le test
+  }
+}
+
 beforeEach(() => {
+  vi.stubGlobal("EventSource", FakeEventSource as unknown as typeof EventSource);
   proposalHandler = () =>
     json({
       text: "Nouvelle version IA.",
