@@ -156,13 +156,16 @@ depot :
 - `deploy/factory-backup.service` : execute `scripts/backup_db.sh` depuis
   `FACTORY_BACKUP_REPO_DIR` (defaut `/opt/translation-factory`) et ecrit dans
   `FACTORY_BACKUP_DEST` (defaut `/srv/backups/factory`) ; `FACTORY_DB_URL` est
-  lu dans `/etc/factory/backup.env` et n'apparait ni dans l'unite ni dans les
-  journaux (le script masque le mot de passe) ;
+  lu dans `/etc/factory/backup.env` (URL libpq `postgresql://...`, sans suffixe
+  SQLAlchemy `+psycopg`) et n'apparait ni dans l'unite ni dans les journaux (le
+  script masque le mot de passe) ;
 - `deploy/factory-backup.timer` : tous les jours a 03:17 UTC, avec
   `Persistent=true` (rattrapage apres arret) et un delai aleatoire ;
 - `deploy/README.md` : installation, verification et rappel de retention.
 
-Installation : copier les deux unites dans `/etc/systemd/system/`, creer
+Installation : copier les deux unites dans `/etc/systemd/system/`, creer le
+compte systeme `factory` (ou ajuster `User=` dans le service), creer le
+repertoire de destination en 0700 pour ce compte, creer
 `/etc/factory/backup.env` en mode 0600 contenant `FACTORY_DB_URL`, puis :
 
 ```bash
