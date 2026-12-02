@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+import importlib.util
+import sqlite3
+from datetime import UTC, datetime
+from pathlib import Path
+from types import ModuleType
+
 from factory.evaluation.alias_collisions import (
     ambiguous_forms,
     current_alias_rows,
@@ -9,6 +15,16 @@ from factory.evaluation.alias_collisions import (
     measure_work,
     scan_span_collisions,
 )
+
+SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "measure_alias_collisions.py"
+
+
+def _measurement_script() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("measure_alias_collisions", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def test_current_alias_rows_keeps_latest_version() -> None:
@@ -139,3 +155,120 @@ def test_measure_work_clean_corpus() -> None:
     assert not report.has_collisions
     assert report.table_collision_count == 0
     assert report.span_collision_count == 0
+
+
+def _write_pilot_source(path: Path) -> None:
+    """Ecrit un mini corpus source avec le schema ORM courant."""
+
+    from sqlalchemy import create_engine
+
+    from factory.db.orm import Alias, Base, Chapter, Entity, Segment, Work
+
+    engine = create_engine(f"sqlite:///{path}", future=True)
+    try:
+        Base.metadata.create_all(engine)
+        with engine.begin() as conn:
+            conn.execute(
+                Work.__table__.insert(),
+                [
+                    {
+                        "id": "w",
+                        "title": "pilot",
+                        "source_language": "en",
+                        "target_language": "fr",
+                        "ingested_at": datetime(2026, 1, 1, tzinfo=UTC),
+                    }
+                ],
+            )
+            conn.execute(
+                Entity.__table__.insert(),
+                [
+                    {
+                        "id": "e1",
+                        "work_id": "w",
+                        "type": "character",
+                        "canonical_form": "Han",
+                    },
+                    {
+                        "id": "e2",
+                        "work_id": "w",
+                        "type": "character",
+                        "canonical_form": "Solo",
+                    },
+                ],
+            )
+            conn.execute(
+                Chapter.__table__.insert(),
+                [{"id": "c1", "work_id": "w", "index": 1}],
+            )
+            conn.execute(
+                Segment.__table__.insert(),
+                [
+                    {
+                        "id": "s1",
+                        "chapter_id": "c1",
+                        "index": 1,
+                        "source_text": "Han meets Solo",
+                        "source_hash": "h1",
+                        "char_count": 14,
+                    }
+                ],
+            )
+            conn.execute(
+                Alias.__table__.insert(),
+                [
+                    {"entity_id": "e1", "alias_form": "Han", "version": 1, "auteur": "namer"},
+                    {"entity_id": "e2", "alias_form": "Han", "version": 1, "auteur": "namer"},
+                    {"entity_id": "e2", "alias_form": "Solo", "version": 1, "auteur": "namer"},
+                ],
+            )
+    finally:
+        engine.dispose()
+
+
+def test_copy_pilot_rows_preserves_measurement(tmp_path: Path) -> None:
+    module = _measurement_script()
+    source = tmp_path / "source.db"
+    target = tmp_path / "target.db"
+    _write_pilot_source(source)
+
+    counts = module.copy_sqlite_to_database(source, f"sqlite:///{target}")
+    assert counts["works"] == 1
+    assert counts["entities"] == 2
+    assert counts["aliases"] == 3
+    assert counts["segments"] == 1
+
+    conn = sqlite3.connect(target)
+    try:
+        reports = module.measure(conn, ["w"])
+    finally:
+        conn.close()
+    report = reports["w"]
+    assert report.entities == 2
+    assert report.alias_rows == 3
+    assert report.table_collision_count == 1
+    assert report.span_collision_count == 1
+    assert report.table_collisions[0].form == "Han"
+
+
+def test_engine_query_path_matches_sqlite_measurement(tmp_path: Path) -> None:
+    from sqlalchemy import create_engine
+
+    module = _measurement_script()
+    source = tmp_path / "source.db"
+    target = tmp_path / "target.db"
+    _write_pilot_source(source)
+    module.copy_sqlite_to_database(source, f"sqlite:///{target}")
+
+    engine = create_engine(f"sqlite:///{target}", future=True)
+    try:
+        with engine.connect() as conn:
+            reports = module._measure_engine(conn, ["w"])
+    finally:
+        engine.dispose()
+    report = reports["w"]
+    assert report.alias_rows == 3
+    assert report.segments == 1
+    assert report.table_collision_count == 1
+    assert report.span_collision_count == 1
+
