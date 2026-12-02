@@ -7,7 +7,9 @@ jamais en clair (D-M3/D-M11).
 
 from __future__ import annotations
 
+import os
 import re
+from pathlib import Path
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -188,11 +190,47 @@ def test_setting_date_is_iso() -> None:
 
 
 def test_setting_path_is_relative_and_bounded() -> None:
+    spec = cs.SettingSpec("nested", "path", "nested")
     with pytest.raises(cs.SettingValidationError, match="relatif"):
-        cs.validate_setting("artifacts_dir", "/etc/passwd")
+        spec.validate("/etc/passwd")
     with pytest.raises(cs.SettingValidationError, match="relatif"):
         cs.validate_setting("artifacts_dir", "../escape")
     assert cs.validate_setting("artifacts_dir", "a/b").as_posix() == "a/b"
+
+
+ROOT_DIR_KEYS = ("artifacts_dir", "prompts_dir", "archive_dir", "locales_dir")
+
+
+def test_setting_root_dirs_accept_absolute_but_refuse_traversal(tmp_path) -> None:
+    """Deployment roots: absolute accepted (Docker `/data/artifacts`), `..` refused."""
+    absolute = tmp_path / "data" / "artifacts"
+    for key in ROOT_DIR_KEYS:
+        assert cs.validate_setting(key, str(absolute)) == absolute
+        assert cs.validate_setting(key, "/data/artifacts") == Path("/data/artifacts")
+        if os.name == "nt":
+            assert cs.validate_setting(key, "C:/data/artifacts") == Path("C:/data/artifacts")
+        else:
+            # No cross-platform normalization: a drive path has no POSIX anchor.
+            assert cs.validate_setting(key, "C:/data/artifacts").as_posix() == "C:/data/artifacts"
+        assert cs.validate_setting(key, "out/art").as_posix() == "out/art"
+        with pytest.raises(cs.SettingValidationError, match="périmètre"):
+            cs.validate_setting(key, "../escape")
+        with pytest.raises(cs.SettingValidationError, match="périmètre"):
+            cs.validate_setting(key, str(absolute / ".." / "escape"))
+        with pytest.raises(cs.SettingValidationError, match="relatif"):
+            cs.validate_setting(key, "")
+        with pytest.raises(cs.SettingValidationError, match="chemin attendu"):
+            cs.validate_setting(key, 3)
+        with pytest.raises(cs.SettingValidationError, match="chemin attendu"):
+            cs.validate_setting(key, None)
+
+
+def test_non_root_path_setting_still_refuses_absolute() -> None:
+    """`allow_absolute` is opt-in: a plain `path` setting stays relative."""
+    spec = cs.SettingSpec("nested", "path", "nested")
+    assert spec.allow_absolute is False
+    with pytest.raises(cs.SettingValidationError, match="relatif"):
+        spec.validate("/etc/passwd")
 
 
 def test_setting_null_model_empty_string() -> None:
@@ -221,6 +259,20 @@ async def test_all_settings_fills_defaults(session: AsyncSession) -> None:
     assert settings["dev_override_model"] is None
 
 
+async def test_all_settings_accepts_absolute_env_default(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Docker env default (`FACTORY_ARTIFACTS_DIR=/data/artifacts`) is accepted."""
+    from factory.config import Settings
+
+    monkeypatch.setattr(
+        "factory.config.get_settings",
+        lambda: Settings(_env_file=None, artifacts_dir=Path("/data/artifacts")),
+    )
+    values = await cs.all_settings(session)
+    assert values["artifacts_dir"] == Path("/data/artifacts")
+
+
 async def test_seed_default_settings_idempotent(session: AsyncSession) -> None:
     assert await cs.seed_default_settings(session) == len(cs.SETTING_SCHEMAS)
     assert await cs.seed_default_settings(session) == 0
@@ -247,6 +299,26 @@ async def test_create_backend_seals_the_key(session: AsyncSession) -> None:
     assert sec.decrypt(backend.api_key_enc, MASTER, key_cipher_id=backend.key_cipher_id) == (
         "sk-live-abcdefgh1234"
     )
+
+
+async def test_create_backend_with_absolute_artifacts_dir_row(session: AsyncSession) -> None:
+    """Docker regression: an absolute root row no longer blocks admin writes.
+
+    `create_backend` bumps the config, which re-reads every setting
+    (`config_snapshot` -> `all_settings`): a rejected `artifacts_dir=/data/artifacts`
+    row made backend creation fail with HTTP 400.
+    """
+    session.add(AppSetting(key="artifacts_dir", value="/data/artifacts"))
+    await session.flush()
+    backend = await cs.create_backend(
+        session, name="docker", provider="openai", base_url="http://localhost:4000/v1"
+    )
+    assert backend.name == "docker"
+    effective = await cs.effective_settings(session)
+    assert effective.artifacts_dir == Path("/data/artifacts")
+    values = await cs.all_settings(session)
+    assert values["artifacts_dir"].as_posix() == "/data/artifacts"
+    assert values["judge_passes"] == 3
 
 
 async def test_create_backend_without_master_key_refuses_secret(

@@ -14,7 +14,15 @@ import pytest_asyncio
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from factory.db.orm import AuditLog, Chapter, LlmCall, Segment, Translation, Work
+from factory.db.orm import (
+    AppSetting,
+    AuditLog,
+    Chapter,
+    LlmCall,
+    Segment,
+    Translation,
+    Work,
+)
 from factory.llm import secrets as sec
 from factory.orchestration.manager import JobManager
 from factory.web.app import create_app
@@ -582,6 +590,40 @@ async def test_settings_roundtrip_and_validation(harness: LlmHarness) -> None:
         )
         assert unknown.status_code == 400
         assert "inconnu" in unknown.json()["detail"]
+
+
+async def test_absolute_root_setting_does_not_break_admin_writes(harness: LlmHarness) -> None:
+    """Docker regression: `/data/artifacts` in app_settings, then create a backend.
+
+    Backend creation bumps the config version and re-validates every setting; the
+    absolute root must not turn this admin write into a 400/500. Invalid traversal
+    still maps to 400 through the settings endpoint.
+    """
+    async with harness.app.state.session_factory() as session:
+        session.add(AppSetting(key="artifacts_dir", value="/data/artifacts"))
+        await session.commit()
+    client = harness.client()
+    async with client:
+        headers = await login(client, "admin", "admin")
+        listing = await client.get("/api/llm/settings", headers=headers)
+        assert listing.status_code == 200
+        artifacts = next(s for s in listing.json()["settings"] if s["key"] == "artifacts_dir")
+        assert "data" in str(artifacts["value"])
+        created = await _create_backend(client, headers, name="docker-absolute")
+        assert created["name"] == "docker-absolute"
+        saved_absolute = await client.put(
+            "/api/llm/settings/artifacts_dir", headers=headers, json={"value": "/data/artifacts"}
+        )
+        assert saved_absolute.status_code == 200
+        saved = await client.put(
+            "/api/llm/settings/artifacts_dir", headers=headers, json={"value": "relative/artifacts"}
+        )
+        assert saved.status_code == 200
+        refused = await client.put(
+            "/api/llm/settings/artifacts_dir", headers=headers, json={"value": "../escape"}
+        )
+        assert refused.status_code == 400
+        assert "sortie du" in refused.json()["detail"]
 
 
 # ------------------------------------------------------ secrets, versions, droits
