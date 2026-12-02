@@ -652,6 +652,16 @@
       "warning": "",
       "related": []
     },
+    "eval.probes": {
+      "title": "Probe reports",
+      "plain": "A probe measures one point of the pipeline on real data and writes a dated report: measured value, threshold and verdict (ok, alert or skipped). Skipped means the probe had no data to measure; it is never a success.",
+      "steps": [],
+      "technical": "Reports are JSON files written by the probe CLI under artifacts/probes/<work>/<date>.json. The webui only reads them, newest first.",
+      "warning": "",
+      "related": [
+        "eval.contamination"
+      ]
+    },
     "export.epub": {
       "title": "EPUB file",
       "plain": "The final book, in EPUB format: it opens on an e-reader (Kindle, Kobo, reading app) and on any reader. The layout follows the conventions of the target language (non-breaking spaces, French quotes, etc.).",

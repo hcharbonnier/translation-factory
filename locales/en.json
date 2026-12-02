@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-01T23:17:39.416Z",
+  "generated_at": "2026-12-01T23:49:06.740Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -3071,6 +3071,91 @@
       "context": "Value shown in the calibration results when the kappa agreement cannot be computed.",
       "help": "eval.kappa"
     },
+    "eval.tab.bench": {
+      "text": "Benchmark",
+      "context": "Tab label on the evaluation screen selecting the benchmark and judge calibration views.",
+      "help": null
+    },
+    "eval.tab.probes": {
+      "text": "Probes",
+      "context": "Tab label on the evaluation screen selecting the probe reports view.",
+      "help": "eval.probes"
+    },
+    "eval.probes.title": {
+      "text": "Probe reports",
+      "context": "Heading of the probe reports card on the evaluation screen, listing the JSON reports written by the probe CLI.",
+      "help": "eval.probes"
+    },
+    "eval.probes.intro": {
+      "text": "Each probe run writes a report with its verdict, measured value and threshold. Reports are listed from newest to oldest.",
+      "context": "Explanatory paragraph above the table of probe reports, explaining that each run writes a dated report with a verdict and a measured value.",
+      "help": "eval.probes"
+    },
+    "eval.probes.loading": {
+      "text": "Loading reports...",
+      "context": "Loading text shown while the probe reports are being fetched.",
+      "help": "eval.probes"
+    },
+    "eval.probes.error": {
+      "text": "Could not load the probe reports.",
+      "context": "Error text shown when the probe reports cannot be loaded.",
+      "help": "eval.probes"
+    },
+    "eval.probes.empty": {
+      "text": "No probe report yet.",
+      "context": "Empty-state text shown when no probe report exists for the work.",
+      "help": "eval.probes"
+    },
+    "eval.probes.col.date": {
+      "text": "Date",
+      "context": "Column header of the probe reports table: the report file date.",
+      "help": "eval.probes"
+    },
+    "eval.probes.col.probe": {
+      "text": "Probe",
+      "context": "Column header of the probe reports table: the canonical probe name.",
+      "help": "eval.probes"
+    },
+    "eval.probes.col.verdict": {
+      "text": "Verdict",
+      "context": "Column header of the probe reports table: the probe verdict.",
+      "help": "eval.probes"
+    },
+    "eval.probes.col.measure": {
+      "text": "Value / threshold",
+      "context": "Column header of the probe reports table: the measured value and its threshold.",
+      "help": "eval.probes"
+    },
+    "eval.probes.col.versions": {
+      "text": "Versions",
+      "context": "Column header of the probe reports table: the probe version and the date its threshold was fixed.",
+      "help": "eval.probes"
+    },
+    "eval.probes.col.commit": {
+      "text": "Commit",
+      "context": "Column header of the probe reports table: the code commit that produced the report.",
+      "help": "eval.probes"
+    },
+    "eval.probes.versions": {
+      "text": "probe {probe} - threshold {threshold}",
+      "context": "Versions cell of the probe reports table: probe version and the date its threshold was fixed; {probe} and {threshold} are the recorded values.",
+      "help": "eval.probes"
+    },
+    "eval.probes.verdict.ok": {
+      "text": "ok",
+      "context": "Verdict badge of the probe reports table when the probe passed its threshold.",
+      "help": "eval.probes"
+    },
+    "eval.probes.verdict.alert": {
+      "text": "alert",
+      "context": "Verdict badge of the probe reports table when the probe exceeds its threshold.",
+      "help": "eval.probes"
+    },
+    "eval.probes.verdict.skipped": {
+      "text": "skipped",
+      "context": "Verdict badge of the probe reports table when the probe had no data to measure.",
+      "help": "eval.probes"
+    },
     "export.error": {
       "text": "error",
       "context": "Fallback error message shown on the export screen when a failure has no clearer message from the API.",
@@ -6029,6 +6114,16 @@
       "technical": "",
       "warning": "",
       "related": []
+    },
+    "eval.probes": {
+      "title": "Probe reports",
+      "plain": "A probe measures one point of the pipeline on real data and writes a dated report: measured value, threshold and verdict (ok, alert or skipped). Skipped means the probe had no data to measure; it is never a success.",
+      "steps": [],
+      "technical": "Reports are JSON files written by the probe CLI under artifacts/probes/<work>/<date>.json. The webui only reads them, newest first.",
+      "warning": "",
+      "related": [
+        "eval.contamination"
+      ]
     },
     "export.epub": {
       "title": "EPUB file",

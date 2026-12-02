@@ -1141,6 +1141,23 @@ class CalibrationOut(BaseModel):
     report: str
 
 
+class ProbeReportOut(BaseModel):
+    """Rapport de sonde (V-10a) tel qu'ecrit sur disque + sa date de fichier.
+
+    Le document ``report`` est le contrat stable du CLI (schema, versions,
+    verdict, resultat) : la webui l'affiche sans en redefinir les champs.
+    """
+
+    date: str
+    report: dict[str, Any]
+
+
+class ProbeReportsOut(BaseModel):
+    """Rapports de sondes d'une oeuvre, du plus recent au plus ancien."""
+
+    items: list[ProbeReportOut] = Field(default_factory=list)
+
+
 # --------------------------------------------------------- W6 : provenance
 
 
