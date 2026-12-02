@@ -66,7 +66,6 @@ from factory.web.schemas import (
     WorkRelationCreate,
     WorkRelationOut,
 )
-from factory.translation_policy import normalize_policy
 
 router = APIRouter(prefix="/api", tags=["pipeline"])
 
