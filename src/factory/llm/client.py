@@ -38,6 +38,7 @@ import warnings
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Literal, TypeVar, cast
+from urllib.parse import urlsplit
 
 import litellm
 from pydantic import BaseModel, ValidationError
@@ -394,8 +395,15 @@ def parse_completion(
 
 
 def _is_openrouter(conn: BackendConn) -> bool:
-    """Le backend est-il OpenRouter ? (mapping transport du kill-switch, sonde 01/11)."""
-    return "openrouter.ai" in (conn.base_url or "")
+    """Le backend est-il OpenRouter ? (mapping transport du kill-switch, sonde 01/11).
+
+    Le test porte sur le **hote** exact (`openrouter.ai` ou un sous-domaine
+    `*.openrouter.ai`), pas sur une sous-chaine : un hote trompeur comme
+    `openrouter.ai.evil.example` ne doit jamais recevoir la politique de
+    collecte ni les leviers specifiques OpenRouter.
+    """
+    host = urlsplit(conn.base_url or "").hostname or ""
+    return host == "openrouter.ai" or host.endswith(".openrouter.ai")
 
 
 def _uses_responses_api(conn: BackendConn) -> bool:
