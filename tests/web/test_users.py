@@ -176,6 +176,21 @@ async def test_second_admin_allows_demotion_and_deactivation(make_client, app) -
     assert (await admin.get("/api/auth/me")).json()["role"] == "admin"
 
 
+async def test_delete_admin_with_other_active_admin_succeeds(make_client, app) -> None:
+    await make_user(app, "root", "rootpass12", "admin")
+    admin = await make_client()
+    headers = await login(admin, "admin", "admin")
+    users = (await admin.get("/api/users")).json()
+    root = next(u for u in users if u["username"] == "root")
+
+    deleted = await admin.delete(f"/api/users/{root['id']}", headers=headers)
+    assert deleted.status_code == 200
+
+    current = (await admin.get("/api/auth/me")).json()
+    assert current["role"] == "admin"
+    assert current["is_active"] is True
+
+
 async def test_deactivation_revokes_sessions(make_client, app) -> None:
     await make_user(app, "bob", "bobpass123", "editor")
     admin = await make_client()
