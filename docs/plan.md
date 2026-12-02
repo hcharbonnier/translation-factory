@@ -1302,7 +1302,7 @@ peut pas être automatisé.
 | H2 | Effet du plafond de 100 fusions | M | ✔ sonde `variant_cap` (`V-5`), adaptée au reliquat (J5) ; **reliquat = 0 à confirmer sur données réelles** |
 | H3 | Fuite d'alias à date | P puis M | ◐ `V-4` teste le **filtre** ; la sémantique de **révélation** exige D-4 (test à étendre) |
 | H4 | `context_hash` couvre tout ce que le prompt rend | P | ✔ `V-3` (exhaustivité par mutation + inventaire pydantic) |
-| H5 | Faux positifs de `check_ratio` | M | ✘ **verdict `alert` avec données (27/10, `example/`, 20 chapitres zh→en)** : bornes par défaut 0,5–3,0 signalent **20/20** chapitres (ratio observé 4,20–4,84) ; bornes proposées (famille cjk) 4,21–4,84 (FP 10 % sur le proposé : artefact des quantiles 1/99 % sur n = 20). Confirme que `check_ratio` doit rester `warning` et que toute paire hors `RATIO_BOUNDS` est mal bornée ; **ne calibre pas zh→fr**. **Corrigé (B-9, 30/10)** : bornes de famille du script source + borne robuste par médiane de fenêtre + plancher de longueur — re-mesuré sur le même corpus : **0/20 FP**, verdict `ok` (sonde sur contrôle réel). **Mesure 02/12** : zh->fr **0/990 FP** segments wpilot et **1/143 (0,7 %)** wwitness, en->fr **0/20**, fr->en **0/20**, verdict `ok` partout (seuil FP <= 5 % par paire mesurée ; les bornes proposées restent une proposition) |
+| H5 | Faux positifs de `check_ratio` | M | ✘ **verdict `alert` avec données (27/10, `example/`, 20 chapitres zh→en)** : bornes par défaut 0,5–3,0 signalent **20/20** chapitres (ratio observé 4,20–4,84) ; bornes proposées (famille cjk) 4,21–4,84 (FP 10 % sur le proposé : artefact des quantiles 1/99 % sur n = 20). Confirme que `check_ratio` doit rester `warning` et que toute paire hors `RATIO_BOUNDS` est mal bornée ; **ne calibre pas zh→fr**. **Corrigé (B-9, 30/10)** : bornes de famille du script source + borne robuste par médiane de fenêtre + plancher de longueur — re-mesuré sur le même corpus : **0/20 FP**, verdict `ok` (sonde sur contrôle réel). **Mesure 02/12** : zh->fr **0/990 FP** segments wpilot et **1/143 (0,7 %)** wwitness, en->fr **0/20**, fr->en **0/20**, verdict `ok` partout (seuil FP <= 5 % par paire mesurée ; les bornes proposées restent une proposition). Limites : mesure sur sorties machine publiées, pas référence humaine ; au niveau chapitre, zh->fr n'exerce que les bornes narration |
 | H6 | Faux positifs de `check_tu_vous` | M | ✔ banc construit (`V-6`) ; taux réel = corpus |
 | H7 | Part de `risks` qui escalade | M | ✔ sonde `hard_window_rate` ; **à adapter à F-9** |
 | H8 | Biais de longueur du juge en selection | J | ◐ **instrument livre (02/12, `V-9`)** : sonde `judge_length_bias` + stub biaise/neutre + CLI `probe judge-length-bias` ; mesure LLM reelle en campagne separee |
@@ -1720,7 +1720,10 @@ sert du cache et n'est pas refacturé).*
    non-témoin », l'œuvre étant très diffusée). Le témoin peu diffusé reste **ouvert** (critère de sortie
    **Note 02/12/2026** : `wwitness` est declare temoin (cree apres la coupure d'entrainement des
    modeles, declaration operateur) et a ete sonde : 5 sondes, reconstruction 0 %, chute +0,10,
-   aucun avertissement ; ce resultat ne vaut que pour ces 5 sondes.
+   aucun avertissement ; ce resultat ne vaut que pour ces 5 sondes. Le juge configure qwen n'a
+   pas pu etre utilise (>10 min/appel) ; la sonde a tourne avec deepseek et 1 passe dans la copie
+   DB. Le banc n'a pas termine : la mesure vient de la fonction de production avec le meme
+   echantillonnage.
 3. **Modèles** (imposés par l'opérateur le 27/10 parmi le catalogue OpenRouter ; tous publient sortie
    structurée et raisonnement, contexte ≥ 1 M, de 0,14 à 0,44 USD/M en entrée) — familles distinctes là
    où le garde-fou l'exige :

@@ -168,7 +168,9 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
       (narration 1,58-6,53), familles de scripts (latin 0,4-3,0) pour en<->fr ; les quantiles
       proposes restent une proposition (FP propose 1,1 % wpilot segments, 2,8 % wwitness
       segments). Rapports : `artifacts/probes/<work>/2026-12-02.json` et
-      `artifacts-seg/probes/<work>/2026-12-02.json`
+      `artifacts-seg/probes/<work>/2026-12-02.json`. Limites : les FP sont mesures sur des
+      sorties machine publiees, pas sur une reference humaine ; au niveau chapitre, zh->fr
+      n'exerce que les bornes narration (la sonde mappe chaque enregistrement en NARRATION)
 - [x] **V-16** outil de constitution du jeu annoté — **livré le 29/10** :
       `evaluation/annotation.py` + CLI `annotate-export` (feuille aveugle : échantillon stratifié
       déterministe par type de segment sur les lignes publiées, découpage dev/test
@@ -271,7 +273,12 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
       aucun avertissement ; `wpilot` (non temoin, contraste) : reconstruction 0 %, chute +0,00.
       Ce resultat ne mesure que ces 5 sondes : il n'etablit pas l'absence de contamination
       au-dela. Rapports : `artifacts/probes-ratio-contamination/contamination-wwitness.json`,
-      `contamination-wpilot.json`
+      `contamination-wpilot.json`. Limites : le juge configure `qwen/qwen3.8-flash` n'a pas pu
+      etre utilise (>10 min/appel, erreurs) ; les sondes ont tourne avec
+      `deepseek/deepseek-v4.1-flash-1017` et 1 passe, dans la copie DB seulement ; le banc
+      lui-meme n'a pas termine, la mesure vient de `run_contamination_probe` avec le meme
+      echantillonnage, pas de la sortie du banc ; 5 sondes ne prouvent pas l'absence de
+      contamination
 - [x] `ThresholdSet` (partiel) — 29/10 : migration `0022` `qa_results.threshold_set`,
       `qa/thresholds.py` (identifiant `ts-AAAA-MM-JJ-<empreinte>`, empreinte SHA-256 des valeurs),
       estampille posée sur **toutes** les écritures QA ; **date de fixation**
