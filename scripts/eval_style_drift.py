@@ -30,6 +30,7 @@ import json
 import os
 import statistics
 import sys
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -78,8 +79,8 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
 
 
 def _arc_units(
-    chapter_rows: list[Any],
-    arc_rows: list[Any],
+    chapter_rows: Sequence[Any],
+    arc_rows: Sequence[Any],
     chapter_metrics: dict[int, style.StyleMetrics],
 ) -> list[style.ArcStyle]:
     """Same aggregation as production: chapters are grouped by `arc_id`, not ranges."""
@@ -441,7 +442,7 @@ async def evaluate_work(
             )
 
             before = await _mark(sessions)
-            empty_llm = {
+            empty_llm: dict[str, Any] = {
                 "label": "",
                 "count": 0,
                 "calls": [],
