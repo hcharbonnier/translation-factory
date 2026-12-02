@@ -217,6 +217,7 @@ class SettingSpec:
 #: remplace la valeur d'environnement.
 SETTINGS_FIELDS: dict[str, str] = {
     "budget_usd": "budget_usd",
+    "budget_token_cap": "budget_token_cap",
     "llm_timeout_s": "llm_timeout",
     "llm_max_concurrency": "llm_max_concurrency",
     "llm_phase_concurrency": "llm_phase_concurrency",
@@ -287,6 +288,16 @@ def _specs() -> tuple[SettingSpec, ...]:
 
     return (
         SettingSpec("budget_usd", "float", _default("budget_usd"), minimum=0.0, order=10),
+        # Plafond optionnel en tokens (entree + sortie) par run : `None` = desactive.
+        # Couvre les modeles hors carte de cout du SDK (comptes a 0 $), ou
+        # `budget_usd` ne peut jamais se declencher.
+        SettingSpec(
+            "budget_token_cap",
+            "int|null",
+            _default("budget_token_cap"),
+            minimum=1,
+            order=11,
+        ),
         SettingSpec("llm_timeout_s", "float", _default("llm_timeout_s"), minimum=0.001, order=20),
         SettingSpec("llm_max_concurrency", "int", _default("llm_max_concurrency"), minimum=0, order=21),
         SettingSpec("llm_phase_concurrency", "int", _default("llm_phase_concurrency"), minimum=1, order=22),

@@ -34,6 +34,7 @@ def test_setting_schemas_inventory() -> None:
     """Le registre porte l'inventaire complet de l'ex-`.env` (§6.3)."""
     expected = {
         "budget_usd",
+        "budget_token_cap",
         "llm_timeout_s",
         "llm_max_concurrency",
         "llm_phase_concurrency",
@@ -88,6 +89,8 @@ def test_setting_defaults_are_typed() -> None:
     assert cs.validate_setting("style_audit_enabled", False) is False
     assert cs.validate_setting("review_max_decisions", None) is None
     assert cs.validate_setting("review_max_decisions", 200) == 200
+    assert cs.validate_setting("budget_token_cap", None) is None
+    assert cs.validate_setting("budget_token_cap", 50000) == 50000
     assert cs.validate_setting("artifacts_dir", "artifacts").as_posix() == "artifacts"
     assert cs.validate_setting("log_level", "INFO") == "INFO"
     assert cs.validate_setting("dev_override_model", None) is None
@@ -150,6 +153,10 @@ def test_setting_bounds_and_enum() -> None:
         cs.validate_setting("budget_usd", -1.0)
     with pytest.raises(cs.SettingValidationError, match="minimum"):
         cs.validate_setting("review_max_decisions", 0)
+    with pytest.raises(cs.SettingValidationError, match="minimum"):
+        cs.validate_setting("budget_token_cap", 0)
+    with pytest.raises(cs.SettingValidationError, match="entier attendu"):
+        cs.validate_setting("budget_token_cap", "50000")
     with pytest.raises(cs.SettingValidationError, match="entier attendu"):
         cs.validate_setting("review_max_decisions", "200")
 

@@ -425,6 +425,31 @@ def _wire_model(model: str) -> str:
     return f"openai/{model}"
 
 
+def _card_has_positive_cost(card: dict[str, Any]) -> bool:
+    """La carte du SDK porte-t-elle un cout strictement positif (entree ou sortie) ?"""
+    for key in ("input_cost_per_mtok", "output_cost_per_mtok"):
+        value = card.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+            return True
+    return False
+
+
+def unpriced_role_models(models: ModelsConfig) -> tuple[tuple[str, str], ...]:
+    """Roles dont le modele a un cout inconnu ou nul dans la carte du SDK.
+
+    Un modele absent de `model_cost` (local, recent) est compte a 0 $ (D-M22) :
+    le plafond USD ne peut alors jamais se declencher. Cette lecture sert au
+    seul avertissement du garde budget, jamais a arreter un run.
+    """
+    unpriced: list[tuple[str, str]] = []
+    for role in sorted(models.roles):
+        model = models.roles[role].model
+        card = sdk_model_card(model)
+        if card is None or not _card_has_positive_cost(card):
+            unpriced.append((role, model))
+    return tuple(unpriced)
+
+
 def _is_auth_failure(exc: Exception) -> bool:
     """Échec d'authentification : refus de credentials ou 401 côté endpoint."""
     name = type(exc).__name__

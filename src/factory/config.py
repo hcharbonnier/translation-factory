@@ -63,6 +63,10 @@ class Settings(BaseSettings):
     # aucune politique de retry applicative.
 
     budget_usd: float = 100.0
+    # Plafond optionnel en tokens (entree + sortie) par run : `None` = desactive
+    # (comportement historique). Utile quand un modele hors carte de cout du SDK
+    # est compte a 0 $ et que `budget_usd` ne peut donc jamais se declencher.
+    budget_token_cap: int | None = Field(default=None, ge=1)
     arc_concurrency: int = 2
 
     # Seconde chance sur les segments flaggés (décision de conception,
