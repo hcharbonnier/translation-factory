@@ -34,6 +34,7 @@ import {
   type CreateJobInput,
   type JobActionInput,
 } from "./jobRequests";
+import { unmetStagePrerequisites } from "./stagePrerequisites";
 import {
   Button,
   CHAPTER_STATUS_KEY,
@@ -486,6 +487,24 @@ export function WorkPage() {
       return;
     }
     const stage = STAGES.find((s) => s.key === stageKey);
+    const unmet = unmetStagePrerequisites(stageKey, detail);
+    if (unmet.length > 0) {
+      // Avertissement consultatif : un lancement hors ordre reste permis, mais
+      // l'utilisateur voit d'abord ce qui manque. Il précède le dialogue de
+      // conflit/reprise ; une annulation n'émet aucun job.
+      const ok = await confirm({
+        title: t("work.prereq.title", { stage: stageLabelOf(stageKey) }),
+        message: t("work.prereq.message", {
+          prerequisites: unmet.map((prerequisite) => t(prerequisite.key)).join(", "),
+        }),
+        topic: stage?.topic ?? "pipeline",
+        consequences: [t("work.prereq.consequence")],
+        confirmLabel: t("work.prereq.confirm"),
+      });
+      if (!ok) {
+        return;
+      }
+    }
     const conflicts = await conflictsFor(stageKey);
     if (conflicts === null) {
       return;
@@ -736,15 +755,16 @@ export function WorkPage() {
         )}
         {status === "done" && job && (
           <>
-            {/* Deux chemins distincts (BF-08) : « Lancer » exécute avec les
-                options **affichées** ; « Refaire (mêmes paramètres) » rejoue le
-                job terminé avec **ses** paramètres d'origine (rerun). */}
+            {/* Deux chemins distincts (BF-08) : « Relancer (paramètres
+                affichés) » exécute avec les options **affichées** ; « Refaire
+                (mêmes paramètres) » rejoue le job terminé avec **ses**
+                paramètres d'origine (rerun). */}
             <Button
               size="sm"
               onClick={() => void launch(stageKey)}
               disabled={archived && stageKey !== "bench"}
             >
-              {stageKey === "bench" ? t("work.btn.open") : label("btn.launch")}
+              {stageKey === "bench" ? t("work.btn.open") : label("btn.rerun_current")}
               <HelpTip topic={stageKey === "bench" ? "stage.bench" : "job"} />
             </Button>
             <Button size="sm" onClick={() => void relaunch(job)} disabled={archived}>

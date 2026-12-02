@@ -340,6 +340,46 @@
       "context": "State of the delete button on the work page while the permanent deletion is running.",
       "help": "work.purge"
     },
+    "work.prereq.title": {
+      "text": "Prerequisites not met for \"{stage}\"",
+      "context": "Title of the advisory dialog shown before launching a stage whose earlier stages have not produced what it needs.",
+      "help": "job"
+    },
+    "work.prereq.message": {
+      "text": "This stage normally runs after: {prerequisites}. You can launch it anyway, but it may fail or produce incomplete results.",
+      "context": "Explanation of the advisory prerequisite dialog, with the list of missing prerequisites.",
+      "help": "job"
+    },
+    "work.prereq.consequence": {
+      "text": "Nothing is blocked: the launch continues through the usual checks.",
+      "context": "Consequence line of the advisory prerequisite dialog: the warning never blocks the launch.",
+      "help": "job"
+    },
+    "work.prereq.confirm": {
+      "text": "Launch anyway",
+      "context": "Label of the confirmation button of the advisory prerequisite dialog.",
+      "help": "job"
+    },
+    "work.prereq.ingested": {
+      "text": "at least one ingested chapter",
+      "context": "Missing prerequisite: the work has no ingested chapter yet.",
+      "help": "stage.ingest"
+    },
+    "work.prereq.bible": {
+      "text": "a pre-pass (Bible) result",
+      "context": "Missing prerequisite: no Bible version exists yet, so the pre-pass has not run.",
+      "help": "stage.prepass"
+    },
+    "work.prereq.translated": {
+      "text": "at least one translated chapter",
+      "context": "Missing prerequisite: no chapter has a final translation yet.",
+      "help": "stage.translate"
+    },
+    "work.prereq.ingestion_done": {
+      "text": "completed ingestion (at least one chapter)",
+      "context": "Missing prerequisite: the work has no chapter, so ingestion has not produced anything.",
+      "help": "stage.ingest"
+    },
     "work.confirm.launch_title": {
       "text": "Start \"{stage}\"?",
       "context": "Title of the confirmation dialog opened before starting a pipeline step, with the name of the step.",

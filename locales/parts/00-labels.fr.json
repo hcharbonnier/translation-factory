@@ -34,9 +34,10 @@
     "role.editor": { "simple": "Éditeur", "tech": "editor", "context": "Rôle d'un compte : peut travailler sur les traductions, hors gestion des comptes." },
     "role.admin": { "simple": "Administrateur", "tech": "admin", "context": "Rôle d'un compte : accès complet, y compris la gestion des comptes." },
 
-    "btn.launch": { "simple": "Lancer", "tech": "Lancer", "context": "Bouton qui lance une étape du pipeline." },
+    "btn.launch": { "simple": "Lancer", "tech": "Lancer", "context": "Bouton qui lance une étape pas encore terminée (jamais lancée, échouée ou annulée)." },
     "btn.rerun": { "simple": "Refaire", "tech": "Relancer", "context": "Bouton qui relance une étape déjà exécutée." },
-    "btn.rerun_params": { "simple": "Refaire (mêmes paramètres)", "tech": "Relancer (paramètres d'origine)", "context": "Bouton qui relance une étape terminée avec les paramètres de son exécution d'origine (et non ceux affichés à l'écran)." },
+    "btn.rerun_current": { "simple": "Relancer (paramètres affichés)", "tech": "Relancer (paramètres affichés)", "context": "Bouton qui relance une étape terminée avec les paramètres affichés à l'écran (et non ceux de l'exécution d'origine)." },
+    "btn.rerun_params": { "simple": "Refaire (mêmes paramètres)", "tech": "Relancer (paramètres d'origine)", "context": "Bouton qui relance une étape terminée avec les paramètres de son exécution d'origine, et non ceux affichés à l'écran. Distinct de « Relancer (paramètres affichés) »." },
     "btn.pause": { "simple": "Mettre en pause", "tech": "Pause", "context": "Bouton qui suspend une tâche en cours." },
     "btn.resume": { "simple": "Reprendre", "tech": "Reprise", "context": "Bouton qui relance une tâche en pause là où elle s'était arrêtée." },
     "btn.stop": { "simple": "Arrêter", "tech": "Arrêter", "context": "Bouton qui interrompt définitivement une tâche en cours." },

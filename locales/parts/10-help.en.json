@@ -223,7 +223,7 @@
     },
     "job.rerun": {
       "title": "Relaunch a stage you already ran",
-      "plain": "You relaunch a stage to run it again from the start, only redoing what is needed. The application warns you about the consequences before it starts: relaunching the pre-pass changes the vocabulary and therefore invalidates the affected translations, relaunching the translation only redoes the passages marked as to be redone.",
+      "plain": "You relaunch a stage to run it again from the start, only redoing what is needed. The application warns you about the consequences before it starts: relaunching the pre-pass changes the vocabulary and therefore invalidates the affected translations, relaunching the translation only redoes the passages marked as to be redone. Two paths exist for a completed stage: \"Relaunch (shown settings)\" uses the options currently displayed, while \"Relaunch (original settings)\" replays the parameters of the original run.",
       "steps": [],
       "technical": "",
       "warning": "",

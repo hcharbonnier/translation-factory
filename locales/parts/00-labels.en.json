@@ -33,9 +33,10 @@
     "role.editor": { "simple": "Editor", "tech": "editor", "context": "Account role: can work on the translations, except account management." },
     "role.admin": { "simple": "Administrator", "tech": "admin", "context": "Account role: full access, including account management." },
 
-    "btn.launch": { "simple": "Start", "tech": "Start", "context": "Button that launches a pipeline stage." },
+    "btn.launch": { "simple": "Start", "tech": "Start", "context": "Button that launches a stage that has not completed yet (never launched, failed, or canceled)." },
     "btn.rerun": { "simple": "Redo", "tech": "Relaunch", "context": "Button that runs a stage again." },
-    "btn.rerun_params": { "simple": "Redo (same settings)", "tech": "Relaunch (original settings)", "context": "Button that runs a finished stage again with the settings of its original run (not the ones currently shown on screen)." },
+    "btn.rerun_current": { "simple": "Relaunch (shown settings)", "tech": "Relaunch (shown settings)", "context": "Button that runs a completed stage again with the settings currently shown on screen (not the original run's parameters)." },
+    "btn.rerun_params": { "simple": "Redo (same settings)", "tech": "Relaunch (original settings)", "context": "Button that runs a finished stage again with the settings of its original run, not the ones currently shown on screen. Distinct from \"Relaunch (shown settings)\"." },
     "btn.pause": { "simple": "Pause", "tech": "Pause", "context": "Button that suspends a running job." },
     "btn.resume": { "simple": "Resume", "tech": "Resume", "context": "Button that restarts a paused job where it stopped." },
     "btn.stop": { "simple": "Stop", "tech": "Stop", "context": "Button that aborts a running job for good." },

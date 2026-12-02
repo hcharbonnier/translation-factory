@@ -10,6 +10,10 @@ import { ChaptersParseError, parseChapters } from "../src/pages/chapters.ts";
 import { createJobRequest, jobActionRequest } from "../src/pages/jobRequests.ts";
 import { nextStepFor } from "../src/pages/nextStep.ts";
 import { probeMeasure, probeVerdictTone } from "../src/pages/probeReports.ts";
+import {
+  stagePrerequisites,
+  unmetStagePrerequisites,
+} from "../src/pages/stagePrerequisites.ts";
 
 // --- V-10b : affichage des rapports de sondes --------------------------------
 assert.equal(probeVerdictTone("ok"), "ok", "verdict ok -> ton ok");
@@ -97,4 +101,68 @@ assert.equal(
   "les priorités stale/flag sont conservées",
 );
 
-console.log("✓ parseChapters (BF-14), jobRequests (BF-08) et nextStepFor (BF-13)");
+// --- Prerequis consultatifs de lancement (avertissement seul, jamais un blocage)
+const emptyWork = { chapter_count: 0, chapter_status: {}, bible_version: null };
+const prereqKeys = (stage, work) =>
+  unmetStagePrerequisites(stage, work).map((prerequisite) => prerequisite.key);
+
+assert.deepEqual(
+  prereqKeys("prepass", emptyWork),
+  ["work.prereq.ingested"],
+  "pre-passe : aucun chapitre ingere -> prerequis manquant",
+);
+assert.deepEqual(
+  prereqKeys("prepass", { ...emptyWork, chapter_status: { ingested: 1 } }),
+  [],
+  "pre-passe : un chapitre ingere suffit",
+);
+assert.deepEqual(
+  prereqKeys("translate", { ...emptyWork, chapter_status: { ingested: 2 } }),
+  ["work.prereq.bible"],
+  "traduction : chapitres ingeres mais pas de bible -> prerequis bible manquant",
+);
+assert.deepEqual(
+  prereqKeys("translate", { ...emptyWork, bible_version: 1 }),
+  ["work.prereq.ingested"],
+  "traduction : bible presente mais aucun chapitre ingere -> prerequis ingestion manquant",
+);
+assert.deepEqual(
+  prereqKeys("translate", { chapter_count: 2, chapter_status: { ingested: 2 }, bible_version: 1 }),
+  [],
+  "traduction : bible et chapitres ingeres -> aucun prerequis manquant",
+);
+for (const stage of ["audit", "export"]) {
+  assert.deepEqual(
+    prereqKeys(stage, { ...emptyWork, chapter_status: { ingested: 3 } }),
+    ["work.prereq.translated"],
+    `${stage} : aucun chapitre traduit -> prerequis traduction manquant`,
+  );
+  assert.deepEqual(
+    prereqKeys(stage, { ...emptyWork, chapter_status: { translated: 1 } }),
+    [],
+    `${stage} : un chapitre traduit suffit`,
+  );
+  assert.deepEqual(
+    prereqKeys(stage, { ...emptyWork, chapter_status: { flagged: 1 } }),
+    [],
+    `${stage} : un chapitre signale reste un chapitre traduit`,
+  );
+}
+assert.deepEqual(
+  prereqKeys("pipeline", emptyWork),
+  ["work.prereq.ingestion_done"],
+  "pipeline complet : aucune ingestion -> prerequis manquant",
+);
+assert.deepEqual(
+  prereqKeys("pipeline", { chapter_count: 2, chapter_status: { translated: 2 }, bible_version: 2 }),
+  [],
+  "pipeline complet : des chapitres existent, l'ingestion est faite",
+);
+assert.deepEqual(stagePrerequisites("ingest", emptyWork), [], "ingestion : aucun prerequis");
+assert.deepEqual(
+  prereqKeys("unknown", emptyWork),
+  [],
+  "etape inconnue : aucun prerequis, jamais de blocage",
+);
+
+console.log("[ok] parseChapters (BF-14), jobRequests (BF-08), nextStepFor (BF-13) et stagePrerequisites");
