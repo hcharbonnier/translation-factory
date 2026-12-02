@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.config import Settings
 from factory.db.orm import CharacterFact, Entity, Run, StyleGuide, TermDecision, utcnow
+from factory.db.orm import Work as WorkRow
 from factory.languages import fallback_language_codes
 from factory.llm.client import LlmGateway, litellm_version
 from factory.llm.roles import ModelsConfig, ModelWindowLimits, without_thinking
@@ -28,6 +29,7 @@ from factory.prepass import review as review_mod
 from factory.prepass import style_guide as style_mod
 from factory.prepass import summaries as summaries_mod
 from factory.provenance import git_commit as _git_commit
+from factory.translation_policy import policy_fingerprint
 
 
 @dataclass
@@ -197,6 +199,13 @@ async def run_prepass(
                 task_label="heritage",
                 task_unit="steps",
             )
+        # La politique de noms peut avoir ete heritee dans la meme transaction :
+        # le `work` en memoire (charge avant l'heritage) doit la voir pour le
+        # nommage de ce run, sans quoi le premier tome heritier nommerait sous
+        # `auto`.
+        work_row = await session.get(WorkRow, work.id)
+        if work_row is not None:
+            work.translation_policy = work_row.translation_policy
 
     # 0bis. Dégradation visible (A-8, D-Q9) : langues servies par le profil de
     # repli `other` — typographie identité, aucune règle T-V, aucune frontière
@@ -648,6 +657,11 @@ def _manifest_fields(
                 "role": namer_role,
                 "model": namer_model,
                 "input_version": naming_mod.NAMING_INPUT_VERSION,
+                # Politique de traduction des noms : une empreinte dans le
+                # manifeste force une nouvelle pre-passe quand elle change. Les
+                # entites deja decidees restent hors du perimetre du namer
+                # (invariant 2) : seules les decisions non prises sont rejouees.
+                "policy": policy_fingerprint(work.translation_policy),
             },
         },
         "config_version": models.version,
@@ -687,11 +701,30 @@ def _same_models_manifest(stored: object, current: object) -> bool:
 
 
 def _same_manifest(row: Run, fields: dict[str, object]) -> bool:
+    stored_config = row.config
+    current_config = fields["config"]
+    # Tolerance additive : les manifestes anterieurs a la politique de noms
+    # n'ont pas `naming.policy`. Les oeuvres existantes (NULL = auto) ne doivent
+    # pas rejouer leur pre-passe uniquement a cause de ce champ.
+    if (
+        isinstance(stored_config, dict)
+        and isinstance(current_config, dict)
+        and isinstance(stored_config.get("naming"), dict)
+        and isinstance(current_config.get("naming"), dict)
+        and "policy" not in stored_config["naming"]
+    ):
+        stored_config = {
+            **stored_config,
+            "naming": {
+                **stored_config["naming"],
+                "policy": current_config["naming"].get("policy"),
+            },
+        }
     return bool(
         _same_models_manifest(row.models, fields["models"])
         and row.prompts_version == fields["prompts_version"]
         and row.bible_version == fields["bible_version"]
-        and row.config == fields["config"]
+        and stored_config == current_config
         and row.config_version == fields["config_version"]
         and row.git_commit == fields["git_commit"]
         and row.status == fields["status"]

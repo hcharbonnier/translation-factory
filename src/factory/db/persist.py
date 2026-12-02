@@ -104,6 +104,7 @@ async def load_work(
         target_language=work_row.target_language,
         source_file=work_row.source_file,
         source_sha256=work_row.source_sha256,
+        translation_policy=work_row.translation_policy,
     )
     for arc in arcs:
         work.arcs.append(
@@ -900,6 +901,7 @@ async def save_work(session: AsyncSession, work: WorkIR) -> None:
                 target_language=work.target_language,
                 source_file=work.source_file,
                 source_sha256=work.source_sha256,
+                translation_policy=work.translation_policy,
             )
         )
     for arc in work.arcs:

@@ -88,6 +88,9 @@ class Work(BaseModel):
     target_language: str = "fr"
     source_file: str | None = None
     source_sha256: str | None = None
+    #: Politique de traduction des noms (personnages, organisations, lieux).
+    #: ``None`` = ``auto`` sur les trois categories (oeuvre anterieure).
+    translation_policy: dict[str, str] | None = None
     chapters: list[Chapter] = Field(default_factory=list)
     arcs: list[Arc] = Field(default_factory=list)
 

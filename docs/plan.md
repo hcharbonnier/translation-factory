@@ -341,6 +341,19 @@ chapitre/œuvre jamais traduits (E-4 ✔).
 - **D-N8** Provenance complète ; `human` et `inherited` **jamais re-tranchés** ; migration
   `rename-entities` append-only avec aperçu d'impact et invalidation ciblée.
 - **D-N9** Rôle `namer` **optionnel**, repli `analyst`. `prompts_version` = `v5`.
+- **D-N10** Politique de traduction des noms, par œuvre et **avant la pré-passe** : trois
+  catégories indépendantes (`characters`, `organizations`, `places`) valant `auto`
+  (défaut, comportement historique), `translate`, `keep` (conservation explicite et
+  tracée, D-N5) ou `meaningful` (traduire seulement si le nom porte un sens). Elle
+  entre dans le contexte du `namer` (bloc explicite + valeur par entité) et dans sa
+  clé d'idempotence, ainsi que dans le manifeste de pré-passe : un changement rejoue
+  les entités **encore non décidées**, jamais les décisions persistées (invariant 2 ;
+  le re-nommage explicite reste le seul chemin de révision). En série, la politique
+  du parent est copiée si l'enfant n'a pas de choix local (`NULL`/`auto`), avec
+  `translation_policy_origin`; un choix local n'est jamais écrasé. Invalidation :
+  aucune retraduction immédiate n'est déclenchée par l'écriture de la politique —
+  c'est la prochaine pré-passe qui décide, la bible et le contexte de traduction ne
+  changeant qu'après de nouvelles décisions.
 
 ### 4.3 Sémantique des livraisons du lot B (font foi)
 

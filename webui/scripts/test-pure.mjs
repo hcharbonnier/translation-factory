@@ -8,6 +8,13 @@
 import assert from "node:assert/strict";
 import { ChaptersParseError, parseChapters } from "../src/pages/chapters.ts";
 import { createJobRequest, jobActionRequest } from "../src/pages/jobRequests.ts";
+import {
+  DEFAULT_NAME_POLICY,
+  namePolicyChanged,
+  namePolicyDraft,
+  namePolicyInherited,
+  namePolicyPayload,
+} from "../src/pages/namePolicy.ts";
 import { nextStepFor } from "../src/pages/nextStep.ts";
 import {
   modelFormPayload,
@@ -300,4 +307,38 @@ for (const forbidden of ["thinking", "reasoning_effort", "reasoning_budget"]) {
   assert.equal(forbidden in modelBody, false, `le modele n'envoie pas ${forbidden}`);
 }
 
-console.log("[ok] parseChapters (BF-14), jobRequests (BF-08), nextStepFor (BF-13), stagePrerequisites et leviers de raisonnement du role");
+// --- Politique de traduction des noms ------------------------------------------
+assert.deepEqual(
+  namePolicyDraft(undefined),
+  DEFAULT_NAME_POLICY,
+  "absence de politique -> auto partout (oeuvres existantes inchangees)",
+);
+assert.deepEqual(
+  namePolicyPayload({ characters: "keep", organizations: "translate", places: "auto" }),
+  { characters: "keep", organizations: "translate", places: "auto" },
+  "le PUT ne porte que les trois categories",
+);
+assert.deepEqual(
+  namePolicyPayload(namePolicyDraft({
+    characters: "meaningful",
+    organizations: "auto",
+    places: "keep",
+    origin: "w0",
+    origin_title: "Tome 0",
+  })),
+  { characters: "meaningful", organizations: "auto", places: "keep" },
+  "la provenance heritee n'est jamais renvoyee au serveur",
+);
+assert.equal(
+  namePolicyInherited({ characters: "auto", organizations: "auto", places: "auto", origin: "w0", origin_title: null }),
+  true,
+  "une origine non nulle signale un heritage",
+);
+assert.equal(namePolicyChanged(DEFAULT_NAME_POLICY, undefined), false, "rien a enregistrer au depart");
+assert.equal(
+  namePolicyChanged({ ...DEFAULT_NAME_POLICY, places: "keep" }, undefined),
+  true,
+  "un choix local active l'enregistrement",
+);
+
+console.log("[ok] parseChapters (BF-14), jobRequests (BF-08), nextStepFor (BF-13), stagePrerequisites, politique de noms et leviers de raisonnement du role");

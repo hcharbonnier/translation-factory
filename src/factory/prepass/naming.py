@@ -39,6 +39,13 @@ from factory.models.prepass import NamingBatch
 from factory.orchestration.progress import counter, progress_event
 from factory.prepass.nomenclature import NomenclatureDecision
 from factory.prepass.reduce import ResolvedEntity, entity_id
+from factory.translation_policy import (
+    entity_dimension,
+    normalize_policy,
+    policy_block,
+    policy_fingerprint,
+    policy_payload,
+)
 
 NAMING_PROMPT_FILE = "namer.md"
 
@@ -200,6 +207,7 @@ def build_naming_payload(
     work_summary: str | None = None,
     style_guide: dict[str, Any] | None = None,
     prior_decisions: list[dict[str, str]] | None = None,
+    translation_policy: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Corps du message utilisateur pour un lot de nommage.
 
@@ -208,19 +216,31 @@ def build_naming_payload(
     Puis une entrée par entité du lot — les extraits donnent la matière des
     décisions ; une entité sans extrait (forme hallucinée par l'extraction)
     reste présentée : le namer tranche sur la forme seule.
+
+    La politique de noms du travail est jointe a chaque entite : une contrainte
+    par categorie (personnages, organisations, lieux) accompagne la forme, pour
+    que le namer ne l'applique jamais au mauvais type.
     """
-    entities_payload = [
-        {
-            "entity_id": entity_id(work.id, e.canonical_form),
-            "canonical_form": e.canonical_form,
-            "type": e.type.value,
-            "frequency": e.frequency,
-            "first_chapter": e.first_chapter,
-            "aliases": sorted(e.aliases),
-            "occurrences": occurrences.get(entity_id(work.id, e.canonical_form), []),
-        }
-        for e in batch
-    ]
+    policy = normalize_policy(
+        translation_policy if translation_policy is not None else work.translation_policy
+    )
+    entities_payload = []
+    for e in batch:
+        dimension = entity_dimension(e.type)
+        entities_payload.append(
+            {
+                "entity_id": entity_id(work.id, e.canonical_form),
+                "canonical_form": e.canonical_form,
+                "type": e.type.value,
+                "frequency": e.frequency,
+                "first_chapter": e.first_chapter,
+                "aliases": sorted(e.aliases),
+                "occurrences": occurrences.get(entity_id(work.id, e.canonical_form), []),
+                "politique_de_traduction_des_noms": (
+                    policy[dimension.value] if dimension is not None else "auto"
+                ),
+            }
+        )
     return {
         "oeuvre": work.title,
         "source": get_profile(work.source_language).name,
@@ -228,6 +248,7 @@ def build_naming_payload(
         "resume_oeuvre": work_summary,
         "guide_de_style": style_guide,
         "decisions_deja_arrettees": prior_decisions or [],
+        "politique_de_traduction_des_noms": policy_payload(policy),
         "entites_a_trancher": entities_payload,
     }
 
@@ -426,6 +447,12 @@ async def name_entities(
     # qu'une forme réutilisée).
     work_summary = await _work_summary(session, work.id)
     style_guide = await _style_guide(session, work.id)
+    # Politique de noms : bloc systeme explicite + copie dans chaque entite du
+    # lot. L'empreinte entre dans la cle : un changement de politique rejoue le
+    # nommage des entites **encore non decidees**, jamais les decisions prises.
+    policy = normalize_policy(work.translation_policy)
+    system_with_policy = f"{system_prompt}\n\n{policy_block(policy)}"
+    policy_print = policy_fingerprint(policy)
     decided_rows = (
         (
             await session.execute(
@@ -460,6 +487,7 @@ async def name_entities(
                     :NAMING_PRIOR_DECISIONS
                 ]
             ],
+            translation_policy=policy,
         )
         user = json.dumps(payload, ensure_ascii=False)
         key = idempotency_key(
@@ -468,12 +496,13 @@ async def name_entities(
             f"b{lot}.{_lot_digest(work.id, batch)}",
             prompt_version,
             model,
-            prompt_fingerprint(system_prompt),
+            prompt_fingerprint(system_with_policy),
+            policy_print,
         )
         plan = CallPlan(
             role=role,
             messages=[
-                {"role": "system", "content": system_prompt},
+                {"role": "system", "content": system_with_policy},
                 {"role": "user", "content": user},
             ],
             key=key,
@@ -615,6 +644,9 @@ async def rename_entities(
     await _naming_report(progress, 0, len(batches), progress_message)
     work_summary = await _work_summary(session, work.id)
     style_guide = await _style_guide(session, work.id)
+    policy = normalize_policy(work.translation_policy)
+    system_with_policy = f"{system_prompt}\n\n{policy_block(policy)}"
+    policy_print = policy_fingerprint(policy)
     done = 0
 
     async def _one(indexed: tuple[int, list[ResolvedEntity]]) -> NamingBatch:
@@ -632,6 +664,7 @@ async def rename_entities(
                 {"target_form": form, "strategie": strategie}
                 for form, strategie in sorted(retained.items())[:NAMING_PRIOR_DECISIONS]
             ],
+            translation_policy=policy,
         )
         user = json.dumps(payload, ensure_ascii=False)
         key = idempotency_key(
@@ -640,12 +673,13 @@ async def rename_entities(
             f"b{lot}.{_lot_digest(work.id, batch)}",
             prompt_version,
             model,
-            prompt_fingerprint(system_prompt),
+            prompt_fingerprint(system_with_policy),
+            policy_print,
         )
         plan = CallPlan(
             role=role,
             messages=[
-                {"role": "system", "content": system_prompt},
+                {"role": "system", "content": system_with_policy},
                 {"role": "user", "content": user},
             ],
             key=key,

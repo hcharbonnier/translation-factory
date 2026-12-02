@@ -9,6 +9,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from factory.db.qa_payload import decode_qa_payload
+from factory.translation_policy import PolicyValue
 
 
 class Role(StrEnum):
@@ -20,6 +21,26 @@ class Role(StrEnum):
 
 
 ROLE_RANK: dict[Role, int] = {Role.READER: 0, Role.EDITOR: 1, Role.ADMIN: 2}
+
+
+class TranslationPolicyIn(BaseModel):
+    """Politique de traduction des noms, une valeur par categorie."""
+
+    characters: PolicyValue = PolicyValue.AUTO
+    organizations: PolicyValue = PolicyValue.AUTO
+    places: PolicyValue = PolicyValue.AUTO
+
+
+class TranslationPolicyOut(TranslationPolicyIn):
+    """Politique effective + provenance d'un eventuel heritage de serie."""
+
+    origin: str | None = None
+    origin_title: str | None = None
+
+
+def default_translation_policy_out() -> TranslationPolicyOut:
+    """Politique par defaut (``auto`` partout) pour les oeuvres sans colonne."""
+    return TranslationPolicyOut()
 
 
 class UserOut(BaseModel):
@@ -223,6 +244,9 @@ class WorkOut(BaseModel):
     archived_at: datetime | None = None
     relations: list[WorkRelationOut] = Field(default_factory=list)
     translations: TranslationStatsOut = Field(default_factory=TranslationStatsOut)
+    translation_policy: TranslationPolicyOut = Field(
+        default_factory=default_translation_policy_out
+    )
 
 
 class WorkDetailOut(WorkOut):

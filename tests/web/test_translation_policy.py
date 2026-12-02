@@ -1,0 +1,194 @@
+"""Politique de traduction des noms : API, defaut ``auto``, heritage de serie."""
+
+from __future__ import annotations
+
+import httpx
+from sqlalchemy import select
+
+from factory.bible.inherit import declare_relation
+from factory.db.orm import AuditLog
+from factory.db.orm import Work as WorkRow
+from factory.models.relations import RelationKind
+from factory.translation_policy import normalize_policy
+from tests.web.conftest import login, make_user
+
+
+def _policy(**overrides: str) -> dict[str, str]:
+    return normalize_policy(overrides)
+
+
+async def _seed_work(app, work_id: str, *, policy=None, origin=None) -> None:
+    async with app.state.session_factory() as session:
+        session.add(
+            WorkRow(
+                id=work_id,
+                title=f"Oeuvre {work_id}",
+                source_language="zh-s",
+                target_language="fr",
+                translation_policy=policy,
+                translation_policy_origin=origin,
+            )
+        )
+        await session.commit()
+
+
+async def test_policy_default_is_auto_and_visible_in_work_detail(app_lifespan) -> None:
+    await _seed_work(app_lifespan, "w1")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app_lifespan), base_url="http://testserver"
+    ) as client:
+        await login(client, "admin", "admin")
+        response = await client.get("/api/works/w1/translation-policy")
+        assert response.status_code == 200
+        assert response.json() == {
+            "characters": "auto",
+            "organizations": "auto",
+            "places": "auto",
+            "origin": None,
+            "origin_title": None,
+        }
+        detail = await client.get("/api/works/w1")
+        assert detail.status_code == 200
+        assert detail.json()["translation_policy"]["places"] == "auto"
+        assert (await client.get("/api/works/absente/translation-policy")).status_code == 404
+
+
+async def test_policy_put_round_trip_validation_audit_and_archived_guard(app_lifespan) -> None:
+    await _seed_work(app_lifespan, "w1", policy=_policy(characters="keep"), origin="w0")
+    await make_user(app_lifespan, "editor", "editor", "editor")
+    await make_user(app_lifespan, "reader", "reader", "reader")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app_lifespan), base_url="http://testserver"
+    ) as client:
+        editor_headers = await login(client, "editor", "editor")
+        put = await client.put(
+            "/api/works/w1/translation-policy",
+            headers=editor_headers,
+            json={
+                "characters": "meaningful",
+                "organizations": "translate",
+                "places": "keep",
+            },
+        )
+        assert put.status_code == 200, put.text
+        assert put.json() == {
+            "characters": "meaningful",
+            "organizations": "translate",
+            "places": "keep",
+            "origin": None,
+            "origin_title": None,
+        }
+        again = await client.get("/api/works/w1/translation-policy")
+        assert again.json()["organizations"] == "translate"
+
+        invalid = await client.put(
+            "/api/works/w1/translation-policy",
+            headers=editor_headers,
+            json={"characters": "pinyin", "organizations": "auto", "places": "auto"},
+        )
+        assert invalid.status_code == 422
+
+        async with app_lifespan.state.session_factory() as session:
+            actions = (
+                (await session.execute(select(AuditLog.action))).scalars().all()
+            )
+            assert "work.translation_policy.update" in actions
+
+        reader_headers = await login(client, "reader", "reader")
+        forbidden = await client.put(
+            "/api/works/w1/translation-policy",
+            headers=reader_headers,
+            json={"characters": "auto", "organizations": "auto", "places": "auto"},
+        )
+        assert forbidden.status_code == 403
+
+    async with app_lifespan.state.session_factory() as session:
+        work = await session.get(WorkRow, "w1")
+        assert work is not None
+        work.archived_at = work.ingested_at
+        await session.commit()
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app_lifespan), base_url="http://testserver"
+    ) as client:
+        headers = await login(client, "admin", "admin")
+        archived = await client.put(
+            "/api/works/w1/translation-policy",
+            headers=headers,
+            json={"characters": "keep", "organizations": "auto", "places": "auto"},
+        )
+        assert archived.status_code == 409
+
+
+async def test_series_inheritance_copies_only_when_unset_and_keeps_local_choice(
+    session,
+) -> None:
+    parent_policy = _policy(characters="keep", organizations="translate")
+    session.add(
+        WorkRow(
+            id="parent",
+            title="Parent",
+            source_language="zh-s",
+            target_language="fr",
+            translation_policy=parent_policy,
+        )
+    )
+    session.add(
+        WorkRow(id="child", title="Child", source_language="zh-s", target_language="fr")
+    )
+    session.add(
+        WorkRow(
+            id="local",
+            title="Local",
+            source_language="zh-s",
+            target_language="fr",
+            translation_policy=_policy(places="translate"),
+        )
+    )
+    await session.commit()
+
+    await declare_relation(session, "child", "parent", RelationKind.SEQUEL)
+    await declare_relation(session, "local", "parent", RelationKind.SEQUEL)
+    await session.commit()
+
+    child = await session.get(WorkRow, "child")
+    assert child is not None
+    assert normalize_policy(child.translation_policy) == parent_policy
+    assert child.translation_policy_origin == "parent"
+
+    local = await session.get(WorkRow, "local")
+    assert local is not None
+    assert normalize_policy(local.translation_policy) == _policy(places="translate")
+    assert local.translation_policy_origin is None, "un choix local n'est jamais ecrase"
+
+    # Idempotent : re-declarer ne change rien.
+    await declare_relation(session, "child", "parent", RelationKind.SEQUEL)
+    await session.commit()
+    child = await session.get(WorkRow, "child")
+    assert child is not None
+    assert child.translation_policy_origin == "parent"
+
+
+async def test_inheritance_skips_parent_without_explicit_policy(session) -> None:
+    session.add(
+        WorkRow(id="parent", title="Parent", source_language="zh-s", target_language="fr")
+    )
+    session.add(
+        WorkRow(id="child", title="Child", source_language="zh-s", target_language="fr")
+    )
+    await session.commit()
+    await declare_relation(session, "child", "parent", RelationKind.SAME_UNIVERSE)
+    await session.commit()
+    child = await session.get(WorkRow, "child")
+    assert child is not None
+    assert child.translation_policy is None
+    assert child.translation_policy_origin is None
+
+
+async def test_reader_can_get_policy(app_lifespan) -> None:
+    await _seed_work(app_lifespan, "w1")
+    await make_user(app_lifespan, "reader", "reader", "reader")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app_lifespan), base_url="http://testserver"
+    ) as client:
+        await login(client, "reader", "reader")
+        assert (await client.get("/api/works/w1/translation-policy")).status_code == 200

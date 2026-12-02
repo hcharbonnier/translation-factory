@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-02T22:56:06.831Z",
+  "generated_at": "2026-12-02T23:34:37.919Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -1444,6 +1444,66 @@
       "text": "No job for now.",
       "context": "Empty-state message displayed in the job history table when no job was ever launched.",
       "help": "job"
+    },
+    "work.name_policy.title": {
+      "text": "Proper-name translation policy",
+      "context": "Title of the panel on the work page that sets how character, organization and place names are translated.",
+      "help": "stage.prepass"
+    },
+    "work.name_policy.intro": {
+      "text": "Set before running the prepass. Each category is independent; Automatic leaves the decision to the bible and the namer.",
+      "context": "Short description under the proper-name translation policy panel title.",
+      "help": "stage.prepass"
+    },
+    "work.name_policy.dimension.characters": {
+      "text": "Characters",
+      "context": "Label of the characters category in the proper-name translation policy panel.",
+      "help": "stage.prepass"
+    },
+    "work.name_policy.dimension.organizations": {
+      "text": "Organizations",
+      "context": "Label of the organizations/factions category in the proper-name translation policy panel.",
+      "help": "stage.prepass"
+    },
+    "work.name_policy.dimension.places": {
+      "text": "Places",
+      "context": "Label of the places category in the proper-name translation policy panel.",
+      "help": "stage.prepass"
+    },
+    "work.name_policy.value.auto": {
+      "text": "Automatic",
+      "context": "Policy value: no global constraint, the bible and the namer decide.",
+      "help": "stage.prepass"
+    },
+    "work.name_policy.value.translate": {
+      "text": "Translate",
+      "context": "Policy value: translate the name into the target language.",
+      "help": "stage.prepass"
+    },
+    "work.name_policy.value.keep": {
+      "text": "Keep",
+      "context": "Policy value: keep the source form as the target form (explicit traced choice).",
+      "help": "stage.prepass"
+    },
+    "work.name_policy.value.meaningful": {
+      "text": "Translate if meaningful",
+      "context": "Policy value: translate only when the name carries meaning (nickname, title, pun), otherwise keep or transliterate.",
+      "help": "stage.prepass"
+    },
+    "work.name_policy.save": {
+      "text": "Save policy",
+      "context": "Button that saves the proper-name translation policy on the work page.",
+      "help": "stage.prepass"
+    },
+    "work.name_policy.inherited": {
+      "text": "Inherited from {work}; your local choices are never overwritten.",
+      "context": "Hint shown when the policy was copied from a related series work.",
+      "help": "import.series"
+    },
+    "work.name_policy.warning": {
+      "text": "Set this policy before the prepass. A change re-runs naming for entities still undecided; existing decisions are not re-litigated.",
+      "context": "Warning displayed in the proper-name translation policy panel.",
+      "help": "stage.prepass"
     },
     "work.series.title": {
       "text": "Literary series",

@@ -32,6 +32,13 @@ const BASE_WORK: WorkDetail = {
     flagged_original: 0,
     second_chance_repair_pct: 0,
   },
+  translation_policy: {
+    characters: "auto",
+    organizations: "auto",
+    places: "auto",
+    origin: null,
+    origin_title: null,
+  },
   jobs: [],
   stages: {},
 };
