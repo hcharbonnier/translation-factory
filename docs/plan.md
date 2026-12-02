@@ -804,7 +804,10 @@ chapitre/œuvre jamais traduits (E-4 ✔).
 
 ## 5. Feuille de route
 
-Ordre : **J1 → J2 → J3 → J4 → J5 → J6 → J7 → J8**, puis J9 (décisions SOTA avancé). Chaque jalon
+Ordre : **J1 -> J2 -> J3 -> J4 -> J5 -> J6 -> J7 -> J8**, puis J9 (decisions SOTA avance,
+tranchees le 02/12/2026). J9 ouvre **J10** (instrument de qualite independant), **J11** (style
+mesure) et **J12** (series completes). J10 et J11 sont independants ; J12 peut demarrer en
+parallele, avec S12.1 avant S12.2/S12.3 et S12.4 en dernier. Chaque jalon
 se clôt par : `mypy --strict`, `ruff`, suite complète verte, non-régression zh→fr, mise à jour de
 la CHECKLIST, et — dès J2 — une ablation (§7).
 
@@ -1381,7 +1384,15 @@ test de sélection (la couverture est un test explicite, pas une convention impl
 `test_arc_audit.py` (type inconnu = warning, jamais ciblé), `test_m4.py` (audit warning-only :
 `new_entity` persisté `reported`, aucune re-traduction, `rounds=0`).
 
-### J9 — SOTA avancé : décisions à prendre sur données (ex-C3)
+### J9 - SOTA avance : decisions tranchees sur donnees (ex-C3)
+
+*Etat au 27/10/2026 conserve comme historique. **Decision du 02/12/2026** : les pistes sont
+tranchees ci-dessous (deux tableaux, une par famille) et, pour les pistes retenues, ouvertes dans
+les jalons J10 a J12. Aucune piste ne reste ouverte sans proprietaire ni critere d'entree. Cette
+decision ne rouvre ni R1 (close, NOT APPLICABLE) ni le panel juge (D-J19 a D-J21, clos sans juge
+eligible) ; les dependances juge / relecture humaine sont nommees quand elles conditionnent une
+entree. Le tableau de questions qui suit est un etat historique, pas une decision ; les decisions
+sont les deux tableaux qui le suivent.*
 
 Ces pistes n'ont **aucun propriétaire ni critère d'entrée** aujourd'hui. Elles sont gelées jusqu'à ce
 que J1–J2 donnent un taux de `flagged`, un coût et un kappa. Chacune est soit **intégrée à un
@@ -1396,6 +1407,74 @@ jalon**, soit **écartée par une décision écrite** :
 | **Multi-candidats** (best-of-N, sélection QE/MBR) sur fenêtres difficiles | remplace-t-il la seconde chance unique ? coût ? | taux de fenêtres résistantes à la réparation |
 | **Enrichissement fin d'arc des fiches** (ex-C3.4) | **fusionné** avec D-9/D-5/D-7 | — |
 | **Série hors MVP** : audit de dérive inter-ouvrages, contexte série dans `extract`, vue groupée, export de glossaire marquant l'hérité | extension de G-2 / D-6 | après G |
+
+#### Decisions R&D du 02/12/2026 (famille qualite)
+
+| Piste | Decision | Jalon / ordre | Prerequis | Raison et consequence |
+|---|---|---|---|---|
+| **QE neuronale independante** | **Integrer** comme instrument de triage et de detection de regression, jamais comme routage avant validation | **J10 / QE-1** | Jeu annote J1 (100 segments zh->fr, dev 39 / test 61) ; modele COMET/MetricX a licence compatible, independant du LLM ; relecture humaine du jeu souhaitable (D-J4 conserve le proxy comme reference) | Mesure de correlation avec les labels pre-enregistree. Sans correlation au-dessus du seuil, l'instrument reste un rapport et ne route rien. Aucun impact sur `context_hash`, les cles d'idempotence ou l'invalidation. |
+| **Exemplaires de style** | **Integrer** sous condition d'ablation | **J11 / ST-1** | F-1 livre (05/11) ; 30 a 60 segments apparies ; effet minimal detectable annonce avant campagne | 2 a 4 paires par registre, choix deterministe par registre et `segment_id`. Si rendus, ils entrent dans `context_hash` et le prefixe stable (invariant 6), sans exception. Sans gain au-dessus de l'effet minimal, la piste est arretee et le prompt reste inchange. |
+| **Refine source-ancre** | **Rejeter** | Aucun (rejetee) | Aucun (rejetee) | F-5 (J7) est deja une reparation ciblee ancree sur le contexte source et la traduction courante (scene, continuite, voisinage) et la seconde chance reste le seul generateur de candidat ; la mesure A/B du 02/12/2026 donne 0/23 fenetres au seuil et un gain brut +0,0097 (IC95 -0,0113..+0,0292). Consequence : `translation/refine.py` n'est pas cree ; toute demande future exige une nouvelle mesure et une nouvelle decision. Invariant 4 preserve. |
+| **Multi-candidats** | **Rejeter** | Aucun (rejetee) | Aucun (rejetee) | Best-of-N multiplie le cout par N et exige un selecteur fiable ; la seconde chance unique n'a pas montre de gain mesurable et le selecteur QE n'est pas valide. Consequence : une seule seconde chance, desactivee par defaut ; reexamen seulement si J10 valide un selecteur et si le candidat seconde chance est requalifie strictement plus fort. |
+| **Metriques litteraires** | **Rejeter** comme metrique QA/routage | Aucun (rejetee) | Aucun (rejetee) | G-2 couvre la derive stylistique en `warning` (stylometrie deterministe + verdict LLM echantillonne), sans re-traduction ; une correlation humaine BWS/ESA n'existe pas et n'est pas planifiee. Consequence : aucun seuil ni metrique de routage ; une recherche hors produit reste possible sans code. |
+
+#### Decisions series du 02/12/2026 (famille series)
+
+| Piste | Decision | Jalon / ordre | Prerequis | Raison et consequence |
+|---|---|---|---|---|
+| **Contexte serie dans `extract`** | **Integrer** | **J12 / S12.1** (ordre 1) | MVP series (P0-P5) ; nouvelle version de prompt (numero attribue a la livraison) + `prompt_fingerprint` ; rejeu de pre-passe des oeuvres affectees | Le resume de serie est deja lu a travers (P3). L'ajout change l'entree d'extraction : invalidation des artefacts dependants avec apercu d'impact, jamais de re-traduction automatique (invariant 6). |
+| **Export de glossaire herite** | **Integrer** | **J12 / S12.2** (ordre 2, parallelisable avec S12.3) | Provenance `inherited` (`auteur`, `origin_work_id`/`origin_ref_id`) deja en base ; schema d'export par profil | Export seulement : marque chaque entree heritee et son oeuvre d'origine ; aucun impact sur les hashes ni sur la traduction. |
+| **Vue groupee** | **Integrer** | **J12 / S12.3** (ordre 3, parallelisable avec S12.2) | Relations series + webui series (MVP) | Vue agregee en lecture seule (oeuvres, bible heritee, avancement) ; aucun changement de pipeline ni de hash. |
+| **Audit de derive inter-ouvrages** | **Integrer** | **J12 / S12.4** (ordre 4, apres S12.1-S12.3) | G-2 stable par oeuvre ; metriques alignees entre oeuvres ; relecture humaine ou juge qualifie (D-J21 : aucun juge eligible) | Verdict `warning` seulement, jamais de reouverture automatique. Sans juge qualifie, seules les metriques deterministes sont rapportees ; la dependance juge/relecture humaine est explicite. |
+
+### J10 - Instrument de qualite independant *(ouvert par J9, gate sur donnees)*
+
+- **Entree** : jeu annote J1 (100 segments zh->fr, dev 39 / test 61) ; modele QE a licence
+  compatible et independant du LLM ; relecture humaine du jeu souhaitable (D-J4 conserve le proxy
+  comme reference). Aucune entree ne depend d'un nouveau juge LLM : le panel D-J19 a D-J21 est clos
+  sans juge eligible.
+- **QE-1 (QE neuronale independante)** : integrer COMET/MetricX comme instrument de triage et de
+  detection de regression entre campagnes, jamais comme routage avant validation. Mesure
+  pre-enregistree : correlation avec les labels du jeu annote et effet minimal detectable ; sans
+  correlation au-dessus du seuil, l'instrument reste un rapport. Aucun impact sur `context_hash`,
+  les cles d'idempotence ou l'invalidation.
+- **Hors perimetre** : multi-candidats et refine source-ancre (rejetes, tableau J9 ci-dessus).
+- **Sortie** : rapport date, seuil pre-enregistre, verdict `integre` ou `rapport seul`.
+
+### J11 - Style mesure *(ouvert par J9, conditionne par l'ablation)*
+
+- **Entree** : F-1 livre (05/11) ; echantillon apparie de 30 a 60 segments par paire ; effet
+  minimal detectable annonce avant campagne (plan section 7).
+- **ST-1 (exemplaires de style)** : 2 a 4 paires source->cible par registre (dialogue, action,
+  poesie, lore dense), choisies de facon deterministe par registre et `segment_id`, jamais par
+  similarite vectorielle. Si un exemplaire est rendu au prompt, il entre dans `context_hash` et
+  dans le prefixe stable : aucune exception a l'invariant 6. Le gain est mesure par ablation
+  appariee ; sans gain au-dessus de l'effet minimal detectable, la piste est arretee et le prompt
+  reste inchange.
+- **Hors perimetre** : metriques litteraires (rejetees, tableau J9) ; G-2 reste la seule mesure de
+  derive de style.
+- **Sortie** : decision d'integration ou d'arret, version de prompt et empreinte, cout de
+  l'ablation.
+
+### J12 - Series completes *(ouvert par J9 ; MVP series du 21/10 comme prerequis)*
+
+Ordre : S12.1, puis S12.2 et S12.3 en parallele, puis S12.4. Le jalon ne rouvre pas le MVP
+(P0-P5) et n'ajoute aucune re-traduction automatique.
+
+- **S12.1 - contexte serie dans `extract`** : le resume de serie (lu a travers, P3) entre dans
+  l'entree d'extraction, dans une nouvelle version de prompt (numero attribue a la livraison) et
+  sous `prompt_fingerprint`.
+  Rejeu de pre-passe des oeuvres affectees avec apercu d'impact ; l'invalidation reste ciblee et
+  n'entraine jamais de re-traduction automatique (invariant 6).
+- **S12.2 - export de glossaire herite** : chaque entree heritee est marquee avec son oeuvre
+  d'origine (`origin_work_id`/`origin_ref_id`) et son auteur `inherited` ; schema d'export par
+  profil cible. Export seulement, sans impact sur les hashes.
+- **S12.3 - vue groupee** : vue agregee en lecture seule (oeuvres, bible heritee, avancement) dans
+  la webui ; aucun changement de pipeline ni de hash.
+- **S12.4 - audit de derive inter-ouvrages** : etend G-2 a un ensemble d'oeuvres, en `warning`
+  seulement, sans reouverture de segments. Prerequis : G-2 stable par oeuvre et metriques
+  alignees ; le verdict LLM depend d'un juge qualifie ou d'une relecture humaine (D-J21 : aucun
+  juge eligible). Sans cette dependance, seules les metriques deterministes sont rapportees.
 
 ---
 
