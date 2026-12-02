@@ -240,8 +240,11 @@ linguistique — exemption tranchée à la règle « rien de codé en dur hors `
 
 **Ouverts** : fumée E2E non-chinoise (EN→FR puis FR→EN) ; re-pilote de coût par paire et
 calibration `RATIO_BOUNDS` sur ja→fr (R8) ; translittérations dédiées arabe/cyrillique
-(R4) ; mise en forme éditoriale par profil (R5) ; attestation de cohérence des données
-post-migration `0004` sur PostgreSQL (R1).
+(R4) ; mise en forme éditoriale par profil (R5).
+
+L'attestation de coherence des donnees post-migration `0004` sur PostgreSQL (R1) est **close,
+non applicable** (decision operateur du 02/12/2026) : aucune instance reelle/production du
+produit n'a jamais ete deployee ; a rouvrir uniquement si une telle instance venait a exister.
 
 ---
 
@@ -476,8 +479,9 @@ l'échelle ; **annoncer l'invalidation/re-traduction complète** avant (changeme
 3. **Fumée E2E non-chinoise** : EN→FR puis FR→EN.
 4. **Re-pilote de coût par paire** (R8) + calibration `RATIO_BOUNDS` sur ja→fr.
 5. **Attestation R1** : coherence des donnees existantes apres migration `0004` sur PostgreSQL --
-   **reste ouverte** : non verifiable sur une instance fraiche ; il faut une base reelle portant
-   des donnees historiques au niveau `0004`.
+   **close, non applicable** (decision operateur du 02/12/2026) : aucune instance reelle/production
+   du produit n'a jamais ete deployee, donc aucune base PostgreSQL ne porte de donnees historiques
+   au niveau `0004` ; a rouvrir uniquement si une telle instance venait a exister.
 6. **Sauvegarde** : scripts `backup_db.sh`/`restore_db.sh` livres (dry-run, validation du dump,
    garde de base non vide) et procedure documentee ; **exercice de restauration execute le
    02/12/2026** sur une instance PostgreSQL 16 jetable (`postgres:16-alpine`, supprimee ensuite) :
