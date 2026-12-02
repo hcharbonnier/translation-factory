@@ -22,7 +22,7 @@ par paire de langues ; zh→fr reste le cas de référence et le test de non-ré
 | Bloc | État | Détail |
 |---|---|---|
 | Socle (ingestion, pré-passe, traduction, QA, export, orchestration, webui, séries, couche LiteLLM) | **Livré** | `CHECKLIST.md` §1–§8 |
-| Nommage des entités (`N1`–`N9`) | **Livré** | décisions §4.2 ; jeu annote zh->fr livre 02/12 ; reste les ablations du protocole (section 7) |
+| Nommage des entités (`N1`–`N9`) | **Livré** | décisions §4.2 ; jeu annote zh->fr livre 02/12 ; ablations (a)-(d) mesurees le 02/12/2026 (section 7) |
 | Lot A (corrections de correction) | **Livre** | `A-1`...`A-8` ; marge de seconde chance mesuree le 02/12/2026 (A/B 23 fenetres : 0,05 inatteignable, gain brut non significatif) |
 | Lot B (QA SOTA) | **Livré** | `B-1`...`B-9` (B-6/B-7/B-8/B-9 clôturés 30/10) ; constantes de routage migrées dans `Settings` (01/12) ; reste : écriture des jeux datés par `B-8` |
 | Lots C, D (D-9 inclus), E, F, G | **Livré** | §5 : J5 04/11, J6 05/11, D-9 05/11, J7 05/11, J8 06/11 |
@@ -1505,10 +1505,43 @@ les tranche pas.
   (alias/Aho-Corasick), un seul annotateur proxy `anthropic/claude-sonnet-5.5` (D-P2) :
   **etiquettes machine**, donc accord inter-modeles et non verite humaine ; schema verifie par
   `tests/unit/test_naming_fixture.py` (JSON canonique ASCII/LF, unicite, enums). Notation MQM
-  terminologie. **Restent** les ablations (a) repli identite, (b) mecanique seule, (c) + `namer`,
-  (d) + conseil, sur le pilote ; critere d'acceptation : **0** decision de repli non tranchee
-  persistee et >= 90 % des noms communs/toponymes descriptifs du jeu traites (traduits ou `keep`
-  justifie confirme) ; seuils sans revision apres mesure sauf par la voie section 2.1.
+  terminologie.
+
+  **Ablations mesurees le 02/12/2026** (`scripts/eval_naming_ablations.py`, artefact
+  `artifacts/naming-ablation/results.json`) :
+
+  | Config | Realisation | Decides | Exactitude (104) | Repli identite non trace | Appels | Cout USD |
+  |---|---|---|---|---|---|---|
+  | (a) repli identite | forme source, sans regle ni LLM | 0 tracee (108 identites) | 15.4 % (16/104) | 108 -> ECHEC | 0 | 0 |
+  | (b) mecanique seule | `nomenclature.decide`, sans LLM | 108/108 | 17.3 % (18/104) | 0 | 0 | 0 |
+  | (b') = (c) litteral | mecanique persistee, perimetre namer vide pour zh-s | 108/108 | 17.3 % (18/104) | 0 | 0 | 0 |
+  | (c) mecanique + namer | decision mecanique non persistee (D-N2 : forme indicative), namer sur les 108 | 108/108 | 97.1 % (101/104) | 0 | 5 | 0.0222 |
+  | (d) + conseil | `review_decisions` de production (reviewer -> conseil par risque) sur (c), 13 corrections | 108/108 | 97.1 % (101/104) | 0 | 8 | 0.0190 |
+
+  Exactitude = traitement predit (`translate` / `keep`) identique au verdict ; pour `correct`,
+  le traitement de reference est celui de la forme publiee acceptee, pas une egalite de chaine.
+  Les 4 `ambiguous` sont une non-decision explicite, exclue du denominateur et rapportee a part.
+  **Separation des modeles** : les etiquettes d'or viennent du proxy `sonnet-5.5` ; les formes
+  (c)/(d) viennent de `deepseek` / `glm` / `mimo`, sans recouvrement avec l'annotateur. Matrice
+  de confusion (c)/(d) sur 104 noms : 88 `translate -> translate`, 0 `translate -> keep`,
+  13 `keep -> keep`, 3 `keep -> translate` (les 3 desaccords sont les lignes detaillees plus bas).
+  (a) est un **contrefactuel de mesure** : la production ne persiste jamais ce repli (D-N1), ce
+  n'est pas un mode atteignable. Le critere d'acceptation porte sur le repli non trace et la
+  couverture, pas sur l'exactitude. Critere d'acceptation : (a) **ECHOUE** (108 replis identite
+  non traces) ; (b), (c), (d) **PASSENT** (0 repli non trace, 100 % des noms traites). Le gain
+  d'exactitude vient du namer (b -> c) ; le conseil corrige 13 formes sans changer le taux de
+  traitement (c = d). Trois desaccords residuels en (c)/(d) sont des divergences editoriales sur
+  des noms propres que l'annotateur veut conserver (`Fei Long`, `Ju Lingshen`) ou en `should_keep`
+  (lac Yangcheng) que le namer traduit (`Gros Dragon`, `le Colosse divin`, `le lac Yangcheng`).
+  Cout total 0.04123 USD (namer 5 appels / 0.022195 ; reviewer 5 / 0.008649 ; council 3 /
+  0.010385). Modeles de mesure : namer `deepseek/deepseek-v4.1-flash-1017`, reviewer
+  `z-ai/glm-5.3-flash`, council `xiaomi/mimo-v2.6-pro` ; `qwen/qwen3.8-flash` (namer configure)
+  a echoue en rate limit apres 14 retries, substitution de mesure uniquement, configuration de
+  production inchangee. Limites : 108 noms, un seul annotateur machine, classifieur de
+  traitement grossier ; le perimetre namer de production pour zh-s est vide (le profil pinyin
+  decide tous les types), donc (c) desactive la persistance mecanique conformement a D-N2 et
+  (c) litteral vaut (b) avec 0 appel. Le harnais refuse la base `pilot.db` du depot, n'ecrit
+  que sous `artifacts/` et rejoue les appels par cle d'idempotence (ordre du jeu fixe).
 - **Critère d'acceptation global** : kappa juge/humain ≥ seuil sur chaque paire testée ; 0 segment
   « copie de source » non détecté sur le jeu adverse ; 0 écart de genre non signalé sur les
   personnages à genre connu ; rerun sur même œuvre = mêmes clés ; aucune traduction publiée ne

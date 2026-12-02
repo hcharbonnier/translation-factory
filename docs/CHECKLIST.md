@@ -82,8 +82,21 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
       annotateur proxy `anthropic/claude-sonnet-5.5` (D-P2, **machine** : accord inter-modeles,
       pas verite humaine) ; schema `tests/unit/test_naming_fixture.py` (JSON canonique ASCII/LF,
       unicite, enums) ; generateur `scripts/build_naming_set.py`
-- [ ] **Protocole d'evaluation du nommage** : ablations (a)->(d) sur le pilote, critere
-      "0 repli non tranche, >= 90 % noms communs traites" -> `docs/plan.md` section 7, J1
+- [x] **Protocole d'evaluation du nommage** : ablations (a)->(d) **mesurees le 02/12/2026**
+      sur le jeu annote (`scripts/eval_naming_ablations.py`, artefact
+      `artifacts/naming-ablation/results.json`) -> `docs/plan.md` section 7, J1. 104 noms notes
+      (4 `ambiguous` exclus), etiquettes machine d'un seul annotateur proxy. Exactitude de
+      traitement : (a) repli identite 15.4 % et 108 replis non traces -> ECHEC du critere ;
+      (b) mecanique seule 17.3 %, 0 repli -> PASS ; (c) namer 97.1 %, 108/108 decides, 5 appels,
+      0.0222 USD -> PASS ; (d) + conseil 97.1 %, 108/108 decides, 8 appels, 0.0190 USD -> PASS.
+      Cout total 0.04123 USD. Modeles de mesure (substitution uniquement, config de production
+      inchangee) : namer `deepseek/deepseek-v4.1-flash-1017`, reviewer `z-ai/glm-5.3-flash`,
+      council `xiaomi/mimo-v2.6-pro` ; `qwen/qwen3.8-flash` a echoue en rate limit. Separation
+      des modeles : etiquettes d'or du proxy `sonnet-5.5`, predictions (c)/(d) deepseek/glm/mimo,
+      sans recouvrement ; matrice (c)/(d) : 88 translate->translate, 0 translate->keep,
+      13 keep->keep, 3 keep->translate. (a) est un contrefactuel de mesure, jamais persiste par
+      la production (D-N1). Le perimetre namer de production pour zh-s est vide (profil pinyin
+      total) : (c) desactive la persistance mecanique (D-N2) ; (c) litteral vaut (b) avec 0 appel.
 
 ## 3. Qualité du pipeline — lots A et B (livrés en grande partie)
 
