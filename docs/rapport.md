@@ -4,7 +4,7 @@
 > évaluation, SOTA avancé C3) est porté par le **plan unique `docs/plan.md`** et la checklist
 > `docs/CHECKLIST.md`. Les tableaux de ce rapport (§1, §3.4, §10) sont des instantanés du
 > 22/10 : en cas d'écart, `docs/plan.md` et `docs/CHECKLIST.md` font foi. Le compteur de
-> non-régression courant est celui de la CHECKLIST (1291 au 27/10).
+> non-regression courant est celui de la CHECKLIST.
 
 **translation-factory** · état au **22/10/2026** · fusion de six rapports d'analyse et de
 trois checklists (voir §11 Sources). Ce document est **le** rapport du projet :
@@ -17,7 +17,7 @@ est porté par `docs/CHECKLIST.md` (checklist unique).
 **Note de méthode** : chaque affirmation des rapports sources a été revérifiée contre
 le code et les tests le 22/10/2026. Un statut « fait » signifie code **et** test
 présents ; un statut « mesuré » exige une exécution que la consolidation n'a pas
-rejouée (marquée « mesure non rejouée »). Compteur de non-régression **unique** :
+rejouée (marquée « mesure non rejouée »). Compteur a la date du 22/10 :
 **964 tests verts** (1 skip), `mypy --strict` et `ruff` propres, build webui
 (`tsc` + `vite`) et `i18n:check` verts — 22/10.
 
@@ -345,6 +345,20 @@ reste la sécurité (flux en deux temps inchangé).
   (`FACTORY_SECOND_CHANCE` 0/1) : **taux de flaggés résolus sans humain**, **coût par
   segment accepté**, **score MQM en aveugle** (relecture humaine en aveugle, grille
   identique — protocole §8, piège de contamination §9).
+
+### 6.1 Durcissements fournisseur (02/12/2026)
+
+- **Cout** : `client.sdk_cost` prefere le cout rapporte par le fournisseur (`usage.cost`, puis
+  `usage.cost_details`, puis les parametres caches du SDK), retombe sur
+  `litellm.completion_cost` avec l'id fournisseur d'origine, et rend `None` si le cout est
+  inconnu. Un cout inconnu laisse `llm_calls.cost_usd` a 0,0 et journalise un avertissement
+  unique par run et par modele : le budget USD redevient effectif pour OpenRouter.
+- **Responses** : `openai_responses` fonctionne avec `mcp==2.2.0` epingle dans
+  `pyproject.toml`/`uv.lock` (litellm 1.106.3 importe `litellm.responses.mcp.*` sur ce chemin
+  avant `_skip_mcp_handler`) ; `uv lock --check` passe sur 128 paquets.
+- **Collecte opt-in** : reglage `llm_data_collection` (`null` par defaut, `deny` ou `allow`),
+  envoye en `provider.data_collection` uniquement pour l'hote exact `openrouter.ai` ou
+  `*.openrouter.ai` ; `null` n'envoie rien.
 
 ---
 

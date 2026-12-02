@@ -1373,6 +1373,7 @@ les tranche pas.
 | `gender_agreement` (banc contrastif V-15, livré 05/11) | précision = rappel = 100 % sur l'enveloppe | test | cas construits (pronoms de sujet nuls, participes) ; demi-erreur « il est venue » = FN documenté |
 | Calibration juge | ECE ≤ 0,10 ; kappa ≥ seuil `calibration.py` | `calibration.py` | — |
 | `judge-length-bias` | `p > 0,05` | sonde | — |
+| `llm_data_collection` | `null` (par defaut ; `deny` ou `allow`) | `Settings` / `llm/config_store.py` | opt-in ; envoye en `provider.data_collection` uniquement pour l'hote exact `openrouter.ai` ou `*.openrouter.ai` ; `null` n'envoie rien |
 | Paratexte répété (E-5b) | ≥ 80 % des chapitres | `Settings` | fixé par V-14 |
 
 ---
@@ -1487,9 +1488,13 @@ arrêt sans ping-pong) ; reprise après crash sous Temporal avec le nouveau hash
   linguistiques par profil ; revue de code dédiée à chaque lot.
 - **Qualité de la pré-passe** : une mauvaise décision se propage partout ; la pré-passe mérite le
   plus gros investissement de QA (revue complète, routage par risque, D-4).
-- **Couche LLM** : points à valider sur un fournisseur réel — surface `/responses` du SDK (corps,
-  efforts par modèle), options de thinking publiées (`supported_parameters`), rendu des coûts à
-  paliers, TTL du cache de catalogue (rafraîchissement manuel).
+- **Couche LLM** : points valides sur un fournisseur reel (02/12/2026, CHECKLIST section 16) -- la surface
+  `/responses` est utilisable avec `mcp==2.2.0` epingle (litellm 1.106.3 importe
+  `litellm.responses.mcp.*` sans condition sur ce chemin) ; le cout suit le fournisseur
+  (`usage.cost` -> `usage.cost_details` -> parametres caches du SDK -> `completion_cost` avec l'id
+  d'origine -> `None`, avertissement unique par run/modele) ; la collecte est opt-in via
+  `llm_data_collection`, limitee a l'hote exact OpenRouter. Restent : options de thinking publiees
+  (`supported_parameters`), TTL du cache de catalogue (rafraichissement manuel).
 
 ---
 
