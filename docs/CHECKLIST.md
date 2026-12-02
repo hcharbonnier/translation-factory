@@ -1038,7 +1038,18 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
 
 - [x] Coût du pilote dans les prévisions (juge séparé inclus) — mesuré §13 : juge ≈ 64–79 % des
       jetons selon la chaîne
-- [ ] Dérive stylistique mesurée sur échantillons à intervalles réguliers
+- [x] Dérive stylistique mesurée sur échantillons à intervalles réguliers
+      - 02/12/2026 (`eval/style-drift-interval`) : wpilot et wwitness sont mono-arc
+        (1 arc chacun), donc l'intervalle de production (frontieres d'arcs, z-score
+        |z| > 2,5 avec `style_drift_min_arcs` = 3) est inerte : 0 frontiere, 0 appel
+        LLM, aucun z-score. Mesure auxiliaire par chapitre, memes bornes 8/3/200 :
+        wpilot n = 20, max |z| = 2,455 (dialogue, ch. 6), 0 derive ; wwitness n = 3,
+        max |z| = 1,411, 0 derive. Audit LLM echantillonne (role `analyst`,
+        `prompts/v5/style_audit.md`, `xiaomi/mimo-v2.6-pro`, thinking on) : 10 appels,
+        0,012790 USD, 1 verdict `minor` (wwitness ch. 1->2, confiance 0,72) en
+        `warning`, sans re-traduction. Limite : l'intervalle arc n'est pas exerce sur
+        ces corpus mono-arc, et la mesure chapitre reutilise le prompt de frontiere
+        d'arc. Artefacts : `artifacts/style-drift/2026-12-02.json` (hors git).
 - [ ] Qualité de la pré-passe (collisions résiduelles = 0)
 - [ ] Biais du juge calibré (minimum `MIN_ANNOTATED = 30`, calibration 30 dev + 30 test, objectif 200)
 - [x] Limites de débit fournisseur (RPM/TPM, backoff) — vécu 28/10 : fenêtres de rejet ~90 s ;
