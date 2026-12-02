@@ -189,6 +189,61 @@ class Usage:
     reasoning_tokens: int = 0
 
 
+def _debug_serialize(value: Any) -> str:
+    """Serialisation JSON compacte et stable utilisee pour les tailles UTF-8.
+
+    Les tailles stockees sont les longueurs d'octets de **cette** serialisation,
+    pour les requetes (objet JSON) comme pour les reponses (texte deja stocke).
+    """
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
+
+
+def _debug_bytes(text: str) -> int:
+    return len(text.encode("utf-8"))
+
+
+@dataclass
+class DebugCapture:
+    """Capture opt-in d'un appel LLM (`llm_debug_payloads`).
+
+    Mutable et propre a un appel : le corps effectivement envoye peut changer
+    lors d'un repli de transport (`json_schema` -> `tool_calls`, raisonnement
+    obligatoire), la derniere requete emise est celle qui est conservee.
+    Aucun secret : le corps ne porte ni cle API ni en-tete d'authentification.
+    """
+
+    request_payload: dict[str, Any] | None = None
+    request_bytes: int | None = None
+    response_payload: str | None = None
+    response_bytes: int | None = None
+    thinking: dict[str, Any] | None = None
+
+    def record_request(self, body: dict[str, Any]) -> None:
+        self.request_payload = body
+        self.request_bytes = _debug_bytes(_debug_serialize(body))
+        self.thinking = {
+            key: body[key] for key in ("thinking", "reasoning_effort") if key in body
+        }
+
+    def record_response(self, text: str) -> None:
+        self.response_payload = text
+        self.response_bytes = _debug_bytes(text)
+
+
+def debug_fields(capture: DebugCapture | None) -> dict[str, Any]:
+    """Champs de debug a passer a `log_llm_call` (vides si desactive)."""
+    if capture is None:
+        return {}
+    return {
+        "request_payload": capture.request_payload,
+        "response_payload": capture.response_payload,
+        "request_bytes": capture.request_bytes,
+        "response_bytes": capture.response_bytes,
+        "thinking": capture.thinking,
+    }
+
+
+
 # Transport injectable : (modèle, params SDK) -> (contenu, usage, latence, coût).
 # Permet de stubber la passerelle dans les tests sans réseau ; le chemin réel
 # passe par `litellm.acompletion` / `litellm.aresponses` (D-M5). Le coût du stub
@@ -780,6 +835,11 @@ async def log_llm_call(
     status: str,
     bible_version: int | None = None,
     backend_id: str | None = None,
+    request_payload: dict[str, Any] | None = None,
+    response_payload: str | None = None,
+    request_bytes: int | None = None,
+    response_bytes: int | None = None,
+    thinking: dict[str, Any] | None = None,
 ) -> LlmCall:
     """Journalise un appel LLM (invariant 9) : partagé synchrone / batch.
 
@@ -788,6 +848,8 @@ async def log_llm_call(
     `backend_id` : quel backend a servi (provenance multi-backend, D-M1).
     `cost=None` (coût inconnu) est stocké à 0 — l'avertissement une fois par run
     est émis par le garde budget, jamais un 0 silencieux.
+    `request_payload`/`response_payload`/... : debug opt-in uniquement
+    (`llm_debug_payloads`) ; tous `None` quand le réglage est désactivé.
     """
     call = LlmCall(
         run_id=run_id,
@@ -805,6 +867,11 @@ async def log_llm_call(
         idempotency_key=idempotency_key,
         payload_ref=payload_ref,
         status=status,
+        request_payload=request_payload,
+        response_payload=response_payload,
+        request_bytes=request_bytes,
+        response_bytes=response_bytes,
+        thinking=thinking,
     )
     session.add(call)
     await session.flush()
@@ -943,7 +1010,17 @@ class AttemptJournal:
         self.logged_attempts += 1
 
     def log_failure(
-        self, exc: Exception, *, usage: Usage, latency_ms: int, payload_ref: str | None
+        self,
+        exc: Exception,
+        *,
+        usage: Usage,
+        latency_ms: int,
+        payload_ref: str | None,
+        request_payload: dict[str, Any] | None = None,
+        response_payload: str | None = None,
+        request_bytes: int | None = None,
+        response_bytes: int | None = None,
+        thinking: dict[str, Any] | None = None,
     ) -> None:
         """Issue d'échec : journalisée ici **seulement** sans callback (stub)."""
         if self.logged_attempts:
@@ -958,6 +1035,11 @@ class AttemptJournal:
                 cost_usd=0.0,
                 payload_ref=payload_ref,
                 status="error",
+                request_payload=request_payload,
+                response_payload=response_payload,
+                request_bytes=request_bytes,
+                response_bytes=response_bytes,
+                thinking=thinking,
                 **self._fields,
             )
         )
@@ -1027,6 +1109,7 @@ class LlmGateway:
         extra_headers: dict[str, str] | None = None,
         data_collection: Literal["deny", "allow"] | None = None,
         zdr: bool = True,
+        debug_payloads: bool = False,
     ) -> None:
         self.models = models
         self.artifacts = artifacts
@@ -1035,6 +1118,9 @@ class LlmGateway:
         self.api_key = api_key
         self.run_id = run_id
         self._transport = transport
+        # Debug opt-in du journal (`llm_debug_payloads`) : lu a la construction
+        # de la passerelle, donc au prochain job/activite sans redemarrage.
+        self.debug_payloads = debug_payloads
         # Politique OpenRouter par requete (decision operateur du 02/12/2026) :
         # `deny` part dans `provider.data_collection`, `zdr=True` dans
         # `provider.zdr`, uniquement sur un backend OpenRouter (`_send_request`).
@@ -1372,6 +1458,7 @@ class LlmGateway:
             bible_version=bible_version,
             backend_id=role_cfg.backend_id,
         )
+        capture = DebugCapture() if self.debug_payloads else None
         usage = Usage()
         latency_ms = 0
         cost: float | None = None
@@ -1388,6 +1475,7 @@ class LlmGateway:
                 max_attempts=max_attempts,
                 attempt_id=journal.id,
                 conn=conn,
+                capture=capture,
             )
             parsed = parse_content(content, schema)
         except asyncio.CancelledError:
@@ -1409,6 +1497,7 @@ class LlmGateway:
                     status="canceled",
                     bible_version=bible_version,
                     backend_id=role_cfg.backend_id,
+                    **debug_fields(capture),
                 )
                 await session.commit()
             raise
@@ -1423,6 +1512,15 @@ class LlmGateway:
                 failure_usage = usage
             failure_raw = getattr(exc, "raw", None)
             failure_latency = getattr(exc, "latency_ms", 0) or latency_ms
+            if capture is not None and (
+                capture.response_payload is None or not capture.response_payload.strip()
+            ):
+                # La reponse brute (ou le message d'erreur) est la meilleure
+                # preuve disponible quand le transport n'a rien capture, ou
+                # quand la reponse etait vide : l'echec doit rester explicable.
+                capture.record_response(
+                    failure_raw if failure_raw is not None else str(exc)
+                )
             journal.log_failure(
                 exc,
                 usage=failure_usage,
@@ -1444,6 +1542,7 @@ class LlmGateway:
                     if failure_raw or isinstance(exc, (LlmTruncatedError, LlmSchemaError))
                     else None
                 ),
+                **debug_fields(capture),
             )
             # Invariant 9 : la ligne `error` survit au rollback de la phase si
             # l'échec se propage.
@@ -1481,6 +1580,7 @@ class LlmGateway:
             status="ok",
             bible_version=bible_version,
             backend_id=role_cfg.backend_id,
+            **debug_fields(capture),
         )
         return parsed, call
 
@@ -1497,6 +1597,7 @@ class LlmGateway:
         max_attempts: int = 15,
         attempt_id: str = "",
         conn: BackendConn | None = None,
+        capture: DebugCapture | None = None,
     ) -> tuple[str, Usage, int, float | None]:
         body: dict[str, Any] = {
             "model": model,
@@ -1539,7 +1640,7 @@ class LlmGateway:
         if self._limiter is None:
             return await self._dispatch(
                 model, body, tool=tool, structured=structured, conn=target_conn,
-                max_attempts=max_attempts,
+                max_attempts=max_attempts, capture=capture,
             )
         # File d'attente : au plus N requêtes en vol vers le backend, les autres
         # patientent ici ; chaque tentative passe par la file. Porte d'affinité :
@@ -1549,12 +1650,12 @@ class LlmGateway:
             async with self._limiter.slot(model):
                 return await self._dispatch(
                     model, body, tool=tool, structured=structured, conn=target_conn,
-                    max_attempts=max_attempts,
+                    max_attempts=max_attempts, capture=capture,
                 )
         async with self._limiter:
             return await self._dispatch(
                 model, body, tool=tool, structured=structured, conn=target_conn,
-                max_attempts=max_attempts,
+                max_attempts=max_attempts, capture=capture,
             )
 
     async def _dispatch(
@@ -1566,6 +1667,7 @@ class LlmGateway:
         structured: bool,
         conn: BackendConn | None = None,
         max_attempts: int = 15,
+        capture: DebugCapture | None = None,
     ) -> tuple[str, Usage, int, float | None]:
         """Envoie la requête, avec repli de transport si le backend refuse le champ.
 
@@ -1586,7 +1688,8 @@ class LlmGateway:
         """
         try:
             return await self._send_request(
-                model, body, structured=structured, conn=conn, max_attempts=max_attempts
+                model, body, structured=structured, conn=conn, max_attempts=max_attempts,
+                capture=capture,
             )
         except JsonSchemaUnsupported:
             if tool is None or "response_format" not in body or not self._auto_tool_fallback:
@@ -1601,7 +1704,7 @@ class LlmGateway:
             }
             return await self._send_request(
                 model, fallback_body, structured=structured, conn=conn,
-                max_attempts=max_attempts,
+                max_attempts=max_attempts, capture=capture,
             )
         except ReasoningMandatory:
             relaxed = _relax_reasoning(body)
@@ -1615,7 +1718,8 @@ class LlmGateway:
                 stacklevel=2,
             )
             return await self._send_request(
-                model, relaxed, structured=structured, conn=conn, max_attempts=max_attempts
+                model, relaxed, structured=structured, conn=conn, max_attempts=max_attempts,
+                capture=capture,
             )
 
     def _structured_response_format(
@@ -1643,6 +1747,7 @@ class LlmGateway:
         structured: bool = False,
         conn: BackendConn | None = None,
         max_attempts: int = 15,
+        capture: DebugCapture | None = None,
     ) -> tuple[str, Usage, int, float | None]:
         """Émission d'une requête (stub injecté ou SDK LiteLLM) et parsing.
 
@@ -1654,9 +1759,25 @@ class LlmGateway:
         journalisée exclut l'attente en file. Tout défaut de réponse (sans
         choices, message illisible, usage à `null`) est normalisé en
         `LlmResponseError` — ou dégradé sûrement pour l'usage.
+
+        Point de capture commun aux deux transports (`llm_debug_payloads`) : le
+        corps sémantique effectivement envoyé (modèle, messages, température,
+        `max_tokens`, `tools`/`response_format`, leviers de raisonnement) et le
+        texte de réponse brut (ou le texte d'erreur). Le corps ne porte jamais
+        de clé API ni d'en-tête d'authentification : ceux-ci vivent dans
+        `params`/`BackendConn`, jamais dans `body`.
         """
+        if capture is not None:
+            capture.record_request(body)
         if self._transport is not None:
-            content, usage, latency_ms, cost = await self._transport(model, body)
+            try:
+                content, usage, latency_ms, cost = await self._transport(model, body)
+            except Exception as exc:
+                if capture is not None:
+                    capture.record_response(str(exc))
+                raise
+            if capture is not None:
+                capture.record_response(content)
             return content, usage, latency_ms, cost
 
         target = conn or self._default_conn
@@ -1729,6 +1850,8 @@ class LlmGateway:
                 response = await litellm.acompletion(**params)
         except Exception as exc:  # noqa: BLE001 — normalisé ci-dessous, jamais tu
             latency_ms = int((time.perf_counter() - start) * 1000)
+            if capture is not None:
+                capture.record_response(str(exc))
             error = self._sdk_error(exc, latency_ms=latency_ms)
             if _is_auth_failure(exc):
                 raise LlmResponseError(
@@ -1739,6 +1862,8 @@ class LlmGateway:
         data = response.model_dump(mode="json") if hasattr(response, "model_dump") else (
             dict(response) if isinstance(response, dict) else {}
         )
+        if capture is not None:
+            capture.record_response(_debug_serialize(data))
         return parse_completion(
             data, structured=structured, latency_ms=latency_ms, cost=sdk_cost(model, response)
         )

@@ -7,6 +7,7 @@ jamais en clair (D-M3/D-M11).
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from pathlib import Path
@@ -39,6 +40,7 @@ def test_setting_schemas_inventory() -> None:
         "budget_token_cap",
         "llm_data_collection",
         "llm_zdr",
+        "llm_debug_payloads",
         "llm_timeout_s",
         "llm_max_concurrency",
         "llm_phase_concurrency",
@@ -85,6 +87,19 @@ def test_setting_schemas_inventory() -> None:
     assert set(cs.SETTING_SCHEMAS) == expected
 
 
+def test_setting_labels_and_help_exist_in_en_and_fr() -> None:
+    """Chaque reglage du registre a un libelle et une aide dans les deux bundles."""
+    for locale in ("en", "fr"):
+        bundle = json.loads(Path("locales", f"{locale}.json").read_text(encoding="utf-8"))
+        strings = bundle["strings"]
+        for key in cs.SETTING_SCHEMAS:
+            for suffix in ("label", "help"):
+                full = f"settings.{key}.{suffix}"
+                assert full in strings, f"{locale} : {full} manquant"
+                assert strings[full]["text"].strip(), f"{locale} : {full} vide"
+    assert "llm_debug_payloads" in cs.SETTING_SCHEMAS
+
+
 def test_setting_defaults_are_typed() -> None:
     assert cs.validate_setting("budget_usd", 100.0) == 100.0
     assert cs.validate_setting("judge_passes", 3) == 3
@@ -107,6 +122,11 @@ def test_setting_defaults_are_typed() -> None:
     assert cs.SETTING_SCHEMAS["llm_zdr"].default is True
     assert cs.validate_setting("llm_zdr", True) is True
     assert cs.validate_setting("llm_zdr", False) is False
+    assert cs.SETTING_SCHEMAS["llm_debug_payloads"].kind == "bool"
+    assert cs.SETTING_SCHEMAS["llm_debug_payloads"].order == 14
+    assert cs.SETTING_SCHEMAS["llm_debug_payloads"].default is False
+    assert cs.validate_setting("llm_debug_payloads", True) is True
+    assert cs.validate_setting("llm_debug_payloads", False) is False
     assert cs.validate_setting("artifacts_dir", "artifacts").as_posix() == "artifacts"
     assert cs.validate_setting("log_level", "INFO") == "INFO"
     assert cs.validate_setting("dev_override_model", None) is None

@@ -880,6 +880,16 @@
       "context": "Aide du réglage de politique de zéro rétention OpenRouter.",
       "help": "models.settings"
     },
+    "settings.llm_debug_payloads.label": {
+      "text": "Debug : journaliser les payloads LLM",
+      "context": "Libellé de réglage : persistance de debug des requêtes et réponses LLM completes.",
+      "help": "models.settings"
+    },
+    "settings.llm_debug_payloads.help": {
+      "text": "Debug uniquement (désactivé par défaut). Stocke en base la requête et la réponse complètes de chaque appel LLM, leurs tailles en octets et les paramètres de raisonnement. Cela augmente le stockage et conserve le contenu du récit ; à réserver au diagnostic. S'applique au prochain job/run sans redémarrage.",
+      "context": "Aide du réglage : avertissement stockage et confidentialité du journal de payloads LLM.",
+      "help": "models.settings"
+    },
     "settings.llm_timeout_s.label": {
       "text": "Délai d'appel (s)",
       "context": "Libellé de réglage : délai par défaut des appels LLM.",

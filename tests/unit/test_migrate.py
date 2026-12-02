@@ -419,6 +419,82 @@ def test_migration_0030_upgrades_and_downgrades_sqlite(tmp_path: Path) -> None:
     assert version == "0029"
 
 
+def test_migration_0031_upgrades_and_downgrades_sqlite(tmp_path: Path) -> None:
+    """Debug des payloads LLM (0031) : colonnes nullables, upgrade/downgrade SQLite."""
+    from alembic import command
+
+    from factory.db.migrate import alembic_config
+
+    db = tmp_path / "alembic-0031.db"
+    setup = create_engine(f"sqlite:///{db}", future=True)
+    try:
+        with setup.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE TABLE llm_calls ("
+                    " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                    " role VARCHAR(32) NOT NULL,"
+                    " model VARCHAR(256) NOT NULL,"
+                    " status VARCHAR(16) NOT NULL)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO llm_calls (role, model, status) "
+                    "VALUES ('extractor', 'm/e', 'ok')"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE TABLE alembic_version ("
+                    " version_num VARCHAR(32) NOT NULL PRIMARY KEY)"
+                )
+            )
+            conn.execute(text("INSERT INTO alembic_version VALUES ('0030')"))
+    finally:
+        setup.dispose()
+
+    settings = Settings(db_url=f"sqlite+aiosqlite:///{db}")
+    cfg = alembic_config(settings)
+    command.upgrade(cfg, "0031")
+
+    debug_columns = {
+        "request_payload",
+        "response_payload",
+        "request_bytes",
+        "response_bytes",
+        "thinking",
+    }
+
+    def read_state() -> tuple[set[str], tuple[object, ...], str]:
+        check = create_engine(f"sqlite:///{db}", future=True)
+        try:
+            with check.connect() as conn:
+                columns = {
+                    row[1] for row in conn.exec_driver_sql("PRAGMA table_info(llm_calls)")
+                }
+                row = conn.exec_driver_sql(
+                    "SELECT request_payload, response_payload, request_bytes, "
+                    "response_bytes, thinking FROM llm_calls WHERE role = 'extractor'"
+                ).fetchone()
+                version = conn.exec_driver_sql(
+                    "SELECT version_num FROM alembic_version"
+                ).scalar_one()
+            return columns, tuple(row), version
+        finally:
+            check.dispose()
+
+    columns, row, version = read_state()
+    assert debug_columns <= columns
+    assert row == (None, None, None, None, None), "aucun backfill"
+    assert version == "0031"
+
+    command.downgrade(cfg, "0030")
+    columns_after, _, version_after = read_state()
+    assert not (debug_columns & columns_after)
+    assert version_after == "0030"
+
+
 def _psycopg_url(url: str) -> str:
     return url.replace("postgresql://", "postgresql+psycopg://")
 

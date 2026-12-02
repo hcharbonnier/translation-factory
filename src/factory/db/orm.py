@@ -530,6 +530,16 @@ class LlmCall(Base):
     idempotency_key: Mapped[str | None] = mapped_column(String(128), index=True)
     status: Mapped[str] = mapped_column(String(16), default="ok")
     payload_ref: Mapped[str | None] = mapped_column(String(1024))
+    # Debug opt-in (`llm_debug_payloads`, migration 0031) : corps de requete et
+    # texte de reponse effectivement echanges, tailles UTF-8 et leviers de
+    # raisonnement utilises. `NULL` quand le reglage est desactive (aucune
+    # ecriture, aucun cout). Ces colonnes ne sont jamais lues par les
+    # consommateur existants (telemetrie, provenance) : acces debug explicite.
+    request_payload: Mapped[dict[str, Any] | None] = mapped_column(JsonType, nullable=True)
+    response_payload: Mapped[str | None] = mapped_column(Text, nullable=True)
+    request_bytes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    response_bytes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    thinking: Mapped[dict[str, Any] | None] = mapped_column(JsonType, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
