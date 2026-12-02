@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 import httpx
 from sqlalchemy import select
 
-from factory.db.orm import AuditLog
+from factory.db.orm import AuditLog, utcnow
+from factory.db.orm import User as UserRow
+from factory.db.orm import UserSession as UserSessionRow
+from factory.web.deps import AuthContext, get_auth
+from factory.web.security import token_digest
 from tests.web.conftest import login, make_user
 
 
@@ -85,6 +91,89 @@ async def test_admin_cannot_delete_self(make_client) -> None:
     me = (await admin.get("/api/auth/me")).json()
     response = await admin.delete(f"/api/users/{me['id']}", headers=headers)
     assert response.status_code == 400
+    assert (await admin.get("/api/auth/me")).json()["role"] == "admin"
+
+
+async def test_last_active_admin_cannot_be_demoted_or_deactivated(make_client) -> None:
+    admin = await make_client()
+    headers = await login(admin, "admin", "admin")
+    me = (await admin.get("/api/auth/me")).json()
+
+    demoted = await admin.patch(
+        f"/api/users/{me['id']}", headers=headers, json={"role": "editor"}
+    )
+    assert demoted.status_code == 409
+    assert "dernier administrateur actif" in demoted.json()["detail"]
+
+    deactivated = await admin.patch(
+        f"/api/users/{me['id']}", headers=headers, json={"is_active": False}
+    )
+    assert deactivated.status_code == 409
+    assert "dernier administrateur actif" in deactivated.json()["detail"]
+
+    current = (await admin.get("/api/auth/me")).json()
+    assert current["role"] == "admin"
+    assert current["is_active"] is True
+
+
+async def test_delete_last_active_admin_is_refused(make_client, app) -> None:
+    admin = await make_client()
+    headers = await login(admin, "admin", "admin")
+    me = (await admin.get("/api/auth/me")).json()
+
+    ghost = UserRow(
+        id=999,
+        username="ghost",
+        password_hash="x",
+        role="admin",
+        is_active=True,
+    )
+    ghost_session = UserSessionRow(
+        user_id=999,
+        token_hash="x",
+        csrf_hash=token_digest(headers["x-csrf-token"]),
+        expires_at=utcnow() + timedelta(hours=1),
+    )
+
+    async def ghost_auth() -> AuthContext:
+        return AuthContext(user=ghost, session=ghost_session)
+
+    app.dependency_overrides[get_auth] = ghost_auth
+    try:
+        response = await admin.delete(f"/api/users/{me['id']}", headers=headers)
+    finally:
+        app.dependency_overrides.pop(get_auth, None)
+
+    assert response.status_code == 409
+    assert "dernier administrateur actif" in response.json()["detail"]
+    assert (await admin.get("/api/auth/me")).json()["role"] == "admin"
+
+
+async def test_second_admin_allows_demotion_and_deactivation(make_client, app) -> None:
+    await make_user(app, "root", "rootpass12", "admin")
+    admin = await make_client()
+    headers = await login(admin, "admin", "admin")
+    users = (await admin.get("/api/users")).json()
+    root = next(u for u in users if u["username"] == "root")
+
+    demoted = await admin.patch(
+        f"/api/users/{root['id']}", headers=headers, json={"role": "editor"}
+    )
+    assert demoted.status_code == 200
+    assert demoted.json()["role"] == "editor"
+
+    promoted = await admin.patch(
+        f"/api/users/{root['id']}", headers=headers, json={"role": "admin"}
+    )
+    assert promoted.status_code == 200
+
+    deactivated = await admin.patch(
+        f"/api/users/{root['id']}", headers=headers, json={"is_active": False}
+    )
+    assert deactivated.status_code == 200
+    assert deactivated.json()["is_active"] is False
+
+    assert (await admin.get("/api/auth/me")).json()["role"] == "admin"
 
 
 async def test_deactivation_revokes_sessions(make_client, app) -> None:

@@ -2,7 +2,7 @@
   "locale": "fr",
   "label": "Français",
   "source_locale": "",
-  "generated_at": "2026-12-02T21:44:03.504Z",
+  "generated_at": "2026-12-02T22:03:35.466Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -3495,6 +3495,11 @@
       "text": "mot de passe à changer",
       "context": "Badge shown next to a username in the users table when the account must change its password at next sign-in.",
       "help": "users.reset"
+    },
+    "users.hint.last_admin": {
+      "text": "Administrateur actif unique : suppression, rétrogradation et désactivation bloquées.",
+      "context": "Hint shown on the row of the only active administrator, explaining that deletion, demotion and deactivation are disabled to keep at least one active admin.",
+      "help": "users.intro"
     },
     "users.btn.revoke_sessions": {
       "text": "Fermer les sessions",

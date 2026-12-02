@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { api, type AuditEntry, type Role, type User } from "../api";
+import { useAuth } from "../auth";
 import { HelpField, HelpNote, HelpTip, useConfirm, usePrompt } from "../help";
 import { useI18n } from "../i18n";
 import {
@@ -30,6 +31,7 @@ const ROLE_TOPIC: Record<Role, string> = {
 
 export function UsersPage() {
   const queryClient = useQueryClient();
+  const { user: currentUser } = useAuth();
   const { t, label, locale } = useI18n();
   const confirm = useConfirm();
   const prompt = usePrompt();
@@ -38,6 +40,11 @@ export function UsersPage() {
     queryKey: ["audit-log"],
     queryFn: () => api<AuditEntry[]>("/audit-log?limit=100"),
   });
+
+  const activeAdmins = (users.data ?? []).filter((u) => u.role === "admin" && u.is_active);
+  const lastActiveAdminId = activeAdmins.length === 1 ? activeAdmins[0].id : null;
+  const isLastActiveAdmin = (user: User) => user.id === lastActiveAdminId;
+  const isSelf = (user: User) => user.id === currentUser?.id;
 
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -242,6 +249,8 @@ export function UsersPage() {
                     <Select
                       className="w-36"
                       value={u.role}
+                      disabled={isLastActiveAdmin(u)}
+                      title={isLastActiveAdmin(u) ? t("users.hint.last_admin") : undefined}
                       onChange={(e) =>
                         update.mutate({ id: u.id, body: { role: e.target.value as Role } })
                       }
@@ -258,8 +267,10 @@ export function UsersPage() {
                 <TD>
                   <input
                     type="checkbox"
-                    className="size-4 cursor-pointer accent-[var(--color-accent)]"
+                    className="size-4 cursor-pointer accent-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
                     checked={u.is_active}
+                    disabled={isLastActiveAdmin(u)}
+                    title={isLastActiveAdmin(u) ? t("users.hint.last_admin") : undefined}
                     onChange={(e) =>
                       update.mutate({ id: u.id, body: { is_active: e.target.checked } })
                     }
@@ -269,6 +280,9 @@ export function UsersPage() {
                   {u.last_login_at ? new Date(u.last_login_at).toLocaleString(locale) : "—"}
                 </TD>
                 <TD>
+                  {isLastActiveAdmin(u) && (
+                    <p className="mb-1 text-xs text-ink-mute">{t("users.hint.last_admin")}</p>
+                  )}
                   <Toolbar>
                     <Button size="sm" onClick={() => void revokeSessions(u)}>
                       {t("users.btn.revoke_sessions")}
@@ -278,7 +292,12 @@ export function UsersPage() {
                       {t("users.btn.reset_password")}
                       <HelpTip topic="users.reset" />
                     </Button>
-                    <Button size="sm" variant="quiet" onClick={() => void removeUser(u)}>
+                    <Button
+                      size="sm"
+                      variant="quiet"
+                      disabled={isLastActiveAdmin(u) || isSelf(u)}
+                      onClick={() => void removeUser(u)}
+                    >
                       {t("users.btn.delete")}
                       <HelpTip topic="users.intro" />
                     </Button>

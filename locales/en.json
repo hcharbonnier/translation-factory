@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-02T21:44:03.501Z",
+  "generated_at": "2026-12-02T22:03:35.447Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -3495,6 +3495,11 @@
       "text": "password to change",
       "context": "Badge shown next to a username in the users table when the account must change its password at next sign-in.",
       "help": "users.reset"
+    },
+    "users.hint.last_admin": {
+      "text": "Last active administrator: deleting, demoting and deactivating are blocked.",
+      "context": "Hint shown on the row of the only active administrator, explaining that deletion, demotion and deactivation are disabled to keep at least one active admin.",
+      "help": "users.intro"
     },
     "users.btn.revoke_sessions": {
       "text": "Close the sessions",
