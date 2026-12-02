@@ -37,7 +37,7 @@ from factory.db.orm import (
 from factory.llm.artifacts import artifact_id
 from factory.llm.client import LlmError, LlmGateway
 from factory.llm.config_store import effective_models, effective_settings
-from factory.llm.roles import ModelsConfig
+from factory.llm.roles import ModelsConfig, RoleConfig
 from factory.models.bible import Bible
 from factory.orchestration.manager import InvalidJobState, JobError, JobManager
 from factory.qa import routing
@@ -110,7 +110,16 @@ def _proposal_reasoning(
     """
     if base.thinking is False:
         return False, None, None, False, None, False
-    profile_type = options.get("type") if isinstance(options, dict) else None
+    if not isinstance(options, dict):
+        return (
+            base.thinking,
+            base.reasoning_effort,
+            base.reasoning_budget,
+            False,
+            None,
+            True,
+        )
+    profile_type = options.get("type")
     if profile_type is None:
         return (
             base.thinking,

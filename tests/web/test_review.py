@@ -33,6 +33,7 @@ from factory.db.orm import TermDecision as TermDecisionRow
 from factory.models.ir import Arc, Chapter, Segment, SegmentType, Work, source_hash
 from factory.orchestration.manager import JobManager
 from factory.qa import routing
+from factory.translation import pipeline as translation_pipeline
 from factory.web.app import create_app
 from tests.helpers import build_stub_gateway, make_transport
 from tests.web.conftest import login, make_user, seed_llm_config

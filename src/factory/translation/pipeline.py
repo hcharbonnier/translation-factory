@@ -37,7 +37,12 @@ from factory.db.orm import Chapter as ChapterRow
 from factory.db.orm import QaResult, Segment, SegmentTerm, Translation
 from factory.db.qa_payload import decode_qa_payload, encode_qa_payload
 from factory.languages import fallback_language_codes, get_profile, translate_rule_blocks
-from factory.llm.client import LlmGateway, find_llm_call, prompt_fingerprint
+from factory.llm.client import (
+    LlmGateway,
+    find_llm_call,
+    idempotency_key,
+    prompt_fingerprint,
+)
 from factory.llm.parallel import fan_out
 from factory.llm.roles import (
     SECOND_CHANCE_ROLE,
