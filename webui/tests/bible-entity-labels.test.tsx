@@ -117,12 +117,12 @@ describe("address matrix entity labels", () => {
     expect(screen.getByText("(Yue Ming)")).toBeTruthy();
     expect(screen.getByText(/Grey text is the current bible translation/)).toBeTruthy();
 
-    const translated = screen.getByText("(Lin Xuan)");
+    const translated = screen.getByTitle(/Lin Xuan - current bible translation/);
     expect(translated.getAttribute("title")).toContain("version 4");
     expect(translated.getAttribute("title")).toContain("namer");
   });
 
-  it("offers the translation in the entity selectors and marks identical forms", () => {
+  it("offers the translation in the entity selectors", () => {
     renderWithProviders(
       <AddressMatrixPanel
         workId="w1"
@@ -135,7 +135,7 @@ describe("address matrix entity labels", () => {
     const options = screen.getAllByRole("option", { name: "Lin (Lin Xuan)" });
     expect(options.length).toBeGreaterThanOrEqual(2);
     expect(screen.queryByRole("option", { name: "Shan (Shan)" })).toBeNull();
-    expect(screen.getAllByText("(same)").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByRole("option", { name: "Shan" })).toBeTruthy();
   });
 });
 
