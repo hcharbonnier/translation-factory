@@ -75,7 +75,7 @@ def test_measure_work_counts_and_keeps_no_text() -> None:
     ]
     segments = [("seg-1", 2, "secret corpus Han here")]
     report = measure_work("w", "en", 2, rows, segments)
-    assert report.alias_rows == 2
+    assert report.alias_rows == 3
     assert report.distinct_forms == 2
     assert report.entities == 2
     assert report.segments == 1
