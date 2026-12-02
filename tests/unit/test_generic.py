@@ -10,6 +10,12 @@ l'environnement de mesure) ; `meta_text`/`balanced_delimiters`/
 
 from __future__ import annotations
 
+import sys
+import types
+from collections.abc import Iterator
+
+import pytest
+
 from factory.context.assembler import Window
 from factory.languages import get_profile
 from factory.models.bible import Bible, TermDecision
@@ -109,33 +115,73 @@ def test_target_script_detects_wrong_script() -> None:
     )
 
 
-def test_target_language_id_is_inert_without_lingua() -> None:
-    """Sans le drapeau (ou sans `lingua`) : inerte et explicite, jamais un faux verdict."""
+class _FakeLinguaLanguage:
+    FRENCH = types.SimpleNamespace(name="FRENCH")
+    GERMAN = types.SimpleNamespace(name="GERMAN")
+
+
+class _FakeConfidence:
+    def __init__(self, language: types.SimpleNamespace, value: float) -> None:
+        self.language = language
+        self.value = value
+
+
+class _FakeDetector:
+    def compute_language_confidence_values(self, text: str) -> list[_FakeConfidence]:
+        language = (
+            _FakeLinguaLanguage.FRENCH if text.startswith("French") else _FakeLinguaLanguage.GERMAN
+        )
+        return [_FakeConfidence(language, 0.99)]
+
+
+class _FakeBuilder:
+    @classmethod
+    def from_all_languages(cls) -> _FakeBuilder:
+        return cls()
+
+    def build(self) -> _FakeDetector:
+        return _FakeDetector()
+
+
+@pytest.fixture
+def fake_lingua(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Inject a stub `lingua` module so CI never needs the optional package."""
+    module = types.ModuleType("lingua")
+    module.Language = _FakeLinguaLanguage
+    module.LanguageDetectorBuilder = _FakeBuilder
+    monkeypatch.setitem(sys.modules, "lingua", module)
+    gen._lingua_built.cache_clear()
+    yield
+    gen._lingua_built.cache_clear()
+
+
+def test_target_language_id_is_inert_without_lingua(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Module absent (sys.modules -> None) : inerte et explicite, jamais un faux verdict."""
+    monkeypatch.setitem(sys.modules, "lingua", None)
+    gen._lingua_built.cache_clear()
     w = _window(_seg("s1", "Bonjour tout le monde, comment allez-vous aujourd'hui ?"))
     french = get_profile("fr")
-    check = gen.check_target_language_id(w, {"s1": "Bonjour à tous."}, french)
+    check = gen.check_target_language_id(w, {"s1": "Bonjour a tous."}, french)
     assert check.passed and check.details is not None and "inactif" in check.details
-    check_on = gen.check_target_language_id(w, {"s1": "Bonjour à tous."}, french, enabled=True)
+    check_on = gen.check_target_language_id(w, {"s1": "Bonjour a tous."}, french, enabled=True)
     assert check_on.passed
-    if gen._lingua_detector()[0] is None:
-        assert check_on.details is not None and "inactif" in check_on.details, (
-            "lingua absent : inactif, jamais d'échec"
-        )
+    assert check_on.details is not None and "inactif" in check_on.details, (
+        "lingua absent : inactif, jamais d'echec"
+    )
+    assert gen._lingua_detector() == (None, None)
 
 
-def test_target_language_id_detects_wrong_language() -> None:
-    """Avec `lingua` (extra optionnelle) : la mauvaise langue est signalée, la
-    bonne passe ; sous le seuil de confiance, jamais signalé."""
-    if gen._lingua_detector()[0] is None:
-        return
+def test_target_language_id_detects_wrong_language(fake_lingua: None) -> None:
+    """Avec `lingua` present (stub sys.modules) : la mauvaise langue est signalee,
+    la bonne passe ; sous le seuil de confiance, jamais signale."""
     w = _window(
-        _seg("s1", "Texte source suffisamment long pour être jugé."),
-        _seg("s2", "Autre segment suffisamment long pour être jugé."),
+        _seg("s1", "French source segment long enough to be judged."),
+        _seg("s2", "German source segment long enough to be judged."),
     )
     french = get_profile("fr")
     translations = {
-        "s1": "Il entra dans la pièce sans un mot et regarda par la fenêtre.",
-        "s2": "Er betrat den Raum ohne ein Wort und sah aus dem Fenster hinaus.",
+        "s1": "French output segment long enough to be judged.",
+        "s2": "German output segment long enough to be judged.",
     }
     check = gen.check_target_language_id(w, translations, french, enabled=True)
     assert not check.passed and check.segment_ids == ["s2"]
@@ -145,7 +191,46 @@ def test_target_language_id_detects_wrong_language() -> None:
     ).passed
     assert gen.check_target_language_id(
         w, translations, french, enabled=True, min_confidence=1.1
-    ).passed, "sous le seuil de confiance (ici > 1) : indéterminé, jamais signalé"
+    ).passed, "sous le seuil de confiance (ici > 1) : indetermine, jamais signale"
+
+
+def test_lingua_detector_is_built_once(fake_lingua: None) -> None:
+    """Le detecteur est construit une seule fois (models `lingua` lourds)."""
+    language_cls, builder_cls = gen._lingua_detector()
+    assert language_cls is _FakeLinguaLanguage
+    assert builder_cls is _FakeBuilder
+    detector = gen._lingua_built()
+    assert detector is not None
+    assert gen._lingua_built() is detector
+
+
+def test_target_language_id_with_real_lingua() -> None:
+    """Chemin paquet reel : execute si l'extra `lingua` est installe, ignore sinon.
+
+    Le stub ci-dessus prouve la logique sans dependance ; ce test garde la
+    couverture du detecteur reel quand `uv sync --extra lingua` est utilise.
+    """
+    pytest.importorskip("lingua")
+    gen._lingua_built.cache_clear()
+    try:
+        w = _window(
+            _seg("s1", "Texte source suffisamment long pour etre juge."),
+            _seg("s2", "Autre segment suffisamment long pour etre juge."),
+        )
+        french = get_profile("fr")
+        translations = {
+            "s1": "Il entra dans la piece sans un mot et regarda par la fenetre.",
+            "s2": "Er betrat den Raum ohne ein Wort und sah aus dem Fenster hinaus.",
+        }
+        disabled = gen.check_target_language_id(w, translations, french)
+        assert disabled.passed and disabled.details is not None and "inactif" in disabled.details
+        check = gen.check_target_language_id(w, translations, french, enabled=True)
+        assert not check.passed and check.segment_ids == ["s2"]
+        assert gen.check_target_language_id(
+            w, {"s1": translations["s1"]}, french, enabled=True
+        ).passed
+    finally:
+        gen._lingua_built.cache_clear()
 
 
 def test_encoding_detects_mojibake() -> None:

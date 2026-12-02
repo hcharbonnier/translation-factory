@@ -374,9 +374,11 @@ chapitre/œuvre jamais traduits (E-4 ✔).
 - **B-5 (contrôles génériques, `qa/generic.py`, pur)** : `copy_of_source` (rapidfuzz `3.14.6`,
   NFKC lettres/chiffres, seuil 90, < 10 caractères non jugé, hors formes `keep` et `author_note`),
   `target_script` (`LanguageProfile.script`, majorité stricte), `target_language_id` (lingua
-  optionnel, extra `lingua-language-detector==2.2.0`, drapeau + seuil de confiance, détecteur
-  construit une fois), `encoding`, `meta_text`, `balanced_delimiters` (**comparé à la source** :
-  seules les ruptures introduites par la traduction), `ngram_repetition` (seuil échelonné par taille
+  optionnel, extra `lingua-language-detector==2.2.0` installé par `uv sync --extra lingua` ;
+  jamais une dépendance dure : sans le paquet le contrôle reste inerte et signalé. Drapeau
+  `generic_lingua_enabled` + seuil `generic_lingua_min_confidence` (défaut mesuré 0,5),
+  détecteur construit une fois), `encoding`, `meta_text`, `balanced_delimiters` (**comparé à la
+  source** : seules les ruptures introduites par la traduction), `ngram_repetition` (seuil échelonné par taille
   de motif + garde source). Graduation à revoir : §2.2.
 - **§6.1 (empreinte de prompt)** : `prompt_fingerprint` dans les clés de chaque étape à prompt
   fichier ; `QaCategory` = 6 valeurs (parité épinglée avec `prompts/v5/judge.md`).
