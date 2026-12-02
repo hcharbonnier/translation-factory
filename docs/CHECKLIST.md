@@ -8,10 +8,10 @@ Checklist **unique** du projet. Elle absorbe `CHECKLIST-migration-litellm.md` (s
 Convention : `- [x]` fait · `- [ ]` à faire · `- [!]` alerte. Preuve = code + test présents.
 Les identifiants (`B-6`, `J2`, `V-8a`, `H11`…) renvoient à `docs/plan.md`.
 
-Reference mesuree le 02/12/2026 sur `ai` a HEAD 22ccd75 (a reactualiser a chaque fusion).
-Chemin par defaut SQLite : **1858 tests verts, 1 skip** (`test_upgrade_schema_on_postgresql`, faute d'instance)
+Reference mesuree le 02/12/2026 sur `ai` a HEAD 08e8bea (a reactualiser a chaque fusion).
+Chemin par defaut SQLite : **1883 tests verts, 1 skip** (`test_upgrade_schema_on_postgresql`, faute d'instance)
 · `mypy --strict` (**170 fichiers**) ·
-`ruff` · bundles i18n **rejoues le 02/12** (1031 chaines, 72 libelles, 121 sujets d'aide,
+`ruff` · bundles i18n **rejoues le 02/12** (1033 chaines, 72 libelles, 121 sujets d'aide,
 parite en/fr OK) ; webui (`tsc`/`test:pure`/`i18n:check`) **rejoues le 02/12** sur `ai`
 (Node.js user-space, quatre commandes vertes ; audit G-1/G-4, réglages et journal d'audit synchronisés). Flaky corrigé le 29/10 :
 `test_stop_active_refuses_unconfirmed_conflicts_over_api` (événement `held` partagé jamais
@@ -804,7 +804,7 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       `reasoning_effort` (paramètre OpenAI top-level) agit : `none` = 0 token, `low` = borné.
       Posé : `judge=none`, `glm=low`. `tool_choice` (objet) refusé en mode thinking côté Alibaba →
       `output_mode=json_schema` pour `namer`. Instruit le 02/12/2026 (voir §16) : surface
-      `/responses` du SDK et rendu des couts a paliers.
+      `/responses` du SDK (mcp epingle) et rendu des couts (corrige).
 - [x] Gates VRAM / residence des poids + KV caches / template Nemotron : **non applicables** et
       clos comme tels (doctrine : aucun hebergement LLM dans ce projet, les modeles sont appeles
       par API) ; seule la metrique de bascules reste un element de code futur
@@ -1008,30 +1008,34 @@ tokens par appel, cout constate < 0,001 USD.
 
 | Surface | Verdict | Modele | Appels | Cout |
 |---|---|---|---|---|
-| chat via `LlmGateway.complete_text` -> `litellm.acompletion` | works ; `llm_calls` porte l'usage (11 in / 2 out) ; cout journalise 0,0 | `deepseek/deepseek-v4-flash` | 1 | ~0,0000014 USD (fournisseur) |
-| `/responses` via `litellm.aresponses` | works apres installation de `mcp` ; BLOCKED sans ce paquet (litellm 1.106.3 importe `litellm.responses.mcp.*` avant de lire `_skip_mcp_handler`) | `deepseek/deepseek-v4-flash` | 1 | ~0,0000014 USD |
+| chat via `LlmGateway.complete_text` -> `litellm.acompletion` | works ; `llm_calls` porte l'usage (11 in / 2 out) ; cout fournisseur journalise (voir rendu des couts) | `deepseek/deepseek-v4-flash` | 1 | ~0,0000014 USD (fournisseur) |
+| `/responses` via `litellm.aresponses` | works with `mcp==2.2.0` pinned in `pyproject.toml`/`uv.lock` ; sans ce paquet, BLOCKED (litellm 1.106.3 importe `litellm.responses.mcp.*` avant de lire `_skip_mcp_handler`) | `deepseek/deepseek-v4-flash` | 1 | ~0,0000014 USD |
+| rendu des couts (`client.sdk_cost`) | fixed : precedence `usage.cost` -> `usage.cost_details` -> parametres caches du SDK -> `litellm.completion_cost` avec l'id fournisseur d'origine -> `None` si inconnu ; cout inconnu : `llm_calls.cost_usd` reste 0,0 et un avertissement unique par run/modele est journalise | n/a | 0 | n/a |
 | `reasoning_effort` | works ; `reasoning_effort=low` accepte (23 tokens de sortie, raisonnement compris) | `deepseek/deepseek-v4-flash` | 1 | ~0,0000052 USD (tarif live) |
 | privacy OpenRouter | non verifiable par API ; `/api/v1/auth/key` n'expose aucun champ privacy/training | n/a | 0 | 0 |
 | cache carte SDK | pas de TTL ; carte chargee a l'import, mutation visible dans le processus, processus neuf recharge | n/a | 0 | 0 |
 
 Constats :
 
-- Cout : `litellm.completion_cost` leve `ModelNotMappedError` sur les reponses
-  OpenRouter parce que l'enveloppe force `openai/<modele>` et le SDK choisit le
-  calculateur `openai` sans revenir a l'entree `deepseek/...` pourtant presente
-  dans `model_cost`. `client.sdk_cost` avale l'erreur et retourne 0 $ (D-M22) :
-  `llm_calls.cost_usd` et le budget USD sous-comptent tous les appels
-  OpenRouter. Le fournisseur expose le cout reel dans `usage.cost` /
-  `usage.cost_details` ; l'enveloppe ne le lit pas.
+- Cout : fixe. `client.sdk_cost` lit d'abord le cout explicite du fournisseur
+  (`usage.cost`, puis `usage.cost_details`, puis les parametres caches
+  `llm_provider-x-litellm-response-cost` des reponses chat et Responses), puis
+  retombe sur `litellm.completion_cost` interroge avec l'**id fournisseur
+  d'origine** (plus le `openai/<modele>` force sur le fil), et rend `None`
+  quand le cout reste inconnu. Un cout inconnu n'ecrit jamais un 0 silencieux
+  comme s'il etait mesure : `llm_calls.cost_usd` reste 0,0 et un avertissement
+  unique par run et par modele est journalise. Le budget USD redevient donc
+  effectif pour les appels OpenRouter.
 - Catalogue vs facture : pour `deepseek/deepseek-v4-flash`, `model_cost` porte
   0,30 / 1,20 USD par million de tokens ; OpenRouter facture 0,12 / 0,17 sur
-  cette route. La carte SDK est donc a la fois mal routee (premier point) et
-  plus chere que le tarif reel.
+  cette route. Quand le fournisseur rapporte son cout, c'est lui qui fait foi ;
+  la carte SDK n'est plus qu'un repli.
 - Paliers : `completion_cost` applique correctement les paliers quand il est
   atteint (verifie hors ligne : cache hit de `gpt-4o-mini`, palier de contexte
-  de `dashscope/qwen-flash` a 300k tokens). `sdk_model_card` n'expose que les
-  tarifs de base ; les champs de palier/cache restent invisibles dans l'ecran
-  Modeles (information seulement, pas de facturation).
+  de `dashscope/qwen-flash` a 300k tokens) ; ce chemin ne sert plus que de
+  repli. `sdk_model_card` n'expose que les tarifs de base ; les champs de
+  palier/cache restent invisibles dans l'ecran Modeles (information seulement,
+  pas de facturation).
 - Cache : `litellm.model_cost` est charge une fois a l'import
   (`litellm/__init__.py`, URL `model_prices_and_context_window.json`, source
   remote constatee, revision `dd0bfcf...`). Aucun TTL, aucun appel projet a
@@ -1039,11 +1043,19 @@ Constats :
   processus recharge la carte. `catalog._models_dev_cache` a un TTL 24 h
   distinct.
 - `responses` : le contrat SDK existe (`OpenRouterResponsesAPIConfig`) et
-  l'appel reel rend `OK` avec usage input/output une fois `mcp` installe. Sans
-  `mcp`, l'import echoue avant tout appel reseau : le protocole
-  `openai_responses` du projet n'est pas utilisable avec les dependances
-  actuelles de `pyproject.toml`. `scripts/validate_llm_provider.py` signale cet
-  etat (`blocked_by_sdk_dependency`).
+  l'appel reel rend `OK` avec usage input/output. Le protocole
+  `openai_responses` du projet est utilisable parce que `mcp==2.2.0` est
+  epingle dans `pyproject.toml` et `uv.lock` (litellm 1.106.3 importe
+  `litellm.responses.mcp.*` avant de lire `_skip_mcp_handler`). Le paquet
+  ajoute ses dependances transitives verrouillees ; `uv lock --check` passe
+  sur **128 paquets**. `scripts/validate_llm_provider.py` ne signale
+  `blocked_by_sdk_dependency` que si `mcp` manque.
+- `llm_data_collection` : reglage opt-in (`null` par defaut, `deny` ou `allow`).
+  La valeur part en `provider.data_collection` **uniquement** pour l'hote exact
+  `openrouter.ai` ou un sous-domaine `*.openrouter.ai` ; un hote trompeur comme
+  `openrouter.ai.evil.example` ne la recoit jamais. `null` n'envoie rien, donc
+  les requetes par defaut restent inchangees. `provider.zdr` n'est pas pose par
+  l'enveloppe.
 
 Checklist operateur privacy OpenRouter (non verifiable par API) :
 
@@ -1052,9 +1064,10 @@ Checklist operateur privacy OpenRouter (non verifiable par API) :
    refuser les fournisseurs qui peuvent entrainer sur les prompts.
 3. Verifier le filtre de retention / data policy et, si requis, n'autoriser que
    les fournisseurs ZDR ou safety-retention.
-4. Pour un besoin par requete, verifier que l'appel porte
-   `provider.data_collection = "deny"` (et `provider.zdr = true` si exige) ;
-   l'enveloppe actuelle ne les pose pas.
+4. Pour un besoin par requete, regler `llm_data_collection` (`deny` ou `allow`)
+   dans la configuration LLM : la valeur part en `provider.data_collection`
+   uniquement pour l'hote exact OpenRouter. La valeur `null` par defaut
+   n'envoie rien. `provider.zdr` n'est pas pose par l'enveloppe.
 5. Consigner : date/heure, libelle de la cle (jamais la cle), etats des
    reglages, et la reponse `/api/v1/auth/key` (`allowed_data_regions`,
    `effective_budget`, `is_free_tier`) comme preuve de la cle utilisee.
