@@ -2,7 +2,7 @@
   "locale": "fr",
   "label": "Français",
   "source_locale": "",
-  "generated_at": "2026-12-02T23:06:30.261Z",
+  "generated_at": "2026-12-02T23:20:19.588Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -2272,7 +2272,7 @@
       "help": "bible.facts"
     },
     "bible.entityLabel.legend": {
-      "text": "Le texte grisé est la traduction courante de la bible, pas nécessairement validée. Survolez-la pour voir sa version et son auteur.",
+      "text": "Le texte grisé à côté d'un nom est la traduction courante de la bible, pas nécessairement validée ; (identique) signifie qu'elle est égale à l'original. Survolez-le pour voir sa version et son auteur.",
       "context": "Legend at the top of the address matrix and relations tabs, explaining the secondary translation shown next to each entity name."
     },
     "bible.entityLabel.translationTitle": {

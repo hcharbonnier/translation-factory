@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-02T23:06:30.239Z",
+  "generated_at": "2026-12-02T23:20:19.579Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -2272,7 +2272,7 @@
       "help": "bible.facts"
     },
     "bible.entityLabel.legend": {
-      "text": "Grey text is the current bible translation, not necessarily validated yet. Hover over it to see its version and author.",
+      "text": "Grey text next to a name is the current bible translation, not necessarily validated yet; (same) means it equals the original. Hover over it to see its version and author.",
       "context": "Legend at the top of the address matrix and relations tabs, explaining the secondary translation shown next to each entity name."
     },
     "bible.entityLabel.translationTitle": {

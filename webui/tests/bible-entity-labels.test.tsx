@@ -45,6 +45,7 @@ function entity(
 const LIN = entity("e1", "Lin", decision("Lin Xuan"));
 const YUE = entity("e2", "Yue", decision("Yue Ming", "council", 6));
 const SAME = entity("e3", "Shan", decision("Shan", "human", 2));
+const PLAIN = entity("e4", "Wei", null);
 
 function renderWithProviders(node: ReactNode) {
   const client = new QueryClient({
@@ -89,6 +90,13 @@ const RULE: AddressRuleInfo = {
   auteur: "human",
 };
 
+const RULE_NO_DECISION: AddressRuleInfo = {
+  ...RULE,
+  id: 2,
+  entity_a: "e4",
+  entity_b: "e4",
+};
+
 const RELATION: RelationInfo = {
   id: 1,
   subject_id: "e1",
@@ -105,8 +113,8 @@ describe("address matrix entity labels", () => {
     renderWithProviders(
       <AddressMatrixPanel
         workId="w1"
-        rules={[RULE]}
-        entities={[LIN, YUE]}
+        rules={[RULE, RULE_NO_DECISION]}
+        entities={[LIN, YUE, PLAIN]}
         canEdit={false}
       />,
     );
@@ -115,11 +123,18 @@ describe("address matrix entity labels", () => {
     expect(screen.getByText("(Lin Xuan)")).toBeTruthy();
     expect(screen.getByText("Yue")).toBeTruthy();
     expect(screen.getByText("(Yue Ming)")).toBeTruthy();
-    expect(screen.getByText(/Grey text is the current bible translation/)).toBeTruthy();
+    expect(screen.getAllByText("Wei")).toHaveLength(2);
+    expect(screen.getAllByText("Wei")[0].parentElement?.textContent).toBe("Wei");
+    expect(screen.getByText(/Grey text next to a name is the current bible translation/)).toBeTruthy();
 
     const translated = screen.getByTitle(/Lin Xuan - current bible translation/);
     expect(translated.getAttribute("title")).toContain("version 4");
     expect(translated.getAttribute("title")).toContain("namer");
+    expect(translated.className).toContain("truncate");
+    expect(screen.getByText("(Lin Xuan)").getAttribute("aria-hidden")).toBe("true");
+    expect(
+      screen.getByText(/Current bible translation, not necessarily validated: Lin Xuan/),
+    ).toBeTruthy();
   });
 
   it("offers the translation in the entity selectors", () => {
@@ -144,8 +159,8 @@ describe("relations entity labels", () => {
     renderWithProviders(
       <RelationsPanel
         workId="w1"
-        relations={[RELATION]}
-        entities={[LIN, YUE]}
+        relations={[RELATION, { ...RELATION, id: 2, subject_id: "e4", object_id: "e4" }]}
+        entities={[LIN, YUE, PLAIN]}
         canEdit={false}
       />,
     );
@@ -154,7 +169,9 @@ describe("relations entity labels", () => {
     expect(screen.getByText("(Lin Xuan)")).toBeTruthy();
     expect(screen.getByText("Yue")).toBeTruthy();
     expect(screen.getByText("(Yue Ming)")).toBeTruthy();
-    expect(screen.getByText(/Grey text is the current bible translation/)).toBeTruthy();
+    expect(screen.getAllByText("Wei")).toHaveLength(2);
+    expect(screen.getAllByText("Wei")[0].parentElement?.textContent).toBe("Wei");
+    expect(screen.getByText(/Grey text next to a name is the current bible translation/)).toBeTruthy();
     expect(screen.getByText(/sibling of/)).toBeTruthy();
   });
 
