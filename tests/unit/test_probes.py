@@ -358,6 +358,64 @@ def test_copy_of_source_probe_skipped_without_records() -> None:
     assert result.n == 0
 
 
+_V13_LATIN_FIXTURE = (
+    Path(__file__).resolve().parents[1] / "fixtures" / "v13-latin-copy-corpus.jsonl"
+)
+
+
+def _v13_latin_rows() -> list[dict[str, object]]:
+    with _V13_LATIN_FIXTURE.open(encoding="utf-8") as fh:
+        return [json.loads(line) for line in fh if line.strip()]
+
+
+def test_copy_of_source_probe_latin_copy_corpus_detected_and_monotone() -> None:
+    """Latin->latin (fr->en): the language-neutral signal tracks the controlled
+    copy ratio and the verbatim copy is caught, without any source-script
+    assumption (the historical gap of V-13)."""
+    rows = _v13_latin_rows()
+    assert [row["copy_ratio"] for row in rows] == [0.0, 0.25, 0.5, 1.0]
+    result = probes.probe_copy_of_source(
+        [
+            (str(row["source"]), str(row["target"]), str(row["target_language"]))
+            for row in rows
+        ]
+    )
+    assert result.verdict == "alert"
+    per = result.detail["per_control"]["copy_of_source"]
+    assert per["fp"] == 1, "only the verbatim copy is a false negative of the bench"
+    assert per["fp_sample"] == ["probe.v13.00003"]
+    similarities = result.detail["copy_similarity"]
+    assert similarities == sorted(similarities), (
+        "copy ratios 0/25/50/100 must yield a non-decreasing similarity"
+    )
+    threshold = probes.generic.DEFAULT_COPY_OF_SOURCE_RATIO
+    assert similarities[0] < threshold
+    assert similarities[1] < threshold
+    assert similarities[2] < threshold
+    assert similarities[3] >= threshold
+    assert similarities[0] < similarities[1] < similarities[2] < similarities[3]
+
+
+def test_copy_of_source_probe_latin_zero_copy_passes_full_copy_alerts() -> None:
+    """The independent translation passes; the verbatim source copy alerts."""
+    rows = {str(row["label"]): row for row in _v13_latin_rows()}
+    zero = rows["correct_translation_0"]
+    full = rows["verbatim_copy_100"]
+    zero_result = probes.probe_copy_of_source(
+        [(str(zero["source"]), str(zero["target"]), str(zero["target_language"]))]
+    )
+    full_result = probes.probe_copy_of_source(
+        [(str(full["source"]), str(full["target"]), str(full["target_language"]))]
+    )
+    threshold = probes.generic.DEFAULT_COPY_OF_SOURCE_RATIO
+    assert zero_result.verdict == "ok"
+    assert zero_result.detail["per_control"]["copy_of_source"]["fp"] == 0
+    assert zero_result.detail["copy_similarity"][0] < threshold
+    assert full_result.verdict == "alert"
+    assert full_result.detail["per_control"]["copy_of_source"]["fp"] == 1
+    assert full_result.detail["copy_similarity"][0] == 100.0
+
+
 # ---------------------------------------------------------------------------
 # judge_agreement (V-8, H9) : désaccord inter-passes — dépend de V-8a.
 # ---------------------------------------------------------------------------

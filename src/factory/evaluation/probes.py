@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from rapidfuzz import fuzz
+
 from factory.context import assembler
 from factory.context.alias_index import AliasIndex
 from factory.context.assembler import Window
@@ -629,6 +631,27 @@ def _v13_window(index: int, text: str) -> Window:
     )
 
 
+def _target_script_detectable(source: str, target_language: str) -> bool:
+    """`target_script` ne peut signaler une copie que si le script source sort
+    du script accepté par la cible.
+
+    Les positifs fabriqués de V-13 sont ``cible = source`` : pour une paire
+    latin->latin (fr->en), la copie est déjà dans le script cible et
+    `target_script` **ne peut pas** la voir — compter ce non-signalement comme
+    un faux négatif rendait tout corpus latin->latin impossible à valider.
+    Le contrôle reste mesuré sur les paires à scripts distincts (zh->en).
+    """
+    profile = get_profile(target_language)
+    accepted = generic.SCRIPT_FAMILIES.get(profile.script or "")
+    if accepted is None:
+        return False
+    letters = [ch for ch in source if ch.isalpha()]
+    if len(letters) < generic.MIN_COMPARE_CHARS:
+        return False
+    in_family = sum(1 for ch in letters if generic._letter_family(ch) in accepted)
+    return in_family < len(letters) * generic.SCRIPT_MAJORITY
+
+
 def probe_copy_of_source(
     records: Iterable[tuple[str, str, str]],
     *,
@@ -652,9 +675,12 @@ def probe_copy_of_source(
     ``threshold`` par contrôle mesuré **et** FN = 0 **et** témoin sain — c'est
     ce verdict qui conditionne la promotion de `copy_of_source` /
     `target_language_id` en `blocking` (doctrine §2.2 : sur verdict avec
-    données, jamais par défaut). Le cas dur **latin→latin** (copie fr→en) n'est
-    pas couvert : corpus synthétique à construire ; un ``ok`` ici ne promet
-    rien sur ce cas (§8).
+    données, jamais par défaut). Le cas dur **latin→latin** (copie fr→en) est
+    couvert par un corpus synthétique versionné
+    (``tests/fixtures/v13-latin-copy-corpus.jsonl``) : `copy_of_source` y
+    réagit de façon monotone au taux de copie, sans hypothèse de script (signal
+    rapidfuzz language-neutral) ; un ``ok`` ici ne promet rien sur un corpus
+    réel (§8).
     """
     entries = list(records)
     if not entries:
@@ -674,6 +700,13 @@ def probe_copy_of_source(
     positives = 0
     fp_samples: dict[str, list[str]] = {name: [] for name in _CONTROLS}
     fn_samples: dict[str, list[str]] = {name: [] for name in _CONTROLS}
+    #: Similarité language-neutral de chaque record (même normalisation que
+    #: `copy_of_source`) : expose le signal continu derrière le seuil binaire,
+    #: notamment pour le corpus latin->latin. Ordre = ordre des records.
+    copy_similarity = [
+        round(float(fuzz.ratio(generic._normalized(source), generic._normalized(target))), 2)
+        for source, target, _target_language in entries
+    ]
 
     def run_control(
         name: str, window: Window, translation: str, target_language: str
@@ -710,6 +743,10 @@ def probe_copy_of_source(
         if len(generic._normalized(source)) >= generic.MIN_COMPARE_CHARS:
             positives += 1
             for name in measured:
+                if name == "target_script" and not _target_script_detectable(
+                    source, target_language
+                ):
+                    continue
                 if run_control(name, window, source, target_language).passed:
                     fn[name] += 1
                     if len(fn_samples[name]) < 10:
@@ -752,7 +789,14 @@ def probe_copy_of_source(
                 "ok": witness_ok,
             },
             "positives_note": "fabriqués : cible = source",
-            "known_limit": "cas dur latin→latin non couvert (copie fr→en : corpus synthétique à construire)",
+            "copy_similarity": copy_similarity,
+            "copy_similarity_note": (
+                "rapidfuzz fuzz.ratio sur formes normalisées, même ordre que les records"
+            ),
+            "known_limit": (
+                "cas latin->latin couvert par corpus synthétique (fr->en) ; "
+                "aucun corpus réel latin->latin mesuré"
+            ),
             "promotion": (
                 "copy_of_source / target_language_id → blocking sur verdict ok (doctrine §2.2)"
             ),
