@@ -1459,7 +1459,7 @@ les tranche pas.
   Evaluation, endpoint `GET /api/works/{work_id}/probes` en lecture seule (rapports dates, plus
   recent d'abord, schema inconnu ignore) et tests associes.
 - **Corpus de référence `example/`** : usage par hypothèse — H5 (quantiles zh→en au niveau
-  **chapitre**, robuste à l'alignement ; un appariement par index est **faux** : 990 ¶ zh ↔ 1038 ¶ en),
+  **chapitre**, robuste a l'alignement ; un appariement par index est **faux** : 990 paragraphes zh pour 1033 paragraphes en (mesure V-12 du 02/12)),
   A5/H11 (négatifs réels), cas `Lake Rusty.`. Inutile pour H1/H3/H4/H6/H7. Un aligneur paragraphe
   (`V-12`) est **adopte** depuis le 02/12 pour l'evaluation par paragraphe : sur les 20 chapitres
   V-11, il aligne 990/990 segments source et 1033/1033 cibles (index : 95,8 % des cibles), detecte
