@@ -112,6 +112,17 @@ export interface TranslationStats {
   second_chance_repair_pct: number;
 }
 
+export type NamePolicyValue = "auto" | "translate" | "keep" | "meaningful";
+
+/** Politique de traduction des noms, par categorie (source de verite serveur). */
+export interface TranslationPolicy {
+  characters: NamePolicyValue;
+  organizations: NamePolicyValue;
+  places: NamePolicyValue;
+  origin: string | null;
+  origin_title: string | null;
+}
+
 export interface Work {
   id: string;
   title: string;
@@ -125,6 +136,7 @@ export interface Work {
   archived_at: string | null;
   relations: WorkRelation[];
   translations: TranslationStats;
+  translation_policy: TranslationPolicy;
 }
 
 export interface WorkDetail extends Work {

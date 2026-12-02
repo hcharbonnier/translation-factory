@@ -8,11 +8,11 @@ import json
 from pathlib import Path
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db import persist
-from factory.db.orm import TermDecision
+from factory.db.orm import LlmCall, TermDecision
 from factory.languages import get_profile
 from factory.models.bible import EntityType
 from factory.models.ir import Chapter, Segment, Work
@@ -537,11 +537,98 @@ async def test_name_entities_collision_keeps_best_ranked_only(
 
 @pytest.mark.parametrize(
     "code,label",
-    [("en", "anglais"), ("fr", "français"), ("ja", "japonais"), ("zh-s", "chinois simplifié")],
+    [("en", "anglais"), ("fr", "franÃ§ais"), ("ja", "japonais"), ("zh-s", "chinois simplifiÃ©")],
 )
 def test_format_namer_prompt_uses_profile_names(code: str, label: str) -> None:
-    """Le nommage s'applique à toute paire : libellés du profil, pas du texte en dur."""
-    text = "œuvre en __SOURCE_LANGUAGE__ vers __TARGET_LANGUAGE__."
+    """Le nommage s'applique Ã  toute paire : libellÃ©s du profil, pas du texte en dur."""
+    text = "Å“uvre en __SOURCE_LANGUAGE__ vers __TARGET_LANGUAGE__."
     formatted = naming_mod.format_namer_prompt(text, code, "fr")
     assert label in formatted
     assert get_profile("fr").name in formatted
+
+
+async def test_naming_context_and_key_include_translation_policy(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """La politique est dans le prompt et le payload ; un changement rejoue les
+    entites non decidees, jamais une decision deja persistee."""
+    work = Work(
+        id="w1",
+        title="T",
+        source_language="en",
+        target_language="fr",
+        translation_policy={
+            "characters": "keep",
+            "organizations": "translate",
+            "places": "auto",
+        },
+    )
+    await persist.save_work(session, work)
+    entity = _entity("Gareth", frequency=2)
+    await reduce_mod.persist_entities(session, work, [entity])
+    await session.commit()
+
+    payloads: list[dict] = []
+    gateway = build_stub_gateway(
+        session, make_transport(_naming_handler(payloads)), tmp_path, run_id="policy-w1"
+    )
+    system_prompt = naming_mod.namer_system_prompt(REPO_ROOT / "prompts", "v5", "en", "fr")
+    assert system_prompt is not None
+    await naming_mod.name_entities(
+        gateway,
+        session,
+        work,
+        [entity],
+        system_prompt=system_prompt,
+        prompt_version="v5",
+        model="m",
+        role="analyst",
+    )
+    assert payloads[0]["politique_de_traduction_des_noms"]["characters"] == "keep"
+    assert payloads[0]["entites_a_trancher"][0]["politique_de_traduction_des_noms"] == "keep"
+
+    keys = set((await session.execute(select(LlmCall.idempotency_key))).scalars().all())
+    assert len(keys) == 1
+
+    # Une politique qui change ne re-tranche pas l'entite deja decidee.
+    work.translation_policy = {
+        "characters": "translate",
+        "organizations": "translate",
+        "places": "auto",
+    }
+    await session.commit()
+    never = build_stub_gateway(session, never_called(), tmp_path, run_id="policy-w1")
+    await naming_mod.name_entities(
+        never,
+        session,
+        work,
+        [entity],
+        system_prompt=system_prompt,
+        prompt_version="v5",
+        model="m",
+        role="analyst",
+    )
+
+    # Entite encore non decidee : la nouvelle politique produit une cle distincte.
+    await session.execute(delete(TermDecision))
+    await session.commit()
+    payloads.clear()
+    second = build_stub_gateway(
+        session, make_transport(_naming_handler(payloads)), tmp_path, run_id="policy-w1"
+    )
+    await naming_mod.name_entities(
+        second,
+        session,
+        work,
+        [entity],
+        system_prompt=system_prompt,
+        prompt_version="v5",
+        model="m",
+        role="analyst",
+    )
+    assert payloads[0]["politique_de_traduction_des_noms"]["characters"] == "translate"
+    all_keys = set(
+        (await session.execute(select(LlmCall.idempotency_key))).scalars().all()
+    )
+    assert len(all_keys) == 2, "la politique entre dans la cle du nommage"
+

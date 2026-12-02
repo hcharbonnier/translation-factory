@@ -2,7 +2,7 @@
   "locale": "fr",
   "label": "Français",
   "source_locale": "",
-  "generated_at": "2026-12-02T22:37:12.592Z",
+  "generated_at": "2026-12-02T23:06:05.470Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -1444,6 +1444,66 @@
       "text": "Aucun job pour l'instant.",
       "context": "Empty-state message displayed in the job history table when no job was ever launched.",
       "help": "job"
+    },
+    "work.name_policy.title": {
+      "text": "Politique de traduction des noms",
+      "context": "Titre du panneau de la fiche oeuvre qui fixe la traduction des noms de personnages, organisations et lieux.",
+      "help": "stage.prepass"
+    },
+    "work.name_policy.intro": {
+      "text": "À définir avant de lancer la pré-passe. Chaque catégorie est indépendante ; Automatique laisse la décision à la bible et au namer.",
+      "context": "Description courte sous le titre du panneau de politique de traduction des noms.",
+      "help": "stage.prepass"
+    },
+    "work.name_policy.dimension.characters": {
+      "text": "Personnages",
+      "context": "Libellé de la catégorie personnages dans le panneau de politique de traduction des noms.",
+      "help": "stage.prepass"
+    },
+    "work.name_policy.dimension.organizations": {
+      "text": "Organisations",
+      "context": "Libellé de la catégorie organisations/factions dans le panneau de politique de traduction des noms.",
+      "help": "stage.prepass"
+    },
+    "work.name_policy.dimension.places": {
+      "text": "Lieux",
+      "context": "Libellé de la catégorie lieux dans le panneau de politique de traduction des noms.",
+      "help": "stage.prepass"
+    },
+    "work.name_policy.value.auto": {
+      "text": "Automatique",
+      "context": "Valeur de politique : aucune contrainte globale, la bible et le namer décident.",
+      "help": "stage.prepass"
+    },
+    "work.name_policy.value.translate": {
+      "text": "Traduire",
+      "context": "Valeur de politique : traduire le nom dans la langue cible.",
+      "help": "stage.prepass"
+    },
+    "work.name_policy.value.keep": {
+      "text": "Conserver",
+      "context": "Valeur de politique : conserver la forme source comme forme cible (choix explicite et tracé).",
+      "help": "stage.prepass"
+    },
+    "work.name_policy.value.meaningful": {
+      "text": "Traduire si significatif",
+      "context": "Valeur de politique : traduire seulement si le nom porte un sens (surnom, titre, calembour), sinon conserver ou translittérer.",
+      "help": "stage.prepass"
+    },
+    "work.name_policy.save": {
+      "text": "Enregistrer la politique",
+      "context": "Bouton qui enregistre la politique de traduction des noms sur la fiche oeuvre.",
+      "help": "stage.prepass"
+    },
+    "work.name_policy.inherited": {
+      "text": "Héritée de {work} ; vos choix locaux ne sont jamais écrasés.",
+      "context": "Indice affiché quand la politique a été copiée depuis une oeuvre de la série.",
+      "help": "import.series"
+    },
+    "work.name_policy.warning": {
+      "text": "Définissez cette politique avant la pré-passe. Un changement rejoue le nommage des entités encore non décidées ; les décisions existantes ne sont jamais re-tranchées.",
+      "context": "Avertissement affiché dans le panneau de politique de traduction des noms.",
+      "help": "stage.prepass"
     },
     "work.series.title": {
       "text": "Série littéraire",

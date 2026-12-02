@@ -8,7 +8,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   api,
@@ -18,6 +18,7 @@ import {
   type Job,
   type JobConflict,
   type JobProgress,
+  type TranslationPolicy,
   type WorkArchive,
   type WorkDetail,
   type WorkPurge,
@@ -35,6 +36,15 @@ import {
   type CreateJobInput,
   type JobActionInput,
 } from "./jobRequests";
+import {
+  DEFAULT_NAME_POLICY,
+  NAME_POLICY_DIMENSIONS,
+  namePolicyChanged,
+  namePolicyDraft,
+  namePolicyPayload,
+  type NamePolicyDimension,
+  type NamePolicyDraft,
+} from "./namePolicy";
 import { unmetStagePrerequisites } from "./stagePrerequisites";
 import {
   Button,
@@ -46,6 +56,7 @@ import {
   Field,
   Panel,
   Progress,
+  Select,
   Stat,
   StatGrid,
   Table,
@@ -231,11 +242,18 @@ export function WorkPage() {
   const [glossary, setGlossary] = useState(true);
   const [outputDir, setOutputDir] = useState("");
   const [inheritResult, setInheritResult] = useState<InheritanceRefresh | null>(null);
+  const [namePolicy, setNamePolicy] = useState<NamePolicyDraft>(DEFAULT_NAME_POLICY);
 
   const work = useQuery({
     queryKey: workQueryKey(workId),
     queryFn: () => api<WorkDetail>(`/works/${workId}`),
   });
+
+  useEffect(() => {
+    if (work.data) {
+      setNamePolicy(namePolicyDraft(work.data.translation_policy));
+    }
+  }, [work.data]);
 
   // Corpus déprécié (D-M24) : badge visuel + relance facultative, jamais auto.
   const drift = useQuery({
@@ -310,6 +328,23 @@ export function WorkPage() {
     onSuccess: (data) => {
       setError(null);
       setInheritResult(data);
+      invalidate();
+    },
+    onError,
+  });
+
+  // Politique de noms : choix local, a poser avant la pre-passe. Le serveur
+  // efface la provenance heritee ; les decisions deja prises ne sont pas
+  // re-tranchees (seules les entites non decidees sont rejouees).
+  const saveNamePolicy = useMutation({
+    mutationFn: () =>
+      api<TranslationPolicy>(`/works/${workId}/translation-policy`, {
+        method: "PUT",
+        body: JSON.stringify(namePolicyPayload(namePolicy)),
+      }),
+    onSuccess: (data) => {
+      setError(null);
+      setNamePolicy(namePolicyDraft(data));
       invalidate();
     },
     onError,
@@ -993,6 +1028,69 @@ export function WorkPage() {
               ))}
           </div>
         </div>
+      </Panel>
+
+      {/* Politique de noms : a poser avant la pre-passe. Trois categories
+          independantes, `auto` par defaut pour ne rien changer aux oeuvres
+          existantes. */}
+      <Panel
+        className="mb-5"
+        title={t("work.name_policy.title")}
+        description={t("work.name_policy.intro")}
+        actions={
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={
+              !canEdit ||
+              archived ||
+              saveNamePolicy.isPending ||
+              !namePolicyChanged(namePolicy, detail.translation_policy)
+            }
+            onClick={() => saveNamePolicy.mutate()}
+          >
+            {t("work.name_policy.save")}
+          </Button>
+        }
+      >
+        <div className="grid gap-4 sm:grid-cols-3">
+          {NAME_POLICY_DIMENSIONS.map((dimension: NamePolicyDimension) => (
+            <Field
+              key={dimension}
+              label={t(`work.name_policy.dimension.${dimension}`)}
+            >
+              <Select
+                value={namePolicy[dimension]}
+                disabled={!canEdit || archived}
+                onChange={(event) =>
+                  setNamePolicy((current) => ({
+                    ...current,
+                    [dimension]: event.target.value as NamePolicyDraft[NamePolicyDimension],
+                  }))
+                }
+              >
+                <option value="auto">{t("work.name_policy.value.auto")}</option>
+                <option value="translate">{t("work.name_policy.value.translate")}</option>
+                <option value="keep">{t("work.name_policy.value.keep")}</option>
+                <option value="meaningful">
+                  {t("work.name_policy.value.meaningful")}
+                </option>
+              </Select>
+            </Field>
+          ))}
+        </div>
+        {detail.translation_policy.origin && (
+          <p className="mt-3 text-xs text-ink-mute">
+            {t("work.name_policy.inherited", {
+              work:
+                detail.translation_policy.origin_title ||
+                detail.translation_policy.origin,
+            })}
+          </p>
+        )}
+        <HelpNote tone="warning" className="mt-3">
+          {t("work.name_policy.warning")}
+        </HelpNote>
       </Panel>
 
       {/* Rail des étapes : l'état de l'étape ET celui de son job, ensemble */}

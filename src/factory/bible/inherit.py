@@ -53,6 +53,7 @@ from factory.db.orm import WorkRelation as WorkRelationRow
 from factory.models.bible import AddressRule, Bible, EntityRelation
 from factory.models.relations import SEQUENCE_KINDS, RelationKind, WorkRelation
 from factory.prepass.reduce import entity_id as mint_entity_id
+from factory.translation_policy import is_explicit, normalize_policy
 
 #: Convention « déjà révélé avant cette œuvre » (D4) : index de chapitre `0`.
 #: `_facts_a_date` et `_evidence_a_date` filtrent `révélé <= chapitre courant` :
@@ -87,6 +88,10 @@ class InheritanceProfile:
     summary: bool = True
     #: Filtre le lexique aux entités dont un alias apparaît dans le texte enfant.
     filter_present: bool = False
+    #: Copie la politique de traduction des noms quand l'enfant n'en a pas.
+    #: Les trois natures de relation la propagent : c'est un choix editorial
+    #: de serie, pas une matiere anachronique comme les faits.
+    policy: bool = True
 
 
 PROFILES: dict[RelationKind, InheritanceProfile] = {
@@ -284,13 +289,50 @@ async def declare_relation(
 
     Une relation déjà déclarée est retournée telle quelle (pas de re-validation :
     elle contredirait la règle « un seul prédécesseur `sequel` » avec elle-même).
+    La politique de traduction des noms du parent est copiée dans l'enfant
+    **seulement** si celui-ci n'en a pas de locale (voir
+    `inherit_translation_policy`).
     """
     existing = await persist.get_work_relation(session, work_id, related_work_id, kind)
     if existing is not None:
+        await inherit_translation_policy(session, existing)
         return existing, []
     warnings = await validate_relation(session, work_id, related_work_id, kind)
     relation = await persist.add_work_relation(session, work_id, related_work_id, kind)
+    await inherit_translation_policy(session, relation)
     return relation, warnings
+
+
+async def inherit_translation_policy(
+    session: AsyncSession, relation: WorkRelation
+) -> bool:
+    """Copie la politique de noms du parent si l'enfant n'a pas de choix local.
+
+    Idempotent. Regles :
+
+    - la nature de la relation doit autoriser l'heritage (`PROFILES[kind].policy`) ;
+    - une politique locale **explicite** (au moins une categorie non ``auto``)
+      n'est jamais ecrasee ;
+    - un parent sans politique explicite ne transmet rien (pas d'``origin``
+      trompeur) ;
+    - quand la copie a lieu, ``translation_policy_origin`` porte l'id du parent.
+
+    Retourne ``True`` si la politique enfant a ete ecrite, ``False`` sinon.
+    """
+    if not PROFILES[relation.kind].policy:
+        return False
+    child = await session.get(WorkRow, relation.work_id)
+    parent = await session.get(WorkRow, relation.related_work_id)
+    if child is None or parent is None:
+        return False
+    if is_explicit(child.translation_policy):
+        return False
+    if not is_explicit(parent.translation_policy):
+        return False
+    child.translation_policy = normalize_policy(parent.translation_policy)
+    child.translation_policy_origin = parent.id
+    await session.flush()
+    return True
 
 
 async def remove_relation(
@@ -793,6 +835,9 @@ async def refresh_inheritance(session: AsyncSession, work_id: str) -> Inheritanc
     outcome = InheritanceOutcome()
     relations = await persist.list_work_relations(session, work_id)
     for relation in relations:
+        # Une politique parentale publiee apres la declaration se propage sur la
+        # reprise explicite, sans jamais ecraser un choix local.
+        await inherit_translation_policy(session, relation)
         report = await inherit_bible(session, relation)
         outcome.reports.append(report)
     return outcome

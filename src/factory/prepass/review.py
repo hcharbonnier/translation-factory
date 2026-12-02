@@ -42,6 +42,11 @@ from factory.orchestration.progress import counter, progress_event
 from factory.prepass import composition
 from factory.prepass.nomenclature import NomenclatureDecision
 from factory.prepass.reduce import entity_id
+from factory.translation_policy import (
+    normalize_policy,
+    policy_block,
+    policy_fingerprint,
+)
 
 # Taille d'un lot de relecture : borne la sortie du juge (verdicts + raisonnement)
 # pour rester sous le timeout de la passerelle — au-delà d'un seul lot,
@@ -89,12 +94,18 @@ async def _review_report(
         )
 
 
-def _judge_system_prompt(source_language: str = "zh-s", target_language: str = "fr") -> str:
+def _judge_system_prompt(
+    source_language: str = "zh-s",
+    target_language: str = "fr",
+    translation_policy: dict[str, Any] | None = None,
+) -> str:
     """Prompt système du relecteur — critères explicites (N3), toute paire de langues.
 
     Le prompt vit dans le code et reste versionné par `prompt_version` dans les
     clés d'idempotence (N9) ; tout changement du rendu d'entrée (payload enrichi)
-    rejoue la relecture (invariant 6).
+    rejoue la relecture (invariant 6). La politique de noms du travail est
+    ajoutée en bloc : une conservation (`keep`) exigée par la politique n'est pas
+    un signal d'alerte, une `keep` contraire a la politique en est un.
     """
     profile = get_profile(source_language)
     src = profile.name
@@ -123,10 +134,15 @@ def _judge_system_prompt(source_language: str = "zh-s", target_language: str = "
         "fournie, vérifie-la. "
         f"Langue de sortie : les justifications et raisons sont rédigées en {tgt}."
         f"{hepburn_note} Réponds UNIQUEMENT en JSON conforme au schéma."
+        f"\n\n{policy_block(translation_policy)}"
     )
 
 
-def _council_batch_system_prompt(source_language: str = "zh-s", target_language: str = "fr") -> str:
+def _council_batch_system_prompt(
+    source_language: str = "zh-s",
+    target_language: str = "fr",
+    translation_policy: dict[str, Any] | None = None,
+) -> str:
     """Prompt système du conseil pour un **lot** de points à trancher."""
     src = get_profile(source_language).name
     tgt = get_profile(target_language).name
@@ -142,6 +158,7 @@ def _council_batch_system_prompt(source_language: str = "zh-s", target_language:
         f"Langue de sortie : les justifications sont rédigées en {tgt}. Réponds "
         "UNIQUEMENT en JSON conforme au schéma : une décision par point, avec le même "
         "`entity_id` que celui du point."
+        f"\n\n{policy_block(translation_policy)}"
     )
 
 
@@ -672,6 +689,11 @@ async def _review(
     """
     chunks = [decisions[i : i + JUDGE_CHUNK] for i in range(0, len(decisions), JUDGE_CHUNK)]
     await _review_report(progress, 0, len(chunks), label)
+    policy = normalize_policy(work.translation_policy)
+    policy_print = policy_fingerprint(policy)
+    judge_prompt = _judge_system_prompt(
+        work.source_language, work.target_language, policy
+    )
     done = 0
 
     async def _one(indexed: tuple[int, list[NomenclatureDecision]]) -> list[ReviewVerdict]:
@@ -707,13 +729,14 @@ async def _review(
             f"b{lot}.{_decisions_digest(work.id, chunk)}.{_composite_digest(chunk_issues)}",
             prompt_version,
             model,
+            policy_print,
         )
         plan = CallPlan(
             role=role,
             messages=[
                 {
                     "role": "system",
-                    "content": _judge_system_prompt(work.source_language, work.target_language),
+                    "content": judge_prompt,
                 },
                 {"role": "user", "content": user},
             ],
@@ -784,13 +807,18 @@ async def _council_batch(
     digest = hashlib.sha256(
         json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
     ).hexdigest()
-    key = idempotency_key("review-council", work.id, digest, prompt_version, model)
+    policy = normalize_policy(work.translation_policy)
+    key = idempotency_key(
+        "review-council", work.id, digest, prompt_version, model, policy_fingerprint(policy)
+    )
     plan = CallPlan(
         role="council",
         messages=[
             {
                 "role": "system",
-                "content": _council_batch_system_prompt(work.source_language, work.target_language),
+                "content": _council_batch_system_prompt(
+                    work.source_language, work.target_language, policy
+                ),
             },
             {"role": "user", "content": user},
         ],

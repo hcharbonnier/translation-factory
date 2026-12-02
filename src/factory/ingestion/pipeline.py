@@ -246,7 +246,12 @@ async def ingest_file(
     await _notify(progress, {"phase": "saving", "current": 0, "total": 0, "message": "enregistrement"})
     await persist.save_work(session, work)
     if relation is not None and related_work_id is not None:
-        await persist.add_work_relation(session, work.id, related_work_id, relation)
+        work_relation = await persist.add_work_relation(
+            session, work.id, related_work_id, relation
+        )
+        # Politique de noms : copiee depuis l'oeuvre de reference seule si
+        # l'enfant n'a pas de choix local (une re-ingestion ne l'ecrase pas).
+        await inherit_mod.inherit_translation_policy(session, work_relation)
     await _notify(
         progress,
         {

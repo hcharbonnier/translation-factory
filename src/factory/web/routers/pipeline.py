@@ -56,6 +56,8 @@ from factory.web.schemas import (
     Role,
     StopRequest,
     TranslationStatsOut,
+    TranslationPolicyIn,
+    TranslationPolicyOut,
     WorkArchiveOut,
     WorkDetailOut,
     WorkOut,
@@ -63,6 +65,7 @@ from factory.web.schemas import (
     WorkRelationCreate,
     WorkRelationOut,
 )
+from factory.translation_policy import normalize_policy
 
 router = APIRouter(prefix="/api", tags=["pipeline"])
 
@@ -268,6 +271,21 @@ async def _relations_out(session: AsyncSession, work_id: str) -> list[WorkRelati
     return (await _relations_by_work(session, [work_id])).get(work_id, [])
 
 
+async def _translation_policy_out(
+    session: AsyncSession, work: WorkRow
+) -> TranslationPolicyOut:
+    """Politique effective de l'oeuvre (``auto`` quand la colonne est NULL)."""
+    origin_title: str | None = None
+    if work.translation_policy_origin:
+        origin_work = await session.get(WorkRow, work.translation_policy_origin)
+        origin_title = origin_work.title if origin_work is not None else None
+    return TranslationPolicyOut(
+        **normalize_policy(work.translation_policy),
+        origin=work.translation_policy_origin,
+        origin_title=origin_title,
+    )
+
+
 @router.get("/works", response_model=list[WorkOut])
 async def list_works(auth: Viewer, session: DbSession) -> list[WorkOut]:
     del auth
@@ -300,6 +318,7 @@ async def list_works(auth: Viewer, session: DbSession) -> list[WorkOut]:
                 archived_at=work.archived_at,
                 relations=relations_by_work.get(work.id, []),
                 translations=state["translations"],
+                translation_policy=await _translation_policy_out(session, work),
             )
         )
     return result
@@ -331,9 +350,74 @@ async def get_work(
         archived_at=work.archived_at,
         relations=await _relations_out(session, work.id),
         translations=state["translations"],
+        translation_policy=await _translation_policy_out(session, work),
         jobs=jobs,
         stages=stages,
     )
+
+
+@router.get(
+    "/works/{work_id}/translation-policy", response_model=TranslationPolicyOut
+)
+async def get_translation_policy(
+    work_id: str, auth: Viewer, session: DbSession
+) -> TranslationPolicyOut:
+    """Politique de traduction des noms (lecture pour tout compte authentifie).
+
+    ``NULL`` en base equivaut a ``auto`` sur les trois categories : une oeuvre
+    anterieure ne change pas de comportement sans choix explicite.
+    """
+    del auth
+    work = await session.get(WorkRow, work_id)
+    if work is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="œuvre introuvable")
+    return await _translation_policy_out(session, work)
+
+
+@router.put(
+    "/works/{work_id}/translation-policy",
+    response_model=TranslationPolicyOut,
+    dependencies=[Depends(require_csrf)],
+)
+async def set_translation_policy(
+    work_id: str,
+    payload: TranslationPolicyIn,
+    auth: EditorUser,
+    session: DbSession,
+) -> TranslationPolicyOut:
+    """Enregistre la politique de noms du travail (admin/editeur, tracee).
+
+    L'ecriture est locale : ``translation_policy_origin`` retombe a ``NULL``.
+    La politique entre dans le manifeste de pre-passe et dans la cle
+    d'idempotence du nommage : un changement rejoue les entites **encore non
+    decidees**. Les decisions existantes ne sont jamais re-tranchees (invariant
+    2) ; le re-nommage explicite reste le seul chemin pour les reviser.
+    """
+    work = await session.get(WorkRow, work_id)
+    if work is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="œuvre introuvable")
+    if work.archived_at is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="œuvre archivée : politique non modifiable",
+        )
+    before = normalize_policy(work.translation_policy)
+    work.translation_policy = payload.model_dump(mode="json")
+    work.translation_policy_origin = None
+    audit.record(
+        session,
+        action="work.translation_policy.update",
+        user_id=auth.user.id,
+        entity_type="work",
+        entity_id=work_id,
+        detail={
+            "before": before,
+            "after": work.translation_policy,
+            "origin": None,
+        },
+    )
+    await session.commit()
+    return await _translation_policy_out(session, work)
 
 
 @router.get("/works/{work_id}/config-drift", response_model=ConfigDriftOut)
