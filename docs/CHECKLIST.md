@@ -1067,7 +1067,12 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
 - [x] Coût du pilote dans les prévisions (juge séparé inclus) — mesuré §13 : juge ≈ 64–79 % des
       jetons selon la chaîne
 - [ ] Dérive stylistique mesurée sur échantillons à intervalles réguliers
-- [ ] Qualité de la pré-passe (collisions résiduelles = 0)
+- [x] Qualite de la pre-passe (collisions residuelles = 0) -- alias measure 02/12/2026:
+      0 table / 0 span collisions on wpilot (339 entities, 372 current aliases, 990 segments)
+      and wwitness (28, 29, 143); deterministic Aho-Corasick,
+      `scripts/measure_alias_collisions.py`, artifact
+      `artifacts/prepass/2026-12-02-alias-collisions.md`. Target-form nomenclature
+      collisions (A-8) are a separate metric, closed by N3.
 - [ ] Biais du juge calibré (minimum `MIN_ANNOTATED = 30`, calibration 30 dev + 30 test, objectif 200)
 - [x] Limites de débit fournisseur (RPM/TPM, backoff) — vécu 28/10 : fenêtres de rejet ~90 s ;
       retries SDK portés à 15 (6 essais ≈ 15 s de patience ne suffisaient pas — `MAX_RETRY_DELAY`
@@ -1120,6 +1125,9 @@ Chaînes exécutées sur `pilot.db` (copie de conservation : `archive/pilot-j1-2
 - **Pré-passe** : 0 entité non décidée, 0 repli « identité » persisté, 0 `keep` silencieux
   (A-7) ; collisions résiduelles 3–5 et incohérences composées 11–43 tracées au gel (A-8/A-9) ;
   19 résumés de chapitre sur 20 pour A (un chapitre sans segments propres au découpage).
+  Mesure alias source du 02/12/2026 : **0 collision de table et 0 collision d'étendue** sur
+  `wpilot` et `wwitness` (`artifacts/prepass/2026-12-02-alias-collisions.md`) ; les 3–5
+  ci-dessus sont des collisions de **forme cible** (métrique distincte, close par N3).
 - **E-5b observé** (B) : crédits « Translator: Strivon, Ash / Editor: Geoffrey_, Lancent » ingérés
   comme récit **et** comme entités (« Ash Strivon » / `namer : transliterate`, « Geoffrey_ » et
   « Lancent » / `keep` tracé). Défaut documenté, non corrigé.

@@ -1693,6 +1693,16 @@ les tranche pas.
   decide tous les types), donc (c) desactive la persistance mecanique conformement a D-N2 et
   (c) litteral vaut (b) avec 0 appel. Le harnais refuse la base `pilot.db` du depot, n'ecrit
   que sous `artifacts/` et rejoue les appels par cle d'idempotence (ordre du jeu fixe).
+- **Collisions d'alias residuelles (02/12/2026)** : mesure deterministe Aho-Corasick
+  (`scripts/measure_alias_collisions.py`, artefact
+  `artifacts/prepass/2026-12-02-alias-collisions.md`) sur la table d'alias courante
+  (derniere version par `(entity_id, alias_form)`) et le corpus des deux oeuvres :
+  **0 collision de table et 0 collision d'etendue** -- wpilot 339 entites / 372 alias
+  courants / 990 segments, wwitness 28 / 29 / 143. Definition figee avant comptage : une
+  meme forme courante portee par >= 2 IDs d'entite, et une meme etendue `[start, end)`
+  revendiquee par >= 2 IDs. La revendication CHECKLIST "collisions residuelles = 0" tient
+  pour les alias source ; les collisions de **forme cible** (A-8, 3-5 au gel) sont une
+  metrique distincte, deja close par N3.
 - **Critère d'acceptation global** : kappa juge/humain ≥ seuil sur chaque paire testée ; 0 segment
   « copie de source » non détecté sur le jeu adverse ; 0 écart de genre non signalé sur les
   personnages à genre connu ; rerun sur même œuvre = mêmes clés ; aucune traduction publiée ne
