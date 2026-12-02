@@ -23,10 +23,10 @@ la traçabilité des modifications.
 |---|---|---|
 | Pipeline par étapes (ingest → prepass → translate → audit → export) | `cli.py`, `ingestion/`, `prepass/`, `translation/`, `audit/`, `export/` | Chaque étape devient une action pilotable |
 | Signaux `pause` / `resume` / `stop` + query `state` | `temporal/book_workflow.py` | Boutons pause/reprise/arrêt sur un run |
-| Idempotence par `context_hash` + clé d'idempotence | `translation/pipeline.py`, `llm/gateway.py` | Relance sûre d'une étape, reprise sans doublon |
+| Idempotence par `context_hash` + clé d'idempotence | `translation/pipeline.py`, `llm/client.py` | Relance sûre d'une étape, reprise sans doublon |
 | Bible append-only (version + `auteur` déjà prévus : `human`) | `db/orm.py` (`term_decisions`, `style_guide`) | Retouche humaine = nouvelle version, jamais d'écrasement |
 | Invalidation par hash (marquage `stale`, file de re-traduction) | `audit/invalidation.py` (`invalidate_stale`) | Déclenchée automatiquement après retouche de bible |
-| Journal `llm_calls` (rôle, modèle, coût, latence, prompt) | `llm/gateway.py` | Toute suggestion LLM de l'UI passe par la passerelle → tracée |
+| Journal `llm_calls` (rôle, modèle, coût, latence, prompt) | `llm/client.py` | Toute suggestion LLM de l'UI passe par la passerelle → tracée |
 | Tables `runs`, `chapters.status` | `db/orm.py` | Socle de l'état de pipeline exposé à l'UI |
 | Passerelle LLM injectable (stub en test) | `tests/helpers.py` | Tests API sans réseau |
 
