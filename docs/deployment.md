@@ -138,6 +138,9 @@ bash scripts/backup_db.sh
 
 # Base et destination explicites
 bash scripts/backup_db.sh --database-url "$FACTORY_DB_URL" --dest /srv/backups/factory
+
+# Verification a blanc : chemin absolu et commande, sans creer ni ecrire
+bash scripts/backup_db.sh --dest /srv/backups/factory --dry-run
 ```
 
 Le dump est au format custom, horodate en UTC (`factory-YYYYmmddTHHMMSSZ.dump`),
@@ -170,6 +173,7 @@ Description=Sauvegarde quotidienne translation-factory
 [Timer]
 OnCalendar=*-*-* 03:17:00
 Persistent=true
+Unit=factory-backup.service
 
 [Install]
 WantedBy=timers.target
@@ -180,10 +184,11 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now factory-backup.timer
 ```
 
-Equivalent cron (l'environnement est source, jamais recopie dans la crontab) :
+Equivalent cron (l'environnement est source avec `set -a` pour exporter les
+variables vers le script, jamais recopie dans la crontab) :
 
 ```cron
-17 3 * * * . /etc/translation-factory/env && cd /opt/translation-factory && bash scripts/backup_db.sh --dest /srv/backups/factory >>/var/log/factory-backup.log 2>&1
+17 3 * * * set -a; . /etc/translation-factory/env; set +a; cd /opt/translation-factory && bash scripts/backup_db.sh --dest /srv/backups/factory >>/var/log/factory-backup.log 2>&1
 ```
 
 Retention : garder par exemple 14 sauvegardes quotidiennes et 6 a 12
@@ -207,9 +212,10 @@ bash scripts/restore_db.sh /srv/backups/factory/factory-20261201T031700Z.dump \
 
 La cible est obligatoire et doit deja exister. Le script refuse de restaurer
 dans une base dont les tables coeur (`works`, `arcs`, `chapters`, `segments`,
-`entities`) sont non vides, sauf avec `--force` (qui ajoute `--clean
---if-exists`). La restauration est atomique (`--single-transaction`) et ignore
-proprietaires et privileges du dump.
+`entities`) sont non vides ou dont le schema coeur est incomplet, sauf avec
+`--force` (qui ajoute `--clean --if-exists`). L'archive est validee avant tout
+acces en ecriture ; la restauration est atomique (`--single-transaction`) et
+ignore proprietaires et privileges du dump.
 
 Exercice de reprise sur une base jetable :
 
@@ -225,6 +231,17 @@ Exercice de reprise sur une base jetable :
    (`dropdb --dbname="$DRILL_DB_URL"`).
 5. Consigner la date, le dump teste et le resultat ; refaire l'exercice a
    intervalle regulier et apres tout changement de version de PostgreSQL.
+
+Checklist operateur pour chaque exercice :
+
+- [ ] dump recent present, lisible et non vide ;
+- [ ] base jetable creee sur une instance de test, URL cible distincte de la
+      production ;
+- [ ] restauration terminee sans erreur avec `--target-url` explicite ;
+- [ ] comptages `works`, `chapters`, `segments` coherents avec la production ;
+- [ ] `alembic_version` conforme a la version attendue ;
+- [ ] base jetable supprimee ;
+- [ ] date, dump teste et resultat consignes.
 
 Secrets : `FACTORY_DB_URL` et les URL cible restent dans un fichier
 d'environnement 0600 ou un coffre de secrets, jamais dans la crontab, un ticket

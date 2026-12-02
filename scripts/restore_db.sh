@@ -35,7 +35,8 @@ Options:
 
 La restauration est atomique (--single-transaction) et ignore les
 proprietaires et privileges du dump (--no-owner --no-privileges), adapte a un
-exercice de reprise sur une base jetable.
+exercice de reprise sur une base jetable. L'archive est validee
+(pg_restore --list) avant tout acces en ecriture a la cible.
 EOF
 }
 
@@ -90,22 +91,30 @@ done
 [ -n "${TARGET_URL}" ] || die "aucune base cible: --target-url est obligatoire (aucune valeur par defaut)"
 [ -f "${DUMP}" ] || die "fichier de sauvegarde introuvable: ${DUMP}"
 [ -r "${DUMP}" ] || die "fichier de sauvegarde illisible: ${DUMP}"
+[ -s "${DUMP}" ] || die "fichier de sauvegarde vide: ${DUMP}"
 
 command -v pg_restore >/dev/null 2>&1 || die "pg_restore introuvable dans PATH (installer postgresql-client)"
 command -v psql >/dev/null 2>&1 || die "psql introuvable dans PATH (installer postgresql-client)"
 
+pg_restore --list "${DUMP}" >/dev/null 2>&1 \
+  || die "archive invalide ou illisible (pg_restore --list a echoue): ${DUMP}"
+
 export PGCONNECT_TIMEOUT="${PGCONNECT_TIMEOUT:-10}"
 
 CORE_TABLES="works arcs chapters segments entities"
+CORE_TOTAL=0
+EXISTING=0
 NONEMPTY=""
+MISSING=""
 
 for table in ${CORE_TABLES}; do
+  CORE_TOTAL=$((CORE_TOTAL + 1))
   exists="$(psql --no-password "${TARGET_URL}" -v ON_ERROR_STOP=1 -tAc \
     "SELECT to_regclass('public.${table}') IS NOT NULL" 2>/dev/null)" \
     || die "impossible d'interroger la base cible: $(sanitize_url "${TARGET_URL}")"
   case "${exists}" in
-    t|true|1) ;;
-    *) continue ;;
+    t|true|1) EXISTING=$((EXISTING + 1)) ;;
+    *) MISSING="${MISSING} ${table}"; continue ;;
   esac
   has_rows="$(psql --no-password "${TARGET_URL}" -v ON_ERROR_STOP=1 -tAc \
     "SELECT EXISTS (SELECT 1 FROM public.${table} LIMIT 1)" 2>/dev/null)" \
@@ -115,12 +124,26 @@ for table in ${CORE_TABLES}; do
   esac
 done
 
-if [ -n "${NONEMPTY}" ]; then
-  if [ "${FORCE}" != 1 ]; then
-    die "la base cible contient deja des donnees dans:${NONEMPTY}; utiliser --force pour ecraser"
+PARTIAL=0
+if [ "${EXISTING}" -gt 0 ] && [ "${EXISTING}" -lt "${CORE_TOTAL}" ]; then
+  PARTIAL=1
+fi
+
+if [ -n "${NONEMPTY}" ] || [ "${PARTIAL}" = 1 ]; then
+  REASON=""
+  if [ -n "${NONEMPTY}" ]; then
+    REASON="donnees dans:${NONEMPTY}"
   fi
-  printf 'AVERTISSEMENT: --force, restauration par-dessus des donnees existantes: %s\n' \
-    "$(echo "${NONEMPTY}" | sed 's/^ //')" >&2
+  if [ "${PARTIAL}" = 1 ]; then
+    if [ -n "${REASON}" ]; then
+      REASON="${REASON}; "
+    fi
+    REASON="${REASON}schema coeur incomplet (tables absentes:${MISSING})"
+  fi
+  if [ "${FORCE}" != 1 ]; then
+    die "la base cible n'est pas vide (${REASON}); utiliser --force pour ecraser"
+  fi
+  printf 'AVERTISSEMENT: --force, restauration par-dessus: %s\n' "${REASON}" >&2
 fi
 
 printf 'Restauration de %s vers %s\n' "${DUMP}" "$(sanitize_url "${TARGET_URL}")" >&2
