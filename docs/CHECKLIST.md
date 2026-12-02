@@ -8,9 +8,13 @@ Checklist **unique** du projet. Elle absorbe `CHECKLIST-migration-litellm.md` (s
 Convention : `- [x]` fait · `- [ ]` à faire · `- [!]` alerte. Preuve = code + test présents.
 Les identifiants (`B-6`, `J2`, `V-8a`, `H11`…) renvoient à `docs/plan.md`.
 
-Reference mesuree le 02/12/2026 sur `ai` a HEAD 08e8bea (a reactualiser a chaque fusion).
-Chemin par defaut SQLite : **1883 tests verts, 1 skip** (`test_upgrade_schema_on_postgresql`, faute d'instance)
-· `mypy --strict` (**170 fichiers**) ·
+Reference mesuree le 02/12/2026 sur `ai` a HEAD 513bb12 (a reactualiser a chaque fusion).
+Chemin par defaut SQLite : **1896 tests verts, 2 skips** :
+`tests/unit/test_generic.py::test_target_language_id_with_real_lingua` (module optionnel
+`lingua` absent) et `tests/unit/test_migrate.py::test_upgrade_schema_on_postgresql`
+(`FACTORY_TEST_PG_URL` absent, skip propre au chemin SQLite par defaut ; ce test ne
+tourne que sur le chemin PostgreSQL)
+· `mypy --strict` (**170 fichiers physiques**, 172 sources de build) ·
 `ruff` · bundles i18n **rejoues le 02/12** (1033 chaines, 72 libelles, 121 sujets d'aide,
 parite en/fr OK) ; webui (`tsc`/`test:pure`/`i18n:check`) **rejoues le 02/12** sur `ai`
 (Node.js user-space, quatre commandes vertes ; audit G-1/G-4, réglages et journal d'audit synchronisés). Flaky corrigé le 29/10 :
@@ -920,7 +924,8 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       relecture humaine reste souhaitable) → `annotate-merge` →
       `translate-factory calibrate` / `POST /api/calibrate` ; **juge courant au 02/12/2026 :
       `deepseek/deepseek-v4.1-flash-1017`** (D-J18), toute mesure anterieure doit nommer son
-      juge
+      juge ; requalification D-J19 faite sur ce juge (kappa test 0,138, PAS eligible vs
+      garde 0,30), la relecture humaine du jeu reste l'etape ouverte
 - [x] Pilote de coût 20 chapitres (J1) — 29/10, résultats §13
 - [x] Fumée E2E non-chinoise (J1) — 29/10 (B en→fr, C fr→en), résultats §13
 - [ ] Re-pilote de coût par paire + calibration `RATIO_BOUNDS` sur ja→fr

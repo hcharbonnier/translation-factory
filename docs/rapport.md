@@ -379,7 +379,11 @@ Une fumee via la passerelle rend un JSON analysable en ~10,9 s pour 1,29e-05 USD
 D-M9 est satisfait : le traducteur est `z-ai/glm-5.3-flash`, deepseek est une autre
 famille (garde-fou porte par l'admin, pas par le code). H8/V-9, la requalification
 kappa et l'A/B seconde chance se mesurent avec ce juge ; toute mesure anterieure doit
-nommer son juge. Item operationnel ouvert, non corrige ici : le `.venv` racine a un
+nommer son juge. La requalification D-J19 (02/12/2026) mesure kappa dev -0,066 /
+test 0,138 (barre majeure) et kappa test 0,076 avec ECE 0,715 (barre E.6 informative) ;
+la garde de capacite 0,30 n'est pas franchie (**NOT ELIGIBLE**) : verdicts sous
+controle humain. Les labels proxy sont traites comme reference humaine (annotateur
+unique, donc aucun kappa inter-annotateurs). Item operationnel ouvert, non corrige ici : le `.venv` racine a un
 namespace `litellm` casse (`litellm.__file__` vaut `None`) ; les venvs de worktree sont
 sains.
 
