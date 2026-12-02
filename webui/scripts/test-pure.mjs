@@ -190,7 +190,7 @@ assert.equal(stable.remainingMs, 4000, "rythme stable : 2 unites/s, 8 restantes 
 assert.equal(stable.msPerUnit, 500, "duree par unite : 500 ms");
 
 const early = computeEta([etaSample(0, 0), etaSample(1, 1), etaSample(2, 2)], 2000);
-assert.equal(early.remainingMs, 10000, "avant acceleration : 1 unite/s -> 10 s");
+assert.equal(early.remainingMs, 8000, "avant acceleration : 1 unite/s, 8 restantes -> 8 s");
 const accelerated = computeEta(
   [
     etaSample(0, 0),
