@@ -57,6 +57,25 @@ type TabKey = "backends" | "models" | "roles" | "settings";
 const PROTOCOLS = ["openai_chat", "openai_responses"];
 const OUTPUT_MODES = ["tool_call", "json_schema", "auto"];
 
+/** Types de reglage edites dans un champ numerique HTML. */
+const NUMERIC_SETTING_KINDS = new Set(["int", "int|null", "float"]);
+
+function isNumericKind(kind: string): boolean {
+  return NUMERIC_SETTING_KINDS.has(kind);
+}
+
+/**
+ * Normalise une saisie numerique bornee : vide ou non finie = pas de mise a
+ * jour, valeur hors borne = borne (jamais un negatif envoye tel quel).
+ */
+function clampNumericInput(raw: string, minimum: number, integer: boolean): number | null {
+  if (raw.trim() === "") return null;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) return null;
+  const value = integer ? Math.trunc(parsed) : parsed;
+  return Math.max(minimum, value);
+}
+
 /** Message localisé d'un état de clé maîtresse non valide (D-M3). */
 function masterKeyProblemKey(state: LlmSecretsStatus["master_key_state"]): string {
   if (state === "placeholder") return "models.secrets.master_key_placeholder";
@@ -127,7 +146,7 @@ export function ModelsPage() {
 
 // ------------------------------------------------------------------ backends
 
-function BackendsTab({
+export function BackendsTab({
   canWrite,
   onError,
 }: {
@@ -242,6 +261,16 @@ function BackendsTab({
       return;
     }
     const headers = Object.keys(parsed).length ? parsed : null;
+    const timeoutS = Number(form.timeout_s ?? 600);
+    const maxConcurrency = Number(form.max_concurrency ?? 0);
+    if (!Number.isFinite(timeoutS) || timeoutS < 1) {
+      onError(t("models.backends.form.timeout_error"));
+      return;
+    }
+    if (!Number.isInteger(maxConcurrency) || maxConcurrency < 0) {
+      onError(t("models.backends.form.concurrency_error"));
+      return;
+    }
     const body: LlmBackendInput = {
       name: form.name,
       provider: form.provider,
@@ -249,8 +278,8 @@ function BackendsTab({
       base_url: isCustom ? form.base_url : (activePreset?.base_url ?? form.base_url),
       api_key: form.api_key || undefined,
       extra_headers: headers,
-      timeout_s: form.timeout_s,
-      max_concurrency: form.max_concurrency,
+      timeout_s: timeoutS,
+      max_concurrency: maxConcurrency,
       enabled: form.enabled,
     };
     if (editing) {
@@ -528,16 +557,24 @@ function BackendsTab({
               <TextInput
                 type="number"
                 min={1}
+                aria-label={t("models.backends.form.timeout")}
                 value={form.timeout_s ?? 600}
-                onChange={(e) => setForm({ ...form, timeout_s: Number(e.target.value) })}
+                onChange={(e) => {
+                  const next = clampNumericInput(e.target.value, 1, false);
+                  if (next !== null) setForm({ ...form, timeout_s: next });
+                }}
               />
             </Field>
             <Field label={t("models.backends.form.concurrency")}>
               <TextInput
                 type="number"
                 min={0}
+                aria-label={t("models.backends.form.concurrency")}
                 value={form.max_concurrency ?? 0}
-                onChange={(e) => setForm({ ...form, max_concurrency: Number(e.target.value) })}
+                onChange={(e) => {
+                  const next = clampNumericInput(e.target.value, 0, true);
+                  if (next !== null) setForm({ ...form, max_concurrency: next });
+                }}
               />
             </Field>
             <Checkbox
@@ -1558,7 +1595,7 @@ function RoleCard({
 
 // ------------------------------------------------------------------ réglages
 
-function SettingsTab({
+export function SettingsTab({
   canWrite,
   onError,
 }: {
@@ -1613,17 +1650,69 @@ function SettingsTab({
       : String(setting.value);
   }
 
+  function numericRangeError(setting: LlmSettingInfo): string {
+    if (setting.minimum !== null && setting.maximum !== null) {
+      return t("models.settings.out_of_range", {
+        min: setting.minimum,
+        max: setting.maximum,
+      });
+    }
+    if (setting.minimum !== null) {
+      return t("models.settings.min_value", { min: setting.minimum });
+    }
+    if (setting.maximum !== null) {
+      return t("models.settings.max_value", { max: setting.maximum });
+    }
+    return t("models.settings.invalid_number");
+  }
+
   function commit(setting: LlmSettingInfo) {
     const raw = rawValue(setting);
-    let parsed: unknown = raw;
-    if (setting.kind === "int") parsed = raw === "" ? null : Number.parseInt(raw, 10);
-    else if (setting.kind === "int|null") parsed = raw === "" ? null : Number.parseInt(raw, 10);
-    else if (setting.kind === "float") parsed = raw === "" ? null : Number.parseFloat(raw);
-    else if (setting.kind === "bool") parsed = raw === "true";
-    else if (setting.kind === "str|null") parsed = raw === "" ? null : raw;
-    // Un blur sans modification ne doit rien persister : écrire la valeur
-    // affichée créerait une ligne `app_settings` qui prime sur `.env`.
     const current = setting.value === undefined ? null : setting.value;
+
+    if (isNumericKind(setting.kind)) {
+      const trimmed = raw.trim();
+      if (trimmed === "") {
+        // Vide n'est accepte que pour les types nullables : un `int`/`float`
+        // obligatoire ne doit jamais partir en `null`.
+        if (setting.kind !== "int|null") {
+          onError(t("models.settings.value_required"));
+          return;
+        }
+        if (current === null) return;
+        onError(null);
+        saveSetting.mutate({ key: setting.key, value: null });
+        return;
+      }
+      const parsed = Number(trimmed);
+      if (
+        !Number.isFinite(parsed) ||
+        (setting.kind !== "float" && !Number.isInteger(parsed))
+      ) {
+        onError(t("models.settings.invalid_number"));
+        return;
+      }
+      if (
+        (setting.minimum !== null && parsed < setting.minimum) ||
+        (setting.maximum !== null && parsed > setting.maximum)
+      ) {
+        onError(numericRangeError(setting));
+        return;
+      }
+      if (parsed === current) {
+        onError(null);
+        return;
+      }
+      onError(null);
+      saveSetting.mutate({ key: setting.key, value: parsed });
+      return;
+    }
+
+    let parsed: unknown = raw;
+    if (setting.kind === "bool") parsed = raw === "true";
+    else if (setting.kind === "str|null") parsed = raw === "" ? null : raw;
+    // Un blur sans modification ne doit rien persister : ecrire la valeur
+    // affichee creerait une ligne `app_settings` qui prime sur `.env`.
     if (parsed === current || (parsed === "" && current === null)) return;
     saveSetting.mutate({ key: setting.key, value: parsed });
   }
@@ -1670,13 +1759,11 @@ function SettingsTab({
                     </Select>
                   ) : (
                     <TextInput
-                      type={
-                        setting.kind === "int" ||
-                        setting.kind === "int|null" ||
-                        setting.kind === "float"
-                          ? "number"
-                          : "text"
-                      }
+                      type={isNumericKind(setting.kind) ? "number" : "text"}
+                      min={isNumericKind(setting.kind) ? (setting.minimum ?? undefined) : undefined}
+                      max={isNumericKind(setting.kind) ? (setting.maximum ?? undefined) : undefined}
+                      step={setting.kind === "float" ? "any" : isNumericKind(setting.kind) ? 1 : undefined}
+                      aria-label={t(setting.label_key)}
                       value={rawValue(setting)}
                       disabled={!canWrite}
                       onChange={(e) =>
