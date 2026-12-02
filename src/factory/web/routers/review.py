@@ -110,25 +110,25 @@ def _proposal_reasoning(
     """
     if base.thinking is False:
         return False, None, None, False, None, False
-    if not isinstance(options, dict):
+    has_levers = (
+        base.thinking is not None
+        or base.reasoning_effort is not None
+        or base.reasoning_budget is not None
+    )
+    if not isinstance(options, dict) or options.get("type") is None:
         return (
-            base.thinking,
-            base.reasoning_effort,
-            base.reasoning_budget,
             False,
             None,
-            True,
+            None,
+            has_levers,
+            (
+                "profil de raisonnement non publie, proposition sans raisonnement"
+                if has_levers
+                else None
+            ),
+            False,
         )
     profile_type = options.get("type")
-    if profile_type is None:
-        return (
-            base.thinking,
-            base.reasoning_effort,
-            base.reasoning_budget,
-            False,
-            None,
-            True,
-        )
     if profile_type == "toggle":
         if base.reasoning_effort is not None or base.reasoning_budget is not None:
             return (
@@ -196,8 +196,12 @@ def _proposal_reasoning(
         False,
         None,
         None,
-        True,
-        "profil de raisonnement inconnu, proposition sans raisonnement",
+        has_levers,
+        (
+            "profil de raisonnement inconnu, proposition sans raisonnement"
+            if has_levers
+            else None
+        ),
         False,
     )
 

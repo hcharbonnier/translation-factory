@@ -1544,6 +1544,11 @@ async def test_ai_proposal_returns_text_without_persisting(harness: ReviewHarnes
                 .scalars()
                 .all()
             ]
+            total_before = len((await session.execute(select(Translation))).scalars().all())
+            qa_before = len((await session.execute(select(QaResult))).scalars().all())
+            segment_before = await session.get(SegmentRow, SEGMENTS[0])
+            assert segment_before is not None
+            status_before = segment_before.status
 
         response = await client.post(
             f"/api/segments/{SEGMENTS[0]}/ai-proposal",
@@ -1572,8 +1577,16 @@ async def test_ai_proposal_returns_text_without_persisting(harness: ReviewHarnes
                 .scalars()
                 .all()
             ]
+            total_after = len((await session.execute(select(Translation))).scalars().all())
+            qa_after = len((await session.execute(select(QaResult))).scalars().all())
+            segment_after = await session.get(SegmentRow, SEGMENTS[0])
+            assert segment_after is not None
+            status_after = segment_after.status
             calls = (await session.execute(select(LlmCall))).scalars().all()
         assert after == before
+        assert total_after == total_before
+        assert qa_after == qa_before
+        assert status_after == status_before
         translator_calls = [c for c in calls if c.role == "translator"]
         assert len(translator_calls) == 1
         assert translator_calls[0].model == "m/proposal"
@@ -1724,4 +1737,15 @@ def test_proposal_reasoning_never_sends_incompatible_lever() -> None:
         {"type": "effort", "values": ["low", "mid", "high"]}, base
     )
     assert (thinking, effort, budget, fallback, allow) == (None, "high", None, False, True)
+
+    # Profil absent : un levier configure ne peut pas etre declare compatible.
+    thinking, effort, budget, fallback, note, allow = _proposal_reasoning(None, base)
+    assert (thinking, effort, budget) == (False, None, None)
+    assert fallback is True and note and allow is False
+
+    # Sans levier configure, l'absence de profil ne declenche aucun fallback.
+    plain = RoleConfig(model="m/x", thinking=None, reasoning_effort=None, reasoning_budget=None)
+    thinking, effort, budget, fallback, note, allow = _proposal_reasoning(None, plain)
+    assert (thinking, effort, budget, fallback, note) == (False, None, None, False, None)
+    assert allow is False
 

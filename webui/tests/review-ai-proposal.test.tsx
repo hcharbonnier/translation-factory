@@ -93,7 +93,7 @@ function json(body: unknown, status = 200): Response {
 
 let proposalHandler: (body: unknown) => Response;
 
-function mockApi(): RecordedCall[] {
+function mockApi(segment: SegmentInfo = SEGMENT): RecordedCall[] {
   const calls: RecordedCall[] = [];
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const raw =
@@ -118,11 +118,11 @@ function mockApi(): RecordedCall[] {
     if (path === "/api/locales") return json({ locales: [] });
     if (path === "/api/works/w1") return json(WORK);
     if (path === "/api/works/w1/chapters") return json([CHAPTER]);
-    if (path === "/api/works/w1/chapters/1/segments") return json([SEGMENT]);
+    if (path === "/api/works/w1/chapters/1/segments") return json([segment]);
     if (path === "/api/works/w1/chapters/1/proposals") return json([]);
     if (path === "/api/works/w1/chapters/1/author-notes") return json([]);
     if (path === "/api/llm/catalog") return json(CATALOG);
-    if (path === `/api/segments/${SEGMENT.id}/ai-proposal` && method === "POST") {
+    if (path === `/api/segments/${segment.id}/ai-proposal` && method === "POST") {
       return proposalHandler(body);
     }
     return json({ detail: "not found" }, 404);
@@ -131,8 +131,8 @@ function mockApi(): RecordedCall[] {
   return calls;
 }
 
-function setup(): RecordedCall[] {
-  const calls = mockApi();
+function setup(segment: SegmentInfo = SEGMENT): RecordedCall[] {
+  const calls = mockApi(segment);
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -208,6 +208,10 @@ describe("ReviewPage AI proposal", () => {
       expect(textarea.value).toBe("Nouvelle version IA.");
     });
     expect(screen.getByText(/not saved|non enregistrée/i)).toBeTruthy();
+    const note = screen.getByText(/not saved|non enregistrée/i);
+    expect(note.textContent).toMatch(/m\/other/);
+    expect(note.textContent).toMatch(/0\.0021/);
+    expect(note.textContent).toMatch(/42 ms/);
 
     const proposal = calls.find((c) => c.path === `/api/segments/${SEGMENT.id}/ai-proposal`);
     expect(proposal?.method).toBe("POST");
@@ -215,6 +219,21 @@ describe("ReviewPage AI proposal", () => {
     expect(
       calls.some((c) => c.path === `/api/segments/${SEGMENT.id}` && c.method === "PATCH"),
     ).toBe(false);
+  });
+
+  it("defaults to the first active model when the current model is inactive", async () => {
+    const retired: SegmentInfo = {
+      ...SEGMENT,
+      translation: { ...SEGMENT.translation!, model: "b1:m/retired" },
+    };
+    setup(retired);
+    await screen.findByText("traduction 0");
+
+    openEditor();
+    const select = (await screen.findByRole("combobox", {
+      name: /Model|Modèle/i,
+    })) as HTMLSelectElement;
+    await waitFor(() => expect(select.value).toBe("2"));
   });
 
   it("surfaces the error and leaves the editor untouched", async () => {
