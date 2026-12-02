@@ -149,6 +149,8 @@ def test_snapshot_uses_latest_translation_and_decodes_checks(tmp_path: Path) -> 
     assert snapshot["translations"]["rows"] == 3
     assert snapshot["translations"]["segments_translated"] == 2
     assert snapshot["translations"]["by_status"] == {"accepted": 1, "flagged": 2}
+    assert snapshot["translations"]["attempt_distribution"] == {"1": 1, "2": 1}
+    assert snapshot["translations"]["segments_retried"] == 1
     assert snapshot["length_ratio"]["overall"]["n"] == 2
     assert snapshot["length_ratio"]["overall"]["median"] == 0.075
 

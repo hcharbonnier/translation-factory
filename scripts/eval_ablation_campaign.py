@@ -216,6 +216,8 @@ def _metrics_row(state: ResolvedState, snapshot: dict[str, Any]) -> dict[str, An
         "segments": snapshot["totals"]["segments"],
         "translations": translations["rows"],
         "segment_coverage": translations["segment_coverage"],
+        "segments_retried": translations["segments_retried"],
+        "attempt_distribution": translations["attempt_distribution"],
         "accepted": statuses.get("accepted", 0),
         "flagged": statuses.get("flagged", 0),
         "superseded": statuses.get("superseded", 0),
@@ -259,14 +261,15 @@ def _render_markdown(
     lines.append("")
     lines.append(
         "| Etat | SHA | Base | Disponibilite | Attribution / preuve | "
-        "Chapitres | Segments | Traductions | Couverture |"
+        "Chapitres | Segments | Traductions | Couverture | "
+        "Reprises (segments attempt>1) |"
     )
-    lines.append("|---|---|---|---|---|---:|---:|---:|---:|")
+    lines.append("|---|---|---|---|---|---:|---:|---:|---:|---:|")
     for state, snapshot in states:
         if snapshot is None:
             lines.append(
                 f"| {state.state} | `{state.sha[:12]}` | - | {state.availability} | "
-                f"{state.attribution} | - | - | - | - |"
+                f"{state.attribution} | - | - | - | - | - |"
             )
         else:
             note = state.attribution + " ; " + _attribution_note(state, snapshot)
@@ -275,7 +278,7 @@ def _render_markdown(
                 f"| {state.state} | `{state.sha[:12]}` | {row['db']} | "
                 f"{state.availability} | {note} | {row['chapters']} | "
                 f"{row['segments']} | {row['translations']} | "
-                f"{row['segment_coverage']:.3f} |"
+                f"{row['segment_coverage']:.3f} | {row['segments_retried']} |"
             )
     lines.append("")
     if duplicate_hashes:

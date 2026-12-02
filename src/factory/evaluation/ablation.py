@@ -511,6 +511,15 @@ def collect_snapshot(
         qa = _deterministic_qa(conn)
         segment_total = totals["segments"]
         translated_segments = len(final)
+        attempt_distribution: dict[str, int] = {}
+        segments_retried = 0
+        for row in final:
+            attempt = int(row["attempt"])
+            attempt_distribution[str(attempt)] = (
+                attempt_distribution.get(str(attempt), 0) + 1
+            )
+            if attempt > 1:
+                segments_retried += 1
         snapshot = {
             "schema": SCHEMA,
             "schema_version": SCHEMA_VERSION,
@@ -540,6 +549,8 @@ def collect_snapshot(
                 "by_status": dict(sorted(statuses.items())),
                 "by_model": dict(sorted(models.items())),
                 "by_prompt_version": dict(sorted(prompts.items())),
+                "attempt_distribution": dict(sorted(attempt_distribution.items())),
+                "segments_retried": segments_retried,
                 "has_prompt_fingerprint": "prompt_fingerprint"
                 in translation_columns,
             },
