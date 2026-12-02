@@ -9,8 +9,7 @@ Convention : `- [x]` fait · `- [ ]` à faire · `- [!]` alerte. Preuve = code +
 Les identifiants (`B-6`, `J2`, `V-8a`, `H11`…) renvoient à `docs/plan.md`.
 
 Reference mesuree le 02/12/2026 (a reactualiser a chaque fusion). Chemin par defaut
-SQLite : **1845 tests verts, 1 skip** (`test_upgrade_schema_on_postgresql`, faute d'instance ;
-compte anticipe d'une fusion en cours, a re-verifier si le compte change)
+SQLite : **1846 tests verts, 1 skip** (`test_upgrade_schema_on_postgresql`, faute d'instance)
 · `mypy --strict` (**170 fichiers**) ·
 `ruff` · bundles i18n **rejoues le 02/12** (1031 chaines, 72 libelles, 121 sujets d'aide,
 parite en/fr OK) ; webui (`tsc`/`test:pure`/`i18n:check`) **rejoues le 02/12** sur `ai`
@@ -839,6 +838,10 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       refusee, puis avec `--force` elle a reussi. Ecart assume : l'hote `ai` n'a pas de
       `postgresql-client` systeme, les scripts ont ete exerces via de fines enveloppes
       `docker exec` dans le meme conteneur jetable (memes binaires `pg_dump`/`pg_restore`/`psql`)
+- [x] Unites systemd de sauvegarde (02/12) : `deploy/factory-backup.service` +
+      `deploy/factory-backup.timer` (quotidien a 03:17 UTC, `EnvironmentFile`
+      `/etc/factory/backup.env`, `User=factory`, destination `0700`), installation documentee
+      dans `deploy/README.md` ; **non installees sur un hote**.
 - [x] Suite complete sur PostgreSQL (02/12/2026) : avec `FACTORY_TEST_PG_URL` sur une base
       PostgreSQL 16 fraiche, **1815 tests passes, 0 skip** ; `test_upgrade_schema_on_postgresql`
       s'execute et passe. `translate-factory migrate` va de `0001` a `0029` (`alembic_version` =
@@ -904,7 +907,8 @@ Chaînes exécutées sur `pilot.db` (copie de conservation : `archive/pilot-j1-2
   applicatif restait a 0 $ (D-M22, modeles hors carte) : **ecart clos le 02/12** - plafond de
   tokens optionnel `budget_token_cap` (`int | null`, desactive par defaut, ordre 11) et
   avertissement unique par run quand `budget_usd` est arme mais qu'un role utilise un modele
-  sans cout catalogue (`BudgetExceeded` non retryable nomme le plafond) ; `test_budget.py`,
+  sans cout catalogue (`BudgetExceeded` non retryable nomme le plafond) ; la deduplication de
+  l'avertissement est bornee (1024 runs recents, FIFO), comportement inchange ; `test_budget.py`,
   `test_config_store.py`.
 - **Pré-passe** : 0 entité non décidée, 0 repli « identité » persisté, 0 `keep` silencieux
   (A-7) ; collisions résiduelles 3–5 et incohérences composées 11–43 tracées au gel (A-8/A-9) ;

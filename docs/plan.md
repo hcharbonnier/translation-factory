@@ -67,6 +67,15 @@ git. La feuille de route (§5) remet donc **la mesure avant la suite**.
 - **PostgreSQL** : verification deja consignee par le lot docs precedent (suite PG 1815/0,
   migrations 0001->0029, restauration) ; non dupliquee ici.
 
+### 0.3 Lots fusionnes a `16f5b11` (02/12/2026)
+
+- **Sauvegarde systemd** : `deploy/factory-backup.service` + `deploy/factory-backup.timer`,
+  execution quotidienne a 03:17 UTC, `EnvironmentFile=/etc/factory/backup.env`,
+  `User=factory`, destination `0700`, installation documentee dans `deploy/README.md`.
+  Unites livrees, non installees sur un hote.
+- **Garde budget (borne)** : deduplication de l'avertissement des modeles sans cout catalogue
+  bornee a 1024 runs recents (FIFO) ; comportement fonctionnel inchange.
+
 ---
 
 ## 1. Principes

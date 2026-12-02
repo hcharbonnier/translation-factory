@@ -57,6 +57,12 @@ migrations 0001->0029, restauration) reste celle du lot docs precedent, non dupl
 - **Voisinage de reparation** : les cles de tentative repair / seconde chance / `scene_risk`
   incluent une empreinte stable des traductions voisines rendues (hashes seulement, jamais le
   texte brut) ; `scene_risk` utilise un instantane avant mutation. Re-key assume.
+- **Sauvegarde systemd** (fusion `16f5b11`) : `deploy/factory-backup.service` +
+  `deploy/factory-backup.timer` (quotidien 03:17 UTC, `EnvironmentFile`
+  `/etc/factory/backup.env`, `User=factory`, destination `0700`, installation documentee) ;
+  non installees sur un hote.
+- **Garde budget bornee** : l'avertissement unique par run pour les modeles sans cout catalogue
+  reste dedoublonne sur 1024 runs recents (FIFO), comportement inchange.
 
 ---
 
