@@ -816,8 +816,18 @@
       "help": "models.settings"
     },
     "settings.llm_data_collection.help": {
-      "text": "Vide n'envoie rien (défaut). deny ou allow envoie le bloc provider data_collection uniquement aux backends OpenRouter.",
+      "text": "deny (défaut) ou allow envoie provider.data_collection uniquement aux backends OpenRouter. Vide n'envoie rien.",
       "context": "Aide du réglage de politique de collecte OpenRouter.",
+      "help": "models.settings"
+    },
+    "settings.llm_zdr.label": {
+      "text": "Zéro rétention OpenRouter",
+      "context": "Libellé de réglage : politique de zéro rétention OpenRouter par requête.",
+      "help": "models.settings"
+    },
+    "settings.llm_zdr.help": {
+      "text": "Activé (défaut) envoie provider.zdr=true uniquement aux backends OpenRouter. Désactivé n'envoie rien.",
+      "context": "Aide du réglage de politique de zéro rétention OpenRouter.",
       "help": "models.settings"
     },
     "settings.llm_timeout_s.label": {

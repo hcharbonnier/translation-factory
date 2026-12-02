@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-02T09:03:54.934Z",
+  "generated_at": "2026-12-02T10:01:03.258Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -4610,8 +4610,18 @@
       "help": "models.settings"
     },
     "settings.llm_data_collection.help": {
-      "text": "Empty sends nothing (default). deny or allow sends the provider data_collection block only to OpenRouter backends.",
+      "text": "deny (default) or allow sends provider.data_collection only to OpenRouter backends. Empty sends nothing.",
       "context": "Setting help text for the OpenRouter data collection policy.",
+      "help": "models.settings"
+    },
+    "settings.llm_zdr.label": {
+      "text": "OpenRouter zero data retention",
+      "context": "Setting label: per-request OpenRouter zero data retention policy.",
+      "help": "models.settings"
+    },
+    "settings.llm_zdr.help": {
+      "text": "Enabled (default) sends provider.zdr=true only to OpenRouter backends. Disabled sends nothing.",
+      "context": "Setting help text for the OpenRouter zero data retention policy.",
       "help": "models.settings"
     },
     "settings.llm_timeout_s.label": {

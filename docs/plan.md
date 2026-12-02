@@ -1373,7 +1373,7 @@ les tranche pas.
 | `gender_agreement` (banc contrastif V-15, livré 05/11) | précision = rappel = 100 % sur l'enveloppe | test | cas construits (pronoms de sujet nuls, participes) ; demi-erreur « il est venue » = FN documenté |
 | Calibration juge | ECE ≤ 0,10 ; kappa ≥ seuil `calibration.py` | `calibration.py` | — |
 | `judge-length-bias` | `p > 0,05` | sonde | — |
-| `llm_data_collection` | `null` (par defaut ; `deny` ou `allow`) | `Settings` / `llm/config_store.py` | opt-in ; envoye en `provider.data_collection` uniquement pour l'hote exact `openrouter.ai` ou `*.openrouter.ai` ; `null` n'envoie rien |
+| `llm_data_collection` / `llm_zdr` | `deny` / `true` (defauts ; `allow`, `null` et `false` possibles) | `Settings` / `llm/config_store.py` | decision operateur du 02/12/2026 ; envoyes en `provider.data_collection` et `provider.zdr: true` uniquement pour l'hote exact `openrouter.ai` ou `*.openrouter.ai` ; `null` + `false` n'envoient aucun bloc `provider` |
 | Paratexte répété (E-5b) | ≥ 80 % des chapitres | `Settings` | fixé par V-14 |
 
 ---
@@ -1492,8 +1492,10 @@ arrêt sans ping-pong) ; reprise après crash sous Temporal avec le nouveau hash
   `/responses` est utilisable avec `mcp==2.2.0` epingle (litellm 1.106.3 importe
   `litellm.responses.mcp.*` sans condition sur ce chemin) ; le cout suit le fournisseur
   (`usage.cost` -> `usage.cost_details` -> parametres caches du SDK -> `completion_cost` avec l'id
-  d'origine -> `None`, avertissement unique par run/modele) ; la collecte est opt-in via
-  `llm_data_collection`, limitee a l'hote exact OpenRouter. Restent : options de thinking publiees
+  d'origine -> `None`, avertissement unique par run/modele) ; la politique OpenRouter est imposee
+  par requete via `llm_data_collection` (`deny` par defaut) et `llm_zdr` (`true` par defaut),
+  limitee a l'hote exact OpenRouter (decision operateur du 02/12/2026). Restent : options de
+  thinking publiees
   (`supported_parameters`), TTL du cache de catalogue (rafraichissement manuel).
 
 ---

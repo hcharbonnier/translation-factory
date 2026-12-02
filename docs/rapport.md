@@ -356,9 +356,11 @@ reste la sécurité (flux en deux temps inchangé).
 - **Responses** : `openai_responses` fonctionne avec `mcp==2.2.0` epingle dans
   `pyproject.toml`/`uv.lock` (litellm 1.106.3 importe `litellm.responses.mcp.*` sur ce chemin
   avant `_skip_mcp_handler`) ; `uv lock --check` passe sur 128 paquets.
-- **Collecte opt-in** : reglage `llm_data_collection` (`null` par defaut, `deny` ou `allow`),
-  envoye en `provider.data_collection` uniquement pour l'hote exact `openrouter.ai` ou
-  `*.openrouter.ai` ; `null` n'envoie rien.
+- **Politique OpenRouter imposee** (decision operateur du 02/12/2026) : `llm_data_collection`
+  vaut `deny` par defaut et `llm_zdr` vaut `true` par defaut. Le corps porte
+  `provider.data_collection: "deny"` et `provider.zdr: true` uniquement pour l'hote exact
+  `openrouter.ai` ou `*.openrouter.ai`. Les deux reglages desactives (`null` + `false`)
+  n'envoient aucun bloc `provider` ; aucun backend non OpenRouter n'en recoit jamais.
 
 ---
 

@@ -36,6 +36,7 @@ def test_setting_schemas_inventory() -> None:
         "budget_usd",
         "budget_token_cap",
         "llm_data_collection",
+        "llm_zdr",
         "llm_timeout_s",
         "llm_max_concurrency",
         "llm_phase_concurrency",
@@ -96,6 +97,11 @@ def test_setting_defaults_are_typed() -> None:
     assert cs.validate_setting("llm_data_collection", "") is None
     assert cs.validate_setting("llm_data_collection", "deny") == "deny"
     assert cs.validate_setting("llm_data_collection", "allow") == "allow"
+    assert cs.SETTING_SCHEMAS["llm_data_collection"].default == "deny"
+    assert cs.SETTING_SCHEMAS["llm_zdr"].kind == "bool"
+    assert cs.SETTING_SCHEMAS["llm_zdr"].default is True
+    assert cs.validate_setting("llm_zdr", True) is True
+    assert cs.validate_setting("llm_zdr", False) is False
     assert cs.validate_setting("artifacts_dir", "artifacts").as_posix() == "artifacts"
     assert cs.validate_setting("log_level", "INFO") == "INFO"
     assert cs.validate_setting("dev_override_model", None) is None
