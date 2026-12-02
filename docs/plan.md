@@ -755,6 +755,39 @@ chapitre/œuvre jamais traduits (E-4 ✔).
   **Conclusion : aucun juge teste ne passe la garde ; le controle humain reste
   obligatoire.** Le role `judge` et les seuils sont inchanges ; aucun seuil
   n'est applique.
+- **D-J21 (requalification kappa avec le dernier juge enregistre, 02/12/2026)** :
+  la requalification est faite avec `openai/gpt-6.1-sol` (backend
+  `bk_8257aa914bdc`, thinking on, sortie `json_schema`, `max_token:32768`, spec
+  effective
+  `bk_8257aa914bdc:openai/gpt-6.1-sol|thinking:on|max_token:32768|output:json_schema`).
+  Le modele expose un ladder d'effort low/medium/high/xhigh/max mais aucun effort
+  explicite n'est envoye (la ligne du modele ne fixe pas `reasoning_effort`,
+  meme protocole que D-J20). Meme cycle que D-J19/D-J20 : copie de `pilot.db`
+  alignee sur le role, jeu inchange de 100 segments apparies (dev 39 / test 61),
+  labels `anthropic/claude-sonnet-5.5` fixes, sans re-annotation, 1 passe par
+  lot ; 20 fenetres re-jugees (wpilot ch. 1-6, 9-18, 20 ; wwitness ch. 1-3).
+  Les analyses de scene sont rejouees du cache de la campagne gemini (meme
+  contexte, 0 appel analyste) : 38 appels juge gpt, tous ok, 20 paires QA ;
+  latence juge mediane 26,6 s, p95 54,7 s, max 68,8 s ; cout juge **1,3551 $**,
+  sous le plafond de 8 $. Mesure barre majeure (`calibrate --bar major --pair
+  zh-fr`) : kappa dev **-0,040** (exactitude 0,897), kappa test **-0,011**
+  (exactitude 0,754). Barre E.6 : kappa dev 0,198 (exactitude 0,590), kappa test
+  **0,061** (exactitude 0,475), ECE **0,693**. **Garde de capacite : PAS
+  eligible** (kappa test -0,011 < `judge_kappa_min` 0,30 et ECE 0,693 > 0,10).
+  **Signal diagnostique** : les 20 fenetres sont toutes verdict `repair` au
+  niveau fenetre (gemini aussi 20/20, deepseek 19/20), alors que la barre
+  majeure par segment donne des kappa tres differents (-0,011 / 0,041 / 0,138).
+  **Hypothese soutenue par cette mesure** : l'ecart vient au moins en partie du
+  mapping severite/localisation par segment, pas seulement de la capacite brute
+  du modele ; a confirmer par l'unite de diagnostic meme-modele en cours.
+  **Conclusion du panel** : sur les trois familles enregistrees, aucun juge ne
+  passe la garde. Deepseek reste le plus proche sur la mesure decisive (barre
+  majeure test 0,138) ; gpt a la meilleure calibration (ECE 0,693) mais le pire
+  kappa majeur test (-0,011) ; gemini est intermediaire (0,041 / ECE 0,847).
+  **Recommandation** : conserver le juge configure
+  `deepseek/deepseek-v4.1-flash-1017` et ne modifier aucun seuil ; les verdicts
+  restent consultatifs et le controle humain reste obligatoire. Le role `judge`
+  et les seuils sont inchanges ; aucun seuil n'est applique.
 - **D-J2 (application du jeu B-8)** : l'application manuelle des valeurs calibrées
   (`ts-2026-10-30`) est **reportée** jusqu'au verdict de capacité de D-J1 (la
   calibration a été mesurée avec l'ancien juge).
@@ -1896,6 +1929,11 @@ sert du cache et n'est pas refacturé).*
    La requalification avec `google/gemini-3.1-pro-preview` (D-J20) est faite :
    kappa test 0,041 (barre majeure) et 0,087 (E.6), ECE 0,847, **PAS eligible** ;
    aucun juge teste ne passe la garde, le controle humain reste obligatoire.
+   La derniere famille enregistree `openai/gpt-6.1-sol` (D-J21) est mesuree :
+   kappa test -0,011 (barre majeure) et 0,061 (E.6), ECE 0,693, **PAS eligible**.
+   Panel clos : deepseek reste le plus proche sur la mesure decisive (0,138),
+   gpt a la meilleure calibration (ECE 0,693) mais aucun juge n'approche
+   0,30/0,10 ; juge configure et seuils inchanges.
 4. **Budget** : `budget_usd` = **10** (par run, pause à 90 %). Pire cas des trois chaînes : 30 USD,
    inférieur au crédit restant de la clé. Estimation attendue de quelques dollars (de l'ordre de 0,4 à
    1 M de jetons selon le modèle d'`architecture.md` §13) — **à remplacer par le coût mesuré**.

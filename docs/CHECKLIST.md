@@ -536,6 +536,33 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
       **Conclusion : aucun juge teste ne passe la garde ; le controle humain
       reste obligatoire.** Juge configure et seuils inchanges ; aucun seuil
       n'est applique.
+- [x] **D-J21 requalification juge gpt-6.1-sol (02/12/2026, plan 4.5)** : la
+      requalification est faite avec `openai/gpt-6.1-sol` (backend
+      `bk_8257aa914bdc`, thinking on, `json_schema`, `max_token:32768`, spec
+      effective `bk_8257aa914bdc:openai/gpt-6.1-sol|thinking:on|max_token:32768|output:json_schema`) ;
+      le ladder low/medium/high/xhigh/max est publie mais aucun effort explicite
+      n'est envoye. Meme protocole que D-J19/D-J20 : copie de `pilot.db`, jeu
+      inchange de 100 segments apparies (dev 39 / test 61), labels
+      `anthropic/claude-sonnet-5.5` fixes, sans re-annotation, 1 passe par lot.
+      20 fenetres re-jugees (wpilot ch. 1-6, 9-18, 20 ; wwitness ch. 1-3) : 38
+      appels juge gpt, tous ok, 20 paires QA ; analyses de scene rejouees du
+      cache gemini (0 appel analyste) ; latence juge mediane 26,6 s, p95 54,7 s,
+      max 68,8 s ; cout juge **1,3551 $** (< 8 $). Barre majeure : kappa dev
+      **-0,040** (exactitude 0,897), kappa test **-0,011** (exactitude 0,754).
+      Barre E.6 : kappa dev 0,198 (exactitude 0,590), kappa test **0,061**
+      (exactitude 0,475), ECE **0,693**. **Garde de capacite : PAS eligible**
+      (kappa test -0,011 < 0,30 et ECE 0,693 > 0,10). **Signal diagnostique** :
+      les 20 fenetres sont toutes `repair` au niveau fenetre (gemini 20/20,
+      deepseek 19/20) alors que la barre majeure par segment donne -0,011 /
+      0,041 / 0,138 ; **hypothese** : l'ecart vient au moins en partie du mapping
+      severite/localisation par segment, pas seulement de la capacite du modele,
+      a confirmer par l'unite de diagnostic meme-modele en cours. **Panel clos** :
+      aucun des trois juges enregistres ne passe ; deepseek reste le plus proche
+      sur la barre majeure (0,138), gpt a la meilleure calibration (ECE 0,693)
+      mais le pire kappa majeur test. **Recommandation** : conserver le juge
+      configure `deepseek/deepseek-v4.1-flash-1017`, ne modifier aucun seuil,
+      verdicts consultatifs et controle humain obligatoire. Juge configure et
+      seuils inchanges ; aucun seuil n'est applique.
 - [x] **Diagnostic J2-bis (30/10, « Diagnostiquer juge + contrôles »)** :
 
       `probes.propose_ratio_bounds` (nouvelle sonde) — bornes zh→fr re-calibrées
@@ -967,7 +994,10 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       juge ; requalification D-J19 faite sur ce juge (kappa test 0,138, PAS eligible vs
       garde 0,30), la relecture humaine du jeu reste l'etape ouverte ; D-J20 gemini
       `google/gemini-3.1-pro-preview` mesure (kappa test 0,041 barre majeure, 0,087 E.6,
-      ECE 0,847, PAS eligible) : aucun juge teste ne passe la garde
+      ECE 0,847, PAS eligible) : aucun juge teste ne passe la garde ; D-J21 gpt-6.1-sol
+      mesure (kappa test -0,011 barre majeure, 0,061 E.6, ECE 0,693, PAS eligible) :
+      panel clos, deepseek reste le plus proche sur la barre majeure, gpt a la meilleure
+      calibration, juge configure et seuils inchanges, controle humain obligatoire
 - [x] Pilote de coût 20 chapitres (J1) — 29/10, résultats §13
 - [x] Fumée E2E non-chinoise (J1) — 29/10 (B en→fr, C fr→en), résultats §13
 - [ ] Re-pilote de coût par paire + calibration `RATIO_BOUNDS` sur ja→fr
