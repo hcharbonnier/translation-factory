@@ -28,6 +28,11 @@ dependencies = [
     "python-multipart>=0.0.32",
     "charset-normalizer>=3.5.2",
     "litellm==1.106.3",
+    # litellm 1.106.3 imports its MCP gateway unconditionally on the Responses
+    # code path, before it honours `_skip_mcp_handler`; without `mcp` every
+    # `openai_responses` call fails at import time. Pin the minimum version the
+    # SDK declares for its `mcp` extra.
+    "mcp==2.2.0",
     "rapidfuzz==3.14.6",
 ]
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -74,6 +74,7 @@ def build_stub_gateway(
     budget_usd: float = 1000.0,
     json_mode: bool = True,
     models: ModelsConfig | None = None,
+    data_collection: Literal["deny", "allow"] | None = None,
 ) -> LlmGateway:
     # `session` est conservé pour compatibilité : la passerelle reçoit la session
     # par appel (`complete(session=...)`), pas au constructeur.
@@ -86,4 +87,5 @@ def build_stub_gateway(
         transport=transport,
         run_id=run_id,
         json_mode=json_mode,
+        data_collection=data_collection,
     )

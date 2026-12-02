@@ -175,6 +175,10 @@ class SettingSpec:
                 return None
             if not isinstance(value, str):
                 raise SettingValidationError(f"{self.key} : chaîne attendue (reçu {type(value).__name__})")
+            if self.choices and value not in self.choices:
+                raise SettingValidationError(
+                    f"{self.key} : valeur hors liste (attendu : {', '.join(self.choices)})"
+                )
             return self._check_bounds_str(value)
         if self.kind == "int|null":
             if value is None or value == "":
@@ -221,6 +225,7 @@ SETTINGS_FIELDS: dict[str, str] = {
     "llm_timeout_s": "llm_timeout",
     "llm_max_concurrency": "llm_max_concurrency",
     "llm_phase_concurrency": "llm_phase_concurrency",
+    "llm_data_collection": "llm_data_collection",
     "arc_concurrency": "arc_concurrency",
     "review_max_decisions": "review_max_decisions",
     "mqm_weight_critical": "mqm_weight_critical",
@@ -297,6 +302,17 @@ def _specs() -> tuple[SettingSpec, ...]:
             _default("budget_token_cap"),
             minimum=1,
             order=11,
+        ),
+        # Politique de collecte OpenRouter, opt-in : `null` = aucun champ envoye
+        # (defaut), `deny` / `allow` ajoutent `provider.data_collection` aux
+        # requetes des seuls backends OpenRouter. Kind `str|null` + `choices` :
+        # null est une valeur legitime, toute autre chaine est refusee.
+        SettingSpec(
+            "llm_data_collection",
+            "str|null",
+            _default("llm_data_collection"),
+            choices=("deny", "allow"),
+            order=12,
         ),
         SettingSpec("llm_timeout_s", "float", _default("llm_timeout_s"), minimum=0.001, order=20),
         SettingSpec("llm_max_concurrency", "int", _default("llm_max_concurrency"), minimum=0, order=21),

@@ -78,4 +78,5 @@ def build_gateway(
         ),
         limiter=limiter,
         timeout=settings.llm_timeout,
+        data_collection=settings.llm_data_collection,
     )

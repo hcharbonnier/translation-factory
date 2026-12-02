@@ -10,6 +10,7 @@ stub, par le client lui-même (invariant 9).
 from __future__ import annotations
 
 import dataclasses
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -199,6 +200,121 @@ async def test_sdk_model_keeps_unknown_provider_ids_verbatim(
     assert seen[0]["model"] == "openai/xiaomi/mimo-v2.6-flash"
 
 
+def _add_backend(session: AsyncSession, backend_id: str, base_url: str) -> None:
+    session.add(
+        LlmBackend(
+            id=backend_id,
+            name=backend_id,
+            provider="openrouter" if "openrouter.ai" in base_url else "custom",
+            base_url=base_url,
+            protocol="openai_chat",
+            **_sealed_key("sk-live-abcdefgh1234"),
+        )
+    )
+
+
+async def _capture_params_with_backend(
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    *,
+    base_url: str,
+    data_collection: str | None,
+) -> dict[str, Any]:
+    seen: list[dict[str, Any]] = []
+
+    async def fake_acompletion(**kwargs: Any) -> _FakeResponse:
+        seen.append(kwargs)
+        return _FakeResponse(_chat())
+
+    monkeypatch.setattr("factory.llm.client.litellm.acompletion", fake_acompletion)
+    _add_backend(session, "bk_dc01234567", base_url)
+    await session.flush()
+    models = ModelsConfig(
+        version=1,
+        roles={"extractor": RoleConfig(model="m/e", backend_id="bk_dc01234567")},
+    )
+    gateway = build_stub_gateway(
+        session,
+        never_called(),
+        str(tmp_path),
+        models=models,
+        data_collection=data_collection,  # type: ignore[arg-type]
+    )
+    gateway._transport = None
+    await gateway.complete(
+        session=session, role="extractor", messages=_messages(), schema=A, idempotency_key="k1"
+    )
+    return seen[0]
+
+
+async def test_data_collection_null_sends_nothing(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Defaut `null` : aucun `provider` ajoute, le corps reste inchange."""
+    params = await _capture_params_with_backend(
+        session,
+        monkeypatch,
+        tmp_path,
+        base_url="https://openrouter.ai/api/v1",
+        data_collection=None,
+    )
+    assert "extra_body" not in params
+
+
+async def test_data_collection_null_sends_nothing_for_non_openrouter(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    params = await _capture_params_with_backend(
+        session,
+        monkeypatch,
+        tmp_path,
+        base_url="https://llm.example.com/v1",
+        data_collection=None,
+    )
+    assert "extra_body" not in params
+
+
+async def test_data_collection_deny_sends_provider_block_for_openrouter(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    params = await _capture_params_with_backend(
+        session,
+        monkeypatch,
+        tmp_path,
+        base_url="https://openrouter.ai/api/v1",
+        data_collection="deny",
+    )
+    assert params["extra_body"]["provider"] == {"data_collection": "deny"}
+
+
+async def test_data_collection_never_sent_to_non_openrouter(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    params = await _capture_params_with_backend(
+        session,
+        monkeypatch,
+        tmp_path,
+        base_url="https://llm.example.com/v1",
+        data_collection="allow",
+    )
+    assert "provider" not in params.get("extra_body", {})
+
+
+async def test_data_collection_never_sent_to_a_lookalike_host(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """`openrouter.ai.evil.example` n'est pas OpenRouter (test d'hote exact)."""
+    params = await _capture_params_with_backend(
+        session,
+        monkeypatch,
+        tmp_path,
+        base_url="https://openrouter.ai.evil.example/v1",
+        data_collection="deny",
+    )
+    assert "provider" not in params.get("extra_body", {})
+
+
 def test_wire_model_resolves_in_the_pinned_sdk() -> None:
     """Contrat avec le SDK épinglé : le préfixe route vers la voie
     OpenAI-compatible et l'identifiant sort tel quel (segment initial compris)."""
@@ -211,6 +327,13 @@ def test_wire_model_resolves_in_the_pinned_sdk() -> None:
     assert model == "xiaomi/mimo-v2.6-flash"
     model, provider, _, _ = get_llm_provider(_wire_model("openai/gpt-4o"))
     assert (model, provider) == ("openai/gpt-4o", "openai")
+
+
+def test_responses_mcp_handler_imports_with_the_pinned_dependency() -> None:
+    """Le chemin Responses importe son gestionnaire MCP des l'import (mcp pin)."""
+    from litellm.responses.mcp.litellm_proxy_mcp_handler import LiteLLM_Proxy_MCP_Handler
+
+    assert LiteLLM_Proxy_MCP_Handler is not None
 
 
 async def test_connection_for_fails_loud_on_unreadable_key(
@@ -416,9 +539,109 @@ async def test_auth_failure_surfaces_the_credentials_report(
 # --- coût SDK (D-M22) --------------------------------------------------------
 
 
-def test_cost_is_zero_off_the_sdk_card() -> None:
-    """Hors carte du SDK (modèle local, récent) : 0 $ assumé, sans avertissement."""
-    assert sdk_cost("local/unknown-model", _FakeResponse(_chat())) == 0.0
+def test_provider_reported_cost_wins_over_the_catalog() -> None:
+    """Le coût explicite du provider prime sur la carte du SDK."""
+    data = _chat()
+    data["usage"] = {"prompt_tokens": 10, "completion_tokens": 5, "cost": 0.0042}
+    assert sdk_cost("openai/x", _FakeResponse(data)) == 0.0042
+
+
+def test_provider_reported_cost_from_hidden_params() -> None:
+    """OpenRouter range le coût facturé dans les paramètres cachés du SDK."""
+
+    class _HiddenResponse:
+        _hidden_params = {
+            "additional_headers": {"llm_provider-x-litellm-response-cost": 0.0075}
+        }
+
+        def model_dump(self, mode: str = "json") -> dict[str, Any]:
+            del mode
+            return _chat()
+
+    assert sdk_cost("openrouter/x", _HiddenResponse()) == 0.0075
+
+
+def test_cost_fallback_uses_the_provider_model_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Le repli catalogue interroge l'id provider d'origine, jamais l'id forcé `openai/`."""
+    seen: list[Any] = []
+
+    def fake_completion_cost(*, completion_response: Any, model: str) -> float:
+        del completion_response
+        seen.append(model)
+        return 0.5
+
+    monkeypatch.setattr("factory.llm.client.litellm.completion_cost", fake_completion_cost)
+    assert sdk_cost("xiaomi/mimo-v2.6-flash", _FakeResponse(_chat())) == 0.5
+    assert seen == ["xiaomi/mimo-v2.6-flash"]
+
+
+def test_unknown_cost_is_none_not_zero(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hors carte et sans coût provider : coût inconnu (`None`), jamais 0 silencieux."""
+
+    def fail(**kwargs: Any) -> float:
+        del kwargs
+        raise litellm.exceptions.ModelNotMappedError("not mapped")
+
+    monkeypatch.setattr("factory.llm.client.litellm.completion_cost", fail)
+    assert sdk_cost("local/unknown-model", _FakeResponse(_chat())) is None
+
+
+async def test_unknown_cost_warns_once_per_run(
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Un coût inconnu est stocké à 0 mais signalé une fois (modèle nommé)."""
+
+    def fail(**kwargs: Any) -> float:
+        del kwargs
+        raise litellm.exceptions.ModelNotMappedError("not mapped")
+
+    async def fake_acompletion(**kwargs: Any) -> _FakeResponse:
+        del kwargs
+        return _FakeResponse(_chat())
+
+    monkeypatch.setattr("factory.llm.client.litellm.completion_cost", fail)
+    monkeypatch.setattr("factory.llm.client.litellm.acompletion", fake_acompletion)
+    gateway = build_stub_gateway(session, never_called(), str(tmp_path), run_id="run-cost")
+    gateway._transport = None
+    with caplog.at_level(logging.WARNING, logger="factory.llm.budget"):
+        _parsed, first = await gateway.complete(
+            session=session, role="extractor", messages=_messages(), schema=A, idempotency_key="k1"
+        )
+        await gateway.complete(
+            session=session, role="extractor", messages=_messages(), schema=A, idempotency_key="k2"
+        )
+    assert first.cost_usd == 0.0
+    records = [record for record in caplog.records if record.name == "factory.llm.budget"]
+    assert len(records) == 1
+    assert "anthropic/claude-sonnet-4-5" in records[0].getMessage()
+
+
+async def test_provider_reported_cost_is_logged_exactly(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Le montant provider est journalise tel quel (aucun recalcul, pas de doublon)."""
+    data = _chat()
+    data["usage"] = {"prompt_tokens": 10, "completion_tokens": 5, "cost": 0.0042}
+
+    async def fake_acompletion(**kwargs: Any) -> _FakeResponse:
+        del kwargs
+        return _FakeResponse(data)
+
+    def fail(**kwargs: Any) -> float:
+        del kwargs
+        raise AssertionError("la carte du SDK ne doit pas etre consultee quand le provider chiffre")
+
+    monkeypatch.setattr("factory.llm.client.litellm.acompletion", fake_acompletion)
+    monkeypatch.setattr("factory.llm.client.litellm.completion_cost", fail)
+    gateway = build_stub_gateway(session, never_called(), str(tmp_path))
+    gateway._transport = None
+    _parsed, call = await gateway.complete(
+        session=session, role="extractor", messages=_messages(), schema=A, idempotency_key="k1"
+    )
+    assert call.cost_usd == 0.0042
 
 
 # --- journalisation (invariant 9) --------------------------------------------

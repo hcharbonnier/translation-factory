@@ -186,6 +186,29 @@ async def test_unpriced_warning_once_across_gateways_for_same_run(
     assert len(records) == 2
 
 
+async def test_unknown_cost_warns_once_per_run_without_aborting(
+    session: AsyncSession, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Un coût inconnu n'arrête jamais le run ; il est signalé une fois par modèle."""
+    budget = Budget(limit_usd=100.0, run_id="run-unknown")
+    with caplog.at_level(logging.WARNING, logger="factory.llm.budget"):
+        budget.warn_unknown_cost("openrouter/unknown")
+        budget.warn_unknown_cost("openrouter/unknown")
+        await budget.check(session)
+    records = [record for record in caplog.records if record.name == "factory.llm.budget"]
+    assert len(records) == 1
+    assert "openrouter/unknown" in records[0].getMessage()
+
+
+async def test_unknown_cost_warning_silent_without_usd_cap(
+    session: AsyncSession, caplog: pytest.LogCaptureFixture
+) -> None:
+    budget = Budget(limit_usd=0.0, run_id="run-free")
+    with caplog.at_level(logging.WARNING, logger="factory.llm.budget"):
+        budget.warn_unknown_cost("openrouter/unknown")
+    assert [record for record in caplog.records if record.name == "factory.llm.budget"] == []
+
+
 async def test_unpriced_warning_silent_without_usd_cap(
     session: AsyncSession, caplog: pytest.LogCaptureFixture
 ) -> None:
