@@ -47,7 +47,7 @@ from factory.languages import get_profile
 from factory.llm.config_store import effective_models, effective_settings
 from factory.llm.factory import build_gateway
 from factory.models.bible import Bible
-from factory.models.ir import Chapter, Work
+from factory.models.ir import Work
 
 RUN_ID = "eval-style-drift-20261202"
 #: Conservative per-call upper bound used only for the pre-run budget guard.
