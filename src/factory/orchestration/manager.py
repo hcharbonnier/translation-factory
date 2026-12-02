@@ -946,10 +946,7 @@ def _monotone_progress(stored: Any, payload: dict[str, Any]) -> dict[str, Any]:
     if stored.get("phase") != payload.get("phase"):
         return payload
     new_current = _progress_current(payload.get("current"))
-    stored_current = _progress_current(
-        stored.get("current") if stored.get("current") is not None
-        else (stored_overall.get("current") if stored_overall is not None else None)
-    )
+    stored_current = _progress_current(stored.get("current"))
     if (
         new_current is not None
         and stored_current is not None

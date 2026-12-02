@@ -2162,6 +2162,8 @@ async def run_translation(
     done = 0
     total_segments = sum(len(chapter.segments) for chapter in chapters)
     done_segments = 0
+    # Chapitres deja comptes dans la jauge (les coutures ne passent que par M4).
+    counted_chapters: set[int] = set()
     # Les arcs traduisent en parallele : la jauge globale ne recule jamais,
     # meme si un evenement d'un arc demarre avant l'increment du precedent.
     reported_segments = 0
@@ -2224,6 +2226,7 @@ async def run_translation(
                 await session.commit()
                 done += 1
                 done_segments += chapter_result.segment_count
+                counted_chapters.add(chapter.index)
                 if progress is not None:
                     await progress(
                         progress_event(
@@ -2282,6 +2285,11 @@ async def run_translation(
                     translator_limits=translator_limits,
                 )
                 await session.commit()
+            if chapter.index not in counted_chapters:
+                # Couture traduite uniquement ici : elle alimente la jauge
+                # globale une seule fois, comme un chapitre de la passe arc.
+                done_segments += chapter_result.segment_count
+                counted_chapters.add(chapter.index)
             if not chapter_result.skipped:
                 previous = by_index.get(chapter_result.chapter_index)
                 if previous is not None:

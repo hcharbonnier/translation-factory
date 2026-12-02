@@ -717,6 +717,11 @@ async def test_seam_excluded_from_parallel_and_matches_sequential(
             return await real_fan_out(items, worker, limit=limit)
 
         monkeypatch.setattr(translation_pipeline, "fan_out", reversed_fan_out)
+        progress_events: list[dict] = []
+
+        async def collect_progress(event: dict) -> None:
+            progress_events.append(event)
+
         async with parallel_factory() as session:
             work = await persist.load_work(session, "w1")
             assert work is not None
@@ -733,6 +738,7 @@ async def test_seam_excluded_from_parallel_and_matches_sequential(
                 gateway,
                 _settings(),
                 default_models(),
+                progress=collect_progress,
             )
             await session.commit()
             assert result.total_segments == 12
@@ -740,6 +746,14 @@ async def test_seam_excluded_from_parallel_and_matches_sequential(
             assert "translator" not in gateway.models.window_limits
             final = await _final_hashes(session)
 
+        overall_values = [
+            int(event["overall"]["current"])
+            for event in progress_events
+            if isinstance(event.get("overall"), dict)
+        ]
+        assert overall_values, "jauge globale emise"
+        assert overall_values == sorted(overall_values), "jauge globale monotone"
+        assert overall_values[-1] == 12, "les coutures alimentent la jauge globale"
         assert 2 in translate_order and 3 in translate_order
         assert translate_order.index(2) < translate_order.index(3), (
             "la couture 3 ne doit etre traduite qu'apres son predecesseur 2"
