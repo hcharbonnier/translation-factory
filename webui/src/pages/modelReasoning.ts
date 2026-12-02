@@ -8,6 +8,9 @@
 
 export type RoleThinkingChoice = "inherit" | "on" | "off";
 
+/** Type du profil publie par le provider ; `null` = aucune liste/bornes. */
+export type ReasoningProfileType = "effort" | "toggle" | "budget_tokens" | null;
+
 export interface RoleReasoningForm {
   thinking: RoleThinkingChoice;
   reasoning_effort: string;
@@ -38,20 +41,49 @@ export function roleReasoningFromRole(role: RoleReasoningSource): RoleReasoningF
 }
 
 /**
- * Corps de sauvegarde. `off` est un kill-switch : effort et budget sont retires
- * (la combinaison est refusee par l'API, on ne l'envoie jamais).
+ * Normalise les leviers vis-a-vis du profil publie du modele choisi : un levier
+ * incompatible (budget sur un profil effort, effort sur un profil budget, tout
+ * levier sur toggle) ne doit jamais partir dans le corps, meme si un ancien
+ * modele l'avait laisse dans l'etat du formulaire.
  */
-export function roleReasoningPayload(form: RoleReasoningForm): RoleReasoningPayload {
+export function normalizeReasoningForm(
+  form: RoleReasoningForm,
+  profileType: ReasoningProfileType,
+): RoleReasoningForm {
+  if (form.thinking === "off") {
+    return { thinking: form.thinking, reasoning_effort: "", reasoning_budget: "" };
+  }
+  return {
+    thinking: form.thinking,
+    reasoning_effort:
+      profileType === "toggle" || profileType === "budget_tokens"
+        ? ""
+        : form.reasoning_effort,
+    reasoning_budget:
+      profileType === "budget_tokens" ? form.reasoning_budget : "",
+  };
+}
+
+/**
+ * Corps de sauvegarde. `off` est un kill-switch : effort et budget sont retires
+ * (la combinaison est refusee par l'API, on ne l'envoie jamais). Le profil du
+ * modele choisi retire aussi les leviers incompatibles.
+ */
+export function roleReasoningPayload(
+  form: RoleReasoningForm,
+  profileType: ReasoningProfileType,
+): RoleReasoningPayload {
+  const normalized = normalizeReasoningForm(form, profileType);
   const thinking =
-    form.thinking === "inherit" ? null : form.thinking === "on";
+    normalized.thinking === "inherit" ? null : normalized.thinking === "on";
   if (thinking === false) {
     return { thinking, reasoning_effort: null, reasoning_budget: null };
   }
   return {
     thinking,
-    reasoning_effort: form.reasoning_effort.trim() || null,
-    reasoning_budget: form.reasoning_budget.trim()
-      ? Number(form.reasoning_budget)
+    reasoning_effort: normalized.reasoning_effort.trim() || null,
+    reasoning_budget: normalized.reasoning_budget.trim()
+      ? Number(normalized.reasoning_budget)
       : null,
   };
 }
@@ -62,8 +94,9 @@ export function roleReasoningPayload(form: RoleReasoningForm): RoleReasoningPayl
  */
 export function roleReasoningImpactParams(
   form: RoleReasoningForm,
+  profileType: ReasoningProfileType,
 ): Record<string, string> {
-  const payload = roleReasoningPayload(form);
+  const payload = roleReasoningPayload(form, profileType);
   const params: Record<string, string> = {};
   if (payload.thinking === null) {
     params.clear_thinking = "true";

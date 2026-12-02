@@ -112,17 +112,27 @@ assert.deepEqual(
   "un role sans reglage affiche « heriter »",
 );
 assert.deepEqual(
-  roleReasoningPayload({ thinking: "on", reasoning_effort: " high ", reasoning_budget: "8192" }),
-  { thinking: true, reasoning_effort: "high", reasoning_budget: 8192 },
-  "on + effort + budget est transmis",
+  roleReasoningPayload({ thinking: "on", reasoning_effort: " high ", reasoning_budget: "8192" }, "effort"),
+  { thinking: true, reasoning_effort: "high", reasoning_budget: null },
+  "profil effort : l'effort est transmis, le budget retire",
 );
 assert.deepEqual(
-  roleReasoningPayload({ thinking: "off", reasoning_effort: "high", reasoning_budget: "8192" }),
+  roleReasoningPayload({ thinking: "on", reasoning_effort: "", reasoning_budget: "8192" }, "budget_tokens"),
+  { thinking: true, reasoning_effort: null, reasoning_budget: 8192 },
+  "profil budget : le budget est transmis, l'effort retire",
+);
+assert.deepEqual(
+  roleReasoningPayload({ thinking: "on", reasoning_effort: "high", reasoning_budget: "8192" }, "toggle"),
+  { thinking: true, reasoning_effort: null, reasoning_budget: null },
+  "profil toggle : aucun levier",
+);
+assert.deepEqual(
+  roleReasoningPayload({ thinking: "off", reasoning_effort: "high", reasoning_budget: "8192" }, "effort"),
   { thinking: false, reasoning_effort: null, reasoning_budget: null },
   "off retire effort et budget (kill-switch)",
 );
 assert.deepEqual(
-  roleReasoningImpactParams({ thinking: "inherit", reasoning_effort: "", reasoning_budget: "" }),
+  roleReasoningImpactParams({ thinking: "inherit", reasoning_effort: "", reasoning_budget: "" }, null),
   {
     clear_thinking: "true",
     clear_reasoning_effort: "true",

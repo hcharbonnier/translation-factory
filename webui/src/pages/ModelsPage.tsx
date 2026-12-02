@@ -1279,7 +1279,7 @@ function RoleCard({
       model: form.model,
       max_token: form.max_token ? Number(form.max_token) : null,
       temperature: form.temperature === "" ? null : Number(form.temperature),
-      ...roleReasoningPayload(reasoning),
+      ...roleReasoningPayload(reasoning, reasoningProfileType),
       effort_ladder: ladder.length ? ladder : null,
       output_mode: form.output_mode,
       reason: form.reason || null,
@@ -1303,7 +1303,7 @@ function RoleCard({
                 { clear_temperature: "true" }
               : { temperature: String(body.temperature) }),
             ...(ladder.length ? { effort_ladder: ladder.join(",") } : {}),
-            ...roleReasoningImpactParams(reasoning),
+            ...roleReasoningImpactParams(reasoning, reasoningProfileType),
             output_mode: String(body.output_mode),
           }),
       );
