@@ -124,6 +124,130 @@ l'anglais (`locales/en.json`) est la langue source.
   ajoutées entre deux rebuilds de l'image (sinon elles sont écrites dans la
   couche conteneur et perdues au `--build`).
 
+## Sauvegarde et restauration de la base
+
+PostgreSQL est la source de verite du pipeline. Les deux operations s'appuient
+sur `pg_dump` / `pg_restore` (paquet `postgresql-client`) : pas de copie a chaud
+des fichiers du serveur.
+
+### Sauvegarde
+
+```bash
+# FACTORY_DB_URL, destination par defaut artifacts/backups
+bash scripts/backup_db.sh
+
+# Base et destination explicites
+bash scripts/backup_db.sh --database-url "$FACTORY_DB_URL" --dest /srv/backups/factory
+
+# Verification a blanc : chemin absolu et commande, sans creer ni ecrire
+bash scripts/backup_db.sh --dest /srv/backups/factory --dry-run
+```
+
+Le dump est au format custom, horodate en UTC (`factory-YYYYmmddTHHMMSSZ.dump`),
+et son chemin absolu est affiche en derniere ligne. Le script refuse d'ecraser
+un fichier existant, cree le fichier avec `umask 077` et masque le mot de passe
+de l'URL dans ses messages ; il echoue proprement si `pg_dump` est absent ou si
+le dump rate.
+
+Programmation quotidienne par timer systemd (recommandee : le secret reste dans
+un fichier d'environnement hors depot) :
+
+```ini
+# /etc/systemd/system/factory-backup.service
+[Unit]
+Description=Sauvegarde PostgreSQL translation-factory
+
+[Service]
+Type=oneshot
+User=factory
+EnvironmentFile=/etc/translation-factory/env
+WorkingDirectory=/opt/translation-factory
+ExecStart=/usr/bin/bash scripts/backup_db.sh --dest /srv/backups/factory
+```
+
+```ini
+# /etc/systemd/system/factory-backup.timer
+[Unit]
+Description=Sauvegarde quotidienne translation-factory
+
+[Timer]
+OnCalendar=*-*-* 03:17:00
+Persistent=true
+Unit=factory-backup.service
+
+[Install]
+WantedBy=timers.target
+```
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now factory-backup.timer
+```
+
+Equivalent cron (l'environnement est source avec `set -a` pour exporter les
+variables vers le script, jamais recopie dans la crontab) :
+
+```cron
+17 3 * * * set -a; . /etc/translation-factory/env; set +a; cd /opt/translation-factory && bash scripts/backup_db.sh --dest /srv/backups/factory >>/var/log/factory-backup.log 2>&1
+```
+
+Retention : garder par exemple 14 sauvegardes quotidiennes et 6 a 12
+mensuelles, avec une copie hors site. Les dumps contiennent toute la base (dont
+les cles LLM chiffrees) : permissions 0600, repertoire non servi et jamais
+commite (`artifacts/` et `*.dump` sont deja ignores). Purge type :
+
+```bash
+find /srv/backups/factory -maxdepth 1 -name 'factory-*.dump' -mtime +30 -delete
+```
+
+La retention et l'integrite se verifient par un exercice de restauration, pas
+seulement par la presence des fichiers.
+
+### Restauration et exercice de reprise
+
+```bash
+bash scripts/restore_db.sh /srv/backups/factory/factory-20261201T031700Z.dump \
+  --target-url "$DRILL_DB_URL"
+```
+
+La cible est obligatoire et doit deja exister. Le script refuse de restaurer
+dans une base dont les tables coeur (`works`, `arcs`, `chapters`, `segments`,
+`entities`) sont non vides ou dont le schema coeur est incomplet, sauf avec
+`--force` (qui ajoute `--clean --if-exists`). L'archive est validee avant tout
+acces en ecriture ; la restauration est atomique (`--single-transaction`) et
+ignore proprietaires et privileges du dump.
+
+Exercice de reprise sur une base jetable :
+
+1. Creer une base dediee sur une instance de test, jamais sur la production :
+   `createdb --maintenance-db="$ADMIN_URL" factory_drill`.
+2. Restaurer le dump le plus recent :
+   `bash scripts/restore_db.sh <dump> --target-url "$DRILL_DB_URL"`.
+3. Valider les volumes et les migrations :
+   `psql "$DRILL_DB_URL" -c "SELECT count(*) FROM works;"` puis
+   `psql "$DRILL_DB_URL" -c "SELECT version_num FROM alembic_version;"`.
+4. Optionnellement, demarrer une instance applicative pointee sur cette base
+   pour un controle de sante, puis supprimer la base jetable
+   (`dropdb --dbname="$DRILL_DB_URL"`).
+5. Consigner la date, le dump teste et le resultat ; refaire l'exercice a
+   intervalle regulier et apres tout changement de version de PostgreSQL.
+
+Checklist operateur pour chaque exercice :
+
+- [ ] dump recent present, lisible et non vide ;
+- [ ] base jetable creee sur une instance de test, URL cible distincte de la
+      production ;
+- [ ] restauration terminee sans erreur avec `--target-url` explicite ;
+- [ ] comptages `works`, `chapters`, `segments` coherents avec la production ;
+- [ ] `alembic_version` conforme a la version attendue ;
+- [ ] base jetable supprimee ;
+- [ ] date, dump teste et resultat consignes.
+
+Secrets : `FACTORY_DB_URL` et les URL cible restent dans un fichier
+d'environnement 0600 ou un coffre de secrets, jamais dans la crontab, un ticket
+ou un log. Les scripts masquent systematiquement le mot de passe (`***`) avant
+d'afficher une URL ; les dumps eux-memes restent sensibles.
+
 ## Points de vigilance
 
 - **LLM distant** : aucun composant LLM n'est opéré par ce projet ; la connexion aux
