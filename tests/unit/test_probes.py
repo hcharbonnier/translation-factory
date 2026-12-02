@@ -368,6 +368,14 @@ def _v13_latin_rows() -> list[dict[str, object]]:
         return [json.loads(line) for line in fh if line.strip()]
 
 
+def test_v13_latin_fixture_is_ascii_lf_only() -> None:
+    """The fixture travels through git/CI as plain ASCII with LF endings."""
+    data = _V13_LATIN_FIXTURE.read_bytes()
+    assert data, "fixture must not be empty"
+    assert b"\r" not in data, "fixture must be LF-only"
+    assert all(byte < 128 for byte in data), "fixture must be ASCII"
+
+
 def test_copy_of_source_probe_latin_copy_corpus_detected_and_monotone() -> None:
     """Latin->latin (fr->en): the language-neutral signal tracks the controlled
     copy ratio and the verbatim copy is caught, without any source-script
@@ -384,16 +392,41 @@ def test_copy_of_source_probe_latin_copy_corpus_detected_and_monotone() -> None:
     per = result.detail["per_control"]["copy_of_source"]
     assert per["fp"] == 1, "only the verbatim copy is a false negative of the bench"
     assert per["fp_sample"] == ["probe.v13.00003"]
-    similarities = result.detail["copy_similarity"]
-    assert similarities == sorted(similarities), (
-        "copy ratios 0/25/50/100 must yield a non-decreasing similarity"
-    )
+    similarities = [float(value) for value in result.detail["copy_similarity"]]
+    for low, high in zip(similarities, similarities[1:], strict=False):
+        assert high > low + 1e-6, (
+            "copy ratios 0/25/50/100 must yield strictly increasing similarity"
+        )
     threshold = probes.generic.DEFAULT_COPY_OF_SOURCE_RATIO
-    assert similarities[0] < threshold
-    assert similarities[1] < threshold
-    assert similarities[2] < threshold
+    assert sum(value >= threshold for value in similarities) == 1, (
+        "only the verbatim copy reaches the 90.0 threshold"
+    )
     assert similarities[3] >= threshold
-    assert similarities[0] < similarities[1] < similarities[2] < similarities[3]
+    # Informative field only: the existing report/CLI path stays JSON-safe.
+    decoded = json.loads(json.dumps(result.to_dict()))
+    assert decoded["detail"]["copy_similarity"] == similarities
+
+
+def test_copy_of_source_target_script_guard_is_additive_for_zh_en(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The latin-only guard must not disable `target_script` on zh->en.
+
+    Before the guard, the fabricated Chinese positive was evaluated by
+    `target_script` and detected (fn = 0). After the guard it is still
+    evaluated, and disabling the guard on the same corpus yields identical
+    per-control counts: the change is strictly additive.
+    """
+    pairs = _v13_pairs(4)
+    assert probes._target_script_detectable(_v13_pairs(1)[0][0], "en") is True
+    assert probes._target_script_detectable(str(_v13_latin_rows()[0]["source"]), "en") is False
+    after = probes.probe_copy_of_source(pairs)
+    monkeypatch.setattr(probes, "_target_script_detectable", lambda source, language: True)
+    before = probes.probe_copy_of_source(pairs)
+    after_ts = after.detail["per_control"]["target_script"]
+    before_ts = before.detail["per_control"]["target_script"]
+    assert after_ts == before_ts, "guard must be strictly additive for script-distinct pairs"
+    assert after_ts["fn"] == 0, "zh->en fabricated copies stay detected by target_script"
 
 
 def test_copy_of_source_probe_latin_zero_copy_passes_full_copy_alerts() -> None:
