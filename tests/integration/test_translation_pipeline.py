@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -25,7 +26,7 @@ from factory.db.orm import Arc as ArcRow
 from factory.db.orm import Base, LlmCall, QaResult, Segment, SegmentRisk, Translation
 from factory.db.orm import Chapter as ChapterRow
 from factory.ingestion import pipeline
-from factory.llm.client import Usage, idempotency_key
+from factory.llm.client import LlmError, Usage, idempotency_key
 from factory.llm.roles import ModelsConfig, RoleConfig, escalate_effort, without_thinking
 from factory.models.qa import DeterministicCheck, QaCategory, QaIssue, QaSeverity
 from factory.models.translation import SceneAnalysis
@@ -206,12 +207,65 @@ async def test_translation_pipeline(file_engine, tmp_path: Path) -> None:
 async def test_rejudge_releases_sqlite_write_lock_before_judging(
     file_engine, tmp_path: Path
 ) -> None:
-    """Re-juge : le retrait des anciennes paires est valide avant les appels.
+    """Re-juge : la scene est validee avant les appels de juge.
 
-    Sur SQLite, garder ouverte la transaction qui supprime les `qa_results`
-    pendant que les passes du juge ecrivent leur `llm_calls` dans une session
-    separee bloque l'ecriture jusqu'au `database is locked`. Le re-juge doit
-    donc valider le retrait d'abord : toutes les fenetres sont re-jugees.
+    Sur SQLite, garder ouverte la transaction de `analyze_scene` pendant que
+    les passes du juge ecrivent leur `llm_calls` dans une session separee
+    bloque l'ecriture jusqu'au `database is locked`. Le prompt de scene est
+    modifie ici pour forcer un appel reel (et non un rejeu du cache).
+    """
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    await _ingest_and_prepass(session_factory, tmp_path)
+    base = _settings()
+    prompts = tmp_path / "prompts-rejudge"
+    shutil.copytree(base.prompts_dir, prompts)
+    scene_path = prompts / base.prompts_version / "scene.md"
+    scene_path.write_text(
+        scene_path.read_text(encoding="utf-8") + "\n<!-- cache miss -->\n",
+        encoding="utf-8",
+    )
+
+    async with session_factory() as session:
+        work = await persist.load_work(session, "w1")
+        assert work is not None
+        gateway = build_stub_gateway(
+            session, make_transport(_handler), tmp_path / "art", run_id="translate-w1"
+        )
+        await translation_pipeline.run_translation(
+            session, session_factory, work, gateway, base, default_models()
+        )
+        await session.commit()
+
+    async with session_factory() as session:
+        work = await persist.load_work(session, "w1")
+        assert work is not None
+        gateway = build_stub_gateway(
+            session, make_transport(_handler), tmp_path / "art", run_id="rejudge-w1"
+        )
+        settings = base.model_copy(
+            update={"prompts_dir": prompts, "judge_passes": 1}
+        )
+        counts = await translation_pipeline.rejudge_windows(
+            session, session_factory, work, gateway, settings, default_models()
+        )
+        await session.commit()
+
+    assert counts["windows"] == 2
+    assert counts["judge_calls"] == 2
+    async with session_factory() as session:
+        judge_rows = (
+            await session.execute(select(QaResult).where(QaResult.kind == "judge"))
+        ).scalars().all()
+        assert len(judge_rows) == 2
+
+
+async def test_rejudge_failure_preserves_previous_qa(
+    file_engine, tmp_path: Path
+) -> None:
+    """Un echec du juge ne supprime pas les paires QA precedentes.
+
+    Le remplacement des paires du chapitre est une seule transaction, apres
+    les appels de juge : aucun etat intermediaire sans paire n'est visible.
     """
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
@@ -228,24 +282,34 @@ async def test_rejudge_releases_sqlite_write_lock_before_judging(
         await session.commit()
 
     async with session_factory() as session:
+        previous = (
+            await session.execute(select(QaResult).where(QaResult.kind == "judge"))
+        ).scalars().all()
+        previous_ids = {row.id for row in previous}
+        assert len(previous_ids) == 2
+
+    def failing(model: str, body: dict) -> str:
+        if model == "openai/gpt-5":
+            raise RuntimeError("juge indisponible")
+        return _handler(model, body)
+
+    async with session_factory() as session:
         work = await persist.load_work(session, "w1")
         assert work is not None
         gateway = build_stub_gateway(
-            session, make_transport(_handler), tmp_path / "art", run_id="rejudge-w1"
+            session, make_transport(failing), tmp_path / "art", run_id="rejudge-w1"
         )
         settings = _settings().model_copy(update={"judge_passes": 1})
-        counts = await translation_pipeline.rejudge_windows(
-            session, session_factory, work, gateway, settings, default_models()
-        )
-        await session.commit()
+        with pytest.raises(LlmError):
+            await translation_pipeline.rejudge_windows(
+                session, session_factory, work, gateway, settings, default_models()
+            )
 
-    assert counts["windows"] == 2
-    assert counts["judge_calls"] == 2
     async with session_factory() as session:
-        judge_rows = (
+        after = (
             await session.execute(select(QaResult).where(QaResult.kind == "judge"))
         ).scalars().all()
-        assert len(judge_rows) == 2
+        assert {row.id for row in after} == previous_ids
 
 
 async def test_translation_is_idempotent(file_engine, tmp_path: Path) -> None:

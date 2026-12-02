@@ -687,7 +687,9 @@ chapitre/œuvre jamais traduits (E-4 ✔).
   `qwen/qwen3.8-flash` est **operationnellement inutilisable** (600-850 s de
   latence par appel, erreurs repetees pendant les campagnes du 02/12). Le role
   `judge` est fixe a **`deepseek/deepseek-v4.1-flash-1017`**, thinking coupe,
-  sur le backend `bk_8257aa914bdc` ; la ligne du role dans la copie de travail
+  sur le backend `bk_8257aa914bdc`. **Applique en base principale le
+  02/12/2026 a 13:20** (sauvegarde prealable
+  `archive/pilot-pre-judge-change-20261202.db`, juge qwen) ; la ligne du role
   porte `max_token:32768` et `output_mode:json_schema`. Spec effectif :
   `bk_8257aa914bdc:deepseek/deepseek-v4.1-flash-1017|thinking:off|max_token:32768|output:json_schema`.
   **D-M9** : le traducteur est `z-ai/glm-5.3-flash` ; deepseek appartient a une
@@ -696,9 +698,10 @@ chapitre/œuvre jamais traduits (E-4 ✔).
   `qwen/qwen3.8-flash` ou un autre juge doit **nommer son juge**. Le prompt
   `v5` et le transport `json_schema` sont inchanges.
 - **D-J19 (requalification kappa sur juge de substitution, 02/12/2026)** :
-  la requalification est faite avec le juge D-J18, 1 passe par lot, dans une
-  **copie** de `pilot.db` ; le juge configure de la base principale n'est pas
-  modifie. Jeu inchange de 100 segments apparies (wpilot 60 + wwitness 40 ;
+  la requalification est faite avec le juge D-J18 (meme role que la base
+  principale depuis le 02/12 13:20), 1 passe par lot, dans une **copie** de
+  `pilot.db` (copie faite avant la bascule puis alignee sur le role deepseek).
+  Jeu inchange de 100 segments apparies (wpilot 60 + wwitness 40 ;
   dev 39 / test 61), labels `anthropic/claude-sonnet-5.5` existants, sans
   re-annotation. **Decision operateur** : les labels du proxy sonnet-5.5 font
   foi comme reference humaine ; annotateur unique, donc **aucun kappa

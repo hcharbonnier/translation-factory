@@ -660,26 +660,16 @@ async def rejudge_windows(
         # chaque fenêtre de traduction réellement produite est re-jugée pour
         # elle-même.
         groups = window_groups(chapter.segments, published)
-        # Une paire par fenêtre : l'ancienne paire (toutes ancres du chapitre) est
-        # retirée avant réécriture — jamais deux verdicts coexistants.
-        for row in rows:
-            if persist.is_human_model(row.model):
-                continue
-            for qa in (
-                await session.execute(
-                    select(QaResult).where(
-                        QaResult.translation_id == row.id,
-                        QaResult.kind.in_(("deterministic", "judge")),
-                    )
-                )
-            ).scalars():
-                await session.delete(qa)
-        # Le retrait des anciennes paires est valide avant les appels de juge :
-        # sur SQLite (dev/pilote), la transaction d'ecriture du chapitre ne doit
-        # pas rester ouverte pendant les appels - chaque passe du juge ecrit son
-        # `llm_calls` dans une session separee, qui attendrait le verrou jusqu'au
-        # `database is locked`. Le re-juge reste idempotent et rejouable.
-        await session.commit()
+        # Une paire par fenetre : l'ancienne paire est remplacee dans la meme
+        # transaction que la nouvelle, apres les appels de juge. Un echec laisse
+        # donc les paires precedentes intactes (atomicite du chapitre) ; seules
+        # les lignes machine portent une paire (BF-10).
+        machine_row_ids = [
+            row.id for row in rows if not persist.is_human_model(row.model)
+        ]
+        pending: list[
+            tuple[int, list[DeterministicCheck], str, judge_mod.JudgeOutcome, int]
+        ] = []
         for group_segments in groups.values():
             # Le groupe `None` (sans provenance) reste jugeable : la clé ne
             # sert qu'à délimiter la fenêtre. Les segments sans ligne finale
@@ -715,8 +705,8 @@ async def rejudge_windows(
                 bible_version=bible.version,
             )
             # La scene peut ecrire sa ligne `llm_calls` dans cette session ; la
-            # valider avant le juge libere le verrou SQLite (meme raison que le
-            # retrait des paires ci-dessus).
+            # valider avant le juge libere le verrou SQLite (les paires ne sont
+            # remplacees qu'apres tous les appels du chapitre).
             await session.commit()
             checks = deterministic.run_deterministic_checks(
                 window,
@@ -752,28 +742,52 @@ async def rejudge_windows(
             if anchor is None:
                 counts["skipped"] += 1
                 continue
-            await _persist_qa(
-                session, translation_id=anchor.id, kind="deterministic",
-                checks=checks, score=None, verdict=decision.value, judge_model=None,
-                threshold_set=threshold_set_id,
+            pending.append(
+                (
+                    anchor.id,
+                    checks,
+                    decision.value,
+                    judge_outcome,
+                    _window_source_units(window, work.source_language),
+                )
             )
-            await _persist_qa(
-                session, translation_id=anchor.id, kind="judge",
-                checks=None,
-                score=routing.score(
-                    judge_outcome.result,
-                    source_units=_window_source_units(window, work.source_language),
-                    settings=settings,
-                ),
-                verdict=decision.value, judge_model=judge_model,
-                judge_passes=[p.to_dict() for p in judge_outcome.passes],
-                judge_result=judge_outcome.result,
-                score_version=routing.SCORE_VERSION,
-                threshold_set=threshold_set_id,
-            )
-            await session.commit()
             counts["windows"] += 1
             counts["judge_calls"] += len(judge_outcome.passes)
+        if pending:
+            # Remplacement atomique des paires du chapitre : les lignes
+            # `llm_calls` des appels ci-dessus sont deja validees (session du
+            # juge), la transaction locale ne porte que les `qa_results`.
+            for translation_id in machine_row_ids:
+                for qa in (
+                    await session.execute(
+                        select(QaResult).where(
+                            QaResult.translation_id == translation_id,
+                            QaResult.kind.in_(("deterministic", "judge")),
+                        )
+                    )
+                ).scalars():
+                    await session.delete(qa)
+            for anchor_id, checks, verdict, judge_outcome, source_units in pending:
+                await _persist_qa(
+                    session, translation_id=anchor_id, kind="deterministic",
+                    checks=checks, score=None, verdict=verdict, judge_model=None,
+                    threshold_set=threshold_set_id,
+                )
+                await _persist_qa(
+                    session, translation_id=anchor_id, kind="judge",
+                    checks=None,
+                    score=routing.score(
+                        judge_outcome.result,
+                        source_units=source_units,
+                        settings=settings,
+                    ),
+                    verdict=verdict, judge_model=judge_model,
+                    judge_passes=[p.to_dict() for p in judge_outcome.passes],
+                    judge_result=judge_outcome.result,
+                    score_version=routing.SCORE_VERSION,
+                    threshold_set=threshold_set_id,
+                )
+            await session.commit()
     return counts
 
 

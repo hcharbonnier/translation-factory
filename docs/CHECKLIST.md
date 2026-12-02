@@ -465,11 +465,13 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
 - [x] **D-J18 / D-J19 juge de substitution et requalification (02/12/2026,
       plan §4.5)** : le juge configure `qwen/qwen3.8-flash` est
       **operationnellement inutilisable** (600-850 s par appel, erreurs
-      repetees) ; requalification faite avec
-      `deepseek/deepseek-v4.1-flash-1017` (thinking off,
+      repetees) ; role bascule en base principale le 02/12/2026 a 13:20
+      (sauvegarde prealable
+      `archive/pilot-pre-judge-change-20261202.db`, juge qwen). Requalification
+      faite avec `deepseek/deepseek-v4.1-flash-1017` (thinking off,
       `max_token:32768`, `output_mode:json_schema`, 1 passe par lot) dans une
-      **copie** de `pilot.db` — le juge de la base principale n'est pas
-      modifie. Jeu inchange de 100 segments apparies (wpilot 60 + wwitness 40 ;
+      **copie** de `pilot.db` alignee sur ce role. Jeu inchange de 100 segments
+      apparies (wpilot 60 + wwitness 40 ;
       dev 39 / test 61), labels `anthropic/claude-sonnet-5.5` existants, sans
       re-annotation. **Decision operateur** : les labels du proxy sonnet-5.5
       font foi comme reference humaine ; annotateur unique, donc **aucun kappa
