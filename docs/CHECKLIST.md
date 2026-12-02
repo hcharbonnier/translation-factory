@@ -708,6 +708,10 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
 
 - [ ] Ablation appariée par jalon (états : `bc03800` · HEAD pilote · J2 · J3 · J4 · J5+J6 · J7 par
       sous-étape · J8), effet minimal détectable annoncé avant chaque campagne
+- [x] Etats d'ablation identifies par SHA (02/12/2026) : (0) `bc03800`, (1) pilote/J2 `5e47c5c`,
+      J3 `691e6f7`, J4 `e874792`, J5 `e296ef6`, J6 `9460705`, J7 `ff03189`, J8 `7378347`, HEAD
+      `a8c8875` ; date, preuve et reproductibilite dans le tableau "Etats compares" de
+      `docs/plan.md` §7.
 - [ ] Seuils pré-enregistrés (plan §6.3) respectés ; toute révision passe par dev/test (§2.1)
 
 ## 5. Validation des hypothèses ◇ (`docs/plan.md` §6)
