@@ -1037,6 +1037,10 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       (`openai/gpt-6.1-sol`, -0.011 / 0.693), D-J23 (juge = traducteur
       `z-ai/glm-5.3-flash`, -0.059 / 0.746). hy4-flash a ete arrete par decision
       operateur, sans chiffres ; `tencent/hy4` n'a deliberement pas ete lance.
+      Ce backlog ne rouvre pas les acquis : les labels proxy sonnet-5.5 font foi comme
+      reference humaine (D-P2, D-J19) et la calibration mesuree reste acquise ; il
+      porte sur l'enrichissement et le second annotateur (plus l'alignement des barres),
+      pas sur le statut humain des labels.
 - [ ] **Diagnostic (D-J23, non-production).** Kappa bas persistant explique par la classe
       rare (prevalence test 0.180) et le laxisme du juge (acceptation 96.7 %,
       sensibilite 0.0 (sensitivity 0.0), confusion TP 0 / FN 11 / FP 2 / TN 48) ; le bruit
