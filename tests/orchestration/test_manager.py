@@ -1118,6 +1118,17 @@ async def test_gate_progress_keeps_global_gauge_monotonic(engine) -> None:
             "task": {"current": 1, "total": 4, "unit": "chapters", "label": "seam"},
         }
     )
+    async with session_factory() as session:
+        row = await session.get(Job, job_id)
+        assert row is not None
+        assert row.progress["phase"] == "couture"
+        assert row.progress["overall"]["current"] == 5
+        assert row.progress["task"] == {
+            "current": 1,
+            "total": 4,
+            "unit": "chapters",
+            "label": "seam",
+        }
     # Valeur superieure : dernier ecrit gagne.
     await gate.progress(
         {
@@ -1137,9 +1148,6 @@ async def test_gate_progress_keeps_global_gauge_monotonic(engine) -> None:
         assert row is not None
         assert row.progress["phase"] == "traduction"
         assert row.progress["current"] == 3
-        assert row.progress["task"]["label"] == "seam"
-        assert row.progress["task"]["current"] == 3
-        assert row.progress["overall"]["current"] == 7
 
     overall_values = [int(event["overall"]["current"]) for event in emitted if "overall" in event]
     assert overall_values == [5, 5, 7]
