@@ -828,7 +828,7 @@ def test_probe_judge_length_bias_biased_stub_alerts_with_negative_sign() -> None
         probes.synthetic_length_bias_items(mode="biased", count=120)
     )
 
-    assert result.name == "judge-length-bias"
+    assert result.name == "judge_length_bias"
     assert result.verdict == "alert"
     assert result.value is not None and result.value <= 0.05
     assert result.detail["correlation"] < 0
@@ -879,6 +879,54 @@ def test_probe_judge_length_bias_zero_variance_is_skipped() -> None:
     assert result.value is None
 
 
+def test_probe_judge_length_bias_skips_zero_source_or_target_length() -> None:
+    """Aucune division par zero : les longueurs nulles sont ecartees."""
+    items = [
+        probes.ScoredItem("ok0", 100, 120, 90.0),
+        probes.ScoredItem("ok1", 100, 140, 85.0),
+        probes.ScoredItem("ok2", 100, 160, 80.0),
+        probes.ScoredItem("zero-source", 0, 100, 50.0),
+        probes.ScoredItem("zero-target", 100, 0, 50.0),
+    ]
+    result = probes.probe_judge_length_bias(items)
+
+    assert result.n == 3
+    assert result.detail["skipped_items"] == 2
+
+
+def test_probe_judge_length_bias_bucket_split_handles_odd_and_even_sizes() -> None:
+    """Le split median exclut la mediane impaire et garde des tailles egales."""
+    odd = [
+        probes.ScoredItem(f"o{i}", 100, 100 + 10 * i, 100.0 - i)
+        for i in range(5)
+    ]
+    even = [
+        probes.ScoredItem(f"e{i}", 100, 100 + 10 * i, 100.0 - i)
+        for i in range(4)
+    ]
+
+    odd_result = probes.probe_judge_length_bias(odd)
+    even_result = probes.probe_judge_length_bias(even)
+
+    assert odd_result.detail["buckets"]["short"]["n"] == 2
+    assert odd_result.detail["buckets"]["long"]["n"] == 2
+    assert even_result.detail["buckets"]["short"]["n"] == 2
+    assert even_result.detail["buckets"]["long"]["n"] == 2
+
+
+def test_pearson_p_value_stays_finite_and_bounded() -> None:
+    """Le helper ne rend ni NaN ni inf, et reste dans [0, 1]."""
+    assert probes._pearson_p_value(None, 10) is None
+    assert probes._pearson_p_value(0.3, 2) is None
+    assert probes._pearson_p_value(1.0, 10) == 0.0
+    assert probes._pearson_p_value(-1.0, 10) == 0.0
+    assert probes._pearson_p_value(0.0, 30) == pytest.approx(1.0)
+    p_value = probes._pearson_p_value(0.5, 30)
+    assert p_value is not None
+    assert math.isfinite(p_value)
+    assert 0.0 <= p_value <= 1.0
+
+
 def test_cli_probe_judge_length_bias_stub_writes_uniform_report(
     tmp_path: Path,
 ) -> None:
@@ -905,11 +953,12 @@ def test_cli_probe_judge_length_bias_stub_writes_uniform_report(
     assert len(files) == 1
     payload = json.loads(files[0].read_text(encoding="utf-8"))
     assert payload["schema"] == "probe-report"
-    assert payload["probe"] == "judge-length-bias"
+    assert payload["probe"] == "judge_length_bias"
     assert payload["versions"]["probe"] == 1
     assert payload["versions"]["threshold_fixed_on"] == "2026-10-27"
     assert payload["parameters"]["stub"] == "biased"
     assert payload["parameters"]["max_items"] == 80
+    assert payload["result"]["n"] == 80
     assert payload["result"]["threshold"] == 0.05
     assert payload["result"]["verdict"] == "alert"
 
@@ -937,6 +986,8 @@ def test_cli_probe_judge_length_bias_reads_jsonl_input(tmp_path: Path) -> None:
             "probe",
             "judge-length-bias",
             str(records),
+            "--max-items",
+            "10",
             "--work",
             "demo",
             "--artifacts-dir",
@@ -947,7 +998,9 @@ def test_cli_probe_judge_length_bias_reads_jsonl_input(tmp_path: Path) -> None:
     assert outcome.exit_code == 0, outcome.output
     files = list((artifacts / "probes" / "demo").glob("*.json"))
     payload = json.loads(files[0].read_text(encoding="utf-8"))
-    assert payload["probe"] == "judge-length-bias"
+    assert payload["probe"] == "judge_length_bias"
+    assert payload["parameters"]["max_items"] == 10
+    assert payload["result"]["n"] == 10, "les elements au-dela de --max-items sont ignores"
     assert payload["result"]["verdict"] == "alert"
 
 

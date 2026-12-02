@@ -2128,7 +2128,8 @@ def probe_judge_length_bias_cmd(
     max_items: Annotated[
         int,
         typer.Option(
-            "--max-items", help="Borne du nombre d'elements mesures (budget)"
+            "--max-items",
+            help="Borne du nombre d'elements mesures (les suivants sont ignores)",
         ),
     ] = 200,
     artifacts_dir: Annotated[

@@ -936,7 +936,7 @@ def probe_credits(
 
 
 # ---------------------------------------------------------------------------
-# judge-length-bias (V-9, H8): does judge severity track the output length?
+# judge_length_bias (V-9, H8): does judge severity track the output length?
 # ---------------------------------------------------------------------------
 
 #: Pre-registered significance threshold (plan section 6.3): a length effect is
@@ -1034,7 +1034,10 @@ def _pearson_p_value(r: float | None, n: int) -> float | None:
         return 0.0
     df = n - 2
     t = r * math.sqrt(df / (1.0 - r * r))
-    return _student_t_two_sided_p(t, df)
+    p_value = _student_t_two_sided_p(t, df)
+    if not math.isfinite(p_value):
+        return 1.0
+    return min(1.0, max(0.0, p_value))
 
 
 def _pearson(xs: list[float], ys: list[float]) -> float | None:
@@ -1050,7 +1053,8 @@ def _pearson(xs: list[float], ys: list[float]) -> float | None:
     if sxx <= 0.0 or syy <= 0.0:
         return None
     sxy = sum(a * b for a, b in zip(dx, dy, strict=True))
-    return sxy / math.sqrt(sxx * syy)
+    r = sxy / math.sqrt(sxx * syy)
+    return max(-1.0, min(1.0, r))
 
 
 def _ols_slope(xs: list[float], ys: list[float]) -> float | None:
@@ -1173,7 +1177,7 @@ def probe_judge_length_bias(
     n = len(used)
     if n < 3:
         return ProbeResult(
-            "judge-length-bias",
+            "judge_length_bias",
             None,
             threshold,
             "skipped",
@@ -1186,17 +1190,15 @@ def probe_judge_length_bias(
     criteria = [item.criterion for item in used]
     raw_r = _pearson(ratios, scores)
     raw_slope = _ols_slope(ratios, scores)
-    adjusted_r = _pearson(
-        _within_centered(ratios, criteria), _within_centered(scores, criteria)
-    )
-    adjusted_slope = _ols_slope(
-        _within_centered(ratios, criteria), _within_centered(scores, criteria)
-    )
+    centered_ratios = _within_centered(ratios, criteria)
+    centered_scores = _within_centered(scores, criteria)
+    adjusted_r = _pearson(centered_ratios, centered_scores)
+    adjusted_slope = _ols_slope(centered_ratios, centered_scores)
     primary_r = adjusted_r if adjusted_r is not None else raw_r
     p_value = _pearson_p_value(primary_r, n)
     if primary_r is None or p_value is None:
         return ProbeResult(
-            "judge-length-bias",
+            "judge_length_bias",
             None,
             threshold,
             "skipped",
@@ -1220,7 +1222,7 @@ def probe_judge_length_bias(
         "shorter_scores_higher" if primary_r < 0 else "longer_scores_higher"
     )
     return ProbeResult(
-        name="judge-length-bias",
+        name="judge_length_bias",
         value=round(p_value, 6),
         threshold=threshold,
         verdict=verdict,
