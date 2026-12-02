@@ -2,7 +2,7 @@
   "locale": "fr",
   "label": "Français",
   "source_locale": "",
-  "generated_at": "2026-12-02T22:25:58.738Z",
+  "generated_at": "2026-12-02T22:30:24.826Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -1114,6 +1114,46 @@
       "text": "Suppression…",
       "context": "State of the delete button on the work page while the permanent deletion is running.",
       "help": "work.purge"
+    },
+    "work.prereq.title": {
+      "text": "Prérequis non remplis pour « {stage} »",
+      "context": "Titre du dialogue d'avertissement affiché avant de lancer une étape dont les étapes précédentes n'ont pas produit ce qu'il faut.",
+      "help": "job"
+    },
+    "work.prereq.message": {
+      "text": "Cette étape s'exécute normalement après : {prerequisites}. Vous pouvez la lancer quand même, mais elle peut échouer ou produire un résultat incomplet.",
+      "context": "Explication du dialogue d'avertissement, avec la liste des prérequis manquants.",
+      "help": "job"
+    },
+    "work.prereq.consequence": {
+      "text": "Rien n'est bloqué : le lancement poursuit les contrôles habituels.",
+      "context": "Ligne de conséquence du dialogue d'avertissement : l'avertissement ne bloque jamais le lancement.",
+      "help": "job"
+    },
+    "work.prereq.confirm": {
+      "text": "Lancer quand même",
+      "context": "Libellé du bouton de confirmation du dialogue d'avertissement.",
+      "help": "job"
+    },
+    "work.prereq.ingested": {
+      "text": "au moins un chapitre ingéré",
+      "context": "Prérequis manquant : l'œuvre n'a encore aucun chapitre ingéré.",
+      "help": "stage.ingest"
+    },
+    "work.prereq.bible": {
+      "text": "un résultat de pré-passe (Bible)",
+      "context": "Prérequis manquant : aucune version de bible n'existe encore, la pré-passe n'a pas eu lieu.",
+      "help": "stage.prepass"
+    },
+    "work.prereq.translated": {
+      "text": "au moins un chapitre traduit",
+      "context": "Prérequis manquant : aucun chapitre n'a encore de traduction finale.",
+      "help": "stage.translate"
+    },
+    "work.prereq.ingestion_done": {
+      "text": "une ingestion terminée (au moins un chapitre)",
+      "context": "Prérequis manquant : l'œuvre n'a aucun chapitre, l'ingestion n'a rien produit.",
+      "help": "stage.ingest"
     },
     "work.confirm.launch_title": {
       "text": "Lancer « {stage} » ?",
@@ -5439,17 +5479,22 @@
     "btn.launch": {
       "simple": "Lancer",
       "tech": "Lancer",
-      "context": "Bouton qui lance une étape du pipeline."
+      "context": "Bouton qui lance une étape pas encore terminée (jamais lancée, échouée ou annulée)."
     },
     "btn.rerun": {
       "simple": "Refaire",
       "tech": "Relancer",
       "context": "Bouton qui relance une étape déjà exécutée."
     },
+    "btn.rerun_current": {
+      "simple": "Relancer (paramètres affichés)",
+      "tech": "Relancer (paramètres affichés)",
+      "context": "Bouton qui relance une étape terminée avec les paramètres affichés à l'écran (et non ceux de l'exécution d'origine)."
+    },
     "btn.rerun_params": {
       "simple": "Refaire (mêmes paramètres)",
       "tech": "Relancer (paramètres d'origine)",
-      "context": "Bouton qui relance une étape terminée avec les paramètres de son exécution d'origine (et non ceux affichés à l'écran)."
+      "context": "Bouton qui relance une étape terminée avec les paramètres de son exécution d'origine, et non ceux affichés à l'écran. Distinct de « Relancer (paramètres affichés) »."
     },
     "btn.pause": {
       "simple": "Mettre en pause",
@@ -5881,7 +5926,7 @@
     },
     "job.rerun": {
       "title": "Relancer une étape déjà faite",
-      "plain": "On relance une étape pour la refaire depuis le début, en ne refaisant que ce qui est nécessaire. L'application vous avertit des conséquences avant de lancer : relancer la pré-passe change le vocabulaire et donc invalide les traductions concernées, relancer la traduction ne refait que les passages signalés comme à refaire.",
+      "plain": "On relance une étape pour la refaire depuis le début, en ne refaisant que ce qui est nécessaire. L'application vous avertit des conséquences avant de lancer : relancer la pré-passe change le vocabulaire et donc invalide les traductions concernées, relancer la traduction ne refait que les passages signalés comme à refaire. Deux chemins existent pour une étape terminée : « Relancer (paramètres affichés) » reprend les options affichées à l'écran, tandis que « Relancer (paramètres d'origine) » rejoue les paramètres de l'exécution d'origine.",
       "steps": [],
       "technical": "",
       "warning": "",

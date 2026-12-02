@@ -223,7 +223,7 @@
     },
     "job.rerun": {
       "title": "Relancer une étape déjà faite",
-      "plain": "On relance une étape pour la refaire depuis le début, en ne refaisant que ce qui est nécessaire. L'application vous avertit des conséquences avant de lancer : relancer la pré-passe change le vocabulaire et donc invalide les traductions concernées, relancer la traduction ne refait que les passages signalés comme à refaire.",
+      "plain": "On relance une étape pour la refaire depuis le début, en ne refaisant que ce qui est nécessaire. L'application vous avertit des conséquences avant de lancer : relancer la pré-passe change le vocabulaire et donc invalide les traductions concernées, relancer la traduction ne refait que les passages signalés comme à refaire. Deux chemins existent pour une étape terminée : « Relancer (paramètres affichés) » reprend les options affichées à l'écran, tandis que « Relancer (paramètres d'origine) » rejoue les paramètres de l'exécution d'origine.",
       "steps": [],
       "technical": "",
       "warning": "",
