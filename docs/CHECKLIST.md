@@ -1027,6 +1027,39 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       D-J23 juge = traducteur glm-5.3-flash mesure (kappa test -0,059 barre majeure,
       sensibilite 0/11, acceptation 96,7 %, PAS eligible) : le kappa bas vient de la
       classe rare et du laxisme du juge, pas du mapping
+
+**Backlog juge (apres tout le travail independant du juge)**
+
+- [ ] **Statut : OPEN, bloque par conception (non commence).** Aucun juge teste n'est
+      eligible vs kappa test 0.30 / ECE 0.10 ; le controle humain reste obligatoire.
+      Origine : D-J19 (`deepseek/deepseek-v4.1-flash-1017`, kappa test 0.138 / ECE 0.715),
+      D-J20 (`google/gemini-3.1-pro-preview`, 0.041 / 0.847), D-J21
+      (`openai/gpt-6.1-sol`, -0.011 / 0.693), D-J23 (juge = traducteur
+      `z-ai/glm-5.3-flash`, -0.059 / 0.746). hy4-flash a ete arrete par decision
+      operateur, sans chiffres ; `tencent/hy4` n'a deliberement pas ete lance.
+- [ ] **Diagnostic (D-J23, non-production).** Kappa bas persistant explique par la classe
+      rare (prevalence test 0.180) et le laxisme du juge (acceptation 96.7 %,
+      sensibilite 0.0 (sensitivity 0.0), confusion TP 0 / FN 11 / FP 2 / TN 48) ; le bruit
+      de labels du proxy unique sonnet-5.5 est un contributeur plausible ; aucun defaut
+      de code/mapping trouve. Seule asymetrie reelle : la barre majeure machine consomme
+      les controles deterministes bloquants que les labels proxy ne voient jamais
+      (3 faux positifs), sans expliquer le rappel nul. Detail : D-J23 et
+      `.kilo/reports/judge-same-model-diagnostic.md` (`.kilo` est local, hors git).
+- [ ] **Perimetre a traiter plus tard, dans cet ordre** :
+      (a) enrichir le jeu annote en positifs (annoter les segments `major` bruts du juge
+      plus des positifs connus ; cible 200 dont au moins 30 positifs) et stratifier
+      l'echantillon sur la sortie du juge pour donner de la puissance au kappa ;
+      (b) ajouter un second annotateur pour un kappa inter-annotateurs ;
+      (c) aligner les controles deterministes bloquants dans les deux barres, ou les
+      exclure de la barre majeure machine pour la calibration ;
+      (d) conserver `deepseek/deepseek-v4.1-flash-1017` comme juge configure, conserver
+      D-M9, ne pas utiliser le traducteur comme juge ;
+      (e) ne changer ni seuil ni prompt. **Ne pas relancer hy4 ni tencent/hy4**
+      (do not relaunch hy4 or tencent/hy4).
+- [ ] **Gate** : ne traiter qu'apres la fin du travail independant du juge. Unites
+      bloquantes : `feat/model-switch-metric`, `eval/prepass-collisions`,
+      `eval/style-drift-interval`, `eval/v12-aligner-decision`,
+      `chore/backup-drill-native`, `docs/roadmap-decisions`.
 - [x] Pilote de coût 20 chapitres (J1) — 29/10, résultats §13
 - [x] Fumée E2E non-chinoise (J1) — 29/10 (B en→fr, C fr→en), résultats §13
 - [ ] Re-pilote de coût par paire + calibration `RATIO_BOUNDS` sur ja→fr

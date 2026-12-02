@@ -2082,7 +2082,9 @@ uv run python scripts/pilot_setup.py       # backend OpenRouter (clé du .env ch
 `pilot`, enregistre les modèles avec leurs métadonnées publiées, assigne les 10 rôles, pose les réglages
 (`budget_usd` = 10, `second_chance_enabled` = faux, lingua faux, `llm_timeout_s` = 1800, concurrences 8) et
 vérifie `config_ready`. La webui (`web-user`, `npm run build`, `translate-factory web`) n'est nécessaire que
-pour suivre et piloter les jobs.
+pour suivre et piloter les jobs. Etat courant du juge : aucun juge teste n'est eligible (D-J19 a D-J21,
+D-J23) ; le suivi est porte par le backlog juge de `docs/CHECKLIST.md` section 10, OPEN et bloque par
+conception jusqu'a la fin des unites independantes du juge.
 
 **E.2 Ingestion et contrôle**
 ```
