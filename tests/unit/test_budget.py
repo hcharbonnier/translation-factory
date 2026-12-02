@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db.orm import LlmCall
+from factory.llm import budget as budget_module
 from factory.llm.budget import Budget, BudgetExceeded, reset_unpriced_warning_state
 from factory.llm.client import unpriced_role_models
 from factory.llm.roles import ModelsConfig, RoleConfig
@@ -203,3 +204,62 @@ async def test_priced_models_do_not_warn(
     with caplog.at_level(logging.WARNING, logger="factory.llm.budget"):
         await budget.check(session)
     assert [record for record in caplog.records if record.name == "factory.llm.budget"] == []
+
+
+# --- Borne memoire de la deduplication des avertissements -------------------
+
+
+async def test_unpriced_warning_state_evicts_oldest_beyond_bound(
+    session: AsyncSession, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reset_unpriced_warning_state()
+    monkeypatch.setattr(budget_module, "_UNPRICED_WARNING_LIMIT", 3)
+    roles = (("translator", "local/model"),)
+    with caplog.at_level(logging.WARNING, logger="factory.llm.budget"):
+        for i in range(4):
+            await Budget(limit_usd=100.0, run_id=f"run-{i}", unpriced_roles=roles).check(session)
+    assert list(budget_module._WARNED_UNPRICED_RUNS) == ["run-1", "run-2", "run-3"]
+
+
+async def test_unpriced_warning_state_does_not_evict_at_bound(
+    session: AsyncSession, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reset_unpriced_warning_state()
+    monkeypatch.setattr(budget_module, "_UNPRICED_WARNING_LIMIT", 3)
+    roles = (("translator", "local/model"),)
+    with caplog.at_level(logging.WARNING, logger="factory.llm.budget"):
+        for i in range(3):
+            await Budget(limit_usd=100.0, run_id=f"run-{i}", unpriced_roles=roles).check(session)
+    assert list(budget_module._WARNED_UNPRICED_RUNS) == ["run-0", "run-1", "run-2"]
+
+
+async def test_unpriced_warning_state_keeps_window_dedup(
+    session: AsyncSession, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reset_unpriced_warning_state()
+    monkeypatch.setattr(budget_module, "_UNPRICED_WARNING_LIMIT", 3)
+    roles = (("translator", "local/model"),)
+    with caplog.at_level(logging.WARNING, logger="factory.llm.budget"):
+        await Budget(limit_usd=100.0, run_id="run-a", unpriced_roles=roles).check(session)
+        await Budget(limit_usd=100.0, run_id="run-b", unpriced_roles=roles).check(session)
+        await Budget(limit_usd=100.0, run_id="run-c", unpriced_roles=roles).check(session)
+        await Budget(limit_usd=100.0, run_id="run-d", unpriced_roles=roles).check(session)
+        await Budget(limit_usd=100.0, run_id="run-b", unpriced_roles=roles).check(session)
+    records = [record for record in caplog.records if record.name == "factory.llm.budget"]
+    assert len(records) == 4
+
+
+async def test_reset_unpriced_warning_state_clears_bound(
+    session: AsyncSession, caplog: pytest.LogCaptureFixture
+) -> None:
+    reset_unpriced_warning_state()
+    roles = (("translator", "local/model"),)
+    await Budget(limit_usd=100.0, run_id="run-reset", unpriced_roles=roles).check(session)
+    assert len(budget_module._WARNED_UNPRICED_RUNS) == 1
+    reset_unpriced_warning_state()
+    assert len(budget_module._WARNED_UNPRICED_RUNS) == 0
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="factory.llm.budget"):
+        await Budget(limit_usd=100.0, run_id="run-reset", unpriced_roles=roles).check(session)
+    records = [record for record in caplog.records if record.name == "factory.llm.budget"]
+    assert len(records) == 1
