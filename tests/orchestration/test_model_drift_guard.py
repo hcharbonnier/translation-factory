@@ -103,6 +103,18 @@ def test_replayed_observation_does_not_increment_twice() -> None:
     assert guard.model_switches == 1
 
 
+def test_judge_switches_are_independent_and_return_counts() -> None:
+    guard = ModelDriftGuard({"translator": "a", "judge": "b"})
+    guard.observe({"translator": "a", "judge": "b2"})
+    assert guard.model_switches == 1
+    guard.observe({"translator": "a", "judge": "b2"})
+    assert guard.model_switches == 1
+    guard.observe({"translator": "a2", "judge": "b2"})
+    assert guard.model_switches == 2
+    guard.observe({"translator": "a2", "judge": "b"})
+    assert guard.model_switches == 3
+
+
 def test_other_role_changes_are_not_counted() -> None:
     guard = ModelDriftGuard({"translator": "a", "judge": "b", "summarizer": "s"})
     guard.observe({"translator": "a", "judge": "b", "summarizer": "s2"})
@@ -238,6 +250,37 @@ async def test_matching_pipeline_has_no_drift_key_and_checks_once_per_boundary(
     assert len(snapshot_calls) == len(stage_names)
 
 
+async def test_pipeline_without_guard_has_no_switch_key(engine, tmp_path: Path) -> None:
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    await _seed_work(session_factory)
+
+    def make_stage(name: str) -> Any:
+        async def stage(_ctx: StageContext) -> dict[str, Any]:
+            return {name: True}
+
+        return stage
+
+    stage_names = ("prepass", "translate", "audit", "export")
+    runners = {name: make_stage(name) for name in stage_names}
+    runners["pipeline"] = run_pipeline_stage
+
+    async def gateway_factory(run_id: str) -> Any:
+        raise AssertionError(f"gateway not used by fake stages: {run_id}")
+
+    ctx = StageContext(
+        work_id="w-drift",
+        params={"force": True},
+        session_factory=session_factory,
+        settings=_settings(tmp_path),
+        gateway_factory=gateway_factory,
+        runners=runners,
+    )
+    summary = await run_pipeline_stage(ctx)
+
+    assert "model_switches" not in summary
+    assert "model_drift" not in summary
+
+
 async def test_manager_records_drift_in_run_summary(engine, tmp_path: Path, monkeypatch) -> None:
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     await _seed_work(session_factory)
@@ -268,5 +311,7 @@ async def test_manager_records_drift_in_run_summary(engine, tmp_path: Path, monk
     assert done.result["model_switches"] == 1
     assert done.result["model_drift"] == [{"role": "translator", "expected": "old", "current": "new"}]
     view = JobOut.model_validate(done)
+    assert view.status == "done"
     assert view.result is not None
+    assert view.result["units"] == 1
     assert view.result["model_switches"] == 1
