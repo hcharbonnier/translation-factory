@@ -253,6 +253,11 @@ assert.equal(
   60_000,
   "duree absurde -> bornee",
 );
+assert.equal(
+  computeEta([etaSample(0, 0), etaSample(1, 2)], 60_000).remainingMs,
+  null,
+  "echantillons hors fenetre -> plus d'estimation",
+);
 
 const structuredSample = etaSampleFromProgress(
   {
@@ -290,6 +295,10 @@ assert.deepEqual(formatEtaParts(12 * 60_000), {
 assert.deepEqual(formatEtaParts(90 * 60_000), {
   key: "work.eta.unit.hours_minutes",
   params: { hours: 1, minutes: 30 },
+});
+assert.deepEqual(formatEtaParts(3599 * 1000), {
+  key: "work.eta.unit.hours",
+  params: { count: 1 },
 });
 
 // --- Prerequis consultatifs de lancement (avertissement seul, jamais un blocage)

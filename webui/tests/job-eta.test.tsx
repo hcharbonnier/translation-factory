@@ -63,7 +63,10 @@ describe("JobProgressBlock ETA", () => {
   });
 
   it("never shows an ETA when the job is not running", () => {
-    render(view(progress(4, 10), "paused"));
-    expect(screen.queryByTestId("job-eta")).toBeNull();
+    for (const status of ["paused", "done", "failed", "canceled"]) {
+      const { unmount } = render(view(progress(4, 10), status));
+      expect(screen.queryByTestId("job-eta")).toBeNull();
+      unmount();
+    }
   });
 });

@@ -138,8 +138,8 @@ export function computeEta(
   now: number,
   options: EtaOptions = {},
 ): EtaEstimate {
-  const windowSize = options.windowSize ?? DEFAULT_WINDOW_SIZE;
-  const windowMs = options.windowMs ?? DEFAULT_WINDOW_MS;
+  const windowSize = Math.max(2, Math.floor(options.windowSize ?? DEFAULT_WINDOW_SIZE));
+  const windowMs = Math.max(1, options.windowMs ?? DEFAULT_WINDOW_MS);
   const minSamples = Math.max(2, options.minSamples ?? DEFAULT_MIN_SAMPLES);
   const maxRemainingMs = options.maxRemainingMs ?? DEFAULT_MAX_REMAINING_MS;
 
@@ -234,8 +234,10 @@ export function formatEtaParts(remainingMs: number): EtaLabel {
   if (seconds < 60) {
     return { key: "work.eta.unit.seconds", params: { count: seconds } };
   }
-  if (seconds < 3600) {
-    return { key: "work.eta.unit.minutes", params: { count: Math.max(1, Math.round(seconds / 60)) } };
+  // Rounding minutes first avoids showing "60 min" just under an hour.
+  const roundedMinutes = Math.round(seconds / 60);
+  if (roundedMinutes < 60) {
+    return { key: "work.eta.unit.minutes", params: { count: Math.max(1, roundedMinutes) } };
   }
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.round((seconds % 3600) / 60);
