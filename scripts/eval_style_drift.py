@@ -344,11 +344,11 @@ async def evaluate_work(
                 raise RuntimeError(f"bible not found: {work_id}")
             segment_ids = [seg.id for chapter in work.chapters for seg in chapter.segments]
             finals = await load_final_translation_rows(session, segment_ids)
-            translations = dict(finals)
+            texts = {sid: value[1] for sid, value in finals.items()}
             profile = get_profile(work.target_language)
 
             chapter_metrics = {
-                chapter.index: style.chapter_style_metrics(chapter.segments, translations, profile)
+                chapter.index: style.chapter_style_metrics(chapter.segments, texts, profile)
                 for chapter in work.chapters
             }
             arc_units = _arc_units(work, chapter_metrics)
@@ -378,14 +378,14 @@ async def evaluate_work(
 
             arc_samples = style.sample_style_boundaries(
                 work,
-                translations,
+                finals,
                 segments=settings.style_audit_segments,
                 min_chars=settings.style_audit_min_chars,
                 max_pairs=settings.style_audit_max_pairs,
             )
             chapter_samples = _chapter_samples(
                 work,
-                translations,
+                finals,
                 segments=settings.style_audit_segments,
                 min_chars=settings.style_audit_min_chars,
                 max_pairs=settings.style_audit_max_pairs,
@@ -401,7 +401,7 @@ async def evaluate_work(
                     bible,
                     settings,
                     gateway,
-                    translations,
+                    finals,
                     arc_samples,
                     prompt=prompt,
                     label="arc",
@@ -413,7 +413,7 @@ async def evaluate_work(
                     bible,
                     settings,
                     gateway,
-                    translations,
+                    finals,
                     chapter_samples,
                     prompt=prompt,
                     label="chapter",
