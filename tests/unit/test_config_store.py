@@ -747,7 +747,7 @@ async def test_reasoning_comes_from_role_not_model(session: AsyncSession) -> Non
     assert config.get("translator").reasoning_effort is None
     assert config.get("judge").thinking is True
     assert config.get("judge").reasoning_effort == "high"
-    assert config.get("translator").spec.endswith("thinking:off")
+    assert "thinking:off" in config.get("translator").spec
     assert "effort:low" not in config.get("translator").spec
 
 

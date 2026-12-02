@@ -962,7 +962,7 @@ def _profile_type(reasoning_options: dict[str, Any] | None) -> str | None:
     if not isinstance(reasoning_options, dict):
         raise ConfigError("reasoning_options : objet attendu")
     profile_type = reasoning_options.get("type")
-    if profile_type not in REASONING_PROFILE_TYPES:
+    if not isinstance(profile_type, str) or profile_type not in REASONING_PROFILE_TYPES:
         raise ConfigError(
             f"reasoning_options.type inconnu : {profile_type!r} "
             f"(attendu : {', '.join(REASONING_PROFILE_TYPES)})"
