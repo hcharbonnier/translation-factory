@@ -24,9 +24,9 @@ par paire de langues ; zh→fr reste le cas de référence et le test de non-ré
 | Socle (ingestion, pré-passe, traduction, QA, export, orchestration, webui, séries, couche LiteLLM) | **Livré** | `CHECKLIST.md` §1–§8 |
 | Nommage des entités (`N1`–`N9`) | **Livré** | décisions §4.2 ; reste le protocole d'évaluation (§7) |
 | Lot A (corrections de correction) | **Livré** | `A-1`…`A-8` ; reste : calibrer la marge de seconde chance |
-| Lot B (QA SOTA) | **Livré** | `B-1`…`B-9` (B-6/B-7/B-8/B-9 clôturés 30/10) ; constantes de routage migrées dans `Settings` (01/12) ; reste : écriture des jeux datés par `B-8` |
-| Lots C, D (D-9 inclus), E, F, G | **Livré** | §5 — J5 04/11, J6 05/11, D-9 05/11, J7 05/11, J8 06/11 |
-| Validation des hypothèses | `V-1`…`V-8`, `V-8a`, `V-11`, `V-13`, `V-14`, `V-15` livrés | `V-10a` (CLI `probe`) livré 01/12 ; `V-10b` (onglet « Sondes ») en attente ; `V-9` non implémenté ; `V-12` différé |
+| Lot B (QA SOTA) | **Livré** | `B-1`...`B-9` (B-6/B-7/B-8/B-9 clôturés 30/10) ; constantes de routage migrées dans `Settings` (01/12) ; reste : écriture des jeux datés par `B-8` |
+| Lots C, D (D-9 inclus), E, F, G | **Livré** | §5 : J5 04/11, J6 05/11, D-9 05/11, J7 05/11, J8 06/11 |
+| Validation des hypothèses | `V-1`...`V-8`, `V-8a`, `V-11`, `V-13`, `V-14`, `V-15` livrés | `V-10a` (CLI `probe`) livré 01/12 ; `V-10b` (onglet « Sondes ») en attente ; `V-9` non implémenté ; `V-12` différé |
 | **Mesure sur données réelles** | **Pilote + jeu annoté faits** | pilote 20 chapitres (3 chaînes), jeu annoté zh→fr (39 dev / 61 test), Stage 1 : faits ; restent : relecture humaine du jeu, témoin de contamination absent (E-3) |
 
 **Constat directeur** : le code livré a dépassé la mesure. Le plan qualité posait « le lot B
@@ -37,7 +37,7 @@ git. La feuille de route (§5) remet donc **la mesure avant la suite**.
 ### 0.1 Durcissements livrés (01/12/2026)
 
 - `qa_results.checks` : encodage canonique unique (décodeur partagé `db/qa_payload.py`, écriture
-  JSON native) — plus de double encodage.
+  JSON native) - plus de double encodage.
 - Constantes de routage QA dans `Settings` : poids MQM 25/5/1/0, échec 10,0, confiance 0,6,
   mineur 3.
 - Garde de dérive de modèle aux frontières d'étape (`ModelDriftGuard`) : `warning` seul,
@@ -169,7 +169,7 @@ code). Légende : ✔ livré · ◐ partiel · ○ à faire.
 
 | # | Défaut | Lot | État |
 |---|---|---|---|
-| Q1 | Aucun genre grammatical / pronom / honorifique dans extraction, bible, rendu, hash | C | ✔ (C-1…C-6, J5/J6 : genre, pronoms, honorifiques, rendu et hash) |
+| Q1 | Aucun genre grammatical / pronom / honorifique dans extraction, bible, rendu, hash | C | ✔ (C-1..C-6, J5/J6 : genre, pronoms, honorifiques, rendu et hash) |
 | Q2 | Audit de cohérence en lecture seule : rien ne re-traduit (invariant 8 non bouclé) | G-1 | ✔ (06/11 : boucle bornée, invalidation ciblée, rondes persistées) |
 | Q3 | Prompt du juge quasi inexistant, score ad hoc | B-1, B-2 | ✔ (calibration `B-8` ○) |
 | Q4 | Verdict porté par le chapitre entier | B-3 | ✔ |
@@ -248,7 +248,7 @@ chapitre/œuvre jamais traduits (E-4 ✔).
 | V7 | Seconde chance : voir T8 | A-6 | ✔ |
 | V8 | Budget : coutures non comptées ; `BudgetExceeded` retentée | A-5 | ✔ |
 | V9 | Notes d'auteur non persistées | E-5 | ✔ (04/11 : table + webui + export « section Notes ») |
-| V10 | Profils absents (`ko`, `ru`, `de`, `es`, `it`, `pt` → `other`) | E-6 | ✔ (04/11 : profils déclaratifs) |
+| V10 | Profils absents (`ko`, `ru`, `de`, `es`, `it`, `pt` vers `other`) | E-6 | ✔ (04/11 : profils déclaratifs) |
 | V11 | EPUB : TOC plate, JSONL pauvre ; tie-break `(attempt, id)` | E-7 (tie-break A-7 ✔) | ◐ |
 | V12 | **Crédits de traducteur/éditeur ingérés comme récit** (mesuré 20/20 chapitres sur `example/`) | E-5b | ✔ **04/11** (règle `en`/`fr` + repli structurel, trace `chapter_author_notes`, V-14) |
 | V13 | Aucun aligneur inter-versions | V-11 ✔ ; V-12 différé | ◐ |
@@ -1310,7 +1310,7 @@ les tranche pas.
 
 | Seuil | Valeur de départ | Où | Régime |
 |---|---|---|---|
-| Poids MQM | 25 / 5 / 1 / 0 | `Settings` (repli `routing.py`) → `ThresholdSet` | calibrable (dev/test, §2.1) |
+| Poids MQM | 25 / 5 / 1 / 0 | `Settings` (repli `routing.py`) -> `ThresholdSet` | calibrable (dev/test, §2.1) |
 | `MQM_FAIL_THRESHOLD` | 10,0 | `Settings` (repli `routing.py`) | calibrable |
 | `CONFIDENCE_THRESHOLD` | 0,6 | `Settings` (repli `routing.py`) | calibrable ; **non calibré** |
 | `minor_issue_threshold` | 3 | `Settings` | pré-enregistré ; livré 01/12 |
@@ -1383,12 +1383,12 @@ sont attribués à la fusion (jamais réservés d'avance). Prévues, par jalon :
 | Jalon | Contenu |
 |---|---|
 | J2 | `qa_results.threshold_set` (estampille du `ThresholdSet`, §2.1) |
-| J3 | `chapter_author_notes` (E-5/E-5b, cause) — `0023` *(livré)* ; drapeau/segment `title` si E-4 y est avancé |
+| J3 | `chapter_author_notes` (E-5/E-5b, cause) : `0023` *(livré)* ; drapeau/segment `title` si E-4 y est avancé |
 | J4 | `work_metadata` (E-4, étape « métadonnées ») + `translations.prompt_fingerprint` (§2.3) — `0024` |
 | J5 | `entities.gender` + `gender_from_chapter`, marqueurs de personne, `disambiguator`, `alias_of` daté, `supersedes`/`statut`/`camp` des faits (D-5) — `0025` *(livré 04/11)* |
 | J6 | `address_matrix.niveau` (P9), `entities.role` (D-8) — `0026` *(livré 05/11)* ; l'état de fin d'arc structuré (D-7) est **dérivé** de la bible à sa date (source unique, invariant 3) — pas de colonne, sa ref `arc_state` digère le texte rendu |
-| LLM | `llm_roles.temperature` — `0027` *(livré)* |
-| J8 | `audit_findings` (G-1) — `0028` *(livré 06/11, rondes et statuts persistés)* ; index composite — `0029` *(livré, hygiène SQLite 01/12)* |
+| LLM | `llm_roles.temperature` : `0027` *(livré)* |
+| J8 | `audit_findings` (G-1) : `0028` *(livré 06/11, rondes et statuts persistés)* ; index composite : `0029` *(livré, hygiène SQLite 01/12)* |
 
 V-8a n'a pas de migration (champ JSON optionnel dans la provenance du juge).
 

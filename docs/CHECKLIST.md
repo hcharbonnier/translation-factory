@@ -8,8 +8,8 @@ Checklist **unique** du projet. Elle absorbe `CHECKLIST-migration-litellm.md` (s
 Convention : `- [x]` fait · `- [ ]` à faire · `- [!]` alerte. Preuve = code + test présents.
 Les identifiants (`B-6`, `J2`, `V-8a`, `H11`…) renvoient à `docs/plan.md`.
 
-Compteur de non-régression faisant foi : **1794 tests verts** (1 skip ; exécution complète le
-01/12, post-durcissements) · `mypy --strict` (**170 fichiers**) ·
+Référence mesurée le 01/12/2026 (à réactualiser à chaque fusion) : **1794 tests verts** (1 skip)
+· `mypy --strict` (**170 fichiers**) ·
 `ruff` · bundles i18n **rejoués le 01/12** (1012 chaînes, parité en/fr OK) ; webui
 (`tsc`/`test:pure`) **rejoués le 01/12** (vert ; audit G-1/G-4, réglages et journal d'audit synchronisés). Flaky corrigé le 29/10 :
 `test_stop_active_refuses_unconfirmed_conflicts_over_api` (événement `held` partagé jamais
@@ -88,7 +88,7 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       `profile_fallbacks`, `seam_skipped`) — `test_degradations.py`
 - [x] **D-1** anti-spoiler à date : alias, entités, décisions filtrés par
       `from_chapter`/`first_chapter`/`revealed_at_chapter`/`valid_from_chapter` ; lien `alias_of`
-      daté consommé dans le rendu et l'index (J6) — `test_alias_anti_spoiler.py`
+      daté consommé dans le rendu et l'index (J6) - `test_alias_anti_spoiler.py`
 - [x] **F-3** type de segment rendu `[id|type]`
 
 ### 3.2 Lot B — QA SOTA
@@ -723,8 +723,8 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       précision = rappel = 1.0 (banc extraits minimaux versionnés + corpus réel `example/`
       20/20, témoin « The translator nodded. » conservé ; cf. J3) · [x] V-15 (J6, livré 05/11 :
       banc contrastif C-4)
-- [ ] V-9 sonde `judge-length-bias` + transport stub biaisé/neutre ; commande `probe` à budget plafonné (H8) — non implémenté
-- [x] V-10a rapports `artifacts/probes/<work>/<date>.json` + CLI `probe` (dix sondes) — 01/12
+- [ ] V-9 sonde `judge-length-bias` + transport stub biaisé/neutre ; commande `probe` à budget plafonné (H8) - non implémenté
+- [x] V-10a rapports `artifacts/probes/<work>/<date>.json` + CLI `probe` (dix sondes) - 01/12
 - [ ] V-10b onglet « Sondes » de l'écran Évaluation
 - [!] **Non automatisable en CI** (encadré, pas tranché) : H8, H9, H14 (corrélation humaine), H15 ;
       jeu annoté humain à constituer par l'opérateur — *30/10 : H9 et H14 ont reçu leur verdict
@@ -791,7 +791,7 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
 - [ ] **Seconde chance — avant activation par défaut** : A/B avec le gate ouvert (taux de flaggés
       résolus sans humain, coût par segment accepté, MQM en aveugle) + recalibration du juge
 - [x] Docs : `architecture.md` §8.2/8.3 (déjà à jour), `deployment.md` (inventaire des
-      variables), `implementation-plan.md` (`models.yaml`, `httpx`) — alignés 01/12
+      variables), `implementation-plan.md` (`models.yaml`, `httpx`) - alignés 01/12
 
 ## 10. Étapes opérateur / hors code (un seul endroit)
 
@@ -818,7 +818,7 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
 - [x] Limites de débit fournisseur (RPM/TPM, backoff) — vécu 28/10 : fenêtres de rejet ~90 s ;
       retries SDK portés à 15 (6 essais ≈ 15 s de patience ne suffisaient pas — `MAX_RETRY_DELAY`
       plafonne le backoff à 8 s)
-- [x] Modèle épinglé dans le manifeste, alerte sur changement en cours de run — `ModelDriftGuard`
+- [x] Modèle épinglé dans le manifeste, alerte sur changement en cours de run : `ModelDriftGuard`
       (warning seul, `jobs.result.model_drift`, dédoublonnage, fail-open) 01/12
 - [ ] Faux positifs des contrôles `blocking` récents (sondes V-13) — `copy_of_source` et
       `target_language_id` requalifiés `warning` le 29/10 en attendant V-13 (plan §2.2)

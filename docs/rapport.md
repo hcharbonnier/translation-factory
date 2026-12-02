@@ -36,7 +36,7 @@ rejouée (marquée « mesure non rejouée »). Compteur de non-régression **uni
 | Webui (W1–W8) | **Fait** (auth, pilotage, bible éditable, relecture, audit, export, évaluation, provenance, budget, système, aide, i18n EN/FR) | édition de conf : hors UI **assumé** |
 | Séries littéraires | **MVP fait** (P0–P5 : relations, héritage de lexique, résumé lu à travers, webui) | hors MVP : audit de dérive inter-ouvrages, contexte série dans les prompts (`v5`) |
 | Modèles LLM / coûts | **Fait** (regroupement O1–O8, porte d'affinité, prix réels, budget, remise batch) | gates hardware et calibration (§6) |
-| Schémas de sortie / contexte | **Fait** (F1–F15 traités ou assumés, prompts `v5`, `output_mode`) | mesures de validation chiffrées (§7) |
+| Schémas de sortie / contexte | **Fait** (F1-F15 traités ou assumés, prompts `v5`, `output_mode`) | mesures de validation chiffrées (§7) |
 | SOTA avancé | **À faire** (C3.1–C3.4, QE de triage) | voir §3 |
 | Protocole humain (M6) | **Outillage prêt** (bench stratifié, sondes, calibration κ, manifestes, brouillons) | exécution opérateur (§10) |
 
@@ -358,7 +358,7 @@ le noyau de bible à la fenêtre) = F5 assumé. Écarts d'implémentation assum�
 conseil 15 + thinking coupé (R3 proposait 20–40 + effort réduit), plafonds de sortie
 au-dessus des tailles mesurées (R5).
 
-**Versions actuelles** : `prompts_version = "v5"` (v1–v4 figés — chaque bump invalide
+**Versions actuelles** : `prompts_version = "v5"` (v1-v4 figés, chaque bump invalide
 les clés, invariant 6), `CONTEXT_RENDER_VERSION = 6`, `MAP_INPUT_VERSION = 2`,
 `STYLE_INPUT_VERSION = 3` (ajout du guide hérité de série).
 
@@ -404,8 +404,8 @@ rôles, réglages) **en base**, éditée par la partie admin de la webui (écran
 |---|---|---|
 | 1 | Modèle du juge : `translategemma-4b` (20/10) vs `lfm2.5-8b-a1b` (21/10) | **`lfm2.5-8b-a1b`** (état actuel) ; les commentaires `models.yaml` mentionnant « gemma »/« 4B » étaient à corriger — sans objet depuis la suppression du fichier (25/10, D-M29) |
 | 2 | Compteurs de tests : 179 / 237 / 430 / 628 / 710 / 750 / 766 / 791 / 921 | Instantanés datés ; **un seul compteur faisant foi : 964 (22/10)** |
-| 3 | Version de prompts : `v2` (multilingue) vs `v3` (sota) | **`v5`** (actuel) ; historique v1→v5 = autant d'invalidations |
-| 4 | `address_forms` annoncé dans `prompts/v2/extract.json` | Faux : champ dans `v3`/`v4`/`v5` uniquement — corrigé |
+| 3 | Version de prompts : `v2` (multilingue) vs `v3` (sota) | **`v5`** (actuel) ; historique v1->v5 = autant d'invalidations |
+| 4 | `address_forms` annoncé dans `prompts/v2/extract.json` | Faux : champ dans `v3`/`v4`/`v5` uniquement - corrigé |
 | 5 | Étape 5 « tests QA » cochée et non cochée (multilingue) | **Fait** (`test_cjk_residual_*`, `test_ratio_calibrated_*`, `test_tu_vous_*`) |
 | 6 | `A4` bornes 0,4–4,0 vs `RATIO_BOUNDS` 0,5–3,0 | Bornes **recalibrées par paire** (`A4`), repli 0,5–3,0 (`RATIO_BOUNDS`) |
 | 7 | Audit : « seuls typographie et politeness pilotés par profil » | Faux dès le 16/10 (résiduels, ratios, nomenclature, titres…) — généralisation actée |
