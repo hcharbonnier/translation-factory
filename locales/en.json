@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-02T23:38:11.461Z",
+  "generated_at": "2026-12-02T23:41:54.051Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -69,6 +69,141 @@
       "text": "Click to show the screens in plain language",
       "context": "Tooltip of the header toggle button while the technical vocabulary is active, explaining what the click will do.",
       "help": "simpleMode"
+    },
+    "hud.llm.short": {
+      "text": "LLM",
+      "context": "Short label of the live counter of LLM requests currently in flight, in the application header.",
+      "help": null
+    },
+    "hud.jobs.short": {
+      "text": "Jobs",
+      "context": "Short label of the live counter of jobs currently running, in the application header.",
+      "help": null
+    },
+    "hud.llm.title": {
+      "text": "LLM requests in flight",
+      "context": "Tooltip of the LLM live counter in the application header.",
+      "help": null
+    },
+    "hud.jobs.title": {
+      "text": "Jobs running",
+      "context": "Tooltip of the jobs live counter in the application header.",
+      "help": null
+    },
+    "hud.llm.aria": {
+      "text": "{count} LLM request(s) in flight - open the detail",
+      "context": "Accessible name of the LLM live counter button in the application header; it announces the number and what a click does.",
+      "help": null
+    },
+    "hud.jobs.aria": {
+      "text": "{count} running job(s) - open the detail",
+      "context": "Accessible name of the jobs live counter button in the application header; it announces the number and what a click does.",
+      "help": null
+    },
+    "hud.title.llm": {
+      "text": "LLM requests in flight",
+      "context": "Title of the dialog listing the LLM requests currently in flight.",
+      "help": null
+    },
+    "hud.title.jobs": {
+      "text": "Jobs running",
+      "context": "Title of the dialog listing the jobs currently running.",
+      "help": null
+    },
+    "hud.refresh_note": {
+      "text": "Auto-refresh every 2 seconds while this window is open.",
+      "context": "Note in the live detail dialog explaining that the lists refresh automatically.",
+      "help": null
+    },
+    "hud.close": {
+      "text": "Close",
+      "context": "Button that closes the live detail dialog (Escape and a click on the backdrop also close it).",
+      "help": null
+    },
+    "hud.empty.llm": {
+      "text": "No LLM request in flight.",
+      "context": "Message displayed in the LLM detail dialog when no request is in flight.",
+      "help": null
+    },
+    "hud.empty.jobs": {
+      "text": "No running job.",
+      "context": "Message displayed in the jobs detail dialog when no job is running.",
+      "help": null
+    },
+    "hud.error": {
+      "text": "Unable to load the live counters.",
+      "context": "Message displayed in the live detail dialog when the server request fails.",
+      "help": null
+    },
+    "hud.col.role": {
+      "text": "Role",
+      "context": "Column header of the LLM detail dialog: the role that issued the request.",
+      "help": null
+    },
+    "hud.col.model": {
+      "text": "Model",
+      "context": "Column header of the LLM detail dialog: the model used by the request.",
+      "help": null
+    },
+    "hud.col.run": {
+      "text": "Run",
+      "context": "Column header of the LLM detail dialog: the identifier of the run that issued the request.",
+      "help": null
+    },
+    "hud.col.backend": {
+      "text": "Backend",
+      "context": "Column header of the LLM detail dialog: the backend that serves the request.",
+      "help": null
+    },
+    "hud.col.duration": {
+      "text": "Duration",
+      "context": "Column header of the LLM detail dialog: how long the request has been in flight.",
+      "help": null
+    },
+    "hud.col.thinking": {
+      "text": "Thinking",
+      "context": "Column header of the LLM detail dialog: whether reasoning is enabled for the request.",
+      "help": null
+    },
+    "hud.col.work": {
+      "text": "Work",
+      "context": "Column header of the jobs detail dialog: the work the job belongs to.",
+      "help": null
+    },
+    "hud.col.stage": {
+      "text": "Stage",
+      "context": "Column header of the jobs detail dialog: the pipeline stage of the job.",
+      "help": null
+    },
+    "hud.col.status": {
+      "text": "Status",
+      "context": "Column header of the jobs detail dialog: the current status of the job.",
+      "help": null
+    },
+    "hud.col.started": {
+      "text": "Started",
+      "context": "Column header of the jobs detail dialog: the time the job started.",
+      "help": null
+    },
+    "hud.col.progress": {
+      "text": "Progress",
+      "context": "Column header of the jobs detail dialog: the current progress of the job.",
+      "help": null
+    },
+    "hud.thinking.on": {
+      "text": "on",
+      "context": "Value in the Thinking column of the LLM detail dialog when reasoning is enabled.",
+      "help": null
+    },
+    "hud.thinking.off": {
+      "text": "off",
+      "context": "Value in the Thinking column of the LLM detail dialog when reasoning is disabled.",
+      "help": null
+    },
+    "hud.progress": {
+      "text": "Progress",
+      "context": "Fallback label in the progress column of the jobs detail dialog.",
+      "help": null
     },
     "common.loading": {
       "text": "Loading…",

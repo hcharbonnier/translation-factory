@@ -1283,3 +1283,45 @@ class SessionOut(BaseModel):
     ip: str | None = None
     user_agent: str | None = None
     current: bool = False
+
+
+# --------------------------------------------------------------- HUD temps reel
+
+
+class LiveLlmCallOut(BaseModel):
+    """Requete LLM en vol dans le processus web (jamais de prompt ni secret)."""
+
+    role: str
+    model: str
+    run_id: str | None = None
+    backend_id: str | None = None
+    started_at: datetime
+    elapsed_ms: int
+    thinking: bool | None = None
+
+
+class LiveLlmOut(BaseModel):
+    count: int
+    calls: list[LiveLlmCallOut]
+
+
+class LiveJobOut(BaseModel):
+    """Job actif, joint a son oeuvre, avec sa progression courante."""
+
+    id: int
+    work_id: str
+    work_title: str | None = None
+    stage: str
+    status: str
+    started_at: datetime | None = None
+    progress: dict[str, Any] | None = None
+
+
+class LiveJobsOut(BaseModel):
+    count: int
+    jobs: list[LiveJobOut]
+
+
+class LiveOut(BaseModel):
+    llm: LiveLlmOut
+    jobs: LiveJobsOut

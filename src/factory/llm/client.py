@@ -46,6 +46,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db.orm import LlmCall
+from factory.llm import inflight
 from factory.llm.adapter import (
     NoJsonError,
     extract_json,
@@ -1481,6 +1482,16 @@ class LlmGateway:
         latency_ms = 0
         cost: float | None = None
         conn = await self.connection_for(session, role_cfg)
+        # HUD : une entree par appel logique, retiree en `finally` quel que soit
+        # le sort (succes, erreur, annulation). Le registre est process-local
+        # (les appels d'un worker Temporal, autre processus, ne sont pas visibles).
+        inflight_token = inflight.begin(
+            role,
+            model,
+            run_id=self.run_id,
+            backend_id=role_cfg.backend_id,
+            thinking=role_cfg.thinking,
+        )
         try:
             content, usage, latency_ms, cost = await self._call_model(
                 model,
@@ -1576,6 +1587,7 @@ class LlmGateway:
                 f"({type(exc).__name__}: {exc})"
             ) from exc
         finally:
+            inflight.end(inflight_token)
             journal.close()
         if cost is None:
             # Ni le provider ni la carte SDK ne donnent de montant : l'appel est

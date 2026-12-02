@@ -7,6 +7,7 @@ import { HelpTip } from "../help";
 import { useI18n } from "../i18n";
 import { Button, cn, TextInput } from "../ui";
 import { BudgetBadge } from "./BudgetBadge";
+import { LiveHud } from "./LiveHud";
 import { SimpleModeToggle } from "./SimpleModeToggle";
 import { ThemeToggle } from "./ThemeToggle";
 
@@ -261,6 +262,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               <span className="text-sm font-semibold text-ink">translation-factory</span>
             </Link>
             <div className="ml-auto flex flex-wrap items-center gap-2">
+              <LiveHud />
               <BudgetBadge />
               <select
                 value={locale}
