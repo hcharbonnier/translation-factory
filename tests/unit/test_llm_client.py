@@ -742,7 +742,7 @@ async def test_debug_payloads_capture_request_response_and_sizes(
         request, ensure_ascii=False, separators=(",", ":")
     ).encode("utf-8")
     assert call.request_bytes == len(expected_request)
-    assert call.response_bytes == len('{"a": 1}'.encode("utf-8"))
+    assert call.response_bytes == len(b'{"a": 1}')
     assert "api_key" not in json.dumps(request), "aucun secret dans le payload"
 
 
@@ -769,7 +769,7 @@ async def test_debug_payloads_capture_error_request_and_available_text(
     assert row.request_bytes == len(
         json.dumps(row.request_payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     )
-    assert row.response_bytes == len("panne debug".encode("utf-8"))
+    assert row.response_bytes == len(b"panne debug")
 
 
 async def test_debug_payloads_toggle_off_again_writes_nothing(

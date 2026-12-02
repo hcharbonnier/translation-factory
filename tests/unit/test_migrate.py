@@ -490,7 +490,17 @@ def test_migration_0031_upgrades_and_downgrades_sqlite(tmp_path: Path) -> None:
     assert version == "0031"
 
     command.downgrade(cfg, "0030")
-    columns_after, _, version_after = read_state()
+    check = create_engine(f"sqlite:///{db}", future=True)
+    try:
+        with check.connect() as conn:
+            columns_after = {
+                row[1] for row in conn.exec_driver_sql("PRAGMA table_info(llm_calls)")
+            }
+            version_after = conn.exec_driver_sql(
+                "SELECT version_num FROM alembic_version"
+            ).scalar_one()
+    finally:
+        check.dispose()
     assert not (debug_columns & columns_after)
     assert version_after == "0030"
 
