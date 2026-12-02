@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import statistics
 import sys
 from dataclasses import dataclass
@@ -41,6 +42,8 @@ from factory.audit.arc_audit import load_final_translation_rows
 from factory.audit.findings import AuditFinding
 from factory.config import get_settings
 from factory.db.engine import make_engine, make_session_factory
+from factory.db.orm import Arc as ArcRow
+from factory.db.orm import Chapter as ChapterRow
 from factory.db.orm import LlmCall
 from factory.db.persist import load_bible, load_work
 from factory.languages import get_profile
@@ -67,19 +70,29 @@ class ZTable:
         return {"n": self.n, "z": self.z, "drifts": self.drifts}
 
 
-def _merge_metrics(metrics: style.StyleMetrics, other: style.StyleMetrics) -> style.StyleMetrics:
-    return metrics.merge(other)
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
+    """Atomic write in the target directory (no half-written artifacts)."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=True, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
 
 
-def _arc_units(work: Work, chapter_metrics: dict[int, style.StyleMetrics]) -> list[style.ArcStyle]:
+def _arc_units(
+    chapter_rows: list[Any],
+    arc_rows: list[Any],
+    chapter_metrics: dict[int, style.StyleMetrics],
+) -> list[style.ArcStyle]:
+    """Same aggregation as production: chapters are grouped by `arc_id`, not ranges."""
     units: list[style.ArcStyle] = []
-    for arc in sorted(work.arcs, key=lambda item: item.index):
+    for arc_id, arc_index, arc_name in sorted(arc_rows, key=lambda row: int(row[1])):
         metrics = style.EMPTY_METRICS
-        for chapter in work.chapters:
-            if arc.chapter_start <= chapter.index <= arc.chapter_end:
-                metrics = _merge_metrics(metrics, chapter_metrics.get(chapter.index, style.EMPTY_METRICS))
+        for _chapter_id, chapter_index, chapter_arc_id in chapter_rows:
+            if str(chapter_arc_id) == str(arc_id) and chapter_index in chapter_metrics:
+                metrics = metrics.merge(chapter_metrics[chapter_index])
         if metrics.measured:
-            units.append(style.ArcStyle(index=arc.index, name=arc.name, metrics=metrics))
+            units.append(
+                style.ArcStyle(index=int(arc_index), name=arc_name, metrics=metrics)
+            )
     return units
 
 
@@ -127,6 +140,16 @@ def _metrics_dict(unit: style.ArcStyle) -> dict[str, Any]:
 
 def _findings_dict(findings: list[AuditFinding]) -> list[dict[str, Any]]:
     return [{"kind": f.kind, "severity": f.severity, "details": f.details} for f in findings]
+
+
+def _verdict_counts(verdicts: list[dict[str, Any]]) -> dict[str, int]:
+    counts = {"total": len(verdicts), "drift": 0, "none": 0, "minor": 0, "major": 0}
+    for verdict in verdicts:
+        if verdict["drift"]:
+            counts["drift"] += 1
+        severity = str(verdict["severity"])
+        counts[severity] = counts.get(severity, 0) + 1
+    return counts
 
 
 def _chapter_samples(
@@ -238,9 +261,18 @@ async def _run_samples(
     prompt: str,
     label: str,
     budget_usd: float,
+    after_id: int,
 ) -> dict[str, Any]:
     if not samples:
-        return {"label": label, "count": 0, "calls": [], "findings": [], "verdicts": []}
+        return {
+            "label": label,
+            "count": 0,
+            "calls": [],
+            "findings": [],
+            "verdicts": [],
+            "verdict_counts": _verdict_counts([]),
+            "cached_calls": 0,
+        }
     projected = len(samples) * PROJECTED_COST_PER_CALL_USD
     if projected > budget_usd:
         raise RuntimeError(
@@ -287,6 +319,7 @@ async def _run_samples(
                 "cost_usd": call.cost_usd,
                 "latency_ms": call.latency_ms,
                 "status": call.status,
+                "replayed": int(call.id) <= after_id,
                 "prev": sample.prev_index,
                 "next": sample.next_index,
             }
@@ -319,6 +352,8 @@ async def _run_samples(
         "projected_cost_usd": projected,
         "calls": calls,
         "verdicts": verdicts,
+        "verdict_counts": _verdict_counts(verdicts),
+        "cached_calls": sum(1 for call in calls if call["replayed"]),
         "findings": _findings_dict(findings),
     }
 
@@ -351,7 +386,21 @@ async def evaluate_work(
                 chapter.index: style.chapter_style_metrics(chapter.segments, texts, profile)
                 for chapter in work.chapters
             }
-            arc_units = _arc_units(work, chapter_metrics)
+            chapter_rows = (
+                await session.execute(
+                    select(ChapterRow.id, ChapterRow.index, ChapterRow.arc_id).where(
+                        ChapterRow.work_id == work_id
+                    )
+                )
+            ).all()
+            arc_rows = (
+                await session.execute(
+                    select(ArcRow.id, ArcRow.index, ArcRow.name).where(
+                        ArcRow.work_id == work_id
+                    )
+                )
+            ).all()
+            arc_units = _arc_units(chapter_rows, arc_rows, chapter_metrics)
             chapter_units = _chapter_units(work, chapter_metrics)
 
             arc_z = _z_table(
@@ -392,8 +441,17 @@ async def evaluate_work(
             )
 
             before = await _mark(sessions)
-            arc_llm = {"label": "arc", "count": 0, "calls": [], "verdicts": [], "findings": []}
-            chapter_llm = {"label": "chapter", "count": 0, "calls": [], "verdicts": [], "findings": []}
+            empty_llm = {
+                "label": "",
+                "count": 0,
+                "calls": [],
+                "verdicts": [],
+                "verdict_counts": _verdict_counts([]),
+                "cached_calls": 0,
+                "findings": [],
+            }
+            arc_llm = {**empty_llm, "label": "arc"}
+            chapter_llm = {**empty_llm, "label": "chapter"}
             if with_llm:
                 arc_llm = await _run_samples(
                     session,
@@ -406,6 +464,7 @@ async def evaluate_work(
                     prompt=prompt,
                     label="arc",
                     budget_usd=settings.budget_usd,
+                    after_id=before,
                 )
                 chapter_llm = await _run_samples(
                     session,
@@ -418,6 +477,7 @@ async def evaluate_work(
                     prompt=prompt,
                     label="chapter",
                     budget_usd=settings.budget_usd,
+                    after_id=before,
                 )
             usage = await _usage_since(sessions, before)
 
@@ -456,6 +516,21 @@ async def evaluate_work(
                     "llm": chapter_llm,
                 },
                 "llm_usage": usage,
+                "llm_summary": {
+                    "new_calls": usage["calls"],
+                    "cost_usd": usage["cost_usd"],
+                    "latency_ms": usage["latency_ms"],
+                    "verdict_calls": (
+                        len(arc_llm["verdicts"]) + len(chapter_llm["verdicts"])
+                    ),
+                    "cached_calls": (
+                        arc_llm["cached_calls"] + chapter_llm["cached_calls"]
+                    ),
+                    "arc_drift_verdicts": arc_llm["verdict_counts"]["drift"],
+                    "chapter_drift_verdicts": chapter_llm["verdict_counts"]["drift"],
+                    "chapter_minor": chapter_llm["verdict_counts"]["minor"],
+                    "chapter_major": chapter_llm["verdict_counts"]["major"],
+                },
             }
     finally:
         await engine.dispose()
@@ -492,7 +567,7 @@ async def run(args: argparse.Namespace) -> int:
         work_dir = out_dir / work_id
         work_dir.mkdir(parents=True, exist_ok=True)
         path = work_dir / f"{args.date}.json"
-        path.write_text(json.dumps(report, ensure_ascii=True, indent=2) + "\n", encoding="utf-8")
+        _write_json(path, report)
         reports[work_id] = report
         print(f"wrote {path}")
 
@@ -504,6 +579,23 @@ async def run(args: argparse.Namespace) -> int:
         "works": reports,
         "totals": {
             "llm_calls": sum(report["llm_usage"]["calls"] for report in reports.values()),
+            "llm_verdict_calls": sum(
+                report["llm_summary"]["verdict_calls"] for report in reports.values()
+            ),
+            "llm_cached_calls": sum(
+                report["llm_summary"]["cached_calls"] for report in reports.values()
+            ),
+            "llm_drift_verdicts": sum(
+                report["llm_summary"]["arc_drift_verdicts"]
+                + report["llm_summary"]["chapter_drift_verdicts"]
+                for report in reports.values()
+            ),
+            "llm_minor": sum(
+                report["llm_summary"]["chapter_minor"] for report in reports.values()
+            ),
+            "llm_major": sum(
+                report["llm_summary"]["chapter_major"] for report in reports.values()
+            ),
             "cost_usd": sum(report["llm_usage"]["cost_usd"] for report in reports.values()),
             "arc_samples": sum(len(report["arc_interval"]["samples"]) for report in reports.values()),
             "chapter_samples": sum(
@@ -514,9 +606,7 @@ async def run(args: argparse.Namespace) -> int:
         },
     }
     combined_path = out_dir / f"{args.date}.json"
-    combined_path.write_text(
-        json.dumps(combined, ensure_ascii=True, indent=2) + "\n", encoding="utf-8"
-    )
+    _write_json(combined_path, combined)
     print(f"wrote {combined_path}")
     print(json.dumps(combined["totals"], ensure_ascii=True))
     return 0

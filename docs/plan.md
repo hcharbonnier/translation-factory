@@ -1358,13 +1358,14 @@ aucune re-traduction). Ajouter le prompt d'audit ne touche aucun prompt de tradu
 mono-arc (1 arc chacun) ; l'intervalle de production (frontieres d'arcs) est donc
 inerte (`style_drift_min_arcs` = 3) : 0 echantillon, 0 appel LLM, aucun z-score.
 Mesure auxiliaire par chapitre, memes bornes (8/3/200) : wpilot n = 20,
-max |z| = 2,455 (dialogue, ch. 6), 0 derive ; wwitness n = 3, max |z| = 1,411,
-0 derive. Audit LLM echantillonne (role `analyst`, `prompts/v5/style_audit.md`,
-`xiaomi/mimo-v2.6-pro`, thinking on) : 10 appels, 0,012790 USD, 1 verdict `minor`
-(wwitness ch. 1->2, confiance 0,72) en `warning`, sans re-traduction. Limite :
-l'intervalle arc n'est pas exerce sur ces corpus mono-arc ; la mesure chapitre
-reutilise le prompt de frontiere d'arc. Artefacts : `artifacts/style-drift/2026-12-02.json`
-(hors git).
+max |z| = 2,455488 (dialogue, ch. 6), 0 derive ; wwitness n = 3,
+max |z| = 1,410601, 0 derive. Audit LLM echantillonne (role `analyst`,
+`prompts/v5/style_audit.md`, `xiaomi/mimo-v2.6-pro`, thinking on) : 10 appels,
+0,01278970704 USD, 1 verdict `minor` (wwitness ch. 1->2, confiance 0,72) en
+`warning`, sans re-traduction. Limite : l'intervalle arc n'est pas exerce sur ces
+corpus mono-arc ; la mesure chapitre reutilise le prompt de frontiere d'arc et ne
+vaut pas validation de l'intervalle de production. Artefacts :
+`artifacts/style-drift/2026-12-02.json` (hors git).
 
 *Note de livraison (G-3, 06/11) :* l'audit est désormais **daté** et **localisé par segment**.
 `audit_work` construit, par chapitre, le même contexte que l'assemblage
