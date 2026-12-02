@@ -34,6 +34,7 @@ import {
   roleReasoningFromRole,
   roleReasoningImpactParams,
   roleReasoningPayload,
+  type ReasoningProfileType,
   type RoleReasoningForm,
 } from "./modelReasoning";
 import { useAuth } from "../auth";
@@ -1228,7 +1229,7 @@ function RoleCard({
       candidate.backend_id === form.backend_id && candidate.model_name === form.model,
   );
   const reasoningProfile = selectedModel?.reasoning_options ?? null;
-  const reasoningProfileType = reasoningProfile?.type ?? null;
+  const reasoningProfileType = (reasoningProfile?.type ?? null) as ReasoningProfileType;
   const effortLevels =
     reasoningProfileType === "effort" ? (reasoningProfile?.values ?? []) : [];
   const thinkingOff = reasoning.thinking === "off";
