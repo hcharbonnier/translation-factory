@@ -788,6 +788,45 @@ chapitre/œuvre jamais traduits (E-4 ✔).
   `deepseek/deepseek-v4.1-flash-1017` et ne modifier aucun seuil ; les verdicts
   restent consultatifs et le controle humain reste obligatoire. Le role `judge`
   et les seuils sont inchanges ; aucun seuil n'est applique.
+- **D-J23 (diagnostic juge = traducteur, 02/12/2026, non-production)** : pour
+  separer un defaut de code/mesure d'un defaut de modele, le role `judge` a ete
+  pose sur le **modele du traducteur** (`z-ai/glm-5.3-flash`, backend
+  `bk_8257aa914bdc`, thinking on, `max_token:32768`, `output:json_schema`, spec
+  effective
+  `bk_8257aa914bdc:z-ai/glm-5.3-flash|thinking:on|max_token:32768|output:json_schema`)
+  dans une **copie** de `pilot.db` uniquement. Cette violation volontaire de
+  D-M9 est un **diagnostic**, pas une proposition de production : la base
+  principale et le role configure ne sont pas touches. Meme protocole que
+  D-J19/D-J20 : 20 fenetres (wpilot ch. 1-6, 9-18, 20 ; wwitness ch. 1-3), 100
+  segments apparies (dev 39 / test 61), labels sonnet-5.5 fixes, 1 passe par lot.
+  42 appels juge (40 ok, 2 troncatures a 32768 retentees), cout **0,0914 $**
+  (sous le plafond de 8 $), latence mediane 30,4 s / p95 262,8 s / max 298,1 s.
+  Mesure : barre majeure kappa dev **-0,040** (exactitude 0,897), kappa test
+  **-0,059** (exactitude 0,787) ; barre E.6 kappa dev 0,091, kappa test 0,076,
+  ECE 0,746 ; **garde de capacite PAS eligible** (0,30 / 0,10). Diagnostic de la
+  tension exactitude/kappa (pli test) : prevalence humaine `repair` **11/61 =
+  18,0 %**, machine `repair` 2/61, matrice TP 0 / FN 11 / FP 2 / TN 48, soit
+  sensibilite **0,0** et specificite **0,96**, taux d'acceptation machine
+  **96,7 %** (dev : 3/39 positifs, TP 0 / FN 3 / FP 1 / TN 35, sensibilite 0,
+  specificite 0,97). Sur les 14 segments `repair` du jeu complet, le juge glm
+  n'emet **aucun** defaut majeur (11 sans aucune issue, 3 avec un mineur). Les
+  20 fenetres portent 15 defauts majeurs glm, tous localises et tous hors des
+  100 segments annotes ; les issues brutes et les lignes fusionnees concordent
+  (8 segments annotes a issues, 0 perdue). **Conclusion : le kappa bas n'est
+  pas un defaut de mapping** ; c'est l'effet attendu d'une classe rare avec un
+  juge tres laxiste (accord majoritaire `accepted`, rappel quasi nul) : avec
+  pe ~ 0,80 et po 0,787, kappa ~ -0,06 malgre 79 % d'exactitude. Le seul ecart
+  de mesure constate est l'inclusion des controles deterministes bloquants dans
+  la barre majeure machine (3 segments `repair` par le controle `numbers`, tous
+  `accepted` cote proxy) ; il n'explique pas la sensibilite nulle et ne
+  justifie aucun changement de code. Comparaison : deepseek 0,138, gemini
+  0,041, gpt-6.1-sol -0,011 (D-J21, fusionne dans litellm), glm meme modele
+  -0,059 ; hy4-flash arrete par decision operateur, sans chiffres ; les E.6
+  restent 0,05-0,09 et les ECE 0,69-0,85. Les donnees
+  soutiennent la qualite/severite du juge et le bruit des labels plutot qu'un
+  bug de code. **Recommandation** : ne pas utiliser le juge meme modele, garder
+  D-M9, investir dans des labels plus nombreux/denses en positifs et dans
+  l'alignement de severite ; aucun seuil ni prompt modifie.
 - **D-J2 (application du jeu B-8)** : l'application manuelle des valeurs calibrées
   (`ts-2026-10-30`) est **reportée** jusqu'au verdict de capacité de D-J1 (la
   calibration a été mesurée avec l'ancien juge).
@@ -2012,7 +2051,12 @@ sert du cache et n'est pas refacturé).*
    kappa test -0,011 (barre majeure) et 0,061 (E.6), ECE 0,693, **PAS eligible**.
    Panel clos : deepseek reste le plus proche sur la mesure decisive (0,138),
    gpt a la meilleure calibration (ECE 0,693) mais aucun juge n'approche
-   0,30/0,10 ; juge configure et seuils inchanges.
+   0,30/0,10 ; juge configure et seuils inchanges. Le
+   diagnostic juge = traducteur (D-J23, glm-5.3-flash) donne kappa test -0,059
+   (barre majeure), sensibilite 0/11, acceptation 96,7 % : le kappa bas est un
+   effet de classe rare et de laxisme du juge, pas un defaut de mapping ; le
+   diagnostic n'est pas une configuration de production (violation volontaire
+   de D-M9 dans une copie de base).
 4. **Budget** : `budget_usd` = **10** (par run, pause à 90 %). Pire cas des trois chaînes : 30 USD,
    inférieur au crédit restant de la clé. Estimation attendue de quelques dollars (de l'ordre de 0,4 à
    1 M de jetons selon le modèle d'`architecture.md` §13) — **à remplacer par le coût mesuré**.
