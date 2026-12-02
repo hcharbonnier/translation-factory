@@ -9,6 +9,12 @@ import assert from "node:assert/strict";
 import { ChaptersParseError, parseChapters } from "../src/pages/chapters.ts";
 import { createJobRequest, jobActionRequest } from "../src/pages/jobRequests.ts";
 import { nextStepFor } from "../src/pages/nextStep.ts";
+import {
+  modelFormPayload,
+  roleReasoningFromRole,
+  roleReasoningImpactParams,
+  roleReasoningPayload,
+} from "../src/pages/modelReasoning.ts";
 import { probeMeasure, probeVerdictTone } from "../src/pages/probeReports.ts";
 import { progressView } from "../src/pages/jobProgress.ts";
 import {
@@ -243,4 +249,55 @@ assert.deepEqual(
   "nombre de chapitres invalide -> pas d'avertissement",
 );
 
-console.log("[ok] parseChapters (BF-14), jobRequests (BF-08), nextStepFor (BF-13) et stagePrerequisites");
+// --- 0030 : leviers de raisonnement portes par le ROLE ----------------------
+// Le formulaire de role expose thinking/effort/budget ; le dialogue de modele
+// n'en porte aucun (le profil publie reste en lecture seule).
+assert.deepEqual(
+  roleReasoningFromRole({ thinking: null, reasoning_effort: null, reasoning_budget: null }),
+  { thinking: "inherit", reasoning_effort: "", reasoning_budget: "" },
+  "un role sans reglage affiche « heriter »",
+);
+assert.deepEqual(
+  roleReasoningPayload({ thinking: "on", reasoning_effort: " high ", reasoning_budget: "8192" }, "effort"),
+  { thinking: true, reasoning_effort: "high", reasoning_budget: null },
+  "profil effort : l'effort est transmis, le budget retire",
+);
+assert.deepEqual(
+  roleReasoningPayload({ thinking: "on", reasoning_effort: "", reasoning_budget: "8192" }, "budget_tokens"),
+  { thinking: true, reasoning_effort: null, reasoning_budget: 8192 },
+  "profil budget : le budget est transmis, l'effort retire",
+);
+assert.deepEqual(
+  roleReasoningPayload({ thinking: "on", reasoning_effort: "high", reasoning_budget: "8192" }, "toggle"),
+  { thinking: true, reasoning_effort: null, reasoning_budget: null },
+  "profil toggle : aucun levier",
+);
+assert.deepEqual(
+  roleReasoningPayload({ thinking: "off", reasoning_effort: "high", reasoning_budget: "8192" }, "effort"),
+  { thinking: false, reasoning_effort: null, reasoning_budget: null },
+  "off retire effort et budget (kill-switch)",
+);
+assert.deepEqual(
+  roleReasoningImpactParams({ thinking: "inherit", reasoning_effort: "", reasoning_budget: "" }, null),
+  {
+    clear_thinking: "true",
+    clear_reasoning_effort: "true",
+    clear_reasoning_budget: "true",
+  },
+  "champs vides : l'apercu projette le retrait",
+);
+const modelBody = modelFormPayload({
+  model_name: "m/one",
+  context_window: 1000,
+  supports_structured_output: true,
+});
+assert.deepEqual(
+  Object.keys(modelBody).sort(),
+  ["context_window", "model_name", "source", "supports_structured_output"],
+  "le dialogue de modele ne porte plus thinking/effort/budget",
+);
+for (const forbidden of ["thinking", "reasoning_effort", "reasoning_budget"]) {
+  assert.equal(forbidden in modelBody, false, `le modele n'envoie pas ${forbidden}`);
+}
+
+console.log("[ok] parseChapters (BF-14), jobRequests (BF-08), nextStepFor (BF-13), stagePrerequisites et leviers de raisonnement du role");

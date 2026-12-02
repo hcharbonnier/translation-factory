@@ -497,10 +497,8 @@ export interface LlmModelInfo {
   active: boolean;
   context_window: number | null;
   supports_structured_output: boolean | null;
+  /** Profil de thinking publie : le mode actif vit sur le role (migration 0030). */
   reasoning_options: { type: string; values?: string[]; min?: number; max?: number } | null;
-  thinking: boolean | null;
-  reasoning_effort: string | null;
-  reasoning_budget: number | null;
   fetched_at: string | null;
   /** Carte du SDK (registre `model_cost`) : contexte, coûts et paliers, lecture seule. */
   sdk_card: {
@@ -531,9 +529,6 @@ export interface LlmModelInput {
   context_window?: number | null;
   supports_structured_output?: boolean | null;
   reasoning_options?: LlmModelInfo["reasoning_options"];
-  thinking?: boolean | null;
-  reasoning_effort?: string | null;
-  reasoning_budget?: number | null;
 }
 
 export interface LlmModelsRefresh {
@@ -559,6 +554,8 @@ export interface LlmCatalogModel {
   known: boolean;
   /** Disponibilité effective de la sortie structurée (publiée, sinon carte SDK). */
   supports_structured_output: boolean | null;
+  /** Profil de thinking publie : borne les leviers du role (migration 0030). */
+  reasoning_options: { type: string; values?: string[]; min?: number; max?: number } | null;
 }
 
 export interface LlmCatalog {

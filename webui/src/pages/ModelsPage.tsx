@@ -29,6 +29,14 @@ import {
   type LlmSettings,
   type LlmTestResult,
 } from "../api";
+import {
+  modelFormPayload,
+  roleReasoningFromRole,
+  roleReasoningImpactParams,
+  roleReasoningPayload,
+  type ReasoningProfileType,
+  type RoleReasoningForm,
+} from "./modelReasoning";
 import { useAuth } from "../auth";
 import { HelpField, HelpNote, HelpTip, useConfirm } from "../help";
 import { useI18n } from "../i18n";
@@ -633,16 +641,6 @@ function modelCostLine(t: Translate, model: LlmModelInfo): string {
   return t("models.models.cost_off_card");
 }
 
-function modelThinkingLine(t: Translate, model: LlmModelInfo): string {
-  const mode =
-    model.thinking === null
-      ? "—"
-      : model.thinking
-        ? t("models.models.form.thinking_on")
-        : t("models.models.form.thinking_off");
-  return model.reasoning_effort ? `${mode} · ${model.reasoning_effort}` : mode;
-}
-
 /** Ligne de tableau : profil publié + coût. */
 function profileLine(t: Translate, model: LlmModelInfo): string {
   return `${modelProfileLine(t, model)} · ${modelCostLine(t, model)}`;
@@ -671,9 +669,6 @@ function ModelEditDialog({
     source: model?.source ?? "manual",
     context_window: model?.context_window ?? null,
     supports_structured_output: model?.supports_structured_output ?? null,
-    thinking: model?.thinking ?? null,
-    reasoning_effort: model?.reasoning_effort ?? null,
-    reasoning_budget: model?.reasoning_budget ?? null,
   }));
 
   useEffect(() => {
@@ -684,29 +679,10 @@ function ModelEditDialog({
     return () => document.removeEventListener("keydown", onKey);
   }, [onCancel]);
 
-  const published = model?.reasoning_options ?? null;
-  const profileType = published?.type ?? null;
-  // Le thinking effort est une **liste de chaînes** quand le SDK LiteLLM
-  // connaît les paliers du modèle (D-M16) ; à défaut, les valeurs déjà
-  // publiées ; sans liste, la saisie reste libre (§7.2).
-  const sdkLevels = model?.sdk_card?.reasoning_effort_levels ?? [];
-  const publishedValues = published?.type === "effort" ? (published.values ?? []) : [];
-  const effortOptions = sdkLevels.length > 0 ? sdkLevels : publishedValues;
-  const showEffort = profileType === null || profileType === "effort";
-  const showBudget = profileType === null || profileType === "budget_tokens";
-
   function submit(event: FormEvent) {
     event.preventDefault();
-    const body: LlmModelInput = { ...form, source: form.source ?? "manual" };
-    // Le domaine de valeurs publié couvre la liste proposée : renvoyer le
-    // profil avec les paliers exacts validés (D-M7/D-M16).
-    if (form.reasoning_effort && effortOptions.length > 0 && showEffort) {
-      body.reasoning_options =
-        profileType === "effort" && published
-          ? { ...published, values: effortOptions }
-          : { type: "effort", values: effortOptions };
-    }
-    onSubmit(body);
+    // Aucun levier de raisonnement ici : ils appartiennent au role (0030).
+    onSubmit(modelFormPayload(form));
   }
 
   return (
@@ -782,89 +758,18 @@ function ModelEditDialog({
             </div>
           </section>
 
-          <section className="space-y-3">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-mute">
-              {t("models.models.form.section_thinking")}
-            </h3>
-            <div className="grid gap-3.5 sm:grid-cols-2">
-              <HelpField topic="models.thinking" label={t("models.models.form.thinking")}>
-                <Select
-                  value={
-                    form.thinking === null || form.thinking === undefined
-                      ? ""
-                      : form.thinking
-                        ? "on"
-                        : "off"
-                  }
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      thinking: e.target.value === "" ? null : e.target.value === "on",
-                    })
-                  }
-                >
-                  <option value="">—</option>
-                  <option value="on">{t("models.models.form.thinking_on")}</option>
-                  <option value="off">{t("models.models.form.thinking_off")}</option>
-                </Select>
-              </HelpField>
-              {showEffort && (
-                <HelpField
-                  topic="models.thinking"
-                  label={t("models.models.form.effort")}
-                  hint={effortOptions.length > 0 ? t("models.models.form.effort_hint") : undefined}
-                >
-                  {effortOptions.length > 0 ? (
-                    <Select
-                      value={form.reasoning_effort ?? ""}
-                      onChange={(e) =>
-                        setForm({ ...form, reasoning_effort: e.target.value || null })
-                      }
-                    >
-                      <option value="">—</option>
-                      {effortOptions.map((value) => (
-                        <option key={value} value={value}>
-                          {value}
-                        </option>
-                      ))}
-                      {form.reasoning_effort && !effortOptions.includes(form.reasoning_effort) && (
-                        <option value={form.reasoning_effort}>{form.reasoning_effort}</option>
-                      )}
-                    </Select>
-                  ) : (
-                    <TextInput
-                      value={form.reasoning_effort ?? ""}
-                      onChange={(e) =>
-                        setForm({ ...form, reasoning_effort: e.target.value || null })
-                      }
-                    />
-                  )}
-                </HelpField>
-              )}
-              {showBudget && (
-                <HelpField topic="models.thinking" label={t("models.models.form.budget")}>
-                  <TextInput
-                    type="number"
-                    min={published?.type === "budget_tokens" ? published.min ?? 1 : 1}
-                    max={published?.type === "budget_tokens" ? published.max : undefined}
-                    value={form.reasoning_budget ?? ""}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        reasoning_budget: e.target.value ? Number(e.target.value) : null,
-                      })
-                    }
-                  />
-                </HelpField>
-              )}
-            </div>
-            {model && (
+          {model && (
+            <section className="space-y-3">
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-mute">
+                {t("models.models.form.section_profile")}
+              </h3>
               <p className="text-xs text-ink-mute">
                 <span className="font-medium text-ink-soft">{t("models.models.form.profile")}</span>{" "}
                 {modelProfileLine(t, model)}
               </p>
-            )}
-          </section>
+              <p className="text-xs text-ink-mute">{t("models.models.form.reasoning_on_role")}</p>
+            </section>
+          )}
 
           {model && (
             <section className="space-y-1.5">
@@ -1131,8 +1036,6 @@ export function ModelsTab({
                 <TH>{t("models.models.col.model")}</TH>
                 <TH>{t("models.models.col.provider")}</TH>
                 <TH>{t("models.models.col.context")}</TH>
-                <TH>{t("models.models.col.thinking")}</TH>
-                <TH>{t("models.models.col.budget")}</TH>
                 <TH />
               </tr>
             </thead>
@@ -1142,8 +1045,6 @@ export function ModelsTab({
                   <TD className="ui-mono text-xs">{model.model_name}</TD>
                   <TD className="text-xs">{providerName(model)}</TD>
                   <TD className="text-xs">{model.context_window ?? "—"}</TD>
-                  <TD className="text-xs">{modelThinkingLine(t, model)}</TD>
-                  <TD className="text-xs">{model.reasoning_budget ?? "—"}</TD>
                   <TD>
                     <p className="text-xs text-ink-mute">{profileLine(t, model)}</p>
                     {canWrite && (
@@ -1212,8 +1113,6 @@ export function ModelsTab({
               <tr>
                 <TH>{t("models.models.col.model")}</TH>
                 <TH>{t("models.models.col.context")}</TH>
-                <TH>{t("models.models.col.thinking")}</TH>
-                <TH>{t("models.models.col.budget")}</TH>
                 <TH />
               </tr>
             </thead>
@@ -1222,8 +1121,6 @@ export function ModelsTab({
                 <TR key={model.model_name}>
                   <TD className="ui-mono text-xs">{model.model_name}</TD>
                   <TD className="text-xs">{model.context_window ?? "—"}</TD>
-                  <TD className="text-xs">{modelThinkingLine(t, model)}</TD>
-                  <TD className="text-xs">{model.reasoning_budget ?? "—"}</TD>
                   <TD>
                     <p className="text-xs text-ink-mute">{profileLine(t, model)}</p>
                     {canWrite && (
@@ -1383,9 +1280,25 @@ function RoleCard({
     output_mode: role.output_mode,
     reason: "",
   });
+  // Leviers de raisonnement du ROLE (migration 0030) : etat local du formulaire,
+  // bornes lues sur le profil publie du modele choisi.
+  const [reasoning, setReasoning] = useState<RoleReasoningForm>(() =>
+    roleReasoningFromRole(role),
+  );
   // Le défaut de sortie structurée suit le modèle choisi ; un réglage explicite
   // de l'admin ne se laisse plus écraser (`outputTouched`).
   const [outputTouched, setOutputTouched] = useState(role.assigned);
+  const selectedModel = (catalog.data?.models ?? []).find(
+    (candidate) =>
+      candidate.backend_id === form.backend_id && candidate.model_name === form.model,
+  );
+  const reasoningProfile = selectedModel?.reasoning_options ?? null;
+  const reasoningProfileType = (reasoningProfile?.type ?? null) as ReasoningProfileType;
+  const effortLevels =
+    reasoningProfileType === "effort" ? (reasoningProfile?.values ?? []) : [];
+  const thinkingOff = reasoning.thinking === "off";
+  const showEffort = reasoningProfileType === null || reasoningProfileType === "effort";
+  const showBudget = reasoningProfileType === "budget_tokens";
   const defaultOutputMode = (backendId: string, model: string) => {
     const entry = (catalog.data?.models ?? []).find(
       (candidate) => candidate.backend_id === backendId && candidate.model_name === model,
@@ -1431,6 +1344,7 @@ function RoleCard({
       model: form.model,
       max_token: form.max_token ? Number(form.max_token) : null,
       temperature: form.temperature === "" ? null : Number(form.temperature),
+      ...roleReasoningPayload(reasoning, reasoningProfileType),
       effort_ladder: ladder.length ? ladder : null,
       output_mode: form.output_mode,
       reason: form.reason || null,
@@ -1454,6 +1368,7 @@ function RoleCard({
                 { clear_temperature: "true" }
               : { temperature: String(body.temperature) }),
             ...(ladder.length ? { effort_ladder: ladder.join(",") } : {}),
+            ...roleReasoningImpactParams(reasoning, reasoningProfileType),
             output_mode: String(body.output_mode),
           }),
       );
@@ -1564,6 +1479,86 @@ function RoleCard({
             disabled={!canWrite}
           />
         </HelpField>
+        <HelpField
+          topic="models.thinking"
+          label={t("models.roles.field.thinking")}
+          hint={t("models.roles.field.thinking_hint")}
+        >
+          <Select
+            value={reasoning.thinking}
+            onChange={(e) =>
+              setReasoning({
+                ...reasoning,
+                thinking: e.target.value as RoleReasoningForm["thinking"],
+              })
+            }
+            disabled={!canWrite}
+          >
+            <option value="inherit">{t("models.roles.field.thinking_inherit")}</option>
+            <option value="on">{t("models.roles.field.thinking_on")}</option>
+            <option value="off">{t("models.roles.field.thinking_off")}</option>
+          </Select>
+        </HelpField>
+        {showEffort && (
+          <HelpField
+            topic="models.thinking"
+            label={t("models.roles.field.effort")}
+            hint={
+              effortLevels.length > 0
+                ? t("models.roles.field.effort_hint_published")
+                : t("models.roles.field.effort_hint_free")
+            }
+          >
+            {effortLevels.length > 0 ? (
+              <Select
+                value={reasoning.reasoning_effort}
+                onChange={(e) =>
+                  setReasoning({ ...reasoning, reasoning_effort: e.target.value })
+                }
+                disabled={!canWrite || thinkingOff}
+              >
+                <option value="">—</option>
+                {effortLevels.map((level) => (
+                  <option key={level} value={level}>
+                    {level}
+                  </option>
+                ))}
+                {reasoning.reasoning_effort &&
+                  !effortLevels.includes(reasoning.reasoning_effort) && (
+                    <option value={reasoning.reasoning_effort}>
+                      {reasoning.reasoning_effort}
+                    </option>
+                  )}
+              </Select>
+            ) : (
+              <TextInput
+                value={reasoning.reasoning_effort}
+                onChange={(e) =>
+                  setReasoning({ ...reasoning, reasoning_effort: e.target.value })
+                }
+                disabled={!canWrite || thinkingOff}
+              />
+            )}
+          </HelpField>
+        )}
+        {showBudget && (
+          <HelpField
+            topic="models.thinking"
+            label={t("models.roles.field.budget")}
+            hint={t("models.roles.field.budget_hint")}
+          >
+            <TextInput
+              type="number"
+              min={reasoningProfile?.min ?? 1}
+              max={reasoningProfile?.max}
+              value={reasoning.reasoning_budget}
+              onChange={(e) =>
+                setReasoning({ ...reasoning, reasoning_budget: e.target.value })
+              }
+              disabled={!canWrite || thinkingOff}
+            />
+          </HelpField>
+        )}
         <HelpField
           topic="models.impact"
           label={t("models.roles.field.ladder")}

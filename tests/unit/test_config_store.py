@@ -452,7 +452,7 @@ async def test_delete_backend_ok(session: AsyncSession) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Modèles : thinking choisi parmi les options publiées (D-M7/D-M16)
+# Raisonnement : leviers portes par le ROLE, bornes par le profil du modele
 # ---------------------------------------------------------------------------
 
 
@@ -460,101 +460,117 @@ async def _backend(session: AsyncSession):
     return await cs.create_backend(session, name="b", provider="p", base_url="u")
 
 
-async def test_model_effort_profile(session: AsyncSession) -> None:
+async def test_role_effort_profile_validation(session: AsyncSession) -> None:
     backend = await _backend(session)
     options = {"type": "effort", "values": ["low", "medium", "high", "xhigh"]}
-    row = await cs.upsert_model(
+    await cs.upsert_model(session, backend.id, model_name="m/1", reasoning_options=options)
+    row = await cs.save_role(
         session,
-        backend.id,
-        model_name="m/1",
-        source="provider",
-        reasoning_options=options,
+        "translator",
+        backend_id=backend.id,
+        model="m/1",
         thinking=True,
         reasoning_effort="high",
     )
     assert row.reasoning_effort == "high"
     with pytest.raises(cs.ConfigError, match="hors options publiées"):
-        await cs.upsert_model(
+        await cs.save_role(
             session,
-            backend.id,
-            model_name="m/1",
-            reasoning_options=options,
+            "translator",
+            backend_id=backend.id,
+            model="m/1",
             reasoning_effort="ultra",
         )
     with pytest.raises(cs.ConfigError, match="non applicable"):
-        await cs.upsert_model(
+        await cs.save_role(
             session,
-            backend.id,
-            model_name="m/1",
-            reasoning_options=options,
+            "translator",
+            backend_id=backend.id,
+            model="m/1",
             reasoning_budget=8192,
         )
 
 
-async def test_model_toggle_profile(session: AsyncSession) -> None:
+async def test_role_toggle_profile_validation(session: AsyncSession) -> None:
     backend = await _backend(session)
-    options = {"type": "toggle"}
+    await cs.upsert_model(
+        session, backend.id, model_name="m/toggle", reasoning_options={"type": "toggle"}
+    )
     with pytest.raises(cs.ConfigError, match="toggle"):
-        await cs.upsert_model(
+        await cs.save_role(
             session,
-            backend.id,
-            model_name="m/1",
-            reasoning_options=options,
+            "translator",
+            backend_id=backend.id,
+            model="m/toggle",
             thinking=True,
             reasoning_effort="high",
         )
-    row = await cs.upsert_model(
-        session, backend.id, model_name="m/1", reasoning_options=options, thinking=False
+    row = await cs.save_role(
+        session, "translator", backend_id=backend.id, model="m/toggle", thinking=False
     )
     assert row.thinking is False
 
 
-async def test_model_budget_profile(session: AsyncSession) -> None:
+async def test_role_budget_profile_validation(session: AsyncSession) -> None:
     backend = await _backend(session)
     options = {"type": "budget_tokens", "min": 1024, "max": 32768}
-    row = await cs.upsert_model(
+    await cs.upsert_model(session, backend.id, model_name="m/budget", reasoning_options=options)
+    row = await cs.save_role(
         session,
-        backend.id,
-        model_name="m/1",
-        reasoning_options=options,
+        "analyst",
+        backend_id=backend.id,
+        model="m/budget",
+        thinking=True,
         reasoning_budget=8192,
     )
     assert row.reasoning_budget == 8192
     with pytest.raises(cs.ConfigError, match="maximum publié"):
-        await cs.upsert_model(
+        await cs.save_role(
             session,
-            backend.id,
-            model_name="m/1",
-            reasoning_options=options,
+            "analyst",
+            backend_id=backend.id,
+            model="m/budget",
             reasoning_budget=65536,
+        )
+    with pytest.raises(cs.ConfigError, match="minimum publié"):
+        await cs.save_role(
+            session,
+            "analyst",
+            backend_id=backend.id,
+            model="m/budget",
+            reasoning_budget=512,
         )
 
 
-async def test_model_thinking_false_with_effort_refused(session: AsyncSession) -> None:
+async def test_role_thinking_false_with_effort_refused(session: AsyncSession) -> None:
     backend = await _backend(session)
     with pytest.raises(cs.ConfigError, match="refusée"):
-        await cs.upsert_model(
+        await cs.save_role(
             session,
-            backend.id,
-            model_name="m/1",
+            "judge",
+            backend_id=backend.id,
+            model="m/1",
             thinking=False,
             reasoning_effort="low",
         )
 
 
-async def test_model_manual_without_metadata(session: AsyncSession) -> None:
+async def test_model_manual_without_metadata_allows_free_role_values(
+    session: AsyncSession,
+) -> None:
     backend = await _backend(session)
     row = await cs.upsert_model(session, backend.id, model_name="m/custom", source="manual")
     assert row.source == "manual" and row.reasoning_options is None
-    # Saisie libre : les valeurs restent structurellement valides.
-    row = await cs.upsert_model(
+    # Saisie libre : sans profil publie, seuls les controles structurels jouent.
+    role = await cs.save_role(
         session,
-        backend.id,
-        model_name="m/custom",
+        "judge",
+        backend_id=backend.id,
+        model="m/custom",
+        thinking=True,
         reasoning_effort="whatever",
-        reasoning_budget=100,
     )
-    assert row.reasoning_effort == "whatever"
+    assert role.reasoning_effort == "whatever"
 
 
 async def test_delete_model_allowed_when_assigned(session: AsyncSession) -> None:
@@ -658,11 +674,16 @@ async def test_spec_carries_backend_id(session: AsyncSession) -> None:
         session,
         backend.id,
         model_name="m/t",
-        thinking=True,
-        reasoning_effort="high",
+        reasoning_options={"type": "effort", "values": ["low", "high"]},
     )
     await cs.save_role(
-        session, "translator", backend_id=backend.id, model="m/t", max_token=4096
+        session,
+        "translator",
+        backend_id=backend.id,
+        model="m/t",
+        max_token=4096,
+        thinking=True,
+        reasoning_effort="high",
     )
     config = await cs.load_models_config(session)
     cfg = config.get("translator")
@@ -677,27 +698,57 @@ async def test_spec_carries_backend_id(session: AsyncSession) -> None:
 async def test_spec_with_reasoning_budget(session: AsyncSession) -> None:
     backend = await _backend(session)
     await cs.upsert_model(
-        session, backend.id, model_name="m/b", reasoning_budget=8192, thinking=True
+        session,
+        backend.id,
+        model_name="m/b",
+        reasoning_options={"type": "budget_tokens", "min": 1024, "max": 16384},
     )
-    await cs.save_role(session, "analyst", backend_id=backend.id, model="m/b")
+    await cs.save_role(
+        session,
+        "analyst",
+        backend_id=backend.id,
+        model="m/b",
+        thinking=True,
+        reasoning_budget=8192,
+    )
     cfg = (await cs.load_models_config(session)).get("analyst")
     assert cfg.spec == f"{backend.id}:m/b|thinking:on|budget:8192"
 
 
-async def test_thinking_comes_from_model_not_role(session: AsyncSession) -> None:
-    """D-M7 : deux rôles partageant le modèle partagent le même mode."""
+async def test_reasoning_comes_from_role_not_model(session: AsyncSession) -> None:
+    """Decision operateur : deux roles partageant le modele pensent differemment.
+
+    Les colonnes legacy du modele ne sont plus lues, meme si elles portent une
+    valeur : seule la ligne de role decide.
+    """
     backend = await _backend(session)
-    await cs.upsert_model(
-        session, backend.id, model_name="m/shared", thinking=True, reasoning_effort="low"
+    model = await cs.upsert_model(session, backend.id, model_name="m/shared")
+    # Valeurs legacy simulees (comme une base migree avant edition des roles).
+    model.thinking = True
+    model.reasoning_effort = "low"
+    await session.flush()
+    await cs.save_role(
+        session,
+        "translator",
+        backend_id=backend.id,
+        model="m/shared",
+        thinking=False,
     )
-    await cs.save_role(session, "translator", backend_id=backend.id, model="m/shared")
-    await cs.save_role(session, "judge", backend_id=backend.id, model="m/shared")
+    await cs.save_role(
+        session,
+        "judge",
+        backend_id=backend.id,
+        model="m/shared",
+        thinking=True,
+        reasoning_effort="high",
+    )
     config = await cs.load_models_config(session)
-    assert config.get("translator").thinking is True
+    assert config.get("translator").thinking is False
+    assert config.get("translator").reasoning_effort is None
     assert config.get("judge").thinking is True
-    # F-9 : le traducteur porte sa température par défaut (0,2), le juge aucune —
-    # le mode de pensée, lui, reste porté par le modèle.
-    assert config.get("translator").spec == config.get("judge").spec + "|temp:0.2"
+    assert config.get("judge").reasoning_effort == "high"
+    assert "thinking:off" in config.get("translator").spec
+    assert "effort:low" not in config.get("translator").spec
 
 
 async def test_role_temperature_default_override_and_clear(session: AsyncSession) -> None:
@@ -749,6 +800,33 @@ async def test_role_impact_projects_temperature(session: AsyncSession) -> None:
         await cs.role_impact(
             session, "translator", temperature=0.5, clear_temperature=True
         )
+
+
+async def test_role_impact_projects_reasoning(session: AsyncSession) -> None:
+    """L'aperçu d'impact projette thinking/effort/budget comme `save_role`."""
+    backend = await _backend(session)
+    await cs.upsert_model(
+        session,
+        backend.id,
+        model_name="m/effort",
+        reasoning_options={"type": "effort", "values": ["low", "high"]},
+    )
+    await cs.save_role(session, "judge", backend_id=backend.id, model="m/effort")
+
+    impact = await cs.role_impact(
+        session, "judge", thinking=True, reasoning_effort="high"
+    )
+    assert impact["changed"] is True
+    assert "thinking:on" in impact["new_spec"] and "effort:high" in impact["new_spec"]
+
+    unchanged = await cs.role_impact(session, "judge")
+    assert unchanged["changed"] is False
+    assert await cs.role_impact(session, "judge", clear_thinking=True) == unchanged
+
+    with pytest.raises(cs.ConfigError, match="exclusifs"):
+        await cs.role_impact(session, "judge", thinking=False, clear_thinking=True)
+    with pytest.raises(cs.ConfigError, match="hors options publiées"):
+        await cs.role_impact(session, "judge", reasoning_effort="ultra")
 
 
 async def test_ladder_filtered_on_published_values(session: AsyncSession) -> None:
@@ -864,18 +942,17 @@ async def test_upsert_model_preserves_provenance_on_partial_update(session: Asyn
         context_window=200000,
         supports_structured_output=True,
         reasoning_options={"type": "toggle"},
-        thinking=True,
         raw={"id": "m/1"},
         fetched_at=datetime.now(UTC),
     )
     raw_before, fetched_before = row.raw, row.fetched_at
-    row = await cs.upsert_model(session, backend.id, model_name="m/1", thinking=False)
+    row = await cs.upsert_model(session, backend.id, model_name="m/1", active=False)
     assert row.source == "provider"
     assert row.context_window == 200000
     assert row.supports_structured_output is True
     assert row.reasoning_options == {"type": "toggle"}
     assert row.raw == raw_before and row.fetched_at == fetched_before
-    assert row.thinking is False
+    assert row.active is False
     # `None` explicite efface, contrairement au champ absent.
     row = await cs.upsert_model(session, backend.id, model_name="m/1", reasoning_options=None)
     assert row.reasoning_options is None
@@ -920,11 +997,18 @@ async def test_dev_override_env_fallback_preserves_reasoning(
         session,
         backend.id,
         model_name="m/t",
-        thinking=True,
-        reasoning_effort="xhigh",
+        reasoning_options={"type": "effort", "values": ["low", "xhigh"]},
         context_window=128_000,
     )
-    await cs.save_role(session, "translator", backend_id=backend.id, model="m/t", max_token=2000)
+    await cs.save_role(
+        session,
+        "translator",
+        backend_id=backend.id,
+        model="m/t",
+        max_token=2000,
+        thinking=True,
+        reasoning_effort="xhigh",
+    )
     monkeypatch.setenv("OPENAI_MODEL", "m/dev")
     config = await cs.effective_models(session)
     t = config.get("translator")

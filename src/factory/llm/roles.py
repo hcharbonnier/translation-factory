@@ -26,9 +26,10 @@ Gestion du raisonnement (modèles hybrides type Qwen3), par rôle :
   sans s'arrêter** et sature le contexte du backend (invariant 4 : la sortie
   structurée doit être *fiable*, pas seulement contrainte).
 
-Ces réglages sont **portés par le rôle**, mais le thinking actif vient du
-**modèle** (choix de l'admin parmi les options publiées par le provider, D-M7) :
-deux rôles partageant le modèle partagent le même mode.
+Ces réglages sont portés par le **rôle** (décision opérateur, migration `0030`) :
+deux rôles partageant le même modèle peuvent penser différemment. Le profil
+publié du modèle (`reasoning_options`) reste la source des valeurs autorisées et
+borne le choix.
 
 **Invariant 5 (juge d'une autre famille) = responsabilité de l'admin (D-M9)** :
 plus aucune détection ni blocage dans le code (annexe 1b) ; le rappel

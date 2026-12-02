@@ -6,9 +6,10 @@ seul éditeur, il n'existe plus aucune configuration de modèles hors base
 Contenu :
 
 - `llm_backends` — provider + adresse + secret chiffré (D-M3) ;
-- `llm_models` — modèles enregistrés, thinking choisi par l'admin parmi les
-  options publiées par le provider (D-M6/D-M7/D-M16) ;
-- `llm_roles` — affectation d'un modèle à un rôle, validation **structurelle**
+- `llm_models` — modèles enregistrés et profil de thinking publié par le
+  provider (D-M6/D-M16) ; les colonnes legacy de mode actif ne sont plus lues ;
+- `llm_roles` — affectation d'un modèle à un rôle + leviers de raisonnement
+  (thinking / effort / budget) portés par le rôle, validation **structurelle**
   seulement (D-M9) ;
 - `app_settings` — réglages ex-`.env`, schéma typé `SETTING_SCHEMAS`
   (D-M23/D-M26) ;
@@ -863,24 +864,25 @@ async def upsert_model(
     context_window: Any = _UNSET,
     supports_structured_output: Any = _UNSET,
     reasoning_options: Any = _UNSET,
-    thinking: Any = _UNSET,
-    reasoning_effort: Any = _UNSET,
-    reasoning_budget: Any = _UNSET,
     raw: Any = _UNSET,
     fetched_at: Any = _UNSET,
     user_id: int | None = None,
     reason: str | None = None,
     bump: bool = True,
 ) -> LlmModel:
-    """Ajoute ou configure un modèle — thinking choisi parmi les options du
-    provider (D-M7) ou saisie libre (métadonnées inconnues tolérées, §7.2).
+    """Ajoute ou configure un modele (D-M6/D-M16).
 
-    Mise à jour **partielle** : un champ absent conserve sa valeur courante,
-    la validation porte sur les valeurs **effectives** (après fusion). La
-    provenance (`raw`, `fetched_at`) et les métadonnées découvertes ne sont
-    jamais effacées par une mise à jour qui ne les mentionne pas. `active`
-    marque l'ajout à l'instance : absent à la création, le modèle est ajouté
-    (actif) ; un relevé de catalogue crée lui des candidats inactifs.
+    Le modele ne porte plus de choix de raisonnement : `thinking`,
+    `reasoning_effort` et `reasoning_budget` sont des reglages du **role**
+    (migration `0030`). Seul le profil publie (`reasoning_options`) est stocke
+    ici : c'est la source des valeurs autorisees et des bornes.
+
+    Mise a jour **partielle** : un champ absent conserve sa valeur courante,
+    la validation porte sur les valeurs **effectives** (apres fusion). La
+    provenance (`raw`, `fetched_at`) et les metadonnees decouvertes ne sont
+    jamais effacees par une mise a jour qui ne les mentionne pas. `active`
+    marque l'ajout a l'instance : absent a la creation, le modele est ajoute
+    (actif) ; un releve de catalogue cree lui des candidats inactifs.
     """
     await get_backend(session, backend_id)
     _check_non_empty("model_name", model_name, max_len=256)
@@ -899,24 +901,18 @@ async def upsert_model(
     eff_context_window = effective("context_window", context_window)
     eff_structured = effective("supports_structured_output", supports_structured_output)
     eff_options = effective("reasoning_options", reasoning_options)
-    eff_thinking = effective("thinking", thinking)
-    eff_effort = effective("reasoning_effort", reasoning_effort)
-    eff_budget = effective("reasoning_budget", reasoning_budget)
     if eff_source not in MODEL_SOURCES:
         raise ConfigError(f"source inconnue : {eff_source} (attendu : {', '.join(MODEL_SOURCES)})")
     if not isinstance(eff_active, bool):
         raise ConfigError("active : booléen attendu")
     if eff_context_window is not None and (isinstance(eff_context_window, bool) or eff_context_window <= 0):
         raise ConfigError("context_window : entier > 0 attendu")
-    _check_thinking(eff_options, eff_thinking, eff_effort, eff_budget)
+    _check_reasoning_options(eff_options)
     row.source = eff_source
     row.active = eff_active
     row.context_window = eff_context_window
     row.supports_structured_output = eff_structured
     row.reasoning_options = eff_options
-    row.thinking = eff_thinking
-    row.reasoning_effort = eff_effort
-    row.reasoning_budget = eff_budget
     if raw is not _UNSET:
         row.raw = raw
     if fetched_at is not _UNSET:
@@ -959,17 +955,39 @@ async def delete_model(
     return users
 
 
-def _check_thinking(
+def _profile_type(reasoning_options: dict[str, Any] | None) -> str | None:
+    """Type de profil publie, valide contre les types connus (D-M16)."""
+    if reasoning_options is None:
+        return None
+    if not isinstance(reasoning_options, dict):
+        raise ConfigError("reasoning_options : objet attendu")
+    profile_type = reasoning_options.get("type")
+    if not isinstance(profile_type, str) or profile_type not in REASONING_PROFILE_TYPES:
+        raise ConfigError(
+            f"reasoning_options.type inconnu : {profile_type!r} "
+            f"(attendu : {', '.join(REASONING_PROFILE_TYPES)})"
+        )
+    return profile_type
+
+
+def _check_reasoning_options(reasoning_options: dict[str, Any] | None) -> None:
+    """Le profil publie doit etre d'un type connu (le modele ne porte plus de choix)."""
+    _profile_type(reasoning_options)
+
+
+def _check_reasoning_choice(
     reasoning_options: dict[str, Any] | None,
     thinking: bool | None,
     reasoning_effort: str | None,
     reasoning_budget: int | None,
 ) -> None:
-    """Choix de thinking de l'admin parmi les options publiées (D-M7/D-M16).
+    """Choix de raisonnement du role parmi les options publiees (D-M7/D-M16).
 
-    Profil publié (`reasoning_options`) → le choix doit y être conforme ;
-    profil inconnu (saisie libre) → contrôle structurel seulement. Règle
-    absolue : `thinking: false` + un levier de raisonnement est refusé.
+    Source unique de la validation, partagee par la sauvegarde de role et
+    l'apercu d'impact. Profil publie (`reasoning_options`) -> le choix doit y
+    etre conforme ; profil inconnu (saisie libre) -> controle structurel
+    seulement. Regle absolue : `thinking: false` + un levier de raisonnement est
+    refuse.
     """
     if thinking is not None and not isinstance(thinking, bool):
         raise ConfigError("thinking : booléen attendu")
@@ -981,18 +999,13 @@ def _check_thinking(
         isinstance(reasoning_budget, bool) or not isinstance(reasoning_budget, int) or reasoning_budget <= 0
     ):
         raise ConfigError("reasoning_budget : entier > 0 attendu")
-    if reasoning_options is None:
+    profile_type = _profile_type(reasoning_options)
+    if profile_type is None:
         return
-    profile_type = reasoning_options.get("type")
-    if profile_type not in REASONING_PROFILE_TYPES:
-        raise ConfigError(
-            f"reasoning_options.type inconnu : {profile_type!r} "
-            f"(attendu : {', '.join(REASONING_PROFILE_TYPES)})"
-        )
     if profile_type == "effort":
         if reasoning_budget is not None:
             raise ConfigError("profil `effort` : reasoning_budget non applicable")
-        values = reasoning_options.get("values")
+        values = reasoning_options.get("values") if isinstance(reasoning_options, dict) else None
         # Valeurs non énumérées par le provider (profil publié sans liste) :
         # la saisie reste envoyée telle quelle (§7.2) — seule une liste publiée
         # restreint les choix (D-M7/D-M16).
@@ -1012,8 +1025,8 @@ def _check_thinking(
         if reasoning_effort is not None:
             raise ConfigError("profil `budget_tokens` : reasoning_effort non applicable")
         if reasoning_budget is not None:
-            low = reasoning_options.get("min")
-            high = reasoning_options.get("max")
+            low = reasoning_options.get("min") if isinstance(reasoning_options, dict) else None
+            high = reasoning_options.get("max") if isinstance(reasoning_options, dict) else None
             if isinstance(low, int) and reasoning_budget < low:
                 raise ConfigError(f"reasoning_budget {reasoning_budget} < minimum publié ({low})")
             if isinstance(high, int) and reasoning_budget > high:
@@ -1033,6 +1046,9 @@ async def save_role(
     model: str,
     max_token: int | None = None,
     temperature: float | None = None,
+    thinking: bool | None = None,
+    reasoning_effort: str | None = None,
+    reasoning_budget: int | None = None,
     effort_ladder: list[str] | None = None,
     output_mode: str = DEFAULT_OUTPUT_MODE,
     updated_by: int | None = None,
@@ -1046,6 +1062,11 @@ async def save_role(
     `output_mode ∈ {tool_call, json_schema, auto}` ; `effort_ladder` liste
     d'au moins 2 paliers distincts, croissante selon les options publiées du
     modèle quand elles existent.
+
+    Les leviers de raisonnement (`thinking` / `reasoning_effort` /
+    `reasoning_budget`) sont **portés par le rôle** (migration `0030`) : ils
+    sont validés contre le profil publié du modèle choisi, avec la même règle
+    que l'aperçu d'impact et l'ancien réglage de modèle.
     """
     if role not in KNOWN_ROLES:
         raise ConfigError(f"rôle inconnu : {role} (attendu : {', '.join(KNOWN_ROLES)})")
@@ -1062,6 +1083,12 @@ async def save_role(
             f"(attendu : {', '.join(OUTPUT_MODES)})"
         )
     model_row = await get_model(session, backend_id, model)
+    _check_reasoning_choice(
+        model_row.reasoning_options if model_row is not None else None,
+        thinking,
+        reasoning_effort,
+        reasoning_budget,
+    )
     ladder = _check_effort_ladder(role, effort_ladder, model_row)
     row = await session.get(LlmRole, role)
     if row is None:
@@ -1071,6 +1098,9 @@ async def save_role(
     row.model = model
     row.max_token = max_token
     row.temperature = temperature
+    row.thinking = thinking
+    row.reasoning_effort = reasoning_effort
+    row.reasoning_budget = reasoning_budget
     row.effort_ladder = ladder
     row.output_mode = output_mode
     row.updated_by = updated_by
@@ -1170,10 +1200,11 @@ async def _drop_role_assignments(
 async def load_models_config(session: AsyncSession) -> ModelsConfig:
     """Configuration effective en mémoire : rôles depuis la base (D-M1).
 
-    Le thinking vient du **modèle** (choix de l'admin, D-M7) : deux rôles
-    partageant le modèle partagent le même mode. L'échelle d'escalade est
-    filtrée sur les paliers publiés par le modèle (D-M20) ; un profil
-    `toggle`/`budget_tokens` n'escalade pas.
+    Le thinking (`thinking` / `reasoning_effort` / `reasoning_budget`) vient du
+    **rôle** (migration `0030`) : deux rôles partageant le modèle peuvent penser
+    différemment. Le profil publié (`llm_models.reasoning_options`) ne sert qu'à
+    filtrer l'échelle d'escalade (D-M20) ; un profil `toggle`/`budget_tokens`
+    n'escalade pas. Les colonnes legacy du modèle ne sont plus lues ici.
     """
     role_rows = await load_roles(session)
     model_rows = {
@@ -1254,9 +1285,9 @@ def _role_config(row: LlmRole, model_row: LlmModel | None) -> RoleConfig:
         ladder = _filter_ladder(raw_ladder, published)
     return RoleConfig(
         model=row.model,
-        thinking=model_row.thinking if model_row is not None else None,
-        reasoning_effort=model_row.reasoning_effort if model_row is not None else None,
-        reasoning_budget=model_row.reasoning_budget if model_row is not None else None,
+        thinking=row.thinking,
+        reasoning_effort=row.reasoning_effort,
+        reasoning_budget=row.reasoning_budget,
         max_token=row.max_token,
         temperature=(
             row.temperature
@@ -1633,6 +1664,12 @@ async def role_impact(
     clear_max_token: bool = False,
     temperature: float | None = None,
     clear_temperature: bool = False,
+    thinking: bool | None = None,
+    clear_thinking: bool = False,
+    reasoning_effort: str | None = None,
+    clear_reasoning_effort: bool = False,
+    reasoning_budget: int | None = None,
+    clear_reasoning_budget: bool = False,
     effort_ladder: list[str] | None = None,
     output_mode: str | None = None,
 ) -> dict[str, Any]:
@@ -1643,9 +1680,9 @@ async def role_impact(
     (invariant 6 : ils seraient re-traités, comme dans un build). Pour
     `translator`, l'impact est **global** → confirmation explicite côté UI.
 
-    Absence de paramètre = conserver la valeur courante ; `clear_max_token` /
-    `clear_temperature` projettent explicitement le **retrait** du réglage
-    (comme `save_role` avec la valeur `None`) — le retrait change le `spec` et
+    Absence de paramètre = conserver la valeur courante ; les drapeaux
+    `clear_*` projettent explicitement le **retrait** du réglage (comme
+    `save_role` avec la valeur `None`) — le retrait change le `spec` et
     invalide, ou retombe sur le défaut du rôle.
     """
     if role not in KNOWN_ROLES:
@@ -1654,6 +1691,12 @@ async def role_impact(
         raise ConfigError("clear_max_token et max_token sont exclusifs")
     if clear_temperature and temperature is not None:
         raise ConfigError("clear_temperature et temperature sont exclusifs")
+    if clear_thinking and thinking is not None:
+        raise ConfigError("clear_thinking et thinking sont exclusifs")
+    if clear_reasoning_effort and reasoning_effort is not None:
+        raise ConfigError("clear_reasoning_effort et reasoning_effort sont exclusifs")
+    if clear_reasoning_budget and reasoning_budget is not None:
+        raise ConfigError("clear_reasoning_budget et reasoning_budget sont exclusifs")
     _check_temperature(role, temperature)
     # Référence = la config qui a produit les traductions publiées : la même
     # résolution que `get_config_drift` (§7.4) — surcharge dev comprise.
@@ -1696,19 +1739,46 @@ async def role_impact(
         projected_temperature = float(temperature)
     else:
         projected_temperature = stored.temperature if stored is not None else None
+    if clear_thinking:
+        projected_thinking: bool | None = None
+    elif thinking is not None:
+        projected_thinking = bool(thinking)
+    else:
+        projected_thinking = stored.thinking if stored is not None else None
+    if clear_reasoning_effort:
+        projected_effort: str | None = None
+    elif reasoning_effort is not None:
+        projected_effort = reasoning_effort
+    else:
+        projected_effort = stored.reasoning_effort if stored is not None else None
+    if clear_reasoning_budget:
+        projected_budget: int | None = None
+    elif reasoning_budget is not None:
+        projected_budget = reasoning_budget
+    else:
+        projected_budget = stored.reasoning_budget if stored is not None else None
     model_row = (
         await get_model(session, target_backend, target_model) if target_backend is not None else None
     )
+    _check_reasoning_choice(
+        model_row.reasoning_options if model_row is not None else None,
+        projected_thinking,
+        projected_effort,
+        projected_budget,
+    )
     # Projection = **exactement** ce que `load_models_config` produira après
-    # `save_role` : même constructeur `_role_config` (thinking du modèle,
-    # échelle filtrée D-M20). Toute règle parallèle afficherait un `new_spec`
-    # qui n'existera jamais.
+    # `save_role` : même constructeur `_role_config` (reasoning du rôle, échelle
+    # filtrée D-M20). Toute règle parallèle afficherait un `new_spec` qui
+    # n'existera jamais.
     saved_row = LlmRole(
         role=role,
         backend_id=target_backend,
         model=target_model,
         max_token=projected_max_token,
         temperature=projected_temperature,
+        thinking=projected_thinking,
+        reasoning_effort=projected_effort,
+        reasoning_budget=projected_budget,
         effort_ladder=projected_ladder,
         output_mode=projected_output_mode,
     )

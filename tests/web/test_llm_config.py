@@ -421,6 +421,120 @@ async def test_role_structural_validation(harness: LlmHarness) -> None:
         assert "rôle inconnu" in unknown.json()["detail"]
 
 
+async def test_role_reasoning_fields_roundtrip_and_shape(harness: LlmHarness) -> None:
+    """Les leviers de raisonnement sont des champs du ROLE (migration 0030).
+
+    Le modèle ne les expose plus ; le rôle les accepte et les retourne, et le
+    `spec` les reflète (invalidation comme dans un build).
+    """
+    client = harness.client()
+    async with client:
+        headers = await login(client, "admin", "admin")
+        backend = await _create_backend(client, headers)
+        model = await client.post(
+            f"/api/llm/backends/{backend['id']}/models",
+            headers=headers,
+            json={
+                "model_name": "m/effort",
+                "reasoning_options": {"type": "effort", "values": ["low", "high"]},
+                # Champs legacy envoyés par un ancien client : ignores.
+                "thinking": True,
+                "reasoning_effort": "high",
+                "reasoning_budget": 4096,
+            },
+        )
+        assert model.status_code == 200, model.text
+        body = model.json()
+        assert "thinking" not in body and "reasoning_budget" not in body
+        listed = (
+            await client.get(
+                f"/api/llm/backends/{backend['id']}/models", headers=headers
+            )
+        ).json()[0]
+        assert "thinking" not in listed and "reasoning_effort" not in listed
+
+        saved = await client.put(
+            "/api/llm/roles/judge",
+            headers=headers,
+            json={
+                "backend_id": backend["id"],
+                "model": "m/effort",
+                "thinking": True,
+                "reasoning_effort": "high",
+            },
+        )
+        assert saved.status_code == 200, saved.text
+        role = saved.json()
+        assert role["thinking"] is True
+        assert role["reasoning_effort"] == "high"
+        assert role["reasoning_budget"] is None
+        assert "thinking:on" in role["spec"] and "effort:high" in role["spec"]
+
+        fetched = {
+            r["role"]: r for r in (await client.get("/api/llm/roles", headers=headers)).json()
+        }["judge"]
+        assert fetched["thinking"] is True and fetched["reasoning_effort"] == "high"
+
+        catalog = (await client.get("/api/llm/catalog", headers=headers)).json()
+        assert catalog["models"][0]["reasoning_options"] == {
+            "type": "effort",
+            "values": ["low", "high"],
+        }
+
+
+async def test_role_reasoning_validation_and_impact(harness: LlmHarness) -> None:
+    client = harness.client()
+    async with client:
+        headers = await login(client, "admin", "admin")
+        backend = await _create_backend(client, headers)
+        await client.post(
+            f"/api/llm/backends/{backend['id']}/models",
+            headers=headers,
+            json={
+                "model_name": "m/effort",
+                "reasoning_options": {"type": "effort", "values": ["low", "high"]},
+            },
+        )
+        conflict = await client.put(
+            "/api/llm/roles/judge",
+            headers=headers,
+            json={
+                "backend_id": backend["id"],
+                "model": "m/effort",
+                "thinking": False,
+                "reasoning_effort": "low",
+            },
+        )
+        assert conflict.status_code == 400
+        assert "thinking" in conflict.json()["detail"]
+
+        out_of_range = await client.put(
+            "/api/llm/roles/judge",
+            headers=headers,
+            json={
+                "backend_id": backend["id"],
+                "model": "m/effort",
+                "reasoning_effort": "ultra",
+            },
+        )
+        assert out_of_range.status_code == 400
+        assert "hors options publiées" in out_of_range.json()["detail"]
+
+        impact = await client.get(
+            "/api/llm/roles/judge/impact",
+            headers=headers,
+            params={
+                "backend_id": backend["id"],
+                "model": "m/effort",
+                "thinking": "true",
+                "reasoning_effort": "high",
+            },
+        )
+        assert impact.status_code == 200, impact.text
+        assert impact.json()["changed"] is True
+        assert "effort:high" in impact.json()["new_spec"]
+
+
 async def test_role_impact_counts_and_unchanged(harness: LlmHarness) -> None:
     """Rayon d'invalidation (§7.4) sur la même config que le drift.
 

@@ -207,6 +207,218 @@ def test_ensure_schema_replays_0023_0029_on_legacy_sqlite(tmp_path: Path) -> Non
     assert read_state() == (columns, indexes, rows)
 
 
+def test_ensure_schema_backfills_role_reasoning_from_model_sqlite(tmp_path: Path) -> None:
+    """0030 : le mode de raisonnement passe du modele au role.
+
+    Une base dev SQLite anterieure recoit les trois colonnes et un backfill
+    unique depuis le modele affecte ; une affectation orpheline reste `NULL`
+    (jamais une valeur inventee). Rejouer `ensure_schema` ne change plus rien.
+    """
+    import asyncio
+
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from factory.db.engine import ensure_schema
+
+    db = tmp_path / "legacy-reasoning.db"
+    setup = create_engine(f"sqlite:///{db}", future=True)
+    try:
+        with setup.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE TABLE llm_models ("
+                    " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                    " backend_id VARCHAR(64) NOT NULL,"
+                    " model_name VARCHAR(256) NOT NULL,"
+                    " source VARCHAR(16) NOT NULL,"
+                    " thinking BOOLEAN,"
+                    " reasoning_effort VARCHAR(16),"
+                    " reasoning_budget INTEGER)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO llm_models "
+                    "(backend_id, model_name, source, thinking, reasoning_effort, reasoning_budget) "
+                    "VALUES ('b', 'm/think', 'provider', 1, 'high', NULL)"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE TABLE llm_roles ("
+                    " role VARCHAR(32) PRIMARY KEY,"
+                    " backend_id VARCHAR(64) NOT NULL,"
+                    " model VARCHAR(256) NOT NULL,"
+                    " max_token INTEGER,"
+                    " temperature FLOAT,"
+                    " effort_ladder JSON,"
+                    " output_mode VARCHAR(16) NOT NULL DEFAULT 'tool_call',"
+                    " updated_at DATETIME NOT NULL,"
+                    " updated_by INTEGER)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO llm_roles (role, backend_id, model, updated_at) "
+                    "VALUES ('judge', 'b', 'm/think', '2026-12-01')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO llm_roles (role, backend_id, model, updated_at) "
+                    "VALUES ('translator', 'b', 'm/missing', '2026-12-01')"
+                )
+            )
+    finally:
+        setup.dispose()
+
+    async def run() -> None:
+        engine = create_async_engine(f"sqlite+aiosqlite:///{db}")
+        try:
+            await ensure_schema(engine)
+        finally:
+            await engine.dispose()
+
+    def read_state() -> tuple[set[str], tuple[object, ...], tuple[object, ...]]:
+        check = create_engine(f"sqlite:///{db}", future=True)
+        try:
+            with check.connect() as conn:
+                columns = {
+                    row[1] for row in conn.exec_driver_sql("PRAGMA table_info(llm_roles)")
+                }
+                filled = conn.exec_driver_sql(
+                    "SELECT thinking, reasoning_effort, reasoning_budget "
+                    "FROM llm_roles WHERE role = 'judge'"
+                ).fetchone()
+                orphan = conn.exec_driver_sql(
+                    "SELECT thinking, reasoning_effort, reasoning_budget "
+                    "FROM llm_roles WHERE role = 'translator'"
+                ).fetchone()
+            return columns, tuple(filled), tuple(orphan)
+        finally:
+            check.dispose()
+
+    asyncio.run(run())
+    columns, filled, orphan = read_state()
+    assert {"thinking", "reasoning_effort", "reasoning_budget"} <= columns
+    assert filled == (1, "high", None), "backfill unique depuis le modele affecte"
+    assert orphan == (None, None, None), "affectation orpheline : jamais inventee"
+    asyncio.run(run())
+    assert read_state() == (columns, filled, orphan), "rejeu idempotent"
+
+
+def test_migration_0030_upgrades_and_downgrades_sqlite(tmp_path: Path) -> None:
+    """La migration Alembic `0030` elle-meme, isolee sur SQLite.
+
+    Une base stampée `0029` ne porte pas les colonnes ; `upgrade` les ajoute et
+    backfille depuis le modele affecte ; `downgrade` les retire. C'est le chemin
+    reel d'Alembic (pas seulement le rejeu `ensure_schema` du dev).
+    """
+    from alembic import command
+
+    from factory.db.migrate import alembic_config
+
+    db = tmp_path / "alembic-0030.db"
+    setup = create_engine(f"sqlite:///{db}", future=True)
+    try:
+        with setup.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE TABLE llm_models ("
+                    " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                    " backend_id VARCHAR(64) NOT NULL,"
+                    " model_name VARCHAR(256) NOT NULL,"
+                    " source VARCHAR(16) NOT NULL,"
+                    " thinking BOOLEAN,"
+                    " reasoning_effort VARCHAR(16),"
+                    " reasoning_budget INTEGER)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO llm_models "
+                    "(backend_id, model_name, source, thinking, reasoning_effort, reasoning_budget) "
+                    "VALUES ('b', 'm/think', 'provider', 1, 'high', 2048)"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE TABLE llm_roles ("
+                    " role VARCHAR(32) PRIMARY KEY,"
+                    " backend_id VARCHAR(64) NOT NULL,"
+                    " model VARCHAR(256) NOT NULL)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO llm_roles (role, backend_id, model) "
+                    "VALUES ('judge', 'b', 'm/think')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO llm_roles (role, backend_id, model) "
+                    "VALUES ('translator', 'b', 'm/orphan')"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE TABLE alembic_version ("
+                    " version_num VARCHAR(32) NOT NULL PRIMARY KEY)"
+                )
+            )
+            conn.execute(text("INSERT INTO alembic_version VALUES ('0029')"))
+    finally:
+        setup.dispose()
+
+    settings = Settings(db_url=f"sqlite+aiosqlite:///{db}")
+    cfg = alembic_config(settings)
+    command.upgrade(cfg, "0030")
+
+    def columns_and_rows() -> tuple[set[str], tuple[object, ...], tuple[object, ...]]:
+        check = create_engine(f"sqlite:///{db}", future=True)
+        try:
+            with check.connect() as conn:
+                columns = {
+                    row[1] for row in conn.exec_driver_sql("PRAGMA table_info(llm_roles)")
+                }
+                filled = conn.exec_driver_sql(
+                    "SELECT thinking, reasoning_effort, reasoning_budget "
+                    "FROM llm_roles WHERE role = 'judge'"
+                ).fetchone()
+                orphan = conn.exec_driver_sql(
+                    "SELECT thinking, reasoning_effort, reasoning_budget "
+                    "FROM llm_roles WHERE role = 'translator'"
+                ).fetchone()
+                version = conn.exec_driver_sql(
+                    "SELECT version_num FROM alembic_version"
+                ).scalar_one()
+            assert version == "0030"
+            return columns, tuple(filled), tuple(orphan)
+        finally:
+            check.dispose()
+
+    columns, filled, orphan = columns_and_rows()
+    assert {"thinking", "reasoning_effort", "reasoning_budget"} <= columns
+    assert filled == (1, "high", 2048)
+    assert orphan == (None, None, None)
+
+    command.downgrade(cfg, "0029")
+    check = create_engine(f"sqlite:///{db}", future=True)
+    try:
+        with check.connect() as conn:
+            columns_after = {
+                row[1] for row in conn.exec_driver_sql("PRAGMA table_info(llm_roles)")
+            }
+            version = conn.exec_driver_sql(
+                "SELECT version_num FROM alembic_version"
+            ).scalar_one()
+    finally:
+        check.dispose()
+    assert not ({"thinking", "reasoning_effort", "reasoning_budget"} & columns_after)
+    assert version == "0029"
+
+
 def _psycopg_url(url: str) -> str:
     return url.replace("postgresql://", "postgresql+psycopg://")
 
