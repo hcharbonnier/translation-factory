@@ -122,7 +122,7 @@ async def test_live_caps_lists_but_not_counts(
         inflight, "snapshot", lambda: [_call(index) for index in range(60)]
     )
     async with harness.session_factory() as session:
-        for index in range(5):
+        for index in range(55):
             session.add(
                 Job(
                     work_id="w1",
@@ -140,8 +140,8 @@ async def test_live_caps_lists_but_not_counts(
 
     assert body["llm"]["count"] == 60
     assert len(body["llm"]["calls"]) == 50
-    assert body["jobs"]["count"] == 7
-    assert len(body["jobs"]["jobs"]) == 7
+    assert body["jobs"]["count"] == 57
+    assert len(body["jobs"]["jobs"]) == 50
 
 
 async def test_live_requires_authentication(harness: Harness) -> None:
