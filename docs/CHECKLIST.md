@@ -501,6 +501,26 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
       (kappa test 0,138 < 0,30) ; verdicts sous controle humain. Artefacts
       regeneres dans `artifacts/annotations/` et
       `artifacts/annotations/major/` ; aucun seuil n'est applique.
+- [x] **D-J20 requalification juge gemini (02/12/2026, plan 4.5)** : la
+      requalification est faite avec `google/gemini-3.1-pro-preview` (backend
+      `bk_8257aa914bdc`, thinking on, `json_schema`, `max_token:32768`, spec
+      effective `bk_8257aa914bdc:google/gemini-3.1-pro-preview|thinking:on|max_token:32768|output:json_schema`)
+      apres autorisation operateur (premiere tentative : HTTP 404, politique
+      ZDR du compte excluant les endpoints Google). Meme protocole que D-J19 : copie de
+      `pilot.db`, jeu inchange de 100 segments apparies (dev 39 / test 61),
+      labels `anthropic/claude-sonnet-5.5` fixes, sans re-annotation, 1 passe
+      par lot. 20 fenetres re-jugees (wpilot ch. 1-6, 9-18, 20 ; wwitness
+      ch. 1-3) : 42 appels juge gemini (40 ok, 2 erreurs retentees), 20 paires
+      QA ; latence juge mediane 87,6 s, p95 132,7 s, max 152,0 s ; cout juge
+      5,4827 $ + analyste (scene) 0,2539 $ = 5,7367 $ (< 8 $). Barre majeure :
+      kappa dev **-0,040** (exactitude 0,897), kappa test **0,041** (exactitude
+      0,787). Barre E.6 : kappa dev 0,078 (exactitude 0,359), kappa test
+      **0,087** (exactitude 0,443), ECE **0,847**. **Garde de capacite : PAS
+      eligible** (kappa test 0,041 < 0,30 et ECE 0,847 > 0,10). Gemini ne
+      depasse pas deepseek (barre majeure 0,041 vs 0,138 ; ECE 0,847 vs 0,715).
+      **Conclusion : aucun juge teste ne passe la garde ; le controle humain
+      reste obligatoire.** Juge configure et seuils inchanges ; aucun seuil
+      n'est applique.
 - [x] **Diagnostic J2-bis (30/10, « Diagnostiquer juge + contrôles »)** :
 
       `probes.propose_ratio_bounds` (nouvelle sonde) — bornes zh→fr re-calibrées
@@ -930,7 +950,9 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       `translate-factory calibrate` / `POST /api/calibrate` ; **juge courant au 02/12/2026 :
       `deepseek/deepseek-v4.1-flash-1017`** (D-J18), toute mesure anterieure doit nommer son
       juge ; requalification D-J19 faite sur ce juge (kappa test 0,138, PAS eligible vs
-      garde 0,30), la relecture humaine du jeu reste l'etape ouverte
+      garde 0,30), la relecture humaine du jeu reste l'etape ouverte ; D-J20 gemini
+      `google/gemini-3.1-pro-preview` mesure (kappa test 0,041 barre majeure, 0,087 E.6,
+      ECE 0,847, PAS eligible) : aucun juge teste ne passe la garde
 - [x] Pilote de coût 20 chapitres (J1) — 29/10, résultats §13
 - [x] Fumée E2E non-chinoise (J1) — 29/10 (B en→fr, C fr→en), résultats §13
 - [ ] Re-pilote de coût par paire + calibration `RATIO_BOUNDS` sur ja→fr
