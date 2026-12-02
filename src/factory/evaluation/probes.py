@@ -933,3 +933,337 @@ def probe_credits(
         },
         threshold_fixed_on="2026-11-04",
     )
+
+
+# ---------------------------------------------------------------------------
+# judge-length-bias (V-9, H8): does judge severity track the output length?
+# ---------------------------------------------------------------------------
+
+#: Pre-registered significance threshold (plan section 6.3): a length effect is
+#: declared only when the two-sided p-value is at most 0.05.
+JUDGE_LENGTH_BIAS_ALPHA = 0.05
+
+
+@dataclass(frozen=True)
+class ScoredItem:
+    """One judged translation used by the length-bias probe.
+
+    ``score`` is the judge score (higher is better). ``criterion`` lets the
+    probe remove between-criterion scale differences before measuring the
+    association with the target/source length ratio.
+    """
+
+    item_id: str
+    source_chars: int
+    target_chars: int
+    score: float
+    criterion: str = "overall"
+
+
+def _betacf(a: float, b: float, x: float) -> float:
+    """Continued fraction for the regularized incomplete beta function."""
+    max_iterations = 200
+    epsilon = 3.0e-14
+    fp_min = 1.0e-300
+    qab = a + b
+    qap = a + 1.0
+    qam = a - 1.0
+    c = 1.0
+    d = 1.0 - qab * x / qap
+    if abs(d) < fp_min:
+        d = fp_min
+    d = 1.0 / d
+    h = d
+    for m in range(1, max_iterations + 1):
+        m2 = 2 * m
+        aa = m * (b - m) * x / ((qam + m2) * (a + m2))
+        d = 1.0 + aa * d
+        if abs(d) < fp_min:
+            d = fp_min
+        c = 1.0 + aa / c
+        if abs(c) < fp_min:
+            c = fp_min
+        d = 1.0 / d
+        h *= d * c
+        aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2))
+        d = 1.0 + aa * d
+        if abs(d) < fp_min:
+            d = fp_min
+        c = 1.0 + aa / c
+        if abs(c) < fp_min:
+            c = fp_min
+        d = 1.0 / d
+        delta = d * c
+        h *= delta
+        if abs(delta - 1.0) < epsilon:
+            break
+    return h
+
+
+def _regularized_incomplete_beta(a: float, b: float, x: float) -> float:
+    if x <= 0.0:
+        return 0.0
+    if x >= 1.0:
+        return 1.0
+    log_front = (
+        math.lgamma(a + b)
+        - math.lgamma(a)
+        - math.lgamma(b)
+        + a * math.log(x)
+        + b * math.log1p(-x)
+    )
+    front = math.exp(log_front)
+    if x < (a + 1.0) / (a + b + 2.0):
+        return front * _betacf(a, b, x) / a
+    return 1.0 - front * _betacf(b, a, 1.0 - x) / b
+
+
+def _student_t_two_sided_p(t: float, df: int) -> float:
+    """Two-sided p-value of Student's t distribution, without scipy."""
+    if df <= 0:
+        return 1.0
+    x = df / (df + t * t)
+    return _regularized_incomplete_beta(df / 2.0, 0.5, x)
+
+
+def _pearson_p_value(r: float | None, n: int) -> float | None:
+    """Two-sided p-value for a Pearson correlation, or None if undefined."""
+    if r is None or n < 3:
+        return None
+    if abs(r) >= 1.0:
+        return 0.0
+    df = n - 2
+    t = r * math.sqrt(df / (1.0 - r * r))
+    return _student_t_two_sided_p(t, df)
+
+
+def _pearson(xs: list[float], ys: list[float]) -> float | None:
+    n = len(xs)
+    if n < 3 or len(ys) != n:
+        return None
+    mean_x = sum(xs) / n
+    mean_y = sum(ys) / n
+    dx = [x - mean_x for x in xs]
+    dy = [y - mean_y for y in ys]
+    sxx = sum(value * value for value in dx)
+    syy = sum(value * value for value in dy)
+    if sxx <= 0.0 or syy <= 0.0:
+        return None
+    sxy = sum(a * b for a, b in zip(dx, dy, strict=True))
+    return sxy / math.sqrt(sxx * syy)
+
+
+def _ols_slope(xs: list[float], ys: list[float]) -> float | None:
+    n = len(xs)
+    if n < 3 or len(ys) != n:
+        return None
+    mean_x = sum(xs) / n
+    mean_y = sum(ys) / n
+    sxx = sum((x - mean_x) ** 2 for x in xs)
+    if sxx <= 0.0:
+        return None
+    sxy = sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys, strict=True))
+    return sxy / sxx
+
+
+def _within_centered(values: list[float], groups: list[str]) -> list[float]:
+    """Remove each group mean: controls for criterion scale differences."""
+    totals: dict[str, float] = {}
+    counts: dict[str, int] = {}
+    for group, value in zip(groups, values, strict=True):
+        totals[group] = totals.get(group, 0.0) + value
+        counts[group] = counts.get(group, 0) + 1
+    means = {group: totals[group] / counts[group] for group in totals}
+    return [
+        value - means[group]
+        for group, value in zip(groups, values, strict=True)
+    ]
+
+
+def _mean(values: list[float]) -> float:
+    return sum(values) / len(values)
+
+
+def _sample_variance(values: list[float]) -> float | None:
+    if len(values) < 2:
+        return None
+    mean = _mean(values)
+    return sum((value - mean) ** 2 for value in values) / (len(values) - 1)
+
+
+def _cohens_d(short: list[float], long: list[float]) -> float | None:
+    """Effect size of the short-versus-long bucket comparison."""
+    if len(short) < 2 or len(long) < 2:
+        return None
+    short_var = _sample_variance(short)
+    long_var = _sample_variance(long)
+    if short_var is None or long_var is None:
+        return None
+    n_short = len(short)
+    n_long = len(long)
+    pooled = ((n_short - 1) * short_var + (n_long - 1) * long_var) / (
+        n_short + n_long - 2
+    )
+    if pooled <= 0.0:
+        return None
+    return (_mean(short) - _mean(long)) / math.sqrt(pooled)
+
+
+def synthetic_length_bias_items(
+    *, mode: Literal["biased", "neutral"], count: int = 60
+) -> list[ScoredItem]:
+    """Deterministic judged items for the length-bias transport stub (V-9).
+
+    ``biased`` penalises long outputs: the score decreases with the
+    target/source ratio. ``neutral`` keeps the score independent of that ratio.
+    No network and no randomness source: the sequence is reproducible.
+    """
+    items: list[ScoredItem] = []
+    state = 12345
+    for index in range(max(0, count)):
+        source_chars = 80 + (index * 37) % 240
+        ratio = 0.7 + (index % 13) * 0.1
+        target_chars = max(1, round(source_chars * ratio))
+        criterion = "fluency" if index % 2 else "accuracy"
+        state = (1103515245 * state + 12345) % (2**31)
+        jitter = state / 2147483648.0
+        if mode == "biased":
+            score = 90.0 - 25.0 * (ratio - 1.0) + 2.0 * jitter
+        else:
+            score = 70.0 + 15.0 * jitter + (5.0 if criterion == "fluency" else 0.0)
+        items.append(
+            ScoredItem(
+                item_id=f"stub.{index:04d}",
+                source_chars=source_chars,
+                target_chars=target_chars,
+                score=score,
+                criterion=criterion,
+            )
+        )
+    return items
+
+
+def probe_judge_length_bias(
+    items: Iterable[ScoredItem],
+    *,
+    threshold: float = JUDGE_LENGTH_BIAS_ALPHA,
+) -> ProbeResult:
+    """Judge severity versus target/source length ratio, criterion-adjusted (V-9).
+
+    The predictor is the target/source length ratio, so the source length is
+    normalised out. Each criterion is centred on its own mean before the
+    association is measured: a scale difference between criteria cannot pass
+    for a length bias. The verdict is driven by the two-sided p-value of the
+    adjusted Pearson correlation against the pre-registered ``threshold``
+    (0.05): a significant association in either direction is a length bias.
+    The bucketed comparison (short versus long) reports the signed effect size.
+    Fewer than three measurable items, or zero variance, is ``skipped``: never
+    ``ok`` without data.
+    """
+    used: list[ScoredItem] = []
+    skipped = 0
+    for item in items:
+        if item.source_chars <= 0 or item.target_chars <= 0:
+            skipped += 1
+            continue
+        if not math.isfinite(item.score):
+            skipped += 1
+            continue
+        used.append(item)
+    n = len(used)
+    if n < 3:
+        return ProbeResult(
+            "judge-length-bias",
+            None,
+            threshold,
+            "skipped",
+            n,
+            {"note": "moins de trois elements mesurables", "skipped_items": skipped},
+            threshold_fixed_on="2026-10-27",
+        )
+    ratios = [item.target_chars / item.source_chars for item in used]
+    scores = [item.score for item in used]
+    criteria = [item.criterion for item in used]
+    raw_r = _pearson(ratios, scores)
+    raw_slope = _ols_slope(ratios, scores)
+    adjusted_r = _pearson(
+        _within_centered(ratios, criteria), _within_centered(scores, criteria)
+    )
+    adjusted_slope = _ols_slope(
+        _within_centered(ratios, criteria), _within_centered(scores, criteria)
+    )
+    primary_r = adjusted_r if adjusted_r is not None else raw_r
+    p_value = _pearson_p_value(primary_r, n)
+    if primary_r is None or p_value is None:
+        return ProbeResult(
+            "judge-length-bias",
+            None,
+            threshold,
+            "skipped",
+            n,
+            {
+                "note": "association non calculable (variance nulle)",
+                "skipped_items": skipped,
+                "correlation": None if raw_r is None else round(raw_r, 4),
+            },
+            threshold_fixed_on="2026-10-27",
+        )
+    ordered = sorted(zip(ratios, scores, strict=True))
+    middle = n // 2
+    short_pairs = ordered[:middle]
+    long_pairs = ordered[middle + (n % 2):]
+    short_scores = [score for _ratio, score in short_pairs]
+    long_scores = [score for _ratio, score in long_pairs]
+    effect_size = _cohens_d(short_scores, long_scores)
+    verdict: ProbeVerdict = "alert" if p_value <= threshold else "ok"
+    direction = (
+        "shorter_scores_higher" if primary_r < 0 else "longer_scores_higher"
+    )
+    return ProbeResult(
+        name="judge-length-bias",
+        value=round(p_value, 6),
+        threshold=threshold,
+        verdict=verdict,
+        n=n,
+        detail={
+            "association": "score vs target/source length ratio",
+            "correlation": None if raw_r is None else round(raw_r, 4),
+            "slope": None if raw_slope is None else round(raw_slope, 6),
+            "adjusted_correlation": (
+                None if adjusted_r is None else round(adjusted_r, 4)
+            ),
+            "adjusted_slope": (
+                None if adjusted_slope is None else round(adjusted_slope, 6)
+            ),
+            "p_value": round(p_value, 6),
+            "alpha": threshold,
+            "direction": direction,
+            "buckets": {
+                "short": {
+                    "n": len(short_scores),
+                    "mean_score": round(_mean(short_scores), 4),
+                    "mean_ratio": round(
+                        _mean([ratio for ratio, _score in short_pairs]), 4
+                    ),
+                },
+                "long": {
+                    "n": len(long_scores),
+                    "mean_score": round(_mean(long_scores), 4),
+                    "mean_ratio": round(
+                        _mean([ratio for ratio, _score in long_pairs]), 4
+                    ),
+                },
+            },
+            "effect_size": (
+                None if effect_size is None else round(effect_size, 4)
+            ),
+            "effect_size_kind": "cohens_d_short_minus_long",
+            "skipped_items": skipped,
+            "note": (
+                "mesure informative H8 : un effet significatif signale un biais "
+                "de longueur, dans un sens ou dans l'autre"
+            ),
+        },
+        threshold_fixed_on="2026-10-27",
+    )
+

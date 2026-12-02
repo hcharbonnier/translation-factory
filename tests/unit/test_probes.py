@@ -815,3 +815,146 @@ def test_cli_judge_agreement_help_names_key_shape() -> None:
     normalized = " ".join(outcome.output.split())
     assert "document, categorie," in normalized
     assert "explication" in normalized
+
+
+# ---------------------------------------------------------------------------
+# judge-length-bias (V-9, H8) : transport stub biaise/neutre et CLI bornee.
+# ---------------------------------------------------------------------------
+
+
+def test_probe_judge_length_bias_biased_stub_alerts_with_negative_sign() -> None:
+    """Stub biaise (penalise les sorties longues) : correlation negative, alert."""
+    result = probes.probe_judge_length_bias(
+        probes.synthetic_length_bias_items(mode="biased", count=120)
+    )
+
+    assert result.name == "judge-length-bias"
+    assert result.verdict == "alert"
+    assert result.value is not None and result.value <= 0.05
+    assert result.detail["correlation"] < 0
+    assert result.detail["adjusted_correlation"] < 0
+    assert result.detail["direction"] == "shorter_scores_higher"
+    assert result.detail["effect_size"] > 0, "les courts doivent mieux noter que les longs"
+
+
+def test_probe_judge_length_bias_neutral_stub_is_ok() -> None:
+    """Stub neutre : le score ne suit pas la longueur, la sonde n'accuse pas."""
+    result = probes.probe_judge_length_bias(
+        probes.synthetic_length_bias_items(mode="neutral", count=120)
+    )
+
+    assert result.verdict == "ok"
+    assert result.value is not None and result.value > 0.05
+    assert abs(result.detail["adjusted_correlation"]) < 0.3
+
+
+def test_probe_judge_length_bias_handles_empty_and_single_item() -> None:
+    """Pas de division par zero : moins de trois elements mesurables = skipped."""
+    empty = probes.probe_judge_length_bias([])
+    single = probes.probe_judge_length_bias(
+        [probes.ScoredItem("s1", 100, 150, 80.0)]
+    )
+    pair = probes.probe_judge_length_bias(
+        [
+            probes.ScoredItem("s1", 100, 150, 80.0),
+            probes.ScoredItem("s2", 100, 250, 70.0),
+        ]
+    )
+
+    for result in (empty, single, pair):
+        assert result.verdict == "skipped"
+        assert result.value is None
+    assert empty.n == 0
+    assert single.n == 1
+
+
+def test_probe_judge_length_bias_zero_variance_is_skipped() -> None:
+    """Aucune variation de longueur : l'association n'est pas calculable."""
+    items = [
+        probes.ScoredItem(f"s{i}", 100, 150, 80.0 + i) for i in range(10)
+    ]
+    result = probes.probe_judge_length_bias(items)
+
+    assert result.verdict == "skipped"
+    assert result.value is None
+
+
+def test_cli_probe_judge_length_bias_stub_writes_uniform_report(
+    tmp_path: Path,
+) -> None:
+    artifacts = tmp_path / "artifacts"
+
+    outcome = CliRunner().invoke(
+        app,
+        [
+            "probe",
+            "judge-length-bias",
+            "--stub",
+            "biased",
+            "--max-items",
+            "80",
+            "--work",
+            "demo",
+            "--artifacts-dir",
+            str(artifacts),
+        ],
+    )
+
+    assert outcome.exit_code == 0, outcome.output
+    files = list((artifacts / "probes" / "demo").glob("*.json"))
+    assert len(files) == 1
+    payload = json.loads(files[0].read_text(encoding="utf-8"))
+    assert payload["schema"] == "probe-report"
+    assert payload["probe"] == "judge-length-bias"
+    assert payload["versions"]["probe"] == 1
+    assert payload["versions"]["threshold_fixed_on"] == "2026-10-27"
+    assert payload["parameters"]["stub"] == "biased"
+    assert payload["parameters"]["max_items"] == 80
+    assert payload["result"]["threshold"] == 0.05
+    assert payload["result"]["verdict"] == "alert"
+
+
+def test_cli_probe_judge_length_bias_reads_jsonl_input(tmp_path: Path) -> None:
+    records = tmp_path / "scored.jsonl"
+    rows = [
+        {
+            "item_id": f"s{i}",
+            "source_chars": 100,
+            "target_chars": 100 + i * 5,
+            "score": 90.0 - i,
+            "criterion": "accuracy",
+        }
+        for i in range(30)
+    ]
+    records.write_text(
+        "\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8"
+    )
+    artifacts = tmp_path / "artifacts"
+
+    outcome = CliRunner().invoke(
+        app,
+        [
+            "probe",
+            "judge-length-bias",
+            str(records),
+            "--work",
+            "demo",
+            "--artifacts-dir",
+            str(artifacts),
+        ],
+    )
+
+    assert outcome.exit_code == 0, outcome.output
+    files = list((artifacts / "probes" / "demo").glob("*.json"))
+    payload = json.loads(files[0].read_text(encoding="utf-8"))
+    assert payload["probe"] == "judge-length-bias"
+    assert payload["result"]["verdict"] == "alert"
+
+
+def test_cli_probe_judge_length_bias_requires_input_or_stub() -> None:
+    outcome = CliRunner().invoke(
+        app, ["probe", "judge-length-bias", "--work", "demo"]
+    )
+
+    assert outcome.exit_code != 0
+    assert "Traceback" not in outcome.output
