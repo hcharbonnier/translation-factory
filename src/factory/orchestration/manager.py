@@ -941,7 +941,10 @@ def _monotone_progress(stored: Any, payload: dict[str, Any]) -> dict[str, Any]:
         return payload
 
     # Evenement legacy sans `overall` : la comparaison porte sur les `current`
-    # legacy (memes unites), pas sur la jauge `overall` d'echelle differente.
+    # legacy (memes unites) et seulement pour la meme phase. Un changement de
+    # phase (sous-etape) reinitialise legitimement son propre compteur.
+    if stored.get("phase") != payload.get("phase"):
+        return payload
     new_current = _progress_current(payload.get("current"))
     stored_current = _progress_current(
         stored.get("current") if stored.get("current") is not None
