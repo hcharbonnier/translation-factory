@@ -27,6 +27,7 @@ from factory.llm.factory import build_gateway
 from factory.orchestration import guards
 from factory.orchestration.errors import JobCanceled
 from factory.orchestration.events import EventBus
+from factory.orchestration.progress import counter, progress_event
 from factory.orchestration.stages import (
     REGISTRY,
     GatewayFactory,
@@ -775,12 +776,14 @@ class JobManager:
                 await asyncio.sleep(max(self._poll_interval, 0.5))
                 done, total = await self._translated_chapters(work_id)
                 await gate.progress(
-                    {
-                        "phase": "traduction",
-                        "current": done,
-                        "total": total,
-                        "message": "via Temporal",
-                    }
+                    progress_event(
+                        "traduction",
+                        done,
+                        total,
+                        "via Temporal",
+                        overall=counter(done, total, "chapters", "translate"),
+                        task=counter(done, total, "chapters", "translation"),
+                    )
                 )
         except asyncio.CancelledError:
             raise
@@ -953,7 +956,7 @@ class _Gate:
                 if job is not None:
                     job.progress = {
                         key: payload[key]
-                        for key in ("phase", "current", "total", "message")
+                        for key in ("phase", "current", "total", "message", "overall", "task")
                         if key in payload
                     }
                     await session.commit()

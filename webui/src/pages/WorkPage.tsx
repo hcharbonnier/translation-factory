@@ -28,6 +28,7 @@ import { WorkLayout, useStatusLabel } from "../components/WorkLayout";
 import { ErrorNote, HelpNote, HelpTip, Term, useConfirm, useSimpleMode } from "../help";
 import { useI18n } from "../i18n";
 import { ChaptersParseError, parseChapters } from "./chapters";
+import { progressView } from "./jobProgress";
 import {
   createJobRequest,
   jobActionRequest,
@@ -139,14 +140,11 @@ function fetchConflicts(workId: string, stage: string): Promise<JobConflict[]> {
   return api<JobConflict[]>(`/works/${workId}/jobs/conflicts?stage=${encodeURIComponent(stage)}`);
 }
 
-/** Progression d'un job (W6) : `{phase, current, total, message}`. */
+/** Progression d'un job (W6) : legacy ou jauges globale + tache. */
 function JobProgressBlock({ progress }: { progress: JobProgress }) {
   const { t, label } = useI18n();
   const { phase, current, total, message } = progress;
-  const ratio =
-    typeof current === "number" && typeof total === "number" && total > 0
-      ? Math.min(1, current / total)
-      : null;
+  const view = progressView(progress);
   const phaseKey = phase ? PHASE_KEYS[phase] : undefined;
   const phaseText = phase
     ? phaseKey
@@ -155,12 +153,36 @@ function JobProgressBlock({ progress }: { progress: JobProgress }) {
         ? label(PHASE_STAGE_LABELS[phase])
         : phase
     : "";
+  const text = (entry: NonNullable<typeof view.overall>) =>
+    `${entry.labelKey ? t(entry.labelKey) : entry.labelText || phaseText} ` +
+    `${entry.count}${entry.unitKey ? ` ${t(entry.unitKey)}` : entry.unitText ? ` ${entry.unitText}` : ""}`;
+  if (view.overall || view.task) {
+    return (
+      <div className="space-y-2">
+        {view.overall && (
+          <div className="space-y-1">
+            <Progress value={view.overall.ratio} />
+            <p className="text-xs text-ink-mute">{text(view.overall)}</p>
+          </div>
+        )}
+        {view.task && (
+          <div className="space-y-1">
+            <Progress value={view.task.ratio} tone="ok" />
+            <p className="text-xs text-ink-mute">{text(view.task)}</p>
+          </div>
+        )}
+        {message ? <p className="text-xs text-ink-mute">· {message}</p> : null}
+      </div>
+    );
+  }
   return (
     <div className="space-y-1.5">
-      <Progress value={ratio} />
+      <Progress value={view.legacy.ratio} />
       <p className="text-xs text-ink-mute">
         {phase ? `${phaseText} ` : ""}
-        {typeof current === "number" && typeof total === "number" ? `${current}/${total}` : ""}
+        {typeof current === "number" && typeof total === "number"
+          ? view.legacy.count
+          : ""}
         {message ? ` · ${message}` : ""}
       </p>
     </div>

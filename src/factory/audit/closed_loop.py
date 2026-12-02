@@ -40,6 +40,7 @@ from factory.db import persist
 from factory.db.orm import AuditFindingRow
 from factory.llm.client import LlmGateway
 from factory.models.ir import Work
+from factory.orchestration.progress import counter, progress_event
 from factory.translation.pipeline import retranslate_segments
 
 ProgressFn = Callable[[dict[str, Any]], Awaitable[None]]
@@ -289,12 +290,19 @@ async def run_audit_correction(
         loop.rounds += 1
         if progress is not None:
             await progress(
-                {
-                    "phase": "audit · correction",
-                    "current": loop.rounds,
-                    "total": limit,
-                    "message": f"ronde {loop.rounds} · {len(targets)} segment(s)",
-                }
+                progress_event(
+                    "audit · correction",
+                    loop.rounds,
+                    limit,
+                    f"ronde {loop.rounds} · {len(targets)} segment(s)",
+                    overall=counter(
+                        loop.segments_checked,
+                        loop.segments_checked,
+                        "segments",
+                        "audit",
+                    ),
+                    task=counter(loop.rounds, max(1, limit), "rounds", "audit_correction"),
+                )
             )
         if work is None:
             # IR chargée seulement quand une correction est réellement lancée.

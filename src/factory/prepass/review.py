@@ -38,6 +38,7 @@ from factory.llm.parallel import DEFAULT_PHASE_CONCURRENCY, fan_out, unit_limit,
 from factory.models.bible import EntityType
 from factory.models.ir import Work
 from factory.models.prepass import CouncilBatchDecision, CouncilVerdict, ReviewResult, ReviewVerdict
+from factory.orchestration.progress import counter, progress_event
 from factory.prepass import composition
 from factory.prepass.nomenclature import NomenclatureDecision
 from factory.prepass.reduce import entity_id
@@ -78,7 +79,13 @@ async def _review_report(
     """Segment de progression de la revue : repart à zéro par type de requête."""
     if progress is not None:
         await progress(
-            {"phase": "revue", "current": current, "total": total, "message": message}
+            progress_event(
+                "revue",
+                current,
+                total,
+                message,
+                task=counter(current, total, "calls", "review"),
+            )
         )
 
 

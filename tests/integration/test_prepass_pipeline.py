@@ -484,6 +484,18 @@ async def test_prepass_progress_per_phase(file_engine, tmp_path: Path) -> None:
         assert [e["current"] for e in simple] == [0, 1], phase
         assert simple[0]["total"] == 1
 
+    # W6 detail : les champs legacy restent presents et chaque evenement porte
+    # une jauge globale (chapitres) et une jauge de tache.
+    for event in events:
+        assert {"phase", "current", "total"} <= set(event)
+        assert event["overall"]["unit"] == "chapters"
+        assert event["overall"]["label"] == "prepass"
+        assert "task" in event
+        assert event["task"]["unit"] in {"chapters", "calls", "steps"}
+    overall = [int(e["overall"]["current"]) for e in events]
+    assert overall == sorted(overall), "jauge globale monotone"
+    assert overall[-1] == 2, "jauge globale : tous les chapitres traites"
+
 
 async def test_prepass_resume_after_mid_fold_failure_reuses_done_folds(
     file_engine, tmp_path: Path

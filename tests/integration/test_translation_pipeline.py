@@ -1511,8 +1511,15 @@ async def test_translation_progress_and_chapter_status(file_engine, tmp_path: Pa
         assert "juge" in qa_messages
         assert "verdict " in qa_messages
         # Sous-étapes et paliers partagent l'échelle des chapitres de l'œuvre.
-        for e in trad_events + qa_events:
+        structured = [e for e in events if e["phase"] in ("traduction", "qa")]
+        for e in structured:
             assert e["total"] == 2
+            # W6 detail : legacy conserve + jauge globale (segments) et tache.
+            assert e["overall"]["label"] == "translate"
+            assert e["overall"]["unit"] == "segments"
+            assert "task" in e
+        overall = [int(e["overall"]["current"]) for e in structured]
+        assert overall == sorted(overall), "jauge globale de traduction monotone"
         # Paliers de fin de chapitre : `chapitre i` sans détail de sous-étape.
         completions = [e for e in trad_events if " · " not in str(e.get("message", ""))]
         assert [(e["message"], e["current"]) for e in completions] == [

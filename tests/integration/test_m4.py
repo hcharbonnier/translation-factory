@@ -325,6 +325,15 @@ async def test_audit_progress_per_chapter(db_setup) -> None:
         assert all(str(e.get("message", "")).startswith("chapitre ") for e in seg[1:]), phase
     tu = [e for e in events if e["phase"] == "tu/vous"]
     assert [e["current"] for e in tu] == [0, 1]
+    # W6 detail : jauge globale (segments) + tache, et legacy preserve.
+    for event in events:
+        assert {"phase", "current", "total"} <= set(event)
+        assert event["overall"]["unit"] == "segments"
+        assert event["overall"]["label"] == "audit"
+        assert "task" in event
+    overall = [int(e["overall"]["current"]) for e in events]
+    assert overall == sorted(overall), "jauge globale d'audit monotone"
+    assert overall[-1] > 0, "jauge globale d'audit alimentee"
 
 
 def _repair_handler(target: str):

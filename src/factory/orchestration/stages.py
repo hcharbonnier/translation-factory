@@ -25,6 +25,7 @@ from factory.llm.config_store import effective_models
 from factory.llm.roles import SECOND_CHANCE_ROLE, ModelsConfig
 from factory.orchestration.errors import JobCanceled
 from factory.orchestration.guards import ModelDriftGuard
+from factory.orchestration.progress import counter, progress_event
 
 Checkpoint = Callable[[], Awaitable[None]]
 ProgressFn = Callable[[dict[str, Any]], Awaitable[None]]
@@ -41,12 +42,20 @@ async def _noop_progress(event: dict[str, Any]) -> None:
     del event
 
 
-async def _report(ctx: StageContext, phase: str, current: int, total: int, message: str = "") -> None:
-    """Progression grossière (étapes courtes) : un événement `{phase, current, total}`."""
-    payload: dict[str, Any] = {"phase": phase, "current": current, "total": total}
-    if message:
-        payload["message"] = message
-    await ctx.progress(payload)
+async def _report(
+    ctx: StageContext,
+    phase: str,
+    current: int,
+    total: int,
+    message: str = "",
+    *,
+    overall: dict[str, Any] | None = None,
+    task: dict[str, Any] | None = None,
+) -> None:
+    """Progression grossière (etapes courtes), legacy + compteurs structures."""
+    await ctx.progress(
+        progress_event(phase, current, total, message, overall=overall, task=task)
+    )
 
 
 def _checkpointed_progress(ctx: StageContext) -> ProgressFn:
@@ -754,6 +763,31 @@ async def run_audit_stage(ctx: StageContext) -> dict[str, Any]:
         async def _gateway() -> Any:
             return await ctx.gateway_factory(f"audit-{ctx.work_id}")
 
+        # Jauge globale de l'audit : les controles se rejouent apres chaque ronde
+        # de correction ; le compteur ne doit jamais reculer ni changer d'etape.
+        audit_overall = {"current": 0, "total": 0}
+
+        async def _audit_progress(event: dict[str, Any]) -> None:
+            await ctx.checkpoint()
+            payload = dict(event)
+            overall = payload.get("overall")
+            if isinstance(overall, dict):
+                if overall.get("label") == "audit":
+                    audit_overall["total"] = max(
+                        audit_overall["total"], int(overall.get("total") or 0)
+                    )
+                audit_overall["current"] = max(
+                    audit_overall["current"], int(overall.get("current") or 0)
+                )
+            if audit_overall["total"] > 0:
+                payload["overall"] = counter(
+                    min(audit_overall["current"], audit_overall["total"]),
+                    audit_overall["total"],
+                    "segments",
+                    "audit",
+                )
+            await ctx.progress(payload)
+
         result = await closed_loop.run_audit_correction(
             session,
             ctx.session_factory,
@@ -761,7 +795,7 @@ async def run_audit_stage(ctx: StageContext) -> dict[str, Any]:
             ctx.settings,
             _gateway,
             checkpoint=ctx.checkpoint,
-            progress=_checkpointed_progress(ctx),
+            progress=_audit_progress,
         )
         await session.commit()
     # Empreinte des entrées **après** la boucle : la correction change les
@@ -775,6 +809,17 @@ async def run_audit_stage(ctx: StageContext) -> dict[str, Any]:
         1,
         1,
         f"{len(result.findings)} signalement(s), {result.rounds} ronde(s)",
+        overall=(
+            counter(
+                min(audit_overall["current"], audit_overall["total"]),
+                audit_overall["total"],
+                "segments",
+                "audit",
+            )
+            if audit_overall["total"] > 0
+            else counter(result.segments_checked, result.segments_checked, "segments", "audit")
+        ),
+        task=counter(result.rounds, max(1, result.rounds), "rounds", "audit_correction"),
     )
     return {
         "work_id": result.work_id,

@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-02T22:03:35.447Z",
+  "generated_at": "2026-12-02T22:25:58.733Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -933,6 +933,166 @@
     "work.phase.done": {
       "text": "done",
       "context": "Phase name shown in the progress bar of a job that reached its final step.",
+      "help": "job.progress"
+    },
+    "work.progress.stage.prepass": {
+      "text": "Prepass",
+      "context": "Label of the whole-stage progress gauge during vocabulary preparation.",
+      "help": "job.progress"
+    },
+    "work.progress.stage.translate": {
+      "text": "Translation",
+      "context": "Label of the whole-stage progress gauge during translation.",
+      "help": "job.progress"
+    },
+    "work.progress.stage.qa": {
+      "text": "QA / judge",
+      "context": "Label of the whole-stage progress gauge during quality checks.",
+      "help": "job.progress"
+    },
+    "work.progress.stage.audit": {
+      "text": "Audit",
+      "context": "Label of the whole-stage progress gauge during the consistency audit.",
+      "help": "job.progress"
+    },
+    "work.progress.task.map": {
+      "text": "Extraction",
+      "context": "Current task label shown in the detailed job progress: chapter extraction.",
+      "help": "job.progress"
+    },
+    "work.progress.task.summaries": {
+      "text": "Summaries",
+      "context": "Current task label shown in the detailed job progress: summary folding.",
+      "help": "job.progress"
+    },
+    "work.progress.task.reduction": {
+      "text": "Entity resolution",
+      "context": "Current task label shown in the detailed job progress: entity reduction.",
+      "help": "job.progress"
+    },
+    "work.progress.task.nomenclature": {
+      "text": "Terminology",
+      "context": "Current task label shown in the detailed job progress: terminology decisions.",
+      "help": "job.progress"
+    },
+    "work.progress.task.style": {
+      "text": "Style guide",
+      "context": "Current task label shown in the detailed job progress: style guide writing.",
+      "help": "job.progress"
+    },
+    "work.progress.task.naming": {
+      "text": "Naming",
+      "context": "Current task label shown in the detailed job progress: editorial naming.",
+      "help": "job.progress"
+    },
+    "work.progress.task.review": {
+      "text": "Review",
+      "context": "Current task label shown in the detailed job progress: bible review and council.",
+      "help": "job.progress"
+    },
+    "work.progress.task.freeze": {
+      "text": "Bible freeze",
+      "context": "Current task label shown in the detailed job progress: freezing the bible.",
+      "help": "job.progress"
+    },
+    "work.progress.task.heritage": {
+      "text": "Series inheritance",
+      "context": "Current task label shown in the detailed job progress: series vocabulary inheritance.",
+      "help": "job.progress"
+    },
+    "work.progress.task.translation": {
+      "text": "Translation",
+      "context": "Current task label shown in the detailed job progress: window translation.",
+      "help": "job.progress"
+    },
+    "work.progress.task.qa": {
+      "text": "QA / judge",
+      "context": "Current task label shown in the detailed job progress: window quality checks.",
+      "help": "job.progress"
+    },
+    "work.progress.task.seam": {
+      "text": "Seam stabilization",
+      "context": "Current task label shown in the detailed job progress: seam stabilization.",
+      "help": "job.progress"
+    },
+    "work.progress.task.second_chance": {
+      "text": "Second chance",
+      "context": "Current task label shown in the detailed job progress: flagged-window retranslation.",
+      "help": "job.progress"
+    },
+    "work.progress.task.delta": {
+      "text": "Delta sweep",
+      "context": "Current task label shown in the detailed job progress: new-speaker discovery.",
+      "help": "job.progress"
+    },
+    "work.progress.task.re_translation": {
+      "text": "Retranslation",
+      "context": "Current task label shown in the detailed job progress: targeted retranslation.",
+      "help": "job.progress"
+    },
+    "work.progress.task.audit_checks": {
+      "text": "Consistency checks",
+      "context": "Current task label shown in the detailed job progress: deterministic audit checks.",
+      "help": "job.progress"
+    },
+    "work.progress.task.tu_vous": {
+      "text": "Formality (T/V)",
+      "context": "Current task label shown in the detailed job progress: address form checks.",
+      "help": "job.progress"
+    },
+    "work.progress.task.style_metrics": {
+      "text": "Style metrics",
+      "context": "Current task label shown in the detailed job progress: stylometric metrics.",
+      "help": "job.progress"
+    },
+    "work.progress.task.style_drift": {
+      "text": "Style drift",
+      "context": "Current task label shown in the detailed job progress: style drift audit.",
+      "help": "job.progress"
+    },
+    "work.progress.task.audit_correction": {
+      "text": "Correction rounds",
+      "context": "Current task label shown in the detailed job progress: audit correction rounds.",
+      "help": "job.progress"
+    },
+    "work.progress.unit.chapters": {
+      "text": "chapters",
+      "context": "Unit shown after a progress count: chapters.",
+      "help": "job.progress"
+    },
+    "work.progress.unit.segments": {
+      "text": "segments",
+      "context": "Unit shown after a progress count: segments.",
+      "help": "job.progress"
+    },
+    "work.progress.unit.windows": {
+      "text": "windows",
+      "context": "Unit shown after a progress count: translation windows.",
+      "help": "job.progress"
+    },
+    "work.progress.unit.arcs": {
+      "text": "arcs",
+      "context": "Unit shown after a progress count: arcs.",
+      "help": "job.progress"
+    },
+    "work.progress.unit.findings": {
+      "text": "findings",
+      "context": "Unit shown after a progress count: audit findings.",
+      "help": "job.progress"
+    },
+    "work.progress.unit.calls": {
+      "text": "calls",
+      "context": "Unit shown after a progress count: LLM calls or batches.",
+      "help": "job.progress"
+    },
+    "work.progress.unit.rounds": {
+      "text": "rounds",
+      "context": "Unit shown after a progress count: correction rounds.",
+      "help": "job.progress"
+    },
+    "work.progress.unit.steps": {
+      "text": "steps",
+      "context": "Unit shown after a progress count: simple steps.",
       "help": "job.progress"
     },
     "work.btn.open": {

@@ -30,9 +30,26 @@ async def harness(engine) -> Harness:
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
     async def fake_stage(ctx: Any) -> dict[str, Any]:
-        await ctx.progress({"phase": "map", "current": 1, "total": 2, "message": "chapitre 1"})
+        await ctx.progress(
+            {
+                "phase": "map",
+                "current": 1,
+                "total": 2,
+                "message": "chapitre 1",
+                "overall": {"current": 1, "total": 2, "unit": "chapters", "label": "prepass"},
+                "task": {"current": 1, "total": 2, "unit": "chapters", "label": "map"},
+            }
+        )
         await ctx.checkpoint()
-        await ctx.progress({"phase": "map", "current": 2, "total": 2})
+        await ctx.progress(
+            {
+                "phase": "map",
+                "current": 2,
+                "total": 2,
+                "overall": {"current": 2, "total": 2, "unit": "chapters", "label": "prepass"},
+                "task": {"current": 2, "total": 2, "unit": "chapters", "label": "map"},
+            }
+        )
         return {"ok": True}
 
     manager = JobManager(session_factory, runners={"prepass": fake_stage}, poll_interval=0.05)
@@ -59,4 +76,10 @@ async def test_job_progress_visible_in_api(harness: Harness) -> None:
         detail = (await client.get("/api/works/w1")).json()
         job = next(j for j in detail["jobs"] if j["id"] == job_id)
         assert job["status"] == "done"
-        assert job["progress"] == {"phase": "map", "current": 2, "total": 2}
+        assert job["progress"] == {
+            "phase": "map",
+            "current": 2,
+            "total": 2,
+            "overall": {"current": 2, "total": 2, "unit": "chapters", "label": "prepass"},
+            "task": {"current": 2, "total": 2, "unit": "chapters", "label": "map"},
+        }

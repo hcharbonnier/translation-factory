@@ -36,6 +36,7 @@ from factory.llm.client import CallPlan, LlmGateway, idempotency_key, prompt_fin
 from factory.llm.parallel import DEFAULT_PHASE_CONCURRENCY, fan_out, unit_limit, unit_session
 from factory.models.ir import Work
 from factory.models.prepass import NamingBatch
+from factory.orchestration.progress import counter, progress_event
 from factory.prepass.nomenclature import NomenclatureDecision
 from factory.prepass.reduce import ResolvedEntity, entity_id
 
@@ -749,5 +750,11 @@ async def _naming_report(
     """Segment de progression du nommage : repart à zéro par lot."""
     if progress is not None:
         await progress(
-            {"phase": "nommage", "current": current, "total": total, "message": message}
+            progress_event(
+                "nommage",
+                current,
+                total,
+                message,
+                task=counter(current, total, "calls", "naming"),
+            )
         )

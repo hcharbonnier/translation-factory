@@ -61,6 +61,7 @@ from factory.models.prepass import (
     FactFold,
     TypeResolution,
 )
+from factory.orchestration.progress import counter, progress_event
 
 #: Forme courte minimale d'une paire de fusion, repli hors profil (D-3).
 _MIN_VARIANT_LEN = 2
@@ -82,7 +83,13 @@ async def _reduce_report(
     """Segment de progression de la réduction : repart à zéro par type de requête."""
     if progress is not None:
         await progress(
-            {"phase": "réduction", "current": current, "total": total, "message": message}
+            progress_event(
+                "réduction",
+                current,
+                total,
+                message,
+                task=counter(current, total, "calls", "reduction"),
+            )
         )
 
 
