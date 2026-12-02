@@ -1097,6 +1097,9 @@ Chaînes exécutées sur `pilot.db` (copie de conservation : `archive/pilot-j1-2
 - **Pré-passe** : 0 entité non décidée, 0 repli « identité » persisté, 0 `keep` silencieux
   (A-7) ; collisions résiduelles 3–5 et incohérences composées 11–43 tracées au gel (A-8/A-9) ;
   19 résumés de chapitre sur 20 pour A (un chapitre sans segments propres au découpage).
+  Mesure alias source du 02/12/2026 : **0 collision de table et 0 collision d'étendue** sur
+  `wpilot` et `wwitness` (`artifacts/prepass/2026-12-02-alias-collisions.md`) ; les 3–5
+  ci-dessus sont des collisions de **forme cible** (métrique distincte, close par N3).
 - **E-5b observé** (B) : crédits « Translator: Strivon, Ash / Editor: Geoffrey_, Lancent » ingérés
   comme récit **et** comme entités (« Ash Strivon » / `namer : transliterate`, « Geoffrey_ » et
   « Lancent » / `keep` tracé). Défaut documenté, non corrigé.
