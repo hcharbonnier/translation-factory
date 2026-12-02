@@ -8,9 +8,9 @@ Checklist **unique** du projet. Elle absorbe `CHECKLIST-migration-litellm.md` (s
 Convention : `- [x]` fait · `- [ ]` à faire · `- [!]` alerte. Preuve = code + test présents.
 Les identifiants (`B-6`, `J2`, `V-8a`, `H11`…) renvoient à `docs/plan.md`.
 
-Référence mesurée le 02/12/2026 (à réactualiser à chaque fusion) : **1815 tests verts** (0 skip)
-avec `FACTORY_TEST_PG_URL` sur PostgreSQL 16 ; sur le chemin par defaut SQLite, **1814 tests
-verts** (1 skip, `test_upgrade_schema_on_postgresql` faute d'instance)
+Référence mesurée le 02/12/2026 (à réactualiser à chaque fusion). Chemin PostgreSQL
+(`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts, 0 skip**. Chemin par defaut
+SQLite : **1814 tests verts, 1 skip** (`test_upgrade_schema_on_postgresql`, faute d'instance)
 · `mypy --strict` (**170 fichiers**) ·
 `ruff` · bundles i18n **rejoués le 02/12** (1029 chaînes, 72 libelles, 121 sujets d'aide,
 parité en/fr OK) ; webui (`tsc`/`test:pure`/`i18n:check`) **rejoués le 02/12** sur `ai`
