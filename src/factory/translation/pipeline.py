@@ -644,17 +644,20 @@ def proposal_idempotency_key(
     du traducteur (modèle + leviers) et empreinte du prompt de traduction. Jamais
     de texte brut et jamais de clé aléatoire : une demande répétée repart du cache.
     """
-    return idempotency_key(
-        "ai-proposal",
-        segment_id,
-        context.context_hash,
-        str(bible_version),
-        prompt_version,
-        str(model_id),
-        translator_model,
-        analyst_model,
-        reasoning_effort or "",
-        prompt_fingerprint(translate_prompt),
+    return (
+        "ai-proposal:"
+        + idempotency_key(
+            "ai-proposal",
+            segment_id,
+            context.context_hash,
+            str(bible_version),
+            prompt_version,
+            str(model_id),
+            translator_model,
+            analyst_model,
+            reasoning_effort or "",
+            prompt_fingerprint(translate_prompt),
+        )
     )
 
 

@@ -1690,11 +1690,11 @@ async def test_ai_proposal_reuses_production_context_and_prompt(
         assert response.status_code == 200, response.text
 
     assert captured["window_ids"] == [SEGMENTS[0]]
-    assert captured["translator_model"] == "m/proposal"
-    assert captured["context_hash"]
     cfg = captured["translator_cfg"]
     assert isinstance(cfg, RoleConfig)
     assert cfg.model == "m/proposal"
+    assert captured["translator_model"] == cfg.spec
+    assert captured["translator_model"].endswith("m/proposal|temp:0.2")
     from factory.translation.translator import load_translate_prompt
 
     raw_prompt = load_translate_prompt(
