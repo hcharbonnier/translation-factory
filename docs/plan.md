@@ -1725,6 +1725,32 @@ les tranche pas.
   (`--db postgresql+psycopg://... --load-from pilot.db`), artefact
   `artifacts/prepass/2026-12-02-alias-collisions-pg.md`. Le trou de couverture
   "PostgreSQL non exerce" est donc ferme.
+- **Ablation deterministe non-juge mesuree le 02/12/2026** (`scripts/eval_ablation_campaign.py`,
+  module `factory/evaluation/ablation.py`, artefact
+  `artifacts/ablations/2026-12-02-deterministic-ablation.md` + `.json`) : lecture seule des
+  bases archivees, aucun appel LLM, aucun juge, aucune re-traduction. Aucun manifeste de run
+  ne porte les SHAs documentes : les trois etats mesurables sont donc `PARTIAL` (mesures
+  reelles, attribution au SHA non prouvee). `baseline-0` `bc03800` et J4-J8 restent
+  `NOT AVAILABLE` (aucune base ni artefact dans `archive/`, a la racine ou dans les workspaces
+  distants inspectes ; plan section 7 documente "mesures: non").
+
+  | Etat | Base | Traductions (segments finaux) | Statuts accepte/flag/superseded | Ratio median zh->fr | QA det. (reparation/flag) | Appels hors juge / juge | Cout hors juge / juge USD |
+  |---|---|---:|---|---:|---|---:|---:|
+  | (1) pilote/J2 | `pilot-j1-20261029.db` | 1735 (1735) | 1612/123/0 | 4.1534 (n=934) | 28 (0/28) | 975 / 1955 | 0 / 0 |
+  | J3 | `pilot-j3-20261104.db` | 3183 (1878) | 1194/684/1305 | 4.0888 (n=1076) | 56 (42/14) | 2787 / 8614 | 0 / 31.130110 |
+  | HEAD | `pilot.db` | 2438 (1133) | 510/623/1305 | 4.0888 (n=1076) | 48 (42/6) | 2787 / 8614 | 0 / 31.130110 |
+
+  Comparaisons appariees sur les segments communs : pilote->J3 (1735 communs, 0 segment
+  seulement dans le pilote, 143 seulement dans J3 ; ratio median 3.6444 -> 3.5806 sur 1515
+  mesures) ; J3->HEAD (1133 communs, 745 seulement dans J3, 0 seulement dans HEAD ; ratio
+  median 4.0888 -> 4.0888, aucune transition de statut sur les 1133 segments). Les statuts
+  refletent l'historique des runs persistes, pas une qualite de traduction ; le cout et la
+  latence sont cumules dans `llm_calls` et non attribuables a un SHA sans manifeste de run.
+  La selection par segment est la derniere ligne ecrite (attempt max, puis id max), pas le
+  `published_row_id` epingle : les statuts `superseded` restent visibles. Les modeles non
+  tarifes par la carte du SDK restent a 0 $ (assume). **Reste bloque par le
+  juge et la depense** : score MQM humain, kappa humain/juge, FP/FN par controle, QE
+  neuronale, verdict de qualite, et cout d'un etat non archive (nouveaux appels LLM requis).
 - **Critère d'acceptation global** : kappa juge/humain ≥ seuil sur chaque paire testée ; 0 segment
   « copie de source » non détecté sur le jeu adverse ; 0 écart de genre non signalé sur les
   personnages à genre connu ; rerun sur même œuvre = mêmes clés ; aucune traduction publiée ne

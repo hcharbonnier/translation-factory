@@ -874,6 +874,19 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
       J3 `691e6f7`, J4 `e874792`, J5 `e296ef6`, J6 `9460705`, J7 `ff03189`, J8 `7378347`, HEAD
       `a8c8875` ; date, preuve et reproductibilite dans le tableau "Etats compares" de
       `docs/plan.md` §7.
+- [x] **Ablation deterministe non-juge (02/12/2026)** : extraction en lecture seule des bases
+      archivees (`scripts/eval_ablation_campaign.py`, module `factory/evaluation/ablation.py`,
+      artefact `artifacts/ablations/2026-12-02-deterministic-ablation.md` + `.json`). Etats
+      mesures : pilote/J1 archive (proxy J2), J3, HEAD (`pilot.db`) -- tous `PARTIAL`, aucun
+      manifeste de run ne porte le SHA documente. Etats `NOT AVAILABLE` : baseline-0 `bc03800`,
+      J4-J8 (aucune base ni artefact dans `archive/`, a la racine ou dans les workspaces
+      distants inspectes). Metriques : volumes, statuts finaux, ratios par langue source, 17
+      controles deterministes, appels/cout/latence `llm_calls` avec cout du juge separe.
+      Comparaisons appariees : pilote->J3 (1735 segments communs), J3->HEAD (1133).
+- [ ] **Reste juge/depense de l'ablation** : score MQM humain et kappa humain/juge par etat,
+      FP/FN par controle, QE neuronale et verdict de qualite, cout d'un etat non archive
+      (necessiterait de nouveaux appels LLM). Bloque tant que le juge et un budget dedie ne sont
+      pas disponibles.
 - [ ] Seuils pré-enregistrés (plan §6.3) respectés ; toute révision passe par dev/test (§2.1)
 
 ## 5. Validation des hypothèses ◇ (`docs/plan.md` §6)
