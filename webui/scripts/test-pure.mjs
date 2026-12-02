@@ -165,4 +165,24 @@ assert.deepEqual(
   "etape inconnue : aucun prerequis, jamais de blocage",
 );
 
+// Donnees absentes ou partielles : inconnu, jamais un faux avertissement.
+assert.deepEqual(prereqKeys("prepass", {}), [], "statut de chapitres absent -> pas d'avertissement");
+assert.deepEqual(prereqKeys("prepass", null), [], "donnees absentes -> pas d'avertissement");
+assert.deepEqual(
+  prereqKeys("translate", { bible_version: null }),
+  ["work.prereq.bible"],
+  "statut absent mais bible explicitement absente -> seul le prerequis connu manque",
+);
+assert.deepEqual(
+  prereqKeys("audit", { chapter_status: null }),
+  [],
+  "statut de chapitres null -> pas d'avertissement",
+);
+assert.deepEqual(prereqKeys("pipeline", {}), [], "nombre de chapitres absent -> pas d'avertissement");
+assert.deepEqual(
+  prereqKeys("pipeline", { chapter_count: Number.NaN }),
+  [],
+  "nombre de chapitres invalide -> pas d'avertissement",
+);
+
 console.log("[ok] parseChapters (BF-14), jobRequests (BF-08), nextStepFor (BF-13) et stagePrerequisites");

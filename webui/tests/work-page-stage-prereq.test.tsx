@@ -210,6 +210,29 @@ describe("WorkPage stage prerequisites warning", () => {
       expect(posts[0].body).toMatchObject({ stage: "translate" });
     });
   });
+
+  it("warns on the full pipeline launch when ingestion has produced nothing", async () => {
+    const calls = setup(makeWork({ chapter_count: 0, chapter_status: {} }));
+
+    const pipeline = await waitFor(() => {
+      const button = screen
+        .getAllByRole("button")
+        .find((candidate) => (candidate.textContent ?? "").includes("Run the whole pipeline"));
+      if (!button) throw new Error("pipeline button not ready");
+      return button;
+    });
+    fireEvent.click(pipeline);
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/Prerequisites not met/i)).toBeTruthy();
+    expect(within(dialog).getByText(/completed ingestion/i)).toBeTruthy();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: /cancel/i }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(
+      calls.filter((call) => call.path === "/api/works/w1/jobs" && call.method === "POST"),
+    ).toHaveLength(0);
+  });
 });
 
 describe("WorkPage completed stage actions", () => {
