@@ -124,3 +124,4 @@ logguer son contenu.
 - Les clés de cache et d'idempotence sont toujours calculées sur les IDs et versions, jamais sur du texte brut.
 - Les tests couvrent en priorité : la déterminisme du contexte assemblé, l'invalidation par hash, la typographie de l'export (par profil de langue cible), et les checks QA déterministes.
 - Pas de dépendance vectorielle pour la détection d'entités (Aho-Corasick sur la table d'alias) ; pgvector reste disponible pour les requêtes de similarité secondaires.
+- Tous les tests et controles couteux se lancent sur la machine distante `ai` (voir `.kilo/rules/remote-build-and-test.md`).

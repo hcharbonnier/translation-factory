@@ -8,10 +8,11 @@ Checklist **unique** du projet. Elle absorbe `CHECKLIST-migration-litellm.md` (s
 Convention : `- [x]` fait · `- [ ]` à faire · `- [!]` alerte. Preuve = code + test présents.
 Les identifiants (`B-6`, `J2`, `V-8a`, `H11`…) renvoient à `docs/plan.md`.
 
-Référence mesurée le 01/12/2026 (à réactualiser à chaque fusion) : **1794 tests verts** (1 skip)
+Référence mesurée le 02/12/2026 (à réactualiser à chaque fusion) : **1814 tests verts** (1 skip)
 · `mypy --strict` (**170 fichiers**) ·
-`ruff` · bundles i18n **rejoués le 01/12** (1012 chaînes, parité en/fr OK) ; webui
-(`tsc`/`test:pure`) **rejoués le 01/12** (vert ; audit G-1/G-4, réglages et journal d'audit synchronisés). Flaky corrigé le 29/10 :
+`ruff` · bundles i18n **rejoués le 02/12** (1029 chaînes, 72 libelles, 121 sujets d'aide,
+parité en/fr OK) ; webui (`tsc`/`test:pure`/`i18n:check`) **rejoués le 02/12** sur `ai`
+(Node.js user-space, quatre commandes vertes ; audit G-1/G-4, réglages et journal d'audit synchronisés). Flaky corrigé le 29/10 :
 `test_stop_active_refuses_unconfirmed_conflicts_over_api` (événement `held` partagé jamais
 re-nettoyé entre deux attentes — course sur le statut `running` sous charge). *(Piège
 méthodologique avéré à trois reprises : un handover « non committé » décrivait un état déjà
@@ -31,7 +32,7 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
 - [x] Invariant 8 **bouclé et J8 terminé** (G-1 → G-4, 06/11) : audit → invalidation ciblée →
       re-traduction → ré-audit, borné et persisté ; dérive stylistique, tu/vous et noms à date et
       par segment ; seuls les `blocking` localisés rouvrent ; `AGENTS.md` mis à jour
-- [ ] Sauvegarde `pg_dump` planifiée + test de restauration
+- [ ] Sauvegarde `pg_dump` planifiée + test de restauration (scripts livres, exercice reel non execute - voir §10)
 
 ## 1. Socle pipeline — terminé (M0–M5, 15–16/10)
 
@@ -725,7 +726,7 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       banc contrastif C-4)
 - [ ] V-9 sonde `judge-length-bias` + transport stub biaisé/neutre ; commande `probe` à budget plafonné (H8) - non implémenté
 - [x] V-10a rapports `artifacts/probes/<work>/<date>.json` + CLI `probe` (dix sondes) - 01/12
-- [ ] V-10b onglet « Sondes » de l'écran Évaluation
+- [x] V-10b onglet « Sondes » de l'écran Évaluation (`GET /api/works/{work_id}/probes`, tests) - 02/12
 - [!] **Non automatisable en CI** (encadré, pas tranché) : H8, H9, H14 (corrélation humaine), H15 ;
       jeu annoté humain à constituer par l'opérateur — *30/10 : H9 et H14 ont reçu leur verdict
       machine sur le jeu annoté (étiquettes proxy D-P2) ; la corrélation à l'humain attend la
@@ -741,7 +742,9 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
 - [x] Pipeline complet depuis la fiche œuvre (ingest → prepass → translate → audit → export, arrêt à
       la première erreur, jamais de reprise à zéro) — 22/10
 - [x] « Arrêter et lancer » sur job actif (`stop_active`, conflits calculés par le serveur) — 22/10
-- [ ] Harmonisation de la reprise : chemin CLI (point fixe) vs `BookWorkflow` — `rapport.md` §4
+- [x] Harmonisation de la reprise : plan partage `resume_stabilization_order` (CLI et Temporal),
+      point fixe Temporal patche (`resume-harmonization-fixpoint`), saut de traduction qui
+      rejoue les hashes de fenetre - 02/12
 
 ## 7. Webui W1–W9 — terminé (18–22/10)
 
@@ -804,7 +807,16 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
 - [x] Fumée E2E non-chinoise (J1) — 29/10 (B en→fr, C fr→en), résultats §13
 - [ ] Re-pilote de coût par paire + calibration `RATIO_BOUNDS` sur ja→fr
 - [ ] Attestation R1 : cohérence des données après migration `0004` sur PostgreSQL
-- [ ] Sauvegarde `pg_dump` planifiée + test de restauration
+- [x] Scripts de sauvegarde/restauration livres : `scripts/backup_db.sh` (`--dry-run` sans
+      ecriture) et `scripts/restore_db.sh` (dump non vide, archive validee par `pg_restore
+      --list`, garde de base non vide, `--force` explicite) ; procedure et exercice de reprise
+      documentes dans `docs/deployment.md`
+- [ ] Exercice de restauration execute contre un PostgreSQL reel (drill documente, pas encore
+      execute)
+- [x] Node.js user-space disponible sur `ai` : `<remote-workspace>/nodejs` (node v26.14.0,
+      npm 11.21.3, `export PATH=<remote-workspace>/nodejs/bin:$PATH`). Les checks webui
+      (`i18n:bundle`, `i18n:check`, `tsc`, `test:pure`) tournent a distance ; les quatre
+      passent sur `ai`.
 - [ ] Projet d'évaluation M6 : accord inter-annotateurs + tests statistiques (outillage κ prêt),
       œuvre témoin + notoriété consignée (`is_witness`)
 

@@ -30,7 +30,7 @@ rejouée (marquée « mesure non rejouée »). Compteur de non-régression **uni
 | Ingestion TXT/EPUB multilingue | **Fait** (encodage déterministe, replis « jamais 0 chapitre », codes de langue locaux, volumes, assistant LLM de règle `chapter_regex`) | — |
 | Pré-passe / bible | **Fait** (map-reduce, réduction + validations LLM, nomenclature, guide de style, résumés arc/œuvre, relecture `reviewer` + conseil loté, gel versionné) | résolution (et non seul signalement) des collisions résiduelles |
 | Traduction / QA | **Fait** (analyse de scène, traduction segmentée, juge MQM multi-passes, réparation ciblée bornée, routage accepted/flagged) | refine source-ancré (C3.1) |
-| Orchestration / reprise | **Fait** (Temporal + `JobManager`, pause/reprise, **arrêt dur**, retry avec backoff, crash recovery, pipeline complet incrémental) | harmoniser la reprise CLI vs Temporal (§4) |
+| Orchestration / reprise | **Fait** (Temporal + `JobManager`, pause/reprise, **arrêt dur**, retry avec backoff, crash recovery, pipeline complet incrémental) | aucun (reprise harmonisee le 02/12, §4) |
 | Parallélisme LLM | **Fait** (`fan_out` partout, `FACTORY_LLM_PHASE_CONCURRENCY`, stabilisation M4) | mesures d'impact (§4) |
 | Export / typographie | **Fait** (EPUB reconstruit, JSONL bilingue, glossaire, typographie par profil de langue) | — |
 | Webui (W1–W8) | **Fait** (auth, pilotage, bible éditable, relecture, audit, export, évaluation, provenance, budget, système, aide, i18n EN/FR) | édition de conf : hors UI **assumé** |
@@ -182,10 +182,11 @@ re-traduit plus rien (`test_run_translation_multi_arc_reaches_fixed_point`). Les
 dépendances (continuité N-1→N, rondes de réparation, pliage final) restent
 séquentielles **volontairement**.
 
-**Vigilance** : la reprise est **plus stricte** en chemin CLI/manager (point fixe) qu'en
-chemin Temporal (`BookWorkflow` laisse la staleness résiduelle à l'audit/invalidation et
-peut re-traduire ses coutures à chaque run) — à harmoniser si le chemin durable redevient
-le chemin principal.
+**Reprise harmonisee (02/12)** : les deux chemins partagent `resume_stabilization_order`
+(tous les chapitres dans l'ordre de dependance) ; Temporal gagne un point fixe de fin de run
+patche (`resume-harmonization-fixpoint`) qui revalide les arcs deja termines, et le saut de
+traduction du pipeline rejoue les hashes de fenetre avant de declarer les traductions a jour.
+Une reprise stable ne fait aucun appel LLM.
 
 **Mesures d'impact non encore produites** : latence par chapitre ÷2 (R0+R2+R3), tokens
 d'entrée 36 200 → < 25 000 par chapitre, couverture du canal risques (> 0 ; fenêtres à
@@ -376,8 +377,8 @@ arrêt dur/relance, SSE, progression fine, options avancées), **pipeline comple
 clic** (22/10 : enchaînement incrémental, arrêt à la première erreur, « Arrêter et
 lancer » sur job actif), bible éditable complète (5 familles, régime versionné, verrou
 optimiste, invalidation), relecture bilingue (édition humaine, re-traduction ciblée),
-audit/invalidation, export + téléchargements confinés, évaluation (bench, calibration ; onglet
-« Sondes » en attente de V-10b), provenance (journal d'appels, payloads, manifestes de run), budget
+audit/invalidation, export + téléchargements confinés, évaluation (bench, calibration, onglet
+« Sondes » livre le 02/12 : rapports `artifacts/probes` en lecture seule), provenance (journal d'appels, payloads, manifestes de run), budget
 (badges, pause/resume/stop), séries (relations, héritage), archivage/purge, comptes et
 sessions, santé système, aide contextuelle intégrale (mode « mots simples », guide,
 dialogues de conséquences), interface multilingue EN/FR + ajout de langues par le modèle.
@@ -428,7 +429,8 @@ littéraires + seuil de péremption · 4. C3.4 enrichissement fin d'arc des fich
 « intégrer ou écarter » ; C3.4 fusionné avec D-9, la péremption de C3.3 avec G-2) ·
 6. ~~B5 résiduel~~ **clos** par N3 (revue à couverture complète, collisions résolues) ·
 7. Mesures de validation chiffrées (§4 et §7) · 8. Métrique de bascules
-de modèles · 9. Harmonisation de la reprise CLI (point fixe) vs Temporal ·
+de modèles · 9. ~~Harmonisation de la reprise CLI (point fixe) vs Temporal~~ **close** le
+02/12 (plan partage, point fixe Temporal patche) ·
 10. Séries hors MVP : audit de dérive inter-ouvrages, « contexte série » dans les
 prompts (`v5`), vue groupe, export glossaire hérité · 11. Correctifs de doc/code
 mineurs : commentaires `models.yaml` (« gemma », « 4B ») — **clos** : fichier
@@ -444,7 +446,9 @@ l'échelle ; **annoncer l'invalidation/re-traduction complète** avant (changeme
 3. **Fumée E2E non-chinoise** : EN→FR puis FR→EN.
 4. **Re-pilote de coût par paire** (R8) + calibration `RATIO_BOUNDS` sur ja→fr.
 5. **Attestation R1** : cohérence des données existantes après migration `0004` sur PostgreSQL.
-6. **Sauvegarde** : `pg_dump` planifié + test de restauration.
+6. **Sauvegarde** : scripts `backup_db.sh`/`restore_db.sh` livres (dry-run, validation du dump,
+   garde de base non vide) et procedure documentee ; l'exercice de restauration contre un
+   PostgreSQL reel reste a executer.
 7. **Gates hardware** : VRAM, résidence des deux poids + KV caches, template Nemotron.
 
 ### C. Suivi continu (à cocher à chaque jalon)

@@ -26,7 +26,7 @@ par paire de langues ; zh→fr reste le cas de référence et le test de non-ré
 | Lot A (corrections de correction) | **Livré** | `A-1`…`A-8` ; reste : calibrer la marge de seconde chance |
 | Lot B (QA SOTA) | **Livré** | `B-1`...`B-9` (B-6/B-7/B-8/B-9 clôturés 30/10) ; constantes de routage migrées dans `Settings` (01/12) ; reste : écriture des jeux datés par `B-8` |
 | Lots C, D (D-9 inclus), E, F, G | **Livré** | §5 : J5 04/11, J6 05/11, D-9 05/11, J7 05/11, J8 06/11 |
-| Validation des hypothèses | `V-1`...`V-8`, `V-8a`, `V-11`, `V-13`, `V-14`, `V-15` livrés | `V-10a` (CLI `probe`) livré 01/12 ; `V-10b` (onglet « Sondes ») en attente ; `V-9` non implémenté ; `V-12` différé |
+| Validation des hypothèses | `V-1`...`V-8`, `V-8a`, `V-11`, `V-13`, `V-14`, `V-15` livrés | `V-10a` (CLI `probe`) livré 01/12 ; `V-10b` (onglet « Sondes ») livré 02/12 ; `V-9` non implémenté ; `V-12` différé |
 | **Mesure sur données réelles** | **Pilote + jeu annoté faits** | pilote 20 chapitres (3 chaînes), jeu annoté zh→fr (39 dev / 61 test), Stage 1 : faits ; restent : relecture humaine du jeu, témoin de contamination absent (E-3) |
 
 **Constat directeur** : le code livré a dépassé la mesure. Le plan qualité posait « le lot B
@@ -1299,8 +1299,9 @@ les tranche pas.
 - **Critère d'arrêt** d'un ◇ : retiré du plan (◇ → ✔ ou ✘) **seulement** quand son mécanisme a
   produit un verdict **avec données**.
 - **V-10a** (livré 01/12) : CLI `probe` (dix sondes, 0 LLM) + rapports JSON uniformes
-  `artifacts/probes/<work>/<date>.json`. **V-10b** (en attente) : onglet « Sondes » de l'écran
-  Évaluation (travail UI à part entière ; l'écran couvre aujourd'hui banc d'essai et calibration).
+  `artifacts/probes/<work>/<date>.json`. **V-10b** (livré 02/12) : onglet « Sondes » de l'écran
+  Évaluation, endpoint `GET /api/works/{work_id}/probes` en lecture seule (rapports dates, plus
+  recent d'abord, schema inconnu ignore) et tests associes.
 - **Corpus de référence `example/`** : usage par hypothèse — H5 (quantiles zh→en au niveau
   **chapitre**, robuste à l'alignement ; un appariement par index est **faux** : 990 ¶ zh ↔ 1038 ¶ en),
   A5/H11 (négatifs réels), cas `Lake Rusty.`. Inutile pour H1/H3/H4/H6/H7. Un aligneur paragraphe
