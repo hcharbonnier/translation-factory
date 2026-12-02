@@ -31,7 +31,7 @@ from factory.temporal.activities.translation import (
     work_metadata_activity,
 )
 from factory.temporal.arc_workflow import ArcWorkflow
-from factory.translation.pipeline import ChapterResult
+from factory.translation.pipeline import ChapterResult, resume_stabilization_order
 
 
 class BudgetStopped(ApplicationError):
@@ -132,16 +132,48 @@ class BookWorkflow:
                 break
         return collected
 
+    async def _stabilize_resume(
+        self, work_id: str, plan: list[int], seam_chapters: int
+    ) -> None:
+        """Point fixe de reprise, identique a la stabilisation de `run_translation`.
+
+        Temporal ne rejoue pas une activite d'arc deja terminee : sans cette
+        passe, un segment marque `stale` pendant une pause (ou une couture dont
+        l'amont a change) resterait servi. Chaque chapitre est revalide dans
+        l'ordre de dependance via `translate_chapter` ; un chapitre a jour est
+        saute sans appel LLM (`_is_finalized`). Le decoupage reprend la borne
+        de couture pour rester dans le timeout de `seam_activity`.
+        """
+        step = max(1, seam_chapters)
+        for position in range(0, len(plan), step):
+            await self._wait_while_paused()
+            await workflow.execute_activity(
+                seam_activity,
+                args=[work_id, plan[position : position + step]],
+                start_to_close_timeout=ACTIVITY_TIMEOUT,
+                retry_policy=RETRY_POLICY,
+            )
+
     @workflow.run
     async def run(
         self, work_id: str, arcs: list[ArcInfo], arc_concurrency: int, gate: bool,
         seam_chapters: int = 2, paused: bool = False, force: bool = False,
+        stabilization: list[int] | None = None,
     ) -> BookSummary:
-        # Robustesse de désérialisation : quand le SDK ne peut pas appliquer les
-        # types (nombre d'arguments transmis différent de la signature, défauts
+        # Robustesse de deserialisation : quand le SDK ne peut pas appliquer les
+        # types (nombre d'arguments transmis different de la signature, defauts
         # non fournis), les arcs arrivent en dicts — on les renormalise ici.
         arcs = [a if isinstance(a, ArcInfo) else ArcInfo(**dict(a)) for a in arcs]
-        # État de pause porté par `continue-as-new` (BF-01) : un signal reçu
+        # Plan de stabilisation de reprise (harmonisation CLI/Temporal) : etabli
+        # sur les arcs complets du premier run, puis porte par `continue-as-new`
+        # (le run suivant ne voit que les arcs restants). Meme regle que le CLI :
+        # tous les chapitres dans l'ordre N-1 -> N, staleness residuelle comprise.
+        plan = stabilization
+        if plan is None:
+            plan = resume_stabilization_order(
+                index for arc in arcs for index in arc.chapter_indices
+            )
+        # Etat de pause porte par `continue-as-new` (BF-01) : un signal recu
         # juste avant la bascule ne se perd pas — le run suivant reprend en pause.
         self._paused = self._paused or paused
         offset = 0
@@ -250,8 +282,19 @@ class BookWorkflow:
                         seam_chapters,
                         self._paused,
                         force,
+                        plan,
                     )
                 )
+
+        # Harmonisation de la reprise (CLI <-> Temporal) : le point fixe M4 est
+        # la cloture du dernier lot, comme la stabilisation de `run_translation`.
+        # Temporal ne rejouant pas les activites d'arc deja terminees, cette
+        # passe est la seule qui rattrape une staleness residuelle (segment
+        # marque `stale` pendant une pause) et re-coud une couture dont l'amont
+        # a change. `workflow.patched` preserve le rejeu des historiques
+        # anterieurs a ce correctif.
+        if workflow.patched("resume-harmonization-fixpoint"):
+            await self._stabilize_resume(work_id, plan, seam_chapters)
 
         # M4/G-1 : audit de cohérence **fermé** à la fin du run — les écarts
         # `blocking` sont invalidés ciblé, re-traduits et re-audités (borné).

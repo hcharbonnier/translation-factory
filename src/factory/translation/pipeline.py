@@ -8,7 +8,7 @@ consultée avant tout appel (invariant 6 : invalidation comme dans un build).
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -349,6 +349,19 @@ def _arc_groups(work: Work, chapters: list[Chapter]) -> list[list[Chapter]]:
             order.append(key)
         groups[key].append(chapter)
     return [groups[key] for key in order]
+
+
+def resume_stabilization_order(chapter_indices: Iterable[int]) -> list[int]:
+    """Plan de stabilisation de reprise, partage par le CLI et Temporal.
+
+    Un segment `stale` peut se trouver hors des coutures, et une couture
+    re-traduite change le `context_hash` du chapitre suivant (cascade N-1 -> N,
+    invariant 6). La regle commune est donc la vue complete des chapitres dans
+    l'ordre de dependance : `_is_finalized` saute sans appel LLM tout chapitre
+    a jour, donc le plan ne coute rien en regime stable et ne laisse jamais un
+    texte stale hors du perimetre. Idempotent : meme entree, meme plan.
+    """
+    return sorted({int(index) for index in chapter_indices})
 
 
 async def _is_finalized(session: AsyncSession, context_hash: str, segment_count: int) -> bool:
@@ -2108,7 +2121,11 @@ async def run_translation(
     # que soit l'entrelacement des arcs (invariant 6). Zéro appel LLM pour un
     # chapitre déjà finalisé (saut `_is_finalized`).
     if len(groups) > 1:
-        for stab_done, chapter in enumerate(chapters, start=1):
+        chapters_by_index = {chapter.index: chapter for chapter in chapters}
+        for stab_done, chapter_index in enumerate(
+            resume_stabilization_order(chapters_by_index), start=1
+        ):
+            chapter = chapters_by_index[chapter_index]
             if checkpoint is not None:
                 await checkpoint()
             async with session_factory() as session:

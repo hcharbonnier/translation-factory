@@ -22,9 +22,11 @@ from factory.db.orm import Work as WorkRow
 from factory.orchestration.manager import InvalidJobState, JobManager
 from factory.orchestration.stages import (
     _export_params_key,
+    _translation_has_stale_window,
     _work_inputs_stamp,
     run_pipeline_stage,
 )
+from tests.helpers import default_models
 
 
 async def seed_work(session_factory: Any, work_id: str, *, chapters: int = 1) -> None:
@@ -428,6 +430,27 @@ async def test_pipeline_reruns_audit_when_inputs_change(engine) -> None:
     assert [name for name, _ in calls] == ["audit", "export"]
     assert done.result is not None
     assert "prepass, translate" in done.result["skipped"]
+
+
+async def test_translation_stale_window_detected_for_seam(engine) -> None:
+    """Une couture dont le hash ne se rejoue plus n'est jamais « a jour ».
+
+    Complement de `_translation_pending` : un chapitre finalise sans marque
+    `stale` mais dont le `context_hash` ne se reproduit plus (amont change
+    pendant une reprise) doit empecher le saut de l'etape de traduction.
+    """
+    from factory.config import Settings
+
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    await seed_translated_chapter(session_factory, "w-seam")
+    async with session_factory() as session:
+        assert await _translation_has_stale_window(
+            session, "w-seam", models=default_models(), settings=Settings()
+        )
+    async with session_factory() as session:
+        assert not await _translation_has_stale_window(
+            session, "w-absent", models=default_models(), settings=Settings()
+        )
 
 
 async def test_pipeline_retranslates_stale_chapters(engine) -> None:

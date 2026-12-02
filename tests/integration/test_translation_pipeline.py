@@ -14,7 +14,7 @@ import re
 from pathlib import Path
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from factory.config import Settings
@@ -227,6 +227,81 @@ async def test_translation_is_idempotent(file_engine, tmp_path: Path) -> None:
         n2 = len((await session.execute(select(Translation))).scalars().all())
 
         assert n1 == n2, "le re-run ne doit pas créer de doublon (idempotence par context_hash)"
+
+
+async def test_translation_resume_replays_segments_marked_stale(
+    file_engine, tmp_path: Path
+) -> None:
+    """Reprise CLI : un segment `stale` deja marque est re-traduit, jamais servi.
+
+    Meme regle que Temporal (`_is_finalized`) : une ligne `stale` n'est pas
+    finale, donc la fenetre n'est pas finalisee et le point fixe reprend le
+    chapitre. L'historique stale reste consultable (append-only, invariant 9)
+    et une nouvelle ligne finale courante est publiee.
+    """
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    await _ingest_and_prepass(session_factory, tmp_path)
+
+    async with session_factory() as session:
+        work = await persist.load_work(session, "w1")
+        assert work is not None
+        gateway = build_stub_gateway(
+            session, make_transport(_handler), tmp_path / "art", run_id="translate-w1"
+        )
+        await translation_pipeline.run_translation(
+            session, session_factory, work, gateway, _settings(), default_models()
+        )
+        await session.commit()
+        chapter1 = (
+            select(Segment.id)
+            .join(ChapterRow, Segment.chapter_id == ChapterRow.id)
+            .where(ChapterRow.work_id == "w1", ChapterRow.index == 1)
+        )
+        await session.execute(
+            update(Translation)
+            .where(
+                Translation.segment_id.in_(chapter1),
+                Translation.status.in_(("accepted", "flagged")),
+            )
+            .values(status="stale")
+        )
+        await session.commit()
+        rows_before = len((await session.execute(select(Translation))).scalars().all())
+
+    async with session_factory() as session:
+        work = await persist.load_work(session, "w1")
+        assert work is not None
+        gateway = build_stub_gateway(
+            session, make_transport(_handler), tmp_path / "art", run_id="translate-w1"
+        )
+        await translation_pipeline.run_translation(
+            session, session_factory, work, gateway, _settings(), default_models()
+        )
+        await session.commit()
+
+    async with session_factory() as session:
+        rows_after = len((await session.execute(select(Translation))).scalars().all())
+        stale = (
+            await session.execute(
+                select(func.count(Translation.id)).where(
+                    Translation.segment_id.in_(chapter1),
+                    Translation.status == "stale",
+                )
+            )
+        ).scalar_one()
+        finals = (
+            await session.execute(
+                select(func.count(func.distinct(Translation.segment_id))).where(
+                    Translation.segment_id.in_(chapter1),
+                    Translation.status.in_(("accepted", "flagged")),
+                )
+            )
+        ).scalar_one()
+    # Le contexte n'a pas change : la meme cle d'idempotence republie la ligne
+    # (aucun doublon), sans en ajouter (invariant 6).
+    assert rows_after == rows_before
+    assert stale == 0, "le segment stale doit etre republie avec une ligne finale"
+    assert finals == 3, "une ligne finale courante par segment du chapitre 1"
 
 
 async def test_stop_keeps_finalized_chapters_and_reuses_paid_calls(
