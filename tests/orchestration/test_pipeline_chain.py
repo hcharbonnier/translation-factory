@@ -453,6 +453,41 @@ async def test_translation_stale_window_detected_for_seam(engine) -> None:
         )
 
 
+async def test_pipeline_runs_translate_when_only_context_hash_is_stale(
+    engine, monkeypatch
+) -> None:
+    """Un hash perime sans marque `stale` ne fait jamais sauter la traduction.
+
+    Le chapitre est `translated` et toutes ses lignes sont finales : le controle
+    bon marche (`_translation_pending`) ne voit rien. Seul le rejeu du
+    `context_hash` detecte la couture perimee ; l'etape doit alors s'executer.
+    """
+    async def fake_models(session: Any) -> Any:
+        del session
+        return default_models()
+
+    monkeypatch.setattr(
+        "factory.orchestration.stages.effective_models", fake_models
+    )
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    await seed_translated_chapter(session_factory, "w-seam")
+    await seed_frozen_prepass(session_factory, "w-seam")
+    calls: list[tuple[str, dict[str, Any]]] = []
+    manager = make_manager(
+        session_factory,
+        named(("ingest", "prepass", "translate", "audit", "export"), calls),
+    )
+
+    job = await manager.start("w-seam", "pipeline", params={})
+    await asyncio.wait_for(manager.wait(job.id), timeout=15)
+    done = await manager.get(job.id)
+
+    assert done.status == "done"
+    assert [name for name, _ in calls] == ["translate", "audit", "export"]
+    assert done.result is not None
+    assert "ingest, prepass" in done.result["skipped"]
+
+
 async def test_pipeline_retranslates_stale_chapters(engine) -> None:
     """Chapitre `stale` (invalidation) : la traduction reste à faire malgré les finales."""
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
