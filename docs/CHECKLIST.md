@@ -1139,7 +1139,11 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       0 table / 0 span collisions on wpilot (339 entities, 372 current aliases, 990 segments)
       and wwitness (28, 29, 143); deterministic Aho-Corasick,
       `scripts/measure_alias_collisions.py`, artifact
-      `artifacts/prepass/2026-12-02-alias-collisions.md`. Target-form nomenclature
+      `artifacts/prepass/2026-12-02-alias-collisions.md`. **PostgreSQL re-exercised
+      02/12/2026**: the same pilot rows loaded into a disposable PostgreSQL 16.16
+      (`postgres:16-alpine`, container removed after use) give the same
+      0/0/0 counters on both works, read-only measurement
+      (`artifacts/prepass/2026-12-02-alias-collisions-pg.md`). Target-form nomenclature
       collisions (A-8) are a separate metric, closed by N3.
 - [ ] Biais du juge calibré (minimum `MIN_ANNOTATED = 30`, calibration 30 dev + 30 test, objectif 200)
 - [x] Limites de débit fournisseur (RPM/TPM, backoff) — vécu 28/10 : fenêtres de rejet ~90 s ;
@@ -1196,6 +1200,8 @@ Chaînes exécutées sur `pilot.db` (copie de conservation : `archive/pilot-j1-2
   Mesure alias source du 02/12/2026 : **0 collision de table et 0 collision d'étendue** sur
   `wpilot` et `wwitness` (`artifacts/prepass/2026-12-02-alias-collisions.md`) ; les 3–5
   ci-dessus sont des collisions de **forme cible** (métrique distincte, close par N3).
+  Re-mesure PostgreSQL du 02/12/2026 (memes lignes pilote, PostgreSQL 16.16 jetable) :
+  **0/0/0** sur les deux oeuvres (`artifacts/prepass/2026-12-02-alias-collisions-pg.md`).
 - **E-5b observé** (B) : crédits « Translator: Strivon, Ash / Editor: Geoffrey_, Lancent » ingérés
   comme récit **et** comme entités (« Ash Strivon » / `namer : transliterate`, « Geoffrey_ » et
   « Lancent » / `keep` tracé). Défaut documenté, non corrigé.

@@ -1719,7 +1719,12 @@ les tranche pas.
   meme forme courante portee par >= 2 IDs d'entite, et une meme etendue `[start, end)`
   revendiquee par >= 2 IDs. La revendication CHECKLIST "collisions residuelles = 0" tient
   pour les alias source ; les collisions de **forme cible** (A-8, 3-5 au gel) sont une
-  metrique distincte, deja close par N3.
+  metrique distincte, deja close par N3. **PostgreSQL (02/12/2026)** : les memes lignes
+  pilote chargees dans un PostgreSQL 16.16 jetable donnent les memes compteurs (wpilot
+  0/0/0, wwitness 0/0/0) ; la mesure lit la base dans une transaction `READ ONLY`
+  (`--db postgresql+psycopg://... --load-from pilot.db`), artefact
+  `artifacts/prepass/2026-12-02-alias-collisions-pg.md`. Le trou de couverture
+  "PostgreSQL non exerce" est donc ferme.
 - **Critère d'acceptation global** : kappa juge/humain ≥ seuil sur chaque paire testée ; 0 segment
   « copie de source » non détecté sur le jeu adverse ; 0 écart de genre non signalé sur les
   personnages à genre connu ; rerun sur même œuvre = mêmes clés ; aucune traduction publiée ne
