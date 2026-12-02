@@ -15,6 +15,7 @@ Deux plafonds indépendants, tous deux consultes avant chaque appel :
 from __future__ import annotations
 
 import logging
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -27,7 +28,17 @@ logger = logging.getLogger(__name__)
 
 #: Runs deja avertis (un gateway est construit par activite pour un meme run) :
 #: la deduplication est portee par l'identifiant de run, pas par l'instance.
-_WARNED_UNPRICED_RUNS: set[object] = set()
+#: La structure est bornee (FIFO) pour qu'un worker de longue duree, qui traite
+#: de nombreux runs, ne grossisse pas sans limite. Semantique de la borne : les
+#: `_UNPRICED_WARNING_LIMIT` runs les plus recents sont memorises ; l'eviction ne
+#: touche que le plus ancien. Un run evince (donc hors de la fenetre) peut a
+#: nouveau emettre l'avertissement s'il est revu apres eviction : c'est assume et
+#: borne, seuls les runs de la fenetre gardent la garantie "au plus une fois".
+#: Concurrence : les activites Temporal d'un meme processus executent la
+#: mutation en code synchrone sans `await` intermediaire, donc la section est
+#: atomique sous le GIL ; aucun verrou n'est necessaire pour cet usage.
+_UNPRICED_WARNING_LIMIT = 1024
+_WARNED_UNPRICED_RUNS: OrderedDict[object, None] = OrderedDict()
 
 
 def reset_unpriced_warning_state() -> None:
@@ -92,8 +103,11 @@ class Budget:
         self._warned_unpriced = True
         key: object = self.run_id if self.run_id is not None else self._instance_key
         if key in _WARNED_UNPRICED_RUNS:
+            _WARNED_UNPRICED_RUNS.move_to_end(key)
             return
-        _WARNED_UNPRICED_RUNS.add(key)
+        _WARNED_UNPRICED_RUNS[key] = None
+        while len(_WARNED_UNPRICED_RUNS) > _UNPRICED_WARNING_LIMIT:
+            _WARNED_UNPRICED_RUNS.popitem(last=False)
         roles = ", ".join(f"{role} ({model})" for role, model in self.unpriced_roles)
         logger.warning(
             "budget_usd configured but some roles use models absent from the "
