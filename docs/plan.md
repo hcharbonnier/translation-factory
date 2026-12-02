@@ -698,8 +698,10 @@ chapitre/œuvre jamais traduits (E-4 ✔).
   `qwen/qwen3.8-flash` est **operationnellement inutilisable** (600-850 s de
   latence par appel, erreurs repetees pendant les campagnes du 02/12). Le role
   `judge` est fixe a **`deepseek/deepseek-v4.1-flash-1017`**, thinking coupe,
-  sur le backend `bk_8257aa914bdc` ; la ligne du role en base (`pilot.db`) porte
-  `max_token:32768` et `output_mode:json_schema`. Spec effectif :
+  sur le backend `bk_8257aa914bdc`. **Applique en base principale le
+  02/12/2026 a 13:20** (sauvegarde prealable
+  `archive/pilot-pre-judge-change-20261202.db`, juge qwen) ; la ligne du role
+  porte `max_token:32768` et `output_mode:json_schema`. Spec effectif :
   `bk_8257aa914bdc:deepseek/deepseek-v4.1-flash-1017|thinking:off|max_token:32768|output:json_schema`.
   Verification : un appel de fumee via la passerelle du projet rend un JSON
   analysable en ~10,9 s pour 1,29e-05 USD. **D-M9** : le traducteur est
@@ -709,6 +711,27 @@ chapitre/œuvre jamais traduits (E-4 ✔).
   campagnes A/B de seconde chance se mesurent avec ce juge ; toute mesure
   anterieure prise avec `qwen/qwen3.8-flash` ou un autre juge doit **nommer son
   juge**. Le prompt `v5` et le transport `json_schema` sont inchanges.
+- **D-J19 (requalification kappa sur juge de substitution, 02/12/2026)** :
+  la requalification est faite avec le juge D-J18 (meme role que la base
+  principale depuis le 02/12 13:20), 1 passe par lot, dans une **copie** de
+  `pilot.db` (copie faite avant la bascule puis alignee sur le role deepseek).
+  Jeu inchange de 100 segments apparies (wpilot 60 + wwitness 40 ;
+  dev 39 / test 61), labels `anthropic/claude-sonnet-5.5` existants, sans
+  re-annotation. **Decision operateur** : les labels du proxy sonnet-5.5 font
+  foi comme reference humaine ; annotateur unique, donc **aucun kappa
+  inter-annotateurs n'est calcule ni rapporte** (le kappa mesure l'accord juge
+  vs reference proxy). 20 fenetres re-jugees (wpilot ch. 1-6, 9-18, 20 ;
+  wwitness ch. 1-3) : 32 appels juge (31 ok, 1 troncature divisee), 20 paires
+  QA ; latence juge mediane 3,9 s, p95 10,4 s, max 64,4 s (troncature) ; cout
+  juge **0,0457 $** + analyste (scene) 0,1888 $ = **0,2345 $**, sous le
+  plafond de 5 $. Mesure barre majeure (`calibrate --bar major --pair zh-fr`) :
+  kappa dev **-0,066** (exactitude 0,872), kappa test **0,138** (exactitude
+  0,754). Barre E.6 informative : kappa test **0,076** (exactitude 0,443), ECE
+  **0,715** (seuil pre-enregistre 0,10, non calibre). **Garde de capacite :
+  PAS eligible** (kappa test 0,138 < `judge_kappa_min` 0,30) ; les verdicts
+  restent sous controle humain. Artefacts regeneres par `annotate-merge` dans
+  `artifacts/annotations/` et `artifacts/annotations/major/` ; jeu date E.6
+  dans `zh-fr.thresholds.json`. Aucun seuil n'est applique.
 - **D-J2 (application du jeu B-8)** : l'application manuelle des valeurs calibrées
   (`ts-2026-10-30`) est **reportée** jusqu'au verdict de capacité de D-J1 (la
   calibration a été mesurée avec l'ancien juge).

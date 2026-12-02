@@ -54,3 +54,7 @@ pilot.db
 pilot.db-journal
 pilot.db-wal
 pilot.db-shm
+pilot-run.db
+pilot-run.db-journal
+pilot-run.db-wal
+pilot-run.db-shm
