@@ -1062,10 +1062,12 @@ appelle `analyze_scene` (rejoué du cache `scene_key` — zéro appel LLM quand 
 produite) et branche la scène sur son QA de publication (déterministes + juge, y compris le
 re-juge) — `judge_key` couvre le bloc scène, aucun trou invariant 6. *Compteurs* : le flux W4
 compte un appel `analyst` de plus dans les tests (`test_review.py`, mis à jour et documenté) —
-en production il est rejoué du cache pour une fenêtre déjà traduite. *Écart signalé (pré-existant
-v2, hors F-5)* : les traductions voisines rendues dans le message ne sont pas dans la clé (régime
-« dérivé » : (contexte, défauts, tentative) les détermine dans le flux normal) — à trancher si un
-flux les fait varier à clé constante. Tests : `tests/unit/test_repair_frame.py` (bloc scène
+en production il est rejoué du cache pour une fenêtre déjà traduite. *Décision (02/12, invariant 6)* :
+les traductions voisines rendues dans le message entrent dans la clé de tentative — empreinte
+stable des IDs voisins effectivement injectés et du hash de leur texte rendu
+(`_neighbor_fingerprint`, voisinage ±2, segment fautif exclu), jamais le texte brut. Une retouche
+d'un voisin rejoue la tentative ; un segment hors voisinage (ou d'un autre chapitre) ne la rejoue
+pas. Re-key assumé : les tentatives existantes produites sans cette empreinte ne sont plus servies. Tests : `tests/unit/test_repair_frame.py` (bloc scène
 ordonné/omis, voisinage ±2 et ses bornes, segment fautif jamais voisin, buts `repair` /
 `reformulate`, matériel de clé `goal` + scène) ; mises à jour : `test_translation_pipeline.py`
 (matériel de clé étendu), `test_review.py` (compteurs d'appels).

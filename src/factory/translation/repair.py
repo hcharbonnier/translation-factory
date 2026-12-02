@@ -14,7 +14,9 @@ ciblée W4 (`retranslate_segments` : « autre formulation, même fidélité ») 
 deux demandes distinctes, deux clés distinctes.
 
 Idempotent : clé sur le `context_hash` + segments fautifs + défauts + tentative
-+ modèle + `goal` + **empreinte du bloc scène rendu**. Le digest des défauts ne
++ modèle + `goal` + **empreinte du bloc scène rendu** + **empreinte des
+traductions voisines rendues** (IDs voisins injectes et hash de leur texte,
+jamais le texte brut). Le digest des défauts ne
 porte que des **IDs et catégories** (segment, catégorie, gravité, noms des
 contrôles en échec) — jamais la description libre du juge (texte LLM, non
 déterministe d'une passe à l'autre) ; la clé de ligne de persistance dérive du
@@ -104,6 +106,56 @@ def _issues_digest(failed_ids: list[str], issues: list[QaIssue], failures: list[
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def _neighbor_ids(
+    seg_id: str,
+    ordered_ids: list[str],
+    failed_set: set[str],
+    rendered: set[str],
+) -> list[str]:
+    """IDs voisins rendus pour un segment (ordre du message, dedup partage)."""
+    if seg_id not in ordered_ids:
+        return []
+    pos = ordered_ids.index(seg_id)
+    selected: list[str] = []
+    for offset in (-2, -1, 1, 2):
+        index = pos + offset
+        if not 0 <= index < len(ordered_ids):
+            continue
+        neighbor_id = ordered_ids[index]
+        if neighbor_id in failed_set or neighbor_id in rendered:
+            continue
+        rendered.add(neighbor_id)
+        selected.append(neighbor_id)
+    return selected
+
+
+def _neighbor_fingerprint(
+    window: Window | None,
+    failed_ids: list[str],
+    translations: dict[str, str] | None,
+) -> str:
+    """Empreinte des voisins rendus (IDs + texte de traduction), jamais le brut.
+
+    Le message de reparation injecte les traductions courantes des voisins
+    (fenetre du message) : une variation de ce bloc a cle d'identite constante
+    doit rejouer la tentative (invariant 6). `None` (aucune fenetre) reste un
+    marqueur distinct d'une fenetre sans voisin.
+    """
+    if window is None:
+        return "neighbors:none"
+    texts = translations or {}
+    ordered_ids = [s.id for s in window.segments]
+    failed_set = set(failed_ids)
+    rendered: set[str] = set()
+    material: list[list[str]] = []
+    for seg_id in failed_ids:
+        for neighbor_id in _neighbor_ids(seg_id, ordered_ids, failed_set, rendered):
+            text = texts.get(neighbor_id, "")
+            material.append([neighbor_id, prompt_fingerprint(text)])
+    payload = json.dumps(material, ensure_ascii=False)
+    return "neighbors:" + hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
 def _scene_block_fingerprint(scene: SceneAnalysis | None) -> str:
     """Empreinte du bloc scène **tel que rendu** dans le message (F-5).
 
@@ -130,6 +182,8 @@ def _attempt_key(
     repair_prompt: str,
     scene: SceneAnalysis | None = None,
     goal: RepairGoal = "repair",
+    window: Window | None = None,
+    translations: dict[str, str] | None = None,
 ) -> str:
     """Clé d'idempotence d'une tentative guidée (réparation **ou** seconde chance).
 
@@ -142,6 +196,8 @@ def _attempt_key(
     `prompts/{version}/repair.md` re-joue la tentative (invariant 6, §6.1).
     F-5 : le `goal` (corriger vs reformuler) et le bloc scène rendu entrent dans
     le matériel — deux demandes différentes sont deux appels, jamais un rejeu.
+    Le voisinage rendu (IDs + hash des traductions injectees) entre aussi dans
+    le matériel : une retouche d'un voisin rejoue la tentative (invariant 6).
     """
     parts = [
         namespace,
@@ -153,6 +209,7 @@ def _attempt_key(
         f"msg:{ATTEMPT_MESSAGE_VERSION}",
         f"goal:{goal}",
         _scene_block_fingerprint(scene),
+        _neighbor_fingerprint(window, failed_ids, translations),
     ]
     if segment_id is not None:
         parts.append(segment_id)
@@ -170,6 +227,8 @@ def repair_key(
     repair_prompt: str,
     scene: SceneAnalysis | None = None,
     goal: RepairGoal = "repair",
+    window: Window | None = None,
+    translations: dict[str, str] | None = None,
 ) -> str:
     """Clé d'idempotence d'une ronde de réparation (appel LLM, par fenêtre).
 
@@ -180,6 +239,7 @@ def repair_key(
     return _attempt_key(
         "repair", context, failed_ids, issues, failures, attempt, translator_model,
         repair_prompt=repair_prompt, scene=scene, goal=goal,
+        window=window, translations=translations,
     )
 
 
@@ -195,6 +255,8 @@ def repair_row_key(
     repair_prompt: str,
     scene: SceneAnalysis | None = None,
     goal: RepairGoal = "repair",
+    window: Window | None = None,
+    translations: dict[str, str] | None = None,
 ) -> str:
     """Clé d'idempotence d'une ligne de réparation (par segment, UNIQUE en base).
 
@@ -205,6 +267,7 @@ def repair_row_key(
     return _attempt_key(
         "repair", context, failed_ids, issues, failures, attempt, translator_model, segment_id,
         repair_prompt=repair_prompt, scene=scene, goal=goal,
+        window=window, translations=translations,
     )
 
 
@@ -219,6 +282,8 @@ def second_chance_key(
     repair_prompt: str,
     scene: SceneAnalysis | None = None,
     goal: RepairGoal = "repair",
+    window: Window | None = None,
+    translations: dict[str, str] | None = None,
 ) -> str:
     """Clé d'idempotence de la tentative de seconde chance (appel LLM, par fenêtre).
 
@@ -230,6 +295,7 @@ def second_chance_key(
     return _attempt_key(
         "second_chance", context, failed_ids, issues, failures, attempt, translator_model,
         repair_prompt=repair_prompt, scene=scene, goal=goal,
+        window=window, translations=translations,
     )
 
 
@@ -245,6 +311,8 @@ def second_chance_row_key(
     repair_prompt: str,
     scene: SceneAnalysis | None = None,
     goal: RepairGoal = "repair",
+    window: Window | None = None,
+    translations: dict[str, str] | None = None,
 ) -> str:
     """Clé d'idempotence d'une ligne de seconde chance (par segment, UNIQUE en base).
 
@@ -255,6 +323,7 @@ def second_chance_row_key(
     return _attempt_key(
         "second_chance", context, failed_ids, issues, failures, attempt, translator_model, segment_id,
         repair_prompt=repair_prompt, scene=scene, goal=goal,
+        window=window, translations=translations,
     )
 
 
@@ -269,6 +338,8 @@ def scene_risk_key(
     repair_prompt: str,
     scene: SceneAnalysis | None = None,
     goal: RepairGoal = "repair",
+    window: Window | None = None,
+    translations: dict[str, str] | None = None,
 ) -> str:
     """Clé du **second appel ciblé** des segments à risque de la scène (F-9).
 
@@ -281,6 +352,7 @@ def scene_risk_key(
     return _attempt_key(
         "scene_risk", context, failed_ids, issues, failures, attempt, translator_model,
         repair_prompt=repair_prompt, scene=scene, goal=goal,
+        window=window, translations=translations,
     )
 
 
@@ -296,11 +368,14 @@ def scene_risk_row_key(
     repair_prompt: str,
     scene: SceneAnalysis | None = None,
     goal: RepairGoal = "repair",
+    window: Window | None = None,
+    translations: dict[str, str] | None = None,
 ) -> str:
     """Clé de ligne du second appel ciblé (provenance du texte publié, F-9)."""
     return _attempt_key(
         "scene_risk", context, failed_ids, issues, failures, attempt, translator_model, segment_id,
         repair_prompt=repair_prompt, scene=scene, goal=goal,
+        window=window, translations=translations,
     )
 
 
@@ -328,6 +403,8 @@ def attempt_key_for(
     repair_prompt: str,
     scene: SceneAnalysis | None = None,
     goal: RepairGoal = "repair",
+    window: Window | None = None,
+    translations: dict[str, str] | None = None,
 ) -> str:
     """Clé d'appel d'une tentative guidée, déléguée au constructeur public du namespace."""
     builder = _ATTEMPT_KEY_BUILDERS.get(key_namespace)
@@ -336,6 +413,7 @@ def attempt_key_for(
     return builder(
         context, failed_ids, issues, failures, attempt, translator_model,
         repair_prompt=repair_prompt, scene=scene, goal=goal,
+        window=window, translations=translations,
     )
 
 
@@ -403,21 +481,10 @@ def build_repair_messages(
         seg = segment_by_id.get(seg_id)
         if seg is None:
             continue
-        pos = ordered_ids.index(seg_id) if seg_id in ordered_ids else -1
-        for offset in (-2, -1, 1, 2):
-            neighbor_id = (
-                ordered_ids[pos + offset] if 0 <= pos + offset < len(ordered_ids) else None
-            )
-            if (
-                neighbor_id is None
-                or neighbor_id in failed_set
-                or neighbor_id in rendered_neighbors
-            ):
-                continue
-            neighbor = segment_by_id.get(neighbor_id)
-            if neighbor is None:
-                continue
-            rendered_neighbors.add(neighbor_id)
+        for neighbor_id in _neighbor_ids(
+            seg_id, ordered_ids, failed_set, rendered_neighbors
+        ):
+            neighbor = segment_by_id[neighbor_id]
             parts.append(
                 f"[{neighbor_id}] voisin : {neighbor.source_text} "
                 f"→ {translations.get(neighbor_id, '')}"
@@ -498,6 +565,7 @@ async def repair_window(
         key=attempt_key_for(
             key_namespace, context, failed_ids, issues, failures, attempt, translator_model,
             repair_prompt=repair_prompt, scene=scene, goal=goal,
+            window=window, translations=translations,
         ),
         reasoning_effort=reasoning_effort,
     )

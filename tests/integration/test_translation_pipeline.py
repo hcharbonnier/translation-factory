@@ -12,6 +12,7 @@ import asyncio
 import json
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import func, select, update
@@ -981,15 +982,25 @@ async def test_partial_repair_targets_only_suspects(file_engine, tmp_path: Path)
         scene_part = repair_mod._scene_block_fingerprint(
             SceneAnalysis(register_info="martial", risk_segments=[SEG2])
         )
+        neighbor_window = SimpleNamespace(
+            segments=[SimpleNamespace(id=seg) for seg in (SEG0, SEG1, SEG2, SEG3)]
+        )
+        neighbor_part = repair_mod._neighbor_fingerprint(
+            neighbor_window,
+            [SEG2],
+            {seg_id: row.texte for seg_id, row in rows.items()},
+        )
         expected = idempotency_key(
             "repair", repaired.context_hash, pre_material, "1", repaired.model, prompt_fp,
-            f"msg:{repair_mod.ATTEMPT_MESSAGE_VERSION}", goal_part, scene_part, SEG2,
+            f"msg:{repair_mod.ATTEMPT_MESSAGE_VERSION}", goal_part, scene_part, neighbor_part,
+            SEG2,
         )
         assert repaired.idempotency_key == expected
         post_material = repair_mod._issues_digest([SEG2], [], [])
         assert repaired.idempotency_key != idempotency_key(
             "repair", repaired.context_hash, post_material, "1", repaired.model, prompt_fp,
-            f"msg:{repair_mod.ATTEMPT_MESSAGE_VERSION}", goal_part, scene_part, SEG2,
+            f"msg:{repair_mod.ATTEMPT_MESSAGE_VERSION}", goal_part, scene_part, neighbor_part,
+            SEG2,
         )
 
 
