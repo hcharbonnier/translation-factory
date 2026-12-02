@@ -1602,6 +1602,17 @@ def _probe_int(row: dict[str, Any], key: str) -> int:
     return _probe_as_int(_probe_field(row, key), key)
 
 
+def _probe_as_float(value: Any, label: str) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError) as exc:
+        raise typer.BadParameter(f"{label} : nombre attendu ({value!r})") from exc
+
+
+def _probe_float(row: dict[str, Any], key: str) -> float:
+    return _probe_as_float(_probe_field(row, key), key)
+
+
 def _probe_bible(path: Path) -> Any:
     from pydantic import ValidationError
 
@@ -2089,6 +2100,80 @@ def probe_credits_cmd(
             "repeat_ratio": repeat_ratio,
             "chapters_file": str(chapters_file),
             "expected_file": str(expected_file),
+        },
+        artifacts_dir=artifacts_dir,
+    )
+
+
+@probe_app.command("judge-length-bias")
+def probe_judge_length_bias_cmd(
+    work: Annotated[str, typer.Option(help="ID de l'oeuvre (dossier du rapport)")],
+    records_file: Annotated[
+        Path | None,
+        typer.Argument(
+            exists=True,
+            help="JSONL : {item_id, source_chars, target_chars, score, criterion} "
+            "(optionnel avec --stub)",
+        ),
+    ] = None,
+    stub: Annotated[
+        str | None,
+        typer.Option(
+            "--stub", help="Mode synthetique sans reseau : biased | neutral"
+        ),
+    ] = None,
+    threshold: Annotated[
+        float, typer.Option(help="Seuil de p-value (0.05 pre-enregistre)")
+    ] = 0.05,
+    max_items: Annotated[
+        int,
+        typer.Option(
+            "--max-items",
+            help="Borne du nombre d'elements mesures (les suivants sont ignores)",
+        ),
+    ] = 200,
+    artifacts_dir: Annotated[
+        Path | None,
+        typer.Option("--artifacts-dir", help="Racine des rapports (defaut : settings)"),
+    ] = None,
+) -> None:
+    """Association entre score du juge et longueur relative (V-9, H8)."""
+    if stub is not None and stub not in ("biased", "neutral"):
+        raise typer.BadParameter("--stub attendu : biased ou neutral")
+    if stub is not None and records_file is not None:
+        raise typer.BadParameter("records_file et --stub sont exclusifs")
+    if stub is None and records_file is None:
+        raise typer.BadParameter("fournir records_file ou --stub")
+    if max_items <= 0:
+        raise typer.BadParameter("--max-items doit etre strictement positif")
+    if stub == "biased":
+        items = probes.synthetic_length_bias_items(mode="biased", count=max_items)
+        source = "stub:biased"
+    elif stub == "neutral":
+        items = probes.synthetic_length_bias_items(mode="neutral", count=max_items)
+        source = "stub:neutral"
+    else:
+        assert records_file is not None
+        items = [
+            probes.ScoredItem(
+                item_id=str(_probe_field(row, "item_id")),
+                source_chars=_probe_int(row, "source_chars"),
+                target_chars=_probe_int(row, "target_chars"),
+                score=_probe_float(row, "score"),
+                criterion=str(row.get("criterion", "overall")),
+            )
+            for row in _probe_jsonl(records_file)
+        ]
+        source = str(records_file)
+    result = probes.probe_judge_length_bias(items[:max_items], threshold=threshold)
+    _probe_output(
+        result,
+        work=work,
+        parameters={
+            "threshold": threshold,
+            "max_items": max_items,
+            "stub": stub,
+            "source": source,
         },
         artifacts_dir=artifacts_dir,
     )
