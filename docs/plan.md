@@ -732,6 +732,29 @@ chapitre/œuvre jamais traduits (E-4 ✔).
   restent sous controle humain. Artefacts regeneres par `annotate-merge` dans
   `artifacts/annotations/` et `artifacts/annotations/major/` ; jeu date E.6
   dans `zh-fr.thresholds.json`. Aucun seuil n'est applique.
+- **D-J20 (requalification kappa avec un juge plus fort, 02/12/2026)** : la
+  requalification est faite avec `google/gemini-3.1-pro-preview` (deja
+  enregistre, backend `bk_8257aa914bdc`, thinking on, sortie `json_schema`,
+  `max_token:32768`, spec effective
+  `bk_8257aa914bdc:google/gemini-3.1-pro-preview|thinking:on|max_token:32768|output:json_schema`)
+  apres autorisation operateur de l'endpoint (premiere tentative : HTTP 404,
+  politique ZDR du compte excluant les endpoints Google). Meme protocole que
+  D-J19 : copie
+  de `pilot.db`, jeu inchange de 100 segments apparies (dev 39 / test 61),
+  labels `anthropic/claude-sonnet-5.5` fixes, sans re-annotation, 1 passe par
+  lot. 20 fenetres re-jugees (wpilot ch. 1-6, 9-18, 20 ; wwitness ch. 1-3) :
+  42 appels juge gemini (40 ok, 2 erreurs retentees), 20 paires QA ; latence
+  juge mediane 87,6 s, p95 132,7 s, max 152,0 s ; cout juge 5,4827 $ + analyste
+  (scene) 0,2539 $ = 5,7367 $, sous le plafond de 8 $. Mesure barre majeure
+  (`calibrate --bar major --pair zh-fr`) : kappa dev **-0,040** (exactitude
+  0,897), kappa test **0,041** (exactitude 0,787). Barre E.6 : kappa dev
+  0,078 (exactitude 0,359), kappa test **0,087** (exactitude 0,443), ECE
+  **0,847**. **Garde de capacite : PAS eligible** (kappa test 0,041 <
+  `judge_kappa_min` 0,30 et ECE 0,847 > 0,10). Gemini ne depasse pas deepseek
+  sur la barre majeure (0,041 vs 0,138) et fait pire en ECE (0,847 vs 0,715).
+  **Conclusion : aucun juge teste ne passe la garde ; le controle humain reste
+  obligatoire.** Le role `judge` et les seuils sont inchanges ; aucun seuil
+  n'est applique.
 - **D-J2 (application du jeu B-8)** : l'application manuelle des valeurs calibrées
   (`ts-2026-10-30`) est **reportée** jusqu'au verdict de capacité de D-J1 (la
   calibration a été mesurée avec l'ancien juge).
@@ -1837,6 +1860,9 @@ sert du cache et n'est pas refacturé).*
    (famille deepseek), thinking coupe, `max_token:32768`, `output:json_schema` ; `qwen/qwen3.8-flash`
    est abandonne comme juge (600-850 s/appel, erreurs repetees ; D-J18). Le traducteur courant est
    `z-ai/glm-5.3-flash` (D-J12) ; les autres lignes du tableau restent l'etat du pilote du 27/10.
+   La requalification avec `google/gemini-3.1-pro-preview` (D-J20) est faite :
+   kappa test 0,041 (barre majeure) et 0,087 (E.6), ECE 0,847, **PAS eligible** ;
+   aucun juge teste ne passe la garde, le controle humain reste obligatoire.
 4. **Budget** : `budget_usd` = **10** (par run, pause à 90 %). Pire cas des trois chaînes : 30 USD,
    inférieur au crédit restant de la clé. Estimation attendue de quelques dollars (de l'ordre de 0,4 à
    1 M de jetons selon le modèle d'`architecture.md` §13) — **à remplacer par le coût mesuré**.
