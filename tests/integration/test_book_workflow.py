@@ -19,7 +19,7 @@ from typing import Any, cast
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from temporalio import activity
 from temporalio.client import Client, WorkflowHandle
@@ -51,7 +51,7 @@ from factory.temporal.activities.translation import (
 from factory.temporal.app import ACTIVITIES, WORKFLOWS
 from factory.temporal.book_workflow import ArcInfo, BookWorkflow
 from factory.temporal.deps import get_deps
-from factory.translation.pipeline import ChapterResult, translate_chapter
+from factory.translation.pipeline import ChapterResult, resume_stabilization_order, translate_chapter
 from tests.helpers import build_stub_gateway, default_models, make_transport
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -205,6 +205,31 @@ async def _final_count(
         return len(rows)
 
 
+def _chapter_segment_ids(chapter_index: int) -> Any:
+    """Sous-requete des segments d'un chapitre de l'oeuvre de test `w1`."""
+    return (
+        select(Segment.id)
+        .join(Chapter, Segment.chapter_id == Chapter.id)
+        .where(Chapter.work_id == "w1", Chapter.index == chapter_index)
+    )
+
+
+async def _chapter_row_count(
+    session_factory: async_sessionmaker[AsyncSession], chapter_index: int
+) -> int:
+    """Toutes les lignes `translations` d'un chapitre (historique compris)."""
+    async with session_factory() as session:
+        return int(
+            (
+                await session.execute(
+                    select(func.count(Translation.id)).where(
+                        Translation.segment_id.in_(_chapter_segment_ids(chapter_index))
+                    )
+                )
+            ).scalar_one()
+        )
+
+
 async def _wait_for_gate(handle: WorkflowHandle) -> None:
     for _ in range(200):
         try:
@@ -301,9 +326,22 @@ async def test_book_workflow_completes(temporal_env) -> None:
             task_queue=TASK_QUEUE,
         )
         result = cast(BookSummary, await handle.result())
+        # Le point fixe de reprise revalide les coutures que le parallelisme a
+        # laissees sur la source ; le compteur exact du premier run depend donc
+        # de l'entrelacement. La propriete precise est la reprise stable :
+        # le second run complet ne produit aucun appel LLM supplementaire.
+        calls_after_first = counter["n"]
+        again = await client.start_workflow(
+            BookWorkflow.run,
+            args=["w1", arcs, 4, False, 0],
+            id="book-w1-again",
+            task_queue=TASK_QUEUE,
+        )
+        await again.result()
     assert result.total_segments == 12
     assert result.total_accepted + result.total_flagged == 12
-    assert counter["n"] == 25  # 5 appels/chapitre + 4 balayages delta + métadonnées
+    assert calls_after_first >= 25
+    assert counter["n"] == calls_after_first, "reprise stable : zero appel LLM"
 
 
 async def test_continue_as_new(temporal_env) -> None:
@@ -326,8 +364,17 @@ async def test_continue_as_new(temporal_env) -> None:
             task_queue=TASK_QUEUE,
         )
         result = cast(BookSummary, await handle.result())
+        calls_after_first = counter["n"]
+        again = await client.start_workflow(
+            BookWorkflow.run,
+            args=["w1", arcs, 2, False, 0],
+            id="book-w1-again",
+            task_queue=TASK_QUEUE,
+        )
+        await again.result()
     assert result.total_segments == 12
-    assert counter["n"] == 25  # 2 lots × (2 chapitres × 5 appels + 2 balayages delta) + métadonnées
+    assert calls_after_first >= 25
+    assert counter["n"] == calls_after_first, "reprise stable apres continue-as-new : zero appel"
 
 
 async def test_worker_crash_recovery_no_duplicates(db_setup) -> None:
@@ -599,7 +646,9 @@ async def test_pause_between_seams_blocks_the_next_activity(temporal_env) -> Non
 
         await handle.signal("resume")
         await asyncio.wait_for(handle.result(), timeout=90)
-    assert starts == [1, 2, 3, 4]
+    # Coutures des lots, puis point fixe de reprise (harmonisation CLI) : le
+    # plan complet [1, 2, 3, 4] est rejoue une seconde fois en cloture.
+    assert starts == [1, 2, 3, 4, 1, 2, 3, 4]
 
 
 async def test_last_batch_seam_stabilizes_cascade(temporal_env) -> None:
@@ -646,7 +695,229 @@ async def test_last_batch_seam_stabilizes_cascade(temporal_env) -> None:
         )
         await handle.result()
 
-    assert starts == [2, 3]
+    # Cascade bornee dans la couture du lot, puis point fixe de reprise qui
+    # revalide le plan complet [1, 2, 3] (harmonisation avec le CLI).
+    assert starts == [2, 3, 1, 2, 3]
+
+
+async def test_resume_stabilizes_segment_marked_stale_during_pause(db_setup) -> None:
+    """Reprise : un segment `stale` apparu pendant une pause est re-traduit.
+
+    Temporal ne rejoue pas une activite d'arc deja terminee. Sans le point fixe
+    de reprise, le chapitre 1 resterait `stale` jusqu'a l'audit ; avec lui, le
+    plan complet est revalide comme dans `run_translation` (meme regle).
+    """
+    tmp_path, session_factory = db_setup
+    counter: dict[str, int] = {"n": 0}
+    _init_deps(session_factory, tmp_path, counter)
+    env = await WorkflowEnvironment.start_local()
+    try:
+        worker = _make_worker(
+            env.client,
+            [
+                translate_chapter_activity,
+                budget_status_activity,
+                summarize_activity,
+                seam_activity,
+                arc_audit_activity,
+                delta_discovery_activity,
+                invalidate_activity,
+                work_metadata_activity,
+            ],
+        )
+        async with worker:
+            arcs = [
+                ArcInfo(arc_id="w1.a00", arc_index=0, chapter_indices=[1]),
+                ArcInfo(arc_id="w1.a01", arc_index=1, chapter_indices=[2]),
+                ArcInfo(arc_id="w1.a02", arc_index=2, chapter_indices=[3]),
+            ]
+            handle = await env.client.start_workflow(
+                BookWorkflow.run,
+                args=["w1", arcs, 2, True, 0],
+                id="book-w1",
+                task_queue=TASK_QUEUE,
+            )
+            # Lot [ch1, ch2] termine : la seconde moitie reste a faire.
+            await _wait_for_gate(handle)
+            async with session_factory() as session:
+                await session.execute(
+                    update(Translation)
+                    .where(
+                        Translation.segment_id.in_(_chapter_segment_ids(1)),
+                        Translation.status.in_(("accepted", "flagged")),
+                    )
+                    .values(status="stale")
+                )
+                await session.commit()
+            calls_before = counter["n"]
+
+            await handle.signal("resume")
+            result = cast(BookSummary, await asyncio.wait_for(handle.result(), timeout=90))
+            calls_after_resume = counter["n"]
+            rows_after_resume = await _chapter_row_count(session_factory, 1)
+            # Idempotence : une reprise stable ne produit aucun nouvel appel.
+            again = await env.client.start_workflow(
+                BookWorkflow.run,
+                args=["w1", arcs, 2, False, 0],
+                id="book-w1-again",
+                task_queue=TASK_QUEUE,
+            )
+            await asyncio.wait_for(again.result(), timeout=90)
+    finally:
+        await env.shutdown()
+
+    assert result.total_segments == 9
+    assert counter["n"] > calls_before, "le chapitre stale doit etre re-traduit"
+    assert counter["n"] == calls_after_resume, "seconde reprise : zero appel LLM"
+    assert await _chapter_row_count(session_factory, 1) == rows_after_resume
+    async with session_factory() as session:
+        stale = (
+            await session.execute(
+                select(func.count(Translation.id)).where(
+                    Translation.segment_id.in_(_chapter_segment_ids(1)),
+                    Translation.status == "stale",
+                )
+            )
+        ).scalar_one()
+        finals = (
+            await session.execute(
+                select(func.count(func.distinct(Translation.segment_id))).where(
+                    Translation.segment_id.in_(_chapter_segment_ids(1)),
+                    Translation.status.in_(("accepted", "flagged")),
+                )
+            )
+        ).scalar_one()
+    assert stale == 0, "la ligne stale est reprise (meme cle : statut republie)"
+    assert finals == 3, "une ligne finale courante par segment du chapitre 1"
+
+
+async def test_resume_resews_seam_after_upstream_change(db_setup) -> None:
+    """Reprise : une couture dont l'amont a change pendant la pause est recousue.
+
+    Chapitre 1 (arc 0) et chapitres 2-3 (arc 1) sont termines ; on modifie le
+    texte publie du chapitre 1, ce qui change la continuite (`window_tail`) du
+    chapitre 2. Sa couture n'est pas marquee `stale` en base : seul le point fixe
+    de reprise revalide son `context_hash` et le re-traduit.
+    """
+    tmp_path, session_factory = db_setup
+    counter: dict[str, int] = {"n": 0}
+    _init_deps(session_factory, tmp_path, counter)
+    env = await WorkflowEnvironment.start_local()
+    try:
+        worker = _make_worker(
+            env.client,
+            [
+                translate_chapter_activity,
+                budget_status_activity,
+                summarize_activity,
+                seam_activity,
+                arc_audit_activity,
+                delta_discovery_activity,
+                invalidate_activity,
+                work_metadata_activity,
+            ],
+        )
+        async with worker:
+            arcs = [
+                ArcInfo(arc_id="w1.a00", arc_index=0, chapter_indices=[1]),
+                ArcInfo(arc_id="w1.a01", arc_index=1, chapter_indices=[2, 3]),
+                ArcInfo(arc_id="w1.a02", arc_index=2, chapter_indices=[4]),
+            ]
+            handle = await env.client.start_workflow(
+                BookWorkflow.run,
+                args=["w1", arcs, 1, True, 0],
+                id="book-w1",
+                task_queue=TASK_QUEUE,
+            )
+            await _wait_for_gate(handle)  # lot 1 : chapitre 1
+            await handle.signal("resume")
+            await _wait_for_gate(handle)  # lot 2 : chapitres 2-3
+            async with session_factory() as session:
+                rows = (
+                    await session.execute(
+                        select(Translation).where(
+                            Translation.segment_id.in_(_chapter_segment_ids(1)),
+                            Translation.status.in_(("accepted", "flagged")),
+                        )
+                    )
+                ).scalars().all()
+                for row in rows:
+                    row.texte = f"{row.texte} (revision)"
+                await session.commit()
+            calls_before = counter["n"]
+
+            await handle.signal("resume")
+            result = cast(BookSummary, await asyncio.wait_for(handle.result(), timeout=90))
+            calls_after_resume = counter["n"]
+            rows_after_resume = await _chapter_row_count(session_factory, 2)
+            # Idempotence : la couture recousue ne bouge plus au run suivant.
+            again = await env.client.start_workflow(
+                BookWorkflow.run,
+                args=["w1", arcs, 1, False, 0],
+                id="book-w1-again",
+                task_queue=TASK_QUEUE,
+            )
+            await asyncio.wait_for(again.result(), timeout=90)
+    finally:
+        await env.shutdown()
+
+    assert result.total_segments == 12
+    assert counter["n"] > calls_before, "la couture perimee doit etre re-traduite"
+    assert counter["n"] == calls_after_resume, "seconde reprise : zero appel LLM"
+    assert await _chapter_row_count(session_factory, 2) == rows_after_resume
+
+
+async def test_resume_fixpoint_is_idempotent(temporal_env) -> None:
+    """Deux reprises completes : meme plan, aucun travail duplique.
+
+    Le second run rejoue toutes les activites d'arc, mais le point fixe
+    (`_is_finalized`) saute chaque chapitre : aucun appel LLM, aucune ligne
+    ajoutee. Le plan de reprise est deterministe (`resume_stabilization_order`).
+    """
+    client, counter, _tmp_path, session_factory = temporal_env
+    arcs = [
+        ArcInfo(arc_id=f"w1.a{i:02d}", arc_index=i, chapter_indices=[i + 1])
+        for i in range(4)
+    ]
+    worker = _make_worker(
+        client,
+        [
+            translate_chapter_activity,
+            budget_status_activity,
+            summarize_activity,
+            seam_activity,
+            arc_audit_activity,
+            delta_discovery_activity,
+            invalidate_activity,
+            work_metadata_activity,
+        ],
+    )
+    async with worker:
+        first = await client.start_workflow(
+            BookWorkflow.run,
+            args=["w1", arcs, 4, False, 1],
+            id="book-w1",
+            task_queue=TASK_QUEUE,
+        )
+        result = cast(BookSummary, await first.result())
+        assert result.total_segments == 12
+        calls_after_first = counter["n"]
+        rows_after_first = await _final_count(session_factory, "w1")
+
+        again = await client.start_workflow(
+            BookWorkflow.run,
+            args=["w1", arcs, 4, False, 1],
+            id="book-w1-again",
+            task_queue=TASK_QUEUE,
+        )
+        result2 = cast(BookSummary, await again.result())
+    assert result2.total_segments == 12
+    assert counter["n"] == calls_after_first, "reprise idempotente : aucun appel LLM"
+    assert await _final_count(session_factory, "w1") == rows_after_first
+
+    plan = resume_stabilization_order([4, 2, 1, 3])
+    assert plan == [1, 2, 3, 4]
+    assert resume_stabilization_order(plan) == plan
 
 
 async def test_only_chapters_scope_limits_activities(temporal_env) -> None:

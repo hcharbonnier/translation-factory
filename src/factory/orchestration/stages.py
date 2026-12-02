@@ -22,7 +22,7 @@ from factory.db import persist
 from factory.llm.artifacts import artifact_id
 from factory.llm.client import LlmGateway, role_usage
 from factory.llm.config_store import effective_models
-from factory.llm.roles import SECOND_CHANCE_ROLE
+from factory.llm.roles import SECOND_CHANCE_ROLE, ModelsConfig
 from factory.orchestration.errors import JobCanceled
 from factory.orchestration.guards import ModelDriftGuard
 
@@ -692,6 +692,46 @@ async def _translation_pending(
     return False
 
 
+async def _translation_has_stale_window(
+    session: AsyncSession,
+    work_id: str,
+    *,
+    models: ModelsConfig,
+    settings: Settings,
+) -> bool:
+    """Un chapitre finalise a-t-il un `context_hash` perime (couture a recoudre) ?
+
+    La file `stale` couvre l'invalidation bible ; une couture dont l'amont a
+    change pendant une reprise n'est pas marquee `stale` et pourtant son texte
+    n'est plus servi par le contexte courant. Meme regle que le point fixe
+    CLI/Temporal (`_is_finalized`) : on rejoue les fenetres, et l'etape ne peut
+    etre sautee que si aucun hash ne diverge. La pre-passe absente laisse le
+    sort a l'etape de traduction (elle echouera explicitement), pas a un saut
+    silencieux.
+    """
+    from factory.audit.invalidation import find_stale_chapters
+    from factory.context.alias_index import AliasIndex
+
+    bible = await persist.load_bible(session, work_id)
+    if bible is None:
+        return False
+    translator_cfg = models.roles.get("translator")
+    if translator_cfg is None:
+        # Aucun modele configure : impossible de rejouer les fenetres (et la
+        # traduction echouera explicitement). Ne masque pas un saut silencieux.
+        return False
+    alias_index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
+    stale = await find_stale_chapters(
+        session,
+        work_id,
+        bible,
+        alias_index,
+        translator_cfg,
+        settings.prompts_version,
+    )
+    return bool(stale)
+
+
 async def run_audit_stage(ctx: StageContext) -> dict[str, Any]:
     """Audit de cohérence par œuvre + boucle fermée (M4, G-1).
 
@@ -944,6 +984,13 @@ async def run_pipeline_stage(ctx: StageContext) -> dict[str, Any]:
                 pending = await _translation_pending(
                     session, ctx.work_id, second_chance_model=sc_cfg.spec if sc_cfg else None
                 )
+                if not pending:
+                    # Reprise : une couture dont l'amont a change n'est pas
+                    # `stale` en base ; le plan de reprise doit quand meme la
+                    # rejouer (jamais de texte perime servi comme « a jour »).
+                    pending = await _translation_has_stale_window(
+                        session, ctx.work_id, models=models, settings=ctx.settings
+                    )
             return None if pending else "toutes les traductions sont à jour"
         if stage in ("audit", "export"):
             key = _export_params_key(options.get("export", {})) if stage == "export" else ""
