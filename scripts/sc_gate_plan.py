@@ -7,8 +7,10 @@ import hashlib
 import json
 import os
 import sys
+from pathlib import Path
 
 from sqlalchemy import select
+from sqlalchemy.engine import make_url
 
 from factory.config import get_settings
 from factory.context.alias_index import AliasIndex
@@ -22,6 +24,20 @@ from factory.translation import translator as translator_mod
 
 WORKS = ("wpilot", "wwitness")
 TARGET = {"wpilot": 20, "wwitness": 8}
+
+
+def refuse_repository_pilot(db_url: str) -> None:
+    """Never read or patch the repository pilot.db: measurement works on a copy."""
+    database = make_url(db_url).database
+    if not database:
+        return
+    target = Path(database).resolve()
+    repository_pilot = (Path(__file__).resolve().parents[1] / "pilot.db").resolve()
+    if target.name.lower() == "pilot.db" or target == repository_pilot:
+        raise SystemExit(
+            "refusing the repository pilot.db; point FACTORY_DB_URL at the "
+            "measurement copy (pilot-run.db)"
+        )
 
 
 async def published_rows(session, segment_ids):
@@ -38,6 +54,7 @@ async def published_rows(session, segment_ids):
 
 async def main() -> None:
     settings = get_settings()
+    refuse_repository_pilot(settings.db_url)
     engine = make_engine(settings)
     await ensure_schema(engine)
     sessions = make_session_factory(engine)

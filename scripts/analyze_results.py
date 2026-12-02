@@ -1,3 +1,5 @@
+"""Read-only printout of the paired artifacts; opens no database and no secret."""
+
 import json
 
 with open("artifacts/sc-gate-results.json", encoding="utf-8") as fh:

@@ -20,6 +20,7 @@ import time
 from pathlib import Path
 
 from sqlalchemy import func, select
+from sqlalchemy.engine import make_url
 
 from factory.config import get_settings
 from factory.context.alias_index import AliasIndex
@@ -44,6 +45,20 @@ RUN_ID = "eval-sc-gate-20261202"
 MIN_GAIN = 0.05
 GRID = (0.0, 0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.08, 0.10, 0.12, 0.15, 0.20, 0.30)
 TERMINAL = ("quota", "rate limit", "429", "401", "403", "auth", "timed out", "timeout")
+
+
+def refuse_repository_pilot(db_url: str) -> None:
+    """Never read or patch the repository pilot.db: measurement works on a copy."""
+    database = make_url(db_url).database
+    if not database:
+        return
+    target = Path(database).resolve()
+    repository_pilot = (Path(__file__).resolve().parents[1] / "pilot.db").resolve()
+    if target.name.lower() == "pilot.db" or target == repository_pilot:
+        raise SystemExit(
+            "refusing the repository pilot.db; point FACTORY_DB_URL at the "
+            "measurement copy (pilot-run.db)"
+        )
 
 
 def _is_terminal(exc: BaseException) -> bool:
@@ -148,6 +163,7 @@ def _mean_ci(values: list[float], seed: int = 42) -> tuple[float, float, float]:
 
 async def run(sample: dict, limit: int | None, resume_path: Path) -> int:
     settings = get_settings()
+    refuse_repository_pilot(settings.db_url)
     engine = make_engine(settings)
     await ensure_schema(engine)
     sessions = make_session_factory(engine)
@@ -173,6 +189,7 @@ async def run(sample: dict, limit: int | None, resume_path: Path) -> int:
                 bible_by_work[work_id] = bible
             gateway = build_gateway(settings, models, sessions, run_id=RUN_ID)
             prompt_version = settings.prompts_version
+            first_work = work_by_id[WORK_ORDER[0]]
             scene_prompt, _tr, judge_prompt, repair_prompt, judge_confirm = (
                 translation_pipeline._format_prompts(
                     scene_mod.load_scene_prompt(settings.prompts_dir, prompt_version),
@@ -180,8 +197,8 @@ async def run(sample: dict, limit: int | None, resume_path: Path) -> int:
                     judge_mod.load_judge_prompt(settings.prompts_dir, prompt_version),
                     repair_mod.load_repair_prompt(settings.prompts_dir, prompt_version),
                     judge_mod.load_judge_confirm_prompt(settings.prompts_dir, prompt_version),
-                    "zh-s",
-                    "fr",
+                    first_work.source_language,
+                    first_work.target_language,
                 )
             )
             judge_model = models.get("judge").spec
@@ -278,8 +295,6 @@ async def run(sample: dict, limit: int | None, resume_path: Path) -> int:
                             window, work.source_language),
                         settings=settings,
                     )
-                    base_statuses = routing.segment_statuses(
-                        window.segment_ids, base_checks, base_out.result, settings=settings)
                     sc_targets = translation_pipeline._sc_targets(
                         window, list(base_out.result.issues), list(base_checks), settings=settings)
                     targets = [t for t in sc_targets if t in baseline_texts]
@@ -395,11 +410,11 @@ async def run(sample: dict, limit: int | None, resume_path: Path) -> int:
     finally:
         await engine.dispose()
 
-    _aggregate(records, resume_path, sample, settings, models, gateway, usage, stop_reason)
+    _aggregate(records, resume_path, sample, settings, models, usage, stop_reason)
     return 0 if not stop_reason else 2
 
 
-def _aggregate(records, path, sample, settings, models, gateway, usage, stop_reason) -> None:
+def _aggregate(records, path, sample, settings, models, usage, stop_reason) -> None:
     done = [r for r in records.values() if r.get("status") == "done" and r.get("attempted")]
     gains = [r["raw_gain"] for r in done]
     mean, lo, hi = _mean_ci(gains)

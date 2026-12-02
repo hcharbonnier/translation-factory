@@ -10,8 +10,16 @@ from __future__ import annotations
 import json
 import sqlite3
 import sys
+from pathlib import Path
 
 path = sys.argv[1] if len(sys.argv) > 1 else "pilot-run.db"
+target = Path(path).resolve()
+repository_pilot = (Path(__file__).resolve().parents[1] / "pilot.db").resolve()
+if target.name.lower() == "pilot.db" or target == repository_pilot:
+    raise SystemExit(
+        "refusing to modify the repository pilot.db; pass the measurement copy "
+        "(default: pilot-run.db)"
+    )
 con = sqlite3.connect(path)
 con.row_factory = sqlite3.Row
 

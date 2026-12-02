@@ -102,6 +102,7 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
   n'est donc pas le verrou sur ces donnees : 0,05 est conserve comme pre-enregistre, sans
   preuve qu'il soit trop bas ou trop haut ; requalifier le candidat seconde chance avant
   toute ouverture par defaut. Detail : `artifacts/sc-gate-results.json`.
+  Le defaut `second_chance_enabled` reste **false** ; aucune activation par defaut n'est decidee.
 - [x] **A-7** hygiène (`extract.md`, docstring, paramètre `source`, tie-break `(attempt, id)`)
 - [x] **A-8** dégradations visibles au bilan (`variant_pairs_dropped`, `unfound_forms`,
       `profile_fallbacks`, `seam_skipped`) — `test_degradations.py`

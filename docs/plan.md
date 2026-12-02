@@ -393,6 +393,7 @@ chapitre/œuvre jamais traduits (E-4 ✔).
   (rang inferieur a `flagged`) et une perd un segment accepte : sur cet echantillon l'ordre
   rang -> acceptes -> score decide avant la marge. 0,05 est conserve (pre-enregistre, aucune
   preuve de sur- ou sous-calibration) ; le blocage est le candidat seconde chance, pas le seuil.
+  Le defaut `second_chance_enabled` reste **false** : aucune activation par defaut.
 
 ### 4.5 Décisions du 29/10 soir (opérateur)
 
