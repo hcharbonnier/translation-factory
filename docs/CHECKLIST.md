@@ -93,7 +93,16 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
 - [x] **A-4** couture du dernier lot + cascade bornée (`BookWorkflow`) — `test_book_workflow.py`
 - [x] **A-5** budget `seam-*` agrégé, `BudgetExceeded` non retryable
 - [x] **A-6** seconde chance : statut publié, marge `second_chance_min_gain`, `reasoning_effort`
-- [ ] **A-6 reste** : calibrer la marge en contexte réel (A/B) → J2
+- [x] **A-6 reste** : marge mesuree le 02/12/2026 (A/B apparie, 23 fenetres wpilot+wwitness,
+  juge substitue `deepseek/deepseek-v4.1-flash-1017` `thinking:off` car `qwen/qwen3.8-flash`
+  inutilisable). Gain MQM brut moyen +0,0097 (IC95 -0,0113..+0,0292), 15 hausses / 8 baisses
+  (signe bilateral p=0,21), 0 egalite. A `min_gain`=0,05 la porte ne selectionne aucune
+  fenetre (0/23, gain realise 0) ; 4 fenetres depassent +0,05 en score seul mais 3 retombent
+  en verdict `repair` et 1 perd un segment accepte (ordre rang -> acceptes -> score). Le seuil
+  n'est donc pas le verrou sur ces donnees : 0,05 est conserve comme pre-enregistre, sans
+  preuve qu'il soit trop bas ou trop haut ; requalifier le candidat seconde chance avant
+  toute ouverture par defaut. Detail : `artifacts/sc-gate-results.json`.
+  Le defaut `second_chance_enabled` reste **false** ; aucune activation par defaut n'est decidee.
 - [x] **A-7** hygiène (`extract.md`, docstring, paramètre `source`, tie-break `(attempt, id)`)
 - [x] **A-8** dégradations visibles au bilan (`variant_pairs_dropped`, `unfound_forms`,
       `profile_fallbacks`, `seam_skipped`) — `test_degradations.py`
@@ -872,7 +881,9 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       requis pour la validation actuelle
 - [ ] A/B qualite/cout du fenetrage dynamique contre le mode fixe 25
 - [ ] **Seconde chance — avant activation par défaut** : A/B avec le gate ouvert (taux de flaggés
-      résolus sans humain, coût par segment accepté, MQM en aveugle) + recalibration du juge
+      resolus sans humain, cout par segment accepte, MQM en aveugle) + recalibration du juge.
+      Premier A/B le 02/12/2026 (23 fenetres, juge substitue) : porte a 0,05 inatteignable
+      (0/23 selectionnee, gain brut moyen +0,0097 non significatif) ; activation non justifiee.
 - [x] Docs : `architecture.md` §8.2/8.3 (déjà à jour), `deployment.md` (inventaire des
       variables), `implementation-plan.md` (`models.yaml`, `httpx`) - alignés 01/12
 

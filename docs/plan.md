@@ -23,7 +23,7 @@ par paire de langues ; zh→fr reste le cas de référence et le test de non-ré
 |---|---|---|
 | Socle (ingestion, pré-passe, traduction, QA, export, orchestration, webui, séries, couche LiteLLM) | **Livré** | `CHECKLIST.md` §1–§8 |
 | Nommage des entités (`N1`–`N9`) | **Livré** | décisions §4.2 ; jeu annote zh->fr livre 02/12 ; reste les ablations du protocole (section 7) |
-| Lot A (corrections de correction) | **Livré** | `A-1`…`A-8` ; reste : calibrer la marge de seconde chance |
+| Lot A (corrections de correction) | **Livre** | `A-1`...`A-8` ; marge de seconde chance mesuree le 02/12/2026 (A/B 23 fenetres : 0,05 inatteignable, gain brut non significatif) |
 | Lot B (QA SOTA) | **Livré** | `B-1`...`B-9` (B-6/B-7/B-8/B-9 clôturés 30/10) ; constantes de routage migrées dans `Settings` (01/12) ; reste : écriture des jeux datés par `B-8` |
 | Lots C, D (D-9 inclus), E, F, G | **Livré** | §5 : J5 04/11, J6 05/11, D-9 05/11, J7 05/11, J8 06/11 |
 | Validation des hypotheses | `V-1`...`V-8`, `V-8a`, `V-11`, `V-14`, `V-15` livres ; `V-13` : corpus latin ferme 02/12, decision de promotion en attente de mesure | `V-10a` (CLI `probe`) livre 01/12 ; `V-10b` (onglet « Sondes ») livre 02/12 ; `V-9` : instrument livre 02/12, mesure LLM reelle en campagne separee ; `V-12` differe |
@@ -226,7 +226,7 @@ chapitre/œuvre jamais traduits (E-4 ✔).
 | T5 | Réparation appauvrie (ni style, scène, continuité, voisinage) | F-5 | ✔ (06/11 : scène + voisinage ±2 + but reformulate) |
 | T6 | Défaut sans `segment_ids` → réparation de la fenêtre entière | F-6 | ✔ (06/11 : locus probables ou warning) |
 | T7 | Continuité en début d'arc : verbatim = texte source non étiqueté | F-8 | ✔ (06/11 : omission au premier passage) |
-| T8 | Seconde chance : statut publié, marge, `reasoning_effort` | A-6 | ✔ (marge à calibrer) |
+| T8 | Seconde chance : statut publie, marge, `reasoning_effort` | A-6 | OK (marge mesuree 02/12 : 0,05 non atteint sur 23 fenetres ; gain brut +0,0097, IC95 -0,0113..+0,0292) |
 | T9 | `is_hard_window` : un segment escalade tout le chapitre ; heuristiques POEM/SYSTEM propres au zh | F-9 | ○ |
 | T10 | Hardcodés zh→fr en chemin générique (tu/vous, politesse, `chengyu`) | F-10 | ✔ (06/11 ; typos A-7 ✔) |
 | T11 | Température 0,2 en dur | F-9 | ○ |
@@ -385,6 +385,15 @@ chapitre/œuvre jamais traduits (E-4 ✔).
   fichier ; `QaCategory` = 6 valeurs (parité épinglée avec `prompts/v5/judge.md`).
 - **Seconde chance (A-6)** : compare le statut publié (`REPAIR` ramené à `FLAGGED`), marge
   `second_chance_min_gain` = 0,05, transmet `reasoning_effort`.
+  **Mesure du 02/12/2026** (A/B apparie, 23 fenetres wpilot+wwitness, juge substitue
+  `deepseek/deepseek-v4.1-flash-1017` `thinking:off`, `qwen/qwen3.8-flash` inutilisable) :
+  gain MQM brut moyen **+0,0097** (IC95 -0,0113..+0,0292), 15 hausses / 8 baisses / 0 egalite,
+  signe bilateral p=0,21 ; a 0,05 la porte selectionne **0/23** fenetre (gain realise 0).
+  Quatre fenetres depassent +0,05 en score seul, mais trois retombent en verdict `repair`
+  (rang inferieur a `flagged`) et une perd un segment accepte : sur cet echantillon l'ordre
+  rang -> acceptes -> score decide avant la marge. 0,05 est conserve (pre-enregistre, aucune
+  preuve de sur- ou sous-calibration) ; le blocage est le candidat seconde chance, pas le seuil.
+  Le defaut `second_chance_enabled` reste **false** : aucune activation par defaut.
 
 ### 4.5 Décisions du 29/10 soir (opérateur)
 
@@ -782,7 +791,12 @@ la CHECKLIST, et — dès J2 — une ablation (§7).
   alerte, `copy_similarity`). Decision de promotion de `target_script` /
   `target_language_id` en attente de mesure sur ce corpus. Verdict `ok` requis pour garder un de
   ces controles en `blocking` (§2.2).
-- **A-6 (reste)** : calibrer `second_chance_min_gain` en contexte réel (A/B).
+- **A-6 (reste)** : marge `second_chance_min_gain` mesuree en contexte reel le 02/12/2026
+  (A/B apparie, 23 fenetres wpilot+wwitness, juge substitue deepseek-v4.1-flash thinking:off).
+  Gain brut moyen +0,0097 (IC95 -0,0113..+0,0292), 15/8, signe p=0,21 ; 0,05 selectionne 0/23
+  fenetre (4 depassent +0,05 en score seul, mais rang/acceptes les bloquent). Conclusion :
+  0,05 conserve sans changement, porte inerte sur cet echantillon ; requalification du candidat
+  seconde chance requise avant ouverture par defaut.
 - **K3 — requalification κ du juge (03/11, D-J17 — mesure faite, dette
   actée)** : cycle complet D-J13 exécuté sur le jeu apparié D-J8 (39 dev /
   61 test, corpus glm, votes uniformisés par `rejudge`, fills proxy en
@@ -1375,7 +1389,7 @@ les tranche pas.
 | `MQM_FAIL_THRESHOLD` | 10,0 | `Settings` (repli `routing.py`) | calibrable |
 | `CONFIDENCE_THRESHOLD` | 0,6 | `Settings` (repli `routing.py`) | calibrable ; **non calibré** |
 | `minor_issue_threshold` | 3 | `Settings` | pré-enregistré ; livré 01/12 |
-| `second_chance_min_gain` | 0,05 | `Settings` | calibrable (A/B) |
+| `second_chance_min_gain` | 0,05 | `Settings` | mesure le 02/12/2026 : 0/23 fenetre atteint 0,05 ; conserve |
 | `generic_copy_of_source_ratio` | 90 (échelle rapidfuzz) | `Settings` | fixé par V-13 |
 | `generic_ngram_min_repeats` | 3 | `Settings` | fixé par sonde |
 | `generic_lingua_enabled` / `_min_confidence` | faux / 0,5 | `Settings` | fixé par V-13 |
