@@ -632,6 +632,7 @@ class JobManager:
             await model_guard.check(self._session_factory)
             if model_guard.divergences:
                 summary = {**summary, "model_drift": model_guard.divergences}
+            summary = {**summary, "model_switches": model_guard.model_switches}
             # Finalisation (BF-07) : l'état demandé pendant la dernière unité fait
             # foi — jamais un `done` qui écraserait un arrêt ou une pause en cours.
             current = (await self.get(job_id)).status

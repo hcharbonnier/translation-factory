@@ -1031,8 +1031,10 @@ async def run_pipeline_stage(ctx: StageContext) -> dict[str, Any]:
         "steps": len(executed),
         "results": results,
     }
-    if ctx.model_guard is not None and ctx.model_guard.divergences:
-        summary["model_drift"] = ctx.model_guard.divergences
+    if ctx.model_guard is not None:
+        summary["model_switches"] = ctx.model_guard.model_switches
+        if ctx.model_guard.divergences:
+            summary["model_drift"] = ctx.model_guard.divergences
     if executed:
         summary["completed"] = " → ".join(executed)
     if skipped:

@@ -21,6 +21,7 @@ from factory.orchestration import guards
 from factory.orchestration.guards import ModelDriftGuard, role_specs
 from factory.orchestration.manager import JobManager
 from factory.orchestration.stages import StageContext, run_pipeline_stage
+from factory.web.schemas import JobOut
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -72,6 +73,40 @@ def test_a_new_spec_value_is_a_new_divergence() -> None:
     assert len(guard.observe({"translator": "a2"})) == 1
     assert len(guard.observe({"translator": "a3"})) == 1
     assert len(guard.divergences) == 2
+
+
+def test_stable_run_counts_zero_switches() -> None:
+    guard = ModelDriftGuard({"translator": "a", "judge": "b"})
+    assert guard.model_switches == 0
+    guard.observe({"translator": "a", "judge": "b"})
+    guard.observe({"translator": "a", "judge": "b"})
+    assert guard.model_switches == 0
+
+
+def test_translator_and_judge_switches_are_counted_once_per_change() -> None:
+    guard = ModelDriftGuard({"translator": "a", "judge": "b"})
+    guard.observe({"translator": "a2", "judge": "b"})
+    assert guard.model_switches == 1
+    guard.observe({"translator": "a2", "judge": "b"})
+    assert guard.model_switches == 1
+    guard.observe({"translator": "a2", "judge": "b2"})
+    assert guard.model_switches == 2
+    guard.observe({"translator": "a", "judge": "b2"})
+    assert guard.model_switches == 3
+
+
+def test_replayed_observation_does_not_increment_twice() -> None:
+    guard = ModelDriftGuard({"translator": "a"})
+    guard.observe({"translator": "a2"})
+    for _ in range(3):
+        guard.observe({"translator": "a2"})
+    assert guard.model_switches == 1
+
+
+def test_other_role_changes_are_not_counted() -> None:
+    guard = ModelDriftGuard({"translator": "a", "judge": "b", "summarizer": "s"})
+    guard.observe({"translator": "a", "judge": "b", "summarizer": "s2"})
+    assert guard.model_switches == 0
 
 
 def test_empty_and_absent_specs_are_handled() -> None:
@@ -149,6 +184,7 @@ async def test_pipeline_boundaries_warn_once_per_divergence(engine, tmp_path: Pa
     assert len(guard.divergences) == 2
     assert {entry["role"] for entry in guard.divergences} == {"translator", "judge"}
     assert summary["model_drift"] == guard.divergences
+    assert summary["model_switches"] == 2
 
 
 async def test_matching_pipeline_has_no_drift_key_and_checks_once_per_boundary(
@@ -195,6 +231,7 @@ async def test_matching_pipeline_has_no_drift_key_and_checks_once_per_boundary(
         summary = await run_pipeline_stage(ctx)
 
     assert "model_drift" not in summary
+    assert summary["model_switches"] == 0
     assert guard.divergences == []
     assert [record for record in caplog.records if record.name == "factory.orchestration.guards"] == []
     assert len(checkpoints) == 20
@@ -228,4 +265,8 @@ async def test_manager_records_drift_in_run_summary(engine, tmp_path: Path, monk
     assert done.status == "done"
     assert done.result is not None
     assert done.result["units"] == 1
+    assert done.result["model_switches"] == 1
     assert done.result["model_drift"] == [{"role": "translator", "expected": "old", "current": "new"}]
+    view = JobOut.model_validate(done)
+    assert view.result is not None
+    assert view.result["model_switches"] == 1

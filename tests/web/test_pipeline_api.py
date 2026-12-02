@@ -116,7 +116,7 @@ async def test_job_lifecycle_over_api(harness: PipelineHarness) -> None:
         jobs = (await client.get("/api/works/w1/jobs")).json()
         final = next(j for j in jobs if j["id"] == job["id"])
         assert final["status"] == "done"
-        assert final["result"] == {"units": 3}
+        assert final["result"] == {"units": 3, "model_switches": 0}
 
         detail = (await client.get("/api/works/w1")).json()
         assert detail["stages"]["prepass"] == "done"

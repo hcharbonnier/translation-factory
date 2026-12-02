@@ -1163,6 +1163,8 @@ aucune constante de `qa/routing.py` touchée, `judge.md` non édité.
       mineur 3), lues par `qa/routing.py` et `qa/thresholds.py`
 - [x] Garde de dérive de modèle aux frontières d'étape (`ModelDriftGuard`, `warning` seul,
       `jobs.result.model_drift`, dédoublonnage, fail-open)
+- [x] Compteur de commutations translator/judge aux frontieres d'etape
+      (`ModelDriftGuard.model_switches`, `jobs.result.model_switches`, warning seul) 02/12
 - [x] CLI `probe` (dix sondes) et rapports JSON uniformes `artifacts/probes/<work>/<date>.json`
       (V-10a)
 - [x] Goldens de typographie par profil (`fr`, `en`, `other`) : sortie exacte + idempotence,

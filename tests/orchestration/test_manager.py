@@ -163,7 +163,7 @@ async def test_pause_resume_without_loss_or_duplication(engine) -> None:
 
     done = await manager.get(job.id)
     assert done.status == "done"
-    assert done.result == {"units": 8}
+    assert done.result == {"units": 8, "model_switches": 0}
     assert await unit_rows(session_factory, "w-test") == (8, 8)
 
 

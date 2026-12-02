@@ -55,6 +55,10 @@ async def operator_state(session: AsyncSession) -> tuple[str, datetime | None]:
 
 logger = logging.getLogger(__name__)
 
+# Roles dont une commutation de spec est comptee au niveau du run : ce sont les
+# seuls roles dont le changement invalide le corpus traduit (invariant 6).
+MODEL_SWITCH_ROLES = frozenset({"translator", "judge"})
+
 
 def role_specs(models: Any) -> dict[str, str]:
     """Spec effectif de chaque role configure (modele + reglages de requete)."""
@@ -83,6 +87,12 @@ class ModelDriftGuard:
         self._snapshot = dict(snapshot)
         self._warned: set[tuple[str, str, str]] = set()
         self._divergences: list[dict[str, str | None]] = []
+        # Derniere spec observee par role de commutation, amorcee sur le snapshot
+        # du run : la premiere observation divergente compte deja une commutation.
+        self._last_specs: dict[str, str | None] = {
+            role: self._snapshot.get(role) for role in MODEL_SWITCH_ROLES
+        }
+        self._switch_count = 0
 
     @property
     def snapshot(self) -> dict[str, str]:
@@ -92,8 +102,22 @@ class ModelDriftGuard:
     def divergences(self) -> list[dict[str, str | None]]:
         return [dict(entry) for entry in self._divergences]
 
+    @property
+    def model_switches(self) -> int:
+        """Nombre de commutations translator/judge observees depuis le snapshot."""
+        return self._switch_count
+
+    def _observe_switches(self, current: Mapping[str, str]) -> None:
+        for role in sorted(MODEL_SWITCH_ROLES):
+            actual = current.get(role)
+            if self._last_specs.get(role) == actual:
+                continue
+            self._last_specs[role] = actual
+            self._switch_count += 1
+
     def observe(self, current: Mapping[str, str]) -> list[dict[str, str | None]]:
         """Enregistre les divergences nouvelles, journalise, retourne ces dernieres."""
+        self._observe_switches(current)
         fresh: list[dict[str, str | None]] = []
         for role in sorted(set(self._snapshot) | set(current)):
             expected = self._snapshot.get(role)
