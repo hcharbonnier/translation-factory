@@ -5,7 +5,7 @@ explicit number of paid calls (hard cap 8) with a fixed output budget, and it
 records the SDK model_cost rendering next to the usage the provider reports.
 
 Usage:
-    uv run python scripts/validate_llm_provider.py --max-calls 3
+    uv run python scripts/validate_llm_provider.py --model deepseek/deepseek-v4-flash --max-calls 3
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ import os
 import sys
 import tempfile
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -43,7 +44,39 @@ FATAL_NAMES = {
     "RateLimitError",
     "BudgetExceededError",
     "NotFoundError",
+    "CallBudgetError",
 }
+
+
+class CallBudgetError(RuntimeError):
+    """Raised before a paid call when the validated budget is exhausted."""
+
+
+@dataclass
+class CallBudget:
+    """Explicit paid-call counter, claimed at every network call site."""
+
+    limit: int
+    used: int = 0
+
+    def claim(self) -> None:
+        if self.used >= self.limit:
+            raise CallBudgetError(f"call budget exhausted ({self.used}/{self.limit})")
+        self.used += 1
+
+
+def redact(value: Any, secret: str) -> Any:
+    """Recursively replace the secret in printable values (defence in depth)."""
+    if not secret:
+        return value
+    if isinstance(value, str):
+        return value.replace(secret, "[REDACTED]")
+    if isinstance(value, dict):
+        return {key: redact(item, secret) for key, item in value.items()}
+    if isinstance(value, list):
+        return [redact(item, secret) for item in value]
+    return value
+
 OPENROUTER_SAFE_FIELDS = (
     "usage",
     "usage_daily",
@@ -204,7 +237,12 @@ def sdk_cost_detail(response: Any) -> tuple[float, str | None]:
 
 
 async def chat_surface(
-    model: str, base_url: str, api_key: str, artifacts_dir: Path, db_url: str
+    model: str,
+    base_url: str,
+    api_key: str,
+    artifacts_dir: Path,
+    db_url: str,
+    budget: CallBudget,
 ) -> dict[str, Any]:
     """One chat call through the project gateway, journaled in llm_calls."""
     engine = make_engine(url=db_url)
@@ -229,6 +267,7 @@ async def chat_surface(
     started = time.perf_counter()
     try:
         async with factory() as session:
+            budget.claim()
             text, call = await gateway.complete_text(
                 session=session,
                 role="probe",
@@ -271,7 +310,9 @@ async def chat_surface(
         await engine.dispose()
 
 
-async def responses_surface(model: str, base_url: str, api_key: str) -> dict[str, Any]:
+async def responses_surface(
+    model: str, base_url: str, api_key: str, budget: CallBudget
+) -> dict[str, Any]:
     """One call on the Responses API, only with SDK capability evidence."""
     config = capabilities(model).get("responses_config")
     if not isinstance(config, str) or not config:
@@ -282,6 +323,7 @@ async def responses_surface(model: str, base_url: str, api_key: str) -> dict[str
         }
     started = time.perf_counter()
     try:
+        budget.claim()
         response = await litellm.aresponses(
             model=f"openai/{model}",
             input="Reply with the single word OK.",
@@ -318,7 +360,9 @@ async def responses_surface(model: str, base_url: str, api_key: str) -> dict[str
         }
 
 
-async def reasoning_surface(model: str, base_url: str, api_key: str) -> dict[str, Any]:
+async def reasoning_surface(
+    model: str, base_url: str, api_key: str, budget: CallBudget
+) -> dict[str, Any]:
     """One call carrying reasoning_effort, if the SDK lists the parameter."""
     caps = capabilities(model)
     if not caps.get("supports_reasoning_effort"):
@@ -329,6 +373,7 @@ async def reasoning_surface(model: str, base_url: str, api_key: str) -> dict[str
         }
     started = time.perf_counter()
     try:
+        budget.claim()
         response = await litellm.acompletion(
             model=f"openai/{model}",
             messages=[{"role": "user", "content": "Reply with the single word OK."}],
@@ -364,7 +409,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--model",
-        default=os.environ.get("LITELLM_PROBE_MODEL", "deepseek/deepseek-v4-flash"),
+        default=os.environ.get("LITELLM_PROBE_MODEL"),
+        help="explicit model id; no paid default is assumed",
     )
     parser.add_argument("--max-calls", type=int, default=3)
     parser.add_argument("--skip-chat", action="store_true")
@@ -375,18 +421,33 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 
 
 async def main(argv: list[str]) -> int:
+    load_dotenv()
     args = parse_args(argv)
     if args.max_calls < 1 or args.max_calls > HARD_CALL_CAP:
         print(f"max-calls must be between 1 and {HARD_CALL_CAP}", file=sys.stderr)
         return 2
-    load_dotenv()
+    if not args.model:
+        print(
+            "BLOCKED: no model configured (pass --model or set LITELLM_PROBE_MODEL); "
+            "no paid model is assumed",
+            file=sys.stderr,
+        )
+        return 2
     settings = get_settings()
-    base_url = settings.llm_base_url.rstrip("/")
+    base_url = (settings.llm_base_url or "").strip().rstrip("/")
     api_key = settings.llm_api_key
     if not api_key:
         print("BLOCKED: no default LLM API key configured", file=sys.stderr)
         return 2
+    try:
+        host = httpx.URL(base_url).host
+    except Exception:
+        host = None
+    if not base_url or not host:
+        print("BLOCKED: no usable LLM backend base URL", file=sys.stderr)
+        return 2
 
+    budget = CallBudget(args.max_calls)
     planned = [
         name
         for name, skip in (
@@ -399,7 +460,7 @@ async def main(argv: list[str]) -> int:
 
     report: dict[str, Any] = {
         "model": args.model,
-        "base_host": httpx.URL(base_url).host,
+        "base_host": host,
         "call_budget": args.max_calls,
         "planned": planned,
         "planned_cost_estimate_usd": estimate_cost(args.model, 40, MAX_OUTPUT_TOKENS)
@@ -408,7 +469,6 @@ async def main(argv: list[str]) -> int:
         "cost_map_source": get_model_cost_map_source_info(),
     }
 
-    calls_used = 0
     with tempfile.TemporaryDirectory(prefix="provider-validation-") as tmp:
         tmp_path = Path(tmp)
         if "chat" in planned:
@@ -418,27 +478,29 @@ async def main(argv: list[str]) -> int:
                 api_key,
                 tmp_path / "artifacts",
                 f"sqlite+aiosqlite:///{(tmp_path / 'probe.db').as_posix()}",
+                budget,
             )
-            calls_used += 1
         if "responses" in planned and not report.get("chat", {}).get("fatal"):
-            report["responses"] = await responses_surface(args.model, base_url, api_key)
-            calls_used += 1
+            report["responses"] = await responses_surface(
+                args.model, base_url, api_key, budget
+            )
         if "reasoning" in planned and not any(
             report.get(key, {}).get("fatal") for key in ("chat", "responses")
         ):
-            report["reasoning"] = await reasoning_surface(args.model, base_url, api_key)
-            calls_used += 1
+            report["reasoning"] = await reasoning_surface(
+                args.model, base_url, api_key, budget
+            )
 
     if not args.skip_privacy:
         report["privacy"] = privacy_probe(base_url, api_key)
 
-    report["calls_used"] = calls_used
+    report["calls_used"] = budget.used
     actual = sum(
         float(report.get(key, {}).get("reported_cost_usd") or 0.0)
         for key in ("chat", "responses", "reasoning")
     )
     report["reported_cost_usd"] = actual
-    print(json.dumps(report, indent=2, sort_keys=True))
+    print(json.dumps(redact(report, api_key), indent=2, sort_keys=True))
     return 0
 
 

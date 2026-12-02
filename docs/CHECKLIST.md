@@ -1033,7 +1033,7 @@ Constats :
   Modeles (information seulement, pas de facturation).
 - Cache : `litellm.model_cost` est charge une fois a l'import
   (`litellm/__init__.py`, URL `model_prices_and_context_window.json`, source
-  remote constatee, revision `dd0bcfc...`). Aucun TTL, aucun appel projet a
+  remote constatee, revision `dd0bfcf...`). Aucun TTL, aucun appel projet a
   `refetch_model_cost_map` / `adopt_model_cost_map` ; un redemarrage du
   processus recharge la carte. `catalog._models_dev_cache` a un TTL 24 h
   distinct.
@@ -1058,6 +1058,9 @@ Checklist operateur privacy OpenRouter (non verifiable par API) :
    reglages, et la reponse `/api/v1/auth/key` (`allowed_data_regions`,
    `effective_budget`, `is_free_tier`) comme preuve de la cle utilisee.
 
-Script reproductible : `scripts/validate_llm_provider.py --max-calls 3`
-(lecture `.env`, aucun secret imprime, arret sur auth/quota, cap 8 appels).
+Script reproductible :
+`uv run python scripts/validate_llm_provider.py --model deepseek/deepseek-v4-flash --max-calls 3`
+(lecture `.env`, aucun secret imprime, modele explicite obligatoire - aucun repli
+silencieux vers un modele payant -, garde `CallBudget` devant chacun des trois
+appels reseau, arret sur auth/quota, cap 8 appels).
 
