@@ -52,6 +52,8 @@ async def harness(engine, tmp_path) -> Harness:
                         idempotency_key=f"k-{i}",
                         status="ok",
                         payload_ref=payload_ref if i == 0 else None,
+                        request_payload={"model": "m-test", "messages": []} if i == 0 else None,
+                        response_payload='{"a": 1}' if i == 0 else None,
                     )
                 )
             session.add(
@@ -80,6 +82,9 @@ async def test_llm_calls_detail_pagination_and_filters(harness: Harness) -> None
         assert first["cost_usd"] == 0.001
         assert first["prompt_version"] == "v3"
         assert first["bible_version"] == 1
+        assert "request_payload" not in first, "les payloads de debug ne sont pas exposes"
+        assert "response_payload" not in first
+        assert "thinking" not in first
 
         offset = (await client.get("/api/llm-calls/detail?limit=2&offset=2")).json()
         assert len(offset["items"]) == 1

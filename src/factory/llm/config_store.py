@@ -231,6 +231,7 @@ SETTINGS_FIELDS: dict[str, str] = {
     "llm_phase_concurrency": "llm_phase_concurrency",
     "llm_data_collection": "llm_data_collection",
     "llm_zdr": "llm_zdr",
+    "llm_debug_payloads": "llm_debug_payloads",
     "arc_concurrency": "arc_concurrency",
     "review_max_decisions": "review_max_decisions",
     "mqm_weight_critical": "mqm_weight_critical",
@@ -328,6 +329,15 @@ def _specs() -> tuple[SettingSpec, ...]:
             "bool",
             _default("llm_zdr"),
             order=13,
+        ),
+        # Debug opt-in du journal LLM (payloads de requete/reponse). Off par
+        # defaut ; la valeur est lue a la construction de la passerelle, donc
+        # appliquee au prochain job/activite sans redemarrage.
+        SettingSpec(
+            "llm_debug_payloads",
+            "bool",
+            _default("llm_debug_payloads"),
+            order=14,
         ),
         SettingSpec("llm_timeout_s", "float", _default("llm_timeout_s"), minimum=0.001, order=20),
         SettingSpec("llm_max_concurrency", "int", _default("llm_max_concurrency"), minimum=0, order=21),

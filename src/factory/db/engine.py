@@ -211,6 +211,13 @@ SQLITE_COLUMN_PATCHES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
             ") WHERE reasoning_budget IS NULL",
         ),
     ),
+    # `0031` : payloads de debug opt-in sur le journal LLM. Nullables, aucun
+    # backfill ; rejouees en dev SQLite comme les autres colonnes de migration.
+    ("llm_calls", "request_payload", "ALTER TABLE llm_calls ADD COLUMN request_payload JSON", ()),
+    ("llm_calls", "response_payload", "ALTER TABLE llm_calls ADD COLUMN response_payload TEXT", ()),
+    ("llm_calls", "request_bytes", "ALTER TABLE llm_calls ADD COLUMN request_bytes INTEGER", ()),
+    ("llm_calls", "response_bytes", "ALTER TABLE llm_calls ADD COLUMN response_bytes INTEGER", ()),
+    ("llm_calls", "thinking", "ALTER TABLE llm_calls ADD COLUMN thinking JSON", ()),
 )
 
 

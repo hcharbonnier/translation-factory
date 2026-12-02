@@ -880,6 +880,16 @@
       "context": "Setting help text for the OpenRouter zero data retention policy.",
       "help": "models.settings"
     },
+    "settings.llm_debug_payloads.label": {
+      "text": "Debug: log LLM payloads",
+      "context": "Setting label: debug-only persistence of full LLM request and response payloads.",
+      "help": "models.settings"
+    },
+    "settings.llm_debug_payloads.help": {
+      "text": "Debug only (off by default). Stores each LLM call's full request and response, their byte sizes and the thinking parameters in the database. This grows storage and retains story content; use only for diagnosis. Applies to the next job/run without restart.",
+      "context": "Setting help text warning about storage and privacy implications of LLM payload logging.",
+      "help": "models.settings"
+    },
     "settings.llm_timeout_s.label": {
       "text": "Call timeout (s)",
       "context": "Setting label: default timeout of LLM calls.",

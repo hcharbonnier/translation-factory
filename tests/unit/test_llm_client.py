@@ -9,7 +9,9 @@ stub, par le client lui-même (invariant 9).
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
+import json
 import logging
 from pathlib import Path
 from typing import Any
@@ -25,6 +27,7 @@ from factory.llm import secrets as sec
 from factory.llm.budget import Budget, BudgetExceeded
 from factory.llm.client import (
     AttemptJournal,
+    DebugCapture,
     JsonSchemaUnsupported,
     LlmGateway,
     LlmResponseError,
@@ -34,6 +37,7 @@ from factory.llm.client import (
     _request_temperature,
     _sdk_failure_callback,
     _wire_model,
+    debug_fields,
     parse_completion,
     sdk_cost,
     thinking_params,
@@ -692,6 +696,134 @@ async def test_ok_and_error_rows_are_logged(session: AsyncSession, tmp_path) -> 
     assert rows[1].payload_ref is None, "un échec n'est jamais un cache"
 
 
+async def test_debug_payloads_are_off_by_default(session: AsyncSession, tmp_path) -> None:
+    """Sans `llm_debug_payloads`, aucune colonne de debug n'est ecrite."""
+    gateway = build_stub_gateway(session, make_transport(lambda m, b: '{"a": 1}'), tmp_path)
+    _parsed, call = await gateway.complete(
+        session=session, role="extractor", messages=_messages(), schema=A, idempotency_key="k1"
+    )
+    await session.commit()
+    assert call.request_payload is None
+    assert call.response_payload is None
+    assert call.request_bytes is None
+    assert call.response_bytes is None
+    assert call.thinking is None
+
+
+async def test_debug_payloads_capture_request_response_and_sizes(
+    session: AsyncSession, tmp_path
+) -> None:
+    """Active : requete, reponse, tailles UTF-8 et leviers reellement utilises."""
+    models = ModelsConfig(
+        version=1,
+        roles={"extractor": RoleConfig(model="m/e", reasoning_effort="high")},
+    )
+    gateway = build_stub_gateway(
+        session,
+        make_transport(lambda m, b: '{"a": 1}'),
+        tmp_path,
+        models=models,
+        debug_payloads=True,
+    )
+    _parsed, call = await gateway.complete(
+        session=session, role="extractor", messages=_messages(), schema=A, idempotency_key="k1"
+    )
+    await session.commit()
+    request = call.request_payload
+    assert isinstance(request, dict)
+    assert request["model"] == "m/e"
+    assert request["messages"] == _messages()
+    assert request["temperature"] == 0.0
+    assert request["tools"], "le corps effectivement envoye porte le transport structure"
+    assert request["reasoning_effort"] == "high"
+    assert call.thinking == {"reasoning_effort": "high"}
+    assert call.response_payload == '{"a": 1}'
+    assert call.model == "m/e"
+    assert call.latency_ms >= 0
+    assert call.cost_usd == 0.0
+    expected_request = json.dumps(
+        request, ensure_ascii=False, separators=(",", ":")
+    ).encode("utf-8")
+    assert call.request_bytes == len(expected_request)
+    assert call.response_bytes == len(b'{"a": 1}')
+    assert "api_key" not in json.dumps(request), "aucun secret dans le payload"
+
+
+async def test_debug_payloads_capture_error_request_and_available_text(
+    session: AsyncSession, tmp_path
+) -> None:
+    """Echec : la requete et le texte d'erreur disponible sont conserves."""
+    def boom(model: str, body: dict) -> str:
+        raise LlmResponseError("panne debug")
+
+    gateway = build_stub_gateway(
+        session, make_transport(boom), tmp_path, debug_payloads=True
+    )
+    with pytest.raises(LlmResponseError):
+        await gateway.complete(
+            session=session, role="extractor", messages=_messages(), schema=A, idempotency_key="k1"
+        )
+    await session.commit()
+    row = (await session.execute(select(LlmCall))).scalars().one()
+    assert row.status == "error"
+    assert isinstance(row.request_payload, dict)
+    assert row.request_payload["messages"] == _messages()
+    assert row.response_payload == "panne debug"
+    assert row.request_bytes == len(
+        json.dumps(row.request_payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    )
+    assert row.response_bytes == len(b"panne debug")
+
+
+async def test_debug_payloads_capture_canceled_request(
+    session: AsyncSession, tmp_path
+) -> None:
+    """Annulation : la requete est conservee, sans reponse inventee."""
+    def cancel(model: str, body: dict) -> str:
+        raise asyncio.CancelledError()
+
+    gateway = build_stub_gateway(
+        session, make_transport(cancel), tmp_path, debug_payloads=True
+    )
+    with pytest.raises(asyncio.CancelledError):
+        await gateway.complete(
+            session=session, role="extractor", messages=_messages(), schema=A, idempotency_key="k1"
+        )
+    await session.commit()
+    row = (await session.execute(select(LlmCall))).scalars().one()
+    assert row.status == "canceled"
+    assert isinstance(row.request_payload, dict)
+    assert row.request_payload["messages"] == _messages()
+    assert row.response_payload is None
+    assert row.response_bytes is None
+
+
+async def test_debug_payloads_toggle_off_again_writes_nothing(
+    session: AsyncSession, tmp_path
+) -> None:
+    """Desactiver le reglage (nouvelle passerelle) ne reecrit plus de payload."""
+    enabled = build_stub_gateway(
+        session, make_transport(lambda m, b: '{"a": 1}'), tmp_path, debug_payloads=True
+    )
+    await enabled.complete(
+        session=session, role="extractor", messages=_messages(), schema=A, idempotency_key="k1"
+    )
+    disabled = build_stub_gateway(
+        session, make_transport(lambda m, b: '{"a": 1}'), tmp_path, debug_payloads=False
+    )
+    _parsed, call = await disabled.complete(
+        session=session, role="extractor", messages=_messages(), schema=A, idempotency_key="k2"
+    )
+    await session.commit()
+    rows = (await session.execute(select(LlmCall).order_by(LlmCall.id))).scalars().all()
+    assert rows[0].request_payload is not None, "la ligne activee garde sa capture"
+    assert call.request_payload is None
+    assert call.response_payload is None
+    assert call.request_bytes is None
+    assert call.response_bytes is None
+    assert call.thinking is None
+
+
 async def test_failure_callback_logs_sdk_attempts(session: AsyncSession, tmp_path) -> None:
     """§5.2 : chaque tentative SDK échouée (retries inclus) → une ligne `error`."""
     journal = AttemptJournal(
@@ -717,6 +849,45 @@ async def test_failure_callback_logs_sdk_attempts(session: AsyncSession, tmp_pat
     await session.commit()
     rows = (await session.execute(select(LlmCall))).scalars().all()
     assert len(rows) == 1 and rows[0].status == "error" and rows[0].bible_version == 2
+
+
+async def test_failure_callback_carries_debug_payload(
+    session: AsyncSession, tmp_path
+) -> None:
+    """Echec SDK journalise par la callback : requete et texte conserves."""
+    journal = AttemptJournal(
+        session=session,
+        run_id=None,
+        role="extractor",
+        model="m/e",
+        prompt_version="v1",
+        idempotency_key="k1",
+        bible_version=None,
+        backend_id=None,
+    )
+    capture = DebugCapture()
+    capture.record_request({"model": "m/e", "messages": _messages()})
+    journal.capture = capture
+    _sdk_failure_callback(
+        {
+            "litellm_params": {"metadata": {"factory_attempt": journal.id}},
+            "exception": LlmResponseError("SDK echec"),
+        }
+    )
+    journal.log_failure(
+        LlmResponseError("issue"),
+        usage=Usage(),
+        latency_ms=1,
+        payload_ref=None,
+        **debug_fields(capture),
+    )
+    journal.close()
+    await session.commit()
+    row = (await session.execute(select(LlmCall))).scalars().one()
+    assert row.status == "error"
+    assert row.request_payload == {"model": "m/e", "messages": _messages()}
+    assert row.response_payload == "SDK echec"
+    assert row.response_bytes == len(b"SDK echec")
 
 
 async def test_idempotent_replay_skips_the_backend(session: AsyncSession, tmp_path) -> None:

@@ -80,4 +80,5 @@ def build_gateway(
         timeout=settings.llm_timeout,
         data_collection=settings.llm_data_collection,
         zdr=settings.llm_zdr,
+        debug_payloads=settings.llm_debug_payloads,
     )

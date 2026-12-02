@@ -71,6 +71,13 @@ class Settings(BaseSettings):
     # operateur du 02/12/2026) ajoute `provider.zdr: true` au corps, uniquement
     # pour un backend dont l'hote est OpenRouter. `False` n'envoie rien.
     llm_zdr: bool = True
+    # Journal de debug des appels LLM : off par defaut. Active, chaque appel
+    # persiste dans `llm_calls` la requete envoyee, la reponse (ou le texte
+    # d'erreur), leurs tailles UTF-8 et les leviers de raisonnement utilises.
+    # Debug uniquement : croissance de stockage et conservation de contenu
+    # potentiellement sensible (prompts, texte genere). La valeur est lue a la
+    # construction de la passerelle (prochain job/activite), sans redemarrage.
+    llm_debug_payloads: bool = False
 
     budget_usd: float = 100.0
     # Plafond optionnel en tokens (entree + sortie) par run : `None` = desactive
