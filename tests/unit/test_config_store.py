@@ -97,8 +97,11 @@ def test_setting_defaults_are_typed() -> None:
     assert cs.validate_setting("llm_data_collection", "") is None
     assert cs.validate_setting("llm_data_collection", "deny") == "deny"
     assert cs.validate_setting("llm_data_collection", "allow") == "allow"
+    assert cs.SETTING_SCHEMAS["llm_data_collection"].kind == "str|null"
+    assert cs.SETTING_SCHEMAS["llm_data_collection"].order == 12
     assert cs.SETTING_SCHEMAS["llm_data_collection"].default == "deny"
     assert cs.SETTING_SCHEMAS["llm_zdr"].kind == "bool"
+    assert cs.SETTING_SCHEMAS["llm_zdr"].order == 13
     assert cs.SETTING_SCHEMAS["llm_zdr"].default is True
     assert cs.validate_setting("llm_zdr", True) is True
     assert cs.validate_setting("llm_zdr", False) is False
