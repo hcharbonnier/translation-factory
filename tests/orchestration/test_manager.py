@@ -1076,6 +1076,77 @@ async def test_gate_progress_persists_payload_column(engine) -> None:
     assert emitted[0]["kind"] == "job.progress"
 
 
+async def test_gate_progress_keeps_global_gauge_monotonic(engine) -> None:
+    """F4 : des evenements concurrents ne font jamais reculer la jauge globale.
+
+    L'ordre d'arrivee peut etre inverse (unites paralleles). La valeur persistee
+    ne descend jamais sous le maximum stocke pour le meme job/stage ; les
+    changements de phase et de tache restent ecrits (detail de sous-etape).
+    """
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    await seed_work(session_factory, "w-monotone")
+    async with session_factory() as session:
+        job = Job(work_id="w-monotone", stage="translate", status="running")
+        session.add(job)
+        await session.commit()
+        job_id = job.id
+
+    emitted: list[dict[str, Any]] = []
+
+    async def _emit(work_id: str, event: dict[str, Any]) -> None:
+        del work_id
+        emitted.append(event)
+
+    gate = _Gate(session_factory, job_id, "w-monotone", _emit, poll_interval=0.05)
+    await gate.progress(
+        {
+            "phase": "traduction",
+            "current": 2,
+            "total": 4,
+            "overall": {"current": 5, "total": 9, "unit": "segments", "label": "translate"},
+            "task": {"current": 2, "total": 4, "unit": "chapters", "label": "translation"},
+        }
+    )
+    # Arrivee retardataire d'une unite demarree avant : jauge plus basse, mais
+    # tache/phase differente -> la sous-etape est ecrite, la jauge est clampee.
+    await gate.progress(
+        {
+            "phase": "couture",
+            "current": 1,
+            "total": 4,
+            "overall": {"current": 3, "total": 9, "unit": "segments", "label": "translate"},
+            "task": {"current": 1, "total": 4, "unit": "chapters", "label": "seam"},
+        }
+    )
+    # Valeur superieure : dernier ecrit gagne.
+    await gate.progress(
+        {
+            "phase": "couture",
+            "current": 3,
+            "total": 4,
+            "overall": {"current": 7, "total": 9, "unit": "segments", "label": "translate"},
+            "task": {"current": 3, "total": 4, "unit": "chapters", "label": "seam"},
+        }
+    )
+    # Legacy sans `overall` : la jauge legacy ne recule pas non plus.
+    await gate.progress({"phase": "traduction", "current": 3, "total": 4})
+    await gate.progress({"phase": "traduction", "current": 1, "total": 4})
+
+    async with session_factory() as session:
+        row = await session.get(Job, job_id)
+        assert row is not None
+        assert row.progress["phase"] == "traduction"
+        assert row.progress["current"] == 3
+        assert row.progress["task"]["label"] == "seam"
+        assert row.progress["task"]["current"] == 3
+        assert row.progress["overall"]["current"] == 7
+
+    overall_values = [int(event["overall"]["current"]) for event in emitted if "overall" in event]
+    assert overall_values == [5, 5, 7]
+    legacy_values = [int(event["current"]) for event in emitted if "overall" not in event]
+    assert legacy_values == [3, 3]
+
+
 async def test_gate_progress_outlives_a_concurrent_write_lock(tmp_path) -> None:
     """Verrou SQLite réel : l'UPDATE de progression attend la transaction ouverte.
 

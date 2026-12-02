@@ -599,6 +599,156 @@ async def test_run_translation_multi_arc_reaches_fixed_point(file_engine, tmp_pa
         assert rows_after == rows_before, "re-run : aucune ligne ajoutée"
 
 
+async def _seed_multi_arc_work(engine, tmp_path: Path, name: str) -> None:
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with session_factory() as session:
+        path = tmp_path / f"{name}.txt"
+        path.write_text(WORK4, encoding="utf-8")
+        work, rep = await pipeline.ingest_file(session, path, work_id="w1")
+        assert not rep.fatal
+        arc0 = (
+            (await session.execute(select(ArcRow).where(ArcRow.work_id == "w1"))).scalars().first()
+        )
+        assert arc0 is not None
+        arc0.chapter_end = 2
+        session.add(
+            ArcRow(
+                id="w1.a02",
+                work_id="w1",
+                index=arc0.index + 1,
+                chapter_start=3,
+                chapter_end=4,
+            )
+        )
+        await session.flush()
+        await session.execute(
+            update(ChapterRow)
+            .where(ChapterRow.work_id == "w1", ChapterRow.index >= 3)
+            .values(arc_id="w1.a02")
+        )
+        await session.commit()
+        work = await persist.load_work(session, "w1")
+        assert work is not None
+        gateway = build_stub_gateway(
+            session,
+            make_transport(_handler),
+            tmp_path / f"{name}-prepass",
+            run_id=f"prepass-{name}",
+        )
+        await prepass_pipeline.run_prepass(
+            session, session_factory, work, gateway, _settings(), default_models(), concurrency=2
+        )
+        await session.commit()
+
+
+async def _final_hashes(session) -> dict[str, str]:
+    rows = (
+        await session.execute(
+            select(Translation.segment_id, Translation.context_hash).where(
+                Translation.status.in_(("accepted", "flagged"))
+            )
+        )
+    ).all()
+    return {segment_id: context_hash for segment_id, context_hash in rows}
+
+
+async def test_seam_excluded_from_parallel_and_matches_sequential(
+    file_engine, tmp_path: Path, monkeypatch
+) -> None:
+    """F1 : une couture n'est jamais traduite avant son predecesseur.
+
+    Le fan-out des arcs est force dans l'ordre inverse (arc 1 avant arc 0), ce
+    qui, sans exclusion, traduirait le chapitre 3 (couture) avant le chapitre 2.
+    Avec la correction, le chapitre 3 n'apparait qu'apres le chapitre 2, dans la
+    passe M4 ordonnee, et le point fixe final egale le run sequentiel de
+    reference (memes `context_hash` par segment).
+    """
+    # Reference sequentielle : chapitres traduits dans l'ordre N-1 -> N.
+    await _seed_multi_arc_work(file_engine, tmp_path, "seq")
+    ref_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    async with ref_factory() as session:
+        work = await persist.load_work(session, "w1")
+        assert work is not None
+        gateway = build_stub_gateway(
+            session, make_transport(_handler), tmp_path / "seq-art", run_id="translate-seq"
+        )
+        for chapter in sorted(work.chapters, key=lambda c: c.index):
+            await translation_pipeline.translate_chapter(
+                session,
+                "w1",
+                chapter.index,
+                gateway=gateway,
+                settings=_settings(),
+                models=default_models(),
+            )
+            await session.commit()
+        reference = await _final_hashes(session)
+
+    # Run parallele adversarial : groupes d'arcs executes a l'envers.
+    parallel_engine = create_async_engine(
+        f"sqlite+aiosqlite:///{tmp_path / 'parallel.db'}",
+        connect_args={"timeout": 30},
+    )
+    try:
+        async with parallel_engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        await _seed_multi_arc_work(parallel_engine, tmp_path, "parallel")
+        parallel_factory = async_sessionmaker(parallel_engine, expire_on_commit=False)
+
+        translate_order: list[int] = []
+
+        def recording_handler(model: str, body: dict) -> str:
+            system = body["messages"][0]["content"]
+            if "traducteur littéraire" in system:
+                user = body["messages"][1]["content"]
+                match = re.search(r"\[w1\.c(\d+)\.p\d+", user)
+                if match:
+                    translate_order.append(int(match.group(1)))
+            return _handler(model, body)
+
+        real_fan_out = translation_pipeline.fan_out
+
+        async def reversed_fan_out(items, worker, *, limit):
+            if isinstance(items, list) and len(items) > 1 and all(
+                isinstance(item, list) for item in items
+            ):
+                items = list(reversed(items))
+                limit = 1
+            return await real_fan_out(items, worker, limit=limit)
+
+        monkeypatch.setattr(translation_pipeline, "fan_out", reversed_fan_out)
+        async with parallel_factory() as session:
+            work = await persist.load_work(session, "w1")
+            assert work is not None
+            gateway = build_stub_gateway(
+                session,
+                make_transport(recording_handler),
+                tmp_path / "parallel-art",
+                run_id="translate-parallel",
+            )
+            result = await translation_pipeline.run_translation(
+                session,
+                parallel_factory,
+                work,
+                gateway,
+                _settings(),
+                default_models(),
+            )
+            await session.commit()
+            assert result.total_segments == 12
+            # F2 : aucune ecriture dans l'etat partage de la passerelle.
+            assert "translator" not in gateway.models.window_limits
+            final = await _final_hashes(session)
+
+        assert 2 in translate_order and 3 in translate_order
+        assert translate_order.index(2) < translate_order.index(3), (
+            "la couture 3 ne doit etre traduite qu'apres son predecesseur 2"
+        )
+        assert final == reference, "point fixe identique au run sequentiel"
+    finally:
+        await parallel_engine.dispose()
+
+
 async def test_hard_window_escalates_effort(file_engine, tmp_path: Path) -> None:
     """C2.2 : note de risque persistée → passe traducteur à effort élevé.
 
