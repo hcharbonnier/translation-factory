@@ -240,8 +240,11 @@ linguistique — exemption tranchée à la règle « rien de codé en dur hors `
 
 **Ouverts** : fumée E2E non-chinoise (EN→FR puis FR→EN) ; re-pilote de coût par paire et
 calibration `RATIO_BOUNDS` sur ja→fr (R8) ; translittérations dédiées arabe/cyrillique
-(R4) ; mise en forme éditoriale par profil (R5) ; attestation de cohérence des données
-post-migration `0004` sur PostgreSQL (R1).
+(R4) ; mise en forme éditoriale par profil (R5).
+
+L'attestation de coherence des donnees post-migration `0004` sur PostgreSQL (R1) est **close,
+non applicable** (decision operateur du 02/12/2026) : aucune instance reelle/production du
+produit n'a jamais ete deployee ; a rouvrir uniquement si une telle instance venait a exister.
 
 ---
 
