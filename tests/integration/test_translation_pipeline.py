@@ -203,6 +203,51 @@ async def test_translation_pipeline(file_engine, tmp_path: Path) -> None:
         assert "judge" in kinds
 
 
+async def test_rejudge_releases_sqlite_write_lock_before_judging(
+    file_engine, tmp_path: Path
+) -> None:
+    """Re-juge : le retrait des anciennes paires est valide avant les appels.
+
+    Sur SQLite, garder ouverte la transaction qui supprime les `qa_results`
+    pendant que les passes du juge ecrivent leur `llm_calls` dans une session
+    separee bloque l'ecriture jusqu'au `database is locked`. Le re-juge doit
+    donc valider le retrait d'abord : toutes les fenetres sont re-jugees.
+    """
+    session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
+    await _ingest_and_prepass(session_factory, tmp_path)
+
+    async with session_factory() as session:
+        work = await persist.load_work(session, "w1")
+        assert work is not None
+        gateway = build_stub_gateway(
+            session, make_transport(_handler), tmp_path / "art", run_id="translate-w1"
+        )
+        await translation_pipeline.run_translation(
+            session, session_factory, work, gateway, _settings(), default_models()
+        )
+        await session.commit()
+
+    async with session_factory() as session:
+        work = await persist.load_work(session, "w1")
+        assert work is not None
+        gateway = build_stub_gateway(
+            session, make_transport(_handler), tmp_path / "art", run_id="rejudge-w1"
+        )
+        settings = _settings().model_copy(update={"judge_passes": 1})
+        counts = await translation_pipeline.rejudge_windows(
+            session, session_factory, work, gateway, settings, default_models()
+        )
+        await session.commit()
+
+    assert counts["windows"] == 2
+    assert counts["judge_calls"] == 2
+    async with session_factory() as session:
+        judge_rows = (
+            await session.execute(select(QaResult).where(QaResult.kind == "judge"))
+        ).scalars().all()
+        assert len(judge_rows) == 2
+
+
 async def test_translation_is_idempotent(file_engine, tmp_path: Path) -> None:
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)

@@ -460,9 +460,32 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
       explicitement « pas au niveau »** — garde non franchie, verdicts
       sous contrôle humain, requalification à reprendre avec un modèle
       plus fort (seul gpt-6.1-sol qualifié à ce jour, κ 0,323 sur anciens
-      textes). Jeux du 30/10 archivés (`artifacts/annotations-archive-
+       textes). Jeux du 30/10 archivés (`artifacts/annotations-archive-
       20261030/`, hors git).
+- [x] **D-J18 / D-J19 juge de substitution et requalification (02/12/2026,
+      plan §4.5)** : le juge configure `qwen/qwen3.8-flash` est
+      **operationnellement inutilisable** (600-850 s par appel, erreurs
+      repetees) ; requalification faite avec
+      `deepseek/deepseek-v4.1-flash-1017` (thinking off,
+      `max_token:32768`, `output_mode:json_schema`, 1 passe par lot) dans une
+      **copie** de `pilot.db` — le juge de la base principale n'est pas
+      modifie. Jeu inchange de 100 segments apparies (wpilot 60 + wwitness 40 ;
+      dev 39 / test 61), labels `anthropic/claude-sonnet-5.5` existants, sans
+      re-annotation. **Decision operateur** : les labels du proxy sonnet-5.5
+      font foi comme reference humaine ; annotateur unique, donc **aucun kappa
+      inter-annotateurs n'est calcule ni rapporte**. 20 fenetres re-jugees :
+      32 appels juge (31 ok, 1 troncature divisee), 20 paires QA ; latence juge
+      mediane 3,9 s, p95 10,4 s, max 64,4 s (troncature) ; cout juge 0,0457 $
+      + analyste 0,1888 $ = 0,2345 $ (< 5 $). Barre majeure
+      (`calibrate --bar major --pair zh-fr`) : kappa dev **-0,066**
+      (exactitude 0,872), kappa test **0,138** (exactitude 0,754) ; barre E.6
+      informative : kappa test **0,076** (exactitude 0,443), ECE **0,715**
+      (seuil 0,10, non calibre). **Garde de capacite : PAS eligible**
+      (kappa test 0,138 < 0,30) ; verdicts sous controle humain. Artefacts
+      regeneres dans `artifacts/annotations/` et
+      `artifacts/annotations/major/` ; aucun seuil n'est applique.
 - [x] **Diagnostic J2-bis (30/10, « Diagnostiquer juge + contrôles »)** :
+
       `probes.propose_ratio_bounds` (nouvelle sonde) — bornes zh→fr re-calibrées
       (55,4 % de FP sur 1133 traductions publiées → 0,7 % ; dialogue (0.9, 6.2),
       narration (1.58, 6.53), `poem`/`system` inchangés n<30) ;

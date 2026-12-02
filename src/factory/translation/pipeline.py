@@ -674,6 +674,12 @@ async def rejudge_windows(
                 )
             ).scalars():
                 await session.delete(qa)
+        # Le retrait des anciennes paires est valide avant les appels de juge :
+        # sur SQLite (dev/pilote), la transaction d'ecriture du chapitre ne doit
+        # pas rester ouverte pendant les appels - chaque passe du juge ecrit son
+        # `llm_calls` dans une session separee, qui attendrait le verrou jusqu'au
+        # `database is locked`. Le re-juge reste idempotent et rejouable.
+        await session.commit()
         for group_segments in groups.values():
             # Le groupe `None` (sans provenance) reste jugeable : la clé ne
             # sert qu'à délimiter la fenêtre. Les segments sans ligne finale
@@ -708,6 +714,10 @@ async def rejudge_windows(
                 analyst_model_plain=analyst_model_plain,
                 bible_version=bible.version,
             )
+            # La scene peut ecrire sa ligne `llm_calls` dans cette session ; la
+            # valider avant le juge libere le verrou SQLite (meme raison que le
+            # retrait des paires ci-dessus).
+            await session.commit()
             checks = deterministic.run_deterministic_checks(
                 window,
                 translations,
