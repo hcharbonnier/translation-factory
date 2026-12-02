@@ -272,9 +272,10 @@ def _deterministic_qa(conn: sqlite3.Connection) -> dict[str, Any]:
 def _llm_usage(conn: sqlite3.Connection) -> dict[str, Any]:
     latencies: dict[str, list[int]] = {}
     for role, latency in conn.execute(
-        "SELECT role, latency_ms FROM llm_calls ORDER BY role, id"
+        "SELECT role, latency_ms FROM llm_calls "
+        "WHERE latency_ms IS NOT NULL ORDER BY role, id"
     ):
-        latencies.setdefault(str(role), []).append(int(latency or 0))
+        latencies.setdefault(str(role), []).append(int(latency))
 
     def aggregate(where: str, params: tuple[Any, ...] = ()) -> list[tuple[Any, ...]]:
         return list(
@@ -282,6 +283,8 @@ def _llm_usage(conn: sqlite3.Connection) -> dict[str, Any]:
                 "SELECT role, count(*), coalesce(sum(input_tokens), 0), "
                 "coalesce(sum(output_tokens), 0), coalesce(sum(reasoning_tokens), 0), "
                 "coalesce(sum(cached_tokens), 0), coalesce(sum(cost_usd), 0.0), "
+                "coalesce(sum(CASE WHEN cost_usd IS NOT NULL THEN 1 ELSE 0 END), 0), "
+                "coalesce(sum(CASE WHEN cost_usd IS NULL THEN 1 ELSE 0 END), 0), "
                 "coalesce(sum(CASE WHEN status <> 'ok' THEN 1 ELSE 0 END), 0) "
                 f"FROM llm_calls {where} GROUP BY role ORDER BY role",
                 params,
@@ -290,7 +293,18 @@ def _llm_usage(conn: sqlite3.Connection) -> dict[str, Any]:
 
     def role_rows(rows: list[tuple[Any, ...]]) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
-        for role, calls, tin, tout, treason, tcached, cost, errors in rows:
+        for (
+            role,
+            calls,
+            tin,
+            tout,
+            treason,
+            tcached,
+            cost,
+            cost_recorded,
+            cost_missing,
+            errors,
+        ) in rows:
             values = latencies.get(str(role), [])
             out.append(
                 {
@@ -301,7 +315,10 @@ def _llm_usage(conn: sqlite3.Connection) -> dict[str, Any]:
                     "reasoning_tokens": int(treason),
                     "cached_tokens": int(tcached),
                     "cost_usd": round(float(cost), 8),
+                    "cost_recorded_calls": int(cost_recorded),
+                    "cost_missing_calls": int(cost_missing),
                     "errors": int(errors),
+                    "latency_recorded_calls": len(values),
                     "latency_ms_p50": _percentile(values, 0.50),
                     "latency_ms_p95": _percentile(values, 0.95),
                     "latency_ms_max": max(values) if values else 0,
@@ -312,6 +329,8 @@ def _llm_usage(conn: sqlite3.Connection) -> dict[str, Any]:
     def totals(rows: list[dict[str, Any]]) -> dict[str, Any]:
         calls = sum(row["calls"] for row in rows)
         cost = sum(row["cost_usd"] for row in rows)
+        cost_recorded = sum(row["cost_recorded_calls"] for row in rows)
+        cost_missing = sum(row["cost_missing_calls"] for row in rows)
         values = [
             latency
             for row in rows
@@ -324,8 +343,13 @@ def _llm_usage(conn: sqlite3.Connection) -> dict[str, Any]:
             "reasoning_tokens": sum(row["reasoning_tokens"] for row in rows),
             "cached_tokens": sum(row["cached_tokens"] for row in rows),
             "cost_usd": round(cost, 8),
+            "cost_recorded_calls": cost_recorded,
+            "cost_missing_calls": cost_missing,
             "errors": sum(row["errors"] for row in rows),
-            "cost_per_call_usd": round(cost / calls, 8) if calls else 0.0,
+            "cost_per_recorded_call_usd": round(cost / cost_recorded, 8)
+            if cost_recorded
+            else 0.0,
+            "latency_recorded_calls": len(values),
             "latency_ms_p50": _percentile(values, 0.50),
             "latency_ms_p95": _percentile(values, 0.95),
             "latency_ms_max": max(values) if values else 0,

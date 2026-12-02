@@ -1,4 +1,4 @@
-﻿"""Extraction deterministe d'ablation (sans juge, sans LLM)."""
+"""Extraction deterministe d'ablation (sans juge, sans LLM)."""
 
 from __future__ import annotations
 
@@ -199,3 +199,35 @@ def test_compare_snapshots_pairs_common_segments(tmp_path: Path) -> None:
         "flagged->accepted": 1,
     }
     assert comparison["ratio"]["n"] == 2
+
+def test_latest_tie_break_and_missing_usage_is_not_coerced(tmp_path: Path) -> None:
+    db = tmp_path / "pilot.db"
+    _build_db(db)
+    conn = sqlite3.connect(db)
+    conn.execute(
+        "INSERT INTO translations VALUES "
+        "(4, 's2', 1, 'tie', 'ctx', 'k4', 'm', 'v5', 'superseded')"
+    )
+    conn.execute(
+        "INSERT INTO llm_calls VALUES "
+        "(4, 'run1', 'translator', 'm', 1, 1, 0, 0, NULL, 0.0, 'ok')"
+    )
+    conn.execute(
+        "INSERT INTO llm_calls VALUES "
+        "(5, 'run1', 'translator', 'm', 1, 1, 0, 0, 50, NULL, 'ok')"
+    )
+    conn.commit()
+    conn.close()
+
+    snapshot = collect_snapshot(db, label="J3")
+
+    s2 = next(row for row in snapshot["segments"] if row["segment_id"] == "s2")
+    assert s2["target_chars"] == 3
+    assert s2["status"] == "superseded"
+
+    usage = snapshot["llm_usage"]["non_judge"]
+    assert usage["calls"] == 4
+    assert usage["cost_recorded_calls"] == 3
+    assert usage["cost_missing_calls"] == 1
+    assert usage["latency_recorded_calls"] == 3
+    assert usage["latency_ms_max"] == 900

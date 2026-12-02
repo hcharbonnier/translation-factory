@@ -1727,7 +1727,7 @@ les tranche pas.
   ne porte les SHAs documentes : les trois etats mesurables sont donc `PARTIAL` (mesures
   reelles, attribution au SHA non prouvee). `baseline-0` `bc03800` et J4-J8 restent
   `NOT AVAILABLE` (aucune base ni artefact dans `archive/`, a la racine ou dans les workspaces
-  distants inspectes ; plan §7 documente "mesures: non").
+  distants inspectes ; plan section 7 documente "mesures: non").
 
   | Etat | Base | Traductions (segments finaux) | Statuts accepte/flag/superseded | Ratio median zh->fr | QA det. (reparation/flag) | Appels hors juge / juge | Cout hors juge / juge USD |
   |---|---|---:|---|---:|---|---:|---:|
@@ -1741,7 +1741,9 @@ les tranche pas.
   median 4.0888 -> 4.0888, aucune transition de statut sur les 1133 segments). Les statuts
   refletent l'historique des runs persistes, pas une qualite de traduction ; le cout et la
   latence sont cumules dans `llm_calls` et non attribuables a un SHA sans manifeste de run.
-  Les modeles non tarifes par la carte du SDK restent a 0 $ (assume). **Reste bloque par le
+  La selection par segment est la derniere ligne ecrite (attempt max, puis id max), pas le
+  `published_row_id` epingle : les statuts `superseded` restent visibles. Les modeles non
+  tarifes par la carte du SDK restent a 0 $ (assume). **Reste bloque par le
   juge et la depense** : score MQM humain, kappa humain/juge, FP/FN par controle, QE
   neuronale, verdict de qualite, et cout d'un etat non archive (nouveaux appels LLM requis).
 - **Critère d'acceptation global** : kappa juge/humain ≥ seuil sur chaque paire testée ; 0 segment
