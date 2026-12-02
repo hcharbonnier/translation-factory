@@ -836,8 +836,8 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
 ### J9 — SOTA avancé (décisions écrites, plan §5/J9)
 
 - [x] Refine source-ancre, exemplaires de style, metriques litteraires, QE neuronale independante,
-      multi-candidats - **decide le 02/12/2026** (plan section 5/J9) : QE -> J10/Q-1 ; exemplaires de
-      style -> J11/S-1 (sous ablation) ; refine, multi-candidats et metriques litteraires **rejetes**
+      multi-candidats - **decide le 02/12/2026** (plan section 5/J9) : QE -> J10/QE-1 ; exemplaires de
+      style -> J11/ST-1 (sous ablation) ; refine, multi-candidats et metriques litteraires **rejetes**
       avec rationale et consequence
 - [x] Serie hors MVP : audit de derive inter-ouvrages, contexte serie dans `extract`, vue groupee,
       export de glossaire marquant l'herite - **decide le 02/12/2026** : tous integres a **J12**
