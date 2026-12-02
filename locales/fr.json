@@ -2,7 +2,7 @@
   "locale": "fr",
   "label": "Français",
   "source_locale": "",
-  "generated_at": "2026-12-02T22:30:24.826Z",
+  "generated_at": "2026-12-02T22:32:53.038Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -4189,6 +4189,16 @@
       "context": "Libellé de champ : appels simultanés maximum sur ce backend (0 = illimité).",
       "help": null
     },
+    "models.backends.form.timeout_error": {
+      "text": "Le délai doit être d'au moins 1 seconde.",
+      "context": "Erreur inline quand un délai de backend inférieur à 1 seconde est soumis.",
+      "help": null
+    },
+    "models.backends.form.concurrency_error": {
+      "text": "La concurrence doit être un entier supérieur ou égal à 0.",
+      "context": "Erreur inline quand la concurrence d'un backend est négative ou non entière.",
+      "help": null
+    },
     "models.backends.form.enabled": {
       "text": "Activé",
       "context": "Libellé de champ : case autorisant la pipeline à utiliser ce backend.",
@@ -4727,6 +4737,31 @@
     "models.settings.restart_note": {
       "text": "Les changements s'appliquent aux prochains runs ; {key} exige un redémarrage du worker.",
       "context": "Note affichée pour les réglages exigeant un redémarrage du worker.",
+      "help": "models.settings"
+    },
+    "models.settings.value_required": {
+      "text": "Une valeur est requise pour ce réglage.",
+      "context": "Erreur inline quand un réglage numérique obligatoire est soumis vide.",
+      "help": "models.settings"
+    },
+    "models.settings.invalid_number": {
+      "text": "Saisissez un nombre valide.",
+      "context": "Erreur inline quand un réglage numérique n'est pas un nombre fini.",
+      "help": "models.settings"
+    },
+    "models.settings.min_value": {
+      "text": "La valeur doit être au moins {min}.",
+      "context": "Erreur inline quand un réglage numérique est sous son minimum.",
+      "help": "models.settings"
+    },
+    "models.settings.max_value": {
+      "text": "La valeur doit être au plus {max}.",
+      "context": "Erreur inline quand un réglage numérique dépasse son maximum.",
+      "help": "models.settings"
+    },
+    "models.settings.out_of_range": {
+      "text": "La valeur doit être comprise entre {min} et {max}.",
+      "context": "Erreur inline quand un réglage numérique sort des deux bornes.",
       "help": "models.settings"
     },
     "models.secrets.title": {

@@ -190,6 +190,16 @@
       "context": "Form label: maximum simultaneous calls on this backend (0 = unlimited).",
       "help": null
     },
+    "models.backends.form.timeout_error": {
+      "text": "Timeout must be at least 1 second.",
+      "context": "Inline error when a backend timeout below 1 second is submitted.",
+      "help": null
+    },
+    "models.backends.form.concurrency_error": {
+      "text": "Concurrency must be an integer greater than or equal to 0.",
+      "context": "Inline error when a backend concurrency is negative or not an integer.",
+      "help": null
+    },
     "models.backends.form.enabled": {
       "text": "Enabled",
       "context": "Form label: checkbox allowing the pipeline to use this backend.",
@@ -728,6 +738,31 @@
     "models.settings.restart_note": {
       "text": "Changes apply to the next runs; {key} needs a worker restart.",
       "context": "Note shown for settings that require a worker restart to take effect.",
+      "help": "models.settings"
+    },
+    "models.settings.value_required": {
+      "text": "A value is required for this setting.",
+      "context": "Inline error when a required numeric setting is submitted empty.",
+      "help": "models.settings"
+    },
+    "models.settings.invalid_number": {
+      "text": "Enter a valid number.",
+      "context": "Inline error when a numeric setting cannot be parsed as a finite number.",
+      "help": "models.settings"
+    },
+    "models.settings.min_value": {
+      "text": "Value must be at least {min}.",
+      "context": "Inline error when a numeric setting is below its minimum.",
+      "help": "models.settings"
+    },
+    "models.settings.max_value": {
+      "text": "Value must be at most {max}.",
+      "context": "Inline error when a numeric setting is above its maximum.",
+      "help": "models.settings"
+    },
+    "models.settings.out_of_range": {
+      "text": "Value must be between {min} and {max}.",
+      "context": "Inline error when a numeric setting is outside both bounds.",
       "help": "models.settings"
     },
     "models.secrets.title": {
