@@ -21,13 +21,18 @@ ecrit.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sqlite3
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from factory.evaluation.alias_collisions import WorkCollisionReport, measure_work
+from factory.evaluation.alias_collisions import (
+    WorkCollisionReport,
+    current_alias_rows,
+    measure_work,
+)
 
 DEFAULT_WORKS = ("wpilot", "wwitness")
 DEFAULT_DB = "pilot.db"
@@ -39,31 +44,44 @@ DEFINITION = (
     "claimed by two or more distinct entity ids. A form maps to one entity in a "
     "plain AliasIndex, so span collisions are the corpus occurrences of table "
     "collisions; both are reported separately. Matching uses runtime word "
-    "boundaries (source profile or form script)."
+    "boundaries (source profile or form script). Overlapping but non-identical "
+    "spans are not collisions under this definition."
 )
 
 
 def _db_path(raw: str) -> Path:
-    prefix = "sqlite+aiosqlite:///"
-    if raw.startswith(prefix):
-        raw = raw[len(prefix) :]
-    elif "://" in raw:
-        raise SystemExit(
-            "this deterministic measurement supports SQLite only; pass a .db path "
-            "or a sqlite+aiosqlite URL"
-        )
+    for prefix in ("sqlite+aiosqlite:///", "sqlite:///"):
+        if raw.startswith(prefix):
+            raw = raw[len(prefix) :]
+            break
+    else:
+        if "://" in raw:
+            raise SystemExit(
+                "this deterministic measurement supports SQLite only; pass a .db path "
+                "or a sqlite:// URL"
+            )
     return Path(raw)
 
 
 def _connect(path: Path) -> sqlite3.Connection:
     if not path.exists():
         raise SystemExit(f"database not found: {path}")
-    return sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    return sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def measure(
     conn: sqlite3.Connection, works: list[str]
 ) -> dict[str, WorkCollisionReport]:
+    if not works:
+        return {}
     placeholders = ",".join("?" for _ in works)
     found = {
         row[0]
@@ -81,15 +99,23 @@ def measure(
         source_language = conn.execute(
             "select source_language from works where id = ?", (work_id,)
         ).fetchone()[0]
-        entities = conn.execute(
-            "select count(*) from entities where work_id = ?", (work_id,)
-        ).fetchone()[0]
+        canonical_forms = [
+            row[0]
+            for row in conn.execute(
+                "select canonical_form from entities where work_id = ?", (work_id,)
+            )
+            if row[0]
+        ]
         alias_rows = conn.execute(
             "select a.entity_id, a.alias_form, a.version, coalesce(a.auteur, ''), a.id "
             "from aliases a join entities e on e.id = a.entity_id "
             "where e.work_id = ? order by a.entity_id, a.alias_form, a.version, a.id",
             (work_id,),
         ).fetchall()
+        alias_forms = {form for form, _entity_id in current_alias_rows(alias_rows)}
+        canonical_not_in_aliases = sum(
+            1 for form in canonical_forms if form not in alias_forms
+        )
         segments = conn.execute(
             'select s.id, ch."index", s.source_text '
             "from segments s join chapters ch on ch.id = s.chapter_id "
@@ -99,9 +125,10 @@ def measure(
         reports[work_id] = measure_work(
             work_id=work_id,
             source_language=source_language,
-            entities=entities,
+            entities=len(canonical_forms),
             alias_rows=alias_rows,
             segments=segments,
+            canonical_forms_not_in_aliases=canonical_not_in_aliases,
         )
     return reports
 
@@ -111,11 +138,15 @@ def _ascii(value: str) -> str:
 
 
 def _json_payload(
-    reports: dict[str, WorkCollisionReport], database: str, generated: str
+    reports: dict[str, WorkCollisionReport],
+    database: str,
+    database_sha256: str,
+    generated: str,
 ) -> dict[str, object]:
     return {
         "generated_at": generated,
         "database": database,
+        "database_sha256": database_sha256,
         "definition": DEFINITION,
         "tool": "scripts/measure_alias_collisions.py",
         "works": {
@@ -124,6 +155,7 @@ def _json_payload(
                 "entities": report.entities,
                 "current_alias_rows": report.alias_rows,
                 "distinct_forms": report.distinct_forms,
+                "canonical_forms_not_in_aliases": report.canonical_forms_not_in_aliases,
                 "segments": report.segments,
                 "table_collision_count": report.table_collision_count,
                 "span_collision_count": report.span_collision_count,
@@ -153,16 +185,25 @@ def _json_payload(
 
 
 def _markdown_payload(
-    reports: dict[str, WorkCollisionReport], database: str, generated: str
+    reports: dict[str, WorkCollisionReport],
+    database: str,
+    database_sha256: str,
+    generated: str,
 ) -> str:
     lines = [
         "# Residual alias collisions - deterministic measurement",
         "",
         f"- Written (UTC): {generated}",
         f"- Database: {database}",
+        f"- Database sha256: {database_sha256}",
         "- Tool: `scripts/measure_alias_collisions.py`",
         "- Engine: Aho-Corasick over the current alias table, runtime word boundaries",
         "- LLM / judge: none",
+        "",
+        "## Claim under test",
+        "",
+        "CHECKLIST section 11 risk line: residual collisions = 0. Measured",
+        "interpretation: residual alias collisions on the source-side alias table.",
         "",
         "## Definition (frozen before counting)",
         "",
@@ -172,17 +213,36 @@ def _markdown_payload(
         "",
         "## Summary",
         "",
-        "| Work | Source | Entities | Current alias rows | Distinct forms | Segments | Table collisions | Span collisions | Verdict |",
-        "|---|---|---|---:|---:|---:|---:|---:|---|",
+        "| Work | Source | Entities | Current alias rows | Distinct forms | Canonical not in aliases | Segments | Table collisions | Span collisions | Verdict |",
+        "|---|---|---|---:|---:|---:|---:|---:|---:|---|",
     ]
     for work_id, report in sorted(reports.items()):
         verdict = "PASS" if not report.has_collisions else "FAIL"
         lines.append(
             f"| {work_id} | {report.source_language} | {report.entities} | "
-            f"{report.alias_rows} | {report.distinct_forms} | {report.segments} | "
+            f"{report.alias_rows} | {report.distinct_forms} | "
+            f"{report.canonical_forms_not_in_aliases} | {report.segments} | "
             f"{report.table_collision_count} | {report.span_collision_count} | {verdict} |"
         )
-    lines += ["", "## Table collisions", ""]
+    lines += ["", "## Decision", ""]
+    failed = [work_id for work_id, report in reports.items() if report.has_collisions]
+    if failed:
+        lines.append(
+            "FAIL: collisions found in " + ", ".join(sorted(failed)) + "."
+        )
+    else:
+        lines.append(
+            "PASS: zero table collisions and zero span collisions. The residual "
+            "alias collision claim holds on the measured data."
+        )
+    lines += [
+        "",
+        "Target-form nomenclature collisions (A-8/N3) are a different metric and",
+        "are not re-counted here.",
+        "",
+        "## Table collisions",
+        "",
+    ]
     table_total = sum(report.table_collision_count for report in reports.values())
     if table_total == 0:
         lines.append("None.")
@@ -215,6 +275,8 @@ def _markdown_payload(
         "## Limitations",
         "",
         "- Measured on the SQLite pilot copy; PostgreSQL was not exercised by this script.",
+        "- The current alias table is not date-filtered by chapter. Using the whole",
+        "  table can only over-report collisions, so a zero result is robust.",
         "- The alias table is the source-side matching table, not the target-form",
         "  nomenclature table. Target-form collisions are a different metric (A-8/N3).",
         "- No raw segment text is stored: only counts, ids, positions and short alias forms.",
@@ -248,16 +310,21 @@ def main() -> int:
     for work_id, report in sorted(reports.items()):
         print(
             f"{work_id}: {report.entities} entities, {report.alias_rows} current alias rows, "
-            f"{report.distinct_forms} distinct forms, {report.segments} segments, "
-            f"table_collisions={report.table_collision_count}, "
+            f"{report.distinct_forms} distinct forms, "
+            f"{report.canonical_forms_not_in_aliases} canonical forms not in aliases, "
+            f"{report.segments} segments, table_collisions={report.table_collision_count}, "
             f"span_collisions={report.span_collision_count}"
         )
 
-    payload = _json_payload(reports, path.name, generated)
+    database_sha256 = _sha256(path)
+    payload = _json_payload(reports, path.name, database_sha256, generated)
     if args.json_out:
         _write(args.json_out, json.dumps(payload, ensure_ascii=True, indent=2, sort_keys=True) + "\n")
     if args.markdown_out:
-        _write(args.markdown_out, _markdown_payload(reports, path.name, generated))
+        _write(
+            args.markdown_out,
+            _markdown_payload(reports, path.name, database_sha256, generated),
+        )
     return 0
 
 

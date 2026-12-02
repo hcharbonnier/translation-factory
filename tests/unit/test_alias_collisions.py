@@ -28,6 +28,11 @@ def test_current_alias_rows_human_wins_version_tie() -> None:
     assert current_alias_rows(rows) == [("X", "e1")]
 
 
+def test_current_alias_rows_skips_empty_form() -> None:
+    rows = [("e1", "", 1, "namer", 1), ("e1", "X", 1, "namer", 2)]
+    assert current_alias_rows(rows) == [("X", "e1")]
+
+
 def test_table_collision_two_entities_same_form() -> None:
     collisions = find_table_collisions(
         "w", [("Han", "e1"), ("Han", "e2"), ("Solo", "e1")]
@@ -39,6 +44,10 @@ def test_table_collision_two_entities_same_form() -> None:
 
 def test_no_table_collision_same_entity() -> None:
     assert find_table_collisions("w", [("Han", "e1"), ("Han", "e1")]) == []
+
+
+def test_no_table_collision_empty() -> None:
+    assert find_table_collisions("w", []) == []
 
 
 def test_ambiguous_forms() -> None:
@@ -58,11 +67,42 @@ def test_span_collision_respects_word_boundaries() -> None:
     assert occurrences == {"Han": 1}
 
 
+def test_span_collision_at_end_of_text() -> None:
+    pairs = [("Han", "e1"), ("Han", "e2")]
+    collisions, occurrences = scan_span_collisions("w", pairs, [("s1", 1, "say Han")], "en")
+    assert len(collisions) == 1
+    assert collisions[0].end == 7
+    assert occurrences == {"Han": 1}
+
+
+def test_span_collision_without_word_boundaries_for_cjk_source() -> None:
+    pairs = [("Han", "e1"), ("Han", "e2")]
+    collisions, occurrences = scan_span_collisions("w", pairs, [("s1", 1, "Hannah")], "zh-s")
+    assert len(collisions) == 1
+    assert occurrences == {"Han": 1}
+
+
+def test_overlapping_unambiguous_alias_adds_no_second_collision() -> None:
+    pairs = [("Han", "e1"), ("Han", "e2"), ("an", "e3")]
+    collisions, occurrences = scan_span_collisions(
+        "w", pairs, [("s1", 1, "Han Solo")], "zh-s"
+    )
+    assert [(c.start, c.end, c.form) for c in collisions] == [(0, 3, "Han")]
+    assert occurrences == {"Han": 1}
+
+
 def test_no_span_collision_without_ambiguous_form() -> None:
     pairs = [("Han", "e1"), ("Solo", "e2")]
     collisions, occurrences = scan_span_collisions(
         "w", pairs, [("s1", 1, "Han and Solo")], "en"
     )
+    assert collisions == []
+    assert occurrences == {}
+
+
+def test_no_span_collision_empty_corpus() -> None:
+    pairs = [("Han", "e1"), ("Han", "e2")]
+    collisions, occurrences = scan_span_collisions("w", pairs, [], "en")
     assert collisions == []
     assert occurrences == {}
 
@@ -81,7 +121,16 @@ def test_measure_work_counts_and_keeps_no_text() -> None:
     assert report.segments == 1
     assert report.table_collision_count == 1
     assert report.span_collision_count == 1
+    assert report.canonical_forms_not_in_aliases == 0
     assert "secret corpus" not in repr(report)
+
+
+def test_measure_work_zero_aliases_empty_corpus() -> None:
+    report = measure_work("w", "en", 0, [], [], canonical_forms_not_in_aliases=0)
+    assert report.alias_rows == 0
+    assert report.distinct_forms == 0
+    assert report.segments == 0
+    assert not report.has_collisions
 
 
 def test_measure_work_clean_corpus() -> None:

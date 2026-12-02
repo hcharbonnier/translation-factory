@@ -65,6 +65,7 @@ class WorkCollisionReport:
     table_collisions: tuple[TableCollision, ...] = ()
     span_collisions: tuple[SpanCollision, ...] = ()
     ambiguous_occurrences: dict[str, int] = field(default_factory=dict)
+    canonical_forms_not_in_aliases: int = 0
 
     @property
     def table_collision_count(self) -> int:
@@ -185,6 +186,8 @@ def measure_work(
     entities: int,
     alias_rows: Iterable[tuple[str, str, int, str, int]],
     segments: Iterable[tuple[str, int, str]],
+    *,
+    canonical_forms_not_in_aliases: int = 0,
 ) -> WorkCollisionReport:
     """Mesure les collisions de table et d'etendue d'une oeuvre."""
 
@@ -202,4 +205,5 @@ def measure_work(
         table_collisions=tuple(table),
         span_collisions=tuple(span),
         ambiguous_occurrences=occurrences,
+        canonical_forms_not_in_aliases=canonical_forms_not_in_aliases,
     )
