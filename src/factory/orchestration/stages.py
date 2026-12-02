@@ -763,6 +763,31 @@ async def run_audit_stage(ctx: StageContext) -> dict[str, Any]:
         async def _gateway() -> Any:
             return await ctx.gateway_factory(f"audit-{ctx.work_id}")
 
+        # Jauge globale de l'audit : les controles se rejouent apres chaque ronde
+        # de correction ; le compteur ne doit jamais reculer ni changer d'etape.
+        audit_overall = {"current": 0, "total": 0}
+
+        async def _audit_progress(event: dict[str, Any]) -> None:
+            await ctx.checkpoint()
+            payload = dict(event)
+            overall = payload.get("overall")
+            if isinstance(overall, dict):
+                if overall.get("label") == "audit":
+                    audit_overall["total"] = max(
+                        audit_overall["total"], int(overall.get("total") or 0)
+                    )
+                audit_overall["current"] = max(
+                    audit_overall["current"], int(overall.get("current") or 0)
+                )
+            if audit_overall["total"] > 0:
+                payload["overall"] = counter(
+                    min(audit_overall["current"], audit_overall["total"]),
+                    audit_overall["total"],
+                    "segments",
+                    "audit",
+                )
+            await ctx.progress(payload)
+
         result = await closed_loop.run_audit_correction(
             session,
             ctx.session_factory,
@@ -770,7 +795,7 @@ async def run_audit_stage(ctx: StageContext) -> dict[str, Any]:
             ctx.settings,
             _gateway,
             checkpoint=ctx.checkpoint,
-            progress=_checkpointed_progress(ctx),
+            progress=_audit_progress,
         )
         await session.commit()
     # Empreinte des entrées **après** la boucle : la correction change les
@@ -784,7 +809,16 @@ async def run_audit_stage(ctx: StageContext) -> dict[str, Any]:
         1,
         1,
         f"{len(result.findings)} signalement(s), {result.rounds} ronde(s)",
-        overall=counter(result.segments_checked, result.segments_checked, "segments", "audit"),
+        overall=(
+            counter(
+                min(audit_overall["current"], audit_overall["total"]),
+                audit_overall["total"],
+                "segments",
+                "audit",
+            )
+            if audit_overall["total"] > 0
+            else counter(result.segments_checked, result.segments_checked, "segments", "audit")
+        ),
         task=counter(result.rounds, max(1, result.rounds), "rounds", "audit_correction"),
     )
     return {

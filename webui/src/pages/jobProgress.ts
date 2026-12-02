@@ -55,6 +55,7 @@ const TASKS = new Set([
   "freeze",
   "heritage",
   "translation",
+  "qa",
   "seam",
   "second_chance",
   "delta",

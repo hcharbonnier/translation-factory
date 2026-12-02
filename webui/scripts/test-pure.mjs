@@ -127,6 +127,15 @@ assert.equal(
 );
 assert.equal(detailed.task?.unitKey, "work.progress.unit.windows", "jauge de tache : unite");
 
+const qa = progressView({
+  phase: "qa",
+  current: 1,
+  total: 2,
+  overall: { current: 5, total: 10, unit: "segments", label: "translate" },
+  task: { current: 2, total: 3, unit: "windows", label: "qa" },
+});
+assert.equal(qa.task?.labelKey, "work.progress.task.qa", "jauge QA : libelle traduit");
+
 const unknown = progressView({
   phase: "custom",
   current: 0,

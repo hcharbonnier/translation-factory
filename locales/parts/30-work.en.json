@@ -390,6 +390,11 @@
       "context": "Current task label shown in the detailed job progress: window translation.",
       "help": "job.progress"
     },
+    "work.progress.task.qa": {
+      "text": "QA / judge",
+      "context": "Current task label shown in the detailed job progress: window quality checks.",
+      "help": "job.progress"
+    },
     "work.progress.task.seam": {
       "text": "Seam stabilization",
       "context": "Current task label shown in the detailed job progress: seam stabilization.",
