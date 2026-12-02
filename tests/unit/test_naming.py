@@ -537,11 +537,11 @@ async def test_name_entities_collision_keeps_best_ranked_only(
 
 @pytest.mark.parametrize(
     "code,label",
-    [("en", "anglais"), ("fr", "franÃ§ais"), ("ja", "japonais"), ("zh-s", "chinois simplifiÃ©")],
+    [("en", "anglais"), ("fr", "français"), ("ja", "japonais"), ("zh-s", "chinois simplifié")],
 )
 def test_format_namer_prompt_uses_profile_names(code: str, label: str) -> None:
-    """Le nommage s'applique Ã  toute paire : libellÃ©s du profil, pas du texte en dur."""
-    text = "Å“uvre en __SOURCE_LANGUAGE__ vers __TARGET_LANGUAGE__."
+    """Le nommage s'applique à toute paire : libellés du profil, pas du texte en dur."""
+    text = "œuvre en __SOURCE_LANGUAGE__ vers __TARGET_LANGUAGE__."
     formatted = naming_mod.format_namer_prompt(text, code, "fr")
     assert label in formatted
     assert get_profile("fr").name in formatted

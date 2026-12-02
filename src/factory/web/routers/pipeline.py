@@ -43,6 +43,7 @@ from factory.orchestration.manager import (
     JobManager,
     UnknownStage,
 )
+from factory.translation_policy import normalize_policy
 from factory.web import audit, budgetstate
 from factory.web.deps import AuthContext, get_auth, get_session, require_csrf, require_role
 from factory.web.schemas import (
@@ -55,9 +56,9 @@ from factory.web.schemas import (
     RerunRequest,
     Role,
     StopRequest,
-    TranslationStatsOut,
     TranslationPolicyIn,
     TranslationPolicyOut,
+    TranslationStatsOut,
     WorkArchiveOut,
     WorkDetailOut,
     WorkOut,
