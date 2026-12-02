@@ -611,6 +611,10 @@ async def test_absolute_root_setting_does_not_break_admin_writes(harness: LlmHar
         assert "data" in str(artifacts["value"])
         created = await _create_backend(client, headers, name="docker-absolute")
         assert created["name"] == "docker-absolute"
+        saved_absolute = await client.put(
+            "/api/llm/settings/artifacts_dir", headers=headers, json={"value": "/data/artifacts"}
+        )
+        assert saved_absolute.status_code == 200
         saved = await client.put(
             "/api/llm/settings/artifacts_dir", headers=headers, json={"value": "relative/artifacts"}
         )
