@@ -8,8 +8,8 @@ Checklist **unique** du projet. Elle absorbe `CHECKLIST-migration-litellm.md` (s
 Convention : `- [x]` fait · `- [ ]` à faire · `- [!]` alerte. Preuve = code + test présents.
 Les identifiants (`B-6`, `J2`, `V-8a`, `H11`…) renvoient à `docs/plan.md`.
 
-Reference mesuree le 02/12/2026 (a reactualiser a chaque fusion). Chemin par defaut
-SQLite : **1846 tests verts, 1 skip** (`test_upgrade_schema_on_postgresql`, faute d'instance)
+Reference mesuree le 02/12/2026 sur `ai` a HEAD 22ccd75 (a reactualiser a chaque fusion).
+Chemin par defaut SQLite : **1858 tests verts, 1 skip** (`test_upgrade_schema_on_postgresql`, faute d'instance)
 · `mypy --strict` (**170 fichiers**) ·
 `ruff` · bundles i18n **rejoues le 02/12** (1031 chaines, 72 libelles, 121 sujets d'aide,
 parite en/fr OK) ; webui (`tsc`/`test:pure`/`i18n:check`) **rejoues le 02/12** sur `ai`
@@ -738,7 +738,10 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       sous-commande `probe judge-length-bias` (`--stub`, `--threshold`, `--max-items`) -
       **instrument livre le 02/12, mesure LLM reelle en campagne separee (H8) : reste ouvert**
 - [x] V-10a rapports `artifacts/probes/<work>/<date>.json` + CLI `probe` (dix sondes ; onze
-      avec `judge-length-bias`, V-9 02/12) - 01/12
+      avec `judge-length-bias`, V-9 02/12) - 01/12 ; **garde de non-ecrasement (02/12)** :
+      le writer refuse par defaut un rapport existant avec une erreur explicite nommant le
+      chemin, `--force` le remplace, l'ecriture est atomique (fichier temporaire + `os.replace`)
+      et le contrat de chemin reste inchange
 - [x] V-10b onglet « Sondes » de l'écran Évaluation (`GET /api/works/{work_id}/probes`, tests) - 02/12
 - [!] **Non automatisable en CI** (encadré, pas tranché) : H8, H9, H14 (corrélation humaine), H15 ;
       jeu annoté humain à constituer par l'opérateur — *30/10 : H9 et H14 ont reçu leur verdict
