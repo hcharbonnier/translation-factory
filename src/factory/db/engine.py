@@ -172,6 +172,45 @@ SQLITE_COLUMN_PATCHES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
         "ALTER TABLE llm_roles ADD COLUMN temperature FLOAT",
         (),
     ),
+    # `0030` : thinking / effort / budget portes par le role. Backfill unique
+    # depuis le modele affecte (meme contrat que la migration), colonne par
+    # colonne pour rester valable si le rejeu est partiel.
+    (
+        "llm_roles",
+        "thinking",
+        "ALTER TABLE llm_roles ADD COLUMN thinking BOOLEAN",
+        (
+            "UPDATE llm_roles SET thinking = ("
+            " SELECT m.thinking FROM llm_models m"
+            " WHERE m.backend_id = llm_roles.backend_id"
+            " AND m.model_name = llm_roles.model"
+            ") WHERE thinking IS NULL",
+        ),
+    ),
+    (
+        "llm_roles",
+        "reasoning_effort",
+        "ALTER TABLE llm_roles ADD COLUMN reasoning_effort VARCHAR(16)",
+        (
+            "UPDATE llm_roles SET reasoning_effort = ("
+            " SELECT m.reasoning_effort FROM llm_models m"
+            " WHERE m.backend_id = llm_roles.backend_id"
+            " AND m.model_name = llm_roles.model"
+            ") WHERE reasoning_effort IS NULL",
+        ),
+    ),
+    (
+        "llm_roles",
+        "reasoning_budget",
+        "ALTER TABLE llm_roles ADD COLUMN reasoning_budget INTEGER",
+        (
+            "UPDATE llm_roles SET reasoning_budget = ("
+            " SELECT m.reasoning_budget FROM llm_models m"
+            " WHERE m.backend_id = llm_roles.backend_id"
+            " AND m.model_name = llm_roles.model"
+            ") WHERE reasoning_budget IS NULL",
+        ),
+    ),
 )
 
 

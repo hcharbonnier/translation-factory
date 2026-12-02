@@ -685,10 +685,9 @@ class ModelOut(BaseModel):
     active: bool = True
     context_window: int | None = None
     supports_structured_output: bool | None = None
+    # Profil de thinking **publié** par le provider : le mode actif
+    # (thinking / effort / budget) vit désormais sur le rôle.
     reasoning_options: dict[str, Any] | None = None
-    thinking: bool | None = None
-    reasoning_effort: str | None = None
-    reasoning_budget: int | None = None
     fetched_at: datetime | None = None
     # Carte du SDK (registre `model_cost`, D-M6) : contexte et coûts **en lecture
     # seule** — hors carte / local : `None` et coût 0 $ (D-M22).
@@ -709,9 +708,6 @@ class ModelUpsertRequest(BaseModel):
     context_window: int | None = Field(default=None, gt=0)
     supports_structured_output: bool | None = None
     reasoning_options: dict[str, Any] | None = None
-    thinking: bool | None = None
-    reasoning_effort: str | None = Field(default=None, max_length=16)
-    reasoning_budget: int | None = Field(default=None, gt=0)
 
 
 class ModelsRefreshOut(BaseModel):
@@ -764,6 +760,12 @@ class RoleSaveRequest(BaseModel):
     model: str = Field(min_length=1, max_length=256)
     max_token: int | None = Field(default=None, gt=0)
     temperature: float | None = Field(default=None, ge=0, le=2, allow_inf_nan=False, strict=True)
+    # Leviers de raisonnement du **rôle** (migration 0030) : `None` = aucun
+    # réglage explicite (défaut du provider). Validation croisée avec le profil
+    # publié du modèle dans `config_store.save_role` (400 explicite).
+    thinking: bool | None = None
+    reasoning_effort: str | None = Field(default=None, max_length=16)
+    reasoning_budget: int | None = Field(default=None, gt=0)
     effort_ladder: list[str] | None = None
     output_mode: str = Field(default="tool_call", max_length=16)
     reason: str | None = Field(default=None, max_length=255)
@@ -812,6 +814,9 @@ class CatalogModelOut(BaseModel):
     # Disponibilité effective de la sortie structurée (publiée, sinon carte du
     # SDK) — la page Rôles en dépend pour son défaut `json_schema` (D-M16).
     supports_structured_output: bool | None = None
+    # Profil publié (type, valeurs d'effort, bornes de budget) : la page Rôles
+    # y borne les leviers de raisonnement du rôle (migration 0030).
+    reasoning_options: dict[str, Any] | None = None
 
 
 class CatalogOut(BaseModel):

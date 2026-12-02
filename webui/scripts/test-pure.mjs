@@ -9,6 +9,12 @@ import assert from "node:assert/strict";
 import { ChaptersParseError, parseChapters } from "../src/pages/chapters.ts";
 import { createJobRequest, jobActionRequest } from "../src/pages/jobRequests.ts";
 import { nextStepFor } from "../src/pages/nextStep.ts";
+import {
+  modelFormPayload,
+  roleReasoningFromRole,
+  roleReasoningImpactParams,
+  roleReasoningPayload,
+} from "../src/pages/modelReasoning.ts";
 import { probeMeasure, probeVerdictTone } from "../src/pages/probeReports.ts";
 
 // --- V-10b : affichage des rapports de sondes --------------------------------
@@ -96,5 +102,46 @@ assert.equal(
   "dashboard.next.stale",
   "les priorités stale/flag sont conservées",
 );
+
+// --- 0030 : leviers de raisonnement portes par le ROLE ----------------------
+// Le formulaire de role expose thinking/effort/budget ; le dialogue de modele
+// n'en porte aucun (le profil publie reste en lecture seule).
+assert.deepEqual(
+  roleReasoningFromRole({ thinking: null, reasoning_effort: null, reasoning_budget: null }),
+  { thinking: "inherit", reasoning_effort: "", reasoning_budget: "" },
+  "un role sans reglage affiche « heriter »",
+);
+assert.deepEqual(
+  roleReasoningPayload({ thinking: "on", reasoning_effort: " high ", reasoning_budget: "8192" }),
+  { thinking: true, reasoning_effort: "high", reasoning_budget: 8192 },
+  "on + effort + budget est transmis",
+);
+assert.deepEqual(
+  roleReasoningPayload({ thinking: "off", reasoning_effort: "high", reasoning_budget: "8192" }),
+  { thinking: false, reasoning_effort: null, reasoning_budget: null },
+  "off retire effort et budget (kill-switch)",
+);
+assert.deepEqual(
+  roleReasoningImpactParams({ thinking: "inherit", reasoning_effort: "", reasoning_budget: "" }),
+  {
+    clear_thinking: "true",
+    clear_reasoning_effort: "true",
+    clear_reasoning_budget: "true",
+  },
+  "champs vides : l'apercu projette le retrait",
+);
+const modelBody = modelFormPayload({
+  model_name: "m/one",
+  context_window: 1000,
+  supports_structured_output: true,
+});
+assert.deepEqual(
+  Object.keys(modelBody).sort(),
+  ["context_window", "model_name", "source", "supports_structured_output"],
+  "le dialogue de modele ne porte plus thinking/effort/budget",
+);
+for (const forbidden of ["thinking", "reasoning_effort", "reasoning_budget"]) {
+  assert.equal(forbidden in modelBody, false, `le modele n'envoie pas ${forbidden}`);
+}
 
 console.log("✓ parseChapters (BF-14), jobRequests (BF-08) et nextStepFor (BF-13)");

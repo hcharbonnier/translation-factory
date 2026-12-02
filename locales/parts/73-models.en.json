@@ -280,16 +280,6 @@
       "context": "Table column: the context window of the model.",
       "help": null
     },
-    "models.models.col.thinking": {
-      "text": "Thinking",
-      "context": "Table column: the thinking mode chosen for the model.",
-      "help": "models.thinking"
-    },
-    "models.models.col.budget": {
-      "text": "Budget",
-      "context": "Table column: the reasoning token budget chosen for the model.",
-      "help": "models.thinking"
-    },
     "models.models.form.model": {
       "text": "Model",
       "context": "Form label: the model identifier, chosen from the listing or typed by hand.",
@@ -310,39 +300,14 @@
       "context": "Form label: whether the model reliably produces schema-constrained output.",
       "help": "models.thinking"
     },
-    "models.models.form.thinking": {
-      "text": "Thinking",
-      "context": "Form label: the thinking mode of the model, chosen among the options the provider publishes.",
-      "help": "models.thinking"
-    },
-    "models.models.form.thinking_on": {
-      "text": "on",
-      "context": "Thinking selector option: reasoning enabled.",
-      "help": null
-    },
-    "models.models.form.thinking_off": {
-      "text": "off",
-      "context": "Thinking selector option: reasoning disabled.",
-      "help": null
-    },
-    "models.models.form.effort": {
-      "text": "Effort",
-      "context": "Label of the reasoning effort field.",
-      "help": "models.thinking"
-    },
-    "models.models.form.effort_hint": {
-      "text": "Values known by the LiteLLM SDK for this model.",
-      "context": "Hint shown when the reasoning effort field becomes a pick list of known values.",
-      "help": "models.thinking"
-    },
     "models.models.form.section_context": {
       "text": "Context and structured output",
       "context": "Heading of the context / structured output section of the model dialog.",
       "help": "models.thinking"
     },
-    "models.models.form.section_thinking": {
-      "text": "Thinking",
-      "context": "Heading of the thinking section of the model dialog.",
+    "models.models.form.section_profile": {
+      "text": "Published reasoning profile",
+      "context": "Heading of the read-only published reasoning profile section of the model dialog.",
       "help": "models.thinking"
     },
     "models.models.form.identity": {
@@ -355,6 +320,11 @@
       "context": "Label before the published thinking profile summary in the model dialog.",
       "help": "models.thinking"
     },
+    "models.models.form.reasoning_on_role": {
+      "text": "Thinking, effort and budget are now set on the role, not on the model.",
+      "context": "Note in the model dialog profile section: reasoning levers live on the role.",
+      "help": "models.thinking"
+    },
     "models.models.form.cost": {
       "text": "Cost and metadata (read-only)",
       "context": "Heading of the cost / metadata section of the model dialog.",
@@ -363,11 +333,6 @@
     "models.models.form.fetched": {
       "text": "Last fetched: {date}",
       "context": "Fetch date of the published metadata in the model dialog; {date} is a formatted date.",
-      "help": "models.thinking"
-    },
-    "models.models.form.budget": {
-      "text": "Reasoning budget (tokens)",
-      "context": "Form label: the reasoning token budget for budget-type thinking profiles.",
       "help": "models.thinking"
     },
     "models.models.profile_effort": {
@@ -514,6 +479,56 @@
       "text": "Structured output",
       "context": "Form label: how the role's structured output travels (tool call, json schema, auto).",
       "help": "models.roles"
+    },
+    "models.roles.field.thinking": {
+      "text": "Thinking",
+      "context": "Form label: the role's thinking, inherited from the provider or forced on/off.",
+      "help": "models.thinking"
+    },
+    "models.roles.field.thinking_hint": {
+      "text": "Inherit lets the provider default apply. Off is a hard switch: it cannot be combined with effort or budget.",
+      "context": "Hint under the role thinking selector.",
+      "help": "models.thinking"
+    },
+    "models.roles.field.thinking_inherit": {
+      "text": "inherit",
+      "context": "Role thinking selector option: no explicit setting.",
+      "help": null
+    },
+    "models.roles.field.thinking_on": {
+      "text": "on",
+      "context": "Role thinking selector option: reasoning enabled.",
+      "help": null
+    },
+    "models.roles.field.thinking_off": {
+      "text": "off",
+      "context": "Role thinking selector option: reasoning disabled.",
+      "help": null
+    },
+    "models.roles.field.effort": {
+      "text": "Reasoning effort",
+      "context": "Form label: the effort level applied to the role's calls.",
+      "help": "models.thinking"
+    },
+    "models.roles.field.effort_hint_published": {
+      "text": "Levels published by the provider for this model.",
+      "context": "Hint when the effort field is a list of published levels.",
+      "help": "models.thinking"
+    },
+    "models.roles.field.effort_hint_free": {
+      "text": "No published level: free text, sent as-is.",
+      "context": "Hint when the effort field remains free text.",
+      "help": "models.thinking"
+    },
+    "models.roles.field.budget": {
+      "text": "Reasoning budget (tokens)",
+      "context": "Form label: the role's reasoning token budget (budget profile).",
+      "help": "models.thinking"
+    },
+    "models.roles.field.budget_hint": {
+      "text": "Budget profiles only; it must stay within the published bounds.",
+      "context": "Hint under the role budget input.",
+      "help": "models.thinking"
     },
     "models.roles.spec": {
       "text": "Effective identifier (spec): {spec}",

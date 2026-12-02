@@ -2,7 +2,7 @@
   "locale": "fr",
   "label": "Français",
   "source_locale": "",
-  "generated_at": "2026-12-02T10:01:03.319Z",
+  "generated_at": "2026-12-02T21:59:38.026Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -4074,16 +4074,6 @@
       "context": "Colonne du tableau : la fenêtre de contexte du modèle.",
       "help": null
     },
-    "models.models.col.thinking": {
-      "text": "Pensée",
-      "context": "Colonne du tableau : le mode de pensée choisi pour le modèle.",
-      "help": "models.thinking"
-    },
-    "models.models.col.budget": {
-      "text": "Budget",
-      "context": "Colonne du tableau : le budget de tokens de raisonnement choisi pour le modèle.",
-      "help": "models.thinking"
-    },
     "models.models.form.model": {
       "text": "Modèle",
       "context": "Libellé de champ : l'identifiant du modèle, choisi dans la liste ou saisi à la main.",
@@ -4104,39 +4094,14 @@
       "context": "Libellé de champ : le modèle produit-il de façon fiable une sortie contrainte par schéma.",
       "help": "models.thinking"
     },
-    "models.models.form.thinking": {
-      "text": "Pensée",
-      "context": "Libellé de champ : le mode de pensée du modèle, choisi parmi les options que le provider publie.",
-      "help": "models.thinking"
-    },
-    "models.models.form.thinking_on": {
-      "text": "activée",
-      "context": "Option du sélecteur de pensée : raisonnement activé.",
-      "help": null
-    },
-    "models.models.form.thinking_off": {
-      "text": "coupée",
-      "context": "Option du sélecteur de pensée : raisonnement coupé.",
-      "help": null
-    },
-    "models.models.form.effort": {
-      "text": "Effort",
-      "context": "Libellé du champ effort de raisonnement.",
-      "help": "models.thinking"
-    },
-    "models.models.form.effort_hint": {
-      "text": "Valeurs connues du SDK LiteLLM pour ce modèle.",
-      "context": "Aide affichée quand le champ effort devient une liste de valeurs connues.",
-      "help": "models.thinking"
-    },
     "models.models.form.section_context": {
       "text": "Contexte et sortie structurée",
       "context": "Titre de la section contexte / sortie structurée du dialogue de modèle.",
       "help": "models.thinking"
     },
-    "models.models.form.section_thinking": {
-      "text": "Raisonnement (thinking)",
-      "context": "Titre de la section thinking du dialogue de modèle.",
+    "models.models.form.section_profile": {
+      "text": "Profil de raisonnement publié",
+      "context": "Titre de la section lecture seule du profil de raisonnement publié par le provider.",
       "help": "models.thinking"
     },
     "models.models.form.identity": {
@@ -4149,6 +4114,11 @@
       "context": "Libellé avant le résumé du profil de thinking publié dans le dialogue de modèle.",
       "help": "models.thinking"
     },
+    "models.models.form.reasoning_on_role": {
+      "text": "La pensée, l'effort et le budget se règlent maintenant sur le rôle, pas sur le modèle.",
+      "context": "Note de la section profil du dialogue de modèle : les leviers de raisonnement vivent sur le rôle.",
+      "help": "models.thinking"
+    },
     "models.models.form.cost": {
       "text": "Coûts et métadonnées (lecture seule)",
       "context": "Titre de la section coûts / métadonnées du dialogue de modèle.",
@@ -4157,11 +4127,6 @@
     "models.models.form.fetched": {
       "text": "Dernier relevé : {date}",
       "context": "Date de relevé des métadonnées publiées dans le dialogue de modèle ; {date} est une date formatée.",
-      "help": "models.thinking"
-    },
-    "models.models.form.budget": {
-      "text": "Budget de raisonnement (tokens)",
-      "context": "Libellé de champ : le budget de tokens de raisonnement pour les profils de pensée à budget.",
       "help": "models.thinking"
     },
     "models.models.profile_effort": {
@@ -4308,6 +4273,56 @@
       "text": "Sortie structurée",
       "context": "Libellé de champ : comment la sortie structurée du rôle voyage (tool call, json schema, auto).",
       "help": "models.roles"
+    },
+    "models.roles.field.thinking": {
+      "text": "Pensée",
+      "context": "Libellé de champ : la pensée du rôle, héritée du provider ou forcée on/off.",
+      "help": "models.thinking"
+    },
+    "models.roles.field.thinking_hint": {
+      "text": "« Hériter » laisse le défaut du provider. « Coupée » est un interrupteur strict : incompatible avec un effort ou un budget.",
+      "context": "Aide sous le sélecteur de pensée du rôle.",
+      "help": "models.thinking"
+    },
+    "models.roles.field.thinking_inherit": {
+      "text": "hériter",
+      "context": "Option du sélecteur de pensée du rôle : aucun réglage explicite.",
+      "help": null
+    },
+    "models.roles.field.thinking_on": {
+      "text": "activée",
+      "context": "Option du sélecteur de pensée du rôle : raisonnement activé.",
+      "help": null
+    },
+    "models.roles.field.thinking_off": {
+      "text": "coupée",
+      "context": "Option du sélecteur de pensée du rôle : raisonnement coupé.",
+      "help": null
+    },
+    "models.roles.field.effort": {
+      "text": "Effort de raisonnement",
+      "context": "Libellé de champ : le palier d'effort appliqué aux appels du rôle.",
+      "help": "models.thinking"
+    },
+    "models.roles.field.effort_hint_published": {
+      "text": "Paliers publiés par le provider pour ce modèle.",
+      "context": "Aide quand le champ effort est une liste des paliers publiés.",
+      "help": "models.thinking"
+    },
+    "models.roles.field.effort_hint_free": {
+      "text": "Aucun palier publié : saisie libre, envoyée telle quelle.",
+      "context": "Aide quand le champ effort reste une saisie libre.",
+      "help": "models.thinking"
+    },
+    "models.roles.field.budget": {
+      "text": "Budget de raisonnement (tokens)",
+      "context": "Libellé de champ : le budget de tokens de raisonnement du rôle (profil à budget).",
+      "help": "models.thinking"
+    },
+    "models.roles.field.budget_hint": {
+      "text": "Uniquement pour un profil à budget ; doit rester dans les bornes publiées.",
+      "context": "Aide sous le champ budget du rôle.",
+      "help": "models.thinking"
     },
     "models.roles.spec": {
       "text": "Identifiant effectif (spec) : {spec}",

@@ -664,8 +664,11 @@ class LlmModel(Base):
     par un relevé de catalogue — seul un modèle `active` est proposé aux rôles.
     Le profil de thinking (`reasoning_options`, D-M16) reprend les options que le
     provider publie ; le mode actif (`thinking` / `reasoning_effort` /
-    `reasoning_budget`) est le choix de l'admin. Pas de colonne de prix (D-M22) :
-    le coût vient de la carte du SDK, hors carte / local = 0 $.
+    `reasoning_budget`) est desormais porte par le **role** (`llm_roles`), plus
+    par le modele. Les trois colonnes correspondantes restent ici en **legacy
+    deprecie** (migration additive reversible `0030`) : plus aucune resolution de
+    role ne les lit. Pas de colonne de prix (D-M22) : le cout vient de la carte
+    du SDK, hors carte / local = 0 $.
     """
 
     __tablename__ = "llm_models"
@@ -684,6 +687,8 @@ class LlmModel(Base):
     context_window: Mapped[int | None] = mapped_column(Integer, nullable=True)
     supports_structured_output: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     reasoning_options: Mapped[dict[str, Any] | None] = mapped_column(JsonType)
+    #: Legacy deprecie (migration `0030`) : le mode actif vit sur `llm_roles`.
+    #: Colonnes conservees (jamais supprimees) mais plus lues par la resolution.
     thinking: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     reasoning_effort: Mapped[str | None] = mapped_column(String(16), nullable=True)
     reasoning_budget: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -692,11 +697,14 @@ class LlmModel(Base):
 
 
 class LlmRole(Base):
-    """Affectation d'un modèle à un rôle (D-M14 : écran « Rôles »).
+    """Affectation d'un modele a un role (D-M14 : ecran « Roles »).
 
-    Le thinking n'est pas ici : il vit sur le modèle (D-M7) — deux rôles
-    partageant le modèle partagent le même mode. `effort_ladder` pilote
-    l'escalade des fenêtres difficiles (D-M20) et reste hors `spec`.
+    Le thinking (`thinking` / `reasoning_effort` / `reasoning_budget`) est porte
+    par le **role** (decision operateur, migration `0030`) : deux roles partageant
+    le meme modele peuvent penser differemment. Le profil publie
+    (`llm_models.reasoning_options`) reste la source des valeurs autorisees et
+    borne le choix. `effort_ladder` pilote l'escalade des fenetres difficiles
+    (D-M20) et reste hors `spec`.
     """
 
     __tablename__ = "llm_roles"
@@ -708,6 +716,12 @@ class LlmRole(Base):
     #: Température du rôle (F-9, T11) : `NULL` = défaut du rôle
     #: (`roles.DEFAULT_ROLE_TEMPERATURES`), jamais une valeur inventée.
     temperature: Mapped[float | None] = mapped_column(Float, nullable=True)
+    #: Leviers de raisonnement du rôle (migration `0030`) : `NULL` = aucun
+    #: reglage explicite (defaut du provider). `thinking: false` est le
+    #: kill-switch operateur ; il exclut effort et budget.
+    thinking: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    reasoning_effort: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    reasoning_budget: Mapped[int | None] = mapped_column(Integer, nullable=True)
     effort_ladder: Mapped[list[str] | None] = mapped_column(JsonType)
     output_mode: Mapped[str] = mapped_column(String(16), default="tool_call")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

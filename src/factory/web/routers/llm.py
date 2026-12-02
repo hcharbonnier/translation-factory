@@ -103,15 +103,12 @@ async def _enrich_missing(
     """Complète les métadonnées **absentes** depuis les sources publiées (D-M6).
 
     Ne remplit que les champs non fournis par la requête **et** vides en base :
-    un choix de l'admin (thinking, effort, budget) ou une valeur déjà connue
-    n'est jamais écrasé (D-M7). Best effort — registre injoignable → `{}`.
+    une valeur déjà connue n'est jamais écrasée (D-M7). Best effort — registre
+    injoignable → `{}`.
     """
     def missing(field: str) -> bool:
         return field not in provided and getattr(existing, field, None) is None
 
-    options_wanted = all(
-        missing(field) for field in ("thinking", "reasoning_effort", "reasoning_budget")
-    ) and missing("reasoning_options")
     if not any(
         missing(field)
         for field in ("context_window", "supports_structured_output", "reasoning_options", "raw")
@@ -129,10 +126,9 @@ async def _enrich_missing(
     for field in ("context_window", "supports_structured_output", "raw"):
         if missing(field) and enriched.get(field) is not None:
             updates[field] = enriched[field]
-    # `reasoning_options` restreint les valeurs acceptées (D-M16) : ne le poser
-    # que si l'admin n'a encore exprimé aucun réglage de thinking, sinon il
-    # invaliderait silencieusement une saisie déjà acceptée (§7.2).
-    if options_wanted and enriched.get("reasoning_options") is not None:
+    # `reasoning_options` porte le profil publié : seul le choix de l'admin sur
+    # ce profil est respecté — les leviers de raisonnement vivent sur le rôle.
+    if missing("reasoning_options") and enriched.get("reasoning_options") is not None:
         updates["reasoning_options"] = enriched["reasoning_options"]
     return updates
 
@@ -146,9 +142,6 @@ def _model_out(row: Any) -> ModelOut:
         context_window=row.context_window,
         supports_structured_output=row.supports_structured_output,
         reasoning_options=row.reasoning_options,
-        thinking=row.thinking,
-        reasoning_effort=row.reasoning_effort,
-        reasoning_budget=row.reasoning_budget,
         fetched_at=row.fetched_at,
         sdk_card=catalog_mod.model_card(row.model_name),
         published_card=catalog_mod.published_card(row.raw),
@@ -405,9 +398,9 @@ async def upsert_model(
 ) -> ModelOut:
     """Ajoute **ou configure** un modèle (§0.2) — saisie libre toujours possible.
 
-    Les champs absents de la requête conservent leur valeur courante : le
-    choix de thinking de l'admin (D-M7) n'est jamais écrasé par une mise à jour
-    partielle.
+    Les champs absents de la requête conservent leur valeur courante. Les
+    leviers de raisonnement ne sont plus des réglages du modèle : ils vivent sur
+    le rôle (migration `0030`).
     """
     try:
         existing = await cs.get_model(session, backend_id, payload.model_name)
@@ -424,9 +417,6 @@ async def upsert_model(
                 "context_window",
                 "supports_structured_output",
                 "reasoning_options",
-                "thinking",
-                "reasoning_effort",
-                "reasoning_budget",
             )
             if field in provided
         }
@@ -542,34 +532,32 @@ async def _refresh_models(session: AsyncSession, row: Any, user_id: int) -> Mode
             if getattr(model, field) is None and enriched.get(field) is not None:
                 setattr(model, field, enriched[field])
                 changed = True
-        if model.reasoning_effort is None and model.reasoning_budget is None:
-            if (
-                model.reasoning_options is None
-                and enriched.get("reasoning_options") is not None
-            ):
-                # `reasoning_options` restreint les valeurs acceptées (D-M16) :
-                # ne pas le poser sur un modèle dont l'admin a déjà exprimé un
-                # réglage.
+        # Le profil publie borne les leviers du role : le completer quand il
+        # manque. Les anciens choix de thinking du modele (colonnes legacy)
+        # n'entrent plus dans la condition : ils ne sont plus lus par la
+        # resolution des roles (migration `0030`).
+        if model.reasoning_options is None:
+            if enriched.get("reasoning_options") is not None:
                 model.reasoning_options = enriched["reasoning_options"]
                 options_backfilled = True
                 changed = True
-            else:
-                # Profil `effort` sans valeurs : compléter par les paliers que
-                # le SDK connaît (D-M16) — case vide seulement, jamais une
-                # valeur connue ni un choix de l'admin.
-                options = model.reasoning_options
-                if (
-                    isinstance(options, dict)
-                    and options.get("type") == "effort"
-                    and not options.get("values")
-                ):
-                    merged = catalog_mod.apply_effort_values(
-                        options, catalog_mod.effort_levels(catalog_mod.model_card(name))
-                    )
-                    if merged != options:
-                        model.reasoning_options = merged
-                        options_backfilled = True
-                        changed = True
+        else:
+            # Profil `effort` sans valeurs : compléter par les paliers que
+            # le SDK connaît (D-M16) — case vide seulement, jamais une
+            # valeur connue ni un choix de l'admin.
+            options = model.reasoning_options
+            if (
+                isinstance(options, dict)
+                and options.get("type") == "effort"
+                and not options.get("values")
+            ):
+                merged = catalog_mod.apply_effort_values(
+                    options, catalog_mod.effort_levels(catalog_mod.model_card(name))
+                )
+                if merged != options:
+                    model.reasoning_options = merged
+                    options_backfilled = True
+                    changed = True
         if changed:
             model.fetched_at = utcnow()
     await session.flush()
@@ -687,6 +675,9 @@ async def save_role(
             model=payload.model,
             max_token=payload.max_token,
             temperature=payload.temperature,
+            thinking=payload.thinking,
+            reasoning_effort=payload.reasoning_effort,
+            reasoning_budget=payload.reasoning_budget,
             effort_ladder=payload.effort_ladder,
             output_mode=payload.output_mode,
             updated_by=auth.user.id,
@@ -735,15 +726,22 @@ async def role_impact(
     clear_max_token: bool = Query(default=False),
     temperature: float | None = Query(default=None),
     clear_temperature: bool = Query(default=False),
+    thinking: bool | None = Query(default=None),
+    clear_thinking: bool = Query(default=False),
+    reasoning_effort: str | None = Query(default=None),
+    clear_reasoning_effort: bool = Query(default=False),
+    reasoning_budget: int | None = Query(default=None),
+    clear_reasoning_budget: bool = Query(default=False),
     output_mode: str | None = Query(default=None),
     effort_ladder: str | None = Query(default=None),
 ) -> RoleImpactOut:
     """Rayon d'invalidation du changement projeté (§7.4, D-M24) : `spec` identique
     → « aucun effet » ; différent → volume de segments re-traités, comme dans un
     build. Pour `translator`, l'impact est global → confirmation explicite.
-    Paramètres absents = valeurs conservées ; `clear_max_token=true` /
-    `clear_temperature=true` projettent le retrait du réglage (comme la
-    sauvegarde avec la valeur absente du corps)."""
+    Paramètres absents = valeurs conservées ; les drapeaux `clear_*` projettent
+    le retrait du réglage (comme la sauvegarde avec la valeur absente du corps).
+    Les leviers de raisonnement du rôle (`thinking` / `reasoning_effort` /
+    `reasoning_budget`) suivent le même contrat."""
     del auth
     try:
         result = await cs.role_impact(
@@ -755,6 +753,12 @@ async def role_impact(
             clear_max_token=clear_max_token,
             temperature=temperature,
             clear_temperature=clear_temperature,
+            thinking=thinking,
+            clear_thinking=clear_thinking,
+            reasoning_effort=reasoning_effort,
+            clear_reasoning_effort=clear_reasoning_effort,
+            reasoning_budget=reasoning_budget,
+            clear_reasoning_budget=clear_reasoning_budget,
             output_mode=output_mode,
             effort_ladder=(
                 [item.strip() for item in effort_ladder.split(",") if item.strip()]
@@ -933,6 +937,7 @@ async def get_catalog(auth: Viewer, session: DbSession) -> CatalogOut:
                 backend_id=row.backend_id,
                 known=True,
                 supports_structured_output=supported,
+                reasoning_options=row.reasoning_options,
             )
         )
     return CatalogOut(models=out)
