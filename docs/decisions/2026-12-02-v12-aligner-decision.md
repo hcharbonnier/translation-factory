@@ -139,9 +139,11 @@ Scope of the decision:
 ## Verification
 
 - Focused unit tests (`test_v12_aligner_eval.py`, `test_alignment.py`,
-  `test_parallel_corpus.py`): 22 passed.
-- Full suite on `ai`: 1903 passed, 2 skipped.
+  `test_parallel_corpus.py`): 30 passed.
+- Full suite on `ai`: 1911 passed, 2 skipped.
 - `ruff check .` on `ai`: clean. `mypy src/factory`: 170 source files, no issues.
+- Determinism: two consecutive `measure` runs are identical on every field
+  except wall-clock cost.
 
 ## Reproduction
 
