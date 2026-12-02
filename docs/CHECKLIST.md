@@ -160,6 +160,15 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
         `persist.qa_rows_for_translation` et restreinte au segment (B-3). Sans elle, les lignes
         non-ancrées lisaient `issues=[] / confidence=0.0` et κ = 0 était artefactuel.
 - [x] Mesure `ratio_calibration` zh→en sur `example/` (via V-11, local, jamais versionné) — 27/10 : **`alert`**, 20/20 chapitres signalés par les bornes par défaut (ratio observé 4,20–4,84), bornes proposées cjk 4,21–4,84 ; ne calibre pas zh→fr (plan §6.1 H5)
+- [x] Mesure `ratio_calibration` zh->fr, en->fr et fr->en (02/12, sans LLM) : premiere mesure
+      zh->fr, sur les traductions publiees et les EPUB apparies. wpilot zh->fr 0/990 FP par
+      segment et 0/20 FP par chapitre ; wwitness zh->fr 1/143 FP (0,7 %) et 0/3 FP ; wpilot-en
+      en->fr 0/20 FP ; wpilot-fr fr->en 0/20 FP ; verdict `ok` partout (seuil pre-enregistre
+      FP <= 5 % par paire mesuree). Bornes en vigueur : `RATIO_BOUNDS` zh->fr pour zh->fr
+      (narration 1,58-6,53), familles de scripts (latin 0,4-3,0) pour en<->fr ; les quantiles
+      proposes restent une proposition (FP propose 1,1 % wpilot segments, 2,8 % wwitness
+      segments). Rapports : `artifacts/probes/<work>/2026-12-02.json` et
+      `artifacts-seg/probes/<work>/2026-12-02.json`
 - [x] **V-16** outil de constitution du jeu annoté — **livré le 29/10** :
       `evaluation/annotation.py` + CLI `annotate-export` (feuille aveugle : échantillon stratifié
       déterministe par type de segment sur les lignes publiées, découpage dev/test
@@ -255,6 +264,14 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
       alerte, detail additif `copy_similarity`) ; decision de promotion de `target_script` /
       `target_language_id` en attente de mesure sur ce corpus - `test_probes.py`,
       `test_parallel_corpus.py`
+- [x] **Contamination temoin (02/12)** : `wwitness` est un temoin peu diffuse, cree apres la
+      coupure d'entrainement des modeles (declaration operateur du 02/12/2026). Sondes
+      `evaluation/contamination.py` sur 5 segments (echantillon stratifie de l'oeuvre entiere) :
+      reconstruction des noms masques 0 %, chute de confiance sur entites substituees +0,10,
+      aucun avertissement ; `wpilot` (non temoin, contraste) : reconstruction 0 %, chute +0,00.
+      Ce resultat ne mesure que ces 5 sondes : il n'etablit pas l'absence de contamination
+      au-dela. Rapports : `artifacts/probes-ratio-contamination/contamination-wwitness.json`,
+      `contamination-wpilot.json`
 - [x] `ThresholdSet` (partiel) — 29/10 : migration `0022` `qa_results.threshold_set`,
       `qa/thresholds.py` (identifiant `ts-AAAA-MM-JJ-<empreinte>`, empreinte SHA-256 des valeurs),
       estampille posée sur **toutes** les écritures QA ; **date de fixation**
@@ -288,9 +305,9 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
       **deepseek refusé lui aussi** en l'état ; le **juge seul** donne κ ≈ 0,00–0,02
       (il accepte quasi tout, 86 % refusés par l'humain) — les contrôles portent le
       peu d'accord. Le 0,357 du matin (état pré-B-7/pré-B-9) n'est pas reproductible.
-      Points ouverts : sévérité du juge (contexte B-7), calibration des contrôles
-      (bornes zh→fr du ratio sous-calibrées 4,4–6,2 vs 4,0 ; `names` bloquant sans
-      sonde FP).
+      Points ouverts : sévérité du juge (contexte B-7) ; calibration des contrôles
+      (`names` bloquant sans sonde FP ; bornes zh->fr du ratio desormais mesurees le 02/12 :
+      0 FP sur 990 segments wpilot, 0,7 % sur 143 segments wwitness).
 - [x] **D-J6 + banc A/B traducteur (30/10 soir, « Diagnostiquer » puis choix
       opérateur `gemini-3.1-pro-preview` / `gpt-6.1-sol`)** : re-mesure de
       `gpt-6.1-sol` sous contrôles recalibrés — **κ test 0,039** (pire que

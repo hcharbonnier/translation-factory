@@ -27,7 +27,8 @@ par paire de langues ; zh→fr reste le cas de référence et le test de non-ré
 | Lot B (QA SOTA) | **Livré** | `B-1`...`B-9` (B-6/B-7/B-8/B-9 clôturés 30/10) ; constantes de routage migrées dans `Settings` (01/12) ; reste : écriture des jeux datés par `B-8` |
 | Lots C, D (D-9 inclus), E, F, G | **Livré** | §5 : J5 04/11, J6 05/11, D-9 05/11, J7 05/11, J8 06/11 |
 | Validation des hypotheses | `V-1`...`V-8`, `V-8a`, `V-11`, `V-14`, `V-15` livres ; `V-13` : corpus latin ferme 02/12, decision de promotion en attente de mesure | `V-10a` (CLI `probe`) livre 01/12 ; `V-10b` (onglet « Sondes ») livre 02/12 ; `V-9` : instrument livre 02/12, mesure LLM reelle en campagne separee ; `V-12` differe |
-| **Mesure sur données réelles** | **Pilote + jeu annoté faits** | pilote 20 chapitres (3 chaînes), jeu annoté zh→fr (39 dev / 61 test), Stage 1 : faits ; restent : relecture humaine du jeu, témoin de contamination absent (E-3) |
+| **Mesure sur données réelles** | **Pilote + jeu annoté faits** | pilote 20 chapitres (3 chaînes), jeu annoté zh→fr (39 dev / 61 test), Stage 1 : faits ; restent : relecture humaine du jeu ; témoin de
+           contamination disponible et sondé le 02/12 (`wwitness`, 5 sondes, reconstruction 0 %, chute +0,10) |
 
 **Constat directeur** : le code livré a dépassé la mesure. Le plan qualité posait « le lot B
 rend la qualité mesurable, à livrer avant d'ajuster les prompts » ; or la calibration (`B-8`)
@@ -1301,7 +1302,7 @@ peut pas être automatisé.
 | H2 | Effet du plafond de 100 fusions | M | ✔ sonde `variant_cap` (`V-5`), adaptée au reliquat (J5) ; **reliquat = 0 à confirmer sur données réelles** |
 | H3 | Fuite d'alias à date | P puis M | ◐ `V-4` teste le **filtre** ; la sémantique de **révélation** exige D-4 (test à étendre) |
 | H4 | `context_hash` couvre tout ce que le prompt rend | P | ✔ `V-3` (exhaustivité par mutation + inventaire pydantic) |
-| H5 | Faux positifs de `check_ratio` | M | ✘ **verdict `alert` avec données (27/10, `example/`, 20 chapitres zh→en)** : bornes par défaut 0,5–3,0 signalent **20/20** chapitres (ratio observé 4,20–4,84) ; bornes proposées (famille cjk) 4,21–4,84 (FP 10 % sur le proposé : artefact des quantiles 1/99 % sur n = 20). Confirme que `check_ratio` doit rester `warning` et que toute paire hors `RATIO_BOUNDS` est mal bornée ; **ne calibre pas zh→fr**. **Corrigé (B-9, 30/10)** : bornes de famille du script source + borne robuste par médiane de fenêtre + plancher de longueur — re-mesuré sur le même corpus : **0/20 FP**, verdict `ok` (sonde sur contrôle réel) |
+| H5 | Faux positifs de `check_ratio` | M | ✘ **verdict `alert` avec données (27/10, `example/`, 20 chapitres zh→en)** : bornes par défaut 0,5–3,0 signalent **20/20** chapitres (ratio observé 4,20–4,84) ; bornes proposées (famille cjk) 4,21–4,84 (FP 10 % sur le proposé : artefact des quantiles 1/99 % sur n = 20). Confirme que `check_ratio` doit rester `warning` et que toute paire hors `RATIO_BOUNDS` est mal bornée ; **ne calibre pas zh→fr**. **Corrigé (B-9, 30/10)** : bornes de famille du script source + borne robuste par médiane de fenêtre + plancher de longueur — re-mesuré sur le même corpus : **0/20 FP**, verdict `ok` (sonde sur contrôle réel). **Mesure 02/12** : zh->fr **0/990 FP** segments wpilot et **1/143 (0,7 %)** wwitness, en->fr **0/20**, fr->en **0/20**, verdict `ok` partout (seuil FP <= 5 % par paire mesurée ; les bornes proposées restent une proposition) |
 | H6 | Faux positifs de `check_tu_vous` | M | ✔ banc construit (`V-6`) ; taux réel = corpus |
 | H7 | Part de `risks` qui escalade | M | ✔ sonde `hard_window_rate` ; **à adapter à F-9** |
 | H8 | Biais de longueur du juge en selection | J | ◐ **instrument livre (02/12, `V-9`)** : sonde `judge_length_bias` + stub biaise/neutre + CLI `probe judge-length-bias` ; mesure LLM reelle en campagne separee |
@@ -1368,7 +1369,7 @@ les tranche pas.
 | `variant_cap` | reliquat = 0 | sonde | pré-enregistré |
 | `hard_window_rate` | ≤ 0,5 | sonde | pré-enregistré |
 | `hard_window_share` (F-9) | 0,2 (≥ 0,5 : deux crans d'escalade) | `context/assembler.py` | **pré-enregistré le 06/11/2026** |
-| `ratio_calibration` | FP ≤ 5 % **par paire mesurée** | sonde | un `ok` zh→en n'établit rien sur zh→fr |
+| `ratio_calibration` | FP ≤ 5 % **par paire mesurée** | sonde | un `ok` zh→en n'établit rien sur zh→fr ; **mesuré 02/12** : zh->fr 0/990 et 1/143 (0,7 %), en->fr 0/20, fr->en 0/20, `ok` |
 | `tu_vous` (banc construit) | précision = rappel = 100 % | test | cas à verdict connu |
 | `gender_agreement` (banc contrastif V-15, livré 05/11) | précision = rappel = 100 % sur l'enveloppe | test | cas construits (pronoms de sujet nuls, participes) ; demi-erreur « il est venue » = FN documenté |
 | Calibration juge | ECE ≤ 0,10 ; kappa ≥ seuil `calibration.py` | `calibration.py` | — |
@@ -1717,7 +1718,9 @@ sert du cache et n'est pas refacturé).*
    **Aucun témoin de contamination n'est disponible** : le pilote est **technique** et ne soutient aucune
    conclusion de qualité ; les sondes de contamination tournent sans `--witness` (lues comme « œuvre
    non-témoin », l'œuvre étant très diffusée). Le témoin peu diffusé reste **ouvert** (critère de sortie
-   J1 et prérequis de B-8).
+   **Note 02/12/2026** : `wwitness` est declare temoin (cree apres la coupure d'entrainement des
+   modeles, declaration operateur) et a ete sonde : 5 sondes, reconstruction 0 %, chute +0,10,
+   aucun avertissement ; ce resultat ne vaut que pour ces 5 sondes.
 3. **Modèles** (imposés par l'opérateur le 27/10 parmi le catalogue OpenRouter ; tous publient sortie
    structurée et raisonnement, contexte ≥ 1 M, de 0,14 à 0,44 USD/M en entrée) — familles distinctes là
    où le garde-fou l'exige :
