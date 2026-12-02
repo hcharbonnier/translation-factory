@@ -21,6 +21,7 @@ import {
   stagePrerequisites,
   unmetStagePrerequisites,
 } from "../src/pages/stagePrerequisites.ts";
+import { entityLabelParts, entityOptionLabel } from "../src/pages/entityLabel.ts";
 
 // --- V-10b : affichage des rapports de sondes --------------------------------
 assert.equal(probeVerdictTone("ok"), "ok", "verdict ok -> ton ok");
@@ -299,5 +300,59 @@ assert.deepEqual(
 for (const forbidden of ["thinking", "reasoning_effort", "reasoning_budget"]) {
   assert.equal(forbidden in modelBody, false, `le modele n'envoie pas ${forbidden}`);
 }
+
+// --- Etiquette d'entite : forme source + traduction courante non validee ---
+const noDecision = { canonical_form: "Lin", current_decision: null };
+assert.deepEqual(
+  entityLabelParts(noDecision),
+  { original: "Lin", target: null, same: false },
+  "sans decision : la forme source seule",
+);
+assert.equal(entityOptionLabel(noDecision), "Lin", "option sans decision : forme source seule");
+
+const decision = (target, auteur = "namer", version = 3) => ({
+  version,
+  target_form: target,
+  strategie: null,
+  justification: null,
+  valid_from_chapter: null,
+  valid_to_chapter: null,
+  auteur,
+  created_at: null,
+});
+
+const translated = { canonical_form: "Lin", current_decision: decision("Lin Xuan") };
+assert.deepEqual(
+  entityLabelParts(translated),
+  { original: "Lin", target: "Lin Xuan", same: false },
+  "decision courante : original et traduction",
+);
+assert.equal(
+  entityOptionLabel(translated),
+  "Lin (Lin Xuan)",
+  "option : original et traduction courante",
+);
+for (const auteur of ["namer", "council", "human"]) {
+  assert.equal(
+    entityLabelParts({ canonical_form: "Lin", current_decision: decision("Lin Xuan", auteur) })
+      .target,
+    "Lin Xuan",
+    `la traduction reste affichee pour l'auteur ${auteur}`,
+  );
+}
+
+const identical = { canonical_form: "Lin", current_decision: decision("Lin") };
+assert.deepEqual(
+  entityLabelParts(identical),
+  { original: "Lin", target: "Lin", same: true },
+  "traduction identique : marquee comme conservee",
+);
+assert.equal(entityOptionLabel(identical), "Lin", "option identique : pas de doublon");
+
+assert.equal(
+  entityLabelParts({ canonical_form: "Lin", current_decision: decision("") }).target,
+  null,
+  "forme cible vide : traitee comme absente",
+);
 
 console.log("[ok] parseChapters (BF-14), jobRequests (BF-08), nextStepFor (BF-13), stagePrerequisites et leviers de raisonnement du role");
