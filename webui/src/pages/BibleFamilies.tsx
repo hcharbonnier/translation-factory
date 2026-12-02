@@ -10,6 +10,7 @@ import {
 } from "../api";
 import { HelpField, HelpNote, HelpTip } from "../help";
 import { useI18n } from "../i18n";
+import { entityLabelParts, entityOptionLabel } from "./entityLabel";
 
 export const INPUT =
   "mt-1 block w-full rounded-control border border-line-strong bg-surface px-2.5 py-1.5 text-sm text-ink placeholder:text-ink-mute focus:border-accent";
@@ -24,6 +25,69 @@ export function auteurLabel(t: (key: string) => string, auteur: string): string 
   if (auteur === "inherited") return t("bible.auteur.inherited");
   if (auteur === "delta") return t("bible.auteur.delta");
   return auteur;
+}
+
+export function EntityLabel({
+  entity,
+  fallback,
+  className = "",
+}: {
+  entity?: BibleEntity | null;
+  fallback?: string;
+  className?: string;
+}) {
+  const { t } = useI18n();
+  if (!entity) {
+    return <span className={className}>{fallback ?? ""}</span>;
+  }
+  const parts = entityLabelParts(entity);
+  const decision = entity.current_decision;
+  const author = decision ? auteurLabel(t, decision.auteur) : "";
+  return (
+    <span
+      className={`inline-flex min-w-0 max-w-full flex-wrap items-baseline gap-x-1 ${className}`}
+    >
+      <span className="max-w-[14rem] truncate" title={parts.original}>
+        {parts.original}
+      </span>
+      {decision && parts.target !== null && !parts.same && (
+        <span
+          className="max-w-[10rem] truncate text-xs font-normal text-ink-mute"
+          title={t("bible.entityLabel.translationTitle", {
+            target: parts.target,
+            version: decision.version,
+            author,
+          })}
+        >
+          <span aria-hidden="true">({parts.target})</span>
+          <span className="sr-only">
+            {t("bible.entityLabel.translationAria", {
+              target: parts.target,
+              version: decision.version,
+              author,
+            })}
+          </span>
+        </span>
+      )}
+      {decision && parts.target !== null && parts.same && (
+        <span
+          className="text-xs font-normal text-ink-mute"
+          title={t("bible.entityLabel.conserveAria", {
+            version: decision.version,
+            author,
+          })}
+        >
+          <span aria-hidden="true">({t("bible.entityLabel.conserve")})</span>
+          <span className="sr-only">
+            {t("bible.entityLabel.conserveAria", {
+              version: decision.version,
+              author,
+            })}
+          </span>
+        </span>
+      )}
+    </span>
+  );
 }
 
 function ImpactNote({ edit }: { edit: BibleEdit | null }) {
@@ -469,8 +533,7 @@ export function AddressMatrixPanel({
     onError,
   });
 
-  const entityName = (id: string) =>
-    entities.find((e) => e.id === id)?.canonical_form ?? id;
+  const entityById = (id: string) => entities.find((e) => e.id === id);
 
   return (
     <div>
@@ -478,6 +541,7 @@ export function AddressMatrixPanel({
         {t("bible.address.intro")}
         <HelpTip topic="bible.address" />
       </p>
+      <p className="mb-2 text-xs text-ink-mute">{t("bible.entityLabel.legend")}</p>
       {error && <p className="mb-2 rounded bg-danger-soft px-2 py-1 text-xs text-danger">{error}</p>}
       <table className="w-full text-sm">
         <thead>
@@ -493,8 +557,12 @@ export function AddressMatrixPanel({
         <tbody>
           {rules.map((r) => (
             <tr key={r.id} className="border-b border-line">
-              <td className="p-2">{entityName(r.entity_a)}</td>
-              <td className="p-2">{entityName(r.entity_b)}</td>
+              <td className="p-2">
+                <EntityLabel entity={entityById(r.entity_a)} fallback={r.entity_a} />
+              </td>
+              <td className="p-2">
+                <EntityLabel entity={entityById(r.entity_b)} fallback={r.entity_b} />
+              </td>
               <td className="p-2">
                 {canEdit ? (
                   <select
@@ -548,7 +616,7 @@ export function AddressMatrixPanel({
               <option value="">—</option>
               {entities.map((e) => (
                 <option key={e.id} value={e.id}>
-                  {e.canonical_form}
+                  {entityOptionLabel(e)}
                 </option>
               ))}
             </select>
@@ -563,7 +631,7 @@ export function AddressMatrixPanel({
               <option value="">—</option>
               {entities.map((e) => (
                 <option key={e.id} value={e.id}>
-                  {e.canonical_form}
+                  {entityOptionLabel(e)}
                 </option>
               ))}
             </select>
@@ -671,7 +739,7 @@ export function RelationsPanel({
     onError,
   });
 
-  const entityName = (id: string) => entities.find((e) => e.id === id)?.canonical_form ?? id;
+  const entityById = (id: string) => entities.find((e) => e.id === id);
 
   return (
     <div>
@@ -679,6 +747,7 @@ export function RelationsPanel({
         {t("bible.relations.intro")}
         <HelpTip topic="bible.relations" />
       </p>
+      <p className="mb-2 text-xs text-ink-mute">{t("bible.entityLabel.legend")}</p>
       {error && <p className="mb-2 rounded bg-danger-soft px-2 py-1 text-xs text-danger">{error}</p>}
       <ul className="space-y-2 text-sm">
         {relations.map((r) => (
@@ -686,7 +755,9 @@ export function RelationsPanel({
             <div className="flex items-start gap-2">
               <div>
                 <strong>
-                  {entityName(r.subject_id)} → {entityName(r.object_id)}
+                  <EntityLabel entity={entityById(r.subject_id)} fallback={r.subject_id} />
+                  <span aria-hidden="true"> &rarr; </span>
+                  <EntityLabel entity={entityById(r.object_id)} fallback={r.object_id} />
                 </strong>{" "}
                 : {r.relation}
                 {r.from_chapter !== null && (
@@ -773,7 +844,7 @@ export function RelationsPanel({
               <option value="">—</option>
               {entities.map((e) => (
                 <option key={e.id} value={e.id}>
-                  {e.canonical_form}
+                  {entityOptionLabel(e)}
                 </option>
               ))}
             </select>
@@ -788,7 +859,7 @@ export function RelationsPanel({
               <option value="">—</option>
               {entities.map((e) => (
                 <option key={e.id} value={e.id}>
-                  {e.canonical_form}
+                  {entityOptionLabel(e)}
                 </option>
               ))}
             </select>

@@ -405,6 +405,26 @@
       "context": "Button adding the fact written in the form of the facts panel of the entity editor.",
       "help": "bible.facts"
     },
+    "bible.entityLabel.legend": {
+      "text": "Le texte grisé à côté d'un nom est la traduction courante de la bible, pas nécessairement validée ; (identique) signifie qu'elle est égale à l'original. Survolez-le pour voir sa version et son auteur.",
+      "context": "Legend at the top of the address matrix and relations tabs, explaining the secondary translation shown next to each entity name."
+    },
+    "bible.entityLabel.translationTitle": {
+      "text": "{target} - traduction courante de la bible, pas nécessairement validée (version {version}, auteur {author})",
+      "context": "Tooltip for the secondary translation shown next to an entity name."
+    },
+    "bible.entityLabel.translationAria": {
+      "text": "Traduction courante de la bible, pas nécessairement validée : {target} (version {version}, auteur {author}).",
+      "context": "Screen-reader text for the secondary translation shown next to an entity name."
+    },
+    "bible.entityLabel.conserve": {
+      "text": "identique",
+      "context": "Short marker shown next to an entity name when the current translation is identical to the original form."
+    },
+    "bible.entityLabel.conserveAria": {
+      "text": "Traduction courante de la bible identique à l'original, conservée par la décision version {version} (auteur {author}).",
+      "context": "Screen-reader text and tooltip for the marker shown when the current translation equals the original form."
+    },
     "bible.address.intro": {
       "text": "Pour chaque couple de personnages, la façon dont ils s'adressent la parole : « tu » ou « vous ». On peut fixer des règles différentes selon les chapitres (par exemple avant et après une dispute). Une édition ajoute une nouvelle version qui prévaut sur la plage chevauchante.",
       "context": "Explanatory paragraph at the top of the address matrix tab of the vocabulary page.",

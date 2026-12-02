@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-02T23:34:37.919Z",
+  "generated_at": "2026-12-02T23:38:11.461Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -2330,6 +2330,26 @@
       "text": "Add the fact",
       "context": "Button adding the fact written in the form of the facts panel of the entity editor.",
       "help": "bible.facts"
+    },
+    "bible.entityLabel.legend": {
+      "text": "Grey text next to a name is the current bible translation, not necessarily validated yet; (same) means it equals the original. Hover over it to see its version and author.",
+      "context": "Legend at the top of the address matrix and relations tabs, explaining the secondary translation shown next to each entity name."
+    },
+    "bible.entityLabel.translationTitle": {
+      "text": "{target} - current bible translation, not necessarily validated (version {version}, author {author})",
+      "context": "Tooltip for the secondary translation shown next to an entity name."
+    },
+    "bible.entityLabel.translationAria": {
+      "text": "Current bible translation, not necessarily validated: {target} (version {version}, author {author}).",
+      "context": "Screen-reader text for the secondary translation shown next to an entity name."
+    },
+    "bible.entityLabel.conserve": {
+      "text": "same",
+      "context": "Short marker shown next to an entity name when the current translation is identical to the original form."
+    },
+    "bible.entityLabel.conserveAria": {
+      "text": "Current bible translation identical to the original, kept by decision version {version} (author {author}).",
+      "context": "Screen-reader text and tooltip for the marker shown when the current translation equals the original form."
     },
     "bible.address.intro": {
       "text": "For each pair of characters, the way they address each other: “tu” or “vous”. You can set different rules depending on the chapters (for example before and after a quarrel). An edition adds a new version that takes precedence over the overlapping range.",
