@@ -800,6 +800,16 @@
       "context": "Setting help text for the budget ceiling.",
       "help": "models.settings"
     },
+    "settings.budget_token_cap.label": {
+      "text": "Token ceiling (per run)",
+      "context": "Setting label: optional maximum of input plus output tokens for a run.",
+      "help": "models.settings"
+    },
+    "settings.budget_token_cap.help": {
+      "text": "Disabled when empty. Counts input and output tokens, which also bounds models absent from the SDK cost map (counted as 0 USD).",
+      "context": "Setting help text for the token ceiling.",
+      "help": "models.settings"
+    },
     "settings.llm_timeout_s.label": {
       "text": "Call timeout (s)",
       "context": "Setting label: default timeout of LLM calls.",

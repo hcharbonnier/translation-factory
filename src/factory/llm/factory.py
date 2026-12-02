@@ -22,7 +22,7 @@ from factory.config import Settings
 from factory.llm.affinity import Limiter, ModelAffinityGate
 from factory.llm.artifacts import ArtifactStore
 from factory.llm.budget import Budget
-from factory.llm.client import LlmGateway
+from factory.llm.client import LlmGateway, unpriced_role_models
 from factory.llm.roles import ModelsConfig
 
 
@@ -55,7 +55,12 @@ def build_gateway(
     return LlmGateway(
         models=models,
         artifacts=ArtifactStore(settings.artifacts_dir),
-        budget=Budget(settings.budget_usd, run_id=run_id),
+        budget=Budget(
+            settings.budget_usd,
+            run_id=run_id,
+            limit_tokens=settings.budget_token_cap,
+            unpriced_roles=unpriced_role_models(models),
+        ),
         base_url=base_url,
         api_key=api_key,
         run_id=run_id,

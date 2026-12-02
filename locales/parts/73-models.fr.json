@@ -800,6 +800,16 @@
       "context": "Aide du réglage de plafond de budget.",
       "help": "models.settings"
     },
+    "settings.budget_token_cap.label": {
+      "text": "Plafond de tokens (par run)",
+      "context": "Libellé de réglage : maximum optionnel de tokens d'entrée plus sortie pour un run.",
+      "help": "models.settings"
+    },
+    "settings.budget_token_cap.help": {
+      "text": "Désactivé si vide. Compte les tokens d'entrée et de sortie, ce qui borne aussi les modèles absents de la carte de coût du SDK (comptés à 0 USD).",
+      "context": "Aide du réglage de plafond de tokens.",
+      "help": "models.settings"
+    },
     "settings.llm_timeout_s.label": {
       "text": "Délai d'appel (s)",
       "context": "Libellé de réglage : délai par défaut des appels LLM.",

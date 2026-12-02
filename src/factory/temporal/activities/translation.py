@@ -134,6 +134,7 @@ async def budget_status_activity(work_id: str) -> str:
                 f"seam-{work_id}",
                 f"audit-{work_id}",
             ),
+            limit_tokens=settings.budget_token_cap,
         )
         return await budget.status(session)
 
