@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
 import httpx
+import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -182,35 +184,43 @@ async def test_calibrate_rejects_small_sample(harness: Harness) -> None:
         assert "trop petit" in response.json()["detail"]
 
 
-def _write_probe_report(harness: Harness, date: str, probe: str, verdict: str) -> Path:
+def _probe_payload(
+    date: str, probe: str, verdict: str, *, schema_version: Any = 1
+) -> dict[str, Any]:
+    return {
+        "schema": "probe-report",
+        "schema_version": schema_version,
+        "spec_version": "V-10a",
+        "probe": probe,
+        "work": "w1",
+        "parameters": {"min_len": 4},
+        "versions": {"probe": 2, "threshold_fixed_on": "2026-10-26"},
+        "commit": "abc1234",
+        "timestamp": f"{date}T12:00:00Z",
+        "date": date,
+        "verdict": verdict,
+        "result": {
+            "name": probe,
+            "value": 0.25,
+            "threshold": 0.1,
+            "verdict": verdict,
+            "n": 12,
+            "detail": {},
+            "version": 2,
+            "threshold_fixed_on": "2026-10-26",
+        },
+    }
+
+
+def _write_probe_report(
+    harness: Harness, date: str, probe: str, verdict: str, *, schema_version: Any = 1
+) -> Path:
     directory = harness.artifacts_dir / "probes" / "w1"
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"{date}.json"
     path.write_text(
         json.dumps(
-            {
-                "schema": "probe-report",
-                "schema_version": 1,
-                "spec_version": "V-10a",
-                "probe": probe,
-                "work": "w1",
-                "parameters": {"min_len": 4},
-                "versions": {"probe": 2, "threshold_fixed_on": "2026-10-26"},
-                "commit": "abc1234",
-                "timestamp": f"{date}T12:00:00Z",
-                "date": date,
-                "verdict": verdict,
-                "result": {
-                    "name": probe,
-                    "value": 0.25,
-                    "threshold": 0.1,
-                    "verdict": verdict,
-                    "n": 12,
-                    "detail": {},
-                    "version": 2,
-                    "threshold_fixed_on": "2026-10-26",
-                },
-            },
+            _probe_payload(date, probe, verdict, schema_version=schema_version),
             sort_keys=True,
         ),
         encoding="utf-8",
@@ -258,3 +268,86 @@ async def test_probe_reports_reject_traversal(harness: Harness) -> None:
         response = await client.get("/api/works/%2E%2E/probes")
         assert response.status_code == 404
         assert response.json()["detail"] == "oeuvre introuvable"
+
+
+@pytest.mark.parametrize("schema_version", [2, "1", True, None])
+async def test_probe_reports_skip_unsupported_schema_version(
+    harness: Harness, schema_version: Any
+) -> None:
+    """Un schema inconnu est ignore : la webui ne devine pas un contrat futur."""
+    _write_probe_report(harness, "2026-12-01", "names", "ok")
+    _write_probe_report(
+        harness, "2026-12-02", "names", "ok", schema_version=schema_version
+    )
+
+    async with harness.client() as client:
+        await login(client, "admin", "admin")
+        response = await client.get("/api/works/w1/probes")
+    assert response.status_code == 200, response.text
+    items = response.json()["items"]
+    assert [item["date"] for item in items] == ["2026-12-01"]
+    assert items[0]["report"]["schema_version"] == 1
+
+
+async def test_probe_reports_skip_unreadable_entries(harness: Harness) -> None:
+    _write_probe_report(harness, "2026-12-01", "names", "ok")
+    directory = harness.artifacts_dir / "probes" / "w1"
+    (directory / "2026-12-02.json").mkdir()
+    (directory / "2026-12-03.json").write_bytes(b"\xff\xfe\x00")
+    (directory / "2026-12-04.json").write_text(
+        json.dumps({"schema": "probe-report", "schema_version": 1}), encoding="utf-8"
+    )
+
+    async with harness.client() as client:
+        await login(client, "admin", "admin")
+        response = await client.get("/api/works/w1/probes")
+    assert response.status_code == 200, response.text
+    items = response.json()["items"]
+    assert [item["date"] for item in items] == ["2026-12-01"]
+
+
+async def test_probe_reports_skip_symlink_escape(harness: Harness) -> None:
+    directory = harness.artifacts_dir / "probes" / "w1"
+    directory.mkdir(parents=True, exist_ok=True)
+    outside = harness.artifacts_dir.parent / "outside-report.json"
+    outside.write_text(
+        json.dumps(_probe_payload("2026-12-01", "names", "ok")), encoding="utf-8"
+    )
+    link = directory / "2026-12-01.json"
+    try:
+        link.symlink_to(outside)
+    except (OSError, NotImplementedError):
+        pytest.skip("liens symboliques indisponibles sur cette plateforme")
+
+    async with harness.client() as client:
+        await login(client, "admin", "admin")
+        response = await client.get("/api/works/w1/probes")
+    assert response.status_code == 200, response.text
+    assert response.json()["items"] == []
+
+
+async def test_probe_reports_skip_probes_root_symlink(harness: Harness) -> None:
+    outside = harness.artifacts_dir.parent / "outside-probes"
+    (outside / "w1").mkdir(parents=True)
+    (outside / "w1" / "2026-12-01.json").write_text(
+        json.dumps(_probe_payload("2026-12-01", "names", "ok")), encoding="utf-8"
+    )
+    harness.artifacts_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        os.symlink(outside, harness.artifacts_dir / "probes", target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("liens symboliques indisponibles sur cette plateforme")
+
+    async with harness.client() as client:
+        await login(client, "admin", "admin")
+        response = await client.get("/api/works/w1/probes")
+    assert response.status_code == 200, response.text
+    assert response.json()["items"] == []
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "101", "abc"])
+async def test_probe_reports_reject_invalid_limit(harness: Harness, value: str) -> None:
+    async with harness.client() as client:
+        await login(client, "admin", "admin")
+        response = await client.get(f"/api/works/w1/probes?limit={value}")
+    assert response.status_code == 422

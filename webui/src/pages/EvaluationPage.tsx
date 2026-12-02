@@ -386,6 +386,8 @@ export function EvaluationPage() {
               <tbody>
                 {probes.data.items.map((item) => {
                   const verdict = item.report.verdict;
+                  const result = item.report.result;
+                  const versions = item.report.versions;
                   const verdictKey =
                     verdict === "ok"
                       ? "eval.probes.verdict.ok"
@@ -400,12 +402,12 @@ export function EvaluationPage() {
                         <Chip tone={probeVerdictTone(verdict)}>{t(verdictKey)}</Chip>
                       </TD>
                       <TD className="ui-mono whitespace-nowrap">
-                        {probeMeasure(item.report.result.value, item.report.result.threshold)}
+                        {probeMeasure(result?.value ?? null, result?.threshold ?? null)}
                       </TD>
                       <TD className="text-xs text-ink-soft">
                         {t("eval.probes.versions", {
-                          probe: item.report.versions.probe,
-                          threshold: item.report.versions.threshold_fixed_on ?? "-",
+                          probe: versions?.probe ?? "-",
+                          threshold: versions?.threshold_fixed_on ?? "-",
                         })}
                       </TD>
                       <TD className="ui-mono text-xs">

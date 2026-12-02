@@ -956,18 +956,18 @@ export interface ProbeReportPayload {
   probe: string;
   work: string;
   parameters: Record<string, unknown>;
-  versions: { probe: number; threshold_fixed_on: string | null };
+  versions?: { probe: number; threshold_fixed_on: string | null };
   commit: string | null;
   timestamp: string;
   date: string;
   verdict: string;
-  result: {
+  result?: {
     name: string;
     value: number | null;
     threshold: number | null;
     verdict: string;
     n: number;
-    detail: Record<string, unknown>;
+    detail?: Record<string, unknown>;
     version: number;
     threshold_fixed_on: string | null;
   };

@@ -21,6 +21,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from factory.db.orm import Job as JobRow
 from factory.db.orm import Work as WorkRow
 from factory.evaluation import calibration as calibration_mod
+from factory.evaluation.probe_report import SCHEMA as PROBE_SCHEMA
+from factory.evaluation.probe_report import SCHEMA_VERSION as PROBE_SCHEMA_VERSION
 from factory.llm.config_store import effective_settings
 from factory.models.ir import WORK_ID_PATTERN
 from factory.orchestration.manager import InvalidJobState, JobError, UnknownStage
@@ -40,6 +42,30 @@ from factory.web.schemas import (
 
 PROBES_MAX_LIMIT = 100
 PROBES_DEFAULT_LIMIT = 20
+
+
+def _supported_probe_report(payload: Any) -> bool:
+    """Rapport exploitable : schema et version connus, champs d'affichage presents.
+
+    Un rapport au schema inconnu (ou d'une version posterieure) est **ignore**
+    plutot que rendu: la webui ne devine pas les champs d'un contrat qu'elle ne
+    connait pas. Le CLI ecrit toujours le schema courant, un fichier etranger ne
+    doit jamais casser la liste.
+    """
+    if not isinstance(payload, dict):
+        return False
+    if payload.get("schema") != PROBE_SCHEMA:
+        return False
+    version = payload.get("schema_version")
+    if isinstance(version, bool) or not isinstance(version, int) or version != PROBE_SCHEMA_VERSION:
+        return False
+    if not isinstance(payload.get("probe"), str) or not payload["probe"]:
+        return False
+    if not isinstance(payload.get("verdict"), str):
+        return False
+    if not isinstance(payload.get("versions"), dict):
+        return False
+    return isinstance(payload.get("result"), dict)
 
 router = APIRouter(prefix="/api", tags=["evaluation"])
 
@@ -131,17 +157,27 @@ async def list_probe_reports(
 ) -> ProbeReportsOut:
     """Rapports de sondes d'une oeuvre, du plus recent au plus ancien (V-10b).
 
-    Lecture seule des fichiers ``artifacts/probes/<work>/<date>.json`` : un
-    fichier illisible ou dont le JSON n'est pas un objet est ignore, jamais une
-    erreur 500. L'identifiant d'oeuvre est valide puis le repertoire resolu est
-    verifie a l'interieur de ``probes`` (aucune traversee de chemin).
+    Lecture seule des fichiers ``artifacts/probes/<work>/<date>.json``. Sont
+    ignores, sans jamais produire d'erreur 500 : les fichiers non-UTF-8 ou non
+    JSON, les objets JSON sans les champs requis, les rapports dont le schema ou
+    la version ne sont pas ceux du contrat courant, les repertoires nommes
+    ``*.json`` et les liens sortant du repertoire de l'oeuvre. L'identifiant
+    d'oeuvre est valide puis les repertoires resolus sont verifies a l'interieur
+    de ``artifacts_dir/probes`` (aucune traversee ni echappement par symlink).
+    ``limit`` est borne par FastAPI (1 a 100) comme les autres listes de l'API.
     """
     del auth
     if WORK_ID_PATTERN.match(work_id) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="oeuvre introuvable")
 
     settings = request.app.state.orchestrator.settings
-    probes_root = (Path(settings.artifacts_dir) / "probes").resolve()
+    artifacts_root = Path(settings.artifacts_dir).resolve()
+    probes_root = (artifacts_root / "probes").resolve()
+    try:
+        probes_root.relative_to(artifacts_root)
+    except ValueError:
+        return ProbeReportsOut(items=[])
+
     work_root = (probes_root / work_id).resolve()
     try:
         work_root.relative_to(probes_root)
@@ -151,7 +187,10 @@ async def list_probe_reports(
     if not work_root.is_dir():
         return ProbeReportsOut(items=[])
 
-    files = sorted(work_root.glob("*.json"), key=lambda path: path.name, reverse=True)
+    try:
+        files = sorted(work_root.glob("*.json"), key=lambda path: path.name, reverse=True)
+    except OSError:
+        return ProbeReportsOut(items=[])
     items: list[ProbeReportOut] = []
     for path in files:
         if len(items) >= limit:
@@ -159,13 +198,13 @@ async def list_probe_reports(
         try:
             resolved = path.resolve()
             resolved.relative_to(work_root)
-        except (OSError, ValueError):
+        except (OSError, RuntimeError, ValueError):
             continue
         try:
             payload = json.loads(resolved.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if not isinstance(payload, dict):
+        if not _supported_probe_report(payload):
             continue
         date = payload.get("date")
         items.append(
