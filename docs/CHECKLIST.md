@@ -536,6 +536,27 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
       **Conclusion : aucun juge teste ne passe la garde ; le controle humain
       reste obligatoire.** Juge configure et seuils inchanges ; aucun seuil
       n'est applique.
+- [x] **D-J23 diagnostic juge = traducteur (02/12/2026, plan 4.5, non-production)** :
+      role `judge` pose sur `z-ai/glm-5.3-flash` (spec effective
+      `bk_8257aa914bdc:z-ai/glm-5.3-flash|thinking:on|max_token:32768|output:json_schema`)
+      dans une **copie** de `pilot.db` uniquement ; violation volontaire de D-M9,
+      diagnostic et non proposition de production, base principale non touchee.
+      Meme protocole et memes 20 fenetres/100 segments/labels fixes. 42 appels (40
+      ok, 2 troncatures retentees), cout **0,0914 $**, latence mediane 30,4 s / p95
+      262,8 s. Barre majeure kappa dev **-0,040** (exactitude 0,897), kappa test
+      **-0,059** (exactitude 0,787) ; E.6 kappa dev 0,091 / test 0,076, ECE 0,746 ;
+      garde **PAS eligible**. Matrice test : prevalence `repair` 11/61 = 18,0 %,
+      TP 0 / FN 11 / FP 2 / TN 48, sensibilite **0,0**, specificite 0,96,
+      acceptation **96,7 %**. Aucun des 14 segments `repair` du jeu ne recoit de
+      defaut majeur glm (11 sans issue, 3 mineurs) ; les 15 majeurs glm des 20
+      fenetres sont tous localises hors echantillon annote, et issues brutes et
+      fusionnees concordent. **Cause : classe rare + juge laxiste (accord
+      majoritaire), pas un defaut de mapping** (pe ~ 0,80, po 0,787 -> kappa
+      ~ -0,06 malgre 79 % d'exactitude). Seul ecart mesure : les controles
+      deterministes bloquants entrent dans la barre majeure machine (3 segments
+      `repair` par `numbers`, tous `accepted` proxy), sans expliquer le rappel
+      nul ; aucun code change. Comparaison : deepseek 0,138, gemini 0,041,
+      gpt-6.1-sol -0,011 (D-J21 branche), glm meme modele -0,059.
 - [x] **Diagnostic J2-bis (30/10, « Diagnostiquer juge + contrôles »)** :
 
       `probes.propose_ratio_bounds` (nouvelle sonde) — bornes zh→fr re-calibrées
@@ -967,7 +988,10 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       juge ; requalification D-J19 faite sur ce juge (kappa test 0,138, PAS eligible vs
       garde 0,30), la relecture humaine du jeu reste l'etape ouverte ; D-J20 gemini
       `google/gemini-3.1-pro-preview` mesure (kappa test 0,041 barre majeure, 0,087 E.6,
-      ECE 0,847, PAS eligible) : aucun juge teste ne passe la garde
+      ECE 0,847, PAS eligible) ; D-J23 juge = traducteur glm-5.3-flash mesure
+      (kappa test -0,059 barre majeure, sensibilite 0/11, acceptation 96,7 %, PAS
+      eligible) : aucun juge teste ne passe la garde, le kappa bas vient de la classe
+      rare et du laxisme du juge, pas du mapping
 - [x] Pilote de coût 20 chapitres (J1) — 29/10, résultats §13
 - [x] Fumée E2E non-chinoise (J1) — 29/10 (B en→fr, C fr→en), résultats §13
 - [ ] Re-pilote de coût par paire + calibration `RATIO_BOUNDS` sur ja→fr
