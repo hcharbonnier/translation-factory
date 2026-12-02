@@ -774,6 +774,12 @@ chapitre/œuvre jamais traduits (E-4 ✔).
   (exactitude 0,754). Barre E.6 : kappa dev 0,198 (exactitude 0,590), kappa test
   **0,061** (exactitude 0,475), ECE **0,693**. **Garde de capacite : PAS
   eligible** (kappa test -0,011 < `judge_kappa_min` 0,30 et ECE 0,693 > 0,10).
+  **Signal diagnostique** : les 20 fenetres sont toutes verdict `repair` au
+  niveau fenetre (gemini aussi 20/20, deepseek 19/20), alors que la barre
+  majeure par segment donne des kappa tres differents (-0,011 / 0,041 / 0,138).
+  **Hypothese soutenue par cette mesure** : l'ecart vient au moins en partie du
+  mapping severite/localisation par segment, pas seulement de la capacite brute
+  du modele ; a confirmer par l'unite de diagnostic meme-modele en cours.
   **Conclusion du panel** : sur les trois familles enregistrees, aucun juge ne
   passe la garde. Deepseek reste le plus proche sur la mesure decisive (barre
   majeure test 0,138) ; gpt a la meilleure calibration (ECE 0,693) mais le pire

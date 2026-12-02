@@ -551,13 +551,18 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
       **-0,040** (exactitude 0,897), kappa test **-0,011** (exactitude 0,754).
       Barre E.6 : kappa dev 0,198 (exactitude 0,590), kappa test **0,061**
       (exactitude 0,475), ECE **0,693**. **Garde de capacite : PAS eligible**
-      (kappa test -0,011 < 0,30 et ECE 0,693 > 0,10). **Panel clos** : aucun des
-      trois juges enregistres ne passe ; deepseek reste le plus proche sur la
-      barre majeure (0,138), gpt a la meilleure calibration (ECE 0,693) mais le
-      pire kappa majeur test. **Recommandation** : conserver le juge configure
-      `deepseek/deepseek-v4.1-flash-1017`, ne modifier aucun seuil, verdicts
-      consultatifs et controle humain obligatoire. Juge configure et seuils
-      inchanges ; aucun seuil n'est applique.
+      (kappa test -0,011 < 0,30 et ECE 0,693 > 0,10). **Signal diagnostique** :
+      les 20 fenetres sont toutes `repair` au niveau fenetre (gemini 20/20,
+      deepseek 19/20) alors que la barre majeure par segment donne -0,011 /
+      0,041 / 0,138 ; **hypothese** : l'ecart vient au moins en partie du mapping
+      severite/localisation par segment, pas seulement de la capacite du modele,
+      a confirmer par l'unite de diagnostic meme-modele en cours. **Panel clos** :
+      aucun des trois juges enregistres ne passe ; deepseek reste le plus proche
+      sur la barre majeure (0,138), gpt a la meilleure calibration (ECE 0,693)
+      mais le pire kappa majeur test. **Recommandation** : conserver le juge
+      configure `deepseek/deepseek-v4.1-flash-1017`, ne modifier aucun seuil,
+      verdicts consultatifs et controle humain obligatoire. Juge configure et
+      seuils inchanges ; aucun seuil n'est applique.
 - [x] **Diagnostic J2-bis (30/10, « Diagnostiquer juge + contrôles »)** :
 
       `probes.propose_ratio_bounds` (nouvelle sonde) — bornes zh→fr re-calibrées
