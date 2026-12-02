@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db.orm import LlmCall
-from factory.llm.budget import Budget, BudgetExceeded
+from factory.llm.budget import Budget, BudgetExceeded, reset_unpriced_warning_state
 from factory.llm.client import unpriced_role_models
 from factory.llm.roles import ModelsConfig, RoleConfig
 from factory.temporal.activities import audit as audit_activity
@@ -170,6 +170,19 @@ async def test_unpriced_warning_fires_once_per_run(
     assert "translator" in records[0].getMessage()
     assert "judge" in records[0].getMessage()
     assert "local/model" in records[0].getMessage()
+
+
+async def test_unpriced_warning_once_across_gateways_for_same_run(
+    session: AsyncSession, caplog: pytest.LogCaptureFixture
+) -> None:
+    reset_unpriced_warning_state()
+    roles = (("translator", "local/model"),)
+    with caplog.at_level(logging.WARNING, logger="factory.llm.budget"):
+        await Budget(limit_usd=100.0, run_id="run-once", unpriced_roles=roles).check(session)
+        await Budget(limit_usd=100.0, run_id="run-once", unpriced_roles=roles).check(session)
+        await Budget(limit_usd=100.0, run_id="run-other", unpriced_roles=roles).check(session)
+    records = [record for record in caplog.records if record.name == "factory.llm.budget"]
+    assert len(records) == 2
 
 
 async def test_unpriced_warning_silent_without_usd_cap(

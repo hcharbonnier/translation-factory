@@ -18,12 +18,21 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import Select, func, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db.orm import LlmCall
 
 logger = logging.getLogger(__name__)
+
+#: Runs deja avertis (un gateway est construit par activite pour un meme run) :
+#: la deduplication est portee par l'identifiant de run, pas par l'instance.
+_WARNED_UNPRICED_RUNS: set[object] = set()
+
+
+def reset_unpriced_warning_state() -> None:
+    """Reinitialise la deduplication des avertissements (tests)."""
+    _WARNED_UNPRICED_RUNS.clear()
 
 
 class BudgetExceeded(RuntimeError):
@@ -42,6 +51,9 @@ class Budget:
     #: sous forme `(role, modele)`. Sert uniquement a l'avertissement unique.
     unpriced_roles: tuple[tuple[str, str], ...] = ()
     _warned_unpriced: bool = field(default=False, init=False, repr=False, compare=False)
+    #: Cle stable propre a l'instance quand aucun `run_id` n'est fourni (evite
+    #: les collisions d'`id()` apres recyclage memoire).
+    _instance_key: object = field(default_factory=object, init=False, repr=False, compare=False)
 
     async def spent(self, session: AsyncSession) -> float:
         stmt = select(func.coalesce(func.sum(LlmCall.cost_usd), 0.0))
@@ -56,7 +68,17 @@ class Budget:
         stmt = self._scope(stmt)
         return int((await session.execute(stmt)).scalar_one())
 
-    def _scope(self, stmt: Select[Any]) -> Select[Any]:
+    async def _totals(self, session: AsyncSession) -> tuple[float, int]:
+        """Cout USD et tokens entree + sortie du run en une seule agregation."""
+        stmt = select(
+            func.coalesce(func.sum(LlmCall.cost_usd), 0.0),
+            func.coalesce(func.sum(LlmCall.input_tokens + LlmCall.output_tokens), 0),
+        )
+        stmt = self._scope(stmt)
+        row = (await session.execute(stmt)).one()
+        return float(row[0]), int(row[1])
+
+    def _scope(self, stmt: Any) -> Any:
         if isinstance(self.run_id, tuple):
             return stmt.where(LlmCall.run_id.in_(self.run_id))
         if self.run_id is not None:
@@ -68,6 +90,10 @@ class Budget:
         if self._warned_unpriced or self.limit_usd <= 0 or not self.unpriced_roles:
             return
         self._warned_unpriced = True
+        key: object = self.run_id if self.run_id is not None else self._instance_key
+        if key in _WARNED_UNPRICED_RUNS:
+            return
+        _WARNED_UNPRICED_RUNS.add(key)
         roles = ", ".join(f"{role} ({model})" for role, model in self.unpriced_roles)
         logger.warning(
             "budget_usd configured but some roles use models absent from the "
@@ -78,19 +104,21 @@ class Budget:
     async def check(self, session: AsyncSession) -> None:
         """Lève `BudgetExceeded` si un plafond est atteint (avant tout appel LLM)."""
         self._warn_unpriced_once()
-        if self.limit_usd > 0:
-            spent = await self.spent(session)
-            if spent >= self.limit_usd:
-                raise BudgetExceeded(
-                    f"budget dépassé : {spent:.4f} >= {self.limit_usd:.4f} USD"
-                )
-        if self.limit_tokens is not None and self.limit_tokens > 0:
-            tokens = await self.spent_tokens(session)
-            if tokens >= self.limit_tokens:
-                raise BudgetExceeded(
-                    f"plafond de tokens atteint : {tokens} >= {self.limit_tokens} "
-                    "tokens (budget_token_cap)"
-                )
+        usd_active = self.limit_usd > 0
+        token_cap = self.limit_tokens
+        tokens_active = token_cap is not None and token_cap > 0
+        if not usd_active and not tokens_active:
+            return
+        spent, tokens = await self._totals(session)
+        if usd_active and spent >= self.limit_usd:
+            raise BudgetExceeded(
+                f"budget dépassé : {spent:.4f} >= {self.limit_usd:.4f} USD"
+            )
+        if tokens_active and token_cap is not None and tokens >= token_cap:
+            raise BudgetExceeded(
+                f"plafond de tokens atteint : {tokens} >= {token_cap} "
+                "tokens (budget_token_cap)"
+            )
 
     async def ratio(self, session: AsyncSession) -> float:
         """Fraction du budget USD consommée (0.0 si pas de plafond)."""
