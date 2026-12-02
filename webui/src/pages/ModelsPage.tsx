@@ -872,7 +872,21 @@ export function ModelsTab({
     queryFn: () => api<LlmBackendInfo[]>("/llm/backends"),
   });
   const [backendId, setBackendId] = useState<string>("");
-  const activeBackend = backendId || backends.data?.[0]?.id || "";
+  const backendList = backends.data;
+  // A selected backend that disappeared from the list falls back to the first
+  // available backend instead of keeping a stale selection.
+  const selectedBackendValid =
+    !backendId ||
+    !backendList ||
+    backendList.some((backend) => backend.id === backendId);
+  const activeBackend =
+    (selectedBackendValid ? backendId : "") || backendList?.[0]?.id || "";
+  useEffect(() => {
+    if (!backendList) return;
+    if (backendId && !backendList.some((backend) => backend.id === backendId)) {
+      setBackendId("");
+    }
+  }, [backendList, backendId]);
   const models = useQuery({
     queryKey: ["llm-models", activeBackend],
     queryFn: () => api<LlmModelInfo[]>(`/llm/backends/${activeBackend}/models`),
