@@ -16,7 +16,16 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from factory.config import Settings
 from factory.db import persist
 from factory.db.orm import Alias as AliasRow
-from factory.db.orm import AuditFindingRow, Job, LlmCall, QaResult, SegmentTerm, Translation
+from factory.db.orm import (
+    AuditFindingRow,
+    Job,
+    LlmBackend,
+    LlmCall,
+    LlmModel,
+    QaResult,
+    SegmentTerm,
+    Translation,
+)
 from factory.db.orm import Chapter as ChapterRow
 from factory.db.orm import Entity as EntityRow
 from factory.db.orm import Segment as SegmentRow
@@ -24,6 +33,7 @@ from factory.db.orm import TermDecision as TermDecisionRow
 from factory.models.ir import Arc, Chapter, Segment, SegmentType, Work, source_hash
 from factory.orchestration.manager import JobManager
 from factory.qa import routing
+from factory.translation import pipeline as translation_pipeline
 from factory.web.app import create_app
 from tests.helpers import build_stub_gateway, make_transport
 from tests.web.conftest import login, make_user, seed_llm_config
@@ -1491,3 +1501,262 @@ async def test_author_notes_display_edit_delete(harness: ReviewHarness) -> None:
 
         other = (await client.get("/api/works/w1/chapters/2/author-notes")).json()
         assert [n["text"] for n in other] == ["Note de tête"]
+
+
+async def _active_model(
+    harness: ReviewHarness,
+    *,
+    name: str = "m/proposal",
+    active: bool = True,
+    reasoning_options: dict[str, Any] | None = None,
+) -> int:
+    """Ajoute un modele a l'instance de test et retourne son `llm_models.id`."""
+    async with harness.session_factory() as session:
+        backend = (await session.execute(select(LlmBackend))).scalars().first()
+        assert backend is not None
+        row = LlmModel(
+            backend_id=backend.id,
+            model_name=name,
+            source="manual",
+            active=active,
+            reasoning_options=reasoning_options,
+        )
+        session.add(row)
+        await session.commit()
+        await session.refresh(row)
+        return row.id
+
+
+async def test_ai_proposal_returns_text_without_persisting(harness: ReviewHarness) -> None:
+    """La proposition IA remplit l'editeur mais n'ecrit aucune traduction ni QA."""
+    model_id = await _active_model(harness)
+    client = harness.client()
+    async with client:
+        headers = await login(client, "admin", "admin")
+        async with harness.session_factory() as session:
+            before = [
+                (r.id, r.attempt, r.status, r.texte)
+                for r in (
+                    await session.execute(
+                        select(Translation).where(Translation.segment_id == SEGMENTS[0])
+                    )
+                )
+                .scalars()
+                .all()
+            ]
+            total_before = len((await session.execute(select(Translation))).scalars().all())
+            qa_before = len((await session.execute(select(QaResult))).scalars().all())
+
+        response = await client.post(
+            f"/api/segments/{SEGMENTS[0]}/ai-proposal",
+            headers=headers,
+            json={"model": model_id},
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["text"] == "Lin Daiyu s'éveilla."
+        assert body["model"] == "m/proposal"
+        assert body["model_label"].endswith("m/proposal")
+        assert body["latency_ms"] >= 0
+        assert body["cost_usd"] == 1.0
+        assert body["cached"] is False
+        # Aucun secret ni prompt brut dans la reponse.
+        assert "messages" not in body and "prompt" not in body and "api_key" not in body
+
+        async with harness.session_factory() as session:
+            after = [
+                (r.id, r.attempt, r.status, r.texte)
+                for r in (
+                    await session.execute(
+                        select(Translation).where(Translation.segment_id == SEGMENTS[0])
+                    )
+                )
+                .scalars()
+                .all()
+            ]
+            total_after = len((await session.execute(select(Translation))).scalars().all())
+            qa_after = len((await session.execute(select(QaResult))).scalars().all())
+            calls = (await session.execute(select(LlmCall))).scalars().all()
+        assert after == before
+        assert total_after == total_before
+        assert qa_after == qa_before
+        translator_calls = [c for c in calls if c.role == "translator"]
+        assert len(translator_calls) == 1
+        assert translator_calls[0].model == "m/proposal"
+        assert translator_calls[0].idempotency_key is not None
+        assert translator_calls[0].idempotency_key.startswith("ai-proposal")
+
+
+async def test_ai_proposal_is_cached_on_repeat(harness: ReviewHarness) -> None:
+    """Une demande identique repart du cache : aucune nouvelle requete LLM."""
+    model_id = await _active_model(harness)
+    client = harness.client()
+    async with client:
+        headers = await login(client, "admin", "admin")
+        first = await client.post(
+            f"/api/segments/{SEGMENTS[0]}/ai-proposal",
+            headers=headers,
+            json={"model": model_id},
+        )
+        assert first.status_code == 200, first.text
+        assert first.json()["cached"] is False
+        async with harness.session_factory() as session:
+            calls_after_first = len((await session.execute(select(LlmCall))).scalars().all())
+
+        second = await client.post(
+            f"/api/segments/{SEGMENTS[0]}/ai-proposal",
+            headers=headers,
+            json={"model": model_id},
+        )
+        assert second.status_code == 200, second.text
+        assert second.json()["cached"] is True
+        assert second.json()["text"] == first.json()["text"]
+        async with harness.session_factory() as session:
+            calls_after_second = len((await session.execute(select(LlmCall))).scalars().all())
+        assert calls_after_second == calls_after_first
+
+
+async def test_ai_proposal_rejects_unknown_or_inactive_model(harness: ReviewHarness) -> None:
+    inactive_id = await _active_model(harness, name="m/inactive", active=False)
+    client = harness.client()
+    async with client:
+        headers = await login(client, "admin", "admin")
+        unknown = await client.post(
+            f"/api/segments/{SEGMENTS[0]}/ai-proposal",
+            headers=headers,
+            json={"model": 999999},
+        )
+        assert unknown.status_code == 404
+        inactive = await client.post(
+            f"/api/segments/{SEGMENTS[0]}/ai-proposal",
+            headers=headers,
+            json={"model": inactive_id},
+        )
+        assert inactive.status_code == 409
+
+
+async def test_ai_proposal_rejects_disabled_backend(harness: ReviewHarness) -> None:
+    model_id = await _active_model(harness)
+    async with harness.session_factory() as session:
+        backend = (await session.execute(select(LlmBackend))).scalars().first()
+        assert backend is not None
+        backend.enabled = False
+        await session.commit()
+    client = harness.client()
+    async with client:
+        headers = await login(client, "admin", "admin")
+        refused = await client.post(
+            f"/api/segments/{SEGMENTS[0]}/ai-proposal",
+            headers=headers,
+            json={"model": model_id},
+        )
+        assert refused.status_code == 409
+
+
+async def test_ai_proposal_requires_editor_and_csrf(harness: ReviewHarness) -> None:
+    model_id = await _active_model(harness)
+    await make_user(harness.app, "reader2", "readerpass2", "reader")
+    client = harness.client()
+    async with client:
+        headers = await login(client, "reader2", "readerpass2")
+        refused = await client.post(
+            f"/api/segments/{SEGMENTS[0]}/ai-proposal",
+            headers=headers,
+            json={"model": model_id},
+        )
+        assert refused.status_code == 403
+
+    async with harness.client() as admin:
+        await login(admin, "admin", "admin")
+        no_csrf = await admin.post(
+            f"/api/segments/{SEGMENTS[0]}/ai-proposal", json={"model": model_id}
+        )
+        assert no_csrf.status_code == 403
+
+
+async def test_ai_proposal_reuses_production_context_and_prompt(
+    harness: ReviewHarness, monkeypatch
+) -> None:
+    """Le contexte (bible, continuite, scene) et le prompt de traduction sont ceux de la production."""
+    from factory.llm.roles import RoleConfig
+    from factory.translation import translator as translator_mod
+
+    model_id = await _active_model(harness)
+    captured: dict[str, Any] = {}
+    real_build = translation_pipeline._build_window_context
+    real_translate = translator_mod.translate_segment_proposal
+
+    async def spy_build(*args: Any, **kwargs: Any) -> Any:
+        window = args[4]
+        captured["window_ids"] = list(window.segment_ids)
+        captured["prompt_version"] = kwargs["prompt_version"]
+        captured["translator_cfg"] = kwargs["translator_cfg"]
+        return await real_build(*args, **kwargs)
+
+    async def spy_translate(*args: Any, **kwargs: Any) -> Any:
+        context = args[2]
+        captured["translate_prompt"] = kwargs["translate_prompt"]
+        captured["translator_model"] = kwargs["translator_model"]
+        captured["context_hash"] = context.context_hash
+        return await real_translate(*args, **kwargs)
+
+    monkeypatch.setattr(translation_pipeline, "_build_window_context", spy_build)
+    monkeypatch.setattr(translator_mod, "translate_segment_proposal", spy_translate)
+
+    client = harness.client()
+    async with client:
+        headers = await login(client, "admin", "admin")
+        response = await client.post(
+            f"/api/segments/{SEGMENTS[0]}/ai-proposal",
+            headers=headers,
+            json={"model": model_id},
+        )
+        assert response.status_code == 200, response.text
+
+    assert captured["window_ids"] == [SEGMENTS[0]]
+    cfg = captured["translator_cfg"]
+    assert isinstance(cfg, RoleConfig)
+    assert cfg.model == "m/proposal"
+    assert captured["translator_model"] == cfg.spec
+    assert "m/proposal" in captured["translator_model"]
+    from factory.translation.translator import load_translate_prompt
+
+    raw_prompt = load_translate_prompt(
+        harness.manager.settings.prompts_dir, captured["prompt_version"]
+    )
+    # Meme transformation que la production (langues substituees, jamais le brut).
+    source = _make_work()
+    expected = translation_pipeline._format_prompt_text(
+        raw_prompt, source.source_language, source.target_language
+    )
+    assert captured["translate_prompt"] == expected
+
+
+def test_proposal_reasoning_never_sends_incompatible_lever() -> None:
+    """Un levier configure hors profil publie retombe sur « sans raisonnement »."""
+    from factory.llm.roles import RoleConfig
+    from factory.web.routers.review import _proposal_reasoning
+
+    base = RoleConfig(model="m/x", thinking=None, reasoning_effort="high", reasoning_budget=None)
+    thinking, effort, budget, fallback, note, allow = _proposal_reasoning(
+        {"type": "toggle"}, base
+    )
+    assert (thinking, effort, budget) == (False, None, None)
+    assert fallback is True and note and allow is False
+
+    thinking, effort, budget, fallback, note, allow = _proposal_reasoning(
+        {"type": "effort", "values": ["low", "mid", "high"]}, base
+    )
+    assert (thinking, effort, budget, fallback, allow) == (None, "high", None, False, True)
+
+    # Profil absent : un levier configure ne peut pas etre declare compatible.
+    thinking, effort, budget, fallback, note, allow = _proposal_reasoning(None, base)
+    assert (thinking, effort, budget) == (False, None, None)
+    assert fallback is True and note and allow is False
+
+    # Sans levier configure, l'absence de profil ne declenche aucun fallback.
+    plain = RoleConfig(model="m/x", thinking=None, reasoning_effort=None, reasoning_budget=None)
+    thinking, effort, budget, fallback, note, allow = _proposal_reasoning(None, plain)
+    assert (thinking, effort, budget, fallback, note) == (False, None, None, False, None)
+    assert allow is False
+

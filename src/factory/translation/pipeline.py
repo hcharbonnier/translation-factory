@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from contextlib import AsyncExitStack
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -37,7 +37,12 @@ from factory.db.orm import Chapter as ChapterRow
 from factory.db.orm import QaResult, Segment, SegmentTerm, Translation
 from factory.db.qa_payload import decode_qa_payload, encode_qa_payload
 from factory.languages import fallback_language_codes, get_profile, translate_rule_blocks
-from factory.llm.client import LlmGateway, prompt_fingerprint
+from factory.llm.client import (
+    LlmGateway,
+    find_llm_call,
+    idempotency_key,
+    prompt_fingerprint,
+)
 from factory.llm.parallel import fan_out
 from factory.llm.roles import (
     SECOND_CHANCE_ROLE,
@@ -628,6 +633,196 @@ async def evaluate_candidate(
         threshold_set=threshold_set_id,
     )
     return checks, judge_outcome.result, decision
+
+
+@dataclass(frozen=True)
+class SegmentProposal:
+    """Proposition IA d'un segment : texte et provenance de l'appel, non persistée.
+
+    `cached` est vrai quand la clé d'idempotence était déjà servie (aucune
+    nouvelle requête LLM). `reasoning_fallback` est vrai quand un levier de
+    raisonnement du rôle traducteur n'était pas compatible avec le profil publié
+    du modèle choisi : l'appel est alors parti **sans** raisonnement, jamais avec
+    un levier incompatible (les paramètres stockés du rôle ne sont pas modifiés).
+    """
+
+    text: str
+    model: str
+    model_label: str
+    latency_ms: int
+    cost_usd: float
+    thinking: bool | None
+    cached: bool
+    reasoning_fallback: bool
+    reasoning_note: str | None
+
+
+def proposal_idempotency_key(
+    context: AssembledContext,
+    *,
+    segment_id: str,
+    model_id: int,
+    translator_model: str,
+    prompt_version: str,
+    translate_prompt: str,
+    bible_version: int | None,
+    analyst_model: str,
+    reasoning_effort: str | None,
+) -> str:
+    """Clé stable d'une proposition IA (invariant 1/4/6/9).
+
+    Elle porte uniquement des IDs, versions et empreintes de contenu : segment,
+    `context_hash` (source + continuité + bible + prompt + modèle), version de
+    bible, version de prompt, ID du modèle choisi, modèle analyste, spec effectif
+    du traducteur (modèle + leviers) et empreinte du prompt de traduction. Jamais
+    de texte brut et jamais de clé aléatoire : une demande répétée repart du cache.
+    """
+    return (
+        "ai-proposal:"
+        + idempotency_key(
+            "ai-proposal",
+            segment_id,
+            context.context_hash,
+            str(bible_version),
+            prompt_version,
+            str(model_id),
+            translator_model,
+            analyst_model,
+            reasoning_effort or "",
+            prompt_fingerprint(translate_prompt),
+        )
+    )
+
+
+async def propose_segment(
+    session: AsyncSession,
+    work: Work,
+    bible: Bible,
+    alias_index: AliasIndex,
+    chapter: Chapter,
+    segment: IrSegment,
+    *,
+    gateway: LlmGateway,
+    settings: Settings,
+    translator_cfg: RoleConfig,
+    model_id: int,
+    model_label: str,
+    prompt_version: str,
+    reasoning_fallback: bool = False,
+    reasoning_note: str | None = None,
+) -> SegmentProposal:
+    """Traduit **un** segment avec le contexte de production, sans rien persister.
+
+    Même assemblage que la traduction réelle (`_build_window_context` : bible,
+    résumés, continuité intra-chapitre, arc, analyse de scène), même prompt de
+    traduction, même gateway/journalisation. Seuls le modèle et le backend du
+    rôle traducteur sont remplacés, en mémoire, pour cet appel : la config
+    stockée n'est jamais modifiée. Aucune ligne `translations`, aucun brouillon,
+    aucun statut de segment, aucun appel au juge.
+    """
+    window = Window(work_id=work.id, chapter_index=chapter.index, segments=(segment,))
+    # Difficulté (C2.2) évaluée sur le chapitre entier, comme la production.
+    effort_window = Window(
+        work_id=work.id, chapter_index=chapter.index, segments=tuple(chapter.segments)
+    )
+    context, eff_cfg, translator_effort = await _build_window_context(
+        session,
+        work,
+        bible,
+        alias_index,
+        window,
+        translator_cfg=translator_cfg,
+        prompt_version=prompt_version,
+        effort_window=effort_window,
+    )
+    scene_prompt, translate_prompt, _, _, _ = _format_prompts(
+        scene_mod.load_scene_prompt(settings.prompts_dir, prompt_version),
+        translator_mod.load_translate_prompt(settings.prompts_dir, prompt_version),
+        "",
+        "",
+        None,
+        work.source_language,
+        work.target_language,
+    )
+    analyst_cfg = gateway.models.get("analyst")
+    analyst_model = analyst_cfg.spec
+    analyst_model_plain = without_thinking(analyst_cfg).spec
+    # Frontière de transaction : l'analyse de scène et la traduction sont des
+    # appels hors requête ; aucune écriture du endpoint ne reste ouverte.
+    await session.commit()
+    scene = await scene_mod.analyze_scene(
+        gateway,
+        session,
+        context,
+        scene_prompt=scene_prompt,
+        prompt_version=prompt_version,
+        analyst_model=analyst_model,
+        analyst_model_plain=analyst_model_plain,
+        bible_version=bible.version,
+    )
+    await session.commit()
+
+    # Le gateway résout le rôle à chaque appel : on lui donne la variante
+    # effective (modèle choisi + leviers compatibles), en mémoire seulement.
+    gateway.models = replace(
+        gateway.models,
+        roles={**gateway.models.roles, "translator": eff_cfg},
+    )
+    key = proposal_idempotency_key(
+        context,
+        segment_id=segment.id,
+        model_id=model_id,
+        translator_model=eff_cfg.spec,
+        prompt_version=prompt_version,
+        translate_prompt=translate_prompt,
+        bible_version=bible.version,
+        analyst_model=analyst_model,
+        reasoning_effort=translator_effort,
+    )
+    existing = await find_llm_call(session, key)
+    cached = (
+        existing is not None
+        and existing.status == "ok"
+        and existing.payload_ref is not None
+    )
+    text, call = await translator_mod.translate_segment_proposal(
+        gateway,
+        session,
+        context,
+        scene,
+        key=key,
+        translate_prompt=translate_prompt,
+        prompt_version=prompt_version,
+        analyst_model=analyst_model,
+        translator_model=eff_cfg.spec,
+        reasoning_effort=translator_effort,
+        target_language=work.target_language,
+        bible_version=bible.version,
+    )
+    thinking = (
+        False
+        if eff_cfg.thinking is False
+        else (
+            True
+            if (
+                eff_cfg.thinking is True
+                or eff_cfg.reasoning_effort is not None
+                or eff_cfg.reasoning_budget is not None
+            )
+            else None
+        )
+    )
+    return SegmentProposal(
+        text=text,
+        model=call.model,
+        model_label=model_label,
+        latency_ms=call.latency_ms,
+        cost_usd=call.cost_usd,
+        thinking=thinking,
+        cached=cached,
+        reasoning_fallback=reasoning_fallback,
+        reasoning_note=reasoning_note,
+    )
 
 
 async def rejudge_windows(

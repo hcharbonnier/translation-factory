@@ -5,10 +5,13 @@ import { useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import {
   api,
+  type AiProposal,
   type AuthorNoteInfo,
   type ChapterInfo,
   type ExpressionInfo,
   type ExpressionUsages,
+  type LlmCatalog,
+  type LlmCatalogModel,
   type ProposalStatus,
   type QaResultInfo,
   type SegmentInfo,
@@ -173,11 +176,13 @@ function SegmentRow({
   workId,
   chapterIndex,
   segment,
+  models,
   canEdit,
 }: {
   workId: string;
   chapterIndex: number;
   segment: SegmentInfo;
+  models: LlmCatalogModel[];
   canEdit: boolean;
 }) {
   const queryClient = useQueryClient();
@@ -190,6 +195,10 @@ function SegmentRow({
   const [baseId, setBaseId] = useState<number | null>(segment.translation?.id ?? null);
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
+  // Proposition IA non persistee : le modele choisi ne sert qu'a remplir
+  // l'editeur ; l'utilisateur clique ensuite sur Propose pour soumettre au juge.
+  const [proposalModel, setProposalModel] = useState<number | null>(null);
+  const [proposalNote, setProposalNote] = useState<string | null>(null);
 
   // Synchronisation (BF-12) : après une re-traduction ou une édition
   // concurrente, l'éditeur fermé montre la ligne courante — jamais l'ancien
@@ -201,9 +210,40 @@ function SegmentRow({
     }
   }, [editing, segment.translation?.id, segment.translation?.texte]);
 
+  // Defaut du selecteur : modele de la traduction courante s'il est encore
+  // actif (present au catalogue), sinon le premier modele actif. Un modele
+  // retire de l'instance ne peut jamais etre propose.
+  function defaultProposalModel(): number | null {
+    const spec = segment.translation?.model;
+    if (spec) {
+      const match = models.find(
+        (m) =>
+          spec === `${m.backend_id}:${m.model_name}` ||
+          spec.startsWith(`${m.backend_id}:${m.model_name}|`) ||
+          spec === m.model_name ||
+          spec.startsWith(`${m.model_name}|`),
+      );
+      if (match) return match.id;
+    }
+    return models[0]?.id ?? null;
+  }
+
+  useEffect(() => {
+    if (!editing) {
+      setProposalNote(null);
+      return;
+    }
+    setProposalModel((current) =>
+      current !== null && models.some((m) => m.id === current)
+        ? current
+        : defaultProposalModel(),
+    );
+  }, [editing, models, segment.translation?.model]);
+
   function startEditing() {
     setTexte(segment.translation?.texte ?? "");
     setBaseId(segment.translation?.id ?? null);
+    setProposalNote(null);
     setEditing(true);
   }
 
@@ -237,6 +277,34 @@ function SegmentRow({
       invalidate();
     },
     onError: (err) => setError(err instanceof Error ? err.message : t("review.error")),
+  });
+
+  // Proposition IA : alternative non enregistree. Aucun PATCH/POST de la
+  // proposition ici — elle remplit seulement l'editeur, puis Propose decidera.
+  const aiProposal = useMutation({
+    mutationFn: (model: number) =>
+      api<AiProposal>(`/segments/${segment.id}/ai-proposal`, {
+        method: "POST",
+        body: JSON.stringify({ model }),
+      }),
+    onSuccess: (proposal) => {
+      setTexte(proposal.text);
+      setError(null);
+      setProposalNote(
+        t("review.proposal.note", {
+          model: proposal.model_label,
+          cost: proposal.cost_usd.toFixed(4),
+          latency: proposal.latency_ms,
+        }) +
+          (proposal.reasoning_fallback && proposal.reasoning_note
+            ? ` · ${proposal.reasoning_note}`
+            : ""),
+      );
+    },
+    onError: (err) => {
+      setProposalNote(null);
+      setError(err instanceof Error ? err.message : t("review.error"));
+    },
   });
 
   const mark = useMutation({
@@ -330,6 +398,40 @@ function SegmentRow({
               onChange={(e) => setReason(e.target.value)}
             />
             <p className="text-xs text-ink-mute">{t("review.edit.version_note")}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <Select
+                className="w-60"
+                value={proposalModel ?? ""}
+                onChange={(e) =>
+                  setProposalModel(e.target.value ? Number(e.target.value) : null)
+                }
+                aria-label={t("review.proposal.model_label")}
+                disabled={models.length === 0 || aiProposal.isPending}
+              >
+                {models.length === 0 ? (
+                  <option value="">{t("review.proposal.no_model")}</option>
+                ) : (
+                  models.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.model_name}
+                    </option>
+                  ))
+                )}
+              </Select>
+              <Button
+                size="sm"
+                variant="secondary"
+                busy={aiProposal.isPending}
+                disabled={proposalModel === null || models.length === 0}
+                onClick={() => {
+                  if (proposalModel !== null) aiProposal.mutate(proposalModel);
+                }}
+              >
+                {t("review.proposal.button")}
+                <HelpTip topic="review.edit" />
+              </Button>
+            </div>
+            {proposalNote && <p className="text-xs text-ink-mute">{proposalNote}</p>}
             <Toolbar>
               <Button
                 size="sm"
@@ -766,6 +868,13 @@ export function ReviewPage() {
     refetchInterval: (query) =>
       query.state.data?.some((p) => !p.evaluated) ? 2500 : false,
   });
+  // Catalogue des modeles actifs de l'instance (reutilise l'API admin, aucune
+  // seconde liste) : alimente le selecteur compact des propositions IA.
+  const catalog = useQuery({
+    queryKey: ["llm-catalog"],
+    queryFn: () => api<LlmCatalog>("/llm/catalog"),
+  });
+  const models = catalog.data?.models ?? [];
   // Dès qu'un verdict tombe sur une proposition suivie, la vue bilingue se
   // recharge — une seule fois par verdict.
   const evaluatedRef = useRef<Map<string, boolean>>(new Map());
@@ -853,6 +962,7 @@ export function ReviewPage() {
                 workId={workId}
                 chapterIndex={activeChapter}
                 segment={s}
+                models={models}
                 canEdit={canEdit}
               />
             ))}
