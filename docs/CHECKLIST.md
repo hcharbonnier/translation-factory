@@ -251,15 +251,14 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
       mesuré** — `lingua` absent de l'environnement de mesure) → **`copy_of_source` promu
       `blocking`** (porte pré-enregistrée franchie, doctrine §2.2) ; `target_language_id`
       reste `warning` (aucune donnee = aucune promotion) ; **02/12 : corpus latin->latin ferme**
-       (fixture `v13-latin-copy-corpus.jsonl` 0/25/50/100 %, detection 100 % et 0 % sans
-       alerte, detail additif `copy_similarity`) ; decision de promotion de `target_script` /
-       `target_language_id` en attente de mesure sur ce corpus - `test_probes.py`,
-       `test_parallel_corpus.py`. **Activation de `lingua` (mesure a venir)** : extra optionnelle
-       epinglee `lingua-language-detector==2.2.0`, installer par `uv sync --extra lingua` puis
-       poser `generic_lingua_enabled=true` ; seuil par defaut mesure
-       `generic_lingua_min_confidence=0,5` (jamais une dependance dure ; sans le paquet le
-       controle reste inerte et signale) - `test_generic.py`
-
+      (fixture `v13-latin-copy-corpus.jsonl` 0/25/50/100 %, detection 100 % et 0 % sans
+      alerte, detail additif `copy_similarity`) ; decision de promotion de `target_script` /
+      `target_language_id` en attente de mesure sur ce corpus - `test_probes.py`,
+      `test_parallel_corpus.py`. **Activation de `lingua` (mesure a venir)** : extra optionnelle
+      epinglee `lingua-language-detector==2.2.0`, installer par `uv sync --extra lingua` puis
+      poser `generic_lingua_enabled=true` ; seuil par defaut mesure
+      `generic_lingua_min_confidence=0,5` (jamais une dependance dure ; sans le paquet le
+      controle reste inerte et signale) - `test_generic.py`
 - [x] `ThresholdSet` (partiel) — 29/10 : migration `0022` `qa_results.threshold_set`,
       `qa/thresholds.py` (identifiant `ts-AAAA-MM-JJ-<empreinte>`, empreinte SHA-256 des valeurs),
       estampille posée sur **toutes** les écritures QA ; **date de fixation**

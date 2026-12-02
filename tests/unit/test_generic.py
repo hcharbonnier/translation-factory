@@ -204,6 +204,35 @@ def test_lingua_detector_is_built_once(fake_lingua: None) -> None:
     assert gen._lingua_built() is detector
 
 
+def test_target_language_id_with_real_lingua() -> None:
+    """Chemin paquet reel : execute si l'extra `lingua` est installe, ignore sinon.
+
+    Le stub ci-dessus prouve la logique sans dependance ; ce test garde la
+    couverture du detecteur reel quand `uv sync --extra lingua` est utilise.
+    """
+    pytest.importorskip("lingua")
+    gen._lingua_built.cache_clear()
+    try:
+        w = _window(
+            _seg("s1", "Texte source suffisamment long pour etre juge."),
+            _seg("s2", "Autre segment suffisamment long pour etre juge."),
+        )
+        french = get_profile("fr")
+        translations = {
+            "s1": "Il entra dans la piece sans un mot et regarda par la fenetre.",
+            "s2": "Er betrat den Raum ohne ein Wort und sah aus dem Fenster hinaus.",
+        }
+        disabled = gen.check_target_language_id(w, translations, french)
+        assert disabled.passed and disabled.details is not None and "inactif" in disabled.details
+        check = gen.check_target_language_id(w, translations, french, enabled=True)
+        assert not check.passed and check.segment_ids == ["s2"]
+        assert gen.check_target_language_id(
+            w, {"s1": translations["s1"]}, french, enabled=True
+        ).passed
+    finally:
+        gen._lingua_built.cache_clear()
+
+
 def test_encoding_detects_mojibake() -> None:
     w = _window(_seg("s1", "Texte source suffisamment long pour être jugé."))
     assert gen.check_encoding(w, {"s1": "Texte propre, sans mojibake ici."}).passed
