@@ -86,8 +86,8 @@ export function roleReasoningImpactParams(
 export interface ModelFormInput {
   model_name: string;
   source?: string;
-  context_window: number | null;
-  supports_structured_output: boolean | null;
+  context_window: number | null | undefined;
+  supports_structured_output: boolean | null | undefined;
 }
 
 /**
