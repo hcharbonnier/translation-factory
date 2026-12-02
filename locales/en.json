@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-02T22:37:12.572Z",
+  "generated_at": "2026-12-02T23:14:38.466Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -2784,6 +2784,26 @@
     "review.edit.version_note": {
       "text": "Your version is kept as a new attempt; the previous versions stay available.",
       "context": "Hint shown under the manual correction form of a paragraph, explaining that saving creates a new version without losing the older ones.",
+      "help": "review.edit"
+    },
+    "review.proposal.model_label": {
+      "text": "Model",
+      "context": "Label of the compact model selector shown in the edit form of a paragraph on the review screen, used to request an AI proposal.",
+      "help": "review.edit"
+    },
+    "review.proposal.no_model": {
+      "text": "no active model",
+      "context": "Option shown in the AI proposal model selector when no active model is available on the instance.",
+      "help": "review.edit"
+    },
+    "review.proposal.button": {
+      "text": "AI proposal",
+      "context": "Button that requests an alternative translation of the paragraph with the selected model, filling the editor without saving.",
+      "help": "review.edit"
+    },
+    "review.proposal.note": {
+      "text": "AI proposal from {model} · {cost} $ · {latency} ms · not saved",
+      "context": "Muted note under the editor after an AI proposal: model used, cost, latency, and the fact that nothing is saved yet.",
       "help": "review.edit"
     },
     "review.edit.cancel_button": {

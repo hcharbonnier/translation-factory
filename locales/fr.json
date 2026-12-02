@@ -2,7 +2,7 @@
   "locale": "fr",
   "label": "Français",
   "source_locale": "",
-  "generated_at": "2026-12-02T22:37:12.592Z",
+  "generated_at": "2026-12-02T23:14:38.477Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -2784,6 +2784,26 @@
     "review.edit.version_note": {
       "text": "Votre version est conservée comme une nouvelle tentative ; les versions précédentes restent consultables.",
       "context": "Hint shown under the manual correction form of a paragraph, explaining that saving creates a new version without losing the older ones.",
+      "help": "review.edit"
+    },
+    "review.proposal.model_label": {
+      "text": "Modèle",
+      "context": "Libellé du sélecteur de modèle compact affiché dans le formulaire d'édition d'un paragraphe, sur l'écran de relecture, pour demander une proposition IA.",
+      "help": "review.edit"
+    },
+    "review.proposal.no_model": {
+      "text": "aucun modèle actif",
+      "context": "Option affichée dans le sélecteur de modèle de proposition IA quand aucun modèle actif n'est disponible sur l'instance.",
+      "help": "review.edit"
+    },
+    "review.proposal.button": {
+      "text": "Proposition IA",
+      "context": "Bouton qui demande une traduction alternative du paragraphe avec le modèle choisi, en remplissant l'éditeur sans enregistrer.",
+      "help": "review.edit"
+    },
+    "review.proposal.note": {
+      "text": "Proposition IA de {model} · {cost} $ · {latency} ms · non enregistrée",
+      "context": "Note discrète sous l'éditeur après une proposition IA : modèle utilisé, coût, latence et le fait que rien n'est encore enregistré.",
       "help": "review.edit"
     },
     "review.edit.cancel_button": {

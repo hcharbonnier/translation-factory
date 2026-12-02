@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import base64
 import logging
+import uuid
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from fastapi.responses import FileResponse
@@ -23,7 +25,9 @@ from factory.db.orm import (
     Chapter,
     ChapterAuthorNote,
     Entity,
+    LlmBackend,
     LlmCall,
+    LlmModel,
     QaResult,
     Segment,
     SegmentTerm,
@@ -31,8 +35,8 @@ from factory.db.orm import (
     Work,
 )
 from factory.llm.artifacts import artifact_id
-from factory.llm.client import LlmGateway
-from factory.llm.config_store import effective_settings
+from factory.llm.client import LlmError, LlmGateway
+from factory.llm.config_store import effective_models, effective_settings
 from factory.llm.roles import ModelsConfig
 from factory.models.bible import Bible
 from factory.orchestration.manager import InvalidJobState, JobError, JobManager
@@ -42,6 +46,8 @@ from factory.web import audit as audit_log
 from factory.web.deps import AuthContext, get_auth, get_session, require_csrf, require_role
 from factory.web.routers.bible import bible_inputs
 from factory.web.schemas import (
+    AiProposalOut,
+    AiProposalRequest,
     AuditFindingOut,
     AuditFindingRecordOut,
     AuthorNoteEditRequest,
@@ -87,6 +93,104 @@ def _guard_error(exc: JobError) -> HTTPException:
     if isinstance(exc, InvalidJobState):
         return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
     return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+
+
+def _proposal_reasoning(
+    options: dict[str, Any] | None, base: RoleConfig
+) -> tuple[bool | None, str | None, int | None, bool, str | None, bool]:
+    """Leviers de raisonnement compatibles avec le profil publie du modele choisi.
+
+    Retourne ``(thinking, effort, budget, fallback, note, allow_escalation)``.
+    Le role traducteur stocke garde ses parametres : l'override vit seulement
+    pour l'appel de proposition. Si un levier configure n'est pas supporte par
+    le profil (`toggle`, `effort`, `budget_tokens`), on ne l'envoie jamais : la
+    proposition part **sans raisonnement** et `fallback` le dit dans la reponse.
+    `allow_escalation` reste faux hors profil `effort`/libre, pour ne pas
+    reintroduire un `reasoning_effort` par l'escalade de fenetre (C2.2).
+    """
+    if base.thinking is False:
+        return False, None, None, False, None, False
+    profile_type = options.get("type") if isinstance(options, dict) else None
+    if profile_type is None:
+        return (
+            base.thinking,
+            base.reasoning_effort,
+            base.reasoning_budget,
+            False,
+            None,
+            True,
+        )
+    if profile_type == "toggle":
+        if base.reasoning_effort is not None or base.reasoning_budget is not None:
+            return (
+                False,
+                None,
+                None,
+                True,
+                "profil toggle : effort/budget incompatibles, proposition sans raisonnement",
+                False,
+            )
+        return base.thinking, None, None, False, None, False
+    if profile_type == "effort":
+        if base.reasoning_budget is not None:
+            return (
+                False,
+                None,
+                None,
+                True,
+                "profil effort : budget incompatible, proposition sans raisonnement",
+                False,
+            )
+        values = options.get("values")
+        if (
+            base.reasoning_effort is not None
+            and isinstance(values, list)
+            and values
+            and base.reasoning_effort not in values
+        ):
+            return (
+                False,
+                None,
+                None,
+                True,
+                "palier hors profil publie, proposition sans raisonnement",
+                False,
+            )
+        return base.thinking, base.reasoning_effort, None, False, None, True
+    if profile_type == "budget_tokens":
+        if base.reasoning_effort is not None:
+            return (
+                False,
+                None,
+                None,
+                True,
+                "profil budget_tokens : effort incompatible, proposition sans raisonnement",
+                False,
+            )
+        low = options.get("min")
+        high = options.get("max")
+        budget = base.reasoning_budget
+        if budget is not None and (
+            (isinstance(low, int) and budget < low)
+            or (isinstance(high, int) and budget > high)
+        ):
+            return (
+                False,
+                None,
+                None,
+                True,
+                "budget hors bornes publiees, proposition sans raisonnement",
+                False,
+            )
+        return base.thinking, None, budget, False, None, False
+    return (
+        False,
+        None,
+        None,
+        True,
+        "profil de raisonnement inconnu, proposition sans raisonnement",
+        False,
+    )
 
 
 async def _ensure_launch_allowed(
@@ -1100,6 +1204,128 @@ async def edit_segment(
     # doit jamais attendre un verrou détenu par la session de la requête.
     await session.commit()
     return out
+
+
+@router.post(
+    "/segments/{segment_id}/ai-proposal",
+    response_model=AiProposalOut,
+    dependencies=[Depends(require_csrf)],
+)
+async def ai_proposal(
+    segment_id: str,
+    payload: AiProposalRequest,
+    request: Request,
+    auth: EditorUser,
+    session: DbSession,
+) -> AiProposalOut:
+    """Proposition IA d'un segment : texte alternatif **jamais persiste**.
+
+    Le contexte est celui de la production (bible, resumes, continuite, scene),
+    le prompt est celui du role traducteur ; seul le modele choisi (instance
+    active, backend valide) est substitue, en memoire, pour cet appel. Aucune
+    ligne `translations`, aucun brouillon, aucun statut de segment, aucun juge :
+    l'utilisateur edite puis clique sur le bouton Propose existant pour
+    persister une proposition evaluee (relecture en deux temps, invariant 9).
+    """
+    _segment, chapter = await _segment_or_404(session, segment_id)
+    model_row = await session.get(LlmModel, payload.model)
+    if model_row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="modele introuvable")
+    if not model_row.active:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="modele inactif : ajoutez-le a l'instance dans l'ecran Modeles",
+        )
+    backend = await session.get(LlmBackend, model_row.backend_id)
+    if backend is None or not backend.enabled:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="backend indisponible pour ce modele",
+        )
+    manager = _manager(request)
+    models = await effective_models(session)
+    base_cfg = models.get("translator")
+    thinking, effort, budget, fallback, note, allow_escalation = _proposal_reasoning(
+        model_row.reasoning_options, base_cfg
+    )
+    # Override en memoire uniquement : la configuration stockee du role
+    # traducteur n'est jamais modifiee (D-M1/D-M12). L'echelle d'escalade est
+    # retiree quand le profil choisi ne porte pas `reasoning_effort` : jamais de
+    # levier incompatible, meme via l'escalade de fenetre (C2.2).
+    translator_cfg = replace(
+        base_cfg,
+        model=model_row.model_name,
+        backend_id=model_row.backend_id,
+        thinking=thinking,
+        reasoning_effort=effort,
+        reasoning_budget=budget,
+        effort_ladder=base_cfg.effort_ladder if allow_escalation else (),
+    )
+    work = await persist.load_work(session, chapter.work_id)
+    if work is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="oeuvre introuvable")
+    bible = await persist.load_bible(session, work.id)
+    if bible is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"bible introuvable pour l'oeuvre {work.id} (pre-passe requis)",
+        )
+    alias_index = AliasIndex([(a.alias_form, a.entity_id) for a in bible.aliases])
+    chapter_ir = next(c for c in work.chapters if c.index == chapter.index)
+    segment_ir = next(s for s in chapter_ir.segments if s.id == segment_id)
+    settings = await effective_settings(session, manager.settings)
+    # Frontiere d'ecriture : aucune transaction ouverte pendant le ou les
+    # appels LLM (le helper commite aussi avant l'analyse de scene).
+    await session.commit()
+    gateway = await manager.gateway(
+        f"review-ai-proposal-{segment_id}-{uuid.uuid4().hex[:12]}"
+    )
+    try:
+        proposal = await translation_pipeline.propose_segment(
+            session,
+            work,
+            bible,
+            alias_index,
+            chapter_ir,
+            segment_ir,
+            gateway=gateway,
+            settings=settings,
+            translator_cfg=translator_cfg,
+            model_id=model_row.id,
+            model_label=f"{backend.name} - {model_row.model_name}",
+            prompt_version=settings.prompts_version,
+            reasoning_fallback=fallback,
+            reasoning_note=note,
+        )
+    except LlmError as exc:
+        await session.rollback()
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    audit_log.record(
+        session,
+        action="segment.ai_proposal",
+        user_id=auth.user.id,
+        entity_type="segment",
+        entity_id=segment_id,
+        detail={
+            "model": model_row.model_name,
+            "model_id": model_row.id,
+            "thinking": proposal.thinking,
+            "reasoning_fallback": proposal.reasoning_fallback,
+            "cached": proposal.cached,
+        },
+    )
+    await session.commit()
+    return AiProposalOut(
+        text=proposal.text,
+        model=proposal.model,
+        model_label=proposal.model_label,
+        latency_ms=proposal.latency_ms,
+        cost_usd=proposal.cost_usd,
+        thinking=proposal.thinking,
+        cached=proposal.cached,
+        reasoning_fallback=proposal.reasoning_fallback,
+        reasoning_note=proposal.reasoning_note,
+    )
 
 
 async def segment_view(session: AsyncSession, segment_id: str) -> SegmentOut:

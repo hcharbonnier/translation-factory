@@ -548,6 +548,8 @@ export interface LlmModelDelete {
 
 /** Modèles ajoutés à l'instance (tous backends) — alimente le sélecteur « backend - modèle ». */
 export interface LlmCatalogModel {
+  /** Clé stable de la ligne `llm_models` : identifiant envoyé aux propositions IA. */
+  id: number;
   model_name: string;
   source: string;
   backend_id: string;
@@ -560,6 +562,19 @@ export interface LlmCatalogModel {
 
 export interface LlmCatalog {
   models: LlmCatalogModel[];
+}
+
+/** Proposition IA d'un segment : texte alternatif non enregistré (aucune écriture). */
+export interface AiProposal {
+  text: string;
+  model: string;
+  model_label: string;
+  latency_ms: number;
+  cost_usd: number;
+  thinking: boolean | null;
+  cached: boolean;
+  reasoning_fallback: boolean;
+  reasoning_note: string | null;
 }
 
 export interface LlmRoleAssignment {

@@ -932,6 +932,7 @@ async def get_catalog(auth: Viewer, session: DbSession) -> CatalogOut:
             supported = catalog_mod.sdk_structured_support(catalog_mod.model_card(row.model_name))
         out.append(
             CatalogModelOut(
+                id=row.id,
                 model_name=row.model_name,
                 source=row.source,
                 backend_id=row.backend_id,

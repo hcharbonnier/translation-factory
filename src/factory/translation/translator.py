@@ -16,10 +16,12 @@ from pathlib import Path
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.context.assembler import AssembledContext, slice_context
+from factory.db.orm import LlmCall
 from factory.languages import get_profile
 from factory.llm.client import (
     CallPlan,
     LlmGateway,
+    LlmResponseError,
     LlmTruncatedError,
     idempotency_key,
     prompt_fingerprint,
@@ -337,6 +339,94 @@ async def translate_window(
         target_language=target_language,
         bible_version=bible_version,
     )
+
+
+async def translate_segment_proposal(
+    gateway: LlmGateway,
+    session: AsyncSession,
+    context: AssembledContext,
+    scene: SceneAnalysis,
+    *,
+    key: str,
+    translate_prompt: str,
+    prompt_version: str,
+    analyst_model: str,
+    translator_model: str,
+    reasoning_effort: str | None = None,
+    target_language: str = "fr",
+    bible_version: int | None = None,
+) -> tuple[str, LlmCall]:
+    """Une passe de traduction sur **un** segment, pour une proposition IA.
+
+    Même prompt et même sortie structurée que la production ; aucune
+    persistance de traduction n'est faite par la couche appelante. `key` est
+    fournie par l'appelant (IDs, versions, empreintes — jamais de texte brut) :
+    une demande répétée est servie par le cache d'idempotence du gateway. Une
+    réponse qui omet le segment est rejouée **une fois** sous une clé dérivée
+    (même régime borné que `_translate_call`), puis échoue explicitement.
+    """
+    segment_ids = list(context.window.segment_ids)
+    if len(segment_ids) != 1:
+        raise ValueError("proposition IA : un seul segment attendu")
+    segment_id = segment_ids[0]
+    messages = build_translate_messages(
+        context, scene, translate_prompt, target_language=target_language
+    )
+    plan = CallPlan(
+        role="translator",
+        messages=messages,
+        key=key,
+        reasoning_effort=reasoning_effort,
+    )
+    output, call = await gateway.complete_resilient(
+        session=session,
+        plan=plan,
+        schema=TranslationOutput,
+        prompt_version=prompt_version,
+        bible_version=bible_version,
+        replays=[thinking_replay(plan)],
+    )
+    validated = validate_translation_output(segment_ids, output)
+    _log_alignment_anomalies(validated)
+    if segment_id not in validated.translations:
+        retry_messages = [dict(message) for message in messages]
+        retry_messages[-1]["content"] += (
+            "\n\nLa réponse précédente était incomplète. "
+            "Traduis uniquement le segment manquant, identifié par : "
+            + segment_id
+            + ". Ne renvoie aucun autre segment."
+        )
+        retry_plan = CallPlan(
+            role="translator",
+            messages=retry_messages,
+            key=idempotency_key(
+                "ai-proposal-missing",
+                key,
+                prompt_version,
+                translator_model,
+                analyst_model,
+                segment_id,
+            ),
+            reasoning_effort=reasoning_effort,
+        )
+        retry_output, retry_call = await gateway.complete_resilient(
+            session=session,
+            plan=retry_plan,
+            schema=TranslationOutput,
+            prompt_version=prompt_version,
+            bible_version=bible_version,
+            replays=[thinking_replay(retry_plan)],
+        )
+        retried = validate_translation_output([segment_id], retry_output)
+        _log_alignment_anomalies(retried)
+        validated.translations.update(retried.translations)
+        call = retry_call
+    text = validated.translations.get(segment_id)
+    if text is None:
+        raise LlmResponseError(
+            f"proposition IA : segment {segment_id} absent de la sortie du traducteur"
+        )
+    return text, call
 
 
 async def _translate_divided(

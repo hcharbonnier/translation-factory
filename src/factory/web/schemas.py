@@ -449,6 +449,33 @@ class ProposalStatusOut(BaseModel):
     evaluated: bool
 
 
+class AiProposalRequest(BaseModel):
+    """Modèle choisi pour une proposition IA d'un segment (instance active)."""
+
+    model: int = Field(gt=0)
+
+
+class AiProposalOut(BaseModel):
+    """Proposition IA non persistée : texte alternatif et provenance de l'appel.
+
+    `cached` signale une reprise du cache d'idempotence (aucune requête LLM
+    émise). `reasoning_fallback` signale que les leviers de raisonnement du
+    rôle traducteur n'étaient pas compatibles avec le profil publié du modèle
+    choisi : l'appel est parti **sans** raisonnement, jamais avec un levier
+    incompatible. Aucun prompt ni secret n'est exposé.
+    """
+
+    text: str
+    model: str
+    model_label: str
+    latency_ms: int
+    cost_usd: float
+    thinking: bool | None = None
+    cached: bool
+    reasoning_fallback: bool = False
+    reasoning_note: str | None = None
+
+
 class ChapterOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -807,6 +834,8 @@ class SettingSaveRequest(BaseModel):
 
 
 class CatalogModelOut(BaseModel):
+    #: Clé stable de la ligne `llm_models` — cible des propositions IA.
+    id: int
     model_name: str
     source: str
     backend_id: str
