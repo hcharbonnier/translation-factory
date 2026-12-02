@@ -520,7 +520,7 @@ double déclaration type/UI.
 | `second_chance_enabled` | `bool` | `false` | — |
 | `judge_passes` | `int` | `3` | `>= 1`, `<= 10` |
 | `judge_passes_reinforced` | `int` | `10` | `>= 1`, `<= 20` |
-| `artifacts_dir` | `path` | `artifacts` | répertoire, créable |
+| `artifacts_dir` | `path` | `artifacts` | repertoire relatif ou absolu, sans `..`, creable |
 | `prompts_dir` | `path` | `prompts` | idem |
 | `archive_dir` | `path` | `archive` | idem |
 | `locales_dir` | `path` | `locales` | idem |
@@ -533,7 +533,11 @@ double déclaration type/UI.
 
 Règles communes : type strict (pas de coercion silencieuse d'un `str` vers
 `int`) ; bornes numériques vérifiées ; `enum` sur valeurs fermées ; `path`
-relatif au répertoire de travail, refusé s'il sort du périmètre (`..`) ;
+relatif accepté, absolu accepté uniquement pour les quatre répertoires racine
+(`artifacts_dir`, `prompts_dir`, `archive_dir`, `locales_dir` : un déploiement
+Docker monte `/data/artifacts`), `..` refusé dans tous les cas ; les sous-chemins
+fournis par l'utilisateur (artefact lu/téléchargé, `output_dir` d'export) gardent
+leur propre garde de confinement, jamais affaiblie par cette permissivité ;
 toute clé inconnue est refusée (pas de `extra`). Le registre porte aussi
 l'**ordre d'affichage** et le **libellé d'aide** (i18n) de chaque réglage.
 

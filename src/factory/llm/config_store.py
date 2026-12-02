@@ -123,6 +123,7 @@ class SettingSpec:
     choices: tuple[str, ...] = ()
     order: int = 0
     restart: bool = False
+    allow_absolute: bool = False
 
     @property
     def label_key(self) -> str:
@@ -138,7 +139,9 @@ class SettingSpec:
         Type strict (jamais de coercion silencieuse d'un `str` vers `int`) ;
         `bool` n'est jamais accepté comme nombre ; `int` l'est comme `float`
         (arrondi natif JSON) ; `path` = chemin **relatif**, refusé s'il sort du
-        périmètre (`..`, absolu) ; `str|null` normalise `""` en `None`.
+        périmètre (`..`, absolu) sauf `allow_absolute` (répertoires racine, dont
+        l'ancrage plateforme est légitime : Docker monte `/data/artifacts`) ;
+        `str|null` normalise `""` en `None`.
         """
         if self.kind == "bool":
             if not isinstance(value, bool):
@@ -209,7 +212,7 @@ class SettingSpec:
         if not isinstance(value, (str, Path)):
             raise SettingValidationError(f"{self.key} : chemin attendu (reçu {type(value).__name__})")
         path = Path(value)
-        if path.anchor or not path.parts or ".." in path.parts:
+        if not path.parts or ".." in path.parts or (path.anchor and not self.allow_absolute):
             raise SettingValidationError(
                 f"{self.key} : chemin relatif attendu, sans sortie du périmètre (reçu {value})"
             )
@@ -536,10 +539,14 @@ def _specs() -> tuple[SettingSpec, ...]:
             maximum=1.0,
             order=50,
         ),
-        SettingSpec("artifacts_dir", "path", _default("artifacts_dir"), order=51),
-        SettingSpec("prompts_dir", "path", _default("prompts_dir"), order=52),
-        SettingSpec("archive_dir", "path", _default("archive_dir"), order=53),
-        SettingSpec("locales_dir", "path", _default("locales_dir"), order=54),
+        # Répertoires racine du déploiement : absolu accepté (Docker monte
+        # `/data/artifacts`), le `..` reste refusé. Les sous-chemins fournis par
+        # l'utilisateur (artefact, `output_dir` d'export) gardent leur propre
+        # garde de confinement, jamais affaiblie par cette permissivité.
+        SettingSpec("artifacts_dir", "path", _default("artifacts_dir"), order=51, allow_absolute=True),
+        SettingSpec("prompts_dir", "path", _default("prompts_dir"), order=52, allow_absolute=True),
+        SettingSpec("archive_dir", "path", _default("archive_dir"), order=53, allow_absolute=True),
+        SettingSpec("locales_dir", "path", _default("locales_dir"), order=54, allow_absolute=True),
         SettingSpec(
             "log_level",
             "enum",

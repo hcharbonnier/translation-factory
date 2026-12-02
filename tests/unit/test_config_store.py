@@ -8,6 +8,7 @@ jamais en clair (D-M3/D-M11).
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -188,11 +189,38 @@ def test_setting_date_is_iso() -> None:
 
 
 def test_setting_path_is_relative_and_bounded() -> None:
+    spec = cs.SettingSpec("nested", "path", "nested")
     with pytest.raises(cs.SettingValidationError, match="relatif"):
-        cs.validate_setting("artifacts_dir", "/etc/passwd")
+        spec.validate("/etc/passwd")
     with pytest.raises(cs.SettingValidationError, match="relatif"):
         cs.validate_setting("artifacts_dir", "../escape")
     assert cs.validate_setting("artifacts_dir", "a/b").as_posix() == "a/b"
+
+
+ROOT_DIR_KEYS = ("artifacts_dir", "prompts_dir", "archive_dir", "locales_dir")
+
+
+def test_setting_root_dirs_accept_absolute_but_refuse_traversal(tmp_path) -> None:
+    """Racines de déploiement : absolu accepté (Docker `/data/artifacts`), `..` refusé."""
+    absolute = tmp_path / "data" / "artifacts"
+    for key in ROOT_DIR_KEYS:
+        assert cs.validate_setting(key, str(absolute)) == absolute
+        assert cs.validate_setting(key, "out/art").as_posix() == "out/art"
+        with pytest.raises(cs.SettingValidationError, match="périmètre"):
+            cs.validate_setting(key, "../escape")
+        with pytest.raises(cs.SettingValidationError, match="périmètre"):
+            cs.validate_setting(key, str(absolute / ".." / "escape"))
+        with pytest.raises(cs.SettingValidationError, match="chemin attendu"):
+            cs.validate_setting(key, 3)
+        with pytest.raises(cs.SettingValidationError, match="chemin attendu"):
+            cs.validate_setting(key, None)
+
+
+def test_non_root_path_setting_still_refuses_absolute() -> None:
+    """`allow_absolute` est opt-in : un `path` ordinaire reste relatif."""
+    spec = cs.SettingSpec("nested", "path", "nested")
+    with pytest.raises(cs.SettingValidationError, match="relatif"):
+        spec.validate("/etc/passwd")
 
 
 def test_setting_null_model_empty_string() -> None:
@@ -247,6 +275,26 @@ async def test_create_backend_seals_the_key(session: AsyncSession) -> None:
     assert sec.decrypt(backend.api_key_enc, MASTER, key_cipher_id=backend.key_cipher_id) == (
         "sk-live-abcdefgh1234"
     )
+
+
+async def test_create_backend_with_absolute_artifacts_dir_row(session: AsyncSession) -> None:
+    """Régression Docker : une racine absolue en base ne bloque plus les écritures admin.
+
+    `create_backend` fait un bump de config, qui relit tous les réglages
+    (`config_snapshot` -> `all_settings`) : une ligne `artifacts_dir=/data/artifacts`
+    rejetée faisait échouer la création de backend en 400 (HTTP 400).
+    """
+    session.add(AppSetting(key="artifacts_dir", value="/data/artifacts"))
+    await session.flush()
+    backend = await cs.create_backend(
+        session, name="docker", provider="openai", base_url="http://localhost:4000/v1"
+    )
+    assert backend.name == "docker"
+    effective = await cs.effective_settings(session)
+    assert effective.artifacts_dir == Path("/data/artifacts")
+    values = await cs.all_settings(session)
+    assert values["artifacts_dir"].as_posix() == "/data/artifacts"
+    assert values["judge_passes"] == 3
 
 
 async def test_create_backend_without_master_key_refuses_secret(
