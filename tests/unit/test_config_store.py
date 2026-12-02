@@ -7,6 +7,7 @@ jamais en clair (D-M3/D-M11).
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
@@ -201,15 +202,23 @@ ROOT_DIR_KEYS = ("artifacts_dir", "prompts_dir", "archive_dir", "locales_dir")
 
 
 def test_setting_root_dirs_accept_absolute_but_refuse_traversal(tmp_path) -> None:
-    """Racines de déploiement : absolu accepté (Docker `/data/artifacts`), `..` refusé."""
+    """Deployment roots: absolute accepted (Docker `/data/artifacts`), `..` refused."""
     absolute = tmp_path / "data" / "artifacts"
     for key in ROOT_DIR_KEYS:
         assert cs.validate_setting(key, str(absolute)) == absolute
+        assert cs.validate_setting(key, "/data/artifacts") == Path("/data/artifacts")
+        if os.name == "nt":
+            assert cs.validate_setting(key, "C:/data/artifacts") == Path("C:/data/artifacts")
+        else:
+            # No cross-platform normalization: a drive path has no POSIX anchor.
+            assert cs.validate_setting(key, "C:/data/artifacts").as_posix() == "C:/data/artifacts"
         assert cs.validate_setting(key, "out/art").as_posix() == "out/art"
         with pytest.raises(cs.SettingValidationError, match="périmètre"):
             cs.validate_setting(key, "../escape")
         with pytest.raises(cs.SettingValidationError, match="périmètre"):
             cs.validate_setting(key, str(absolute / ".." / "escape"))
+        with pytest.raises(cs.SettingValidationError, match="relatif"):
+            cs.validate_setting(key, "")
         with pytest.raises(cs.SettingValidationError, match="chemin attendu"):
             cs.validate_setting(key, 3)
         with pytest.raises(cs.SettingValidationError, match="chemin attendu"):
@@ -217,8 +226,9 @@ def test_setting_root_dirs_accept_absolute_but_refuse_traversal(tmp_path) -> Non
 
 
 def test_non_root_path_setting_still_refuses_absolute() -> None:
-    """`allow_absolute` est opt-in : un `path` ordinaire reste relatif."""
+    """`allow_absolute` is opt-in: a plain `path` setting stays relative."""
     spec = cs.SettingSpec("nested", "path", "nested")
+    assert spec.allow_absolute is False
     with pytest.raises(cs.SettingValidationError, match="relatif"):
         spec.validate("/etc/passwd")
 
@@ -247,6 +257,20 @@ async def test_all_settings_fills_defaults(session: AsyncSession) -> None:
     assert settings["budget_usd"] == 100.0
     assert settings["artifacts_dir"].as_posix() == "artifacts"
     assert settings["dev_override_model"] is None
+
+
+async def test_all_settings_accepts_absolute_env_default(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Docker env default (`FACTORY_ARTIFACTS_DIR=/data/artifacts`) is accepted."""
+    from factory.config import Settings
+
+    monkeypatch.setattr(
+        "factory.config.get_settings",
+        lambda: Settings(_env_file=None, artifacts_dir=Path("/data/artifacts")),
+    )
+    values = await cs.all_settings(session)
+    assert values["artifacts_dir"] == Path("/data/artifacts")
 
 
 async def test_seed_default_settings_idempotent(session: AsyncSession) -> None:
@@ -278,11 +302,11 @@ async def test_create_backend_seals_the_key(session: AsyncSession) -> None:
 
 
 async def test_create_backend_with_absolute_artifacts_dir_row(session: AsyncSession) -> None:
-    """Régression Docker : une racine absolue en base ne bloque plus les écritures admin.
+    """Docker regression: an absolute root row no longer blocks admin writes.
 
-    `create_backend` fait un bump de config, qui relit tous les réglages
-    (`config_snapshot` -> `all_settings`) : une ligne `artifacts_dir=/data/artifacts`
-    rejetée faisait échouer la création de backend en 400 (HTTP 400).
+    `create_backend` bumps the config, which re-reads every setting
+    (`config_snapshot` -> `all_settings`): a rejected `artifacts_dir=/data/artifacts`
+    row made backend creation fail with HTTP 400.
     """
     session.add(AppSetting(key="artifacts_dir", value="/data/artifacts"))
     await session.flush()

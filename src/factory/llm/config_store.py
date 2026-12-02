@@ -138,9 +138,9 @@ class SettingSpec:
 
         Type strict (jamais de coercion silencieuse d'un `str` vers `int`) ;
         `bool` n'est jamais accepté comme nombre ; `int` l'est comme `float`
-        (arrondi natif JSON) ; `path` = chemin **relatif**, refusé s'il sort du
-        périmètre (`..`, absolu) sauf `allow_absolute` (répertoires racine, dont
-        l'ancrage plateforme est légitime : Docker monte `/data/artifacts`) ;
+        (arrondi natif JSON) ; `path` = chemin **relatif**, refuse s'il sort du
+        perimetre (`..`, absolu) sauf `allow_absolute` (repertoires racine, dont
+        l'ancrage plateforme est legitime : Docker monte `/data/artifacts`) ;
         `str|null` normalise `""` en `None`.
         """
         if self.kind == "bool":
@@ -539,10 +539,10 @@ def _specs() -> tuple[SettingSpec, ...]:
             maximum=1.0,
             order=50,
         ),
-        # Répertoires racine du déploiement : absolu accepté (Docker monte
-        # `/data/artifacts`), le `..` reste refusé. Les sous-chemins fournis par
+        # Repertoires racine du deploiement : absolu accepte (Docker monte
+        # `/data/artifacts`), le `..` reste refuse. Les sous-chemins fournis par
         # l'utilisateur (artefact, `output_dir` d'export) gardent leur propre
-        # garde de confinement, jamais affaiblie par cette permissivité.
+        # garde de confinement, jamais affaiblie par cette permissivite.
         SettingSpec("artifacts_dir", "path", _default("artifacts_dir"), order=51, allow_absolute=True),
         SettingSpec("prompts_dir", "path", _default("prompts_dir"), order=52, allow_absolute=True),
         SettingSpec("archive_dir", "path", _default("archive_dir"), order=53, allow_absolute=True),

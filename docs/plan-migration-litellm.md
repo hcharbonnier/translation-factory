@@ -533,11 +533,13 @@ double déclaration type/UI.
 
 Règles communes : type strict (pas de coercion silencieuse d'un `str` vers
 `int`) ; bornes numériques vérifiées ; `enum` sur valeurs fermées ; `path`
-relatif accepté, absolu accepté uniquement pour les quatre répertoires racine
-(`artifacts_dir`, `prompts_dir`, `archive_dir`, `locales_dir` : un déploiement
-Docker monte `/data/artifacts`), `..` refusé dans tous les cas ; les sous-chemins
-fournis par l'utilisateur (artefact lu/téléchargé, `output_dir` d'export) gardent
-leur propre garde de confinement, jamais affaiblie par cette permissivité ;
+relatif accepte, absolu accepte uniquement pour les quatre repertoires racine
+(`artifacts_dir`, `prompts_dir`, `archive_dir`, `locales_dir` : un deploiement
+Docker monte `/data/artifacts`), `..` refuse dans tous les cas ; l'ancrage d'un
+chemin absolu suit la plateforme (POSIX `/...`, Windows `C:/...`) sans
+normalisation croisee ; les sous-chemins
+fournis par l'utilisateur (artefact lu/telecharge, `output_dir` d'export) gardent
+leur propre garde de confinement, jamais affaiblie par cette permissivite ;
 toute clé inconnue est refusée (pas de `extra`). Le registre porte aussi
 l'**ordre d'affichage** et le **libellé d'aide** (i18n) de chaque réglage.
 
