@@ -163,7 +163,8 @@ export function computeEta(
     suffix.unshift(sample);
   }
 
-  const oldestAllowed = last.at - windowMs;
+  const reference = Math.max(now, last.at);
+  const oldestAllowed = reference - windowMs;
   const recent = suffix.filter((sample) => sample.at >= oldestAllowed).slice(-windowSize);
 
   // A backwards counter is noise (retry, rewind, stale event): ignore it while
