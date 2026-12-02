@@ -150,39 +150,29 @@ de l'URL dans ses messages ; il echoue proprement si `pg_dump` est absent ou si
 le dump rate.
 
 Programmation quotidienne par timer systemd (recommandee : le secret reste dans
-un fichier d'environnement hors depot) :
+un fichier d'environnement hors depot). Les unites pretes a l'emploi sont dans le
+depot :
 
-```ini
-# /etc/systemd/system/factory-backup.service
-[Unit]
-Description=Sauvegarde PostgreSQL translation-factory
+- `deploy/factory-backup.service` : execute `scripts/backup_db.sh` depuis
+  `FACTORY_BACKUP_REPO_DIR` (defaut `/opt/translation-factory`) et ecrit dans
+  `FACTORY_BACKUP_DEST` (defaut `/srv/backups/factory`) ; `FACTORY_DB_URL` est
+  lu dans `/etc/factory/backup.env` et n'apparait ni dans l'unite ni dans les
+  journaux (le script masque le mot de passe) ;
+- `deploy/factory-backup.timer` : tous les jours a 03:17 UTC, avec
+  `Persistent=true` (rattrapage apres arret) et un delai aleatoire ;
+- `deploy/README.md` : installation, verification et rappel de retention.
 
-[Service]
-Type=oneshot
-User=factory
-EnvironmentFile=/etc/translation-factory/env
-WorkingDirectory=/opt/translation-factory
-ExecStart=/usr/bin/bash scripts/backup_db.sh --dest /srv/backups/factory
-```
-
-```ini
-# /etc/systemd/system/factory-backup.timer
-[Unit]
-Description=Sauvegarde quotidienne translation-factory
-
-[Timer]
-OnCalendar=*-*-* 03:17:00
-Persistent=true
-Unit=factory-backup.service
-
-[Install]
-WantedBy=timers.target
-```
+Installation : copier les deux unites dans `/etc/systemd/system/`, creer
+`/etc/factory/backup.env` en mode 0600 contenant `FACTORY_DB_URL`, puis :
 
 ```bash
 sudo systemctl daemon-reload
 sudo systemctl enable --now factory-backup.timer
 ```
+
+Verification : `systemctl list-timers factory-backup.timer`, puis
+`sudo systemctl start factory-backup.service` et
+`journalctl -u factory-backup.service`.
 
 Equivalent cron (l'environnement est source avec `set -a` pour exporter les
 variables vers le script, jamais recopie dans la crontab) :

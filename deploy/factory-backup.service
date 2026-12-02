@@ -1,0 +1,17 @@
+[Unit]
+Description=PostgreSQL backup for translation-factory
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=factory
+EnvironmentFile=/etc/factory/backup.env
+Environment=FACTORY_BACKUP_REPO_DIR=/opt/translation-factory
+Environment=FACTORY_BACKUP_DEST=/srv/backups/factory
+WorkingDirectory=/
+ExecStart=/usr/bin/bash -c 'cd "$${FACTORY_BACKUP_REPO_DIR}" && exec scripts/backup_db.sh --dest "$${FACTORY_BACKUP_DEST}"'
+TimeoutStartSec=30min
+Nice=10
+NoNewPrivileges=true
+SyslogIdentifier=factory-backup

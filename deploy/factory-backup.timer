@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily PostgreSQL backup for translation-factory
+
+[Timer]
+OnCalendar=*-*-* 03:17:00 UTC
+Persistent=true
+RandomizedDelaySec=15min
+Unit=factory-backup.service
+
+[Install]
+WantedBy=timers.target
