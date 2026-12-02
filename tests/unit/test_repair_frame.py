@@ -299,3 +299,49 @@ def test_attempt_key_for_forwards_neighbor_material() -> None:
         ctx, ["s3"], [], [], 1, "m", repair_prompt="P",
         window=window, translations=translations,
     )
+
+
+def test_absent_window_and_empty_neighborhood_do_not_collide() -> None:
+    """`neighbors:none` (aucune fenetre) differe d'une fenetre sans voisin."""
+    ctx = cast(Any, _context())
+    absent = repair_mod.repair_key(ctx, ["s1"], [], [], 1, "m", repair_prompt="P")
+    empty_window = repair_mod.repair_key(
+        ctx, ["s1"], [], [], 1, "m", repair_prompt="P",
+        window=cast(Any, _window(1)), translations=_translations(1),
+    )
+    assert absent != empty_window
+    assert absent == repair_mod.repair_key(
+        ctx, ["s1"], [], [], 1, "m", repair_prompt="P"
+    ), "marqueur `neighbors:none` stable"
+    assert empty_window == repair_mod.repair_key(
+        ctx, ["s1"], [], [], 1, "m", repair_prompt="P",
+        window=cast(Any, _window(1)), translations=_translations(1),
+    ), "fenetre sans voisin stable"
+
+
+def test_scene_risk_pre_mutation_snapshot_keeps_original_key() -> None:
+    """La ligne `scene_risk` garde la cle de l'appel pris avant mutation."""
+    ctx = cast(Any, _context())
+    window = cast(Any, _window())
+    scene = _scene()
+    live = _translations()
+    snapshot = dict(live)
+    call = repair_mod.scene_risk_key(
+        ctx, ["s3"], [], [], 1, "m", repair_prompt="P",
+        scene=scene, goal="reformulate", window=window, translations=snapshot,
+    )
+    live["s2"] = "voisin reecrit par la reparation"
+    live["s3"] = "cible reecrite par la reparation"
+    row = repair_mod.scene_risk_row_key(
+        ctx, ["s3"], [], [], 1, "m", "s3", repair_prompt="P",
+        scene=scene, goal="reformulate", window=window, translations=snapshot,
+    )
+    assert repair_mod.scene_risk_key(
+        ctx, ["s3"], [], [], 1, "m", repair_prompt="P",
+        scene=scene, goal="reformulate", window=window, translations=snapshot,
+    ) == call, "snapshot pre-mutation -> meme cle d'appel"
+    assert row != call
+    assert repair_mod.scene_risk_key(
+        ctx, ["s3"], [], [], 1, "m", repair_prompt="P",
+        scene=scene, goal="reformulate", window=window, translations=live,
+    ) != call, "le dictionnaire mute ne sert pas la tentative d'origine"
