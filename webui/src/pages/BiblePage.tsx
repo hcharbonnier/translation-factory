@@ -62,6 +62,21 @@ const DECISION_FILTERS = [
   "nomenclature",
 ] as const;
 
+/**
+ * Decision cell is pinned to the right edge of the table scroll container so
+ * the version/target chip stays readable while the other columns scroll.
+ * The opaque background mirrors the row state: plain surface by default,
+ * surface-2 on row hover, accent-soft when the row is selected.
+ */
+const DECISION_HEADER_CLASS =
+  "sticky right-0 z-20 whitespace-nowrap border-l border-line bg-surface";
+function decisionCellClass(selected: boolean): string {
+  return cn(
+    "sticky right-0 z-10 whitespace-nowrap border-l border-line",
+    selected ? "bg-accent-soft" : "bg-surface group-hover:bg-surface-2",
+  );
+}
+
 const TYPE_LABEL: Record<string, string> = {
   character: "type.character",
   place: "type.place",
@@ -891,15 +906,23 @@ export function BiblePage() {
             </HelpNote>
           )}
 
-          <div className="grid gap-4 lg:grid-cols-2">
+          {/* Split only on genuinely wide screens: at common laptop widths the
+              table owns the full content width and the editor stacks below. */}
+          <div className="grid gap-4 2xl:grid-cols-2">
             <Panel padded={false} className="self-start">
               <Table>
                 <thead>
                   <tr>
                     <TH>{t("bible.col.entity")}</TH>
                     <TH>{t("bible.col.type")}</TH>
-                    <TH>{t("bible.col.frequency")}</TH>
-                    <TH>{t("bible.col.first_appearance")}</TH>
+                    {/* Frequency and first appearance are the least critical
+                        columns; hide them below xl so the decision stays in
+                        view. Entity, type, strategy, confidence and decision
+                        are never hidden. */}
+                    <TH className="hidden xl:table-cell">{t("bible.col.frequency")}</TH>
+                    <TH className="hidden xl:table-cell">
+                      {t("bible.col.first_appearance")}
+                    </TH>
                     <TH>{t("bible.col.strategy")}</TH>
                     <TH>
                       <button
@@ -916,47 +939,52 @@ export function BiblePage() {
                         {confidenceSort === "desc" && <span aria-hidden>↓</span>}
                       </button>
                     </TH>
-                    <TH>{t("bible.col.decision")}</TH>
+                    <TH className={DECISION_HEADER_CLASS}>{t("bible.col.decision")}</TH>
                   </tr>
                 </thead>
                 <tbody>
-                  {entities.map((e) => (
-                    <TR
-                      key={e.id}
-                      className={cn(
-                        "cursor-pointer",
-                        e.id === selectedId && "bg-accent-soft hover:bg-accent-soft",
-                      )}
-                      onClick={() => setSelectedId(e.id)}
-                    >
-                      <TD className="font-medium">{e.canonical_form}</TD>
-                      <TD className="text-xs text-ink-soft">
-                        {TYPE_LABEL[e.type] ? label(TYPE_LABEL[e.type]) : e.type}
-                      </TD>
-                      <TD className="tabular-nums">{e.frequency}</TD>
-                      <TD className="tabular-nums">{e.first_chapter ?? "—"}</TD>
-                      <TD
-                        className="max-w-40 truncate text-xs text-ink-soft"
-                        title={e.current_decision?.strategie ?? undefined}
-                      >
-                        {e.current_decision?.strategie ?? "—"}
-                      </TD>
-                      <TD className="tabular-nums">
-                        {e.current_decision?.confidence != null
-                          ? e.current_decision.confidence.toFixed(2)
-                          : "—"}
-                      </TD>
-                      <TD>
-                        {e.current_decision ? (
-                          <Chip tone="accent">
-                            v{e.current_decision.version} · {e.current_decision.target_form}
-                          </Chip>
-                        ) : (
-                          "—"
+                  {entities.map((e) => {
+                    const isSelected = e.id === selectedId;
+                    return (
+                      <TR
+                        key={e.id}
+                        className={cn(
+                          "group cursor-pointer",
+                          isSelected && "bg-accent-soft hover:bg-accent-soft",
                         )}
-                      </TD>
-                    </TR>
-                  ))}
+                        onClick={() => setSelectedId(e.id)}
+                      >
+                        <TD className="font-medium">{e.canonical_form}</TD>
+                        <TD className="text-xs text-ink-soft">
+                          {TYPE_LABEL[e.type] ? label(TYPE_LABEL[e.type]) : e.type}
+                        </TD>
+                        <TD className="hidden tabular-nums xl:table-cell">{e.frequency}</TD>
+                        <TD className="hidden tabular-nums xl:table-cell">
+                          {e.first_chapter ?? "—"}
+                        </TD>
+                        <TD
+                          className="max-w-40 truncate text-xs text-ink-soft"
+                          title={e.current_decision?.strategie ?? undefined}
+                        >
+                          {e.current_decision?.strategie ?? "—"}
+                        </TD>
+                        <TD className="tabular-nums">
+                          {e.current_decision?.confidence != null
+                            ? e.current_decision.confidence.toFixed(2)
+                            : "—"}
+                        </TD>
+                        <TD className={decisionCellClass(isSelected)}>
+                          {e.current_decision ? (
+                            <Chip tone="accent">
+                              v{e.current_decision.version} · {e.current_decision.target_form}
+                            </Chip>
+                          ) : (
+                            "—"
+                          )}
+                        </TD>
+                      </TR>
+                    );
+                  })}
                   {entities.length === 0 && (
                     <TEmpty colSpan={7}>{t("bible.empty.type")}</TEmpty>
                   )}
