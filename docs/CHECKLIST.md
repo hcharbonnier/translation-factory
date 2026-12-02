@@ -772,9 +772,16 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       précision = rappel = 1.0 (banc extraits minimaux versionnés + corpus réel `example/`
       20/20, témoin « The translator nodded. » conservé ; cf. J3) · [x] V-15 (J6, livré 05/11 :
       banc contrastif C-4)
-- [ ] V-9 sonde `judge_length_bias` (nom canonique) + transport stub biaise/neutre ;
+- [x] V-9 sonde `judge_length_bias` (nom canonique) + transport stub biaise/neutre ;
       sous-commande `probe judge-length-bias` (`--stub`, `--threshold`, `--max-items`) -
-      **instrument livre le 02/12, mesure LLM reelle en campagne separee (H8) : reste ouvert**
+      instrument livre le 02/12 ; **mesure LLM reelle (02/12, H8, n = 60 paires)** :
+      sonde `alert` (p = 0,0048, r ajuste = -0,256, sens allongees notees plus bas),
+      test apparie du protocole P(allongee > originale) = 13/60 = 0,217 (23/60 en sens
+      inverse, 24 ex aequo, signe exact p = 0,132 ; t apparie p = 0,048, permutation
+      p = 0,052) -> effet plausible mais non robuste au seuil 0,05, **biais non confirme** ;
+      juge substitue `deepseek/deepseek-v4.1-flash-1017` (`thinking:off`) car
+      `qwen/qwen3.8-flash` inutilisable (600-850 s/appel, erreurs repetees), prompt v5,
+      1 passe (caveat de substitution dans le rapport)
 - [x] V-10a rapports `artifacts/probes/<work>/<date>.json` + CLI `probe` (dix sondes ; onze
       avec `judge-length-bias`, V-9 02/12) - 01/12 ; **garde de non-ecrasement (02/12)** :
       le writer refuse par defaut un rapport existant avec une erreur explicite nommant le

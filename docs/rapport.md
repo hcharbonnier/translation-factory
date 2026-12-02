@@ -46,8 +46,11 @@ Cinq lots fusionnes, verifies contre le code ; la verification PostgreSQL (suite
 migrations 0001->0029, restauration) reste celle du lot docs precedent, non dupliquee ici.
 
 - **V-9 (instrument)** : sonde `judge_length_bias` et sous-commande `probe judge-length-bias`
-  (`--stub` biaise/neutre, `--threshold`, `--max-items`) ; mesure LLM reelle en campagne
-  separee.
+  (`--stub` biaise/neutre, `--threshold`, `--max-items`) ; **mesure LLM reelle (02/12,
+  n = 60 paires)** : sonde `alert` (p = 0,0048, plus long note plus bas), test apparie signe
+  p = 0,132 (t p = 0,048, permutation p = 0,052) -> biais non confirme ; juge substitue
+  `deepseek/deepseek-v4.1-flash-1017` (`thinking:off`), `qwen/qwen3.8-flash` inutilisable
+  (600-850 s/appel, erreurs repetees).
 - **V-13 (corpus latin)** : fixture `v13-latin-copy-corpus.jsonl` (copie 0/25/50/100 %), test
   detection 100 % / 0 %, correctif `target_script` et detail additif `copy_similarity` ;
   decision de promotion en attente de mesure.
