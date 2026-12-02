@@ -26,7 +26,7 @@ par paire de langues ; zh→fr reste le cas de référence et le test de non-ré
 | Lot A (corrections de correction) | **Livre** | `A-1`...`A-8` ; marge de seconde chance mesuree le 02/12/2026 (A/B 23 fenetres : 0,05 inatteignable, gain brut non significatif) |
 | Lot B (QA SOTA) | **Livré** | `B-1`...`B-9` (B-6/B-7/B-8/B-9 clôturés 30/10) ; constantes de routage migrées dans `Settings` (01/12) ; reste : écriture des jeux datés par `B-8` |
 | Lots C, D (D-9 inclus), E, F, G | **Livré** | §5 : J5 04/11, J6 05/11, D-9 05/11, J7 05/11, J8 06/11 |
-| Validation des hypotheses | `V-1`...`V-8`, `V-8a`, `V-11`, `V-14`, `V-15` livres ; `V-13` : corpus latin ferme 02/12, decision de promotion en attente de mesure | `V-10a` (CLI `probe`) livre 01/12 ; `V-10b` (onglet « Sondes ») livre 02/12 ; `V-9` : instrument livre 02/12, mesure LLM reelle en campagne separee ; `V-12` differe |
+| Validation des hypotheses | `V-1`...`V-8`, `V-8a`, `V-11`, `V-14`, `V-15` livres ; `V-13` : corpus latin ferme 02/12, decision de promotion en attente de mesure | `V-10a` (CLI `probe`) livre 01/12 ; `V-10b` (onglet « Sondes ») livre 02/12 ; `V-9` : instrument livre 02/12, mesure LLM reelle en campagne separee ; `V-12` tranche 02/12 (aligneur paragraphe adopte pour l'evaluation, cf. `docs/decisions/2026-12-02-v12-aligner-decision.md`) |
 | **Mesure sur données réelles** | **Pilote + jeu annoté faits** | pilote 20 chapitres (3 chaînes), jeu annoté zh→fr (39 dev / 61 test), Stage 1 : faits ; restent : relecture humaine du jeu ; témoin de
            contamination disponible et sondé le 02/12 (`wwitness`, 5 sondes, reconstruction 0 %, chute +0,10) |
 
@@ -283,7 +283,7 @@ chapitre/œuvre jamais traduits (E-4 ✔).
 | V10 | Profils absents (`ko`, `ru`, `de`, `es`, `it`, `pt` vers `other`) | E-6 | ✔ (04/11 : profils déclaratifs) |
 | V11 | EPUB : TOC plate, JSONL pauvre ; tie-break `(attempt, id)` | E-7 (tie-break A-7 ✔) | ◐ |
 | V12 | **Crédits de traducteur/éditeur ingérés comme récit** (mesuré 20/20 chapitres sur `example/`) | E-5b | ✔ **04/11** (règle `en`/`fr` + repli structurel, trace `chapter_author_notes`, V-14) |
-| V13 | Aucun aligneur inter-versions | V-11 ✔ ; V-12 différé | ◐ |
+| V13 | Aucun aligneur inter-versions | V-11 ✔ ; V-12 tranche 02/12 (aligneur adopte pour l'evaluation) | ◐ |
 
 ---
 
@@ -1590,9 +1590,13 @@ les tranche pas.
   Evaluation, endpoint `GET /api/works/{work_id}/probes` en lecture seule (rapports dates, plus
   recent d'abord, schema inconnu ignore) et tests associes.
 - **Corpus de référence `example/`** : usage par hypothèse — H5 (quantiles zh→en au niveau
-  **chapitre**, robuste à l'alignement ; un appariement par index est **faux** : 990 ¶ zh ↔ 1038 ¶ en),
+  **chapitre**, robuste a l'alignement ; un appariement par index est **faux** : 990 paragraphes zh pour 1033 paragraphes en (mesure V-12 du 02/12)),
   A5/H11 (négatifs réels), cas `Lake Rusty.`. Inutile pour H1/H3/H4/H6/H7. Un aligneur paragraphe
-  (`V-12`) reste **différé**, décidé sur les données de `V-11`.
+  (`V-12`) est **adopte** depuis le 02/12 pour l'evaluation par paragraphe : sur les 20 chapitres
+  V-11, il aligne 990/990 segments source et 1033/1033 cibles (index : 95,8 % des cibles), detecte
+  25,9 % de groupes non 1-1 et reduit l'ecart median de longueur de 13,1 % a 9,0 % pour un cout
+  median de 9,9 ms/chapitre (`docs/decisions/2026-12-02-v12-aligner-decision.md`). Le cablage dans
+  le pipeline de production reste hors perimetre.
 
 ### 6.3 Seuils : valeurs de départ pré-enregistrées (27/10/2026, complété 06/11/2026)
 
@@ -1937,8 +1941,10 @@ envoie du texte à un modèle exige une décision explicite de l'opérateur).
 
 `V-11` (livré) : chargeur réutilisant `parse_epub`, crédits retirés par motifs configurables, appariement
 par index de chapitre, JSONL `{chapter, source_chars, target_chars, …}`. `V-12` (aligneur monotone type
-Gale–Church) : **différé**, décidé sur les données de V-11 seulement si la mesure par chapitre est trop
-grossière.
+Gale-Church) : **tranche le 02/12**, aligneur adopte pour l'appariement par paragraphe de l'evaluation
+(990/990 source et 1033/1033 cibles, 25,9 % de groupes non 1-1, ecart median de longueur 9,0 % vs 13,1 %,
+cout median 9,9 ms/chapitre) ; le cablage en production reste hors perimetre. Decision et mesures dans
+`docs/decisions/2026-12-02-v12-aligner-decision.md`.
 
 ## Annexe B — Nommage : causes racines et écarts assumés (livré)
 
