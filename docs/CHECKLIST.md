@@ -43,7 +43,8 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
 - [x] Invariant 8 **bouclé et J8 terminé** (G-1 → G-4, 06/11) : audit → invalidation ciblée →
       re-traduction → ré-audit, borné et persisté ; dérive stylistique, tu/vous et noms à date et
       par segment ; seuls les `blocking` localisés rouvrent ; `AGENTS.md` mis à jour
-- [ ] Sauvegarde `pg_dump` planifiée + test de restauration (scripts livres, exercice reel non execute - voir §10)
+- [ ] Sauvegarde `pg_dump` planifiee + drill natif de restauration sur `ai` (scripts livres,
+      exercice reel via `docker exec` fait, drill natif bloque faute d'instance PG16 - voir §10)
 
 ## 1. Socle pipeline — terminé (M0–M5, 15–16/10)
 
@@ -1017,6 +1018,13 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       refusee, puis avec `--force` elle a reussi. Ecart assume : l'hote `ai` n'a pas de
       `postgresql-client` systeme, les scripts ont ete exerces via de fines enveloppes
       `docker exec` dans le meme conteneur jetable (memes binaires `pg_dump`/`pg_restore`/`psql`)
+- [ ] Drill de sauvegarde *natif* sur `ai` (relance 02/12/2026) : `postgresql-client` installe
+      par APT (`postgresql-client-18` 18.6, `pg_dump`/`pg_restore`/`psql` dans `/usr/bin`) ;
+      `bash -n` OK et 28 controles client-only passes (dry-run sans ecriture ni fuite, URL
+      masquee, dump vers cible injoignable refuse sans fichier residuel, gardes `restore_db.sh` :
+      cible obligatoire, dump absent/vide, archive invalide, option inconnue). **Reste bloque** :
+      aucun serveur PostgreSQL 16 ne tourne sur `ai` (aucun port 543x, aucun conteneur postgres) ;
+      le drill complet exige un conteneur jetable, en attente du feu vert utilisateur.
 - [x] Unites systemd de sauvegarde (02/12) : `deploy/factory-backup.service` +
       `deploy/factory-backup.timer` (quotidien a 03:17 UTC, `EnvironmentFile`
       `/etc/factory/backup.env`, `User=factory`, destination `0700`), installation documentee
