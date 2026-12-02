@@ -9,7 +9,8 @@ Convention : `- [x]` fait · `- [ ]` à faire · `- [!]` alerte. Preuve = code +
 Les identifiants (`B-6`, `J2`, `V-8a`, `H11`…) renvoient à `docs/plan.md`.
 
 Reference mesuree le 02/12/2026 (a reactualiser a chaque fusion). Chemin par defaut
-SQLite : **1842 tests verts, 1 skip** (`test_upgrade_schema_on_postgresql`, faute d'instance)
+SQLite : **1845 tests verts, 1 skip** (`test_upgrade_schema_on_postgresql`, faute d'instance ;
+compte anticipe d'une fusion en cours, a re-verifier si le compte change)
 · `mypy --strict` (**170 fichiers**) ·
 `ruff` · bundles i18n **rejoues le 02/12** (1031 chaines, 72 libelles, 121 sujets d'aide,
 parite en/fr OK) ; webui (`tsc`/`test:pure`/`i18n:check`) **rejoues le 02/12** sur `ai`
@@ -253,7 +254,7 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
       reste `warning` (aucune donnee = aucune promotion) ; **02/12 : corpus latin->latin ferme**
       (fixture `v13-latin-copy-corpus.jsonl` 0/25/50/100 %, detection 100 % et 0 % sans
       alerte, detail additif `copy_similarity`) ; decision de promotion de `target_script` /
-      `target_language_id` en attente de mesure sur ce corpus — `test_probes.py`,
+      `target_language_id` en attente de mesure sur ce corpus - `test_probes.py`,
       `test_parallel_corpus.py`
 - [x] `ThresholdSet` (partiel) — 29/10 : migration `0022` `qa_results.threshold_set`,
       `qa/thresholds.py` (identifiant `ts-AAAA-MM-JJ-<empreinte>`, empreinte SHA-256 des valeurs),
@@ -608,7 +609,7 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
 - [x] **F-5** tentative guidée à contexte complet — **livré le 06/11** : analyse de scène dans le
       cadre de réparation (bloc de la passe de traduction), voisinage ±2 avec traduction
       courante, `goal="reformulate"` pour `retranslate_segments` (« autre formulation, même
-      fidelite ») ; `ATTEMPT_MESSAGE_VERSION` 3 + `goal` et empreinte du bloc scene rendu dans
+      fidelite) ; `ATTEMPT_MESSAGE_VERSION` 3 + `goal` et empreinte du bloc scene rendu dans
       les cles ; **decision 02/12 (invariant 6)** : les traductions voisines rendues entrent dans
       la cle de tentative (`_neighbor_fingerprint`, IDs + hashes seulement, jamais le texte
       brut ; re-key assume des tentatives existantes) - `tests/unit/test_repair_frame.py`
@@ -730,7 +731,7 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
 - [x] **V-8** — 30/10 : `reliability_table`/`ece` + sonde `judge_agreement` + comparaison H14
       (verdicts sur jeu annote zh->fr, cf. J2) · **V-13** - 30/10 : banc FP/FN, verdict `ok`
       avec donnees (cf. J2) ; 02/12 : corpus latin->latin ferme, promotion en attente de
-      mesure · **V-14** — 04/11 : sonde `credits` (H12), verdict `ok`,
+      mesure ; **V-14** - 04/11 : sonde `credits` (H12), verdict `ok`,
       précision = rappel = 1.0 (banc extraits minimaux versionnés + corpus réel `example/`
       20/20, témoin « The translator nodded. » conservé ; cf. J3) · [x] V-15 (J6, livré 05/11 :
       banc contrastif C-4)

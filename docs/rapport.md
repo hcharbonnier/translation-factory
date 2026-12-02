@@ -84,8 +84,8 @@ migrations 0001->0029, restauration) reste celle du lot docs precedent, non dupl
    empreinte de contenu de `prompts/v5/`) change les clés d'appel et de ligne : une relance
    re-joue exactement l'étape concernée, sans marquer `stale` les traductions déjà publiées
    (`docs/plan.md` §2.3). Depuis le 02/12, les traductions voisines rendues dans le message de
-   réparation entrent aussi dans la clé de tentative (empreinte stable des IDs et hashes,
-   jamais le texte brut) ; re-key assumé des tentatives existantes.
+   reparation entrent aussi dans la cle de tentative (empreinte stable des IDs et hashes,
+   jamais le texte brut) ; re-key assume des tentatives existantes.
 7. **Export typographique déterministe** par profil de langue ; reconstruction EPUB
    depuis l'IR.
 8. **Parallélisme hybride** : bible gelée → arcs en parallèle → audit → re-traduction ciblée.

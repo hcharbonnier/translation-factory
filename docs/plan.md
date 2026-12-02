@@ -127,8 +127,8 @@ invariant 5) : `ratio`, `omission`, `loops`, `tu_vous`, `meta_text`, `balanced_d
 `ngram_repetition`, et — **requalifiés en `warning` le 29/10/2026 jusqu'à `V-13`** —
 `copy_of_source` (similarité à 90 %) et `target_language_id` (lingua) : leur taux de faux
 positifs n'était mesuré par aucune sonde. Depuis, `copy_of_source` a été promu `blocking` le
-30/10 après un verdict `V-13` `ok` sur 20 chapitres zh<->en (0 FP / 0 FN) ; `target_language_id`
-reste `warning`, sans promotion sans mesure. Les contrôles historiques zh→fr (`numbers`, `names`,
+30/10 apres un verdict `V-13` `ok` sur 20 chapitres zh<->en (0 FP / 0 FN) ; `target_language_id`
+reste `warning`, sans promotion sans mesure. Les controles historiques zh->fr (`numbers`, `names`,
 `cjk_residual`, `dialogue_punctuation`) restent `blocking` par non-régression. Promotion d'un
 contrôle `warning` → `blocking` : verdict de sonde `ok` sur données réelles, consigné dans la
 CHECKLIST. Depuis le 02/12, le corpus latin->latin de V-13 est ferme (copie 0/25/50/100 %,
@@ -196,7 +196,7 @@ code). Légende : ✔ livré · ◐ partiel · ○ à faire.
 | Q3 | Prompt du juge quasi inexistant, score ad hoc | B-1, B-2 | ✔ (calibration `B-8` ○) |
 | Q4 | Verdict porté par le chapitre entier | B-3 | ✔ |
 | Q5 | Défaut critique vu par une minorité de passes supprimé | B-4 | ✔ |
-| Q6 | Aucune détection de source copiée / langue de sortie | B-5 | ✔ (V-13 : corpus zh<->en et latin fermes ; promotion `target_language_id` en attente de mesure) |
+| Q6 | Aucune detection de source copiee / langue de sortie | B-5 | ✔ (V-13 : corpus zh<->en et latin fermes ; promotion `target_language_id` en attente de mesure) |
 | Q7 | Sortie tronquée sans repli ; alignement non validé | A-3, F-7 | ✔ (A-3 ✔ ; F-7 ✔ 04/11) |
 | Q8 | Typographie : seul `fr`, dépendante de la sortie du modèle | E-1, E-2 | ✔ (E-1/E-2 : typographie déterministe par profil ; goldens fr/en/other 01/12) |
 | Q9 | `context_hash` ne couvre pas les alias | A-1 | ✔ |
@@ -748,11 +748,11 @@ la CHECKLIST, et — dès J2 — une ablation (§7).
   `judge_agreement` (dépend de V-8a) ; comparaison « désaccord inter-passes vs confiance » (H14).
 - **V-13** : banc faux positifs/faux négatifs de `copy_of_source`, `target_script`,
   `target_language_id` (négatifs réels = traductions anglaises de `example/` ; positifs fabriqués
-  = cible = source ; cas témoin `铁锈湖。` ↔ `Lake Rusty.` ; **02/12 : corpus latin->latin
+  = cible = source ; cas temoin epingle (voir `test_probes.py`) ; **02/12 : corpus latin->latin
   ferme** - fixture `v13-latin-copy-corpus.jsonl` 0/25/50/100 %, detection 100 % et 0 % sans
   alerte, `copy_similarity`). Decision de promotion de `target_script` /
   `target_language_id` en attente de mesure sur ce corpus. Verdict `ok` requis pour garder un de
-  ces contrôles en `blocking` (§2.2).
+  ces controles en `blocking` (§2.2).
 - **A-6 (reste)** : calibrer `second_chance_min_gain` en contexte réel (A/B).
 - **K3 — requalification κ du juge (03/11, D-J17 — mesure faite, dette
   actée)** : cycle complet D-J13 exécuté sur le jeu apparié D-J8 (39 dev /
@@ -1295,7 +1295,7 @@ peut pas être automatisé.
 | H5 | Faux positifs de `check_ratio` | M | ✘ **verdict `alert` avec données (27/10, `example/`, 20 chapitres zh→en)** : bornes par défaut 0,5–3,0 signalent **20/20** chapitres (ratio observé 4,20–4,84) ; bornes proposées (famille cjk) 4,21–4,84 (FP 10 % sur le proposé : artefact des quantiles 1/99 % sur n = 20). Confirme que `check_ratio` doit rester `warning` et que toute paire hors `RATIO_BOUNDS` est mal bornée ; **ne calibre pas zh→fr**. **Corrigé (B-9, 30/10)** : bornes de famille du script source + borne robuste par médiane de fenêtre + plancher de longueur — re-mesuré sur le même corpus : **0/20 FP**, verdict `ok` (sonde sur contrôle réel) |
 | H6 | Faux positifs de `check_tu_vous` | M | ✔ banc construit (`V-6`) ; taux réel = corpus |
 | H7 | Part de `risks` qui escalade | M | ✔ sonde `hard_window_rate` ; **à adapter à F-9** |
-| H8 | Biais de longueur du juge en sélection | J | ◐ **instrument livré (02/12, `V-9`)** : sonde `judge_length_bias` + stub biaise/neutre + CLI `probe judge-length-bias` ; mesure LLM reelle en campagne separee |
+| H8 | Biais de longueur du juge en selection | J | ◐ **instrument livre (02/12, `V-9`)** : sonde `judge_length_bias` + stub biaise/neutre + CLI `probe judge-length-bias` ; mesure LLM reelle en campagne separee |
 | H9 | Confiance auto-déclarée mal calibrée | J | ✘ **confirmé avec données (V-8, 30/10, jeu annoté zh→fr)** : ECE = 0,645 (dev, n = 39) / 0,627 (test, n = 61) vs seuil pré-enregistré ≤ 0,10 — la confiance survend : moyenne 0,71–0,74 dans la tranche [0,6, 0,8] pour 9–11 % de segments réellement acceptés par l'humain ; aucune ligne sous 0,6 (le juge ne doute jamais, `confidence` inutile en soi) |
 | H10 | Fréquence de « Quoi? » émis | M | ✔ sonde `typography_delta` ; sans objet pour la correction (E-2 rend la typographie indépendante du modèle) |
 | **H11** | FP/FN de `copy_of_source` / `target_script` / `target_language_id` | M | ◐ **V-13 : corpus latin->latin ferme (02/12, copie 0/25/50/100 %, detection 100 % / 0 %)** ; decision de promotion en attente de mesure |
@@ -1326,7 +1326,7 @@ les tranche pas.
   produit un verdict **avec données**.
 - **V-10a** (livre 01/12) : CLI `probe` (0 LLM hors `judge-length-bias` reel) + rapports JSON
   uniformes `artifacts/probes/<work>/<date>.json` ; onze sous-commandes au 02/12 (V-9 ajoute
-  `judge-length-bias`). **V-10b** (livre 02/12) : onglet « Sondes » de l'ecran
+  `judge-length-bias`). **V-10b** (livre 02/12) : onglet "Sondes" de l'ecran
   Evaluation, endpoint `GET /api/works/{work_id}/probes` en lecture seule (rapports dates, plus
   recent d'abord, schema inconnu ignore) et tests associes.
 - **Corpus de référence `example/`** : usage par hypothèse — H5 (quantiles zh→en au niveau
