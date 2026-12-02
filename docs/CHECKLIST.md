@@ -1046,12 +1046,12 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
         wpilot n = 20, max |z| = 2,455488 (dialogue, ch. 6), 0 derive ; wwitness
         n = 3, max |z| = 1,410601, 0 derive. Audit LLM echantillonne (role
         `analyst`, `prompts/v5/style_audit.md`, `xiaomi/mimo-v2.6-pro`, thinking on) :
-        10 appels, 0,01278970704 USD, 1 verdict `minor` (wwitness ch. 1->2, confiance
-        0,72) en `warning`, sans re-traduction. Limite : l'intervalle arc n'est pas
-        exerce sur ces corpus mono-arc, et la mesure chapitre reutilise le prompt de
-        frontiere d'arc ; la case porte sur cette mesure auxiliaire, pas sur une
-        validation de l'intervalle de production. Artefacts :
-        `artifacts/style-drift/2026-12-02.json` (hors git).
+        10 appels, 0,0113135598 USD, 2 verdicts `minor` (wpilot ch. 14->15,
+        confiance 0,55 ; wwitness ch. 1->2, confiance 0,72) en `warning`, sans
+        re-traduction. Limite : l'intervalle arc n'est pas exerce sur ces corpus
+        mono-arc, et la mesure chapitre reutilise le prompt de frontiere d'arc ; la
+        case porte sur cette mesure auxiliaire, pas sur une validation de l'intervalle
+        de production. Artefacts : `artifacts/style-drift/2026-12-02.json` (hors git).
 - [ ] Qualité de la pré-passe (collisions résiduelles = 0)
 - [ ] Biais du juge calibré (minimum `MIN_ANNOTATED = 30`, calibration 30 dev + 30 test, objectif 200)
 - [x] Limites de débit fournisseur (RPM/TPM, backoff) — vécu 28/10 : fenêtres de rejet ~90 s ;
