@@ -219,6 +219,12 @@ ignore proprietaires et privileges du dump.
 
 Exercice de reprise sur une base jetable :
 
+Verification du 02/12/2026 : l'exercice a ete execute sur une instance PostgreSQL 16 jetable
+(image `postgres:16-alpine`, supprimee ensuite). L'hote doit fournir `postgresql-client`
+(`pg_dump`/`pg_restore`/`psql`) ou, a defaut, les scripts s'executent via une enveloppe
+`docker exec` dans un conteneur PostgreSQL (memes binaires) -- c'est ce shim qui a servi sur
+l'hote `ai`, qui n'a pas de client PostgreSQL systeme.
+
 1. Creer une base dediee sur une instance de test, jamais sur la production :
    `createdb --maintenance-db="$ADMIN_URL" factory_drill`.
 2. Restaurer le dump le plus recent :

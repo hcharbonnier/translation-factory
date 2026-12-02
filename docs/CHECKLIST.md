@@ -8,7 +8,9 @@ Checklist **unique** du projet. Elle absorbe `CHECKLIST-migration-litellm.md` (s
 Convention : `- [x]` fait · `- [ ]` à faire · `- [!]` alerte. Preuve = code + test présents.
 Les identifiants (`B-6`, `J2`, `V-8a`, `H11`…) renvoient à `docs/plan.md`.
 
-Référence mesurée le 02/12/2026 (à réactualiser à chaque fusion) : **1814 tests verts** (1 skip)
+Référence mesurée le 02/12/2026 (à réactualiser à chaque fusion). Chemin PostgreSQL
+(`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts, 0 skip**. Chemin par defaut
+SQLite : **1814 tests verts, 1 skip** (`test_upgrade_schema_on_postgresql`, faute d'instance)
 · `mypy --strict` (**170 fichiers**) ·
 `ruff` · bundles i18n **rejoués le 02/12** (1029 chaînes, 72 libelles, 121 sujets d'aide,
 parité en/fr OK) ; webui (`tsc`/`test:pure`/`i18n:check`) **rejoués le 02/12** sur `ai`
@@ -789,8 +791,12 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       Posé : `judge=none`, `glm=low`. `tool_choice` (objet) refusé en mode thinking côté Alibaba →
       `output_mode=json_schema` pour `namer`. Reste à valider : surface exacte `/responses` du SDK ;
       rendu des coûts à paliers.
-- [ ] Gates : VRAM/résidence des poids + KV caches ; template Nemotron ; métrique de bascules ;
-      A/B qualité/coût du fenêtrage dynamique contre le mode fixe 25
+- [x] Gates VRAM / residence des poids + KV caches / template Nemotron : **non applicables** et
+      clos comme tels (doctrine : aucun hebergement LLM dans ce projet, les modeles sont appeles
+      par API) ; seule la metrique de bascules reste un element de code futur
+- [ ] Metrique de bascules (nombre de changements de modele en cours de run) -- code futur, non
+      requis pour la validation actuelle
+- [ ] A/B qualite/cout du fenetrage dynamique contre le mode fixe 25
 - [ ] **Seconde chance — avant activation par défaut** : A/B avec le gate ouvert (taux de flaggés
       résolus sans humain, coût par segment accepté, MQM en aveugle) + recalibration du juge
 - [x] Docs : `architecture.md` §8.2/8.3 (déjà à jour), `deployment.md` (inventaire des
@@ -806,13 +812,27 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
 - [x] Pilote de coût 20 chapitres (J1) — 29/10, résultats §13
 - [x] Fumée E2E non-chinoise (J1) — 29/10 (B en→fr, C fr→en), résultats §13
 - [ ] Re-pilote de coût par paire + calibration `RATIO_BOUNDS` sur ja→fr
-- [ ] Attestation R1 : cohérence des données après migration `0004` sur PostgreSQL
+- [ ] Attestation R1 : coherence des donnees apres migration `0004` sur PostgreSQL -- **reste
+      ouvert** : il faut une base reelle portant des donnees historiques au niveau `0004` ; une
+      instance fraiche ne peut pas la reproduire.
 - [x] Scripts de sauvegarde/restauration livres : `scripts/backup_db.sh` (`--dry-run` sans
       ecriture) et `scripts/restore_db.sh` (dump non vide, archive validee par `pg_restore
       --list`, garde de base non vide, `--force` explicite) ; procedure et exercice de reprise
       documentes dans `docs/deployment.md`
-- [ ] Exercice de restauration execute contre un PostgreSQL reel (drill documente, pas encore
-      execute)
+- [x] Exercice de restauration execute contre un PostgreSQL reel (02/12/2026, PostgreSQL 16
+      jetable `postgres:16-alpine`, conteneur supprime ensuite) : `backup_db.sh` a produit un dump
+      custom de 96 Ko avec mot de passe masque ; `--dry-run` n'a cree aucun fichier et n'a laisse
+      fuiter aucun secret ; `restore_db.sh` a restaure dans une cible vide avec des comptes coeur
+      identiques et `alembic_version` = `0029` ; une seconde restauration sans `--force` a ete
+      refusee, puis avec `--force` elle a reussi. Ecart assume : l'hote `ai` n'a pas de
+      `postgresql-client` systeme, les scripts ont ete exerces via de fines enveloppes
+      `docker exec` dans le meme conteneur jetable (memes binaires `pg_dump`/`pg_restore`/`psql`)
+- [x] Suite complete sur PostgreSQL (02/12/2026) : avec `FACTORY_TEST_PG_URL` sur une base
+      PostgreSQL 16 fraiche, **1815 tests passes, 0 skip** ; `test_upgrade_schema_on_postgresql`
+      s'execute et passe. `translate-factory migrate` va de `0001` a `0029` (`alembic_version` =
+      `0029`) ; `audit_findings`, `ix_audit_findings_work_round`, `llm_roles.temperature`,
+      `work_metadata`, `person_markers`, `chapter_author_notes`, `translations.prompt_fingerprint`
+      presents.
 - [x] Node.js user-space disponible sur `ai` : `<remote-workspace>/nodejs` (node v26.14.0,
       npm 11.21.3, `export PATH=<remote-workspace>/nodejs/bin:$PATH`). Les checks webui
       (`i18n:bundle`, `i18n:check`, `tsc`, `test:pure`) tournent a distance ; les quatre

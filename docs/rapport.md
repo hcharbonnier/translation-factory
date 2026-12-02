@@ -236,14 +236,16 @@ O2 porte d'affinité modèle bornée en équité (`llm/affinity.py`, batch = 8, 
 blocage en tête de file) — **fait** · O3 endpoint par modèle — **exclu** (réexamen
 seulement si les autres leviers ne suffisent pas) · O4 QA groupée par lot de fenêtres —
 **différé** (après mesure du pilote) · O5 règle consignée dans `models.yaml` — **fait** ·
-O6 deux poids résidents permanents — **config faite**, résidence GPU à vérifier ·
+O6 deux poids résidents permanents — **config faite**, residence GPU non applicable (aucun
+hebergement LLM dans ce projet) ·
 O7 écrivain unique — **fait** (variante « rôle scène » non retenue) · O8 juge petit
 dédié — **fait dans le principe**, calibration ouverte.
 
-**Gates ouverts** : VRAM effective (24 Go serré, 32–48 Go confortable) et maintien des
-deux poids + KV caches sur le backend ; acceptation du template Nemotron
-(`metadata.enable_thinking`, échelle `effort_ladder`) ; calibration du juge ; métrique
-d'impact « nombre de bascules » (non outillée).
+**Gates hardware clos (non applicables)** : VRAM effective, maintien des deux poids + KV caches
+et acceptation du template Nemotron (`metadata.enable_thinking`, echelle `effort_ladder`) ne
+s'appliquent pas -- ce projet n'heberge aucun LLM, les modeles sont appeles par API ; ces gates
+sont closes comme telles. **Restent ouverts** : calibration du juge ; metrique d'impact
+« nombre de bascules » (code futur).
 
 **Vocabulaire de raisonnement — deux dialects, un seul réglage** (23/10) : la bascule
 `thinking: false` n'était envoyée qu'en `metadata.enable_thinking`, convention de
@@ -445,11 +447,19 @@ ajuster `CONFIDENCE_THRESHOLD`.
 l'échelle ; **annoncer l'invalidation/re-traduction complète** avant (changement de `spec`).
 3. **Fumée E2E non-chinoise** : EN→FR puis FR→EN.
 4. **Re-pilote de coût par paire** (R8) + calibration `RATIO_BOUNDS` sur ja→fr.
-5. **Attestation R1** : cohérence des données existantes après migration `0004` sur PostgreSQL.
+5. **Attestation R1** : coherence des donnees existantes apres migration `0004` sur PostgreSQL --
+   **reste ouverte** : non verifiable sur une instance fraiche ; il faut une base reelle portant
+   des donnees historiques au niveau `0004`.
 6. **Sauvegarde** : scripts `backup_db.sh`/`restore_db.sh` livres (dry-run, validation du dump,
-   garde de base non vide) et procedure documentee ; l'exercice de restauration contre un
-   PostgreSQL reel reste a executer.
-7. **Gates hardware** : VRAM, résidence des deux poids + KV caches, template Nemotron.
+   garde de base non vide) et procedure documentee ; **exercice de restauration execute le
+   02/12/2026** sur une instance PostgreSQL 16 jetable (`postgres:16-alpine`, supprimee ensuite) :
+   dump custom de 96 Ko avec mot de passe masque, restauration a l'identique dans une cible vide
+   avec comptes coeur identiques et `alembic_version` = `0029`, refus sans `--force`, succes avec
+   `--force` ; ecart assume : shim `docker exec` car l'hote `ai` n'a pas de `postgresql-client`
+   systeme.
+7. **Gates hardware** : VRAM, residence des deux poids + KV caches, template Nemotron --
+   **non applicables et clos** (aucun hebergement LLM dans ce projet) ; seule la metrique de
+   bascules reste un element de code futur.
 
 ### C. Suivi continu (à cocher à chaque jalon)
 
