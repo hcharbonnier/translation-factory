@@ -80,6 +80,11 @@
       "context": "Badge shown next to a username in the users table when the account must change its password at next sign-in.",
       "help": "users.reset"
     },
+    "users.hint.last_admin": {
+      "text": "Administrateur actif unique : suppression, rétrogradation et désactivation bloquées.",
+      "context": "Hint shown on the row of the only active administrator, explaining that deletion, demotion and deactivation are disabled to keep at least one active admin.",
+      "help": "users.intro"
+    },
     "users.btn.revoke_sessions": {
       "text": "Fermer les sessions",
       "context": "Button of a user row that closes all open sessions of the account.",
