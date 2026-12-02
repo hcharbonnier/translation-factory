@@ -419,6 +419,78 @@ def test_migration_0030_upgrades_and_downgrades_sqlite(tmp_path: Path) -> None:
     assert version == "0029"
 
 
+def test_migration_0031_upgrades_and_downgrades_sqlite(tmp_path: Path) -> None:
+    """La migration `0031` elle-meme, isolee sur SQLite (additive, reversible).
+
+    Une base stampée `0030` ne porte pas les colonnes de politique ; `upgrade`
+    les ajoute nullables, les oeuvres existantes restent donc `auto` ; un
+    `downgrade` les retire.
+    """
+    from alembic import command
+
+    from factory.db.migrate import alembic_config
+
+    db = tmp_path / "alembic-0031.db"
+    setup = create_engine(f"sqlite:///{db}", future=True)
+    try:
+        with setup.begin() as conn:
+            conn.execute(
+                text("CREATE TABLE works (id VARCHAR(32) PRIMARY KEY, title VARCHAR(512))")
+            )
+            conn.execute(text("INSERT INTO works (id, title) VALUES ('w1', 'Existing')"))
+            conn.execute(
+                text(
+                    "CREATE TABLE alembic_version ("
+                    " version_num VARCHAR(32) NOT NULL PRIMARY KEY)"
+                )
+            )
+            conn.execute(text("INSERT INTO alembic_version VALUES ('0030')"))
+    finally:
+        setup.dispose()
+
+    settings = Settings(db_url=f"sqlite+aiosqlite:///{db}")
+    cfg = alembic_config(settings)
+    command.upgrade(cfg, "0031")
+
+    def policy_state() -> tuple[set[str], tuple[object, ...]]:
+        check = create_engine(f"sqlite:///{db}", future=True)
+        try:
+            with check.connect() as conn:
+                columns = {
+                    row[1] for row in conn.exec_driver_sql("PRAGMA table_info(works)")
+                }
+                row = conn.exec_driver_sql(
+                    "SELECT translation_policy, translation_policy_origin "
+                    "FROM works WHERE id = 'w1'"
+                ).fetchone()
+                version = conn.exec_driver_sql(
+                    "SELECT version_num FROM alembic_version"
+                ).scalar_one()
+            assert version == "0031"
+            return columns, tuple(row)
+        finally:
+            check.dispose()
+
+    columns, existing = policy_state()
+    assert {"translation_policy", "translation_policy_origin"} <= columns
+    assert existing == (None, None), "oeuvre existante : NULL = auto, rien d'invente"
+
+    command.downgrade(cfg, "0030")
+    check = create_engine(f"sqlite:///{db}", future=True)
+    try:
+        with check.connect() as conn:
+            columns_after = {
+                row[1] for row in conn.exec_driver_sql("PRAGMA table_info(works)")
+            }
+            version = conn.exec_driver_sql(
+                "SELECT version_num FROM alembic_version"
+            ).scalar_one()
+    finally:
+        check.dispose()
+    assert not ({"translation_policy", "translation_policy_origin"} & columns_after)
+    assert version == "0030"
+
+
 def _psycopg_url(url: str) -> str:
     return url.replace("postgresql://", "postgresql+psycopg://")
 
