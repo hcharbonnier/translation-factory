@@ -8,17 +8,19 @@ Checklist **unique** du projet. Elle absorbe `CHECKLIST-migration-litellm.md` (s
 Convention : `- [x]` fait · `- [ ]` à faire · `- [!]` alerte. Preuve = code + test présents.
 Les identifiants (`B-6`, `J2`, `V-8a`, `H11`…) renvoient à `docs/plan.md`.
 
-Référence mesurée le 02/12/2026 (à réactualiser à chaque fusion). Chemin PostgreSQL
-(`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts, 0 skip**. Chemin par defaut
-SQLite : **1814 tests verts, 1 skip** (`test_upgrade_schema_on_postgresql`, faute d'instance)
+Reference mesuree le 02/12/2026 (a reactualiser a chaque fusion). Chemin par defaut
+SQLite : **1842 tests verts, 1 skip** (`test_upgrade_schema_on_postgresql`, faute d'instance)
 · `mypy --strict` (**170 fichiers**) ·
-`ruff` · bundles i18n **rejoués le 02/12** (1029 chaînes, 72 libelles, 121 sujets d'aide,
-parité en/fr OK) ; webui (`tsc`/`test:pure`/`i18n:check`) **rejoués le 02/12** sur `ai`
+`ruff` · bundles i18n **rejoues le 02/12** (1031 chaines, 72 libelles, 121 sujets d'aide,
+parite en/fr OK) ; webui (`tsc`/`test:pure`/`i18n:check`) **rejoues le 02/12** sur `ai`
 (Node.js user-space, quatre commandes vertes ; audit G-1/G-4, réglages et journal d'audit synchronisés). Flaky corrigé le 29/10 :
 `test_stop_active_refuses_unconfirmed_conflicts_over_api` (événement `held` partagé jamais
 re-nettoyé entre deux attentes — course sur le statut `running` sous charge). *(Piège
 méthodologique avéré à trois reprises : un handover « non committé » décrivait un état déjà
 committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
+
+Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts, 0 skip**
+(mesure PostgreSQL du 02/12, ligne distincte ; detail §10).
 
 ## 0. Transversal (permanent)
 
@@ -248,8 +250,11 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
       (0 FP, 0 FN sur `copy_of_source` et `target_script` ; `target_language_id` **non
       mesuré** — `lingua` absent de l'environnement de mesure) → **`copy_of_source` promu
       `blocking`** (porte pré-enregistrée franchie, doctrine §2.2) ; `target_language_id`
-      reste `warning` (aucune donnée = aucune promotion) ; cas dur latin→latin non couvert
-      (corpus synthétique à construire) — `test_probes.py`, `test_parallel_corpus.py`
+      reste `warning` (aucune donnee = aucune promotion) ; **02/12 : corpus latin->latin ferme**
+      (fixture `v13-latin-copy-corpus.jsonl` 0/25/50/100 %, detection 100 % et 0 % sans
+      alerte, detail additif `copy_similarity`) ; decision de promotion de `target_script` /
+      `target_language_id` en attente de mesure sur ce corpus — `test_probes.py`,
+      `test_parallel_corpus.py`
 - [x] `ThresholdSet` (partiel) — 29/10 : migration `0022` `qa_results.threshold_set`,
       `qa/thresholds.py` (identifiant `ts-AAAA-MM-JJ-<empreinte>`, empreinte SHA-256 des valeurs),
       estampille posée sur **toutes** les écritures QA ; **date de fixation**
@@ -603,8 +608,10 @@ committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
 - [x] **F-5** tentative guidée à contexte complet — **livré le 06/11** : analyse de scène dans le
       cadre de réparation (bloc de la passe de traduction), voisinage ±2 avec traduction
       courante, `goal="reformulate"` pour `retranslate_segments` (« autre formulation, même
-      fidélité ») ; `ATTEMPT_MESSAGE_VERSION` 3 + `goal` et empreinte du bloc scène rendu dans
-      les clés — `tests/unit/test_repair_frame.py`
+      fidelite ») ; `ATTEMPT_MESSAGE_VERSION` 3 + `goal` et empreinte du bloc scene rendu dans
+      les cles ; **decision 02/12 (invariant 6)** : les traductions voisines rendues entrent dans
+      la cle de tentative (`_neighbor_fingerprint`, IDs + hashes seulement, jamais le texte
+      brut ; re-key assume des tentatives existantes) - `tests/unit/test_repair_frame.py`
 - [x] **F-6** réparation locale — **livré le 06/11** : `qa/routing.repair_targets` — un défaut
       sans segment n'élargit plus la cible : attribution déterministe aux locus probables
       (segments à risque de la scène) ou dégradation en `warning` (aucune réparation,
@@ -721,13 +728,17 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
 - [ ] V-12 (différé) aligneur paragraphe monotone — décidé sur les données de V-11
 - [x] V-8a `JudgePass.issue_keys` — 27/10
 - [x] **V-8** — 30/10 : `reliability_table`/`ece` + sonde `judge_agreement` + comparaison H14
-      (verdicts sur jeu annoté zh→fr, cf. J2) · **V-13** — 30/10 : banc FP/FN, verdict `ok`
-      avec données (cf. J2) · **V-14** — 04/11 : sonde `credits` (H12), verdict `ok`,
+      (verdicts sur jeu annote zh->fr, cf. J2) · **V-13** - 30/10 : banc FP/FN, verdict `ok`
+      avec donnees (cf. J2) ; 02/12 : corpus latin->latin ferme, promotion en attente de
+      mesure · **V-14** — 04/11 : sonde `credits` (H12), verdict `ok`,
       précision = rappel = 1.0 (banc extraits minimaux versionnés + corpus réel `example/`
       20/20, témoin « The translator nodded. » conservé ; cf. J3) · [x] V-15 (J6, livré 05/11 :
       banc contrastif C-4)
-- [ ] V-9 sonde `judge-length-bias` + transport stub biaisé/neutre ; commande `probe` à budget plafonné (H8) - non implémenté
-- [x] V-10a rapports `artifacts/probes/<work>/<date>.json` + CLI `probe` (dix sondes) - 01/12
+- [ ] V-9 sonde `judge_length_bias` (nom canonique) + transport stub biaise/neutre ;
+      sous-commande `probe judge-length-bias` (`--stub`, `--threshold`, `--max-items`) -
+      **instrument livre le 02/12, mesure LLM reelle en campagne separee (H8) : reste ouvert**
+- [x] V-10a rapports `artifacts/probes/<work>/<date>.json` + CLI `probe` (dix sondes ; onze
+      avec `judge-length-bias`, V-9 02/12) - 01/12
 - [x] V-10b onglet « Sondes » de l'écran Évaluation (`GET /api/works/{work_id}/probes`, tests) - 02/12
 - [!] **Non automatisable en CI** (encadré, pas tranché) : H8, H9, H14 (corrélation humaine), H15 ;
       jeu annoté humain à constituer par l'opérateur — *30/10 : H9 et H14 ont reçu leur verdict
@@ -852,8 +863,10 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       plafonne le backoff à 8 s)
 - [x] Modèle épinglé dans le manifeste, alerte sur changement en cours de run : `ModelDriftGuard`
       (warning seul, `jobs.result.model_drift`, dédoublonnage, fail-open) 01/12
-- [ ] Faux positifs des contrôles `blocking` récents (sondes V-13) — `copy_of_source` et
-      `target_language_id` requalifiés `warning` le 29/10 en attendant V-13 (plan §2.2)
+- [ ] Faux positifs des controles `blocking` recents (sondes V-13) - `copy_of_source` promu
+      `blocking` le 30/10 apres verdict `ok` zh<->en ; corpus latin->latin ferme le 02/12 ;
+      decision de promotion de `target_script` / `target_language_id` en attente de mesure
+      (plan §2.2)
 
 ## 12. Historique
 
@@ -885,10 +898,13 @@ Chaînes exécutées sur `pilot.db` (copie de conservation : `archive/pilot-j1-2
 | V-8a (passes avec `issue_keys`) | 360/360 | 120/120 | 130/130 |
 | Bible gelée | v88 · 339 ent. · 636 déc. | v108 · 352 · 419 | v120 · 564 · 509 |
 
-- **Coût réel** : **11,2 USD** sur la clé OpenRouter (1,59 → 12,77 sur 50) — dont une part de
-  gaspillage (boucles de raisonnement à 131 072 tokens, re-jeux de mise au point). Le compteur
-  applicatif reste à 0 $ (D-M22, modèles hors carte) : la garde budgétaire est **aveugle** sur ce
-  type de modèle — à traiter (budget basé sur les tokens ?).
+- **Cout reel** : **11,2 USD** sur la cle OpenRouter (1,59 -> 12,77 sur 50) - dont une part de
+  gaspillage (boucles de raisonnement a 131 072 tokens, re-jeux de mise au point). Le compteur
+  applicatif restait a 0 $ (D-M22, modeles hors carte) : **ecart clos le 02/12** - plafond de
+  tokens optionnel `budget_token_cap` (`int | null`, desactive par defaut, ordre 11) et
+  avertissement unique par run quand `budget_usd` est arme mais qu'un role utilise un modele
+  sans cout catalogue (`BudgetExceeded` non retryable nomme le plafond) ; `test_budget.py`,
+  `test_config_store.py`.
 - **Pré-passe** : 0 entité non décidée, 0 repli « identité » persisté, 0 `keep` silencieux
   (A-7) ; collisions résiduelles 3–5 et incohérences composées 11–43 tracées au gel (A-8/A-9) ;
   19 résumés de chapitre sur 20 pour A (un chapitre sans segments propres au découpage).
