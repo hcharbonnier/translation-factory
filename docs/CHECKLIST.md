@@ -865,7 +865,11 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
 - [x] V-7 sonde `ratio_calibration` (H5), prête à consommer un JSONL
 - [x] V-11 `evaluation/parallel_corpus.py` (réutilise `parse_epub`, crédits configurables,
       appariement par chapitre) — `test_parallel_corpus.py`
-- [ ] V-12 (différé) aligneur paragraphe monotone — décidé sur les données de V-11
+- [x] V-12 aligneur paragraphe monotone — **adopté** 02/12 sur les données de V-11
+      (`scripts/eval_v12_aligner.py`, `tests/unit/test_v12_aligner_eval.py`,
+      `docs/decisions/2026-12-02-v12-aligner-decision.md`) : 990/990 segments source,
+      1033/1033 cibles, 25,9 % de groupes non 1-1, écart médian de longueur 9,0 % vs 13,1 %,
+      coût environ 12-22 ms/chapitre ; câblage production hors périmètre
 - [x] V-8a `JudgePass.issue_keys` — 27/10
 - [x] **V-8** — 30/10 : `reliability_table`/`ece` + sonde `judge_agreement` + comparaison H14
       (verdicts sur jeu annote zh->fr, cf. J2) · **V-13** - 30/10 : banc FP/FN, verdict `ok`
