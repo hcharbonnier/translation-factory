@@ -243,7 +243,6 @@ def debug_fields(capture: DebugCapture | None) -> dict[str, Any]:
     }
 
 
-
 # Transport injectable : (modèle, params SDK) -> (contenu, usage, latence, coût).
 # Permet de stubber la passerelle dans les tests sans réseau ; le chemin réel
 # passe par `litellm.acompletion` / `litellm.aresponses` (D-M5). Le coût du stub
@@ -989,24 +988,34 @@ class AttemptJournal:
             "backend_id": backend_id,
         }
         self.logged_attempts = 0
+        # Capture de debug partagee avec `_complete` : un echec SDK journalise
+        # par la callback reste une ligne `error` (invariant 9), elle doit donc
+        # porter la requete et le texte d'erreur comme la ligne d'issue.
+        self.capture: DebugCapture | None = None
+        self._last_call: LlmCall | None = None
         AttemptJournal.registry[self.id] = self
 
     def log_attempt(self, exc: Exception) -> None:
         """Une tentative SDK échouée (callback) → une ligne `error` (non flushée)."""
         usage = getattr(exc, "usage", None) or Usage()
-        self._session.add(
-            LlmCall(
-                input_tokens=usage.input_tokens,
-                output_tokens=usage.output_tokens,
-                cached_tokens=usage.cached_tokens,
-                reasoning_tokens=usage.reasoning_tokens,
-                latency_ms=int(getattr(exc, "latency_ms", 0) or 0),
-                cost_usd=0.0,
-                payload_ref=None,
-                status="error",
-                **self._fields,
-            )
+        if self.capture is not None:
+            # Le texte de la tentative la plus recente est le plus utile ; la
+            # requete a deja ete enregistree par `_send_request`.
+            self.capture.record_response(str(exc))
+        call = LlmCall(
+            input_tokens=usage.input_tokens,
+            output_tokens=usage.output_tokens,
+            cached_tokens=usage.cached_tokens,
+            reasoning_tokens=usage.reasoning_tokens,
+            latency_ms=int(getattr(exc, "latency_ms", 0) or 0),
+            cost_usd=0.0,
+            payload_ref=None,
+            status="error",
+            **debug_fields(self.capture),
+            **self._fields,
         )
+        self._session.add(call)
+        self._last_call = call
         self.logged_attempts += 1
 
     def log_failure(
@@ -1024,6 +1033,14 @@ class AttemptJournal:
     ) -> None:
         """Issue d'échec : journalisée ici **seulement** sans callback (stub)."""
         if self.logged_attempts:
+            # La ligne a deja ete creee par la callback SDK ; l'issue finale
+            # (texte d'erreur complet) l'enrichit plutot que d'en dupliquer une.
+            if self._last_call is not None and self.capture is not None:
+                self._last_call.request_payload = self.capture.request_payload
+                self._last_call.response_payload = self.capture.response_payload
+                self._last_call.request_bytes = self.capture.request_bytes
+                self._last_call.response_bytes = self.capture.response_bytes
+                self._last_call.thinking = self.capture.thinking
             return
         self._session.add(
             LlmCall(
@@ -1459,6 +1476,7 @@ class LlmGateway:
             backend_id=role_cfg.backend_id,
         )
         capture = DebugCapture() if self.debug_payloads else None
+        journal.capture = capture
         usage = Usage()
         latency_ms = 0
         cost: float | None = None

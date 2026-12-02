@@ -534,11 +534,19 @@ def test_upgrade_schema_on_postgresql() -> None:
             with engine.connect() as conn:
                 works = {c["name"] for c in inspect(conn).get_columns("works")}
                 facts = {c["name"] for c in inspect(conn).get_columns("character_facts")}
+                calls = {c["name"] for c in inspect(conn).get_columns("llm_calls")}
                 version = conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
         finally:
             engine.dispose()
         assert "archived_at" in works
         assert "supersedes_id" in facts
+        assert {
+            "request_payload",
+            "response_payload",
+            "request_bytes",
+            "response_bytes",
+            "thinking",
+        } <= calls
         assert version is not None
     finally:
         admin = create_engine(dsn, isolation_level="AUTOCOMMIT", future=True)
