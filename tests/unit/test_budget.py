@@ -221,6 +221,18 @@ async def test_unpriced_warning_state_evicts_oldest_beyond_bound(
     assert list(budget_module._WARNED_UNPRICED_RUNS) == ["run-1", "run-2", "run-3"]
 
 
+async def test_unpriced_warning_state_does_not_evict_at_bound(
+    session: AsyncSession, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reset_unpriced_warning_state()
+    monkeypatch.setattr(budget_module, "_UNPRICED_WARNING_LIMIT", 3)
+    roles = (("translator", "local/model"),)
+    with caplog.at_level(logging.WARNING, logger="factory.llm.budget"):
+        for i in range(3):
+            await Budget(limit_usd=100.0, run_id=f"run-{i}", unpriced_roles=roles).check(session)
+    assert list(budget_module._WARNED_UNPRICED_RUNS) == ["run-0", "run-1", "run-2"]
+
+
 async def test_unpriced_warning_state_keeps_window_dedup(
     session: AsyncSession, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
