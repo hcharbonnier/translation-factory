@@ -24,7 +24,9 @@ import argparse
 import asyncio
 import json
 import re
+import sys
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -32,9 +34,10 @@ from typing import Any
 
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from factory.config import get_settings
+from factory.config import Settings, get_settings
 from factory.context.alias_index import AliasIndex
 from factory.db.engine import ensure_schema, make_engine, make_session_factory
 from factory.db.orm import Alias, Chapter, Entity, LlmRole, Segment, TermDecision
@@ -50,14 +53,6 @@ DEFAULT_LIMIT = 80
 DEFAULT_WORKS = ("wpilot", "wwitness")
 _BR_RE = re.compile(r"</?br\s*/?>", re.IGNORECASE)
 _EDGE_CHARS = "{}[]\"'\\" + "\u201c" + "\u201d"
-
-CATEGORY_BY_ENTITY_TYPE = {
-    "character": "person",
-    "place": "place",
-    "faction": "faction",
-    "technique": "technique",
-    "title": "title",
-}
 
 SYSTEM_PROMPT = """You are building a reference set for proper-noun naming in a \
 translation pipeline. For each candidate you receive the source proper noun, the \
@@ -104,6 +99,9 @@ class NamingAnnotation(BaseModel):
     def _single_line(cls, value: str) -> str:
         text = _BR_RE.sub(" ", value)
         text = " ".join(text.split()).strip(_EDGE_CHARS)
+        text = text.split("|||")[0].strip().strip(_EDGE_CHARS)
+        if not text:
+            text = "unspecified"
         limit = 300
         if len(text) > limit:
             window = text[:limit]
@@ -137,12 +135,32 @@ def _snippet(text: str, start: int, end: int, *, radius: int = 120) -> str:
     return f"{prefix}{text[left:right]}{suffix}"
 
 
+def _canonical_alias_pairs(
+    rows: Iterable[tuple[str, str, int, int, int]],
+) -> list[tuple[str, str]]:
+    """Map each surface form to one entity, deterministically.
+
+    Duplicate forms are resolved by highest frequency, then lowest entity_id,
+    then highest version, then lowest alias id. The result is sorted by form.
+    """
+    best: dict[str, tuple[tuple[int, str, int, int], str]] = {}
+    for form, entity_id, frequency, version, alias_id in rows:
+        rank = (-frequency, entity_id, -version, alias_id)
+        current = best.get(form)
+        if current is None or rank < current[0]:
+            best[form] = (rank, entity_id)
+    return [(form, best[form][1]) for form in sorted(best)]
+
+
 async def _extract_work(session: AsyncSession, work: WorkRow, limit: int) -> list[Candidate]:
     entities = (await session.execute(select(Entity).where(Entity.work_id == work.id))).scalars().all()
     aliases = (
         (
             await session.execute(
-                select(Alias).join(Entity, Entity.id == Alias.entity_id).where(Entity.work_id == work.id)
+                select(Alias)
+                .join(Entity, Entity.id == Alias.entity_id)
+                .where(Entity.work_id == work.id)
+                .order_by(Alias.alias_form, Alias.entity_id, Alias.version, Alias.id)
             )
         )
         .scalars()
@@ -161,7 +179,9 @@ async def _extract_work(session: AsyncSession, work: WorkRow, limit: int) -> lis
         .all()
     )
     index = AliasIndex(
-        ((alias.alias_form, alias.entity_id) for alias in aliases),
+        _canonical_alias_pairs(
+            (alias.alias_form, alias.entity_id, alias.frequency, alias.version, alias.id) for alias in aliases
+        ),
         source_language=work.source_language,
     )
     counts: Counter[str] = Counter()
@@ -251,11 +271,13 @@ async def _annotate(
     sem: asyncio.Semaphore,
 ) -> NamingAnnotation:
     fingerprint = prompt_fingerprint(SYSTEM_PROMPT)
+    messages = _messages(candidate)
+    payload_fingerprint = prompt_fingerprint(json.dumps(messages, ensure_ascii=True, sort_keys=True))
     async with sem, session_factory() as session:
         annotation, _call = await gateway.complete(
             session=session,
             role="annotator",
-            messages=_messages(candidate),
+            messages=messages,
             schema=NamingAnnotation,
             idempotency_key=idempotency_key(
                 "naming-set",
@@ -264,6 +286,8 @@ async def _annotate(
                 ANNOTATION_VERSION,
                 model,
                 fingerprint,
+                "" if candidate.published_version is None else str(candidate.published_version),
+                payload_fingerprint,
             ),
             prompt_version=ANNOTATION_VERSION,
             temperature=0.0,
@@ -296,8 +320,44 @@ def _row(candidate: Candidate, annotation: NamingAnnotation, model: str) -> dict
     }
 
 
+def _repository_pilot_paths() -> tuple[Path, ...]:
+    root = Path(__file__).resolve().parents[1]
+    candidates = [root / "pilot.db", Path.cwd() / "pilot.db"]
+    if len(root.parents) >= 3:
+        candidates.append(root.parents[2] / "pilot.db")
+    unique: list[Path] = []
+    for path in candidates:
+        if path not in unique:
+            unique.append(path)
+    return tuple(unique)
+
+
+def _refuse_repository_pilot(settings: Settings) -> None:
+    """The annotation run writes llm_calls and may patch the schema: never the
+    repository pilot.db. Point FACTORY_DB_URL at a copy instead."""
+    database = make_url(settings.db_url).database
+    if not database:
+        return
+    target = Path(database)
+    message = "refusing to write the repository pilot.db; copy it and point FACTORY_DB_URL at the copy"
+    if target.name.lower() == "pilot.db":
+        raise SystemExit(message)
+    if not target.exists():
+        return
+    for original in _repository_pilot_paths():
+        if not original.exists():
+            continue
+        try:
+            same = target.samefile(original)
+        except OSError:
+            same = False
+        if same:
+            raise SystemExit(message)
+
+
 async def run(args: argparse.Namespace) -> int:
     settings = get_settings()
+    _refuse_repository_pilot(settings)
     engine = make_engine(settings)
     await ensure_schema(engine)
     sessions = make_session_factory(engine)
@@ -383,11 +443,13 @@ async def run(args: argparse.Namespace) -> int:
             failures = remaining
         for candidate, error in failures:
             print(f"FAILED {candidate.work_id} {candidate.entity_id} {candidate.candidate}: {error}")
-        rows = [
-            _row(candidate, annotations[candidate.entity_id], args.model)
-            for candidate in candidates
-            if candidate.entity_id in annotations
-        ]
+        if failures:
+            print(
+                f"refusing to write {args.output}: {len(failures)} candidate(s) unannotated",
+                file=sys.stderr,
+            )
+            return 1
+        rows = [_row(candidate, annotations[candidate.entity_id], args.model) for candidate in candidates]
         rows.sort(
             key=lambda row: (
                 row["work_id"],
@@ -398,11 +460,13 @@ async def run(args: argparse.Namespace) -> int:
         )
         out = Path(args.output)
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(
-            "".join(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n" for row in rows),
+        tmp = out.with_name(out.name + ".tmp")
+        tmp.write_text(
+            "".join(json.dumps(row, ensure_ascii=True, sort_keys=True) + "\n" for row in rows),
             encoding="utf-8",
             newline="\n",
         )
+        tmp.replace(out)
         print(f"wrote {out} ({len(rows)} rows)")
         return 0
     finally:

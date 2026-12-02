@@ -72,10 +72,11 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
 - [x] **N8/N9** docs (`architecture.md` §6 en trois niveaux, `rapport.md` D-N1…D-N9, `AGENTS.md`)
 - [x] B5 résiduel (revue au-delà de `TOP_N`, résolution des collisions) clos par N3
 - [x] **Jeu annote de noms propres par paire** (zh->fr) **livre le 02/12** :
-      `tests/fixtures/naming/zh-fr.jsonl` (108 candidats : wpilot 80, wwitness 28) ; extraction
-      deterministe (alias/Aho-Corasick), etiquettes proxy `anthropic/claude-sonnet-5.5` (D-P2,
-      **machine** : accord inter-modeles, pas verite humaine) ; schema
-      `tests/unit/test_naming_fixture.py` ; generateur `scripts/build_naming_set.py`
+      `tests/fixtures/naming/zh-fr.jsonl` (108 candidats : wpilot 80 plafonnes aux entites les
+      plus frequentes, wwitness 28) ; extraction deterministe (alias/Aho-Corasick), un seul
+      annotateur proxy `anthropic/claude-sonnet-5.5` (D-P2, **machine** : accord inter-modeles,
+      pas verite humaine) ; schema `tests/unit/test_naming_fixture.py` (JSON canonique ASCII/LF,
+      unicite, enums) ; generateur `scripts/build_naming_set.py`
 - [ ] **Protocole d'evaluation du nommage** : ablations (a)->(d) sur le pilote, critere
       "0 repli non tranche, >= 90 % noms communs traites" -> `docs/plan.md` section 7, J1
 

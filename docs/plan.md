@@ -1395,10 +1395,11 @@ les tranche pas.
   Métriques : score MQM humain, kappa juge/humain, FP/FN par contrôle, taux de `flagged`, coût et
   latence, **coût du juge séparément**.
 - **Nommage** : jeu annote de noms propres par paire **livre le 02/12** pour zh->fr
-  (`tests/fixtures/naming/zh-fr.jsonl`, 108 candidats : wpilot 80, wwitness 28 ; generateur
-  `scripts/build_naming_set.py`) ; extraction deterministe (alias/Aho-Corasick) et etiquettes
-  proxy `anthropic/claude-sonnet-5.5` (D-P2) : **etiquettes machine**, donc accord inter-modeles
-  et non verite humaine ; schema verifie par `tests/unit/test_naming_fixture.py`. **Restent** les
+  (`tests/fixtures/naming/zh-fr.jsonl`, 108 candidats : wpilot 80 plafonnes aux entites les plus
+  frequentes, wwitness 28 ; generateur `scripts/build_naming_set.py`) ; extraction deterministe
+  (alias/Aho-Corasick), un seul annotateur proxy `anthropic/claude-sonnet-5.5` (D-P2) :
+  **etiquettes machine**, donc accord inter-modeles et non verite humaine ; schema verifie par
+  `tests/unit/test_naming_fixture.py` (JSON canonique ASCII/LF, unicite, enums). **Restent** les
   ablations (a) repli identite, (b) mecanique seule, (c) + `namer`, (d) + conseil, sur le pilote ;
   critere d'acceptation : **0** decision de repli non tranchee persistee et >= 90 % des noms
   communs/toponymes descriptifs du jeu traites (traduits ou `keep` justifie confirme) ; seuils

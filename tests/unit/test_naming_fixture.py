@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -33,18 +34,27 @@ CATEGORIES = {"person", "place", "faction", "technique", "title", "other"}
 VERDICTS = {"correct", "should_translate", "should_keep", "ambiguous"}
 ENTITY_TYPES = {"character", "place", "faction", "technique", "title", "item"}
 WORKS = {"wpilot", "wwitness"}
+EXPECTED_COUNTS = {"wpilot": 80, "wwitness": 28}
 MAX_PER_WORK = 80
+ENTITY_ID_RE = re.compile(r"(wpilot|wwitness)\.[0-9a-f]{17}")
 MODEL = "anthropic/claude-sonnet-5.5"
 VERSION = "naming-annot-v1"
 
 
 def _load() -> list[dict[str, object]]:
     assert FIXTURE.is_file(), f"missing fixture: {FIXTURE}"
+    data = FIXTURE.read_bytes()
+    assert data.isascii(), "fixture must be ASCII (unicode escapes only)"
+    assert b"\r" not in data, "fixture must use LF only"
+    assert data.endswith(b"\n"), "fixture must end with LF"
     rows: list[dict[str, object]] = []
-    for lineno, line in enumerate(FIXTURE.read_text(encoding="utf-8").splitlines(), 1):
+    for lineno, line in enumerate(data.decode("ascii").splitlines(), 1):
         assert line.strip(), f"blank line at {lineno}"
         row = json.loads(line)
         assert isinstance(row, dict), f"line {lineno} is not an object"
+        assert json.dumps(row, ensure_ascii=True, sort_keys=True) == line, (
+            f"line {lineno} is not canonical JSON"
+        )
         rows.append(row)
     return rows
 
@@ -57,12 +67,18 @@ def test_naming_fixture_shape() -> None:
         assert row["work_id"] in WORKS
         assert row["source_language"] == "zh-s"
         assert row["target_language"] == "fr"
-        assert isinstance(row["entity_id"], str) and row["entity_id"]
+        entity_id = row["entity_id"]
+        assert isinstance(entity_id, str)
+        assert ENTITY_ID_RE.fullmatch(entity_id)
         assert isinstance(row["candidate"], str) and row["candidate"]
         assert isinstance(row["canonical_form"], str) and row["canonical_form"]
         assert row["entity_type"] in ENTITY_TYPES
         assert row["category"] in CATEGORIES
         assert row["verdict"] in VERDICTS
+        if row["verdict"] == "correct":
+            published = row["published_target_form"]
+            assert isinstance(published, str) and published
+            assert isinstance(row["published_version"], int)
         assert isinstance(row["occurrences"], int) and row["occurrences"] >= 1
         assert isinstance(row["context"], str)
         assert row["published_target_form"] is None or isinstance(row["published_target_form"], str)
@@ -79,7 +95,7 @@ def test_naming_fixture_shape() -> None:
 def test_naming_fixture_counts_and_order() -> None:
     rows = _load()
     counts = Counter(row["work_id"] for row in rows)
-    assert set(counts) == WORKS
+    assert dict(counts) == EXPECTED_COUNTS
     assert max(counts.values()) <= MAX_PER_WORK
     keys = [(row["work_id"], row["entity_id"]) for row in rows]
     assert len(keys) == len(set(keys)), "duplicate (work_id, entity_id)"
