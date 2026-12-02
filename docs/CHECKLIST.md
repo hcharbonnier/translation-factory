@@ -826,9 +826,10 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
 - [x] Pilote de coût 20 chapitres (J1) — 29/10, résultats §13
 - [x] Fumée E2E non-chinoise (J1) — 29/10 (B en→fr, C fr→en), résultats §13
 - [ ] Re-pilote de coût par paire + calibration `RATIO_BOUNDS` sur ja→fr
-- [ ] Attestation R1 : coherence des donnees apres migration `0004` sur PostgreSQL -- **reste
-      ouvert** : il faut une base reelle portant des donnees historiques au niveau `0004` ; une
-      instance fraiche ne peut pas la reproduire.
+- [x] Attestation R1 : coherence des donnees apres migration `0004` sur PostgreSQL -- **close,
+      non applicable** (decision operateur du 02/12/2026) : aucune instance reelle/production du
+      produit n'a jamais ete deployee, donc aucune base PostgreSQL ne porte de donnees historiques
+      au niveau `0004`. A rouvrir uniquement si une telle instance venait a exister.
 - [x] Scripts de sauvegarde/restauration livres : `scripts/backup_db.sh` (`--dry-run` sans
       ecriture) et `scripts/restore_db.sh` (dump non vide, archive validee par `pg_restore
       --list`, garde de base non vide, `--force` explicite) ; procedure et exercice de reprise
