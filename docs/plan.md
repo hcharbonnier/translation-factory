@@ -787,8 +787,9 @@ chapitre/œuvre jamais traduits (E-4 ✔).
   la barre majeure machine (3 segments `repair` par le controle `numbers`, tous
   `accepted` cote proxy) ; il n'explique pas la sensibilite nulle et ne
   justifie aucun changement de code. Comparaison : deepseek 0,138, gemini
-  0,041, gpt-6.1-sol -0,011 (D-J21, rapport de branche), glm meme modele
-  -0,059 ; les E.6 restent 0,05-0,09 et les ECE 0,69-0,85. Les donnees
+  0,041, gpt-6.1-sol -0,011 (D-J21, fusionne dans litellm), glm meme modele
+  -0,059 ; hy4-flash arrete par decision operateur, sans chiffres ; les E.6
+  restent 0,05-0,09 et les ECE 0,69-0,85. Les donnees
   soutiennent la qualite/severite du juge et le bruit des labels plutot qu'un
   bug de code. **Recommandation** : ne pas utiliser le juge meme modele, garder
   D-M9, investir dans des labels plus nombreux/denses en positifs et dans

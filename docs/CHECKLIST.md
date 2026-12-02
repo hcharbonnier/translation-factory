@@ -556,7 +556,8 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
       deterministes bloquants entrent dans la barre majeure machine (3 segments
       `repair` par `numbers`, tous `accepted` proxy), sans expliquer le rappel
       nul ; aucun code change. Comparaison : deepseek 0,138, gemini 0,041,
-      gpt-6.1-sol -0,011 (D-J21 branche), glm meme modele -0,059.
+      gpt-6.1-sol -0,011 (D-J21 fusionne litellm), glm meme modele -0,059 ;
+      hy4-flash arrete par decision operateur, sans chiffres.
 - [x] **Diagnostic J2-bis (30/10, « Diagnostiquer juge + contrôles »)** :
 
       `probes.propose_ratio_bounds` (nouvelle sonde) — bornes zh→fr re-calibrées
