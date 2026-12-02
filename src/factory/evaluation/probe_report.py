@@ -134,12 +134,13 @@ def write_report(
 
     Sans ``force``, un fichier cible existant leve ``ProbeReportExistsError``
     sans rien ecrire : le rapport precedent reste intact, octet pour octet.
-    ``force=True`` remplace le fichier de facon atomique.
+    ``force=True`` remplace le fichier de facon atomique. Le refus precede toute
+    creation de dossier ou de fichier temporaire.
     """
-    target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    payload = serialize_report(report)
+    target = Path(path).resolve()
     if not force and target.exists():
         raise ProbeReportExistsError(target)
+    payload = serialize_report(report)
+    target.parent.mkdir(parents=True, exist_ok=True)
     _atomic_write(target, payload)
     return target
