@@ -1498,11 +1498,18 @@ les tranche pas.
   Exactitude = traitement predit (`translate` / `keep`) identique au verdict ; pour `correct`,
   le traitement de reference est celui de la forme publiee acceptee, pas une egalite de chaine.
   Les 4 `ambiguous` sont une non-decision explicite, exclue du denominateur et rapportee a part.
-  Critere d'acceptation : (a) **ECHOUE** (108 replis identite non traces) ; (b), (c), (d)
-  **PASSENT** (0 repli non trace, 100 % des noms traites). Le gain d'exactitude vient du namer
-  (b -> c) ; le conseil corrige 13 formes sans changer le taux de traitement (c = d). Trois
-  desaccords residuels en (c)/(d) sont des divergences editoriales sur des noms propres que
-  l'annotateur veut conserver (`Fei Long`, `Ju Lingshen`) ou en `should_keep` (lac Yangcheng).
+  **Separation des modeles** : les etiquettes d'or viennent du proxy `sonnet-5.5` ; les formes
+  (c)/(d) viennent de `deepseek` / `glm` / `mimo`, sans recouvrement avec l'annotateur. Matrice
+  de confusion (c)/(d) sur 104 noms : 88 `translate -> translate`, 0 `translate -> keep`,
+  13 `keep -> keep`, 3 `keep -> translate` (les 3 desaccords sont les lignes detaillees plus bas).
+  (a) est un **contrefactuel de mesure** : la production ne persiste jamais ce repli (D-N1), ce
+  n'est pas un mode atteignable. Le critere d'acceptation porte sur le repli non trace et la
+  couverture, pas sur l'exactitude. Critere d'acceptation : (a) **ECHOUE** (108 replis identite
+  non traces) ; (b), (c), (d) **PASSENT** (0 repli non trace, 100 % des noms traites). Le gain
+  d'exactitude vient du namer (b -> c) ; le conseil corrige 13 formes sans changer le taux de
+  traitement (c = d). Trois desaccords residuels en (c)/(d) sont des divergences editoriales sur
+  des noms propres que l'annotateur veut conserver (`Fei Long`, `Ju Lingshen`) ou en `should_keep`
+  (lac Yangcheng) que le namer traduit (`Gros Dragon`, `le Colosse divin`, `le lac Yangcheng`).
   Cout total 0.04123 USD (namer 5 appels / 0.022195 ; reviewer 5 / 0.008649 ; council 3 /
   0.010385). Modeles de mesure : namer `deepseek/deepseek-v4.1-flash-1017`, reviewer
   `z-ai/glm-5.3-flash`, council `xiaomi/mimo-v2.6-pro` ; `qwen/qwen3.8-flash` (namer configure)
@@ -1510,7 +1517,8 @@ les tranche pas.
   production inchangee. Limites : 108 noms, un seul annotateur machine, classifieur de
   traitement grossier ; le perimetre namer de production pour zh-s est vide (le profil pinyin
   decide tous les types), donc (c) desactive la persistance mecanique conformement a D-N2 et
-  (c) litteral vaut (b) avec 0 appel.
+  (c) litteral vaut (b) avec 0 appel. Le harnais refuse la base `pilot.db` du depot, n'ecrit
+  que sous `artifacts/` et rejoue les appels par cle d'idempotence (ordre du jeu fixe).
 - **Critère d'acceptation global** : kappa juge/humain ≥ seuil sur chaque paire testée ; 0 segment
   « copie de source » non détecté sur le jeu adverse ; 0 écart de genre non signalé sur les
   personnages à genre connu ; rerun sur même œuvre = mêmes clés ; aucune traduction publiée ne

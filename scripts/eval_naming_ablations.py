@@ -31,7 +31,14 @@ with a proxy, not human truth.
 
 No production default is changed. The script only reads the source database,
 writes an ablation work namespace in the provided copy, and records calls in
-`llm_calls`.
+`llm_calls`. It refuses the repository `pilot.db` and writes its output and
+LLM payloads only under `artifacts/`.
+
+Determinism: fixture rows are sorted by work, occurrences (desc), candidate
+and entity id, so batching and scoring order are fixed. Provider sampling is
+not seeded, but every call carries an idempotency key and successful payloads
+are replayed from the artifacts tree, so a rerun on the same database and
+artifacts directory reproduces the measured decisions.
 """
 
 from __future__ import annotations
@@ -49,6 +56,7 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import delete, select
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.config import Settings, get_settings
@@ -267,6 +275,52 @@ def _ablation_id(work_id: str) -> str:
     return f"{work_id}{WORK_SUFFIX}"
 
 
+def _repository_pilot_paths() -> tuple[Path, ...]:
+    root = Path(__file__).resolve().parents[1]
+    candidates = [root / "pilot.db", Path.cwd() / "pilot.db"]
+    if len(root.parents) >= 3:
+        candidates.append(root.parents[2] / "pilot.db")
+    unique: list[Path] = []
+    for path in candidates:
+        if path not in unique:
+            unique.append(path)
+    return tuple(unique)
+
+
+def _refuse_repository_pilot(settings: Settings) -> None:
+    """The harness writes llm_calls and an ablation namespace: never the
+    repository pilot.db. Point --db/FACTORY_DB_URL at a copy instead."""
+    database = make_url(settings.db_url).database
+    if not database:
+        return
+    target = Path(database)
+    message = (
+        "refusing to write the repository pilot.db; copy it and point "
+        "--db at the copy"
+    )
+    if target.name.lower() == "pilot.db":
+        raise SystemExit(message)
+    if not target.exists():
+        return
+    for original in _repository_pilot_paths():
+        if not original.exists():
+            continue
+        try:
+            same = target.samefile(original)
+        except OSError:
+            same = False
+        if same:
+            raise SystemExit(message)
+
+
+def _require_under_artifacts(path: Path, label: str) -> Path:
+    base = (REPO_ROOT / "artifacts").resolve()
+    resolved = path.resolve()
+    if not resolved.is_relative_to(base):
+        raise SystemExit(f"{label} must be under {base}: {resolved}")
+    return resolved
+
+
 async def _reset(session: AsyncSession) -> None:
     work_ids = [f"{work_id}{WORK_SUFFIX}" for work_id in ("wpilot", "wwitness")]
     rows = (await session.execute(select(WorkRow.id).where(WorkRow.id.in_(work_ids)))).scalars().all()
@@ -348,6 +402,7 @@ def _score_config(
         for category in CATEGORIES
     }
     details: list[dict[str, Any]] = []
+    confusion: dict[str, int] = {}
     evaluated_decided = 0
     for row in rows:
         work_id = work_ids[row.work_id]
@@ -368,6 +423,7 @@ def _score_config(
         evaluated += 1
         per_category[category]["total"] += 1
         if target is None or not target.strip():
+            confusion["none"] = confusion.get("none", 0) + 1
             details.append(
                 {
                     "entity_id": row.entity_id,
@@ -387,6 +443,8 @@ def _score_config(
             if actions is not None and eid in actions
             else treatment(target, row.canonical_form, mech)
         )
+        cell = f"{gold}->{predicted}"
+        confusion[cell] = confusion.get(cell, 0) + 1
         match = predicted == gold
         details.append(
             {
@@ -425,6 +483,7 @@ def _score_config(
         ),
         "untraced_identity_fallbacks": untraced,
         "traced_identity_fallbacks": 0,
+        "confusion": dict(sorted(confusion.items())),
         "per_category": {
             category: {
                 **values,
@@ -673,9 +732,13 @@ async def run(args: argparse.Namespace) -> int:
             "db_url": args.db,
             "budget_usd": float(args.budget_usd),
             "llm_timeout": float(args.timeout),
-            "artifacts_dir": Path(args.artifacts_dir),
+            "artifacts_dir": _require_under_artifacts(
+                Path(args.artifacts_dir), "artifacts_dir"
+            ),
         }
     )
+    _refuse_repository_pilot(settings)
+    out = _require_under_artifacts(Path(args.output), "output")
     engine = make_engine(settings)
     await ensure_schema(engine)
     sessions = make_session_factory(engine)
@@ -698,7 +761,6 @@ async def run(args: argparse.Namespace) -> int:
                 reviewer_model_override=args.reviewer_model,
                 council_model_override=args.council_model,
             )
-        out = Path(args.output)
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(
             json.dumps(results, ensure_ascii=True, indent=2, sort_keys=True) + "\n",

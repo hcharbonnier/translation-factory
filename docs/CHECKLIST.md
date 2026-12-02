@@ -91,9 +91,12 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
       0.0222 USD -> PASS ; (d) + conseil 97.1 %, 108/108 decides, 8 appels, 0.0190 USD -> PASS.
       Cout total 0.04123 USD. Modeles de mesure (substitution uniquement, config de production
       inchangee) : namer `deepseek/deepseek-v4.1-flash-1017`, reviewer `z-ai/glm-5.3-flash`,
-      council `xiaomi/mimo-v2.6-pro` ; `qwen/qwen3.8-flash` a echoue en rate limit. Le perimetre
-      namer de production pour zh-s est vide (profil pinyin total) : (c) desactive la persistance
-      mecanique (D-N2) ; (c) litteral vaut (b) avec 0 appel.
+      council `xiaomi/mimo-v2.6-pro` ; `qwen/qwen3.8-flash` a echoue en rate limit. Separation
+      des modeles : etiquettes d'or du proxy `sonnet-5.5`, predictions (c)/(d) deepseek/glm/mimo,
+      sans recouvrement ; matrice (c)/(d) : 88 translate->translate, 0 translate->keep,
+      13 keep->keep, 3 keep->translate. (a) est un contrefactuel de mesure, jamais persiste par
+      la production (D-N1). Le perimetre namer de production pour zh-s est vide (profil pinyin
+      total) : (c) desactive la persistance mecanique (D-N2) ; (c) litteral vaut (b) avec 0 appel.
 
 ## 3. Qualité du pipeline — lots A et B (livrés en grande partie)
 
