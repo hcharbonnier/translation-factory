@@ -379,9 +379,17 @@ Une fumee via la passerelle rend un JSON analysable en ~10,9 s pour 1,29e-05 USD
 D-M9 est satisfait : le traducteur est `z-ai/glm-5.3-flash`, deepseek est une autre
 famille (garde-fou porte par l'admin, pas par le code). H8/V-9, la requalification
 kappa et l'A/B seconde chance se mesurent avec ce juge ; toute mesure anterieure doit
-nommer son juge. Item operationnel ouvert, non corrige ici : le `.venv` racine a un
-namespace `litellm` casse (`litellm.__file__` vaut `None`) ; les venvs de worktree sont
-sains.
+nommer son juge. La requalification D-J19 (02/12/2026) mesure kappa dev -0,066 /
+test 0,138 (barre majeure) et kappa test 0,076 avec ECE 0,715 (barre E.6 informative) ;
+la garde de capacite 0,30 n'est pas franchie (**NOT ELIGIBLE**) : verdicts sous
+controle humain. Les labels proxy sont traites comme reference humaine (annotateur
+unique, donc aucun kappa inter-annotateurs). Item operationnel **resolu le 02/12/2026** : le
+`.venv` racine avait un paquet `litellm` tronque (`litellm.__file__` valait `None`), repare
+par `uv sync` puis `uv sync --reinstall-package litellm` (fichier reel, version 1.106.3 via
+`importlib.metadata`, `uv run translate-factory --help` sort en 0, `pyproject.toml`/`uv.lock`
+inchanges, 52 tests de configuration verts). Residual : d'autres paquets ont pu etre
+silencieusement endommages, utiliser `uv sync --reinstall` si un autre composant se comporte
+mal.
 
 ---
 

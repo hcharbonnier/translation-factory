@@ -8,9 +8,14 @@ Checklist **unique** du projet. Elle absorbe `CHECKLIST-migration-litellm.md` (s
 Convention : `- [x]` fait · `- [ ]` à faire · `- [!]` alerte. Preuve = code + test présents.
 Les identifiants (`B-6`, `J2`, `V-8a`, `H11`…) renvoient à `docs/plan.md`.
 
-Reference mesuree le 02/12/2026 sur `ai` a HEAD 08e8bea (a reactualiser a chaque fusion).
-Chemin par defaut SQLite : **1883 tests verts, 1 skip** (`test_upgrade_schema_on_postgresql`, faute d'instance)
-· `mypy --strict` (**170 fichiers**) ·
+Reference mesuree le 02/12/2026 sur `ai` a HEAD 513bb12 (a reactualiser a chaque fusion).
+Chemin par defaut SQLite : **1896 tests verts, 2 skips** :
+`tests/unit/test_generic.py::test_target_language_id_with_real_lingua` (module optionnel
+`lingua` non installe dans cet environnement ; skip attendu, pas un echec) et
+`tests/unit/test_migrate.py::test_upgrade_schema_on_postgresql`
+(`FACTORY_TEST_PG_URL` absent, skip propre au chemin SQLite par defaut ; ce test ne
+tourne que sur le chemin PostgreSQL)
+· `mypy --strict` (**170 fichiers physiques**, 172 sources de build) ·
 `ruff` · bundles i18n **rejoues le 02/12** (1033 chaines, 72 libelles, 121 sujets d'aide,
 parite en/fr OK) ; webui (`tsc`/`test:pure`/`i18n:check`) **rejoues le 02/12** sur `ai`
 (Node.js user-space, quatre commandes vertes ; audit G-1/G-4, réglages et journal d'audit synchronisés). Flaky corrigé le 29/10 :
@@ -882,9 +887,13 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       deepseek est une autre famille que le traducteur `z-ai/glm-5.3-flash` (garde-fou porte
       par l'admin, pas par le code). H8/V-9, la requalification kappa et l'A/B seconde chance
       se mesurent avec ce juge ; les mesures anterieures doivent nommer leur juge.
-- [ ] **`.venv` racine casse (02/12/2026)** : `litellm.__file__` vaut `None` dans le `.venv`
-      racine ; les venvs de worktree sont sains. Item operationnel ouvert, non corrige dans
-      cette unite (docs seulement).
+- [x] **`.venv` racine repare (02/12/2026)** : le paquet `litellm` du `.venv` racine etait
+      une installation tronquee (`litellm.__file__` valait `None`). Repare par `uv sync` puis
+      `uv sync --reinstall-package litellm` ; `litellm.__file__` reel et version 1.106.3 via
+      `importlib.metadata`, `uv run translate-factory --help` sort en 0, `pyproject.toml` et
+      `uv.lock` inchanges, 52 tests de configuration passent. Les venvs de worktree etaient
+      sains. Note : d'autres paquets ont pu etre silencieusement abimes, suggerer
+      `uv sync --reinstall` en cas d'anomalie ailleurs.
 - [x] Seconde chance sur les segments flaggés : rôle `second_chance_translator`, gate
       `second_chance_enabled` **off par défaut**, tentative guidée unique, re-QA complet, phase
       différée et groupée, garde anti-écrasement — 22–23/10
@@ -920,7 +929,8 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       relecture humaine reste souhaitable) → `annotate-merge` →
       `translate-factory calibrate` / `POST /api/calibrate` ; **juge courant au 02/12/2026 :
       `deepseek/deepseek-v4.1-flash-1017`** (D-J18), toute mesure anterieure doit nommer son
-      juge
+      juge ; requalification D-J19 faite sur ce juge (kappa test 0,138, PAS eligible vs
+      garde 0,30), la relecture humaine du jeu reste l'etape ouverte
 - [x] Pilote de coût 20 chapitres (J1) — 29/10, résultats §13
 - [x] Fumée E2E non-chinoise (J1) — 29/10 (B en→fr, C fr→en), résultats §13
 - [ ] Re-pilote de coût par paire + calibration `RATIO_BOUNDS` sur ja→fr

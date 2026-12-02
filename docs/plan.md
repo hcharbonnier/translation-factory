@@ -829,8 +829,11 @@ la CHECKLIST, et — dès J2 — une ablation (§7).
   juge retenu mais explicitement « pas au niveau » (décision opérateur).
   **Historique** : qwen n'est plus le juge courant depuis le 02/12/2026 (D-J18).
   Conséquence opérationnelle : verdicts du juge sous contrôle humain
-  (flag = donnée de comparaison, jamais une garantie) ; la requalification
-  reprendra avec un modèle plus fort. B-8 re-sweepé : poids `25/5/1/0`,
+  (flag = donnée de comparaison, jamais une garantie). La requalification a
+  repris le 02/12/2026 avec le juge de substitution deepseek (D-J19) :
+  kappa test 0,138, garde de capacite 0,30 non franchie, PAS eligible ; aucune
+  requalification n'est en attente, une nouvelle mesure ne se justifie que si un
+  modele plus fort est disponible. B-8 re-sweepé : poids `25/5/1/0`,
   seuil d'échec 10, confiance 0,80 (application manuelle toujours la
   règle, D-J2).
 
