@@ -215,5 +215,19 @@ describe("BiblePage decision column", () => {
     const firstAppearance = screen.getByRole("columnheader", { name: "1st occ." });
     expect(classList(firstAppearance)).toContain("hidden");
     expect(classList(firstAppearance)).toContain("xl:table-cell");
+
+    for (const name of ["Entity", "Type", "Strategy", "Confidence", "Decision"]) {
+      const header = screen.getByRole("columnheader", { name });
+      expect(classList(header)).not.toContain("hidden");
+    }
+
+    const cells = Array.from(entityRow().querySelectorAll("td"));
+    expect(cells).toHaveLength(7);
+    expect(classList(cells[2])).toContain("hidden");
+    expect(classList(cells[3])).toContain("hidden");
+    for (const index of [0, 1, 4, 5, 6]) {
+      expect(classList(cells[index])).not.toContain("hidden");
+    }
+    expect(classList(cells[6])).toContain("sticky");
   });
 });
