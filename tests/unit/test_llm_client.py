@@ -219,7 +219,8 @@ async def _capture_params_with_backend(
     tmp_path: Path,
     *,
     base_url: str,
-    data_collection: str | None,
+    data_collection: str | None = None,
+    zdr: bool = True,
 ) -> dict[str, Any]:
     seen: list[dict[str, Any]] = []
 
@@ -240,6 +241,7 @@ async def _capture_params_with_backend(
         str(tmp_path),
         models=models,
         data_collection=data_collection,  # type: ignore[arg-type]
+        zdr=zdr,
     )
     gateway._transport = None
     await gateway.complete(
@@ -248,31 +250,49 @@ async def _capture_params_with_backend(
     return seen[0]
 
 
-async def test_data_collection_null_sends_nothing(
+async def test_openrouter_defaults_send_deny_and_zdr(
     session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Defaut `null` : aucun `provider` ajoute, le corps reste inchange."""
+    """Defauts operateur : `deny` + ZDR partent dans un seul bloc `provider`."""
+    params = await _capture_params_with_backend(
+        session,
+        monkeypatch,
+        tmp_path,
+        base_url="https://openrouter.ai/api/v1",
+        data_collection="deny",
+        zdr=True,
+    )
+    assert params["extra_body"]["provider"] == {"data_collection": "deny", "zdr": True}
+
+
+async def test_both_settings_disabled_send_no_provider_block(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Les deux reglages desactives laissent la requete inchangee."""
     params = await _capture_params_with_backend(
         session,
         monkeypatch,
         tmp_path,
         base_url="https://openrouter.ai/api/v1",
         data_collection=None,
+        zdr=False,
     )
     assert "extra_body" not in params
 
 
-async def test_data_collection_null_sends_nothing_for_non_openrouter(
+async def test_zdr_alone_sends_provider_block(
     session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    """ZDR seul (collecte non reglee) envoie uniquement `provider.zdr`."""
     params = await _capture_params_with_backend(
         session,
         monkeypatch,
         tmp_path,
-        base_url="https://llm.example.com/v1",
+        base_url="https://openrouter.ai/api/v1",
         data_collection=None,
+        zdr=True,
     )
-    assert "extra_body" not in params
+    assert params["extra_body"]["provider"] == {"zdr": True}
 
 
 async def test_data_collection_deny_sends_provider_block_for_openrouter(
@@ -284,6 +304,7 @@ async def test_data_collection_deny_sends_provider_block_for_openrouter(
         tmp_path,
         base_url="https://openrouter.ai/api/v1",
         data_collection="deny",
+        zdr=False,
     )
     assert params["extra_body"]["provider"] == {"data_collection": "deny"}
 
@@ -297,6 +318,7 @@ async def test_data_collection_never_sent_to_non_openrouter(
         tmp_path,
         base_url="https://llm.example.com/v1",
         data_collection="allow",
+        zdr=True,
     )
     assert "provider" not in params.get("extra_body", {})
 
@@ -311,6 +333,7 @@ async def test_data_collection_never_sent_to_a_lookalike_host(
         tmp_path,
         base_url="https://openrouter.ai.evil.example/v1",
         data_collection="deny",
+        zdr=True,
     )
     assert "provider" not in params.get("extra_body", {})
 

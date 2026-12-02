@@ -62,11 +62,15 @@ class Settings(BaseSettings):
     # `FACTORY_LLM_MAX_ATTEMPTS` et `FACTORY_LLM_RETRY_BACKOFF` sont supprimés,
     # aucune politique de retry applicative.
 
-    # Politique de collecte des donnees OpenRouter, opt-in et par requete :
-    # `None` (defaut) n'envoie **rien** (requetes inchangees) ; `deny` ou `allow`
-    # ajoutent `provider: {"data_collection": ...}` au corps, uniquement pour un
+    # Politique de collecte des donnees OpenRouter, par requete : `deny`
+    # (defaut, decision operateur du 02/12/2026) ou `allow` ; `None` n'envoie
+    # rien. Ajoute `provider.data_collection` au corps, uniquement pour un
     # backend dont l'hote est OpenRouter. Le reglage est en base (D-M26).
-    llm_data_collection: Literal["deny", "allow"] | None = None
+    llm_data_collection: Literal["deny", "allow"] | None = "deny"
+    # Zero data retention OpenRouter, par requete : `True` (defaut, decision
+    # operateur du 02/12/2026) ajoute `provider.zdr: true` au corps, uniquement
+    # pour un backend dont l'hote est OpenRouter. `False` n'envoie rien.
+    llm_zdr: bool = True
 
     budget_usd: float = 100.0
     # Plafond optionnel en tokens (entree + sortie) par run : `None` = desactive

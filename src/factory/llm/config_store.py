@@ -226,6 +226,7 @@ SETTINGS_FIELDS: dict[str, str] = {
     "llm_max_concurrency": "llm_max_concurrency",
     "llm_phase_concurrency": "llm_phase_concurrency",
     "llm_data_collection": "llm_data_collection",
+    "llm_zdr": "llm_zdr",
     "arc_concurrency": "arc_concurrency",
     "review_max_decisions": "review_max_decisions",
     "mqm_weight_critical": "mqm_weight_critical",
@@ -303,16 +304,26 @@ def _specs() -> tuple[SettingSpec, ...]:
             minimum=1,
             order=11,
         ),
-        # Politique de collecte OpenRouter, opt-in : `null` = aucun champ envoye
-        # (defaut), `deny` / `allow` ajoutent `provider.data_collection` aux
-        # requetes des seuls backends OpenRouter. Kind `str|null` + `choices` :
-        # null est une valeur legitime, toute autre chaine est refusee.
+        # Politique de collecte OpenRouter par requete : `deny` (defaut, decision
+        # operateur du 02/12/2026) ou `allow` ; `null` = aucun champ envoye. La
+        # valeur ajoute `provider.data_collection` aux seuls backends OpenRouter.
+        # Kind `str|null` + `choices` : null est une valeur legitime, toute autre
+        # chaine est refusee.
         SettingSpec(
             "llm_data_collection",
             "str|null",
             _default("llm_data_collection"),
             choices=("deny", "allow"),
             order=12,
+        ),
+        # Zero data retention OpenRouter par requete : `true` (defaut, decision
+        # operateur du 02/12/2026) ajoute `provider.zdr` aux seuls backends
+        # OpenRouter ; `false` n'envoie rien.
+        SettingSpec(
+            "llm_zdr",
+            "bool",
+            _default("llm_zdr"),
+            order=13,
         ),
         SettingSpec("llm_timeout_s", "float", _default("llm_timeout_s"), minimum=0.001, order=20),
         SettingSpec("llm_max_concurrency", "int", _default("llm_max_concurrency"), minimum=0, order=21),

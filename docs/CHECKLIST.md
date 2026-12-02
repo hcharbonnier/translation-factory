@@ -1050,12 +1050,15 @@ Constats :
   ajoute ses dependances transitives verrouillees ; `uv lock --check` passe
   sur **128 paquets**. `scripts/validate_llm_provider.py` ne signale
   `blocked_by_sdk_dependency` que si `mcp` manque.
-- `llm_data_collection` : reglage opt-in (`null` par defaut, `deny` ou `allow`).
-  La valeur part en `provider.data_collection` **uniquement** pour l'hote exact
-  `openrouter.ai` ou un sous-domaine `*.openrouter.ai` ; un hote trompeur comme
-  `openrouter.ai.evil.example` ne la recoit jamais. `null` n'envoie rien, donc
-  les requetes par defaut restent inchangees. `provider.zdr` n'est pas pose par
-  l'enveloppe.
+- `llm_data_collection` + `llm_zdr` : politique par requete, decidée par
+  l'operateur le 02/12/2026 (compte OpenRouter deja configure en ZDR total et
+  sans reutilisation/training, mais l'enveloppe l'impose desormais elle-meme).
+  Defauts : `llm_data_collection="deny"` et `llm_zdr=true`. La valeur part en
+  `provider.data_collection` et `provider.zdr: true` **uniquement** pour l'hote
+  exact `openrouter.ai` ou un sous-domaine `*.openrouter.ai` ; un hote trompeur
+  comme `openrouter.ai.evil.example` ne recoit jamais le bloc. Les deux
+  reglages desactives (`null` + `false`) n'envoient aucun bloc `provider` ;
+  aucun backend non OpenRouter n'en recoit, quel que soit le reglage.
 
 Checklist operateur privacy OpenRouter (non verifiable par API) :
 
@@ -1064,10 +1067,11 @@ Checklist operateur privacy OpenRouter (non verifiable par API) :
    refuser les fournisseurs qui peuvent entrainer sur les prompts.
 3. Verifier le filtre de retention / data policy et, si requis, n'autoriser que
    les fournisseurs ZDR ou safety-retention.
-4. Pour un besoin par requete, regler `llm_data_collection` (`deny` ou `allow`)
-   dans la configuration LLM : la valeur part en `provider.data_collection`
-   uniquement pour l'hote exact OpenRouter. La valeur `null` par defaut
-   n'envoie rien. `provider.zdr` n'est pas pose par l'enveloppe.
+4. Le code impose la politique par requete : `llm_data_collection` (`deny` par
+   defaut) et `llm_zdr` (`true` par defaut) partent en
+   `provider.data_collection` / `provider.zdr` uniquement pour l'hote exact
+   OpenRouter. Desactiver les deux (`null` + `false`) n'envoie aucun bloc
+   `provider`.
 5. Consigner : date/heure, libelle de la cle (jamais la cle), etats des
    reglages, et la reponse `/api/v1/auth/key` (`allowed_data_regions`,
    `effective_budget`, `is_free_tier`) comme preuve de la cle utilisee.

@@ -1026,6 +1026,7 @@ class LlmGateway:
         max_attempts: int = 15,
         extra_headers: dict[str, str] | None = None,
         data_collection: Literal["deny", "allow"] | None = None,
+        zdr: bool = True,
     ) -> None:
         self.models = models
         self.artifacts = artifacts
@@ -1034,10 +1035,11 @@ class LlmGateway:
         self.api_key = api_key
         self.run_id = run_id
         self._transport = transport
-        # Politique de collecte OpenRouter (opt-in, D-M26) : `None` n'envoie
-        # rien ; `deny` / `allow` part dans `provider.data_collection`
-        # uniquement sur un backend OpenRouter (`_send_request`).
+        # Politique OpenRouter par requete (decision operateur du 02/12/2026) :
+        # `deny` part dans `provider.data_collection`, `zdr=True` dans
+        # `provider.zdr`, uniquement sur un backend OpenRouter (`_send_request`).
         self._data_collection = data_collection
+        self._zdr = zdr
         # Connexion par défaut : un rôle sans `backend_id` l'utilise ; les rôles
         # de la base portent leur propre connexion (D-M5 : chaque appel son
         # provider, son `api_base`, sa clé).
@@ -1706,13 +1708,17 @@ class LlmGateway:
                 # périmètre D-M21 : les leviers restent ceux du SDK, la conversion
                 # par provider est l'affaire du transport (le SDK ne mappe pas ce cas).
                 params["extra_body"]["reasoning"] = {"enabled": False}
-        if self._data_collection is not None and _is_openrouter(target):
-            # Politique de collecte OpenRouter, opt-in et par requête : le
-            # réglage reste `None` par défaut (aucun champ, requête identique),
-            # et n'est jamais envoyé aux backends non OpenRouter.
-            params.setdefault("extra_body", {})["provider"] = {
-                "data_collection": self._data_collection
-            }
+        provider: dict[str, Any] = {}
+        if self._data_collection is not None:
+            provider["data_collection"] = self._data_collection
+        if self._zdr:
+            provider["zdr"] = True
+        # Politique OpenRouter par requete : le bloc `provider` est construit
+        # depuis les reglages actifs et n'est jamais envoye a un backend non
+        # OpenRouter. Les deux reglages desactives (`None` + `False`) laissent
+        # la requete inchangee.
+        if provider and _is_openrouter(target):
+            params.setdefault("extra_body", {})["provider"] = provider
 
         start = time.perf_counter()
         try:

@@ -75,6 +75,7 @@ def build_stub_gateway(
     json_mode: bool = True,
     models: ModelsConfig | None = None,
     data_collection: Literal["deny", "allow"] | None = None,
+    zdr: bool = True,
 ) -> LlmGateway:
     # `session` est conservé pour compatibilité : la passerelle reçoit la session
     # par appel (`complete(session=...)`), pas au constructeur.
@@ -88,4 +89,5 @@ def build_stub_gateway(
         run_id=run_id,
         json_mode=json_mode,
         data_collection=data_collection,
+        zdr=zdr,
     )
