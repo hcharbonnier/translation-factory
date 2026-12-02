@@ -1558,7 +1558,13 @@ def chapter_ab(
     asyncio.run(run())
 
 
-probe_app = typer.Typer(help="Sondes de mesure (V-10a) : 0 LLM, rapport JSON uniforme.")
+probe_app = typer.Typer(
+    help=(
+        "Sondes de mesure (V-10a) : 0 LLM, rapport JSON uniforme. "
+        "Un rapport deja present (meme oeuvre, meme jour UTC) n'est jamais "
+        "ecrase sans --force."
+    )
+)
 app.add_typer(probe_app, name="probe")
 
 
@@ -1658,6 +1664,7 @@ def _probe_output(
     work: str,
     parameters: dict[str, Any],
     artifacts_dir: Path | None,
+    force: bool = False,
 ) -> Path:
     if not WORK_ID_PATTERN.match(work):
         raise typer.BadParameter("identifiant d'oeuvre invalide (1-32 car. [A-Za-z0-9_-])")
@@ -1668,7 +1675,9 @@ def _probe_output(
     base = artifacts_dir if artifacts_dir is not None else get_settings().artifacts_dir
     path = probe_report.report_path(base, work, stamp)
     try:
-        probe_report.write_report(report, path)
+        probe_report.write_report(report, path, force=force)
+    except probe_report.ProbeReportExistsError as exc:
+        raise typer.BadParameter(str(exc)) from exc
     except OSError as exc:
         raise typer.BadParameter(f"rapport non ecrit : {path} ({exc})") from exc
     typer.echo(f"sonde : {result.name} - verdict {result.verdict} - n={result.n}")
@@ -1693,6 +1702,13 @@ def probe_variant_cap_cmd(
         Path | None,
         typer.Option("--artifacts-dir", help="Racine des rapports (defaut : settings)"),
     ] = None,
+    force: Annotated[
+        bool,
+        typer.Option(
+            "--force",
+            help="Remplacer un rapport deja present (meme oeuvre, meme jour UTC)",
+        ),
+    ] = False,
 ) -> None:
     """Reliquat de variantes hors du plan de lots (D-3)."""
     data = _probe_json(groups_file)
@@ -1723,6 +1739,7 @@ def probe_variant_cap_cmd(
         work=work,
         parameters={"min_len": min_len, "groups_file": str(groups_file)},
         artifacts_dir=artifacts_dir,
+        force=force,
     )
 
 
@@ -1742,6 +1759,13 @@ def probe_hard_window_rate_cmd(
         Path | None,
         typer.Option("--artifacts-dir", help="Racine des rapports (defaut : settings)"),
     ] = None,
+    force: Annotated[
+        bool,
+        typer.Option(
+            "--force",
+            help="Remplacer un rapport deja present (meme oeuvre, meme jour UTC)",
+        ),
+    ] = False,
 ) -> None:
     """Part des fenetres escaladees, avec cause de l'escalade (F-9)."""
     from factory.context.assembler import Window
@@ -1774,6 +1798,7 @@ def probe_hard_window_rate_cmd(
             "bible_file": str(bible_file),
         },
         artifacts_dir=artifacts_dir,
+        force=force,
     )
 
 
@@ -1792,6 +1817,13 @@ def probe_typography_delta_cmd(
         Path | None,
         typer.Option("--artifacts-dir", help="Racine des rapports (defaut : settings)"),
     ] = None,
+    force: Annotated[
+        bool,
+        typer.Option(
+            "--force",
+            help="Remplacer un rapport deja present (meme oeuvre, meme jour UTC)",
+        ),
+    ] = False,
 ) -> None:
     """Part de segments dont le texte publie differe de la typographie calculee."""
     records = [
@@ -1808,6 +1840,7 @@ def probe_typography_delta_cmd(
         work=work,
         parameters={"language": language, "records_file": str(records_file)},
         artifacts_dir=artifacts_dir,
+        force=force,
     )
 
 
@@ -1826,6 +1859,13 @@ def probe_ratio_calibration_cmd(
         Path | None,
         typer.Option("--artifacts-dir", help="Racine des rapports (defaut : settings)"),
     ] = None,
+    force: Annotated[
+        bool,
+        typer.Option(
+            "--force",
+            help="Remplacer un rapport deja present (meme oeuvre, meme jour UTC)",
+        ),
+    ] = False,
 ) -> None:
     """Calibration des bornes de ratio sur des traductions humaines (H5)."""
     try:
@@ -1840,6 +1880,7 @@ def probe_ratio_calibration_cmd(
         work=work,
         parameters={"threshold": threshold, "parallel_file": str(parallel_file)},
         artifacts_dir=artifacts_dir,
+        force=force,
     )
 
 
@@ -1859,6 +1900,13 @@ def probe_ratio_bounds_cmd(
         Path | None,
         typer.Option("--artifacts-dir", help="Racine des rapports (defaut : settings)"),
     ] = None,
+    force: Annotated[
+        bool,
+        typer.Option(
+            "--force",
+            help="Remplacer un rapport deja present (meme oeuvre, meme jour UTC)",
+        ),
+    ] = False,
 ) -> None:
     """Bornes de ratio par type proposees sur traductions reelles (V-7)."""
     records = [
@@ -1881,6 +1929,7 @@ def probe_ratio_bounds_cmd(
             "records_file": str(records_file),
         },
         artifacts_dir=artifacts_dir,
+        force=force,
     )
 
 
@@ -1901,6 +1950,13 @@ def probe_names_cmd(
         Path | None,
         typer.Option("--artifacts-dir", help="Racine des rapports (defaut : settings)"),
     ] = None,
+    force: Annotated[
+        bool,
+        typer.Option(
+            "--force",
+            help="Remplacer un rapport deja present (meme oeuvre, meme jour UTC)",
+        ),
+    ] = False,
 ) -> None:
     """Banc FP/FN du controle des noms de bible (J2-bis)."""
     from factory.context.alias_index import AliasIndex
@@ -1935,6 +1991,7 @@ def probe_names_cmd(
             "bible_file": str(bible_file),
         },
         artifacts_dir=artifacts_dir,
+        force=force,
     )
 
 
@@ -1952,6 +2009,13 @@ def probe_judge_severity_cmd(
         Path | None,
         typer.Option("--artifacts-dir", help="Racine des rapports (defaut : settings)"),
     ] = None,
+    force: Annotated[
+        bool,
+        typer.Option(
+            "--force",
+            help="Remplacer un rapport deja present (meme oeuvre, meme jour UTC)",
+        ),
+    ] = False,
 ) -> None:
     """Severite du juge : rappel sur les refus humains et precision (J2-bis)."""
     records = [
@@ -1968,6 +2032,7 @@ def probe_judge_severity_cmd(
         work=work,
         parameters={"records_file": str(records_file)},
         artifacts_dir=artifacts_dir,
+        force=force,
     )
 
 
@@ -1989,6 +2054,13 @@ def probe_copy_of_source_cmd(
         Path | None,
         typer.Option("--artifacts-dir", help="Racine des rapports (defaut : settings)"),
     ] = None,
+    force: Annotated[
+        bool,
+        typer.Option(
+            "--force",
+            help="Remplacer un rapport deja present (meme oeuvre, meme jour UTC)",
+        ),
+    ] = False,
 ) -> None:
     """Banc FP/FN de copy_of_source, target_script, target_language_id (V-13)."""
     records = [
@@ -2015,6 +2087,7 @@ def probe_copy_of_source_cmd(
             "records_file": str(records_file),
         },
         artifacts_dir=artifacts_dir,
+        force=force,
     )
 
 
@@ -2033,6 +2106,13 @@ def probe_judge_agreement_cmd(
         Path | None,
         typer.Option("--artifacts-dir", help="Racine des rapports (defaut : settings)"),
     ] = None,
+    force: Annotated[
+        bool,
+        typer.Option(
+            "--force",
+            help="Remplacer un rapport deja present (meme oeuvre, meme jour UTC)",
+        ),
+    ] = False,
 ) -> None:
     """Desaccord inter-passes du juge (V-8, H9), mesure informative."""
     raw = _probe_json(records_file)
@@ -2057,6 +2137,7 @@ def probe_judge_agreement_cmd(
         work=work,
         parameters={"records_file": str(records_file)},
         artifacts_dir=artifacts_dir,
+        force=force,
     )
 
 
@@ -2079,6 +2160,13 @@ def probe_credits_cmd(
         Path | None,
         typer.Option("--artifacts-dir", help="Racine des rapports (defaut : settings)"),
     ] = None,
+    force: Annotated[
+        bool,
+        typer.Option(
+            "--force",
+            help="Remplacer un rapport deja present (meme oeuvre, meme jour UTC)",
+        ),
+    ] = False,
 ) -> None:
     """Banc FP/FN de la detection des credits de traducteur/editeur (V-14)."""
     chapters = [
@@ -2102,6 +2190,7 @@ def probe_credits_cmd(
             "expected_file": str(expected_file),
         },
         artifacts_dir=artifacts_dir,
+        force=force,
     )
 
 
@@ -2136,6 +2225,13 @@ def probe_judge_length_bias_cmd(
         Path | None,
         typer.Option("--artifacts-dir", help="Racine des rapports (defaut : settings)"),
     ] = None,
+    force: Annotated[
+        bool,
+        typer.Option(
+            "--force",
+            help="Remplacer un rapport deja present (meme oeuvre, meme jour UTC)",
+        ),
+    ] = False,
 ) -> None:
     """Association entre score du juge et longueur relative (V-9, H8)."""
     if stub is not None and stub not in ("biased", "neutral"):
@@ -2176,6 +2272,7 @@ def probe_judge_length_bias_cmd(
             "source": source,
         },
         artifacts_dir=artifacts_dir,
+        force=force,
     )
 
 

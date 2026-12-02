@@ -5,11 +5,12 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
+from typing import Any
 
 import pytest
 from typer.testing import CliRunner
 
-from factory.cli import app
+from factory.cli import app, probe_app
 from factory.context.alias_index import AliasIndex
 from factory.context.assembler import Window
 from factory.evaluation import probe_report, probes
@@ -787,6 +788,120 @@ def test_probe_report_two_builds_are_byte_stable() -> None:
     )
 
 
+def _report_for(verdict: probes.ProbeVerdict = "ok") -> dict[str, Any]:
+    result = probes.ProbeResult(
+        name="variant_cap",
+        value=0.0,
+        threshold=0.0,
+        verdict=verdict,
+        n=3,
+        detail={"residual": 0},
+        version=2,
+        threshold_fixed_on="2026-10-26",
+    )
+    return probe_report.build_report(
+        result,
+        work="w1",
+        parameters={"min_len": 4},
+        timestamp="2026-12-01T12:34:56Z",
+        commit="abc123",
+    )
+
+
+def test_probe_report_refuses_overwrite_by_default(tmp_path: Path) -> None:
+    """Second write of the same day/work fails, names the path, keeps bytes."""
+    path = probe_report.report_path(tmp_path, "w1", "2026-12-01T12:34:56Z")
+    written = probe_report.write_report(_report_for(), path)
+    original = written.read_bytes()
+
+    with pytest.raises(probe_report.ProbeReportExistsError) as excinfo:
+        probe_report.write_report(_report_for(verdict="alert"), path)
+
+    message = str(excinfo.value)
+    assert str(path) in message
+    assert "--force" in message
+    assert "--artifacts-dir" in message
+    assert written.read_bytes() == original
+
+
+def test_probe_report_force_replaces_existing(tmp_path: Path) -> None:
+    path = probe_report.report_path(tmp_path, "w1", "2026-12-01T12:34:56Z")
+    probe_report.write_report(_report_for(verdict="ok"), path)
+
+    probe_report.write_report(_report_for(verdict="alert"), path, force=True)
+
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    assert payload["verdict"] == "alert"
+
+
+def test_probe_report_refused_write_leaves_no_temp_file(tmp_path: Path) -> None:
+    """A refused write performs zero directory changes and keeps every byte."""
+    path = probe_report.report_path(tmp_path, "w1", "2026-12-01T12:34:56Z")
+    probe_report.write_report(_report_for(), path)
+    original = path.read_bytes()
+    before = sorted(item.name for item in path.parent.iterdir())
+
+    with pytest.raises(probe_report.ProbeReportExistsError):
+        probe_report.write_report(_report_for(), path)
+
+    assert sorted(item.name for item in path.parent.iterdir()) == before == [path.name]
+    assert path.read_bytes() == original
+
+
+def test_probe_report_refusal_does_not_create_directories(tmp_path: Path) -> None:
+    """Refusal precedes mkdir: the report tree is untouched."""
+    artifacts = tmp_path / "artifacts"
+    parent = artifacts / "probes" / "w1"
+    parent.mkdir(parents=True)
+    target = parent / "2026-12-01.json"
+    target.write_text(probe_report.serialize_report(_report_for()), encoding="utf-8")
+    before = sorted(item.name for item in artifacts.rglob("*"))
+
+    with pytest.raises(probe_report.ProbeReportExistsError):
+        probe_report.write_report(_report_for(), target)
+
+    assert sorted(item.name for item in artifacts.rglob("*")) == before
+
+
+def test_probe_report_serialization_failure_writes_nothing(tmp_path: Path) -> None:
+    path = probe_report.report_path(tmp_path, "w1", "2026-12-01T12:34:56Z")
+
+    with pytest.raises(TypeError):
+        probe_report.write_report({"schema": object()}, path)  # type: ignore[arg-type]
+
+    assert not path.exists()
+    assert not path.parent.exists()
+
+
+def test_probe_report_failed_replace_removes_temp_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = probe_report.report_path(tmp_path, "w1", "2026-12-01T12:34:56Z")
+
+    def boom(src: object, dst: object) -> None:
+        raise OSError("replace failed")
+
+    monkeypatch.setattr(probe_report.os, "replace", boom)
+
+    with pytest.raises(OSError):
+        probe_report.write_report(_report_for(), path)
+
+    assert not path.exists()
+    assert list(path.parent.iterdir()) == []
+
+
+def test_probe_report_written_by_new_writer_is_webui_readable(tmp_path: Path) -> None:
+    """The reader contract is unchanged: same JSON shape, one file."""
+    from factory.web.routers.evaluation import _supported_probe_report
+
+    path = probe_report.report_path(tmp_path, "w1", "2026-12-01T12:34:56Z")
+    written = probe_report.write_report(_report_for(), path)
+
+    payload = json.loads(written.read_text(encoding="utf-8"))
+    assert _supported_probe_report(payload) is True
+    assert sorted(item.name for item in written.parent.iterdir()) == [written.name]
+
+
 def test_cli_probe_invalid_json_exits_without_traceback(tmp_path: Path) -> None:
     groups = tmp_path / "bad.json"
     groups.write_text("{not json", encoding="utf-8")
@@ -833,6 +948,123 @@ def test_cli_probe_invalid_ratio_jsonl_exits_without_traceback(tmp_path: Path) -
     assert not (artifacts / "probes").exists()
 
 
+def _write_groups(tmp_path: Path) -> tuple[Path, Path]:
+    groups = tmp_path / "groups.json"
+    groups.write_text(json.dumps({"Han": 5, "Hannah": 3}), encoding="utf-8")
+    return groups, tmp_path / "artifacts"
+
+
+def test_cli_probe_second_report_without_force_fails_and_preserves(
+    tmp_path: Path,
+) -> None:
+    groups, artifacts = _write_groups(tmp_path)
+    args = [
+        "probe",
+        "variant-cap",
+        str(groups),
+        "--work",
+        "demo",
+        "--artifacts-dir",
+        str(artifacts),
+    ]
+
+    first = CliRunner().invoke(app, args)
+    assert first.exit_code == 0, first.output
+    files = list((artifacts / "probes" / "demo").glob("*.json"))
+    assert len(files) == 1
+    original = files[0].read_bytes()
+
+    second = CliRunner().invoke(app, args)
+
+    assert second.exit_code != 0
+    assert "Traceback" not in second.output
+    assert "--force" in second.output
+    assert "--artifacts-dir" in second.output
+    assert files[0].name in second.output
+    assert files[0].read_bytes() == original
+    assert len(list((artifacts / "probes" / "demo").glob("*.json"))) == 1
+
+
+def test_cli_probe_force_replaces_same_day_report(tmp_path: Path) -> None:
+    """Two different probes, same work and UTC day: --force replaces the path."""
+    groups, artifacts = _write_groups(tmp_path)
+    first = CliRunner().invoke(
+        app,
+        [
+            "probe",
+            "variant-cap",
+            str(groups),
+            "--work",
+            "demo",
+            "--artifacts-dir",
+            str(artifacts),
+        ],
+    )
+    assert first.exit_code == 0, first.output
+
+    second = CliRunner().invoke(
+        app,
+        [
+            "probe",
+            "judge-length-bias",
+            "--stub",
+            "neutral",
+            "--max-items",
+            "20",
+            "--work",
+            "demo",
+            "--artifacts-dir",
+            str(artifacts),
+            "--force",
+        ],
+    )
+
+    assert second.exit_code == 0, second.output
+    files = list((artifacts / "probes" / "demo").glob("*.json"))
+    assert len(files) == 1
+    payload = json.loads(files[0].read_text(encoding="utf-8"))
+    assert payload["probe"] == "judge_length_bias"
+    assert payload["schema"] == "probe-report"
+
+
+def test_cli_probe_invalid_input_keeps_existing_report(tmp_path: Path) -> None:
+    groups, artifacts = _write_groups(tmp_path)
+    first = CliRunner().invoke(
+        app,
+        [
+            "probe",
+            "variant-cap",
+            str(groups),
+            "--work",
+            "demo",
+            "--artifacts-dir",
+            str(artifacts),
+        ],
+    )
+    assert first.exit_code == 0, first.output
+    files = list((artifacts / "probes" / "demo").glob("*.json"))
+    original = files[0].read_bytes()
+
+    bad = tmp_path / "bad.json"
+    bad.write_text("{not json", encoding="utf-8")
+    outcome = CliRunner().invoke(
+        app,
+        [
+            "probe",
+            "variant-cap",
+            str(bad),
+            "--work",
+            "demo",
+            "--artifacts-dir",
+            str(artifacts),
+        ],
+    )
+
+    assert outcome.exit_code != 0
+    assert "Traceback" not in outcome.output
+    assert files[0].read_bytes() == original
+
+
 def test_cli_probe_missing_file_exits_nonzero(tmp_path: Path) -> None:
     outcome = CliRunner().invoke(
         app,
@@ -847,6 +1079,35 @@ def test_cli_probe_missing_file_exits_nonzero(tmp_path: Path) -> None:
 
     assert outcome.exit_code != 0
     assert "Traceback" not in outcome.output
+
+
+def test_cli_probe_unwritable_directory_is_clean(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A write failure is a usage error naming the report, with no traceback."""
+    groups, artifacts = _write_groups(tmp_path)
+
+    def denied(*args: object, **kwargs: object) -> None:
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(probe_report.tempfile, "mkstemp", denied)
+    outcome = CliRunner().invoke(
+        app,
+        [
+            "probe",
+            "variant-cap",
+            str(groups),
+            "--work",
+            "demo",
+            "--artifacts-dir",
+            str(artifacts),
+        ],
+    )
+
+    assert outcome.exit_code != 0
+    assert "Traceback" not in outcome.output
+    assert "rapport non ecrit" in outcome.output
+    assert not list((artifacts / "probes" / "demo").glob("*.json"))
 
 
 def test_cli_probe_rejects_work_path_traversal(tmp_path: Path) -> None:
@@ -897,6 +1158,19 @@ def test_cli_probe_help_lists_required_inputs(
     for token in required:
         assert token in outcome.output
     assert "required" in outcome.output
+    assert "--force" in outcome.output
+
+
+def test_cli_probe_every_subcommand_exposes_force() -> None:
+    """Guard against a new probe command omitting --force."""
+    names = sorted(
+        command.name for command in probe_app.registered_commands if command.name
+    )
+    assert len(names) == 11, names
+    for name in names:
+        outcome = CliRunner().invoke(app, ["probe", name, "--help"])
+        assert outcome.exit_code == 0, (name, outcome.output)
+        assert "--force" in outcome.output, name
 
 
 def test_cli_judge_agreement_help_names_key_shape() -> None:

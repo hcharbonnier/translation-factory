@@ -9,7 +9,9 @@ commit, resultat) sont serialises avec des cles triees ; le chemin suit
 from __future__ import annotations
 
 import json
+import os
 import re
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -23,6 +25,24 @@ SCHEMA_VERSION = 1
 SPEC_VERSION = "V-10a"
 
 _WORK_PATTERN = re.compile(WORK_ID_PATTERN.pattern)
+
+
+class ProbeReportExistsError(FileExistsError):
+    """Un rapport existe deja pour cette oeuvre et cette date UTC.
+
+    Le contrat de chemin (``probes/<work>/<date>.json``) ne porte pas le nom de
+    la sonde : deux passes du meme jour se recouvriraient silencieusement. Le
+    refus est explicite et nomme le chemin ; l'operateur choisit ``--force`` ou
+    un autre ``--artifacts-dir``.
+    """
+
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+        super().__init__(
+            f"rapport deja present : {self.path} - "
+            "relancer avec --force pour le remplacer, "
+            "ou choisir un autre repertoire --artifacts-dir"
+        )
 
 
 def utc_timestamp(moment: datetime | None = None) -> str:
@@ -90,9 +110,37 @@ def serialize_report(report: dict[str, Any]) -> str:
     return json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
 
 
-def write_report(report: dict[str, Any], path: str | Path) -> Path:
-    """Ecrit le rapport (parents crees) et retourne le chemin."""
-    target = Path(path)
+def _atomic_write(target: Path, payload: str) -> None:
+    """Ecrit via un fichier temporaire puis ``os.replace`` (jamais de fichier partiel)."""
+    fd, tmp_name = tempfile.mkstemp(
+        dir=target.parent, prefix=f".{target.name}.", suffix=".tmp"
+    )
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, target)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def write_report(
+    report: dict[str, Any], path: str | Path, *, force: bool = False
+) -> Path:
+    """Ecrit le rapport (parents crees) et retourne le chemin.
+
+    Sans ``force``, un fichier cible existant leve ``ProbeReportExistsError``
+    sans rien ecrire : le rapport precedent reste intact, octet pour octet.
+    ``force=True`` remplace le fichier de facon atomique. Le refus precede toute
+    creation de dossier ou de fichier temporaire.
+    """
+    target = Path(path).resolve()
+    if not force and target.exists():
+        raise ProbeReportExistsError(target)
+    payload = serialize_report(report)
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(serialize_report(report), encoding="utf-8")
+    _atomic_write(target, payload)
     return target
