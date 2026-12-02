@@ -172,7 +172,7 @@ describe("relations entity labels", () => {
     expect(screen.getAllByText("Wei")).toHaveLength(2);
     expect(screen.getAllByText("Wei")[0].parentElement?.textContent).toBe("Wei");
     expect(screen.getByText(/Grey text next to a name is the current bible translation/)).toBeTruthy();
-    expect(screen.getByText(/sibling of/)).toBeTruthy();
+    expect(screen.getAllByText(/sibling of/)).toHaveLength(2);
   });
 
   it("marks an identical current translation without duplicating the form", () => {
