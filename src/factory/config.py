@@ -2,7 +2,7 @@
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -61,6 +61,12 @@ class Settings(BaseSettings):
     # Retries : **exclusivement** ceux du SDK LiteLLM (D-M25, annexe 1f) —
     # `FACTORY_LLM_MAX_ATTEMPTS` et `FACTORY_LLM_RETRY_BACKOFF` sont supprimés,
     # aucune politique de retry applicative.
+
+    # Politique de collecte des donnees OpenRouter, opt-in et par requete :
+    # `None` (defaut) n'envoie **rien** (requetes inchangees) ; `deny` ou `allow`
+    # ajoutent `provider: {"data_collection": ...}` au corps, uniquement pour un
+    # backend dont l'hote est OpenRouter. Le reglage est en base (D-M26).
+    llm_data_collection: Literal["deny", "allow"] | None = None
 
     budget_usd: float = 100.0
     # Plafond optionnel en tokens (entree + sortie) par run : `None` = desactive

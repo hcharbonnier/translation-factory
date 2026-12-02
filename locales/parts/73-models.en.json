@@ -810,6 +810,16 @@
       "context": "Setting help text for the token ceiling.",
       "help": "models.settings"
     },
+    "settings.llm_data_collection.label": {
+      "text": "OpenRouter data collection",
+      "context": "Setting label: opt-in per-request OpenRouter data collection policy.",
+      "help": "models.settings"
+    },
+    "settings.llm_data_collection.help": {
+      "text": "Empty sends nothing (default). deny or allow sends the provider data_collection block only to OpenRouter backends.",
+      "context": "Setting help text for the OpenRouter data collection policy.",
+      "help": "models.settings"
+    },
     "settings.llm_timeout_s.label": {
       "text": "Call timeout (s)",
       "context": "Setting label: default timeout of LLM calls.",

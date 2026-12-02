@@ -2,7 +2,7 @@
   "locale": "fr",
   "label": "Français",
   "source_locale": "",
-  "generated_at": "2026-12-02T00:37:18.732Z",
+  "generated_at": "2026-12-02T09:03:54.955Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -4602,6 +4602,16 @@
     "settings.budget_token_cap.help": {
       "text": "Désactivé si vide. Compte les tokens d'entrée et de sortie, ce qui borne aussi les modèles absents de la carte de coût du SDK (comptés à 0 USD).",
       "context": "Aide du réglage de plafond de tokens.",
+      "help": "models.settings"
+    },
+    "settings.llm_data_collection.label": {
+      "text": "Collecte de données OpenRouter",
+      "context": "Libellé de réglage : politique de collecte OpenRouter par requête, opt-in.",
+      "help": "models.settings"
+    },
+    "settings.llm_data_collection.help": {
+      "text": "Vide n'envoie rien (défaut). deny ou allow envoie le bloc provider data_collection uniquement aux backends OpenRouter.",
+      "context": "Aide du réglage de politique de collecte OpenRouter.",
       "help": "models.settings"
     },
     "settings.llm_timeout_s.label": {

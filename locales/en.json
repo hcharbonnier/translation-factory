@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-02T00:37:18.720Z",
+  "generated_at": "2026-12-02T09:03:54.934Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -4602,6 +4602,16 @@
     "settings.budget_token_cap.help": {
       "text": "Disabled when empty. Counts input and output tokens, which also bounds models absent from the SDK cost map (counted as 0 USD).",
       "context": "Setting help text for the token ceiling.",
+      "help": "models.settings"
+    },
+    "settings.llm_data_collection.label": {
+      "text": "OpenRouter data collection",
+      "context": "Setting label: opt-in per-request OpenRouter data collection policy.",
+      "help": "models.settings"
+    },
+    "settings.llm_data_collection.help": {
+      "text": "Empty sends nothing (default). deny or allow sends the provider data_collection block only to OpenRouter backends.",
+      "context": "Setting help text for the OpenRouter data collection policy.",
       "help": "models.settings"
     },
     "settings.llm_timeout_s.label": {

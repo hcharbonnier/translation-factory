@@ -37,7 +37,7 @@ import time
 import warnings
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
-from typing import Any, TypeVar, cast
+from typing import Any, Literal, TypeVar, cast
 
 import litellm
 from pydantic import BaseModel, ValidationError
@@ -191,8 +191,9 @@ class Usage:
 # Transport injectable : (modèle, params SDK) -> (contenu, usage, latence, coût).
 # Permet de stubber la passerelle dans les tests sans réseau ; le chemin réel
 # passe par `litellm.acompletion` / `litellm.aresponses` (D-M5). Le coût du stub
-# est fourni tel quel (le chemin réel calcule `litellm.completion_cost`).
-Transport = Callable[[str, dict[str, Any]], Awaitable[tuple[str, Usage, int, float]]]
+# est fourni tel quel (le chemin réel calcule le coût comme ci-dessous) ;
+# `None` signifie « coût inconnu » — jamais un 0 silencieux.
+Transport = Callable[[str, dict[str, Any]], Awaitable[tuple[str, Usage, int, float | None]]]
 
 # Cache de spéc de tool par (schéma, rôle) : la génération du schéma strict est
 # pure et dépend seulement du modèle pydantic ; elle est coûteuse, à ne pas refaire
@@ -358,8 +359,8 @@ def _response_content(message: dict[str, Any], *, structured: bool) -> str:
 
 
 def parse_completion(
-    data: dict[str, Any], *, structured: bool, latency_ms: int, cost: float
-) -> tuple[str, Usage, int, float]:
+    data: dict[str, Any], *, structured: bool, latency_ms: int, cost: float | None
+) -> tuple[str, Usage, int, float | None]:
     """Normalise une réponse backend (chat ou Responses) → contenu, usage, latence, coût.
 
     Tout défaut (sans choices, message illisible, réponse vide) est normalisé en
@@ -581,17 +582,116 @@ def thinking_params(role: RoleConfig) -> dict[str, Any]:
     return params
 
 
-def sdk_cost(model: str, response: Any) -> float:
-    """Coût (USD) natif du SDK (`litellm.completion_cost`) — 0 hors carte (D-M22).
+def _cost_number(value: Any) -> float | None:
+    """Nombre de coût exploitable, ou `None` (booléens et chaînes illisibles exclus)."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return float(value)
+        except ValueError:
+            return None
+    return None
 
-    Modèle absent de la carte du SDK (local, récent…) → **0 $** assumé, sans
-    avertissement : le budget reste borné sur le coût réellement facturé. Le
-    coût n'entre dans aucune clé d'idempotence (invariant 6).
+
+def _usage_cost(usage: Any) -> float | None:
+    """Coût explicite porté par un `usage` (objet SDK ou dict brut).
+
+    OpenRouter expose le montant réellement facturé dans `usage.cost` ; le
+    détail `usage.cost_details` sert de repli quand le total direct manque.
     """
+    if usage is None:
+        return None
+    if isinstance(usage, dict):
+        for key in ("cost", "provider_reported_cost_usd"):
+            number = _cost_number(usage.get(key))
+            if number is not None:
+                return number
+        details = usage.get("cost_details")
+    else:
+        for key in ("cost", "provider_reported_cost_usd"):
+            number = _cost_number(getattr(usage, key, None))
+            if number is not None:
+                return number
+        details = getattr(usage, "cost_details", None)
+    if isinstance(details, dict):
+        for key in ("total", "total_cost", "cost", "upstream_inference_cost"):
+            number = _cost_number(details.get(key))
+            if number is not None:
+                return number
+    return None
+
+
+def _hidden_params_costs(response: Any) -> float | None:
+    """Coût rangé par le SDK dans les paramètres cachés de la réponse.
+
+    Les transformations OpenRouter écrivent le coût du provider dans
+    `_hidden_params["additional_headers"]["llm_provider-x-litellm-response-cost"]`
+    (chat et Responses) — c'est la source que `completion_cost` consulte avant
+    sa carte de tarifs.
+    """
+    for attribute in ("_hidden_params", "hidden_params"):
+        hidden = getattr(response, attribute, None)
+        if not isinstance(hidden, dict):
+            continue
+        direct = _cost_number(hidden.get("response_cost"))
+        if direct is not None:
+            return direct
+        headers = hidden.get("additional_headers")
+        if isinstance(headers, dict):
+            number = _cost_number(headers.get("llm_provider-x-litellm-response-cost"))
+            if number is not None:
+                return number
+    return None
+
+
+def provider_reported_cost(response: Any) -> float | None:
+    """Coût explicite du provider (OpenRouter `usage.cost` / paramètres cachés), ou `None`."""
+    number = _usage_cost(getattr(response, "usage", None))
+    if number is not None:
+        return number
+    if isinstance(response, dict):
+        number = _usage_cost(response.get("usage"))
+        if number is not None:
+            return number
+    else:
+        dump = getattr(response, "model_dump", None)
+        if callable(dump):
+            try:
+                data = dump(mode="json")
+            except Exception:  # noqa: BLE001 — forme inattendue : on passe aux paramètres cachés
+                data = None
+            if isinstance(data, dict):
+                number = _usage_cost(data.get("usage"))
+                if number is not None:
+                    return number
+    return _hidden_params_costs(response)
+
+
+def sdk_cost(model: str, response: Any) -> float | None:
+    """Coût (USD) d'une réponse, ou `None` quand il est **inconnu**.
+
+    Ordre de résolution :
+    1. coût explicite du provider (`usage.cost` / `cost_details` / paramètres
+       cachés) — c'est le montant réellement facturé ;
+    2. carte de tarifs du SDK (`litellm.completion_cost`) interrogée avec
+       l'identifiant **d'origine** du provider (pas le `openai/…` forcé sur le
+       fil), pour que l'entrée de catalogue soit trouvée ;
+    3. `None` : coût inconnu, jamais un 0 silencieux (le budget USD ne peut
+       alors pas compter cet appel, ce qui est signalé une fois par run).
+
+    Le coût n'entre dans aucune clé d'idempotence (invariant 6).
+    """
+    explicit = provider_reported_cost(response)
+    if explicit is not None:
+        return explicit
     try:
-        return float(litellm.completion_cost(completion_response=response))
-    except Exception:  # noqa: BLE001 — hors carte ou usage absent : 0 $ assumé
-        return 0.0
+        return float(litellm.completion_cost(completion_response=response, model=model))
+    except Exception:  # noqa: BLE001 — hors carte ou usage absent : coût inconnu
+        return None
+
 
 
 def parse_content(content: str | dict[str, Any], schema: type[BaseModel] | None) -> object:
@@ -665,7 +765,7 @@ async def log_llm_call(
     model: str,
     prompt_version: str | None,
     usage: Usage,
-    cost: float,
+    cost: float | None,
     idempotency_key: str,
     payload_ref: str | None,
     latency_ms: int,
@@ -678,6 +778,8 @@ async def log_llm_call(
     `bible_version` (invariant 2/9) : version de bible effective au moment de
     l'appel ; `None` pour les appels hors bible (pré-passe amont, calibrage).
     `backend_id` : quel backend a servi (provenance multi-backend, D-M1).
+    `cost=None` (coût inconnu) est stocké à 0 — l'avertissement une fois par run
+    est émis par le garde budget, jamais un 0 silencieux.
     """
     call = LlmCall(
         run_id=run_id,
@@ -691,7 +793,7 @@ async def log_llm_call(
         cached_tokens=usage.cached_tokens,
         reasoning_tokens=usage.reasoning_tokens,
         latency_ms=latency_ms,
-        cost_usd=cost,
+        cost_usd=0.0 if cost is None else cost,
         idempotency_key=idempotency_key,
         payload_ref=payload_ref,
         status=status,
@@ -915,6 +1017,7 @@ class LlmGateway:
         timeout: float = 600.0,
         max_attempts: int = 15,
         extra_headers: dict[str, str] | None = None,
+        data_collection: Literal["deny", "allow"] | None = None,
     ) -> None:
         self.models = models
         self.artifacts = artifacts
@@ -923,6 +1026,10 @@ class LlmGateway:
         self.api_key = api_key
         self.run_id = run_id
         self._transport = transport
+        # Politique de collecte OpenRouter (opt-in, D-M26) : `None` n'envoie
+        # rien ; `deny` / `allow` part dans `provider.data_collection`
+        # uniquement sur un backend OpenRouter (`_send_request`).
+        self._data_collection = data_collection
         # Connexion par défaut : un rôle sans `backend_id` l'utilise ; les rôles
         # de la base portent leur propre connexion (D-M5 : chaque appel son
         # provider, son `api_base`, sa clé).
@@ -1257,7 +1364,7 @@ class LlmGateway:
         )
         usage = Usage()
         latency_ms = 0
-        cost = 0.0
+        cost: float | None = None
         conn = await self.connection_for(session, role_cfg)
         try:
             content, usage, latency_ms, cost = await self._call_model(
@@ -1343,6 +1450,11 @@ class LlmGateway:
             ) from exc
         finally:
             journal.close()
+        if cost is None:
+            # Ni le provider ni la carte SDK ne donnent de montant : l'appel est
+            # stocké à 0 USD, mais l'ignorance est signalée (une fois par run et
+            # par modèle) — le plafond USD sous-compte, il n'échoue jamais.
+            self.budget.warn_unknown_cost(model)
         stored = parsed.model_dump(mode="json") if isinstance(parsed, BaseModel) else parsed
         payload_ref = self.artifacts.store({"parsed": stored, "raw": content})
         call = await log_llm_call(
@@ -1375,7 +1487,7 @@ class LlmGateway:
         max_attempts: int = 15,
         attempt_id: str = "",
         conn: BackendConn | None = None,
-    ) -> tuple[str, Usage, int, float]:
+    ) -> tuple[str, Usage, int, float | None]:
         body: dict[str, Any] = {
             "model": model,
             "messages": messages,
@@ -1444,7 +1556,7 @@ class LlmGateway:
         structured: bool,
         conn: BackendConn | None = None,
         max_attempts: int = 15,
-    ) -> tuple[str, Usage, int, float]:
+    ) -> tuple[str, Usage, int, float | None]:
         """Envoie la requête, avec repli de transport si le backend refuse le champ.
 
         Repli `auto` : un backend qui ne connaît pas `response_format: json_schema`
@@ -1521,7 +1633,7 @@ class LlmGateway:
         structured: bool = False,
         conn: BackendConn | None = None,
         max_attempts: int = 15,
-    ) -> tuple[str, Usage, int, float]:
+    ) -> tuple[str, Usage, int, float | None]:
         """Émission d'une requête (stub injecté ou SDK LiteLLM) et parsing.
 
         Chemin réel : `litellm.acompletion` (chat) ou `litellm.aresponses`
@@ -1586,6 +1698,13 @@ class LlmGateway:
                 # périmètre D-M21 : les leviers restent ceux du SDK, la conversion
                 # par provider est l'affaire du transport (le SDK ne mappe pas ce cas).
                 params["extra_body"]["reasoning"] = {"enabled": False}
+        if self._data_collection is not None and _is_openrouter(target):
+            # Politique de collecte OpenRouter, opt-in et par requête : le
+            # réglage reste `None` par défaut (aucun champ, requête identique),
+            # et n'est jamais envoyé aux backends non OpenRouter.
+            params.setdefault("extra_body", {})["provider"] = {
+                "data_collection": self._data_collection
+            }
 
         start = time.perf_counter()
         try:

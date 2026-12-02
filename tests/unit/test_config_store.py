@@ -35,6 +35,7 @@ def test_setting_schemas_inventory() -> None:
     expected = {
         "budget_usd",
         "budget_token_cap",
+        "llm_data_collection",
         "llm_timeout_s",
         "llm_max_concurrency",
         "llm_phase_concurrency",
@@ -91,6 +92,10 @@ def test_setting_defaults_are_typed() -> None:
     assert cs.validate_setting("review_max_decisions", 200) == 200
     assert cs.validate_setting("budget_token_cap", None) is None
     assert cs.validate_setting("budget_token_cap", 50000) == 50000
+    assert cs.validate_setting("llm_data_collection", None) is None
+    assert cs.validate_setting("llm_data_collection", "") is None
+    assert cs.validate_setting("llm_data_collection", "deny") == "deny"
+    assert cs.validate_setting("llm_data_collection", "allow") == "allow"
     assert cs.validate_setting("artifacts_dir", "artifacts").as_posix() == "artifacts"
     assert cs.validate_setting("log_level", "INFO") == "INFO"
     assert cs.validate_setting("dev_override_model", None) is None
@@ -149,6 +154,8 @@ def test_setting_bounds_and_enum() -> None:
         cs.validate_setting("judge_disagreement_rejudge", 0.6)
     with pytest.raises(cs.SettingValidationError, match="hors liste"):
         cs.validate_setting("log_level", "VERBOSE")
+    with pytest.raises(cs.SettingValidationError, match="hors liste"):
+        cs.validate_setting("llm_data_collection", "sometimes")
     with pytest.raises(cs.SettingValidationError, match="minimum"):
         cs.validate_setting("budget_usd", -1.0)
     with pytest.raises(cs.SettingValidationError, match="minimum"):

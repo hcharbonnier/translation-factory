@@ -40,10 +40,18 @@ logger = logging.getLogger(__name__)
 _UNPRICED_WARNING_LIMIT = 1024
 _WARNED_UNPRICED_RUNS: OrderedDict[object, None] = OrderedDict()
 
+#: Modeles dont le cout s'est revele inconnu a l'appel (ni rapporte par le
+#: provider, ni trouve dans la carte du SDK), par run. Meme semantique de borne
+#: et de deduplication que `_WARNED_UNPRICED_RUNS`, mais par (run, modele) :
+#: un modele peut etre cartographie et echouer au calcul (identifiant force,
+#: usage absent), ce que l'inventaire statique ne voit pas.
+_WARNED_UNKNOWN_COST_RUNS: OrderedDict[object, set[str]] = OrderedDict()
+
 
 def reset_unpriced_warning_state() -> None:
     """Reinitialise la deduplication des avertissements (tests)."""
     _WARNED_UNPRICED_RUNS.clear()
+    _WARNED_UNKNOWN_COST_RUNS.clear()
 
 
 class BudgetExceeded(RuntimeError):
@@ -113,6 +121,34 @@ class Budget:
             "budget_usd configured but some roles use models absent from the "
             "SDK cost map (cost counted as 0), so the USD cap may never trip: %s",
             roles,
+        )
+
+    def warn_unknown_cost(self, model: str) -> None:
+        """Signale une fois par run un cout d'appel inconnu (n'arrete jamais).
+
+        Appele par la passerelle quand ni le provider ni la carte du SDK ne
+        donnent de montant. L'appel est journalise a 0 USD ; ce message est la
+        seule trace que le plafond USD sous-compte. La deduplication est bornee
+        (meme fenetre FIFO que les modeles hors carte) et par (run, modele).
+        """
+        if self.limit_usd <= 0:
+            return
+        key: object = self.run_id if self.run_id is not None else self._instance_key
+        seen = _WARNED_UNKNOWN_COST_RUNS.get(key)
+        if seen is None:
+            seen = set()
+            _WARNED_UNKNOWN_COST_RUNS[key] = seen
+            while len(_WARNED_UNKNOWN_COST_RUNS) > _UNPRICED_WARNING_LIMIT:
+                _WARNED_UNKNOWN_COST_RUNS.popitem(last=False)
+        else:
+            _WARNED_UNKNOWN_COST_RUNS.move_to_end(key)
+            if model in seen:
+                return
+        seen.add(model)
+        logger.warning(
+            "LLM cost unknown for model %s (not reported by the provider and absent "
+            "from the SDK cost map): call stored as 0 USD, the USD cap may undercount",
+            model,
         )
 
     async def check(self, session: AsyncSession) -> None:
