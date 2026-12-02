@@ -93,7 +93,15 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
 - [x] **A-4** couture du dernier lot + cascade bornée (`BookWorkflow`) — `test_book_workflow.py`
 - [x] **A-5** budget `seam-*` agrégé, `BudgetExceeded` non retryable
 - [x] **A-6** seconde chance : statut publié, marge `second_chance_min_gain`, `reasoning_effort`
-- [ ] **A-6 reste** : calibrer la marge en contexte réel (A/B) → J2
+- [x] **A-6 reste** : marge mesuree le 02/12/2026 (A/B apparie, 23 fenetres wpilot+wwitness,
+  juge substitue `deepseek/deepseek-v4.1-flash-1017` `thinking:off` car `qwen/qwen3.8-flash`
+  inutilisable). Gain MQM brut moyen +0,0097 (IC95 -0,0113..+0,0292), 15 hausses / 8 baisses
+  (signe bilateral p=0,21), 0 egalite. A `min_gain`=0,05 la porte ne selectionne aucune
+  fenetre (0/23, gain realise 0) ; 4 fenetres depassent +0,05 en score seul mais 3 retombent
+  en verdict `repair` et 1 perd un segment accepte (ordre rang -> acceptes -> score). Le seuil
+  n'est donc pas le verrou sur ces donnees : 0,05 est conserve comme pre-enregistre, sans
+  preuve qu'il soit trop bas ou trop haut ; requalifier le candidat seconde chance avant
+  toute ouverture par defaut. Detail : `artifacts/sc-gate-results.json`.
 - [x] **A-7** hygiène (`extract.md`, docstring, paramètre `source`, tie-break `(attempt, id)`)
 - [x] **A-8** dégradations visibles au bilan (`variant_pairs_dropped`, `unfound_forms`,
       `profile_fallbacks`, `seam_skipped`) — `test_degradations.py`
@@ -457,7 +465,8 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
       tronqués à 16384 ; `pilot_setup` ROLES mis à jour), transport
       `json_schema` conservé : κ test **−0,011**, rappel **1/11**,
       précision 1/6. **Décision opérateur : juge qwen3.8-flash retenu,
-      explicitement « pas au niveau »** — garde non franchie, verdicts
+      explicitement « pas au niveau »** (historique : remplace le 02/12/2026,
+      voir §9 et D-J18) — garde non franchie, verdicts
       sous contrôle humain, requalification à reprendre avec un modèle
       plus fort (seul gpt-6.1-sol qualifié à ce jour, κ 0,323 sur anciens
       textes). Jeux du 30/10 archivés (`artifacts/annotations-archive-
@@ -772,9 +781,18 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       précision = rappel = 1.0 (banc extraits minimaux versionnés + corpus réel `example/`
       20/20, témoin « The translator nodded. » conservé ; cf. J3) · [x] V-15 (J6, livré 05/11 :
       banc contrastif C-4)
-- [ ] V-9 sonde `judge_length_bias` (nom canonique) + transport stub biaise/neutre ;
+- [x] V-9 sonde `judge_length_bias` (nom canonique) + transport stub biaise/neutre ;
       sous-commande `probe judge-length-bias` (`--stub`, `--threshold`, `--max-items`) -
-      **instrument livre le 02/12, mesure LLM reelle en campagne separee (H8) : reste ouvert**
+      instrument livre le 02/12 ; **mesure LLM reelle (02/12, H8, n = 60 paires)** :
+      sonde `alert` (p = 0,0048, r ajuste = -0,256, sens allongees notees plus bas),
+      test apparie du protocole P(allongee > originale) = 13/60 = 0,217 (23/60 en sens
+      inverse, 24 ex aequo, signe exact p = 0,132 ; t apparie exact p = 0,052, permutation
+      p = 0,052) -> effet plausible mais non robuste au seuil 0,05, **biais non confirme,
+      reste ouvert** ; juge substitue `deepseek/deepseek-v4.1-flash-1017` (`thinking:off`)
+      car `qwen/qwen3.8-flash` inutilisable (600-850 s/appel, erreurs repetees), prompt v5,
+      1 passe (production : 3) -> caveat ; echantillon effectif 39 wpilot / 21 wwitness
+      (au lieu de 30/30) ; p de la sonde anti-conservateur en conception appariee
+      (120 items issus de 60 paires, traites comme independants)
 - [x] V-10a rapports `artifacts/probes/<work>/<date>.json` + CLI `probe` (dix sondes ; onze
       avec `judge-length-bias`, V-9 02/12) - 01/12 ; **garde de non-ecrasement (02/12)** :
       le writer refuse par defaut un rapport existant avec une erreur explicite nommant le
@@ -829,6 +847,18 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       et réparées, prompts `v5` (`v1`–`v4` figés), `MAP_INPUT_VERSION=2`, `STYLE_INPUT_VERSION=3`
 - [x] Fenêtrage dynamique du juge (lots contigus bornés par contexte du modèle, `max_token`,
       réserve de raisonnement) — 26/10
+- [x] **Juge sur snapshot 02/12/2026 (D-J18)** : `qwen/qwen3.8-flash` inutilisable
+      (600-850 s/appel, erreurs repetees pendant les campagnes du 02/12) -> role `judge` =
+      **`deepseek/deepseek-v4.1-flash-1017`**, thinking coupe, backend `bk_8257aa914bdc`,
+      `max_token:32768`, `output:json_schema` (spec effectif en base
+      `bk_8257aa914bdc:deepseek/deepseek-v4.1-flash-1017|thinking:off|max_token:32768|output:json_schema`).
+      Fumee via la passerelle : JSON analysable en ~10,9 s, 1,29e-05 USD. D-M9 satisfait :
+      deepseek est une autre famille que le traducteur `z-ai/glm-5.3-flash` (garde-fou porte
+      par l'admin, pas par le code). H8/V-9, la requalification kappa et l'A/B seconde chance
+      se mesurent avec ce juge ; les mesures anterieures doivent nommer leur juge.
+- [ ] **`.venv` racine casse (02/12/2026)** : `litellm.__file__` vaut `None` dans le `.venv`
+      racine ; les venvs de worktree sont sains. Item operationnel ouvert, non corrige dans
+      cette unite (docs seulement).
 - [x] Seconde chance sur les segments flaggés : rôle `second_chance_translator`, gate
       `second_chance_enabled` **off par défaut**, tentative guidée unique, re-QA complet, phase
       différée et groupée, garde anti-écrasement — 22–23/10
@@ -850,7 +880,9 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       requis pour la validation actuelle
 - [ ] A/B qualite/cout du fenetrage dynamique contre le mode fixe 25
 - [ ] **Seconde chance — avant activation par défaut** : A/B avec le gate ouvert (taux de flaggés
-      résolus sans humain, coût par segment accepté, MQM en aveugle) + recalibration du juge
+      resolus sans humain, cout par segment accepte, MQM en aveugle) + recalibration du juge.
+      Premier A/B le 02/12/2026 (23 fenetres, juge substitue) : porte a 0,05 inatteignable
+      (0/23 selectionnee, gain brut moyen +0,0097 non significatif) ; activation non justifiee.
 - [x] Docs : `architecture.md` §8.2/8.3 (déjà à jour), `deployment.md` (inventaire des
       variables), `implementation-plan.md` (`models.yaml`, `httpx`) - alignés 01/12
 
@@ -860,7 +892,9 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       annotate-export` (feuille aveugle) → remplissage `human` — **par proxy
       `anthropic/claude-sonnet-5.5`** (`annotate-fill`, délégation opérateur du 29/10, D-P2 ;
       relecture humaine reste souhaitable) → `annotate-merge` →
-      `translate-factory calibrate` / `POST /api/calibrate`
+      `translate-factory calibrate` / `POST /api/calibrate` ; **juge courant au 02/12/2026 :
+      `deepseek/deepseek-v4.1-flash-1017`** (D-J18), toute mesure anterieure doit nommer son
+      juge
 - [x] Pilote de coût 20 chapitres (J1) — 29/10, résultats §13
 - [x] Fumée E2E non-chinoise (J1) — 29/10 (B en→fr, C fr→en), résultats §13
 - [ ] Re-pilote de coût par paire + calibration `RATIO_BOUNDS` sur ja→fr

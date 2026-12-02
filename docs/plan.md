@@ -23,7 +23,7 @@ par paire de langues ; zh→fr reste le cas de référence et le test de non-ré
 |---|---|---|
 | Socle (ingestion, pré-passe, traduction, QA, export, orchestration, webui, séries, couche LiteLLM) | **Livré** | `CHECKLIST.md` §1–§8 |
 | Nommage des entités (`N1`–`N9`) | **Livré** | décisions §4.2 ; jeu annote zh->fr livre 02/12 ; reste les ablations du protocole (section 7) |
-| Lot A (corrections de correction) | **Livré** | `A-1`…`A-8` ; reste : calibrer la marge de seconde chance |
+| Lot A (corrections de correction) | **Livre** | `A-1`...`A-8` ; marge de seconde chance mesuree le 02/12/2026 (A/B 23 fenetres : 0,05 inatteignable, gain brut non significatif) |
 | Lot B (QA SOTA) | **Livré** | `B-1`...`B-9` (B-6/B-7/B-8/B-9 clôturés 30/10) ; constantes de routage migrées dans `Settings` (01/12) ; reste : écriture des jeux datés par `B-8` |
 | Lots C, D (D-9 inclus), E, F, G | **Livré** | §5 : J5 04/11, J6 05/11, D-9 05/11, J7 05/11, J8 06/11 |
 | Validation des hypotheses | `V-1`...`V-8`, `V-8a`, `V-11`, `V-14`, `V-15` livres ; `V-13` : corpus latin ferme 02/12, decision de promotion en attente de mesure | `V-10a` (CLI `probe`) livre 01/12 ; `V-10b` (onglet « Sondes ») livre 02/12 ; `V-9` : instrument livre 02/12, mesure LLM reelle en campagne separee ; `V-12` differe |
@@ -226,7 +226,7 @@ chapitre/œuvre jamais traduits (E-4 ✔).
 | T5 | Réparation appauvrie (ni style, scène, continuité, voisinage) | F-5 | ✔ (06/11 : scène + voisinage ±2 + but reformulate) |
 | T6 | Défaut sans `segment_ids` → réparation de la fenêtre entière | F-6 | ✔ (06/11 : locus probables ou warning) |
 | T7 | Continuité en début d'arc : verbatim = texte source non étiqueté | F-8 | ✔ (06/11 : omission au premier passage) |
-| T8 | Seconde chance : statut publié, marge, `reasoning_effort` | A-6 | ✔ (marge à calibrer) |
+| T8 | Seconde chance : statut publie, marge, `reasoning_effort` | A-6 | OK (marge mesuree 02/12 : 0,05 non atteint sur 23 fenetres ; gain brut +0,0097, IC95 -0,0113..+0,0292) |
 | T9 | `is_hard_window` : un segment escalade tout le chapitre ; heuristiques POEM/SYSTEM propres au zh | F-9 | ○ |
 | T10 | Hardcodés zh→fr en chemin générique (tu/vous, politesse, `chengyu`) | F-10 | ✔ (06/11 ; typos A-7 ✔) |
 | T11 | Température 0,2 en dur | F-9 | ○ |
@@ -385,6 +385,14 @@ chapitre/œuvre jamais traduits (E-4 ✔).
   fichier ; `QaCategory` = 6 valeurs (parité épinglée avec `prompts/v5/judge.md`).
 - **Seconde chance (A-6)** : compare le statut publié (`REPAIR` ramené à `FLAGGED`), marge
   `second_chance_min_gain` = 0,05, transmet `reasoning_effort`.
+  **Mesure du 02/12/2026** (A/B apparie, 23 fenetres wpilot+wwitness, juge substitue
+  `deepseek/deepseek-v4.1-flash-1017` `thinking:off`, `qwen/qwen3.8-flash` inutilisable) :
+  gain MQM brut moyen **+0,0097** (IC95 -0,0113..+0,0292), 15 hausses / 8 baisses / 0 egalite,
+  signe bilateral p=0,21 ; a 0,05 la porte selectionne **0/23** fenetre (gain realise 0).
+  Quatre fenetres depassent +0,05 en score seul, mais trois retombent en verdict `repair`
+  (rang inferieur a `flagged`) et une perd un segment accepte : sur cet echantillon l'ordre
+  rang -> acceptes -> score decide avant la marge. 0,05 est conserve (pre-enregistre, aucune
+  preuve de sur- ou sous-calibration) ; le blocage est le candidat seconde chance, pas le seuil.
 
 ### 4.5 Décisions du 29/10 soir (opérateur)
 
@@ -683,6 +691,23 @@ chapitre/œuvre jamais traduits (E-4 ✔).
   Jeux annotés du 30/10 archivés dans `artifacts/annotations-archive-
   20261030/` (artefacts hors git) — les jeux liés aux textes publiés
   sont stales à chaque re-traduction (« ré-exporter la feuille »).
+  **Statut (02/12/2026)** : juge historique, remplace par D-J18 ; qwen
+  n'est plus le juge courant.
+- **D-J18 (juge sur deepseek, 02/12/2026)** : operateur -
+  `qwen/qwen3.8-flash` est **operationnellement inutilisable** (600-850 s de
+  latence par appel, erreurs repetees pendant les campagnes du 02/12). Le role
+  `judge` est fixe a **`deepseek/deepseek-v4.1-flash-1017`**, thinking coupe,
+  sur le backend `bk_8257aa914bdc` ; la ligne du role en base (`pilot.db`) porte
+  `max_token:32768` et `output_mode:json_schema`. Spec effectif :
+  `bk_8257aa914bdc:deepseek/deepseek-v4.1-flash-1017|thinking:off|max_token:32768|output:json_schema`.
+  Verification : un appel de fumee via la passerelle du projet rend un JSON
+  analysable en ~10,9 s pour 1,29e-05 USD. **D-M9** : le traducteur est
+  `z-ai/glm-5.3-flash` ; deepseek appartient a une **autre famille**, le
+  garde-fou inter-familles est donc satisfait (il reste porte par l'admin, pas
+  par le code). **Consequence** : H8/V-9, la requalification kappa et les
+  campagnes A/B de seconde chance se mesurent avec ce juge ; toute mesure
+  anterieure prise avec `qwen/qwen3.8-flash` ou un autre juge doit **nommer son
+  juge**. Le prompt `v5` et le transport `json_schema` sont inchanges.
 - **D-J2 (application du jeu B-8)** : l'application manuelle des valeurs calibrées
   (`ts-2026-10-30`) est **reportée** jusqu'au verdict de capacité de D-J1 (la
   calibration a été mesurée avec l'ancien juge).
@@ -765,7 +790,12 @@ la CHECKLIST, et — dès J2 — une ablation (§7).
   alerte, `copy_similarity`). Decision de promotion de `target_script` /
   `target_language_id` en attente de mesure sur ce corpus. Verdict `ok` requis pour garder un de
   ces controles en `blocking` (§2.2).
-- **A-6 (reste)** : calibrer `second_chance_min_gain` en contexte réel (A/B).
+- **A-6 (reste)** : marge `second_chance_min_gain` mesuree en contexte reel le 02/12/2026
+  (A/B apparie, 23 fenetres wpilot+wwitness, juge substitue deepseek-v4.1-flash thinking:off).
+  Gain brut moyen +0,0097 (IC95 -0,0113..+0,0292), 15/8, signe p=0,21 ; 0,05 selectionne 0/23
+  fenetre (4 depassent +0,05 en score seul, mais rang/acceptes les bloquent). Conclusion :
+  0,05 conserve sans changement, porte inerte sur cet echantillon ; requalification du candidat
+  seconde chance requise avant ouverture par defaut.
 - **K3 — requalification κ du juge (03/11, D-J17 — mesure faite, dette
   actée)** : cycle complet D-J13 exécuté sur le jeu apparié D-J8 (39 dev /
   61 test, corpus glm, votes uniformisés par `rejudge`, fills proxy en
@@ -773,6 +803,7 @@ la CHECKLIST, et — dès J2 — une ablation (§7).
   basculé sur `qwen/qwen3.8-flash|thinking:on|max_token:32768|json_schema`
   : κ test **−0,011** (rappel 1/11) — **toujours sous la garde 0,30**,
   juge retenu mais explicitement « pas au niveau » (décision opérateur).
+  **Historique** : qwen n'est plus le juge courant depuis le 02/12/2026 (D-J18).
   Conséquence opérationnelle : verdicts du juge sous contrôle humain
   (flag = donnée de comparaison, jamais une garantie) ; la requalification
   reprendra avec un modèle plus fort. B-8 re-sweepé : poids `25/5/1/0`,
@@ -1307,7 +1338,7 @@ peut pas être automatisé.
 | H5 | Faux positifs de `check_ratio` | M | ✘ **verdict `alert` avec données (27/10, `example/`, 20 chapitres zh→en)** : bornes par défaut 0,5–3,0 signalent **20/20** chapitres (ratio observé 4,20–4,84) ; bornes proposées (famille cjk) 4,21–4,84 (FP 10 % sur le proposé : artefact des quantiles 1/99 % sur n = 20). Confirme que `check_ratio` doit rester `warning` et que toute paire hors `RATIO_BOUNDS` est mal bornée ; **ne calibre pas zh→fr a cette date**. **Corrigé (B-9, 30/10)** : bornes de famille du script source + borne robuste par médiane de fenêtre + plancher de longueur — re-mesuré sur le même corpus : **0/20 FP**, verdict `ok` (sonde sur contrôle réel). **Mesure 02/12** : zh->fr **0/990 FP** segments wpilot et **1/143 (0,7 %)** wwitness, en->fr **0/20**, fr->en **0/20**, verdict `ok` partout (seuil FP <= 5 % par paire mesurée ; les bornes proposées restent une proposition). Limites : mesure sur sorties machine publiées, pas référence humaine ; au niveau chapitre, zh->fr n'exerce que les bornes narration |
 | H6 | Faux positifs de `check_tu_vous` | M | ✔ banc construit (`V-6`) ; taux réel = corpus |
 | H7 | Part de `risks` qui escalade | M | ✔ sonde `hard_window_rate` ; **à adapter à F-9** |
-| H8 | Biais de longueur du juge en selection | J | ◐ **instrument livre (02/12, `V-9`)** : sonde `judge_length_bias` + stub biaise/neutre + CLI `probe judge-length-bias` ; mesure LLM reelle en campagne separee |
+| H8 | Biais de longueur du juge en selection | J | ◐ **mesure 02/12 (`V-9`, n = 60 paires zh->fr, wpilot + wwitness)** : sonde `judge_length_bias` = `alert` (p = 0,0048, r ajuste = -0,256, plus long note plus bas) ; test apparie du protocole : P(allongee > originale) = 13/60 = 0,217, 23/60 en sens inverse, 24 ex aequo, signe exact p = 0,132 (t apparie exact p = 0,052, permutation p = 0,052) -> **biais non confirme, reste ouvert** ; **juge substitue** `deepseek/deepseek-v4.1-flash-1017` (`thinking:off`) car `qwen/qwen3.8-flash` inutilisable (600-850 s/appel, erreurs repetees) ; prompt v5, 1 passe (production : 3) -> caveat ; echantillon effectif 39 wpilot / 21 wwitness (au lieu de 30/30) ; p de la sonde anti-conservateur en conception appariee (120 items issus de 60 paires traites comme independants) |
 | H9 | Confiance auto-déclarée mal calibrée | J | ✘ **confirmé avec données (V-8, 30/10, jeu annoté zh→fr)** : ECE = 0,645 (dev, n = 39) / 0,627 (test, n = 61) vs seuil pré-enregistré ≤ 0,10 — la confiance survend : moyenne 0,71–0,74 dans la tranche [0,6, 0,8] pour 9–11 % de segments réellement acceptés par l'humain ; aucune ligne sous 0,6 (le juge ne doute jamais, `confidence` inutile en soi) |
 | H10 | Fréquence de « Quoi? » émis | M | ✔ sonde `typography_delta` ; sans objet pour la correction (E-2 rend la typographie indépendante du modèle) |
 | **H11** | FP/FN de `copy_of_source` / `target_script` / `target_language_id` | M | ◐ **V-13 : corpus latin->latin ferme (02/12, copie 0/25/50/100 %, detection 100 % / 0 %)** ; decision de promotion en attente de mesure |
@@ -1357,7 +1388,7 @@ les tranche pas.
 | `MQM_FAIL_THRESHOLD` | 10,0 | `Settings` (repli `routing.py`) | calibrable |
 | `CONFIDENCE_THRESHOLD` | 0,6 | `Settings` (repli `routing.py`) | calibrable ; **non calibré** |
 | `minor_issue_threshold` | 3 | `Settings` | pré-enregistré ; livré 01/12 |
-| `second_chance_min_gain` | 0,05 | `Settings` | calibrable (A/B) |
+| `second_chance_min_gain` | 0,05 | `Settings` | mesure le 02/12/2026 : 0/23 fenetre atteint 0,05 ; conserve |
 | `generic_copy_of_source_ratio` | 90 (échelle rapidfuzz) | `Settings` | fixé par V-13 |
 | `generic_ngram_min_repeats` | 3 | `Settings` | fixé par sonde |
 | `generic_lingua_enabled` / `_min_confidence` | faux / 0,5 | `Settings` | fixé par V-13 |
@@ -1375,7 +1406,7 @@ les tranche pas.
 | `tu_vous` (banc construit) | précision = rappel = 100 % | test | cas à verdict connu |
 | `gender_agreement` (banc contrastif V-15, livré 05/11) | précision = rappel = 100 % sur l'enveloppe | test | cas construits (pronoms de sujet nuls, participes) ; demi-erreur « il est venue » = FN documenté |
 | Calibration juge | ECE ≤ 0,10 ; kappa ≥ seuil `calibration.py` | `calibration.py` | — |
-| `judge-length-bias` | `p > 0,05` | sonde | — |
+| `judge-length-bias` | `p > 0,05` | sonde | **mesure 02/12 (n = 60 paires)** : sonde p = 0,0048 (`alert`, p anti-conservateur en apparie), test apparie signe p = 0,132 (t exact p = 0,052, permutation p = 0,052) -> biais non confirme ; juge substitue `deepseek/deepseek-v4.1-flash-1017` (`thinking:off`), 1 passe (production : 3), echantillon 39/21 au lieu de 30/30, caveat H8 |
 | `llm_data_collection` / `llm_zdr` | `deny` / `true` (defauts ; `allow`, `null` et `false` possibles) | `Settings` / `llm/config_store.py` | decision operateur du 02/12/2026 ; envoyes en `provider.data_collection` et `provider.zdr: true` uniquement pour l'hote exact `openrouter.ai` ou `*.openrouter.ai` ; `null` + `false` n'envoient aucun bloc `provider` |
 | Paratexte répété (E-5b) | ≥ 80 % des chapitres | `Settings` | fixé par V-14 |
 
@@ -1762,7 +1793,7 @@ sert du cache et n'est pas refacturé).*
    |---|---|---|---|
    | `translator`, `analyst`, `council` | `xiaomi/mimo-v2.6-pro` | xiaomi | thinking activé (profil `toggle`) |
    | `extractor`, `summarizer`, `chapter_rule_generator` | `xiaomi/mimo-v2.6-flash` | xiaomi | thinking coupé |
-   | `judge` | `deepseek/deepseek-v4.1-flash-1017` | deepseek | thinking coupé |
+   | `judge` | `deepseek/deepseek-v4.1-flash-1017` | deepseek | thinking coupe ; confirme le 02/12/2026 (D-J18), `max_token:32768`, `output:json_schema` |
    | `namer` | `qwen/qwen3.8-flash` | qwen | thinking activé (profil `budget_tokens`, sans budget) |
    | `reviewer`, `second_chance_translator` | `z-ai/glm-5.3-flash` | z-ai | thinking activé (effort `medium` refusé par le profil publié `low/high/max` → thinking seul) |
 
@@ -1774,6 +1805,11 @@ sert du cache et n'est pas refacturé).*
    d'effort exploitable pour `translator` : **pas d'escalade d'effort** sur les fenêtres difficiles
    (profil `toggle`, D-M20) — limite connue de ce pilote. **Le choix du juge est une hypothèse** (petit
    modèle bon marché) : sa capacité se mesure en B-8 (garde de capacité).
+
+   **Etat courant au 02/12/2026** : le role `judge` est `deepseek/deepseek-v4.1-flash-1017`
+   (famille deepseek), thinking coupe, `max_token:32768`, `output:json_schema` ; `qwen/qwen3.8-flash`
+   est abandonne comme juge (600-850 s/appel, erreurs repetees ; D-J18). Le traducteur courant est
+   `z-ai/glm-5.3-flash` (D-J12) ; les autres lignes du tableau restent l'etat du pilote du 27/10.
 4. **Budget** : `budget_usd` = **10** (par run, pause à 90 %). Pire cas des trois chaînes : 30 USD,
    inférieur au crédit restant de la clé. Estimation attendue de quelques dollars (de l'ordre de 0,4 à
    1 M de jetons selon le modèle d'`architecture.md` §13) — **à remplacer par le coût mesuré**.
