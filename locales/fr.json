@@ -2,7 +2,7 @@
   "locale": "fr",
   "label": "Français",
   "source_locale": "",
-  "generated_at": "2026-12-02T10:01:03.319Z",
+  "generated_at": "2026-12-02T21:44:03.504Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -4040,7 +4040,7 @@
       "help": "models.thinking"
     },
     "models.models.catalog_hint": {
-      "text": "Listés par le fournisseur. Rien ne rejoint l'instance sans votre choix : utilisez Ajouter pour rendre un modèle disponible aux rôles.",
+      "text": "Chargés automatiquement pour le fournisseur sélectionné. Rien ne rejoint l'instance sans votre choix : utilisez Ajouter pour rendre un modèle disponible aux rôles.",
       "context": "Aide sous le titre du panneau du catalogue du fournisseur.",
       "help": "models.thinking"
     },

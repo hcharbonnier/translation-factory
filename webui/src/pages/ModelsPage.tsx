@@ -8,7 +8,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import {
   api,
   type LlmBackendInfo,
@@ -857,7 +857,7 @@ function ModelEditDialog({
   );
 }
 
-function ModelsTab({
+export function ModelsTab({
   canWrite,
   onError,
 }: {
@@ -872,7 +872,21 @@ function ModelsTab({
     queryFn: () => api<LlmBackendInfo[]>("/llm/backends"),
   });
   const [backendId, setBackendId] = useState<string>("");
-  const activeBackend = backendId || backends.data?.[0]?.id || "";
+  const backendList = backends.data;
+  // A selected backend that disappeared from the list falls back to the first
+  // available backend instead of keeping a stale selection.
+  const selectedBackendValid =
+    !backendId ||
+    !backendList ||
+    backendList.some((backend) => backend.id === backendId);
+  const activeBackend =
+    (selectedBackendValid ? backendId : "") || backendList?.[0]?.id || "";
+  useEffect(() => {
+    if (!backendList) return;
+    if (backendId && !backendList.some((backend) => backend.id === backendId)) {
+      setBackendId("");
+    }
+  }, [backendList, backendId]);
   const models = useQuery({
     queryKey: ["llm-models", activeBackend],
     queryFn: () => api<LlmModelInfo[]>(`/llm/backends/${activeBackend}/models`),
@@ -943,6 +957,19 @@ function ModelsTab({
     },
     onError: (err) => onError(err instanceof Error ? err.message : t("models.error")),
   });
+
+  // Load the provider catalogue automatically: once per backend per mount, on
+  // first render and whenever the selected backend changes. The ref prevents
+  // loops and duplicate calls on unrelated rerenders; the manual Refresh
+  // button stays available. Write access is required (admin endpoint).
+  const autoRefreshed = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!canWrite || !activeBackend) return;
+    if (autoRefreshed.current.has(activeBackend)) return;
+    if (refresh.isPending) return;
+    autoRefreshed.current.add(activeBackend);
+    refresh.mutate();
+  }, [activeBackend, canWrite, refresh.isPending]);
 
   /** Ajout à l'instance : le candidat devient choisi, proposé aux rôles. */
   const activate = useMutation({
