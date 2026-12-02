@@ -91,9 +91,9 @@ def measure(
             (work_id,),
         ).fetchall()
         segments = conn.execute(
-            "select s.id, ch.index, s.source_text "
+            'select s.id, ch."index", s.source_text '
             "from segments s join chapters ch on ch.id = s.chapter_id "
-            "where ch.work_id = ? order by ch.index, s.index",
+            'where ch.work_id = ? order by ch."index", s."index"',
             (work_id,),
         ).fetchall()
         reports[work_id] = measure_work(
