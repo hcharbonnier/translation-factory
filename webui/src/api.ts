@@ -824,6 +824,45 @@ export interface Budget {
   updated_at: string | null;
 }
 
+// ----------------------------------------------------------- HUD temps reel
+
+/** Requete LLM en vol dans le processus web (jamais de prompt ni secret). */
+export interface LiveLlmCall {
+  role: string;
+  model: string;
+  run_id: string | null;
+  backend_id: string | null;
+  started_at: string;
+  elapsed_ms: number;
+  thinking: boolean | null;
+}
+
+export interface LiveLlm {
+  count: number;
+  calls: LiveLlmCall[];
+}
+
+/** Job actif joint a son oeuvre et a sa progression courante. */
+export interface LiveJob {
+  id: number;
+  work_id: string;
+  work_title: string | null;
+  stage: string;
+  status: string;
+  started_at: string | null;
+  progress: JobProgress | null;
+}
+
+export interface LiveJobs {
+  count: number;
+  jobs: LiveJob[];
+}
+
+export interface LiveSnapshot {
+  llm: LiveLlm;
+  jobs: LiveJobs;
+}
+
 export interface WorkArchive {
   work_id: string;
   archived: boolean;

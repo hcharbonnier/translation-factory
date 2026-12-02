@@ -2,7 +2,7 @@
   "locale": "fr",
   "label": "Français",
   "source_locale": "",
-  "generated_at": "2026-12-02T22:37:12.592Z",
+  "generated_at": "2026-12-02T23:15:41.721Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -69,6 +69,141 @@
       "text": "Cliquer pour afficher les écrans en langage courant",
       "context": "Tooltip of the header toggle button while the technical vocabulary is active, explaining what the click will do.",
       "help": "simpleMode"
+    },
+    "hud.llm.short": {
+      "text": "LLM",
+      "context": "Libelle court du compteur des requetes LLM en vol, dans le bandeau de l'application.",
+      "help": null
+    },
+    "hud.jobs.short": {
+      "text": "Jobs",
+      "context": "Libelle court du compteur des jobs en cours, dans le bandeau de l'application.",
+      "help": null
+    },
+    "hud.llm.title": {
+      "text": "Requetes LLM en vol",
+      "context": "Infobulle du compteur LLM du bandeau de l'application.",
+      "help": null
+    },
+    "hud.jobs.title": {
+      "text": "Jobs en cours",
+      "context": "Infobulle du compteur des jobs du bandeau de l'application.",
+      "help": null
+    },
+    "hud.llm.aria": {
+      "text": "{count} requete(s) LLM en vol - ouvrir le detail",
+      "context": "Nom accessible du bouton du compteur LLM du bandeau : il annonce le nombre et ce que fait un clic.",
+      "help": null
+    },
+    "hud.jobs.aria": {
+      "text": "{count} job(s) en cours - ouvrir le detail",
+      "context": "Nom accessible du bouton du compteur des jobs du bandeau : il annonce le nombre et ce que fait un clic.",
+      "help": null
+    },
+    "hud.title.llm": {
+      "text": "Requetes LLM en vol",
+      "context": "Titre du dialogue qui liste les requetes LLM en vol.",
+      "help": null
+    },
+    "hud.title.jobs": {
+      "text": "Jobs en cours",
+      "context": "Titre du dialogue qui liste les jobs en cours.",
+      "help": null
+    },
+    "hud.refresh_note": {
+      "text": "Rafraichissement automatique toutes les 2 secondes tant que cette fenetre est ouverte.",
+      "context": "Note du dialogue de detail expliquant que les listes se rafraichissent automatiquement.",
+      "help": null
+    },
+    "hud.close": {
+      "text": "Fermer",
+      "context": "Bouton qui ferme le dialogue de detail (Echap et un clic sur le fond le ferment aussi).",
+      "help": null
+    },
+    "hud.empty.llm": {
+      "text": "Aucune requete LLM en vol.",
+      "context": "Message du dialogue LLM quand aucune requete n'est en vol.",
+      "help": null
+    },
+    "hud.empty.jobs": {
+      "text": "Aucun job en cours.",
+      "context": "Message du dialogue des jobs quand aucun job n'est en cours.",
+      "help": null
+    },
+    "hud.error": {
+      "text": "Impossible de charger les compteurs en direct.",
+      "context": "Message du dialogue de detail quand la requete au serveur echoue.",
+      "help": null
+    },
+    "hud.col.role": {
+      "text": "Role",
+      "context": "En-tete de colonne du dialogue LLM : le role qui a emis la requete.",
+      "help": null
+    },
+    "hud.col.model": {
+      "text": "Modele",
+      "context": "En-tete de colonne du dialogue LLM : le modele utilise par la requete.",
+      "help": null
+    },
+    "hud.col.run": {
+      "text": "Run",
+      "context": "En-tete de colonne du dialogue LLM : l'identifiant du run qui a emis la requete.",
+      "help": null
+    },
+    "hud.col.backend": {
+      "text": "Backend",
+      "context": "En-tete de colonne du dialogue LLM : le backend qui sert la requete.",
+      "help": null
+    },
+    "hud.col.duration": {
+      "text": "Duree",
+      "context": "En-tete de colonne du dialogue LLM : depuis combien de temps la requete est en vol.",
+      "help": null
+    },
+    "hud.col.thinking": {
+      "text": "Raisonnement",
+      "context": "En-tete de colonne du dialogue LLM : indique si le raisonnement est active pour la requete.",
+      "help": null
+    },
+    "hud.col.work": {
+      "text": "Oeuvre",
+      "context": "En-tete de colonne du dialogue des jobs : l'oeuvre a laquelle appartient le job.",
+      "help": null
+    },
+    "hud.col.stage": {
+      "text": "Etape",
+      "context": "En-tete de colonne du dialogue des jobs : l'etape du pipeline du job.",
+      "help": null
+    },
+    "hud.col.status": {
+      "text": "Statut",
+      "context": "En-tete de colonne du dialogue des jobs : le statut courant du job.",
+      "help": null
+    },
+    "hud.col.started": {
+      "text": "Debut",
+      "context": "En-tete de colonne du dialogue des jobs : l'heure de demarrage du job.",
+      "help": null
+    },
+    "hud.col.progress": {
+      "text": "Progression",
+      "context": "En-tete de colonne du dialogue des jobs : la progression courante du job.",
+      "help": null
+    },
+    "hud.thinking.on": {
+      "text": "oui",
+      "context": "Valeur de la colonne Raisonnement du dialogue LLM quand le raisonnement est active.",
+      "help": null
+    },
+    "hud.thinking.off": {
+      "text": "non",
+      "context": "Valeur de la colonne Raisonnement du dialogue LLM quand le raisonnement est desactive.",
+      "help": null
+    },
+    "hud.progress": {
+      "text": "Progression",
+      "context": "Libelle de repli de la colonne progression du dialogue des jobs.",
+      "help": null
     },
     "common.loading": {
       "text": "Chargement…",
