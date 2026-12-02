@@ -1390,10 +1390,31 @@ les tranche pas.
   seuls de gros effets sont détectables — sinon verdict « non concluant », jamais « pas d'effet »).
   Proxys automatiques (comptes de contrôles déterministes, taux de `flagged`, QE si J9) pour trier
   entre deux campagnes humaines.
-- **États comparés** : (0) tag `bc03800` ; (1) HEAD au pilote (A + B livrés) ; puis un état par
-  jalon : J2 (B clos), J3, J4 (E), J5+J6 (C, D), J7 (F, une sous-étape à la fois), J8 (G).
-  Métriques : score MQM humain, kappa juge/humain, FP/FN par contrôle, taux de `flagged`, coût et
-  latence, **coût du juge séparément**.
+- **Etats compares** : la campagne compare des etats de code adresses par SHA (aucun tag nouveau
+  n'est cree). Chaque SHA ci-dessous est un commit present dans le depot et ancetre du HEAD
+  documente ; la colonne "preuve" donne le message ou le tag qui l'identifie. Un etat non liste
+  ci-dessous n'est pas un etat de campagne.
+
+  | Etat | SHA | Date | Preuve | Reproductible depuis le depot seul |
+  |---|---|---|---|---|
+  | (0) Baseline pre-qualite | `bc03800727d1c38afd45b95da97aaa8e83ce996f` | 2026-10-26 | tag annote `baseline-0-pre-qualite` -> commit `bc03800` ; sujet "bug fixes : 15 anomalies corrigees du pipeline (BF-01 a BF-15)" | Oui, code |
+  | (1) Pilote / J2 (lot B clos) | `5e47c5c1d3b1c03dfcd99e160f47037b3ab5c2c1` | 2026-10-30 | commit "J2 B-8 ... J2 cloture" ; depart documente du pilote = tag `baseline-ab-v8a` -> `aeed2ca7ffb3e2fcad1b883db1889bc9d1e5af9c` (2026-10-27, A + B-1..B-5 + V-8a) | Oui, code ; mesures non rejouables sans `example/` ni `archive/pilot-j1-20261029.db` (29/10/2026) |
+  | (2) HEAD apres J8 | `a8c887506b66f133dd2a702e617d7c2f2299324a` | 2026-12-02 | HEAD de `litellm` avant ce document ("Merge branch 'docs/post-provider-fixes' into litellm") ; les commits de documentation posterieurs ne changent pas le code compare | Oui, code |
+  | J3 | `691e6f77a9861dfc290a787af488c6a9c3b9ddbe` | 2026-11-04 | commit "E-5 + F-7 ... (J3)" ; `512c29cdb30646863909fda48e36f8af4381323f` (E-5b + V-14, J3) en est l'ancetre | Oui, code ; donnees : `archive/pilot-j3-20261104.db` (04/11/2026) et `archive/wpilot-export-pre-j3-20261104.epub` |
+  | J4 | `e874792267ba6768d2ddcdab4e2724942b1bac70` | 2026-11-04 | commit "J4 (Lot E) : profils typographiques et linguistiques, titres traduits, export hierarchique, indicateur de prompt" ; corrections post-J4 `72cad65c6cc75cda9b1ef491c562c22fdee9d33e` non incluses | Oui, code |
+  | J5 | `e296ef60cdded6e7f647245e6c958f8b105a84a4` | 2026-11-05 | commit "J5 - Pre-passe v2 ..." ; corrections post-J5 `d32125a12fb8e3a71fc743922ea021ac35a362eb` non incluses | Oui, code |
+  | J6 | `9460705af3c8456a935b3d58071ca256751a54bc` | 2026-11-05 | commit "J6 - Assemblage du contexte et rendu (campagne 1) ..." ; D-9 (`54a56a6`, `0ebf601`) posterieur non inclus | Oui, code |
+  | J7 | `ff0318973d4685ca6479581fd4967a9ae71b7d71` | 2026-11-06 | commit "F-10 ... (J7)", dernier commit J7 avant J8 ; sous-etapes : F-2 `8ee3ac1`, F-4 `6f1e2c6`, F-5 `e7e5cd1`, F-6 `1f5405f`, F-8 `89c43b1`, F-9 `b1a9e82` a `61e2585`, F-10 `ff03189` | Oui, code |
+  | J8 | `7378347397763a6758963fa91e600b241652b4c0` | 2026-11-06 | commit "G-4 ... (J8)", dernier commit J8 avant les durcissements post-J8 ; sous-etapes : G-1 `089eb60`, G-2 `2dd85a8`, G-3 `e55ab1b`, G-4 `7378347` | Oui, code |
+
+  Notes : les SHAs se verifient par `git cat-file -t <sha>` -> `commit`. J1 (jeu annote, 29-30/10)
+  se cloture a `6365b16` ; J2 (B-8, calibration, "J2 cloture") est l'etat (1) retenu. Les fichiers
+  `archive/*.db` et `example/` sont hors git (`archive/` et `example/` ignores) : la reproductibilite
+  "depot seul" vaut pour le code, pas pour les mesures deja publiees. Aucun etat J2-J8 n'est
+  "non identifiable par SHA" ; le repli documente, si un etat manquait, serait la base archivee
+  datee (`archive/pilot-j1-20261029.db`, `archive/pilot-j3-20261104.db`).
+- **Metriques** : score MQM humain, kappa juge/humain, FP/FN par controle, taux de `flagged`, cout
+  et latence, **cout du juge separement**.
 - **Nommage (reste à faire)** : jeu annoté de noms propres par paire (personnages, lieux, factions,
   techniques, titres), notation MQM terminologie ; ablation (a) repli identité, (b) mécanique seule,
   (c) + `namer`, (d) + conseil, sur le pilote ; critère d'acceptation : **0** décision de repli non
