@@ -803,7 +803,7 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       (`{budget_tokens}`) sans effet mesuré (budget 500 → 7 903 tokens de raisonnement). Seul
       `reasoning_effort` (paramètre OpenAI top-level) agit : `none` = 0 token, `low` = borné.
       Posé : `judge=none`, `glm=low`. `tool_choice` (objet) refusé en mode thinking côté Alibaba →
-      `output_mode=json_schema` pour `namer`. Valide le 02/12/2026 (voir §16) : surface
+      `output_mode=json_schema` pour `namer`. Instruit le 02/12/2026 (voir §16) : surface
       `/responses` du SDK et rendu des couts a paliers.
 - [x] Gates VRAM / residence des poids + KV caches / template Nemotron : **non applicables** et
       clos comme tels (doctrine : aucun hebergement LLM dans ce projet, les modeles sont appeles
@@ -1009,7 +1009,7 @@ tokens par appel, cout constate < 0,001 USD.
 |---|---|---|---|---|
 | chat via `LlmGateway.complete_text` -> `litellm.acompletion` | works ; `llm_calls` porte l'usage (11 in / 2 out) ; cout journalise 0,0 | `deepseek/deepseek-v4-flash` | 1 | ~0,0000014 USD (fournisseur) |
 | `/responses` via `litellm.aresponses` | works apres installation de `mcp` ; BLOCKED sans ce paquet (litellm 1.106.3 importe `litellm.responses.mcp.*` avant de lire `_skip_mcp_handler`) | `deepseek/deepseek-v4-flash` | 1 | ~0,0000014 USD |
-| `reasoning_effort` | works ; `reasoning_effort=low` accepte (23 tokens de sortie, raisonnement compris) | `deepseek/deepseek-v4-flash` | 1 | ~0,0000052 USD (carte) |
+| `reasoning_effort` | works ; `reasoning_effort=low` accepte (23 tokens de sortie, raisonnement compris) | `deepseek/deepseek-v4-flash` | 1 | ~0,0000052 USD (tarif live) |
 | privacy OpenRouter | non verifiable par API ; `/api/v1/auth/key` n'expose aucun champ privacy/training | n/a | 0 | 0 |
 | cache carte SDK | pas de TTL ; carte chargee a l'import, mutation visible dans le processus, processus neuf recharge | n/a | 0 | 0 |
 
