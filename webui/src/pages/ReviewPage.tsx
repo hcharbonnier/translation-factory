@@ -301,7 +301,10 @@ function SegmentRow({
             : ""),
       );
     },
-    onError: (err) => setError(err instanceof Error ? err.message : t("review.error")),
+    onError: (err) => {
+      setProposalNote(null);
+      setError(err instanceof Error ? err.message : t("review.error"));
+    },
   });
 
   const mark = useMutation({
