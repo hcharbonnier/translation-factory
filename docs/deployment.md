@@ -130,6 +130,14 @@ PostgreSQL est la source de verite du pipeline. Les deux operations s'appuient
 sur `pg_dump` / `pg_restore` (paquet `postgresql-client`) : pas de copie a chaud
 des fichiers du serveur.
 
+Utiliser un client de meme version majeure que le serveur. Un `pg_dump` 18
+produit un `SET transaction_timeout` que PostgreSQL 16 refuse, ce qui fait
+echouer la restauration (`--single-transaction` annule tout). Sur un serveur 16,
+placer le client 16 en tete du `PATH` (par exemple
+`export PATH=/usr/lib/postgresql/16/bin:$PATH`) ou installer
+`postgresql-client-16` depuis le depot PGDG. Verifier avec `pg_dump --version`
+avant le drill.
+
 ### Sauvegarde
 
 ```bash
