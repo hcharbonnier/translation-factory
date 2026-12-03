@@ -244,7 +244,7 @@ describe("LiveHud", () => {
     fireEvent.click(row);
 
     const detail = await screen.findByRole("dialog", { name: "LLM request" });
-    expect(within(detail).getByText("Request")).toBeTruthy();
+    expect(await within(detail).findByText("Request")).toBeTruthy();
     await waitFor(() => expect(detail.textContent ?? "").toContain('"content": "bonjour"'));
     expect(detail.textContent ?? "").toContain("128 B");
     expect(detail.textContent ?? "").toContain(".0123");
