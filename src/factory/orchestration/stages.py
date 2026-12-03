@@ -798,6 +798,7 @@ async def run_audit_stage(ctx: StageContext) -> dict[str, Any]:
             _gateway,
             checkpoint=ctx.checkpoint,
             progress=_audit_progress,
+            job_id=ctx.job_id,
         )
         await session.commit()
     # Empreinte des entrées **après** la boucle : la correction change les

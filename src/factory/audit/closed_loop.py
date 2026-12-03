@@ -186,6 +186,7 @@ async def run_audit_correction(
     max_rounds: int | None = None,
     checkpoint: Checkpoint | None = None,
     progress: ProgressFn | None = None,
+    job_id: int | None = None,
 ) -> AuditLoopResult:
     """Audite, rouvre les segments `blocking`, re-traduit et re-audite (G-1).
 
@@ -321,6 +322,7 @@ async def run_audit_correction(
             checkpoint=checkpoint,
             progress=progress,
             invalidate=True,
+            job_id=job_id,
         )
         loop.retranslated_segments += int(summary.get("segments", 0))
 
