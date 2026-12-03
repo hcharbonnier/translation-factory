@@ -577,6 +577,129 @@ def test_migration_0032_upgrades_and_downgrades_sqlite(tmp_path: Path) -> None:
     assert version == "0031"
 
 
+def test_ensure_schema_replays_0031_0032_on_legacy_sqlite(tmp_path: Path) -> None:
+    """Base dev anterieure a `0031`/`0032` : le chemin dev (`ensure_schema`,
+    sans Alembic) doit ajouter les colonnes de debug LLM et la politique de
+    traduction, sans backfill ni perte de donnees, et rester idempotent."""
+    import asyncio
+
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from factory.db.engine import ensure_schema
+
+    db = tmp_path / "legacy-0032.db"
+    setup = create_engine(f"sqlite:///{db}", future=True)
+    try:
+        with setup.begin() as conn:
+            conn.execute(
+                text("CREATE TABLE works (id VARCHAR(32) PRIMARY KEY, title VARCHAR(512))")
+            )
+            conn.execute(text("INSERT INTO works (id, title) VALUES ('w1', 'Existing')"))
+            conn.execute(
+                text(
+                    "CREATE TABLE llm_calls ("
+                    " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                    " role VARCHAR(32) NOT NULL,"
+                    " model VARCHAR(256) NOT NULL,"
+                    " status VARCHAR(16) NOT NULL)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO llm_calls (role, model, status) "
+                    "VALUES ('extractor', 'm/e', 'ok')"
+                )
+            )
+    finally:
+        setup.dispose()
+
+    async def run() -> None:
+        engine = create_async_engine(f"sqlite+aiosqlite:///{db}")
+        try:
+            await ensure_schema(engine)
+        finally:
+            await engine.dispose()
+
+    def read_state() -> dict[str, object]:
+        check = create_engine(f"sqlite:///{db}", future=True)
+        try:
+            with check.connect() as conn:
+                works = {
+                    row[1]: (row[2], row[3], row[4])
+                    for row in conn.exec_driver_sql("PRAGMA table_info(works)")
+                }
+                calls = {
+                    row[1] for row in conn.exec_driver_sql("PRAGMA table_info(llm_calls)")
+                }
+                policy = conn.exec_driver_sql(
+                    "SELECT translation_policy, translation_policy_origin "
+                    "FROM works WHERE id = 'w1'"
+                ).fetchone()
+                debug = conn.exec_driver_sql(
+                    "SELECT request_payload, response_payload, request_bytes, "
+                    "response_bytes, thinking FROM llm_calls WHERE role = 'extractor'"
+                ).fetchone()
+            return {
+                "works": works,
+                "calls": calls,
+                "policy": tuple(policy),
+                "debug": tuple(debug),
+            }
+        finally:
+            check.dispose()
+
+    asyncio.run(run())
+    state = read_state()
+    works = state["works"]
+    assert works["translation_policy"] == ("JSON", 0, None)
+    assert works["translation_policy_origin"] == ("VARCHAR(64)", 0, None)
+    assert state["policy"] == (None, None), "oeuvre existante : NULL = auto, rien d'invente"
+    assert {
+        "request_payload",
+        "response_payload",
+        "request_bytes",
+        "response_bytes",
+        "thinking",
+    } <= state["calls"]
+    assert state["debug"] == (None, None, None, None, None), "aucun backfill"
+    asyncio.run(run())
+    assert read_state() == state, "rejeu idempotent"
+
+
+def test_ensure_schema_fresh_sqlite_has_policy_columns(tmp_path: Path) -> None:
+    """Base dev neuve : `create_all` cree `works` avec les colonnes de `0032` ;
+    le rejeu des correctifs reste un no-op (aucune erreur de duplication)."""
+    import asyncio
+
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from factory.db.engine import ensure_schema
+
+    db = tmp_path / "fresh-0032.db"
+
+    async def run() -> None:
+        engine = create_async_engine(f"sqlite+aiosqlite:///{db}")
+        try:
+            await ensure_schema(engine)
+            await ensure_schema(engine)
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
+    check = create_engine(f"sqlite:///{db}", future=True)
+    try:
+        with check.connect() as conn:
+            works = {
+                row[1]: (row[2], row[3], row[4])
+                for row in conn.exec_driver_sql("PRAGMA table_info(works)")
+            }
+    finally:
+        check.dispose()
+    # Parite avec la base mise a niveau : memes types, nullabilite et defaut.
+    assert works["translation_policy"] == ("JSON", 0, None)
+    assert works["translation_policy_origin"] == ("VARCHAR(64)", 0, None)
+
+
 def _psycopg_url(url: str) -> str:
     return url.replace("postgresql://", "postgresql+psycopg://")
 

@@ -218,6 +218,21 @@ SQLITE_COLUMN_PATCHES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
     ("llm_calls", "request_bytes", "ALTER TABLE llm_calls ADD COLUMN request_bytes INTEGER", ()),
     ("llm_calls", "response_bytes", "ALTER TABLE llm_calls ADD COLUMN response_bytes INTEGER", ()),
     ("llm_calls", "thinking", "ALTER TABLE llm_calls ADD COLUMN thinking JSON", ()),
+    # `0032` : politique de traduction des noms propres, additive et nullable
+    # (NULL = `auto` sur les trois categories : aucune oeuvre existante ne
+    # change de comportement, aucun backfill).
+    (
+        "works",
+        "translation_policy",
+        "ALTER TABLE works ADD COLUMN translation_policy JSON",
+        (),
+    ),
+    (
+        "works",
+        "translation_policy_origin",
+        "ALTER TABLE works ADD COLUMN translation_policy_origin VARCHAR(64)",
+        (),
+    ),
 )
 
 
