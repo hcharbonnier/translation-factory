@@ -978,6 +978,7 @@ def _paired_delta_ci(
     pred: str,
     *,
     classes: Sequence[str],
+    positive: str = "repair",
     seed: int,
     iterations: int = 1000,
 ) -> dict[str, Any]:
