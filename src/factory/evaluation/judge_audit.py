@@ -31,7 +31,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, Literal
 
 Decision = Literal["accepted", "flagged", "repair"]
 Bar = Literal["e6", "major"]
@@ -363,7 +363,7 @@ def _human(row: Json) -> Decision:
     value = str(row.get("human") or "")
     if value not in CLASSES:
         raise AuditInputError(f"{row.get('segment_id')!r} : label humain inconnu {value!r}")
-    return cast(Decision, value)
+    return value
 
 
 def _confidence(row: Json) -> float:
