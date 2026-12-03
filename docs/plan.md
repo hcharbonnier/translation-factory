@@ -83,8 +83,8 @@ Etat de reference : HEAD `669d7dc` (merge de `eval/judge-second-rater-kimi` dans
 `litellm`), image deployee `translation-factory:litellm-669d7dc` (id `63bc2ba89de1`).
 Verification : suite complete **2055 passes, 2 skips** ; `ruff` et `mypy` propres
 (**181 fichiers**) ; webui `npm test` **12 fichiers / 54 tests** et `npm run build` OK.
-Aucun de ces lots ne modifie les seuils pre-enregistres (`RATIO_BOUNDS` inchange), la
-grille du juge, les prompts ni les invariants ; J9/R1 restent ouverts.
+Aucun de ces lots ne modifie `RATIO_BOUNDS` (les bornes de paire restent
+inchangees), la grille du juge, les prompts ni les invariants ; J9/R1 restent ouverts.
 
 - **Corpus candidats** : XLSum et `laion/Project-Gutenberg` consignes comme points de
   depart possibles (section 7, annexe A), sans adoption ni mesure.
@@ -911,8 +911,9 @@ chapitre/œuvre jamais traduits (E-4 ✔).
   `deepseek/deepseek-v4.1-flash-1017` et du proxy `anthropic/claude-sonnet-5.5`.
   Protocole **pre-enregistre et gele avant tout appel** (echantillon stratifie
   deterministe, IDs opaques, grille MQM v5 identique, thinking on, `max_token`
-  32768, `output:json_schema`, graine 20261203) : **N = 60** (population 100
-  segments, 6 `system` exclus, 39 dev / 61 test), **20 appels** (20 ok, 0 erreur),
+  32768, `output:json_schema`, graine 20261203) : **N = 60** tire d'une population
+  de reference de 100 segments (39 dev / 61 test ; 94 eligibles apres exclusion de
+  6 `system`), **20 appels** (20 ok, 0 erreur),
   cout **0,54948057 USD** (projete 5,8303229, plafond 20 jamais depasse). Accords
   barre majeure : juge vs Kimi operationnel exactitude 0,933 [0,867, 0,983],
   kappa 0,565 [-0,023, 0,880], sensibilite 0,750, specificite 0,946 ; semantique

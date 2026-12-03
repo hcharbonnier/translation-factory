@@ -624,7 +624,8 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
       `anthropic/claude-sonnet-5.5` ; thinking on, `max_token` 32768,
       `output:json_schema`, graine 20261203. Protocole **pre-enregistre et gele
       avant tout appel** (echantillon stratifie deterministe, IDs opaques, grille
-      MQM v5 identique) : **N = 60** (39 dev / 61 test, 6 `system` exclus),
+      MQM v5 identique) : **N = 60** tire d'une population de reference de 100
+      segments (39 dev / 61 test ; 94 eligibles apres exclusion de 6 `system`),
       **20 appels**, 20 ok / 0 erreur, cout **0,54948057 USD** (projete
       5,8303229, plafond 20, jamais depasse). Accords barre majeure : juge vs
       Kimi operationnel exactitude 0,933 [0,867, 0,983], kappa 0,565
