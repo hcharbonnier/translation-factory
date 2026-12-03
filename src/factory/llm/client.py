@@ -1713,6 +1713,7 @@ class LlmGateway:
         conn: BackendConn | None = None,
         max_attempts: int = 15,
         capture: DebugCapture | None = None,
+        token: str = "",
     ) -> tuple[str, Usage, int, float | None]:
         """Envoie la requête, avec repli de transport si le backend refuse le champ.
 
