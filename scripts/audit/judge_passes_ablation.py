@@ -541,10 +541,15 @@ def prepare(args: argparse.Namespace) -> dict[str, Any]:
 async def run(args: argparse.Namespace) -> dict[str, Any]:
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
+    selected = (
+        {int(part) for part in args.arms.split(",") if part.strip()}
+        if args.arms
+        else set(ARMS)
+    )
     payloads = [
         row
         for row in read_jsonl(args.payloads)
-        if not args.arms or int(row["passes"]) in set(args.arms)
+        if int(row["passes"]) in selected
     ]
     if not payloads:
         raise AblationError("aucune charge utile pour les bras demandes")
