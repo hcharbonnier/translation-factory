@@ -1470,7 +1470,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
-        result = asyncio.run(args.func(args))
+        if args.command in ("prepare", "score"):
+            result = args.func(args)
+        else:
+            result = asyncio.run(args.func(args))
     except AblationError as exc:
         print(f"ERREUR: {exc}", file=sys.stderr)
         return 2
