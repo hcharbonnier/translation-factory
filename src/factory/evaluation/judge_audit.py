@@ -1299,10 +1299,29 @@ def integrity_findings(
     )
 
     dist = _work_type_distribution(panel)
+    drift = False
+    for group in ("works", "types"):
+        dev_counts = _mapping(_mapping(dist.get("dev")).get(group))
+        test_counts = _mapping(_mapping(dist.get("test")).get(group))
+        dev_total = sum(int(value) for value in dev_counts.values())
+        test_total = sum(int(value) for value in test_counts.values())
+        for name in set(dev_counts) | set(test_counts):
+            dev_n = int(dev_counts.get(name, 0))
+            test_n = int(test_counts.get(name, 0))
+            if (dev_n == 0) != (test_n == 0):
+                drift = True
+            if (
+                dev_total
+                and test_total
+                and abs(dev_n / dev_total - test_n / test_total) > 0.25
+            ):
+                drift = True
     add(
         "sampling_stratification",
-        _status(False, False),
-        "distribution par oeuvre/type inventoriee (pas de derive de split mesuree)",
+        _status(False, drift),
+        "distribution par oeuvre/type inventoriee (pas de derive de split mesuree)"
+        if not drift
+        else "derive de stratification : une oeuvre/type present d'un cote manque de l'autre",
         dist,
     )
 
@@ -1394,15 +1413,22 @@ def inventory_db(path: Path) -> dict[str, object]:
         ]
         result["tables"] = tables
         if "qa_results" in tables:
-            rows = cursor.execute(
-                "select judge_model, kind, verdict, count(*) as n "
-                "from qa_results group by judge_model, kind, verdict "
-                "order by judge_model, kind, verdict"
+            rows = [
+                dict(row)
+                for row in cursor.execute(
+                    "select judge_model, kind, verdict, count(*) as n "
+                    "from qa_results group by judge_model, kind, verdict "
+                    "order by judge_model, kind, verdict"
+                )
+            ]
+            result["qa_results"] = rows
+            result["qa_total"] = sum(int(row.get("n") or 0) for row in rows)
+            result["judge_total"] = sum(
+                int(row.get("n") or 0) for row in rows if row.get("kind") == "judge"
             )
-            result["qa_results"] = [dict(row) for row in rows]
         if "llm_roles" in tables:
-            rows = cursor.execute("select role, model from llm_roles order by role")
-            result["llm_roles"] = [dict(row) for row in rows]
+            role_rows = cursor.execute("select role, model from llm_roles order by role")
+            result["llm_roles"] = [dict(row) for row in role_rows]
         connection.close()
     except sqlite3.Error as exc:
         result["error"] = str(exc)
@@ -1942,7 +1968,8 @@ def render_markdown(report: Mapping[str, Any]) -> str:
         {
             "path": _mapping(item.get("file")).get("path"),
             "exists": _mapping(item.get("file")).get("exists"),
-            "qa_rows": len(item.get("qa_results", [])),
+            "qa_rows": item.get("qa_total"),
+            "judge_rows": item.get("judge_total"),
         }
         for item in _mapping(report.get("inventory")).get("databases", [])
         if isinstance(item, dict)
@@ -2021,7 +2048,7 @@ def render_markdown(report: Mapping[str, Any]) -> str:
             "",
             "## Bases inventoriees (lecture seule)",
             "",
-            *_table(db_rows, ["path", "exists", "qa_rows"]),
+            *_table(db_rows, ["path", "exists", "qa_rows", "judge_rows"]),
             "",
             "## Injection deterministe (sans LLM)",
             "",
