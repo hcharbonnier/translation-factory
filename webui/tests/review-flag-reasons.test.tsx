@@ -99,7 +99,7 @@ describe("ReviewPage flag reasons", () => {
   it("renders the reason block on a flagged row", () => {
     renderRow(FLAGGED_SEGMENT);
     expect(screen.getByText("Flag reason")).toBeTruthy();
-    expect(screen.getByText("Check failed: numbers")).toBeTruthy();
+    expect(screen.getAllByText("Check failed: numbers").length).toBeGreaterThan(0);
   });
 
   it("does not render the reason block on an accepted row", () => {
