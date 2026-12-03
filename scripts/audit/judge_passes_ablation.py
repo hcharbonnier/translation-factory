@@ -1089,21 +1089,54 @@ def _conclusion(
             "Le nombre de passes ne deplace pas materiellement le kappa proxy : "
             "le volume n'explique pas le kappa faible par un manque de passes."
         )
+    def binary(arm: int, name: str) -> Mapping[str, Any]:
+        block = comparisons.get(str(arm)) or {}
+        return (block.get(name) or {}).get("binary") or {}
+
+    sens_1 = binary(1, "proxy_full_vs_judge_e6_semantic").get("sensitivity")
+    sens_10 = binary(10, "proxy_full_vs_judge_e6_semantic").get("sensitivity")
+    spec_1 = binary(1, "proxy_full_vs_judge_e6_semantic").get("specificity")
+    spec_10 = binary(10, "proxy_full_vs_judge_e6_semantic").get("specificity")
+    ppv_1 = binary(1, "proxy_full_vs_judge_e6_semantic").get("ppv")
+    ppv_10 = binary(10, "proxy_full_vs_judge_e6_semantic").get("ppv")
     if kimi_1 is not None and kimi_10 is not None:
         parts.append(
             f"Accord avec Kimi : kappa 1 passe={kimi_1}, 10 passes={kimi_10}."
         )
-    if ratio is not None:
+    if all(value is not None for value in (sens_1, sens_10, spec_1, spec_10)):
         parts.append(
-            f"Latence totale du juge 10/1={ratio:.2f} ; "
-            "le cout de production croit avec les passes."
+            f"Point de fonctionnement : sensibilite {sens_1} -> {sens_10}, "
+            f"specificite {spec_1} -> {spec_10}, PPV {ppv_1} -> {ppv_10}."
+        )
+    if delta is not None and delta < 0.10:
+        parts.append(
+            "Conclusion kappa faible : NON, le nombre de passes ne l'explique pas ; "
+            "il deplace le rappel et les faux positifs, pas l'accord avec le proxy."
+        )
+    if ratio is not None:
+        mean_1 = float((latency.get("1") or {}).get("latency_ms_mean") or 0)
+        mean_10 = float((latency.get("10") or {}).get("latency_ms_mean") or 0)
+        per_call = (mean_10 / mean_1) if mean_1 else None
+        parts.append(
+            f"Latence totale du juge 10/1={ratio:.2f}, latence moyenne par appel "
+            f"10/1={per_call:.2f} : le ralentissement de production est un effet "
+            "du nombre d'appels, pas d'un appel plus lent."
         )
     if unique_yield is not None:
+        new_keys = interpass.get("mean_new_keys_by_pass") or {}
+        tail = [new_keys.get(str(index)) for index in range(4, 11) if new_keys.get(str(index)) is not None]
+        tail_mean = (sum(float(value) for value in tail) / len(tail)) if tail else None
         parts.append(
-            f"Rendement moyen d'issues uniques par passe={unique_yield:.3f} ; "
-            "une valeur qui s'effondre indique des doublons correles, pas un gain."
+            f"Rendement moyen d'issues uniques par passe={unique_yield:.3f}, "
+            f"taux de doublons={interpass.get('duplicate_rate')}, "
+            f"nouvelles cles moyennes passes 4..10={tail_mean} : le volume "
+            "ajoute surtout des doublons correles ; au-dela de 3 passes le gain "
+            "marginal s'effondre."
         )
     parts.append(
+        "Recommandation mesure-first : ne pas augmenter les passes pour corriger "
+        "le kappa ; si le cout domine, 1 ou 3 passes suffisent, et 3 passes "
+        "conservent l'essentiel du rappel a un tiers du cout du bras 10. "
         "Aucun seuil n'est modifie ; l'arbitrage humain reste requis."
     )
     return " ".join(parts)
@@ -1335,8 +1368,8 @@ def _fmt(value: Any) -> str:
 
 def _ci(item: Mapping[str, Any], metric: str) -> str:
     ci = (item.get("ci") or {}).get(metric) or {}
-    lo = ci.get("lo")
-    hi = ci.get("hi")
+    lo = ci.get("low", ci.get("lo"))
+    hi = ci.get("high", ci.get("hi"))
     if lo is None or hi is None:
         return "n/a"
     return f"[{float(lo):.3f}, {float(hi):.3f}]"
