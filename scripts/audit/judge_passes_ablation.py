@@ -970,6 +970,75 @@ def _interpass(
     }
 
 
+def _paired_delta_ci(
+    records_by_arm: Mapping[int, Mapping[str, Mapping[str, Any]]],
+    left: int,
+    right: int,
+    gold: str,
+    pred: str,
+    *,
+    classes: Sequence[str],
+    seed: int,
+    iterations: int = 1000,
+) -> dict[str, Any]:
+    """Paired bootstrap CI for the kappa delta right-left on shared segments."""
+    jsr = _jsr()
+    shared = sorted(
+        set(records_by_arm.get(left, {})) & set(records_by_arm.get(right, {}))
+    )
+    if not shared:
+        return {"left": left, "right": right, "n": 0, "delta": None, "ci": None}
+    full_left = [
+        (str(records_by_arm[left][sid][gold]), str(records_by_arm[left][sid][pred]))
+        for sid in shared
+    ]
+    full_right = [
+        (str(records_by_arm[right][sid][gold]), str(records_by_arm[right][sid][pred]))
+        for sid in shared
+    ]
+    point_left = jsr.cohen_kappa(full_left, classes)
+    point_right = jsr.cohen_kappa(full_right, classes)
+    point_delta = (
+        (point_right - point_left)
+        if point_left is not None and point_right is not None
+        else None
+    )
+    rng = random.Random(seed)
+    values: list[float] = []
+    for _ in range(iterations):
+        sample = [rng.choice(shared) for _ in shared]
+        left_pairs = [
+            (str(records_by_arm[left][sid][gold]), str(records_by_arm[left][sid][pred]))
+            for sid in sample
+        ]
+        right_pairs = [
+            (str(records_by_arm[right][sid][gold]), str(records_by_arm[right][sid][pred]))
+            for sid in sample
+        ]
+        left_kappa = jsr.cohen_kappa(left_pairs, classes)
+        right_kappa = jsr.cohen_kappa(right_pairs, classes)
+        if left_kappa is not None and right_kappa is not None:
+            values.append(right_kappa - left_kappa)
+    ci = None
+    if values:
+        ordered = sorted(values)
+        ci = {
+            "low": ordered[int(0.025 * (len(ordered) - 1))],
+            "high": ordered[int(0.975 * (len(ordered) - 1))],
+            "n_valid": len(ordered),
+            "resamples": iterations,
+        }
+    return {
+        "left": left,
+        "right": right,
+        "n": len(shared),
+        "kappa_left": point_left,
+        "kappa_right": point_right,
+        "delta": point_delta,
+        "ci": ci,
+    }
+
+
 def _cost_latency(call_rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     latencies = sorted(int(row.get("latency_ms") or 0) for row in call_rows)
     count = len(latencies)
@@ -1152,6 +1221,7 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
     profile_by_decision = dict(Counter(str(row.get("decision_type")) for row in sample_rows))
     comparisons: dict[str, Any] = {}
     records_by_arm: dict[int, dict[str, dict[str, Any]]] = {}
+    enriched_by_arm: dict[int, dict[str, dict[str, Any]]] = {}
     interpass_by_arm: dict[str, Any] = {}
     cost_by_arm: dict[str, Any] = {}
     saturation: dict[str, Any] = {}
@@ -1186,6 +1256,9 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
                 confidence=float(kimi.get("kimi_confidence") or 0.0),
             )
             enriched.append(item)
+        enriched_by_arm[arm] = {
+            str(item["segment_id"]): item for item in enriched
+        }
         comparisons[str(arm)] = {
             "n": len(enriched),
             "proxy_full_vs_judge_e6_semantic": _compare_block(
@@ -1292,6 +1365,48 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
             "segments": len(records),
         }
     changes = _verdict_changes(records_by_arm)
+    deltas = {
+        "proxy_full_vs_judge_e6_semantic_1to10": _paired_delta_ci(
+            enriched_by_arm,
+            1,
+            10,
+            "proxy_full",
+            "judge_e6_semantic",
+            classes=CLASSES,
+            positive="repair",
+            seed=args.seed,
+        ),
+        "proxy_full_vs_judge_e6_semantic_3to10": _paired_delta_ci(
+            enriched_by_arm,
+            3,
+            10,
+            "proxy_full",
+            "judge_e6_semantic",
+            classes=CLASSES,
+            positive="repair",
+            seed=args.seed,
+        ),
+        "proxy_full_vs_judge_e6_semantic_1to3": _paired_delta_ci(
+            enriched_by_arm,
+            1,
+            3,
+            "proxy_full",
+            "judge_e6_semantic",
+            classes=CLASSES,
+            positive="repair",
+            seed=args.seed,
+        ),
+        "kimi_e6_vs_judge_e6_semantic_1to10": _paired_delta_ci(
+            enriched_by_arm,
+            1,
+            10,
+            "kimi_e6",
+            "judge_e6_semantic",
+            classes=CLASSES,
+            positive="repair",
+            seed=args.seed,
+        ),
+    }
     conclusions = _conclusion(comparisons, interpass_by_arm.get("10") or {}, {"by_arm": cost_by_arm})
     result = {
         "audit_unit": "eval-judge-passes-ablation",
@@ -1323,6 +1438,7 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
         "cost": {"by_arm": cost_by_arm},
         "comparisons": comparisons,
         "interpass": interpass_by_arm,
+        "deltas": deltas,
         "verdict_changes": changes,
         "saturation": saturation,
         "localization": localization,
@@ -1331,6 +1447,9 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
             "Le proxy Anthropic n'est pas une verite humaine ; Kimi n'est pas la verite.",
             "La scene compacte de production est absente des annotations et reste None dans tous les bras.",
             "Une seule execution par bras ; l'accord inter-passes du bras 10 mesure la variabilite intra-bras.",
+            "Un premier passage du bras 1 a echoue sur un bug de mesure de cout (20 appels, cout non capture, pire cas estime 1.19 USD) ; ces sorties sont conservees sous run1_queueinflated/ et exclues des metriques.",
+            "Un premier passage des bras 1/3/10 a ete refait apres correction de la mesure de latence (attente de semaphore exclue) ; seuls les fichiers raw_arm{N}.jsonl finaux sont scores.",
+            "Cout mesure final 0.381 USD ; avec la tentative invalide, borne <= 1.57 USD, sous le plafond de 25 USD.",
             "Aucun seuil, prompt, modele, pipeline ou base de production n'a ete modifie.",
         ],
         "no_production_write": True,
@@ -1449,6 +1568,20 @@ def _write_markdown(path: str | Path, report: Mapping[str, Any]) -> Path:
             f"Jaccard exact={_fmt(item.get('jaccard_exact_mean'))}, "
             f"rendement unique/passe={_fmt(item.get('unique_issue_yield_mean'))}, "
             f"taux de doublons={_fmt(item.get('duplicate_rate'))}."
+        )
+    lines.append("")
+    lines.append("## Deltas apparies (bootstrap 1000, meme reechantillonnage)")
+    lines.append("")
+    lines.append("| Comparaison | n | kappa gauche | kappa droite | delta | IC95 delta |")
+    lines.append("|---|---:|---:|---:|---:|---|")
+    for key, value in sorted((report.get("deltas") or {}).items()):
+        ci = value.get("ci") or {}
+        ci_text = "n/a"
+        if ci.get("low") is not None and ci.get("high") is not None:
+            ci_text = f"[{float(ci['low']):.3f}, {float(ci['high']):.3f}]"
+        lines.append(
+            f"| {key} | {value.get('n')} | {_fmt(value.get('kappa_left'))} | "
+            f"{_fmt(value.get('kappa_right'))} | {_fmt(value.get('delta'))} | {ci_text} |"
         )
     lines.append("")
     lines.append("## Saturation et changements de verdict")
