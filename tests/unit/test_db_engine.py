@@ -27,6 +27,23 @@ async def test_sqlite_engine_enables_wal_and_busy_timeout(tmp_path) -> None:
         await engine.dispose()
 
 
+def test_sqlite_column_patches_cover_recent_migrations() -> None:
+    """Doctrine : toute colonne ajoutee par une migration recente figure dans
+    `SQLITE_COLUMN_PATCHES` (sinon une base dev existante reste en retard).
+    Regression corrigee : `0032` (politique de traduction) avait ete oubliee."""
+    patched = {(table, column) for table, column, _ddl, _fixes in SQLITE_COLUMN_PATCHES}
+    expected = {
+        ("llm_calls", "request_payload"),
+        ("llm_calls", "response_payload"),
+        ("llm_calls", "request_bytes"),
+        ("llm_calls", "response_bytes"),
+        ("llm_calls", "thinking"),
+        ("works", "translation_policy"),
+        ("works", "translation_policy_origin"),
+    }
+    assert expected <= patched
+
+
 async def test_sqlite_column_patches_upgrade_legacy_tables(tmp_path) -> None:
     """D-J11 (01/11) : une base dev SQLite créée avant la migration `0011`
     conserve sa table `jobs` sans `progress` — `create_all` ne modifie jamais
