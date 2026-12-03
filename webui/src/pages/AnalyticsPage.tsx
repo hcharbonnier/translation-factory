@@ -53,6 +53,15 @@ function count(value: number): string {
   return value.toLocaleString();
 }
 
+function jobStatusLabel(
+  status: string,
+  t: (key: string, params?: Record<string, string | number>) => string,
+): string {
+  const key = `analytics.jstatus.${status}`;
+  const label = t(key);
+  return label === key ? status : label;
+}
+
 function num(value: number): string {
   return value.toLocaleString();
 }
@@ -477,7 +486,7 @@ export function AnalyticsPage() {
                     )}
                     {Object.entries(data.throughput.jobs.by_status).map(([status, value]) => (
                       <TR key={status}>
-                        <TD>{status}</TD>
+                        <TD>{jobStatusLabel(status, t)}</TD>
                         <TD className="text-right tabular-nums">{count(value)}</TD>
                       </TR>
                     ))}
@@ -516,7 +525,7 @@ export function AnalyticsPage() {
                     {data.throughput.runs.items.map((run) => (
                       <TR key={run.id}>
                         <TD className="ui-mono text-xs">{run.id}</TD>
-                        <TD>{run.status}</TD>
+                        <TD>{jobStatusLabel(run.status, t)}</TD>
                         <TD className="text-xs text-ink-mute">
                           {new Date(run.started_at).toLocaleString()}
                         </TD>

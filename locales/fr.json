@@ -2,7 +2,7 @@
   "locale": "fr",
   "label": "Français",
   "source_locale": "",
-  "generated_at": "2026-12-03T12:36:42.399Z",
+  "generated_at": "2026-12-03T12:51:17.160Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -5746,8 +5746,43 @@
     },
     "analytics.count": {
       "text": "Nombre",
-      "context": "En-tête de colonne d'un compte.",
+      "context": "En-tÃªte de colonne d'un compte.",
       "help": "analytics.quality"
+    },
+    "analytics.jstatus.pending": {
+      "text": "En attente",
+      "context": "Statut de job en attente.",
+      "help": "analytics.throughput"
+    },
+    "analytics.jstatus.running": {
+      "text": "En cours",
+      "context": "Statut de job en cours.",
+      "help": "analytics.throughput"
+    },
+    "analytics.jstatus.paused": {
+      "text": "En pause",
+      "context": "Statut de job en pause.",
+      "help": "analytics.throughput"
+    },
+    "analytics.jstatus.stopping": {
+      "text": "Arrêt en cours",
+      "context": "Statut de job en cours d'arrêt.",
+      "help": "analytics.throughput"
+    },
+    "analytics.jstatus.canceled": {
+      "text": "Annulé",
+      "context": "Statut de job annulé.",
+      "help": "analytics.throughput"
+    },
+    "analytics.jstatus.failed": {
+      "text": "Échoué",
+      "context": "Statut de job échoué.",
+      "help": "analytics.throughput"
+    },
+    "analytics.jstatus.done": {
+      "text": "Terminé",
+      "context": "Statut de job terminé.",
+      "help": "analytics.throughput"
     },
     "analytics.tstatus.accepted": {
       "text": "Acceptées",

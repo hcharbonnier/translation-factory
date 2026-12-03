@@ -170,6 +170,41 @@
       "context": "Column header for a count column.",
       "help": "analytics.quality"
     },
+    "analytics.jstatus.pending": {
+      "text": "Pending",
+      "context": "Job status pending.",
+      "help": "analytics.throughput"
+    },
+    "analytics.jstatus.running": {
+      "text": "Running",
+      "context": "Job status running.",
+      "help": "analytics.throughput"
+    },
+    "analytics.jstatus.paused": {
+      "text": "Paused",
+      "context": "Job status paused.",
+      "help": "analytics.throughput"
+    },
+    "analytics.jstatus.stopping": {
+      "text": "Stopping",
+      "context": "Job status stopping.",
+      "help": "analytics.throughput"
+    },
+    "analytics.jstatus.canceled": {
+      "text": "Canceled",
+      "context": "Job status canceled.",
+      "help": "analytics.throughput"
+    },
+    "analytics.jstatus.failed": {
+      "text": "Failed",
+      "context": "Job status failed.",
+      "help": "analytics.throughput"
+    },
+    "analytics.jstatus.done": {
+      "text": "Done",
+      "context": "Job status done.",
+      "help": "analytics.throughput"
+    },
     "analytics.tstatus.accepted": {
       "text": "Accepted",
       "context": "Translation status accepted.",

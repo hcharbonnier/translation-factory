@@ -20,6 +20,7 @@ Les pourcentages sont calcules serveur, 0.0 quand le denominateur est nul.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta
 from typing import Annotated, Any
 
@@ -99,6 +100,11 @@ FAILED_JOBS_LIMIT = 5
 RECENT_RUNS_LIMIT = 5
 ERROR_SUMMARY_MAX = 240
 RUN_PREFIXES = ("prepass-", "translate-", "bench-", "retranslate-", "synonyms-")
+_SECRET_RE = re.compile(
+    r"(?i)\b(?:api[_-]?key|authorization|bearer|password|secret|token)\b"
+    r"(?:\s*[:=]\s*|\s+)\S+"
+)
+_SK_RE = re.compile(r"\bsk-[A-Za-z0-9_\-]{6,}\b")
 OPEN_STATUSES = ("accepted", "flagged", "draft")
 FINAL_STATUSES = ("accepted", "flagged")
 SECOND_CHANCE_ROLE = "second_chance_translator"
@@ -116,20 +122,20 @@ def _window(days: int) -> AnalyticsWindowOut:
     until = utcnow()
     if days == 0:
         return AnalyticsWindowOut(days=0, all_time=True, since=None, until=until)
-    return AnalyticsWindowOut(
-        days=days, all_time=False, since=until - timedelta(days=days), until=until
-    )
+    return AnalyticsWindowOut(days=days, all_time=False, since=until - timedelta(days=days), until=until)
 
 
 def _run_scope(work_id: str) -> Any:
-    return or_(*[RunRow.id.like(f"{prefix}{work_id}%") for prefix in RUN_PREFIXES])
+    return or_(*[RunRow.id.startswith(f"{prefix}{work_id}", autoescape=True) for prefix in RUN_PREFIXES])
 
 
 def _error_summary(raw: str | None) -> str | None:
-    """Message d'echec borne : espaces normalises, 240 caracteres maximum."""
+    """Message d'echec borne, secret-redige et limite a 240 caracteres."""
     if not raw:
         return None
     text = " ".join(raw.split())
+    text = _SECRET_RE.sub("[redacted]", text)
+    text = _SK_RE.sub("[redacted]", text)
     if len(text) <= ERROR_SUMMARY_MAX:
         return text
     return f"{text[:ERROR_SUMMARY_MAX]}..."
@@ -165,9 +171,9 @@ def _translation_query(work_id: str | None, since: datetime | None) -> Any:
 
 
 def _final_translation_query(work_id: str | None, since: datetime | None) -> Any:
-    stmt = select(
-        TranslationRow.model, TranslationRow.status, func.count(TranslationRow.id)
-    ).where(TranslationRow.status.in_(FINAL_STATUSES))
+    stmt = select(TranslationRow.model, TranslationRow.status, func.count(TranslationRow.id)).where(
+        TranslationRow.status.in_(FINAL_STATUSES)
+    )
     if work_id:
         stmt = (
             stmt.join(SegmentRow, SegmentRow.id == TranslationRow.segment_id)
@@ -197,14 +203,10 @@ def _qa_query(column: Any, work_id: str | None, since: datetime | None) -> Any:
 async def _volumes(session: AsyncSession, work_id: str | None) -> AnalyticsVolumesOut:
     """Volumes all-time : oeuvres, chapitres, segments et entites."""
     work_conditions = [WorkRow.id == work_id] if work_id else []
-    works_total = await _scalar_int(
-        session, select(func.count(WorkRow.id)).where(*work_conditions)
-    )
+    works_total = await _scalar_int(session, select(func.count(WorkRow.id)).where(*work_conditions))
     works_archived = await _scalar_int(
         session,
-        select(func.count(WorkRow.id)).where(
-            *work_conditions, WorkRow.archived_at.is_not(None)
-        ),
+        select(func.count(WorkRow.id)).where(*work_conditions, WorkRow.archived_at.is_not(None)),
     )
     works_active = max(0, works_total - works_archived)
 
@@ -221,9 +223,7 @@ async def _volumes(session: AsyncSession, work_id: str | None) -> AnalyticsVolum
     chapters_ingested = chapter_status.get("ingested", 0)
     chapters_flagged = chapter_status.get("flagged", 0)
     chapters_stale = chapter_status.get("stale", 0)
-    chapters_finalized = chapter_status.get("translated", 0) + chapter_status.get(
-        "finalized", 0
-    )
+    chapters_finalized = chapter_status.get("translated", 0) + chapter_status.get("finalized", 0)
     chapters_translated = chapters_finalized + chapters_flagged
 
     segment_total_stmt = select(func.count(SegmentRow.id))
@@ -235,18 +235,12 @@ async def _volumes(session: AsyncSession, work_id: str | None) -> AnalyticsVolum
             ChapterRow, ChapterRow.id == SegmentRow.chapter_id
         ).where(ChapterRow.work_id == work_id)
         segment_status_stmt = (
-            segment_status_stmt.join(
-                SegmentRow, SegmentRow.id == TranslationRow.segment_id
-            )
+            segment_status_stmt.join(SegmentRow, SegmentRow.id == TranslationRow.segment_id)
             .join(ChapterRow, ChapterRow.id == SegmentRow.chapter_id)
             .where(ChapterRow.work_id == work_id)
         )
     segments_total = await _scalar_int(session, segment_total_stmt)
-    segment_rows = (
-        await session.execute(
-            segment_status_stmt.group_by(TranslationRow.status)
-        )
-    ).all()
+    segment_rows = (await session.execute(segment_status_stmt.group_by(TranslationRow.status))).all()
     segment_status = {str(k): int(v) for k, v in segment_rows}
     segments_finalized = segment_status.get("accepted", 0)
     segments_flagged = segment_status.get("flagged", 0)
@@ -254,9 +248,7 @@ async def _volumes(session: AsyncSession, work_id: str | None) -> AnalyticsVolum
     segments_translated = segments_finalized + segments_flagged + segments_draft
 
     entity_conditions = [EntityRow.work_id == work_id] if work_id else []
-    entities_total = await _scalar_int(
-        session, select(func.count(EntityRow.id)).where(*entity_conditions)
-    )
+    entities_total = await _scalar_int(session, select(func.count(EntityRow.id)).where(*entity_conditions))
     unknown_gender = await _scalar_int(
         session,
         select(func.count(EntityRow.id)).where(
@@ -271,19 +263,17 @@ async def _volumes(session: AsyncSession, work_id: str | None) -> AnalyticsVolum
     alias_stmt = select(func.count(AliasRow.id))
     decision_stmt = select(func.count(TermDecisionRow.id))
     if work_id:
-        alias_stmt = alias_stmt.join(
-            EntityRow, EntityRow.id == AliasRow.entity_id
-        ).where(EntityRow.work_id == work_id)
-        decision_stmt = decision_stmt.join(
-            EntityRow, EntityRow.id == TermDecisionRow.entity_id
-        ).where(EntityRow.work_id == work_id)
+        alias_stmt = alias_stmt.join(EntityRow, EntityRow.id == AliasRow.entity_id).where(
+            EntityRow.work_id == work_id
+        )
+        decision_stmt = decision_stmt.join(EntityRow, EntityRow.id == TermDecisionRow.entity_id).where(
+            EntityRow.work_id == work_id
+        )
     aliases_total = await _scalar_int(session, alias_stmt)
     decisions_total = await _scalar_int(session, decision_stmt)
 
     return AnalyticsVolumesOut(
-        works=AnalyticsWorkVolumesOut(
-            total=works_total, archived=works_archived, active=works_active
-        ),
+        works=AnalyticsWorkVolumesOut(total=works_total, archived=works_archived, active=works_active),
         chapters=AnalyticsChapterVolumesOut(
             total=chapters_total,
             ingested=chapters_ingested,
@@ -322,23 +312,15 @@ async def _second_chance(
     attempts_stmt = select(func.count(LlmCallRow.id)).where(*call_conditions)
     roots_stmt = select(func.distinct(LlmCallRow.model)).where(*call_conditions)
     if work_id:
-        attempts_stmt = attempts_stmt.join(
-            RunRow, RunRow.id == LlmCallRow.run_id
-        ).where(_run_scope(work_id))
-        roots_stmt = roots_stmt.join(RunRow, RunRow.id == LlmCallRow.run_id).where(
-            _run_scope(work_id)
-        )
+        attempts_stmt = attempts_stmt.join(RunRow, RunRow.id == LlmCallRow.run_id).where(_run_scope(work_id))
+        roots_stmt = roots_stmt.join(RunRow, RunRow.id == LlmCallRow.run_id).where(_run_scope(work_id))
     attempted = await _scalar_int(session, attempts_stmt)
     sc_roots = {
-        str(model).split("|", 1)[0]
-        for model in (await session.execute(roots_stmt)).scalars()
-        if model
+        str(model).split("|", 1)[0] for model in (await session.execute(roots_stmt)).scalars() if model
     }
 
     sc_used = sc_repaired = translator_flagged = 0
-    for model, row_status, raw in (
-        await session.execute(_final_translation_query(work_id, since))
-    ).all():
+    for model, row_status, raw in (await session.execute(_final_translation_query(work_id, since))).all():
         n = int(raw)
         is_flagged = row_status == "flagged"
         root = (model or "").split("|", 1)[0]
@@ -361,12 +343,9 @@ async def _second_chance(
     )
 
 
-async def _quality(
-    session: AsyncSession, work_id: str | None, since: datetime | None
-) -> AnalyticsQualityOut:
+async def _quality(session: AsyncSession, work_id: str | None, since: datetime | None) -> AnalyticsQualityOut:
     translation_status = {
-        str(k): int(v)
-        for k, v in (await session.execute(_translation_query(work_id, since))).all()
+        str(k): int(v) for k, v in (await session.execute(_translation_query(work_id, since))).all()
     }
     accepted = translation_status.get("accepted", 0)
     flagged = translation_status.get("flagged", 0)
@@ -378,15 +357,11 @@ async def _quality(
 
     verdicts = {
         str(k or "unknown"): int(v)
-        for k, v in (
-            await session.execute(_qa_query(QaResultRow.verdict, work_id, since))
-        ).all()
+        for k, v in (await session.execute(_qa_query(QaResultRow.verdict, work_id, since))).all()
     }
     kinds = {
         str(k or "unknown"): int(v)
-        for k, v in (
-            await session.execute(_qa_query(QaResultRow.kind, work_id, since))
-        ).all()
+        for k, v in (await session.execute(_qa_query(QaResultRow.kind, work_id, since))).all()
     }
 
     return AnalyticsQualityOut(
@@ -400,21 +375,15 @@ async def _quality(
             performed=performed,
         ),
         flagged_pct=_pct(flagged, performed),
-        qa=AnalyticsQaQualityOut(
-            total=sum(kinds.values()), by_verdict=verdicts, by_kind=kinds
-        ),
+        qa=AnalyticsQaQualityOut(total=sum(kinds.values()), by_verdict=verdicts, by_kind=kinds),
         second_chance=await _second_chance(session, work_id, since),
     )
 
 
-def _usage_rows(
-    select_columns: list[Any], work_id: str | None, since: datetime | None
-) -> Any:
+def _usage_rows(select_columns: list[Any], work_id: str | None, since: datetime | None) -> Any:
     stmt = select(*select_columns)
     if work_id:
-        stmt = stmt.join(RunRow, RunRow.id == LlmCallRow.run_id).where(
-            _run_scope(work_id)
-        )
+        stmt = stmt.join(RunRow, RunRow.id == LlmCallRow.run_id).where(_run_scope(work_id))
     if since is not None:
         stmt = stmt.where(LlmCallRow.created_at >= since)
     return stmt
@@ -460,9 +429,7 @@ async def _cost(
         func.coalesce(func.avg(LlmCallRow.latency_ms), 0.0),
         func.coalesce(func.max(LlmCallRow.latency_ms), 0),
     ]
-    totals = (
-        await session.execute(_usage_rows(aggregate_columns, work_id, window.since))
-    ).one()
+    totals = (await session.execute(_usage_rows(aggregate_columns, work_id, window.since))).one()
     (
         calls,
         input_tokens,
@@ -524,9 +491,7 @@ async def _throughput(
 
     job_rows = (
         await session.execute(
-            select(JobRow.status, func.count(JobRow.id))
-            .where(*job_conditions)
-            .group_by(JobRow.status)
+            select(JobRow.status, func.count(JobRow.id)).where(*job_conditions).group_by(JobRow.status)
         )
     ).all()
     jobs_by_status = {str(k): int(v) for k, v in job_rows}
@@ -551,9 +516,7 @@ async def _throughput(
         run_conditions.append(_run_scope(work_id))
     if window.since is not None:
         run_conditions.append(RunRow.started_at >= window.since)
-    runs_total = await _scalar_int(
-        session, select(func.count(RunRow.id)).where(*run_conditions)
-    )
+    runs_total = await _scalar_int(session, select(func.count(RunRow.id)).where(*run_conditions))
     run_items = (
         (
             await session.execute(
@@ -587,9 +550,7 @@ async def _throughput(
             succeeded=jobs_by_status.get(JOB_SUCCEEDED, 0),
             failed=jobs_by_status.get(JOB_FAILED, 0),
             canceled=jobs_by_status.get(JOB_CANCELED, 0),
-            avg_duration_s=(
-                sum(duration_values) / len(duration_values) if duration_values else 0.0
-            ),
+            avg_duration_s=(sum(duration_values) / len(duration_values) if duration_values else 0.0),
         ),
         runs=AnalyticsRunsOut(
             count=runs_total,
@@ -616,9 +577,7 @@ async def _resolve_work(session: AsyncSession, work_id: str | None) -> WorkRow |
         return None
     row = await session.get(WorkRow, work_id)
     if row is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="oeuvre introuvable"
-        )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="oeuvre introuvable")
     return row
 
 

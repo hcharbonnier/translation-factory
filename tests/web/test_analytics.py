@@ -48,9 +48,7 @@ OLD = NOW - timedelta(days=40)
 
 
 def _chapter(chapter_id: str, work_id: str, index: int, status: str, chars: int) -> ChapterRow:
-    return ChapterRow(
-        id=chapter_id, work_id=work_id, index=index, status=status, char_count=chars
-    )
+    return ChapterRow(id=chapter_id, work_id=work_id, index=index, status=status, char_count=chars)
 
 
 def _segment(segment_id: str, chapter_id: str, index: int) -> SegmentRow:
@@ -160,9 +158,7 @@ async def _seed(app: Any) -> None:
         )
         await session.flush()
 
-        rows = (
-            await session.execute(select(TranslationRow).order_by(TranslationRow.id))
-        ).scalars().all()
+        rows = (await session.execute(select(TranslationRow).order_by(TranslationRow.id))).scalars().all()
         by_key = {row.idempotency_key: row.id for row in rows}
 
         session.add(
@@ -281,7 +277,7 @@ async def _seed(app: Any) -> None:
                 status="failed",
                 triggered_by="tester",
                 params={},
-                error="boom",
+                error="boom sk-test1234567890 password=hunter2",
                 started_at=NOW - timedelta(hours=1),
                 finished_at=NOW,
                 created_at=NOW - timedelta(hours=1),
@@ -313,9 +309,7 @@ def _walk_keys(value: Any) -> set[str]:
     return keys
 
 
-async def test_analytics_volumes_cost_quality_and_jobs(
-    client: httpx.AsyncClient, app
-) -> None:
+async def test_analytics_volumes_cost_quality_and_jobs(client: httpx.AsyncClient, app) -> None:
     await _seed(app)
     headers = await login(client, "admin", "admin")
     response = await client.get("/api/analytics?days=0", headers=headers)
@@ -367,7 +361,11 @@ async def test_analytics_volumes_cost_quality_and_jobs(
     assert body["throughput"]["jobs"]["total"] == 3
     assert body["throughput"]["jobs"]["failed"] == 1
     assert body["throughput"]["jobs"]["canceled"] == 1
-    assert body["throughput"]["failed_jobs"][0]["error"] == "boom"
+    failed_error = body["throughput"]["failed_jobs"][0]["error"]
+    assert failed_error.startswith("boom")
+    assert "sk-test1234567890" not in failed_error
+    assert "hunter2" not in failed_error
+    assert "[redacted]" in failed_error
     assert body["throughput"]["runs"]["latest"]["id"] == "translate-w1"
 
     keys = _walk_keys(body)
