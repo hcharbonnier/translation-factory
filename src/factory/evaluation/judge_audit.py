@@ -1414,6 +1414,27 @@ def inventory_db(path: Path) -> dict[str, object]:
 # ---------------------------------------------------------------------------
 
 
+_ZH_LONG_A = "".join(
+    [
+        "\u8fd9\u662f\u4e00\u4e2a",
+        "\u5f88\u957f\u7684\u4e2d\u6587",
+        "\u53e5\u5b50\u7528\u6765",
+        "\u6d4b\u8bd5\u7701\u7565",
+        "\u68c0\u6d4b\u3002",
+    ]
+)
+_ZH_LONG_B = "".join(
+    [
+        "\u8fd9\u662f\u53e6\u4e00\u4e2a",
+        "\u5f88\u957f\u7684\u4e2d\u6587",
+        "\u53e5\u5b50\u7528\u6765",
+        "\u6d4b\u8bd5\u7701\u7565",
+        "\u68c0\u6d4b\u3002",
+    ]
+)
+_ZH_CJK = "\u8fd9\u662f\u4e2d\u6587\u3002"
+
+
 def injection_validation() -> dict[str, object]:
     from factory.context.alias_index import AliasIndex
     from factory.context.assembler import Window
@@ -1487,8 +1508,8 @@ def injection_validation() -> dict[str, object]:
         s_num_ok.id,
     )
 
-    s_empty = segment("audit.p00003", "\u8fd9\u662f\u4e00\u4e2a\u5f88\u957f\u7684\u4e2d\u6587\u53e5\u5b50\u7528\u6765\u6d4b\u8bd5\u7701\u7565\u68c0\u6d4b\u3002")
-    s_fill = segment("audit.p00004", "\u8fd9\u662f\u53e6\u4e00\u4e2a\u5f88\u957f\u7684\u4e2d\u6587\u53e5\u5b50\u7528\u6765\u6d4b\u8bd5\u7701\u7565\u68c0\u6d4b\u3002")
+    s_empty = segment("audit.p00003", _ZH_LONG_A)
+    s_fill = segment("audit.p00004", _ZH_LONG_B)
     omissions = window([s_empty, s_fill])
     case(
         "omission",
@@ -1515,11 +1536,13 @@ def injection_validation() -> dict[str, object]:
         s_empty.id,
     )
 
-    s_cjk = segment("audit.p00005", "\u8fd9\u662f\u4e2d\u6587\u3002")
+    s_cjk = segment("audit.p00005", _ZH_CJK)
     case(
         "cjk_residual",
         False,
-        deterministic.check_cjk_residual(window([s_cjk]), {s_cjk.id: "\u8fd9\u662f\u4e2d\u6587\u3002"}, "zh-s").passed,
+        deterministic.check_cjk_residual(
+            window([s_cjk]), {s_cjk.id: _ZH_CJK}, "zh-s"
+        ).passed,
         "residu CJK en cible",
         s_cjk.id,
     )
