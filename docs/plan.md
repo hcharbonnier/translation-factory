@@ -1650,6 +1650,32 @@ les tranche pas.
   machine ; accord inter-annotateurs mesuré quand deux annotateurs existent.
 - **Piège de contamination** : au moins une œuvre **peu diffusée** comme témoin ; les œuvres
   célèbres mesurent de la mémorisation. Notoriété consignée par œuvre (`is_witness`).
+- **Corpus futur (candidat, point ouvert)** : si un corpus devient necessaire, XLSum
+  (https://huggingface.co/datasets/csebuetnlp/xlsum) est un point de depart possible, pas une
+  reference de traduction validee ni un jeu d'or parallele (parallel gold set). C'est un corpus
+  multilingue de **resume** (summarization), connu des LLM : risque de contamination/memorisation,
+  donc toute affirmation de qualite exige le protocole aveugle pre-enregistre et l'arbitrage
+  humain ci-dessus. Ce n'est **pas** un jeu d'or de traduction ja->fr / zh->fr : les resumes ne
+  sont pas des references de traduction, et il ne permet pas de revendiquer une calibration
+  juge/QA sans verifier que la tache et les etiquettes correspondent. Avant tout usage :
+  verifier licence/conditions et couverture des langues, ne pas committer le texte brut, le
+  garder hors git, en local et en lecture seule, et ne jamais l'envoyer a un tiers sans point
+  d'arret operateur. Statut : **candidat a evaluer**, ni adopte ni mesure ; ne ferme ni
+  n'invalide J9, R1 ou tout autre point.
+
+  **Second candidat (meme statut)** : `laion/Project-Gutenberg`
+  (https://huggingface.co/datasets/laion/Project-Gutenberg), romans multilingues / livres du
+  domaine public (long-form), est lui aussi un point de depart possible pour de futurs besoins
+  de corpus (texte source, profils de langues, segmentation, style, fenetres longues), pas une
+  reference de traduction validee ni un jeu d'or parallele. Ce n'est **pas** un jeu d'or de
+  traduction en parallele ja->fr / zh->fr : ne pas s'en servir pour revendiquer une calibration
+  juge/QA/ratio sans verifier que la tache et les etiquettes correspondent. Connu des LLM :
+  risque de contamination/memorisation, donc toute affirmation de qualite exige le protocole
+  aveugle pre-enregistre et l'arbitrage humain ci-dessus. Avant tout usage : verifier
+  licence/conditions et juridiction du domaine public, ne pas committer le texte brut, le garder
+  hors git, en local et en lecture seule, et ne jamais l'envoyer a un tiers sans point d'arret
+  operateur. Statut : **candidat a evaluer (point ouvert)**, ni adopte ni mesure ; ne ferme ni
+  n'invalide J9, R1 ou un autre point.
 - **Plan d'ablation apparié** : mêmes segments entre états ; comparaisons par test de signe ou
   bootstrap apparié ; **effet minimal détectable annoncé avant la campagne** (avec 30 à 60 segments,
   seuls de gros effets sont détectables — sinon verdict « non concluant », jamais « pas d'effet »).
@@ -1989,6 +2015,15 @@ Gale-Church) : **tranche le 02/12**, aligneur adopte pour l'appariement par para
 (990/990 source et 1033/1033 cibles, 25,9 % de groupes non 1-1, ecart median de longueur 9,0 % vs 13,1 %,
 cout median 9,9 ms/chapitre) ; le cablage en production reste hors perimetre. Decision et mesures dans
 `docs/decisions/2026-12-02-v12-aligner-decision.md`.
+
+- **Corpus futurs (candidats ouverts, hors `example/`)** : XLSum
+  (https://huggingface.co/datasets/csebuetnlp/xlsum) et `laion/Project-Gutenberg`
+  (https://huggingface.co/datasets/laion/Project-Gutenberg) sont des points de depart possibles,
+  pas des references de traduction validees ni des jeux d'or paralleles ; contamination LLM
+  connue, protocole aveugle pre-enregistre et arbitrage humain requis ; verifier
+  licence/conditions et juridiction du domaine public, ne pas committer le texte brut, garder
+  hors git, en local et en lecture seule, aucun envoi a un tiers sans point d'arret operateur.
+  Statut : candidat a evaluer, J9/R1 intacts (voir section 7).
 
 ## Annexe B — Nommage : causes racines et écarts assumés (livré)
 
