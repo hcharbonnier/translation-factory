@@ -633,12 +633,9 @@ def _records_for_arm(
 ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
     """Aggregate passes by batch and return per-segment records plus coverage."""
     from factory.models.qa import JudgeResult
-    from factory.qa.judge import (
-        aggregate_judge_results,
-        e6_verdict,
-        major_verdict,
-        sanitize_judge_result,
-    )
+    from factory.qa.judge import aggregate_judge_results, sanitize_judge_result
+
+    jsr = _jsr()
     raw_by_id = {
         str(row["audit_id"]): row for row in raw_rows if row.get("status") == "ok"
     }
@@ -689,10 +686,10 @@ def _records_for_arm(
                 "judge_confidence": confidence,
                 "judge_issues": issues,
                 "judge_checks": checks,
-                "judge_major": major_verdict(issues, checks),
-                "judge_major_semantic": major_verdict(issues),
-                "judge_e6": e6_verdict(issues, checks, confidence=confidence),
-                "judge_e6_semantic": e6_verdict(issues, confidence=confidence),
+                "judge_major": jsr.major_verdict(issues, checks),
+                "judge_major_semantic": jsr.major_verdict(issues),
+                "judge_e6": jsr.e6_verdict(issues, checks, confidence=confidence),
+                "judge_e6_semantic": jsr.e6_verdict(issues, confidence=confidence),
                 "base_audit_id": base_id,
             }
     return records, {
@@ -796,7 +793,7 @@ def _interpass(
     sample_by_id: Mapping[str, Mapping[str, Any]],
 ) -> dict[str, Any]:
     from factory.models.qa import JudgeResult
-    from factory.qa.judge import e6_verdict, sanitize_judge_result
+    from factory.qa.judge import sanitize_judge_result
 
     jsr = _jsr()
     raw_by_id = {str(row["audit_id"]): row for row in raw_rows if row.get("status") == "ok"}
@@ -848,10 +845,10 @@ def _interpass(
                     continue
                 segment_issues = by_segment.get(segment_key, [])
                 checks = list(sample_row.get("judge_checks") or ())
-                pass_verdicts[int(payload["pass_index"])][segment_key] = e6_verdict(
+                pass_verdicts[int(payload["pass_index"])][segment_key] = jsr.e6_verdict(
                     segment_issues, confidence=confidence
                 )
-                pass_verdicts_op[int(payload["pass_index"])][segment_key] = e6_verdict(
+                pass_verdicts_op[int(payload["pass_index"])][segment_key] = jsr.e6_verdict(
                     segment_issues, checks, confidence=confidence
                 )
         if len(pass_issues) != arm:
