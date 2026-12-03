@@ -1092,9 +1092,6 @@ def _conclusion(
 
 
 def score(args: argparse.Namespace) -> dict[str, Any]:
-    from factory.qa.judge import e6_verdict as production_e6_verdict
-    from factory.qa.judge import major_verdict as production_major_verdict
-
     out_dir = Path(args.out)
     sample_rows = read_jsonl(args.sample)
     sample_by_id = {str(row["segment_id"]): row for row in sample_rows}
