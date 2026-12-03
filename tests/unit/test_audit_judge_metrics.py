@@ -50,7 +50,7 @@ def test_kappa_single_class_one_side_is_zero() -> None:
     machine = ["accepted", "accepted", "accepted"]
     value = audit.cohen_kappa(human, machine)
     assert value is not None
-    assert value < 0.0
+    assert value == 0.0
 
 
 def test_kappa_inverted_labels_are_not_rewarded() -> None:
@@ -87,8 +87,10 @@ def test_binary_metrics_not_accepted() -> None:
 
 
 def test_ece_perfect_calibration_is_zero() -> None:
-    human = ["accepted"] * 5 + ["repair"] * 5
-    confidences = [0.1] * 5 + [0.9] * 5
+    # 10 segments dans [0,0.2) avec 10 % acceptes, 10 dans [0.8,1] avec 90 %
+    # acceptes : confiance = taux observe dans chaque tranche.
+    human = ["accepted"] + ["repair"] * 9 + ["accepted"] * 9 + ["repair"]
+    confidences = [0.1] * 10 + [0.9] * 10
     table = audit.reliability(human, confidences)
     assert table.ece is not None
     assert abs(table.ece) < 1e-12
@@ -129,7 +131,10 @@ def test_bootstrap_is_deterministic_and_bounded() -> None:
         assert interval["low"] is not None
         assert interval["high"] is not None
         assert float(interval["low"]) <= float(interval["high"])
-        if name in ("accuracy", "kappa", "ece", "sensitivity", "specificity"):
+        if name == "kappa":
+            assert -1.0 <= float(interval["low"]) <= 1.0
+            assert -1.0 <= float(interval["high"]) <= 1.0
+        else:
             assert 0.0 <= float(interval["low"]) <= 1.0
             assert 0.0 <= float(interval["high"]) <= 1.0
 
