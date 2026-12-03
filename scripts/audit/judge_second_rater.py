@@ -1365,7 +1365,8 @@ def _compare(
         return correct / len(sample)
     return {
         "n": len(records),
-        "accuracy": binary["accuracy"],
+        "accuracy": accuracy(records),
+        "binary_accuracy": binary["accuracy"],
         "kappa": kappa,
         "confusion": confusion_matrix(pairs, classes),
         "binary": binary,
@@ -1376,6 +1377,11 @@ def _compare(
                 seed=seed,
             ),
             "accuracy": bootstrap_ci(records, accuracy, seed=seed),
+            "binary_accuracy": bootstrap_ci(
+                records,
+                lambda sample: binary_metrics(_pairs(sample, gold, pred), positive)["accuracy"],
+                seed=seed,
+            ),
             "sensitivity": bootstrap_ci(
                 records,
                 lambda sample: binary_metrics(_pairs(sample, gold, pred), positive)["sensitivity"],
@@ -1567,8 +1573,8 @@ def _write_markdown(path: str | Path, report: Mapping[str, Any]) -> Path:
         "",
         "## Comparaisons (E.6)",
         "",
-        "| Paire | n | accuracy (IC95) | kappa (IC95) |",
-        "|---|---:|---|---|",
+        "| Paire | n | accuracy 3 classes (IC95) | accuracy repair (IC95) | kappa (IC95) |",
+        "|---|---:|---|---|---|",
     ]
     for key, label in (
         ("judge_vs_kimi_e6", "juge vs Kimi"),
@@ -1581,6 +1587,7 @@ def _write_markdown(path: str | Path, report: Mapping[str, Any]) -> Path:
         lines.append(
             f"| {label} | {_fmt(item.get('n'))} | "
             f"{_fmt(item.get('accuracy'))} {_ci(item, 'accuracy')} | "
+            f"{_fmt(item.get('binary_accuracy'))} {_ci(item, 'binary_accuracy')} | "
             f"{_fmt(item.get('kappa'))} {_ci(item, 'kappa')} |"
         )
     lines += [
