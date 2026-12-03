@@ -649,9 +649,7 @@ async def evaluate_candidate(
         bible_version=bible.version,
         session_factory=session_factory,
         concurrency=settings.llm_phase_concurrency,
-        call_context=_call_context(
-            window, hard_window_reason=_hard_window_reason(window, bible, None)
-        ),
+        call_context=_call_context(window),
     )
     decision = routing.route(checks, judge_outcome.result, settings=settings)
 
@@ -1012,9 +1010,7 @@ async def rejudge_windows(
                 bible_version=bible.version,
                 session_factory=session_factory,
                 concurrency=settings.llm_phase_concurrency,
-                call_context=_call_context(
-                    window, hard_window_reason=_hard_window_reason(window, bible, scene)
-                ),
+                call_context=_call_context(window),
             )
             decision = routing.route(checks, judge_outcome.result, settings=settings)
             # Ancre : première ligne publiée **machine** (les lignes humaines gardent
@@ -1519,12 +1515,10 @@ async def _translate_window_unit(
     # `MAX_REPAIR_ATTEMPTS` rondes de réparation).
     # C2.1 : mode renforcé sur les fenêtres à enjeu (difficulté C2.2 ou risques
     # de scène) — les passes du juge sont agrégées (majorité, médiane).
-    judge_passes = (
-        settings.judge_passes_reinforced
-        if is_hard_window(window, bible) or scene.risk_segments
-        else settings.judge_passes
-    )
     judge_reason = _hard_window_reason(window, bible, scene)
+    judge_passes = (
+        settings.judge_passes_reinforced if judge_reason else settings.judge_passes
+    )
     judge_context = replace(base_context, hard_window_reason=judge_reason)
     checks: list[DeterministicCheck] = []
     judge_result: JudgeResult | None = None
@@ -2079,10 +2073,15 @@ async def _run_second_chance_phase(
                 base_context = _call_context(
                     candidate.window, job_id=candidate.job_id
                 )
+                # La raison n'est portee que si les passes ont effectivement ete
+                # renforcees : un appel a passes par defaut ne doit pas laisser
+                # croire a un surcout de passes.
                 judge_context = replace(
                     base_context,
-                    hard_window_reason=_hard_window_reason(
-                        candidate.window, bible, candidate.scene
+                    hard_window_reason=(
+                        _hard_window_reason(candidate.window, bible, candidate.scene)
+                        if candidate.judge_passes > settings.judge_passes
+                        else None
                     ),
                 )
                 sc_texts = await repair_mod.repair_window(
@@ -2892,10 +2891,6 @@ async def retranslate_segments(
                 escalate_effort(eff_cfg) if scene.risk_segments else (eff_cfg, translator_effort)
             )
             repair_model = repair_cfg.spec
-            judge_context = replace(
-                base_context,
-                hard_window_reason=_hard_window_reason(window, bible, scene),
-            )
             repaired = await repair_mod.repair_window(
                 gateway,
                 session,
@@ -2947,7 +2942,7 @@ async def retranslate_segments(
                 bible_version=bible.version,
                 session_factory=session_factory,
                 concurrency=settings.llm_phase_concurrency,
-                call_context=judge_context,
+                call_context=base_context,
             )
             judge_result = judge_outcome.result
             decision = routing.route(checks, judge_result, settings=settings)
@@ -2972,7 +2967,7 @@ async def retranslate_segments(
                         bible_version=bible.version,
                         session_factory=session_factory,
                         concurrency=settings.llm_phase_concurrency,
-                        call_context=judge_context,
+                        call_context=base_context,
                     )
                     judge_result = judge_outcome.result
                     decision = routing.route(checks, judge_result, settings=settings)

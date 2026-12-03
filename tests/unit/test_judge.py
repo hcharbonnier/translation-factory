@@ -269,6 +269,40 @@ async def test_judge_window_journals_pass_provenance(
     assert {row.hard_window_reason for row in rows} == {"hard_window"}
 
 
+async def test_judge_window_default_passes_have_no_hard_reason(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Mode par defaut : passes et lots renseignes, aucune raison de renfort."""
+    gateway = build_stub_gateway(
+        session,
+        make_transport(
+            lambda m, b: json.dumps({"issues": [], "confidence": 0.9, "notes": "ok"})
+        ),
+        tmp_path,
+    )
+    await judge_mod.judge_window(
+        gateway,
+        session,
+        _context(),
+        {"w1.c0002.p00001": "trad"},
+        judge_prompt="PROMPT",
+        confirm_prompt="CONFIRM",
+        prompt_version="v1",
+        judge_model="m/judge",
+        passes=3,
+        call_context=CallContext(job_id=43, chapter_id="w1.c0002"),
+    )
+    rows = (
+        (await session.execute(select(LlmCall).order_by(LlmCall.id)))
+        .scalars()
+        .all()
+    )
+    assert [row.pass_index for row in rows] == [0, 1, 2]
+    assert {row.judge_passes for row in rows} == {3}
+    assert {row.batch_index for row in rows} == {0}
+    assert {row.hard_window_reason for row in rows} == {None}
+
+
 async def test_judge_window_default_three_passes(session: AsyncSession, tmp_path: Path) -> None:
     calls = {"n": 0}
 
