@@ -44,6 +44,7 @@ from factory.qa import routing
 from factory.translation import pipeline as translation_pipeline
 from factory.web import audit as audit_log
 from factory.web.deps import AuthContext, get_auth, get_session, require_csrf, require_role
+from factory.web.flag_reasons import build_flag_reasons
 from factory.web.routers.bible import bible_inputs
 from factory.web.schemas import (
     AiProposalOut,
@@ -440,6 +441,9 @@ async def list_segments(
                 history=[_translation_out(r, current_fps) for r in rows],
                 qa=qa_rows,
                 original_qa=original_qa,
+                flag_reasons=build_flag_reasons(
+                    current.status if current is not None else None, qa_rows
+                ),
             )
         )
     return result
@@ -1371,6 +1375,9 @@ async def segment_view(session: AsyncSession, segment_id: str) -> SegmentOut:
         history=[_translation_out(r) for r in rows],
         qa=qa_rows,
         original_qa=original_qa,
+        flag_reasons=build_flag_reasons(
+            current.status if current is not None else None, qa_rows
+        ),
     )
 
 

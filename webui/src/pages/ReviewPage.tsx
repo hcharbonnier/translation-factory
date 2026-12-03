@@ -10,6 +10,7 @@ import {
   type ChapterInfo,
   type ExpressionInfo,
   type ExpressionUsages,
+  type FlagReason,
   type LlmCatalog,
   type LlmCatalogModel,
   type ProposalStatus,
@@ -96,6 +97,106 @@ export function RatioCalibrationChip({ checks }: { checks: unknown }) {
     <Chip tone={calibration.state === "default" ? "warn" : "ok"} title={tooltip}>
       {label}
     </Chip>
+  );
+}
+
+type Translate = (key: string, params?: Record<string, string | number>) => string;
+
+function flagSeverityLabel(severity: string | null | undefined, t: Translate): string {
+  if (!severity) return "";
+  const key = `review.flag_reason.severity.${severity}`;
+  const translated = t(key);
+  return translated === key ? severity : translated;
+}
+
+function flagReasonLabel(reason: FlagReason, t: Translate): string {
+  switch (reason.code) {
+    case "status_flagged":
+      return t("review.flag_reason.status");
+    case "deterministic_check_failed":
+      return t("review.flag_reason.deterministic", { name: reason.detail ?? "check" });
+    case "judge_issue":
+      return t("review.flag_reason.judge_issue", {
+        severity: flagSeverityLabel(reason.severity, t),
+        category: reason.detail ?? "issue",
+      });
+    case "judge_low_confidence":
+      return t("review.flag_reason.confidence", {
+        value: reason.confidence === null ? "?" : reason.confidence.toFixed(2),
+      });
+    case "judge_minor_issues":
+      return t("review.flag_reason.minor_count", { count: reason.count ?? 0 });
+    case "judge_verdict":
+      return t("review.flag_reason.verdict", {
+        verdict: t(verdictLabelKey(reason.detail)),
+      });
+    default:
+      return reason.detail ?? reason.code;
+  }
+}
+
+function flagReasonTone(severity: string | null | undefined): "danger" | "warn" | "neutral" {
+  if (severity === "critical" || severity === "blocking") return "danger";
+  if (severity === "major" || severity === "warning" || severity === "minor") return "warn";
+  return "neutral";
+}
+
+/** Raison du flag : puces compactes + details depliables (segment, confiance, compte). */
+export function FlagReasons({ reasons }: { reasons: FlagReason[] }) {
+  const { t } = useI18n();
+  if (reasons.length === 0) {
+    return <span className="text-ink-mute">-</span>;
+  }
+  return (
+    <div className="mb-2 rounded-control border border-warn/30 bg-warn-soft/40 px-2.5 py-1.5">
+      <p className="text-xs font-semibold text-warn">
+        {t("review.flag_reason.title")}{" "}
+        <span className="font-normal text-ink-soft">
+          {t("review.flag_reason.count", { count: reasons.length })}
+        </span>
+      </p>
+      <div className="mt-1 flex flex-wrap gap-1">
+        {reasons.map((reason, index) => (
+          <Chip
+            key={`${reason.code}:${index}`}
+            tone={flagReasonTone(reason.severity)}
+            title={reason.detail ?? undefined}
+          >
+            {flagReasonLabel(reason, t)}
+          </Chip>
+        ))}
+      </div>
+      <details className="mt-1">
+        <summary className="cursor-pointer text-[11px] text-ink-mute">
+          {t("review.flag_reason.details")}
+        </summary>
+        <ul className="mt-1 space-y-0.5 text-[11px] text-ink-soft">
+          {reasons.map((reason, index) => (
+            <li
+              key={`${reason.code}:detail:${index}`}
+              className="flex flex-wrap items-center gap-1.5"
+            >
+              <span className="font-medium text-ink">{flagReasonLabel(reason, t)}</span>
+              {reason.segment_id && (
+                <span className="ui-mono">
+                  {t("review.flag_reason.detail.segment", { id: reason.segment_id })}
+                </span>
+              )}
+              {reason.confidence !== null && (
+                <span>
+                  {t("review.flag_reason.detail.confidence", {
+                    value: reason.confidence.toFixed(2),
+                  })}
+                </span>
+              )}
+              {reason.count !== null && (
+                <span>{t("review.flag_reason.detail.count", { count: reason.count })}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      </details>
+    </div>
   );
 }
 
@@ -224,7 +325,7 @@ function ProposalEvaluation({
   );
 }
 
-function SegmentRow({
+export function SegmentRow({
   workId,
   chapterIndex,
   segment,
@@ -527,6 +628,7 @@ function SegmentRow({
         )}
       </TD>
       <TD className="text-xs">
+        {flagged && <FlagReasons reasons={segment.flag_reasons ?? []} />}
         {segment.qa.map((q, i) => (
           <div key={i} className="text-ink-soft">
             {q.kind}

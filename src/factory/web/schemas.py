@@ -448,6 +448,23 @@ class QaOut(BaseModel):
         return decode_qa_payload(value)
 
 
+class FlagReasonOut(BaseModel):
+    """Raison lisible d'un statut `flagged` (relecture, aucun texte narratif).
+
+    `code` est stable et ASCII : l'interface le traduit, `detail` ne porte
+    qu'un nom de controle, une categorie MQM ou une valeur de seuil. Le helper
+    `factory.web.flag_reasons` est la seule source de ces lignes.
+    """
+
+    source: Literal["status", "deterministic", "judge", "confidence", "minor_count"]
+    code: str
+    severity: str | None = None
+    segment_id: str | None = None
+    confidence: float | None = None
+    count: int | None = None
+    detail: str | None = None
+
+
 class SegmentOut(BaseModel):
     id: str
     index: int
@@ -460,6 +477,8 @@ class SegmentOut(BaseModel):
     #: QA de la traduction **remplacée** par une proposition en attente (ligne
     #: finale précédente) : sert à la comparaison des scores en relecture.
     original_qa: list[QaOut] = []
+    #: Raisons du flag, deterministes et bornees (vide hors statut `flagged`).
+    flag_reasons: list[FlagReasonOut] = []
 
 
 class ProposalStatusOut(BaseModel):

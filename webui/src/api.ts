@@ -359,6 +359,19 @@ export interface QaResultInfo {
   judge_model: string | null;
 }
 
+/** Raison lisible d'un statut `flagged` (calculee par le serveur). */
+export interface FlagReason {
+  source: "status" | "deterministic" | "judge" | "confidence" | "minor_count";
+  /** Code stable et ASCII : l'interface porte le libelle traduit. */
+  code: string;
+  severity: string | null;
+  segment_id: string | null;
+  confidence: number | null;
+  count: number | null;
+  /** Texte court et sur : nom de controle, categorie MQM ou seuil. */
+  detail: string | null;
+}
+
 export interface SegmentInfo {
   id: string;
   index: number;
@@ -370,6 +383,8 @@ export interface SegmentInfo {
   qa: QaResultInfo[];
   /** QA de la traduction remplacée par une proposition en attente (comparaison). */
   original_qa: QaResultInfo[];
+  /** Raisons du flag (vide hors statut `flagged`). */
+  flag_reasons?: FlagReason[];
 }
 
 /** État d'une proposition (brouillon) : évaluée ou en attente du juge. */

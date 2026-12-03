@@ -251,6 +251,115 @@ async def test_segments_bilingual_with_qa(harness: ReviewHarness) -> None:
         judge = next(q for q in seg["qa"] if q["kind"] == "judge")
         assert judge["score"] == 0.9
         assert judge["judge_model"] == "openai/gpt-5"
+        assert seg["flag_reasons"] == []
+
+
+async def test_flagged_segment_exposes_readable_flag_reasons(harness: ReviewHarness) -> None:
+    """Un segment flagge expose des raisons lisibles, sans texte narratif brut."""
+    async with harness.session_factory() as session:
+        translation = (
+            await session.execute(
+                select(Translation).where(Translation.segment_id == SEGMENTS[0])
+            )
+        ).scalar_one()
+        translation.status = "flagged"
+        deterministic = (
+            await session.execute(
+                select(QaResult).where(
+                    QaResult.translation_id == translation.id,
+                    QaResult.kind == "deterministic",
+                )
+            )
+        ).scalar_one()
+        deterministic.checks = json.dumps(
+            [
+                {
+                    "name": "numbers",
+                    "passed": False,
+                    "severity": "blocking",
+                    "details": "raw story text",
+                }
+            ]
+        )
+        deterministic.verdict = "flagged"
+        judge = (
+            await session.execute(
+                select(QaResult).where(
+                    QaResult.translation_id == translation.id,
+                    QaResult.kind == "judge",
+                )
+            )
+        ).scalar_one()
+        judge.checks = json.dumps(
+            {
+                "issues": [
+                    {
+                        "segment_id": SEGMENTS[0],
+                        "category": "accuracy",
+                        "severity": "major",
+                        "description": "raw story text",
+                    }
+                ],
+                "confidence": 0.3,
+                "notes": None,
+            }
+        )
+        judge.verdict = "flagged"
+        await session.commit()
+
+    client = harness.client()
+    async with client:
+        await login(client, "admin", "admin")
+        segment = (await client.get("/api/works/w1/chapters/1/segments")).json()[0]
+
+    reasons = segment["flag_reasons"]
+    assert reasons[0]["source"] == "status"
+    assert reasons[0]["code"] == "status_flagged"
+    deterministic_reason = next(
+        reason for reason in reasons if reason["code"] == "deterministic_check_failed"
+    )
+    assert deterministic_reason["severity"] == "blocking"
+    assert deterministic_reason["detail"] == "numbers"
+    judge_reason = next(reason for reason in reasons if reason["code"] == "judge_issue")
+    assert judge_reason["severity"] == "major"
+    assert judge_reason["segment_id"] == SEGMENTS[0]
+    assert judge_reason["detail"] == "accuracy"
+    confidence_reason = next(
+        reason for reason in reasons if reason["code"] == "judge_low_confidence"
+    )
+    assert confidence_reason["confidence"] == 0.3
+    assert all("raw story" not in (reason["detail"] or "") for reason in reasons)
+
+
+async def test_malformed_qa_checks_do_not_break_segments(harness: ReviewHarness) -> None:
+    """Une charge QA historique/illisible ne produit jamais de 500."""
+    async with harness.session_factory() as session:
+        translation = (
+            await session.execute(
+                select(Translation).where(Translation.segment_id == SEGMENTS[0])
+            )
+        ).scalar_one()
+        translation.status = "flagged"
+        for qa in (
+            await session.execute(
+                select(QaResult).where(QaResult.translation_id == translation.id)
+            )
+        ).scalars():
+            if qa.kind == "deterministic":
+                qa.checks = "not json"
+            else:
+                qa.checks = {"issues": "oops", "confidence": "high"}
+                qa.verdict = None
+        await session.commit()
+
+    client = harness.client()
+    async with client:
+        await login(client, "admin", "admin")
+        response = await client.get("/api/works/w1/chapters/1/segments")
+    assert response.status_code == 200
+    reasons = response.json()[0]["flag_reasons"]
+    assert [reason["code"] for reason in reasons] == ["status_flagged"]
+    assert reasons[0]["detail"] == "reason not recorded"
 
 
 async def test_human_edit_creates_new_attempt(harness: ReviewHarness) -> None:
