@@ -1083,6 +1083,35 @@ def _usage_int(usage: Any, name: str) -> int:
         return 0
 
 
+def _call_log_row(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Vue journal d'appel : jamais le contenu brut ni le mapping d'identites."""
+    keys = (
+        "audit_id",
+        "segment_ids",
+        "status",
+        "input_tokens",
+        "output_tokens",
+        "reasoning_tokens",
+        "cached_tokens",
+        "cost_usd",
+        "latency_ms",
+        "attempts",
+        "error",
+        "model",
+        "provider",
+        "family",
+        "reasoning_effort",
+        "max_token",
+        "output_mode",
+        "prompt_version",
+        "prompt_sha256",
+        "prompt_fingerprint",
+        "bible_version",
+        "created_at",
+    )
+    return {key: row.get(key) for key in keys}
+
+
 def _response_cost(response: Any, input_tokens: int, output_tokens: int) -> float:
     usage = getattr(response, "usage", None)
     candidates: list[Any] = []
@@ -1236,7 +1265,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         }
         spent += result.cost_usd
         write_jsonl(raw_path, existing.values())
-        write_jsonl(calls_path, [existing[audit_id]])
+        write_jsonl(calls_path, [_call_log_row(row) for row in existing.values()])
     rows = list(existing.values())
     calls = {
         "count": len(rows),
@@ -1489,6 +1518,11 @@ def _fmt(value: Any) -> str:
     return str(value)
 
 
+def _ci(item: Mapping[str, Any], metric: str) -> str:
+    ci = (item.get("ci") or {}).get(metric) or {}
+    return f"[{_fmt(ci.get('low'))}, {_fmt(ci.get('high'))}]"
+
+
 def _write_markdown(path: str | Path, report: Mapping[str, Any]) -> Path:
     lines = [
         "# Audit externe a l'aveugle du juge : Kimi K3.1 Pro",
@@ -1500,11 +1534,12 @@ def _write_markdown(path: str | Path, report: Mapping[str, Any]) -> Path:
         f"{report['sample']['n_scored']} notes par Kimi.",
         f"- Appels : {report['calls']['count']} ; cout {report['calls']['cost_usd']:.4f} USD ; "
         f"latence totale {report['calls']['latency_ms']} ms.",
+        f"- Pre-enregistrement : `{report['files']['protocol']}`.",
         "",
         "## Comparaisons (barre majeure)",
         "",
-        "| Paire | n | accuracy | kappa | sensibilite | specificite | PPV | NPV |",
-        "|---|---:|---:|---:|---:|---:|---:|---:|",
+        "| Paire | n | accuracy (IC95) | kappa (IC95) | sensibilite | specificite | PPV | NPV |",
+        "|---|---:|---|---|---:|---:|---:|---:|",
     ]
     for key, label in (
         ("judge_vs_kimi_major_operational", "juge vs Kimi (operationnel)"),
@@ -1516,8 +1551,10 @@ def _write_markdown(path: str | Path, report: Mapping[str, Any]) -> Path:
         item = report["comparisons"].get(key) or {}
         binary = item.get("binary") or {}
         lines.append(
-            f"| {label} | {_fmt(item.get('n'))} | {_fmt(item.get('accuracy'))} | "
-            f"{_fmt(item.get('kappa'))} | {_fmt(binary.get('sensitivity'))} | "
+            f"| {label} | {_fmt(item.get('n'))} | "
+            f"{_fmt(item.get('accuracy'))} {_ci(item, 'accuracy')} | "
+            f"{_fmt(item.get('kappa'))} {_ci(item, 'kappa')} | "
+            f"{_fmt(binary.get('sensitivity'))} | "
             f"{_fmt(binary.get('specificity'))} | {_fmt(binary.get('ppv'))} | "
             f"{_fmt(binary.get('npv'))} |"
         )
@@ -1525,8 +1562,8 @@ def _write_markdown(path: str | Path, report: Mapping[str, Any]) -> Path:
         "",
         "## Comparaisons (E.6)",
         "",
-        "| Paire | n | accuracy | kappa |",
-        "|---|---:|---:|---:|",
+        "| Paire | n | accuracy (IC95) | kappa (IC95) |",
+        "|---|---:|---|---|",
     ]
     for key, label in (
         ("judge_vs_kimi_e6", "juge vs Kimi"),
@@ -1537,8 +1574,9 @@ def _write_markdown(path: str | Path, report: Mapping[str, Any]) -> Path:
     ):
         item = report["comparisons"].get(key) or {}
         lines.append(
-            f"| {label} | {_fmt(item.get('n'))} | {_fmt(item.get('accuracy'))} | "
-            f"{_fmt(item.get('kappa'))} |"
+            f"| {label} | {_fmt(item.get('n'))} | "
+            f"{_fmt(item.get('accuracy'))} {_ci(item, 'accuracy')} | "
+            f"{_fmt(item.get('kappa'))} {_ci(item, 'kappa')} |"
         )
     lines += [
         "",
@@ -1560,8 +1598,9 @@ def _write_markdown(path: str | Path, report: Mapping[str, Any]) -> Path:
         f"- Fenetres (echantillon) : {report['saturation']['sample_windows']}",
         f"- Segments echantillon : {report['saturation']['sample_segments']}",
         f"- Prevalence cible echantillon : {report['prevalence']['sample']}",
-        f"- ECE Kimi vs proxy (majeur) : {report['ece']['kimi_vs_proxy_major']}",
-        f"- ECE Kimi vs proxy (E.6) : {report['ece']['kimi_vs_proxy_e6']}",
+        f"- ECE Kimi vs proxy (majeur) : {_fmt((report['ece'].get('kimi_vs_proxy_major') or {}).get('ece'))}",
+        f"- ECE Kimi vs proxy (E.6) : {_fmt((report['ece'].get('kimi_vs_proxy_e6') or {}).get('ece'))}",
+        "- Detail des tranches ECE : `report.json` (10 tranches, confiance vs acceptation).",
         "",
         "## Desaccords",
         "",
@@ -1813,7 +1852,8 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
     disagreements = _disagreements(records)
     disagreements_path = out_dir / "disagreements.json"
     write_json(disagreements_path, {"count": len(disagreements), "rows": disagreements})
-    raw_calls = read_jsonl(out_dir / "calls.jsonl") if (out_dir / "calls.jsonl").exists() else []
+    raw_calls = list(raw_rows)
+    write_jsonl(out_dir / "calls.jsonl", [_call_log_row(row) for row in raw_calls])
     calls = {
         "count": len(raw_calls),
         "ok": sum(1 for row in raw_calls if row.get("status") == "ok"),
@@ -1894,6 +1934,18 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
         ],
         "no_production_write": True,
         "no_merge": True,
+        "files": {
+            "manifest": str(out_dir / "manifest.json"),
+            "report_json": str(out_dir / "report.json"),
+            "report_md": str(out_dir / "report.md"),
+            "protocol": str(out_dir / "protocol.md"),
+            "sample": str(out_dir / "sample.jsonl"),
+            "payloads": str(out_dir / "payloads.jsonl"),
+            "raw": str(out_dir / "raw.jsonl"),
+            "calls": str(out_dir / "calls.jsonl"),
+            "windows": str(out_dir / "windows.jsonl"),
+            "disagreements": str(disagreements_path),
+        },
     }
     write_json(out_dir / "report.json", report)
     _write_markdown(out_dir / "report.md", report)

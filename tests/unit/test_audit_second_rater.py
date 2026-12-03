@@ -12,6 +12,7 @@ import pytest
 from scripts.audit.judge_second_rater import (
     AuditError,
     Pop,
+    _call_log_row,
     binary_metrics,
     blind_messages,
     bootstrap_ci,
@@ -253,3 +254,22 @@ def test_parse_jsonl_round_trip_helpers(tmp_path: Path) -> None:
     write_jsonl(path, [{"a": 1}, {"b": 2}])
     assert read_jsonl(path) == [{"a": 1}, {"b": 2}]
     assert json.loads(path.read_text(encoding="utf-8").splitlines()[0]) == {"a": 1}
+
+
+def test_call_log_row_has_no_raw_content_or_mapping() -> None:
+    row = {
+        "audit_id": "b1",
+        "segment_ids": ["p1"],
+        "status": "ok",
+        "content": "texte brut interdit",
+        "messages": [{"role": "user", "content": "texte brut interdit"}],
+        "audit_to_production": {"S0001": "p1"},
+        "cost_usd": 0.01,
+        "latency_ms": 12,
+    }
+    log = _call_log_row(row)
+    assert log["audit_id"] == "b1"
+    assert log["segment_ids"] == ["p1"]
+    assert "content" not in log
+    assert "messages" not in log
+    assert "audit_to_production" not in log
