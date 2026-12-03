@@ -298,6 +298,7 @@ class CallResult:
     cached_tokens: int
     cost_usd: float
     latency_ms: int
+    queue_ms: int
     attempts: int
     error: str | None = None
 
@@ -314,7 +315,9 @@ async def _call_model(
     from factory.models.qa import JudgeResult
 
     jsr = _jsr()
-    started = time.perf_counter()
+    queue_started = time.perf_counter()
+    started = queue_started
+    queue_ms = 0
     params: dict[str, Any] = {
         "model": f"openai/{MODEL}",
         "messages": list(payload["messages"]),
@@ -331,6 +334,8 @@ async def _call_model(
     for attempt in range(1, 3):
         try:
             async with semaphore:
+                started = time.perf_counter()
+                queue_ms = int((started - queue_started) * 1000)
                 response = await litellm.acompletion(**params)
             latency_ms = int((time.perf_counter() - started) * 1000)
             usage = getattr(response, "usage", None)
@@ -351,6 +356,7 @@ async def _call_model(
                 cached_tokens=cached_tokens,
                 cost_usd=_response_cost(response, input_tokens, output_tokens, cached_tokens),
                 latency_ms=latency_ms,
+                queue_ms=queue_ms,
                 attempts=attempt,
             )
         except Exception as exc:  # noqa: BLE001 - retry once, never swap model
@@ -365,7 +371,8 @@ async def _call_model(
         reasoning_tokens=0,
         cached_tokens=0,
         cost_usd=0.0,
-        latency_ms=int((time.perf_counter() - started) * 1000),
+        latency_ms=int((time.perf_counter() - queue_started) * 1000),
+        queue_ms=queue_ms,
         attempts=2,
         error=last_error,
     )
@@ -391,6 +398,7 @@ def _call_row(result: CallResult, payload: Mapping[str, Any]) -> dict[str, Any]:
         "cached_tokens": result.cached_tokens,
         "cost_usd": round(result.cost_usd, 8),
         "latency_ms": result.latency_ms,
+        "queue_ms": result.queue_ms,
         "attempts": result.attempts,
         "error": result.error,
         "model": MODEL,
