@@ -1354,3 +1354,191 @@ class LiveJobsOut(BaseModel):
 class LiveOut(BaseModel):
     llm: LiveLlmOut
     jobs: LiveJobsOut
+
+
+# ------------------------------------------------------------- W7 : analytics
+
+
+class AnalyticsWindowOut(BaseModel):
+    """Fenetre temporelle appliquee aux tables horodatees (`days=0` = tout)."""
+
+    days: int = 0
+    all_time: bool = True
+    since: datetime | None = None
+    until: datetime
+
+
+class AnalyticsWorkVolumesOut(BaseModel):
+    total: int = 0
+    archived: int = 0
+    active: int = 0
+
+
+class AnalyticsChapterVolumesOut(BaseModel):
+    total: int = 0
+    ingested: int = 0
+    translated: int = 0
+    finalized: int = 0
+    flagged: int = 0
+    stale: int = 0
+    translated_pct: float = 0.0
+    finalized_pct: float = 0.0
+
+
+class AnalyticsSegmentVolumesOut(BaseModel):
+    total: int = 0
+    translated: int = 0
+    finalized: int = 0
+    flagged: int = 0
+    draft: int = 0
+    coverage_pct: float = 0.0
+    finalized_pct: float = 0.0
+
+
+class AnalyticsEntityVolumesOut(BaseModel):
+    total: int = 0
+    aliases: int = 0
+    decisions: int = 0
+    unknown_gender: int = 0
+
+
+class AnalyticsVolumesOut(BaseModel):
+    """Volumes **all-time** : jamais filtres par la fenetre `days`."""
+
+    scope: Literal["all-time"] = "all-time"
+    works: AnalyticsWorkVolumesOut = Field(default_factory=AnalyticsWorkVolumesOut)
+    chapters: AnalyticsChapterVolumesOut = Field(default_factory=AnalyticsChapterVolumesOut)
+    segments: AnalyticsSegmentVolumesOut = Field(default_factory=AnalyticsSegmentVolumesOut)
+    entities: AnalyticsEntityVolumesOut = Field(default_factory=AnalyticsEntityVolumesOut)
+
+
+class AnalyticsTranslationQualityOut(BaseModel):
+    total: int = 0
+    accepted: int = 0
+    flagged: int = 0
+    draft: int = 0
+    rejected: int = 0
+    superseded: int = 0
+    performed: int = 0
+
+
+class AnalyticsQaQualityOut(BaseModel):
+    total: int = 0
+    by_verdict: dict[str, int] = Field(default_factory=dict)
+    by_kind: dict[str, int] = Field(default_factory=dict)
+
+
+class AnalyticsSecondChanceOut(BaseModel):
+    attempted: int = 0
+    repaired: int = 0
+    flagged_original: int = 0
+    repair_pct: float = 0.0
+
+
+class AnalyticsQualityOut(BaseModel):
+    """Qualite des traductions et resultats QA dans la fenetre temporelle."""
+
+    scope: Literal["window"] = "window"
+    translations: AnalyticsTranslationQualityOut = Field(
+        default_factory=AnalyticsTranslationQualityOut
+    )
+    flagged_pct: float = 0.0
+    qa: AnalyticsQaQualityOut = Field(default_factory=AnalyticsQaQualityOut)
+    second_chance: AnalyticsSecondChanceOut = Field(
+        default_factory=AnalyticsSecondChanceOut
+    )
+
+
+class AnalyticsCostTotalsOut(BaseModel):
+    calls: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cached_tokens: int = 0
+    reasoning_tokens: int = 0
+    cost_usd: float = 0.0
+    avg_latency_ms: float = 0.0
+    max_latency_ms: int = 0
+
+
+class AnalyticsCostBreakdownOut(BaseModel):
+    """Agregat d'usage LLM pour une cle (role, modele ou backend)."""
+
+    key: str
+    calls: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cached_tokens: int = 0
+    reasoning_tokens: int = 0
+    cost_usd: float = 0.0
+    avg_latency_ms: float = 0.0
+    max_latency_ms: int = 0
+
+
+class AnalyticsCostOut(BaseModel):
+    window: AnalyticsWindowOut
+    totals: AnalyticsCostTotalsOut = Field(default_factory=AnalyticsCostTotalsOut)
+    by_role: list[AnalyticsCostBreakdownOut] = Field(default_factory=list)
+    by_model: list[AnalyticsCostBreakdownOut] = Field(default_factory=list)
+    by_backend: list[AnalyticsCostBreakdownOut] = Field(default_factory=list)
+    budget: BudgetOut
+
+
+class AnalyticsJobsOut(BaseModel):
+    total: int = 0
+    by_status: dict[str, int] = Field(default_factory=dict)
+    succeeded: int = 0
+    failed: int = 0
+    canceled: int = 0
+    avg_duration_s: float = 0.0
+
+
+class AnalyticsRunOut(BaseModel):
+    """Manifeste de run (metadonnees seulement, aucun prompt ni texte)."""
+
+    id: str
+    started_at: datetime
+    finished_at: datetime | None = None
+    status: str
+    prompts_version: str | None = None
+    bible_version: int | None = None
+    git_commit: str | None = None
+
+
+class AnalyticsRunsOut(BaseModel):
+    count: int = 0
+    latest: AnalyticsRunOut | None = None
+    items: list[AnalyticsRunOut] = Field(default_factory=list)
+
+
+class AnalyticsFailedJobOut(BaseModel):
+    """Job en echec recent : message borne, jamais de prompt ni de secret."""
+
+    id: int
+    work_id: str
+    work_title: str | None = None
+    stage: str
+    status: str
+    error: str | None = None
+    finished_at: datetime | None = None
+
+
+class AnalyticsThroughputOut(BaseModel):
+    scope: Literal["window"] = "window"
+    jobs: AnalyticsJobsOut = Field(default_factory=AnalyticsJobsOut)
+    runs: AnalyticsRunsOut = Field(default_factory=AnalyticsRunsOut)
+    failed_jobs: list[AnalyticsFailedJobOut] = Field(default_factory=list)
+
+
+class AnalyticsWorkRefOut(BaseModel):
+    id: str
+    title: str
+
+
+class AnalyticsOut(BaseModel):
+    generated_at: datetime
+    window: AnalyticsWindowOut
+    work: AnalyticsWorkRefOut | None = None
+    volumes: AnalyticsVolumesOut = Field(default_factory=AnalyticsVolumesOut)
+    quality: AnalyticsQualityOut = Field(default_factory=AnalyticsQualityOut)
+    cost: AnalyticsCostOut
+    throughput: AnalyticsThroughputOut = Field(default_factory=AnalyticsThroughputOut)

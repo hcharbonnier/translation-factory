@@ -76,6 +76,14 @@ const ICON_MODELS = (
     <path d="M9.5 8h5" />
   </>
 );
+const ICON_ANALYTICS = (
+  <>
+    <path d="M4 20V10" />
+    <path d="M10 20V4" />
+    <path d="M16 20v-7" />
+    <path d="M22 20H2" />
+  </>
+);
 
 // ------------------------------------------------------------ navigation
 
@@ -103,6 +111,7 @@ const NAV_GROUPS: Array<{ labelKey: string; items: NavItem[] }> = [
     labelKey: "nav.section.operations",
     items: [
       { to: "/system", labelKey: "nav.system", icon: ICON_SYSTEM },
+      { to: "/analytics", labelKey: "nav.analytics", icon: ICON_ANALYTICS },
       { to: "/models", labelKey: "nav.models", icon: ICON_MODELS },
       { to: "/users", labelKey: "nav.users", icon: ICON_USERS, minRole: "admin" },
     ],
