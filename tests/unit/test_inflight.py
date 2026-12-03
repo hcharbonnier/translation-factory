@@ -193,3 +193,18 @@ def test_completed_cache_keeps_detail_after_end() -> None:
     assert entry["llm_call_id"] == 42
     assert entry["request_payload"] == {"model": "m/one", "messages": []}
     assert entry["elapsed_ms"] >= 0
+
+
+def test_completed_cache_is_bounded_to_twenty_entries() -> None:
+    """Un clic ne peut pas faire croitre le cache des appels termines sans fin."""
+    tokens = []
+    for index in range(25):
+        token = inflight.begin("translator", f"m/{index}")
+        tokens.append(token)
+        inflight.end(token)
+
+    # Les plus anciens sont evinces ; les plus recents restent consultables.
+    assert inflight.get(tokens[0]) is None
+    assert inflight.get(tokens[4]) is None
+    for token in tokens[5:]:
+        assert inflight.get(token) is not None

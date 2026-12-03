@@ -75,12 +75,14 @@ _ENTRIES: dict[str, _Entry] = {}
 _COMPLETED: dict[str, _Entry] = {}
 
 
-def _sanitize(value: Any, *, depth: int = 0) -> Any:
+def sanitize_payload(value: Any, *, depth: int = 0) -> Any:
     """Copie profonde JSON-safe, sans champ d'authentification.
 
     Le corps construit par la passerelle ne porte deja ni cle ni en-tete ; ce
     filtre est une ceinture : un appelant fautif ne peut pas faire fuiter un
-    credential dans l'instantané du HUD.
+    credential dans l'instantané du HUD. Public : l'API l'applique aussi aux
+    lignes persistees `llm_calls` (repli), qui peuvent provenir d'une version
+    anterieure ou d'un autre processus.
     """
     if depth > 20:
         return "[tronque]"
@@ -90,10 +92,10 @@ def _sanitize(value: Any, *, depth: int = 0) -> Any:
             key = str(raw_key)
             if key.strip().lower() in _SECRET_KEYS:
                 continue
-            clean[key] = _sanitize(raw_value, depth=depth + 1)
+            clean[key] = sanitize_payload(raw_value, depth=depth + 1)
         return clean
     if isinstance(value, (list, tuple)):
-        return [_sanitize(item, depth=depth + 1) for item in value]
+        return [sanitize_payload(item, depth=depth + 1) for item in value]
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
     return str(value)
@@ -163,7 +165,7 @@ def set_request(token: str, payload: dict[str, Any]) -> None:
     if not token:
         return
     try:
-        clean = _sanitize(payload)
+        clean = sanitize_payload(payload)
         if not isinstance(clean, dict):
             return
         size = len(_serialize(clean).encode("utf-8"))

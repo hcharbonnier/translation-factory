@@ -99,8 +99,15 @@ def _reasoning_note(value: Any) -> str | None:
 
 
 def _row_detail(row: LlmCall) -> dict[str, Any]:
-    """Detail d'une ligne persistee `llm_calls`."""
-    request_payload, request_truncated = _cap_payload(row.request_payload)
+    """Detail d'une ligne persistee `llm_calls`.
+
+    Le corps persiste est re-assaini ici : une ligne anterieure (ou ecrite par
+    un autre processus) ne doit jamais faire fuiter d'en-tete d'authentification
+    ni de cle, meme si le filtre n'existait pas au moment de l'ecriture.
+    """
+    request_payload, request_truncated = _cap_payload(
+        inflight.sanitize_payload(row.request_payload)
+    )
     response_payload, response_truncated = _cap_payload(row.response_payload)
     available = row.request_payload is not None or row.response_payload is not None
     return {
@@ -135,7 +142,9 @@ def _entry_detail(entry: dict[str, Any], row: LlmCall | None) -> dict[str, Any]:
         else (row.request_payload if row is not None else None)
     )
     response_source = row.response_payload if row is not None else None
-    request_payload, request_truncated = _cap_payload(request_source)
+    request_payload, request_truncated = _cap_payload(
+        inflight.sanitize_payload(request_source)
+    )
     response_payload, response_truncated = _cap_payload(response_source)
     available = request_source is not None or response_source is not None
     reason: str | None
