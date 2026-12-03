@@ -160,6 +160,7 @@ export function FlagReasons({ reasons }: { reasons: FlagReason[] }) {
           <Chip
             key={`${reason.code}:${index}`}
             tone={flagReasonTone(reason.severity)}
+            className="max-w-full whitespace-normal break-words"
             title={reason.detail ?? undefined}
           >
             {flagReasonLabel(reason, t)}
@@ -170,7 +171,7 @@ export function FlagReasons({ reasons }: { reasons: FlagReason[] }) {
         <summary className="cursor-pointer text-[11px] text-ink-mute">
           {t("review.flag_reason.details")}
         </summary>
-        <ul className="mt-1 space-y-0.5 text-[11px] text-ink-soft">
+        <ul className="mt-1 space-y-0.5 break-words text-[11px] text-ink-soft">
           {reasons.map((reason, index) => (
             <li
               key={`${reason.code}:detail:${index}`}
@@ -178,7 +179,7 @@ export function FlagReasons({ reasons }: { reasons: FlagReason[] }) {
             >
               <span className="font-medium text-ink">{flagReasonLabel(reason, t)}</span>
               {reason.segment_id && (
-                <span className="ui-mono">
+                <span className="ui-mono break-all">
                   {t("review.flag_reason.detail.segment", { id: reason.segment_id })}
                 </span>
               )}
