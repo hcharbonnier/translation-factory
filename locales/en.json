@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-02T23:48:53.879Z",
+  "generated_at": "2026-12-03T00:32:59.842Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -2589,6 +2589,11 @@
     "bible.relations.intro": {
       "text": "The links between entities (“father of”, “antagonist of”, “member of”), with the passages of the text that prove them. A new label coexists with the previous ones (dated evolution); editing revises the evidence.",
       "context": "Explanatory paragraph at the top of the relations tab of the vocabulary page.",
+      "help": "bible.relations"
+    },
+    "bible.relations.type": {
+      "text": "Type",
+      "context": "Label preceding the relation wording in the relation list of the relations tab.",
       "help": "bible.relations"
     },
     "bible.relations.from_chapter": {

@@ -500,6 +500,11 @@
       "context": "Explanatory paragraph at the top of the relations tab of the vocabulary page.",
       "help": "bible.relations"
     },
+    "bible.relations.type": {
+      "text": "Type de relation",
+      "context": "Label preceding the relation wording in the relation list of the relations tab.",
+      "help": "bible.relations"
+    },
     "bible.relations.from_chapter": {
       "text": "(dès le chapitre {chapter})",
       "context": "Mention appended to a relation of the relations tab, giving the chapter where the relation starts.",
