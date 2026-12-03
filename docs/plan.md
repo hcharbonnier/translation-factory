@@ -913,12 +913,12 @@ chapitre/œuvre jamais traduits (E-4 ✔).
   deterministe, IDs opaques, grille MQM v5 identique, thinking on, `max_token`
   32768, `output:json_schema`, graine 20261203) : **N = 60** tire d'une population
   de reference de 100 segments (39 dev / 61 test ; 94 eligibles apres exclusion de
-  6 `system`), **20 appels** (20 ok, 0 erreur), cout **0,54948057 USD**
-  (projete 5,8303229, plafond 20 jamais depasse). Accords barre majeure : juge vs
-  Kimi operationnel exactitude 0,933 [0,867, 0,983], kappa 0,565 [-0,023, 0,880],
-  sensibilite 0,750, specificite 0,946 ; semantique
-  kappa 0,302 [-0,053, 0,792] ; Kimi vs proxy exactitude 0,750, kappa 0,017
-  [-0,143, 0,250], sensibilite 0,077 ; juge operationnel vs proxy kappa 0,017.
+  6 `system` ; echantillon 25 dev / 35 test), **20 appels** (20 ok, 0 erreur),
+  cout **0,54948057 USD** (projete 5,8303229, plafond 20 jamais depasse). Accords
+  barre majeure : juge vs Kimi operationnel exactitude 0,933 [0,867, 0,983], kappa
+  0,565 [-0,023, 0,880], sensibilite 0,750, specificite 0,946 ; semantique kappa
+  0,302 [-0,053, 0,792] ; Kimi vs proxy exactitude 0,750, kappa 0,017 [-0,143,
+  0,250], sensibilite 0,077 ; juge operationnel vs proxy kappa 0,017.
   Barre E.6 : juge vs Kimi exactitude 3 classes 0,533, exactitude reparation
   0,900, kappa 0,032. Localisation exacte F1 0,154, floue F1 0,308 (seule paire
   mesurable, inventaire d'issues proxy absent). **Discontinuites** : juge et Kimi

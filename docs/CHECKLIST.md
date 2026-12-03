@@ -626,8 +626,8 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
       avant tout appel** (echantillon stratifie deterministe, IDs opaques, grille
       MQM v5 identique) : **N = 60** tire d'une population de reference de 100
       segments (39 dev / 61 test ; 94 eligibles apres exclusion de 6 `system`),
-      **20 appels**, 20 ok / 0 erreur, cout **0,54948057 USD** (projete
-      5,8303229, plafond 20, jamais depasse). Accords barre majeure : juge vs
+      echantillon 25 dev / 35 test, **20 appels**, 20 ok / 0 erreur, cout
+      **0,54948057 USD** (projete 5,8303229, plafond 20, jamais depasse). Accords barre majeure : juge vs
       Kimi operationnel exactitude 0,933 [0,867, 0,983], kappa 0,565
       [-0,023, 0,880], sensibilite 0,750, specificite 0,946 ; semantique kappa
       0,302 [-0,053, 0,792] ; Kimi vs proxy exactitude 0,750, kappa 0,017
