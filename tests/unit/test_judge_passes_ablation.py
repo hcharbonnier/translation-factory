@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import argparse
 import importlib.util
+import json
 import sys
 from pathlib import Path
 from typing import Any
@@ -156,6 +158,8 @@ def test_records_use_production_majority_and_floor(mod: Any) -> None:
     ]
     records, coverage = mod._records_for_arm(raws, batch, sample)
     assert coverage["complete_batches"] == 1
+    assert coverage["batch_verdicts_semantic"] == {"repair": 1}
+    assert coverage["batch_verdicts_operational"] == {"repair": 1}
     assert records["S1"]["judge_major_semantic"] == "repair"
     assert records["S1"]["judge_e6_semantic"] == "repair"
     assert records["S2"]["judge_major_semantic"] == "accepted"
@@ -216,6 +220,150 @@ def test_interpass_agreement_and_duplicates(mod: Any) -> None:
     assert result["duplicate_rate"] == pytest.approx(0.5)
     assert result["unique_issue_keys"] == 1
     assert result["issue_occurrences"] == 2
+
+
+def test_paired_delta_ci_perfect_agreement(mod: Any) -> None:
+    records_by_arm = {
+        1: {"S1": {"proxy_full": "repair", "judge_e6_semantic": "repair"}},
+        10: {"S1": {"proxy_full": "repair", "judge_e6_semantic": "repair"}},
+    }
+    result = mod._paired_delta_ci(
+        records_by_arm,
+        1,
+        10,
+        "proxy_full",
+        "judge_e6_semantic",
+        classes=mod.CLASSES,
+        seed=7,
+        iterations=50,
+    )
+    assert result["n"] == 1
+    assert result["delta"] == pytest.approx(0.0)
+    assert result["ci"]["low"] == pytest.approx(0.0)
+    assert result["ci"]["high"] == pytest.approx(0.0)
+
+
+def test_cost_latency_counts_finish_reason_truncation(mod: Any) -> None:
+    rows = [
+        {"status": "ok", "latency_ms": 10, "input_tokens": 100, "output_tokens": 50, "finish_reason": "stop"},
+        {"status": "ok", "latency_ms": 30, "input_tokens": 100, "output_tokens": 10, "finish_reason": "length"},
+        {"status": "error", "latency_ms": 20, "input_tokens": 0, "output_tokens": 0, "error": "x"},
+    ]
+    result = mod._cost_latency(rows)
+    assert result["calls"] == 3
+    assert result["ok"] == 2
+    assert result["errors"] == 1
+    assert result["truncations"] == 1
+    assert result["latency_ms_total"] == 60
+    assert result["latency_ms_p50"] == 20
+
+
+def test_prepare_rejects_bad_shape(mod: Any, tmp_path: Path) -> None:
+    sample_rows = [
+        {
+            "segment_id": "S1",
+            "proxy_full": "repair",
+            "proxy_major": "repair",
+            "judge_checks": [],
+            "decision_type": "dialogue",
+        }
+    ]
+    payload = {
+        "audit_id": "B1",
+        "segment_ids": ["S1"],
+        "audit_to_production": {"A": "S1"},
+        "messages": [{"role": "user", "content": "SEED0 (passe 1/1)"}],
+        "expected_input_tokens": 10,
+    }
+    sample_path = tmp_path / "sample.jsonl"
+    payloads_path = tmp_path / "payloads.jsonl"
+    protocol_path = tmp_path / "protocol.md"
+    sample_path.write_text("\n".join(json.dumps(row) for row in sample_rows) + "\n", encoding="utf-8")
+    payloads_path.write_text(json.dumps(payload) + "\n", encoding="utf-8")
+    protocol_path.write_text("protocol\n", encoding="utf-8")
+    args = argparse.Namespace(
+        out=str(tmp_path / "out"),
+        sample=str(sample_path),
+        payloads=str(payloads_path),
+        windows=None,
+        protocol=str(protocol_path),
+        cap_usd=25.0,
+        seed=mod.SEED,
+    )
+    with pytest.raises(mod.AblationError):
+        mod.prepare(args)
+
+
+def test_prepare_preserves_sample_bytes(mod: Any, tmp_path: Path) -> None:
+    sample_rows = [
+        {
+            "segment_id": f"S{index}",
+            "proxy_full": "repair" if index == 0 else "accepted",
+            "proxy_major": "repair" if index == 0 else "accepted",
+            "judge_checks": [],
+            "decision_type": "dialogue",
+            "work_id": "W1",
+            "chapter_index": 1,
+            "split": "dev",
+            "segment_type": "narration",
+        }
+        for index in range(60)
+    ]
+    payloads = [
+        {
+            "audit_id": f"B{index}",
+            "segment_ids": [f"S{index * 6 + offset}" for offset in range(6)],
+            "audit_to_production": {
+                f"A{index * 6 + offset}": f"S{index * 6 + offset}" for offset in range(6)
+            },
+            "messages": [
+                {"role": "system", "content": "SYSTEM"},
+                {"role": "user", "content": "SEED0 (passe 1/1)"},
+            ],
+            "expected_input_tokens": 10,
+            "work_id": "W1",
+            "chapter_index": 1,
+            "context_hash": "ctx",
+            "prompt_sha256": "x",
+            "prompt_fingerprint": "y",
+            "bible_version": 88,
+        }
+        for index in range(10)
+    ]
+    sample_text = "\n".join(json.dumps(row) for row in sample_rows) + "\n"
+    sample_path = tmp_path / "sample.jsonl"
+    payloads_path = tmp_path / "payloads.jsonl"
+    protocol_path = tmp_path / "protocol.md"
+    sample_path.write_text(sample_text, encoding="utf-8")
+    payloads_path.write_text(
+        "\n".join(json.dumps(row) for row in payloads) + "\n", encoding="utf-8"
+    )
+    protocol_path.write_text("protocol\n", encoding="utf-8")
+    out = tmp_path / "out"
+    args = argparse.Namespace(
+        out=str(out),
+        sample=str(sample_path),
+        payloads=str(payloads_path),
+        windows=None,
+        protocol=str(protocol_path),
+        cap_usd=25.0,
+        seed=mod.SEED,
+    )
+    manifest = mod.prepare(args)
+    assert (out / "sample.jsonl").read_text(encoding="utf-8") == sample_text
+    assert manifest["files"]["sample_sha256"] == manifest["inputs"]["sample_sha256"]
+    assert manifest["protocol"]["calls"] == 280
+    assert manifest["protocol"]["worst_case_cost_usd"] <= 25.0
+
+
+def test_transform_messages_rejects_duplicate_marker(mod: Any) -> None:
+    with pytest.raises(mod.AblationError):
+        mod.transform_messages(
+            [{"role": "user", "content": "SEED0 (passe 1/1) (passe 1/1)"}],
+            pass_index=1,
+            passes=3,
+            seeds=("SEED0", "SEED1", "SEED2"),
+        )
 
 
 def test_seeds_match_production(mod: Any) -> None:

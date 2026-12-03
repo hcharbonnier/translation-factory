@@ -25,6 +25,7 @@ import hashlib
 import json
 import os
 import random
+import shutil
 import sqlite3
 import sys
 import time
@@ -137,10 +138,10 @@ def transform_messages(
         item = {"role": str(message["role"]), "content": str(message["content"])}
         if item["role"] == "user":
             content = item["content"]
-            if base not in content:
-                raise AblationError("amorce de passe absente du message utilisateur")
-            if PASS_MARKER not in content:
-                raise AblationError("libelle de passe absent du message utilisateur")
+            if content.count(base) != 1:
+                raise AblationError("amorce de passe absente ou ambigue")
+            if content.count(PASS_MARKER) != 1:
+                raise AblationError("libelle de passe absent ou ambigu")
             content = content.replace(base, str(seeds[pass_index]), 1)
             content = content.replace(PASS_MARKER, marker, 1)
             item["content"] = content
@@ -268,7 +269,10 @@ def _message_content(message: Any) -> str:
 def _response_cost(
     response: Any, input_tokens: int, output_tokens: int, cached_tokens: int
 ) -> float:
-    from factory.llm.client import _hidden_params_costs, _usage_cost
+    try:
+        from factory.llm.client import _hidden_params_costs, _usage_cost
+    except Exception:  # pragma: no cover - fallback if the client module changes
+        return estimate_cost(input_tokens, output_tokens, cached_tokens)
 
     usage = getattr(response, "usage", None)
     for candidate in (
@@ -300,6 +304,7 @@ class CallResult:
     latency_ms: int
     queue_ms: int
     attempts: int
+    finish_reason: str = ""
     error: str | None = None
 
 
@@ -331,6 +336,7 @@ async def _call_model(
         "extra_body": {"provider": {"data_collection": "deny"}},
     }
     last_error: str | None = None
+    last_metrics: dict[str, Any] = {}
     for attempt in range(1, 3):
         try:
             async with semaphore:
@@ -340,11 +346,33 @@ async def _call_model(
             latency_ms = int((time.perf_counter() - started) * 1000)
             usage = getattr(response, "usage", None)
             content = _message_content(response.choices[0].message)
-            data = jsr.parse_json_object(content)
-            parsed = JudgeResult.model_validate(data).model_dump()
+            finish_reason = str(
+                getattr(response.choices[0], "finish_reason", "") or ""
+            )
             input_tokens = _usage_int(usage, "prompt_tokens")
             output_tokens = _usage_int(usage, "completion_tokens")
             cached_tokens = _usage_int(usage, "cache_read_input_tokens")
+            reasoning_tokens = _usage_int(usage, "reasoning_tokens")
+            cost_usd = _response_cost(
+                response, input_tokens, output_tokens, cached_tokens
+            )
+            last_metrics = {
+                "content": content,
+                "input_tokens": input_tokens,
+                "output_tokens": output_tokens,
+                "reasoning_tokens": reasoning_tokens,
+                "cached_tokens": cached_tokens,
+                "cost_usd": cost_usd,
+                "latency_ms": latency_ms,
+                "queue_ms": queue_ms,
+                "finish_reason": finish_reason,
+            }
+            try:
+                data = jsr.parse_json_object(content)
+                parsed = JudgeResult.model_validate(data).model_dump()
+            except Exception as exc:  # noqa: BLE001 - retry once, never swap model
+                last_error = f"{type(exc).__name__}: {str(exc)[:240]}"
+                continue
             return CallResult(
                 audit_id=str(payload["audit_id"]),
                 status="ok",
@@ -352,28 +380,33 @@ async def _call_model(
                 parsed=parsed,
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
-                reasoning_tokens=_usage_int(usage, "reasoning_tokens"),
+                reasoning_tokens=reasoning_tokens,
                 cached_tokens=cached_tokens,
-                cost_usd=_response_cost(response, input_tokens, output_tokens, cached_tokens),
+                cost_usd=cost_usd,
                 latency_ms=latency_ms,
                 queue_ms=queue_ms,
                 attempts=attempt,
+                finish_reason=finish_reason,
             )
         except Exception as exc:  # noqa: BLE001 - retry once, never swap model
             last_error = f"{type(exc).__name__}: {str(exc)[:240]}"
     return CallResult(
         audit_id=str(payload["audit_id"]),
         status="error",
-        content="",
+        content=str(last_metrics.get("content") or ""),
         parsed=None,
-        input_tokens=0,
-        output_tokens=0,
-        reasoning_tokens=0,
-        cached_tokens=0,
-        cost_usd=0.0,
-        latency_ms=int((time.perf_counter() - queue_started) * 1000),
-        queue_ms=queue_ms,
+        input_tokens=int(last_metrics.get("input_tokens") or 0),
+        output_tokens=int(last_metrics.get("output_tokens") or 0),
+        reasoning_tokens=int(last_metrics.get("reasoning_tokens") or 0),
+        cached_tokens=int(last_metrics.get("cached_tokens") or 0),
+        cost_usd=float(last_metrics.get("cost_usd") or 0.0),
+        latency_ms=int(
+            last_metrics.get("latency_ms")
+            or int((time.perf_counter() - queue_started) * 1000)
+        ),
+        queue_ms=int(last_metrics.get("queue_ms") or queue_ms),
         attempts=2,
+        finish_reason=str(last_metrics.get("finish_reason") or ""),
         error=last_error,
     )
 
@@ -396,6 +429,7 @@ def _call_row(result: CallResult, payload: Mapping[str, Any]) -> dict[str, Any]:
         "output_tokens": result.output_tokens,
         "reasoning_tokens": result.reasoning_tokens,
         "cached_tokens": result.cached_tokens,
+        "finish_reason": result.finish_reason,
         "cost_usd": round(result.cost_usd, 8),
         "latency_ms": result.latency_ms,
         "queue_ms": result.queue_ms,
@@ -417,6 +451,13 @@ def _call_row(result: CallResult, payload: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _is_truncation(row: Mapping[str, Any]) -> bool:
+    finish_reason = str(row.get("finish_reason") or "")
+    return finish_reason in ("length", "max_tokens") or int(
+        row.get("output_tokens") or 0
+    ) >= MAX_TOKEN
+
+
 def prepare(args: argparse.Namespace) -> dict[str, Any]:
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -427,18 +468,46 @@ def prepare(args: argparse.Namespace) -> dict[str, Any]:
     if len(base_payloads) != 20:
         raise AblationError(f"lots {len(base_payloads)} != 20")
     sample_ids = {str(row["segment_id"]) for row in sample}
-    payload_ids = {str(sid) for row in base_payloads for sid in (row.get("segment_ids") or ())}
+    base_ids = [str(row["audit_id"]) for row in base_payloads]
+    if len(sample_ids) != 60:
+        raise AblationError("IDs d'echantillon dupliques")
+    if len(set(base_ids)) != len(base_ids):
+        raise AblationError("IDs de lot dupliques")
+    payload_ids = {
+        str(sid)
+        for row in base_payloads
+        for sid in (row.get("segment_ids") or ())
+    }
     if sample_ids != payload_ids:
         raise AblationError("les segments de l'echantillon et des charges utiles divergent")
     if sum(len(row.get("segment_ids") or ()) for row in base_payloads) != 60:
         raise AblationError("les lots ne couvrent pas 60 segments")
     if any(len(row.get("segment_ids") or ()) > BATCH_SIZE for row in base_payloads):
         raise AblationError("un lot depasse 6 segments")
+    for base in base_payloads:
+        messages = base.get("messages") or []
+        roles = [str(message.get("role")) for message in messages]
+        if roles != ["system", "user"]:
+            raise AblationError("forme de messages inattendue (system + user requis)")
+        ids = [str(sid) for sid in (base.get("segment_ids") or ())]
+        if len(ids) != len(set(ids)):
+            raise AblationError("segments dupliques dans un lot")
+        mapping = {
+            str(opaque): str(production)
+            for opaque, production in (base.get("audit_to_production") or {}).items()
+        }
+        if len(mapping) != len(ids) or set(mapping.values()) != set(ids):
+            raise AblationError("mapping audit_to_production incomplet ou incoherent")
+    system_prompts = {
+        str(base["messages"][0]["content"]) for base in base_payloads
+    }
+    if len(system_prompts) != 1:
+        raise AblationError("le prompt systeme varie entre les lots")
 
     seeds = judge_seeds()
     if len(seeds) < max(ARMS):
         raise AblationError("pas assez d'amorces distinctes")
-    prompt_sha = sha256_text(str(base_payloads[0]["messages"][0]["content"]))
+    prompt_sha = sha256_text(next(iter(system_prompts)))
 
     expanded: list[dict[str, Any]] = []
     for base in base_payloads:
@@ -496,10 +565,10 @@ def prepare(args: argparse.Namespace) -> dict[str, Any]:
             f"plafond {args.cap_usd:.2f} USD"
         )
 
-    write_jsonl(out_dir / "sample.jsonl", sample)
     write_jsonl(out_dir / "payloads_arms.jsonl", expanded)
+    shutil.copyfile(args.sample, out_dir / "sample.jsonl")
     if args.windows and Path(args.windows).exists():
-        write_jsonl(out_dir / "windows.jsonl", read_jsonl(args.windows))
+        shutil.copyfile(args.windows, out_dir / "windows.jsonl")
     protocol = Path(args.protocol)
     if not protocol.exists():
         raise AblationError("protocole pre-enregistre absent")
@@ -539,8 +608,19 @@ def prepare(args: argparse.Namespace) -> dict[str, Any]:
         },
         "files": {
             "sample": str(out_dir / "sample.jsonl"),
+            "sample_sha256": sha256_text(
+                (out_dir / "sample.jsonl").read_text(encoding="utf-8")
+            ),
             "payloads_arms": str(out_dir / "payloads_arms.jsonl"),
+            "payloads_arms_sha256": sha256_text(
+                (out_dir / "payloads_arms.jsonl").read_text(encoding="utf-8")
+            ),
             "windows": str(out_dir / "windows.jsonl"),
+            "windows_sha256": (
+                sha256_text((out_dir / "windows.jsonl").read_text(encoding="utf-8"))
+                if (out_dir / "windows.jsonl").exists()
+                else None
+            ),
         },
     }
     write_json(out_dir / "manifest.json", manifest)
@@ -664,6 +744,8 @@ def _records_for_arm(
             by_batch[str(payload["base_audit_id"])].append(payload)
     records: dict[str, dict[str, Any]] = {}
     complete_batches = 0
+    batch_semantic: Counter[str] = Counter()
+    batch_operational: Counter[str] = Counter()
     for base_id, batch_payloads in by_batch.items():
         final_payload = batch_payloads[0]
         arm = int(final_payload["passes"])
@@ -687,6 +769,16 @@ def _records_for_arm(
         aggregated = aggregate_judge_results(results)
         confidence = float(aggregated.confidence)
         batch_ids = [str(sid) for sid in (final_payload.get("segment_ids") or ())]
+        batch_issues = [issue.model_dump() for issue in aggregated.issues]
+        batch_checks = [
+            check
+            for segment_id in batch_ids
+            for check in (sample_by_id.get(segment_id, {}).get("judge_checks") or ())
+        ]
+        batch_semantic[jsr.e6_verdict(batch_issues, confidence=confidence)] += 1
+        batch_operational[
+            jsr.e6_verdict(batch_issues, batch_checks, confidence=confidence)
+        ] += 1
         for segment_id in batch_ids:
             sample_row = sample_by_id.get(segment_id)
             if sample_row is None:
@@ -719,51 +811,10 @@ def _records_for_arm(
     return records, {
         "batches": len(by_batch),
         "complete_batches": complete_batches,
+        "batch_verdicts_semantic": dict(batch_semantic),
+        "batch_verdicts_operational": dict(batch_operational),
         "records": len(records),
     }
-
-
-def _per_pass_records(
-    raw_rows: Sequence[Mapping[str, Any]],
-    payloads: Sequence[Mapping[str, Any]],
-    sample_by_id: Mapping[str, Mapping[str, Any]],
-) -> dict[str, dict[int, dict[str, str]]]:
-    """Per-pass E.6 verdicts per segment, for inter-pass agreement."""
-    from factory.models.qa import JudgeResult
-    from factory.qa.judge import e6_verdict, major_verdict, sanitize_judge_result
-
-    jsr = _jsr()
-    raw_by_id = {str(row["audit_id"]): row for row in raw_rows if row.get("status") == "ok"}
-    out: dict[str, dict[int, dict[str, str]]] = defaultdict(dict)
-    for payload in payloads:
-        raw = raw_by_id.get(str(payload["audit_id"]))
-        if raw is None:
-            continue
-        parsed = JudgeResult.model_validate(raw.get("parsed") or {})
-        id_map = {
-            str(opaque): str(production)
-            for opaque, production in (raw.get("audit_to_production") or {}).items()
-        }
-        for issue in parsed.issues:
-            issue.segment_id = id_map.get(str(issue.segment_id), str(issue.segment_id))
-        bounded, _dropped = sanitize_judge_result(parsed)
-        confidence = float(bounded.confidence)
-        by_segment: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        for issue in bounded.issues:
-            by_segment[str(issue.segment_id)].append(issue.model_dump())
-        for segment_id in payload.get("segment_ids") or ():
-            segment_key = str(segment_id)
-            sample_row = sample_by_id.get(segment_key)
-            if sample_row is None:
-                continue
-            issues = by_segment.get(segment_key, [])
-            checks = list(sample_row.get("judge_checks") or ())
-            out[segment_key][int(payload["pass_index"])] = {
-                "e6": e6_verdict(issues, confidence=confidence),
-                "e6_operational": e6_verdict(issues, checks, confidence=confidence),
-                "major": major_verdict(issues),
-            }
-    return out
 
 
 def _issue_key_set(issues: Sequence[Mapping[str, Any]], *, exact: bool) -> set[tuple[str, ...]]:
@@ -895,8 +946,6 @@ def _interpass(
                 jaccard_exact_values.append(
                     _jaccard(pass_issues_exact[index], pass_issues_exact[other])
                 )
-        by_segment_labels: dict[str, list[str]] = defaultdict(list)
-        by_segment_labels_op: dict[str, list[str]] = defaultdict(list)
         for segment_id in pass_verdicts[0]:
             labels = [pass_verdicts[index][segment_id] for index in range(arm)]
             labels_op = [pass_verdicts_op[index][segment_id] for index in range(arm)]
@@ -911,8 +960,6 @@ def _interpass(
                 for j in range(i + 1, arm)
             ]
             pairwise_values.extend(1.0 if left == right else 0.0 for left, right in pairs)
-            by_segment_labels[segment_id] = labels
-            by_segment_labels_op[segment_id] = labels_op
         counts = Counter(key for keys in pass_issues for key in keys)
         union = set().union(*pass_issues) if pass_issues else set()
         for index, keys in enumerate(pass_issues):
@@ -978,7 +1025,6 @@ def _paired_delta_ci(
     pred: str,
     *,
     classes: Sequence[str],
-    positive: str = "repair",
     seed: int,
     iterations: int = 1000,
 ) -> dict[str, Any]:
@@ -1226,6 +1272,7 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
     interpass_by_arm: dict[str, Any] = {}
     cost_by_arm: dict[str, Any] = {}
     saturation: dict[str, Any] = {}
+    batch_saturation: dict[str, Any] = {}
     localization: dict[str, Any] = {}
     coverage: dict[str, Any] = {}
     for arm in ARMS:
@@ -1242,6 +1289,11 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
             "calls": len(raw_rows),
             "ok": sum(1 for row in raw_rows if row.get("status") == "ok"),
             "errors": sum(1 for row in raw_rows if row.get("status") != "ok"),
+        }
+        batch_saturation[str(arm)] = {
+            "semantic": block_coverage.get("batch_verdicts_semantic") or {},
+            "operational": block_coverage.get("batch_verdicts_operational") or {},
+            "batches": block_coverage.get("complete_batches"),
         }
         enriched: list[dict[str, Any]] = []
         jsr = _jsr()
@@ -1374,7 +1426,6 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
             "proxy_full",
             "judge_e6_semantic",
             classes=CLASSES,
-            positive="repair",
             seed=args.seed,
         ),
         "proxy_full_vs_judge_e6_semantic_3to10": _paired_delta_ci(
@@ -1384,7 +1435,6 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
             "proxy_full",
             "judge_e6_semantic",
             classes=CLASSES,
-            positive="repair",
             seed=args.seed,
         ),
         "proxy_full_vs_judge_e6_semantic_1to3": _paired_delta_ci(
@@ -1394,7 +1444,6 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
             "proxy_full",
             "judge_e6_semantic",
             classes=CLASSES,
-            positive="repair",
             seed=args.seed,
         ),
         "kimi_e6_vs_judge_e6_semantic_1to10": _paired_delta_ci(
@@ -1404,7 +1453,42 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
             "kimi_e6",
             "judge_e6_semantic",
             classes=CLASSES,
-            positive="repair",
+            seed=args.seed,
+        ),
+        "proxy_major_vs_judge_major_semantic_1to10": _paired_delta_ci(
+            enriched_by_arm,
+            1,
+            10,
+            "proxy_major",
+            "judge_major_semantic",
+            classes=("accepted", "repair"),
+            seed=args.seed,
+        ),
+        "proxy_major_vs_judge_major_semantic_1to3": _paired_delta_ci(
+            enriched_by_arm,
+            1,
+            3,
+            "proxy_major",
+            "judge_major_semantic",
+            classes=("accepted", "repair"),
+            seed=args.seed,
+        ),
+        "proxy_major_vs_judge_major_semantic_3to10": _paired_delta_ci(
+            enriched_by_arm,
+            3,
+            10,
+            "proxy_major",
+            "judge_major_semantic",
+            classes=("accepted", "repair"),
+            seed=args.seed,
+        ),
+        "kimi_major_vs_judge_major_semantic_1to10": _paired_delta_ci(
+            enriched_by_arm,
+            1,
+            10,
+            "kimi_major",
+            "judge_major_semantic",
+            classes=("accepted", "repair"),
             seed=args.seed,
         ),
     }
@@ -1442,6 +1526,7 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
         "deltas": deltas,
         "verdict_changes": changes,
         "saturation": saturation,
+        "batch_saturation": batch_saturation,
         "localization": localization,
         "conclusion": conclusions,
         "limitations": [
@@ -1571,6 +1656,18 @@ def _write_markdown(path: str | Path, report: Mapping[str, Any]) -> Path:
             f"taux de doublons={_fmt(item.get('duplicate_rate'))}."
         )
     lines.append("")
+    lines.append("| Passe | nouvelles cles moy. | union moyenne |")
+    lines.append("|---:|---:|---:|")
+    for arm in ("3", "10"):
+        item = report["interpass"].get(arm) or {}
+        new_keys = item.get("mean_new_keys_by_pass") or {}
+        union = item.get("mean_union_size_by_pass") or {}
+        for index in sorted((int(key) for key in new_keys), key=int):
+            lines.append(
+                f"| {arm}/{index + 1} | {_fmt(new_keys.get(str(index)))} | "
+                f"{_fmt(union.get(str(index)))} |"
+            )
+    lines.append("")
     lines.append("## Deltas apparies (bootstrap 1000, meme reechantillonnage)")
     lines.append("")
     lines.append("| Comparaison | n | kappa gauche | kappa droite | delta | IC95 delta |")
@@ -1587,13 +1684,41 @@ def _write_markdown(path: str | Path, report: Mapping[str, Any]) -> Path:
     lines.append("")
     lines.append("## Saturation et changements de verdict")
     lines.append("")
+    lines.append("Segments accepted/flagged/repair :")
+    lines.append("")
+    lines.append("| Bras | semantique | operationnel |")
+    lines.append("|---:|---|---|")
     for arm in ("1", "3", "10"):
         sat = report["saturation"].get(arm) or {}
-        lines.append(f"- Bras {arm} : segments semantique {sat.get('segments_semantic')}, operationnel {sat.get('segments_operational')}.")
-    for key, value in sorted((report.get("verdict_changes") or {}).items()):
         lines.append(
-            f"- {key} : n={value.get('n')}, changes={value.get('changed')} "
-            f"({_fmt(value.get('changed_rate'))})."
+            f"| {arm} | {sat.get('segments_semantic')} | "
+            f"{sat.get('segments_operational')} |"
+        )
+    lines.append("")
+    lines.append("Lots accepted/flagged/repair :")
+    lines.append("")
+    lines.append("| Bras | lots | semantique | operationnel |")
+    lines.append("|---:|---:|---|---|")
+    for arm in ("1", "3", "10"):
+        sat = report["batch_saturation"].get(arm) or {}
+        lines.append(
+            f"| {arm} | {sat.get('batches')} | {sat.get('semantic')} | "
+            f"{sat.get('operational')} |"
+        )
+    lines.append("")
+    lines.append("| Comparaison | n | changes | taux | matrice gauche -> droite |")
+    lines.append("|---|---:|---:|---:|---|")
+    for key, value in sorted((report.get("verdict_changes") or {}).items()):
+        matrix = value.get("matrix") or {}
+        cells = [
+            f"{left}->{right}={count}"
+            for left, row in sorted(matrix.items())
+            for right, count in sorted((row or {}).items())
+            if count
+        ]
+        lines.append(
+            f"| {key} | {value.get('n')} | {value.get('changed')} | "
+            f"{_fmt(value.get('changed_rate'))} | {', '.join(cells) or 'n/a'} |"
         )
     lines.append("")
     lines.append("## Conclusion (regles pre-enregistrees)")
