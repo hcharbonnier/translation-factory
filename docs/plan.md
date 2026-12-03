@@ -840,6 +840,29 @@ chapitre/œuvre jamais traduits (E-4 ✔).
   bug de code. **Recommandation** : ne pas utiliser le juge meme modele, garder
   D-M9, investir dans des labels plus nombreux/denses en positifs et dans
   l'alignement de severite ; aucun seuil ni prompt modifie.
+- **Audit externe des metriques juge (03/12/2026, `eval-judge-audit-recompute`,
+  non-production, sans LLM)** : audit independant en lecture seule des lignes
+  brutes du panel `openai/gpt-6.1-sol` (39 segments dev / 61 test, labels proxy
+  sonnet-5.5 fixes) avec implementation propre de kappa/exactitude/confusion/
+  ECE/fiabilite/prevalence/sensibilite/specificite/localisation/saturation et
+  IC bootstrap deterministes (2000 replicats, graine 20261203). **Arithmetique
+  reproductible : oui** ; les 9 valeurs reportees concordent a l'arrondi pres
+  (ex. major test kappa -0,01105, E.6 test kappa 0,060635), **0 discrepance
+  arithmetique**. **Cause de l'ineligibilite : pas un bug de code/mapping** ;
+  sous-declaration/sous-localisation du juge (8 segments a issues / 61 en test)
+  et prevalence extreme (`repair` 11/61 = 18,0 %, `accepted` E.6 5/61 = 8,2 %) :
+  major test TP 1 / FP 5 / FN 10 / TN 45, sensibilite 0,091, specificite 0,900 ;
+  E.6 test sensibilite 0,000. **Donnees/labels : SUSPECT, aucun BUG** ; points
+  suspects : prevalence, ECE (3 tranches vides, 88,5 % dans la tranche haute),
+  split ECE (dev 0,693333 vs test 0,719098), archive brute deepseek/gemini
+  absente, stratification (`poem` seulement en dev). **Injection deterministe
+  sans LLM** : 16 cas, TP 8 / FP 0 / FN 0 / TN 8, sensibilite et specificite
+  1,000 (valide l'appareil deterministe, pas la qualite semantique du juge).
+  **Recommandation** : archiver une copie brute par panel, separer metriques
+  segment/fenetre et ECE dev/test, ne pas utiliser l'ECE contre des labels proxy
+  E.6 comme garde unique, accompagner kappa d'IC et de sensibilite/specificite.
+  Aucun seuil, prompt, modele, role, code applicatif ni donnee de production
+  modifie ; **J9/R1 non cloture**, adjudication humaine toujours requise.
 - **D-J2 (application du jeu B-8)** : l'application manuelle des valeurs calibrées
   (`ts-2026-10-30`) est **reportée** jusqu'au verdict de capacité de D-J1 (la
   calibration a été mesurée avec l'ancien juge).
