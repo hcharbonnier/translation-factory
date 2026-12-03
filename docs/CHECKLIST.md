@@ -17,9 +17,9 @@ Chemin par defaut SQLite : **2055 tests verts, 2 skips** :
 (`FACTORY_TEST_PG_URL` absent, skip propre au chemin SQLite par defaut ; ce test ne
 tourne que sur le chemin PostgreSQL).
 `mypy --strict` (**181 fichiers**) et `ruff` propres ; webui `npm test` **rejoue le
-03/12** sur `ai` (**12 fichiers, 54 tests verts**) et `npm run build` OK (bundle
-i18n inclus ; Node.js user-space ; audit G-1/G-4, reglages et journal d'audit
-synchronises). Flaky corrige le 29/10 :
+03/12** sur `ai` (**12 fichiers, 54 tests verts**) et `npm run build` OK
+(Node.js user-space ; audit G-1/G-4, reglages et journal d'audit synchronises).
+Flaky corrige le 29/10 :
 `test_stop_active_refuses_unconfirmed_conflicts_over_api` (événement `held` partagé jamais
 re-nettoyé entre deux attentes — course sur le statut `running` sous charge). *(Piège
 méthodologique avéré à trois reprises : un handover « non committé » décrivait un état déjà
