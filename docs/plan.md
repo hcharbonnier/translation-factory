@@ -913,8 +913,8 @@ chapitre/œuvre jamais traduits (E-4 ✔).
   deterministe, IDs opaques, grille MQM v5 identique, thinking on, `max_token`
   32768, `output:json_schema`, graine 20261203) : **N = 60** tire d'une population
   de reference de 100 segments (39 dev / 61 test ; 94 eligibles apres exclusion de
-  6 `system`), **20 appels** (20 ok, 0 erreur),
-  cout **0,54948057 USD** (projete 5,8303229, plafond 20 jamais depasse). Accords
+  6 `system`), **20 appels** (20 ok, 0 erreur), cout **0,54948057 USD**
+  (projete 5,8303229, plafond 20 jamais depasse). Accords
   barre majeure : juge vs Kimi operationnel exactitude 0,933 [0,867, 0,983],
   kappa 0,565 [-0,023, 0,880], sensibilite 0,750, specificite 0,946 ; semantique
   kappa 0,302 [-0,053, 0,792] ; Kimi vs proxy exactitude 0,750, kappa 0,017
@@ -922,10 +922,11 @@ chapitre/œuvre jamais traduits (E-4 ✔).
   Barre E.6 : juge vs Kimi exactitude 3 classes 0,533, exactitude reparation
   0,900, kappa 0,032. Localisation exacte F1 0,154, floue F1 0,308 (seule paire
   mesurable, inventaire d'issues proxy absent). **Discontinuites** : juge et Kimi
-  concordent sur 56/60 decisions majeures, chacun n'accepte que 45/60 du proxy ;
-  saturation non explicative (toutes fenetres 5 repair / 10 flagged / 5 accepted) ;
-  capacite brute insuffisante (Kimi sous-appelle aussi les positifs proxy). Lecture
-  retenue : **label proxy unique en outlier**, plus une composante de mapping
+  concordent sur 56/60 decisions majeures, chacun n'est d'accord avec le proxy
+  que sur 45/60 ; saturation non explicative (toutes fenetres 5 repair / 10 flagged /
+  5 accepted) ; capacite brute insuffisante (Kimi sous-appelle aussi les positifs
+  proxy). Lecture retenue : **label proxy unique en outlier**, plus une composante
+  de mapping
   severite/localisation ; ni saturation, ni pure capacite. Aucun seuil, prompt,
   modele, role, code applicatif ni donnee de production modifie ;
   **adjudication humaine obligatoire et toujours ouverte ; J9/R1 non cloture**.

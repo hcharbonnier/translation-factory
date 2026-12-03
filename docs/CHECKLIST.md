@@ -16,10 +16,10 @@ Chemin par defaut SQLite : **2055 tests verts, 2 skips** :
 `tests/unit/test_migrate.py::test_upgrade_schema_on_postgresql`
 (`FACTORY_TEST_PG_URL` absent, skip propre au chemin SQLite par defaut ; ce test ne
 tourne que sur le chemin PostgreSQL).
-`mypy --strict` (**181 fichiers**), `ruff`, bundles i18n **rejoues le 03/12**
-(parite en/fr OK) ; webui `npm test` **rejoue le 03/12** sur `ai` (**12 fichiers,
-54 tests verts**) et `npm run build` OK (Node.js user-space ; audit G-1/G-4,
-reglages et journal d'audit synchronises). Flaky corrige le 29/10 :
+`mypy --strict` (**181 fichiers**) et `ruff` propres ; webui `npm test` **rejoue le
+03/12** sur `ai` (**12 fichiers, 54 tests verts**) et `npm run build` OK (bundle
+i18n inclus ; Node.js user-space ; audit G-1/G-4, reglages et journal d'audit
+synchronises). Flaky corrige le 29/10 :
 `test_stop_active_refuses_unconfirmed_conflicts_over_api` (événement `held` partagé jamais
 re-nettoyé entre deux attentes — course sur le statut `running` sous charge). *(Piège
 méthodologique avéré à trois reprises : un handover « non committé » décrivait un état déjà
@@ -635,10 +635,11 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
       Barre E.6 : juge vs Kimi exactitude 3 classes 0,533, exactitude reparation
       0,900, kappa 0,032. Localisation exacte F1 0,154, floue F1 0,308 (seule
       paire mesurable). **Discontinuites** : juge et Kimi concordent sur 56/60
-      decisions majeures, chacun n'accepte que 45/60 du proxy ; saturation non
-      explicative (toutes fenetres 5 repair / 10 flagged / 5 accepted) ; capacite
-      brute insuffisante (Kimi sous-appelle aussi les positifs proxy). Lecture :
-      **label proxy unique en outlier**, plus une composante de mapping
+      decisions majeures, chacun n'est d'accord avec le proxy que sur 45/60 ;
+      saturation non explicative (toutes fenetres 5 repair / 10 flagged / 5
+      accepted) ; capacite brute insuffisante (Kimi sous-appelle aussi les positifs
+      proxy). Lecture : **label proxy unique en outlier**, plus une composante de
+      mapping
       severite/localisation ; pas de saturation, pas de pure capacite. Detail :
       `.kilo/reports/eval-judge-second-rater-kimi.md` (`.kilo` local, hors git).
       Aucun seuil, prompt, modele, role, code applicatif ni donnee de production
