@@ -63,19 +63,13 @@ const DECISION_FILTERS = [
 ] as const;
 
 /**
- * Decision cell is pinned to the right edge of the table scroll container so
- * the version/target chip stays readable while the other columns scroll.
- * The opaque background mirrors the row state: plain surface by default,
- * surface-2 on row hover, accent-soft when the row is selected.
+ * Columns wrap by content instead of being pinned or width-constrained: the
+ * decision chip (version + target) breaks onto several lines, and the table
+ * fits the content column without horizontal overflow on common widths.
  */
-const DECISION_HEADER_CLASS =
-  "sticky right-0 z-20 whitespace-nowrap border-l border-line bg-surface";
-function decisionCellClass(selected: boolean): string {
-  return cn(
-    "sticky right-0 z-10 whitespace-nowrap border-l border-line",
-    selected ? "bg-accent-soft" : "bg-surface group-hover:bg-surface-2",
-  );
-}
+const WRAP_HEADER_CLASS = "whitespace-normal break-words";
+const DECISION_HEADER_CLASS = WRAP_HEADER_CLASS;
+const DECISION_CELL_CLASS = "whitespace-normal break-words";
 
 const TYPE_LABEL: Record<string, string> = {
   character: "type.character",
@@ -913,16 +907,13 @@ export function BiblePage() {
               <Table>
                 <thead>
                   <tr>
-                    <TH>{t("bible.col.entity")}</TH>
-                    <TH>{t("bible.col.type")}</TH>
-                    {/* Frequency and first appearance are the least critical
-                        columns; hide them below xl so the decision stays in
-                        view. Entity, type, strategy, confidence and decision
-                        are never hidden. */}
-                    <TH className="hidden xl:table-cell">{t("bible.col.frequency")}</TH>
-                    <TH className="hidden xl:table-cell">
-                      {t("bible.col.first_appearance")}
-                    </TH>
+                    <TH className={WRAP_HEADER_CLASS}>{t("bible.col.entity")}</TH>
+                    <TH className={WRAP_HEADER_CLASS}>{t("bible.col.type")}</TH>
+                    {/* Every column stays visible: the layout is driven by
+                        content wrapping, not by hidden columns or forced
+                        widths. */}
+                    <TH>{t("bible.col.frequency")}</TH>
+                    <TH>{t("bible.col.first_appearance")}</TH>
                     <TH>{t("bible.col.strategy")}</TH>
                     <TH>
                       <button
@@ -954,14 +945,14 @@ export function BiblePage() {
                         )}
                         onClick={() => setSelectedId(e.id)}
                       >
-                        <TD className="font-medium">{e.canonical_form}</TD>
-                        <TD className="text-xs text-ink-soft">
+                        <TD className="whitespace-normal break-words font-medium">
+                          {e.canonical_form}
+                        </TD>
+                        <TD className="whitespace-normal break-words text-xs text-ink-soft">
                           {TYPE_LABEL[e.type] ? label(TYPE_LABEL[e.type]) : e.type}
                         </TD>
-                        <TD className="hidden tabular-nums xl:table-cell">{e.frequency}</TD>
-                        <TD className="hidden tabular-nums xl:table-cell">
-                          {e.first_chapter ?? "—"}
-                        </TD>
+                        <TD className="tabular-nums">{e.frequency}</TD>
+                        <TD className="tabular-nums">{e.first_chapter ?? "—"}</TD>
                         <TD
                           className="max-w-40 truncate text-xs text-ink-soft"
                           title={e.current_decision?.strategie ?? undefined}
@@ -973,9 +964,12 @@ export function BiblePage() {
                             ? e.current_decision.confidence.toFixed(2)
                             : "—"}
                         </TD>
-                        <TD className={decisionCellClass(isSelected)}>
+                        <TD className={DECISION_CELL_CLASS}>
                           {e.current_decision ? (
-                            <Chip tone="accent">
+                            <Chip
+                              tone="accent"
+                              className="max-w-full flex-wrap whitespace-normal break-words"
+                            >
                               v{e.current_decision.version} · {e.current_decision.target_form}
                             </Chip>
                           ) : (

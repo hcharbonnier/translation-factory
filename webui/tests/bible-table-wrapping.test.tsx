@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BibleData, BibleEntity, WorkDetail } from "../src/api";
@@ -10,7 +10,7 @@ import { BiblePage } from "../src/pages/BiblePage";
 
 const WORK: Partial<WorkDetail> = {
   id: "w1",
-  title: "Sticky decision work",
+  title: "Wrapping decision work",
   source_language: "zh",
   target_language: "fr",
   chapter_count: 0,
@@ -25,7 +25,7 @@ function entity(overrides: Partial<BibleEntity> = {}): BibleEntity {
   return {
     id: "e-hero",
     type: "character",
-    canonical_form: "Hero",
+    canonical_form: "Hero of the long canonical form",
     first_chapter: 1,
     revealed_at_chapter: 1,
     frequency: 42,
@@ -35,7 +35,7 @@ function entity(overrides: Partial<BibleEntity> = {}): BibleEntity {
     aliases: [],
     current_decision: {
       version: 3,
-      target_form: "Heros",
+      target_form: "Un tres long nom cible qui doit passer a la ligne",
       strategie: "transpose",
       justification: null,
       valid_from_chapter: null,
@@ -130,6 +130,13 @@ function classList(node: Element | null): string[] {
   return (node?.getAttribute("class") ?? "").split(/\s+/).filter(Boolean);
 }
 
+function hasWrapping(classes: string[]): boolean {
+  return (
+    classes.includes("break-words") &&
+    (classes.includes("whitespace-normal") || classes.includes("flex-wrap"))
+  );
+}
+
 function entityRow(): HTMLTableRowElement {
   const table = document.querySelector("table.border-collapse");
   if (!table) throw new Error("entity table not found");
@@ -139,9 +146,18 @@ function entityRow(): HTMLTableRowElement {
   return row;
 }
 
-function decisionCell(): HTMLElement {
-  const cells = entityRow().querySelectorAll("td");
-  return cells[cells.length - 1] as HTMLElement;
+function forceOverflowClasses(classes: string[]): string[] {
+  return classes.filter(
+    (name) =>
+      name === "sticky" ||
+      name === "whitespace-nowrap" ||
+      name === "table-fixed" ||
+      /^min-w-/.test(name) ||
+      /^w-\[/.test(name) ||
+      /^w-(0|px|2|4|8|10|12|16|20|24|28|32|36|40|44|48|52|56|60|64|72|80|96)$/.test(
+        name,
+      ),
+  );
 }
 
 beforeEach(() => {
@@ -153,81 +169,74 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("BiblePage decision column", () => {
-  it("pins the decision header to the right of the scroll container", async () => {
+describe("BiblePage entity table wrapping", () => {
+  it("lets the entity, type and decision headers wrap instead of forcing nowrap", async () => {
     setup();
 
-    const header = await screen.findByRole("columnheader", { name: "Decision" });
-    const classes = classList(header);
-    for (const expected of [
-      "sticky",
-      "right-0",
-      "z-20",
-      "whitespace-nowrap",
-      "border-l",
-      "bg-surface",
-    ]) {
-      expect(classes).toContain(expected);
-    }
-    expect(header.tagName).toBe("TH");
-  });
-
-  it("pins decision cells and keeps the row background readable", async () => {
-    setup();
-
-    await screen.findByText("Hero");
-    const cell = decisionCell();
-    const classes = classList(cell);
-    for (const expected of [
-      "sticky",
-      "right-0",
-      "z-10",
-      "whitespace-nowrap",
-      "border-l",
-      "bg-surface",
-      "group-hover:bg-surface-2",
-    ]) {
-      expect(classes).toContain(expected);
+    for (const name of ["Entity", "Type", "Decision"]) {
+      const header = await screen.findByRole("columnheader", { name });
+      expect(hasWrapping(classList(header))).toBe(true);
     }
 
-    fireEvent.click(entityRow());
-    await waitFor(() => {
-      const selected = classList(decisionCell());
-      expect(selected).toContain("bg-accent-soft");
-      expect(selected).not.toContain("bg-surface");
-    });
+    const decision = screen.getByRole("columnheader", { name: "Decision" });
+    expect(classList(decision)).not.toContain("sticky");
+    expect(classList(decision)).not.toContain("whitespace-nowrap");
   });
 
-  it("splits the list and editor only on 2xl and hides secondary columns below xl", async () => {
+  it("wraps entity, type and decision values and drops sticky positioning", async () => {
     setup();
 
-    const table = await screen.findByText("Hero");
-    const grid = table.closest("div.grid");
-    expect(grid).not.toBeNull();
-    const gridClasses = classList(grid);
-    expect(gridClasses).toContain("2xl:grid-cols-2");
-    expect(gridClasses).not.toContain("lg:grid-cols-2");
+    await screen.findByText("Hero of the long canonical form");
+    const cells = Array.from(entityRow().querySelectorAll("td")) as HTMLElement[];
+    expect(cells).toHaveLength(7);
 
-    const frequency = screen.getByRole("columnheader", { name: "Freq." });
-    expect(classList(frequency)).toContain("hidden");
-    expect(classList(frequency)).toContain("xl:table-cell");
+    for (const index of [0, 1, 6]) {
+      expect(hasWrapping(classList(cells[index]))).toBe(true);
+      expect(classList(cells[index])).not.toContain("sticky");
+      expect(classList(cells[index])).not.toContain("whitespace-nowrap");
+      expect(classList(cells[index])).not.toContain("truncate");
+      expect(classList(cells[index])).not.toContain("overflow-hidden");
+    }
 
-    const firstAppearance = screen.getByRole("columnheader", { name: "1st occ." });
-    expect(classList(firstAppearance)).toContain("hidden");
-    expect(classList(firstAppearance)).toContain("xl:table-cell");
-
-    for (const name of ["Entity", "Type", "Strategy", "Confidence", "Decision"]) {
+    for (const name of ["Entity", "Type", "Decision"]) {
       const header = screen.getByRole("columnheader", { name });
+      expect(classList(header)).not.toContain("truncate");
       expect(classList(header)).not.toContain("hidden");
     }
 
-    const cells = Array.from(entityRow().querySelectorAll("td"));
-    expect(cells).toHaveLength(7);
-    expect(classList(cells[2])).toContain("hidden");
-    expect(classList(cells[3])).toContain("hidden");
-    for (const index of [0, 1, 4, 5, 6]) {
-      expect(classList(cells[index])).not.toContain("hidden");
+    const chip = cells[6].querySelector("span");
+    expect(chip).not.toBeNull();
+    expect(hasWrapping(classList(chip))).toBe(true);
+  });
+
+  it("keeps secondary columns visible and forces no column widths", async () => {
+    setup();
+
+    await screen.findByText("Hero of the long canonical form");
+    for (const name of ["Freq.", "1st occ."]) {
+      const header = screen.getByRole("columnheader", { name });
+      expect(classList(header)).not.toContain("hidden");
+      expect(classList(header)).not.toContain("xl:hidden");
     }
-    expect(classList(cells[6])).toContain("sticky");
+
+    const cells = Array.from(entityRow().querySelectorAll("td")) as HTMLElement[];
+    for (const [index, label] of [
+      [2, "frequency"],
+      [3, "first appearance"],
+    ] as const) {
+      expect(classList(cells[index])).not.toContain("hidden");
+      expect(classList(cells[index]).join(" ")).not.toContain(label);
+    }
+
+    const table = document.querySelector("table.border-collapse");
+    expect(table).not.toBeNull();
+    expect(classList(table)).not.toContain("table-fixed");
+    if (table) {
+      expect(forceOverflowClasses(classList(table))).toEqual([]);
+    }
+
+    for (const node of [entityRow(), ...cells]) {
+      expect(forceOverflowClasses(classList(node))).toEqual([]);
+    }
   });
 });
