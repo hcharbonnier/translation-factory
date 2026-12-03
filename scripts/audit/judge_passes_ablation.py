@@ -1095,7 +1095,8 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
     out_dir = Path(args.out)
     sample_rows = read_jsonl(args.sample)
     sample_by_id = {str(row["segment_id"]): row for row in sample_rows}
-    kimi_by_segment, window_wide_count = _jsr()._collect_raw(read_jsonl(args.kimi_raw))
+    jsr = _jsr()
+    kimi_by_segment, window_wide_count = jsr._collect_raw(read_jsonl(args.kimi_raw))
     payloads = read_jsonl(args.payloads)
     profile_by_decision = dict(Counter(str(row.get("decision_type")) for row in sample_rows))
     comparisons: dict[str, Any] = {}
@@ -1128,8 +1129,8 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
                 continue
             item = dict(record)
             item.update(kimi)
-            item["kimi_major"] = production_major_verdict(kimi.get("kimi_issues") or ())
-            item["kimi_e6"] = production_e6_verdict(
+            item["kimi_major"] = jsr.major_verdict(kimi.get("kimi_issues") or ())
+            item["kimi_e6"] = jsr.e6_verdict(
                 kimi.get("kimi_issues") or (),
                 confidence=float(kimi.get("kimi_confidence") or 0.0),
             )
