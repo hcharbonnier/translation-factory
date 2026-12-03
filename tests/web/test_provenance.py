@@ -85,6 +85,16 @@ async def test_llm_calls_detail_pagination_and_filters(harness: Harness) -> None
         assert "request_payload" not in first, "les payloads de debug ne sont pas exposes"
         assert "response_payload" not in first
         assert "thinking" not in first
+        for field in (
+            "job_id",
+            "chapter_id",
+            "window_id",
+            "pass_index",
+            "judge_passes",
+            "batch_index",
+            "hard_window_reason",
+        ):
+            assert field not in first, "la provenance interne n'est pas exposee implicitement"
 
         offset = (await client.get("/api/llm-calls/detail?limit=2&offset=2")).json()
         assert len(offset["items"]) == 1

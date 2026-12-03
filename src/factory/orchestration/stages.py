@@ -392,6 +392,7 @@ async def run_translate_stage(ctx: StageContext) -> dict[str, Any]:
                 segment_ids,
                 checkpoint=ctx.checkpoint,
                 progress=ctx.progress,
+                job_id=ctx.job_id,
             )
             await session.commit()
             await _metadata_step()
@@ -426,6 +427,7 @@ async def run_translate_stage(ctx: StageContext) -> dict[str, Any]:
             progress=ctx.progress,
             delta_work=full_work,
             delta_sweep=bool(ctx.params.get("delta_sweep", True)),
+            job_id=ctx.job_id,
         )
         _sc_calls, sc_cost_after = await role_usage(
             session, run_id=f"translate-{ctx.work_id}", role=SECOND_CHANCE_ROLE
@@ -796,6 +798,7 @@ async def run_audit_stage(ctx: StageContext) -> dict[str, Any]:
             _gateway,
             checkpoint=ctx.checkpoint,
             progress=_audit_progress,
+            job_id=ctx.job_id,
         )
         await session.commit()
     # Empreinte des entrées **après** la boucle : la correction change les

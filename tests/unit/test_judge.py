@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.context.alias_index import AliasIndex
@@ -18,6 +19,8 @@ from factory.context.assembler import (
     assemble_context,
     slice_context,
 )
+from factory.db.orm import LlmCall
+from factory.llm.client import CallContext
 from factory.models.bible import Bible, Summary
 from factory.models.ir import Arc, Segment
 from factory.models.qa import JudgeResult, QaCategory, QaIssue, QaSeverity
@@ -214,6 +217,90 @@ async def test_judge_window_multipass(session: AsyncSession, tmp_path: Path) -> 
     assert {p.judge_model for p in outcome.passes} == {"m/judge"}, "modèle épinglé par passe"
     assert len({p.idempotency_key for p in outcome.passes}) == 3, "clé par passe"
     assert [p.confidence for p in outcome.passes] == [0.9, 0.8, 0.2]
+
+
+async def test_judge_window_journals_pass_provenance(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Chaque passe de juge journalise index de passe, total de passes et lot.
+
+    La provenance d'unite de travail (job, chapitre, fenetre) et la raison de
+    fenetre difficile viennent du contexte recu ; le juge n'ajoute que les
+    champs de passe, sans muter le contexte partage.
+    """
+    gateway = build_stub_gateway(
+        session,
+        make_transport(
+            lambda m, b: json.dumps({"issues": [], "confidence": 0.9, "notes": "ok"})
+        ),
+        tmp_path,
+    )
+    context = CallContext(
+        job_id=42,
+        chapter_id="w1.c0002",
+        window_id="w1.c0002.w00001-00001",
+        hard_window_reason="hard_window",
+    )
+    outcome = await judge_mod.judge_window(
+        gateway,
+        session,
+        _context(),
+        {"w1.c0002.p00001": "trad"},
+        judge_prompt="PROMPT",
+        confirm_prompt="CONFIRM",
+        prompt_version="v1",
+        judge_model="m/judge",
+        passes=3,
+        call_context=context,
+    )
+    assert [p.index for p in outcome.passes] == [0, 1, 2]
+    rows = (
+        (await session.execute(select(LlmCall).order_by(LlmCall.id)))
+        .scalars()
+        .all()
+    )
+    assert len(rows) == 3
+    assert [row.pass_index for row in rows] == [0, 1, 2]
+    assert {row.judge_passes for row in rows} == {3}
+    assert {row.batch_index for row in rows} == {0}
+    assert {row.job_id for row in rows} == {42}
+    assert {row.chapter_id for row in rows} == {"w1.c0002"}
+    assert {row.window_id for row in rows} == {"w1.c0002.w00001-00001"}
+    assert {row.hard_window_reason for row in rows} == {"hard_window"}
+
+
+async def test_judge_window_default_passes_have_no_hard_reason(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Mode par defaut : passes et lots renseignes, aucune raison de renfort."""
+    gateway = build_stub_gateway(
+        session,
+        make_transport(
+            lambda m, b: json.dumps({"issues": [], "confidence": 0.9, "notes": "ok"})
+        ),
+        tmp_path,
+    )
+    await judge_mod.judge_window(
+        gateway,
+        session,
+        _context(),
+        {"w1.c0002.p00001": "trad"},
+        judge_prompt="PROMPT",
+        confirm_prompt="CONFIRM",
+        prompt_version="v1",
+        judge_model="m/judge",
+        passes=3,
+        call_context=CallContext(job_id=43, chapter_id="w1.c0002"),
+    )
+    rows = (
+        (await session.execute(select(LlmCall).order_by(LlmCall.id)))
+        .scalars()
+        .all()
+    )
+    assert [row.pass_index for row in rows] == [0, 1, 2]
+    assert {row.judge_passes for row in rows} == {3}
+    assert {row.batch_index for row in rows} == {0}
+    assert {row.hard_window_reason for row in rows} == {None}
 
 
 async def test_judge_window_default_three_passes(session: AsyncSession, tmp_path: Path) -> None:

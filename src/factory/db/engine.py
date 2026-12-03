@@ -233,6 +233,20 @@ SQLITE_COLUMN_PATCHES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
         "ALTER TABLE works ADD COLUMN translation_policy_origin VARCHAR(64)",
         (),
     ),
+    # `0033` : provenance des appels (unite de travail et passe de juge).
+    # Nullables, aucun backfill ; rejouees en dev SQLite comme les autres.
+    ("llm_calls", "job_id", "ALTER TABLE llm_calls ADD COLUMN job_id INTEGER", ()),
+    ("llm_calls", "chapter_id", "ALTER TABLE llm_calls ADD COLUMN chapter_id VARCHAR(40)", ()),
+    ("llm_calls", "window_id", "ALTER TABLE llm_calls ADD COLUMN window_id VARCHAR(64)", ()),
+    ("llm_calls", "pass_index", "ALTER TABLE llm_calls ADD COLUMN pass_index INTEGER", ()),
+    ("llm_calls", "judge_passes", "ALTER TABLE llm_calls ADD COLUMN judge_passes INTEGER", ()),
+    ("llm_calls", "batch_index", "ALTER TABLE llm_calls ADD COLUMN batch_index INTEGER", ()),
+    (
+        "llm_calls",
+        "hard_window_reason",
+        "ALTER TABLE llm_calls ADD COLUMN hard_window_reason VARCHAR(64)",
+        (),
+    ),
 )
 
 

@@ -41,7 +41,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.context.assembler import AssembledContext, Window
 from factory.languages import get_profile
-from factory.llm.client import CallPlan, LlmGateway, idempotency_key, prompt_fingerprint, thinking_replay
+from factory.llm.client import (
+    CallContext,
+    CallPlan,
+    LlmGateway,
+    idempotency_key,
+    prompt_fingerprint,
+    thinking_replay,
+)
 from factory.models.qa import DeterministicCheck, QaIssue
 from factory.models.translation import SceneAnalysis, TranslationOutput
 from factory.translation.scene import scene_to_text
@@ -528,6 +535,7 @@ async def repair_window(
     key_namespace: str = "repair",
     scene: SceneAnalysis | None = None,
     goal: RepairGoal = "repair",
+    call_context: CallContext | None = None,
 ) -> dict[str, str]:
     """Répare les segments fautifs ; retourne {segment_id: texte corrigé}.
 
@@ -576,5 +584,6 @@ async def repair_window(
         prompt_version=prompt_version,
         bible_version=bible_version,
         replays=[thinking_replay(plan)],
+        call_context=call_context,
     )
     return {normalize_segment_id(item.id): item.target for item in output.translations}

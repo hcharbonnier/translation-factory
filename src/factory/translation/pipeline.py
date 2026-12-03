@@ -38,6 +38,7 @@ from factory.db.orm import QaResult, Segment, SegmentTerm, Translation
 from factory.db.qa_payload import decode_qa_payload, encode_qa_payload
 from factory.languages import fallback_language_codes, get_profile, translate_rule_blocks
 from factory.llm.client import (
+    CallContext,
     LlmGateway,
     find_llm_call,
     idempotency_key,
@@ -95,6 +96,51 @@ async def _sub_emit(
 ) -> None:
     if sub is not None:
         await sub(phase, message, task)
+
+
+def _window_id(window: Window) -> str:
+    """Identifiant stable d'une fenetre pour la provenance (`llm_calls`).
+
+    Construit sur l'ID de chapitre et les index de segment couverts : aucun
+    texte brut, deterministe et lisible dans un journal. Une fenetre vide reste
+    identifiee par son chapitre.
+    """
+    chapter_id = f"{window.work_id}.c{window.chapter_index:04d}"
+    segments = window.segments
+    if not segments:
+        return chapter_id
+    return f"{chapter_id}.w{segments[0].index:05d}-{segments[-1].index:05d}"
+
+
+def _call_context(
+    window: Window,
+    *,
+    job_id: int | None = None,
+    hard_window_reason: str | None = None,
+) -> CallContext:
+    """Contexte de provenance immuable d'une fenetre (job, chapitre, fenetre)."""
+    return CallContext(
+        job_id=job_id,
+        chapter_id=f"{window.work_id}.c{window.chapter_index:04d}",
+        window_id=_window_id(window),
+        hard_window_reason=hard_window_reason,
+    )
+
+
+def _hard_window_reason(
+    window: Window, bible: Bible, scene: SceneAnalysis | None
+) -> str | None:
+    """Raison du mode renforce, sans changer la decision de passes.
+
+    Reproduit exactement la condition historique (`is_hard_window` ou risque de
+    scene) ; la chaine n'est qu'une trace de provenance.
+    """
+    reasons: list[str] = []
+    if is_hard_window(window, bible):
+        reasons.append("hard_window")
+    if scene is not None and scene.risk_segments:
+        reasons.append("scene_risk")
+    return "+".join(reasons) if reasons else None
 
 
 def _generic_thresholds(settings: Settings) -> GenericThresholds:
@@ -285,6 +331,8 @@ class _SecondChanceCandidate:
     repair_round: int
     sc_model: str
     sc_reasoning_effort: str | None
+    #: Job d'origine (provenance `llm_calls`) ; `None` hors orchestration.
+    job_id: int | None = None
 
 
 @dataclass
@@ -601,6 +649,7 @@ async def evaluate_candidate(
         bible_version=bible.version,
         session_factory=session_factory,
         concurrency=settings.llm_phase_concurrency,
+        call_context=_call_context(window),
     )
     decision = routing.route(checks, judge_outcome.result, settings=settings)
 
@@ -798,6 +847,7 @@ async def propose_segment(
         reasoning_effort=translator_effort,
         target_language=work.target_language,
         bible_version=bible.version,
+        call_context=_call_context(window),
     )
     thinking = (
         False
@@ -960,6 +1010,7 @@ async def rejudge_windows(
                 bible_version=bible.version,
                 session_factory=session_factory,
                 concurrency=settings.llm_phase_concurrency,
+                call_context=_call_context(window),
             )
             decision = routing.route(checks, judge_outcome.result, settings=settings)
             # Ancre : première ligne publiée **machine** (les lignes humaines gardent
@@ -1186,6 +1237,7 @@ async def _translate_chapter(
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     sub: ChapterSubProgress | None = None,
     translator_limits: ModelWindowLimits | None = None,
+    job_id: int | None = None,
 ) -> ChapterResult:
     """Traduit un chapitre par sous-fenêtres adaptatives (F-7).
 
@@ -1264,6 +1316,7 @@ async def _translate_chapter(
             session_factory=session_factory,
             sub=unit_sub,
             chapter_result=result,
+            job_id=job_id,
         )
         skipped += 1 if unit_skipped else 0
     result.skipped = bool(units) and skipped == len(units)
@@ -1312,6 +1365,7 @@ async def _translate_window_unit(
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     sub: ChapterSubProgress | None = None,
     chapter_result: ChapterResult,
+    job_id: int | None = None,
 ) -> bool:
     """Traduit une sous-fenêtre ; accumule dans `chapter_result` (F-7).
 
@@ -1322,6 +1376,8 @@ async def _translate_window_unit(
         chapter_index=chapter.index,
         segments=tuple(unit_segments),
     )
+    # Provenance commune aux appels de cette fenetre (job, chapitre, fenetre).
+    base_context = _call_context(window, job_id=job_id)
     # C2.2 : difficulté sur le chapitre entier, jamais sur la seule sous-fenêtre.
     effort_window = Window(
         work_id=work.id,
@@ -1370,6 +1426,7 @@ async def _translate_window_unit(
                 sc_queue=sc_queue,
                 chapter_result=chapter_result,
                 settings=settings,
+                job_id=job_id,
             )
         return True
 
@@ -1405,6 +1462,7 @@ async def _translate_window_unit(
         analyst_model=analyst_model, translator_model=translator_model,
         reasoning_effort=translator_effort, target_language=work.target_language,
         bible_version=bible.version,
+        call_context=base_context,
     )
     await session.commit()
 
@@ -1433,6 +1491,7 @@ async def _translate_window_unit(
             target_language=work.target_language,
             bible_version=bible.version,
             key_namespace="scene_risk", scene=scene, goal="reformulate",
+            call_context=base_context,
         )
         for seg_id in risk_targets:
             if seg_id not in risk_texts:
@@ -1456,11 +1515,11 @@ async def _translate_window_unit(
     # `MAX_REPAIR_ATTEMPTS` rondes de réparation).
     # C2.1 : mode renforcé sur les fenêtres à enjeu (difficulté C2.2 ou risques
     # de scène) — les passes du juge sont agrégées (majorité, médiane).
+    judge_reason = _hard_window_reason(window, bible, scene)
     judge_passes = (
-        settings.judge_passes_reinforced
-        if is_hard_window(window, bible) or scene.risk_segments
-        else settings.judge_passes
+        settings.judge_passes_reinforced if judge_reason else settings.judge_passes
     )
+    judge_context = replace(base_context, hard_window_reason=judge_reason)
     checks: list[DeterministicCheck] = []
     judge_result: JudgeResult | None = None
     judge_outcome: judge_mod.JudgeOutcome | None = None
@@ -1484,6 +1543,7 @@ async def _translate_window_unit(
             bible_version=bible.version,
             session_factory=session_factory,
             concurrency=settings.llm_phase_concurrency,
+            call_context=judge_context,
         )
         judge_result = judge_outcome.result
         decision = routing.route(checks, judge_result, settings=settings)
@@ -1537,6 +1597,7 @@ async def _translate_window_unit(
             target_language=work.target_language,
             bible_version=bible.version,
             scene=scene,
+            call_context=base_context,
         )
         for seg_id, texte in repaired.items():
             if seg_id not in failed_set:
@@ -1715,6 +1776,7 @@ async def _translate_window_unit(
                 repair_round=repair_round,
                 sc_model=second_chance_cfg.spec,
                 sc_reasoning_effort=second_chance_cfg.reasoning_effort,
+                job_id=job_id,
             )
         )
     return False
@@ -1809,6 +1871,7 @@ async def _recover_sc_candidate(
     sc_queue: list[_SecondChanceCandidate],
     chapter_result: ChapterResult,
     settings: Settings,
+    job_id: int | None = None,
 ) -> bool:
     """Re-collecte un candidat de seconde chance pour une fenêtre finalisée.
 
@@ -1922,6 +1985,7 @@ async def _recover_sc_candidate(
             repair_round=0,
             sc_model=second_chance_cfg.spec,
             sc_reasoning_effort=second_chance_cfg.reasoning_effort,
+            job_id=job_id,
         )
     )
     return True
@@ -2006,6 +2070,20 @@ async def _run_second_chance_phase(
                     await persist.next_attempt(sc_session, eligible),
                     max(1, candidate.repair_round) + 1,
                 )
+                base_context = _call_context(
+                    candidate.window, job_id=candidate.job_id
+                )
+                # La raison n'est portee que si les passes ont effectivement ete
+                # renforcees : un appel a passes par defaut ne doit pas laisser
+                # croire a un surcout de passes.
+                judge_context = replace(
+                    base_context,
+                    hard_window_reason=(
+                        _hard_window_reason(candidate.window, bible, candidate.scene)
+                        if candidate.judge_passes > settings.judge_passes
+                        else None
+                    ),
+                )
                 sc_texts = await repair_mod.repair_window(
                     gateway, sc_session, candidate.context, candidate.window,
                     eligible, candidate.translations, issues_f, checks_f,
@@ -2017,6 +2095,7 @@ async def _run_second_chance_phase(
                     role=SECOND_CHANCE_ROLE,
                     key_namespace="second_chance",
                     scene=candidate.scene,
+                    call_context=base_context,
                 )
                 sc_records: dict[str, _AttemptRecord] = {}
                 for seg_id, texte in sc_texts.items():
@@ -2056,6 +2135,7 @@ async def _run_second_chance_phase(
                     bible_version=bible.version,
                     session_factory=session_factory,
                     concurrency=settings.llm_phase_concurrency,
+                    call_context=judge_context,
                 )
                 sc_judge = sc_outcome.result
                 sc_decision = routing.route(sc_checks, sc_judge, settings=settings)
@@ -2082,6 +2162,7 @@ async def _run_second_chance_phase(
                             bible_version=bible.version,
                             session_factory=session_factory,
                             concurrency=settings.llm_phase_concurrency,
+                            call_context=judge_context,
                         )
                         sc_judge = sc_outcome.result
                         sc_decision = routing.route(sc_checks, sc_judge, settings=settings)
@@ -2292,6 +2373,7 @@ async def run_translation(
     progress: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
     delta_work: Work | None = None,
     delta_sweep: bool = True,
+    job_id: int | None = None,
 ) -> TranslationResult:
     """Traduit l'œuvre chapitre par chapitre (M2).
 
@@ -2417,6 +2499,7 @@ async def run_translation(
                     session_factory=session_factory,
                     sub=_chapter_sub(chapter),
                     translator_limits=translator_limits,
+                    job_id=job_id,
                 )
                 await session.commit()
                 done += 1
@@ -2478,6 +2561,7 @@ async def run_translation(
                     session_factory=session_factory,
                     sub=_chapter_sub(chapter, position=stab_done - 1, prefix="couture · "),
                     translator_limits=translator_limits,
+                    job_id=job_id,
                 )
                 await session.commit()
             if chapter.index not in counted_chapters:
@@ -2638,6 +2722,7 @@ async def retranslate_segments(
     checkpoint: Callable[[], Awaitable[None]] | None = None,
     progress: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
     invalidate: bool = False,
+    job_id: int | None = None,
 ) -> dict[str, Any]:
     """Re-traduction ciblée (webui W4) : **nouvelles tentatives** pour les segments donnés.
 
@@ -2755,6 +2840,7 @@ async def retranslate_segments(
             )
             window = context.window
             translator_model = eff_cfg.spec
+            base_context = _call_context(window, job_id=job_id)
             current = await current_final_rows(session, window.segments)
             translations: dict[str, str] = {}
             for seg in window.segments:
@@ -2823,6 +2909,7 @@ async def retranslate_segments(
                 bible_version=bible.version,
                 scene=scene,
                 goal="reformulate",
+                call_context=base_context,
             )
             # Frontière d'étape : libère les écritures avant la ronde de QA
             # (les passes du juge tournent sur leurs propres sessions).
@@ -2855,6 +2942,7 @@ async def retranslate_segments(
                 bible_version=bible.version,
                 session_factory=session_factory,
                 concurrency=settings.llm_phase_concurrency,
+                call_context=base_context,
             )
             judge_result = judge_outcome.result
             decision = routing.route(checks, judge_result, settings=settings)
@@ -2879,6 +2967,7 @@ async def retranslate_segments(
                         bible_version=bible.version,
                         session_factory=session_factory,
                         concurrency=settings.llm_phase_concurrency,
+                        call_context=base_context,
                     )
                     judge_result = judge_outcome.result
                     decision = routing.route(checks, judge_result, settings=settings)

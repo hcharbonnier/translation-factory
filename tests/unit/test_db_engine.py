@@ -38,6 +38,13 @@ def test_sqlite_column_patches_cover_recent_migrations() -> None:
         ("llm_calls", "request_bytes"),
         ("llm_calls", "response_bytes"),
         ("llm_calls", "thinking"),
+        ("llm_calls", "job_id"),
+        ("llm_calls", "chapter_id"),
+        ("llm_calls", "window_id"),
+        ("llm_calls", "pass_index"),
+        ("llm_calls", "judge_passes"),
+        ("llm_calls", "batch_index"),
+        ("llm_calls", "hard_window_reason"),
         ("works", "translation_policy"),
         ("works", "translation_policy_origin"),
     }

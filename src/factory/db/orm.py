@@ -552,6 +552,20 @@ class LlmCall(Base):
     request_bytes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     response_bytes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     thinking: Mapped[dict[str, Any] | None] = mapped_column(JsonType, nullable=True)
+    # Provenance d'unite de travail (migration 0033) : job, chapitre et fenetre
+    # quand l'appelant les connait. Nullables, sans backfill : un appel hors
+    # pipeline (calibrage, outil) reste explicitement sans provenance inventee.
+    job_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    chapter_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    window_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Provenance de passe du juge : index de passe, nombre total de passes et
+    # index de lot. `None` pour un appel qui n'est pas une passe de juge.
+    pass_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    judge_passes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    batch_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Raison du mode renforce d'une fenetre difficile (`hard_window`,
+    # `scene_risk`), pour attribuer un surcout de passes a sa cause.
+    hard_window_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

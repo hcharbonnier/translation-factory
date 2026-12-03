@@ -1895,7 +1895,13 @@ D-N10). La chaine **`0023`-`0032`** est fusionnee : `0023` notes d'auteur, `0024
 `prompt_fingerprint`, `0025` pre-passe v2, `0026` `address_matrix.niveau`/`entities.role`, `0027`
 `llm_roles.temperature`, `0028` `audit_findings`, `0029` index d'audit, `0030` reglages de
 raisonnement par role, `0031` payloads de debug `llm_calls`, `0032`
-`works.translation_policy`/`translation_policy_origin`. L'hygiene de rejeu SQLite
+`works.translation_policy`/`translation_policy_origin`. La migration **`0033`**
+(provenance des appels juge : `job_id`, `chapter_id`, `window_id`, `pass_index`,
+`judge_passes`, `batch_index`, `hard_window_reason`) est preparee sur la branche
+`feat/judge-call-provenance` : additive, nullable, sans backfill, patches SQLite
+idempotents. Elle rend la latence et la qualite attribuables par passe et par
+unite de travail ; **la mesure du taux de reussite par passe reste ouverte**.
+L'hygiene de rejeu SQLite
 est livree : `llm_roles.temperature` (0027) et l'index composite (0029) rejoues par
 `SQLITE_COLUMN_PATCHES`/`SQLITE_INDEX_PATCHES` (01/12), puis les colonnes `llm_calls` de
 0031 et les colonnes de politique de 0032 rejouees de facon idempotente (03/12, memes
@@ -1915,6 +1921,7 @@ sont attribués à la fusion (jamais réservés d'avance). Prévues, par jalon :
 | J8 | `audit_findings` (G-1) : `0028` *(livré 06/11, rondes et statuts persistés)* ; index composite : `0029` *(livré, hygiène SQLite 01/12)* |
 | LLM | reglages de raisonnement par role : `0030` *(livre)* ; payloads de debug opt-in `llm_calls` : `0031` *(livre 02/12, defaut desactive, hygiene SQLite 03/12)* |
 | Nommage | politique de traduction des noms par oeuvre (D-N10) : `0032` *(livre 03/12, hygiene SQLite 03/12)* |
+| Provenance | provenance des appels juge : `0033` *(preparee sur branche, additive nullable, hygiene SQLite ; mesure du taux de reussite par passe encore ouverte)* |
 
 V-8a n'a pas de migration (champ JSON optionnel dans la provenance du juge).
 

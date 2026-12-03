@@ -577,6 +577,170 @@ def test_migration_0032_upgrades_and_downgrades_sqlite(tmp_path: Path) -> None:
     assert version == "0031"
 
 
+def test_migration_0033_upgrades_and_downgrades_sqlite(tmp_path: Path) -> None:
+    """Provenance des appels (0033) : colonnes nullables, upgrade/downgrade SQLite.
+
+    Une base stampee `0032` ne porte pas la provenance ; `upgrade` l'ajoute sans
+    backfill (les lignes existantes restent `NULL`) ; `downgrade` la retire.
+    """
+    from alembic import command
+
+    from factory.db.migrate import alembic_config
+
+    db = tmp_path / "alembic-0033.db"
+    setup = create_engine(f"sqlite:///{db}", future=True)
+    try:
+        with setup.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE TABLE llm_calls ("
+                    " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                    " role VARCHAR(32) NOT NULL,"
+                    " model VARCHAR(256) NOT NULL,"
+                    " status VARCHAR(16) NOT NULL)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO llm_calls (role, model, status) "
+                    "VALUES ('judge', 'm/j', 'ok')"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE TABLE alembic_version ("
+                    " version_num VARCHAR(32) NOT NULL PRIMARY KEY)"
+                )
+            )
+            conn.execute(text("INSERT INTO alembic_version VALUES ('0032')"))
+    finally:
+        setup.dispose()
+
+    settings = Settings(db_url=f"sqlite+aiosqlite:///{db}")
+    cfg = alembic_config(settings)
+    command.upgrade(cfg, "0033")
+
+    def provenance_state() -> tuple[set[str], tuple[object, ...], str]:
+        check = create_engine(f"sqlite:///{db}", future=True)
+        try:
+            with check.connect() as conn:
+                columns = {
+                    row[1]
+                    for row in conn.exec_driver_sql("PRAGMA table_info(llm_calls)")
+                }
+                row = conn.exec_driver_sql(
+                    "SELECT job_id, chapter_id, window_id, pass_index, "
+                    "judge_passes, batch_index, hard_window_reason "
+                    "FROM llm_calls WHERE role = 'judge'"
+                ).fetchone()
+                version = conn.exec_driver_sql(
+                    "SELECT version_num FROM alembic_version"
+                ).scalar_one()
+            return columns, tuple(row), version
+        finally:
+            check.dispose()
+
+    columns, existing, version = provenance_state()
+    expected = {
+        "job_id",
+        "chapter_id",
+        "window_id",
+        "pass_index",
+        "judge_passes",
+        "batch_index",
+        "hard_window_reason",
+    }
+    assert expected <= columns
+    assert existing == (None,) * 7, "ligne existante : provenance inconnue, rien d'invente"
+    assert version == "0033"
+
+    command.downgrade(cfg, "0032")
+    check = create_engine(f"sqlite:///{db}", future=True)
+    try:
+        with check.connect() as conn:
+            columns_after = {
+                row[1] for row in conn.exec_driver_sql("PRAGMA table_info(llm_calls)")
+            }
+            version = conn.exec_driver_sql(
+                "SELECT version_num FROM alembic_version"
+            ).scalar_one()
+    finally:
+        check.dispose()
+    assert not (expected & columns_after)
+    assert version == "0032"
+
+
+def test_ensure_schema_replays_0033_on_legacy_sqlite(tmp_path: Path) -> None:
+    """Base dev anterieure a `0033` : le chemin dev (`ensure_schema`) ajoute les
+    colonnes de provenance, sans backfill ni perte de donnees, et reste idempotent."""
+    import asyncio
+
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from factory.db.engine import ensure_schema
+
+    db = tmp_path / "legacy-0033.db"
+    setup = create_engine(f"sqlite:///{db}", future=True)
+    try:
+        with setup.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE TABLE llm_calls ("
+                    " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                    " role VARCHAR(32) NOT NULL,"
+                    " model VARCHAR(256) NOT NULL,"
+                    " status VARCHAR(16) NOT NULL)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO llm_calls (role, model, status) "
+                    "VALUES ('judge', 'm/j', 'ok')"
+                )
+            )
+    finally:
+        setup.dispose()
+
+    async def run() -> None:
+        engine = create_async_engine(f"sqlite+aiosqlite:///{db}")
+        try:
+            await ensure_schema(engine)
+        finally:
+            await engine.dispose()
+
+    def read_state() -> tuple[set[str], tuple[object, ...]]:
+        check = create_engine(f"sqlite:///{db}", future=True)
+        try:
+            with check.connect() as conn:
+                columns = {
+                    row[1]
+                    for row in conn.exec_driver_sql("PRAGMA table_info(llm_calls)")
+                }
+                row = conn.exec_driver_sql(
+                    "SELECT job_id, chapter_id, window_id, pass_index, "
+                    "judge_passes, batch_index, hard_window_reason "
+                    "FROM llm_calls WHERE role = 'judge'"
+                ).fetchone()
+            return columns, tuple(row)
+        finally:
+            check.dispose()
+
+    asyncio.run(run())
+    columns, existing = read_state()
+    assert {
+        "job_id",
+        "chapter_id",
+        "window_id",
+        "pass_index",
+        "judge_passes",
+        "batch_index",
+        "hard_window_reason",
+    } <= columns
+    assert existing == (None,) * 7, "aucun backfill"
+    asyncio.run(run())
+    assert read_state() == (columns, existing), "rejeu idempotent"
+
+
 def test_ensure_schema_replays_0031_0032_on_legacy_sqlite(tmp_path: Path) -> None:
     """Base dev anterieure a `0031`/`0032` : le chemin dev (`ensure_schema`,
     sans Alembic) doit ajouter les colonnes de debug LLM et la politique de

@@ -190,6 +190,41 @@ class Usage:
     reasoning_tokens: int = 0
 
 
+@dataclass(frozen=True)
+class CallContext:
+    """Provenance optionnelle et immuable d'un appel LLM (invariant 9).
+
+    Porte l'unite de travail (`job_id`, `chapter_id`, `window_id`) et, pour une
+    passe de juge, `pass_index`, `judge_passes`, `batch_index` ainsi que la
+    raison du mode renforce (`hard_window_reason`). Tous les champs sont
+    nullables : un appel hors pipeline laisse la provenance absente plutot que
+    d'inventer une valeur. Aucun texte brut, aucun secret.
+
+    Le contexte est fige ; le juge en derive un contexte par passe avec
+    `dataclasses.replace` au lieu de muter un etat partage.
+    """
+
+    job_id: int | None = None
+    chapter_id: str | None = None
+    window_id: str | None = None
+    pass_index: int | None = None
+    judge_passes: int | None = None
+    batch_index: int | None = None
+    hard_window_reason: str | None = None
+
+    def as_fields(self) -> dict[str, Any]:
+        """Champs de colonne `llm_calls` correspondants (toujours complets)."""
+        return {
+            "job_id": self.job_id,
+            "chapter_id": self.chapter_id,
+            "window_id": self.window_id,
+            "pass_index": self.pass_index,
+            "judge_passes": self.judge_passes,
+            "batch_index": self.batch_index,
+            "hard_window_reason": self.hard_window_reason,
+        }
+
+
 def _debug_serialize(value: Any) -> str:
     """Serialisation JSON compacte et stable utilisee pour les tailles UTF-8.
 
@@ -840,6 +875,7 @@ async def log_llm_call(
     request_bytes: int | None = None,
     response_bytes: int | None = None,
     thinking: dict[str, Any] | None = None,
+    call_context: CallContext | None = None,
 ) -> LlmCall:
     """Journalise un appel LLM (invariant 9) : partagé synchrone / batch.
 
@@ -850,7 +886,10 @@ async def log_llm_call(
     est émis par le garde budget, jamais un 0 silencieux.
     `request_payload`/`response_payload`/... : debug opt-in uniquement
     (`llm_debug_payloads`) ; tous `None` quand le réglage est désactivé.
+    `call_context` : provenance optionnelle (job, chapitre, fenetre, passe de
+    juge) ; absente = colonnes `NULL`, jamais une valeur inventee.
     """
+    provenance = call_context.as_fields() if call_context is not None else {}
     call = LlmCall(
         run_id=run_id,
         role=role,
@@ -872,6 +911,7 @@ async def log_llm_call(
         request_bytes=request_bytes,
         response_bytes=response_bytes,
         thinking=thinking,
+        **provenance,
     )
     session.add(call)
     await session.flush()
@@ -976,10 +1016,11 @@ class AttemptJournal:
         idempotency_key: str,
         bible_version: int | None,
         backend_id: str | None,
+        call_context: CallContext | None = None,
     ) -> None:
         self.id = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()[:16]
         self._session = session
-        self._fields = {
+        fields: dict[str, Any] = {
             "run_id": run_id,
             "role": role,
             "model": model,
@@ -988,6 +1029,9 @@ class AttemptJournal:
             "bible_version": bible_version,
             "backend_id": backend_id,
         }
+        if call_context is not None:
+            fields.update(call_context.as_fields())
+        self._fields = fields
         self.logged_attempts = 0
         # Capture de debug partagee avec `_complete` : un echec SDK journalise
         # par la callback reste une ligne `error` (invariant 9), elle doit donc
@@ -1265,6 +1309,7 @@ class LlmGateway:
         reasoning_effort: str | None = None,
         thinking: bool | None = None,
         bible_version: int | None = None,
+        call_context: CallContext | None = None,
     ) -> tuple[T, LlmCall]:
         """Appel LLM structuré, journalisé et idempotent.
 
@@ -1272,6 +1317,8 @@ class LlmGateway:
         valeur réglée en base, sinon défaut du rôle (`translator` 0,2), sinon
         0,0. Une valeur explicite reste un override d'appel (outils
         d'évaluation), qu'il appartient à l'appelant de refléter dans sa clé.
+        `call_context` porte la provenance optionnelle de l'appel (job,
+        chapitre, fenetre, passe de juge) - jamais de texte brut.
         """
         parsed, call = await self._complete(
             session=session,
@@ -1286,6 +1333,7 @@ class LlmGateway:
             reasoning_effort=reasoning_effort,
             thinking=thinking,
             bible_version=bible_version,
+            call_context=call_context,
         )
         assert isinstance(parsed, BaseModel)
         return cast(T, parsed), call
@@ -1304,6 +1352,7 @@ class LlmGateway:
         reasoning_effort: str | None = None,
         thinking: bool | None = None,
         bible_version: int | None = None,
+        call_context: CallContext | None = None,
     ) -> tuple[str, LlmCall]:
         parsed, call = await self._complete(
             session=session,
@@ -1318,6 +1367,7 @@ class LlmGateway:
             reasoning_effort=reasoning_effort,
             thinking=thinking,
             bible_version=bible_version,
+            call_context=call_context,
         )
         assert isinstance(parsed, str)
         return parsed, call
@@ -1332,6 +1382,7 @@ class LlmGateway:
         replays: Sequence[CallPlan] = (),
         temperature: float | None = None,
         bible_version: int | None = None,
+        call_context: CallContext | None = None,
     ) -> tuple[T, LlmCall]:
         """Appel LLM avec repli **nommé** sur sortie inexploitable.
 
@@ -1374,6 +1425,7 @@ class LlmGateway:
                     reasoning_effort=candidate.reasoning_effort,
                     thinking=candidate.thinking,
                     bible_version=bible_version,
+                    call_context=call_context,
                 )
             except LlmResponseError as exc:
                 last = exc
@@ -1396,6 +1448,7 @@ class LlmGateway:
         reasoning_effort: str | None = None,
         thinking: bool | None = None,
         bible_version: int | None = None,
+        call_context: CallContext | None = None,
     ) -> tuple[object, LlmCall]:
         existing = await find_llm_call(session, idempotency_key)
         if existing is not None and existing.status == "ok" and existing.payload_ref:
@@ -1475,6 +1528,7 @@ class LlmGateway:
             idempotency_key=idempotency_key,
             bible_version=bible_version,
             backend_id=role_cfg.backend_id,
+            call_context=call_context,
         )
         capture = DebugCapture() if self.debug_payloads else None
         journal.capture = capture
@@ -1529,6 +1583,7 @@ class LlmGateway:
                         status="canceled",
                         bible_version=bible_version,
                         backend_id=role_cfg.backend_id,
+                        call_context=call_context,
                         **debug_fields(capture),
                     )
                     await session.commit()
@@ -1618,6 +1673,7 @@ class LlmGateway:
                 status="ok",
                 bible_version=bible_version,
                 backend_id=role_cfg.backend_id,
+                call_context=call_context,
                 **debug_fields(capture),
             )
             inflight.set_call(inflight_token, call.id, "ok")
