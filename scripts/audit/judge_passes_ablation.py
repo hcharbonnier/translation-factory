@@ -268,11 +268,12 @@ def _message_content(message: Any) -> str:
 def _response_cost(
     response: Any, input_tokens: int, output_tokens: int, cached_tokens: int
 ) -> float:
-    jsr = _jsr()
+    from factory.llm.client import _hidden_params_costs, _usage_cost
+
     usage = getattr(response, "usage", None)
     for candidate in (
-        jsr._usage_cost(usage),
-        jsr._hidden_params_costs(response),
+        _usage_cost(usage),
+        _hidden_params_costs(response),
     ):
         if isinstance(candidate, bool) or candidate is None:
             continue
@@ -572,7 +573,11 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
             continue
         raw_path = out_dir / f"raw_arm{arm}.jsonl"
         existing_rows = read_jsonl(raw_path) if raw_path.exists() else []
-        existing = {str(row["audit_id"]): row for row in existing_rows}
+        existing = {
+            str(row["audit_id"]): row
+            for row in existing_rows
+            if row.get("status") == "ok"
+        }
         tasks = [row for row in arm_payloads if str(row["audit_id"]) not in existing]
         results = await asyncio.gather(
             *(_call_model(row, api_key, base_url, semaphore) for row in tasks)
