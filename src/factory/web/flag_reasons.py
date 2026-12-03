@@ -60,10 +60,6 @@ def _safe_segment_id(value: object) -> str | None:
     return cleaned
 
 
-def _is_number(value: object) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
-
-
 def _iter_checks(payload: object) -> Iterable[dict[str, Any]]:
     """Dicts de controles deterministes, en tolerant les formes historiques."""
     if isinstance(payload, dict):
@@ -181,7 +177,11 @@ def build_flag_reasons(
                 )
             )
         confidence = judge.get("confidence")
-        if _is_number(confidence) and float(confidence) < confidence_threshold:
+        if (
+            isinstance(confidence, (int, float))
+            and not isinstance(confidence, bool)
+            and float(confidence) < confidence_threshold
+        ):
             value = float(confidence)
             reasons.append(
                 FlagReasonOut(
