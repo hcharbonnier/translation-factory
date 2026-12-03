@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from "react";
+import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, type JobProgress, type LiveSnapshot } from "../api";
 import { useI18n } from "../i18n";
@@ -80,6 +81,15 @@ export function LiveHud() {
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
 
+  useEffect(() => {
+    if (!open) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previous;
+    };
+  }, [open]);
+
   const close = () => setOpen(null);
 
   return (
@@ -122,9 +132,11 @@ export function LiveHud() {
         </button>
       </div>
 
-      {open !== null && (
+      {open !== null &&
+        typeof document !== "undefined" &&
+        createPortal(
         <div
-          className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/45 p-4"
+          className="fixed inset-0 z-[100] flex items-start justify-center overflow-y-auto bg-black/45 p-4"
           onClick={close}
         >
           <div
@@ -250,8 +262,9 @@ export function LiveHud() {
               )}
             </div>
           </div>
-        </div>
-      )}
+        </div>,
+        document.body,
+        )}
     </>
   );
 }

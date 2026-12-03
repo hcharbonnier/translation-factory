@@ -115,19 +115,55 @@ describe("LiveHud", () => {
 
   it("affiche les compteurs et ouvre le detail des requetes LLM", async () => {
     mockLive(SNAPSHOT);
-    render(wrap(<LiveHud />));
+    const { container } = render(
+      wrap(
+        <div className="sticky top-0 z-30 backdrop-blur">
+          <LiveHud />
+        </div>,
+      ),
+    );
 
     const llmButton = await screen.findByRole("button", { name: /2 LLM request/ });
     expect(screen.getByRole("button", { name: /1 running job/ })).toBeTruthy();
 
     fireEvent.click(llmButton);
     const dialog = await screen.findByRole("dialog", { name: "LLM requests in flight" });
+    // Le dialogue est monte dans un portail sur document.body, hors du bandeau
+    // collant (backdrop-blur/stacking context) qui le rognait.
+    expect(container.contains(dialog)).toBe(false);
+    expect(document.body.contains(dialog)).toBe(true);
+    const overlay = dialog.parentElement;
+    expect(overlay).not.toBeNull();
+    expect(overlay?.parentElement).toBe(document.body);
+
     expect(within(dialog).getByText("translator")).toBeTruthy();
     expect(within(dialog).getByText("m/one")).toBeTruthy();
     expect(within(dialog).getByText("run-1")).toBeTruthy();
     expect(within(dialog).getByText("1.5 s")).toBeTruthy();
 
     fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("ferme le detail au clic sur le fond, hors du bandeau", async () => {
+    mockLive(SNAPSHOT);
+    const { container } = render(
+      wrap(
+        <div className="backdrop-blur">
+          <LiveHud />
+        </div>,
+      ),
+    );
+
+    const llmButton = await screen.findByRole("button", { name: /2 LLM request/ });
+    fireEvent.click(llmButton);
+
+    const dialog = await screen.findByRole("dialog", { name: "LLM requests in flight" });
+    expect(container.contains(dialog)).toBe(false);
+    const overlay = dialog.parentElement as HTMLElement;
+    expect(overlay).not.toBeNull();
+
+    fireEvent.click(overlay);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
