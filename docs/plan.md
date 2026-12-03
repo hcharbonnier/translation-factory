@@ -77,6 +77,46 @@ git. La feuille de route (§5) remet donc **la mesure avant la suite**.
 - **Garde budget (borne)** : deduplication de l'avertissement des modeles sans cout catalogue
   bornee a 1024 runs recents (FIFO) ; comportement fonctionnel inchange.
 
+### 0.4 Lots fusionnes a `669d7dc` (03/12/2026)
+
+Etat de reference : HEAD `669d7dc` (merge de `eval/judge-second-rater-kimi` dans
+`litellm`), image deployee `translation-factory:litellm-669d7dc` (id `63bc2ba89de1`).
+Verification : suite complete **2055 passes, 2 skips** ; `ruff` et `mypy` propres
+(**181 fichiers**) ; webui `npm test` **12 fichiers / 54 tests** et `npm run build` OK.
+Aucun de ces lots ne modifie `RATIO_BOUNDS` (les bornes de paire restent
+inchangees), la grille du juge, les prompts ni les invariants ; J9/R1 restent ouverts.
+
+- **Corpus candidats** : XLSum et `laion/Project-Gutenberg` consignes comme points de
+  depart possibles (section 7, annexe A), sans adoption ni mesure.
+- **Ratio a trois niveaux** (`check_ratio`) : `RATIO_BOUNDS` **inchange** ; paires non
+  calibrees en defauts generiques de famille de scripts (`default`, `warning`), jamais
+  bloquantes ; bornes en ligne `median*0.4..median*3.0` a partir de
+  `RATIO_ONLINE_MIN_SAMPLES = 30` segments mesures, elargies aux bornes de famille ;
+  `ja->fr` sans cas special et non bloquant ; provenance `state`/`samples`/`median`/
+  `bounds`/`source_family` (aucun texte brut).
+- **Payloads LLM de debug** : `llm_debug_payloads` desactive par defaut, migration
+  **0031** (cinq colonnes `llm_calls`), capture au transport commun, assainissement,
+  cap 1 MiB.
+- **HUD live et request viewer** : `/api/live` (compteurs LLM et jobs, listes plafonnees
+  a 50), detail lecture seule `GET /api/live/llm/{call_id}`.
+- **Operations Analytics** : page et `GET /api/analytics` lecture seule (volumes tout
+  temps, fenetre `days`, `work_id` optionnel, agregats SQL, aucun LLM ni migration).
+- **ETA de job** et **detail de progression d'etape** (`overall`/`task`, audit monotone,
+  `qa`).
+- **Politique de traduction des noms par oeuvre (D-N10)** : migration **0032**,
+  categories et valeurs `auto`/`translate`/`keep`/`meaningful`, heritage de serie copie
+  seulement si l'enfant est `NULL`/`auto`.
+- **Garde dernier admin**, **avertissement de prerequis d'etape** (conseil seul,
+  `btn.rerun_current`), **UI vocabulaire/relations** (retour a la ligne ENTITY/TYPE/
+  DECISION, type de relation toujours visible), **concurrence F1/F2/F4** (coutures
+  sequencees, `window_limits` non mute, progression monotone) et **patches SQLite dev
+  0031/0032** idempotents.
+- **Restent ouverts** (aucun n'est clos par ces lots) : panel juge / J9 / relecture
+  humaine (adjudication obligatoire), second annotateur et kappa inter-annotateurs,
+  corpus `ja->fr` optionnel et non bloquant, traductions multi-arcs `w001` (budget
+  dedie), installation des unites systemd, autorisation de nettoyage des repertoires
+  orphelins `.kilo/worktrees`, J10/J11/J12 non-MVP gates, R1 **NOT APPLICABLE**.
+
 ---
 
 ## 1. Principes
@@ -863,6 +903,32 @@ chapitre/œuvre jamais traduits (E-4 ✔).
   E.6 comme garde unique, accompagner kappa d'IC et de sensibilite/specificite.
   Aucun seuil, prompt, modele, role, code applicatif ni donnee de production
   modifie ; **J9/R1 non cloture**, adjudication humaine toujours requise.
+- **Second rater a l'aveugle Kimi K3.1 Pro (03/12/2026, `eval/judge-second-rater-kimi`,
+  non-production, exception d'audit propre)** : audit externe sur chemin jetable et
+  base copiee en lecture seule, aucune inscription du modele en base de production,
+  aucun appel ecrit dans `llm_calls` de production. Modele
+  `moonshotai/kimi-k3.1-pro` (MoonshotAI), famille independante du juge
+  `deepseek/deepseek-v4.1-flash-1017` et du proxy `anthropic/claude-sonnet-5.5`.
+  Protocole **pre-enregistre et gele avant tout appel** (echantillon stratifie
+  deterministe, IDs opaques, grille MQM v5 identique, thinking on, `max_token`
+  32768, `output:json_schema`, graine 20261203) : **N = 60** tire d'une population
+  de reference de 100 segments (39 dev / 61 test ; 94 eligibles apres exclusion de
+  6 `system` ; echantillon 25 dev / 35 test), **20 appels** (20 ok, 0 erreur),
+  cout **0,54948057 USD** (projete 5,8303229, plafond 20 jamais depasse). Accords
+  barre majeure : juge vs Kimi operationnel exactitude 0,933 [0,867, 0,983], kappa
+  0,565 [-0,023, 0,880], sensibilite 0,750, specificite 0,946 ; semantique kappa
+  0,302 [-0,053, 0,792] ; Kimi vs proxy exactitude 0,750, kappa 0,017 [-0,143,
+  0,250], sensibilite 0,077 ; juge operationnel vs proxy kappa 0,017.
+  Barre E.6 : juge vs Kimi exactitude 3 classes 0,533, exactitude reparation
+  0,900, kappa 0,032. Localisation exacte F1 0,154, floue F1 0,308 (seule paire
+  mesurable, inventaire d'issues proxy absent). **Discontinuites** : juge et Kimi
+  concordent sur 56/60 decisions majeures, chacun n'est d'accord avec le proxy
+  que sur 45/60 ; saturation non explicative (toutes fenetres 5 repair / 10 flagged /
+  5 accepted) ; capacite brute insuffisante (Kimi sous-appelle aussi les positifs
+  proxy). Lecture retenue : **label proxy unique en outlier**, plus une composante
+  de mapping severite/localisation ; ni saturation, ni pure capacite. Aucun seuil,
+  prompt, modele, role, code applicatif ni donnee de production modifie ;
+  **adjudication humaine obligatoire et toujours ouverte ; J9/R1 non cloture**.
 - **D-J2 (application du jeu B-8)** : l'application manuelle des valeurs calibrées
   (`ts-2026-10-30`) est **reportée** jusqu'au verdict de capacité de D-J1 (la
   calibration a été mesurée avec l'ancien juge).
@@ -1824,12 +1890,16 @@ les tranche pas.
 
 ## 8. Migrations et compatibilité
 
-Dernière migration fusionnée : **`0029`** (index composite `audit_findings.work_id`/`round`).
-La chaîne **`0023`-`0029`** est fusionnée : `0023` notes d'auteur, `0024` métadonnées d'œuvre +
-`prompt_fingerprint`, `0025` pré-passe v2, `0026` `address_matrix.niveau`/`entities.role`, `0027`
-`llm_roles.temperature`, `0028` `audit_findings`, `0029` index d'audit. L'hygiène de rejeu SQLite
-est livrée (01/12) : `llm_roles.temperature` (0027) et l'index composite (0029) sont rejoués par
-`SQLITE_COLUMN_PATCHES`/`SQLITE_INDEX_PATCHES`. Chaque migration est
+Derniere migration fusionnee : **`0032`** (politique de traduction des noms par oeuvre,
+D-N10). La chaine **`0023`-`0032`** est fusionnee : `0023` notes d'auteur, `0024` metadonnees d'oeuvre +
+`prompt_fingerprint`, `0025` pre-passe v2, `0026` `address_matrix.niveau`/`entities.role`, `0027`
+`llm_roles.temperature`, `0028` `audit_findings`, `0029` index d'audit, `0030` reglages de
+raisonnement par role, `0031` payloads de debug `llm_calls`, `0032`
+`works.translation_policy`/`translation_policy_origin`. L'hygiene de rejeu SQLite
+est livree : `llm_roles.temperature` (0027) et l'index composite (0029) rejoues par
+`SQLITE_COLUMN_PATCHES`/`SQLITE_INDEX_PATCHES` (01/12), puis les colonnes `llm_calls` de
+0031 et les colonnes de politique de 0032 rejouees de facon idempotente (03/12, memes
+types/nullabilite qu'une base migree, aucun backfill). Chaque migration est
 **nullable, sans backfill**, `down_revision` =
 dernière réellement fusionnée, toute colonne ajoutée dans `SQLITE_COLUMN_PATCHES` ; les numéros
 sont attribués à la fusion (jamais réservés d'avance). Prévues, par jalon :
@@ -1843,6 +1913,8 @@ sont attribués à la fusion (jamais réservés d'avance). Prévues, par jalon :
 | J6 | `address_matrix.niveau` (P9), `entities.role` (D-8) — `0026` *(livré 05/11)* ; l'état de fin d'arc structuré (D-7) est **dérivé** de la bible à sa date (source unique, invariant 3) — pas de colonne, sa ref `arc_state` digère le texte rendu |
 | LLM | `llm_roles.temperature` : `0027` *(livré)* |
 | J8 | `audit_findings` (G-1) : `0028` *(livré 06/11, rondes et statuts persistés)* ; index composite : `0029` *(livré, hygiène SQLite 01/12)* |
+| LLM | reglages de raisonnement par role : `0030` *(livre)* ; payloads de debug opt-in `llm_calls` : `0031` *(livre 02/12, defaut desactive, hygiene SQLite 03/12)* |
+| Nommage | politique de traduction des noms par oeuvre (D-N10) : `0032` *(livre 03/12, hygiene SQLite 03/12)* |
 
 V-8a n'a pas de migration (champ JSON optionnel dans la provenance du juge).
 
