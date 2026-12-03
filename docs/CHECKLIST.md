@@ -8,23 +8,24 @@ Checklist **unique** du projet. Elle absorbe `CHECKLIST-migration-litellm.md` (s
 Convention : `- [x]` fait · `- [ ]` à faire · `- [!]` alerte. Preuve = code + test présents.
 Les identifiants (`B-6`, `J2`, `V-8a`, `H11`…) renvoient à `docs/plan.md`.
 
-Reference mesuree le 02/12/2026 sur `ai` a HEAD 0196b4b (arbre de fusion ; script-only lint fixes sans impact sur les compteurs ; a reactualiser a chaque fusion).
-Chemin par defaut SQLite : **1896 tests verts, 2 skips** :
+Reference mesuree le 03/12/2026 sur `ai` a HEAD 669d7dc (arbre de fusion, image deployee
+`translation-factory:litellm-669d7dc` ; a reactualiser a chaque fusion).
+Chemin par defaut SQLite : **2055 tests verts, 2 skips** :
 `tests/unit/test_generic.py::test_target_language_id_with_real_lingua` (module optionnel
 `lingua` non installe dans cet environnement ; skip attendu, pas un echec) et
 `tests/unit/test_migrate.py::test_upgrade_schema_on_postgresql`
 (`FACTORY_TEST_PG_URL` absent, skip propre au chemin SQLite par defaut ; ce test ne
-tourne que sur le chemin PostgreSQL)
-· `mypy --strict` (**170 fichiers physiques**, 172 sources de build) ·
-`ruff` · bundles i18n **rejoues le 02/12** (1033 chaines, 72 libelles, 121 sujets d'aide,
-parite en/fr OK) ; webui (`tsc`/`test:pure`/`i18n:check`) **rejoues le 02/12** sur `ai`
-(Node.js user-space, quatre commandes vertes ; audit G-1/G-4, réglages et journal d'audit synchronisés). Flaky corrigé le 29/10 :
+tourne que sur le chemin PostgreSQL).
+`mypy --strict` (**181 fichiers**), `ruff`, bundles i18n **rejoues le 03/12**
+(parite en/fr OK) ; webui `npm test` **rejoue le 03/12** sur `ai` (**12 fichiers,
+54 tests verts**) et `npm run build` OK (Node.js user-space ; audit G-1/G-4,
+reglages et journal d'audit synchronises). Flaky corrige le 29/10 :
 `test_stop_active_refuses_unconfirmed_conflicts_over_api` (événement `held` partagé jamais
 re-nettoyé entre deux attentes — course sur le statut `running` sous charge). *(Piège
 méthodologique avéré à trois reprises : un handover « non committé » décrivait un état déjà
 committé — toujours re-vérifier l'état git et le compteur au rejeu.)*
 
-`ruff check .` (scripts inclus) est propre au 02/12/2026.
+`ruff check .` (scripts inclus) est propre au 03/12/2026.
 
 Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts, 0 skip**
 (mesure PostgreSQL du 02/12, ligne distincte ; detail §10).
@@ -614,6 +615,34 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
       sensibilite et specificite 1,000 (appareil deterministe seulement). Aucun
       seuil, prompt, modele, role, code applicatif ni donnee de production modifie ;
       **J9/R1 non cloture**, adjudication humaine toujours requise.
+- [x] **Second rater a l'aveugle, Kimi K3.1 Pro (03/12/2026,
+      `eval/judge-second-rater-kimi`, non-production)** : exception d'audit propre
+      (`CLEAN AUDIT EXCEPTION`) sur chemin jetable, base copiee en lecture seule,
+      aucune inscription du modele en base de production, aucun appel ecrit dans
+      `llm_calls` de production. Modele `moonshotai/kimi-k3.1-pro` (MoonshotAI),
+      famille independante du juge `deepseek/deepseek-v4.1-flash-1017` et du proxy
+      `anthropic/claude-sonnet-5.5` ; thinking on, `max_token` 32768,
+      `output:json_schema`, graine 20261203. Protocole **pre-enregistre et gele
+      avant tout appel** (echantillon stratifie deterministe, IDs opaques, grille
+      MQM v5 identique) : **N = 60** (39 dev / 61 test, 6 `system` exclus),
+      **20 appels**, 20 ok / 0 erreur, cout **0,54948057 USD** (projete
+      5,8303229, plafond 20, jamais depasse). Accords barre majeure : juge vs
+      Kimi operationnel exactitude 0,933 [0,867, 0,983], kappa 0,565
+      [-0,023, 0,880], sensibilite 0,750, specificite 0,946 ; semantique kappa
+      0,302 [-0,053, 0,792] ; Kimi vs proxy exactitude 0,750, kappa 0,017
+      [-0,143, 0,250], sensibilite 0,077 ; juge operationnel vs proxy kappa 0,017.
+      Barre E.6 : juge vs Kimi exactitude 3 classes 0,533, exactitude reparation
+      0,900, kappa 0,032. Localisation exacte F1 0,154, floue F1 0,308 (seule
+      paire mesurable). **Discontinuites** : juge et Kimi concordent sur 56/60
+      decisions majeures, chacun n'accepte que 45/60 du proxy ; saturation non
+      explicative (toutes fenetres 5 repair / 10 flagged / 5 accepted) ; capacite
+      brute insuffisante (Kimi sous-appelle aussi les positifs proxy). Lecture :
+      **label proxy unique en outlier**, plus une composante de mapping
+      severite/localisation ; pas de saturation, pas de pure capacite. Detail :
+      `.kilo/reports/eval-judge-second-rater-kimi.md` (`.kilo` local, hors git).
+      Aucun seuil, prompt, modele, role, code applicatif ni donnee de production
+      modifie ; **adjudication humaine obligatoire et toujours ouverte ; J9/R1
+      non cloture**.
 - [x] **Diagnostic J2-bis (30/10, « Diagnostiquer juge + contrôles »)** :
 
       `probes.propose_ratio_bounds` (nouvelle sonde) — bornes zh→fr re-calibrées
@@ -1411,4 +1440,76 @@ Script reproductible :
 (lecture `.env`, aucun secret imprime, modele explicite obligatoire - aucun repli
 silencieux vers un modele payant -, garde `CallBudget` devant chacun des trois
 appels reseau, arret sur auth/quota, cap 8 appels).
+
+## 17. Lots fusionnes a `669d7dc` (03/12/2026)
+
+Etat de reference : HEAD `669d7dc` (merge de `eval/judge-second-rater-kimi` dans
+`litellm`), image deployee `translation-factory:litellm-669d7dc`.
+
+- [x] **Docs corpus** : XLSum et `laion/Project-Gutenberg` consignes comme corpus
+      candidats ouverts (plan section 7 et annexe A), sans adoption, sans mesure et sans
+      fermeture de J9/R1.
+- [x] **Ratio a trois niveaux** (`check_ratio`, 03/12) : (1) bornes de paire
+      `RATIO_BOUNDS` **inchangees**, etat `pair` ; (2) paire non calibree : defauts
+      generiques par famille de scripts du source, etat `default` explicitement non
+      calibre, `warning` seulement ; (3) a partir de `RATIO_ONLINE_MIN_SAMPLES = 30`
+      segments **mesures**, bornes en ligne `median*0.4..median*3.0` elargies aux
+      bornes de famille, etat `online` avec provenance (`state`, `samples`,
+      `median`, `bounds`, `source_family`, jamais de texte brut). `ja->fr` reste en
+      `default`, sans cas special et **sans blocage** ; segments courts exclus ;
+      puce `RatioCalibrationChip` en/fr.
+- [x] **Payloads LLM de debug** (opt-in) : reglage `llm_debug_payloads`
+      **desactive par defaut**, migration **0031** (`llm_calls.request_payload`,
+      `response_payload`, `request_bytes`, `response_bytes`, `thinking`), capture au
+      point de transport commun, assainissement des en-tetes et cles, cap 1 MiB avec
+      `truncated`, chemin d'echec SDK couvert.
+- [x] **HUD live + request viewer** : compteurs LLM/appels et jobs actifs
+      (`/api/live`, registre process-local, listes plafonnees a 50, totaux non
+      tronques), dialogue accessible, et detail en lecture seule
+      `GET /api/live/llm/{call_id}` (registre, cache borne des appels termines, puis
+      base re-assainie), 4 decimales de cout.
+- [x] **Operations Analytics** : page Analytics sous Operations et
+      `GET /api/analytics` en lecture seule (volumes **tout temps**, qualite/cout/
+      jobs/runs filtres par fenetre `days`, `work_id` optionnel valide, agregats SQL,
+      aucun appel LLM, aucune migration, aucune nouvelle table).
+- [x] **ETA de job** : estimation de duree restante depuis des echantillons de
+      progression monotones (fenetre glissante, bornee `[0, 24 h]`, zero si total
+      atteint, affichee seulement pour `running`, aucune lecture de `started_at`).
+- [x] **Detail de progression d'etape** : jauges `overall`/`task` (global et tache),
+      libelle `qa`, progression d'audit monotone sur les rondes de correction ;
+      champs historiques `phase`/`current`/`total` conserves.
+- [x] **Politique de traduction des noms par oeuvre (D-N10)** : categories
+      `characters`/`organizations`/`places`, valeurs `auto` (defaut), `translate`,
+      `keep`, `meaningful` ; entre dans le contexte et la cle du `namer` ; en serie,
+      copie depuis le parent si l'enfant est `NULL`/`auto`, `translation_policy_origin`
+      renseigne, choix local jamais ecrase ; migration **0032**.
+- [x] **Garde dernier admin** : PATCH refuse la retrogradation/desactivation du
+      dernier admin actif (409) et DELETE refuse sa suppression (409), verrou
+      `FOR UPDATE` des admins actifs, UI desactive les controles concernes.
+- [x] **Avertissement de prerequis d'etape** : conseil seul, jamais bloquant,
+      avant les confirmations de lancement ; `btn.rerun_current` pour relancer une
+      etape terminee ; donnees partielles traitees comme inconnues.
+- [x] **UI vocabulaire/relations** : colonnes ENTITY/TYPE/DECISION en retour a la
+      ligne au lieu de largeurs forcees, DECISION visible, type de relation toujours
+      affiche sur sa ligne avec libelle localise.
+- [x] **Concurrence F1/F2/F4** : sequencement strict des coutures (chapitres de
+      couture hors fan-out parallele, traduits par la passe M4 ordonnee), plus de
+      mutation partagee de `window_limits`, progression globale monotone jusqu'au
+      total (coutures comptees une fois), compatibilite des evenements legacy.
+- [x] **Patches SQLite dev 0031/0032** : colonnes de debug `llm_calls` et colonnes
+      de politique `works` rejouees de facon idempotente par `SQLITE_COLUMN_PATCHES`
+      (memes types/nullabilite qu'une base migree ; aucune donnee alteree).
+- [x] **Verification** (03/12) : suite complete **2055 passes, 2 skips** ;
+      `ruff` et `mypy` propres (**181 fichiers**) ; webui `npm test`
+      **12 fichiers / 54 tests** et `npm run build` OK.
+- [x] **Deploiement `ai`** : conteneur `tf-web` sur l'image
+      `translation-factory:litellm-669d7dc` (id `63bc2ba89de1`), base, secret et
+      artefacts conserves, migrations idempotentes (colonnes 0032 et 0031 presentes),
+      HTTP `GET /` 200, `/api/live` et `/api/analytics` 401 sans session
+      (attendu) ; `open-webui` et `cloudflared` intacts.
+- [ ] **Restent ouverts** : panel juge / J9 / relecture humaine (adjudication
+      obligatoire), second annotateur et kappa inter-annotateurs, corpus `ja->fr`
+      optionnel et non bloquant, traductions multi-arcs `w001` (budget dedie),
+      installation des unites systemd, autorisation de nettoyage des repertoires
+      orphelins `.kilo/worktrees`, J10/J11/J12 non-MVP gates, R1 **NOT APPLICABLE**.
 
