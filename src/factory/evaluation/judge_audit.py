@@ -1487,8 +1487,8 @@ def injection_validation() -> dict[str, object]:
         s_num_ok.id,
     )
 
-    s_empty = segment("audit.p00003", "这是一个很长的中文句子用来测试省略检测。")
-    s_fill = segment("audit.p00004", "这是另一个很长的中文句子用来测试省略检测。")
+    s_empty = segment("audit.p00003", "\u8fd9\u662f\u4e00\u4e2a\u5f88\u957f\u7684\u4e2d\u6587\u53e5\u5b50\u7528\u6765\u6d4b\u8bd5\u7701\u7565\u68c0\u6d4b\u3002")
+    s_fill = segment("audit.p00004", "\u8fd9\u662f\u53e6\u4e00\u4e2a\u5f88\u957f\u7684\u4e2d\u6587\u53e5\u5b50\u7528\u6765\u6d4b\u8bd5\u7701\u7565\u68c0\u6d4b\u3002")
     omissions = window([s_empty, s_fill])
     case(
         "omission",
@@ -1515,11 +1515,11 @@ def injection_validation() -> dict[str, object]:
         s_empty.id,
     )
 
-    s_cjk = segment("audit.p00005", "这是中文。")
+    s_cjk = segment("audit.p00005", "\u8fd9\u662f\u4e2d\u6587\u3002")
     case(
         "cjk_residual",
         False,
-        deterministic.check_cjk_residual(window([s_cjk]), {s_cjk.id: "这是中文。"}, "zh-s").passed,
+        deterministic.check_cjk_residual(window([s_cjk]), {s_cjk.id: "\u8fd9\u662f\u4e2d\u6587\u3002"}, "zh-s").passed,
         "residu CJK en cible",
         s_cjk.id,
     )
@@ -1745,9 +1745,9 @@ def build_report(
     else:
         label_verdict = "yes"
     cause = (
-        "Sous-declaration / sous-localisation du juge et prevalence extrême des labels "
+        "Sous-declaration / sous-localisation du juge et prevalence extreme des labels "
         "de reference : les issues machine sont rares (8 segments / 61 en test) alors que "
-        "le proxy référence 45 flagged + 11 repair. Le kappa chance-corrige reste proche de "
+        "le proxy reference 45 flagged + 11 repair. Le kappa chance-corrige reste proche de "
         "0 malgre une exactitude majoritaire; l'ECE E.6 est elevee car la confiance (~0,80) "
         "ne predit pas l'acceptation proxy (~8%)."
     )
