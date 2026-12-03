@@ -103,6 +103,7 @@ def _raw(
         "pass_index": payload["pass_index"],
         "passes": payload["passes"],
         "segment_ids": payload["segment_ids"],
+        "audit_to_production": payload.get("audit_to_production") or {},
         "status": "ok",
         "parsed": parsed,
     }
