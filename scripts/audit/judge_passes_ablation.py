@@ -676,6 +676,12 @@ def _records_for_arm(
         for payload in sorted(batch_payloads, key=lambda row: int(row["pass_index"])):
             raw = raw_by_id[str(payload["audit_id"])]
             parsed = JudgeResult.model_validate(raw.get("parsed") or {})
+            id_map = {
+                str(opaque): str(production)
+                for opaque, production in (raw.get("audit_to_production") or {}).items()
+            }
+            for issue in parsed.issues:
+                issue.segment_id = id_map.get(str(issue.segment_id), str(issue.segment_id))
             bounded, _dropped = sanitize_judge_result(parsed)
             results.append(bounded)
         aggregated = aggregate_judge_results(results)
@@ -734,6 +740,12 @@ def _per_pass_records(
         if raw is None:
             continue
         parsed = JudgeResult.model_validate(raw.get("parsed") or {})
+        id_map = {
+            str(opaque): str(production)
+            for opaque, production in (raw.get("audit_to_production") or {}).items()
+        }
+        for issue in parsed.issues:
+            issue.segment_id = id_map.get(str(issue.segment_id), str(issue.segment_id))
         bounded, _dropped = sanitize_judge_result(parsed)
         confidence = float(bounded.confidence)
         by_segment: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -846,6 +858,12 @@ def _interpass(
             if raw is None:
                 break
             parsed = JudgeResult.model_validate(raw.get("parsed") or {})
+            id_map = {
+                str(opaque): str(production)
+                for opaque, production in (raw.get("audit_to_production") or {}).items()
+            }
+            for issue in parsed.issues:
+                issue.segment_id = id_map.get(str(issue.segment_id), str(issue.segment_id))
             bounded, _dropped = sanitize_judge_result(parsed)
             issues = [issue.model_dump() for issue in bounded.issues]
             pass_issues.append(_issue_key_set(issues, exact=False))

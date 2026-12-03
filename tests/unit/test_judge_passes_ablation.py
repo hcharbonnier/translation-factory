@@ -108,13 +108,20 @@ def _raw(
     }
 
 
-def _payload(base_id: str, pass_index: int, passes: int, segment_ids: list[str]) -> dict[str, Any]:
+def _payload(
+    base_id: str,
+    pass_index: int,
+    passes: int,
+    segment_ids: list[str],
+    mapping: dict[str, str] | None = None,
+) -> dict[str, Any]:
     return {
         "audit_id": f"{base_id}.p{pass_index + 1}of{passes}",
         "base_audit_id": base_id,
         "pass_index": pass_index,
         "passes": passes,
         "segment_ids": segment_ids,
+        "audit_to_production": mapping or {},
     }
 
 
@@ -152,6 +159,30 @@ def test_records_use_production_majority_and_floor(mod: Any) -> None:
     assert records["S1"]["judge_e6_semantic"] == "repair"
     assert records["S2"]["judge_major_semantic"] == "accepted"
     assert records["S2"]["judge_e6_semantic"] == "accepted"
+
+
+def test_records_map_opaque_ids_to_production(mod: Any) -> None:
+    sample = {
+        "S1": {
+            "segment_id": "S1",
+            "proxy_full": "repair",
+            "proxy_major": "repair",
+            "judge_checks": [],
+        },
+    }
+    payload = _payload("B1", 0, 1, ["S1"], mapping={"A": "S1"})
+    issue = {
+        "segment_id": "A",
+        "category": "accuracy",
+        "severity": "major",
+        "description": "d",
+        "quote": None,
+    }
+    raw = _raw(payload["audit_id"], payload, _parsed([issue]))
+    records, coverage = mod._records_for_arm([raw], [payload], sample)
+    assert coverage["complete_batches"] == 1
+    assert records["S1"]["judge_major_semantic"] == "repair"
+    assert records["S1"]["judge_e6_semantic"] == "repair"
 
 
 def test_interpass_agreement_and_duplicates(mod: Any) -> None:
