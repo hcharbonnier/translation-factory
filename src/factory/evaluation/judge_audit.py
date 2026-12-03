@@ -37,6 +37,7 @@ Decision = Literal["accepted", "flagged", "repair"]
 Bar = Literal["e6", "major"]
 
 CLASSES: tuple[Decision, ...] = ("accepted", "flagged", "repair")
+_HUMAN_BY_VALUE: dict[str, Decision] = {label: label for label in CLASSES}
 POSITIVE: Decision = "repair"
 RISK: dict[Decision, int] = {"accepted": 0, "flagged": 1, "repair": 2}
 
@@ -361,9 +362,9 @@ def segment_work(segment_id: str) -> str:
 
 def _human(row: Json) -> Decision:
     value = str(row.get("human") or "")
-    if value not in CLASSES:
+    if value not in _HUMAN_BY_VALUE:
         raise AuditInputError(f"{row.get('segment_id')!r} : label humain inconnu {value!r}")
-    return value
+    return _HUMAN_BY_VALUE[value]
 
 
 def _confidence(row: Json) -> float:
@@ -1169,7 +1170,9 @@ def integrity_findings(
             abs(rel.weight_sum - 1.0) > 1e-6 or len(rel.bins) != len(CONFIDENCE_BINS),
             rel.empty_bins > 0 or rel.top_bin_share > 0.80,
         ),
-        "tranches ECE valides, poids = 1"
+        "tranches ECE valides (poids = 1) mais "
+        f"{rel.empty_bins} tranche(s) vide(s) et {rel.top_bin_share:.1%} des lignes "
+        "dans la tranche haute : ECE instable"
         if abs(rel.weight_sum - 1.0) <= 1e-6
         else "tranches ECE invalides (poids != 1)",
         {
@@ -1773,6 +1776,7 @@ def build_report(
         "params": params.to_dict(),
         "baseline_params": baseline.to_dict(),
         "threshold_set": _mapping(artifact.get("threshold_set")),
+        "reported_panels": REPORTED_PANELS,
         "inventory": {
             "annotation_dir": str(Path(panel.inventory[0].path).parent)
             if panel.inventory
@@ -1860,6 +1864,57 @@ def render_markdown(report: Mapping[str, Any]) -> str:
         for item in _mapping(report.get("inventory")).get("files", [])
         if isinstance(item, dict)
     ]
+    reported_panel_rows: list[dict[str, object]] = []
+    for panel_name, dimensions in _mapping(report.get("reported_panels")).items():
+        for dimension, values in _mapping(dimensions).items():
+            for key, reported in _mapping(values).items():
+                reported_panel_rows.append(
+                    {
+                        "panel": panel_name,
+                        "metric": f"{dimension}.{key}",
+                        "reported": reported,
+                        "raw_status": (
+                            "REPRODUIT (voir comparaisons)"
+                            if panel_name == "openai/gpt-6.1-sol"
+                            else "NON REPRODUCTIBLE (lignes brutes absentes)"
+                        ),
+                    }
+                )
+    bootstrap_rows: list[dict[str, object]] = []
+    binary_rows: list[dict[str, object]] = []
+    for bar in ("e6", "major"):
+        for split in ("dev", "test"):
+            value = _mapping(_mapping(metrics.get(bar)).get(split))
+            for metric_name, interval in _mapping(value.get("bootstrap")).items():
+                bootstrap_rows.append(
+                    {
+                        "bar": bar,
+                        "split": split,
+                        "metric": metric_name,
+                        "low": _mapping(interval).get("low"),
+                        "median": _mapping(interval).get("median"),
+                        "high": _mapping(interval).get("high"),
+                        "n_defined": _mapping(interval).get("n_defined"),
+                        "n_skipped": _mapping(interval).get("n_skipped"),
+                    }
+                )
+            for positive, key in (("repair", "binary_repair"), ("not_accepted", "binary_not_accepted")):
+                binary = _mapping(value.get(key))
+                binary_rows.append(
+                    {
+                        "bar": bar,
+                        "split": split,
+                        "positive": positive,
+                        "tp": binary.get("tp"),
+                        "fp": binary.get("fp"),
+                        "fn": binary.get("fn"),
+                        "tn": binary.get("tn"),
+                        "sensitivity": binary.get("sensitivity"),
+                        "specificity": binary.get("specificity"),
+                        "precision": binary.get("precision"),
+                        "prevalence": binary.get("prevalence"),
+                    }
+                )
     db_rows = [
         {
             "path": _mapping(item.get("file")).get("path"),
@@ -1894,6 +1949,13 @@ def render_markdown(report: Mapping[str, Any]) -> str:
             "",
             *_table(comparison_rows, ["metric", "reported", "computed", "delta", "status"]),
             "",
+            "## Panels reportes (docs D-J19..D-J23)",
+            "",
+            *_table(
+                reported_panel_rows,
+                ["panel", "metric", "reported", "raw_status"],
+            ),
+            "",
             "## Metriques principales",
             "",
         ]
@@ -1908,6 +1970,23 @@ def render_markdown(report: Mapping[str, Any]) -> str:
             )
     lines.extend(
         [
+            "",
+            "## Sensibilite / specificite (positif = repair ou non-accepte)",
+            "",
+            *_table(
+                binary_rows,
+                [
+                    "bar", "split", "positive", "tp", "fp", "fn", "tn",
+                    "sensitivity", "specificity", "precision", "prevalence",
+                ],
+            ),
+            "",
+            "## Bootstrap (2000 replicats, graine fixe)",
+            "",
+            *_table(
+                bootstrap_rows,
+                ["bar", "split", "metric", "low", "median", "high", "n_defined", "n_skipped"],
+            ),
             "",
             "## Integrite",
             "",
