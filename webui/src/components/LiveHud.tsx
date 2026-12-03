@@ -48,10 +48,9 @@ function formatBytes(value: number | null | undefined, locale: string): string {
 
 function formatCost(value: number | null | undefined, locale: string): string {
   if (typeof value !== "number" || !Number.isFinite(value)) return "--";
-  const digits = Math.abs(value) < 0.01 ? 4 : 2;
   return `$${value.toLocaleString(locale, {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
+    minimumFractionDigits: 4,
+    maximumFractionDigits: 4,
   })}`;
 }
 
