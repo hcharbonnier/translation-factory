@@ -2,6 +2,7 @@ import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import type { ReactNode } from "react";
 import { useAuth } from "./auth";
 import { AppShell } from "./components/AppShell";
+import { AnalyticsPage } from "./pages/AnalyticsPage";
 import { BiblePage } from "./pages/BiblePage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { AuditPage } from "./pages/AuditPage";
@@ -76,6 +77,14 @@ export default function App() {
         element={
           <RequireAuth>
             <SystemPage />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/analytics"
+        element={
+          <RequireAuth>
+            <AnalyticsPage />
           </RequireAuth>
         }
       />

@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-03T12:52:57.737Z",
+  "generated_at": "2026-12-03T12:56:31.958Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -5670,6 +5670,401 @@
       "context": "Setting help text for the minor defect threshold.",
       "help": "models.settings"
     },
+    "analytics.title": {
+      "text": "Analytics",
+      "context": "Title of the analytics screen in the Operations section.",
+      "help": "analytics.overview"
+    },
+    "analytics.intro": {
+      "text": "A read-only view of the instance: volumes, translation quality, LLM cost and job throughput. Nothing is written and no model is called.",
+      "context": "Subtitle under the analytics heading explaining that the screen is read-only.",
+      "help": "analytics.overview"
+    },
+    "analytics.period_label": {
+      "text": "Period",
+      "context": "Label of the period selector on the analytics screen.",
+      "help": "analytics.overview"
+    },
+    "analytics.period_all_time": {
+      "text": "All time",
+      "context": "Period option that does not restrict time-stamped tables.",
+      "help": "analytics.overview"
+    },
+    "analytics.period_days": {
+      "text": "Last {days} days",
+      "context": "Period option for a rolling window of the given number of days.",
+      "help": "analytics.overview"
+    },
+    "analytics.work_label": {
+      "text": "Work",
+      "context": "Label of the optional work filter on the analytics screen.",
+      "help": "analytics.overview"
+    },
+    "analytics.work_all": {
+      "text": "All works",
+      "context": "Option of the work filter that keeps every work.",
+      "help": "analytics.overview"
+    },
+    "analytics.empty_title": {
+      "text": "Nothing to measure yet",
+      "context": "Empty-state title when the instance has no data at all.",
+      "help": "analytics.overview"
+    },
+    "analytics.empty_body": {
+      "text": "Import a work to see volumes, quality, cost and throughput statistics.",
+      "context": "Empty-state body inviting the user to import a work.",
+      "help": "analytics.overview"
+    },
+    "analytics.kpi_works": {
+      "text": "Works",
+      "context": "KPI card label for the total number of works.",
+      "help": "analytics.volumes"
+    },
+    "analytics.kpi_works_hint": {
+      "text": "{archived} archived",
+      "context": "KPI card hint giving the archived work count.",
+      "help": "analytics.volumes"
+    },
+    "analytics.kpi_chapters": {
+      "text": "Chapters translated",
+      "context": "KPI card label for the chapter translation coverage percentage.",
+      "help": "analytics.volumes"
+    },
+    "analytics.kpi_segments": {
+      "text": "Segment coverage",
+      "context": "KPI card label for the segment translation coverage percentage.",
+      "help": "analytics.volumes"
+    },
+    "analytics.kpi_cost": {
+      "text": "Total cost",
+      "context": "KPI card label for the LLM cost in the selected window.",
+      "help": "analytics.cost"
+    },
+    "analytics.kpi_budget": {
+      "text": "{ratio} of budget",
+      "context": "KPI card hint showing the budget consumption ratio.",
+      "help": "analytics.cost"
+    },
+    "analytics.kpi_calls": {
+      "text": "LLM calls",
+      "context": "KPI card label for the number of LLM calls in the selected window.",
+      "help": "analytics.cost"
+    },
+    "analytics.kpi_tokens": {
+      "text": "{input} in / {output} out tokens",
+      "context": "KPI card hint showing input and output token totals.",
+      "help": "analytics.cost"
+    },
+    "analytics.kpi_flagged": {
+      "text": "Flagged",
+      "context": "KPI card label for the share of performed translations that are flagged.",
+      "help": "analytics.quality"
+    },
+    "analytics.count_of_total": {
+      "text": "{count} of {total}",
+      "context": "Hint showing a count out of a total.",
+      "help": "analytics.overview"
+    },
+    "analytics.volumes_title": {
+      "text": "Volumes (all time)",
+      "context": "Heading of the all-time volumes panel on the analytics screen.",
+      "help": "analytics.volumes"
+    },
+    "analytics.volumes_note": {
+      "text": "These counts are always all-time and are never restricted by the selected period.",
+      "context": "Note under the volumes panel explaining that volumes ignore the period window.",
+      "help": "analytics.volumes"
+    },
+    "analytics.works": {
+      "text": "Works",
+      "context": "Heading of the works volume block.",
+      "help": "analytics.volumes"
+    },
+    "analytics.chapters": {
+      "text": "Chapters",
+      "context": "Heading of the chapters volume block.",
+      "help": "analytics.volumes"
+    },
+    "analytics.segments": {
+      "text": "Segments",
+      "context": "Heading of the segments volume block.",
+      "help": "analytics.volumes"
+    },
+    "analytics.entities": {
+      "text": "Entities",
+      "context": "Heading of the entities volume block.",
+      "help": "analytics.volumes"
+    },
+    "analytics.volumes_works": {
+      "text": "{total} total, {active} active, {archived} archived",
+      "context": "Works volume summary.",
+      "help": "analytics.volumes"
+    },
+    "analytics.volumes_chapters": {
+      "text": "{total} total, {ingested} ingested, {stale} stale, {flagged} flagged",
+      "context": "Chapters volume summary.",
+      "help": "analytics.volumes"
+    },
+    "analytics.volumes_segments": {
+      "text": "{total} total, {draft} draft, {flagged} flagged, {finalized} finalized",
+      "context": "Segments volume summary.",
+      "help": "analytics.volumes"
+    },
+    "analytics.volumes_entities": {
+      "text": "{total} total, {aliases} aliases, {decisions} decisions, {unknown} unknown gender",
+      "context": "Entities volume summary.",
+      "help": "analytics.volumes"
+    },
+    "analytics.quality_title": {
+      "text": "Translation quality",
+      "context": "Heading of the translation quality panel.",
+      "help": "analytics.quality"
+    },
+    "analytics.quality_note": {
+      "text": "Translation statuses and QA results over the selected period.",
+      "context": "Note under the translation quality panel.",
+      "help": "analytics.quality"
+    },
+    "analytics.translations_title": {
+      "text": "Translations by status",
+      "context": "Heading of the translation status table.",
+      "help": "analytics.quality"
+    },
+    "analytics.status": {
+      "text": "Status",
+      "context": "Column header for a status column.",
+      "help": "analytics.quality"
+    },
+    "analytics.count": {
+      "text": "Count",
+      "context": "Column header for a count column.",
+      "help": "analytics.quality"
+    },
+    "analytics.jstatus.pending": {
+      "text": "Pending",
+      "context": "Job status pending.",
+      "help": "analytics.throughput"
+    },
+    "analytics.jstatus.running": {
+      "text": "Running",
+      "context": "Job status running.",
+      "help": "analytics.throughput"
+    },
+    "analytics.jstatus.paused": {
+      "text": "Paused",
+      "context": "Job status paused.",
+      "help": "analytics.throughput"
+    },
+    "analytics.jstatus.stopping": {
+      "text": "Stopping",
+      "context": "Job status stopping.",
+      "help": "analytics.throughput"
+    },
+    "analytics.jstatus.canceled": {
+      "text": "Canceled",
+      "context": "Job status canceled.",
+      "help": "analytics.throughput"
+    },
+    "analytics.jstatus.failed": {
+      "text": "Failed",
+      "context": "Job status failed.",
+      "help": "analytics.throughput"
+    },
+    "analytics.jstatus.done": {
+      "text": "Done",
+      "context": "Job status done.",
+      "help": "analytics.throughput"
+    },
+    "analytics.tstatus.accepted": {
+      "text": "Accepted",
+      "context": "Translation status accepted.",
+      "help": "analytics.quality"
+    },
+    "analytics.tstatus.flagged": {
+      "text": "Flagged",
+      "context": "Translation status flagged.",
+      "help": "analytics.quality"
+    },
+    "analytics.tstatus.draft": {
+      "text": "Draft",
+      "context": "Translation status draft.",
+      "help": "analytics.quality"
+    },
+    "analytics.tstatus.rejected": {
+      "text": "Rejected",
+      "context": "Translation status rejected.",
+      "help": "analytics.quality"
+    },
+    "analytics.tstatus.superseded": {
+      "text": "Superseded",
+      "context": "Translation status superseded.",
+      "help": "analytics.quality"
+    },
+    "analytics.performed_note": {
+      "text": "{performed} performed of {total} translations",
+      "context": "Note showing performed translations against the total.",
+      "help": "analytics.quality"
+    },
+    "analytics.qa_title": {
+      "text": "QA results",
+      "context": "Heading of the QA results block.",
+      "help": "analytics.quality"
+    },
+    "analytics.qa_by_verdict": {
+      "text": "By verdict",
+      "context": "Heading of the QA verdict breakdown.",
+      "help": "analytics.quality"
+    },
+    "analytics.qa_by_kind": {
+      "text": "By kind",
+      "context": "Heading of the QA kind breakdown.",
+      "help": "analytics.quality"
+    },
+    "analytics.no_data": {
+      "text": "No data",
+      "context": "Placeholder when a breakdown has no rows.",
+      "help": "analytics.overview"
+    },
+    "analytics.second_chance_summary": {
+      "text": "Second chance: {attempted} attempted, {repaired} repaired, {flagged} to repair, {pct} repaired",
+      "context": "Summary of second-chance repairs.",
+      "help": "analytics.quality"
+    },
+    "analytics.cost_title": {
+      "text": "Cost and usage",
+      "context": "Heading of the cost and usage panel.",
+      "help": "analytics.cost"
+    },
+    "analytics.cost_note": {
+      "text": "Average latency {avg} ms, maximum {max} ms. Spent {budget} of {limit} USD.",
+      "context": "Note under the cost panel showing latency and budget.",
+      "help": "analytics.cost"
+    },
+    "analytics.by_role": {
+      "text": "By role",
+      "context": "Heading of the cost breakdown by LLM role.",
+      "help": "analytics.cost"
+    },
+    "analytics.by_model": {
+      "text": "By model",
+      "context": "Heading of the cost breakdown by model.",
+      "help": "analytics.cost"
+    },
+    "analytics.by_backend": {
+      "text": "By backend",
+      "context": "Heading of the cost breakdown by backend.",
+      "help": "analytics.cost"
+    },
+    "analytics.empty_breakdown": {
+      "text": "No calls in this period.",
+      "context": "Empty state of a cost breakdown.",
+      "help": "analytics.cost"
+    },
+    "analytics.key": {
+      "text": "Key",
+      "context": "Column header for the role, model or backend key.",
+      "help": "analytics.cost"
+    },
+    "analytics.calls": {
+      "text": "Calls",
+      "context": "Column header for the number of LLM calls.",
+      "help": "analytics.cost"
+    },
+    "analytics.input_tokens": {
+      "text": "Input tokens",
+      "context": "Column header for input token totals.",
+      "help": "analytics.cost"
+    },
+    "analytics.output_tokens": {
+      "text": "Output tokens",
+      "context": "Column header for output token totals.",
+      "help": "analytics.cost"
+    },
+    "analytics.cost_usd": {
+      "text": "Cost (USD)",
+      "context": "Column header for the cost in US dollars.",
+      "help": "analytics.cost"
+    },
+    "analytics.avg_latency": {
+      "text": "Avg latency",
+      "context": "Column header for the average latency.",
+      "help": "analytics.cost"
+    },
+    "analytics.unknown": {
+      "text": "Unknown",
+      "context": "Key used when a role or model is absent.",
+      "help": "analytics.cost"
+    },
+    "analytics.throughput_title": {
+      "text": "Jobs and throughput",
+      "context": "Heading of the jobs and throughput panel.",
+      "help": "analytics.throughput"
+    },
+    "analytics.throughput_note": {
+      "text": "Average job duration {avg} over {runs} runs in the period.",
+      "context": "Note under the throughput panel.",
+      "help": "analytics.throughput"
+    },
+    "analytics.jobs_title": {
+      "text": "Jobs by status",
+      "context": "Heading of the jobs by status block.",
+      "help": "analytics.throughput"
+    },
+    "analytics.jobs_summary": {
+      "text": "{total} total, {succeeded} succeeded, {failed} failed, {canceled} canceled",
+      "context": "Summary of jobs in the period.",
+      "help": "analytics.throughput"
+    },
+    "analytics.runs_title": {
+      "text": "Recent runs",
+      "context": "Heading of the recent runs block.",
+      "help": "analytics.throughput"
+    },
+    "analytics.latest_run": {
+      "text": "Latest run {id}: {status}, prompts {version}, vocabulary {bible}.",
+      "context": "Summary of the most recent run.",
+      "help": "analytics.throughput"
+    },
+    "analytics.run": {
+      "text": "Run",
+      "context": "Column header for a run identifier.",
+      "help": "analytics.throughput"
+    },
+    "analytics.started": {
+      "text": "Started",
+      "context": "Column header for a start timestamp.",
+      "help": "analytics.throughput"
+    },
+    "analytics.failed_jobs_title": {
+      "text": "Last failed jobs",
+      "context": "Heading of the failed jobs block.",
+      "help": "analytics.throughput"
+    },
+    "analytics.failed_jobs_empty": {
+      "text": "No failed job in this period.",
+      "context": "Empty state of the failed jobs block.",
+      "help": "analytics.throughput"
+    },
+    "analytics.work": {
+      "text": "Work",
+      "context": "Column header for a work.",
+      "help": "analytics.throughput"
+    },
+    "analytics.stage": {
+      "text": "Stage",
+      "context": "Column header for a job stage.",
+      "help": "analytics.throughput"
+    },
+    "analytics.error": {
+      "text": "Error",
+      "context": "Column header for an error summary.",
+      "help": "analytics.throughput"
+    },
+    "analytics.finished": {
+      "text": "Finished",
+      "context": "Column header for a finish timestamp.",
+      "help": "analytics.throughput"
+    },
     "error.validation.min_length": {
       "text": "at least {count} characters required",
       "context": "Validation error shown under a form field: the value is too short. {count} is the minimum number of characters.",
@@ -6121,6 +6516,11 @@
       "simple": "Download the settings",
       "tech": "Export JSON",
       "context": "Button downloading the configuration as a JSON file without secrets."
+    },
+    "nav.analytics": {
+      "simple": "Analytics",
+      "tech": "Analytics",
+      "context": "Navigation entry (Operations section): instance statistics."
     }
   },
   "help": {
@@ -7268,6 +7668,35 @@
       "related": [
         "models.overview"
       ]
+    },
+    "analytics.overview": {
+      "title": "Analytics",
+      "plain": "This screen summarises the instance: volumes, translation quality, LLM cost and job throughput. It only reads aggregates and never writes or calls a model.",
+      "steps": [
+        "Choose a period (7, 30, 90 days or all time).",
+        "Optionally restrict every metric to one work.",
+        "Read the KPI cards first, then the detail tables."
+      ]
+    },
+    "analytics.volumes": {
+      "title": "Volumes",
+      "plain": "Volumes are always all-time totals: works, chapters, segments and entities. The period only applies to tables that carry a timestamp.",
+      "technical": "Coverage percentages are computed server-side and are zero when the denominator is zero."
+    },
+    "analytics.quality": {
+      "title": "Quality",
+      "plain": "Translation statuses and QA verdicts are counted over the selected period. Flagged share uses performed translations as the denominator.",
+      "technical": "Second-chance repair rate is repaired accepted translations divided by original flagged translations."
+    },
+    "analytics.cost": {
+      "title": "Cost and usage",
+      "plain": "LLM calls, tokens and cost are aggregated by role, model and backend. The budget block reuses the existing budget reader.",
+      "technical": "No prompt, key, header or story text is exposed: only numeric usage and cost."
+    },
+    "analytics.throughput": {
+      "title": "Throughput",
+      "plain": "Jobs and runs are counted over the selected period, with average job duration and the last failed jobs.",
+      "technical": "Failure summaries are truncated and never contain prompts or secrets."
     }
   }
 }

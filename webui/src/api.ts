@@ -1085,3 +1085,166 @@ export interface ProbeReport {
 export interface ProbeReports {
   items: ProbeReport[];
 }
+
+// --------------------------------------------------------------- W7 : analytics
+
+export interface AnalyticsWindow {
+  days: number;
+  all_time: boolean;
+  since: string | null;
+  until: string;
+}
+
+export interface AnalyticsWorkVolumes {
+  total: number;
+  archived: number;
+  active: number;
+}
+
+export interface AnalyticsChapterVolumes {
+  total: number;
+  ingested: number;
+  translated: number;
+  finalized: number;
+  flagged: number;
+  stale: number;
+  translated_pct: number;
+  finalized_pct: number;
+}
+
+export interface AnalyticsSegmentVolumes {
+  total: number;
+  translated: number;
+  finalized: number;
+  flagged: number;
+  draft: number;
+  coverage_pct: number;
+  finalized_pct: number;
+}
+
+export interface AnalyticsEntityVolumes {
+  total: number;
+  aliases: number;
+  decisions: number;
+  unknown_gender: number;
+}
+
+export interface AnalyticsVolumes {
+  scope: "all-time";
+  works: AnalyticsWorkVolumes;
+  chapters: AnalyticsChapterVolumes;
+  segments: AnalyticsSegmentVolumes;
+  entities: AnalyticsEntityVolumes;
+}
+
+export interface AnalyticsTranslationQuality {
+  total: number;
+  accepted: number;
+  flagged: number;
+  draft: number;
+  rejected: number;
+  superseded: number;
+  performed: number;
+}
+
+export interface AnalyticsQaQuality {
+  total: number;
+  by_verdict: Record<string, number>;
+  by_kind: Record<string, number>;
+}
+
+export interface AnalyticsSecondChance {
+  attempted: number;
+  repaired: number;
+  flagged_original: number;
+  repair_pct: number;
+}
+
+export interface AnalyticsQuality {
+  scope: "window";
+  translations: AnalyticsTranslationQuality;
+  flagged_pct: number;
+  qa: AnalyticsQaQuality;
+  second_chance: AnalyticsSecondChance;
+}
+
+export interface AnalyticsCostTotals {
+  calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  cached_tokens: number;
+  reasoning_tokens: number;
+  cost_usd: number;
+  avg_latency_ms: number;
+  max_latency_ms: number;
+}
+
+export interface AnalyticsCostBreakdown extends AnalyticsCostTotals {
+  key: string;
+}
+
+export interface AnalyticsCost {
+  window: AnalyticsWindow;
+  totals: AnalyticsCostTotals;
+  by_role: AnalyticsCostBreakdown[];
+  by_model: AnalyticsCostBreakdown[];
+  by_backend: AnalyticsCostBreakdown[];
+  budget: Budget;
+}
+
+export interface AnalyticsJobs {
+  total: number;
+  by_status: Record<string, number>;
+  succeeded: number;
+  failed: number;
+  canceled: number;
+  avg_duration_s: number;
+}
+
+export interface AnalyticsRun {
+  id: string;
+  started_at: string;
+  finished_at: string | null;
+  status: string;
+  prompts_version: string | null;
+  bible_version: number | null;
+  git_commit: string | null;
+}
+
+export interface AnalyticsRuns {
+  count: number;
+  latest: AnalyticsRun | null;
+  items: AnalyticsRun[];
+}
+
+export interface AnalyticsFailedJob {
+  id: number;
+  work_id: string;
+  work_title: string | null;
+  stage: string;
+  status: string;
+  error: string | null;
+  finished_at: string | null;
+}
+
+export interface AnalyticsThroughput {
+  scope: "window";
+  jobs: AnalyticsJobs;
+  runs: AnalyticsRuns;
+  failed_jobs: AnalyticsFailedJob[];
+}
+
+export interface AnalyticsWorkRef {
+  id: string;
+  title: string;
+}
+
+export interface Analytics {
+  generated_at: string;
+  window: AnalyticsWindow;
+  work: AnalyticsWorkRef | null;
+  volumes: AnalyticsVolumes;
+  quality: AnalyticsQuality;
+  cost: AnalyticsCost;
+  throughput: AnalyticsThroughput;
+}

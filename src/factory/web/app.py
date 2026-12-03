@@ -19,6 +19,7 @@ from factory.db import persist
 from factory.db.orm import User as UserRow
 from factory.orchestration.manager import JobManager
 from factory.web import audit
+from factory.web.routers import analytics as analytics_router
 from factory.web.routers import auth as auth_router
 from factory.web.routers import bible as bible_router
 from factory.web.routers import evaluation as evaluation_router
@@ -187,6 +188,7 @@ def create_app(
     app.include_router(review_router.router)
     app.include_router(evaluation_router.router)
     app.include_router(provenance_router.router)
+    app.include_router(analytics_router.router)
     app.include_router(system_router.router)
     app.include_router(llm_router.router)
     app.include_router(live_router.router)
