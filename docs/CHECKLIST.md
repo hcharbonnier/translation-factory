@@ -596,6 +596,24 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
       nul ; aucun code change. Comparaison : deepseek 0,138, gemini 0,041,
       gpt-6.1-sol -0,011 (D-J21 fusionne litellm), glm meme modele -0,059 ;
       hy4-flash arrete par decision operateur, sans chiffres.
+- [x] **Audit externe des metriques juge (03/12/2026, `eval-judge-audit-recompute`,
+      non-production, sans LLM)** : audit independant en lecture seule des lignes
+      brutes du panel `openai/gpt-6.1-sol` (39 segments dev / 61 test, labels proxy
+      sonnet-5.5 fixes) avec implementation propre (kappa/exactitude/confusion/ECE/
+      fiabilite/prevalence/sensibilite/specificite/localisation/saturation) et IC
+      bootstrap deterministes (2000 replicats, graine 20261203). **Arithmetique
+      reproductible : oui**, 9/9 valeurs reportees a l'arrondi pres (major test
+      kappa -0,01105, E.6 test kappa 0,060635), 0 discrepance arithmetique. **Pas
+      un bug de code/mapping** : sous-declaration/sous-localisation (8 segments a
+      issues / 61 en test) et prevalence extreme (`repair` 11/61, `accepted` E.6
+      5/61) ; major test TP 1 / FP 5 / FN 10 / TN 45, sensibilite 0,091,
+      specificite 0,900 ; E.6 test sensibilite 0,000. **Donnees/labels : SUSPECT,
+      aucun BUG** (prevalence, ECE 3 tranches vides / 88,5 % haut, ECE dev 0,693333
+      vs test 0,719098, archive deepseek/gemini absente, `poem` seulement en dev).
+      **Injection deterministe sans LLM** : 16 cas, TP 8 / FP 0 / FN 0 / TN 8,
+      sensibilite et specificite 1,000 (appareil deterministe seulement). Aucun
+      seuil, prompt, modele, role, code applicatif ni donnee de production modifie ;
+      **J9/R1 non cloture**, adjudication humaine toujours requise.
 - [x] **Diagnostic J2-bis (30/10, « Diagnostiquer juge + contrôles »)** :
 
       `probes.propose_ratio_bounds` (nouvelle sonde) — bornes zh→fr re-calibrées
