@@ -192,20 +192,19 @@ def chapter_intervals(con: sqlite3.Connection, calls: list[dict[str, Any]]) -> l
         dict(r)
         for r in con.execute(
             """
-            select s.chapter_id as chapter, count(*) as segments, min(t.created_at) as done_at
+            select s.chapter_id as chapter, count(*) as segments, max(t.created_at) as done_at
             from translations t join segments s on s.id = t.segment_id
             group by s.chapter_id order by s.chapter_id
             """
         )
     ]
     total_segments = con.execute("select count(*) from segments").fetchone()[0]
-    previous = min(
-        (c["start"] for c in calls if c["role"] == "translator" and c["status"] == "ok"),
-        default=None,
-    )
+    previous = parse_ts(con.execute("select min(started_at) from jobs where stage='translate'").fetchone()[0])
     if previous is None:
-        job = con.execute("select min(started_at) from jobs where stage='translate'").fetchone()[0]
-        previous = parse_ts(job)
+        previous = min(
+            (c["start"] for c in calls if c["role"] == "translator" and c["status"] == "ok"),
+            default=None,
+        )
     cumulative = 0
     out: list[dict[str, Any]] = []
     for row in rows:
