@@ -639,8 +639,7 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
       saturation non explicative (toutes fenetres 5 repair / 10 flagged / 5
       accepted) ; capacite brute insuffisante (Kimi sous-appelle aussi les positifs
       proxy). Lecture : **label proxy unique en outlier**, plus une composante de
-      mapping
-      severite/localisation ; pas de saturation, pas de pure capacite. Detail :
+      mapping severite/localisation ; pas de saturation, pas de pure capacite. Detail :
       `.kilo/reports/eval-judge-second-rater-kimi.md` (`.kilo` local, hors git).
       Aucun seuil, prompt, modele, role, code applicatif ni donnee de production
       modifie ; **adjudication humaine obligatoire et toujours ouverte ; J9/R1
