@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-03T00:32:59.842Z",
+  "generated_at": "2026-12-03T12:40:45.258Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -4244,6 +4244,22 @@
     "review.draft.checks_ok": {
       "text": "all checks pass",
       "context": "Shown when every deterministic QA check passes on a manual proposal in the review page."
+    },
+    "review.draft.ratio_calibration.default": {
+      "text": "ratio uncalibrated (generic defaults)",
+      "context": "Chip shown when the deterministic ratio check runs on an uncalibrated language pair with generic defaults from the source script family. Warning only, never a functional gate."
+    },
+    "review.draft.ratio_calibration.pair": {
+      "text": "ratio calibrated (pair)",
+      "context": "Chip shown when the deterministic ratio check uses bounds measured for this specific language pair."
+    },
+    "review.draft.ratio_calibration.online": {
+      "text": "ratio calibrated (online, n={samples})",
+      "context": "Chip shown when the deterministic ratio check refines its bounds from the current window median. Parameter: number of measured segments."
+    },
+    "review.draft.ratio_calibration.tooltip": {
+      "text": "source family {family} - bounds {bounds} - samples {samples} - median {median}",
+      "context": "Tooltip of the ratio calibration chip: provenance of the effective bounds. Parameters: source script family, bounds, measured segment count, window median."
     },
     "review.draft.evaluating": {
       "text": "Evaluation in progress… (deterministic checks + judge)",

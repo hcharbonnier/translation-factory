@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 from pydantic.json_schema import SkipJsonSchema
@@ -98,6 +99,27 @@ class JudgeResult(BaseModel):
         return value
 
 
+class RatioCalibration(BaseModel):
+    """Provenance de la borne de ratio effective (B-9, politique à trois niveaux).
+
+    - ``pair`` : bornes mesurées de la paire (``RATIO_BOUNDS``) ;
+    - ``online`` : bornes robustes dérivées de la médiane de la fenêtre courante,
+      seuil de ``RATIO_ONLINE_MIN_SAMPLES`` segments mesurés atteint ;
+    - ``default`` : bornes génériques de la famille de scripts du source,
+      paire **non calibrée** (signal consultatif, jamais bloquant).
+
+    ``bounds`` : liste ``[lo, hi]`` pour ``online``/``default`` ; dictionnaire
+    ``type -> [lo, hi]`` pour ``pair`` (bornes par type de segment). Aucun
+    texte source n'est porté ici : uniquement des mesures et des versions.
+    """
+
+    state: Literal["pair", "online", "default"]
+    samples: int
+    median: float | None = None
+    bounds: list[float] | dict[str, list[float]]
+    source_family: str
+
+
 class DeterministicCheck(BaseModel):
     name: str
     passed: bool
@@ -108,6 +130,8 @@ class DeterministicCheck(BaseModel):
     # (tout échec déterministe réparé) ; les contrôles non calibrés passent
     # en `warning` au fil du lot B.
     severity: CheckSeverity = CheckSeverity.BLOCKING
+    # B-9 : provenance de la borne de ratio (consultatif, jamais du texte brut).
+    calibration: RatioCalibration | None = None
 
 
 class RoutingDecision(StrEnum):

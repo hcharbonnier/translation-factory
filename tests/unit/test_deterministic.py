@@ -259,21 +259,79 @@ def test_cjk_residual_japanese_source() -> None:
 
 
 def test_ratio_calibrated_vs_fallback_pair() -> None:
-    """Le ratio est borné par la paire (source, cible) : calibré zh→fr, sinon
-    bornes de famille du profil source (B-9) : latin (0.4, 3.0)."""
+    """Le ratio est borné par la paire (source, cible) : calibré zh→fr (état
+    `pair`), sinon défauts génériques de la famille de scripts du source
+    (B-9) : latin (0.4, 3.0), état `default`."""
     w = _window(_seg("s1", "a" * 30, SegmentType.NARRATION))
     trans = {"s1": "b" * 105}  # ratio 3.5
-    # Paire calibrée zh-s→fr : narration ∈ (0.5, 4.0) → 3.5 OK.
-    assert det.check_ratio(w, trans, "zh-s", "fr").passed
+    calibrated = det.check_ratio(w, trans, "zh-s", "fr")
+    assert calibrated.passed
+    assert calibrated.calibration is not None
+    assert calibrated.calibration.state == "pair"
+    assert calibrated.calibration.samples == 1
+    assert calibrated.calibration.bounds["narration"] == [1.58, 6.53]
+    assert calibrated.calibration.source_family == "han"
     # Paire non calibrée en→fr : famille latin (0.4, 3.0) → 3.5 hors bornes
-    # (la médiane de fenêtre seule ne le rattrape pas : segment unique).
-    assert not det.check_ratio(w, trans, "en", "fr").passed
+    # (la médiane de fenêtre n'est pas appliquée sous le seuil en ligne).
+    defaulted = det.check_ratio(w, trans, "en", "fr")
+    assert not defaulted.passed
+    assert defaulted.severity.value == "warning"
+    assert defaulted.calibration is not None
+    assert defaulted.calibration.state == "default"
+    assert defaulted.calibration.samples == 1
+    assert defaulted.calibration.bounds == [0.4, 3.0]
+    assert defaulted.calibration.source_family == "latin"
+
+
+def test_ratio_uncalibrated_default_state_below_threshold() -> None:
+    """Sous `RATIO_ONLINE_MIN_SAMPLES`, une paire non calibrée garde les bornes
+    génériques de famille (état `default`) et reste `warning` : aucun corpus de
+    paire n'est requis, aucun job ne bloque."""
+    segs = [_seg(f"s{i}", "汉" * 10, SegmentType.NARRATION) for i in range(5)]
+    w = _window(*segs)
+    trans = {f"s{i}": "x" * 70 for i in range(5)}  # ratio 7.0 > famille han 6.0
+    check = det.check_ratio(w, trans, "zh-s", "en")
+    assert not check.passed
+    assert check.severity.value == "warning"
+    assert check.calibration is not None
+    assert check.calibration.state == "default"
+    assert check.calibration.samples == 5
+    assert check.calibration.bounds == [0.5, 6.0]
+    assert check.calibration.source_family == "han"
+    assert check.calibration.median == 7.0
+
+
+def test_ratio_online_state_refines_bounds_at_threshold() -> None:
+    """Au seuil `RATIO_ONLINE_MIN_SAMPLES` (30) segments mesurés, la médiane de
+    fenêtre raffine les bornes (état `online`, provenance) : les ratios sains
+    au-delà de la famille passent, seule l'aberration reste signalée."""
+    segs = [
+        _seg(f"s{i}", "汉" * 10, SegmentType.NARRATION)
+        for i in range(det.RATIO_ONLINE_MIN_SAMPLES + 1)
+    ]
+    w = _window(*segs)
+    trans = {
+        f"s{i}": "x" * 70
+        for i in range(det.RATIO_ONLINE_MIN_SAMPLES)
+    }  # ratio 7.0 : au-delà de la famille han (6.0)
+    trans[f"s{det.RATIO_ONLINE_MIN_SAMPLES}"] = "x" * 1000  # ratio 100 : aberration
+    check = det.check_ratio(w, trans, "zh-s", "en")
+    assert not check.passed
+    assert check.segment_ids == [f"s{det.RATIO_ONLINE_MIN_SAMPLES}"]
+    assert check.calibration is not None
+    assert check.calibration.state == "online"
+    assert check.calibration.samples == det.RATIO_ONLINE_MIN_SAMPLES + 1
+    assert check.calibration.median == 7.0
+    assert check.calibration.bounds == [0.5, 21.0], (
+        "bornes en ligne : min(famille, médiane*0.4), max(famille, médiane*3.0)"
+    )
+    assert check.calibration.source_family == "han"
 
 
 def test_ratio_fallback_median_is_robust_per_window() -> None:
-    """B-9 : paire non calibrée (zh→en, ratio réel ~4,5) — la médiane de fenêtre
-    borne les segments sains loins des bornes historiques 0,5–3,0 (H5 : 20/20
-    chapitres signalés) ; un segment aberrant reste détecté."""
+    """B-9, paire non calibrée (zh→en, ratio réel ~4,5) sous le seuil en ligne :
+    les bornes génériques de famille han (0.5, 6.0) ne signalent pas les
+    segments sains et restent `warning` ; un segment aberrant reste détecté."""
     segs = [_seg(f"s{i}", f"汉字汉字汉字汉字汉{i}字", SegmentType.NARRATION) for i in range(4)]
     segs.append(_seg("s4", "汉字" * 15, SegmentType.NARRATION))  # 30 hanzi
     w = _window(*segs)
@@ -282,6 +340,32 @@ def test_ratio_fallback_median_is_robust_per_window() -> None:
     check = det.check_ratio(w, trans, "zh-s", "en")
     assert not check.passed
     assert check.segment_ids == ["s4"], "seule l'aberration est signalée, pas la paire entière"
+    assert check.severity.value == "warning"
+    assert check.calibration is not None
+    assert check.calibration.state == "default"
+    assert check.calibration.samples == 5
+
+
+def test_ratio_ja_fr_generic_defaults_warning_only() -> None:
+    """ja→fr n'est pas un couple calibré : avant le seuil en ligne, il tourne en
+    état `default` avec les bornes génériques du script source (japanese), en
+    `warning` seulement -- jamais un blocage fonctionnel de la paire."""
+    segs = [_seg(f"s{i}", "あ" * 10, SegmentType.NARRATION) for i in range(3)]
+    w = _window(*segs)
+    healthy = {f"s{i}": "x" * 40 for i in range(3)}  # ratio 4.0 : famille (0.5, 6.0)
+    ok = det.check_ratio(w, healthy, "ja", "fr")
+    assert ok.passed
+    assert ok.calibration is not None
+    assert ok.calibration.state == "default"
+    assert ok.calibration.source_family == "japanese"
+
+    out = {f"s{i}": "x" * 70 for i in range(3)}  # ratio 7.0 > famille
+    check = det.check_ratio(w, out, "ja", "fr")
+    assert not check.passed, "l'aberration reste signalée"
+    assert check.severity.value == "warning", "jamais bloquant"
+    assert check.calibration is not None
+    assert check.calibration.state == "default"
+    assert "non calibré" in (check.details or "")
 
 
 def test_ratio_alphabetic_to_cjk_not_mass_flagged() -> None:
@@ -297,9 +381,14 @@ def test_ratio_alphabetic_to_cjk_not_mass_flagged() -> None:
 
 def test_ratio_floor_skips_short_sources() -> None:
     """B-9 : plancher de longueur source — un segment trop court est trop bruité
-    pour porter un signal de ratio : jamais signalé (10 hanzi, 30 lettres)."""
+    pour porter un signal de ratio : jamais signalé ni compté dans l'estimation
+    en ligne (10 hanzi, 30 lettres)."""
     w = _window(_seg("s1", "好呀。", SegmentType.DIALOGUE))  # 3 hanzi < plancher 10
-    assert det.check_ratio(w, {"s1": "Très longue réponse inattendue ici."}, "zh-s", "en").passed
+    check = det.check_ratio(w, {"s1": "Très longue réponse inattendue ici."}, "zh-s", "en")
+    assert check.passed
+    assert check.calibration is not None
+    assert check.calibration.samples == 0
+    assert check.calibration.state == "default"
 
 
 def _bible_tuvous() -> Bible:
