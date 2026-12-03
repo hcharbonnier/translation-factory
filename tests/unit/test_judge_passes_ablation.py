@@ -51,7 +51,8 @@ def test_transform_messages_rejects_missing_marker(mod: Any) -> None:
 
 
 def test_fleiss_kappa_perfect_and_none(mod: Any) -> None:
-    assert mod.fleiss_kappa([["accepted"] * 4 for _ in range(5)]) == pytest.approx(1.0)
+    perfect = [["accepted"] * 3 for _ in range(3)] + [["repair"] * 3 for _ in range(3)]
+    assert mod.fleiss_kappa(perfect) == pytest.approx(1.0)
     assert mod.fleiss_kappa([["accepted"] for _ in range(5)]) is None
     mixed = [
         ["accepted", "accepted", "repair"],
