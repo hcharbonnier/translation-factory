@@ -201,6 +201,81 @@
       "context": "Fallback label in the progress column of the jobs detail dialog.",
       "help": null
     },
+    "hud.llm.row_aria": {
+      "text": "Open LLM request {role} on {model}",
+      "context": "Accessible name of a row in the LLM table of the detail dialog; pressing it opens the read-only request viewer.",
+      "help": null
+    },
+    "hud.llm.row_title": {
+      "text": "Open the request (read-only)",
+      "context": "Tooltip of a row in the LLM table of the detail dialog.",
+      "help": null
+    },
+    "hud.detail.title": {
+      "text": "LLM request",
+      "context": "Title of the read-only dialog that shows the request body and the response of an LLM call.",
+      "help": null
+    },
+    "hud.detail.request": {
+      "text": "Request",
+      "context": "Heading of the request body block in the LLM request viewer.",
+      "help": null
+    },
+    "hud.detail.response": {
+      "text": "Response",
+      "context": "Heading of the response block in the LLM request viewer.",
+      "help": null
+    },
+    "hud.detail.copy": {
+      "text": "Copy request",
+      "context": "Button that copies the request JSON to the clipboard (best effort).",
+      "help": null
+    },
+    "hud.detail.copied": {
+      "text": "Copied",
+      "context": "Confirmation shown on the copy button after a successful copy.",
+      "help": null
+    },
+    "hud.detail.copy_failed": {
+      "text": "Copy failed",
+      "context": "Shown on the copy button when the clipboard is unavailable.",
+      "help": null
+    },
+    "hud.detail.not_recorded": {
+      "text": "Not recorded (debug payloads disabled).",
+      "context": "Empty state of the LLM request viewer when no request body was captured.",
+      "help": null
+    },
+    "hud.detail.truncated": {
+      "text": "Payload truncated to the 1 MiB API limit.",
+      "context": "Notice in the LLM request viewer when a payload was truncated.",
+      "help": null
+    },
+    "hud.detail.error": {
+      "text": "Unable to load the request.",
+      "context": "Error message in the LLM request viewer when the detail API fails.",
+      "help": null
+    },
+    "hud.detail.status": {
+      "text": "Status",
+      "context": "Metadata label in the LLM request viewer: the final state of the call.",
+      "help": null
+    },
+    "hud.detail.cost": {
+      "text": "Cost",
+      "context": "Metadata label in the LLM request viewer: the cost of the call in US dollars.",
+      "help": null
+    },
+    "hud.detail.request_size": {
+      "text": "Request size",
+      "context": "Metadata label in the LLM request viewer: the UTF-8 size of the request body.",
+      "help": null
+    },
+    "hud.detail.response_size": {
+      "text": "Response size",
+      "context": "Metadata label in the LLM request viewer: the UTF-8 size of the response.",
+      "help": null
+    },
 
     "common.loading": {
       "text": "Loading…",

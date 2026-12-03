@@ -23,6 +23,7 @@ const SNAPSHOT = {
     count: 2,
     calls: [
       {
+        id: "call-1",
         role: "translator",
         model: "m/one",
         run_id: "run-1",
@@ -32,6 +33,7 @@ const SNAPSHOT = {
         thinking: true,
       },
       {
+        id: "call-2",
         role: "judge",
         model: "m/two",
         run_id: "run-2",
@@ -68,11 +70,47 @@ const EMPTY = {
   jobs: { count: 0, jobs: [] },
 };
 
-function mockLive(body: unknown) {
+const DETAIL = {
+  id: "call-1",
+  role: "translator",
+  model: "m/one",
+  model_label: null,
+  run_id: "run-1",
+  backend_id: "backend-1",
+  thinking: true,
+  status: "running",
+  started_at: "2026-01-01T12:00:00+00:00",
+  elapsed_ms: 1500,
+  cost_usd: 0.0123,
+  request_payload: {
+    model: "m/one",
+    messages: [{ role: "user", content: "bonjour" }],
+    temperature: 0,
+  },
+  request_bytes: 128,
+  response_payload: null,
+  response_bytes: null,
+  cached: null,
+  reasoning_note: null,
+  available: true,
+  reason: null,
+  truncated: false,
+};
+
+const UNAVAILABLE = {
+  ...DETAIL,
+  request_payload: null,
+  request_bytes: null,
+  available: false,
+  reason: "debug payloads disabled (llm_debug_payloads off)",
+};
+
+function mockLive(body: unknown, detail: unknown = DETAIL) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const path = pathOf(input);
     if (path === "/api/locales") return json({ locales: [] });
     if (path === "/api/live") return json(body);
+    if (path.startsWith("/api/live/llm/")) return json(detail);
     return json({ detail: "not found" }, 404);
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -190,5 +228,55 @@ describe("LiveHud", () => {
 
     const dialog = await screen.findByRole("dialog", { name: "Jobs running" });
     expect(within(dialog).getByText("No running job.")).toBeTruthy();
+  });
+
+  it("ouvre la requete LLM en lecture seule au clic sur une ligne", async () => {
+    mockLive(SNAPSHOT);
+    render(wrap(<LiveHud />));
+
+    const llmButton = await screen.findByRole("button", { name: /2 LLM request/ });
+    fireEvent.click(llmButton);
+    const hud = await screen.findByRole("dialog", { name: "LLM requests in flight" });
+
+    const row = within(hud).getByRole("button", {
+      name: /Open LLM request translator on m\/one/,
+    });
+    fireEvent.click(row);
+
+    const detail = await screen.findByRole("dialog", { name: "LLM request" });
+    expect(within(detail).getByText("Request")).toBeTruthy();
+    await waitFor(() => expect(detail.textContent ?? "").toContain('"content": "bonjour"'));
+    expect(detail.textContent ?? "").toContain("128 B");
+    expect(detail.textContent ?? "").toContain(".0123");
+
+    // Escape ferme la vue de requete, pas le bandeau en dessous.
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "LLM request" })).toBeNull(),
+    );
+    expect(screen.getByRole("dialog", { name: "LLM requests in flight" })).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("affiche l'etat non enregistre quand les payloads de debug sont desactives", async () => {
+    mockLive(SNAPSHOT, UNAVAILABLE);
+    render(wrap(<LiveHud />));
+
+    const llmButton = await screen.findByRole("button", { name: /2 LLM request/ });
+    fireEvent.click(llmButton);
+    const hud = await screen.findByRole("dialog", { name: "LLM requests in flight" });
+
+    const row = within(hud).getByRole("button", {
+      name: /Open LLM request translator on m\/one/,
+    });
+    fireEvent.click(row);
+
+    const detail = await screen.findByRole("dialog", { name: "LLM request" });
+    await waitFor(() =>
+      expect(within(detail).getByText(/Not recorded \(debug payloads disabled\)/)).toBeTruthy(),
+    );
+    expect(within(detail).queryByText("Request")).toBeNull();
   });
 });

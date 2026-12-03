@@ -1031,7 +1031,7 @@ class AttemptJournal:
         request_bytes: int | None = None,
         response_bytes: int | None = None,
         thinking: dict[str, Any] | None = None,
-    ) -> None:
+    ) -> LlmCall | None:
         """Issue d'échec : journalisée ici **seulement** sans callback (stub)."""
         if self.logged_attempts:
             # La ligne a deja ete creee par la callback SDK ; l'issue finale
@@ -1042,26 +1042,26 @@ class AttemptJournal:
                 self._last_call.request_bytes = self.capture.request_bytes
                 self._last_call.response_bytes = self.capture.response_bytes
                 self._last_call.thinking = self.capture.thinking
-            return
-        self._session.add(
-            LlmCall(
-                input_tokens=usage.input_tokens,
-                output_tokens=usage.output_tokens,
-                cached_tokens=usage.cached_tokens,
-                reasoning_tokens=usage.reasoning_tokens,
-                latency_ms=latency_ms,
-                cost_usd=0.0,
-                payload_ref=payload_ref,
-                status="error",
-                request_payload=request_payload,
-                response_payload=response_payload,
-                request_bytes=request_bytes,
-                response_bytes=response_bytes,
-                thinking=thinking,
-                **self._fields,
-            )
+            return self._last_call
+        call = LlmCall(
+            input_tokens=usage.input_tokens,
+            output_tokens=usage.output_tokens,
+            cached_tokens=usage.cached_tokens,
+            reasoning_tokens=usage.reasoning_tokens,
+            latency_ms=latency_ms,
+            cost_usd=0.0,
+            payload_ref=payload_ref,
+            status="error",
+            request_payload=request_payload,
+            response_payload=response_payload,
+            request_bytes=request_bytes,
+            response_bytes=response_bytes,
+            thinking=thinking,
+            **self._fields,
         )
+        self._session.add(call)
         self.logged_attempts += 1
+        return call
 
     def close(self) -> None:
         AttemptJournal.registry.pop(self.id, None)
@@ -1491,128 +1491,142 @@ class LlmGateway:
             run_id=self.run_id,
             backend_id=role_cfg.backend_id,
             thinking=role_cfg.thinking,
+            debug_payloads=capture is not None,
         )
         try:
-            content, usage, latency_ms, cost = await self._call_model(
-                model,
-                messages,
-                tool=tool,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                thinking=thinking_params(role_cfg),
-                response_format=response_format,
-                max_attempts=max_attempts,
-                attempt_id=journal.id,
-                conn=conn,
-                capture=capture,
-            )
-            parsed = parse_content(content, schema)
-        except asyncio.CancelledError:
-            # Arrêt opérateur (job annulé) : la requête en vol est abandonnée et
-            # l'annulation est propagée — pas de relance. La tentative est
-            # journalisée (invariant 9) ; son coût réel est inconnu → 0.
-            with contextlib.suppress(Exception):
-                await log_llm_call(
-                    session=session,
-                    run_id=self.run_id,
-                    role=role,
-                    model=model,
-                    prompt_version=prompt_version,
-                    usage=usage,
-                    cost=0.0,
-                    idempotency_key=idempotency_key,
-                    payload_ref=None,
-                    latency_ms=latency_ms,
-                    status="canceled",
-                    bible_version=bible_version,
-                    backend_id=role_cfg.backend_id,
+            try:
+                content, usage, latency_ms, cost = await self._call_model(
+                    model,
+                    messages,
+                    tool=tool,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    thinking=thinking_params(role_cfg),
+                    response_format=response_format,
+                    max_attempts=max_attempts,
+                    attempt_id=journal.id,
+                    conn=conn,
+                    capture=capture,
+                    token=inflight_token,
+                )
+                parsed = parse_content(content, schema)
+            except asyncio.CancelledError:
+                # Arrêt opérateur (job annulé) : la requête en vol est abandonnée et
+                # l'annulation est propagée — pas de relance. La tentative est
+                # journalisée (invariant 9) ; son coût réel est inconnu → 0.
+                with contextlib.suppress(Exception):
+                    call = await log_llm_call(
+                        session=session,
+                        run_id=self.run_id,
+                        role=role,
+                        model=model,
+                        prompt_version=prompt_version,
+                        usage=usage,
+                        cost=0.0,
+                        idempotency_key=idempotency_key,
+                        payload_ref=None,
+                        latency_ms=latency_ms,
+                        status="canceled",
+                        bible_version=bible_version,
+                        backend_id=role_cfg.backend_id,
+                        **debug_fields(capture),
+                    )
+                    await session.commit()
+                    inflight.set_call(inflight_token, call.id, "canceled")
+                raise
+            except Exception as exc:
+                # Filet large (invariant : tout appel échoué laisse une trace) : les
+                # chemins de parsing sont normalisés en `LlmResponseError`, mais aucune
+                # exception — parsing, transport ou backend — n'échappe sans journal.
+                # Provenance de l'échec : usage réel et sortie brute conservés
+                # (troncature : 16 384 tokens de sortie pour 0 exploitable).
+                failure_usage = getattr(exc, "usage", None)
+                if failure_usage is None:
+                    failure_usage = usage
+                failure_raw = getattr(exc, "raw", None)
+                failure_latency = getattr(exc, "latency_ms", 0) or latency_ms
+                if capture is not None and (
+                    capture.response_payload is None or not capture.response_payload.strip()
+                ):
+                    # La reponse brute (ou le message d'erreur) est la meilleure
+                    # preuve disponible quand le transport n'a rien capture, ou
+                    # quand la reponse etait vide : l'echec doit rester explicable.
+                    capture.record_response(
+                        failure_raw if failure_raw is not None else str(exc)
+                    )
+                logged = journal.log_failure(
+                    exc,
+                    usage=failure_usage,
+                    latency_ms=failure_latency,
+                    # Une défaillance de longueur (troncature ou sortie dégradée,
+                    # `LlmSchemaError`) porte toujours un artefact, même sans
+                    # contenu : son type permet de pré-diviser le lot à la reprise
+                    # (`_known_truncation`) sans re-appel facturé, et évite de
+                    # rejouer un parent déjà connu comme incompressible lors d'une
+                    # reprise de fenêtrage adaptatif.
+                    payload_ref=(
+                        self.artifacts.store(
+                            {
+                                "error": str(exc),
+                                "error_type": type(exc).__name__,
+                                "raw": failure_raw,
+                            }
+                        )
+                        if failure_raw or isinstance(exc, (LlmTruncatedError, LlmSchemaError))
+                        else None
+                    ),
                     **debug_fields(capture),
                 )
+                # Invariant 9 : la ligne `error` survit au rollback de la phase si
+                # l'échec se propage.
                 await session.commit()
-            raise
-        except Exception as exc:
-            # Filet large (invariant : tout appel échoué laisse une trace) : les
-            # chemins de parsing sont normalisés en `LlmResponseError`, mais aucune
-            # exception — parsing, transport ou backend — n'échappe sans journal.
-            # Provenance de l'échec : usage réel et sortie brute conservés
-            # (troncature : 16 384 tokens de sortie pour 0 exploitable).
-            failure_usage = getattr(exc, "usage", None)
-            if failure_usage is None:
-                failure_usage = usage
-            failure_raw = getattr(exc, "raw", None)
-            failure_latency = getattr(exc, "latency_ms", 0) or latency_ms
-            if capture is not None and (
-                capture.response_payload is None or not capture.response_payload.strip()
-            ):
-                # La reponse brute (ou le message d'erreur) est la meilleure
-                # preuve disponible quand le transport n'a rien capture, ou
-                # quand la reponse etait vide : l'echec doit rester explicable.
-                capture.record_response(
-                    failure_raw if failure_raw is not None else str(exc)
+                inflight.set_call(
+                    inflight_token,
+                    None if logged is None else logged.id,
+                    "error",
                 )
-            journal.log_failure(
-                exc,
-                usage=failure_usage,
-                latency_ms=failure_latency,
-                # Une défaillance de longueur (troncature ou sortie dégradée,
-                # `LlmSchemaError`) porte toujours un artefact, même sans
-                # contenu : son type permet de pré-diviser le lot à la reprise
-                # (`_known_truncation`) sans re-appel facturé, et évite de
-                # rejouer un parent déjà connu comme incompressible lors d'une
-                # reprise de fenêtrage adaptatif.
-                payload_ref=(
-                    self.artifacts.store(
-                        {
-                            "error": str(exc),
-                            "error_type": type(exc).__name__,
-                            "raw": failure_raw,
-                        }
-                    )
-                    if failure_raw or isinstance(exc, (LlmTruncatedError, LlmSchemaError))
-                    else None
-                ),
+                if isinstance(exc, (LlmTruncatedError, LlmResponseError)):
+                    # Sortie inexploitable (troncature, sans JSON, non conforme) :
+                    # échec **déterministe**, jamais rejoué à l'identique — il remonte
+                    # typé pour que l'appelant répare par un appel différent
+                    # (`complete_resilient`, clé d'idempotence distincte).
+                    raise
+                raise LlmError(
+                    f"rôle `{role}` : le modèle `{model}` a échoué "
+                    f"({type(exc).__name__}: {exc})"
+                ) from exc
+            if cost is None:
+                # Ni le provider ni la carte SDK ne donnent de montant : l'appel est
+                # stocké à 0 USD, mais l'ignorance est signalée (une fois par run et
+                # par modèle) — le plafond USD sous-compte, il n'échoue jamais.
+                self.budget.warn_unknown_cost(model)
+            stored = (
+                parsed.model_dump(mode="json") if isinstance(parsed, BaseModel) else parsed
+            )
+            payload_ref = self.artifacts.store({"parsed": stored, "raw": content})
+            call = await log_llm_call(
+                session=session,
+                run_id=self.run_id,
+                role=role,
+                model=model,
+                prompt_version=prompt_version,
+                usage=usage,
+                cost=cost,
+                idempotency_key=idempotency_key,
+                payload_ref=payload_ref,
+                latency_ms=latency_ms,
+                status="ok",
+                bible_version=bible_version,
+                backend_id=role_cfg.backend_id,
                 **debug_fields(capture),
             )
-            # Invariant 9 : la ligne `error` survit au rollback de la phase si
-            # l'échec se propage.
-            await session.commit()
-            if isinstance(exc, (LlmTruncatedError, LlmResponseError)):
-                # Sortie inexploitable (troncature, sans JSON, non conforme) :
-                # échec **déterministe**, jamais rejoué à l'identique — il remonte
-                # typé pour que l'appelant répare par un appel différent
-                # (`complete_resilient`, clé d'idempotence distincte).
-                raise
-            raise LlmError(
-                f"rôle `{role}` : le modèle `{model}` a échoué "
-                f"({type(exc).__name__}: {exc})"
-            ) from exc
+            inflight.set_call(inflight_token, call.id, "ok")
+            return parsed, call
         finally:
+            # Le detail d'un appel doit encore pouvoir lire le corps de requete
+            # apres la journalisation : `end` passe le relais au cache borne.
             inflight.end(inflight_token)
             journal.close()
-        if cost is None:
-            # Ni le provider ni la carte SDK ne donnent de montant : l'appel est
-            # stocké à 0 USD, mais l'ignorance est signalée (une fois par run et
-            # par modèle) — le plafond USD sous-compte, il n'échoue jamais.
-            self.budget.warn_unknown_cost(model)
-        stored = parsed.model_dump(mode="json") if isinstance(parsed, BaseModel) else parsed
-        payload_ref = self.artifacts.store({"parsed": stored, "raw": content})
-        call = await log_llm_call(
-            session=session,
-            run_id=self.run_id,
-            role=role,
-            model=model,
-            prompt_version=prompt_version,
-            usage=usage,
-            cost=cost,
-            idempotency_key=idempotency_key,
-            payload_ref=payload_ref,
-            latency_ms=latency_ms,
-            status="ok",
-            bible_version=bible_version,
-            backend_id=role_cfg.backend_id,
-            **debug_fields(capture),
-        )
-        return parsed, call
 
     async def _call_model(
         self,
@@ -1628,6 +1642,7 @@ class LlmGateway:
         attempt_id: str = "",
         conn: BackendConn | None = None,
         capture: DebugCapture | None = None,
+        token: str = "",
     ) -> tuple[str, Usage, int, float | None]:
         body: dict[str, Any] = {
             "model": model,
@@ -1680,12 +1695,12 @@ class LlmGateway:
             async with self._limiter.slot(model):
                 return await self._dispatch(
                     model, body, tool=tool, structured=structured, conn=target_conn,
-                    max_attempts=max_attempts, capture=capture,
+                    max_attempts=max_attempts, capture=capture, token=token,
                 )
         async with self._limiter:
             return await self._dispatch(
                 model, body, tool=tool, structured=structured, conn=target_conn,
-                max_attempts=max_attempts, capture=capture,
+                max_attempts=max_attempts, capture=capture, token=token,
             )
 
     async def _dispatch(
@@ -1719,7 +1734,7 @@ class LlmGateway:
         try:
             return await self._send_request(
                 model, body, structured=structured, conn=conn, max_attempts=max_attempts,
-                capture=capture,
+                capture=capture, token=token,
             )
         except JsonSchemaUnsupported:
             if tool is None or "response_format" not in body or not self._auto_tool_fallback:
@@ -1734,7 +1749,7 @@ class LlmGateway:
             }
             return await self._send_request(
                 model, fallback_body, structured=structured, conn=conn,
-                max_attempts=max_attempts, capture=capture,
+                max_attempts=max_attempts, capture=capture, token=token,
             )
         except ReasoningMandatory:
             relaxed = _relax_reasoning(body)
@@ -1749,7 +1764,7 @@ class LlmGateway:
             )
             return await self._send_request(
                 model, relaxed, structured=structured, conn=conn, max_attempts=max_attempts,
-                capture=capture,
+                capture=capture, token=token,
             )
 
     def _structured_response_format(
@@ -1778,6 +1793,7 @@ class LlmGateway:
         conn: BackendConn | None = None,
         max_attempts: int = 15,
         capture: DebugCapture | None = None,
+        token: str = "",
     ) -> tuple[str, Usage, int, float | None]:
         """Émission d'une requête (stub injecté ou SDK LiteLLM) et parsing.
 
@@ -1799,6 +1815,11 @@ class LlmGateway:
         """
         if capture is not None:
             capture.record_request(body)
+            # Point de capture commun : le corps **reellement** emis, une seule
+            # mise a jour par tentative (_send_request), repli de transport
+            # inclus (la derniere requete emise gagne). Debug desactive : jamais
+            # attache, aucun cout.
+            inflight.set_request(token, body)
         if self._transport is not None:
             try:
                 content, usage, latency_ms, cost = await self._transport(model, body)

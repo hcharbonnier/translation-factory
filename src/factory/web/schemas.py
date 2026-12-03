@@ -1320,6 +1320,7 @@ class SessionOut(BaseModel):
 class LiveLlmCallOut(BaseModel):
     """Requete LLM en vol dans le processus web (jamais de prompt ni secret)."""
 
+    id: str
     role: str
     model: str
     run_id: str | None = None
@@ -1332,6 +1333,37 @@ class LiveLlmCallOut(BaseModel):
 class LiveLlmOut(BaseModel):
     count: int
     calls: list[LiveLlmCallOut]
+
+
+class LiveLlmCallDetailOut(BaseModel):
+    """Vue de debug en lecture seule d'un appel LLM (requete et reponse reelles).
+
+    available=False (avec reason) signale que le corps n'a pas ete capture :
+    debug desactive (llm_debug_payloads), requete pas encore attachee, ou
+    appel inconnu du registre process-local et de la table llm_calls.
+    truncated=True signale que le payload depasse la borne de l'API.
+    """
+
+    id: str
+    role: str
+    model: str
+    model_label: str | None = None
+    run_id: str | None = None
+    backend_id: str | None = None
+    thinking: bool | None = None
+    status: str
+    started_at: datetime | None = None
+    elapsed_ms: int | None = None
+    cost_usd: float | None = None
+    request_payload: Any | None = None
+    request_bytes: int | None = None
+    response_payload: Any | None = None
+    response_bytes: int | None = None
+    cached: bool | None = None
+    reasoning_note: str | None = None
+    available: bool = False
+    reason: str | None = None
+    truncated: bool = False
 
 
 class LiveJobOut(BaseModel):

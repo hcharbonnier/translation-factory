@@ -201,6 +201,81 @@
       "context": "Libelle de repli de la colonne progression du dialogue des jobs.",
       "help": null
     },
+    "hud.llm.row_aria": {
+      "text": "Ouvrir la requête LLM {role} sur {model}",
+      "context": "Nom accessible d'une ligne du tableau LLM du dialogue de détail ; l'activer ouvre la vue de requête en lecture seule.",
+      "help": null
+    },
+    "hud.llm.row_title": {
+      "text": "Ouvrir la requête (lecture seule)",
+      "context": "Infobulle d'une ligne du tableau LLM du dialogue de détail.",
+      "help": null
+    },
+    "hud.detail.title": {
+      "text": "Requête LLM",
+      "context": "Titre du dialogue en lecture seule qui montre le corps de la requête et la réponse d'un appel LLM.",
+      "help": null
+    },
+    "hud.detail.request": {
+      "text": "Requête",
+      "context": "Titre du bloc du corps de requête dans la vue de requête LLM.",
+      "help": null
+    },
+    "hud.detail.response": {
+      "text": "Réponse",
+      "context": "Titre du bloc de réponse dans la vue de requête LLM.",
+      "help": null
+    },
+    "hud.detail.copy": {
+      "text": "Copier la requête",
+      "context": "Bouton qui copie le JSON de la requête dans le presse-papiers (au mieux).",
+      "help": null
+    },
+    "hud.detail.copied": {
+      "text": "Copié",
+      "context": "Confirmation affichée sur le bouton de copie après une copie réussie.",
+      "help": null
+    },
+    "hud.detail.copy_failed": {
+      "text": "Copie impossible",
+      "context": "Affiché sur le bouton de copie quand le presse-papiers est indisponible.",
+      "help": null
+    },
+    "hud.detail.not_recorded": {
+      "text": "Non enregistrée (payloads de debug désactivés).",
+      "context": "État vide de la vue de requête LLM quand aucun corps de requête n'a été capturé.",
+      "help": null
+    },
+    "hud.detail.truncated": {
+      "text": "Payload tronqué à la limite de 1 Mio de l'API.",
+      "context": "Avis dans la vue de requête LLM quand un payload a été tronqué.",
+      "help": null
+    },
+    "hud.detail.error": {
+      "text": "Impossible de charger la requête.",
+      "context": "Message d'erreur de la vue de requête LLM quand l'API de détail échoue.",
+      "help": null
+    },
+    "hud.detail.status": {
+      "text": "Statut",
+      "context": "Libellé de métadonnée de la vue de requête LLM : l'état final de l'appel.",
+      "help": null
+    },
+    "hud.detail.cost": {
+      "text": "Coût",
+      "context": "Libellé de métadonnée de la vue de requête LLM : le coût de l'appel en dollars US.",
+      "help": null
+    },
+    "hud.detail.request_size": {
+      "text": "Taille requête",
+      "context": "Libellé de métadonnée de la vue de requête LLM : la taille UTF-8 du corps de requête.",
+      "help": null
+    },
+    "hud.detail.response_size": {
+      "text": "Taille réponse",
+      "context": "Libellé de métadonnée de la vue de requête LLM : la taille UTF-8 de la réponse.",
+      "help": null
+    },
 
     "common.loading": {
       "text": "Chargementâ€¦",

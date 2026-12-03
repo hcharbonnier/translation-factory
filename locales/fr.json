@@ -2,7 +2,7 @@
   "locale": "fr",
   "label": "Français",
   "source_locale": "",
-  "generated_at": "2026-12-03T00:32:59.851Z",
+  "generated_at": "2026-12-03T12:02:26.878Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -203,6 +203,81 @@
     "hud.progress": {
       "text": "Progression",
       "context": "Libelle de repli de la colonne progression du dialogue des jobs.",
+      "help": null
+    },
+    "hud.llm.row_aria": {
+      "text": "Ouvrir la requ�te LLM {role} sur {model}",
+      "context": "Nom accessible d'une ligne du tableau LLM du dialogue de d�tail ; l'activer ouvre la vue de requ�te en lecture seule.",
+      "help": null
+    },
+    "hud.llm.row_title": {
+      "text": "Ouvrir la requ�te (lecture seule)",
+      "context": "Infobulle d'une ligne du tableau LLM du dialogue de d�tail.",
+      "help": null
+    },
+    "hud.detail.title": {
+      "text": "Requ�te LLM",
+      "context": "Titre du dialogue en lecture seule qui montre le corps de la requ�te et la r�ponse d'un appel LLM.",
+      "help": null
+    },
+    "hud.detail.request": {
+      "text": "Requ�te",
+      "context": "Titre du bloc du corps de requ�te dans la vue de requ�te LLM.",
+      "help": null
+    },
+    "hud.detail.response": {
+      "text": "R�ponse",
+      "context": "Titre du bloc de r�ponse dans la vue de requ�te LLM.",
+      "help": null
+    },
+    "hud.detail.copy": {
+      "text": "Copier la requ�te",
+      "context": "Bouton qui copie le JSON de la requ�te dans le presse-papiers (au mieux).",
+      "help": null
+    },
+    "hud.detail.copied": {
+      "text": "Copi�",
+      "context": "Confirmation affich�e sur le bouton de copie apr�s une copie r�ussie.",
+      "help": null
+    },
+    "hud.detail.copy_failed": {
+      "text": "Copie impossible",
+      "context": "Affich� sur le bouton de copie quand le presse-papiers est indisponible.",
+      "help": null
+    },
+    "hud.detail.not_recorded": {
+      "text": "Non enregistr�e (payloads de debug d�sactiv�s).",
+      "context": "�tat vide de la vue de requ�te LLM quand aucun corps de requ�te n'a �t� captur�.",
+      "help": null
+    },
+    "hud.detail.truncated": {
+      "text": "Payload tronqu� � la limite de 1 Mio de l'API.",
+      "context": "Avis dans la vue de requ�te LLM quand un payload a �t� tronqu�.",
+      "help": null
+    },
+    "hud.detail.error": {
+      "text": "Impossible de charger la requ�te.",
+      "context": "Message d'erreur de la vue de requ�te LLM quand l'API de d�tail �choue.",
+      "help": null
+    },
+    "hud.detail.status": {
+      "text": "Statut",
+      "context": "Libell� de m�tadonn�e de la vue de requ�te LLM : l'�tat final de l'appel.",
+      "help": null
+    },
+    "hud.detail.cost": {
+      "text": "Co�t",
+      "context": "Libell� de m�tadonn�e de la vue de requ�te LLM : le co�t de l'appel en dollars US.",
+      "help": null
+    },
+    "hud.detail.request_size": {
+      "text": "Taille requ�te",
+      "context": "Libell� de m�tadonn�e de la vue de requ�te LLM : la taille UTF-8 du corps de requ�te.",
+      "help": null
+    },
+    "hud.detail.response_size": {
+      "text": "Taille r�ponse",
+      "context": "Libell� de m�tadonn�e de la vue de requ�te LLM : la taille UTF-8 de la r�ponse.",
       "help": null
     },
     "common.loading": {
