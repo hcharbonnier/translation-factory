@@ -64,6 +64,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from factory.context.assembler import AssembledContext, slice_context
 from factory.languages import get_profile
 from factory.llm.client import (
+    CallContext,
     LlmGateway,
     LlmResponseError,
     LlmSchemaError,
@@ -982,6 +983,7 @@ async def _confirm_pending(
     bible_version: int | None,
     session_factory: async_sessionmaker[AsyncSession] | None,
     concurrency: int,
+    call_context: CallContext | None = None,
 ) -> JudgeResult:
     """Passe de confirmation dédiée (B-4) : tranche avant toute réparation.
 
@@ -1022,6 +1024,7 @@ async def _confirm_pending(
                 idempotency_key=key,
                 prompt_version=prompt_version,
                 bible_version=bible_version,
+                call_context=call_context,
             )
             await s.commit()
         return bool(verdict.confirmed)
@@ -1067,6 +1070,7 @@ async def judge_window(
     concurrency: int = DEFAULT_PHASE_CONCURRENCY,
     batch_size: int | None = None,
     scene: SceneAnalysis | None = None,
+    call_context: CallContext | None = None,
 ) -> JudgeOutcome:
     """Juge la fenêtre en N passes indépendantes agrégées (C2.1, sans perte B-4).
 
@@ -1140,6 +1144,15 @@ async def judge_window(
             judge_prompt=judge_prompt,
             scene=scene,
         )
+        # Provenance par passe : le contexte d'appel porte l'unite de travail
+        # (job, chapitre, fenetre) et la raison de fenetre difficile ; la passe
+        # et le lot sont derives ici, sans muter l'objet recu.
+        pass_context = replace(
+            call_context if call_context is not None else CallContext(),
+            pass_index=pass_index,
+            judge_passes=passes,
+            batch_index=batch_index,
+        )
         try:
             async with unit_session(session_factory, session) as s:
                 known_failure = await _known_truncation(gateway, s, key)
@@ -1164,6 +1177,7 @@ async def judge_window(
                     idempotency_key=key,
                     prompt_version=prompt_version,
                         bible_version=bible_version,
+                    call_context=pass_context,
                 )
                 # Au fil de l'eau : la passe (et son cache idempotent) survit à un arrêt.
                 await s.commit()
@@ -1265,5 +1279,6 @@ async def judge_window(
         bible_version=bible_version,
         session_factory=session_factory,
         concurrency=concurrency,
+        call_context=call_context,
     )
     return JudgeOutcome(result=merged, passes=provenance)

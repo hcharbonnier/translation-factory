@@ -27,6 +27,7 @@ from factory.llm import secrets as sec
 from factory.llm.budget import Budget, BudgetExceeded
 from factory.llm.client import (
     AttemptJournal,
+    CallContext,
     DebugCapture,
     JsonSchemaUnsupported,
     LlmGateway,
@@ -888,6 +889,145 @@ async def test_failure_callback_carries_debug_payload(
     assert row.request_payload == {"model": "m/e", "messages": _messages()}
     assert row.response_payload == "SDK echec"
     assert row.response_bytes == len(b"SDK echec")
+
+
+async def test_call_context_journals_provenance_without_changing_the_call(
+    session: AsyncSession, tmp_path
+) -> None:
+    """Provenance optionnelle : champs ecrits quand fournis, NULL sinon.
+
+    Le contexte ne doit rien changer au resultat, aux tokens ni au cout : deux
+    appels identiques (avec et sans provenance) restent un comportement stable.
+    """
+    gateway = build_stub_gateway(
+        session, make_transport(lambda m, b: '{"a": 1}'), tmp_path
+    )
+    context = CallContext(
+        job_id=7,
+        chapter_id="w1.c0001",
+        window_id="w1.c0001.w00001-00002",
+        pass_index=1,
+        judge_passes=3,
+        batch_index=2,
+        hard_window_reason="hard_window+scene_risk",
+    )
+    with_context, call = await gateway.complete(
+        session=session,
+        role="extractor",
+        messages=_messages(),
+        schema=A,
+        idempotency_key="k-context",
+        call_context=context,
+    )
+    without_context, plain = await gateway.complete(
+        session=session,
+        role="extractor",
+        messages=_messages(),
+        schema=A,
+        idempotency_key="k-plain",
+    )
+    await session.commit()
+
+    assert with_context == without_context == A(a=1)
+    assert call.status == plain.status == "ok"
+    assert call.input_tokens == plain.input_tokens
+    assert call.output_tokens == plain.output_tokens
+    assert call.cost_usd == plain.cost_usd
+    assert call.idempotency_key == "k-context"
+    assert plain.idempotency_key == "k-plain"
+
+    rows = {
+        row.idempotency_key: row
+        for row in (await session.execute(select(LlmCall))).scalars().all()
+    }
+    logged = rows["k-context"]
+    assert logged.job_id == 7
+    assert logged.chapter_id == "w1.c0001"
+    assert logged.window_id == "w1.c0001.w00001-00002"
+    assert logged.pass_index == 1
+    assert logged.judge_passes == 3
+    assert logged.batch_index == 2
+    assert logged.hard_window_reason == "hard_window+scene_risk"
+
+    absent = rows["k-plain"]
+    assert (
+        absent.job_id,
+        absent.chapter_id,
+        absent.window_id,
+        absent.pass_index,
+        absent.judge_passes,
+        absent.batch_index,
+        absent.hard_window_reason,
+    ) == (None,) * 7
+
+
+async def test_attempt_journal_carries_call_context_on_error(
+    session: AsyncSession, tmp_path
+) -> None:
+    """Une tentative echouee porte la provenance fournie, NULL sans contexte."""
+    context = CallContext(
+        job_id=11,
+        chapter_id="w1.c0002",
+        window_id="w1.c0002.w00001-00001",
+        pass_index=0,
+        judge_passes=3,
+        batch_index=0,
+        hard_window_reason="scene_risk",
+    )
+    journal = AttemptJournal(
+        session=session,
+        run_id=None,
+        role="judge",
+        model="m/j",
+        prompt_version="v1",
+        idempotency_key="k1",
+        bible_version=None,
+        backend_id=None,
+        call_context=context,
+    )
+    journal.log_failure(
+        LlmResponseError("echec"), usage=Usage(), latency_ms=1, payload_ref=None
+    )
+    journal.close()
+    plain = AttemptJournal(
+        session=session,
+        run_id=None,
+        role="judge",
+        model="m/j",
+        prompt_version="v1",
+        idempotency_key="k2",
+        bible_version=None,
+        backend_id=None,
+    )
+    plain.log_failure(
+        LlmResponseError("echec"), usage=Usage(), latency_ms=1, payload_ref=None
+    )
+    plain.close()
+    await session.commit()
+
+    rows = {
+        row.idempotency_key: row
+        for row in (await session.execute(select(LlmCall))).scalars().all()
+    }
+    logged = rows["k1"]
+    assert logged.job_id == 11
+    assert logged.chapter_id == "w1.c0002"
+    assert logged.window_id == "w1.c0002.w00001-00001"
+    assert logged.pass_index == 0
+    assert logged.judge_passes == 3
+    assert logged.batch_index == 0
+    assert logged.hard_window_reason == "scene_risk"
+
+    absent = rows["k2"]
+    assert (
+        absent.job_id,
+        absent.chapter_id,
+        absent.window_id,
+        absent.pass_index,
+        absent.judge_passes,
+        absent.batch_index,
+        absent.hard_window_reason,
+    ) == (None,) * 7
 
 
 async def test_idempotent_replay_skips_the_backend(session: AsyncSession, tmp_path) -> None:

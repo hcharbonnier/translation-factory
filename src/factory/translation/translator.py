@@ -19,6 +19,7 @@ from factory.context.assembler import AssembledContext, slice_context
 from factory.db.orm import LlmCall
 from factory.languages import get_profile
 from factory.llm.client import (
+    CallContext,
     CallPlan,
     LlmGateway,
     LlmResponseError,
@@ -309,6 +310,7 @@ async def translate_window(
     reasoning_effort: str | None = None,
     target_language: str = "fr",
     bible_version: int | None = None,
+    call_context: CallContext | None = None,
 ) -> dict[str, str]:
     """Traduit la fenêtre ; retourne {segment_id: texte cible}.
 
@@ -338,6 +340,7 @@ async def translate_window(
         reasoning_effort=reasoning_effort,
         target_language=target_language,
         bible_version=bible_version,
+        call_context=call_context,
     )
 
 
@@ -355,6 +358,7 @@ async def translate_segment_proposal(
     reasoning_effort: str | None = None,
     target_language: str = "fr",
     bible_version: int | None = None,
+    call_context: CallContext | None = None,
 ) -> tuple[str, LlmCall]:
     """Une passe de traduction sur **un** segment, pour une proposition IA.
 
@@ -385,6 +389,7 @@ async def translate_segment_proposal(
         prompt_version=prompt_version,
         bible_version=bible_version,
         replays=[thinking_replay(plan)],
+        call_context=call_context,
     )
     validated = validate_translation_output(segment_ids, output)
     _log_alignment_anomalies(validated)
@@ -416,6 +421,7 @@ async def translate_segment_proposal(
             prompt_version=prompt_version,
             bible_version=bible_version,
             replays=[thinking_replay(retry_plan)],
+            call_context=call_context,
         )
         retried = validate_translation_output([segment_id], retry_output)
         _log_alignment_anomalies(retried)
@@ -444,6 +450,7 @@ async def _translate_divided(
     reasoning_effort: str | None,
     target_language: str,
     bible_version: int | None,
+    call_context: CallContext | None = None,
 ) -> dict[str, str]:
     """Traduit un sous-ensemble ; division par deux sur `LlmTruncatedError` (F-7).
 
@@ -472,6 +479,7 @@ async def _translate_divided(
             reasoning_effort=reasoning_effort,
             target_language=target_language,
             bible_version=bible_version,
+            call_context=call_context,
         )
     except LlmTruncatedError:
         if len(segment_ids) < 2:
@@ -498,6 +506,7 @@ async def _translate_divided(
                     reasoning_effort=reasoning_effort,
                     target_language=target_language,
                     bible_version=bible_version,
+                    call_context=call_context,
                 )
             )
         return results
@@ -516,6 +525,7 @@ async def _translate_call(
     reasoning_effort: str | None,
     target_language: str,
     bible_version: int | None,
+    call_context: CallContext | None = None,
 ) -> dict[str, str]:
     """Une passe de traduction (une clé) : appel, validation, rejeu des manquants."""
     messages = build_translate_messages(
@@ -534,6 +544,7 @@ async def _translate_call(
         prompt_version=prompt_version,
         bible_version=bible_version,
         replays=[thinking_replay(plan)],
+        call_context=call_context,
     )
     validated = validate_translation_output(context.window.segment_ids, output)
     _log_alignment_anomalies(validated)
@@ -571,6 +582,7 @@ async def _translate_call(
         prompt_version=prompt_version,
         bible_version=bible_version,
         replays=[thinking_replay(retry_plan)],
+        call_context=call_context,
     )
     retried = validate_translation_output(validated.missing_ids, retry_output)
     _log_alignment_anomalies(retried)
