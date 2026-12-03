@@ -1087,6 +1087,7 @@ def _call_log_row(row: Mapping[str, Any]) -> dict[str, Any]:
     """Vue journal d'appel : jamais le contenu brut ni le mapping d'identites."""
     keys = (
         "audit_id",
+        "role",
         "segment_ids",
         "status",
         "input_tokens",
@@ -1109,7 +1110,11 @@ def _call_log_row(row: Mapping[str, Any]) -> dict[str, Any]:
         "bible_version",
         "created_at",
     )
-    return {key: row.get(key) for key in keys}
+    row = {key: row.get(key) for key in keys}
+    row["role"] = "judge"
+    row["thinking"] = True
+    row["seed"] = SEED
+    return row
 
 
 def _response_cost(response: Any, input_tokens: int, output_tokens: int) -> float:
