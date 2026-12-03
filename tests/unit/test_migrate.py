@@ -689,12 +689,15 @@ def test_ensure_schema_fresh_sqlite_has_policy_columns(tmp_path: Path) -> None:
     check = create_engine(f"sqlite:///{db}", future=True)
     try:
         with check.connect() as conn:
-            columns = {
-                row[1] for row in conn.exec_driver_sql("PRAGMA table_info(works)")
+            works = {
+                row[1]: (row[2], row[3], row[4])
+                for row in conn.exec_driver_sql("PRAGMA table_info(works)")
             }
     finally:
         check.dispose()
-    assert {"translation_policy", "translation_policy_origin"} <= columns
+    # Parite avec la base mise a niveau : memes types, nullabilite et defaut.
+    assert works["translation_policy"] == ("JSON", 0, None)
+    assert works["translation_policy_origin"] == ("VARCHAR(64)", 0, None)
 
 
 def _psycopg_url(url: str) -> str:
