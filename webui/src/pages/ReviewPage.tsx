@@ -50,6 +50,55 @@ function verdictLabelKey(verdict: string | null | undefined) {
       : "review.draft.verdict.repair";
 }
 
+/** Provenance de la borne de ratio (B-9, politique à trois niveaux). */
+export type RatioCalibrationInfo = {
+  state: "pair" | "online" | "default";
+  samples: number;
+  median: number | null;
+  bounds: number[] | Record<string, number[]>;
+  source_family: string;
+};
+
+function formatRatioBounds(bounds: RatioCalibrationInfo["bounds"]): string {
+  if (Array.isArray(bounds)) {
+    return `[${bounds.map((value) => value.toFixed(2)).join(", ")}]`;
+  }
+  return Object.entries(bounds)
+    .map(([type, range]) => `${type} [${range.map((value) => value.toFixed(2)).join(", ")}]`)
+    .join(" · ");
+}
+
+/** Puce unique d'état de calibration du ratio, avec provenance en infobulle. */
+export function RatioCalibrationChip({ checks }: { checks: unknown }) {
+  const { t } = useI18n();
+  const list = Array.isArray(checks)
+    ? (checks as Array<{ name?: string; calibration?: RatioCalibrationInfo | null }>)
+    : [];
+  const calibration = list.find((check) => check.name === "ratio")?.calibration;
+  if (!calibration) return null;
+  const label =
+    calibration.state === "default"
+      ? t("review.draft.ratio_calibration.default")
+      : calibration.state === "online"
+        ? t("review.draft.ratio_calibration.online", { samples: calibration.samples })
+        : t("review.draft.ratio_calibration.pair");
+  const median =
+    calibration.median === null || calibration.median === undefined
+      ? "-"
+      : calibration.median.toFixed(2);
+  const tooltip = t("review.draft.ratio_calibration.tooltip", {
+    family: calibration.source_family,
+    samples: calibration.samples,
+    median,
+    bounds: formatRatioBounds(calibration.bounds),
+  });
+  return (
+    <Chip tone={calibration.state === "default" ? "warn" : "ok"} title={tooltip}>
+      {label}
+    </Chip>
+  );
+}
+
 /** Évaluation du juge sur une proposition manuelle (brouillon en attente).
  *
  * Charge utile enrichie côté relecture : issues agrégées du juge + confiance
@@ -159,14 +208,17 @@ function ProposalEvaluation({
         )}
       </div>
       {deterministic && (
-        <p className="mt-1 text-ink-mute">
-          {t("review.draft.checks")} :{" "}
-          {checks.length === 0
-            ? "—"
-            : failed.length === 0
-              ? t("review.draft.checks_ok")
-              : failed.map((c) => `${c.name}${c.details ? ` (${c.details})` : ""}`).join(" · ")}
-        </p>
+        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+          <p className="text-ink-mute">
+            {t("review.draft.checks")} :{" "}
+            {checks.length === 0
+              ? "—"
+              : failed.length === 0
+                ? t("review.draft.checks_ok")
+                : failed.map((c) => `${c.name}${c.details ? ` (${c.details})` : ""}`).join(" · ")}
+          </p>
+          <RatioCalibrationChip checks={deterministic.checks} />
+        </div>
       )}
     </div>
   );

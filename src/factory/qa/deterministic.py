@@ -3,7 +3,10 @@
 Chaque contrôle retourne un `DeterministicCheck` (nom, passé, détails, segments
 suspects). Les contrôles sont purs et testables unitairement. Couvrent :
 alignement, balisage inline, résiduel de script source, ratio de longueur
-(calibré par paire, sinon famille de scripts + borne robuste de fenêtre — B-9),
+(politique à trois niveaux : bornes mesurées de la paire, sinon défauts
+génériques par famille de scripts du source avec état `default` explicite,
+sinon estimation en ligne au-delà de `RATIO_ONLINE_MIN_SAMPLES` segments
+mesurés — B-9),
 nombres (frontières, séparateurs par profil, numéraux chinois, mots — B-9),
 noms de bible, omissions, boucles, ponctuation des dialogues (typographie de
 la cible — B-9), vouvoiement (par profil cible).
@@ -18,6 +21,7 @@ from __future__ import annotations
 import re
 import statistics
 from collections import Counter
+from typing import Literal
 
 from factory.context.alias_index import AliasIndex
 from factory.context.assembler import (
@@ -34,7 +38,7 @@ from factory.languages import (
 )
 from factory.models.bible import GENDER_LABELS, AddressRule, Bible
 from factory.models.ir import Segment
-from factory.models.qa import CheckSeverity, DeterministicCheck
+from factory.models.qa import CheckSeverity, DeterministicCheck, RatioCalibration
 from factory.models.translation import SceneAnalysis
 from factory.qa import term_check
 from factory.qa.generic import GenericThresholds, run_generic_checks
@@ -101,6 +105,7 @@ def _check(
     details: str | None = None,
     segment_ids: list[str] | None = None,
     severity: CheckSeverity = CheckSeverity.BLOCKING,
+    calibration: RatioCalibration | None = None,
 ) -> DeterministicCheck:
     return DeterministicCheck(
         name=name,
@@ -108,6 +113,7 @@ def _check(
         details=details if not passed else None,
         segment_ids=segment_ids or [],
         severity=severity,
+        calibration=calibration,
     )
 
 
@@ -116,13 +122,27 @@ def _check(
 #: réparation, qui lit `segment_ids`).
 _DETAILS_LIMIT = 5
 
-#: Borne robuste par médiane de fenêtre (B-9, pré-enregistré 30/10) : pour une
-#: paire **non calibrée**, un segment est suspect hors de
-#: [médiane/FACTEUR, médiane×FACTEUR] — la médiane s'adapte à la paire réelle
-#: (H5 : zh→en observé ×4,2–4,8, les bornes historiques 0,5–3,0 signalaient
-#: 20/20 chapitres), la borne statique de famille (`ratio_bounds` du profil)
-#: reste le filet global.
-RATIO_MEDIAN_FACTOR = 4.0
+#: Politique de ratio à trois niveaux (B-9, revue 03/12) :
+#:
+#: 1. **paire calibrée** (`RATIO_BOUNDS` présent) : bornes mesurées par type de
+#:    segment, comportement historique inchangé (non-régression zh→fr), état
+#:    ``pair`` ;
+#: 2. **paire non calibrée sous le seuil** : défauts génériques de la **famille
+#:    de scripts du source** (`LanguageProfile.ratio_bounds`), état ``default``
+#:    explicitement non calibré, `warning` seulement — aucune paire n'exige son
+#:    propre corpus pour tourner ;
+#: 3. **estimation en ligne** : à partir de `RATIO_ONLINE_MIN_SAMPLES` segments
+#:    **mesurés** dans la fenêtre (plancher de longueur source appliqué), la
+#:    médiane de fenêtre raffine les bornes (état ``online``, provenance portée
+#:    par le check). Le seuil est une condition de **raffinement**, jamais un
+#:    blocage : en dessous, on garde les défauts de famille.
+#:
+#: Les bornes en ligne (`médiane*0.4 .. médiane*3.0`, pré-enregistré 03/12 ;
+#: dilatation réelle observée ~4,5× zh→en et ~6,8× zh→fr) sont élargies aux
+#: bornes de famille (`min`/`max`) pour rester **au moins aussi permissives**.
+RATIO_ONLINE_MIN_SAMPLES = 30
+RATIO_ONLINE_LOW_FACTOR = 0.4
+RATIO_ONLINE_HIGH_FACTOR = 3.0
 
 #: Plancher statique du ratio quand un source alphabétique est traduit vers une
 #: cible CJK (caractères cible / caractères source ~0,25–0,45).
@@ -210,21 +230,30 @@ def check_ratio(
     source_language: str = "zh-s",
     target_language: str = "fr",
 ) -> DeterministicCheck:
-    """Le ratio de longueur reste dans les bornes de la paire (source, cible).
+    """Le ratio de longueur reste dans les bornes effectives de la paire.
 
-    B-9, par ordre de priorité :
+    B-9, politique à trois niveaux (revue 03/12) :
 
-    - paire calibrée (`RATIO_BOUNDS`, zh→fr) : bornes par type de segment,
-      comportement historique (non-régression du couple de référence) ;
-    - paire non calibrée : borne statique **par famille de scripts** du source
-      (`LanguageProfile.ratio_bounds` — proposals de la sonde `ratio_calibration`,
-      V-7) **ou** borne robuste par **médiane de fenêtre**
-      (`RATIO_MEDIAN_FACTOR`) : la médiane estime la paire réelle sur les
-      segments sains de la fenêtre elle-même.
+    - **paire calibrée** (`RATIO_BOUNDS`) : bornes mesurées **par type** de
+      segment, comportement historique (non-régression du couple de référence),
+      état ``pair`` ;
+    - **paire non calibrée, sous `RATIO_ONLINE_MIN_SAMPLES` segments mesurés** :
+      bornes **génériques** de la famille de scripts du source
+      (`LanguageProfile.ratio_bounds`), état ``default`` explicitement non
+      calibré — signal consultatif, jamais un blocage fonctionnel : aucune paire
+      n'exige son propre corpus pour tourner (`ja->fr` reste `default`) ;
+    - **à partir du seuil** : bornes **en ligne** dérivées de la médiane de
+      fenêtre (`médiane*0.4 .. médiane*3.0`), élargies aux bornes de famille
+      (`min`/`max`) pour rester au moins aussi permissives, état ``online`` avec
+      provenance.
 
     Plancher de longueur source (`ratio_min_source_chars`) : sous le plancher,
     un segment est trop court pour porter un signal de ratio (2 hanzi → 8
-    lettres latines explose sans être fautif) — il n'est pas mesuré.
+    lettres latines explose sans être fautif) — il n'est ni mesuré ni signalé,
+    et ne compte donc pas dans le seuil en ligne.
+
+    Sévérité toujours `warning` : un échec ne déclenche jamais de réécriture ni
+    ne fait échouer un job.
 
     Collecte exhaustive (B-6) : tous les segments hors bornes.
     """
@@ -232,6 +261,8 @@ def check_ratio(
     source_profile = get_profile(source_language)
     floor = source_profile.ratio_min_source_chars
     family_lo, family_hi = source_profile.ratio_bounds
+    #: Famille de scripts du **source** : provenance portée par le check.
+    source_family = source_profile.script or "other"
     # Les bornes de famille sont indexées sur le script du source ; une cible
     # CJK à partir d'un source alphabétique est bien plus courte en caractères
     # (en→zh ~0,25–0,45) : plancher élargi, la médiane de fenêtre fait le fin.
@@ -248,9 +279,37 @@ def check_ratio(
             continue
         fr = translations.get(seg.id, "")
         measured.append((seg, len(fr) / seg.char_count))
+    median = statistics.median(ratio for _seg, ratio in measured) if measured else None
+    state: Literal["pair", "online", "default"]
+    bounds_meta: list[float] | dict[str, list[float]]
+    low: float | None = None
+    high: float | None = None
+    if calibrated is not None:
+        state = "pair"
+        bounds_meta = {
+            seg_type: [lo, hi] for seg_type, (lo, hi) in calibrated.items()
+        }
+    elif len(measured) >= RATIO_ONLINE_MIN_SAMPLES:
+        state = "online"
+        assert median is not None
+        low = min(family_lo, median * RATIO_ONLINE_LOW_FACTOR)
+        high = max(family_hi, median * RATIO_ONLINE_HIGH_FACTOR)
+        bounds_meta = [low, high]
+    else:
+        state = "default"
+        low, high = family_lo, family_hi
+        bounds_meta = [family_lo, family_hi]
     if not measured:
-        return _check("ratio", True, severity=CheckSeverity.WARNING)
-    median = statistics.median(ratio for _seg, ratio in measured)
+        return _check(
+            "ratio", True, severity=CheckSeverity.WARNING,
+            calibration=RatioCalibration(
+                state=state,
+                samples=0,
+                median=None,
+                bounds=bounds_meta,
+                source_family=source_family,
+            ),
+        )
     parts: list[str] = []
     suspects: list[str] = []
     for seg, ratio in measured:
@@ -258,25 +317,39 @@ def check_ratio(
             lo, hi = calibrated.get(seg.type, _DEFAULT_RATIO)
             bounds_hint = f" hors bornes [{lo}, {hi}]"
             out = ratio < lo or ratio > hi
-        else:
-            out = (
-                ratio < family_lo
-                or ratio > family_hi
-                or not median / RATIO_MEDIAN_FACTOR <= ratio <= median * RATIO_MEDIAN_FACTOR
-            )
+        elif state == "online":
+            assert low is not None and high is not None
+            out = ratio < low or ratio > high
             bounds_hint = (
-                f" hors bornes (famille [{family_lo}, {family_hi}], "
-                f"médiane de fenêtre {median:.2f})"
+                f" hors bornes (en ligne [{low:.2f}, {high:.2f}], "
+                f"médiane de fenêtre {median:.2f}, n={len(measured)})"
+            )
+        else:
+            assert low is not None and high is not None
+            out = ratio < low or ratio > high
+            bounds_hint = (
+                f" hors bornes (famille {source_family} [{low}, {high}], "
+                "non calibré)"
             )
         if out:
             suspects.append(seg.id)
             parts.append(f"{seg.id} : ratio {ratio:.2f}{bounds_hint}")
+    calibration = RatioCalibration(
+        state=state,
+        samples=len(measured),
+        median=round(median, 4) if median is not None else None,
+        bounds=bounds_meta,
+        source_family=source_family,
+    )
     if suspects:
         return _check(
             "ratio", False, _fragments(parts), suspects,
             severity=CheckSeverity.WARNING,
+            calibration=calibration,
         )
-    return _check("ratio", True, severity=CheckSeverity.WARNING)
+    return _check(
+        "ratio", True, severity=CheckSeverity.WARNING, calibration=calibration
+    )
 
 
 def _separator_pat(separators: tuple[str, ...]) -> re.Pattern[str] | None:

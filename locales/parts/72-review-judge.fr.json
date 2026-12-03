@@ -52,6 +52,22 @@
       "text": "tous les contrôles passent",
       "context": "Affiché lorsque tous les contrôles QA déterministes passent sur une proposition manuelle dans la page de relecture."
     },
+    "review.draft.ratio_calibration.default": {
+      "text": "ratio non calibré (défauts génériques)",
+      "context": "Puce affichée lorsque le contrôle de ratio déterministe tourne sur une paire non calibrée avec les défauts génériques de la famille de scripts source. Avertissement seulement, jamais un verrou fonctionnel."
+    },
+    "review.draft.ratio_calibration.pair": {
+      "text": "ratio calibré (paire)",
+      "context": "Puce affichée lorsque le contrôle de ratio déterministe utilise les bornes mesurées pour cette paire de langues précise."
+    },
+    "review.draft.ratio_calibration.online": {
+      "text": "ratio calibré (en ligne, n={samples})",
+      "context": "Puce affichée lorsque le contrôle de ratio déterministe raffine ses bornes depuis la médiane de la fenêtre courante. Paramètre : nombre de segments mesurés."
+    },
+    "review.draft.ratio_calibration.tooltip": {
+      "text": "famille source {family} - bornes {bounds} - échantillons {samples} - médiane {median}",
+      "context": "Infobulle de la puce de calibration du ratio : provenance des bornes effectives. Paramètres : famille de scripts source, bornes, nombre de segments mesurés, médiane de fenêtre."
+    },
     "review.draft.evaluating": {
       "text": "Évaluation en cours… (contrôles déterministes + juge)",
       "context": "Affiché pendant le jugement de la proposition manuelle hors requête, avant tout verdict sur le brouillon."

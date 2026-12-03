@@ -265,11 +265,21 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
       même empreinte que le jeu courant) → `artifacts/annotations/zh-fr.thresholds.json` ;
       application **manuelle** des valeurs (doctrine §2.1, règle opérationnelle inchangée) ;
       `generic_*` hors balayage (figés par V-13) — `test_calibration.py`, `test_thresholds.py`
-- [x] **B-9 reste** — 30/10 : `check_ratio` par **famille de scripts** (`LanguageProfile.ratio_bounds`,
-      pré-enregistrées 30/10, han (0.5, 6.0) / latin (0.4, 3.0)) + **borne robuste par médiane
-      de fenêtre** (`RATIO_MEDIAN_FACTOR = 4`, paires non calibrées) + **plancher de longueur
-      source** (`ratio_min_source_chars` : 10 han / 30 latin) — re-mesuré sur `example/` zh→en :
-      **0/20 FP** (vs 20/20 avec le repli 0,5–3,0), `zh→fr` calibré inchangé ;
+- [x] **B-9 reste** — 30/10, **politique de calibration à trois niveaux (revue 03/12)** :
+      `check_ratio` applique (1) les bornes mesurées de la paire (`RATIO_BOUNDS`, zh→fr
+      inchangé, bornes par type de segment, état `pair`) ; (2) hors paire calibrée, les
+      défauts génériques de la **famille de scripts du source** (`LanguageProfile.ratio_bounds`,
+      pré-enregistrées 30/10, han (0.5, 6.0) / latin (0.4, 3.0)), état `default` explicitement
+      non calibré, `warning` seulement — aucune paire n'exige son corpus pour tourner, `ja->fr`
+      reste `default` sans blocage ; (3) à partir de `RATIO_ONLINE_MIN_SAMPLES = 30` segments
+      **mesurés** (plancher de longueur source appliqué), des bornes **en ligne**
+      `median*0.4 .. median*3.0` élargies aux bornes de famille (`min`/`max`, au moins aussi
+      permissives), état `online` avec provenance (`samples`, `median`, `bounds`,
+      `source_family`, jamais de texte brut) ; le plancher de longueur source
+      (`ratio_min_source_chars` : 10 han / 30 latin) exclut les segments courts — ni mesurés ni
+      comptés dans le seuil ; les bornes proposées par la sonde (V-7) restent consultatives
+      (re-mesuré 30/10 sur `example/` zh→en : **0/20 FP** vs 20/20 avec le repli 0,5–3,0),
+      `zh→fr` calibré inchangé ;
       `check_numbers` à **frontières** (`(?<!\d)…(?!\d)` — plus de sous-chaîne « 12 »/« 123 »),
       **séparateurs de groupement** par profil (« 10 000 » ↔ « 10,000 »), **numéraux chinois**
       via `chinese_to_int` (unité 十/百/千/万里, chiffres nus grammaticaux exclus, stoplist
@@ -1083,7 +1093,9 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       `chore/backup-drill-native`, `docs/roadmap-decisions`.
 - [x] Pilote de coût 20 chapitres (J1) — 29/10, résultats §13
 - [x] Fumée E2E non-chinoise (J1) — 29/10 (B en→fr, C fr→en), résultats §13
-- [ ] Re-pilote de coût par paire + calibration `RATIO_BOUNDS` sur ja→fr
+- [ ] **Optionnel** : re-pilote de coût par paire + calibration `RATIO_BOUNDS` sur ja→fr **si mesure
+      disponible** — `ja->fr` tourne déjà en défauts génériques (`default`, warning) et n'est **pas**
+      un blocage fonctionnel ; l'absence de corpus de paire ne gate jamais le pipeline
 - [x] Attestation R1 : coherence des donnees apres migration `0004` sur PostgreSQL -- **close,
       non applicable** (decision operateur du 02/12/2026) : aucune instance reelle/production du
       produit n'a jamais ete deployee, donc aucune base PostgreSQL ne porte de donnees historiques
