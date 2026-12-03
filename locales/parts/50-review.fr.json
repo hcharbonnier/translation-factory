@@ -154,6 +154,91 @@
       "text": "erreur",
       "context": "Generic error message displayed when a request on the review screen fails for an unknown reason.",
       "help": null
+    },
+    "review.flag_reason.title": {
+      "text": "Raison du flag",
+      "context": "Titre du bloc compact qui liste pourquoi une traduction est signalée, sur l'écran de relecture.",
+      "help": "review.flag"
+    },
+    "review.flag_reason.count": {
+      "text": "{count} raison(s)",
+      "context": "Nombre de raisons listées dans le bloc de raison du flag, sur l'écran de relecture.",
+      "help": "review.flag"
+    },
+    "review.flag_reason.details": {
+      "text": "Détails",
+      "context": "Résumé qui déplie les détails structurés de chaque raison du flag (segment, confiance, nombre de défauts), sur l'écran de relecture.",
+      "help": "review.flag"
+    },
+    "review.flag_reason.status": {
+      "text": "Traduction signalée",
+      "context": "Raison de flag indiquant que le statut courant de la traduction est signalé.",
+      "help": "review.flag"
+    },
+    "review.flag_reason.deterministic": {
+      "text": "Contrôle en échec : {name}",
+      "context": "Raison de flag pour un contrôle QA déterministe en échec. Paramètre : nom stable du contrôle.",
+      "help": "review.qa"
+    },
+    "review.flag_reason.judge_issue": {
+      "text": "Défaut du juge ({severity}) : {category}",
+      "context": "Raison de flag pour un défaut critique ou majeur signalé par le juge. Paramètres : libellé de gravité et catégorie MQM.",
+      "help": "review.qa"
+    },
+    "review.flag_reason.confidence": {
+      "text": "Confiance du juge basse : {value}",
+      "context": "Raison de flag quand la confiance du juge est sous le seuil de routage. Paramètre : valeur de confiance entre 0 et 1.",
+      "help": "review.qa"
+    },
+    "review.flag_reason.minor_count": {
+      "text": "Trop de défauts mineurs : {count}",
+      "context": "Raison de flag quand le nombre de défauts mineurs du juge dépasse le seuil de routage. Paramètre : nombre de défauts.",
+      "help": "review.qa"
+    },
+    "review.flag_reason.verdict": {
+      "text": "Verdict du juge : {verdict}",
+      "context": "Raison de flag utilisée quand le verdict du juge explique seul le signalement. Paramètre : libellé localisé du verdict.",
+      "help": "review.qa"
+    },
+    "review.flag_reason.severity.critical": {
+      "text": "critique",
+      "context": "Libellé localisé de gravité pour un défaut critique du juge dans le bloc de raison du flag.",
+      "help": "review.qa"
+    },
+    "review.flag_reason.severity.major": {
+      "text": "majeur",
+      "context": "Libellé localisé de gravité pour un défaut majeur du juge dans le bloc de raison du flag.",
+      "help": "review.qa"
+    },
+    "review.flag_reason.severity.minor": {
+      "text": "mineur",
+      "context": "Libellé localisé de gravité pour un défaut mineur dans le bloc de raison du flag.",
+      "help": "review.qa"
+    },
+    "review.flag_reason.severity.blocking": {
+      "text": "bloquant",
+      "context": "Libellé localisé de gravité pour un contrôle déterministe bloquant dans le bloc de raison du flag.",
+      "help": "review.qa"
+    },
+    "review.flag_reason.severity.warning": {
+      "text": "avertissement",
+      "context": "Libellé localisé de gravité pour un défaut ou contrôle de niveau avertissement dans le bloc de raison du flag.",
+      "help": "review.qa"
+    },
+    "review.flag_reason.detail.segment": {
+      "text": "segment {id}",
+      "context": "Référence de segment affichée dans les détails dépliés d'une raison du flag. Paramètre : identifiant stable du segment.",
+      "help": "term.segment"
+    },
+    "review.flag_reason.detail.confidence": {
+      "text": "confiance {value}",
+      "context": "Confiance du juge affichée dans les détails dépliés d'une raison du flag. Paramètre : valeur numérique entre 0 et 1.",
+      "help": "review.qa"
+    },
+    "review.flag_reason.detail.count": {
+      "text": "{count} défauts",
+      "context": "Nombre de défauts affiché dans les détails dépliés d'une raison du flag. Paramètre : nombre de défauts.",
+      "help": "review.qa"
     }
   }
 }

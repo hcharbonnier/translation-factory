@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-03T12:56:31.958Z",
+  "generated_at": "2026-12-03T21:24:59.802Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -3140,6 +3140,91 @@
       "text": "error",
       "context": "Generic error message displayed when a request on the review screen fails for an unknown reason.",
       "help": null
+    },
+    "review.flag_reason.title": {
+      "text": "Flag reason",
+      "context": "Heading of the compact block that lists why a translation is flagged, on the review screen.",
+      "help": "review.flag"
+    },
+    "review.flag_reason.count": {
+      "text": "{count} reason(s)",
+      "context": "Number of reasons listed in the flag-reason block on the review screen.",
+      "help": "review.flag"
+    },
+    "review.flag_reason.details": {
+      "text": "Details",
+      "context": "Summary that expands the structured details of each flag reason (segment, confidence, issue count) on the review screen.",
+      "help": "review.flag"
+    },
+    "review.flag_reason.status": {
+      "text": "Translation flagged",
+      "context": "Flag reason stating that the current translation status is flagged.",
+      "help": "review.flag"
+    },
+    "review.flag_reason.deterministic": {
+      "text": "Check failed: {name}",
+      "context": "Flag reason for a failed deterministic QA check. Parameter: stable check name.",
+      "help": "review.qa"
+    },
+    "review.flag_reason.judge_issue": {
+      "text": "Judge issue ({severity}): {category}",
+      "context": "Flag reason for a critical or major issue reported by the judge. Parameters: severity label and MQM category.",
+      "help": "review.qa"
+    },
+    "review.flag_reason.confidence": {
+      "text": "Low judge confidence: {value}",
+      "context": "Flag reason when the judge confidence is below the routing threshold. Parameter: confidence value between 0 and 1.",
+      "help": "review.qa"
+    },
+    "review.flag_reason.minor_count": {
+      "text": "Too many minor issues: {count}",
+      "context": "Flag reason when the number of minor judge issues exceeds the routing threshold. Parameter: issue count.",
+      "help": "review.qa"
+    },
+    "review.flag_reason.verdict": {
+      "text": "Judge verdict: {verdict}",
+      "context": "Flag reason used when the judge verdict alone explains the flag. Parameter: localized verdict label.",
+      "help": "review.qa"
+    },
+    "review.flag_reason.severity.critical": {
+      "text": "critical",
+      "context": "Localized severity label for a critical judge issue in the flag-reason block.",
+      "help": "review.qa"
+    },
+    "review.flag_reason.severity.major": {
+      "text": "major",
+      "context": "Localized severity label for a major judge issue in the flag-reason block.",
+      "help": "review.qa"
+    },
+    "review.flag_reason.severity.minor": {
+      "text": "minor",
+      "context": "Localized severity label for a minor issue in the flag-reason block.",
+      "help": "review.qa"
+    },
+    "review.flag_reason.severity.blocking": {
+      "text": "blocking",
+      "context": "Localized severity label for a blocking deterministic check in the flag-reason block.",
+      "help": "review.qa"
+    },
+    "review.flag_reason.severity.warning": {
+      "text": "warning",
+      "context": "Localized severity label for a warning-level issue or check in the flag-reason block.",
+      "help": "review.qa"
+    },
+    "review.flag_reason.detail.segment": {
+      "text": "segment {id}",
+      "context": "Segment reference shown in the expanded details of a flag reason. Parameter: stable segment ID.",
+      "help": "term.segment"
+    },
+    "review.flag_reason.detail.confidence": {
+      "text": "confidence {value}",
+      "context": "Judge confidence shown in the expanded details of a flag reason. Parameter: numeric value between 0 and 1.",
+      "help": "review.qa"
+    },
+    "review.flag_reason.detail.count": {
+      "text": "{count} issues",
+      "context": "Issue count shown in the expanded details of a flag reason. Parameter: number of issues.",
+      "help": "review.qa"
     },
     "audit.intro": {
       "text": "The audit re-reads the whole work and reports inconsistencies. Blocking findings tied to a paragraph are re-translated in a bounded loop; warnings are only reported. Fixing terminology in the glossary still spreads the correction everywhere.",
