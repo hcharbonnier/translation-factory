@@ -194,6 +194,14 @@ describe("BiblePage entity table wrapping", () => {
       expect(hasWrapping(classList(cells[index]))).toBe(true);
       expect(classList(cells[index])).not.toContain("sticky");
       expect(classList(cells[index])).not.toContain("whitespace-nowrap");
+      expect(classList(cells[index])).not.toContain("truncate");
+      expect(classList(cells[index])).not.toContain("overflow-hidden");
+    }
+
+    for (const name of ["Entity", "Type", "Decision"]) {
+      const header = screen.getByRole("columnheader", { name });
+      expect(classList(header)).not.toContain("truncate");
+      expect(classList(header)).not.toContain("hidden");
     }
 
     const chip = cells[6].querySelector("span");
@@ -218,6 +226,13 @@ describe("BiblePage entity table wrapping", () => {
     ] as const) {
       expect(classList(cells[index])).not.toContain("hidden");
       expect(classList(cells[index]).join(" ")).not.toContain(label);
+    }
+
+    const table = document.querySelector("table.border-collapse");
+    expect(table).not.toBeNull();
+    expect(classList(table)).not.toContain("table-fixed");
+    if (table) {
+      expect(forceOverflowClasses(classList(table))).toEqual([]);
     }
 
     for (const node of [entityRow(), ...cells]) {
