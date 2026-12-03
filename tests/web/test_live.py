@@ -7,6 +7,7 @@ jointures d'oeuvre et le plafond des listes sans plafonner les compteurs.
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from typing import Any
 
@@ -14,10 +15,11 @@ import httpx
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from factory.db.orm import Job, Work
+from factory.db.orm import Job, LlmCall, Work
 from factory.llm import inflight
 from factory.orchestration.manager import JobManager
 from factory.web.app import create_app
+from factory.web.routers.live import MAX_PAYLOAD_BYTES
 from tests.web.conftest import login
 
 
@@ -79,6 +81,7 @@ async def harness(engine) -> Harness:
 
 def _call(index: int) -> dict[str, Any]:
     return {
+        "id": f"call-{index}",
         "role": "translator",
         "model": f"m/{index}",
         "run_id": f"run-{index}",
@@ -149,3 +152,215 @@ async def test_live_requires_authentication(harness: Harness) -> None:
         response = await client.get("/api/live")
 
     assert response.status_code == 401
+
+async def test_live_llm_detail_from_live_registry(harness: Harness) -> None:
+    token = inflight.begin(
+        "translator",
+        "m/one",
+        run_id="run-1",
+        backend_id="backend-1",
+        thinking=True,
+        debug_payloads=True,
+    )
+    inflight.set_request(
+        token,
+        {
+            "model": "m/one",
+            "messages": [{"role": "user", "content": "bonjour"}],
+            "api_key": "should-never-leak",
+            "headers": {"Authorization": "Bearer should-never-leak"},
+        },
+    )
+
+    async with harness.client() as client:
+        headers = await login(client, "admin", "admin")
+        response = await client.get(f"/api/live/llm/{token}", headers=headers)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["id"] == token
+    assert body["role"] == "translator"
+    assert body["model"] == "m/one"
+    assert body["status"] == "running"
+    assert body["available"] is True
+    assert body["request_payload"]["messages"][0]["content"] == "bonjour"
+    assert body["request_bytes"] > 0
+    assert "should-never-leak" not in response.text
+    assert "Authorization" not in response.text
+    inflight.end(token)
+
+
+async def test_live_llm_detail_falls_back_to_persisted_call(harness: Harness) -> None:
+    async with harness.session_factory() as session:
+        row = LlmCall(
+            run_id="run-db",
+            role="judge",
+            model="m/db",
+            backend_id="backend-db",
+            prompt_version="v1",
+            input_tokens=10,
+            output_tokens=4,
+            cached_tokens=2,
+            reasoning_tokens=3,
+            latency_ms=120,
+            cost_usd=0.0042,
+            idempotency_key="key-db",
+            status="ok",
+            request_payload={"model": "m/db", "messages": [{"role": "user", "content": "x"}]},
+            response_payload='{"ok": true}',
+            request_bytes=42,
+            response_bytes=15,
+            thinking={"thinking": {"type": "disabled"}, "reasoning_effort": None},
+            created_at=datetime(2026, 1, 1, 12, 0, 0, tzinfo=UTC),
+        )
+        session.add(row)
+        await session.flush()
+        call_id = row.id
+        await session.commit()
+
+    async with harness.client() as client:
+        headers = await login(client, "admin", "admin")
+        response = await client.get(f"/api/live/llm/{call_id}", headers=headers)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["id"] == str(call_id)
+    assert body["role"] == "judge"
+    assert body["model"] == "m/db"
+    assert body["status"] == "ok"
+    assert body["available"] is True
+    assert body["request_payload"]["messages"][0]["content"] == "x"
+    assert body["response_payload"] == '{"ok": true}'
+    assert body["request_bytes"] == 42
+    assert body["response_bytes"] == 15
+    assert body["cost_usd"] == 0.0042
+    assert body["thinking"] is False
+
+
+async def test_live_llm_detail_unavailable_when_debug_is_off(harness: Harness) -> None:
+    token = inflight.begin("translator", "m/off", debug_payloads=False)
+
+    async with harness.client() as client:
+        headers = await login(client, "admin", "admin")
+        response = await client.get(f"/api/live/llm/{token}", headers=headers)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["available"] is False
+    assert body["request_payload"] is None
+    assert body["response_payload"] is None
+    assert "debug" in (body["reason"] or "").lower()
+    inflight.end(token)
+
+
+async def test_live_llm_detail_unknown_id_and_authentication(harness: Harness) -> None:
+    async with harness.client() as client:
+        response = await client.get("/api/live/llm/inconnu")
+        assert response.status_code == 401
+
+        headers = await login(client, "admin", "admin")
+        missing = await client.get("/api/live/llm/inconnu", headers=headers)
+        assert missing.status_code == 404
+
+        missing_numeric = await client.get("/api/live/llm/999999", headers=headers)
+        assert missing_numeric.status_code == 404
+
+
+async def test_live_llm_detail_caps_payload_and_reports_truncation(
+    harness: Harness,
+) -> None:
+    """Un corps de plus de 1 MiB est tronque et signale, sans perdre sa taille."""
+    token = inflight.begin("translator", "m/big", debug_payloads=True)
+    body = {
+        "model": "m/big",
+        "messages": [{"role": "user", "content": "x" * (MAX_PAYLOAD_BYTES + 512)}],
+    }
+    inflight.set_request(token, body)
+
+    async with harness.client() as client:
+        headers = await login(client, "admin", "admin")
+        response = await client.get(f"/api/live/llm/{token}", headers=headers)
+
+    assert response.status_code == 200, response.text
+    detail = response.json()
+    assert detail["available"] is True
+    assert detail["truncated"] is True
+    assert isinstance(detail["request_payload"], str)
+    assert len(detail["request_payload"].encode("utf-8")) <= MAX_PAYLOAD_BYTES
+    expected = len(
+        json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    )
+    assert detail["request_bytes"] == expected
+    inflight.end(token)
+
+
+async def test_live_llm_detail_reports_utf8_byte_sizes(harness: Harness) -> None:
+    """Les tailles annoncees sont des octets UTF-8, pas des caracteres."""
+    token = inflight.begin("translator", "m/utf", debug_payloads=True)
+    body = {
+        "model": "m/utf",
+        "messages": [{"role": "user", "content": "h\u00e9llo \u4e16\u754c \U0001F600"}],
+    }
+    inflight.set_request(token, body)
+
+    async with harness.client() as client:
+        headers = await login(client, "admin", "admin")
+        response = await client.get(f"/api/live/llm/{token}", headers=headers)
+
+    assert response.status_code == 200, response.text
+    detail = response.json()
+    assert detail["request_payload"] == body
+    expected = len(
+        json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    )
+    assert detail["request_bytes"] == expected
+    inflight.end(token)
+
+
+async def test_live_llm_detail_sanitizes_persisted_payload(harness: Harness) -> None:
+    """Le repli base re-assainit : aucun en-tete ni cle ne fuit d'une ligne."""
+    async with harness.session_factory() as session:
+        row = LlmCall(
+            run_id="run-secret",
+            role="judge",
+            model="m/secret",
+            backend_id="backend-secret",
+            prompt_version="v1",
+            input_tokens=1,
+            output_tokens=1,
+            cached_tokens=0,
+            reasoning_tokens=0,
+            latency_ms=10,
+            cost_usd=0.0,
+            idempotency_key="key-secret",
+            status="error",
+            request_payload={
+                "model": "m/secret",
+                "messages": [{"role": "user", "content": "bonjour"}],
+                "api_key": "should-never-leak",
+                "headers": {
+                    "Authorization": "Bearer should-never-leak",
+                    "x-api-key": "should-never-leak",
+                },
+            },
+            request_bytes=99,
+            created_at=datetime(2026, 1, 1, 12, 0, 0, tzinfo=UTC),
+        )
+        session.add(row)
+        await session.flush()
+        call_id = row.id
+        await session.commit()
+
+    async with harness.client() as client:
+        headers = await login(client, "admin", "admin")
+        response = await client.get(f"/api/live/llm/{call_id}", headers=headers)
+
+    assert response.status_code == 200, response.text
+    assert "should-never-leak" not in response.text
+    assert "Authorization" not in response.text
+    detail = response.json()
+    assert detail["request_payload"] == {
+        "model": "m/secret",
+        "messages": [{"role": "user", "content": "bonjour"}],
+        "headers": {},
+    }

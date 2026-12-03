@@ -135,3 +135,76 @@ async def test_complete_releases_after_cancel(session: AsyncSession, tmp_path) -
     with pytest.raises(asyncio.CancelledError):
         await _complete(gateway, session, "inflight-cancel")
     assert inflight.snapshot() == []
+
+def test_snapshot_exposes_stable_id() -> None:
+    token = inflight.begin("translator", "m/id", run_id="run-id")
+    calls = inflight.snapshot()
+    assert len(calls) == 1
+    assert calls[0]["id"] == token
+    inflight.end(token)
+
+
+def test_set_request_captures_sanitized_snapshot_and_size() -> None:
+    token = inflight.begin("translator", "m/one", run_id="run-1", debug_payloads=True)
+    body = {
+        "model": "m/one",
+        "messages": [{"role": "user", "content": "bonjour"}],
+        "api_key": "should-never-leak",
+        "headers": {"Authorization": "Bearer should-never-leak"},
+    }
+    inflight.set_request(token, body)
+
+    entry = inflight.get(token)
+    assert entry is not None
+    assert entry["request_payload"] == {
+        "model": "m/one",
+        "messages": [{"role": "user", "content": "bonjour"}],
+        "headers": {},
+    }
+    assert "should-never-leak" not in str(entry["request_payload"])
+    assert isinstance(entry["request_bytes"], int)
+    assert entry["request_bytes"] > 0
+    assert entry["debug_payloads"] is True
+    inflight.end(token)
+
+
+def test_set_request_ignored_when_debug_payloads_are_disabled() -> None:
+    token = inflight.begin("translator", "m/one", debug_payloads=False)
+    inflight.set_request(token, {"model": "m/one", "messages": []})
+
+    entry = inflight.get(token)
+    assert entry is not None
+    assert entry["request_payload"] is None
+    assert entry["request_bytes"] is None
+    assert entry["debug_payloads"] is False
+    inflight.end(token)
+
+
+def test_completed_cache_keeps_detail_after_end() -> None:
+    token = inflight.begin("translator", "m/one", run_id="run-1", debug_payloads=True)
+    inflight.set_request(token, {"model": "m/one", "messages": []})
+    inflight.set_call(token, 42, "ok")
+    inflight.end(token)
+
+    assert inflight.snapshot() == []
+    entry = inflight.get(token)
+    assert entry is not None
+    assert entry["status"] == "ok"
+    assert entry["llm_call_id"] == 42
+    assert entry["request_payload"] == {"model": "m/one", "messages": []}
+    assert entry["elapsed_ms"] >= 0
+
+
+def test_completed_cache_is_bounded_to_twenty_entries() -> None:
+    """Un clic ne peut pas faire croitre le cache des appels termines sans fin."""
+    tokens = []
+    for index in range(25):
+        token = inflight.begin("translator", f"m/{index}")
+        tokens.append(token)
+        inflight.end(token)
+
+    # Les plus anciens sont evinces ; les plus recents restent consultables.
+    assert inflight.get(tokens[0]) is None
+    assert inflight.get(tokens[4]) is None
+    for token in tokens[5:]:
+        assert inflight.get(token) is not None

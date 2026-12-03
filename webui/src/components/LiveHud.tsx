@@ -1,7 +1,13 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, type JobProgress, type LiveSnapshot } from "../api";
+import {
+  api,
+  type JobProgress,
+  type LiveLlmCall,
+  type LiveLlmCallDetail,
+  type LiveSnapshot,
+} from "../api";
 import { useI18n } from "../i18n";
 import { Chip, cn, JOB_STATUS_KEYS, StatusPill } from "../ui";
 
@@ -31,6 +37,40 @@ function formatTime(value: string | null, locale: string): string {
   return date.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }
 
+function formatBytes(value: number | null | undefined, locale: string): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "--";
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 * 1024) {
+    return `${(value / 1024).toLocaleString(locale, { maximumFractionDigits: 1 })} KiB`;
+  }
+  return `${(value / (1024 * 1024)).toLocaleString(locale, { maximumFractionDigits: 1 })} MiB`;
+}
+
+function formatCost(value: number | null | undefined, locale: string): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "--";
+  return `$${value.toLocaleString(locale, {
+    minimumFractionDigits: 4,
+    maximumFractionDigits: 4,
+  })}`;
+}
+
+/** JSON lisible ; une chaine JSON est reformatee, un texte brut est rendu tel quel. */
+function prettyPayload(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "string") {
+    try {
+      return JSON.stringify(JSON.parse(value), null, 2);
+    } catch {
+      return value;
+    }
+  }
+  try {
+    return JSON.stringify(value, null, 2);
+  } catch {
+    return String(value);
+  }
+}
+
 function progressLine(progress: JobProgress | null, t: (key: string) => string): string | null {
   if (!progress) return null;
   if (progress.message) return progress.message;
@@ -45,24 +85,153 @@ function progressLine(progress: JobProgress | null, t: (key: string) => string):
   return progress.phase ?? null;
 }
 
+function MetaItem({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div>
+      <dt className="text-[11px] uppercase tracking-wide text-ink-mute">{label}</dt>
+      <dd className="mt-0.5 text-ink-soft">{children}</dd>
+    </div>
+  );
+}
+
+function LlmCallDetailBody({
+  call,
+  detail,
+  onCopy,
+  copyState,
+}: {
+  call: LiveLlmCall;
+  detail: LiveLlmCallDetail;
+  onCopy: () => void;
+  copyState: "idle" | "copied" | "failed";
+}) {
+  const { t, locale } = useI18n();
+  const request = prettyPayload(detail.request_payload);
+  const response = prettyPayload(detail.response_payload);
+  const thinking =
+    detail.thinking === null
+      ? "--"
+      : detail.thinking
+        ? t("hud.thinking.on")
+        : t("hud.thinking.off");
+
+  return (
+    <div className="space-y-5">
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs sm:grid-cols-4">
+        <MetaItem label={t("hud.col.role")}>{detail.role || call.role}</MetaItem>
+        <MetaItem label={t("hud.col.model")}>{detail.model || call.model}</MetaItem>
+        <MetaItem label={t("hud.detail.status")}>{detail.status}</MetaItem>
+        <MetaItem label={t("hud.col.duration")}>
+          {formatDuration(asNumber(detail.elapsed_ms ?? call.elapsed_ms), locale)}
+        </MetaItem>
+        <MetaItem label={t("hud.detail.cost")}>{formatCost(detail.cost_usd, locale)}</MetaItem>
+        <MetaItem label={t("hud.col.thinking")}>{thinking}</MetaItem>
+        <MetaItem label={t("hud.detail.request_size")}>
+          {formatBytes(detail.request_bytes, locale)}
+        </MetaItem>
+        <MetaItem label={t("hud.detail.response_size")}>
+          {formatBytes(detail.response_bytes, locale)}
+        </MetaItem>
+        <MetaItem label={t("hud.col.backend")}>{detail.backend_id ?? "--"}</MetaItem>
+        <MetaItem label={t("hud.col.run")}>{detail.run_id ?? "--"}</MetaItem>
+        <MetaItem label={t("hud.col.started")}>
+          {formatTime(detail.started_at ?? call.started_at, locale)}
+        </MetaItem>
+      </dl>
+
+      {detail.truncated && (
+        <p className="text-xs text-warn">{t("hud.detail.truncated")}</p>
+      )}
+
+      {!detail.available ? (
+        <div className="rounded-control border border-dashed border-line-strong bg-surface-2 px-4 py-6 text-center">
+          <p className="text-sm font-medium text-ink-soft">{t("hud.detail.not_recorded")}</p>
+          {detail.reason && (
+            <p className="mt-1 text-xs text-ink-mute">{detail.reason}</p>
+          )}
+        </div>
+      ) : (
+        <>
+          {detail.request_payload !== null && detail.request_payload !== undefined && (
+            <section aria-label={t("hud.detail.request")}>
+              <div className="mb-2 flex items-center gap-2">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-soft">
+                  {t("hud.detail.request")}
+                </h3>
+                <button
+                  type="button"
+                  onClick={onCopy}
+                  className="rounded-control border border-line-strong bg-surface-2 px-2 py-0.5 text-xs font-medium text-ink-soft hover:text-ink"
+                >
+                  {copyState === "copied"
+                    ? t("hud.detail.copied")
+                    : copyState === "failed"
+                      ? t("hud.detail.copy_failed")
+                      : t("hud.detail.copy")}
+                </button>
+              </div>
+              <pre className="ui-scroll max-h-80 overflow-auto rounded-control border border-line bg-surface-2 p-3 text-xs text-ink-soft">
+                <code>{request}</code>
+              </pre>
+            </section>
+          )}
+
+          {detail.response_payload !== null && detail.response_payload !== undefined && (
+            <section aria-label={t("hud.detail.response")}>
+              <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-soft">
+                {t("hud.detail.response")}
+              </h3>
+              <pre className="ui-scroll max-h-80 overflow-auto rounded-control border border-line bg-surface-2 p-3 text-xs text-ink-soft">
+                <code>{response}</code>
+              </pre>
+            </section>
+          )}
+
+          {detail.reasoning_note && (
+            <section aria-label={t("hud.col.thinking")}>
+              <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-ink-soft">
+                {t("hud.col.thinking")}
+              </h3>
+              <p className="ui-mono text-xs text-ink-mute">{detail.reasoning_note}</p>
+            </section>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 /**
  * Compteurs temps reel du bandeau : requetes LLM en vol et jobs actifs.
  *
  * Le detail s'ouvre dans un dialogue (Escape ou clic sur le fond). Les
  * compteurs sont rafraichis regulierement tant que la fenetre est visible ; le
- * detail ouvert passe a 2 s. Le registre LLM est process-local : les appels du
- * worker Temporal ne sont pas comptes ici (limite assumee, jamais inventee).
+ * detail ouvert passe a 2 s. Un clic sur une ligne LLM ouvre une seconde vue,
+ * en lecture seule, du corps de requete et de la reponse (debug opt-in).
+ * Le registre LLM est process-local : les appels du worker Temporal ne sont pas
+ * comptes ici (limite assumee, jamais inventee).
  */
 export function LiveHud() {
   const { t, label, locale } = useI18n();
   const [open, setOpen] = useState<DetailKind | null>(null);
+  const [selectedCall, setSelectedCall] = useState<LiveLlmCall | null>(null);
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const titleId = useId();
+  const detailTitleId = useId();
 
   const live = useQuery({
     queryKey: ["live"],
     queryFn: () => api<LiveSnapshot>("/live"),
     refetchInterval: open ? OPEN_POLL_MS : IDLE_POLL_MS,
     refetchIntervalInBackground: false,
+    staleTime: 1000,
+  });
+
+  const detail = useQuery({
+    queryKey: ["live", "llm", selectedCall?.id ?? ""],
+    queryFn: () => api<LiveLlmCallDetail>(`/live/llm/${encodeURIComponent(selectedCall!.id)}`),
+    enabled: selectedCall !== null,
+    retry: false,
     staleTime: 1000,
   });
 
@@ -73,24 +242,50 @@ export function LiveHud() {
   const jobs = (data?.jobs.jobs ?? []).slice(0, DETAIL_LIMIT);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open && !selectedCall) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(null);
+      if (event.key !== "Escape") return;
+      if (selectedCall) {
+        setSelectedCall(null);
+      } else {
+        setOpen(null);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open]);
+  }, [open, selectedCall]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open && !selectedCall) return;
     const previous = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
       document.body.style.overflow = previous;
     };
-  }, [open]);
+  }, [open, selectedCall]);
 
-  const close = () => setOpen(null);
+  useEffect(() => {
+    setCopyState("idle");
+  }, [selectedCall?.id]);
+
+  const close = () => {
+    setSelectedCall(null);
+    setOpen(null);
+  };
+
+  const closeCall = () => setSelectedCall(null);
+
+  const copyRequest = async () => {
+    if (!detail.data) return;
+    const text = prettyPayload(detail.data.request_payload);
+    try {
+      if (!navigator.clipboard) throw new Error("clipboard unavailable");
+      await navigator.clipboard.writeText(text);
+      setCopyState("copied");
+    } catch {
+      setCopyState("failed");
+    }
+  };
 
   return (
     <>
@@ -135,135 +330,199 @@ export function LiveHud() {
       {open !== null &&
         typeof document !== "undefined" &&
         createPortal(
-        <div
-          className="fixed inset-0 z-[100] flex items-start justify-center overflow-y-auto bg-black/45 p-4"
-          onClick={close}
-        >
           <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby={titleId}
-            className="my-6 w-full max-w-3xl rounded-card border border-line bg-surface shadow-pop"
-            onClick={(event) => event.stopPropagation()}
+            className="fixed inset-0 z-[100] flex items-start justify-center overflow-y-auto bg-black/45 p-4"
+            onClick={close}
           >
-            <header className="flex flex-wrap items-center gap-2.5 border-b border-line px-6 py-4">
-              <h2 id={titleId} className="text-base font-semibold text-ink">
-                {open === "llm" ? t("hud.title.llm") : t("hud.title.jobs")}
-              </h2>
-              <Chip tone={open === "llm" ? "run" : "accent"}>
-                {open === "llm" ? llmCount : jobsCount}
-              </Chip>
-              <span className="text-xs text-ink-mute">{t("hud.refresh_note")}</span>
-              <button
-                type="button"
-                onClick={close}
-                aria-label={t("hud.close")}
-                autoFocus
-                className="ml-auto rounded-control border border-line-strong bg-surface-2 px-2.5 py-1 text-xs font-medium text-ink-soft hover:text-ink"
-              >
-                {t("hud.close")}
-              </button>
-            </header>
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby={titleId}
+              className="my-6 w-full max-w-3xl rounded-card border border-line bg-surface shadow-pop"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <header className="flex flex-wrap items-center gap-2.5 border-b border-line px-6 py-4">
+                <h2 id={titleId} className="text-base font-semibold text-ink">
+                  {open === "llm" ? t("hud.title.llm") : t("hud.title.jobs")}
+                </h2>
+                <Chip tone={open === "llm" ? "run" : "accent"}>
+                  {open === "llm" ? llmCount : jobsCount}
+                </Chip>
+                <span className="text-xs text-ink-mute">{t("hud.refresh_note")}</span>
+                <button
+                  type="button"
+                  onClick={close}
+                  aria-label={t("hud.close")}
+                  autoFocus
+                  className="ml-auto rounded-control border border-line-strong bg-surface-2 px-2.5 py-1 text-xs font-medium text-ink-soft hover:text-ink"
+                >
+                  {t("hud.close")}
+                </button>
+              </header>
 
-            <div className="px-6 py-5">
-              {live.isError ? (
-                <p className="text-sm text-danger">{t("hud.error")}</p>
-              ) : live.isLoading && !data ? (
-                <p className="text-sm text-ink-mute">{t("common.loading")}</p>
-              ) : open === "llm" ? (
-                calls.length === 0 ? (
-                  <p className="text-sm text-ink-mute">{t("hud.empty.llm")}</p>
+              <div className="px-6 py-5">
+                {live.isError ? (
+                  <p className="text-sm text-danger">{t("hud.error")}</p>
+                ) : live.isLoading && !data ? (
+                  <p className="text-sm text-ink-mute">{t("common.loading")}</p>
+                ) : open === "llm" ? (
+                  calls.length === 0 ? (
+                    <p className="text-sm text-ink-mute">{t("hud.empty.llm")}</p>
+                  ) : (
+                    <div className="ui-scroll overflow-x-auto">
+                      <table className="w-full border-collapse text-sm">
+                        <thead>
+                          <tr className="border-b border-line text-left text-xs uppercase tracking-wide text-ink-mute">
+                            <th scope="col" className="px-2 py-2">{t("hud.col.role")}</th>
+                            <th scope="col" className="px-2 py-2">{t("hud.col.model")}</th>
+                            <th scope="col" className="px-2 py-2">{t("hud.col.run")}</th>
+                            <th scope="col" className="px-2 py-2">{t("hud.col.backend")}</th>
+                            <th scope="col" className="px-2 py-2">{t("hud.col.duration")}</th>
+                            <th scope="col" className="px-2 py-2">{t("hud.col.thinking")}</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {calls.map((call) => (
+                            <tr
+                              key={call.id}
+                              role="button"
+                              tabIndex={0}
+                              aria-label={t("hud.llm.row_aria", {
+                                role: call.role,
+                                model: call.model,
+                              })}
+                              title={t("hud.llm.row_title")}
+                              onClick={() => setSelectedCall(call)}
+                              onKeyDown={(event) => {
+                                if (event.key === "Enter" || event.key === " ") {
+                                  event.preventDefault();
+                                  setSelectedCall(call);
+                                }
+                              }}
+                              className="cursor-pointer border-b border-line/60 last:border-0 hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                            >
+                              <td className="px-2 py-2 font-medium text-ink">{call.role}</td>
+                              <td className="ui-mono px-2 py-2 text-ink-soft">{call.model}</td>
+                              <td className="ui-mono px-2 py-2 text-ink-mute">
+                                {call.run_id ? call.run_id.slice(0, 8) : "--"}
+                              </td>
+                              <td className="ui-mono px-2 py-2 text-ink-mute">
+                                {call.backend_id ?? "--"}
+                              </td>
+                              <td className="px-2 py-2 tabular-nums text-ink-soft">
+                                {formatDuration(call.elapsed_ms, locale)}
+                              </td>
+                              <td className="px-2 py-2 text-ink-mute">
+                                {call.thinking === null
+                                  ? "--"
+                                  : call.thinking
+                                    ? t("hud.thinking.on")
+                                    : t("hud.thinking.off")}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )
+                ) : jobs.length === 0 ? (
+                  <p className="text-sm text-ink-mute">{t("hud.empty.jobs")}</p>
                 ) : (
                   <div className="ui-scroll overflow-x-auto">
                     <table className="w-full border-collapse text-sm">
                       <thead>
                         <tr className="border-b border-line text-left text-xs uppercase tracking-wide text-ink-mute">
-                          <th scope="col" className="px-2 py-2">{t("hud.col.role")}</th>
-                          <th scope="col" className="px-2 py-2">{t("hud.col.model")}</th>
-                          <th scope="col" className="px-2 py-2">{t("hud.col.run")}</th>
-                          <th scope="col" className="px-2 py-2">{t("hud.col.backend")}</th>
-                          <th scope="col" className="px-2 py-2">{t("hud.col.duration")}</th>
-                          <th scope="col" className="px-2 py-2">{t("hud.col.thinking")}</th>
+                          <th scope="col" className="px-2 py-2">{t("hud.col.work")}</th>
+                          <th scope="col" className="px-2 py-2">{t("hud.col.stage")}</th>
+                          <th scope="col" className="px-2 py-2">{t("hud.col.status")}</th>
+                          <th scope="col" className="px-2 py-2">{t("hud.col.started")}</th>
+                          <th scope="col" className="px-2 py-2">{t("hud.col.progress")}</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {calls.map((call, index) => (
-                          <tr
-                            key={`${call.role}:${call.model}:${call.run_id ?? ""}:${call.started_at}:${index}`}
-                            className="border-b border-line/60 last:border-0"
-                          >
-                            <td className="px-2 py-2 font-medium text-ink">{call.role}</td>
-                            <td className="ui-mono px-2 py-2 text-ink-soft">{call.model}</td>
-                            <td className="ui-mono px-2 py-2 text-ink-mute">
-                              {call.run_id ? call.run_id.slice(0, 8) : "--"}
-                            </td>
-                            <td className="ui-mono px-2 py-2 text-ink-mute">
-                              {call.backend_id ?? "--"}
-                            </td>
-                            <td className="px-2 py-2 tabular-nums text-ink-soft">
-                              {formatDuration(call.elapsed_ms, locale)}
-                            </td>
-                            <td className="px-2 py-2 text-ink-mute">
-                              {call.thinking === null
-                                ? "--"
-                                : call.thinking
-                                  ? t("hud.thinking.on")
-                                  : t("hud.thinking.off")}
-                            </td>
-                          </tr>
-                        ))}
+                        {jobs.map((job) => {
+                          const statusKey = JOB_STATUS_KEYS[job.status];
+                          const progress = progressLine(job.progress, t);
+                          return (
+                            <tr key={job.id} className="border-b border-line/60 last:border-0">
+                              <td className="px-2 py-2">
+                                <div className="font-medium text-ink">
+                                  {job.work_title ?? job.work_id}
+                                </div>
+                                <div className="ui-mono text-xs text-ink-mute">{job.work_id}</div>
+                              </td>
+                              <td className="px-2 py-2 text-ink-soft">{job.stage}</td>
+                              <td className="px-2 py-2">
+                                <StatusPill
+                                  status={job.status}
+                                  label={statusKey ? label(statusKey) : job.status}
+                                />
+                              </td>
+                              <td className="px-2 py-2 tabular-nums text-ink-mute">
+                                {formatTime(job.started_at, locale)}
+                              </td>
+                              <td className="px-2 py-2 text-ink-soft">{progress ?? "--"}</td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
-                )
-              ) : jobs.length === 0 ? (
-                <p className="text-sm text-ink-mute">{t("hud.empty.jobs")}</p>
-              ) : (
-                <div className="ui-scroll overflow-x-auto">
-                  <table className="w-full border-collapse text-sm">
-                    <thead>
-                      <tr className="border-b border-line text-left text-xs uppercase tracking-wide text-ink-mute">
-                        <th scope="col" className="px-2 py-2">{t("hud.col.work")}</th>
-                        <th scope="col" className="px-2 py-2">{t("hud.col.stage")}</th>
-                        <th scope="col" className="px-2 py-2">{t("hud.col.status")}</th>
-                        <th scope="col" className="px-2 py-2">{t("hud.col.started")}</th>
-                        <th scope="col" className="px-2 py-2">{t("hud.col.progress")}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {jobs.map((job) => {
-                        const statusKey = JOB_STATUS_KEYS[job.status];
-                        const progress = progressLine(job.progress, t);
-                        return (
-                          <tr key={job.id} className="border-b border-line/60 last:border-0">
-                            <td className="px-2 py-2">
-                              <div className="font-medium text-ink">
-                                {job.work_title ?? job.work_id}
-                              </div>
-                              <div className="ui-mono text-xs text-ink-mute">{job.work_id}</div>
-                            </td>
-                            <td className="px-2 py-2 text-ink-soft">{job.stage}</td>
-                            <td className="px-2 py-2">
-                              <StatusPill
-                                status={job.status}
-                                label={statusKey ? label(statusKey) : job.status}
-                              />
-                            </td>
-                            <td className="px-2 py-2 tabular-nums text-ink-mute">
-                              {formatTime(job.started_at, locale)}
-                            </td>
-                            <td className="px-2 py-2 text-ink-soft">{progress ?? "--"}</td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+                )}
+              </div>
             </div>
-          </div>
-        </div>,
-        document.body,
+          </div>,
+          document.body,
+        )}
+
+      {selectedCall !== null &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[110] flex items-start justify-center overflow-y-auto bg-black/45 p-4"
+            onClick={closeCall}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby={detailTitleId}
+              className="my-6 w-full max-w-3xl rounded-card border border-line bg-surface shadow-pop"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <header className="flex flex-wrap items-center gap-2.5 border-b border-line px-6 py-4">
+                <h2 id={detailTitleId} className="text-base font-semibold text-ink">
+                  {t("hud.detail.title")}
+                </h2>
+                <Chip tone="run">{selectedCall.role}</Chip>
+                <span className="ui-mono text-xs text-ink-mute">{selectedCall.model}</span>
+                <button
+                  type="button"
+                  onClick={closeCall}
+                  aria-label={t("hud.close")}
+                  autoFocus
+                  className="ml-auto rounded-control border border-line-strong bg-surface-2 px-2.5 py-1 text-xs font-medium text-ink-soft hover:text-ink"
+                >
+                  {t("hud.close")}
+                </button>
+              </header>
+
+              <div className="px-6 py-5">
+                {detail.isError ? (
+                  <p className="text-sm text-danger">{t("hud.detail.error")}</p>
+                ) : detail.isLoading || !detail.data ? (
+                  <p className="text-sm text-ink-mute">{t("common.loading")}</p>
+                ) : (
+                  <LlmCallDetailBody
+                    call={selectedCall}
+                    detail={detail.data}
+                    onCopy={() => void copyRequest()}
+                    copyState={copyState}
+                  />
+                )}
+              </div>
+            </div>
+          </div>,
+          document.body,
         )}
     </>
   );

@@ -855,6 +855,8 @@ export interface Budget {
 
 /** Requete LLM en vol dans le processus web (jamais de prompt ni secret). */
 export interface LiveLlmCall {
+  /** Identifiant stable de l'entree (registre process-local). */
+  id: string;
   role: string;
   model: string;
   run_id: string | null;
@@ -862,6 +864,35 @@ export interface LiveLlmCall {
   started_at: string;
   elapsed_ms: number;
   thinking: boolean | null;
+}
+
+/**
+ * Detail en lecture seule d'un appel LLM (debug opt-in).
+ *
+ * available=false avec reason signale que le corps n'a pas ete capture
+ * (debug desactive, requete pas encore attachee, appel inconnu). truncated
+ * signale un payload borne a 1 MiB par l'API.
+ */export interface LiveLlmCallDetail {
+  id: string;
+  role: string;
+  model: string;
+  model_label: string | null;
+  run_id: string | null;
+  backend_id: string | null;
+  thinking: boolean | null;
+  status: string;
+  started_at: string | null;
+  elapsed_ms: number | null;
+  cost_usd: number | null;
+  request_payload: unknown;
+  request_bytes: number | null;
+  response_payload: unknown;
+  response_bytes: number | null;
+  cached: boolean | null;
+  reasoning_note: string | null;
+  available: boolean;
+  reason: string | null;
+  truncated: boolean;
 }
 
 export interface LiveLlm {
