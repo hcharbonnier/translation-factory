@@ -1506,6 +1506,8 @@ Etat de reference : HEAD `669d7dc` (merge de `eval/judge-second-rater-kimi` dans
       porte par la passerelle et le journal ; patches SQLite idempotents ; aucun
       backfill, aucune UI, comportement de cout/retry/verdict inchange. La
       **mesure du taux de reussite par passe** reste ouverte.
+      Verification sur `ai` : suite complete **2072 passes, 2 skips** ;
+      `ruff` et `mypy` propres (**183 fichiers**).
 - [x] **Verification** (03/12) : suite complete **2055 passes, 2 skips** ;
       `ruff` et `mypy` propres (**181 fichiers**) ; webui `npm test`
       **12 fichiers / 54 tests** et `npm run build` OK.
