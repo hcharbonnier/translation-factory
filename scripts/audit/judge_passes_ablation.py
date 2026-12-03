@@ -633,8 +633,12 @@ def _records_for_arm(
 ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
     """Aggregate passes by batch and return per-segment records plus coverage."""
     from factory.models.qa import JudgeResult
-
-    jsr = _jsr()
+    from factory.qa.judge import (
+        aggregate_judge_results,
+        e6_verdict,
+        major_verdict,
+        sanitize_judge_result,
+    )
     raw_by_id = {
         str(row["audit_id"]): row for row in raw_rows if row.get("status") == "ok"
     }
@@ -657,9 +661,9 @@ def _records_for_arm(
         for payload in sorted(batch_payloads, key=lambda row: int(row["pass_index"])):
             raw = raw_by_id[str(payload["audit_id"])]
             parsed = JudgeResult.model_validate(raw.get("parsed") or {})
-            bounded, _dropped = jsr.sanitize_judge_result(parsed)
+            bounded, _dropped = sanitize_judge_result(parsed)
             results.append(bounded)
-        aggregated = jsr.aggregate_judge_results(results)
+        aggregated = aggregate_judge_results(results)
         confidence = float(aggregated.confidence)
         batch_ids = [str(sid) for sid in (final_payload.get("segment_ids") or ())]
         for segment_id in batch_ids:
@@ -685,10 +689,10 @@ def _records_for_arm(
                 "judge_confidence": confidence,
                 "judge_issues": issues,
                 "judge_checks": checks,
-                "judge_major": jsr.major_verdict(issues, checks),
-                "judge_major_semantic": jsr.major_verdict(issues),
-                "judge_e6": jsr.e6_verdict(issues, checks, confidence=confidence),
-                "judge_e6_semantic": jsr.e6_verdict(issues, confidence=confidence),
+                "judge_major": major_verdict(issues, checks),
+                "judge_major_semantic": major_verdict(issues),
+                "judge_e6": e6_verdict(issues, checks, confidence=confidence),
+                "judge_e6_semantic": e6_verdict(issues, confidence=confidence),
                 "base_audit_id": base_id,
             }
     return records, {
@@ -705,6 +709,7 @@ def _per_pass_records(
 ) -> dict[str, dict[int, dict[str, str]]]:
     """Per-pass E.6 verdicts per segment, for inter-pass agreement."""
     from factory.models.qa import JudgeResult
+    from factory.qa.judge import e6_verdict, major_verdict, sanitize_judge_result
 
     jsr = _jsr()
     raw_by_id = {str(row["audit_id"]): row for row in raw_rows if row.get("status") == "ok"}
@@ -714,7 +719,7 @@ def _per_pass_records(
         if raw is None:
             continue
         parsed = JudgeResult.model_validate(raw.get("parsed") or {})
-        bounded, _dropped = jsr.sanitize_judge_result(parsed)
+        bounded, _dropped = sanitize_judge_result(parsed)
         confidence = float(bounded.confidence)
         by_segment: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for issue in bounded.issues:
@@ -727,9 +732,9 @@ def _per_pass_records(
             issues = by_segment.get(segment_key, [])
             checks = list(sample_row.get("judge_checks") or ())
             out[segment_key][int(payload["pass_index"])] = {
-                "e6": jsr.e6_verdict(issues, confidence=confidence),
-                "e6_operational": jsr.e6_verdict(issues, checks, confidence=confidence),
-                "major": jsr.major_verdict(issues),
+                "e6": e6_verdict(issues, confidence=confidence),
+                "e6_operational": e6_verdict(issues, checks, confidence=confidence),
+                "major": major_verdict(issues),
             }
     return out
 
@@ -791,6 +796,7 @@ def _interpass(
     sample_by_id: Mapping[str, Mapping[str, Any]],
 ) -> dict[str, Any]:
     from factory.models.qa import JudgeResult
+    from factory.qa.judge import e6_verdict, sanitize_judge_result
 
     jsr = _jsr()
     raw_by_id = {str(row["audit_id"]): row for row in raw_rows if row.get("status") == "ok"}
@@ -825,7 +831,7 @@ def _interpass(
             if raw is None:
                 break
             parsed = JudgeResult.model_validate(raw.get("parsed") or {})
-            bounded, _dropped = jsr.sanitize_judge_result(parsed)
+            bounded, _dropped = sanitize_judge_result(parsed)
             issues = [issue.model_dump() for issue in bounded.issues]
             pass_issues.append(_issue_key_set(issues, exact=False))
             pass_issues_exact.append(_issue_key_set(issues, exact=True))
@@ -842,10 +848,10 @@ def _interpass(
                     continue
                 segment_issues = by_segment.get(segment_key, [])
                 checks = list(sample_row.get("judge_checks") or ())
-                pass_verdicts[int(payload["pass_index"])][segment_key] = jsr.e6_verdict(
+                pass_verdicts[int(payload["pass_index"])][segment_key] = e6_verdict(
                     segment_issues, confidence=confidence
                 )
-                pass_verdicts_op[int(payload["pass_index"])][segment_key] = jsr.e6_verdict(
+                pass_verdicts_op[int(payload["pass_index"])][segment_key] = e6_verdict(
                     segment_issues, checks, confidence=confidence
                 )
         if len(pass_issues) != arm:
@@ -1071,6 +1077,9 @@ def _conclusion(
 
 
 def score(args: argparse.Namespace) -> dict[str, Any]:
+    from factory.qa.judge import e6_verdict as production_e6_verdict
+    from factory.qa.judge import major_verdict as production_major_verdict
+
     out_dir = Path(args.out)
     sample_rows = read_jsonl(args.sample)
     sample_by_id = {str(row["segment_id"]): row for row in sample_rows}
@@ -1107,8 +1116,8 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
                 continue
             item = dict(record)
             item.update(kimi)
-            item["kimi_major"] = jsr.major_verdict(kimi.get("kimi_issues") or ())
-            item["kimi_e6"] = jsr.e6_verdict(
+            item["kimi_major"] = production_major_verdict(kimi.get("kimi_issues") or ())
+            item["kimi_e6"] = production_e6_verdict(
                 kimi.get("kimi_issues") or (),
                 confidence=float(kimi.get("kimi_confidence") or 0.0),
             )
