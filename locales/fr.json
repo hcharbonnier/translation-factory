@@ -2,7 +2,7 @@
   "locale": "fr",
   "label": "Français",
   "source_locale": "",
-  "generated_at": "2026-12-02T23:48:53.886Z",
+  "generated_at": "2026-12-03T00:32:59.851Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -2589,6 +2589,11 @@
     "bible.relations.intro": {
       "text": "Les liens entre entités (« père de », « antagoniste de », « membre de »), avec les passages du texte qui les prouvent. Un nouveau libellé coexiste avec les précédents (évolution datée) ; l'édition révise les preuves.",
       "context": "Explanatory paragraph at the top of the relations tab of the vocabulary page.",
+      "help": "bible.relations"
+    },
+    "bible.relations.type": {
+      "text": "Type de relation",
+      "context": "Label preceding the relation wording in the relation list of the relations tab.",
       "help": "bible.relations"
     },
     "bible.relations.from_chapter": {

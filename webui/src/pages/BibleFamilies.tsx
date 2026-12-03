@@ -752,20 +752,24 @@ export function RelationsPanel({
       <ul className="space-y-2 text-sm">
         {relations.map((r) => (
           <li key={r.id} className="rounded border border-line p-2">
-            <div className="flex items-start gap-2">
-              <div>
-                <strong>
+            <div className="flex min-w-0 items-start gap-2">
+              <div className="min-w-0 flex-1">
+                <strong className="block break-words">
                   <EntityLabel entity={entityById(r.subject_id)} fallback={r.subject_id} />
                   <span aria-hidden="true"> &rarr; </span>
                   <EntityLabel entity={entityById(r.object_id)} fallback={r.object_id} />
-                </strong>{" "}
-                : {r.relation}
-                {r.from_chapter !== null && (
-                  <span className="text-xs text-ink-mute">
-                    {" "}
-                    {t("bible.relations.from_chapter", { chapter: r.from_chapter })}
+                </strong>
+                <div className="mt-1 flex min-w-0 flex-wrap items-baseline gap-x-1 text-xs">
+                  <span className="font-medium text-ink-mute">{t("bible.relations.type")}</span>
+                  <span className="min-w-0 break-words rounded-full border border-line bg-surface-3 px-1.5 py-0.5 text-ink">
+                    {r.relation}
                   </span>
-                )}
+                  {r.from_chapter !== null && (
+                    <span className="text-ink-mute">
+                      {t("bible.relations.from_chapter", { chapter: r.from_chapter })}
+                    </span>
+                  )}
+                </div>
                 <div className="text-xs text-ink-mute">
                   v{r.version} · {auteurLabel(t, r.auteur)}
                 </div>

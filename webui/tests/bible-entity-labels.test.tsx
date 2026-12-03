@@ -3,6 +3,8 @@ import { cleanup, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AddressRuleInfo, BibleEntity, RelationInfo } from "../src/api";
+import enBundle from "@locales/en.json";
+import frBundle from "@locales/fr.json";
 import {
   AddressMatrixPanel,
   RelationsPanel,
@@ -187,5 +189,41 @@ describe("relations entity labels", () => {
 
     expect(screen.getAllByText("Shan")).toHaveLength(2);
     expect(screen.getAllByText("(same)")).toHaveLength(2);
+  });
+
+  it("keeps the relation type in the DOM next to long entity names", () => {
+    const longSubject = entity(
+      "e5",
+      "Bartholomew the Very Long Subject Name of the Northern Court",
+      decision("Barthelemy du Tres Long Nom Sujet de la Cour du Nord"),
+    );
+    const longObject = entity(
+      "e6",
+      "Wilhelmina the Even Longer Object Name of the Southern Citadel",
+      decision("Wilhelmine du Nom Objet Encore Plus Long de la Citadelle du Sud"),
+    );
+    const relation = "sibling of the sworn blood oath";
+
+    renderWithProviders(
+      <RelationsPanel
+        workId="w1"
+        relations={[{ ...RELATION, subject_id: "e5", object_id: "e6", relation }]}
+        entities={[longSubject, longObject]}
+        canEdit={false}
+      />,
+    );
+
+    const typeValue = screen.getByText(relation);
+    expect(typeValue.textContent).toBe(relation);
+    expect(typeValue.getAttribute("title")).toBeNull();
+    expect(screen.getByText("Type")).toBeTruthy();
+    expect(screen.getByText(longSubject.canonical_form)).toBeTruthy();
+    expect(screen.getByText(longObject.canonical_form)).toBeTruthy();
+    expect(screen.getAllByText(/Barthelemy du Tres Long Nom Sujet/).length).toBeGreaterThan(0);
+  });
+
+  it("defines the relation type label in both locales", () => {
+    expect(enBundle.strings["bible.relations.type"]?.text).toBeTruthy();
+    expect(frBundle.strings["bible.relations.type"]?.text).toBeTruthy();
   });
 });
