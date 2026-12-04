@@ -251,9 +251,27 @@ def test_paired_delta_ci_perfect_agreement(mod: Any) -> None:
 
 def test_cost_latency_counts_finish_reason_truncation(mod: Any) -> None:
     rows = [
-        {"status": "ok", "latency_ms": 10, "input_tokens": 100, "output_tokens": 50, "finish_reason": "stop"},
-        {"status": "ok", "latency_ms": 30, "input_tokens": 100, "output_tokens": 10, "finish_reason": "length"},
-        {"status": "error", "latency_ms": 20, "input_tokens": 0, "output_tokens": 0, "error": "x"},
+        {
+            "status": "ok",
+            "latency_ms": 10,
+            "input_tokens": 100,
+            "output_tokens": 50,
+            "finish_reason": "stop",
+        },
+        {
+            "status": "ok",
+            "latency_ms": 30,
+            "input_tokens": 100,
+            "output_tokens": 10,
+            "finish_reason": "length",
+        },
+        {
+            "status": "error",
+            "latency_ms": 20,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "error": "x",
+        },
     ]
     result = mod._cost_latency(rows)
     assert result["calls"] == 3

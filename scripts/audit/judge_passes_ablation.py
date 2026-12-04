@@ -30,10 +30,11 @@ import sqlite3
 import sys
 import time
 from collections import Counter, defaultdict
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any
 
 MODEL = "deepseek/deepseek-v4.1-flash-1017"
 PROVIDER = "openrouter"
@@ -889,7 +890,7 @@ def _interpass(
     multiplicities: Counter[int] = Counter()
     occurrences = 0
     unique_keys = 0
-    for base_id, batch_payloads in sorted(payload_by_batch.items()):
+    for _base_id, batch_payloads in sorted(payload_by_batch.items()):
         arm = int(batch_payloads[0]["passes"])
         expected = set(range(arm))
         present = {int(payload["pass_index"]) for payload in batch_payloads}
@@ -957,7 +958,7 @@ def _interpass(
             pairwise_values.extend(1.0 if left == right else 0.0 for left, right in pairs)
         counts = Counter(key for keys in pass_issues for key in keys)
         union = set().union(*pass_issues) if pass_issues else set()
-        for index, keys in enumerate(pass_issues):
+        for keys in pass_issues:
             unique_yield_values.append(
                 sum(1 for key in keys if counts[key] == 1) / len(keys) if keys else 0.0
             )
@@ -1373,7 +1374,11 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
             issue for record in records.values() for issue in (record.get("judge_issues") or ())
         ]
         kimi_issues = [
-            issue for segment_id in records for issue in (kimi_by_segment.get(segment_id, {}).get("kimi_issues") or ())
+            issue
+            for segment_id in records
+            for issue in (
+                kimi_by_segment.get(segment_id, {}).get("kimi_issues") or ()
+            )
         ]
         gold_issues = [
             issue
@@ -1522,10 +1527,16 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
         "limitations": [
             "Le proxy Anthropic n'est pas une verite humaine ; Kimi n'est pas la verite.",
             "La scene compacte de production est absente des annotations et reste None dans tous les bras.",
-            "Une seule execution par bras ; l'accord inter-passes du bras 10 mesure la variabilite intra-bras.",
-            "Un premier passage du bras 1 a echoue sur un bug de mesure de cout (20 appels, cout non capture, pire cas estime 1.19 USD) ; ces sorties sont conservees sous run1_queueinflated/ et exclues des metriques.",
-            "Un premier passage des bras 1/3/10 a ete refait apres correction de la mesure de latence (attente de semaphore exclue) ; seuls les fichiers raw_arm{N}.jsonl finaux sont scores.",
-            "Cout mesure final 0.381 USD ; avec la tentative invalide, borne <= 1.57 USD, sous le plafond de 25 USD.",
+            "Une seule execution par bras ; l'accord inter-passes du bras 10 mesure la "
+            "variabilite intra-bras.",
+            "Un premier passage du bras 1 a echoue sur un bug de mesure de cout (20 appels, "
+            "cout non capture, pire cas estime 1.19 USD) ; ces sorties sont conservees sous "
+            "run1_queueinflated/ et exclues des metriques.",
+            "Un premier passage des bras 1/3/10 a ete refait apres correction de la mesure "
+            "de latence (attente de semaphore exclue) ; seuls les fichiers raw_arm{N}.jsonl "
+            "finaux sont scores.",
+            "Cout mesure final 0.381 USD ; avec la tentative invalide, borne <= 1.57 USD, "
+            "sous le plafond de 25 USD.",
             "Aucun seuil, prompt, modele, pipeline ou base de production n'a ete modifie.",
         ],
         "no_production_write": True,
@@ -1589,7 +1600,10 @@ def _write_markdown(path: str | Path, report: Mapping[str, Any]) -> Path:
     lines.append("")
     lines.append("## Cout, latence, troncatures")
     lines.append("")
-    lines.append("| Bras | appels | ok | erreurs | troncatures | cout USD | latence totale ms | latence moyenne ms | p50 ms | p95 ms |")
+    lines.append(
+        "| Bras | appels | ok | erreurs | troncatures | cout USD | "
+        "latence totale ms | latence moyenne ms | p50 ms | p95 ms |"
+    )
     lines.append("|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
     for arm in ("1", "3", "10"):
         cost = (report["cost"]["by_arm"].get(arm) or {})
@@ -1602,7 +1616,10 @@ def _write_markdown(path: str | Path, report: Mapping[str, Any]) -> Path:
     lines.append("")
     lines.append("## Qualite juge contre proxy (E.6 semantique, primaire)")
     lines.append("")
-    lines.append("| Bras | n | accuracy (IC95) | kappa (IC95) | sensibilite | specificite | PPV | NPV | prevalence |")
+    lines.append(
+        "| Bras | n | accuracy (IC95) | kappa (IC95) | sensibilite | specificite | "
+        "PPV | NPV | prevalence |"
+    )
     lines.append("|---:|---:|---|---|---:|---:|---:|---:|---:|")
     for arm in ("1", "3", "10"):
         item = (report["comparisons"].get(arm) or {}).get("proxy_full_vs_judge_e6_semantic") or {}
@@ -1786,10 +1803,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
-        if args.command in ("prepare", "score"):
-            result = args.func(args)
-        else:
-            result = asyncio.run(args.func(args))
+        result = (
+            args.func(args)
+            if args.command in ("prepare", "score")
+            else asyncio.run(args.func(args))
+        )
     except AblationError as exc:
         print(f"ERREUR: {exc}", file=sys.stderr)
         return 2
