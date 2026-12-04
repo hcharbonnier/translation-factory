@@ -185,9 +185,7 @@ def read_json(path: str | Path) -> Any:
 
 def read_jsonl(path: str | Path) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
-    for lineno, line in enumerate(
-        Path(path).read_text(encoding="utf-8").splitlines(), 1
-    ):
+    for lineno, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
         if not line.strip():
             continue
         try:
@@ -281,9 +279,7 @@ def _severity_rank(value: str) -> int:
 def _max_severity(issues: Sequence[Mapping[str, Any]]) -> str:
     if not issues:
         return "none"
-    return max(
-        (str(issue.get("severity") or "none") for issue in issues), key=_severity_rank
-    )
+    return max((str(issue.get("severity") or "none") for issue in issues), key=_severity_rank)
 
 
 def _primary_category(issues: Sequence[Mapping[str, Any]]) -> str:
@@ -351,9 +347,7 @@ def _issue_index(rows: Sequence[sqlite3.Row]) -> tuple[dict[str, dict[str, Any]]
     return grouped, missing_segment
 
 
-def _segment_translations(
-    conn: sqlite3.Connection, segment_id: str
-) -> list[TranslationText]:
+def _segment_translations(conn: sqlite3.Connection, segment_id: str) -> list[TranslationText]:
     rows = conn.execute(
         "select t.id, t.attempt, t.status, t.model, t.texte, s.source_text, "
         "c.[index] chapter_index, s.[index] segment_index "
@@ -390,11 +384,7 @@ def _choose_translation(
     for preferred in preferred_ids:
         if preferred in by_id and by_id[preferred].texte.strip():
             return by_id[preferred]
-    current = [
-        item
-        for item in translations
-        if item.status in ("accepted", "flagged") and item.texte.strip()
-    ]
+    current = [item for item in translations if item.status in ("accepted", "flagged") and item.texte.strip()]
     if current:
         return max(current, key=lambda item: item.translation_id)
     with_text = [item for item in translations if item.texte.strip()]
@@ -508,10 +498,7 @@ def _select_controls(
                 )
                 for row in rows
                 if str(row["segment_id"]) not in issue_segments
-                and (
-                    not evaluated_segments
-                    or str(row["segment_id"]) in evaluated_segments
-                )
+                and (not evaluated_segments or str(row["segment_id"]) in evaluated_segments)
             ]
         if not candidates:
             skipped += 1
@@ -626,10 +613,7 @@ def _packet_document(cases: Sequence[Case]) -> dict[str, Any]:
         "cases": [
             {
                 "id": case.opaque_id,
-                "context": [
-                    {"source": source, "target": target}
-                    for source, target in case.context
-                ],
+                "context": [{"source": source, "target": target} for source, target in case.context],
                 "source": case.source_text,
                 "target": case.target_text,
             }
@@ -789,9 +773,7 @@ def select(args: argparse.Namespace) -> dict[str, Any]:
         if stratum == "exclude":
             cosmetic_only += 1
             continue
-        case = _case_from_segment(
-            conn, segment_id=segment_id, entry=entry, stratum=stratum
-        )
+        case = _case_from_segment(conn, segment_id=segment_id, entry=entry, stratum=stratum)
         if case is None:
             unrecoverable += 1
             continue
@@ -817,9 +799,7 @@ def select(args: argparse.Namespace) -> dict[str, Any]:
     answer_key = _answer_key_document(cases)
     packet_path = write_json(out / "blind_packet.json", packet)
     write_json(out / "answer_key.json", answer_key)
-    (out / "blind_packet.md").write_text(
-        _packet_markdown(cases), encoding="utf-8", newline="\n"
-    )
+    (out / "blind_packet.md").write_text(_packet_markdown(cases), encoding="utf-8", newline="\n")
 
     db_sha = sha256_file(db_path)
     wal_sha = sha256_file(Path(f"{db_path}-wal"))
@@ -946,9 +926,7 @@ def build_schema(case_ids: Sequence[str]) -> dict[str, Any]:
     }
 
 
-def validate_answers(
-    parsed: Mapping[str, Any], case_ids: Sequence[str]
-) -> list[dict[str, str]]:
+def validate_answers(parsed: Mapping[str, Any], case_ids: Sequence[str]) -> list[dict[str, str]]:
     cases = parsed.get("cases")
     if not isinstance(cases, list):
         raise AuditError("response has no cases array")
@@ -1009,9 +987,7 @@ def prepare(args: argparse.Namespace) -> dict[str, Any]:
     case_ids = [str(case.get("id")) for case in cases]
     if len(set(case_ids)) != len(case_ids):
         raise AuditError("duplicate opaque case ids")
-    batches = [
-        cases[start : start + BATCH_SIZE] for start in range(0, len(cases), BATCH_SIZE)
-    ]
+    batches = [cases[start : start + BATCH_SIZE] for start in range(0, len(cases), BATCH_SIZE)]
     payloads: list[dict[str, Any]] = []
     batch_rows: list[dict[str, Any]] = []
     total_projection = 0.0
@@ -1035,23 +1011,16 @@ def prepare(args: argparse.Namespace) -> dict[str, Any]:
             {
                 "batch_id": f"B{index:02d}",
                 "case_ids": batch_ids,
-                "source_sha256": sha256_text(
-                    "\n".join(str(case.get("source", "")) for case in batch_cases)
-                ),
-                "target_sha256": sha256_text(
-                    "\n".join(str(case.get("target", "")) for case in batch_cases)
-                ),
+                "source_sha256": sha256_text("\n".join(str(case.get("source", "")) for case in batch_cases)),
+                "target_sha256": sha256_text("\n".join(str(case.get("target", "")) for case in batch_cases)),
             }
         )
     if total_projection > args.cap_usd:
         raise AuditError(
-            f"projection {total_projection:.2f} USD exceeds cap {args.cap_usd:.2f}; "
-            "reduce N or block"
+            f"projection {total_projection:.2f} USD exceeds cap {args.cap_usd:.2f}; reduce N or block"
         )
     write_jsonl(out / "payloads.jsonl", payloads)
-    write_json(
-        out / "batches.json", {"n_batches": len(batch_rows), "batches": batch_rows}
-    )
+    write_json(out / "batches.json", {"n_batches": len(batch_rows), "batches": batch_rows})
     manifest = {
         "created_at": utcnow(),
         "unit": "eval-judge-production-positives",
@@ -1075,9 +1044,7 @@ def prepare(args: argparse.Namespace) -> dict[str, Any]:
     return manifest
 
 
-def _post_json(
-    url: str, payload: Mapping[str, Any], key: str, timeout: int
-) -> dict[str, Any]:
+def _post_json(url: str, payload: Mapping[str, Any], key: str, timeout: int) -> dict[str, Any]:
     data = json.dumps(payload).encode("utf-8")
     request = urllib.request.Request(
         url,
@@ -1126,9 +1093,7 @@ def _call_once(*, payload: Mapping[str, Any], key: str, timeout: int) -> dict[st
 def _usage_value(usage: Mapping[str, Any], name: str) -> int:
     if name == "reasoning_tokens":
         details = usage.get("completion_tokens_details") or {}
-        value = (
-            details.get("reasoning_tokens") if isinstance(details, Mapping) else None
-        )
+        value = details.get("reasoning_tokens") if isinstance(details, Mapping) else None
     elif name == "cached_tokens":
         details = usage.get("prompt_tokens_details") or {}
         value = details.get("cached_tokens") if isinstance(details, Mapping) else None
@@ -1165,13 +1130,9 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         raise AuditError("empty key file")
     if args.cap_usd <= 0:
         raise AuditError("cap must be positive")
-    worst_remaining = sum(
-        float(payload["projected_worst_case_usd"]) for payload in payloads
-    )
+    worst_remaining = sum(float(payload["projected_worst_case_usd"]) for payload in payloads)
     if worst_remaining > args.cap_usd:
-        raise AuditError(
-            f"worst-case projection {worst_remaining:.2f} USD exceeds cap {args.cap_usd:.2f}"
-        )
+        raise AuditError(f"worst-case projection {worst_remaining:.2f} USD exceeds cap {args.cap_usd:.2f}")
     raw_rows: list[dict[str, Any]] = []
     response_rows: list[dict[str, Any]] = []
     spent = 0.0
@@ -1314,9 +1275,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                 f"{answer['id']},{answer['major_defect']},{answer['severity']},"
                 f'{answer["category"]},{answer["decision"]},"{comment}"'
             )
-    (out / "responses.csv").write_text(
-        "\n".join(csv_lines) + "\n", encoding="utf-8", newline="\n"
-    )
+    (out / "responses.csv").write_text("\n".join(csv_lines) + "\n", encoding="utf-8", newline="\n")
     print(json.dumps(summary, ensure_ascii=True, indent=2))
     if totals["errors"]:
         print(
@@ -1326,19 +1285,13 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     return summary
 
 
-def _wilson_ci(
-    successes: int, total: int, z: float = 1.959963984540054
-) -> dict[str, float | None]:
+def _wilson_ci(successes: int, total: int, z: float = 1.959963984540054) -> dict[str, float | None]:
     if total <= 0:
         return {"low": None, "high": None}
     phat = successes / total
     denominator = 1 + z * z / total
     centre = (phat + z * z / (2 * total)) / denominator
-    margin = (
-        z
-        * ((phat * (1 - phat) / total + z * z / (4 * total * total)) ** 0.5)
-        / denominator
-    )
+    margin = z * ((phat * (1 - phat) / total + z * z / (4 * total * total)) ** 0.5) / denominator
     return {
         "low": round(max(0.0, centre - margin), 6),
         "high": round(min(1.0, centre + margin), 6),
@@ -1397,9 +1350,7 @@ def _score_records(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     control_repair = sum(1 for record in controls if record["opus_major"])
     flagged_major = sum(1 for record in flagged if record["opus_major"])
     minor_minor_or_worse = sum(
-        1
-        for record in minor
-        if record["opus_severity"] in ("critical", "major", "minor")
+        1 for record in minor if record["opus_severity"] in ("critical", "major", "minor")
     )
 
     binary_pairs = [(record["judge_class"], record["opus_class"]) for record in records]
@@ -1410,16 +1361,9 @@ def _score_records(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         )
         for record in records
     ]
-    severity_pairs = [
-        (record["judge_severity"], record["opus_severity"]) for record in records
-    ]
-    category_pairs = [
-        (record["judge_primary_category"], record["opus_category"])
-        for record in flagged
-    ]
-    severe_category_pairs = [
-        (record["judge_primary_category"], record["opus_category"]) for record in severe
-    ]
+    severity_pairs = [(record["judge_severity"], record["opus_severity"]) for record in records]
+    category_pairs = [(record["judge_primary_category"], record["opus_category"]) for record in flagged]
+    severe_category_pairs = [(record["judge_primary_category"], record["opus_category"]) for record in severe]
 
     false_positives = [
         {
@@ -1458,13 +1402,9 @@ def _score_records(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 
     return {
         "n_records": len(records),
-        "n_inconsistent": sum(
-            1 for record in records if not record.get("opus_consistent", True)
-        ),
+        "n_inconsistent": sum(1 for record in records if not record.get("opus_consistent", True)),
         "inconsistent_case_ids": [
-            record["opaque_id"]
-            for record in records
-            if not record.get("opus_consistent", True)
+            record["opaque_id"] for record in records if not record.get("opus_consistent", True)
         ],
         "strata": {
             "severe": len(severe),
@@ -1477,37 +1417,21 @@ def _score_records(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
             "ppv": severe_major / len(severe) if severe else None,
             "wilson_95": _wilson_ci(severe_major, len(severe)),
             "opus_any_defect": sum(
-                1
-                for record in severe
-                if record["opus_severity"] in ("critical", "major", "minor")
+                1 for record in severe if record["opus_severity"] in ("critical", "major", "minor")
             ),
             "opus_any_defect_rate": (
-                sum(
-                    1
-                    for record in severe
-                    if record["opus_severity"] in ("critical", "major", "minor")
-                )
+                sum(1 for record in severe if record["opus_severity"] in ("critical", "major", "minor"))
                 / len(severe)
                 if severe
                 else None
             ),
             "opus_any_defect_wilson_95": _wilson_ci(
-                sum(
-                    1
-                    for record in severe
-                    if record["opus_severity"] in ("critical", "major", "minor")
-                ),
+                sum(1 for record in severe if record["opus_severity"] in ("critical", "major", "minor")),
                 len(severe),
             ),
-            "opus_accept": sum(
-                1 for record in severe if record["opus_class"] == "accepted"
-            ),
-            "opus_severity_counts": dict(
-                Counter(record["opus_severity"] for record in severe)
-            ),
-            "opus_category_counts": dict(
-                Counter(record["opus_category"] for record in severe)
-            ),
+            "opus_accept": sum(1 for record in severe if record["opus_class"] == "accepted"),
+            "opus_severity_counts": dict(Counter(record["opus_severity"] for record in severe)),
+            "opus_category_counts": dict(Counter(record["opus_category"] for record in severe)),
         },
         "control_false_negative": {
             "n": len(controls),
@@ -1515,40 +1439,22 @@ def _score_records(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
             "false_negative_rate": control_repair / len(controls) if controls else None,
             "wilson_95": _wilson_ci(control_repair, len(controls)),
             "opus_any_defect": sum(
-                1
-                for record in controls
-                if record["opus_severity"] in ("critical", "major", "minor")
+                1 for record in controls if record["opus_severity"] in ("critical", "major", "minor")
             ),
             "opus_any_defect_rate": (
-                sum(
-                    1
-                    for record in controls
-                    if record["opus_severity"] in ("critical", "major", "minor")
-                )
+                sum(1 for record in controls if record["opus_severity"] in ("critical", "major", "minor"))
                 / len(controls)
                 if controls
                 else None
             ),
             "opus_any_defect_wilson_95": _wilson_ci(
-                sum(
-                    1
-                    for record in controls
-                    if record["opus_severity"] in ("critical", "major", "minor")
-                ),
+                sum(1 for record in controls if record["opus_severity"] in ("critical", "major", "minor")),
                 len(controls),
             ),
-            "opus_flag": sum(
-                1 for record in controls if record["opus_class"] == "flagged"
-            ),
-            "opus_accept": sum(
-                1 for record in controls if record["opus_class"] == "accepted"
-            ),
-            "opus_severity_counts": dict(
-                Counter(record["opus_severity"] for record in controls)
-            ),
-            "opus_category_counts": dict(
-                Counter(record["opus_category"] for record in controls)
-            ),
+            "opus_flag": sum(1 for record in controls if record["opus_class"] == "flagged"),
+            "opus_accept": sum(1 for record in controls if record["opus_class"] == "accepted"),
+            "opus_severity_counts": dict(Counter(record["opus_severity"] for record in controls)),
+            "opus_category_counts": dict(Counter(record["opus_category"] for record in controls)),
         },
         "broad_flagged_ppv": {
             "n": len(flagged),
@@ -1560,31 +1466,23 @@ def _score_records(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
             "n": len(minor),
             "opus_minor_or_worse": minor_minor_or_worse,
             "opus_repair": sum(1 for record in minor if record["opus_major"]),
-            "opus_accept": sum(
-                1 for record in minor if record["opus_class"] == "accepted"
-            ),
-            "opus_severity_counts": dict(
-                Counter(record["opus_severity"] for record in minor)
-            ),
+            "opus_accept": sum(1 for record in minor if record["opus_class"] == "accepted"),
+            "opus_severity_counts": dict(Counter(record["opus_severity"] for record in minor)),
         },
         "agreement": {
             "binary_major": {
                 "metrics": _binary_metrics(binary_major_pairs),
-                "kappa": cohen_kappa(
-                    binary_major_pairs, classes=("accepted", "repair")
-                ),
+                "kappa": cohen_kappa(binary_major_pairs, classes=("accepted", "repair")),
             },
             "three_class": {
                 "kappa": cohen_kappa(binary_pairs, classes=JUDGE_CLASSES),
                 "confusion": confusion_matrix(binary_pairs, classes=JUDGE_CLASSES),
-                "accuracy": sum(1 for gold, pred in binary_pairs if gold == pred)
-                / len(binary_pairs)
+                "accuracy": sum(1 for gold, pred in binary_pairs if gold == pred) / len(binary_pairs)
                 if binary_pairs
                 else None,
             },
             "severity": {
-                "exact": sum(1 for gold, pred in severity_pairs if gold == pred)
-                / len(severity_pairs)
+                "exact": sum(1 for gold, pred in severity_pairs if gold == pred) / len(severity_pairs)
                 if severity_pairs
                 else None,
                 "kappa": cohen_kappa(severity_pairs, classes=SEVERITIES),
@@ -1592,8 +1490,7 @@ def _score_records(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
             },
             "category_all_flagged": {
                 "n": len(category_pairs),
-                "exact": sum(1 for gold, pred in category_pairs if gold == pred)
-                / len(category_pairs)
+                "exact": sum(1 for gold, pred in category_pairs if gold == pred) / len(category_pairs)
                 if category_pairs
                 else None,
                 "pairs": category_pairs,
@@ -1608,18 +1505,11 @@ def _score_records(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
             },
             "severity_severe": {
                 "n": len(severe),
-                "exact": sum(
-                    1
-                    for record in severe
-                    if record["judge_severity"] == record["opus_severity"]
-                )
+                "exact": sum(1 for record in severe if record["judge_severity"] == record["opus_severity"])
                 / len(severe)
                 if severe
                 else None,
-                "pairs": [
-                    (record["judge_severity"], record["opus_severity"])
-                    for record in severe
-                ],
+                "pairs": [(record["judge_severity"], record["opus_severity"]) for record in severe],
             },
         },
         "false_positive_inventory": false_positives,
@@ -1654,9 +1544,7 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
                 "opaque_id": opaque_id,
                 "stratum": str(meta.get("stratum") or "control"),
                 "judge_severity": judge_severity,
-                "judge_primary_category": str(
-                    meta.get("judge_primary_category") or "none"
-                ),
+                "judge_primary_category": str(meta.get("judge_primary_category") or "none"),
                 "judge_major": judge_severity in ("critical", "major"),
                 "judge_class": _judge_class(meta),
                 "opus_severity": opus_severity,
@@ -1682,9 +1570,7 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
         **_score_records(records),
     }
     write_json(out / "score.json", result)
-    (out / "summary.md").write_text(
-        _summary_markdown(result), encoding="utf-8", newline="\n"
-    )
+    (out / "summary.md").write_text(_summary_markdown(result), encoding="utf-8", newline="\n")
     print(
         json.dumps(
             {
@@ -1696,16 +1582,11 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
                 "broad_flagged_ppv": result["broad_flagged_ppv"],
                 "minor_calibration": result["minor_calibration"],
                 "agreement": result["agreement"],
-                "false_positive_ids": [
-                    item["opaque_id"] for item in result["false_positive_inventory"]
-                ],
+                "false_positive_ids": [item["opaque_id"] for item in result["false_positive_inventory"]],
                 "control_false_negative_ids": [
-                    item["opaque_id"]
-                    for item in result["control_false_negative_inventory"]
+                    item["opaque_id"] for item in result["control_false_negative_inventory"]
                 ],
-                "control_flag_ids": [
-                    item["opaque_id"] for item in result["control_flag_inventory"]
-                ],
+                "control_flag_ids": [item["opaque_id"] for item in result["control_flag_inventory"]],
             },
             ensure_ascii=True,
             indent=2,
@@ -1720,6 +1601,11 @@ def _summary_markdown(result: Mapping[str, Any]) -> str:
     broad = result["broad_flagged_ppv"]
     minor = result["minor_calibration"]
     agreement = result["agreement"]
+    false_positive_ids = ", ".join(item["opaque_id"] for item in result["false_positive_inventory"]) or "none"
+    control_fn_ids = (
+        ", ".join(item["opaque_id"] for item in result["control_false_negative_inventory"]) or "none"
+    )
+    control_flag_ids = ", ".join(item["opaque_id"] for item in result["control_flag_inventory"]) or "none"
     lines = [
         "# Production judge positives - blind audit summary",
         "",
@@ -1788,19 +1674,14 @@ def _summary_markdown(result: Mapping[str, Any]) -> str:
         "",
         (
             f"- Severe positives not confirmed at major/critical: "
-            f"{len(result['false_positive_inventory'])} "
-            f"({', '.join(item['opaque_id'] for item in result['false_positive_inventory']) or 'none'}); "
+            f"{len(result['false_positive_inventory'])} ({false_positive_ids}); "
             f"Opus severity counts: {severe['opus_severity_counts']}."
         ),
         (
             f"- Control false negatives (Opus repair): "
-            f"{len(result['control_false_negative_inventory'])} "
-            f"({', '.join(item['opaque_id'] for item in result['control_false_negative_inventory']) or 'none'})."
+            f"{len(result['control_false_negative_inventory'])} ({control_fn_ids})."
         ),
-        (
-            f"- Control flags (Opus minor): {len(result['control_flag_inventory'])} "
-            f"({', '.join(item['opaque_id'] for item in result['control_flag_inventory']) or 'none'})."
-        ),
+        (f"- Control flags (Opus minor): {len(result['control_flag_inventory'])} ({control_flag_ids})."),
         "",
         "Case-control design only; no population prevalence is claimed.",
         "",
@@ -1822,9 +1703,7 @@ def _ci(value: Mapping[str, Any]) -> str:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    select_parser = sub.add_parser(
-        "select", help="extract cases and build the blind packet"
-    )
+    select_parser = sub.add_parser("select", help="extract cases and build the blind packet")
     select_parser.add_argument("--db", required=True)
     select_parser.add_argument("--out", required=True)
     select_parser.set_defaults(func=select)

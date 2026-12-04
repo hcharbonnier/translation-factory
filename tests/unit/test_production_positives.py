@@ -45,9 +45,7 @@ def test_severity_helpers_and_stratum() -> None:
     assert audit._primary_category(issues) == "accuracy"
     assert audit._stratum(issues) == "severe"
     assert audit._stratum([{"category": "fluency", "severity": "minor"}]) == "minor"
-    assert (
-        audit._stratum([{"category": "fluency", "severity": "cosmetic"}]) == "exclude"
-    )
+    assert audit._stratum([{"category": "fluency", "severity": "cosmetic"}]) == "exclude"
     assert audit._stratum([]) == "exclude"
 
 
@@ -179,9 +177,7 @@ def _record(
         "judge_severity": judge_severity,
         "judge_primary_category": judge_category,
         "judge_major": judge_major,
-        "judge_class": "repair"
-        if judge_major
-        else ("flagged" if judge_severity == "minor" else "accepted"),
+        "judge_class": "repair" if judge_major else ("flagged" if judge_severity == "minor" else "accepted"),
         "opus_severity": opus_severity,
         "opus_category": opus_category,
         "opus_decision": opus_decision,
