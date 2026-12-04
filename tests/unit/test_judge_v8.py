@@ -492,7 +492,6 @@ def test_prepare_dry_run_and_score_fixture(tmp_path: Path, monkeypatch: pytest.M
         enriched_dir=FIXTURES,
         out_dir=out,
         protocol_path=FIXTURES / "protocol.md",
-        spec_path=spec,
         raw_path=raw_path,
         resamples=20,
     )
@@ -715,3 +714,542 @@ def test_bss_uses_each_population_base_rate() -> None:
     assert jv8.bss_score(too_high, labels) < 0
     other_labels = [True, True, False, False]
     assert jv8.bss_score([0.5] * 4, other_labels) == pytest.approx(0.0)
+
+
+# ---------------------------------------------------------------------------
+# Attempt 3 review additions
+# ---------------------------------------------------------------------------
+def _challenge_payload(audit_id: str, ids: list[str], set_name: str = "challenge") -> dict:
+    blocks = "\n\n".join(
+        f"[{sid}]\nSource : source.\nTraduction candidate : target." for sid in ids
+    )
+    return {
+        "audit_id": audit_id,
+        "base_id": "base",
+        "set_name": set_name,
+        "pass_index": 0,
+        "prompt_segment_ids": ids,
+        "id_map": {sid: f"p{sid}" for sid in ids},
+        "messages": [
+            {"role": "system", "content": "system"},
+            {
+                "role": "user",
+                "content": (
+                    "== CAS À ÉVALUER ==\n"
+                    "Évalue uniquement chaque case listée.\n\n"
+                    f"{blocks}\n\n"
+                    "SEED0 (passe 1/3)\n\nLangue de sortie : français.\n"
+                ),
+            },
+        ],
+        "prompt_sha256": "0" * 64,
+        "expected_input_tokens": 10,
+    }
+
+
+class _AlwaysInvalidJson:
+    async def call(self, payload: dict) -> jv8.CallResult:
+        return jv8.CallResult(
+            status="error", error="invalid JSON", invalid_output=True, cost_usd=0.0
+        )
+
+
+class _SplitThenValid:
+    def __init__(self, *, truncate: bool = False):
+        self.truncate = truncate
+        self.calls = 0
+
+    async def call(self, payload: dict) -> jv8.CallResult:
+        self.calls += 1
+        ids = payload["prompt_segment_ids"]
+        if self.calls <= 2:
+            if self.truncate:
+                parsed = {
+                    "issues": [],
+                    "confidence": 0.8,
+                    "segment_acceptance": [
+                        {"segment_id": ids[0], "accept_probability": 0.5}
+                    ],
+                }
+                return jv8.CallResult(
+                    status="ok",
+                    parsed=parsed,
+                    cost_usd=0.0,
+                    finish_reason="length",
+                    truncated=True,
+                )
+            return jv8.CallResult(
+                status="error",
+                cost_usd=0.0,
+                error="invalid JSON",
+                invalid_output=True,
+            )
+        return jv8.CallResult(
+            status="ok",
+            parsed={
+                "issues": [],
+                "confidence": 0.8,
+                "segment_acceptance": [
+                    {"segment_id": sid, "accept_probability": 0.5} for sid in ids
+                ],
+            },
+            cost_usd=0.0,
+        )
+
+
+def test_consecutive_failures_stop() -> None:
+    payloads = []
+    for index in range(12):
+        payload = _one_payload()
+        payload["audit_id"] = f"b{index}.v8p1of3"
+        payload["base_id"] = f"b{index}"
+        payloads.append(payload)
+    summary = asyncio.run(
+        jv8.execute_payloads(
+            payloads, _AlwaysInvalidJson(), jv8.CostGuard(25.0), concurrency=1
+        )
+    )
+    assert summary["failed"] is True
+    assert summary["stop_reason"] == "consecutive_failures"
+    assert summary["consecutive_failures"] == 10
+    assert summary["calls"] == 10
+    assert summary["not_run_count"] == 2
+
+
+def test_invalid_json_is_split() -> None:
+    payload = _challenge_payload("b.v8p1of3", ["C001", "C002"])
+    client = _SplitThenValid()
+    summary = asyncio.run(
+        jv8.execute_payloads([payload], client, jv8.CostGuard(25.0), concurrency=1)
+    )
+    assert summary["split"] == 1
+    assert summary["ok"] == 2
+    assert summary["calls"] == 3
+    assert client.calls == 4
+
+
+def test_truncation_with_missing_entries_is_split() -> None:
+    payload = _challenge_payload("b.v8p1of3", ["C001", "C002"])
+    summary = asyncio.run(
+        jv8.execute_payloads(
+            [payload],
+            _SplitThenValid(truncate=True),
+            jv8.CostGuard(25.0),
+            concurrency=1,
+        )
+    )
+    assert summary["split"] == 1
+    assert summary["ok"] == 2
+
+
+def test_panel_lot_is_never_split() -> None:
+    payload = _challenge_payload("b.v8p1of3", ["C001", "C002"], set_name="panel")
+    summary = asyncio.run(
+        jv8.execute_payloads(
+            [payload], _AlwaysInvalidJson(), jv8.CostGuard(25.0), concurrency=1
+        )
+    )
+    assert summary["split"] == 0
+    assert summary["errors"] == 1
+    assert jv8.split_payload(payload) is None
+
+
+def test_resolve_cost_rejects_untrusted_and_falls_back() -> None:
+    fallback = jv8.estimate_cost(1000, 100)
+    assert jv8.resolve_cost(
+        {"cost": float("nan")},
+        model=jv8.MODEL,
+        input_tokens=1000,
+        output_tokens=100,
+        cached_tokens=0,
+    ) == pytest.approx(fallback)
+    assert jv8.resolve_cost(
+        {"cost": -1.0},
+        model=jv8.MODEL,
+        input_tokens=1000,
+        output_tokens=100,
+        cached_tokens=0,
+    ) == pytest.approx(fallback)
+    assert jv8.resolve_cost(
+        {},
+        model=jv8.MODEL,
+        input_tokens=1000,
+        output_tokens=100,
+        cached_tokens=0,
+    ) == pytest.approx(fallback)
+    assert jv8.resolve_cost(
+        {"cost": 1e9},
+        model=jv8.MODEL,
+        input_tokens=1,
+        output_tokens=1,
+        cached_tokens=0,
+    ) == pytest.approx(1e9)
+    with pytest.raises(jv8.CostUnavailable):
+        jv8.resolve_cost(
+            {},
+            model="no-such-model-xyz",
+            input_tokens=10,
+            output_tokens=1,
+            cached_tokens=0,
+        )
+
+
+def test_cost_guard_uses_spent_plus_committed_for_80_percent() -> None:
+    guard = jv8.CostGuard(cap_usd=25.0)
+    assert guard.try_reserve(0.1)
+    guard.settle(0.1, 19.9)
+    assert guard.try_reserve(0.1)
+    assert not guard.try_reserve(0.01)
+    assert guard.blocked_reason == "budget_80_percent"
+
+
+def test_sensitivity_single_pass_major_is_not_dropped() -> None:
+    case = jv8.LabeledCase(
+        segment_id="s",
+        set_name="test",
+        opus_class="repair",
+        opus_major="repair",
+        opus_severity="major",
+        opus_category="accuracy",
+    )
+    major = {
+        "segment_id": "S1",
+        "category": "accuracy",
+        "severity": "major",
+        "description": "",
+        "quote": "",
+    }
+    record = jv8.SegmentRecord(
+        segment_id="s",
+        set_name="test",
+        case=case,
+        base_id="b",
+        probabilities=[0.4, None, None],
+        confidences=[0.8, None, None],
+        issues_by_pass=[[major], [], []],
+        passes_present=[True, False, False],
+    )
+    assert record.machine_major_class == "repair"
+
+
+def test_p6_minor_population_includes_any_minor_issue() -> None:
+    case = jv8.LabeledCase(
+        segment_id="s",
+        set_name="test",
+        opus_class="repair",
+        opus_major="repair",
+        opus_severity="major",
+        opus_category="accuracy",
+    )
+    major = {
+        "segment_id": "S1",
+        "category": "accuracy",
+        "severity": "major",
+        "description": "",
+        "quote": "",
+    }
+    minor = {
+        "segment_id": "S1",
+        "category": "style",
+        "severity": "minor",
+        "description": "",
+        "quote": "",
+    }
+    record = jv8.SegmentRecord(
+        segment_id="s",
+        set_name="test",
+        case=case,
+        base_id="b",
+        probabilities=[0.2, 0.2, 0.2],
+        confidences=[0.8, 0.8, 0.8],
+        issues_by_pass=[[major, minor], [major, minor], [major, minor]],
+    )
+    diag = jv8._diagnostics("test", [record], [record])
+    assert diag["p6_coherence"]["minor_n"] == 1
+
+
+def test_p4_groups_the_real_lot_across_sets() -> None:
+    test_case = jv8.LabeledCase(
+        segment_id="t",
+        set_name="test",
+        opus_class="accepted",
+        opus_major="accepted",
+        opus_severity="none",
+        opus_category="none",
+    )
+    dev_case = jv8.LabeledCase(
+        segment_id="d",
+        set_name="panel_dev",
+        opus_class="accepted",
+        opus_major="accepted",
+        opus_severity="none",
+        opus_category="none",
+    )
+    test_record = jv8.SegmentRecord(
+        segment_id="t",
+        set_name="test",
+        case=test_case,
+        base_id="lot",
+        probabilities=[0.8, 0.8, 0.8],
+        confidences=[0.8, 0.8, 0.8],
+        issues_by_pass=[[], [], []],
+    )
+    dev_record = jv8.SegmentRecord(
+        segment_id="d",
+        set_name="panel_dev",
+        case=dev_case,
+        base_id="lot",
+        probabilities=[0.2, 0.2, 0.2],
+        confidences=[0.8, 0.8, 0.8],
+        issues_by_pass=[[], [], []],
+    )
+    diag = jv8._diagnostics("test", [test_record], [test_record, dev_record])
+    assert diag["p4_resolution"]["batches_size_ge_2"] == 1
+    assert diag["p4_resolution"]["batches_with_positive_std"] == 1
+
+
+def test_parse_output_drops_unknown_issue_segment_ids() -> None:
+    parsed = jv8.parse_output(
+        {
+            "issues": [
+                {
+                    "segment_id": "X",
+                    "category": "accuracy",
+                    "severity": "major",
+                    "description": "",
+                    "quote": "",
+                }
+            ],
+            "confidence": 0.5,
+            "segment_acceptance": [{"segment_id": "S1", "accept_probability": 0.5}],
+        },
+        ["S1"],
+    )
+    assert parsed.issues == []
+    assert parsed.unknown_issue_ids == ["X"]
+
+
+def test_v8b_failure_downgrades_to_final_negative() -> None:
+    classification = {"verdict": "inconclusif_calibration"}
+    failed = jv8.apply_v8b_result(classification, {"eligible": False})
+    assert failed["verdict"] == "negatif_clair"
+    assert failed["v8_b_failed"] is True
+    assert failed["v8_b_verdict"] == "negatif_clair"
+    passed = jv8.apply_v8b_result(classification, {"eligible": True})
+    assert passed["verdict"] == "inconclusif_calibration"
+    assert passed["v8_b_failed"] is False
+
+
+def test_raw_journal_rehydrates_spend_and_ignores_trailing_partial_line(tmp_path: Path) -> None:
+    path = tmp_path / "raw.jsonl"
+    journal = jv8.RawJournal(path)
+    journal.append({"audit_id": "a", "status": "ok", "cost_usd": 0.01})
+    journal.append({"audit_id": "b", "status": "ok", "cost_usd": 0.02})
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write('{"partial":')
+    restarted = jv8.RawJournal(path)
+    assert len(restarted.rows) == 2
+    assert restarted.spent_usd == pytest.approx(0.03)
+    assert restarted.ok_ids == {"a", "b"}
+    assert jv8.pending_payloads([{"audit_id": "a"}, {"audit_id": "b"}], restarted) == []
+
+
+def test_pending_payloads_rebuilds_failed_split_child(tmp_path: Path) -> None:
+    path = tmp_path / "raw.jsonl"
+    parent = _challenge_payload("b.v8p1of3", ["C001", "C002"])
+    journal = jv8.RawJournal(path)
+    journal.append({"audit_id": "b.v8p1of3", "status": "split", "cost_usd": 0.0})
+    journal.append({"audit_id": "b.v8p1of3.s1", "status": "ok", "cost_usd": 0.01})
+    pending = jv8.pending_payloads([parent], journal)
+    assert [payload["audit_id"] for payload in pending] == ["b.v8p1of3.s2"]
+
+
+def test_class_count_policy_totals_and_repairs_only() -> None:
+    sets = {
+        "panel_dev": [None] * 39,
+        "test": [None] * 61,
+        "challenge": [None] * 32,
+        "enriched": [None] * 587,
+    }
+    stats = {
+        "panel_dev": {"accepted": 20, "flagged": 17, "repair": 2},
+        "test": {"accepted": 26, "flagged": 32, "repair": 3},
+        "challenge": {"accepted": 13, "flagged": 13, "repair": 6},
+        "enriched": {"accepted": 400, "flagged": 169, "repair": 18},
+    }
+    jv8.validate_frozen_counts(stats, sets)  # accepted/flagged split may differ
+    stats["challenge"]["repair"] = 7
+    with pytest.raises(jv8.JudgeV8Error, match="repairs"):
+        jv8.validate_frozen_counts(stats, sets)
+
+
+def test_out_dir_refuses_docs_and_repo_root() -> None:
+    with pytest.raises(jv8.JudgeV8Error, match="refusing"):
+        jv8._assert_safe_out_dir(Path("docs") / "judge-v8")
+    with pytest.raises(jv8.JudgeV8Error, match="refusing"):
+        jv8._assert_safe_out_dir(Path("."))
+
+
+def test_execute_gating_confirm_key_and_frozen_spec(tmp_path: Path) -> None:
+    out, _manifest, _spec = _prepare(tmp_path)
+    key = tmp_path / "key"
+    key.write_text("secret", encoding="utf-8")
+    if os.name == "posix":
+        key.chmod(0o600)
+    with pytest.raises(jv8.JudgeV8Error, match="confirm"):
+        jv8.main(["run", "--out", str(out), "--execute", "--key-file", str(key)])
+    with pytest.raises(jv8.JudgeV8Error, match="key-file"):
+        jv8.main(["run", "--out", str(out), "--execute", "--confirm"])
+    with pytest.raises(jv8.JudgeV8Error, match="non-frozen"):
+        jv8.main(
+            [
+                "run",
+                "--out",
+                str(out),
+                "--execute",
+                "--confirm",
+                "--key-file",
+                str(key),
+            ]
+        )
+
+
+def test_cli_dry_run_has_no_network(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    spec = _spec(tmp_path)
+    monkeypatch.setattr(jv8, "default_pass_seeds", lambda: SEEDS)
+    monkeypatch.setattr(
+        jv8, "HttpJudgeClient", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("network"))
+    )
+    code = jv8.main(
+        [
+            "dry-run",
+            "--v7-dir",
+            str(FIXTURES),
+            "--enriched-dir",
+            str(FIXTURES),
+            "--out",
+            str(tmp_path / "cli"),
+            "--spec",
+            str(spec),
+            "--protocol",
+            str(FIXTURES / "protocol.md"),
+        ]
+    )
+    assert code == 0
+
+
+def test_manifest_records_backend_protocol_commit_and_lot_composition(tmp_path: Path) -> None:
+    _out, manifest, _spec = _prepare(tmp_path)
+    assert manifest["backend"]["concurrency"] == 5
+    assert manifest["max_attempts"] == 2
+    assert manifest["consecutive_failure_limit"] == 10
+    assert manifest["gate"]["ece_negative_max"] == 0.20
+    assert manifest["gate"]["exclusion_max"] == 0.05
+    assert len(manifest["lot_composition"]) == 16
+    assert manifest["lot_composition_sha256"]
+    assert "harness_commit" in manifest
+    assert "protocol_commit" in manifest
+
+
+def test_spec_from_manifest_refuses_tampering(tmp_path: Path) -> None:
+    _out, manifest, spec = _prepare(tmp_path)
+    spec.write_text(spec.read_text(encoding="utf-8") + " ", encoding="utf-8")
+    with pytest.raises(jv8.JudgeV8Error, match="spec hash"):
+        jv8.spec_from_manifest(manifest)
+
+
+def test_second_annotator_selection_and_run(tmp_path: Path) -> None:
+    _out, _manifest, spec = _prepare(tmp_path)
+    datasets = _datasets(spec)
+    cases = jv8.select_second_annotator_cases(datasets)
+    assert cases == jv8.select_second_annotator_cases(datasets)
+    assert all(case.set_name in ("challenge", "enriched") for case in cases)
+    assert len(cases) <= 60
+    payloads = jv8.read_jsonl(_out / "payloads.jsonl")
+
+    class _Ok:
+        async def call(self, payload: dict) -> jv8.CallResult:
+            ids = payload["prompt_segment_ids"]
+            return jv8.CallResult(
+                status="ok",
+                parsed={
+                    "issues": [],
+                    "confidence": 0.8,
+                    "segment_acceptance": [
+                        {"segment_id": sid, "accept_probability": 0.5} for sid in ids
+                    ],
+                },
+                cost_usd=0.0,
+            )
+
+    summary = asyncio.run(
+        jv8.run_second_annotator(
+            payloads, cases, _Ok(), jv8.CostGuard(cap_usd=5.0), concurrency=1
+        )
+    )
+    assert summary["cases"] == len(cases)
+    assert summary["payloads"] >= 1
+    assert summary["calls"] == summary["payloads"]
+    assert summary["blocked"] is False
+
+
+class _InterruptAfter:
+    def __init__(self, after: int):
+        self.after = after
+        self.calls = 0
+
+    async def call(self, payload: dict) -> jv8.CallResult:
+        self.calls += 1
+        if self.calls > self.after:
+            raise KeyboardInterrupt("simulated kill")
+        ids = payload["prompt_segment_ids"]
+        return jv8.CallResult(
+            status="ok",
+            parsed={
+                "issues": [],
+                "confidence": 0.8,
+                "segment_acceptance": [
+                    {"segment_id": sid, "accept_probability": 0.5} for sid in ids
+                ],
+            },
+            cost_usd=0.01,
+        )
+
+
+def test_interrupted_run_rehydrates_spend_and_skips_completed_calls(tmp_path: Path) -> None:
+    path = tmp_path / "raw.jsonl"
+    journal = jv8.RawJournal(path)
+    payloads = []
+    for index in range(3):
+        payload = _one_payload()
+        payload["audit_id"] = f"b{index}.v8p1of3"
+        payload["base_id"] = f"b{index}"
+        payloads.append(payload)
+    with pytest.raises(KeyboardInterrupt):
+        asyncio.run(
+            jv8.execute_payloads(
+                payloads,
+                _InterruptAfter(2),
+                jv8.CostGuard(25.0),
+                concurrency=1,
+                journal=journal,
+            )
+        )
+    restarted = jv8.RawJournal(path)
+    assert restarted.spent_usd == pytest.approx(0.02)
+    assert restarted.ok_ids == {"b0.v8p1of3", "b1.v8p1of3"}
+    pending = jv8.pending_payloads(payloads, restarted)
+    assert [payload["audit_id"] for payload in pending] == ["b2.v8p1of3"]
+
+
+def test_journal_compaction_drops_rows_from_a_different_prompt(tmp_path: Path) -> None:
+    path = tmp_path / "raw.jsonl"
+    journal = jv8.RawJournal(path)
+    journal.append({"audit_id": "old", "status": "ok", "cost_usd": 0.01, "prompt_sha256": "old"})
+    journal.append({"audit_id": "new", "status": "ok", "cost_usd": 0.02, "prompt_sha256": "new"})
+    journal.compact(
+        [row for row in journal.rows if row.get("prompt_sha256") == "new"]
+    )
+    restarted = jv8.RawJournal(path)
+    assert restarted.spent_usd == pytest.approx(0.02)
+    assert restarted.ok_ids == {"new"}

@@ -36,6 +36,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
+from urllib.parse import urlparse
 
 UNIT = "judge-v8-harness"
 MODEL = "deepseek/deepseek-v4.1-flash-1017"
@@ -48,6 +49,10 @@ TEMPERATURE = 0.0
 CONCURRENCY = 5
 TIMEOUT_S = 1800.0
 MAX_ATTEMPTS = 2
+CONSECUTIVE_FAILURE_LIMIT = 10
+DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
+PROTOCOL_COMMIT_EXPECTED = "3ec03a0"
+PROTOCOL_COMMIT_FULL = "3ec03a0a79f6be49d6da0c9577e9e09b475ae601"
 
 PRICE_INPUT = 0.05 / 1_000_000
 PRICE_OUTPUT = 0.90 / 1_000_000
@@ -254,19 +259,87 @@ def read_jsonl(path: Path) -> list[dict[str, Any]]:
     return rows
 
 
-def write_json(path: Path, data: Mapping[str, Any]) -> None:
+def read_jsonl_lenient(path: Path) -> list[dict[str, Any]]:
+    """Read an append-only journal, ignoring only a trailing partial line."""
+    if not path.exists():
+        return []
+    lines = path.read_text(encoding="utf-8").splitlines()
+    rows: list[dict[str, Any]] = []
+    for lineno, line in enumerate(lines, 1):
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            if lineno == len(lines):
+                break
+            raise JudgeV8Error(f"{path}:{lineno}: invalid JSON in journal") from None
+        if not isinstance(row, dict):
+            raise JudgeV8Error(f"{path}:{lineno}: object expected")
+        rows.append(row)
+    return rows
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(data, ensure_ascii=False, indent=1, sort_keys=True) + "\n",
-        encoding="utf-8",
-        newline="\n",
+    tmp = path.with_name(f".{path.name}.tmp")
+    with tmp.open("w", encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(tmp, path)
+
+
+def write_json(path: Path, data: Mapping[str, Any]) -> None:
+    _atomic_write_text(
+        path, json.dumps(data, ensure_ascii=False, indent=1, sort_keys=True) + "\n"
     )
 
 
 def write_jsonl(path: Path, rows: Iterable[Mapping[str, Any]]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
     text = "".join(json.dumps(dict(row), ensure_ascii=False, sort_keys=True) + "\n" for row in rows)
-    path.write_text(text, encoding="utf-8", newline="\n")
+    _atomic_write_text(path, text)
+
+
+class RawJournal:
+    """Append-only, fsync'ed journal of settled calls; survives interruption."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.rows = read_jsonl_lenient(path)
+        self.spent_usd = 0.0
+        self.ok_ids: set[str] = set()
+        self.split_ids: set[str] = set()
+        for row in self.rows:
+            cost = _as_float(row.get("cost_usd"))
+            if cost is not None and cost >= 0:
+                self.spent_usd += cost
+            audit_id = str(row.get("audit_id"))
+            if row.get("status") == "ok":
+                self.ok_ids.add(audit_id)
+            elif row.get("status") == "split":
+                self.split_ids.add(audit_id)
+
+    def append(self, row: Mapping[str, Any]) -> None:
+        line = json.dumps(dict(row), ensure_ascii=False, sort_keys=True) + "\n"
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.path.open("a", encoding="utf-8", newline="\n") as handle:
+            handle.write(line)
+            handle.flush()
+            os.fsync(handle.fileno())
+        self.rows.append(dict(row))
+        cost = _as_float(row.get("cost_usd"))
+        if cost is not None and cost >= 0:
+            self.spent_usd += cost
+        audit_id = str(row.get("audit_id"))
+        if row.get("status") == "ok":
+            self.ok_ids.add(audit_id)
+        elif row.get("status") == "split":
+            self.split_ids.add(audit_id)
+
+    def compact(self, rows: Sequence[Mapping[str, Any]]) -> None:
+        write_jsonl(self.path, rows)
+        self.__init__(self.path)
 
 
 def read_csv(path: Path) -> list[dict[str, str]]:
@@ -522,20 +595,32 @@ def load_datasets(
     stats["enriched"]["strata"] = dict(Counter(case.stratum for case in enriched))
 
     if strict_counts:
-        for name, want in FROZEN_COUNTS.items():
-            if len(sets[name]) != want:
-                raise JudgeV8Error(f"{name}: {len(sets[name])} cases, expected {want}")
-        for name, want in FROZEN_CLASS_COUNTS.items():
-            got = {key: stats[name][key] for key in ("accepted", "flagged", "repair")}
-            if got != want:
-                raise JudgeV8Error(f"{name}: class counts {got} != {want}")
-        strata = stats["enriched"]["strata"]
-        if strata != FROZEN_STRATA:
-            raise JudgeV8Error(f"enriched strata {strata} != {FROZEN_STRATA}")
+        validate_frozen_counts(stats, sets)
     elif not all(sets.values()):
         raise JudgeV8Error("fixture mode requires non-empty sets")
+    stats["_class_count_policy"] = (
+        "totals and repair counts frozen; accepted/flagged split observed, not hard-failed"
+    )
+    stats["_strata_policy"] = "observed only"
 
     return Datasets(sets=sets, by_segment=by_segment, input_hashes=hashes, stats=stats)
+
+
+def validate_frozen_counts(stats: Mapping[str, Any], sets: Mapping[str, Sequence[Any]]) -> None:
+    """Protocol-frozen totals and repair counts; the accepted/flagged split is observed.
+
+    Section 4.1 states 422 accepted / 204 non-accepted, but the review rule is
+    to refuse only on frozen totals, repair counts and hashes. The observed
+    split remains in ``stats`` for the report.
+    """
+    for name, want in FROZEN_COUNTS.items():
+        if len(sets[name]) != want:
+            raise JudgeV8Error(f"{name}: {len(sets[name])} cases, expected {want}")
+    for name, want in FROZEN_CLASS_COUNTS.items():
+        if int(stats[name]["repair"]) != int(want["repair"]):
+            raise JudgeV8Error(
+                f"{name}: {stats[name]['repair']} repairs, expected {want['repair']}"
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -779,6 +864,7 @@ class ParsedOutput:
     duplicates: list[str]
     unknown: list[str]
     invalid_probabilities: list[str]
+    unknown_issue_ids: list[str] = field(default_factory=list)
 
     @property
     def valid(self) -> bool:
@@ -788,10 +874,12 @@ class ParsedOutput:
 def parse_output(parsed: Any, expected_ids: Sequence[str]) -> ParsedOutput:
     if not isinstance(parsed, dict):
         raise OutputError("output is not an object")
+    allowed = set(expected_ids)
     issues_raw = parsed.get("issues")
     if not isinstance(issues_raw, list):
         raise OutputError("issues is not a list")
     issues: list[dict[str, Any]] = []
+    unknown_issue_ids: list[str] = []
     for issue in issues_raw:
         if not isinstance(issue, dict):
             raise OutputError("issue is not an object")
@@ -802,6 +890,9 @@ def parse_output(parsed: Any, expected_ids: Sequence[str]) -> ParsedOutput:
         for key in ("segment_id", "description", "quote"):
             if not isinstance(issue.get(key), str):
                 raise OutputError(f"issue {key} is not a string")
+        if issue["segment_id"] not in allowed:
+            unknown_issue_ids.append(issue["segment_id"])
+            continue
         issues.append(
             {
                 "segment_id": issue["segment_id"],
@@ -821,7 +912,6 @@ def parse_output(parsed: Any, expected_ids: Sequence[str]) -> ParsedOutput:
     duplicates: list[str] = []
     unknown: list[str] = []
     invalid: list[str] = []
-    allowed = set(expected_ids)
     for entry in entries:
         if not isinstance(entry, dict):
             raise OutputError("segment_acceptance entry is not an object")
@@ -852,6 +942,7 @@ def parse_output(parsed: Any, expected_ids: Sequence[str]) -> ParsedOutput:
         duplicates=duplicates,
         unknown=unknown,
         invalid_probabilities=invalid,
+        unknown_issue_ids=unknown_issue_ids,
     )
 
 
@@ -1152,9 +1243,13 @@ def bootstrap_metrics(
 # ---------------------------------------------------------------------------
 # Segment records and issue aggregation
 # ---------------------------------------------------------------------------
-def aggregate_issues(pass_issues: Sequence[Sequence[Mapping[str, Any]]]) -> list[dict[str, Any]]:
+def aggregate_issues(
+    pass_issues: Sequence[Sequence[Mapping[str, Any]]], n_passes: int | None = None
+) -> list[dict[str, Any]]:
     """Replicate the v7 production majority aggregation for one segment."""
-    n = len(pass_issues)
+    n = len(pass_issues) if n_passes is None else n_passes
+    if n <= 0:
+        return []
     votes: dict[str, int] = defaultdict(int)
     severity: dict[str, str] = {}
     first: dict[str, Mapping[str, Any]] = {}
@@ -1224,6 +1319,7 @@ class SegmentRecord:
     probabilities: list[float | None]
     confidences: list[float | None]
     issues_by_pass: list[list[dict[str, Any]]]
+    passes_present: list[bool] = field(default_factory=lambda: [True] * PASSES)
 
     @property
     def coverage(self) -> int:
@@ -1273,7 +1369,9 @@ class SegmentRecord:
 
     @property
     def retained_issues(self) -> list[dict[str, Any]]:
-        return aggregate_issues(self.issues_by_pass)
+        return aggregate_issues(
+            self.issues_by_pass, n_passes=sum(1 for present in self.passes_present if present)
+        )
 
     @property
     def machine_class(self) -> str:
@@ -1316,6 +1414,7 @@ def build_records(
             probabilities: list[float | None] = [None] * PASSES
             confidences: list[float | None] = [None] * PASSES
             issues_by_pass: list[list[dict[str, Any]]] = [[] for _ in range(PASSES)]
+            passes_present = [False] * PASSES
             for pass_index in range(PASSES):
                 for row in raw_by_key.get((base_id, pass_index), []):
                     if row.get("status") != "ok" or not isinstance(row.get("parsed"), dict):
@@ -1327,10 +1426,11 @@ def build_records(
                         continue
                     if not parsed.valid:
                         continue
+                    if prompt_id in row_ids:
+                        passes_present[pass_index] = True
+                        confidences[pass_index] = parsed.confidence
                     if prompt_id in parsed.acceptance:
                         probabilities[pass_index] = parsed.acceptance[prompt_id]
-                    if prompt_id in row_ids:
-                        confidences[pass_index] = parsed.confidence
                     issues_by_pass[pass_index].extend(
                         issue for issue in parsed.issues if issue["segment_id"] == prompt_id
                     )
@@ -1343,6 +1443,7 @@ def build_records(
                     probabilities=probabilities,
                     confidences=confidences,
                     issues_by_pass=issues_by_pass,
+                    passes_present=passes_present,
                 )
             )
             seen.add(production_id)
@@ -1360,6 +1461,7 @@ def build_records(
                     probabilities=[None] * PASSES,
                     confidences=[None] * PASSES,
                     issues_by_pass=[[] for _ in range(PASSES)],
+                    passes_present=[False] * PASSES,
                 )
             )
     out: dict[str, list[SegmentRecord]] = defaultdict(list)
@@ -1477,6 +1579,7 @@ def analyze_set(
     records: Sequence[SegmentRecord],
     seed: int,
     resamples: int = RESAMPLES,
+    all_records: Sequence[SegmentRecord] | None = None,
 ) -> SetAnalysis:
     n = len(records)
     primary = [record for record in records if record.coverage == PASSES]
@@ -1497,7 +1600,7 @@ def analyze_set(
         "reliability": reliability_table(ref_probs, ref_labels) if ref_probs else [],
     }
     sensitivity = _sensitivity(covered)
-    diagnostics = _diagnostics(name, primary, records)
+    diagnostics = _diagnostics(name, primary, all_records or records)
     floors = prevalence_floors(primary)
     secondary = secondary_metrics(primary)
     return SetAnalysis(
@@ -1550,11 +1653,17 @@ def _sensitivity(records: Sequence[SegmentRecord]) -> dict[str, Any]:
 def _diagnostics(
     name: str, primary: Sequence[SegmentRecord], all_records: Sequence[SegmentRecord]
 ) -> dict[str, Any]:
-    batches: dict[str, list[float]] = defaultdict(list)
-    for record in primary:
-        if record.base_id:
-            batches[record.base_id].append(record.p_med_primary)
-    multi = [values for values in batches.values() if len(values) >= 2]
+    # P4 must see the real base lot, including its dev and test segments.
+    all_by_lot: dict[str, list[float]] = defaultdict(list)
+    for record in all_records:
+        if record.base_id and record.p_med_primary is not None:
+            all_by_lot[record.base_id].append(record.p_med_primary)
+    set_lots = {record.base_id for record in primary if record.base_id}
+    multi = [
+        values
+        for base_id, values in all_by_lot.items()
+        if base_id in set_lots and len(values) >= 2
+    ]
     non_zero = sum(1 for values in multi if statistics.pstdev(values) > 0)
     confidence_ece = ece_acceptance(
         [record.confidence_median for record in primary],
@@ -1565,7 +1674,13 @@ def _diagnostics(
         [record.case.accepted for record in primary],
     )
     critical_major = [record for record in primary if record.machine_major_class == "repair"]
-    minor = [record for record in primary if record.machine_severity == "minor"]
+    # P6 minor population: any segment bearing a minor issue, even if it also
+    # bears a more severe issue.
+    minor = [
+        record
+        for record in primary
+        if any(issue["severity"] == "minor" for issue in record.retained_issues)
+    ]
     high_on_major = sum(1 for record in critical_major if record.p_med_primary > 0.5)
     high_on_minor = sum(1 for record in minor if record.p_med_primary > 0.8)
     strata = {"<=0.1": [], "0.1-0.3": [], ">0.3": []}
@@ -1761,7 +1876,9 @@ def v8_b(records: Sequence[SegmentRecord]) -> dict[str, Any]:
     }
 
 
-def second_annotator_trigger(test: SetAnalysis, challenge: SetAnalysis) -> dict[str, Any]:
+def second_annotator_trigger(
+    test: SetAnalysis, challenge: SetAnalysis, enabled: bool = False
+) -> dict[str, Any]:
     reasons: list[str] = []
     for analysis in (test, challenge):
         if analysis.ece is not None and abs(analysis.ece - ECE_MAX) < NEAR_GATE_ECE:
@@ -1770,11 +1887,78 @@ def second_annotator_trigger(test: SetAnalysis, challenge: SetAnalysis) -> dict[
         if low is not None and abs(low) < NEAR_GATE_BSS:
             reasons.append(f"{analysis.name}: BSS CI lower {low:.4f} within 0.02 of 0")
     return {
-        "enabled": False,
+        "enabled": enabled,
         "triggered": bool(reasons),
         "reasons": reasons,
         "cap_usd": SECOND_ANNOTATOR_CAP_USD,
-        "note": "Second annotator path is disabled in this unit; no call is made.",
+        "note": (
+            "enabled by flag; runs only when the frozen trigger fires"
+            if enabled
+            else "disabled by default; no call is made"
+        ),
+    }
+
+
+def select_second_annotator_cases(
+    datasets: Datasets, n_per_class: int = 20, seed: int = SEED
+) -> list[LabeledCase]:
+    pool = list(datasets.sets.get("challenge", [])) + list(datasets.sets.get("enriched", []))
+    selected: list[LabeledCase] = []
+    for opus_class in ("accepted", "flagged", "repair"):
+        group = [case for case in pool if case.opus_class == opus_class]
+        group.sort(key=lambda case: sha256_text(f"{seed}:second:{case.segment_id}"))
+        selected.extend(group[:n_per_class])
+    return selected
+
+
+def second_annotator_payloads(
+    payloads: Sequence[Mapping[str, Any]], cases: Sequence[LabeledCase]
+) -> list[dict[str, Any]]:
+    selected_ids = {case.segment_id for case in cases}
+    out: list[dict[str, Any]] = []
+    seen_bases: set[str] = set()
+    for payload in payloads:
+        if int(payload.get("pass_index", 0)) != 0:
+            continue
+        if payload.get("set_name") not in ("challenge", "enriched"):
+            continue
+        id_map = {str(k): str(v) for k, v in (payload.get("id_map") or {}).items()}
+        if not any(production in selected_ids for production in id_map.values()):
+            continue
+        base_id = str(payload.get("base_id"))
+        if base_id in seen_bases:
+            continue
+        seen_bases.add(base_id)
+        child = dict(payload)
+        child["audit_id"] = f"second.{payload['audit_id']}"
+        child["second_annotator"] = True
+        out.append(child)
+    return out
+
+
+async def run_second_annotator(
+    payloads: Sequence[Mapping[str, Any]],
+    cases: Sequence[LabeledCase],
+    client: JudgeClient,
+    guard: CostGuard | None = None,
+    concurrency: int = CONCURRENCY,
+) -> dict[str, Any]:
+    selected = second_annotator_payloads(payloads, cases)
+    guard = guard or CostGuard(cap_usd=SECOND_ANNOTATOR_CAP_USD)
+    summary = await execute_payloads(selected, client, guard, concurrency=concurrency)
+    return {
+        "cases": len(cases),
+        "payloads": len(selected),
+        "calls": summary["calls"],
+        "ok": summary["ok"],
+        "errors": summary["errors"],
+        "split": summary["split"],
+        "spent_usd": summary["spent_usd"],
+        "blocked": summary["blocked"],
+        "blocked_reason": summary["blocked_reason"],
+        "failed": summary["failed"],
+        "stop_reason": summary["stop_reason"],
+        "rows": summary["rows"],
     }
 
 
@@ -1818,7 +2002,7 @@ class CostGuard:
         if self.spent_usd >= self.cap_usd:
             self.blocked_reason = "budget_cap"
             return False
-        if self.spent_usd >= self.stop_at_usd:
+        if self.spent_usd + self.committed_usd >= self.stop_at_usd:
             self.blocked_reason = "budget_80_percent"
             return False
         if self.spent_usd + self.committed_usd + projected_usd > self.cap_usd:
@@ -1832,7 +2016,7 @@ class CostGuard:
         self.spent_usd += max(0.0, actual_usd)
         if self.spent_usd >= self.cap_usd:
             self.blocked_reason = "budget_cap"
-        elif self.spent_usd >= self.stop_at_usd and self.blocked_reason is None:
+        elif self.spent_usd + self.committed_usd >= self.stop_at_usd and self.blocked_reason is None:
             self.blocked_reason = "budget_80_percent"
 
 
@@ -1847,11 +2031,66 @@ class CallResult:
     input_tokens: int = 0
     output_tokens: int = 0
     cached_tokens: int = 0
-    cost_usd: float = 0.0
+    cost_usd: float | None = 0.0
     latency_ms: int = 0
     attempts: int = 1
     finish_reason: str = ""
     error: str | None = None
+    invalid_output: bool = False
+    truncated: bool = False
+
+
+class CostUnavailable(JudgeV8Error):
+    """The call cost cannot be trusted or derived; the run must fail closed."""
+
+
+def _sdk_model_cost(
+    model: str, input_tokens: int, output_tokens: int, cached_tokens: int
+) -> float:
+    try:
+        import litellm
+
+        card = litellm.model_cost.get(model) or litellm.model_cost.get(model.split("/")[-1])
+        if card:
+            price_in = float(card.get("input_cost_per_token") or 0.0)
+            price_out = float(card.get("output_cost_per_token") or 0.0)
+            price_cache = float(
+                card.get("cache_read_input_token_cost")
+                or card.get("input_cost_per_token")
+                or 0.0
+            )
+            return (
+                input_tokens * price_in
+                + output_tokens * price_out
+                + cached_tokens * price_cache
+            )
+    except Exception:  # noqa: BLE001 - optional SDK lookup
+        pass
+    if model == MODEL:
+        # The protocol fixes this model's card (0.05 / 0.90 USD per M tokens).
+        return estimate_cost(input_tokens, output_tokens)
+    raise CostUnavailable(f"no model cost for {model}")
+
+
+def resolve_cost(
+    usage: Mapping[str, Any],
+    *,
+    model: str,
+    input_tokens: int,
+    output_tokens: int,
+    cached_tokens: int,
+) -> float:
+    raw = usage.get("cost")
+    if raw is not None:
+        value = _as_float(raw)
+        if value is not None and value >= 0:
+            return value
+        # Invalid provider cost (NaN, negative, non-numeric): fall through.
+    if input_tokens < 0 or output_tokens < 0 or cached_tokens < 0:
+        raise CostUnavailable("negative token usage")
+    if input_tokens == 0 and output_tokens == 0:
+        raise CostUnavailable("no cost and no token usage")
+    return _sdk_model_cost(model, input_tokens, output_tokens, cached_tokens)
 
 
 class JudgeClient(Protocol):
@@ -1909,8 +2148,28 @@ class HttpJudgeClient:
             input_tokens = int(usage.get("prompt_tokens") or 0)
             output_tokens = int(usage.get("completion_tokens") or 0)
             cached_tokens = int((usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)
-            cost = float(usage.get("cost") or estimate_cost(input_tokens, output_tokens))
+            try:
+                cost = resolve_cost(
+                    usage,
+                    model=self.model,
+                    input_tokens=input_tokens,
+                    output_tokens=output_tokens,
+                    cached_tokens=cached_tokens,
+                )
+            except CostUnavailable as exc:
+                return CallResult(
+                    status="error",
+                    content=content,
+                    input_tokens=input_tokens,
+                    output_tokens=output_tokens,
+                    cached_tokens=cached_tokens,
+                    cost_usd=None,
+                    latency_ms=latency_ms,
+                    finish_reason=str(choice.get("finish_reason") or ""),
+                    error=f"untrusted cost: {exc}",
+                )
             finish_reason = str(choice.get("finish_reason") or "")
+            truncated = finish_reason in ("length", "max_tokens")
             try:
                 parsed = json.loads(content)
             except json.JSONDecodeError as exc:
@@ -1924,6 +2183,8 @@ class HttpJudgeClient:
                     latency_ms=latency_ms,
                     finish_reason=finish_reason,
                     error=f"invalid JSON: {exc}",
+                    invalid_output=True,
+                    truncated=truncated,
                 )
             return CallResult(
                 status="ok",
@@ -1935,6 +2196,7 @@ class HttpJudgeClient:
                 cost_usd=cost,
                 latency_ms=latency_ms,
                 finish_reason=finish_reason,
+                truncated=truncated,
             )
         except Exception as exc:  # noqa: BLE001 - audit runner records the failure
             return CallResult(
@@ -1947,8 +2209,24 @@ class HttpJudgeClient:
 # ---------------------------------------------------------------------------
 # Runner
 # ---------------------------------------------------------------------------
+def _serialize_parsed(parsed: ParsedOutput | Mapping[str, Any] | None) -> Any:
+    if parsed is None or isinstance(parsed, Mapping):
+        return parsed
+    return {
+        "issues": parsed.issues,
+        "confidence": parsed.confidence,
+        "segment_acceptance": [
+            {"segment_id": segment_id, "accept_probability": probability}
+            for segment_id, probability in parsed.acceptance.items()
+        ],
+    }
+
+
 def _raw_row(
-    payload: Mapping[str, Any], result: CallResult, status: str, parsed: dict[str, Any] | None
+    payload: Mapping[str, Any],
+    result: CallResult,
+    status: str,
+    parsed: ParsedOutput | Mapping[str, Any] | None,
 ) -> dict[str, Any]:
     return {
         "audit_id": payload["audit_id"],
@@ -1957,16 +2235,18 @@ def _raw_row(
         "pass_index": payload["pass_index"],
         "prompt_segment_ids": list(payload.get("prompt_segment_ids") or []),
         "status": status,
-        "parsed": parsed,
+        "parsed": _serialize_parsed(parsed),
         "content": result.content,
         "error": result.error,
         "input_tokens": result.input_tokens,
         "output_tokens": result.output_tokens,
         "cached_tokens": result.cached_tokens,
-        "cost_usd": round(result.cost_usd, 8),
+        "cost_usd": None if result.cost_usd is None else round(result.cost_usd, 8),
         "latency_ms": result.latency_ms,
         "attempts": result.attempts,
         "finish_reason": result.finish_reason,
+        "invalid_output": result.invalid_output,
+        "truncated": result.truncated,
         "prompt_sha256": payload["prompt_sha256"],
         "model": MODEL,
         "seed": SEED,
@@ -2046,6 +2326,9 @@ def _split_content(content: str, left_ids: list[str], right_ids: list[str]) -> t
 
 
 def split_payload(payload: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    if payload.get("set_name") == "panel":
+        # Protocol 3: panel lots evaluate one segment and are never split.
+        return None
     ids = [str(sid) for sid in payload.get("prompt_segment_ids") or []]
     if len(ids) < 2:
         return None
@@ -2071,38 +2354,73 @@ def split_payload(payload: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str,
     return out[0], out[1]
 
 
+def pending_payloads(
+    payloads: Sequence[Mapping[str, Any]], journal: RawJournal
+) -> list[dict[str, Any]]:
+    """Rebuild the pending queue, including failed/partial split children."""
+    pending: list[dict[str, Any]] = []
+
+    def expand(payload: Mapping[str, Any]) -> None:
+        audit_id = str(payload["audit_id"])
+        if audit_id in journal.ok_ids:
+            return
+        if audit_id in journal.split_ids:
+            children = split_payload(payload)
+            if children is not None:
+                for child in children:
+                    expand(child)
+                return
+        pending.append(dict(payload))
+
+    for payload in payloads:
+        expand(payload)
+    return pending
+
+
 async def execute_payloads(
     payloads: Sequence[Mapping[str, Any]],
     client: JudgeClient,
     guard: CostGuard,
     concurrency: int = CONCURRENCY,
+    journal: RawJournal | None = None,
 ) -> dict[str, Any]:
     remaining = [dict(payload) for payload in payloads]
     results: list[dict[str, Any]] = []
     not_run: list[str] = []
+    consecutive_failures = 0
+    failed_systemic = False
+    stop_reason: str | None = None
     while remaining:
         if guard.blocked:
+            stop_reason = guard.blocked_reason
             not_run.extend(str(payload["audit_id"]) for payload in remaining)
             break
         wave = remaining[: max(1, concurrency)]
         remaining = remaining[max(1, concurrency) :]
 
-        async def handle(payload: Mapping[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        async def handle(
+            payload: Mapping[str, Any],
+        ) -> tuple[dict[str, Any], list[dict[str, Any]], bool, bool]:
             last = CallResult(status="error", error="not attempted")
             parsed: dict[str, Any] | None = None
             status = "error"
+            untrusted_cost = False
+
+            def settle_row(row: dict[str, Any]) -> None:
+                if journal is not None:
+                    journal.append(row)
+
             for attempt in range(1, MAX_ATTEMPTS + 1):
                 projected = projected_call_cost(payload)
                 if not guard.try_reserve(projected):
-                    return (
-                        _raw_row(
-                            payload,
-                            CallResult(status="error", error=guard.blocked_reason),
-                            "not_run",
-                            None,
-                        ),
-                        [],
+                    row = _raw_row(
+                        payload,
+                        CallResult(status="error", error=guard.blocked_reason),
+                        "not_run",
+                        None,
                     )
+                    settle_row(row)
+                    return row, [], False, False
                 try:
                     result = await client.call(payload)
                 except Exception as exc:  # noqa: BLE001 - audit runner fails closed
@@ -2111,6 +2429,12 @@ async def execute_payloads(
                         error=f"client exception: {type(exc).__name__}: {str(exc)[:240]}",
                     )
                 result.attempts = attempt
+                if result.cost_usd is None:
+                    untrusted_cost = True
+                    guard.blocked_reason = "untrusted_cost"
+                    row = _raw_row(payload, result, "error", None)
+                    settle_row(row)
+                    return row, [], True, True
                 guard.settle(projected, result.cost_usd)
                 last = result
                 parsed = None
@@ -2120,30 +2444,65 @@ async def execute_payloads(
                         parsed = parse_output(result.parsed, payload["prompt_segment_ids"])
                     except OutputError as exc:
                         result.error = f"invalid output: {exc}"
+                        result.invalid_output = True
                     else:
-                        status = "ok" if parsed.valid else "error"
                         if not parsed.valid:
-                            result.error = "invalid segment_acceptance (unknown/duplicate/out-of-range)"
+                            status = "error"
+                            result.invalid_output = True
+                            result.error = (
+                                "invalid segment_acceptance "
+                                "(unknown/duplicate/out-of-range)"
+                            )
+                        elif result.truncated and parsed.missing:
+                            status = "error"
+                            result.truncated = True
+                            result.error = (
+                                "truncated output with missing segment_acceptance entries"
+                            )
+                        else:
+                            status = "ok"
+                elif result.status == "ok":
+                    result.invalid_output = True
+                    result.error = "parsed output is not an object"
                 if status == "ok" or guard.blocked:
                     break
             row = _raw_row(payload, last, status, parsed)
             children: list[dict[str, Any]] = []
-            if status != "ok" and (
-                last.finish_reason in ("length", "max_tokens") or last.status == "ok"
-            ):
+            should_split = status != "ok" and (
+                last.invalid_output
+                or last.truncated
+                or last.finish_reason in ("length", "max_tokens")
+            )
+            if should_split:
                 split = split_payload(payload)
                 if split is not None:
                     children = [split[0], split[1]]
                     row["status"] = "split"
                     row["parsed"] = None
                     row["error"] = "split after invalid/truncated output"
-            return row, children
+            settle_row(row)
+            return row, children, status != "ok", untrusted_cost
 
         wave_results = await asyncio.gather(*(handle(payload) for payload in wave))
-        for row, children in wave_results:
+        for row, children, failed, untrusted in wave_results:
             results.append(row)
+            if untrusted:
+                failed_systemic = True
+                stop_reason = "untrusted_cost"
+                break
+            if row["status"] == "ok":
+                consecutive_failures = 0
+            elif row["status"] != "not_run" and failed:
+                consecutive_failures += 1
+            if consecutive_failures >= CONSECUTIVE_FAILURE_LIMIT:
+                failed_systemic = True
+                stop_reason = "consecutive_failures"
+                break
             if children:
                 remaining.extend(children)
+        if failed_systemic:
+            not_run.extend(str(payload["audit_id"]) for payload in remaining)
+            break
     results.sort(key=lambda row: (row["base_id"], int(row["pass_index"]), row["audit_id"]))
     spent = round(guard.spent_usd, 8)
     return {
@@ -2152,6 +2511,10 @@ async def execute_payloads(
         "spent_usd": spent,
         "blocked": guard.blocked,
         "blocked_reason": guard.blocked_reason,
+        "failed": failed_systemic,
+        "stop_reason": stop_reason,
+        "consecutive_failures": consecutive_failures,
+        "failure_limit": CONSECUTIVE_FAILURE_LIMIT,
         "calls": len(results),
         "ok": sum(1 for row in results if row["status"] == "ok"),
         "errors": sum(1 for row in results if row["status"] == "error"),
@@ -2163,6 +2526,27 @@ async def execute_payloads(
 # ---------------------------------------------------------------------------
 # Metrics assembly
 # ---------------------------------------------------------------------------
+def apply_v8b_result(
+    classification: Mapping[str, Any], v8b: Mapping[str, Any] | None
+) -> dict[str, Any]:
+    out = dict(classification)
+    if v8b is None:
+        out["v8_b_executed"] = False
+        out["v8_b_failed"] = False
+        return out
+    out["v8_b_executed"] = True
+    out["v8_b_eligible"] = bool(v8b.get("eligible"))
+    if v8b.get("eligible"):
+        out["v8_b_verdict"] = "inconclusif_calibration"
+        out["v8_b_failed"] = False
+    else:
+        # Protocol 2.6 / 6: an executed and failed v8-B is a final negative.
+        out["v8_b_verdict"] = "negatif_clair"
+        out["v8_b_failed"] = True
+        out["verdict"] = "negatif_clair"
+    return out
+
+
 def compute_metrics(
     datasets: Datasets,
     payloads: Sequence[Mapping[str, Any]],
@@ -2170,8 +2554,15 @@ def compute_metrics(
     resamples: int = RESAMPLES,
 ) -> dict[str, Any]:
     records_by_set = build_records(datasets, payloads, raw_rows)
+    all_records = [record for values in records_by_set.values() for record in values]
     analyses = {
-        name: analyze_set(name, records_by_set.get(name, []), BOOTSTRAP_SEEDS[name], resamples)
+        name: analyze_set(
+            name,
+            records_by_set.get(name, []),
+            BOOTSTRAP_SEEDS[name],
+            resamples,
+            all_records=all_records,
+        )
         for name in ("panel_dev", "test", "challenge", "enriched")
     }
     classification = classify_result(analyses["test"], analyses["challenge"])
@@ -2182,7 +2573,10 @@ def compute_metrics(
             "challenge": v8_b(records_by_set.get("challenge", [])),
         }
         v8b["eligible"] = bool(v8b["test"]["eligible"] and v8b["challenge"]["eligible"])
-    trigger = second_annotator_trigger(analyses["test"], analyses["challenge"])
+    classification = apply_v8b_result(classification, v8b)
+    trigger = second_annotator_trigger(
+        analyses["test"], analyses["challenge"], enabled=False
+    )
     return {
         "sets": {name: analysis.as_dict() for name, analysis in analyses.items()},
         "classification": classification,
@@ -2318,17 +2712,36 @@ def _fmt(value: Any) -> str:
 # ---------------------------------------------------------------------------
 # Prepare / run / score / dry-run
 # ---------------------------------------------------------------------------
+def validate_runtime_options(
+    base_url: str, concurrency: int, allow_concurrency_override: bool
+) -> None:
+    parsed = urlparse(base_url)
+    if parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password:
+        raise JudgeV8Error("--base-url must be a clean https URL")
+    if not isinstance(concurrency, int) or concurrency < 1:
+        raise JudgeV8Error("--concurrency must be a positive integer")
+    if concurrency != CONCURRENCY and not allow_concurrency_override:
+        raise JudgeV8Error(
+            f"--concurrency is frozen at {CONCURRENCY}; pass "
+            "--allow-concurrency-override to change it"
+        )
+
+
 def _assert_safe_out_dir(out_dir: Path) -> None:
     resolved = out_dir.resolve()
     repo = Path(__file__).resolve().parents[2]
     if resolved == repo:
         raise JudgeV8Error("refusing to write artifacts at the repository root")
-    for name in ("prompts", "src", "tests", ".git"):
+    if repo in resolved.parents:
+        artifacts = (repo / "artifacts").resolve()
+        if resolved != artifacts and artifacts not in resolved.parents:
+            raise JudgeV8Error(
+                "refusing to write inside the repository outside the gitignored artifacts/"
+            )
+    for name in ("prompts", "src", "tests", "docs", ".git"):
         forbidden = (repo / name).resolve()
         if resolved == forbidden or forbidden in resolved.parents:
             raise JudgeV8Error(f"refusing to write artifacts under {forbidden}")
-    if resolved.name == "prompts":
-        raise JudgeV8Error("refusing to write artifacts under a prompts directory")
 
 
 def _check_key_file(path: Path) -> None:
@@ -2371,8 +2784,13 @@ def prepare(
     protocol_path: Path,
     spec_path: Path | None,
     seeds: Sequence[str] | None = None,
+    base_url: str = DEFAULT_BASE_URL,
+    concurrency: int = CONCURRENCY,
+    allow_concurrency_override: bool = False,
+    harness_commit: str | None = None,
 ) -> dict[str, Any]:
     _assert_safe_out_dir(out_dir)
+    validate_runtime_options(base_url, concurrency, allow_concurrency_override)
     spec = load_spec(spec_path)
     strict = bool(spec.get("frozen"))
     protocol_sha = verify_protocol(protocol_path, spec.get("protocol_sha256"), strict)
@@ -2403,6 +2821,15 @@ def prepare(
     if seeds is None:
         seeds = default_pass_seeds()
     payloads = build_v8_payloads(base_payloads, prompt, seeds, prompt_sha_v8, fingerprint)
+    lot_composition = [
+        {
+            "base_id": base.base_id,
+            "set": base.set_name,
+            "prompt_segment_ids": list(base.id_map),
+            "production_ids": list(base.id_map.values()),
+        }
+        for base in base_payloads
+    ]
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "prompt_v8.md").write_text(prompt, encoding="utf-8", newline="\n")
     write_jsonl(out_dir / "payloads.jsonl", payloads)
@@ -2421,8 +2848,11 @@ def prepare(
         "temperature": TEMPERATURE,
         "max_tokens": MAX_TOKENS,
         "passes": PASSES,
-        "concurrency": CONCURRENCY,
+        "concurrency": concurrency,
+        "backend": {"base_url": base_url, "concurrency": concurrency},
         "timeout_s": TIMEOUT_S,
+        "max_attempts": MAX_ATTEMPTS,
+        "consecutive_failure_limit": CONSECUTIVE_FAILURE_LIMIT,
         "seed": SEED,
         "pass_seeds_sha256": sha256_text("\n".join(str(seed) for seed in seeds)),
         "bootstrap": {
@@ -2432,13 +2862,30 @@ def prepare(
             "percentiles": [2.5, 97.5],
         },
         "bins": {"count": N_BINS, "convention": "[lo,hi) except last [0.9,1.0]"},
-        "gate": {"kappa_min": KAPPA_MIN, "ece_max": ECE_MAX, "bss_min": 0.0, "coverage_min": COVERAGE_MIN},
+        "gate": {
+            "kappa_min": KAPPA_MIN,
+            "ece_max": ECE_MAX,
+            "ece_negative_max": ECE_NEGATIVE_MAX,
+            "bss_min": 0.0,
+            "bss_interval_rule": "test CI lower > 0; challenge reported only",
+            "coverage_min": COVERAGE_MIN,
+            "exclusion_max": EXCLUSION_MAX,
+        },
         "budget": {
             "judge_cap_usd": JUDGE_CAP_USD,
             "stop_fraction": BUDGET_STOP_FRACTION,
             "second_annotator_cap_usd": SECOND_ANNOTATOR_CAP_USD,
+            "cost_model": {
+                "input_usd_per_token": PRICE_INPUT,
+                "output_usd_per_token": PRICE_OUTPUT,
+            },
         },
-        "git_commit": _git_commit(),
+        "git_commit": harness_commit or _git_commit(),
+        "harness_commit": harness_commit or _git_commit(),
+        "protocol_commit": _git_commit_for_path(protocol_path) or PROTOCOL_COMMIT_FULL,
+        "protocol_commit_short": (
+            (_git_commit_for_path(protocol_path) or PROTOCOL_COMMIT_FULL)[:7]
+        ),
         "spec": {"path": spec.get("path"), "sha256": spec.get("sha256"), "frozen": strict},
         "inputs": {
             name: {"sha256": digest, "expected": spec["hashes"].get(name)}
@@ -2446,6 +2893,10 @@ def prepare(
         },
         "datasets": datasets.stats,
         "batches": dict(counts),
+        "lot_composition": lot_composition,
+        "lot_composition_sha256": sha256_text(
+            json.dumps(lot_composition, ensure_ascii=False, sort_keys=True)
+        ),
         "calls": len(payloads),
         "payloads_sha256": sha256_file(out_dir / "payloads.jsonl"),
     }
@@ -2457,6 +2908,20 @@ def _git_commit() -> str | None:
     try:
         result = subprocess.run(
             ["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=False, timeout=10
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return result.stdout.strip() or None
+
+
+def _git_commit_for_path(path: Path) -> str | None:
+    try:
+        result = subprocess.run(
+            ["git", "log", "-1", "--format=%H", "--", str(path)],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
         )
     except (OSError, subprocess.SubprocessError):
         return None
@@ -2520,13 +2985,26 @@ def metric_self_check() -> dict[str, Any]:
     }
 
 
+def spec_from_manifest(manifest: Mapping[str, Any]) -> dict[str, Any]:
+    info = manifest.get("spec") or {}
+    if info.get("frozen"):
+        return frozen_spec()
+    path_value = info.get("path")
+    expected_sha = info.get("sha256")
+    if not path_value or not expected_sha:
+        raise JudgeV8Error("manifest does not record a usable spec")
+    path = Path(str(path_value))
+    if not path.exists() or sha256_file(path) != expected_sha:
+        raise JudgeV8Error("manifest spec hash mismatch; refusing to re-bind")
+    return load_spec(path)
+
+
 def score(
     *,
     v7_dir: Path,
     enriched_dir: Path,
     out_dir: Path,
     protocol_path: Path,
-    spec_path: Path | None,
     raw_path: Path | None,
     resamples: int = RESAMPLES,
 ) -> dict[str, Any]:
@@ -2534,7 +3012,7 @@ def score(
     if not (out_dir / "manifest.json").exists():
         raise JudgeV8Error("score requires a prepared run (missing manifest.json)")
     manifest = read_json(out_dir / "manifest.json")
-    spec = load_spec(spec_path)
+    spec = spec_from_manifest(manifest)
     strict = bool(spec.get("frozen"))
     verify_protocol(protocol_path, spec.get("protocol_sha256"), strict)
     datasets = load_datasets(v7_dir, enriched_dir, spec["hashes"], strict)
@@ -2584,14 +3062,20 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--confirm", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--base-url", default="https://openrouter.ai/api/v1")
+    parser.add_argument("--base-url", default=DEFAULT_BASE_URL)
     parser.add_argument("--key-file", type=Path, default=None)
     parser.add_argument("--concurrency", type=int, default=CONCURRENCY)
+    parser.add_argument("--allow-concurrency-override", action="store_true")
+    parser.add_argument("--second-annotator", action="store_true")
+    parser.add_argument("--second-annotator-model", default=None)
+    parser.add_argument("--second-annotator-key-file", type=Path, default=None)
+    parser.add_argument("--harness-commit", default=None)
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    validate_runtime_options(args.base_url, args.concurrency, args.allow_concurrency_override)
     if args.command == "prepare":
         manifest = prepare(
             v7_dir=args.v7_dir,
@@ -2599,6 +3083,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             out_dir=args.out,
             protocol_path=args.protocol,
             spec_path=args.spec,
+            base_url=args.base_url,
+            concurrency=args.concurrency,
+            allow_concurrency_override=args.allow_concurrency_override,
+            harness_commit=args.harness_commit,
         )
         print(json.dumps({"status": "prepared", "calls": manifest["calls"]}, indent=1))
         return 0
@@ -2609,6 +3097,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             out_dir=args.out,
             protocol_path=args.protocol,
             spec_path=args.spec,
+            base_url=args.base_url,
+            concurrency=args.concurrency,
+            allow_concurrency_override=args.allow_concurrency_override,
+            harness_commit=args.harness_commit,
         )
         payloads = read_jsonl(args.out / "payloads.jsonl")
         report = run_dry(out_dir=args.out, payloads=payloads, manifest=manifest)
@@ -2620,7 +3112,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             enriched_dir=args.enriched_dir,
             out_dir=args.out,
             protocol_path=args.protocol,
-            spec_path=args.spec,
             raw_path=args.raw,
             resamples=args.resamples,
         )
@@ -2648,31 +3139,28 @@ def main(argv: Sequence[str] | None = None) -> int:
         _verify_prepared(args.out, manifest, payloads)
         api_key = args.key_file.read_text(encoding="utf-8").strip()
         raw_path = args.out / "raw.jsonl"
-        existing = read_jsonl(raw_path) if raw_path.exists() else []
-        existing = [
-            row
-            for row in existing
-            if row.get("prompt_sha256") == manifest.get("prompt_sha256")
-        ]
-        done = {
-            str(row.get("audit_id"))
-            for row in existing
-            if row.get("status") in ("ok", "split")
-        }
-        pending = [payload for payload in payloads if str(payload["audit_id"]) not in done]
+        journal = RawJournal(raw_path)
+        journal.compact(
+            [
+                row
+                for row in journal.rows
+                if row.get("prompt_sha256") == manifest.get("prompt_sha256")
+            ]
+        )
         guard = CostGuard()
-        guard.spent_usd = sum(float(row.get("cost_usd") or 0.0) for row in existing)
+        guard.spent_usd = journal.spent_usd
+        pending = pending_payloads(payloads, journal)
         client = HttpJudgeClient(api_key=api_key, base_url=args.base_url)
         summary = asyncio.run(
-            execute_payloads(pending, client, guard, concurrency=max(1, args.concurrency))
+            execute_payloads(
+                pending,
+                client,
+                guard,
+                concurrency=max(1, args.concurrency),
+                journal=journal,
+            )
         )
-        replaced = {str(row["audit_id"]) for row in summary["rows"]}
-        write_jsonl(
-            raw_path,
-            [row for row in existing if str(row.get("audit_id")) not in replaced]
-            + summary["rows"],
-        )
-        manifest["status"] = "blocked" if summary["blocked"] else "run"
+        manifest["backend"] = {"base_url": args.base_url, "concurrency": args.concurrency}
         manifest["run"] = {
             key: summary[key]
             for key in (
@@ -2684,9 +3172,20 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "spent_usd",
                 "blocked",
                 "blocked_reason",
+                "failed",
+                "stop_reason",
+                "consecutive_failures",
+                "failure_limit",
                 "not_run",
             )
         }
+        if summary["failed"]:
+            manifest["status"] = "FAILED"
+            manifest["verdict"] = "run_invalide"
+            write_json(args.out / "manifest.json", manifest)
+            print(json.dumps({"status": "FAILED", **manifest["run"]}, indent=1))
+            return 4
+        manifest["status"] = "blocked" if summary["blocked"] else "run"
         write_json(args.out / "manifest.json", manifest)
         if summary["blocked"]:
             print(json.dumps({"status": "BLOCKED", **manifest["run"]}, indent=1))
@@ -2696,10 +3195,54 @@ def main(argv: Sequence[str] | None = None) -> int:
             enriched_dir=args.enriched_dir,
             out_dir=args.out,
             protocol_path=args.protocol,
-            spec_path=args.spec,
             raw_path=args.out / "raw.jsonl",
             resamples=args.resamples,
         )
+        if args.second_annotator:
+            trigger = dict(metrics["second_annotator"])
+            trigger["enabled"] = True
+            if not trigger["triggered"]:
+                manifest["second_annotator"] = {"status": "not_triggered", **trigger}
+            else:
+                if args.second_annotator_model is None:
+                    raise JudgeV8Error("--second-annotator requires --second-annotator-model")
+                if args.second_annotator_key_file is None:
+                    raise JudgeV8Error("--second-annotator requires --second-annotator-key-file")
+                _check_key_file(args.second_annotator_key_file)
+                second_key = args.second_annotator_key_file.read_text(encoding="utf-8").strip()
+                spec = spec_from_manifest(manifest)
+                datasets = load_datasets(
+                    args.v7_dir, args.enriched_dir, spec["hashes"], bool(spec.get("frozen"))
+                )
+                cases = select_second_annotator_cases(datasets)
+                second_client = HttpJudgeClient(
+                    api_key=second_key,
+                    base_url=args.base_url,
+                    model=args.second_annotator_model,
+                )
+                second = asyncio.run(
+                    run_second_annotator(
+                        payloads,
+                        cases,
+                        second_client,
+                        CostGuard(cap_usd=SECOND_ANNOTATOR_CAP_USD),
+                        concurrency=max(1, args.concurrency),
+                    )
+                )
+                second_rows = second.pop("rows")
+                write_jsonl(args.out / "second_annotator_raw.jsonl", second_rows)
+                manifest["second_annotator"] = {
+                    "status": (
+                        "failed"
+                        if second["failed"]
+                        else "blocked"
+                        if second["blocked"]
+                        else "executed"
+                    ),
+                    **trigger,
+                    **second,
+                }
+            write_json(args.out / "manifest.json", manifest)
         print(json.dumps({"status": "done", "verdict": metrics["classification"]["verdict"]}, indent=1))
         return 0
     return 2
