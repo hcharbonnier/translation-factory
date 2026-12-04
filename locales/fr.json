@@ -2,7 +2,7 @@
   "locale": "fr",
   "label": "Français",
   "source_locale": "",
-  "generated_at": "2026-12-03T21:24:59.813Z",
+  "generated_at": "2026-12-04T23:34:09.967Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -69,6 +69,16 @@
       "text": "Cliquer pour afficher les écrans en langage courant",
       "context": "Tooltip of the header toggle button while the technical vocabulary is active, explaining what the click will do.",
       "help": "simpleMode"
+    },
+    "nav.collapse": {
+      "text": "R�duire la navigation",
+      "context": "Infobulle et nom accessible du bouton qui replie la barre de navigation de gauche en un rail d'ic�nes.",
+      "help": null
+    },
+    "nav.expand": {
+      "text": "D�ployer la navigation",
+      "context": "Infobulle et nom accessible du bouton qui red�ploie le rail d'ic�nes de gauche en barre de navigation compl�te.",
+      "help": null
     },
     "hud.llm.short": {
       "text": "LLM",

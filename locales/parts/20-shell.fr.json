@@ -65,6 +65,16 @@
       "context": "Tooltip of the header toggle button while the technical vocabulary is active, explaining what the click will do.",
       "help": "simpleMode"
     },
+    "nav.collapse": {
+      "text": "Réduire la navigation",
+      "context": "Infobulle et nom accessible du bouton qui replie la barre de navigation de gauche en un rail d'icônes.",
+      "help": null
+    },
+    "nav.expand": {
+      "text": "Déployer la navigation",
+      "context": "Infobulle et nom accessible du bouton qui redéploie le rail d'icônes de gauche en barre de navigation complète.",
+      "help": null
+    },
 
     "hud.llm.short": {
       "text": "LLM",

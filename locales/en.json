@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-03T21:24:59.802Z",
+  "generated_at": "2026-12-04T23:34:09.951Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -69,6 +69,16 @@
       "text": "Click to show the screens in plain language",
       "context": "Tooltip of the header toggle button while the technical vocabulary is active, explaining what the click will do.",
       "help": "simpleMode"
+    },
+    "nav.collapse": {
+      "text": "Collapse the navigation",
+      "context": "Tooltip and accessible name of the button that collapses the left navigation sidebar to an icon-only rail.",
+      "help": null
+    },
+    "nav.expand": {
+      "text": "Expand the navigation",
+      "context": "Tooltip and accessible name of the button that expands the icon-only left navigation rail back to the full sidebar.",
+      "help": null
     },
     "hud.llm.short": {
       "text": "LLM",
