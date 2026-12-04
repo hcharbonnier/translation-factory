@@ -573,7 +573,16 @@ def _call_once(
     return _post_json(f"{BASE_URL}/chat/completions", body, key, timeout)
 
 
-def _usage_value(usage: Mapping[str, Any], name: str) -> int:\n    if name == "reasoning_tokens":\n        details = usage.get("completion_tokens_details") or {}\n        value = details.get("reasoning_tokens") if isinstance(details, Mapping) else None\n    elif name == "cached_tokens":\n        details = usage.get("prompt_tokens_details") or {}\n        value = details.get("cached_tokens") if isinstance(details, Mapping) else None\n    else:\n        value = usage.get(name)\n    return int(value) if isinstance(value, (int, float)) else 0
+def _usage_value(usage: Mapping[str, Any], name: str) -> int:
+    if name == "reasoning_tokens":
+        details = usage.get("completion_tokens_details") or {}
+        value = details.get("reasoning_tokens") if isinstance(details, Mapping) else None
+    elif name == "cached_tokens":
+        details = usage.get("prompt_tokens_details") or {}
+        value = details.get("cached_tokens") if isinstance(details, Mapping) else None
+    else:
+        value = usage.get(name)
+    return int(value) if isinstance(value, (int, float)) else 0
 
 
 def _cost_from_usage(usage: Mapping[str, Any]) -> float:
