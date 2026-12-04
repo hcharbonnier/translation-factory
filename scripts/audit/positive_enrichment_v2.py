@@ -1124,6 +1124,8 @@ def opus_prepare(args: argparse.Namespace) -> dict[str, Any]:
     from scripts.audit import production_positives as pp
 
     out = Path(args.out)
+    if args.drop_stratum is None:
+        args.drop_stratum = "enrich_flagged" if args.include_flagged else "enrich_control"
     sample = read_json(out / "sample.json")
     verdicts = {str(row["segment_id"]): row for row in read_jsonl(out / "judge_verdicts.jsonl")}
     primary_ids = set(str(sid) for sid in sample["primary_ids"])
@@ -1133,15 +1135,23 @@ def opus_prepare(args: argparse.Namespace) -> dict[str, Any]:
         for sid in screening_ids
         if sid not in primary_ids and verdicts.get(sid, {}).get("judge_class") == "repair"
     ]
+    flagged = [
+        sid
+        for sid in screening_ids
+        if sid not in primary_ids and verdicts.get(sid, {}).get("judge_class") == "flagged"
+    ]
+    flagged.sort(key=lambda sid: rank(EXTENSION_SEED, "minor", sid))
     positive_by_chapter = Counter(str(verdicts[sid]["chapter_index"]) for sid in positives)
-    used = primary_ids | set(positives)
+    used = primary_ids | set(positives) | (set(flagged) if args.include_flagged else set())
     control_candidates: dict[str, list[str]] = defaultdict(list)
     for sid in screening_ids:
         if sid in used:
             continue
         if verdicts.get(sid, {}).get("judge_class") in ("accepted", "flagged"):
             control_candidates[str(verdicts[sid]["chapter_index"])].append(sid)
-    controls = select_controls(control_candidates, positive_by_chapter, args.seed)
+    controls = (
+        [] if args.include_flagged else select_controls(control_candidates, positive_by_chapter, args.seed)
+    )
     cases: list[Any] = []
     connection = _connect_ro(Path(args.db))
     try:
@@ -1153,6 +1163,11 @@ def opus_prepare(args: argparse.Namespace) -> dict[str, Any]:
             cases.append(
                 _case_from_segment(connection, sid, stratum="enrich_positive", judge=verdicts.get(sid, {}))
             )
+        if args.include_flagged:
+            for sid in flagged:
+                cases.append(
+                    _case_from_segment(connection, sid, stratum="enrich_flagged", judge=verdicts.get(sid, {}))
+                )
         for sid in controls:
             cases.append(
                 _case_from_segment(connection, sid, stratum="enrich_control", judge=verdicts.get(sid, {}))
@@ -1163,16 +1178,16 @@ def opus_prepare(args: argparse.Namespace) -> dict[str, Any]:
         raise AuditError("no adjudication cases")
     cases = pp._assign_opaque_ids(cases)
     if len(cases) > args.max_cases:
-        keep_positive = [case for case in cases if case.stratum != "enrich_control"]
-        keep_control = [case for case in cases if case.stratum == "enrich_control"]
-        keep_control = keep_control[: max(0, args.max_cases - len(keep_positive))]
-        cases = keep_positive + keep_control
+        keep = [case for case in cases if case.stratum != args.drop_stratum]
+        drop = [case for case in cases if case.stratum == args.drop_stratum]
+        drop = drop[: max(0, args.max_cases - len(keep))]
+        cases = keep + drop
         cases = pp._assign_opaque_ids(cases)
     remaining = max(0.0, args.cap_usd - float(args.judge_spent))
     projection = _opus_projection(cases)
-    while projection > remaining and any(case.stratum == "enrich_control" for case in cases):
-        cases = [case for case in cases if case.stratum != "enrich_control"] + [
-            case for case in cases if case.stratum == "enrich_control"
+    while projection > remaining and any(case.stratum == args.drop_stratum for case in cases):
+        cases = [case for case in cases if case.stratum != args.drop_stratum] + [
+            case for case in cases if case.stratum == args.drop_stratum
         ][:-1]
         cases = pp._assign_opaque_ids(cases)
         projection = _opus_projection(cases)
@@ -1180,6 +1195,26 @@ def opus_prepare(args: argparse.Namespace) -> dict[str, Any]:
         raise AuditError(
             f"Opus worst case {projection:.2f} USD > remaining cap {remaining:.2f} USD; reduce N or block"
         )
+    if args.include_flagged:
+        extension = {
+            "created_at": utcnow(),
+            "unit": UNIT,
+            "reason": (
+                "Judge repair candidates in the screening sample were below 15; "
+                "apply the pre-registered extension step 1 and label all judge minor "
+                "(flagged) candidates up to the case cap."
+            ),
+            "judge_repair_in_screening": sum(
+                1 for row in verdicts.values() if row.get("judge_class") == "repair"
+            ),
+            "judge_flagged_in_screening": sum(
+                1 for row in verdicts.values() if row.get("judge_class") == "flagged"
+            ),
+            "flagged_available": len(flagged),
+            "flagged_added": sum(1 for case in cases if case.stratum == "enrich_flagged"),
+            "n_cases": len(cases),
+        }
+        write_json(out / "extension.json", extension)
     packet = pp._packet_document(cases)
     packet["unit"] = UNIT
     packet["instructions"] = (
@@ -1191,7 +1226,8 @@ def opus_prepare(args: argparse.Namespace) -> dict[str, Any]:
     answer_key["design"] = "primary random + case-control enrichment"
     answer_key["prevalence_note"] = (
         "Only the primary_random stratum is a random sample of the eligible frame; "
-        "the enrich_positive and enrich_control strata are a case-control enrichment."
+        "the enrichment strata (judge positives, flagged extension, controls) are "
+        "a case-control enrichment."
     )
     answer_key["cases"] = {
         opaque_id: {
@@ -1217,6 +1253,7 @@ def opus_prepare(args: argparse.Namespace) -> dict[str, Any]:
         "unit": UNIT,
         "primary": len(primary_ids),
         "enrich_positive": len(positives),
+        "enrich_flagged": sum(1 for case in cases if case.stratum == "enrich_flagged"),
         "enrich_control": sum(1 for case in cases if case.stratum == "enrich_control"),
         "n_cases": len(cases),
         "judge_repair_in_screening": sum(
@@ -1579,6 +1616,8 @@ def _build_parser() -> argparse.ArgumentParser:
     prepare_parser.add_argument("--out", default=str(DEFAULT_OUT))
     prepare_parser.add_argument("--seed", type=int, default=SEED)
     prepare_parser.add_argument("--max-cases", type=int, default=MAX_OPUS_CASES)
+    prepare_parser.add_argument("--include-flagged", action="store_true")
+    prepare_parser.add_argument("--drop-stratum", default=None)
     prepare_parser.add_argument("--cap-usd", type=float, default=OPUS_CAP_USD)
     prepare_parser.add_argument("--judge-spent", type=float, required=True)
 
