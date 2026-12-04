@@ -20,10 +20,10 @@ import argparse
 import hashlib
 import json
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from scripts.audit.judge_passes_ablation import _records_for_arm
 from scripts.audit.judge_second_rater import (
@@ -62,7 +62,8 @@ def sha256_file(path: Path) -> str:
 
 
 def read_json(path: Path) -> dict[str, Any]:
-    return json.loads(path.read_text(encoding="utf-8"))
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return cast(dict[str, Any], data)
 
 
 def read_jsonl(path: Path) -> list[dict[str, Any]]:
@@ -167,59 +168,62 @@ def _compare(
         "accuracy": round(accuracy, 6) if accuracy is not None else None,
         "kappa": cohen_kappa(pairs, classes),
         "confusion": confusion_matrix(pairs, classes),
-        "prevalence_gold": round(
-            sum(1 for a, _b in pairs if a == positive) / n, 6
-        )
-        if n
-        else None,
-        "prevalence_pred": round(
-            sum(1 for _a, b in pairs if b == positive) / n, 6
-        )
-        if n
-        else None,
+        "prevalence_gold": round(sum(1 for a, _b in pairs if a == positive) / n, 6) if n else None,
+        "prevalence_pred": round(sum(1 for _a, b in pairs if b == positive) / n, 6) if n else None,
         "binary": binary_metrics(pairs, positive=positive),
     }
+
+    def accuracy_metric(
+        sample: Sequence[Mapping[str, Any]],
+        gold: str = gold_field,
+        pred: str = pred_field,
+    ) -> float | None:
+        if not sample:
+            return None
+        return sum(1 for row in sample if str(row[gold]) == str(row[pred])) / len(sample)
+
+    def kappa_metric(
+        sample: Sequence[Mapping[str, Any]],
+        gold: str = gold_field,
+        pred: str = pred_field,
+        cls: Sequence[str] = classes,
+    ) -> float | None:
+        return cohen_kappa(
+            [(str(row[gold]), str(row[pred])) for row in sample],
+            cls,
+        )
+
+    def binary_metric_for(
+        metric: str,
+    ) -> Callable[[Sequence[Mapping[str, Any]]], float | None]:
+        def metric_fn(sample: Sequence[Mapping[str, Any]]) -> float | None:
+            value = binary_metrics(
+                [(str(row[gold_field]), str(row[pred_field])) for row in sample],
+                positive=positive,
+            )[metric]
+            return float(value) if value is not None else None
+
+        return metric_fn
+
     result["ci"] = {
-        "accuracy": bootstrap_ci(
-            rows,
-            lambda sample, gold=gold_field, pred=pred_field: (
-                sum(1 for row in sample if str(row[gold]) == str(row[pred])) / len(sample)
-                if sample
-                else None
-            ),
-            seed=SEED,
-        ),
-        "kappa": bootstrap_ci(
-            rows,
-            lambda sample, gold=gold_field, pred=pred_field, cls=classes: cohen_kappa(
-                [(str(row[gold]), str(row[pred])) for row in sample], cls
-            ),
-            seed=SEED,
-        ),
+        "accuracy": bootstrap_ci(rows, accuracy_metric, seed=SEED),
+        "kappa": bootstrap_ci(rows, kappa_metric, seed=SEED),
     }
     for name in ("sensitivity", "specificity", "ppv", "npv"):
         result["ci"][name] = bootstrap_ci(
             rows,
-            lambda sample, metric=name, gold=gold_field, pred=pred_field: binary_metrics(
-                [(str(row[gold]), str(row[pred])) for row in sample],
-                positive=positive,
-            )[metric],
+            binary_metric_for(name),
             seed=SEED,
         )
     result["ci"]["prevalence"] = bootstrap_ci(
         rows,
-        lambda sample, gold=gold_field, pred=pred_field: binary_metrics(
-            [(str(row[gold]), str(row[pred])) for row in sample],
-            positive=positive,
-        )["prevalence"],
+        binary_metric_for("prevalence"),
         seed=SEED,
     )
     return result
 
 
-def _localization(
-    rows: Sequence[Mapping[str, Any]], gold_field: str, pred_field: str
-) -> dict[str, Any]:
+def _localization(rows: Sequence[Mapping[str, Any]], gold_field: str, pred_field: str) -> dict[str, Any]:
     gold = [issue for row in rows for issue in row[gold_field]]
     pred = [issue for row in rows for issue in row[pred_field]]
     return {
@@ -230,9 +234,7 @@ def _localization(
     }
 
 
-def _severity(
-    rows: Sequence[Mapping[str, Any]], gold_field: str, pred_field: str
-) -> dict[str, Any]:
+def _severity(rows: Sequence[Mapping[str, Any]], gold_field: str, pred_field: str) -> dict[str, Any]:
     left = [str(row[gold_field]) for row in rows]
     right = [str(row[pred_field]) for row in rows]
     exact = sum(1 for a, b in zip(left, right, strict=True) if a == b) / len(rows)
@@ -251,26 +253,22 @@ def _ece(
     return expected_calibration_error(confidences, accepted)
 
 
-def _ece_ci(
-    rows: Sequence[Mapping[str, Any]], confidence_field: str, accepted_field: str
-) -> dict[str, Any]:
-    return bootstrap_ci(
-        rows,
-        lambda sample, conf=confidence_field, acc=accepted_field: (
-            expected_calibration_error(
-                [float(row[conf]) for row in sample],
-                [bool(row[acc]) for row in sample],
-            )["ece"]
-            if sample
-            else None
-        ),
-        seed=SEED,
-    )
+def _ece_ci(rows: Sequence[Mapping[str, Any]], confidence_field: str, accepted_field: str) -> dict[str, Any]:
+    def ece_metric(sample: Sequence[Mapping[str, Any]]) -> float | None:
+        if not sample:
+            return None
+        result = expected_calibration_error(
+            [float(row[confidence_field]) for row in sample],
+            [bool(row[accepted_field]) for row in sample],
+        )
+        if result is None:
+            return None
+        return float(result["ece"])
+
+    return bootstrap_ci(rows, ece_metric, seed=SEED)
 
 
-def _capacity_gate(
-    comparison: Mapping[str, Any], ece: Mapping[str, Any] | None
-) -> dict[str, Any]:
+def _capacity_gate(comparison: Mapping[str, Any], ece: Mapping[str, Any] | None) -> dict[str, Any]:
     kappa = comparison.get("kappa")
     kappa_ci = comparison.get("ci", {}).get("kappa", {})
     ece_value = ece.get("ece") if ece else None
@@ -332,12 +330,7 @@ def _by_split(
                 MAJOR_CLASSES,
             ),
             "accuracy": round(
-                sum(
-                    1
-                    for row in subset
-                    if str(row[gold_field]) == str(row[pred_field])
-                )
-                / len(subset),
+                sum(1 for row in subset if str(row[gold_field]) == str(row[pred_field])) / len(subset),
                 6,
             ),
         }
@@ -370,9 +363,7 @@ def _load_arm_records(
     arm_payloads = [payload for payload in payloads if int(payload.get("arm", 0)) == arm]
     records, coverage = _records_for_arm(raw_rows, arm_payloads, sample_by_id)
     if coverage["records"] != 60:
-        raise ReferenceError(
-            f"arm {arm}: expected 60 records, got {coverage['records']}"
-        )
+        raise ReferenceError(f"arm {arm}: expected 60 records, got {coverage['records']}")
     return records
 
 
@@ -482,13 +473,9 @@ def _predictor_blocks(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
                 "localization": _localization(rows, "opus_issues", f"{prefix}_issues"),
                 "severity": _severity(rows, "opus_severity", f"{prefix}_severity"),
                 "ece_acceptance": ece_acceptance,
-                "ece_acceptance_ci": _ece_ci(
-                    rows, f"{prefix}_confidence", "opus_accepted"
-                ),
+                "ece_acceptance_ci": _ece_ci(rows, f"{prefix}_confidence", "opus_accepted"),
                 "ece_correct": ece_correct,
-                "ece_correct_ci": _ece_ci(
-                    rows, f"{prefix}_confidence", f"{prefix}_correct"
-                ),
+                "ece_correct_ci": _ece_ci(rows, f"{prefix}_confidence", f"{prefix}_correct"),
                 "by_split_major": _by_split(
                     rows,
                     "opus_major",
@@ -555,10 +542,7 @@ def _counts(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         "judge": dict(Counter(str(row["judge_class"]) for row in rows)),
         "kimi": dict(Counter(str(row["kimi_class"]) for row in rows)),
         "proxy": dict(Counter(str(row["proxy_full"]) for row in rows)),
-        "arms": {
-            str(arm): dict(Counter(str(row[f"arm{arm}_class"]) for row in rows))
-            for arm in ARMS
-        },
+        "arms": {str(arm): dict(Counter(str(row[f"arm{arm}_class"]) for row in rows)) for arm in ARMS},
     }
 
 
@@ -639,9 +623,7 @@ def _summary_md(
     ]
     for name in ("production_judge", "arm_1", "arm_3", "arm_10", "kimi"):
         binary = blocks[name]["vs_opus"]["major_operational"]["binary"]
-        lines.append(
-            f"| {name} | {binary['tn']} | {binary['fp']} | {binary['fn']} | {binary['tp']} |"
-        )
+        lines.append(f"| {name} | {binary['tn']} | {binary['fp']} | {binary['fn']} | {binary['tp']} |")
     lines += [
         "",
         "### Barre majeure semantique (issues seules, sans controles deterministes)",
@@ -849,10 +831,7 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
         "answer_key": key_path,
         "sample": passes_dir / "sample.jsonl",
         "payloads_arms": passes_dir / "payloads_arms.jsonl",
-        **{
-            f"raw_arm{arm}": passes_dir / f"raw_arm{arm}.jsonl"
-            for arm in ARMS
-        },
+        **{f"raw_arm{arm}": passes_dir / f"raw_arm{arm}.jsonl" for arm in ARMS},
     }
     inputs = {
         "paths": {name: str(path) for name, path in input_files.items()},
@@ -909,9 +888,7 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
         "case_id,segment_id,split,opus_class,opus_major,opus_severity,opus_category,"
         "proxy_full,proxy_major,judge_class,judge_major,judge_confidence,"
         "kimi_class,kimi_major,kimi_confidence,"
-        + ",".join(
-            f"arm{arm}_class,arm{arm}_major,arm{arm}_confidence" for arm in ARMS
-        )
+        + ",".join(f"arm{arm}_class,arm{arm}_major,arm{arm}_confidence" for arm in ARMS)
     ]
     for row in rows:
         values = [
