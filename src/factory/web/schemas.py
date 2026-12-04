@@ -1585,6 +1585,15 @@ class AnalyticsWorkRefOut(BaseModel):
     title: str
 
 
+class AnalyticsResetIn(BaseModel):
+    work_id: str | None = None
+
+
+class AnalyticsResetOut(BaseModel):
+    deleted: int
+    work_id: str | None = None
+
+
 class AnalyticsOut(BaseModel):
     generated_at: datetime
     window: AnalyticsWindowOut

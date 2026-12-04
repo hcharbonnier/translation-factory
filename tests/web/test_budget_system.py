@@ -7,8 +7,10 @@ from typing import Any
 
 import httpx
 import pytest_asyncio
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from factory.db.orm import AuditLog, LlmCall
 from factory.db.orm import Work as WorkRow
 from factory.orchestration.manager import JobManager
 from factory.web.app import create_app
@@ -83,6 +85,50 @@ async def test_budget_state_and_operator_commands(harness: Harness) -> None:
 
         bad = await client.post("/api/budget/unknown", headers=headers)
         assert bad.status_code == 400
+
+
+async def test_budget_reset_requires_editor_and_csrf(harness: Harness) -> None:
+    async with harness.client() as client:
+        unauth = await client.post("/api/budget/reset")
+        assert unauth.status_code == 401
+
+        await make_user(harness.app, "reader1", "readerpass1", "reader")
+        reader_headers = await login(client, "reader1", "readerpass1")
+        forbidden = await client.post("/api/budget/reset", headers=reader_headers, json={})
+        assert forbidden.status_code == 403
+
+        await login(client, "admin", "admin")
+        no_csrf = await client.post("/api/budget/reset", json={})
+        assert no_csrf.status_code == 403
+
+
+async def test_budget_reset_clears_llm_calls(harness: Harness) -> None:
+    async with harness.session_factory() as session:
+        session.add(
+            LlmCall(role="translator", model="m/translator", cost_usd=1.25, status="ok")
+        )
+        session.add(LlmCall(role="judge", model="m/judge", cost_usd=0.75, status="ok"))
+        await session.commit()
+
+    async with harness.client() as client:
+        headers = await login(client, "admin", "admin")
+        before = (await client.get("/api/budget")).json()
+        assert before["spent_usd"] == 2.0
+
+        reset = await client.post("/api/budget/reset", headers=headers)
+        assert reset.status_code == 200, reset.text
+        body = reset.json()
+        assert body["spent_usd"] == 0.0
+        assert body["limit_usd"] == before["limit_usd"]
+        assert body["operator_state"] == before["operator_state"]
+
+    async with harness.session_factory() as session:
+        assert (await session.execute(select(LlmCall))).scalars().all() == []
+        audit_rows = (
+            await session.execute(select(AuditLog).where(AuditLog.action == "budget.reset"))
+        ).scalars().all()
+    assert len(audit_rows) == 1
+    assert audit_rows[0].detail == {"deleted": 2}
 
 
 async def test_llm_jobs_refused_while_budget_paused(harness: Harness) -> None:

@@ -227,7 +227,7 @@ function pathOf(input: RequestInfo | URL): string {
 }
 
 function setup(handler: (path: string) => Promise<Response> | Response) {
-  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
     const path = pathOf(input);
     if (path === "/api/auth/me") return json(ADMIN);
     if (path === "/api/locales") return json({ locales: [] });
@@ -428,5 +428,54 @@ describe("AnalyticsPage", () => {
     const navLinks = await screen.findAllByRole("link", { name: "Analytics" });
     expect(navLinks.length).toBeGreaterThan(0);
     expect(await screen.findByText("Total cost")).toBeTruthy();
+  });
+
+  it("reinitialise l'historique analytique apres confirmation", async () => {
+    const fetchMock = setup((path) => {
+      if (path === "/api/analytics/reset") return json({ deleted: 2, work_id: null });
+      return path.startsWith("/api/analytics")
+        ? json(analyticsBody())
+        : json({ detail: "not found" }, 404);
+    });
+    render(wrap(<AnalyticsPage />));
+
+    await screen.findByText("Total cost");
+    fireEvent.change(screen.getByLabelText("Work"), { target: { value: "w1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Reset analytics" }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain("Reset analytics history?");
+    expect(dialog.textContent).toContain(
+      "This permanently deletes the LLM call and cost history for Alpha.",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete history" }));
+
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(
+          ([input, init]) =>
+            pathOf(input) === "/api/analytics/reset" &&
+            init?.method === "POST" &&
+            init.body === JSON.stringify({ work_id: "w1" }),
+        ),
+      ).toBe(true),
+    );
+    expect(await screen.findByText("Deleted 2 LLM call(s).")).toBeTruthy();
+  });
+
+  it("replie sur l'anglais quand la cle francaise manque", async () => {
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => (key === "ui_locale" ? "fr" : null),
+      setItem: () => undefined,
+    });
+    setup((path) =>
+      path.startsWith("/api/analytics")
+        ? json(analyticsBody())
+        : json({ detail: "not found" }, 404),
+    );
+    render(wrap(<AnalyticsPage />));
+
+    expect(await screen.findByRole("button", { name: "Reset analytics" })).toBeTruthy();
   });
 });

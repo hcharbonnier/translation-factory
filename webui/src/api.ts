@@ -1263,3 +1263,8 @@ export interface Analytics {
   cost: AnalyticsCost;
   throughput: AnalyticsThroughput;
 }
+
+export interface AnalyticsResetResult {
+  deleted: number;
+  work_id: string | null;
+}

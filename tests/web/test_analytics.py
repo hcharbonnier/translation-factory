@@ -12,6 +12,9 @@ from factory.db.orm import (
     Alias as AliasRow,
 )
 from factory.db.orm import (
+    AuditLog,
+)
+from factory.db.orm import (
     Chapter as ChapterRow,
 )
 from factory.db.orm import (
@@ -41,7 +44,7 @@ from factory.db.orm import (
 from factory.db.orm import (
     Work as WorkRow,
 )
-from tests.web.conftest import login
+from tests.web.conftest import login, make_user
 
 NOW = datetime.now(UTC)
 OLD = NOW - timedelta(days=40)
@@ -422,3 +425,54 @@ async def test_analytics_empty_database_is_zero(client: httpx.AsyncClient) -> No
 async def test_analytics_requires_authentication(client: httpx.AsyncClient) -> None:
     response = await client.get("/api/analytics")
     assert response.status_code == 401
+
+
+async def test_analytics_reset_requires_editor_and_csrf(client: httpx.AsyncClient, app) -> None:
+    await _seed(app)
+
+    unauth = await client.post("/api/analytics/reset", json={})
+    assert unauth.status_code == 401
+
+    await make_user(app, "reader1", "readerpass1", "reader")
+    reader_headers = await login(client, "reader1", "readerpass1")
+    forbidden = await client.post("/api/analytics/reset", headers=reader_headers, json={})
+    assert forbidden.status_code == 403
+
+    await login(client, "admin", "admin")
+    no_csrf = await client.post("/api/analytics/reset", json={})
+    assert no_csrf.status_code == 403
+
+
+async def test_analytics_reset_work_scope_and_all(client: httpx.AsyncClient, app) -> None:
+    await _seed(app)
+    headers = await login(client, "admin", "admin")
+
+    missing = await client.post(
+        "/api/analytics/reset", headers=headers, json={"work_id": "nope"}
+    )
+    assert missing.status_code == 404
+
+    scoped = await client.post(
+        "/api/analytics/reset", headers=headers, json={"work_id": "w1"}
+    )
+    assert scoped.status_code == 200, scoped.text
+    assert scoped.json() == {"deleted": 3, "work_id": "w1"}
+
+    async with app.state.session_factory() as session:
+        remaining = (await session.execute(select(LlmCallRow))).scalars().all()
+        assert {row.run_id for row in remaining} == {"translate-w2"}
+        audit_rows = (
+            await session.execute(select(AuditLog).where(AuditLog.action == "analytics.reset"))
+        ).scalars().all()
+    assert len(audit_rows) == 1
+    assert audit_rows[0].entity_id == "w1"
+    assert audit_rows[0].detail == {"deleted": 3, "work_id": "w1"}
+
+    all_rows = await client.post("/api/analytics/reset", headers=headers, json={})
+    assert all_rows.status_code == 200, all_rows.text
+    assert all_rows.json() == {"deleted": 1, "work_id": None}
+
+    async with app.state.session_factory() as session:
+        assert (await session.execute(select(LlmCallRow))).scalars().all() == []
+    budget = (await client.get("/api/budget")).json()
+    assert budget["spent_usd"] == 0.0
