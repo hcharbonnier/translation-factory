@@ -50,7 +50,7 @@ critere de succes fixes avant tout appel LLM.
 
 ## 2. Journal des decisions et mesures (D-J19 a D-J30)
 
-### 2.1 Panel de requalification (meme protocole, 1 passe par lot)
+### 2.1 Panel de requalification (meme protocole, protocole documente a 1 passe par lot)
 
 Le jeu est inchange : 100 segments apparies (wpilot 60 + wwitness 40, dev 39 /
 test 61), labels proxy `anthropic/claude-sonnet-5.5` fixes, 20 fenetres
@@ -185,7 +185,7 @@ Details utiles du panel :
   v7-3 : ECE test 0.0959 / challenge 0.1491; kappa inchange. Le bras v7-3 passe
   le test au point mais echoue le challenge; l'IC du test inclut 0.10. Verdict
   combine FAIL. Un leak exploratoire (valeurs test/challenge vues avant le
-  gel du protocole) est disclose; la conclusion negative ne depend pas de ce
+  gel du protocole) est divulgue; la conclusion negative ne depend pas de ce
   leak.
 - **D-J30 (04/12/2026, avis consultatif applique au routage)** :
   `qa/routing.route` ne renvoie plus `repair` sur un defaut critical/major du
