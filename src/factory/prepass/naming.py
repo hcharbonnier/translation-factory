@@ -1,26 +1,34 @@
 """Pré-passe, nommage éditorial : le rôle `namer` (plan nommage N2, D-N2).
 
-Les profils à règles mécaniques (`pinyin`, `hepburn`) tranchent la plupart des
-entités ; les autres (tout profil sans règle qui décide) laissent des entités
-**explicitement non décidées** (D-N1 : jamais de repli « identité » persisté
-comme décision). Le `namer` tranche ces entités restantes, par lot, avec les
-conventions de persistance de la nomenclature (`TermDecision`, `auteur="namer"`,
-`version=1`, append-only, idempotent par entité).
+Le `namer` tranche **toutes** les entités encore non décidées (D-N1/D-N2), pas
+seulement celles qu'aucune règle mécanique n'a tranchées : la forme mécanique
+(pinyin, Hepburn) est un **candidat** fourni au modèle, jamais une décision
+persistée. Les décisions déjà persistées (humaines, héritées de série, lots
+précédents) restent hors périmètre et ne sont jamais re-tranchées (D-N8).
 
-Dégradations sûres (jamais d'entité perdue) :
+Le `namer` décide par lot, avec les conventions de persistance de la
+nomenclature (`TermDecision`, `auteur="namer"`, `version=1`, append-only,
+idempotent par entité). Dégradations sûres (jamais d'entité perdue) :
 - une entité absente de la réponse du lot reste **non décidée** ;
 - une forme cible en collision exacte (dans le lot ou avec une forme déjà
-  tranchée) est écartée — l'entité reste non décidée ;
-- un `entity_id` inconnu ou une forme vide est écarté (validation mécanique).
+  tranchée) est écartée, l'entité reste non décidée ;
+- un `entity_id` inconnu ou une forme vide est écarté (validation mécanique) ;
+- une translittération hors candidats est ramenée au candidat par défaut
+  (normalisation observable), jamais perdue ;
+- une politique `keep` force la forme source (choix tracé, D-N10). La politique
+  `translate` n'est pas appliquée ici : la revue route les violations.
 
-Idempotence : une clé par (œuvre, empreinte des IDs du lot, version de prompt,
-modèle, version du format d'entrée) — jamais de texte brut (invariant 1).
+Idempotence : une clé par (œuvre, empreinte des IDs du lot, empreinte des
+candidats mécaniques, version de prompt, modèle, version du format d'entrée) —
+jamais de texte brut comme clé (invariant 1). La clé change avec les candidats
+mécaniques.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -37,21 +45,32 @@ from factory.llm.parallel import DEFAULT_PHASE_CONCURRENCY, fan_out, unit_limit,
 from factory.models.ir import Work
 from factory.models.prepass import NamingBatch
 from factory.orchestration.progress import counter, progress_event
-from factory.prepass.nomenclature import NomenclatureDecision
+from factory.prepass.nomenclature import (
+    MECHANICAL_CANDIDATE_VERSION,
+    NomenclatureDecision,
+    decide,
+    mechanical_candidates,
+)
 from factory.prepass.reduce import ResolvedEntity, entity_id
 from factory.translation_policy import (
+    PolicyValue,
     entity_dimension,
     normalize_policy,
     policy_block,
     policy_fingerprint,
     policy_payload,
+    value_for_entity,
 )
+
+logger = logging.getLogger(__name__)
 
 NAMING_PROMPT_FILE = "namer.md"
 
 #: Version du format d'entrée du nommage : entre dans la clé d'idempotence.
-#: Changer la **forme** de l'entrée rejoue le nommage (invariant 1).
-NAMING_INPUT_VERSION = 1
+#: Changer la **forme** de l'entrée rejoue le nommage (invariant 1). Version 2 :
+#: chaque entité porte la forme mécanique, sa stratégie et la liste bornée des
+#: candidats (D-N2), et la clé inclut l'empreinte de ces candidats.
+NAMING_INPUT_VERSION = 2
 
 #: Entités par lot : borne la sortie du namer (une décision + justification
 #: par entité, donc 30 entités restent loin des timeouts de passerelle).
@@ -212,10 +231,16 @@ def build_naming_payload(
     """Corps du message utilisateur pour un lot de nommage.
 
     En-tête (cohérence éditoriale) : résumé d'œuvre, guide de style, formes
-    cibles déjà arrêtées (mécaniques, héritées de série, lots précédents).
-    Puis une entrée par entité du lot — les extraits donnent la matière des
-    décisions ; une entité sans extrait (forme hallucinée par l'extraction)
-    reste présentée : le namer tranche sur la forme seule.
+    cibles déjà arrêtées (héritées de série, lots précédents). Puis une entrée
+    par entité du lot : les extraits donnent la matière des décisions ; une
+    entité sans extrait (forme hallucinée par l'extraction) reste présentée : le
+    namer tranche sur la forme seule.
+
+    Chaque entité porte en plus la forme mécanique par défaut (`forme_mecanique`),
+    sa stratégie (`strategie_mecanique`) et la liste bornée des candidats
+    déterministes (`formes_mecaniques_candidates`, forme par défaut en tête) :
+    ce sont des **candidats** (D-N2), jamais des décisions. Les profils sans
+    translittération rendent `None` et une liste vide.
 
     La politique de noms du travail est jointe a chaque entite : une contrainte
     par categorie (personnages, organisations, lieux) accompagne la forme, pour
@@ -227,6 +252,9 @@ def build_naming_payload(
     entities_payload = []
     for e in batch:
         dimension = entity_dimension(e.type)
+        candidates = mechanical_candidates(e, work.source_language)
+        default_form = candidates[0] if candidates else None
+        strategy = decide(e, work.source_language).strategie if default_form is not None else None
         entities_payload.append(
             {
                 "entity_id": entity_id(work.id, e.canonical_form),
@@ -239,6 +267,9 @@ def build_naming_payload(
                 "politique_de_traduction_des_noms": (
                     policy[dimension.value] if dimension is not None else "auto"
                 ),
+                "forme_mecanique": default_form,
+                "strategie_mecanique": strategy,
+                "formes_mecaniques_candidates": candidates,
             }
         )
     return {
@@ -253,11 +284,30 @@ def build_naming_payload(
     }
 
 
-def _lot_digest(work_id: str, batch: list[ResolvedEntity]) -> str:
-    """Empreinte des IDs du lot (triés) — la clé ne porte jamais de texte brut."""
-    ids = sorted(entity_id(work_id, e.canonical_form) for e in batch)
+def _lot_digest(
+    work_id: str, batch: list[ResolvedEntity], source_language: str = "zh-s"
+) -> str:
+    """Empreinte des IDs du lot et des candidats mécaniques (triés).
+
+    La clé ne porte jamais de texte brut : seules des empreintes sont concaténées
+    par `idempotency_key`. L'empreinte des candidats change dès qu'un candidat
+    (forme ou ordre) change, ce qui rejoue le nommage (D-N2, invariant 6).
+    """
+    entries = [
+        {
+            "entity_id": entity_id(work_id, e.canonical_form),
+            "candidates": mechanical_candidates(e, source_language),
+        }
+        for e in sorted(batch, key=lambda item: entity_id(work_id, item.canonical_form))
+    ]
     payload = json.dumps(
-        {"v": NAMING_INPUT_VERSION, "entity_ids": ids}, ensure_ascii=False
+        {
+            "v": NAMING_INPUT_VERSION,
+            "candidate_version": MECHANICAL_CANDIDATE_VERSION,
+            "entities": entries,
+        },
+        ensure_ascii=False,
+        sort_keys=True,
     )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
@@ -267,30 +317,71 @@ def _validate_batch(
     batch: list[ResolvedEntity],
     result: NamingBatch,
     taken_forms: set[str],
+    *,
+    source_language: str = "zh-s",
+    translation_policy: dict[str, Any] | None = None,
+    stats: dict[str, int] | None = None,
 ) -> list[tuple[ResolvedEntity, Any]]:
     """Validation mécanique d'une réponse du namer (jamais d'entité perdue).
 
     - `entity_id` inconnu : écarté ;
     - `target_form` vide : écarté (le schéma l'exige déjà, la validation est
-      redondante **volontairement** — le schéma est la frontière LLM, la
+      redondante **volontairement** : le schéma est la frontière LLM, la
       mécanique est la frontière du système) ;
+    - `transliterate` hors candidats : la forme est ramenée au candidat par
+      défaut (liste vide : aucune contrainte), l'entité n'est jamais écartée ;
+      le compteur `transliteration_normalized` et un log rendent l'écart visible ;
+    - politique `keep` applicable au type : la stratégie et la forme source sont
+      forcées (choix explicite, D-N10), compteur `policy_kept` ;
     - collision exacte dans le lot : la première entité par ordre de fréquence
       l'emporte, les suivantes restent non décidées ;
     - collision avec une forme déjà tranchée (`taken_forms`) : écartée ;
     - `short_form` hors personnage : ignoré.
 
+    La politique `translate` n'est **pas** appliquée ici : la revue route les
+    violations ; `meaningful`/`auto` ne contraignent rien.
+
     Retourne les couples (entité, décision) validés, dans l'ordre du lot.
     """
     by_id = {entity_id(work_id, e.canonical_form): e for e in batch}
+    policy = normalize_policy(translation_policy)
     seen_forms: set[str] = set()
     validated: list[tuple[ResolvedEntity, Any]] = []
     for decision in result.decisions:
         entity = by_id.get(decision.entity_id)
         if entity is None:
             continue
+        if value_for_entity(policy, entity.type) == PolicyValue.KEEP:
+            forced = decision.strategie != "keep" or (
+                decision.target_form.strip() != entity.canonical_form
+            )
+            if forced and stats is not None:
+                stats["policy_kept"] = stats.get("policy_kept", 0) + 1
+            decision = decision.model_copy(
+                update={"strategie": "keep", "target_form": entity.canonical_form}
+            )
         form = decision.target_form.strip()
         if not form:
             continue
+        if decision.strategie == "transliterate":
+            candidates = mechanical_candidates(entity, source_language)
+            if candidates and form not in candidates:
+                default = candidates[0]
+                if stats is not None:
+                    stats["transliteration_normalized"] = (
+                        stats.get("transliteration_normalized", 0) + 1
+                    )
+                logger.warning(
+                    "transliteration namer normalisée vers le candidat mécanique "
+                    "par défaut",
+                    extra={
+                        "entity_id": decision.entity_id,
+                        "returned_form": form,
+                        "candidate": default,
+                    },
+                )
+                decision = decision.model_copy(update={"target_form": default})
+                form = default
         if form in seen_forms or form in taken_forms:
             continue
         seen_forms.add(form)
@@ -413,12 +504,16 @@ async def name_entities(
     session_factory: async_sessionmaker[AsyncSession] | None = None,
     concurrency: int = DEFAULT_PHASE_CONCURRENCY,
 ) -> list[NomenclatureDecision]:
-    """Nomme les entités sans décision mécanique (rôle `namer`, plan N2).
+    """Nomme les entités encore non décidées (rôle `namer`, plan N2).
+
+    Depuis D-N2, le périmètre est **toutes** les entités sans décision, pas
+    seulement celles qu'aucune règle mécanique n'a tranchées : la forme
+    mécanique est un candidat fourni au payload, jamais une décision persistée.
 
     `role` : `namer` si configuré, repli `analyst` (le pipeline tranche) ; le
     `model` effectif entre dans la clé d'idempotence (invariant 6).
-    `decided_ids` : entités déjà tranchées **hors base** (décisions mécaniques
-    du run courant) — les décisions en base sont lues ici (D-N8). Les lots
+    `decided_ids` : entités déjà tranchées **hors base** (décisions d'un appel
+    antérieur du run) — les décisions en base sont lues ici (D-N8). Les lots
     sont indépendants : ils tournent en parallèle (une session par lot), les
     décisions validées sont agrégées dans l'ordre des lots, jamais à l'arrivée.
 
@@ -439,7 +534,7 @@ async def name_entities(
         unnamed[i : i + NAMING_CHUNK] for i in range(0, len(unnamed), NAMING_CHUNK)
     ]
     await _naming_report(
-        progress, 0, len(batches), "nommage des entités sans règle mécanique"
+        progress, 0, len(batches), "nommage des entités non décidées"
     )
     # En-têtes du lot : résumé d'œuvre et guide de style existent déjà à cette
     # étape de la chaîne ; les formes déjà tranchées bornent la cohérence
@@ -493,7 +588,7 @@ async def name_entities(
         key = idempotency_key(
             "naming",
             work.id,
-            f"b{lot}.{_lot_digest(work.id, batch)}",
+            f"b{lot}.{_lot_digest(work.id, batch, work.source_language)}",
             prompt_version,
             model,
             prompt_fingerprint(system_with_policy),
@@ -544,8 +639,17 @@ async def name_entities(
         list(enumerate(batches)), _one, limit=unit_limit(session_factory, concurrency)
     )
     taken_forms = set(all_decided_forms)
+    validation_stats: dict[str, int] = {}
     for batch, result in zip(batches, results, strict=True):
-        validated = _validate_batch(work.id, batch, result, taken_forms)
+        validated = _validate_batch(
+            work.id,
+            batch,
+            result,
+            taken_forms,
+            source_language=work.source_language,
+            translation_policy=policy,
+            stats=validation_stats,
+        )
         lot_decisions = [_decision_row(work, e, d) for e, d in validated]
         await _persist_naming_decisions(session, work, lot_decisions)
         await session.commit()
@@ -670,7 +774,7 @@ async def rename_entities(
         key = idempotency_key(
             "naming",
             work.id,
-            f"b{lot}.{_lot_digest(work.id, batch)}",
+            f"b{lot}.{_lot_digest(work.id, batch, work.source_language)}",
             prompt_version,
             model,
             prompt_fingerprint(system_with_policy),
@@ -717,8 +821,17 @@ async def rename_entities(
     )
     taken = set(retained)
     renamed: list[NomenclatureDecision] = []
+    validation_stats: dict[str, int] = {}
     for batch, result in zip(batches, results, strict=True):
-        validated = _validate_batch(work.id, batch, result, taken)
+        validated = _validate_batch(
+            work.id,
+            batch,
+            result,
+            taken,
+            source_language=work.source_language,
+            translation_policy=policy,
+            stats=validation_stats,
+        )
         lot_decisions = [_decision_row(work, e, d) for e, d in validated]
         await _persist_rename_decisions(session, work, lot_decisions)
         await session.commit()

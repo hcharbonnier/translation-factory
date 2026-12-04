@@ -1,14 +1,19 @@
-"""Pré-passe, nomenclature : décisions de terminologie par ordre de fréquence.
+"""Pré-passe, nomenclature : candidats mécaniques de terminologie.
 
 Stratégie par langue source (profil ``nomenclature``) :
 - ``pinyin`` (zh) : romanisation pinyin, nom de famille d'abord, tables sémantiques ;
 - ``hepburn`` (ja) : romanisation Hepburn via pykakasi (import paresseux) ; les
-  lectures des noms propres sont arbitraires en japonais — la revue LLM (judge →
+  lectures des noms propres sont arbitraires en japonais, la revue LLM (judge →
   council), informée par son prompt, est la passe de confirmation ;
-- ``identity`` (autres) : aucune règle mécanique ne décide — l'entité reste
-  explicitement non décidée jusqu'à une décision éditoriale (jamais une
+- ``identity`` (autres) : aucune règle mécanique ne propose de forme, l'entité
+  reste explicitement non décidée jusqu'à une décision éditoriale (jamais une
   conservation silencieuse transformée en terminologie obligatoire).
-Chaque décision effectivement persistée est justifiée (stratégie + justification).
+
+Depuis D-N2, la forme mécanique est un **candidat** (forme indicative + liste
+bornée de variantes) : le pré-passe normale ne la persiste jamais comme décision.
+Seul le repli dégradé, quand le prompt du rôle ``namer`` est absent, persiste les
+propositions mécaniques (charge explicite et visible). Une proposition persistée
+reste justifiée (stratégie + justification).
 """
 
 from __future__ import annotations
@@ -77,6 +82,15 @@ TITLE_SEMANTIC: dict[str, str] = {
     "仙人": "Immortel",
     "老祖": "Ancêtre",
 }
+
+#: Version du générateur de candidats mécaniques : entre dans la clé
+#: d'idempotence du nommage, au même titre que la version de format d'entrée.
+#: Une modification de l'ordre ou du contenu des candidats rejoue le nommage.
+MECHANICAL_CANDIDATE_VERSION = 1
+
+#: Plafond dur de la liste de candidats (forme par défaut incluse) : borne le
+#: payload du namer et la clé d'idempotence. La liste reste déterministe.
+MECHANICAL_CANDIDATES_MAX = 8
 
 
 @dataclass(frozen=True)
@@ -263,6 +277,72 @@ def decide(entity: ResolvedEntity, source_language: str = "zh-s") -> Nomenclatur
             return _mechanical_decision(
                 entity, _pinyin_nospace(zh), "romanisation", "Entité : romanisation pinyin."
             )
+
+
+def _pinyin_given_first(zh: str) -> str:
+    """Prénom d'abord (林黛玉 → Daiyu Lin) : variante d'ordre, jamais un défaut."""
+    if len(zh) <= 1:
+        return _pinyin_nospace(zh)
+    return f"{_pinyin_nospace(zh[1:])} {_pinyin_nospace(zh[0])}"
+
+
+def _dedupe_capped(forms: list[str]) -> list[str]:
+    """Déduplique en préservant l'ordre, puis borne à `MECHANICAL_CANDIDATES_MAX`."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in forms:
+        form = raw.strip()
+        if not form or form in seen:
+            continue
+        seen.add(form)
+        out.append(form)
+        if len(out) >= MECHANICAL_CANDIDATES_MAX:
+            break
+    return out
+
+
+def mechanical_candidates(
+    entity: ResolvedEntity, source_language: str = "zh-s"
+) -> list[str]:
+    """Candidats mécaniques bornés pour une entité (D-N2, forme **indicative**).
+
+    La forme par défaut (celle de `decide`) vient en tête, suivie de variantes
+    déterministes d'ordre et d'espacement : nom de famille d'abord ou prénom
+    d'abord (personnages), avec ou sans espaces. Les profils sans translittération
+    (``identity``) rendent une liste vide : aucune décision mécanique n'existe.
+
+    Le résultat est dédupliqué et plafonné à `MECHANICAL_CANDIDATES_MAX`. Il est
+    entièrement déterministe pour une entité, un type et un profil donnés ; c'est
+    un **candidat**, jamais une décision persistée dans le chemin normal.
+    """
+    profile = get_profile(source_language)
+    if profile.nomenclature not in ("pinyin", "hepburn"):
+        return []
+    proposal = decide(entity, source_language)
+    default = proposal.target_form
+    forms: list[str] = [default] if default else []
+    if profile.nomenclature == "pinyin":
+        zh = entity.canonical_form
+        forms.append(_pinyin_nospace(zh))
+        if entity.type == EntityType.CHARACTER:
+            forms.extend(
+                [
+                    _pinyin_spaced(zh),
+                    _pinyin_given_first(zh),
+                    _pinyin_given_first(zh).replace(" ", ""),
+                    f"{_pinyin_nospace(zh[0])}{_pinyin_nospace(zh[1:])}"
+                    if len(zh) > 1
+                    else _pinyin_nospace(zh),
+                ]
+            )
+    else:
+        ja = entity.canonical_form
+        forms.extend([_hepburn_spaced(ja), _hepburn_nospace(ja)])
+        if entity.type == EntityType.CHARACTER:
+            words = _hepburn_spaced(ja).split()
+            if len(words) > 1:
+                forms.extend([" ".join(reversed(words)), "".join(reversed(words))])
+    return _dedupe_capped(forms)
 
 
 def build_decisions(

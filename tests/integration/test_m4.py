@@ -115,6 +115,21 @@ def _handler(model: str, body: dict[str, Any]) -> str:
             {"drift": False, "severity": "none", "observations": [], "confidence": 0.9},
             ensure_ascii=False,
         )
+    if "nommeur" in system:
+        payload = json.loads(user)
+        decisions = []
+        for e in payload["entites_a_trancher"]:
+            candidates = e.get("formes_mecaniques_candidates") or []
+            decisions.append(
+                {
+                    "entity_id": e["entity_id"],
+                    "strategie": "transliterate" if candidates else "keep",
+                    "target_form": candidates[0] if candidates else e["canonical_form"],
+                    "confidence": 0.9,
+                    "justification": "Décision de test.",
+                }
+            )
+        return json.dumps({"decisions": decisions}, ensure_ascii=False)
     raise AssertionError(f"prompt inattendu : {system[:60]}")
 
 

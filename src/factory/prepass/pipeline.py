@@ -1,4 +1,4 @@
-"""Pré-passe, orchestration : map → reduce → nomenclature → style → revue → gel.
+"""Pré-passe, orchestration : map → reduce → candidats mécaniques → style → nommage → revue → gel.
 
 Gel de la bible v0 : version + manifeste de run (modèles, prompts, config, commit Git)
 pour la reproductibilité et les ablations (invariant 9).
@@ -386,21 +386,32 @@ async def run_prepass(
             task_unit="steps",
         )
 
-    # 4. Nomenclature : décisions par ordre de fréquence (règles déterministes).
+    # 4. Nomenclature : candidats mécaniques par ordre de fréquence. Depuis
+    # D-N2, la forme mécanique est un **candidat** (forme indicative et variantes)
+    # et le chemin normal ne la persiste pas comme décision : le `namer` tranche
+    # à l'étape 5bis. Si le prompt du namer est absent, le repli dégradé persiste
+    # explicitement les propositions mécaniques (charge visible, étape 5bis).
     await _tick()
     await _report(
         "nomenclature",
         0,
         1,
-        "décisions terminologiques",
+        "candidats mécaniques (non décidés)",
         task_label="nomenclature",
         task_unit="steps",
     )
     proposals = nomenclature.build_decisions(entities, work.source_language)
-    await nomenclature.persist_decisions(session, work, proposals)
-    # La relecture ne reçoit que des décisions réellement tranchées : une entité
-    # sans règle mécanique reste non décidée, jamais un « keep » implicite (D-N1).
-    decisions = nomenclature.decided_decisions(proposals)
+    namer_prompt = naming_mod.namer_system_prompt(
+        settings.prompts_dir, prompt_version, work.source_language, work.target_language
+    )
+    decisions: list[nomenclature.NomenclatureDecision]
+    if namer_prompt is None:
+        await nomenclature.persist_decisions(session, work, proposals)
+        decisions = nomenclature.decided_decisions(proposals)
+    else:
+        # Aucune décision mécanique n'est écrite : une entité non tranchée par le
+        # namer reste non décidée, jamais un « keep » implicite (D-N1).
+        decisions = []
     # Une décision déjà **héritée** d'une œuvre de série ou **humaine** n'est
     # jamais re-lue : la relecture (review → council) ne révise que le local —
     # le lexique du tome précédent décide (invariant 2), l'édition humaine
@@ -443,28 +454,24 @@ async def run_prepass(
     await session.commit()
     await _report("guide de style", 1, 1, task_label="style", task_unit="steps")
 
-    # 5bis. Nommage éditorial (rôle `namer`, plan nommage N2/D-N2) : les entités
-    # qu'aucune règle mécanique n'a tranchées (profils hors pinyin/hepburn)
-    # reçoivent une décision explicite — jamais un repli « identité » persisté
-    # comme décision (D-N1). Le nommage vient **après** le guide de style
-    # (l'en-tête du lot l'embarque pour la cohérence) et **avant** la revue :
-    # la revue, à couverture complète depuis N3, relit les décisions du namer
-    # comme les mécaniques et route par risque (keep non confirmé, confiance
-    # basse, collision).
+    # 5bis. Nommage éditorial (rôle `namer`, plan nommage N2/D-N2) : toutes les
+    # entités encore non décidées sont tranchées par le namer, pas seulement
+    # celles qu'aucune règle mécanique n'a tranchées (la forme mécanique n'est
+    # qu'un candidat, D-N2). Les décisions humaines/héritées restent hors
+    # périmètre (D-N8). Le nommage vient **après** le guide de style (l'en-tête
+    # du lot l'embarque) et **avant** la revue : la revue, à couverture complète
+    # depuis N3, relit les décisions du namer et route par risque.
     await _tick()
-    namer_prompt = naming_mod.namer_system_prompt(
-        settings.prompts_dir, prompt_version, work.source_language, work.target_language
-    )
-    naming_decisions: list[nomenclature.NomenclatureDecision] = []
     if namer_prompt is None:
         # Dégradation visible (D-Q9) : la version de prompts n'embarque pas
-        # `namer.md` — les entités sans règle restent non décidées.
+        # `namer.md`. Le repli persiste les candidats mécaniques de l'étape 4 et
+        # les soumet à la revue ; l'état dégradé est annoncé sans ambiguïté.
         await _report(
             "nommage",
             0,
             0,
-            f"prompt namer absent de prompts/{prompt_version} : "
-            "entités sans règle laissées non décidées",
+            f"prompt namer absent de prompts/{prompt_version} : décisions "
+            "mécaniques persistées (repli dégradé, non éditorial)",
             task_label="naming",
             task_unit="calls",
         )
@@ -478,17 +485,15 @@ async def run_prepass(
             prompt_version=prompt_version,
             model=namer_model,
             role=namer_role,
-            decided_ids={
-                reduce_mod.entity_id(work.id, d.entity.canonical_form) for d in decisions
-            },
             checkpoint=checkpoint,
             progress=_child_progress,
             session_factory=session_factory,
             concurrency=concurrency,
         )
         await session.commit()
-    # La revue reçoit mécanique + namer : mêmes conventions de relecture.
-    decisions = decisions + naming_decisions
+        # La revue reçoit les décisions du namer ; une entité qu'il omet reste
+        # explicitement non décidée (D-N1), jamais un repli mécanique silencieux.
+        decisions = decisions + naming_decisions
 
     # 6. Revue croisée (2e famille) à couverture complète + conseil : routage
     # par risque (N3/D-N6) — désaccords, conservations non confirmées, confiance
@@ -650,13 +655,17 @@ def _manifest_fields(
             # Version du SDK épinglée : la dérive d'une montée de version devient
             # visible en provenance (§5.5, garde-fou 3).
             "litellm": litellm_version(),
-            # Nommage éditorial (N5) : le spec effectif du namer — le rôle
+            # Nommage éditorial (N5/D-N2) : le spec effectif du namer — le rôle
             # `namer` configuré ou le repli `analyst` — et sa version de prompt
             # (déjà portée par `prompts_version`) engagent les décisions.
+            # `mode="namer_all"` : toutes les entités non décidées passent au
+            # namer, les candidats mécaniques ne sont jamais persistés seuls.
             "naming": {
                 "role": namer_role,
                 "model": namer_model,
                 "input_version": naming_mod.NAMING_INPUT_VERSION,
+                "mode": "namer_all",
+                "candidate_version": nomenclature.MECHANICAL_CANDIDATE_VERSION,
                 # Politique de traduction des noms : une empreinte dans le
                 # manifeste force une nouvelle pre-passe quand elle change. Les
                 # entites deja decidees restent hors du perimetre du namer
