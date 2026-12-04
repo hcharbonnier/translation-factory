@@ -668,6 +668,31 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
       `artifacts/audit/2026-12-04-opus-reference/` ; script
       `scripts/audit/opus_reference_metrics.py` ; tests
       `tests/unit/test_opus_reference_metrics.py`.
+- [x] **Amendement D-J24 (extension a N = 100, 04/12/2026)** : le recalcul
+      initial sur 60 cas donnait juge kappa majeur 0,302 / ECE 0,281 ; l'or Opus
+      etendu a 100 cas donne juge kappa **0,115** [IC -0,078, 0,424] / ECE
+      **0,319** [IC 0,228, 0,419], proxy kappa **-0,080**, **5 repairs Opus**
+      dont le juge en attrape **1** et le proxy **0**. Le 0,302 sur 60 cas etait
+      fragile (2 positifs seulement) et est **supersede par N = 100** pour le
+      juge et le proxy ; les bras 1/3/10 et Kimi restent sur le recouvrement a
+      60 cas, faute de labels tenus a l'ecart pour eux. Test seul : juge kappa
+      0,168 / ECE 0,375 ; eligibles seuls N = 94 : kappa 0,155 / ECE 0,310.
+      **Garde de capacite : PAS eligible aux deux titres** a N = 100 (kappa et
+      ECE). J9/R1 restent ouverts ; aucun seuil, prompt, modele, code, pipeline
+      ni base modifie.
+- [x] **Alignement de prompt du juge (04/12/2026, D-J25, non-production)** :
+      aligner la requete du juge sur celle du traducteur (typographie
+      avant/apres post-traitement, scene complete, desambiguisation des
+      severites critical/major, NOYAU DE LA BIBLE) **n'ameliore pas** l'accord
+      avec Opus sur l'echantillon de 60 cas. aligned-1 kappa **0,414** contre
+      baseline **0,474** (delta -0,060, IC -0,402..0,237) ; aligned-3 **-0,023**
+      contre **0,366** (delta -0,389, IC -0,771..0,000) ; ECE **0,234 / 0,277**,
+      toujours > 0,10 ; le kappa a trois classes et le QWK de severite baissent ;
+      la garde de capacite echoue pour tous. **Aucun prompt ni seuil de
+      production modifie.** Consequence : l'alignement de prompt n'est pas le
+      correctif ; prochaines mesures = enrichissement en classe positive et/ou
+      refonte de la grille du juge, sinon juge accepte comme **avis consultatif
+      seulement**. J9/R1 restent ouverts.
 - [x] **Diagnostic J2-bis (30/10, « Diagnostiquer juge + contrôles »)** :
 
       `probes.propose_ratio_bounds` (nouvelle sonde) — bornes zh→fr re-calibrées
@@ -1136,6 +1161,9 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       (`openai/gpt-6.1-sol`, -0.011 / 0.693), D-J23 (juge = traducteur
       `z-ai/glm-5.3-flash`, -0.059 / 0.746). hy4-flash a ete arrete par decision
       operateur, sans chiffres ; `tencent/hy4` n'a deliberement pas ete lance.
+      Preuves recentes : D-J24 amendee (N = 100 : juge kappa 0.115 / ECE 0.319,
+      proxy kappa -0.080, 5 repairs Opus dont le juge en attrape 1) et D-J25
+      (alignement de prompt negatif : aligned-1 kappa 0.414 contre 0.474).
       Ce backlog ne rouvre pas les acquis : pour la calibration/adjudication du
       juge, la reference designee est Opus 5.5 depuis D-J24 ; le proxy sonnet-5.5
       reste la reference pour les autres usages (D-P2, D-J19) et la calibration
@@ -1151,6 +1179,17 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       (< 0,30), ECE test **0,343** ; les 2 seuls repairs Opus sont en test.
       J9/R1 restent ouverts. Detail : `.kilo/reports/eval-judge-opus-reference.md`
       et `artifacts/audit/2026-12-04-opus-reference/`.
+- [ ] **Mise a jour D-J25 (04/12/2026, alignement de prompt negatif)** :
+      aligner la requete du juge sur celle du traducteur (typographie
+      avant/apres post-traitement, scene complete, desambiguisation des
+      severites critical/major, NOYAU DE LA BIBLE) n'ameliore pas l'accord avec
+      Opus sur les 60 cas : aligned-1 kappa 0,414 contre baseline 0,474 (delta
+      -0,060, IC -0,402..0,237), aligned-3 -0,023 contre 0,366 (delta -0,389,
+      IC -0,771..0,000), ECE 0,234/0,277 > 0,10. Le kappa a trois classes et le
+      QWK de severite baissent ; garde de capacite en echec pour tous. Aucun
+      prompt ni seuil de production modifie. Consequence : prochaines mesures =
+      enrichissement en classe positive et/ou refonte de la grille, sinon juge
+      consultatif seulement. J9/R1 restent ouverts.
 - [ ] **Diagnostic (D-J23, non-production).** Kappa bas persistant explique par la classe
       rare (prevalence test 0.180) et le laxisme du juge (acceptation 96.7 %,
       sensibilite 0.0 (sensitivity 0.0), confusion TP 0 / FN 11 / FP 2 / TN 48) ; le bruit
