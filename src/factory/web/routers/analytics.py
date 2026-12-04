@@ -641,7 +641,7 @@ async def reset_analytics(
     payload: AnalyticsResetIn | None = None,
 ) -> AnalyticsResetOut:
     """Supprime l'historique des appels LLM (cout et usage), pas la provenance."""
-    work_id = (payload.work_id or None) if payload else None
+    work_id = payload.work_id if payload else None
     await _resolve_work(session, work_id)
     condition = _work_call_scope(work_id) if work_id else None
     deleted = await _delete_calls(session, condition)

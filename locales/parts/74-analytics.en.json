@@ -421,12 +421,12 @@
       "help": "analytics.cost"
     },
     "analytics.reset_consequence_1": {
-      "text": "cost, call, quality, throughput and second-chance metrics restart from zero",
+      "text": "cost, call and second-chance attempt metrics restart from zero",
       "context": "First consequence listed in the analytics reset dialog.",
       "help": "analytics.cost"
     },
     "analytics.reset_consequence_2": {
-      "text": "pipeline volumes (works, chapters, segments, entities) and runs are kept",
+      "text": "pipeline-derived volumes, quality and throughput, plus runs, are kept",
       "context": "Second consequence listed in the analytics reset dialog.",
       "help": "analytics.cost"
     },

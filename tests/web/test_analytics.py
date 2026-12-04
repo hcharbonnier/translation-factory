@@ -452,6 +452,11 @@ async def test_analytics_reset_work_scope_and_all(client: httpx.AsyncClient, app
     )
     assert missing.status_code == 404
 
+    empty = await client.post(
+        "/api/analytics/reset", headers=headers, json={"work_id": ""}
+    )
+    assert empty.status_code == 404
+
     scoped = await client.post(
         "/api/analytics/reset", headers=headers, json={"work_id": "w1"}
     )

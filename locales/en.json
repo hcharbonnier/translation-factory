@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-04T23:37:41.191Z",
+  "generated_at": "2026-12-04T23:52:05.579Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -6216,12 +6216,12 @@
       "help": "analytics.cost"
     },
     "analytics.reset_consequence_1": {
-      "text": "cost, call, quality, throughput and second-chance metrics restart from zero",
+      "text": "cost, call and second-chance attempt metrics restart from zero",
       "context": "First consequence listed in the analytics reset dialog.",
       "help": "analytics.cost"
     },
     "analytics.reset_consequence_2": {
-      "text": "pipeline volumes (works, chapters, segments, entities) and runs are kept",
+      "text": "pipeline-derived volumes, quality and throughput, plus runs, are kept",
       "context": "Second consequence listed in the analytics reset dialog.",
       "help": "analytics.cost"
     },
