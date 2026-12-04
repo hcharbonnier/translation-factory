@@ -16,16 +16,20 @@ Conventions de mesure :
   de cle, d'en-tete ou de texte d'histoire.
 
 Les pourcentages sont calcules serveur, 0.0 quand le denominateur est nul.
+
+`POST /api/analytics/reset` (editeur+, CSRF) supprime l'historique de
+`llm_calls` (toute l'instance ou une oeuvre) ; la provenance du pipeline
+(runs, jobs, segments, traductions) reste intacte.
 """
 
 from __future__ import annotations
 
 import re
 from datetime import datetime, timedelta
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import delete, distinct, func, or_, select
+from sqlalchemy import CursorResult, delete, distinct, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db.orm import (
@@ -104,6 +108,19 @@ FAILED_JOBS_LIMIT = 5
 RECENT_RUNS_LIMIT = 5
 ERROR_SUMMARY_MAX = 240
 RUN_PREFIXES = ("prepass-", "translate-", "bench-", "retranslate-", "synonyms-")
+# Runs attribues a une oeuvre (pipeline, renommage, evaluation).
+WORK_RUN_PREFIXES = (
+    "prepass-",
+    "translate-",
+    "seam-",
+    "retranslate-",
+    "review-",
+    "audit-",
+    "rename-",
+    "bench-",
+    "synonyms-",
+    "repair-eval-",
+)
 _SECRET_RE = re.compile(
     r"(?i)\b(?:api[_-]?key|authorization|bearer|password|secret|token)\b"
     r"(?:\s*[:=]\s*|\s+)\S+"
@@ -134,11 +151,31 @@ def _run_scope(work_id: str) -> Any:
 
 
 def _work_call_scope(work_id: str) -> Any:
+    run_clauses: list[Any] = []
+    for prefix in WORK_RUN_PREFIXES:
+        base = f"{prefix}{work_id}"
+        run_clauses.append(LlmCallRow.run_id == base)
+        run_clauses.append(LlmCallRow.run_id.startswith(f"{base}#", autoescape=True))
     return or_(
-        LlmCallRow.run_id.in_(select(RunRow.id).where(_run_scope(work_id))),
+        *run_clauses,
         LlmCallRow.job_id.in_(select(JobRow.id).where(JobRow.work_id == work_id)),
         LlmCallRow.chapter_id.in_(select(ChapterRow.id).where(ChapterRow.work_id == work_id)),
     )
+
+
+async def _delete_calls(session: AsyncSession, condition: Any | None) -> int:
+    count_stmt = select(func.count(LlmCallRow.id))
+    delete_stmt = delete(LlmCallRow)
+    if condition is not None:
+        count_stmt = count_stmt.where(condition)
+        delete_stmt = delete_stmt.where(condition)
+    expected = int((await session.execute(count_stmt)).scalar_one())
+    result = cast(
+        "CursorResult[Any]",
+        await session.execute(delete_stmt.execution_options(synchronize_session=False)),
+    )
+    rowcount = result.rowcount
+    return rowcount if rowcount is not None and rowcount >= 0 else expected
 
 
 def _error_summary(raw: str | None) -> str | None:
@@ -604,18 +641,10 @@ async def reset_analytics(
     payload: AnalyticsResetIn | None = None,
 ) -> AnalyticsResetOut:
     """Supprime l'historique des appels LLM (cout et usage), pas la provenance."""
-    work_id = payload.work_id if payload else None
+    work_id = (payload.work_id or None) if payload else None
     await _resolve_work(session, work_id)
     condition = _work_call_scope(work_id) if work_id else None
-
-    count_stmt = select(func.count(LlmCallRow.id))
-    delete_stmt = delete(LlmCallRow)
-    if condition is not None:
-        count_stmt = count_stmt.where(condition)
-        delete_stmt = delete_stmt.where(condition)
-
-    deleted = int((await session.execute(count_stmt)).scalar_one())
-    await session.execute(delete_stmt)
+    deleted = await _delete_calls(session, condition)
     audit.record(
         session,
         action="analytics.reset",

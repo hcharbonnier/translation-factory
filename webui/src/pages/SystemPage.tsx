@@ -54,7 +54,9 @@ const PROGRESS_KEY: Record<string, string> = {
 const BUDGET_RESET_INVALIDATED_KEYS = [
   ["analytics"],
   ["budget"],
+  ["work"],
   ["llm-calls"],
+  ["llm-payload"],
   ["live"],
   ["audit-log"],
 ];

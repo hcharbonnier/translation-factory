@@ -5,15 +5,16 @@
   reste `POST /api/llm/test`) ;
 - `GET /api/budget` + `POST /api/budget/{pause,resume,stop}` : plafond, consommé,
   statut auto (90 % / 100 %) et commandes de l'opérateur (rôle éditeur+, journal
-  d'audit) — voir `factory/web/budgetstate.py`.
+  d'audit) — voir `factory/web/budgetstate.py` ; `POST /api/budget/reset` purge
+  l'historique `llm_calls` (le consomme repart a zero, le plafond reste).
 """
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import CursorResult, delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db.orm import LlmCall
@@ -94,8 +95,15 @@ async def reset_budget(
     session: DbSession,
 ) -> BudgetOut:
     """Supprime tout l'historique des appels LLM : le consomme repart a zero."""
-    deleted = int((await session.execute(select(func.count(LlmCall.id)))).scalar_one())
-    await session.execute(delete(LlmCall))
+    expected = int((await session.execute(select(func.count(LlmCall.id)))).scalar_one())
+    result = cast(
+        "CursorResult[Any]",
+        await session.execute(
+            delete(LlmCall).execution_options(synchronize_session=False)
+        ),
+    )
+    rowcount = result.rowcount
+    deleted = rowcount if rowcount is not None and rowcount >= 0 else expected
     audit.record(
         session,
         action="budget.reset",

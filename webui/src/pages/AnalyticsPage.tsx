@@ -39,7 +39,9 @@ const PERIODS = [7, 30, 90, 0] as const;
 const RESET_INVALIDATED_KEYS = [
   ["analytics"],
   ["budget"],
+  ["work"],
   ["llm-calls"],
+  ["llm-payload"],
   ["live"],
   ["audit-log"],
 ];

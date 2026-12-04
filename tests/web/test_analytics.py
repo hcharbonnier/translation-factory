@@ -468,7 +468,7 @@ async def test_analytics_reset_work_scope_and_all(client: httpx.AsyncClient, app
     assert audit_rows[0].entity_id == "w1"
     assert audit_rows[0].detail == {"deleted": 3, "work_id": "w1"}
 
-    all_rows = await client.post("/api/analytics/reset", headers=headers, json={})
+    all_rows = await client.post("/api/analytics/reset", headers=headers)
     assert all_rows.status_code == 200, all_rows.text
     assert all_rows.json() == {"deleted": 1, "work_id": None}
 
@@ -476,3 +476,65 @@ async def test_analytics_reset_work_scope_and_all(client: httpx.AsyncClient, app
         assert (await session.execute(select(LlmCallRow))).scalars().all() == []
     budget = (await client.get("/api/budget")).json()
     assert budget["spent_usd"] == 0.0
+
+
+async def test_analytics_reset_run_prefixes_and_provenance(
+    client: httpx.AsyncClient, app
+) -> None:
+    await _seed(app)
+    async with app.state.session_factory() as session:
+        job_id = (
+            await session.execute(select(JobRow.id).where(JobRow.work_id == "w1").limit(1))
+        ).scalar_one()
+        session.add_all(
+            [
+                LlmCallRow(
+                    role="judge", model="m/judge", cost_usd=0.0, status="ok", run_id="audit-w1"
+                ),
+                LlmCallRow(
+                    role="namer", model="m/namer", cost_usd=0.0, status="ok", run_id="rename-w1"
+                ),
+                LlmCallRow(
+                    role="translator",
+                    model="m/translator",
+                    cost_usd=0.0,
+                    status="ok",
+                    run_id="translate-w10",
+                ),
+                LlmCallRow(
+                    role="judge", model="m/judge", cost_usd=0.0, status="ok", run_id="audit-w2"
+                ),
+                LlmCallRow(
+                    role="translator",
+                    model="m/translator",
+                    cost_usd=0.0,
+                    status="ok",
+                    job_id=job_id,
+                ),
+                LlmCallRow(
+                    role="translator",
+                    model="m/translator",
+                    cost_usd=0.0,
+                    status="ok",
+                    chapter_id="c1",
+                ),
+                LlmCallRow(role="judge", model="m/judge", cost_usd=0.0, status="ok"),
+            ]
+        )
+        await session.commit()
+
+    headers = await login(client, "admin", "admin")
+    scoped = await client.post(
+        "/api/analytics/reset", headers=headers, json={"work_id": "w1"}
+    )
+    assert scoped.status_code == 200, scoped.text
+    assert scoped.json() == {"deleted": 7, "work_id": "w1"}
+
+    async with app.state.session_factory() as session:
+        remaining = (await session.execute(select(LlmCallRow))).scalars().all()
+    assert {(row.run_id, row.job_id, row.chapter_id) for row in remaining} == {
+        ("translate-w2", None, None),
+        ("translate-w10", None, None),
+        ("audit-w2", None, None),
+        (None, None, None),
+    }

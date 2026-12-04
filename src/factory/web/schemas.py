@@ -1586,7 +1586,7 @@ class AnalyticsWorkRefOut(BaseModel):
 
 
 class AnalyticsResetIn(BaseModel):
-    work_id: str | None = None
+    work_id: str | None = Field(default=None, max_length=32)
 
 
 class AnalyticsResetOut(BaseModel):
