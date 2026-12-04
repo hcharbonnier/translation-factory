@@ -717,6 +717,30 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
       acceptation de l'avis consultatif, jamais un nouvel echange. J9/R1
       restent ouverts. Script `scripts/audit/production_positives.py` ; tests
       `tests/unit/test_production_positives.py`.
+- [x] **Juge en avis consultatif comme etat de production cible (04/12/2026,
+      D-J27, docs-only)** : decision operateur : le juge reste **avis
+      consultatif seulement** dans l'etat de production cible. **Aucune porte
+      autonome** : pas de blocage, pas de reparation automatique et pas
+      d'acceptation automatique sur la base du verdict du juge ; la relecture
+      humaine/Opus et les controles deterministes bloquants restent
+      **autoritaires**. **Aucun changement** de seuil (`kappa >= 0,30`,
+      `ECE <= 0,10`), de modele (le role `judge` reste
+      `deepseek/deepseek-v4.1-flash-1017`), de prompt ni de nombre de passes
+      (defaut 3 / renforce 10) tant qu'un remplacement mesure n'est pas
+      approuve. **Rationale** : D-J24 (reference Opus 5.5 ; juge kappa 0,115 /
+      ECE 0,319 a N = 100, PAS eligible), D-J25 (alignement de prompt negatif),
+      D-J26 (le nombre de passes n'explique pas le kappa ; positifs de
+      production reels mais severite gonflee, 4/7 confirmes major/critical,
+      3/7 sur-repares par une reparation automatique, 1/16 faux negatif
+      major/critical dans les controles et 5 mineurs manques par une
+      acceptation automatique). **Tout changement futur du juge** doit etre une
+      **rubrique experimentale** avec un jeu de calibration enrichi
+      **pre-enregistre**, un split **test/challenge**, la **garde de capacite**
+      et une **approbation explicite de l'operateur** avant production ;
+      l'experience **v7 est ouverte** et n'est **pas** une decision de
+      production. **Statut** : J9/R1 restent ouverts, aucune cloture ; toutes
+      les decisions et notes anterieures restent intactes. Aucun seuil, prompt,
+      modele, code, pipeline ni base modifie par cette decision.
 - [x] **Diagnostic J2-bis (30/10, « Diagnostiquer juge + contrôles »)** :
 
       `probes.propose_ratio_bounds` (nouvelle sonde) — bornes zh→fr re-calibrées
@@ -1180,7 +1204,10 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
 
 - [ ] **Statut : OPEN, bloque par conception (non commence).** Aucun juge teste n'est
       eligible vs kappa test 0.30 / ECE 0.10 ; le controle humain reste obligatoire
-      et le juge est en **avis consultatif seulement** depuis D-J26 (04/12/2026).
+      et le juge est en **avis consultatif seulement** depuis D-J26 (04/12/2026),
+      etat de production cible fixe par D-J27 (04/12/2026) : aucune porte autonome,
+      aucun changement de seuil/modele/prompt/passes sans rubrique experimentale
+      pre-enregistree et approbation operateur.
       Origine : D-J19 (`deepseek/deepseek-v4.1-flash-1017`, kappa test 0.138 / ECE 0.715),
       D-J20 (`google/gemini-3.1-pro-preview`, 0.041 / 0.847), D-J21
       (`openai/gpt-6.1-sol`, -0.011 / 0.693), D-J23 (juge = traducteur
@@ -1233,6 +1260,17 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       modele/passes/prompt/meme-modele closes negatives. Futur = refonte de
       grille avec jeu positif enrichi, ou acceptation de l'avis consultatif.
       J9/R1 restent ouverts.
+- [ ] **Mise a jour D-J27 (04/12/2026, avis consultatif comme etat cible)** :
+      le juge reste **avis consultatif seulement** en production cible, sans
+      porte autonome, reparation automatique ni acceptation automatique ; la
+      relecture humaine/Opus et les controles deterministes bloquants restent
+      autoritaires. Seuils (`kappa >= 0,30`, `ECE <= 0,10`), modele
+      (`deepseek/deepseek-v4.1-flash-1017`), prompt et passes (defaut 3 /
+      renforce 10) inchanges jusqu'a un remplacement mesure approuve. Tout
+      changement futur = rubrique experimentale avec jeu enrichi pre-enregistre,
+      split test/challenge, garde de capacite et approbation explicite de
+      l'operateur ; l'experience v7 est ouverte et n'est pas une decision de
+      production. J9/R1 restent ouverts, aucune cloture.
 - [ ] **Diagnostic (D-J23, non-production).** Kappa bas persistant explique par la classe
       rare (prevalence test 0.180) et le laxisme du juge (acceptation 96.7 %,
       sensibilite 0.0 (sensitivity 0.0), confusion TP 0 / FN 11 / FP 2 / TN 48) ; le bruit
