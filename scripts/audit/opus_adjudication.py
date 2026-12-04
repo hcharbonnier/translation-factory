@@ -23,7 +23,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
-from collections import Counter, defaultdict
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -373,7 +373,7 @@ def validate_answers(parsed: Mapping[str, Any], case_ids: Sequence[str]) -> list
         if not isinstance(item, dict):
             raise AuditError("case item is not an object")
         case_id = item.get("id")
-        if case_id not in case_ids:
+        if not isinstance(case_id, str) or case_id not in case_ids:
             raise AuditError(f"unexpected case id {case_id!r}")
         if case_id in by_id:
             raise AuditError(f"duplicate case id {case_id!r}")
@@ -400,7 +400,8 @@ def validate_answers(parsed: Mapping[str, Any], case_ids: Sequence[str]) -> list
         repair = item["decision"] == "repair"
         if major != severe or severe != repair:
             raise AuditError(
-                f"{case_id}: inconsistent major={major} severity={item['severity']} decision={item['decision']}"
+                f"{case_id}: inconsistent major={major} "
+                f"severity={item['severity']} decision={item['decision']}"
             )
         if not major and item["decision"] == "repair":
             raise AuditError(f"{case_id}: non-major case cannot be repair")
@@ -534,12 +535,15 @@ def _post_json(url: str, payload: Mapping[str, Any], key: str, timeout: int) -> 
     )
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
-            return json.loads(response.read().decode("utf-8"))
+            result = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         body = exc.read().decode("utf-8", errors="replace")[:2000]
         raise AuditError(f"HTTP {exc.code}: {body}") from exc
     except urllib.error.URLError as exc:
         raise AuditError(f"network error: {exc.reason}") from exc
+    if not isinstance(result, dict):
+        raise AuditError("response is not a JSON object")
+    return result
 
 
 def _call_once(
@@ -778,7 +782,13 @@ def _highest_severity(issues: Sequence[Mapping[str, str]]) -> str:
     return max((str(issue["severity"]) for issue in issues), key=lambda name: SEVERITY_RANK.get(name, 0))
 
 
-def _quadratic_weighted_kappa(left: Sequence[str], right: Sequence[str], labels: Sequence[str]) -> float | None:
+def _first_category(issues: Sequence[Mapping[str, str]]) -> str:
+    return str(issues[0]["category"]) if issues else "none"
+
+
+def _quadratic_weighted_kappa(
+    left: Sequence[str], right: Sequence[str], labels: Sequence[str]
+) -> float | None:
     if not left:
         return None
     index = {label: position for position, label in enumerate(labels)}
@@ -1027,7 +1037,7 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
         if record["opus_class"] != record["judge_decision"]:
             reason = "class"
             if record["opus_major"] == record["judge_major"]:
-                if record["opus_category"] != (record["judge_issues"][0]["category"] if record["judge_issues"] else "none"):
+                if record["opus_category"] != _first_category(record["judge_issues"]):
                     reason = "category"
                 elif record["opus_severity"] != record["judge_severity"]:
                     reason = "severity"
@@ -1042,7 +1052,7 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
         if record["opus_class"] != record["kimi_e6"]:
             reason = "class"
             if record["opus_major"] == record["kimi_major"]:
-                if record["opus_category"] != (record["kimi_issues"][0]["category"] if record["kimi_issues"] else "none"):
+                if record["opus_category"] != _first_category(record["kimi_issues"]):
                     reason = "category"
                 elif record["opus_severity"] != record["kimi_severity"]:
                     reason = "severity"
@@ -1130,7 +1140,8 @@ def _render_summary(result: Mapping[str, Any]) -> str:
         "",
         "## Opus vs references",
         "",
-        "| Comparison | n | accuracy (CI95) | kappa (CI95) | sensitivity | specificity | PPV | NPV | prevalence |",
+        "| Comparison | n | accuracy (CI95) | kappa (CI95) | "
+        "sensitivity | specificity | PPV | NPV | prevalence |",
         "|---|---:|---|---|---:|---:|---:|---:|---:|",
     ]
     for name, item in result["comparisons"].items():
@@ -1171,7 +1182,8 @@ def _render_summary(result: Mapping[str, Any]) -> str:
     ]
     for name, counts in result["decision_counts"].items():
         lines.append(
-            f"| {name} | {counts.get('accepted', 0)} | {counts.get('flagged', 0)} | {counts.get('repair', 0)} |"
+            f"| {name} | {counts.get('accepted', 0)} | "
+            f"{counts.get('flagged', 0)} | {counts.get('repair', 0)} |"
         )
     return "\n".join(lines) + "\n"
 
