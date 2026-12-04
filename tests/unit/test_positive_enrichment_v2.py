@@ -1,9 +1,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
 
 from scripts.audit.positive_enrichment_v2 import (
+    LIVE_DB,
+    AuditError,
     _aggregate_judge,
+    _assert_not_live,
     _assign_prefixed_ids,
     _wilson_ci,
     allocate_largest_remainder,
@@ -119,3 +125,9 @@ def test_assign_prefixed_ids_is_deterministic_and_unique() -> None:
     assert [case.opaque_id for case in first] == [case.opaque_id for case in second]
     assert [case.opaque_id for case in first] == [f"E{index:03d}" for index in range(1, 6)]
     assert sorted(case.value for case in first) == list(range(5))
+
+
+def test_assert_not_live_refuses_the_live_path_and_accepts_other_paths() -> None:
+    with pytest.raises(AuditError):
+        _assert_not_live(LIVE_DB)
+    _assert_not_live(Path("/tmp/pe2-disposable.db"))

@@ -264,6 +264,8 @@ def stage(args: argparse.Namespace) -> dict[str, Any]:
     before["wal_size"] = wal.stat().st_size if wal.exists() else 0
     dest_dir.mkdir(parents=True, exist_ok=True)
     _chmod(dest_dir, 0o700)
+    for suffix in ("", "-wal", "-shm"):
+        dest.with_name(dest.name + suffix).unlink(missing_ok=True)
     for source in (live, wal, shm):
         if source.exists():
             target = dest.with_name(dest.name + source.name[len(live.name) :])
@@ -593,13 +595,13 @@ async def _build_judge_payloads(
     db_path: Path, sample: Mapping[str, Any], prompts_dir: Path
 ) -> list[dict[str, Any]]:
     from sqlalchemy import event, select
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
     from factory.audit.invalidation import rebuild_window_context
     from factory.context.alias_index import AliasIndex
     from factory.context.assembler import Window, slice_context
     from factory.context.continuity import latest_final_by_segment, window_groups
     from factory.db import persist
-    from factory.db.engine import make_engine, make_session_factory
     from factory.db.orm import Segment as SegmentRow
     from factory.db.orm import Translation as TranslationRow
     from factory.llm.config_store import load_models_config
@@ -607,8 +609,12 @@ async def _build_judge_payloads(
     from factory.llm.tokens import estimate_tokens
     from factory.qa.judge import build_judge_messages, load_judge_prompt
 
+    _assert_not_live(db_path)
     sample_ids = set(sample["screening_ids"])
-    engine = make_engine(url=f"sqlite+aiosqlite:///{db_path.as_posix()}")
+    engine = create_async_engine(
+        f"sqlite+aiosqlite:///file:{db_path.as_posix()}?mode=ro&uri=true",
+        connect_args={"timeout": 30.0},
+    )
 
     @event.listens_for(engine.sync_engine, "connect")
     def _query_only(dbapi_connection: Any, _record: Any) -> None:
@@ -616,7 +622,7 @@ async def _build_judge_payloads(
         cursor.execute("PRAGMA query_only=ON")
         cursor.close()
 
-    session_factory = make_session_factory(engine)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
     payloads: list[dict[str, Any]] = []
     try:
         async with session_factory() as session:
@@ -909,6 +915,7 @@ def _project_judge(payloads: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 
 async def judge(args: argparse.Namespace) -> dict[str, Any]:
     out = Path(args.out)
+    _assert_not_live(Path(args.db))
     sample = read_json(out / "sample.json")
     protocol_path = out / "protocol.md"
     if not protocol_path.exists():
@@ -1125,6 +1132,7 @@ def opus_prepare(args: argparse.Namespace) -> dict[str, Any]:
     from scripts.audit import production_positives as pp
 
     out = Path(args.out)
+    _assert_not_live(Path(args.db))
     if args.drop_stratum is None:
         args.drop_stratum = "enrich_flagged" if args.include_flagged else "enrich_control"
     sample = read_json(out / "sample.json")
@@ -1298,6 +1306,7 @@ def extension_controls(args: argparse.Namespace) -> dict[str, Any]:
     from scripts.audit import production_positives as pp
 
     out = Path(args.out)
+    _assert_not_live(Path(args.db))
     ext = out / "extension2"
     ext.mkdir(parents=True, exist_ok=True)
     sample = read_json(out / "sample.json")
@@ -1443,6 +1452,7 @@ def opus_run(args: argparse.Namespace) -> dict[str, Any]:
     from scripts.audit import production_positives as pp
 
     out = Path(args.out)
+    _assert_not_live(Path(args.db))
     env = _load_env(args.env_file)
     secret_file = Path(args.secret_file) if args.secret_file else None
     if secret_file is not None and secret_file.exists():
@@ -1649,6 +1659,19 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
         },
     }
     write_json(out / "score.json", result)
+    for source, packet in sources[1:]:
+        packet_manifest_path = source / "manifest.json"
+        if packet_manifest_path.exists():
+            packet_manifest = read_json(packet_manifest_path)
+            packet_manifest["status"] = "scored"
+            packet_manifest["n_scored"] = packet_counts[packet]["scored"]
+            packet_manifest["class_balance"] = {
+                name: sum(
+                    1 for record in records if record["packet"] == packet and record["opus_class"] == name
+                )
+                for name in CLASSES
+            }
+            write_json(packet_manifest_path, packet_manifest)
     (out / "summary.md").write_text(_summary_markdown(result), encoding="utf-8", newline="\n")
     manifest = read_json(out / "manifest.json")
     manifest["status"] = "scored"
@@ -1684,10 +1707,14 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
             "extension2/protocol.md",
             "extension2/blind_packet.json",
             "extension2/answer_key.json",
+            "extension2/blind_packet.md",
             "extension2/payloads.jsonl",
+            "extension2/batches.json",
             "extension2/raw.jsonl",
             "extension2/responses.jsonl",
+            "extension2/responses.csv",
             "extension2/run_summary.json",
+            "extension2/manifest.json",
         )
     }
     manifest["counts"] = {
