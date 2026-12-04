@@ -221,7 +221,7 @@ le modele a partir de ces ancrages, sans definition propre :
   vraisemblablement pas accepte.
 - 0,0 : contresens ou information inventee evidente.
 
-Les exemples sont generiques (pas de cas du test, pas de texte d'histoire) et
+Les ancrages sont generiques (pas de cas du test, pas de texte d'histoire) et
 sont figes dans le prompt avant l'appel.
 
 ### 2.5 Agregation multi-passes et signal de desaccord
