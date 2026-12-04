@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import math
+import os
 from pathlib import Path
 
 import pytest
@@ -104,6 +107,7 @@ def _write_raw(out: Path, payloads: list[dict], datasets: jv8.Datasets) -> Path:
                     "pass_index": payload["pass_index"],
                     "status": "ok",
                     "parsed": parsed,
+                    "prompt_sha256": payload["prompt_sha256"],
                     "cost_usd": 0.0,
                 }
             )
@@ -516,3 +520,198 @@ def test_prepare_refuses_tampered_hash(tmp_path: Path) -> None:
             spec_path=spec,
             seeds=SEEDS,
         )
+
+
+# ---------------------------------------------------------------------------
+# Attempt 2 review additions
+# ---------------------------------------------------------------------------
+def test_partial_coverage_never_computes_range_or_median() -> None:
+    partial = _record("p", accepted=True, probabilities=[0.8, 0.2, None])
+    assert partial.coverage == 2
+    assert partial.p_med_primary is None
+    assert partial.p_min is None
+    assert partial.p_max is None
+    assert partial.p_range is None
+    assert partial.p_med_sensitivity == pytest.approx(0.5)
+    complete = _record("q", accepted=True, probabilities=[0.8, 0.2, 0.5])
+    assert complete.p_min == pytest.approx(0.2)
+    assert complete.p_max == pytest.approx(0.8)
+    assert complete.p_range == pytest.approx(0.6)
+
+
+def test_coverage_and_exclusion_boundaries() -> None:
+    at_limit = jv8.classify_result(
+        _analysis("test", kappa=0.4, ece=0.05, bss=0.1, low=0.01, coverage=0.95, exclusion=0.05),
+        _analysis("challenge", kappa=0.4, ece=0.05, bss=0.1, low=0.01),
+    )
+    assert at_limit["verdict"] == "succes"
+    below = jv8.classify_result(
+        _analysis("test", kappa=0.4, ece=0.05, bss=0.1, low=0.01, coverage=0.949),
+        _analysis("challenge", kappa=0.4, ece=0.05, bss=0.1, low=0.01),
+    )
+    assert below["verdict"] == "inconclusif_couverture"
+    over = jv8.classify_result(
+        _analysis("test", kappa=0.4, ece=0.05, bss=0.1, low=0.01, exclusion=0.051),
+        _analysis("challenge", kappa=0.4, ece=0.05, bss=0.1, low=0.01),
+    )
+    assert over["verdict"] == "run_invalide"
+
+
+def test_secondary_metrics() -> None:
+    assert jv8.log_loss([1.0, 0.0], [True, False]) < 1e-9
+    assert jv8.log_loss([0.5], [True]) == pytest.approx(math.log(2.0))
+    matrix = jv8.confusion_matrix(["accepted", "repair"], ["accepted", "repair"])
+    assert matrix["accepted"]["accepted"] == 1
+    assert matrix["repair"]["repair"] == 1
+    binary = jv8.binary_stats(["repair", "accepted"], ["repair", "accepted"])
+    assert (binary["tp"], binary["fp"], binary["fn"], binary["tn"]) == (1, 0, 0, 1)
+    assert jv8.quadratic_weighted_kappa(["none", "critical"], ["none", "critical"]) == pytest.approx(1.0)
+    inverted = jv8.quadratic_weighted_kappa(
+        ["none", "none", "critical", "critical"],
+        ["critical", "critical", "none", "none"],
+    )
+    assert inverted is not None and inverted < 0
+
+
+def test_split_children_are_merged_per_pass() -> None:
+    cases = [
+        jv8.LabeledCase(
+            segment_id="p1",
+            set_name="test",
+            opus_class="accepted",
+            opus_major="accepted",
+            opus_severity="none",
+            opus_category="none",
+        ),
+        jv8.LabeledCase(
+            segment_id="p2",
+            set_name="test",
+            opus_class="repair",
+            opus_major="repair",
+            opus_severity="major",
+            opus_category="accuracy",
+        ),
+    ]
+    datasets = jv8.Datasets(
+        sets={"test": cases},
+        by_segment={case.segment_id: case for case in cases},
+        input_hashes={},
+        stats={},
+    )
+    payload = {
+        "base_id": "b",
+        "prompt_segment_ids": ["S1", "S2"],
+        "id_map": {"S1": "p1", "S2": "p2"},
+    }
+
+    def raw(pass_index: int, ids: list[str], probabilities: dict[str, float]) -> dict:
+        return {
+            "base_id": "b",
+            "pass_index": pass_index,
+            "prompt_segment_ids": ids,
+            "status": "ok",
+            "parsed": {
+                "issues": [],
+                "confidence": 0.8,
+                "segment_acceptance": [
+                    {"segment_id": sid, "accept_probability": probabilities[sid]} for sid in ids
+                ],
+            },
+        }
+
+    raw_rows = [
+        raw(0, ["S1"], {"S1": 0.9}),
+        raw(0, ["S2"], {"S2": 0.1}),
+        raw(1, ["S1", "S2"], {"S1": 0.8, "S2": 0.2}),
+        raw(2, ["S1", "S2"], {"S1": 0.7, "S2": 0.3}),
+    ]
+    built = jv8.build_records(datasets, [payload], raw_rows)["test"]
+    records = {record.segment_id: record for record in built}
+    assert records["p1"].coverage == 3
+    assert records["p2"].coverage == 3
+    assert records["p1"].p_med_primary == pytest.approx(0.8)
+    assert records["p2"].p_med_primary == pytest.approx(0.2)
+
+
+class _InvalidClient:
+    async def call(self, payload: dict) -> jv8.CallResult:
+        return jv8.CallResult(
+            status="ok",
+            parsed={
+                "issues": [],
+                "confidence": 0.5,
+                "segment_acceptance": [{"segment_id": "UNKNOWN", "accept_probability": 0.5}],
+            },
+        )
+
+
+class _RaisingClient:
+    async def call(self, payload: dict) -> jv8.CallResult:
+        raise RuntimeError("transport exploded")
+
+
+def _one_payload() -> dict:
+    return {
+        "audit_id": "b.v8p1of3",
+        "base_id": "b",
+        "set_name": "test",
+        "pass_index": 0,
+        "prompt_segment_ids": ["S1"],
+        "id_map": {"S1": "p1"},
+        "messages": [
+            {"role": "system", "content": "system"},
+            {"role": "user", "content": "user"},
+        ],
+        "prompt_sha256": "0" * 64,
+        "expected_input_tokens": 10,
+    }
+
+
+def test_execute_records_invalid_output_without_crashing() -> None:
+    summary = asyncio.run(
+        jv8.execute_payloads([_one_payload()], _InvalidClient(), jv8.CostGuard(cap_usd=25.0))
+    )
+    assert summary["errors"] == 1
+    assert summary["rows"][0]["status"] == "error"
+
+
+def test_execute_records_client_exception_without_crashing() -> None:
+    summary = asyncio.run(
+        jv8.execute_payloads([_one_payload()], _RaisingClient(), jv8.CostGuard(cap_usd=25.0))
+    )
+    assert summary["errors"] == 1
+    assert "client exception" in summary["rows"][0]["error"]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permission bits")
+def test_key_file_requires_mode_0600(tmp_path: Path) -> None:
+    key = tmp_path / "key"
+    key.write_text("secret", encoding="utf-8")
+    key.chmod(0o644)
+    with pytest.raises(jv8.JudgeV8Error, match="0600"):
+        jv8._check_key_file(key)
+    key.chmod(0o600)
+    jv8._check_key_file(key)
+
+
+def test_out_dir_refuses_prompts() -> None:
+    with pytest.raises(jv8.JudgeV8Error, match="refusing"):
+        jv8._assert_safe_out_dir(Path("prompts") / "judge-v8")
+
+
+def test_verify_prepared_detects_tampering(tmp_path: Path) -> None:
+    out, manifest, _spec = _prepare(tmp_path)
+    payloads = jv8.read_jsonl(out / "payloads.jsonl")
+    (out / "prompt_v8.md").write_text("tampered", encoding="utf-8")
+    with pytest.raises(jv8.JudgeV8Error, match="prompt artifact"):
+        jv8._verify_prepared(out, manifest, payloads)
+
+
+def test_bss_uses_each_population_base_rate() -> None:
+    labels = [True, False, False, False, False]
+    at_base = [0.2] * 5
+    assert jv8.bss_score(at_base, labels) == pytest.approx(0.0)
+    too_high = [0.5] * 5
+    assert jv8.bss_score(too_high, labels) < 0
+    other_labels = [True, True, False, False]
+    assert jv8.bss_score([0.5] * 4, other_labels) == pytest.approx(0.0)

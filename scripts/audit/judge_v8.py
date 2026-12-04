@@ -23,9 +23,12 @@ import csv
 import hashlib
 import json
 import math
+import os
 import random
+import stat
 import statistics
 import subprocess
+import sys
 import time
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
@@ -445,7 +448,9 @@ def load_datasets(
             segment_id=segment_id,
             set_name="panel_dev" if split == "dev" else "test",
             opus_class=opus_class,
-            opus_major=_as_str(row.get("opus_major")) or _major_from_class(opus_class),
+            # Protocol 5.1: gold positive is Opus `repair`, negative is
+            # `accepted` or `flagged`; never trust a derived CSV column.
+            opus_major=_major_from_class(opus_class),
             opus_severity=_as_str(row.get("opus_severity")) or "none",
             opus_category=_as_str(row.get("opus_category")) or "none",
             case_id=_as_str(row.get("case_id")),
@@ -464,7 +469,7 @@ def load_datasets(
                 segment_id=segment_id,
                 set_name="challenge",
                 opus_class=opus_class,
-                opus_major=_as_str(row.get("opus_major")) or _major_from_class(opus_class),
+                opus_major=_major_from_class(opus_class),
                 opus_severity=_as_str(row.get("opus_severity")) or "none",
                 opus_category=_as_str(row.get("opus_category")) or "none",
                 case_id=_as_str(row.get("case_id")),
@@ -662,6 +667,8 @@ def _derive_id_map(
     ids = [str(sid) for sid in segment_ids]
     if not ids:
         raise JudgeV8Error("payload has no segment ids")
+    if len(ids) != len(set(ids)):
+        raise JudgeV8Error("payload has duplicate segment ids")
     clean = {str(k): str(v) for k, v in mapping.items()}
     if clean and all(sid in clean for sid in ids):
         id_map = {sid: clean[sid] for sid in ids}
@@ -971,6 +978,103 @@ def roc_auc(probabilities: Sequence[float], labels: Sequence[bool]) -> float | N
     return (rank_sum - positives * (positives + 1) / 2.0) / (positives * negatives)
 
 
+def log_loss(probabilities: Sequence[float], labels: Sequence[bool], eps: float = 1e-12) -> float | None:
+    if len(probabilities) != len(labels):
+        raise ValueError("length mismatch")
+    if not probabilities:
+        return None
+    total = 0.0
+    for probability, label in zip(probabilities, labels, strict=False):
+        p = min(max(probability, eps), 1.0 - eps)
+        total += -(math.log(p) if label else math.log(1.0 - p))
+    return total / len(probabilities)
+
+
+def confusion_matrix(
+    gold: Sequence[str], pred: Sequence[str], labels: Sequence[str] = ("accepted", "flagged", "repair")
+) -> dict[str, dict[str, int]]:
+    matrix = {g: {p: 0 for p in labels} for g in labels}
+    for g, p in zip(gold, pred, strict=False):
+        matrix[g][p] += 1
+    return matrix
+
+
+def binary_stats(gold: Sequence[str], pred: Sequence[str]) -> dict[str, Any]:
+    tp = sum(1 for g, p in zip(gold, pred, strict=False) if g == "repair" and p == "repair")
+    fp = sum(1 for g, p in zip(gold, pred, strict=False) if g != "repair" and p == "repair")
+    fn = sum(1 for g, p in zip(gold, pred, strict=False) if g == "repair" and p != "repair")
+    tn = sum(1 for g, p in zip(gold, pred, strict=False) if g != "repair" and p != "repair")
+    n = tp + fp + fn + tn
+    return {
+        "tp": tp,
+        "fp": fp,
+        "fn": fn,
+        "tn": tn,
+        "n": n,
+        "sensitivity": None if tp + fn == 0 else tp / (tp + fn),
+        "specificity": None if tn + fp == 0 else tn / (tn + fp),
+        "ppv": None if tp + fp == 0 else tp / (tp + fp),
+        "npv": None if tn + fn == 0 else tn / (tn + fn),
+        "prevalence": None if n == 0 else (tp + fn) / n,
+    }
+
+
+def quadratic_weighted_kappa(gold: Sequence[str], pred: Sequence[str]) -> float | None:
+    index = {level: position for position, level in enumerate(SEVERITY_LEVELS)}
+    n = len(gold)
+    if n == 0:
+        return None
+    k = len(SEVERITY_LEVELS)
+    observed = [[0] * k for _ in range(k)]
+    gold_counts = [0] * k
+    pred_counts = [0] * k
+    for g, p in zip(gold, pred, strict=False):
+        gi = index.get(g, 0)
+        pi = index.get(p, 0)
+        observed[gi][pi] += 1
+        gold_counts[gi] += 1
+        pred_counts[pi] += 1
+    numerator = 0.0
+    denominator = 0.0
+    for i in range(k):
+        for j in range(k):
+            weight = (i - j) ** 2 / ((k - 1) ** 2)
+            numerator += weight * observed[i][j]
+            denominator += weight * gold_counts[i] * pred_counts[j] / n
+    if denominator == 0:
+        return None
+    return 1.0 - numerator / denominator
+
+
+def _prf(gold: set[tuple[Any, ...]], pred: set[tuple[Any, ...]]) -> dict[str, Any]:
+    true_positive = len(gold & pred)
+    precision = true_positive / len(pred) if pred else None
+    recall = true_positive / len(gold) if gold else None
+    f1 = (
+        None
+        if precision is None or recall is None or precision + recall == 0
+        else 2 * precision * recall / (precision + recall)
+    )
+    return {"precision": precision, "recall": recall, "f1": f1, "tp": true_positive}
+
+
+def localization_metrics(records: Sequence[SegmentRecord]) -> dict[str, Any]:
+    gold_exact: set[tuple[Any, ...]] = set()
+    gold_fuzzy: set[tuple[Any, ...]] = set()
+    pred_exact: set[tuple[Any, ...]] = set()
+    pred_fuzzy: set[tuple[Any, ...]] = set()
+    for record in records:
+        severity = record.case.opus_severity
+        category = record.case.opus_category
+        if category not in ("", "none") and severity not in ("", "none", "cosmetic"):
+            gold_exact.add((record.segment_id, category, severity))
+            gold_fuzzy.add((record.segment_id, category))
+        for issue in record.retained_issues:
+            pred_exact.add((record.segment_id, issue["category"], issue["severity"]))
+            pred_fuzzy.add((record.segment_id, issue["category"]))
+    return {"exact": _prf(gold_exact, pred_exact), "fuzzy": _prf(gold_fuzzy, pred_fuzzy)}
+
+
 def percentile(values: Sequence[float], q: float) -> float | None:
     if not values:
         return None
@@ -994,6 +1098,8 @@ def bootstrap_metrics(
     from the sampled labels. Undefined replicates are skipped and counted.
     """
     n = len(records)
+    if any(record.p_med_primary is None for record in records):
+        raise ValueError("bootstrap requires the 3/3 analysis population")
     if n == 0:
         return {
             "kappa": {"low": None, "high": None, "n_valid": 0, "resamples": resamples},
@@ -1140,6 +1246,20 @@ class SegmentRecord:
         return sum(values) / len(values) if values else None
 
     @property
+    def p_min(self) -> float | None:
+        if self.coverage != PASSES:
+            return None
+        values = [value for value in self.probabilities if value is not None]
+        return min(values)
+
+    @property
+    def p_max(self) -> float | None:
+        if self.coverage != PASSES:
+            return None
+        values = [value for value in self.probabilities if value is not None]
+        return max(values)
+
+    @property
     def p_range(self) -> float | None:
         if self.coverage != PASSES:
             return None
@@ -1176,9 +1296,11 @@ def build_records(
     by_base: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
     for payload in payloads:
         by_base[str(payload["base_id"])].append(payload)
-    raw_by_key: dict[tuple[str, int], Mapping[str, Any]] = {}
+    # A failed lot may have been split into children that share the same
+    # ``(base_id, pass_index)``; merge every child instead of overwriting.
+    raw_by_key: dict[tuple[str, int], list[Mapping[str, Any]]] = defaultdict(list)
     for row in raw_rows:
-        raw_by_key[(str(row.get("base_id")), int(row.get("pass_index", -1)))] = row
+        raw_by_key[(str(row.get("base_id")), int(row.get("pass_index", -1)))].append(row)
 
     records: list[SegmentRecord] = []
     seen: set[str] = set()
@@ -1195,21 +1317,23 @@ def build_records(
             confidences: list[float | None] = [None] * PASSES
             issues_by_pass: list[list[dict[str, Any]]] = [[] for _ in range(PASSES)]
             for pass_index in range(PASSES):
-                row = raw_by_key.get((base_id, pass_index))
-                if row is None or row.get("status") != "ok" or not isinstance(row.get("parsed"), dict):
-                    continue
-                try:
-                    parsed = parse_output(row["parsed"], expected_ids)
-                except OutputError:
-                    continue
-                if not parsed.valid:
-                    continue
-                if prompt_id in parsed.acceptance:
-                    probabilities[pass_index] = parsed.acceptance[prompt_id]
-                confidences[pass_index] = parsed.confidence
-                issues_by_pass[pass_index] = [
-                    issue for issue in parsed.issues if issue["segment_id"] == prompt_id
-                ]
+                for row in raw_by_key.get((base_id, pass_index), []):
+                    if row.get("status") != "ok" or not isinstance(row.get("parsed"), dict):
+                        continue
+                    row_ids = [str(sid) for sid in row.get("prompt_segment_ids") or expected_ids]
+                    try:
+                        parsed = parse_output(row["parsed"], row_ids)
+                    except OutputError:
+                        continue
+                    if not parsed.valid:
+                        continue
+                    if prompt_id in parsed.acceptance:
+                        probabilities[pass_index] = parsed.acceptance[prompt_id]
+                    if prompt_id in row_ids:
+                        confidences[pass_index] = parsed.confidence
+                    issues_by_pass[pass_index].extend(
+                        issue for issue in parsed.issues if issue["segment_id"] == prompt_id
+                    )
             records.append(
                 SegmentRecord(
                     segment_id=production_id,
@@ -1269,6 +1393,9 @@ class SetAnalysis:
     reference_ece: float | None = None
     reference_auc: float | None = None
     reference_brier: float | None = None
+    reference_log_loss: float | None = None
+    reference_reliability: list[dict[str, Any]] = field(default_factory=list)
+    secondary: dict[str, Any] = field(default_factory=dict)
     sensitivity: dict[str, Any] = field(default_factory=dict)
     diagnostics: dict[str, Any] = field(default_factory=dict)
     floors: dict[str, Any] = field(default_factory=dict)
@@ -1292,8 +1419,16 @@ class SetAnalysis:
                 "ece": None if self.reference_ece is None else round(self.reference_ece, 6),
                 "auc": None if self.reference_auc is None else round(self.reference_auc, 6),
                 "brier": None if self.reference_brier is None else round(self.reference_brier, 6),
+                "log_loss": (
+                    None if self.reference_log_loss is None else round(self.reference_log_loss, 6)
+                ),
             },
+            "log_loss": (
+                None if self.secondary.get("log_loss") is None else round(self.secondary["log_loss"], 6)
+            ),
+            "secondary": self.secondary,
             "reliability": self.reliability,
+            "reference_reliability": self.reference_reliability,
             "sensitivity": self.sensitivity,
             "diagnostics": self.diagnostics,
             "prevalence_floors": self.floors,
@@ -1313,6 +1448,27 @@ def _core_metrics(records: Sequence[SegmentRecord]) -> dict[str, Any]:
         "brier": brier_score(probabilities, labels),
         "auc": roc_auc(probabilities, labels),
         "p_ref": p_ref,
+    }
+
+
+def secondary_metrics(records: Sequence[SegmentRecord]) -> dict[str, Any]:
+    probabilities = [record.p_med_primary for record in records]
+    labels = [record.case.accepted for record in records]
+    gold_classes = [record.case.opus_class for record in records]
+    pred_classes = [record.machine_class for record in records]
+    gold_major = [record.case.opus_major for record in records]
+    pred_major = [record.machine_major_class for record in records]
+    gold_severity = [record.case.opus_severity for record in records]
+    pred_severity = [record.machine_severity for record in records]
+    return {
+        "log_loss": log_loss(probabilities, labels),
+        "confusion": confusion_matrix(gold_classes, pred_classes),
+        "binary": binary_stats(gold_major, pred_major),
+        "qwk_severity": quadratic_weighted_kappa(gold_severity, pred_severity),
+        "localization": localization_metrics(records),
+        "three_class_kappa": cohen_kappa(
+            gold_classes, pred_classes, ["accepted", "flagged", "repair"]
+        ),
     }
 
 
@@ -1337,10 +1493,13 @@ def analyze_set(
         "ece": ece_acceptance(ref_probs, ref_labels) if ref_probs else None,
         "auc": roc_auc(ref_probs, ref_labels) if ref_probs else None,
         "brier": brier_score(ref_probs, ref_labels) if ref_probs else None,
+        "log_loss": log_loss(ref_probs, ref_labels) if ref_probs else None,
+        "reliability": reliability_table(ref_probs, ref_labels) if ref_probs else [],
     }
     sensitivity = _sensitivity(covered)
     diagnostics = _diagnostics(name, primary, records)
     floors = prevalence_floors(primary)
+    secondary = secondary_metrics(primary)
     return SetAnalysis(
         name=name,
         n=n,
@@ -1360,6 +1519,9 @@ def analyze_set(
         reference_ece=reference["ece"],
         reference_auc=reference["auc"],
         reference_brier=reference["brier"],
+        reference_log_loss=reference["log_loss"],
+        reference_reliability=reference["reliability"],
+        secondary=secondary,
         sensitivity=sensitivity,
         diagnostics=diagnostics,
         floors=floors,
@@ -1375,6 +1537,7 @@ def _sensitivity(records: Sequence[SegmentRecord]) -> dict[str, Any]:
         "ece_acceptance": ece_acceptance(probabilities, labels),
         "bss": bss_score(probabilities, labels),
         "brier": brier_score(probabilities, labels),
+        "log_loss": log_loss(probabilities, labels),
         "auc": roc_auc(probabilities, labels),
         "kappa_major": cohen_kappa(
             [record.case.opus_major for record in records],
@@ -1792,6 +1955,7 @@ def _raw_row(
         "base_id": payload["base_id"],
         "set_name": payload["set_name"],
         "pass_index": payload["pass_index"],
+        "prompt_segment_ids": list(payload.get("prompt_segment_ids") or []),
         "status": status,
         "parsed": parsed,
         "content": result.content,
@@ -1939,7 +2103,13 @@ async def execute_payloads(
                         ),
                         [],
                     )
-                result = await client.call(payload)
+                try:
+                    result = await client.call(payload)
+                except Exception as exc:  # noqa: BLE001 - audit runner fails closed
+                    result = CallResult(
+                        status="error",
+                        error=f"client exception: {type(exc).__name__}: {str(exc)[:240]}",
+                    )
                 result.attempts = attempt
                 guard.settle(projected, result.cost_usd)
                 last = result
@@ -1964,6 +2134,9 @@ async def execute_payloads(
                 split = split_payload(payload)
                 if split is not None:
                     children = [split[0], split[1]]
+                    row["status"] = "split"
+                    row["parsed"] = None
+                    row["error"] = "split after invalid/truncated output"
             return row, children
 
         wave_results = await asyncio.gather(*(handle(payload) for payload in wave))
@@ -1982,6 +2155,8 @@ async def execute_payloads(
         "calls": len(results),
         "ok": sum(1 for row in results if row["status"] == "ok"),
         "errors": sum(1 for row in results if row["status"] == "error"),
+        "split": sum(1 for row in results if row["status"] == "split"),
+        "not_run_count": len(not_run),
     }
 
 
@@ -2087,6 +2262,31 @@ def render_metrics_md(metrics: Mapping[str, Any], manifest: Mapping[str, Any]) -
             f"P5 {diag['p5_event_alignment']['prediction_pass']}, "
             f"P6 {diag['p6_coherence']['prediction_pass']}"
         )
+    lines.extend(["", "## Secondary diagnostics (test, primary 3/3)", ""])
+    test_block = metrics["sets"]["test"]
+    secondary = test_block.get("secondary", {})
+    reference = test_block.get("reference_confidence", {})
+    lines.append(
+        f"- before (confidence): ECE {_fmt(reference.get('ece'))}, "
+        f"AUC {_fmt(reference.get('auc'))}, Brier {_fmt(reference.get('brier'))}, "
+        f"log loss {_fmt(reference.get('log_loss'))}"
+    )
+    lines.append(
+        f"- after (p_med): Brier {_fmt(test_block.get('brier'))}, "
+        f"log loss {_fmt(test_block.get('log_loss'))}"
+    )
+    binary = secondary.get("binary", {})
+    lines.append(
+        f"- binary major: sensitivity {_fmt(binary.get('sensitivity'))}, "
+        f"specificity {_fmt(binary.get('specificity'))}, PPV {_fmt(binary.get('ppv'))}, "
+        f"NPV {_fmt(binary.get('npv'))}"
+    )
+    lines.append(
+        f"- three-class kappa {_fmt(secondary.get('three_class_kappa'))}, "
+        f"QWK severity {_fmt(secondary.get('qwk_severity'))}, "
+        f"localization exact F1 {_fmt(secondary.get('localization', {}).get('exact', {}).get('f1'))}, "
+        f"fuzzy F1 {_fmt(secondary.get('localization', {}).get('fuzzy', {}).get('f1'))}"
+    )
     if metrics.get("v8_b"):
         lines.extend(["", "## v8-B", ""])
         for name in ("test", "challenge"):
@@ -2118,6 +2318,51 @@ def _fmt(value: Any) -> str:
 # ---------------------------------------------------------------------------
 # Prepare / run / score / dry-run
 # ---------------------------------------------------------------------------
+def _assert_safe_out_dir(out_dir: Path) -> None:
+    resolved = out_dir.resolve()
+    repo = Path(__file__).resolve().parents[2]
+    if resolved == repo:
+        raise JudgeV8Error("refusing to write artifacts at the repository root")
+    for name in ("prompts", "src", "tests", ".git"):
+        forbidden = (repo / name).resolve()
+        if resolved == forbidden or forbidden in resolved.parents:
+            raise JudgeV8Error(f"refusing to write artifacts under {forbidden}")
+    if resolved.name == "prompts":
+        raise JudgeV8Error("refusing to write artifacts under a prompts directory")
+
+
+def _check_key_file(path: Path) -> None:
+    if os.name != "posix":
+        return
+    mode = stat.S_IMODE(path.stat().st_mode)
+    if mode != 0o600:
+        raise JudgeV8Error(f"key file must have mode 0600, got {oct(mode)}")
+
+
+def _verify_prepared(
+    out_dir: Path, manifest: Mapping[str, Any], payloads: Sequence[Mapping[str, Any]]
+) -> None:
+    if manifest.get("calls") is not None and int(manifest["calls"]) != len(payloads):
+        raise JudgeV8Error(f"payload count {len(payloads)} != manifest calls {manifest['calls']}")
+    prompt_path = out_dir / "prompt_v8.md"
+    if not prompt_path.exists() or sha256_file(prompt_path) != manifest.get("prompt_sha256"):
+        raise JudgeV8Error("rendered prompt artifact does not match the manifest")
+    payload_path = out_dir / "payloads.jsonl"
+    if not payload_path.exists() or sha256_file(payload_path) != manifest.get("payloads_sha256"):
+        raise JudgeV8Error("payload artifact does not match the manifest")
+    for payload in payloads:
+        if payload.get("prompt_sha256") != manifest.get("prompt_sha256"):
+            raise JudgeV8Error(f"payload prompt hash mismatch: {payload.get('audit_id')}")
+        system = next(
+            (message for message in payload.get("messages") or [] if message.get("role") == "system"),
+            None,
+        )
+        if system is None or sha256_text(str(system.get("content") or "")) != manifest.get(
+            "prompt_sha256"
+        ):
+            raise JudgeV8Error(f"rendered system prompt mismatch: {payload.get('audit_id')}")
+
+
 def prepare(
     *,
     v7_dir: Path,
@@ -2127,6 +2372,7 @@ def prepare(
     spec_path: Path | None,
     seeds: Sequence[str] | None = None,
 ) -> dict[str, Any]:
+    _assert_safe_out_dir(out_dir)
     spec = load_spec(spec_path)
     strict = bool(spec.get("frozen"))
     protocol_sha = verify_protocol(protocol_path, spec.get("protocol_sha256"), strict)
@@ -2141,6 +2387,13 @@ def prepare(
     prompt_sha_v8 = sha256_text(prompt)
     fingerprint = prompt_fingerprint(prompt)
     base_payloads = load_base_payloads(v7_dir, enriched_dir)
+    covered_values = [production for base in base_payloads for production in base.id_map.values()]
+    if len(covered_values) != len(set(covered_values)):
+        raise JudgeV8Error("a production segment appears in more than one base lot")
+    covered = set(covered_values)
+    missing = sorted(set(datasets.by_segment) - covered)
+    if missing:
+        raise JudgeV8Error(f"payloads do not cover {len(missing)} labelled segments")
     counts = Counter(base.set_name for base in base_payloads)
     if strict:
         if dict(counts) != FROZEN_BATCH_COUNTS:
@@ -2171,6 +2424,7 @@ def prepare(
         "concurrency": CONCURRENCY,
         "timeout_s": TIMEOUT_S,
         "seed": SEED,
+        "pass_seeds_sha256": sha256_text("\n".join(str(seed) for seed in seeds)),
         "bootstrap": {
             "resamples": RESAMPLES,
             "seeds": BOOTSTRAP_SEEDS,
@@ -2215,19 +2469,11 @@ def run_dry(
     payloads: Sequence[Mapping[str, Any]],
     manifest: Mapping[str, Any],
 ) -> dict[str, Any]:
-    if manifest.get("calls") is not None and int(manifest["calls"]) != len(payloads):
-        raise JudgeV8Error(f"payload count {len(payloads)} != manifest calls {manifest['calls']}")
+    _assert_safe_out_dir(out_dir)
+    _verify_prepared(out_dir, manifest, payloads)
     by_base: dict[str, set[int]] = defaultdict(set)
     for payload in payloads:
         by_base[str(payload["base_id"])].add(int(payload["pass_index"]))
-        if payload.get("prompt_sha256") != manifest.get("prompt_sha256"):
-            raise JudgeV8Error(f"payload prompt hash mismatch: {payload.get('audit_id')}")
-        system = next(
-            (message for message in payload.get("messages") or [] if message.get("role") == "system"),
-            None,
-        )
-        if system is None or sha256_text(str(system.get("content") or "")) != manifest.get("prompt_sha256"):
-            raise JudgeV8Error(f"rendered system prompt mismatch: {payload.get('audit_id')}")
     malformed = {base: sorted(passes) for base, passes in by_base.items() if passes != set(range(PASSES))}
     if malformed:
         raise JudgeV8Error(f"payload pass coverage invalid: {malformed}")
@@ -2284,13 +2530,22 @@ def score(
     raw_path: Path | None,
     resamples: int = RESAMPLES,
 ) -> dict[str, Any]:
+    _assert_safe_out_dir(out_dir)
+    if not (out_dir / "manifest.json").exists():
+        raise JudgeV8Error("score requires a prepared run (missing manifest.json)")
     manifest = read_json(out_dir / "manifest.json")
     spec = load_spec(spec_path)
     strict = bool(spec.get("frozen"))
     verify_protocol(protocol_path, spec.get("protocol_sha256"), strict)
     datasets = load_datasets(v7_dir, enriched_dir, spec["hashes"], strict)
     payloads = read_jsonl(out_dir / "payloads.jsonl")
+    _verify_prepared(out_dir, manifest, payloads)
     raw = read_jsonl(raw_path or (out_dir / "raw.jsonl"))
+    for row in raw:
+        if row.get("status") in ("ok", "split") and row.get("prompt_sha256") != manifest.get(
+            "prompt_sha256"
+        ):
+            raise JudgeV8Error(f"raw row prompt hash mismatch: {row.get('audit_id')}")
     metrics = compute_metrics(datasets, payloads, raw, resamples)
     metrics["generated_at"] = utcnow()
     metrics["manifest"] = {
@@ -2372,6 +2627,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps({"verdict": metrics["classification"]["verdict"]}, indent=1))
         return 0
     if args.command == "run":
+        if not (args.out / "manifest.json").exists():
+            raise JudgeV8Error("run requires a prepared run; execute 'prepare' or 'dry-run' first")
         if not args.execute or args.dry_run:
             manifest = read_json(args.out / "manifest.json")
             payloads = read_jsonl(args.out / "payloads.jsonl")
@@ -2382,12 +2639,26 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise JudgeV8Error("--execute requires --confirm (explicit spend approval)")
         if args.key_file is None:
             raise JudgeV8Error("--execute requires --key-file")
-        api_key = args.key_file.read_text(encoding="utf-8").strip()
+        _assert_safe_out_dir(args.out)
+        _check_key_file(args.key_file)
         manifest = read_json(args.out / "manifest.json")
+        if not manifest.get("spec", {}).get("frozen"):
+            raise JudgeV8Error("--execute refuses a non-frozen fixture spec")
         payloads = read_jsonl(args.out / "payloads.jsonl")
+        _verify_prepared(args.out, manifest, payloads)
+        api_key = args.key_file.read_text(encoding="utf-8").strip()
         raw_path = args.out / "raw.jsonl"
         existing = read_jsonl(raw_path) if raw_path.exists() else []
-        done = {str(row.get("audit_id")) for row in existing if row.get("status") == "ok"}
+        existing = [
+            row
+            for row in existing
+            if row.get("prompt_sha256") == manifest.get("prompt_sha256")
+        ]
+        done = {
+            str(row.get("audit_id"))
+            for row in existing
+            if row.get("status") in ("ok", "split")
+        }
         pending = [payload for payload in payloads if str(payload["audit_id"]) not in done]
         guard = CostGuard()
         guard.spent_usd = sum(float(row.get("cost_usd") or 0.0) for row in existing)
@@ -2395,11 +2666,26 @@ def main(argv: Sequence[str] | None = None) -> int:
         summary = asyncio.run(
             execute_payloads(pending, client, guard, concurrency=max(1, args.concurrency))
         )
-        write_jsonl(raw_path, existing + summary["rows"])
+        replaced = {str(row["audit_id"]) for row in summary["rows"]}
+        write_jsonl(
+            raw_path,
+            [row for row in existing if str(row.get("audit_id")) not in replaced]
+            + summary["rows"],
+        )
         manifest["status"] = "blocked" if summary["blocked"] else "run"
         manifest["run"] = {
             key: summary[key]
-            for key in ("calls", "ok", "errors", "spent_usd", "blocked", "blocked_reason", "not_run")
+            for key in (
+                "calls",
+                "ok",
+                "errors",
+                "split",
+                "not_run_count",
+                "spent_usd",
+                "blocked",
+                "blocked_reason",
+                "not_run",
+            )
         }
         write_json(args.out / "manifest.json", manifest)
         if summary["blocked"]:
@@ -2420,4 +2706,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except JudgeV8Error as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        raise SystemExit(2) from exc
