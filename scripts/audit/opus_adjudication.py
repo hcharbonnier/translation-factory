@@ -432,7 +432,9 @@ def prepare(args: argparse.Namespace) -> dict[str, Any]:
     if args.batch_size <= 0:
         raise AuditError("batch size must be positive")
     packet_path = Path(args.packet)
-    text = packet_path.read_text(encoding="utf-8")
+    packet_bytes = packet_path.read_bytes()
+    packet_sha = hashlib.sha256(packet_bytes).hexdigest()
+    text = packet_bytes.decode("utf-8")
     windows = parse_packet(text)
     batches = build_batches(windows, batch_size=args.batch_size)
     out = Path(args.out)
@@ -478,7 +480,7 @@ def prepare(args: argparse.Namespace) -> dict[str, Any]:
     write_json(
         out / "packet-windows.json",
         {
-            "packet_sha256": sha256_text(text),
+            "packet_sha256": packet_sha,
             "n_windows": len(windows),
             "n_cases": sum(len(window.case_ids) for window in windows),
             "windows": [
@@ -507,7 +509,7 @@ def prepare(args: argparse.Namespace) -> dict[str, Any]:
         "n_batches": len(batches),
         "cap_usd": args.cap_usd,
         "projected_worst_case_usd": round(total_projection, 6),
-        "packet_sha256": sha256_text(text),
+        "packet_sha256": packet_sha,
         "protocol_sha256": sha256_text((out / "protocol.md").read_text(encoding="utf-8"))
         if (out / "protocol.md").exists()
         else None,
