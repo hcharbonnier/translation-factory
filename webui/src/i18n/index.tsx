@@ -21,7 +21,6 @@ import {
   type ReactNode,
 } from "react";
 import enBundle from "@locales/en.json";
-import frBundle from "@locales/fr.json";
 import { useSimpleMode } from "./simpleMode";
 import type { Bundle, BundleHelp, LocaleInfo } from "./types";
 
@@ -36,7 +35,6 @@ const STORAGE_KEY = "ui_locale";
 /** Bundles livrés avec le front (aucun appel réseau nécessaire). */
 const BUNDLED: Record<string, Bundle> = {
   en: enBundle as unknown as Bundle,
-  fr: frBundle as unknown as Bundle,
 };
 
 interface I18nValue {

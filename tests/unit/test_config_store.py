@@ -87,16 +87,15 @@ def test_setting_schemas_inventory() -> None:
     assert set(cs.SETTING_SCHEMAS) == expected
 
 
-def test_setting_labels_and_help_exist_in_en_and_fr() -> None:
-    """Chaque reglage du registre a un libelle et une aide dans les deux bundles."""
-    for locale in ("en", "fr"):
-        bundle = json.loads(Path("locales", f"{locale}.json").read_text(encoding="utf-8"))
-        strings = bundle["strings"]
-        for key in cs.SETTING_SCHEMAS:
-            for suffix in ("label", "help"):
-                full = f"settings.{key}.{suffix}"
-                assert full in strings, f"{locale} : {full} manquant"
-                assert strings[full]["text"].strip(), f"{locale} : {full} vide"
+def test_setting_labels_and_help_exist_in_en() -> None:
+    """Chaque reglage du registre a un libelle et une aide dans le bundle anglais."""
+    bundle = json.loads(Path("locales", "en.json").read_text(encoding="utf-8"))
+    strings = bundle["strings"]
+    for key in cs.SETTING_SCHEMAS:
+        for suffix in ("label", "help"):
+            full = f"settings.{key}.{suffix}"
+            assert full in strings, f"en : {full} manquant"
+            assert strings[full]["text"].strip(), f"en : {full} vide"
     assert "llm_debug_payloads" in cs.SETTING_SCHEMAS
 
 

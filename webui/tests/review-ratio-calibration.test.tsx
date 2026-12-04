@@ -1,4 +1,4 @@
-/** Puce de calibration du ratio (B-9) : états pair / online / default, en+fr. */
+/** Puce de calibration du ratio (B-9) : etats pair / online / default, bundle anglais. */
 
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -59,15 +59,11 @@ afterEach(() => {
 });
 
 describe("RatioCalibrationChip", () => {
-  it("shows the uncalibrated generic-defaults state in en and fr", () => {
+  it("shows the uncalibrated generic-defaults state", () => {
     renderChip("en", DEFAULT_GENERIC);
     const en = screen.getByText("ratio uncalibrated (generic defaults)");
     expect(en.getAttribute("title")).toContain("japanese");
     expect(en.getAttribute("title")).toContain("3");
-    cleanup();
-
-    renderChip("fr", DEFAULT_GENERIC);
-    expect(screen.getByText("ratio non calibré (défauts génériques)")).toBeTruthy();
   });
 
   it("shows the online state with its sample count and provenance", () => {
@@ -78,20 +74,12 @@ describe("RatioCalibrationChip", () => {
     expect(title).toContain("31");
     expect(title).toContain("7.00");
     expect(title).toContain("[0.50, 21.00]");
-    cleanup();
-
-    renderChip("fr", DEFAULT_ONLINE);
-    expect(screen.getByText("ratio calibré (en ligne, n=31)")).toBeTruthy();
   });
 
   it("shows the calibrated pair state and its per-type bounds", () => {
     renderChip("en", PAIR);
     const en = screen.getByText("ratio calibrated (pair)");
     expect(en.getAttribute("title")).toContain("narration [1.58, 6.53]");
-    cleanup();
-
-    renderChip("fr", PAIR);
-    expect(screen.getByText("ratio calibré (paire)")).toBeTruthy();
   });
 
   it("renders no chip when the ratio check has no calibration metadata", () => {

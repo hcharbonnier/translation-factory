@@ -277,12 +277,12 @@ par le modèle configuré.
   sont liées à un sujet d'aide ; les autres portent au moins leur contexte).
 - **Sources** : `locales/parts/<partie>.<langue>.json` (une partie par écran,
   reviewable), fusionnées par `npm run i18n:bundle` (`webui/scripts/merge-locales.mjs`)
-  en `locales/en.json` (langue source) et `locales/fr.json`. La fusion contrôle
-  la parité des clés EN/FR, les liens d'aide et les doublons.
+  en `locales/en.json` (langue source, **seul bundle livré**). La fusion contrôle
+  les liens d'aide et les doublons ; les autres langues sont générées à la demande.
 - **Runtime front** (`webui/src/i18n/`) : `useI18n()` expose `t(key, params?)`,
-  `label(key)` (simple/technique), `help(topic)`, `locale`/`setLocale`. Les
-  bundles `en`/`fr` sont importés à la compilation (aucun appel réseau au
-  démarrage) ; les traductions générées sont chargées depuis l'API. La langue
+  `label(key)` (simple/technique), `help(topic)`, `locale`/`setLocale`. Seul le
+  bundle `en` est importé à la compilation (aucun appel réseau au démarrage) ;
+  les traductions générées sont chargées depuis l'API. La langue
   par défaut est **l'anglais**, la préférence est mémorisée dans le navigateur.
 - **Ajout d'une langue** (écran Système, rôle éditeur+) : `POST /api/locales`
   traduit le bundle source **par lots** via la passerelle (rôle `translator`,

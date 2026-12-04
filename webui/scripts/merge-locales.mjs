@@ -1,17 +1,18 @@
 /**
- * Fusion des parties de bundle d'interface.
+ * Merge UI bundle parts.
  *
- * Les sources sont les fichiers `locales/parts/<partie>.<langue>.json` ; la
- * fusion produit un **fichier unique par langue** (`locales/<langue>.json`),
- * c'est ce fichier que le front importe et que le backend traduit.
+ * Sources are `locales/parts/<part>.<locale>.json` files; the merge produces
+ * one file per locale (`locales/<locale>.json`), imported by the front and
+ * translated by the backend on demand.
  *
- * Contrôles (échec si l'invariant est rompu) :
- *   - une clé ne peut être définie que par une seule partie ;
- *   - l'anglais et le français doivent exposer exactement les mêmes clés
- *     (chaînes, libellés, sujets d'aide) ;
- *   - chaque lien `help` d'une chaîne doit pointer un sujet d'aide existant.
+ * Only English is shipped and required. Other locales are generated at runtime
+ * by `POST /api/locales` and never come from bundled parts.
  *
- * Usage : `node scripts/merge-locales.mjs [--check]`
+ * Checks (failure if an invariant is broken):
+ *   - a key may only be defined by a single part;
+ *   - every `help` link of a string points to an existing help topic.
+ *
+ * Usage: `node scripts/merge-locales.mjs [--check]`
  */
 
 import { readdir, readFile, writeFile } from "node:fs/promises";
@@ -23,7 +24,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const localesDir = resolve(here, "../../locales");
 const partsDir = join(localesDir, "parts");
 
-const LOCALES = ["en", "fr"];
+const LOCALES = ["en"];
 
 /** Noms de langue par défaut (utilisés quand la partie ne les fournit pas). */
 const LOCALE_LABELS = {
@@ -93,27 +94,6 @@ async function buildLocale(locale, errors) {
   };
 }
 
-function keySet(bundle) {
-  return {
-    strings: new Set(Object.keys(bundle.strings)),
-    labels: new Set(Object.keys(bundle.labels)),
-    help: new Set(Object.keys(bundle.help)),
-  };
-}
-
-function compareSets(reference, other, section, errors) {
-  for (const key of reference) {
-    if (!other.has(key)) {
-      errors.push(`clé absente de la locale comparée — ${section} : ${key}`);
-    }
-  }
-  for (const key of other) {
-    if (!reference.has(key)) {
-      errors.push(`clé absente de la locale de référence — ${section} : ${key}`);
-    }
-  }
-}
-
 async function writeBundle(bundle) {
   const path = join(localesDir, `${bundle.locale}.json`);
   // En-tête stable : on ne réécrit pas le fichier si le contenu n'a pas bougé
@@ -140,15 +120,6 @@ async function main() {
   const bundles = {};
   for (const locale of LOCALES) {
     bundles[locale] = await buildLocale(locale, errors);
-  }
-
-  // Parité des clés entre les langues source.
-  const reference = keySet(bundles.en);
-  for (const locale of LOCALES.filter((code) => code !== "en")) {
-    const other = keySet(bundles[locale]);
-    compareSets(reference.strings, other.strings, `strings (${locale})`, errors);
-    compareSets(reference.labels, other.labels, `labels (${locale})`, errors);
-    compareSets(reference.help, other.help, `help (${locale})`, errors);
   }
 
   // Liens d'aide : toute chaîne liée doit pointer un sujet existant.
