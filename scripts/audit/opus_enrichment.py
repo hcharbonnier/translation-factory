@@ -99,16 +99,8 @@ def _rank(segment_id: str) -> str:
 def _load_titles(db_path: Path) -> list[tuple[str, str]]:
     connection = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)
     try:
-        chapter_titles = [
-            str(row[0])
-            for row in connection.execute("select title from chapters")
-            if row[0]
-        ]
-        work_titles = [
-            str(row[0])
-            for row in connection.execute("select title from works")
-            if row[0]
-        ]
+        chapter_titles = [str(row[0]) for row in connection.execute("select title from chapters") if row[0]]
+        work_titles = [str(row[0]) for row in connection.execute("select title from works") if row[0]]
     finally:
         connection.close()
     pairs = [(title, "TITRE_03") for title in chapter_titles]
@@ -279,9 +271,7 @@ def _packet_text(
         ids = [case_id for case_id, _case in window]
         lines.append(f"## Fenetre W{index:02d}")
         lines.append("")
-        lines.append(
-            "Cases a arbitrer dans cette fenetre : " + ", ".join(f"`{x}`" for x in ids)
-        )
+        lines.append("Cases a arbitrer dans cette fenetre : " + ", ".join(f"`{x}`" for x in ids))
         lines.append("")
         lines.append("### Source (fenetre)")
         lines.append("")
@@ -305,8 +295,7 @@ def _packet_text(
             lines.append("")
             lines.append("- Defaut majeur present ? `[ ] oui` `[ ] non`")
             lines.append(
-                "- Severite la plus haute : `[ ] critical` `[ ] major` `[ ] minor` "
-                "`[ ] cosmetic` `[ ] none`"
+                "- Severite la plus haute : `[ ] critical` `[ ] major` `[ ] minor` `[ ] cosmetic` `[ ] none`"
             )
             lines.append(
                 "- Localisation : segment "
@@ -408,10 +397,7 @@ def build(args: argparse.Namespace) -> dict[str, Any]:
 
     titles = _load_titles(db_path)
     ordered = sorted(held, key=lambda item: _rank(item.segment_id))
-    mapping = {
-        item.segment_id: f"{HELD_PREFIX}{61 + index:03d}"
-        for index, item in enumerate(ordered)
-    }
+    mapping = {item.segment_id: f"{HELD_PREFIX}{61 + index:03d}" for index, item in enumerate(ordered)}
     cases: dict[str, dict[str, Any]] = {}
     for item in ordered:
         case = _case_payload(item, titles)
@@ -419,9 +405,7 @@ def build(args: argparse.Namespace) -> dict[str, Any]:
         cases[case_id] = case
 
     window_rows: list[list[tuple[str, dict[str, Any]]]] = []
-    ordered_cases = [
-        (mapping[item.segment_id], cases[mapping[item.segment_id]]) for item in ordered
-    ]
+    ordered_cases = [(mapping[item.segment_id], cases[mapping[item.segment_id]]) for item in ordered]
     for start in range(0, len(ordered_cases), WINDOW_SIZE):
         window_rows.append(ordered_cases[start : start + WINDOW_SIZE])
 
@@ -430,9 +414,7 @@ def build(args: argparse.Namespace) -> dict[str, Any]:
 
     key_cases: dict[str, dict[str, Any]] = {}
     for case_id, case in cases.items():
-        key_cases[case_id] = {
-            key: value for key, value in case.items() if key not in ("source", "target")
-        }
+        key_cases[case_id] = {key: value for key, value in case.items() if key not in ("source", "target")}
         key_cases[case_id]["held_out"] = True
     key = {
         "CONFIDENTIAL": True,
@@ -454,24 +436,16 @@ def build(args: argparse.Namespace) -> dict[str, Any]:
     counts: dict[str, Any] = {
         "n_cases": len(cases),
         "n_windows": len(window_rows),
-        "window_sizes": dict(
-            sorted(Counter(len(window) for window in window_rows).items())
-        ),
+        "window_sizes": dict(sorted(Counter(len(window) for window in window_rows).items())),
         "split": dict(Counter(case["split"] for case in cases.values())),
         "work_id": dict(Counter(case["work_id"] for case in cases.values())),
         "segment_type": dict(Counter(case["segment_type"] for case in cases.values())),
-        "decision_type": dict(
-            Counter(case["decision_type"] for case in cases.values())
-        ),
-        "judge_decision": dict(
-            Counter(case["judge_decision"] for case in cases.values())
-        ),
+        "decision_type": dict(Counter(case["decision_type"] for case in cases.values())),
+        "judge_decision": dict(Counter(case["judge_decision"] for case in cases.values())),
         "judge_major": dict(Counter(case["judge_major"] for case in cases.values())),
         "proxy_full": dict(Counter(case["proxy_full"] for case in cases.values())),
         "proxy_major": dict(Counter(case["proxy_major"] for case in cases.values())),
-        "system_excluded_from_kimi": sum(
-            1 for case in cases.values() if case["decision_type"] == "system"
-        ),
+        "system_excluded_from_kimi": sum(1 for case in cases.values() if case["decision_type"] == "system"),
     }
     summary = {
         "created_at": utcnow(),
@@ -501,9 +475,7 @@ def build(args: argparse.Namespace) -> dict[str, Any]:
         "- `heldout-answer-key.json` is confidential and used only for scoring.",
         "- All files stay under the gitignored `artifacts/audit/2026-12-04-opus-enrichment/`.",
     ]
-    (out / "summary.md").write_text(
-        "\n".join(summary_md) + "\n", encoding="utf-8", newline="\n"
-    )
+    (out / "summary.md").write_text("\n".join(summary_md) + "\n", encoding="utf-8", newline="\n")
 
     manifest: dict[str, Any] = {
         "created_at": summary["created_at"],
@@ -641,9 +613,7 @@ def _predictor_block(
     major = _compare(rows, "opus_major", f"{prefix}_major", classes=MAJOR_CLASSES)
     three = _compare(rows, "opus_class", f"{prefix}_class", classes=CLASSES)
     test_rows = [row for row in rows if str(row["split"]) == "test"]
-    test_major = _compare(
-        test_rows, "opus_major", f"{prefix}_major", classes=MAJOR_CLASSES
-    )
+    test_major = _compare(test_rows, "opus_major", f"{prefix}_major", classes=MAJOR_CLASSES)
     block: dict[str, Any] = {
         "n": len(rows),
         "vs_opus": {
@@ -661,12 +631,8 @@ def _predictor_block(
             },
         },
         "vs_proxy": {
-            "major_operational": _compare(
-                rows, "proxy_major", f"{prefix}_major", classes=MAJOR_CLASSES
-            ),
-            "three_class_operational": _compare(
-                rows, "proxy_full", f"{prefix}_class", classes=CLASSES
-            ),
+            "major_operational": _compare(rows, "proxy_major", f"{prefix}_major", classes=MAJOR_CLASSES),
+            "three_class_operational": _compare(rows, "proxy_full", f"{prefix}_class", classes=CLASSES),
         },
     }
     if has_confidence:
@@ -676,13 +642,9 @@ def _predictor_block(
         block["vs_opus"].update(
             {
                 "ece_acceptance": ece_acceptance,
-                "ece_acceptance_ci": _ece_ci(
-                    rows, f"{prefix}_confidence", "opus_accepted"
-                ),
+                "ece_acceptance_ci": _ece_ci(rows, f"{prefix}_confidence", "opus_accepted"),
                 "ece_correct": ece_correct,
-                "ece_correct_ci": _ece_ci(
-                    rows, f"{prefix}_confidence", f"{prefix}_correct"
-                ),
+                "ece_correct_ci": _ece_ci(rows, f"{prefix}_confidence", f"{prefix}_correct"),
                 "capacity_gate": _capacity_gate(major, ece_acceptance),
                 "capacity_gate_test_only": _capacity_gate(test_major, test_ece),
             }
@@ -701,12 +663,8 @@ def _predictor_block(
         )
         block["vs_opus"]["test_only"]["ece_acceptance"] = None
     if has_issues:
-        block["vs_opus"]["localization"] = _localization(
-            rows, "opus_issues", f"{prefix}_issues"
-        )
-        block["vs_opus"]["severity"] = _severity(
-            rows, "opus_severity", f"{prefix}_severity"
-        )
+        block["vs_opus"]["localization"] = _localization(rows, "opus_issues", f"{prefix}_issues")
+        block["vs_opus"]["severity"] = _severity(rows, "opus_severity", f"{prefix}_severity")
     else:
         block["vs_opus"]["localization"] = None
         block["vs_opus"]["severity"] = None
@@ -726,9 +684,7 @@ def _predictor_block(
     return block
 
 
-def _subset(
-    rows: Sequence[Mapping[str, Any]], predicate: Any
-) -> list[Mapping[str, Any]]:
+def _subset(rows: Sequence[Mapping[str, Any]], predicate: Any) -> list[Mapping[str, Any]]:
     return [row for row in rows if predicate(row)]
 
 
@@ -772,13 +728,19 @@ def _summary_md(
         "",
         "## Major bar against Opus - expanded (N=100)",
         "",
-        "| Predictor | n | accuracy (CI95) | kappa (CI95) | sensitivity | specificity | PPV | NPV | prevalence Opus |",
+        (
+            "| Predictor | n | accuracy (CI95) | kappa (CI95) | sensitivity | specificity | "
+            "PPV | NPV | prevalence Opus |"
+        ),
         "|---|---:|---|---|---:|---:|---:|---:|---:|",
     ]
     for name in ("production_judge", "proxy"):
         block = blocks[name]["full"]["vs_opus"]["major_operational"]
         lines.append(
-            "| {name} | {n} | {acc} {acc_ci} | {kappa} {kappa_ci} | {sens} | {spec} | {ppv} | {npv} | {prev} |".format(
+            (
+                "| {name} | {n} | {acc} {acc_ci} | {kappa} {kappa_ci} | {sens} | {spec} | "
+                "{ppv} | {npv} | {prev} |"
+            ).format(
                 name=name,
                 n=block["n"],
                 acc=_fmt(block["accuracy"]),
@@ -801,9 +763,7 @@ def _summary_md(
     ]
     for name in ("production_judge", "proxy"):
         binary = blocks[name]["full"]["vs_opus"]["major_operational"]["binary"]
-        lines.append(
-            f"| {name} | {binary['tn']} | {binary['fp']} | {binary['fn']} | {binary['tp']} |"
-        )
+        lines.append(f"| {name} | {binary['tn']} | {binary['fp']} | {binary['fn']} | {binary['tp']} |")
     lines += [
         "",
         "## 60-case overlap (recomputed, should match the frozen 60-case report)",
@@ -1028,22 +988,12 @@ def score_expanded(args: argparse.Namespace) -> dict[str, Any]:
         ("production_judge", "judge", "full", full),
         ("proxy", "proxy", "full", full),
     ):
-        proxy_flags = (
-            {"has_confidence": False, "has_issues": False} if name == "proxy" else {}
-        )
+        proxy_flags = {"has_confidence": False, "has_issues": False} if name == "proxy" else {}
         blocks[name] = {
-            subset_name: _predictor_block(
-                subset, prefix, include_semantic=False, **proxy_flags
-            ),
-            "overlap": _predictor_block(
-                overlap, prefix, include_semantic=False, **proxy_flags
-            ),
-            "held": _predictor_block(
-                held, prefix, include_semantic=False, **proxy_flags
-            ),
-            "eligible": _predictor_block(
-                eligible, prefix, include_semantic=False, **proxy_flags
-            ),
+            subset_name: _predictor_block(subset, prefix, include_semantic=False, **proxy_flags),
+            "overlap": _predictor_block(overlap, prefix, include_semantic=False, **proxy_flags),
+            "held": _predictor_block(held, prefix, include_semantic=False, **proxy_flags),
+            "eligible": _predictor_block(eligible, prefix, include_semantic=False, **proxy_flags),
             "predicted": dict(Counter(str(row[f"{prefix}_class"]) for row in subset)),
         }
     for arm in ARMS:
@@ -1082,11 +1032,7 @@ def score_expanded(args: argparse.Namespace) -> dict[str, Any]:
     frozen_judge = frozen["predictors"]["production_judge"]["vs_opus"]
     frozen_gate = frozen_judge["capacity_gate"]
     expanded_gate = blocks["production_judge"]["full"]["vs_opus"]["capacity_gate"]
-    frozen_ece = (
-        frozen_judge["ece_acceptance"]["ece"]
-        if frozen_judge.get("ece_acceptance")
-        else None
-    )
+    frozen_ece = frozen_judge["ece_acceptance"]["ece"] if frozen_judge.get("ece_acceptance") else None
     expanded_ece = (
         blocks["production_judge"]["full"]["vs_opus"]["ece_acceptance"]["ece"]
         if blocks["production_judge"]["full"]["vs_opus"]["ece_acceptance"]
@@ -1194,15 +1140,11 @@ def score_expanded(args: argparse.Namespace) -> dict[str, Any]:
                 [
                     str(row.get(f"arm{arm}_class", "")),
                     str(row.get(f"arm{arm}_major", "")),
-                    f"{row[f'arm{arm}_confidence']:.4f}"
-                    if f"arm{arm}_confidence" in row
-                    else "",
+                    f"{row[f'arm{arm}_confidence']:.4f}" if f"arm{arm}_confidence" in row else "",
                 ]
             )
         csv_lines.append(",".join(values))
-    (out / "expanded-cases.csv").write_text(
-        "\n".join(csv_lines) + "\n", encoding="utf-8", newline="\n"
-    )
+    (out / "expanded-cases.csv").write_text("\n".join(csv_lines) + "\n", encoding="utf-8", newline="\n")
 
     summary = _summary_md(
         rows=rows,
@@ -1219,18 +1161,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    build_parser_ = subparsers.add_parser(
-        "build", help="build held-out packet and answer key"
-    )
+    build_parser_ = subparsers.add_parser("build", help="build held-out packet and answer key")
     build_parser_.add_argument("--annotations", required=True)
     build_parser_.add_argument("--db", required=True)
     build_parser_.add_argument("--sample", required=True)
     build_parser_.add_argument("--out", required=True)
     build_parser_.set_defaults(func=build)
 
-    score_parser = subparsers.add_parser(
-        "score-expanded", help="combine 60 + 40 and score"
-    )
+    score_parser = subparsers.add_parser("score-expanded", help="combine 60 + 40 and score")
     score_parser.add_argument("--answer-key-60", required=True)
     score_parser.add_argument("--answer-key-40", required=True)
     score_parser.add_argument("--responses-60", required=True)
