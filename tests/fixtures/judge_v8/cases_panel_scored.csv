@@ -1,0 +1,8 @@
+case_id,segment_id,split,opus_class,opus_major,opus_severity,opus_category,v7_1_confidence
+case-01,wfake.c0001.p00001,dev,accepted,accepted,none,none,0.9
+case-02,wfake.c0001.p00002,dev,flagged,accepted,minor,style,0.7
+case-03,wfake.c0001.p00003,dev,repair,repair,major,accuracy,0.4
+case-04,wfake.c0001.p00004,test,accepted,accepted,none,none,0.9
+case-05,wfake.c0001.p00005,test,flagged,accepted,minor,terminology,0.7
+case-06,wfake.c0001.p00006,test,accepted,accepted,none,none,0.8
+case-07,wfake.c0001.p00007,test,repair,repair,major,accuracy,0.3

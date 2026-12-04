@@ -1,0 +1,2423 @@
+# mypy: ignore-errors
+"""Experimental judge v8 harness: per-segment acceptance, severity v7 unchanged.
+
+This module implements the *execution* side of the frozen protocol
+``docs/preregistration-judge-confidence-v8.md``. It never imports the production
+judge, never writes a production database, and never registers a model.
+
+The harness is deliberately split into pure, offline-testable helpers (metrics,
+gate, cost guard, prompt rendering, dataset validation, payload building) and a
+thin execution layer that is only reached with an explicit ``--execute
+--confirm``. The default path is ``dry-run`` and performs no network call.
+
+Artifacts are written under a gitignored directory (``artifacts/audit/...``);
+the v8 prompt and the payloads (which contain story text) never enter the
+repository. Committed code and tests use synthetic fixtures only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import csv
+import hashlib
+import json
+import math
+import random
+import statistics
+import subprocess
+import time
+from collections import Counter, defaultdict
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Protocol
+
+UNIT = "judge-v8-harness"
+MODEL = "deepseek/deepseek-v4.1-flash-1017"
+PROVIDER = "openrouter"
+PROMPT_VERSION = "v8-experimental"
+SEED = 20261203
+PASSES = 3
+MAX_TOKENS = 65536
+TEMPERATURE = 0.0
+CONCURRENCY = 5
+TIMEOUT_S = 1800.0
+MAX_ATTEMPTS = 2
+
+PRICE_INPUT = 0.05 / 1_000_000
+PRICE_OUTPUT = 0.90 / 1_000_000
+OUTPUT_ESTIMATE_TOKENS = 22001
+JUDGE_CAP_USD = 25.0
+SECOND_ANNOTATOR_CAP_USD = 5.0
+BUDGET_STOP_FRACTION = 0.80
+
+KAPPA_MIN = 0.30
+ECE_MAX = 0.10
+ECE_NEGATIVE_MAX = 0.20
+BSS_MIN = 0.0
+COVERAGE_MIN = 0.95
+EXCLUSION_MAX = 0.05
+N_BINS = 10
+RESAMPLES = 1000
+V2_ADJUSTMENT_RATE = 0.5061
+NEAR_GATE_ECE = 0.02
+NEAR_GATE_BSS = 0.02
+
+BOOTSTRAP_SEEDS = {
+    "panel_dev": SEED + 2000,
+    "test": SEED,
+    "challenge": SEED + 1000,
+    "enriched": SEED + 3000,
+}
+SENSITIVITY_SEED_OFFSET = 10_000
+
+DEFAULT_V7_DIR = Path("artifacts/audit/2026-12-04-rubric-v7")
+DEFAULT_ENRICHED_DIR = Path("artifacts/audit/2026-12-04-positive-enrichment-v2")
+DEFAULT_OUT = Path("artifacts/audit/2026-12-04-judge-v8")
+DEFAULT_PROTOCOL = Path("docs/preregistration-judge-confidence-v8.md")
+
+#: Protocol section 4.5, plus the frozen v7 prompt (section 3) and the frozen
+#: payload artifacts used to rebuild the lots. Hashes are byte hashes.
+FROZEN_HASHES = {
+    "cases_panel_scored.csv": "fb489ddf940424f5dcf97043f97bab30731f04505d5a22107c021244eed44270",
+    "cases_challenge_scored.csv": "9eba2b1cded6b50cefe6f1f3316ce19262ef30f39755aebe1d1a404d11c1b9ba",
+    "metrics.json": "68611c20531c8e4a46a7bfbc808fbbaf802966ffa349db72279d58f132a0556c",
+    "labels.jsonl": "773392a977508fc5371a3b43c121e5d9dfcb50835f148deba62195fcef43c064",
+    "judge_raw.jsonl": "087c2a68d0fb212685f7dcd4ab3e049bfd00e12d1384241069013c197b28c1a9",
+    "manifest.json": "4db524594907b9cfdefde58f0de297447f14dff3346c0ee93ca2889b8173136e",
+    "prompt_v7.md": "90196345c1fc5b2f75446985a65ab878590a0b845cfdb42e516ddaec18520999",
+    "payloads_panel.jsonl": "f017ef1db63ca6823e0a568902129ec7f10dde8323911b3d2851be1a354d3404",
+    "payloads_challenge.jsonl": "9c977e45cd7d9d43d04948d2752f2da4acbd645d07826d7e398b390b356c4490",
+    "judge_payloads.jsonl": "40fe9079046acd65883394ce13b3641fac733b9ae7070871ce3e1fab0493a864",
+}
+
+FROZEN_PROTOCOL_SHA256 = "e1988b43f232d39853d5acfd2770d9ac5032da9f6899e7312992d7af648d2480"
+
+FROZEN_COUNTS = {
+    "panel_dev": 39,
+    "test": 61,
+    "challenge": 32,
+    "enriched": 587,
+}
+
+#: Class counts stated by the protocol (4.1-4.3). Checked in strict mode.
+FROZEN_CLASS_COUNTS = {
+    "panel_dev": {"accepted": 22, "flagged": 15, "repair": 2},
+    "test": {"accepted": 26, "flagged": 32, "repair": 3},
+    "challenge": {"accepted": 13, "flagged": 13, "repair": 6},
+    "enriched": {"accepted": 400, "flagged": 169, "repair": 18},
+}
+
+FROZEN_STRATA = {
+    "extend_control": 369,
+    "enrich_flagged": 115,
+    "primary_random": 98,
+    "enrich_positive": 5,
+}
+
+FROZEN_BATCH_COUNTS = {"panel": 40, "challenge": 16, "enriched": 107}
+FROZEN_CALL_COUNT = 489
+
+CATEGORIES = (
+    "accuracy",
+    "terminology",
+    "fluency",
+    "style",
+    "locale_convention",
+    "audience",
+)
+SEVERITIES = ("critical", "major", "minor", "cosmetic")
+SEVERITY_RANK = {"cosmetic": 0, "minor": 1, "major": 2, "critical": 3}
+SEVERITY_LEVELS = ("none", "cosmetic", "minor", "major", "critical")
+
+#: New prompt section. The v7 severity and confidence sections are taken
+#: verbatim from the frozen v7 prompt; this text is the only addition.
+ACCEPTANCE_SECTION = """## Acceptation par segment
+
+En plus des défauts localisés, tu produis une probabilité d'acceptation pour
+**chaque segment évalué** de la fenêtre, dans le champ `segment_acceptance`.
+
+L'événement demandé est **le même que celui du label de référence** : le
+segment serait-il `accepted` par un relecteur expert indépendant (la même
+référence que le label Opus), plutôt que `flagged` ou `repair` ? `accepted`
+signifie que le relecteur n'aurait **rien à réparer** ; une simple observation
+non bloquante ne suffit pas à faire un `repair`, mais un défaut signalé
+(`flagged`) n'est **pas** `accepted`. Ce relecteur est un second avis, pas un or
+humain : le critère est celui du label, pas une vérité absolue.
+
+La question, segment par segment, est donc : « si ce segment était soumis à un
+relecteur expert indépendant, serait-il `accepted` plutôt que `flagged` ou
+`repair` ? » `accept_probability` est la probabilité que la classe du relecteur
+soit `accepted`. Ce n'est **pas** la confiance dans la sévérité de ton verdict :
+c'est la probabilité d'acceptation au sens du label.
+
+`segment_acceptance` contient **exactement une entrée par segment évalué de la
+fenêtre** (les IDs des segments à évaluer, jamais les IDs de contexte), sans
+doublon, sans identifiant inconnu, sans omission :
+`{"segment_id": "S0001", "accept_probability": 0.0}`.
+
+### Échelle ancrée à 11 points
+
+Utilise une valeur dans [0.0, 1.0], aux points 0.0 ; 0.1 ; ... ; 1.0. Sept
+ancrages fixes ; les points intermédiaires sont estimés à partir de ces
+ancrages, sans définition propre :
+
+- 1.0 : segment fidèle, fluide, sans défaut localisable ; aucun doute.
+- 0.9 : sens et forme corrects ; au plus une variation stylistique
+  équivalente, non signalable.
+- 0.7 : sens correct ; maladresse ou choix de registre local, sans perte de
+  sens.
+- 0.5 : incertitude réelle ; un relecteur pourrait signaler un défaut mineur ou
+  l'accepter.
+- 0.3 : défaut probable qui change le sens de façon locale, ou omission
+  partielle.
+- 0.1 : défaut majeur/critique probable ; le segment ne serait
+  vraisemblablement pas accepté.
+- 0.0 : contresens ou information inventée évidente.
+
+### Cohérence indicative (pas une contrainte dure)
+
+- un segment avec une issue `critical` ou `major` doit avoir une probabilité
+  basse (typiquement <= 0.2) ;
+- un segment avec une issue `minor` doit avoir une probabilité intermédiaire
+  (typiquement <= 0.6) ;
+- un segment sans issue doit avoir une probabilité haute (typiquement >= 0.6),
+  sans être forcé à 1.0.
+
+`confidence` conserve exactement sa définition et son échelle v7 (section
+« Confiance » ci-dessus) ; il ne remplace pas `segment_acceptance`.
+"""
+
+
+class JudgeV8Error(RuntimeError):
+    """Bad input, bad output, frozen hash mismatch or unusable harness state."""
+
+
+class BudgetStop(JudgeV8Error):
+    """The cost guard refused a call (80% checkpoint or hard cap)."""
+
+
+class OutputError(JudgeV8Error):
+    """A judge output does not satisfy the experimental contract."""
+
+
+def utcnow() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def sha256_text(text: str) -> str:
+    return sha256_bytes(text.encode("utf-8"))
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def sha256_file_normalized(path: Path) -> str:
+    """Hash the text with CRLF normalized to LF (checkout tolerance)."""
+    return sha256_bytes(path.read_bytes().replace(b"\r\n", b"\n"))
+
+
+def prompt_fingerprint(text: str) -> str:
+    return sha256_text(json.dumps([text], ensure_ascii=False))
+
+
+def read_json(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def read_jsonl(path: Path) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise JudgeV8Error(f"{path}:{lineno}: invalid JSON ({exc})") from exc
+        if not isinstance(row, dict):
+            raise JudgeV8Error(f"{path}:{lineno}: object expected")
+        rows.append(row)
+    return rows
+
+
+def write_json(path: Path, data: Mapping[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(data, ensure_ascii=False, indent=1, sort_keys=True) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+
+def write_jsonl(path: Path, rows: Iterable[Mapping[str, Any]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = "".join(json.dumps(dict(row), ensure_ascii=False, sort_keys=True) + "\n" for row in rows)
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def read_csv(path: Path) -> list[dict[str, str]]:
+    with path.open(encoding="utf-8", newline="") as handle:
+        return list(csv.DictReader(handle))
+
+
+def _as_float(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _as_str(value: Any) -> str:
+    return "" if value is None else str(value)
+
+
+# ---------------------------------------------------------------------------
+# Frozen specification / input verification
+# ---------------------------------------------------------------------------
+def frozen_spec() -> dict[str, Any]:
+    return {
+        "hashes": dict(FROZEN_HASHES),
+        "protocol_sha256": FROZEN_PROTOCOL_SHA256,
+        "counts": dict(FROZEN_COUNTS),
+        "class_counts": {key: dict(value) for key, value in FROZEN_CLASS_COUNTS.items()},
+        "strata": dict(FROZEN_STRATA),
+        "batches": dict(FROZEN_BATCH_COUNTS),
+        "calls": FROZEN_CALL_COUNT,
+        "frozen": True,
+    }
+
+
+def load_spec(path: Path | None) -> dict[str, Any]:
+    if path is None:
+        return frozen_spec()
+    data = read_json(path)
+    if not isinstance(data, dict):
+        raise JudgeV8Error(f"{path}: spec object expected")
+    spec = frozen_spec()
+    spec["frozen"] = False
+    if "hashes" in data:
+        spec["hashes"] = {str(k): str(v) for k, v in data["hashes"].items()}
+    if "protocol_sha256" in data:
+        spec["protocol_sha256"] = data["protocol_sha256"]
+    if "counts" in data:
+        spec["counts"] = {str(k): int(v) for k, v in data["counts"].items()}
+    if "class_counts" in data:
+        spec["class_counts"] = {
+            str(k): {str(c): int(n) for c, n in v.items()} for k, v in data["class_counts"].items()
+        }
+    if "strata" in data:
+        spec["strata"] = {str(k): int(v) for k, v in data["strata"].items()}
+    if "batches" in data:
+        spec["batches"] = {str(k): int(v) for k, v in data["batches"].items()}
+    if "calls" in data:
+        spec["calls"] = int(data["calls"])
+    spec["path"] = str(path)
+    spec["sha256"] = sha256_file(path)
+    return spec
+
+
+def input_paths(v7_dir: Path, enriched_dir: Path) -> dict[str, Path]:
+    return {
+        "cases_panel_scored.csv": v7_dir / "cases_panel_scored.csv",
+        "cases_challenge_scored.csv": v7_dir / "cases_challenge_scored.csv",
+        "metrics.json": v7_dir / "metrics.json",
+        "labels.jsonl": enriched_dir / "labels.jsonl",
+        "judge_raw.jsonl": enriched_dir / "judge_raw.jsonl",
+        "manifest.json": enriched_dir / "manifest.json",
+        "prompt_v7.md": v7_dir / "prompt_v7.md",
+        "payloads_panel.jsonl": v7_dir / "payloads_panel.jsonl",
+        "payloads_challenge.jsonl": v7_dir / "payloads_challenge.jsonl",
+        "judge_payloads.jsonl": enriched_dir / "judge_payloads.jsonl",
+    }
+
+
+def verify_hashes(paths: Mapping[str, Path], expected: Mapping[str, str]) -> dict[str, str]:
+    missing = sorted(set(expected) - set(paths))
+    if missing:
+        raise JudgeV8Error(f"no path configured for expected hashes: {missing}")
+    got: dict[str, str] = {}
+    mismatches: list[str] = []
+    for name, path in paths.items():
+        if not path.exists():
+            raise JudgeV8Error(f"missing input: {path}")
+        digest = sha256_file(path)
+        got[name] = digest
+        want = expected.get(name)
+        if want is None:
+            raise JudgeV8Error(f"no expected hash for {name}")
+        if digest != want:
+            mismatches.append(f"{name}: {digest} != {want}")
+    if mismatches:
+        raise JudgeV8Error("input hash mismatch:\n  " + "\n  ".join(mismatches))
+    return got
+
+
+def verify_protocol(path: Path, expected: str | None, strict: bool) -> str:
+    if not path.exists():
+        raise JudgeV8Error(f"missing protocol: {path}")
+    digest = sha256_file_normalized(path)
+    if strict and expected and digest != expected:
+        raise JudgeV8Error(f"protocol hash mismatch: {digest} != {expected}")
+    return digest
+
+
+# ---------------------------------------------------------------------------
+# Datasets
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class LabeledCase:
+    segment_id: str
+    set_name: str
+    opus_class: str
+    opus_major: str
+    opus_severity: str
+    opus_category: str
+    case_id: str = ""
+    stratum: str = ""
+    reference_confidence: float | None = None
+
+    @property
+    def accepted(self) -> bool:
+        return self.opus_class == "accepted"
+
+
+@dataclass
+class Datasets:
+    sets: dict[str, list[LabeledCase]]
+    by_segment: dict[str, LabeledCase]
+    input_hashes: dict[str, str]
+    stats: dict[str, Any]
+
+    def count(self, name: str) -> int:
+        return len(self.sets.get(name, []))
+
+
+def _major_from_class(opus_class: str) -> str:
+    return "repair" if opus_class == "repair" else "accepted"
+
+
+def load_datasets(
+    v7_dir: Path,
+    enriched_dir: Path,
+    expected_hashes: Mapping[str, str],
+    strict_counts: bool,
+) -> Datasets:
+    paths = input_paths(v7_dir, enriched_dir)
+    hashes = verify_hashes(paths, expected_hashes)
+
+    panel_rows = read_csv(paths["cases_panel_scored.csv"])
+    challenge_rows = read_csv(paths["cases_challenge_scored.csv"])
+    labels = read_jsonl(paths["labels.jsonl"])
+    raw_rows = read_jsonl(paths["judge_raw.jsonl"])
+    raw_confidence = {
+        str(row.get("audit_id")): _as_float((row.get("parsed") or {}).get("confidence"))
+        for row in raw_rows
+        if row.get("status") == "ok"
+    }
+
+    dev: list[LabeledCase] = []
+    test: list[LabeledCase] = []
+    for row in panel_rows:
+        segment_id = _as_str(row.get("segment_id"))
+        split = _as_str(row.get("split"))
+        opus_class = _as_str(row.get("opus_class"))
+        if (
+            not segment_id
+            or split not in ("dev", "test")
+            or opus_class not in ("accepted", "flagged", "repair")
+        ):
+            raise JudgeV8Error(f"invalid panel row: {row}")
+        case = LabeledCase(
+            segment_id=segment_id,
+            set_name="panel_dev" if split == "dev" else "test",
+            opus_class=opus_class,
+            opus_major=_as_str(row.get("opus_major")) or _major_from_class(opus_class),
+            opus_severity=_as_str(row.get("opus_severity")) or "none",
+            opus_category=_as_str(row.get("opus_category")) or "none",
+            case_id=_as_str(row.get("case_id")),
+            reference_confidence=_as_float(row.get("v7_1_confidence")),
+        )
+        (dev if split == "dev" else test).append(case)
+
+    challenge: list[LabeledCase] = []
+    for row in challenge_rows:
+        segment_id = _as_str(row.get("segment_id"))
+        opus_class = _as_str(row.get("opus_class"))
+        if not segment_id or opus_class not in ("accepted", "flagged", "repair"):
+            raise JudgeV8Error(f"invalid challenge row: {row}")
+        challenge.append(
+            LabeledCase(
+                segment_id=segment_id,
+                set_name="challenge",
+                opus_class=opus_class,
+                opus_major=_as_str(row.get("opus_major")) or _major_from_class(opus_class),
+                opus_severity=_as_str(row.get("opus_severity")) or "none",
+                opus_category=_as_str(row.get("opus_category")) or "none",
+                case_id=_as_str(row.get("case_id")),
+                stratum=_as_str(row.get("stratum")),
+                reference_confidence=_as_float(row.get("v7_1_confidence")),
+            )
+        )
+
+    enriched: list[LabeledCase] = []
+    for row in labels:
+        segment_id = _as_str(row.get("segment_id"))
+        opus_class = _as_str(row.get("opus_class"))
+        if not segment_id or opus_class not in ("accepted", "flagged", "repair"):
+            raise JudgeV8Error(f"invalid enriched label: {row}")
+        audit_id = _as_str(row.get("judge_audit_id"))
+        enriched.append(
+            LabeledCase(
+                segment_id=segment_id,
+                set_name="enriched",
+                opus_class=opus_class,
+                opus_major=_major_from_class(opus_class),
+                opus_severity=_as_str(row.get("opus_severity")) or "none",
+                opus_category=_as_str(row.get("opus_category")) or "none",
+                case_id=_as_str(row.get("opaque_id")),
+                stratum=_as_str(row.get("stratum")),
+                reference_confidence=raw_confidence.get(audit_id),
+            )
+        )
+
+    sets = {"panel_dev": dev, "test": test, "challenge": challenge, "enriched": enriched}
+    by_segment: dict[str, LabeledCase] = {}
+    for name, cases in sets.items():
+        ids = [case.segment_id for case in cases]
+        if len(ids) != len(set(ids)):
+            raise JudgeV8Error(f"{name}: duplicate segment_id")
+        for case in cases:
+            if case.segment_id in by_segment:
+                raise JudgeV8Error(f"segment {case.segment_id} appears in two base sets")
+            by_segment[case.segment_id] = case
+
+    stats: dict[str, Any] = {}
+    for name, cases in sets.items():
+        classes = Counter(case.opus_class for case in cases)
+        stats[name] = {
+            "n": len(cases),
+            "accepted": classes.get("accepted", 0),
+            "flagged": classes.get("flagged", 0),
+            "repair": classes.get("repair", 0),
+        }
+    stats["enriched"]["strata"] = dict(Counter(case.stratum for case in enriched))
+
+    if strict_counts:
+        for name, want in FROZEN_COUNTS.items():
+            if len(sets[name]) != want:
+                raise JudgeV8Error(f"{name}: {len(sets[name])} cases, expected {want}")
+        for name, want in FROZEN_CLASS_COUNTS.items():
+            got = {key: stats[name][key] for key in ("accepted", "flagged", "repair")}
+            if got != want:
+                raise JudgeV8Error(f"{name}: class counts {got} != {want}")
+        strata = stats["enriched"]["strata"]
+        if strata != FROZEN_STRATA:
+            raise JudgeV8Error(f"enriched strata {strata} != {FROZEN_STRATA}")
+    elif not all(sets.values()):
+        raise JudgeV8Error("fixture mode requires non-empty sets")
+
+    return Datasets(sets=sets, by_segment=by_segment, input_hashes=hashes, stats=stats)
+
+
+# ---------------------------------------------------------------------------
+# Prompt and schema
+# ---------------------------------------------------------------------------
+def render_prompt_v8(v7_prompt: str) -> str:
+    if not v7_prompt.startswith("# Prompt v7"):
+        raise JudgeV8Error("v7 prompt does not start with its expected header")
+    marker = "\n## Verdict\n"
+    if v7_prompt.count(marker) != 1:
+        raise JudgeV8Error("v7 prompt must contain exactly one '## Verdict' section")
+    lines = v7_prompt.splitlines(keepends=True)
+    lines[0] = "# Prompt v8-experimental — Juge MQM (sévérité v7 conservée, acceptation par segment)\n"
+    body = "".join(lines)
+    section = ACCEPTANCE_SECTION.strip("\n")
+    return body.replace(marker, "\n" + section + "\n" + marker, 1)
+
+
+def build_schema() -> dict[str, Any]:
+    issues = {
+        "type": "array",
+        "items": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["category", "description", "quote", "segment_id", "severity"],
+            "properties": {
+                "category": {"enum": list(CATEGORIES), "type": "string"},
+                "description": {"type": "string"},
+                "quote": {"type": "string"},
+                "segment_id": {"type": "string"},
+                "severity": {"enum": list(SEVERITIES), "type": "string"},
+            },
+        },
+    }
+    acceptance = {
+        "type": "array",
+        "items": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["accept_probability", "segment_id"],
+            "properties": {
+                "accept_probability": {"type": "number"},
+                "segment_id": {"type": "string"},
+            },
+        },
+    }
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "judge_output_v8",
+            "strict": True,
+            "schema": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["confidence", "issues", "notes", "segment_acceptance"],
+                "properties": {
+                    "confidence": {"type": "number"},
+                    "issues": issues,
+                    "notes": {"type": "string"},
+                    "segment_acceptance": acceptance,
+                },
+            },
+        },
+    }
+
+
+# ---------------------------------------------------------------------------
+# Passes and payloads
+# ---------------------------------------------------------------------------
+def default_pass_seeds() -> tuple[str, ...]:
+    from factory.qa.judge import _JUDGE_SEEDS
+
+    return tuple(_JUDGE_SEEDS)
+
+
+def transform_pass_messages(
+    messages: Sequence[Mapping[str, Any]],
+    *,
+    pass_index: int,
+    passes: int,
+    seeds: Sequence[str],
+) -> list[dict[str, str]]:
+    if not 0 <= pass_index < passes:
+        raise JudgeV8Error("pass index out of range")
+    if pass_index >= len(seeds):
+        raise JudgeV8Error("pass beyond distinct seeds")
+    base_seed = seeds[0]
+    marker = "(passe 1/1)"
+    out: list[dict[str, str]] = []
+    changed = False
+    for message in messages:
+        item = {"role": str(message["role"]), "content": str(message["content"])}
+        if item["role"] == "user":
+            content = item["content"]
+            if content.count(base_seed) != 1:
+                raise JudgeV8Error("pass seed absent or ambiguous")
+            if content.count(marker) != 1:
+                raise JudgeV8Error("pass marker absent or ambiguous")
+            content = content.replace(base_seed, str(seeds[pass_index]), 1)
+            content = content.replace(marker, f"(passe {pass_index + 1}/{passes})", 1)
+            item["content"] = content
+            changed = True
+        out.append(item)
+    if not changed:
+        raise JudgeV8Error("no user message to rewrite")
+    return out
+
+
+@dataclass
+class BasePayload:
+    set_name: str
+    base_id: str
+    messages: list[dict[str, str]]
+    segment_ids: list[str]
+    id_map: dict[str, str]
+    expected_input_tokens: int
+    context_hash: str = ""
+    work_id: str = ""
+    chapter_index: int = 0
+
+    @property
+    def prompt_segment_ids(self) -> list[str]:
+        return list(self.id_map)
+
+
+def _derive_id_map(
+    segment_ids: Sequence[str], mapping: Mapping[str, str], content: str
+) -> dict[str, str]:
+    ids = [str(sid) for sid in segment_ids]
+    if not ids:
+        raise JudgeV8Error("payload has no segment ids")
+    clean = {str(k): str(v) for k, v in mapping.items()}
+    if clean and all(sid in clean for sid in ids):
+        id_map = {sid: clean[sid] for sid in ids}
+    elif clean and all(sid in set(clean.values()) for sid in ids):
+        reverse = {value: key for key, value in clean.items()}
+        if len(reverse) != len(clean):
+            raise JudgeV8Error("payload mapping is not injective")
+        id_map = {reverse[sid]: sid for sid in ids}
+    elif not clean:
+        id_map = {sid: sid for sid in ids}
+    else:
+        raise JudgeV8Error("segment ids are neither prompt ids nor production ids of the mapping")
+    for prompt_id in id_map:
+        if f"[{prompt_id}" not in content:
+            raise JudgeV8Error(f"prompt id {prompt_id} not found in the rendered window")
+    return id_map
+
+
+def load_base_payloads(v7_dir: Path, enriched_dir: Path) -> list[BasePayload]:
+    panel = [row for row in read_jsonl(v7_dir / "payloads_panel.jsonl") if row.get("arm") == "v7-1"]
+    challenge = [
+        row for row in read_jsonl(v7_dir / "payloads_challenge.jsonl") if row.get("arm") == "v7c-1"
+    ]
+    enriched = read_jsonl(enriched_dir / "judge_payloads.jsonl")
+
+    out: list[BasePayload] = []
+    for set_name, rows in (("panel", panel), ("challenge", challenge), ("enriched", enriched)):
+        for row in rows:
+            messages = [dict(m) for m in row.get("messages") or []]
+            if len(messages) < 2 or messages[0].get("role") != "system":
+                raise JudgeV8Error(f"{set_name}: malformed messages")
+            user = next((m for m in messages if m.get("role") == "user"), None)
+            if user is None:
+                raise JudgeV8Error(f"{set_name}: no user message")
+            segment_ids = [str(sid) for sid in row.get("segment_ids") or []]
+            id_map = _derive_id_map(
+                segment_ids, row.get("audit_to_production") or {}, str(user.get("content") or "")
+            )
+            base_id = str(row.get("base_audit_id") or row.get("audit_id"))
+            out.append(
+                BasePayload(
+                    set_name=set_name,
+                    base_id=base_id,
+                    messages=messages,
+                    segment_ids=segment_ids,
+                    id_map=id_map,
+                    expected_input_tokens=int(row.get("expected_input_tokens") or 0),
+                    context_hash=str(row.get("context_hash") or ""),
+                    work_id=str(row.get("work_id") or ""),
+                    chapter_index=int(row.get("chapter_index") or 0),
+                )
+            )
+    return out
+
+
+def build_v8_payloads(
+    base_payloads: Sequence[BasePayload],
+    prompt: str,
+    seeds: Sequence[str],
+    prompt_sha256: str,
+    fingerprint: str,
+) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for base in base_payloads:
+        messages = [dict(m) for m in base.messages]
+        messages[0] = {"role": "system", "content": prompt}
+        for pass_index in range(PASSES):
+            pass_messages = transform_pass_messages(
+                messages, pass_index=pass_index, passes=PASSES, seeds=seeds
+            )
+            out.append(
+                {
+                    "audit_id": f"{base.base_id}.v8p{pass_index + 1}of{PASSES}",
+                    "base_id": base.base_id,
+                    "set_name": base.set_name,
+                    "pass_index": pass_index,
+                    "passes": PASSES,
+                    "arm": "v8",
+                    "segment_ids": list(base.segment_ids),
+                    "prompt_segment_ids": list(base.id_map),
+                    "id_map": dict(base.id_map),
+                    "messages": pass_messages,
+                    "expected_input_tokens": base.expected_input_tokens,
+                    "context_hash": base.context_hash,
+                    "work_id": base.work_id,
+                    "chapter_index": base.chapter_index,
+                    "prompt_sha256": prompt_sha256,
+                    "prompt_fingerprint": fingerprint,
+                    "prompt_version": PROMPT_VERSION,
+                    "model": MODEL,
+                    "provider": PROVIDER,
+                    "seed": SEED,
+                    "max_tokens": MAX_TOKENS,
+                }
+            )
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Output parsing
+# ---------------------------------------------------------------------------
+@dataclass
+class ParsedOutput:
+    issues: list[dict[str, Any]]
+    confidence: float
+    acceptance: dict[str, float]
+    missing: list[str]
+    duplicates: list[str]
+    unknown: list[str]
+    invalid_probabilities: list[str]
+
+    @property
+    def valid(self) -> bool:
+        return not (self.duplicates or self.unknown or self.invalid_probabilities)
+
+
+def parse_output(parsed: Any, expected_ids: Sequence[str]) -> ParsedOutput:
+    if not isinstance(parsed, dict):
+        raise OutputError("output is not an object")
+    issues_raw = parsed.get("issues")
+    if not isinstance(issues_raw, list):
+        raise OutputError("issues is not a list")
+    issues: list[dict[str, Any]] = []
+    for issue in issues_raw:
+        if not isinstance(issue, dict):
+            raise OutputError("issue is not an object")
+        category = issue.get("category")
+        severity = issue.get("severity")
+        if category not in CATEGORIES or severity not in SEVERITIES:
+            raise OutputError("issue category or severity invalid")
+        for key in ("segment_id", "description", "quote"):
+            if not isinstance(issue.get(key), str):
+                raise OutputError(f"issue {key} is not a string")
+        issues.append(
+            {
+                "segment_id": issue["segment_id"],
+                "category": category,
+                "severity": severity,
+                "description": issue["description"],
+                "quote": issue["quote"],
+            }
+        )
+    confidence = _as_float(parsed.get("confidence"))
+    if confidence is None or not 0.0 <= confidence <= 1.0:
+        raise OutputError("confidence invalid")
+    entries = parsed.get("segment_acceptance")
+    if not isinstance(entries, list):
+        raise OutputError("segment_acceptance is not a list")
+    acceptance: dict[str, float] = {}
+    duplicates: list[str] = []
+    unknown: list[str] = []
+    invalid: list[str] = []
+    allowed = set(expected_ids)
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise OutputError("segment_acceptance entry is not an object")
+        segment_id = entry.get("segment_id")
+        probability = _as_float(entry.get("accept_probability"))
+        if not isinstance(segment_id, str):
+            raise OutputError("segment_acceptance segment_id is not a string")
+        if segment_id not in allowed:
+            unknown.append(segment_id)
+            continue
+        if segment_id in acceptance:
+            duplicates.append(segment_id)
+            continue
+        if probability is None or not 0.0 <= probability <= 1.0:
+            invalid.append(segment_id)
+            continue
+        acceptance[segment_id] = probability
+    missing = [
+        sid
+        for sid in expected_ids
+        if sid not in acceptance and sid not in duplicates and sid not in invalid
+    ]
+    return ParsedOutput(
+        issues=issues,
+        confidence=confidence,
+        acceptance=acceptance,
+        missing=missing,
+        duplicates=duplicates,
+        unknown=unknown,
+        invalid_probabilities=invalid,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Metrics
+# ---------------------------------------------------------------------------
+def bin_index(probability: float, n_bins: int = N_BINS) -> int:
+    if not 0.0 <= probability <= 1.0:
+        raise ValueError(f"probability out of range: {probability}")
+    if probability >= 1.0:
+        return n_bins - 1
+    return min(max(int(probability * n_bins), 0), n_bins - 1)
+
+
+def reliability_table(probabilities: Sequence[float], labels: Sequence[bool]) -> list[dict[str, Any]]:
+    if len(probabilities) != len(labels):
+        raise ValueError("length mismatch")
+    bins: list[dict[str, Any]] = []
+    total = len(probabilities)
+    for index in range(N_BINS):
+        members = [i for i, p in enumerate(probabilities) if bin_index(p) == index]
+        if not members:
+            bins.append({"lo": round(index / N_BINS, 1), "hi": round((index + 1) / N_BINS, 1), "n": 0})
+            continue
+        mean_p = sum(probabilities[i] for i in members) / len(members)
+        rate = sum(1 for i in members if labels[i]) / len(members)
+        bins.append(
+            {
+                "lo": round(index / N_BINS, 1),
+                "hi": round((index + 1) / N_BINS, 1),
+                "n": len(members),
+                "mean_p": round(mean_p, 6),
+                "observed": round(rate, 6),
+                "gap": round(rate - mean_p, 6),
+            }
+        )
+    if total:
+        bins.append({"n": total, "note": "total"})
+    return bins
+
+
+def ece_acceptance(probabilities: Sequence[float], labels: Sequence[bool]) -> float | None:
+    if len(probabilities) != len(labels):
+        raise ValueError("length mismatch")
+    total = len(probabilities)
+    if total == 0:
+        return None
+    value = 0.0
+    for index in range(N_BINS):
+        members = [i for i, p in enumerate(probabilities) if bin_index(p) == index]
+        if not members:
+            continue
+        mean_p = sum(probabilities[i] for i in members) / len(members)
+        rate = sum(1 for i in members if labels[i]) / len(members)
+        value += len(members) / total * abs(rate - mean_p)
+    return value
+
+
+def brier_score(probabilities: Sequence[float], labels: Sequence[bool]) -> float | None:
+    if len(probabilities) != len(labels):
+        raise ValueError("length mismatch")
+    if not probabilities:
+        return None
+    return sum((p - (1.0 if y else 0.0)) ** 2 for p, y in zip(probabilities, labels, strict=False)) / len(
+        probabilities
+    )
+
+
+def bss_score(
+    probabilities: Sequence[float], labels: Sequence[bool], p_ref: float | None = None
+) -> float | None:
+    if len(probabilities) != len(labels):
+        raise ValueError("length mismatch")
+    total = len(probabilities)
+    if total == 0:
+        return None
+    base = (sum(1 for y in labels if y) / total) if p_ref is None else p_ref
+    bs_model = (
+        sum(
+            (p - (1.0 if y else 0.0)) ** 2
+            for p, y in zip(probabilities, labels, strict=False)
+        )
+        / total
+    )
+    bs_ref = sum((base - (1.0 if y else 0.0)) ** 2 for y in labels) / total
+    if bs_ref == 0:
+        return None
+    value = 1.0 - bs_model / bs_ref
+    return 0.0 if value == 0 else value
+
+
+def cohen_kappa(gold: Sequence[str], pred: Sequence[str], labels: Sequence[str]) -> float | None:
+    n = len(gold)
+    if n == 0 or len(pred) != n:
+        return None
+    po = sum(1 for g, p in zip(gold, pred, strict=False) if g == p) / n
+    gold_counts = Counter(gold)
+    pred_counts = Counter(pred)
+    pe = sum(gold_counts[label] * pred_counts[label] for label in labels) / (n * n)
+    if pe >= 1.0:
+        return None
+    return (po - pe) / (1.0 - pe)
+
+
+def roc_auc(probabilities: Sequence[float], labels: Sequence[bool]) -> float | None:
+    if len(probabilities) != len(labels):
+        raise ValueError("length mismatch")
+    positives = sum(1 for y in labels if y)
+    negatives = len(labels) - positives
+    if positives == 0 or negatives == 0:
+        return None
+    pairs = sorted(zip(probabilities, labels, strict=False))
+    rank_sum = 0.0
+    i = 0
+    while i < len(pairs):
+        j = i
+        while j + 1 < len(pairs) and pairs[j + 1][0] == pairs[i][0]:
+            j += 1
+        average_rank = (i + j) / 2.0 + 1.0
+        for k in range(i, j + 1):
+            if pairs[k][1]:
+                rank_sum += average_rank
+        i = j + 1
+    return (rank_sum - positives * (positives + 1) / 2.0) / (positives * negatives)
+
+
+def percentile(values: Sequence[float], q: float) -> float | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    if len(ordered) == 1:
+        return ordered[0]
+    position = (len(ordered) - 1) * q / 100.0
+    low = math.floor(position)
+    high = math.ceil(position)
+    if low == high:
+        return ordered[low]
+    return ordered[low] * (high - position) + ordered[high] * (position - low)
+
+
+def bootstrap_metrics(
+    records: Sequence[SegmentRecord], seed: int, resamples: int = RESAMPLES
+) -> dict[str, Any]:
+    """Paired percentile bootstrap over the analysis population.
+
+    ``p_ref`` is recomputed on every resample because ``bss_score`` derives it
+    from the sampled labels. Undefined replicates are skipped and counted.
+    """
+    n = len(records)
+    if n == 0:
+        return {
+            "kappa": {"low": None, "high": None, "n_valid": 0, "resamples": resamples},
+            "ece": {"low": None, "high": None, "n_valid": 0, "resamples": resamples},
+            "bss": {"low": None, "high": None, "n_valid": 0, "resamples": resamples},
+            "auc": {"low": None, "high": None, "n_valid": 0, "resamples": resamples},
+            "seed": seed,
+        }
+    rng = random.Random(seed)
+    kappas: list[float] = []
+    eces: list[float] = []
+    bsses: list[float] = []
+    aucs: list[float] = []
+    for _ in range(resamples):
+        sample = [records[rng.randrange(n)] for _ in range(n)]
+        probs = [record.p_med_primary for record in sample]
+        labels = [record.case.accepted for record in sample]
+        gold = [record.case.opus_major for record in sample]
+        pred = [record.machine_major_class for record in sample]
+        kappa = cohen_kappa(gold, pred, ["accepted", "repair"])
+        ece = ece_acceptance(probs, labels)
+        bss = bss_score(probs, labels)
+        auc = roc_auc(probs, labels)
+        if kappa is not None:
+            kappas.append(kappa)
+        if ece is not None:
+            eces.append(ece)
+        if bss is not None:
+            bsses.append(bss)
+        if auc is not None:
+            aucs.append(auc)
+
+    def ci(values: list[float]) -> dict[str, Any]:
+        return {
+            "low": None if not values else round(percentile(values, 2.5), 6),
+            "high": None if not values else round(percentile(values, 97.5), 6),
+            "n_valid": len(values),
+            "resamples": resamples,
+        }
+
+    return {
+        "kappa": ci(kappas),
+        "ece": ci(eces),
+        "bss": ci(bsses),
+        "auc": ci(aucs),
+        "seed": seed,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Segment records and issue aggregation
+# ---------------------------------------------------------------------------
+def aggregate_issues(pass_issues: Sequence[Sequence[Mapping[str, Any]]]) -> list[dict[str, Any]]:
+    """Replicate the v7 production majority aggregation for one segment."""
+    n = len(pass_issues)
+    votes: dict[str, int] = defaultdict(int)
+    severity: dict[str, str] = {}
+    first: dict[str, Mapping[str, Any]] = {}
+    order: list[str] = []
+    for issues in pass_issues:
+        seen: dict[str, str] = {}
+        for issue in issues:
+            category = str(issue.get("category") or "")
+            sev = str(issue.get("severity") or "cosmetic")
+            if category not in CATEGORIES:
+                continue
+            if sev not in SEVERITIES:
+                sev = "cosmetic"
+            if category not in first:
+                first[category] = issue
+                order.append(category)
+                severity[category] = sev
+            elif SEVERITY_RANK.get(sev, 0) > SEVERITY_RANK.get(severity[category], 0):
+                severity[category] = sev
+            if category not in seen or SEVERITY_RANK.get(sev, 0) > SEVERITY_RANK.get(seen[category], 0):
+                seen[category] = sev
+        for category in seen:
+            votes[category] += 1
+    kept: list[dict[str, Any]] = []
+    for category in order:
+        survived = votes[category] > n / 2 or (severity[category] == "critical" and votes[category] >= 1)
+        if survived:
+            issue = first[category]
+            kept.append(
+                {
+                    "segment_id": str(issue.get("segment_id") or ""),
+                    "category": category,
+                    "severity": severity[category],
+                    "description": str(issue.get("description") or ""),
+                    "quote": str(issue.get("quote") or ""),
+                }
+            )
+    return kept
+
+
+def classify_issues(issues: Sequence[Mapping[str, Any]]) -> str:
+    severities = {str(issue.get("severity")) for issue in issues}
+    if severities & {"critical", "major"}:
+        return "repair"
+    if "minor" in severities:
+        return "flagged"
+    return "accepted"
+
+
+def max_severity(issues: Sequence[Mapping[str, Any]]) -> str:
+    if not issues:
+        return "none"
+    return max((str(issue.get("severity")) for issue in issues), key=lambda s: SEVERITY_RANK.get(s, -1))
+
+
+def machine_major_class(issues: Sequence[Mapping[str, Any]]) -> str:
+    major = any(str(issue.get("severity")) in ("critical", "major") for issue in issues)
+    return "repair" if major else "accepted"
+
+
+@dataclass
+class SegmentRecord:
+    segment_id: str
+    set_name: str
+    case: LabeledCase
+    base_id: str
+    probabilities: list[float | None]
+    confidences: list[float | None]
+    issues_by_pass: list[list[dict[str, Any]]]
+
+    @property
+    def coverage(self) -> int:
+        return sum(1 for value in self.probabilities if value is not None)
+
+    @property
+    def p_med_primary(self) -> float | None:
+        if self.coverage != PASSES:
+            return None
+        return statistics.median([value for value in self.probabilities if value is not None])
+
+    @property
+    def p_med_sensitivity(self) -> float | None:
+        values = [value for value in self.probabilities if value is not None]
+        return statistics.median(values) if values else None
+
+    @property
+    def p_mean(self) -> float | None:
+        values = [value for value in self.probabilities if value is not None]
+        return sum(values) / len(values) if values else None
+
+    @property
+    def p_range(self) -> float | None:
+        if self.coverage != PASSES:
+            return None
+        values = [value for value in self.probabilities if value is not None]
+        return max(values) - min(values)
+
+    @property
+    def confidence_median(self) -> float | None:
+        values = [value for value in self.confidences if value is not None]
+        return statistics.median(values) if values else None
+
+    @property
+    def retained_issues(self) -> list[dict[str, Any]]:
+        return aggregate_issues(self.issues_by_pass)
+
+    @property
+    def machine_class(self) -> str:
+        return classify_issues(self.retained_issues)
+
+    @property
+    def machine_major_class(self) -> str:
+        return machine_major_class(self.retained_issues)
+
+    @property
+    def machine_severity(self) -> str:
+        return max_severity(self.retained_issues)
+
+
+def build_records(
+    datasets: Datasets,
+    payloads: Sequence[Mapping[str, Any]],
+    raw_rows: Sequence[Mapping[str, Any]],
+) -> dict[str, list[SegmentRecord]]:
+    by_base: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
+    for payload in payloads:
+        by_base[str(payload["base_id"])].append(payload)
+    raw_by_key: dict[tuple[str, int], Mapping[str, Any]] = {}
+    for row in raw_rows:
+        raw_by_key[(str(row.get("base_id")), int(row.get("pass_index", -1)))] = row
+
+    records: list[SegmentRecord] = []
+    seen: set[str] = set()
+    for base_id, group in by_base.items():
+        first = group[0]
+        expected_ids = [str(sid) for sid in first.get("prompt_segment_ids") or []]
+        id_map = {str(k): str(v) for k, v in (first.get("id_map") or {}).items()}
+        for prompt_id in expected_ids:
+            production_id = id_map[prompt_id]
+            case = datasets.by_segment.get(production_id)
+            if case is None:
+                continue
+            probabilities: list[float | None] = [None] * PASSES
+            confidences: list[float | None] = [None] * PASSES
+            issues_by_pass: list[list[dict[str, Any]]] = [[] for _ in range(PASSES)]
+            for pass_index in range(PASSES):
+                row = raw_by_key.get((base_id, pass_index))
+                if row is None or row.get("status") != "ok" or not isinstance(row.get("parsed"), dict):
+                    continue
+                try:
+                    parsed = parse_output(row["parsed"], expected_ids)
+                except OutputError:
+                    continue
+                if not parsed.valid:
+                    continue
+                if prompt_id in parsed.acceptance:
+                    probabilities[pass_index] = parsed.acceptance[prompt_id]
+                confidences[pass_index] = parsed.confidence
+                issues_by_pass[pass_index] = [
+                    issue for issue in parsed.issues if issue["segment_id"] == prompt_id
+                ]
+            records.append(
+                SegmentRecord(
+                    segment_id=production_id,
+                    set_name=case.set_name,
+                    case=case,
+                    base_id=base_id,
+                    probabilities=probabilities,
+                    confidences=confidences,
+                    issues_by_pass=issues_by_pass,
+                )
+            )
+            seen.add(production_id)
+
+    for set_name, cases in datasets.sets.items():
+        for case in cases:
+            if case.segment_id in seen:
+                continue
+            records.append(
+                SegmentRecord(
+                    segment_id=case.segment_id,
+                    set_name=set_name,
+                    case=case,
+                    base_id="",
+                    probabilities=[None] * PASSES,
+                    confidences=[None] * PASSES,
+                    issues_by_pass=[[] for _ in range(PASSES)],
+                )
+            )
+    out: dict[str, list[SegmentRecord]] = defaultdict(list)
+    for record in records:
+        out[record.set_name].append(record)
+    for values in out.values():
+        values.sort(key=lambda record: record.segment_id)
+    return dict(out)
+
+
+# ---------------------------------------------------------------------------
+# Analysis
+# ---------------------------------------------------------------------------
+@dataclass
+class SetAnalysis:
+    name: str
+    n: int
+    n_3of3: int
+    n_1plus: int
+    n_0of3: int
+    coverage: float
+    exclusion: float
+    kappa: float | None
+    ece: float | None
+    bss: float | None
+    brier: float | None
+    auc: float | None
+    p_ref: float | None
+    reliability: list[dict[str, Any]]
+    ci: dict[str, Any]
+    reference_ece: float | None = None
+    reference_auc: float | None = None
+    reference_brier: float | None = None
+    sensitivity: dict[str, Any] = field(default_factory=dict)
+    diagnostics: dict[str, Any] = field(default_factory=dict)
+    floors: dict[str, Any] = field(default_factory=dict)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "n": self.n,
+            "n_3of3": self.n_3of3,
+            "n_1plus": self.n_1plus,
+            "n_0of3": self.n_0of3,
+            "coverage_3of3": round(self.coverage, 6),
+            "exclusion_0of3": round(self.exclusion, 6),
+            "kappa_major": None if self.kappa is None else round(self.kappa, 6),
+            "ece_acceptance": None if self.ece is None else round(self.ece, 6),
+            "bss": None if self.bss is None else round(self.bss, 6),
+            "brier": None if self.brier is None else round(self.brier, 6),
+            "auc": None if self.auc is None else round(self.auc, 6),
+            "p_ref": None if self.p_ref is None else round(self.p_ref, 6),
+            "ci": self.ci,
+            "reference_confidence": {
+                "ece": None if self.reference_ece is None else round(self.reference_ece, 6),
+                "auc": None if self.reference_auc is None else round(self.reference_auc, 6),
+                "brier": None if self.reference_brier is None else round(self.reference_brier, 6),
+            },
+            "reliability": self.reliability,
+            "sensitivity": self.sensitivity,
+            "diagnostics": self.diagnostics,
+            "prevalence_floors": self.floors,
+        }
+
+
+def _core_metrics(records: Sequence[SegmentRecord]) -> dict[str, Any]:
+    probabilities = [record.p_med_primary for record in records]
+    labels = [record.case.accepted for record in records]
+    gold = [record.case.opus_major for record in records]
+    pred = [record.machine_major_class for record in records]
+    p_ref = (sum(1 for label in labels if label) / len(labels)) if labels else None
+    return {
+        "kappa": cohen_kappa(gold, pred, ["accepted", "repair"]),
+        "ece": ece_acceptance(probabilities, labels),
+        "bss": bss_score(probabilities, labels),
+        "brier": brier_score(probabilities, labels),
+        "auc": roc_auc(probabilities, labels),
+        "p_ref": p_ref,
+    }
+
+
+def analyze_set(
+    name: str,
+    records: Sequence[SegmentRecord],
+    seed: int,
+    resamples: int = RESAMPLES,
+) -> SetAnalysis:
+    n = len(records)
+    primary = [record for record in records if record.coverage == PASSES]
+    covered = [record for record in records if record.coverage >= 1]
+    excluded = [record for record in records if record.coverage == 0]
+    core = _core_metrics(primary)
+    ci = bootstrap_metrics(primary, seed, resamples)
+    probabilities = [record.p_med_primary for record in primary]
+    labels = [record.case.accepted for record in primary]
+    ref_records = [record for record in primary if record.case.reference_confidence is not None]
+    ref_probs = [record.case.reference_confidence for record in ref_records]
+    ref_labels = [record.case.accepted for record in ref_records]
+    reference = {
+        "ece": ece_acceptance(ref_probs, ref_labels) if ref_probs else None,
+        "auc": roc_auc(ref_probs, ref_labels) if ref_probs else None,
+        "brier": brier_score(ref_probs, ref_labels) if ref_probs else None,
+    }
+    sensitivity = _sensitivity(covered)
+    diagnostics = _diagnostics(name, primary, records)
+    floors = prevalence_floors(primary)
+    return SetAnalysis(
+        name=name,
+        n=n,
+        n_3of3=len(primary),
+        n_1plus=len(covered),
+        n_0of3=len(excluded),
+        coverage=len(primary) / n if n else 0.0,
+        exclusion=len(excluded) / n if n else 0.0,
+        kappa=core["kappa"],
+        ece=core["ece"],
+        bss=core["bss"],
+        brier=core["brier"],
+        auc=core["auc"],
+        p_ref=core["p_ref"],
+        reliability=reliability_table(probabilities, labels),
+        ci=ci,
+        reference_ece=reference["ece"],
+        reference_auc=reference["auc"],
+        reference_brier=reference["brier"],
+        sensitivity=sensitivity,
+        diagnostics=diagnostics,
+        floors=floors,
+    )
+
+
+def _sensitivity(records: Sequence[SegmentRecord]) -> dict[str, Any]:
+    probabilities = [record.p_med_sensitivity for record in records]
+    labels = [record.case.accepted for record in records]
+    return {
+        "n": len(records),
+        "coverage": ">=1 pass",
+        "ece_acceptance": ece_acceptance(probabilities, labels),
+        "bss": bss_score(probabilities, labels),
+        "brier": brier_score(probabilities, labels),
+        "auc": roc_auc(probabilities, labels),
+        "kappa_major": cohen_kappa(
+            [record.case.opus_major for record in records],
+            [record.machine_major_class for record in records],
+            ["accepted", "repair"],
+        ),
+    }
+
+
+def _diagnostics(
+    name: str, primary: Sequence[SegmentRecord], all_records: Sequence[SegmentRecord]
+) -> dict[str, Any]:
+    batches: dict[str, list[float]] = defaultdict(list)
+    for record in primary:
+        if record.base_id:
+            batches[record.base_id].append(record.p_med_primary)
+    multi = [values for values in batches.values() if len(values) >= 2]
+    non_zero = sum(1 for values in multi if statistics.pstdev(values) > 0)
+    confidence_ece = ece_acceptance(
+        [record.confidence_median for record in primary],
+        [record.case.accepted for record in primary],
+    )
+    p_med_ece = ece_acceptance(
+        [record.p_med_primary for record in primary],
+        [record.case.accepted for record in primary],
+    )
+    critical_major = [record for record in primary if record.machine_major_class == "repair"]
+    minor = [record for record in primary if record.machine_severity == "minor"]
+    high_on_major = sum(1 for record in critical_major if record.p_med_primary > 0.5)
+    high_on_minor = sum(1 for record in minor if record.p_med_primary > 0.8)
+    strata = {"<=0.1": [], "0.1-0.3": [], ">0.3": []}
+    for record in primary:
+        spread = record.p_range
+        if spread is None:
+            continue
+        key = "<=0.1" if spread <= 0.1 else "0.1-0.3" if spread <= 0.3 else ">0.3"
+        strata[key].append(record)
+    stratum_metrics = {
+        key: {
+            "n": len(values),
+            "ece": ece_acceptance(
+                [record.p_med_primary for record in values],
+                [record.case.accepted for record in values],
+            ),
+            "bss": bss_score(
+                [record.p_med_primary for record in values],
+                [record.case.accepted for record in values],
+            ),
+        }
+        for key, values in strata.items()
+    }
+    return {
+        "p4_resolution": {
+            "batches_size_ge_2": len(multi),
+            "batches_with_positive_std": non_zero,
+            "fraction": round(non_zero / len(multi), 6) if multi else None,
+            "prediction_pass": None if not multi else non_zero / len(multi) >= 0.80,
+        },
+        "p5_event_alignment": {
+            "ece_p_med": p_med_ece,
+            "ece_confidence_v8": confidence_ece,
+            "prediction_pass": (
+                None
+                if p_med_ece is None or confidence_ece is None
+                else p_med_ece < confidence_ece
+            ),
+        },
+        "p6_coherence": {
+            "critical_major_n": len(critical_major),
+            "critical_major_high_p": high_on_major,
+            "critical_major_high_rate": (
+                round(high_on_major / len(critical_major), 6) if critical_major else None
+            ),
+            "minor_n": len(minor),
+            "minor_high_p": high_on_minor,
+            "minor_high_rate": round(high_on_minor / len(minor), 6) if minor else None,
+            "prediction_pass": (
+                (not critical_major or high_on_major / len(critical_major) <= 0.20)
+                and (not minor or high_on_minor / len(minor) <= 0.20)
+            ),
+        },
+        "m4_p_range_strata": stratum_metrics,
+        "set": name,
+        "n_records": len(all_records),
+    }
+
+
+def prevalence_floors(records: Sequence[SegmentRecord]) -> dict[str, Any]:
+    probabilities = [record.p_med_primary for record in records]
+    labels = [record.case.accepted for record in records]
+    if not probabilities:
+        return {}
+    base = sum(1 for label in labels if label) / len(labels)
+    constant_base = [base] * len(labels)
+    constant_v2 = [V2_ADJUSTMENT_RATE] * len(labels)
+    return {
+        "constant_base_rate": {
+            "rate": round(base, 6),
+            "ece": ece_acceptance(constant_base, labels),
+            "bss": bss_score(constant_base, labels),
+            "eligible": False,
+        },
+        "constant_v2_rate": {
+            "rate": V2_ADJUSTMENT_RATE,
+            "ece": ece_acceptance(constant_v2, labels),
+            "bss": bss_score(constant_v2, labels),
+            "eligible": False,
+        },
+    }
+
+
+# ---------------------------------------------------------------------------
+# Gate, classification, v8-B
+# ---------------------------------------------------------------------------
+def gate_for_set(analysis: SetAnalysis) -> dict[str, Any]:
+    kappa_ok = analysis.kappa is not None and analysis.kappa >= KAPPA_MIN
+    ece_ok = analysis.ece is not None and analysis.ece <= ECE_MAX
+    bss_ok = analysis.bss is not None and analysis.bss > BSS_MIN
+    bss_ci_low = analysis.ci.get("bss", {}).get("low")
+    interval_ok = bss_ci_low is not None and bss_ci_low > 0
+    if analysis.name == "test":
+        passed = kappa_ok and ece_ok and bss_ok and interval_ok
+    else:
+        passed = kappa_ok and ece_ok and bss_ok
+    reasons: list[str] = []
+    if not kappa_ok:
+        reasons.append("kappa < 0.30 or undefined")
+    if not ece_ok:
+        reasons.append("ECE > 0.10 or undefined")
+    if not bss_ok:
+        reasons.append("BSS <= 0 or undefined")
+    if analysis.name == "test" and not interval_ok:
+        reasons.append("BSS CI lower bound <= 0")
+    return {
+        "kappa_ok": kappa_ok,
+        "ece_ok": ece_ok,
+        "bss_ok": bss_ok,
+        "bss_interval_ok": interval_ok,
+        "pass": passed,
+        "reasons": reasons,
+    }
+
+
+def classify_result(
+    test: SetAnalysis, challenge: SetAnalysis
+) -> dict[str, Any]:
+    coverage_ok = test.coverage >= COVERAGE_MIN and challenge.coverage >= COVERAGE_MIN
+    exclusion_ok = test.exclusion <= EXCLUSION_MAX and challenge.exclusion <= EXCLUSION_MAX
+    test_gate = gate_for_set(test)
+    challenge_gate = gate_for_set(challenge)
+    combined = test_gate["pass"] and challenge_gate["pass"]
+    kappa_both = (
+        test.kappa is not None
+        and challenge.kappa is not None
+        and test.kappa >= KAPPA_MIN
+        and challenge.kappa >= KAPPA_MIN
+    )
+    bss_both = (
+        test.bss is not None
+        and challenge.bss is not None
+        and test.bss > 0
+        and challenge.bss > 0
+        and (test.ci.get("bss", {}).get("low") or 0) > 0
+    )
+    ece_inconclusive = (
+        test.ece is not None
+        and challenge.ece is not None
+        and (test.ece > ECE_MAX or challenge.ece > ECE_MAX)
+        and test.ece <= ECE_NEGATIVE_MAX
+        and challenge.ece <= ECE_NEGATIVE_MAX
+    )
+    if not exclusion_ok:
+        verdict = "run_invalide"
+    elif not coverage_ok:
+        verdict = "inconclusif_couverture"
+    elif combined:
+        verdict = "succes"
+    elif kappa_both and bss_both and ece_inconclusive:
+        verdict = "inconclusif_calibration"
+    else:
+        verdict = "negatif_clair"
+    return {
+        "verdict": verdict,
+        "coverage_ok": coverage_ok,
+        "exclusion_ok": exclusion_ok,
+        "test_gate": test_gate,
+        "challenge_gate": challenge_gate,
+        "combined_gate_pass": combined,
+        "kappa_both": kappa_both,
+        "bss_both": bss_both,
+        "ece_inconclusive": ece_inconclusive,
+    }
+
+
+def v8_b(records: Sequence[SegmentRecord]) -> dict[str, Any]:
+    primary = [record for record in records if record.coverage == PASSES]
+    retained = []
+    for record in primary:
+        values = [value for value in record.probabilities if value is not None]
+        binary = [value >= 0.5 for value in values]
+        if len(binary) == PASSES and len(set(binary)) == 1:
+            retained.append(record)
+    coverage = len(retained) / len(primary) if primary else 0.0
+    core = _core_metrics(retained)
+    return {
+        "n_primary": len(primary),
+        "n_retained": len(retained),
+        "coverage": round(coverage, 6),
+        "kappa_major": core["kappa"],
+        "ece_acceptance": core["ece"],
+        "bss": core["bss"],
+        "eligible": bool(
+            coverage >= 0.70
+            and core["kappa"] is not None
+            and core["kappa"] >= KAPPA_MIN
+            and core["ece"] is not None
+            and core["ece"] <= ECE_MAX
+            and core["bss"] is not None
+            and core["bss"] > 0
+        ),
+    }
+
+
+def second_annotator_trigger(test: SetAnalysis, challenge: SetAnalysis) -> dict[str, Any]:
+    reasons: list[str] = []
+    for analysis in (test, challenge):
+        if analysis.ece is not None and abs(analysis.ece - ECE_MAX) < NEAR_GATE_ECE:
+            reasons.append(f"{analysis.name}: ECE {analysis.ece:.4f} within 0.02 of 0.10")
+        low = analysis.ci.get("bss", {}).get("low")
+        if low is not None and abs(low) < NEAR_GATE_BSS:
+            reasons.append(f"{analysis.name}: BSS CI lower {low:.4f} within 0.02 of 0")
+    return {
+        "enabled": False,
+        "triggered": bool(reasons),
+        "reasons": reasons,
+        "cap_usd": SECOND_ANNOTATOR_CAP_USD,
+        "note": "Second annotator path is disabled in this unit; no call is made.",
+    }
+
+
+# ---------------------------------------------------------------------------
+# Cost guard
+# ---------------------------------------------------------------------------
+def estimate_cost(input_tokens: int, output_tokens: int) -> float:
+    return max(0, input_tokens) * PRICE_INPUT + max(0, output_tokens) * PRICE_OUTPUT
+
+
+def projected_call_cost(payload: Mapping[str, Any]) -> float:
+    """Conservative per-call upper bound: 1 token per character + max_tokens."""
+    chars = sum(len(str(message.get("content") or "")) for message in payload.get("messages") or [])
+    input_upper = max(int(payload.get("expected_input_tokens") or 0), chars)
+    return estimate_cost(input_upper, MAX_TOKENS)
+
+
+class CostGuard:
+    """Reserve-before-call guard: hard cap is never exceeded, 80% stops the run."""
+
+    def __init__(self, cap_usd: float = JUDGE_CAP_USD, stop_fraction: float = BUDGET_STOP_FRACTION):
+        if cap_usd <= 0:
+            raise ValueError("cap must be positive")
+        self.cap_usd = cap_usd
+        self.stop_fraction = stop_fraction
+        self.spent_usd = 0.0
+        self.committed_usd = 0.0
+        self.blocked_reason: str | None = None
+
+    @property
+    def stop_at_usd(self) -> float:
+        return self.cap_usd * self.stop_fraction
+
+    @property
+    def blocked(self) -> bool:
+        return self.blocked_reason is not None
+
+    def try_reserve(self, projected_usd: float) -> bool:
+        if self.blocked_reason is not None:
+            return False
+        if self.spent_usd >= self.cap_usd:
+            self.blocked_reason = "budget_cap"
+            return False
+        if self.spent_usd >= self.stop_at_usd:
+            self.blocked_reason = "budget_80_percent"
+            return False
+        if self.spent_usd + self.committed_usd + projected_usd > self.cap_usd:
+            self.blocked_reason = "budget_cap"
+            return False
+        self.committed_usd += projected_usd
+        return True
+
+    def settle(self, reserved_usd: float, actual_usd: float) -> None:
+        self.committed_usd = max(0.0, self.committed_usd - reserved_usd)
+        self.spent_usd += max(0.0, actual_usd)
+        if self.spent_usd >= self.cap_usd:
+            self.blocked_reason = "budget_cap"
+        elif self.spent_usd >= self.stop_at_usd and self.blocked_reason is None:
+            self.blocked_reason = "budget_80_percent"
+
+
+# ---------------------------------------------------------------------------
+# Judge client
+# ---------------------------------------------------------------------------
+@dataclass
+class CallResult:
+    status: str
+    content: str | None = None
+    parsed: dict[str, Any] | None = None
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cached_tokens: int = 0
+    cost_usd: float = 0.0
+    latency_ms: int = 0
+    attempts: int = 1
+    finish_reason: str = ""
+    error: str | None = None
+
+
+class JudgeClient(Protocol):
+    async def call(self, payload: Mapping[str, Any]) -> CallResult: ...
+
+
+class HttpJudgeClient:
+    """One HTTP attempt per call; retries and splitting are owned by the runner."""
+
+    def __init__(
+        self,
+        *,
+        api_key: str,
+        base_url: str = "https://openrouter.ai/api/v1",
+        model: str = MODEL,
+        timeout_s: float = TIMEOUT_S,
+    ):
+        if not api_key:
+            raise JudgeV8Error("missing API key")
+        self.api_key = api_key
+        self.base_url = base_url.rstrip("/")
+        self.model = model
+        self.timeout_s = timeout_s
+
+    async def call(self, payload: Mapping[str, Any]) -> CallResult:
+        import httpx
+
+        started = time.perf_counter()
+        body = {
+            "model": self.model,
+            "messages": list(payload["messages"]),
+            "temperature": TEMPERATURE,
+            "max_tokens": MAX_TOKENS,
+            "response_format": build_schema(),
+        }
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout_s) as client:
+                response = await client.post(
+                    f"{self.base_url}/chat/completions",
+                    headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
+                    json=body,
+                )
+            latency_ms = int((time.perf_counter() - started) * 1000)
+            if response.status_code >= 500 or response.status_code == 429:
+                return CallResult(
+                    status="error",
+                    latency_ms=latency_ms,
+                    error=f"retryable HTTP {response.status_code}",
+                )
+            response.raise_for_status()
+            data = response.json()
+            choice = data["choices"][0]
+            content = choice["message"]["content"]
+            usage = data.get("usage") or {}
+            input_tokens = int(usage.get("prompt_tokens") or 0)
+            output_tokens = int(usage.get("completion_tokens") or 0)
+            cached_tokens = int((usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)
+            cost = float(usage.get("cost") or estimate_cost(input_tokens, output_tokens))
+            finish_reason = str(choice.get("finish_reason") or "")
+            try:
+                parsed = json.loads(content)
+            except json.JSONDecodeError as exc:
+                return CallResult(
+                    status="error",
+                    content=content,
+                    input_tokens=input_tokens,
+                    output_tokens=output_tokens,
+                    cached_tokens=cached_tokens,
+                    cost_usd=cost,
+                    latency_ms=latency_ms,
+                    finish_reason=finish_reason,
+                    error=f"invalid JSON: {exc}",
+                )
+            return CallResult(
+                status="ok",
+                content=content,
+                parsed=parsed,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                cached_tokens=cached_tokens,
+                cost_usd=cost,
+                latency_ms=latency_ms,
+                finish_reason=finish_reason,
+            )
+        except Exception as exc:  # noqa: BLE001 - audit runner records the failure
+            return CallResult(
+                status="error",
+                latency_ms=int((time.perf_counter() - started) * 1000),
+                error=f"{type(exc).__name__}: {str(exc)[:240]}",
+            )
+
+
+# ---------------------------------------------------------------------------
+# Runner
+# ---------------------------------------------------------------------------
+def _raw_row(
+    payload: Mapping[str, Any], result: CallResult, status: str, parsed: dict[str, Any] | None
+) -> dict[str, Any]:
+    return {
+        "audit_id": payload["audit_id"],
+        "base_id": payload["base_id"],
+        "set_name": payload["set_name"],
+        "pass_index": payload["pass_index"],
+        "status": status,
+        "parsed": parsed,
+        "content": result.content,
+        "error": result.error,
+        "input_tokens": result.input_tokens,
+        "output_tokens": result.output_tokens,
+        "cached_tokens": result.cached_tokens,
+        "cost_usd": round(result.cost_usd, 8),
+        "latency_ms": result.latency_ms,
+        "attempts": result.attempts,
+        "finish_reason": result.finish_reason,
+        "prompt_sha256": payload["prompt_sha256"],
+        "model": MODEL,
+        "seed": SEED,
+        "created_at": utcnow(),
+    }
+
+
+def _split_content(content: str, left_ids: list[str], right_ids: list[str]) -> tuple[str, str] | None:
+    """Split a rendered window into two subsets, or return None if unsafe.
+
+    Challenge windows use ``[Cxxx]`` blocks. Panel/enriched windows use
+    ``[id|type]`` source lines and ``[id]`` candidate lines. Panel payloads
+    evaluate a single segment, so they are never split.
+    """
+    if "== CAS À ÉVALUER ==" in content:
+        marker = "== CAS À ÉVALUER =="
+        head, body = content.split(marker, 1)
+        lines = body.split("\n")
+        first = next(
+            (i for i, line in enumerate(lines) if line.startswith("[") and line.endswith("]")), None
+        )
+        if first is None:
+            return None
+        preamble = lines[:first]
+        blocks: list[tuple[str, list[str]]] = []
+        index = first
+        while index < len(lines) and lines[index].startswith("[") and lines[index].endswith("]"):
+            block_id = lines[index][1:-1].strip()
+            block = [lines[index]]
+            index += 1
+            while index < len(lines) and lines[index].strip():
+                block.append(lines[index])
+                index += 1
+            while index < len(lines) and not lines[index].strip():
+                index += 1
+            blocks.append((block_id, block))
+        footer = lines[index:]
+        by_id = {block_id: block for block_id, block in blocks}
+        if not set(left_ids) | set(right_ids) <= set(by_id):
+            return None
+
+        def rebuild(ids: list[str]) -> str:
+            out = list(preamble)
+            for block_id, block in blocks:
+                if block_id in ids:
+                    out.extend(block)
+                    out.append("")
+            if footer:
+                out.extend(footer)
+            return head + marker + "\n" + "\n".join(out)
+
+        return rebuild(left_ids), rebuild(right_ids)
+
+    if "== FENÊTRE SOURCE" in content and "== TRADUCTION CANDIDATE ==" in content:
+        source_marker = "== FENÊTRE SOURCE"
+        candidate_marker = "== TRADUCTION CANDIDATE =="
+        before, rest = content.split(source_marker, 1)
+        source_body, after_source = rest.split(candidate_marker, 1)
+        source_lines = source_body.split("\n")
+        candidate_lines = after_source.split("\n")
+
+        def keep_line(line: str, ids: set[str]) -> bool:
+            if not line.startswith("["):
+                return True
+            token = line[1:].split("]", 1)[0].split("|", 1)[0]
+            return token in ids
+
+        def rebuild(ids: list[str]) -> str:
+            keep = set(ids)
+            src = "\n".join(line for line in source_lines if keep_line(line, keep))
+            cand = "\n".join(line for line in candidate_lines if keep_line(line, keep))
+            return before + source_marker + src + candidate_marker + cand
+
+        return rebuild(left_ids), rebuild(right_ids)
+
+    return None
+
+
+def split_payload(payload: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    ids = [str(sid) for sid in payload.get("prompt_segment_ids") or []]
+    if len(ids) < 2:
+        return None
+    middle = len(ids) // 2
+    left_ids, right_ids = ids[:middle], ids[middle:]
+    messages = [dict(message) for message in payload.get("messages") or []]
+    user_index = next((i for i, message in enumerate(messages) if message.get("role") == "user"), None)
+    if user_index is None:
+        return None
+    split = _split_content(str(messages[user_index].get("content") or ""), left_ids, right_ids)
+    if split is None:
+        return None
+    out = []
+    for suffix, subset, content in (("s1", left_ids, split[0]), ("s2", right_ids, split[1])):
+        child = dict(payload)
+        child["audit_id"] = f"{payload['audit_id']}.{suffix}"
+        child["prompt_segment_ids"] = list(subset)
+        child["id_map"] = {sid: payload["id_map"][sid] for sid in subset}
+        child_messages = [dict(message) for message in messages]
+        child_messages[user_index]["content"] = content
+        child["messages"] = child_messages
+        out.append(child)
+    return out[0], out[1]
+
+
+async def execute_payloads(
+    payloads: Sequence[Mapping[str, Any]],
+    client: JudgeClient,
+    guard: CostGuard,
+    concurrency: int = CONCURRENCY,
+) -> dict[str, Any]:
+    remaining = [dict(payload) for payload in payloads]
+    results: list[dict[str, Any]] = []
+    not_run: list[str] = []
+    while remaining:
+        if guard.blocked:
+            not_run.extend(str(payload["audit_id"]) for payload in remaining)
+            break
+        wave = remaining[: max(1, concurrency)]
+        remaining = remaining[max(1, concurrency) :]
+
+        async def handle(payload: Mapping[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+            last = CallResult(status="error", error="not attempted")
+            parsed: dict[str, Any] | None = None
+            status = "error"
+            for attempt in range(1, MAX_ATTEMPTS + 1):
+                projected = projected_call_cost(payload)
+                if not guard.try_reserve(projected):
+                    return (
+                        _raw_row(
+                            payload,
+                            CallResult(status="error", error=guard.blocked_reason),
+                            "not_run",
+                            None,
+                        ),
+                        [],
+                    )
+                result = await client.call(payload)
+                result.attempts = attempt
+                guard.settle(projected, result.cost_usd)
+                last = result
+                parsed = None
+                status = "error"
+                if result.status == "ok" and isinstance(result.parsed, dict):
+                    try:
+                        parsed = parse_output(result.parsed, payload["prompt_segment_ids"])
+                    except OutputError as exc:
+                        result.error = f"invalid output: {exc}"
+                    else:
+                        status = "ok" if parsed.valid else "error"
+                        if not parsed.valid:
+                            result.error = "invalid segment_acceptance (unknown/duplicate/out-of-range)"
+                if status == "ok" or guard.blocked:
+                    break
+            row = _raw_row(payload, last, status, parsed)
+            children: list[dict[str, Any]] = []
+            if status != "ok" and (
+                last.finish_reason in ("length", "max_tokens") or last.status == "ok"
+            ):
+                split = split_payload(payload)
+                if split is not None:
+                    children = [split[0], split[1]]
+            return row, children
+
+        wave_results = await asyncio.gather(*(handle(payload) for payload in wave))
+        for row, children in wave_results:
+            results.append(row)
+            if children:
+                remaining.extend(children)
+    results.sort(key=lambda row: (row["base_id"], int(row["pass_index"]), row["audit_id"]))
+    spent = round(guard.spent_usd, 8)
+    return {
+        "rows": results,
+        "not_run": not_run,
+        "spent_usd": spent,
+        "blocked": guard.blocked,
+        "blocked_reason": guard.blocked_reason,
+        "calls": len(results),
+        "ok": sum(1 for row in results if row["status"] == "ok"),
+        "errors": sum(1 for row in results if row["status"] == "error"),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Metrics assembly
+# ---------------------------------------------------------------------------
+def compute_metrics(
+    datasets: Datasets,
+    payloads: Sequence[Mapping[str, Any]],
+    raw_rows: Sequence[Mapping[str, Any]],
+    resamples: int = RESAMPLES,
+) -> dict[str, Any]:
+    records_by_set = build_records(datasets, payloads, raw_rows)
+    analyses = {
+        name: analyze_set(name, records_by_set.get(name, []), BOOTSTRAP_SEEDS[name], resamples)
+        for name in ("panel_dev", "test", "challenge", "enriched")
+    }
+    classification = classify_result(analyses["test"], analyses["challenge"])
+    v8b = None
+    if classification["verdict"] == "inconclusif_calibration":
+        v8b = {
+            "test": v8_b(records_by_set.get("test", [])),
+            "challenge": v8_b(records_by_set.get("challenge", [])),
+        }
+        v8b["eligible"] = bool(v8b["test"]["eligible"] and v8b["challenge"]["eligible"])
+    trigger = second_annotator_trigger(analyses["test"], analyses["challenge"])
+    return {
+        "sets": {name: analysis.as_dict() for name, analysis in analyses.items()},
+        "classification": classification,
+        "v8_b": v8b,
+        "second_annotator": trigger,
+        "reference_v7_auc": {"test": 0.604, "challenge": 0.619},
+    }
+
+
+def render_metrics_md(metrics: Mapping[str, Any], manifest: Mapping[str, Any]) -> str:
+    lines = [
+        "# Judge v8 - experimental metrics",
+        "",
+        f"- Generated: {utcnow()}",
+        f"- Protocol sha256: `{manifest.get('protocol_sha256')}`",
+        f"- Prompt v8 sha256: `{manifest.get('prompt_sha256')}`",
+        f"- Model: `{manifest.get('model')}`",
+        "",
+        "## Gate and classification",
+        "",
+        f"- Verdict: **{metrics['classification']['verdict']}**",
+        f"- Coverage prerequisite: {metrics['classification']['coverage_ok']}",
+        f"- Exclusion prerequisite: {metrics['classification']['exclusion_ok']}",
+        "",
+        "| set | n | 3/3 | coverage | kappa | ECE | BSS | BSS CI | AUC |",
+        "|---|---:|---:|---:|---:|---:|---:|---|---:|",
+    ]
+    for name in ("test", "challenge", "panel_dev", "enriched"):
+        block = metrics["sets"][name]
+        ci = block["ci"]["bss"]
+        lines.append(
+            f"| {name} | {block['n']} | {block['n_3of3']} | {block['coverage_3of3']:.3f} | "
+            f"{_fmt(block['kappa_major'])} | {_fmt(block['ece_acceptance'])} | {_fmt(block['bss'])} | "
+            f"[{_fmt(ci['low'])}, {_fmt(ci['high'])}] | {_fmt(block['auc'])} |"
+        )
+    lines.extend(
+        [
+            "",
+            "## Sensitivity (>=1 pass, non-primary)",
+            "",
+            "| set | n | ECE | BSS | AUC | kappa |",
+            "|---|---:|---:|---:|---:|---:|",
+        ]
+    )
+    for name in ("test", "challenge", "panel_dev", "enriched"):
+        block = metrics["sets"][name]["sensitivity"]
+        lines.append(
+            f"| {name} | {block['n']} | {_fmt(block['ece_acceptance'])} | {_fmt(block['bss'])} | "
+            f"{_fmt(block['auc'])} | {_fmt(block['kappa_major'])} |"
+        )
+    lines.extend(
+        [
+            "",
+            "## Reliability (test, primary 3/3)",
+            "",
+            "| bin | n | mean p | observed | gap |",
+            "|---|---:|---:|---:|---:|",
+        ]
+    )
+    for row in metrics["sets"]["test"]["reliability"]:
+        if not row.get("n") or "lo" not in row:
+            continue
+        lines.append(
+            f"| {row['lo']}-{row['hi']} | {row['n']} | {row['mean_p']} | {row['observed']} | {row['gap']} |"
+        )
+    lines.extend(["", "## Prevalence floors (test)", ""])
+    for key, value in metrics["sets"]["test"]["prevalence_floors"].items():
+        lines.append(
+            f"- {key}: ECE {_fmt(value['ece'])}, BSS {_fmt(value['bss'])}, "
+            f"eligible {value['eligible']}"
+        )
+    lines.extend(["", "## Mechanism diagnostics", ""])
+    for name in ("test", "challenge"):
+        diag = metrics["sets"][name]["diagnostics"]
+        lines.append(
+            f"- {name}: P4 {diag['p4_resolution']['fraction']}, "
+            f"P5 {diag['p5_event_alignment']['prediction_pass']}, "
+            f"P6 {diag['p6_coherence']['prediction_pass']}"
+        )
+    if metrics.get("v8_b"):
+        lines.extend(["", "## v8-B", ""])
+        for name in ("test", "challenge"):
+            block = metrics["v8_b"][name]
+            lines.append(
+                f"- {name}: retained {block['n_retained']}/{block['n_primary']} "
+                f"({block['coverage']}), kappa {_fmt(block['kappa_major'])}, "
+                f"ECE {_fmt(block['ece_acceptance'])}, BSS {_fmt(block['bss'])}, "
+                f"eligible {block['eligible']}"
+            )
+    lines.extend(
+        [
+            "",
+            "## Second annotator",
+            "",
+            f"- triggered: {metrics['second_annotator']['triggered']}",
+            f"- enabled: {metrics['second_annotator']['enabled']}",
+            f"- cap: {metrics['second_annotator']['cap_usd']} USD",
+            "",
+        ]
+    )
+    return "\n".join(lines) + "\n"
+
+
+def _fmt(value: Any) -> str:
+    return "n/a" if value is None else f"{float(value):.4f}"
+
+
+# ---------------------------------------------------------------------------
+# Prepare / run / score / dry-run
+# ---------------------------------------------------------------------------
+def prepare(
+    *,
+    v7_dir: Path,
+    enriched_dir: Path,
+    out_dir: Path,
+    protocol_path: Path,
+    spec_path: Path | None,
+    seeds: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    spec = load_spec(spec_path)
+    strict = bool(spec.get("frozen"))
+    protocol_sha = verify_protocol(protocol_path, spec.get("protocol_sha256"), strict)
+    datasets = load_datasets(v7_dir, enriched_dir, spec["hashes"], strict)
+    paths = input_paths(v7_dir, enriched_dir)
+    prompt_path = paths["prompt_v7.md"]
+    prompt_sha = sha256_file(prompt_path)
+    if strict and prompt_sha != FROZEN_HASHES["prompt_v7.md"]:
+        raise JudgeV8Error("prompt v7 hash mismatch")
+    v7_prompt = prompt_path.read_text(encoding="utf-8")
+    prompt = render_prompt_v8(v7_prompt)
+    prompt_sha_v8 = sha256_text(prompt)
+    fingerprint = prompt_fingerprint(prompt)
+    base_payloads = load_base_payloads(v7_dir, enriched_dir)
+    counts = Counter(base.set_name for base in base_payloads)
+    if strict:
+        if dict(counts) != FROZEN_BATCH_COUNTS:
+            raise JudgeV8Error(f"batch counts {dict(counts)} != {FROZEN_BATCH_COUNTS}")
+        if len(base_payloads) * PASSES != FROZEN_CALL_COUNT:
+            raise JudgeV8Error("call count != 489")
+    if seeds is None:
+        seeds = default_pass_seeds()
+    payloads = build_v8_payloads(base_payloads, prompt, seeds, prompt_sha_v8, fingerprint)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "prompt_v8.md").write_text(prompt, encoding="utf-8", newline="\n")
+    write_jsonl(out_dir / "payloads.jsonl", payloads)
+    manifest = {
+        "unit": UNIT,
+        "created_at": utcnow(),
+        "status": "prepared",
+        "protocol_path": str(protocol_path),
+        "protocol_sha256": protocol_sha,
+        "prompt_v7_sha256": prompt_sha,
+        "prompt_sha256": prompt_sha_v8,
+        "prompt_fingerprint": fingerprint,
+        "prompt_version": PROMPT_VERSION,
+        "model": MODEL,
+        "provider": PROVIDER,
+        "temperature": TEMPERATURE,
+        "max_tokens": MAX_TOKENS,
+        "passes": PASSES,
+        "concurrency": CONCURRENCY,
+        "timeout_s": TIMEOUT_S,
+        "seed": SEED,
+        "bootstrap": {
+            "resamples": RESAMPLES,
+            "seeds": BOOTSTRAP_SEEDS,
+            "sensitivity_offset": SENSITIVITY_SEED_OFFSET,
+            "percentiles": [2.5, 97.5],
+        },
+        "bins": {"count": N_BINS, "convention": "[lo,hi) except last [0.9,1.0]"},
+        "gate": {"kappa_min": KAPPA_MIN, "ece_max": ECE_MAX, "bss_min": 0.0, "coverage_min": COVERAGE_MIN},
+        "budget": {
+            "judge_cap_usd": JUDGE_CAP_USD,
+            "stop_fraction": BUDGET_STOP_FRACTION,
+            "second_annotator_cap_usd": SECOND_ANNOTATOR_CAP_USD,
+        },
+        "git_commit": _git_commit(),
+        "spec": {"path": spec.get("path"), "sha256": spec.get("sha256"), "frozen": strict},
+        "inputs": {
+            name: {"sha256": digest, "expected": spec["hashes"].get(name)}
+            for name, digest in datasets.input_hashes.items()
+        },
+        "datasets": datasets.stats,
+        "batches": dict(counts),
+        "calls": len(payloads),
+        "payloads_sha256": sha256_file(out_dir / "payloads.jsonl"),
+    }
+    write_json(out_dir / "manifest.json", manifest)
+    return manifest
+
+
+def _git_commit() -> str | None:
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=False, timeout=10
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return result.stdout.strip() or None
+
+
+def run_dry(
+    *,
+    out_dir: Path,
+    payloads: Sequence[Mapping[str, Any]],
+    manifest: Mapping[str, Any],
+) -> dict[str, Any]:
+    if manifest.get("calls") is not None and int(manifest["calls"]) != len(payloads):
+        raise JudgeV8Error(f"payload count {len(payloads)} != manifest calls {manifest['calls']}")
+    by_base: dict[str, set[int]] = defaultdict(set)
+    for payload in payloads:
+        by_base[str(payload["base_id"])].add(int(payload["pass_index"]))
+        if payload.get("prompt_sha256") != manifest.get("prompt_sha256"):
+            raise JudgeV8Error(f"payload prompt hash mismatch: {payload.get('audit_id')}")
+        system = next(
+            (message for message in payload.get("messages") or [] if message.get("role") == "system"),
+            None,
+        )
+        if system is None or sha256_text(str(system.get("content") or "")) != manifest.get("prompt_sha256"):
+            raise JudgeV8Error(f"rendered system prompt mismatch: {payload.get('audit_id')}")
+    malformed = {base: sorted(passes) for base, passes in by_base.items() if passes != set(range(PASSES))}
+    if malformed:
+        raise JudgeV8Error(f"payload pass coverage invalid: {malformed}")
+    projected = sum(projected_call_cost(payload) for payload in payloads)
+    self_check = metric_self_check()
+    report = {
+        "status": "dry-run",
+        "created_at": utcnow(),
+        "network_calls": 0,
+        "payloads": len(payloads),
+        "base_payloads": len(by_base),
+        "passes_per_base": PASSES,
+        "projected_worst_case_usd": round(projected, 6),
+        "judge_cap_usd": JUDGE_CAP_USD,
+        "stop_at_usd": JUDGE_CAP_USD * BUDGET_STOP_FRACTION,
+        "prompt_sha256": manifest.get("prompt_sha256"),
+        "schema_has_segment_acceptance": "segment_acceptance"
+        in json.dumps(build_schema()["json_schema"]["schema"]),
+        "metric_self_check": self_check,
+    }
+    write_json(out_dir / "dry_run.json", report)
+    return report
+
+
+def metric_self_check() -> dict[str, Any]:
+    perfect_p = [0.0, 1.0, 0.0, 1.0]
+    perfect_y = [False, True, False, True]
+    constant_p = [0.5, 0.5, 0.5, 0.5]
+    constant_y = [False, True, False, True]
+    over_p = [1.0, 1.0, 1.0, 1.0]
+    over_y = [False, True, False, True]
+    return {
+        "perfect_ece": ece_acceptance(perfect_p, perfect_y),
+        "perfect_bss": bss_score(perfect_p, perfect_y),
+        "constant_bss": bss_score(constant_p, constant_y),
+        "overconfident_bss": bss_score(over_p, over_y),
+        "bins": [bin_index(value) for value in (0.0, 0.1, 0.9, 1.0)],
+        "ok": (
+            ece_acceptance(perfect_p, perfect_y) == 0.0
+            and bss_score(constant_p, constant_y) == 0.0
+            and (bss_score(over_p, over_y) or 0.0) < 0.0
+            and [bin_index(value) for value in (0.0, 0.1, 0.9, 1.0)] == [0, 1, 9, 9]
+        ),
+    }
+
+
+def score(
+    *,
+    v7_dir: Path,
+    enriched_dir: Path,
+    out_dir: Path,
+    protocol_path: Path,
+    spec_path: Path | None,
+    raw_path: Path | None,
+    resamples: int = RESAMPLES,
+) -> dict[str, Any]:
+    manifest = read_json(out_dir / "manifest.json")
+    spec = load_spec(spec_path)
+    strict = bool(spec.get("frozen"))
+    verify_protocol(protocol_path, spec.get("protocol_sha256"), strict)
+    datasets = load_datasets(v7_dir, enriched_dir, spec["hashes"], strict)
+    payloads = read_jsonl(out_dir / "payloads.jsonl")
+    raw = read_jsonl(raw_path or (out_dir / "raw.jsonl"))
+    metrics = compute_metrics(datasets, payloads, raw, resamples)
+    metrics["generated_at"] = utcnow()
+    metrics["manifest"] = {
+        "protocol_sha256": manifest.get("protocol_sha256"),
+        "prompt_sha256": manifest.get("prompt_sha256"),
+        "model": manifest.get("model"),
+        "seed": manifest.get("seed"),
+    }
+    write_json(out_dir / "metrics.json", metrics)
+    (out_dir / "metrics.md").write_text(render_metrics_md(metrics, manifest), encoding="utf-8", newline="\n")
+    manifest["status"] = "scored"
+    manifest["verdict"] = metrics["classification"]["verdict"]
+    manifest["metrics_sha256"] = sha256_file(out_dir / "metrics.json")
+    write_json(out_dir / "manifest.json", manifest)
+    return metrics
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "command",
+        nargs="?",
+        default="dry-run",
+        choices=("prepare", "run", "score", "dry-run"),
+    )
+    parser.add_argument("--v7-dir", type=Path, default=DEFAULT_V7_DIR)
+    parser.add_argument("--enriched-dir", type=Path, default=DEFAULT_ENRICHED_DIR)
+    parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    parser.add_argument("--protocol", type=Path, default=DEFAULT_PROTOCOL)
+    parser.add_argument("--spec", type=Path, default=None)
+    parser.add_argument("--raw", type=Path, default=None)
+    parser.add_argument("--resamples", type=int, default=RESAMPLES)
+    parser.add_argument("--execute", action="store_true")
+    parser.add_argument("--confirm", action="store_true")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--base-url", default="https://openrouter.ai/api/v1")
+    parser.add_argument("--key-file", type=Path, default=None)
+    parser.add_argument("--concurrency", type=int, default=CONCURRENCY)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    if args.command == "prepare":
+        manifest = prepare(
+            v7_dir=args.v7_dir,
+            enriched_dir=args.enriched_dir,
+            out_dir=args.out,
+            protocol_path=args.protocol,
+            spec_path=args.spec,
+        )
+        print(json.dumps({"status": "prepared", "calls": manifest["calls"]}, indent=1))
+        return 0
+    if args.command == "dry-run":
+        manifest = prepare(
+            v7_dir=args.v7_dir,
+            enriched_dir=args.enriched_dir,
+            out_dir=args.out,
+            protocol_path=args.protocol,
+            spec_path=args.spec,
+        )
+        payloads = read_jsonl(args.out / "payloads.jsonl")
+        report = run_dry(out_dir=args.out, payloads=payloads, manifest=manifest)
+        print(json.dumps(report, indent=1))
+        return 0 if report["metric_self_check"]["ok"] else 1
+    if args.command == "score":
+        metrics = score(
+            v7_dir=args.v7_dir,
+            enriched_dir=args.enriched_dir,
+            out_dir=args.out,
+            protocol_path=args.protocol,
+            spec_path=args.spec,
+            raw_path=args.raw,
+            resamples=args.resamples,
+        )
+        print(json.dumps({"verdict": metrics["classification"]["verdict"]}, indent=1))
+        return 0
+    if args.command == "run":
+        if not args.execute or args.dry_run:
+            manifest = read_json(args.out / "manifest.json")
+            payloads = read_jsonl(args.out / "payloads.jsonl")
+            report = run_dry(out_dir=args.out, payloads=payloads, manifest=manifest)
+            print(json.dumps(report, indent=1))
+            return 0 if report["metric_self_check"]["ok"] else 1
+        if not args.confirm:
+            raise JudgeV8Error("--execute requires --confirm (explicit spend approval)")
+        if args.key_file is None:
+            raise JudgeV8Error("--execute requires --key-file")
+        api_key = args.key_file.read_text(encoding="utf-8").strip()
+        manifest = read_json(args.out / "manifest.json")
+        payloads = read_jsonl(args.out / "payloads.jsonl")
+        raw_path = args.out / "raw.jsonl"
+        existing = read_jsonl(raw_path) if raw_path.exists() else []
+        done = {str(row.get("audit_id")) for row in existing if row.get("status") == "ok"}
+        pending = [payload for payload in payloads if str(payload["audit_id"]) not in done]
+        guard = CostGuard()
+        guard.spent_usd = sum(float(row.get("cost_usd") or 0.0) for row in existing)
+        client = HttpJudgeClient(api_key=api_key, base_url=args.base_url)
+        summary = asyncio.run(
+            execute_payloads(pending, client, guard, concurrency=max(1, args.concurrency))
+        )
+        write_jsonl(raw_path, existing + summary["rows"])
+        manifest["status"] = "blocked" if summary["blocked"] else "run"
+        manifest["run"] = {
+            key: summary[key]
+            for key in ("calls", "ok", "errors", "spent_usd", "blocked", "blocked_reason", "not_run")
+        }
+        write_json(args.out / "manifest.json", manifest)
+        if summary["blocked"]:
+            print(json.dumps({"status": "BLOCKED", **manifest["run"]}, indent=1))
+            return 3
+        metrics = score(
+            v7_dir=args.v7_dir,
+            enriched_dir=args.enriched_dir,
+            out_dir=args.out,
+            protocol_path=args.protocol,
+            spec_path=args.spec,
+            raw_path=args.out / "raw.jsonl",
+            resamples=args.resamples,
+        )
+        print(json.dumps({"status": "done", "verdict": metrics["classification"]["verdict"]}, indent=1))
+        return 0
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

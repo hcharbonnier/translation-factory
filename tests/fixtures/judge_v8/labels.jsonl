@@ -1,0 +1,5 @@
+{"judge_audit_id": "audit-1", "opaque_id": "opaque-1", "opus_category": "none", "opus_class": "accepted", "opus_severity": "none", "segment_id": "wfake.c0003.p00001", "stratum": "primary_random"}
+{"judge_audit_id": "audit-2", "opaque_id": "opaque-2", "opus_category": "style", "opus_class": "flagged", "opus_severity": "minor", "segment_id": "wfake.c0003.p00002", "stratum": "enrich_flagged"}
+{"judge_audit_id": "audit-3", "opaque_id": "opaque-3", "opus_category": "accuracy", "opus_class": "repair", "opus_severity": "major", "segment_id": "wfake.c0003.p00003", "stratum": "enrich_positive"}
+{"judge_audit_id": "audit-4", "opaque_id": "opaque-4", "opus_category": "none", "opus_class": "accepted", "opus_severity": "none", "segment_id": "wfake.c0003.p00004", "stratum": "extend_control"}
+{"judge_audit_id": "audit-5", "opaque_id": "opaque-5", "opus_category": "terminology", "opus_class": "flagged", "opus_severity": "minor", "segment_id": "wfake.c0003.p00005", "stratum": "extend_control"}

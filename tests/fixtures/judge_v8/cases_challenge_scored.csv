@@ -1,0 +1,5 @@
+case_id,segment_id,opus_class,opus_major,opus_severity,opus_category,v7_1_confidence
+ch-01,wfake.c0002.p00001,accepted,accepted,none,none,0.9
+ch-02,wfake.c0002.p00002,flagged,accepted,minor,style,0.6
+ch-03,wfake.c0002.p00003,repair,repair,critical,accuracy,0.2
+ch-04,wfake.c0002.p00004,accepted,accepted,none,none,0.85
