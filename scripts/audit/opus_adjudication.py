@@ -24,7 +24,7 @@ import time
 import urllib.error
 import urllib.request
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -885,23 +885,19 @@ def _compare(
             seed=seed,
         ),
     }
-    for name in ("sensitivity", "specificity", "ppv", "npv"):
-        result["ci"][name] = bootstrap_ci(
-            records,
-            lambda sample, metric=name: binary_metrics(
+    def binary_ci(metric: str) -> Callable[[Sequence[Mapping[str, Any]]], float | None]:
+        def compute(sample: Sequence[Mapping[str, Any]]) -> float | None:
+            value = binary_metrics(
                 [(str(record[gold]), str(record[pred])) for record in sample],
                 positive=positive,
-            )[metric],
-            seed=seed,
-        )
-    result["ci"]["prevalence"] = bootstrap_ci(
-        records,
-        lambda sample: binary_metrics(
-            [(str(record[gold]), str(record[pred])) for record in sample],
-            positive=positive,
-        )["prevalence"],
-        seed=seed,
-    )
+            )[metric]
+            return None if value is None else float(value)
+
+        return compute
+
+    for name in ("sensitivity", "specificity", "ppv", "npv"):
+        result["ci"][name] = bootstrap_ci(records, binary_ci(name), seed=seed)
+    result["ci"]["prevalence"] = bootstrap_ci(records, binary_ci("prevalence"), seed=seed)
     return result
 
 
