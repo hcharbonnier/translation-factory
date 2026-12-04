@@ -106,6 +106,28 @@ def test_parse_packet_merges_complete_sources() -> None:
     assert window.targets["H002"] == "cible deux"
 
 
+def test_parse_packet_rejects_duplicate_case_ids() -> None:
+    duplicate = PACKET + """
+## Fenetre W02
+
+Cases a arbitrer dans cette fenetre : `H001`
+
+### Source (fenetre)
+
+````text
+[H001|narration] source un bis
+````
+
+### Traduction candidate (fenetre)
+
+````text
+[H001] cible un bis
+````
+"""
+    with pytest.raises(AuditError):
+        parse_packet(duplicate)
+
+
 def test_build_batches_limits_size_and_keeps_order() -> None:
     windows = parse_packet(PACKET)
     windows[0] = type(windows[0])(
@@ -237,3 +259,22 @@ def test_score_produces_comparisons_and_disagreements(tmp_path: Path) -> None:
     assert result["n_disagreement_cases"] >= 1
     assert (tmp_path / "summary.md").exists()
     assert (tmp_path / "disagreements.json").exists()
+
+
+def test_score_rejects_extra_answers(tmp_path: Path) -> None:
+    key = {"cases": {"H001": _key_case("H001", proxy="accepted", judge="accepted", kimi="accepted")}}
+    responses = [
+        {
+            "batch_id": "b",
+            "window_id": "W01",
+            "case_ids": ["H001", "H999"],
+            "answers": [_answer("H001"), _answer("H999")],
+        }
+    ]
+    (tmp_path / "responses.jsonl").write_text(
+        "".join(json.dumps(row) + "\n" for row in responses), encoding="utf-8"
+    )
+    key_path = tmp_path / "key.json"
+    key_path.write_text(json.dumps(key), encoding="utf-8")
+    with pytest.raises(AuditError):
+        score(Namespace(out=str(tmp_path), answer_key=str(key_path), seed=20261203))

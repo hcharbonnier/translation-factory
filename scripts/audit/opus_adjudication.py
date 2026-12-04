@@ -289,6 +289,12 @@ def parse_packet(text: str) -> list[Window]:
                 target_order=tuple(target_order),
             )
         )
+    seen: set[str] = set()
+    for window in windows:
+        for case_id in window.case_ids:
+            if case_id in seen:
+                raise AuditError(f"duplicate case id {case_id} across windows")
+            seen.add(case_id)
     return windows
 
 
@@ -922,10 +928,15 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
     answers: dict[str, dict[str, str]] = {}
     for row in response_rows:
         for answer in row["answers"]:
+            if answer["id"] in answers:
+                raise AuditError(f"duplicate Opus answer for {answer['id']}")
             answers[answer["id"]] = answer
     missing = [case_id for case_id in cases if case_id not in answers]
     if missing:
         raise AuditError(f"missing Opus answers for {missing}")
+    extra = sorted(set(answers) - set(cases))
+    if extra:
+        raise AuditError(f"unexpected Opus answers for {extra}")
     records: list[dict[str, Any]] = []
     for case_id, case in cases.items():
         answer = answers[case_id]
