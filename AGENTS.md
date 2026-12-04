@@ -34,6 +34,7 @@ PostgreSQL (+ pgvector) = source de vérité  ·   stockage objet : artefacts, l
 - `docs/plan-ingestion-txt.md` — ingestion TXT multilingue (encodage déterministe, replis « jamais 0 chapitre », assistant de règle de chapitres).
 - `docs/plan-migration-litellm.md` — migration de la configuration LLM vers l'écosystème LiteLLM SDK (base de vérité, admin webui, suppressions assumées) : **terminée**, fait foi pour la couche LLM ; son suivi est fondu dans `docs/CHECKLIST.md` §9.
 - `docs/deployment.md` — déploiement (reverse proxy, durcissement, service `web`).
+- `docs/handover-judge.md` : handover de l'investigation du juge (état au 04/12/2026, décisions D-J19 à D-J30, hypothèses ouvertes, artefacts et pièges) ; point d'entrée pour reprendre sans refaire les expériences closes.
 
 ## Invariants de conception (ne jamais violer)
 

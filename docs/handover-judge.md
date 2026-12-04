@@ -1,0 +1,595 @@
+# Handover - investigation du juge (etat au 2026-12-04)
+
+## 0. Objet et regle de lecture
+
+Ce document est un point d'entree autonome pour reprendre l'investigation du juge
+sans refaire les experiences closes. Il resume l'etat, les mesures, les decisions
+D-J19 a D-J30, ce qui est exclu, les hypotheses encore ouvertes, les artefacts et
+les pieges. Il ne remplace ni `docs/plan.md` ni `docs/CHECKLIST.md` : en cas de
+divergence, ces deux fichiers font foi.
+
+Regle de lecture : les experiences D-J19 a D-J30 sont closes. Ne pas les relancer
+pour "verifier" un resultat deja etabli. La suite doit etre une nouvelle
+experience pre-enregistree, sur une hypothese nouvelle, avec un budget et un
+critere de succes fixes avant tout appel LLM.
+
+## 1. Contexte et etat courant
+
+- Date de reference : 2026-12-04.
+- Branche de reference : `litellm`, commit `a4707c0`
+  (`a4707c011a02e39730e577aaa91ac2c39db422b4`, merge de
+  `fix/judge-advisory-routing`).
+- Image deployee : `translation-factory:litellm-a4707c0`
+  (`sha256:e16ffc4c5cf2465d5ae0b8b391352486040acb22a0ebd00a67b5266e0821dde3`).
+- Conteneur : `tf-web` sur la machine distante `ai`
+  (`ssh <ai-user>@<ai-host>`), port `0.0.0.0:8000`, HTTP 200.
+- Donnees preservees lors du deploiement : base
+  `<remote-workspace>/translation-factory-data/db/factory.db` inchangee
+  (5 341 184 octets avant et apres), volume artefacts inchange, `secret_key`
+  mode 0600 inchange, comptes identiques (1 admin, 1 user, 1 work, 1 010
+  segments, 827 traductions, 871 `llm_calls`). Aucun nettoyage, aucun merge.
+- Juge de production : `deepseek/deepseek-v4.1-flash-1017`, famille DeepSeek,
+  thinking coupe, `max_token:32768`, `output:json_schema`, prompt v5.
+- Passes de production : 3 par defaut, 10 en mode renforce
+  (`src/factory/qa/judge.py`), seuils de capacite `kappa >= 0.30` et
+  `ECE <= 0.10`.
+- Etat de production cible : juge en **avis consultatif seulement** (D-J27),
+  applique au routage par D-J30. Le juge signale et score (`flagged`), il ne
+  declenche **jamais** de reparation. Seuls les controles deterministes
+  bloquants autorisent `repair`; un echec deterministe `warning` signale sans
+  reparer. `qa/routing.repair_targets` ignore les issues du juge
+  (`src/factory/qa/routing.py`).
+- Reference de calibration et d'adjudication : `anthropic/claude-opus-5.5`
+  depuis D-J24, pour le juge uniquement. Le proxy `anthropic/claude-sonnet-5.5`
+  reste la reference des autres usages (D-P2, D-J4, labels du jeu annote, E.6).
+- Statut : **J9/R1 restent ouverts**. Aucune decision de ce handover ne les
+  cloture. Le backlog juge de `docs/CHECKLIST.md` (section 10) est OPEN et
+  bloque par conception.
+- Seconde chance : mecanisme differe distinct, gate `second_chance_enabled`
+  toujours ferme par defaut. D-J30 ne l'a pas modifie.
+
+## 2. Journal des decisions et mesures (D-J19 a D-J30)
+
+### 2.1 Panel de requalification (meme protocole, 1 passe documentee par lot; reserve de l'audit de protocole plus bas)
+
+Le jeu est inchange : 100 segments apparies (wpilot 60 + wwitness 40, dev 39 /
+test 61), labels proxy `anthropic/claude-sonnet-5.5` fixes, 20 fenetres
+(wpilot ch. 1-6, 9-18, 20; wwitness ch. 1-3). Chaque ligne donne le kappa majeur
+test, l'exactitude test, le kappa E.6 test et l'ECE.
+
+| Decision | Juge | kappa majeur test | exactitude test | kappa E.6 test | ECE | Verdict |
+|---|---|---:|---:|---:|---:|---|
+| D-J19 (02/12/2026) | `deepseek/deepseek-v4.1-flash-1017` | 0.138 | 0.754 | 0.076 | 0.715 | PAS eligible |
+| D-J20 (02/12/2026) | `google/gemini-3.1-pro-preview` | 0.041 | 0.787 | 0.087 | 0.847 | PAS eligible |
+| D-J21 (02/12/2026) | `openai/gpt-6.1-sol` | -0.011 | 0.754 | 0.061 | 0.693 | PAS eligible |
+| D-J23 (02/12/2026) | `z-ai/glm-5.3-flash` (juge = traducteur, diagnostic) | -0.059 | 0.787 | 0.076 | 0.746 | PAS eligible |
+
+Details utiles du panel :
+
+- D-J19 : kappa majeur dev -0.066 (exactitude 0.872); 32 appels juge (31 ok, 1
+  troncature divisee), cout juge 0.0457 USD + analyste 0.1888 USD = 0.2345 USD,
+  plafond 5 USD.
+- D-J20 : kappa majeur dev -0.040 (exactitude 0.897); 42 appels (40 ok, 2
+  erreurs retentees), cout 5.4827 USD + analyste 0.2539 USD = 5.7367 USD,
+  plafond 8 USD.
+- D-J21 : kappa majeur dev -0.040 (exactitude 0.897); E.6 dev 0.198
+  (exactitude 0.590); 38 appels tous ok, analyses de scene rejouees du cache
+  gemini (0 appel analyste), cout 1.3551 USD, plafond 8 USD.
+- D-J23 : E.6 dev 0.091; sur le pli test, prevalence humaine `repair` 11/61 =
+  0.180, machine `repair` 2/61, TP 0 / FN 11 / FP 2 / TN 48, sensibilite 0.0,
+  specificite 0.96, acceptation machine 59/61 = 0.967. Le juge glm n'emet aucun
+  defaut majeur sur les 14 segments `repair` du jeu complet. Cout 0.0914 USD,
+  plafond 8 USD. Ce n'est pas un defaut de mapping : c'est l'effet d'une classe
+  rare avec un juge tres laxiste.
+- D-J22 n'apparait pas dans le registre. `hy4-flash` a ete arrete par decision
+  operateur, sans chiffres; `tencent/hy4` n'a deliberement pas ete lance. Ne pas
+  relancer hy4 ni tencent/hy4.
+
+### 2.2 Autres unites et decisions
+
+- **Ablation du nombre de passes (03/12/2026, non-production)** : bras 1 / 3 /
+  10, 60 segments, 20 lots, 280 appels, cout 0.3815 USD (capture totale 0.7860
+  USD, pire cas 1.9782 USD, plafond 25 USD). Kappa majeur contre proxy :
+  -0.037 / 0.144 / 0.064; kappa E.6 semantique : -0.016 / 0.015 / 0.006. Le
+  delta primaire 1 -> 10 est +0.023 (IC [-0.013, 0.071]), non materiel. 3 passes
+  est le coude : meilleur F1 exact contre Kimi (0.426 contre 0.298 et 0.304) et
+  meilleur kappa majeur binaire (0.144). A 10 passes, 72.8 % des occurrences
+  sont des doublons, le rendement unique tombe a 5.3 %, et l'accord avec Kimi
+  baisse de 0.130 a 0.039 (delta -0.091, IC [-0.242, -0.002]). Le nombre de
+  passes n'explique pas le kappa; il deplace le point de fonctionnement vers
+  plus de severite et multiplie cout et latence.
+- **Coherence des prompts traducteur / juge (03/12/2026, non-production)** :
+  audit externe Kimi sur 2 cas rejoues, verdict `partially_explains`. Quatre
+  asymetries plausibles : typographie avant/apres post-traitement, scene
+  complete contre scene compacte (les `Implicites` manquent au juge), severites
+  critical/major qui se recouvrent, NOYAU DE LA BIBLE absent du juge. Limite
+  majeure : le texte rejoue differe du texte historique, donc pas de claim
+  causal sur le kappa historique. Cout total 0.61202394 USD, plafond 10 USD.
+- **Audit de protocole (03/12/2026, lecture seule, sans LLM)** : la production
+  est bien configuree 3 / 10 passes. Le panel est documente a 1 passe par lot,
+  mais les seules sorties brutes survivantes sont a 3 passes et reproduisent
+  exactement les valeurs GPT publiees. Sur ce fichier, 1 passe donne kappa test
+  -0.106 et 3 passes -0.011, avec 2 changements de verdict : le nombre de passes
+  change la mesure, pas l'arithmetique. L'arithmetique du recalcul est valide,
+  mais l'interpretation "le panel mesure le juge de production" ne l'est pas.
+  C'est cet audit qui a declenche l'ablation 1 / 3 / 10.
+- **D-J24 (04/12/2026, reference Opus 5.5)** : `anthropic/claude-opus-5.5`
+  devient la reference humaine designee pour la calibration et l'adjudication
+  du juge. A N = 60 : kappa majeur juge 0.302 (IC [-0.050, 0.792]), ECE 0.281
+  (IC [0.163, 0.399]), sensibilite 0.500, specificite 0.948, TP 1 / FN 1 / FP 3
+  / TN 55; bras 1 / 3 / 10 kappa 0.366 / 0.294 / 0.222 et ECE 0.251 / 0.229 /
+  0.244; Kimi kappa 0.302, ECE 0.405. Kappa test seul 0.278, ECE test 0.343;
+  le bras 1 passe le kappa test (0.453) mais echoue l'ECE test (0.302). Cout de
+  l'adjudication Opus 0.706964 USD, plafond 30 USD.
+- **Amendement D-J24 (N = 100)** : l'or Opus etendu a 100 cas supersede le
+  0.302 sur 60 cas pour le juge et le proxy. Juge kappa 0.115 (IC [-0.078,
+  0.424]), ECE 0.319 (IC [0.228, 0.419]), proxy kappa -0.080, 5 repairs Opus
+  dont le juge en attrape 1 et le proxy 0. Test seul : kappa 0.168 / ECE 0.375;
+  eligibles seuls N = 94 : kappa 0.155 / ECE 0.310. Cout de l'enrichissement
+  Opus 0.350456 USD, plafond 20 USD.
+- **D-J25 (04/12/2026, alignement de prompt)** : aligner la requete du juge sur
+  celle du traducteur (typographie, scene complete, desambiguisation
+  critical/major, NOYAU) est negatif. aligned-1 kappa 0.414 contre baseline
+  0.474 (delta -0.060, IC [-0.402, 0.237]); aligned-3 -0.023 contre 0.366
+  (delta -0.389, IC [-0.771, 0.000]); ECE 0.234 / 0.277, toujours > 0.10. Le
+  kappa a trois classes et le QWK de severite baissent. 80 appels, cout 0.4061
+  USD, plafond 25 USD.
+- **D-J26 (04/12/2026, positifs de production)** : audit cas-temoin aveugle Opus
+  5.5 sur un instantane de production. Le snapshot porte 17 lignes QA juge / 16
+  segments flagges distincts, dont 7 severes (6 major + 1 critical) et 9
+  mineurs, pas 15 severes. N = 32 (16 flagges + 16 controles), 8 appels, 0
+  erreur, cout 0.413704 USD, plafond 20 USD. Les positifs severes sont 7/7
+  reels a mineur ou pire, 4/7 confirmes major/critical (PPV 57.1 %, Wilson
+  25.0-84.2 %), 3/7 reels mais degrades en mineur, 0 fabrique. Les mineurs sont
+  6/9 reels, 3/9 fausses alertes. Les controles donnent 1/16 faux negatif
+  major/critical (C024) et 6/16 mineur ou pire, 10/16 propres. Kappa binaire
+  0.518, trois classes 0.367, severite 0.285; categorie exacte 10/16. Reparer
+  chaque major du juge sur-reparerait 3/7 severes; accepter sur son acceptation
+  manquerait 1 major + 5 mineurs sur 16 controles. Le juge est un triage utile,
+  pas une porte autonome.
+- **D-J27 (04/12/2026, avis consultatif comme etat cible)** : le juge reste
+  avis consultatif seulement en production cible. Aucune porte autonome, aucune
+  reparation automatique, aucune acceptation automatique sur la base de son
+  verdict. La relecture humaine/Opus et les controles deterministes bloquants
+  restent autoritaires. Seuils (`kappa >= 0.30`, `ECE <= 0.10`), modele
+  (`deepseek/deepseek-v4.1-flash-1017`), prompt et passes (3 / 10) inchanges
+  jusqu'a un remplacement mesure approuve. Tout changement futur doit etre une
+  rubrique experimentale avec jeu enrichi pre-enregistre, split test/challenge,
+  garde de capacite et approbation explicite de l'operateur.
+- **D-J28 (04/12/2026, rubrique v7)** : 100 cas panel (39 dev / 61 test) + 32
+  cas de production en cas-temoin (16 controles / 9 mineurs / 7 severes), en 1
+  et 3 passes, 224 appels, 0.91677705 USD, plafond 25 USD, 2 erreurs de passe
+  sur une fenetre. Le kappa a la barre majeure s'ameliore nettement : panel v5
+  0.115 -> v7 0.469; test 0.168 -> 0.570; challenge 0.518 -> v7-1 0.619. La
+  precision majeure challenge passe de 0.571 a 1.000 (v7-1); C008/C011/C029 sont
+  degrades en mineur; zero faux positif sur la barre majeure du challenge
+  (v7-1); 3/6 repairs Opus manques; QWK plus bas; localisation exacte non
+  amelioree.
+  L'ECE acceptance reste 0.26-0.36 partout : panel 0.317 / 0.260; test 0.358 /
+  0.292; held-out 0.351 / 0.304; challenge 0.345 / 0.362. La garde echoue
+  partout; 3 passes ne corrigent pas l'ECE et degradent le kappa challenge
+  (0.452 contre 0.619); 1 passe est le meilleur bras. Verdict : negative pour
+  l'eligibilite (ECE), positive pour le design de severite; pas de promotion.
+- **D-J29 (04/12/2026, calibration de confiance v2)** : jeu d'ajustement enrichi
+  de 626 cas (39 dev + 587 labels Opus, 20 positifs dont 18 enrichis); test 61
+  et challenge 32 inchanges, disjoints, zero recouvrement. Verdict combine FAIL
+  pour v7-1 (ECE test 0.2565 / challenge 0.2546) et v7-3 (ECE 0.2331 / 0.2605);
+  kappa inchange et bon (0.570 / 0.619 pour v7-1). L'AUC brute de la confiance
+  est 0.604 / 0.619; tous les bins peuples restent surestimes. Le seul map qui
+  passe numeriquement est une constante sans competence au taux de base
+  (0.0798 / 0.0998), explicitement non eligible et rapportee seulement comme
+  plancher de prevalence. `judge_calibration_v7.json` est un enregistrement de
+  reproductibilite (`production_eligible = false`). La calibration post-hoc est
+  close negative.
+- **Calibration de confiance v1 (04/12/2026)** : map monotone ajuste sur dev
+  seul, sans nouvel appel LLM. v7-1 : ECE test 0.1436 / challenge 0.1554;
+  v7-3 : ECE test 0.0959 / challenge 0.1491; kappa inchange. Le bras v7-3 passe
+  le test au point mais echoue le challenge; l'IC du test inclut 0.10. Verdict
+  combine FAIL. Un leak exploratoire (valeurs test/challenge vues avant le
+  gel du protocole) est divulgue; la conclusion negative ne depend pas de ce
+  leak.
+- **D-J30 (04/12/2026, avis consultatif applique au routage)** :
+  `qa/routing.route` ne renvoie plus `repair` sur un defaut critical/major du
+  juge; ces defauts produisent `flagged` (score conserve). Seuls les controles
+  deterministes bloquants autorisent `repair`; un echec deterministe `warning`
+  signale sans reparer. `qa/routing.repair_targets` n'accepte plus les issues du
+  juge; sans cible deterministe, la liste est vide et la fenetre se publie
+  `flagged`. Le comparateur operationnel de l'audit juge suit la meme regle.
+  Seuils, score, statuts par segment, prompts, modele, passes et seconde chance
+  inchanges. Tests : `tests/unit/test_routing.py`,
+  `tests/unit/test_repair_targets.py`,
+  `tests/integration/test_translation_pipeline.py`,
+  `tests/unit/test_audit_judge_metrics.py`.
+
+## 3. Ce qui est exclu, avec preuves
+
+### 3.1 Bug arithmetique
+
+Exclu. L'audit externe `eval-judge-audit-recompute` (03/12/2026, lecture seule,
+sans LLM) a recalcule les 9 valeurs du panel GPT avec une implementation propre :
+les valeurs concordent a l'arrondi pres (par exemple kappa majeur test -0.01105,
+kappa E.6 test 0.060635), avec 0 discrepance arithmetique. L'injection
+deterministe sans LLM (16 cas) donne sensibilite et specificite 1.000, ce qui
+valide l'appareil de mesure, pas la qualite semantique du juge. Le probleme est
+dans les donnees, les labels et le comportement du juge, pas dans le calcul.
+
+### 3.2 Nombre de passes
+
+Exclu comme correctif. L'ablation 1 / 3 / 10 (03/12/2026) ne montre aucun gain
+materiel de kappa (delta primaire 1 -> 10 +0.023, IC [-0.013, 0.071]); 3 passes
+est le coude; a 10 passes, 72.8 % des occurrences sont des doublons et l'accord
+avec Kimi baisse de 0.130 a 0.039. La rubrique v7 confirme : 3 passes ne
+corrigent pas l'ECE (0.260 contre 0.317 sur le panel, environ 0.266 hors
+artefact de fenetre echouee) et degradent le kappa challenge (0.452 contre
+0.619). Le nombre de passes deplace le point de fonctionnement vers plus de
+severite, il n'ameliore pas l'accord avec la reference.
+
+### 3.3 Juge = traducteur (meme modele)
+
+Exclu. Le diagnostic D-J23 (glm-5.3-flash comme juge, violation volontaire de
+D-M9 dans une copie de base) donne kappa majeur test -0.059, exactitude 0.787,
+E.6 kappa 0.076, ECE 0.746, sensibilite 0.0 (0/11), acceptation 96.7 %. Ce n'est
+pas un defaut de mapping : c'est une classe rare plus un juge tres laxiste. Le
+meme modele ne bat aucun juge d'une autre famille et ne doit pas etre utilise en
+production.
+
+### 3.4 Alignement du prompt juge / traducteur
+
+Exclu. D-J25 : aligned-1 kappa 0.414 contre baseline 0.474 (delta -0.060),
+aligned-3 -0.023 contre 0.366 (delta -0.389), ECE 0.234 / 0.277. Les quatre
+alignements testes (typographie, scene complete, severites, NOYAU) n'ameliorent
+pas l'accord avec Opus; ils le degradent. L'audit de coherence des prompts
+(03/12/2026) avait identifie ces asymetries comme plausibles, mais le test
+controle les exclut comme correctif suffisant.
+
+### 3.5 Calibration post-hoc de la confiance
+
+Exclue. v1 (map monotone sur dev) et v2 (jeu enrichi de 626 cas) echouent toutes
+deux la garde combinee test + challenge. v2 : ECE 0.2565 / 0.2546 pour v7-1 et
+0.2331 / 0.2605 pour v7-3, kappa inchange. L'AUC brute de la confiance est
+0.604 / 0.619, donc le signal discriminant est faible. Le seul map qui passe
+numeriquement est une constante sans competence au taux de base (0.0798 /
+0.0998), non eligible. La confiance brute est surestimee dans tous les bins
+peuples; une transformation monotone ne peut pas creer le signal qui manque.
+
+### 3.6 Modele plus fort (Kimi / Opus) comme correctif direct
+
+Exclu comme drop-in. Kimi K3.1 Pro est un second rater independant, pas un juge
+de production : a N = 60, kappa majeur 0.302 mais ECE 0.405, donc non eligible.
+Opus 5.5 est la reference designee (D-J24), pas un candidat juge; son or etendu
+montre que le juge de production tombe a kappa 0.115 / ECE 0.319 a N = 100. Le
+panel deepseek / gemini / gpt / glm est clos : aucun modele teste ne passe la
+garde. Un modele plus fort ou d'une autre famille ne suffit pas sans refonte de
+la definition de severite et de la sortie de confiance.
+
+### 3.7 Saturation comme explication unique
+
+Exclue comme explication unique. Le second rater Kimi (03/12/2026) montre que
+le juge et Kimi concordent sur 56/60 decisions majeures, alors que chacun n'est
+d'accord avec le proxy que sur 45/60. Les comptes par fenetre sont uniformes
+(5 repair / 10 flagged / 5 accepted), mais Kimi sous-appelle aussi les positifs
+proxy : la saturation ne suffit donc pas a expliquer l'ecart. La lecture retenue
+est un label proxy unique en outlier, plus une composante de mapping
+severite/localisation; ni la saturation, ni la capacite brute ne suffisent.
+
+### 3.8 Ce qui reste
+
+- La **severite et la definition** du defaut juge : v7 corrige l'inflation de
+  severite (kappa majeur 0.115 -> 0.469 sur le panel, 0.168 -> 0.570 sur le
+  test, 0.518 -> 0.619 (v7-1) sur le challenge) mais laisse l'ECE a 0.26-0.36.
+- La **qualite de la reference et des labels** : le proxy sonnet-5.5 est un
+  outlier (kappa -0.080 contre l'or Opus etendu); Opus est un LLM, pas un humain;
+  le panel n'a que 5 repairs Opus, le jeu enrichi 18, et l'echantillon primaire
+  random n'a aucun repair (0/98, IC 95 % 0.000-0.03772).
+- La **sortie de confiance** : elle n'a pas de signal discriminant suffisant
+  (AUC 0.604 / 0.619) et reste surestimee dans tous les bins peuples.
+
+## 4. Hypotheses ouvertes et prochaines voies
+
+Ordre recommande. Ne pas sauter directement a (d) ou (e) sans avoir instruit
+(a) et (b), car les preuves actuelles pointent vers la confiance et la
+definition, pas vers le modele.
+
+### (a) Refondre la sortie de confiance (pas un map post-hoc)
+
+C'est la voie la plus directement soutenue par les echecs v1/v2. La confiance
+actuelle est un scalaire auto-declare, surestime et faiblement discriminant.
+Une refonte doit changer la **facon dont le juge produit** la confiance, pas
+transformer apres coup un scalaire existant : par exemple demander une
+probabilite d'acceptation avec une echelle ancree et des exemples, separer la
+confiance de la severite, ou utiliser un signal d'ensemble / desaccord entre
+passes. Toute variante doit etre pre-enregistree et testee sur les memes
+familles de cas, avec un fit sur dev uniquement et une evaluation sur test et
+challenge.
+
+### (b) Garder le design de severite v7 et refondre la confiance
+
+v7 est une preuve positive pour la severite : inflation corrigee, precision
+majeure challenge 1.000 (v7-1), C008/C011/C029 degrades en mineur, zero faux
+positif sur la barre majeure du challenge (v7-1). Son seul defaut bloquant est
+l'ECE. La voie
+la plus econome est donc de conserver les regles de severite v7 et de remplacer
+uniquement l'elicitation / la calibration de confiance. Ne pas rejouer v7 tel
+quel : l'experience est close.
+
+### (c) Enrichir les positifs ou construire un or humain / Opus equilibre
+
+Le manque de positifs est reel : 5 repairs Opus dans le panel, 18 dans
+l'enrichissement, 0/98 dans l'echantillon primaire random. Une suite doit
+augmenter le nombre de positifs, equilibrer les classes et, si possible, ajouter
+un second annotateur pour un kappa inter-annotateurs. Un or humain (ou un
+protocole Opus avec adjudication humaine d'un sous-ensemble) reduirait la
+dependance a un proxy unique. Attention : plus de donnees ne corrige pas a elle
+seule l'AUC de 0.60; l'enrichissement doit etre combine a (a) ou (b).
+
+### (d) Autres modeles / familles, seulement apres (a) et (b)
+
+Le panel deepseek / gemini / gpt / glm est clos et aucun modele ne passe. Kimi
+et Opus ne sont pas des drop-in. Un nouveau modele ne se justifie qu'apres avoir
+corrige la definition et la confiance, avec le meme protocole pre-enregistre et
+la meme garde. Ne pas enregistrer de modele en production pour un test.
+
+### (e) Accepter l'avis consultatif
+
+C'est l'etat de production actuel (D-J27, D-J30). Le juge est un triage utile :
+7/7 positifs severes reels, 4/7 confirmes major/critical, mais 3/7 sur-repares
+et 1/16 faux negatif major/critical dans les controles. Accepter l'avis
+consultatif ne ferme pas J9/R1; cela signifie que la production n'attend pas de
+porte autonome et que la relecture humaine / Opus reste autoritaire.
+
+### 4.1 Ce qui compte comme succes
+
+Un succes doit etre **pre-enregistre avant tout appel** et evalue sur **test +
+challenge**, sans fuite ni reglage sur le test :
+
+- kappa >= 0.30 **et** ECE <= 0.10 sur le test **et** sur le challenge;
+- IC et tables de fiabilite rapportes;
+- verification du plancher de prevalence (le map constant 0.0798 / 0.0998 ne
+  doit pas etre le seul "pass");
+- aucun changement de verdict, seuil ou modele en cours d'evaluation;
+- artefact de calibration marque `production_eligible = true` seulement si les
+  deux jambes passent sur les deux jeux;
+- approbation explicite de l'operateur avant toute promotion.
+
+### 4.2 Decisions operateur necessaires
+
+- Approuver le protocole pre-enregistre et le budget de la nouvelle experience.
+- Autoriser les appels LLM supplementaires (et, si (d), l'usage d'un modele non
+  enregistre, sans inscription en base de production).
+- Decider si un resultat passant les deux jambes est promu, ou si l'avis
+  consultatif reste l'etat cible.
+- Si aucune voie ne passe, acter formellement l'avis consultatif comme etat
+  durable, sans fermer J9/R1.
+
+## 5. Artefacts et reproduction
+
+### 5.1 Rapports locaux (`.kilo/reports/`)
+
+Ces rapports sont la trace locale durable. `.kilo` est local et ignore par git;
+ils peuvent ne pas exister dans un clone frais.
+
+- `eval-judge-rubric-v7.md`
+- `eval-judge-opus-adjudication.md`
+- `eval-judge-opus-enrichment.md`
+- `eval-judge-opus-reference.md`
+- `eval-judge-positive-enrichment-v2.md`
+- `eval-judge-confidence-calibration.md`
+- `eval-judge-confidence-calibration-v2.md`
+- `eval-judge-production-positives.md`
+- `eval-judge-passes-ablation.md`
+- `eval-judge-prompt-alignment.md`
+- `eval-judge-protocol-audit.md`
+- `eval-judge-translator-prompt-consistency.md`
+- `eval-judge-audit-recompute.md`
+- `eval-judge-second-rater-kimi.md`
+- `eval-judge-human-packet.md`
+- `judge-same-model-diagnostic.md`
+- `judge-requalification-gpt.md`
+- `judge-requalification-gemini.md`
+- `eval-translation-latency-growth.md` (preuve des passes de production 3 / 10)
+- `docs-judge-advisory-decision.md`
+- `docs-judge-d-j24-update.md`
+- `docs-judge-d-j26.md`
+- `docs-judge-d-j28.md`
+- `docs-judge-d-j29.md`
+- `docs-judge-backlog-entry.md`
+- `fix-judge-advisory-routing.md`
+- `deploy-litellm-a4707c0.md`
+
+### 5.2 Artefacts d'audit (gitignores, dans les worktrees)
+
+Les chemins sont relatifs a la racine du depot. Ces repertoires sont dans
+`artifacts/audit/` (ignore par git) et vivent dans les worktrees respectifs; ils
+peuvent ne pas exister dans un clone frais.
+
+- `artifacts/audit/2026-12-04-rubric-v7/` : `prompt_v5.md`, `prompt_v7.md`,
+  `prompt_diff.md`, `protocol.md`, `build_v7.py`, `run_v7.py`, `score_v7.py`,
+  `payloads_panel.jsonl`, `payloads_challenge.jsonl`, `raw_panel_1.jsonl`,
+  `raw_panel_3.jsonl`, `raw_challenge_1.jsonl`, `raw_challenge_3.jsonl`,
+  `calls.json`, `cases_panel.csv`, `cases_challenge.csv`, `metrics.json`,
+  `metrics.md`, `build_manifest.json`.
+- `artifacts/audit/2026-12-03-opus-adjudication/` : `packet.md`, `protocol.md`,
+  `responses.jsonl`, `score.json`, `summary.md`, `disagreements_summary.md`.
+- `artifacts/audit/2026-12-04-opus-enrichment/` : `expanded-summary.md`,
+  `expanded-metrics.json`, `expanded-cases.csv`, `responses.jsonl`,
+  `heldout-answer-key.json`, `protocol.md`, `run_summary.json`.
+- `artifacts/audit/2026-12-04-positive-enrichment-v2/` : `protocol.md`,
+  `sample.json`, `judge_raw.jsonl`, `judge_verdicts.jsonl`, `blind_packet.json`,
+  `answer_key.json`, `labels.jsonl`, `score.json`, `summary.md`, `manifest.json`,
+  `extension2/`.
+- `artifacts/audit/2026-12-04-confidence-calibration/` : `protocol.md`,
+  `judge_calibration_v7.json`, `metrics.json`, `metrics.md`,
+  `predictions_panel.csv`, `predictions_challenge.csv`, `calibrate_v7.py`,
+  `verification.md`.
+- `artifacts/audit/2026-12-04-confidence-calibration-v2/` : `protocol.md`,
+  `labels_manifest.json`, `maps.json`, `judge_calibration_v7.json`,
+  `metrics.json`, `metrics.md`, `predictions_fit.csv`,
+  `predictions_panel.csv`, `predictions_challenge.csv`,
+  `calibrate_v7_enriched.py`, `verification.md`.
+- `artifacts/audit/2026-12-04-production-positives/` : `protocol.md`,
+  `blind_packet.json`, `answer_key.json`, `score.json`, `summary.md`,
+  `provenance.md`, `responses.jsonl`.
+- `artifacts/audit/2026-12-03-judge-passes/` : `protocol.md`, `sample.jsonl`,
+  `payloads_arms.jsonl`, `raw_arm1.jsonl`, `raw_arm3.jsonl`,
+  `raw_arm10.jsonl`, `calls.json`, `summary.json`, `summary.md`,
+  `input-kimi/`.
+- `artifacts/audit/2026-12-03-prompt-consistency/` : `protocol.md`,
+  `case-*-translation.json`, `case-*-judge.json`, `kimi-*.json`,
+  `kimi_summary.json`, `replay_summary.json`, `report.md`.
+- `artifacts/audit/2026-12-03-judge-protocol/` : `evidence.md`.
+- `artifacts/audit/2026-12-04-prompt-alignment/` : `protocol.md`,
+  `prompt_v5.md`, `prompt_v6_experimental.md`, `prompt_diff.md`,
+  `payloads_aligned.jsonl`, `raw_aligned_1.jsonl`, `raw_aligned_3.jsonl`,
+  `metrics.json`, `summary.md`.
+- `artifacts/audit/2026-12-04-opus-reference/` : `metrics.json`, `summary.md`,
+  `cases.csv`, `inputs.json`.
+
+### 5.3 Scripts cles
+
+Dans le depot (`scripts/audit/`) :
+
+- `judge_passes_ablation.py`
+- `judge_second_rater.py`
+- `opus_adjudication.py`
+- `opus_enrichment.py`
+- `opus_reference_metrics.py`
+- `positive_enrichment_v2.py`
+- `production_positives.py`
+- `latency_growth.py`
+
+Les scripts de la rubrique v7 (`build_v7.py`, `run_v7.py`, `score_v7.py`,
+`prepare_key_v7.py`, `run_remote_v7.sh`) et de la calibration
+(`calibrate_v7.py`, `calibrate_v7_enriched.py`) vivent uniquement dans leurs
+repertoires d'artefacts gitignores, pas dans `scripts/audit/`.
+
+### 5.4 Exception d'audit propre
+
+Les campagnes n'ont pas suivi le chemin de production :
+
+- Kimi K3.1 Pro n'a jamais ete enregistre en base; il a ete appele sur un chemin
+  jetable.
+- Opus 5.5 a ete appele via OpenRouter (provider Google pour les appels
+  reussis), jamais enregistre comme role de production.
+- Les bases de production ont ete copiees en lecture seule (copie SQLite
+  jetable, `mode=ro`, `PRAGMA query_only=ON`); le chemin live est refuse par les
+  scripts.
+- Aucune ligne n'a ete ecrite dans les tables de production, et aucun appel
+  d'audit n'apparait dans `llm_calls` de production.
+- Aucun secret ni texte brut d'histoire n'a ete commite; les cles temporaires
+  etaient en mode 0600 et supprimees apres usage.
+
+### 5.5 Budgets (audit uniquement)
+
+| Campagne | Depense USD | Plafond USD |
+|---|---:|---:|
+| Kimi second rater | 0.54948057 | 20 |
+| Opus adjudication N = 60 | 0.706964 | 30 |
+| Opus enrichment N = 100 | 0.350456 | 20 |
+| Production positives | 0.413704 | 20 |
+| Passes ablation | 0.3815 (capture totale 0.7860; pire cas 1.9782) | 25 |
+| Rubrique v7 | 0.91677705 | 25 |
+| Positive enrichment v2 | 8.0960749 (juge 0.7918389 + Opus 2.909248 + extension2 4.394988) | 30 (sous-plafond juge 20) |
+
+Autres depenses d'audit, pour memoire : D-J19 0.2345 USD (plafond 5), D-J20
+5.7367 USD (plafond 8), D-J21 1.3551 USD (plafond 8), D-J23 0.0914 USD (plafond
+8), coherence des prompts 0.61202394 USD (plafond 10), alignement de prompt
+0.4061 USD (plafond 25). Les calibrations v1/v2 n'ont fait aucun appel LLM.
+
+Aucune de ces campagnes n'a engage de depense de production au-dela de ces
+plafonds d'audit. Les plafonds sont des plafonds d'audit, pas des budgets de
+production.
+
+### 5.6 Reproduction
+
+- Les branches d'experience existent dans le depot (`eval/judge-*`,
+  `docs/judge-*`); les commits d'artefacts sont souvent des marqueurs vides avec
+  le trailer `Assisted-by: Kilo`, les artefacts eux-memes etant gitignores.
+- Les scripts d'audit s'executent sur `ai`, dans un workspace synchronise par
+  `.kilo/scripts/ai-sync.sh`; ne pas les lancer en local.
+- Les prompts v5/v7 et les payloads sont figes dans les artefacts; ne pas
+  rejouer une experience close pour "reproduire" un chiffre sans nouvelle
+  autorisation.
+- Les rapports `.kilo/reports/` donnent les hashs, les comptes d'appels, les
+  plafonds et les chemins exacts; ils sont la reference de reproduction.
+
+## 6. Contraintes et pieges pour le prochain agent
+
+- **Ne pas relancer les experiences closes** : D-J19 a D-J30, panel
+  deepseek/gemini/gpt, diagnostic glm, ablation 1/3/10, alignement de prompt,
+  calibration v1/v2, rubrique v7. Un nouveau travail doit etre une hypothese
+  nouvelle, pre-enregistree.
+- **Ne pas changer la production** : aucun prompt, seuil, passe, modele, role,
+  routage, UI, migration ou configuration de production. Le juge reste
+  `deepseek/deepseek-v4.1-flash-1017`, 3 / 10 passes, avis consultatif.
+- **Ne pas ecrire dans les tables de production** : `llm_calls`, `qa_results`,
+  `translations`, `works`, `jobs`, `runs`, `settings` et tables juge. Utiliser
+  des copies en lecture seule.
+- **Ne pas enregistrer de modele** : aucun modele d'audit (Kimi, Opus, autre)
+  ne doit etre inscrit en base de production.
+- **Pas de secrets ni de texte brut d'histoire dans les commits** : pas de cle,
+  pas de `Bearer`, pas de citation de roman. Les artefacts qui contiennent du
+  texte restent gitignores.
+- **Tous les appels LLM sur `ai`** : jamais en local. Les tests couteux, lint,
+  mypy, builds et conteneurs passent par `ai`.
+- **Script local LF + `scp` + un seul appel SSH** : pour toute commande distante
+  non triviale, ecrire un script local en LF (`set -euo pipefail`), le copier,
+  puis l'executer en une seule commande SSH simple. Ne pas imbriquer des quotes
+  complexes dans SSH.
+- **Tests distants** : via `ai-sync.sh` puis la commande de tests distante
+  habituelle (`remote-tf-tests`). Ne pas lancer pytest/ruff/mypy lourds en
+  local.
+- **CRLF** : `git diff --check` peut signaler du bruit CRLF. Ne pas normaliser
+  tout le fichier pour faire taire l'outil; ne corriger que les vraies lignes
+  ajoutees.
+- **SQLite dev** : le chemin SQLite utilise `create_all` +
+  `SQLITE_COLUMN_PATCHES` (`src/factory/db/engine.py`), sans table
+  `alembic_version`. Ne pas ajouter de stamp Alembic ni supposer une migration
+  Alembic sur cette instance.
+- **Seconde chance** : mecanisme differe distinct du juge, gate
+  `second_chance_enabled` ferme par defaut. Ne pas le confondre avec la
+  reparation juge; D-J30 ne l'a pas modifie.
+- **Juge consultatif par code** : `src/factory/qa/routing.py` ne renvoie plus
+  `repair` sur un defaut juge; seuls les controles deterministes bloquants
+  reparent. Ne pas "corriger" ce comportement sans decision operateur.
+- **Ne pas toucher aux notes existantes** : D-J19 a D-J30, les notes
+  XLSum/Gutenberg et les notes de calibration de `docs/plan.md` et
+  `docs/CHECKLIST.md` restent intactes. Ce handover les resume, il ne les
+  remplace pas.
+- **Ne pas fermer J9/R1** : aucune experience de ce handover ne les cloture.
+- **Pas de merge, pas de changement de branche, pas de contact en ecriture avec
+  `litellm`, `master` ou un autre worktree** pendant une unite d'audit.
+
+## 7. Demarrage pour le prochain agent
+
+1. Lire `AGENTS.md` (invariants, roles, stack, conventions).
+2. Lire `docs/plan.md`, section 4.5, decisions D-J19 a D-J30.
+3. Lire `docs/CHECKLIST.md`, section 10, backlog juge (statut OPEN, blocage par
+   conception).
+4. Lire ce handover en entier, puis les rapports des unites pertinentes dans
+   `.kilo/reports/`.
+5. Choisir **une seule** voie ouverte parmi (a) a (e), de preference (a) ou (b).
+6. Pre-enregistrer le protocole avant tout appel : hypothese, modele/prompt,
+   jeu d'ajustement, test, challenge, metriques, garde, regles d'arret, budget.
+7. Verifier que le protocole ne reutilise pas le test pour choisir une methode,
+   un bin, un seuil ou un prompt.
+8. Faire valider le budget et, si necessaire, l'usage d'un modele non enregistre
+   par l'operateur.
+9. Executer sur `ai` via `ai-sync.sh` et un script LF + `scp` + un seul SSH.
+10. Rapporter les resultats avec IC, tables de fiabilite, plancher de prevalence
+    et verdict explicite sur les deux jambes.
+11. Ne pas promouvoir, ne pas changer la production, ne pas fermer J9/R1 sans
+    decision operateur explicite.
+
+Ne pas repartir du panel. Le panel est clos; la prochaine etape est une refonte
+de la confiance (a), appuyee sur le design de severite v7 (b), avec un jeu
+enrichi (c).
+
+## 8. Statut final de ce handover
+
+- J9/R1 : ouverts.
+- Juge de production : inchange, avis consultatif seulement.
+- Seuils : inchanges (`kappa >= 0.30`, `ECE <= 0.10`).
+- Passes : inchangees (3 par defaut, 10 en renforce).
+- Modele : inchange (`deepseek/deepseek-v4.1-flash-1017`).
+- Aucun merge, aucun changement de branche, aucun contact en ecriture avec
+  `litellm`, `master` ou un autre worktree.
