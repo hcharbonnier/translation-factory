@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-03T21:24:59.802Z",
+  "generated_at": "2026-12-04T23:43:39.591Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -538,6 +538,26 @@
     "system.service_down": {
       "text": "out of service",
       "context": "Badge next to a service name on the System page, meaning that the service does not answer.",
+      "help": "sys.health"
+    },
+    "system.service_not_configured": {
+      "text": "not configured",
+      "context": "Badge next to a service name on the System page, meaning that the service is not configured (it is not failing).",
+      "help": "sys.health"
+    },
+    "system.llm.backends_title": {
+      "text": "Backends",
+      "context": "Heading of the nested list of LLM backends under the llm service row on the System page.",
+      "help": "sys.health"
+    },
+    "system.llm.backend_ok": {
+      "text": "reachable",
+      "context": "Badge next to an LLM backend on the System page, meaning that its API answered (any HTTP response).",
+      "help": "sys.health"
+    },
+    "system.llm.backend_down": {
+      "text": "unreachable",
+      "context": "Badge next to an LLM backend on the System page, meaning that its API could not be reached.",
       "help": "sys.health"
     },
     "system.budget_title": {

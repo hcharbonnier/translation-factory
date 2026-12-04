@@ -1312,10 +1312,23 @@ class WorkPurgeOut(BaseModel):
 # -------------------------------------------------------------- W6 : système
 
 
+class BackendHealthOut(BaseModel):
+    """Joignabilité d'un backend LLM (id/nom, état, HTTP, latence, erreur courte)."""
+
+    id: str
+    name: str
+    ok: bool
+    status_code: int | None = None
+    latency_ms: int | None = None
+    detail: str | None = None
+
+
 class ServiceHealthOut(BaseModel):
     name: str
     ok: bool
+    status: Literal["ok", "down", "not_configured"] = "ok"
     detail: str | None = None
+    backends: list[BackendHealthOut] = Field(default_factory=list)
 
 
 class HealthOut(BaseModel):

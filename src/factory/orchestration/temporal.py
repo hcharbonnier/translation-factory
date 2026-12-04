@@ -6,12 +6,68 @@ réel (`temporalio`). Le workflow_id reste `book-{work_id}` (parité avec la CLI
 
 from __future__ import annotations
 
-from dataclasses import asdict, is_dataclass
+import asyncio
+import contextlib
+import time
+from dataclasses import asdict, dataclass, is_dataclass
 from typing import Any, Protocol
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.db import persist
+
+#: Borne de la sonde Temporal : une page Web ne doit pas attendre un serveur
+#: absent plus de quelques secondes (même ordre que la sonde LLM).
+TEMPORAL_PROBE_TIMEOUT_S = 3.0
+
+
+@dataclass(frozen=True)
+class TemporalReachability:
+    """Résultat d'une sonde de joignabilité Temporal (lecture seule)."""
+
+    ok: bool
+    latency_ms: int | None = None
+    detail: str | None = None
+
+
+def _short_error(exc: BaseException) -> str:
+    """Message court et sans secret (adresse publique seulement, jamais de creds)."""
+    message = " ".join(str(exc).split())
+    return f"{type(exc).__name__}: {message}"[:200] if message else type(exc).__name__
+
+
+async def probe_temporal(
+    address: str, *, timeout_s: float = TEMPORAL_PROBE_TIMEOUT_S
+) -> TemporalReachability:
+    """Sonde réelle d'un serveur Temporal : connexion puis RPC système, client fermé.
+
+    `Client.connect` seul ne prouve rien (la connexion gRPC est paresseuse) :
+    la sonde émet un RPC léger (`GetSystemInfo`) et le borne par `asyncio.wait_for`.
+    Aucune commande n'est envoyée : la sonde ne démarre, ne met en pause et
+    n'arrête rien.
+    """
+    from temporalio.api.workflowservice.v1 import GetSystemInfoRequest
+    from temporalio.client import Client
+
+    started = time.perf_counter()
+    client: Any = None
+
+    async def _connect_and_call() -> None:
+        nonlocal client
+        client = await Client.connect(address)
+        await client.workflow_service.get_system_info(GetSystemInfoRequest())
+
+    try:
+        await asyncio.wait_for(_connect_and_call(), timeout=timeout_s)
+    except Exception as exc:  # noqa: BLE001 - la sonde doit rapporter l'échec
+        latency_ms = int((time.perf_counter() - started) * 1000)
+        return TemporalReachability(ok=False, latency_ms=latency_ms, detail=_short_error(exc))
+    finally:
+        if client is not None:
+            with contextlib.suppress(Exception):
+                await client.close()
+    latency_ms = int((time.perf_counter() - started) * 1000)
+    return TemporalReachability(ok=True, latency_ms=latency_ms)
 
 
 class TemporalBridge(Protocol):
@@ -24,6 +80,8 @@ class TemporalBridge(Protocol):
     async def stop(self, workflow_id: str) -> None: ...
 
     async def result(self, workflow_id: str) -> dict[str, Any]: ...
+
+    async def probe(self) -> TemporalReachability: ...
 
 
 def _chapter_scope(params: dict[str, Any], work: Any) -> set[int] | None:
@@ -99,6 +157,15 @@ class RealTemporalBridge:
 
             self._client = await Client.connect(self._address)
         return self._client
+
+    @property
+    def address(self) -> str:
+        """Adresse configurée (jamais un secret), pour l'affichage et le diagnostic."""
+        return self._address
+
+    async def probe(self) -> TemporalReachability:
+        """Sonde de joignabilité (connexion réelle + RPC système, client éphémère)."""
+        return await probe_temporal(self._address)
 
     async def _handle(self, workflow_id: str) -> Any:
         client = await self._get_client()

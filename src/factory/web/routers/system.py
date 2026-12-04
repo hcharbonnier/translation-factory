@@ -1,8 +1,8 @@
 """Webui : système (W6.5) — santé des services et pilotage du budget.
 
-- `GET /api/system/health` : DB, pont Temporal, endpoint LLM (conf en base)
-  — contrôle **local**, sans appel réseau qui pourrait traîner (le test LLM réel
-  reste `POST /api/llm/test`) ;
+- `GET /api/system/health` : DB, serveur Temporal et backends LLM (conf en base)
+  les états sont **réels** : `SELECT 1` pour la base, sonde bornée pour
+  Temporal, sonde HTTP concurrente de chaque backend pour le LLM ;
 - `GET /api/budget` + `POST /api/budget/{pause,resume,stop}` : plafond, consommé,
   statut auto (90 % / 100 %) et commandes de l'opérateur (rôle éditeur+, journal
   d'audit) — voir `factory/web/budgetstate.py`.
@@ -10,6 +10,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import re
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -17,16 +19,97 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.llm import config_store as llm_config
-from factory.llm.config_store import effective_models
+from factory.llm.catalog import probe_backend
+from factory.orchestration.temporal import TEMPORAL_PROBE_TIMEOUT_S
 from factory.web import audit, budgetstate
 from factory.web.deps import AuthContext, get_auth, get_session, require_csrf, require_role
-from factory.web.schemas import BudgetOut, HealthOut, Role, ServiceHealthOut
+from factory.web.schemas import (
+    BackendHealthOut,
+    BudgetOut,
+    HealthOut,
+    Role,
+    ServiceHealthOut,
+)
 
 router = APIRouter(prefix="/api", tags=["system"])
 
 Viewer = Annotated[AuthContext, Depends(get_auth)]
 EditorUser = Annotated[AuthContext, Depends(require_role(Role.EDITOR))]
 DbSession = Annotated[AsyncSession, Depends(get_session)]
+
+
+def _short_detail(exc: BaseException) -> str:
+    """Message court sans secret : identifiants d'URL et mots de passe masqués."""
+    message = " ".join(str(exc).split())
+    message = re.sub(r"//[^/@\s]+@", "//", message)
+    message = re.sub(r"(?i)password=\S+", "password=***", message)
+    return f"{type(exc).__name__}: {message}"[:200] if message else type(exc).__name__
+
+
+async def _temporal_health(temporal: object | None) -> ServiceHealthOut:
+    """Sonde le serveur Temporal configuré (ou signale son absence)."""
+    if temporal is None:
+        return ServiceHealthOut(
+            name="temporal",
+            ok=False,
+            status="not_configured",
+            detail="non configuré (exécution locale)",
+        )
+    probe = getattr(temporal, "probe", None)
+    if probe is None:
+        return ServiceHealthOut(
+            name="temporal",
+            ok=False,
+            status="down",
+            detail="sonde de joignabilité indisponible",
+        )
+    try:
+        result = await asyncio.wait_for(probe(), timeout=TEMPORAL_PROBE_TIMEOUT_S + 1.0)
+    except Exception as exc:  # noqa: BLE001 - la santé doit dire l'échec
+        return ServiceHealthOut(name="temporal", ok=False, status="down", detail=_short_detail(exc))
+    if not result.ok:
+        return ServiceHealthOut(
+            name="temporal",
+            ok=False,
+            status="down",
+            detail=result.detail or "serveur injoignable",
+        )
+    latency = f" en {result.latency_ms} ms" if result.latency_ms is not None else ""
+    return ServiceHealthOut(name="temporal", ok=True, status="ok", detail=f"joignable{latency}")
+
+
+async def _llm_health(session: AsyncSession) -> ServiceHealthOut:
+    """Sonde en parallèle l'API de chaque backend configuré (jamais un modèle)."""
+    backends = await llm_config.list_backends(session)
+    version = await llm_config.current_config_version(session)
+    if not backends:
+        return ServiceHealthOut(
+            name="llm",
+            ok=False,
+            status="not_configured",
+            detail="aucun backend configuré",
+        )
+    probes = await asyncio.gather(*(probe_backend(backend) for backend in backends))
+    entries = [
+        BackendHealthOut(
+            id=probe.backend_id,
+            name=probe.name,
+            ok=probe.ok,
+            status_code=probe.status_code,
+            latency_ms=probe.latency_ms,
+            detail=probe.detail,
+        )
+        for probe in probes
+    ]
+    reachable = sum(1 for probe in probes if probe.ok)
+    all_ok = reachable == len(probes)
+    return ServiceHealthOut(
+        name="llm",
+        ok=all_ok,
+        status="ok" if all_ok else "down",
+        detail=f"{reachable}/{len(probes)} backends joignables · config v{version}",
+        backends=entries,
+    )
 
 
 @router.get("/system/health", response_model=HealthOut)
@@ -39,37 +122,23 @@ async def system_health(request: Request, auth: Viewer, session: DbSession) -> H
 
     try:
         await session.execute(text("SELECT 1"))
-        services.append(ServiceHealthOut(name="db", ok=True))
+        services.append(ServiceHealthOut(name="db", ok=True, status="ok"))
     except Exception as exc:  # noqa: BLE001 — la santé doit dire l'erreur, pas la cacher
-        services.append(ServiceHealthOut(name="db", ok=False, detail=str(exc)[:200]))
-
-    temporal = manager.temporal
-    services.append(
-        ServiceHealthOut(
-            name="temporal",
-            ok=True,
-            detail="pont configuré" if temporal is not None else "non configuré (exécution locale)",
+        services.append(
+            ServiceHealthOut(name="db", ok=False, status="down", detail=_short_detail(exc))
         )
-    )
+
+    services.append(await _temporal_health(manager.temporal))
 
     try:
-        models = await effective_models(session)
-        backends = await llm_config.list_backends(session)
-        services.append(
-            ServiceHealthOut(
-                name="llm",
-                ok=True,
-                detail=(
-                    f"{len(backends)} backends · {len(models.roles)} rôles · "
-                    f"config v{models.version}"
-                ),
-            )
-        )
+        services.append(await _llm_health(session))
     except Exception as exc:  # noqa: BLE001
-        services.append(ServiceHealthOut(name="llm", ok=False, detail=str(exc)[:200]))
+        services.append(
+            ServiceHealthOut(name="llm", ok=False, status="down", detail=_short_detail(exc))
+        )
 
     return HealthOut(
-        status="ok" if all(s.ok for s in services) else "degraded",
+        status="ok" if all(service.status == "ok" for service in services) else "degraded",
         services=services,
         checked_at=utcnow(),
     )
