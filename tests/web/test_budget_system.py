@@ -129,6 +129,8 @@ async def test_budget_reset_clears_llm_calls(harness: Harness) -> None:
             await session.execute(select(AuditLog).where(AuditLog.action == "budget.reset"))
         ).scalars().all()
     assert len(audit_rows) == 1
+    assert audit_rows[0].entity_type == "budget"
+    assert audit_rows[0].entity_id is None
     assert audit_rows[0].detail == {"deleted": 2}
 
 

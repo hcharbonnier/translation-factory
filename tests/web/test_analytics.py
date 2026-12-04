@@ -465,6 +465,7 @@ async def test_analytics_reset_work_scope_and_all(client: httpx.AsyncClient, app
             await session.execute(select(AuditLog).where(AuditLog.action == "analytics.reset"))
         ).scalars().all()
     assert len(audit_rows) == 1
+    assert audit_rows[0].entity_type == "analytics"
     assert audit_rows[0].entity_id == "w1"
     assert audit_rows[0].detail == {"deleted": 3, "work_id": "w1"}
 
@@ -478,6 +479,9 @@ async def test_analytics_reset_work_scope_and_all(client: httpx.AsyncClient, app
         assert len((await session.execute(select(JobRow))).scalars().all()) == 3
         assert len((await session.execute(select(ChapterRow))).scalars().all()) == 4
         assert len((await session.execute(select(SegmentRow))).scalars().all()) == 4
+        assert len((await session.execute(select(TranslationRow))).scalars().all()) == 4
+        assert len((await session.execute(select(QaResultRow))).scalars().all()) == 2
+        assert len((await session.execute(select(WorkRow))).scalars().all()) == 2
         audit_rows = (
             await session.execute(
                 select(AuditLog)

@@ -226,10 +226,13 @@ function pathOf(input: RequestInfo | URL): string {
   return raw.replace(/^https?:\/\/[^/]+/, "");
 }
 
-function setup(handler: (path: string) => Promise<Response> | Response) {
+function setup(
+  handler: (path: string) => Promise<Response> | Response,
+  user: typeof ADMIN = ADMIN,
+) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
     const path = pathOf(input);
-    if (path === "/api/auth/me") return json(ADMIN);
+    if (path === "/api/auth/me") return json(user);
     if (path === "/api/locales") return json({ locales: [] });
     if (path === "/api/live") return json({ llm: { count: 0, calls: [] }, jobs: { count: 0, jobs: [] } });
     if (path === "/api/llm/config") return json({ dev_mode: false });
@@ -477,5 +480,19 @@ describe("AnalyticsPage", () => {
     render(wrap(<AnalyticsPage />));
 
     expect(await screen.findByRole("button", { name: "Reset analytics" })).toBeTruthy();
+  });
+
+  it("masque la reinitialisation pour un lecteur", async () => {
+    setup(
+      (path) =>
+        path.startsWith("/api/analytics")
+          ? json(analyticsBody())
+          : json({ detail: "not found" }, 404),
+      { ...ADMIN, role: "reader" },
+    );
+    render(wrap(<AnalyticsPage />));
+
+    await screen.findByText("Total cost");
+    expect(screen.queryByRole("button", { name: "Reset analytics" })).toBeNull();
   });
 });
