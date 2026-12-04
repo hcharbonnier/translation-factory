@@ -459,16 +459,19 @@ def _select_controls(
             "order by s.[index]",
             (chapter,),
         ).fetchall()
-        candidates = [
-            TranslationText(
-                translation_id=int(row["translation_id"]),
-                attempt=int(row["attempt"]),
-                status=str(row["status"]),
-                model=str(row["model"] or ""),
-                texte=str(row["texte"] or ""),
-                source_text=str(row["source_text"] or ""),
-                chapter_index=int(row["chapter_index"]),
-                segment_index=int(row["segment_index"]),
+        candidates: list[tuple[str, TranslationText]] = [
+            (
+                str(row["segment_id"]),
+                TranslationText(
+                    translation_id=int(row["translation_id"]),
+                    attempt=int(row["attempt"]),
+                    status=str(row["status"]),
+                    model=str(row["model"] or ""),
+                    texte=str(row["texte"] or ""),
+                    source_text=str(row["source_text"] or ""),
+                    chapter_index=int(row["chapter_index"]),
+                    segment_index=int(row["segment_index"]),
+                ),
             )
             for row in rows
             if str(row["segment_id"]) not in issue_segments
@@ -486,15 +489,18 @@ def _select_controls(
                 (chapter,),
             ).fetchall()
             candidates = [
-                TranslationText(
-                    translation_id=int(row["translation_id"]),
-                    attempt=int(row["attempt"]),
-                    status=str(row["status"]),
-                    model=str(row["model"] or ""),
-                    texte=str(row["texte"] or ""),
-                    source_text=str(row["source_text"] or ""),
-                    chapter_index=int(row["chapter_index"]),
-                    segment_index=int(row["segment_index"]),
+                (
+                    str(row["segment_id"]),
+                    TranslationText(
+                        translation_id=int(row["translation_id"]),
+                        attempt=int(row["attempt"]),
+                        status=str(row["status"]),
+                        model=str(row["model"] or ""),
+                        texte=str(row["texte"] or ""),
+                        source_text=str(row["source_text"] or ""),
+                        chapter_index=int(row["chapter_index"]),
+                        segment_index=int(row["segment_index"]),
+                    ),
                 )
                 for row in rows
                 if str(row["segment_id"]) not in issue_segments
@@ -504,8 +510,8 @@ def _select_controls(
             skipped += 1
             continue
         rng = random.Random(CONTROL_SEED + chapter)
-        chosen = rng.choice(candidates)
-        controls.append((f"w001.c{chapter:04d}.p{chosen.segment_index:05d}", chosen))
+        chosen_segment_id, chosen = rng.choice(candidates)
+        controls.append((chosen_segment_id, chosen))
     return controls, skipped
 
 
@@ -926,7 +932,7 @@ def build_schema(case_ids: Sequence[str]) -> dict[str, Any]:
     }
 
 
-def validate_answers(parsed: Mapping[str, Any], case_ids: Sequence[str]) -> list[dict[str, str]]:
+def validate_answers(parsed: Mapping[str, Any], case_ids: Sequence[str]) -> list[dict[str, Any]]:
     cases = parsed.get("cases")
     if not isinstance(cases, list):
         raise AuditError("response has no cases array")

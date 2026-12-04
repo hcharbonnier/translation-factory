@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sqlite3
+
 import pytest
 
 from scripts.audit import production_positives as audit
@@ -68,6 +70,56 @@ def test_choose_translation_falls_back_to_current() -> None:
 def test_choose_translation_returns_none_without_text() -> None:
     empty = _translation(translation_id=1, status="accepted", texte="   ")
     assert audit._choose_translation([empty], preferred_ids=[]) is None
+
+
+def test_select_controls_uses_database_segment_id() -> None:
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.executescript(
+        """
+        create table chapters(id integer primary key, "index" integer);
+        create table segments(
+            id text primary key,
+            chapter_id integer,
+            "index" integer,
+            source_text text
+        );
+        create table translations(
+            id integer primary key,
+            segment_id text,
+            attempt integer,
+            status text,
+            model text,
+            texte text
+        );
+        insert into chapters(id, "index") values (1, 1);
+        insert into segments(id, chapter_id, "index", source_text) values
+            ('custom-seg-1', 1, 1, 'source text long enough'),
+            ('custom-seg-2', 1, 2, 'another source text long enough');
+        insert into translations(id, segment_id, attempt, status, model, texte) values
+            (1, 'custom-seg-1', 1, 'accepted', 'model', 'target one'),
+            (2, 'custom-seg-2', 1, 'accepted', 'model', 'target two');
+        """
+    )
+    controls, skipped = audit._select_controls(
+        conn,
+        judge_rows=[{"chapter_index": 1}],
+        issue_segments=set(),
+        evaluated_segments=set(),
+    )
+    assert skipped == 0
+    assert len(controls) == 1
+    segment_id, translation = controls[0]
+    assert segment_id in {"custom-seg-1", "custom-seg-2"}
+    assert translation.translation_id in {1, 2}
+    assert not segment_id.startswith("w001.")
+    second, _ = audit._select_controls(
+        conn,
+        judge_rows=[{"chapter_index": 1}],
+        issue_segments=set(),
+        evaluated_segments=set(),
+    )
+    assert second[0][0] == segment_id
 
 
 def test_opaque_ids_are_deterministic() -> None:
