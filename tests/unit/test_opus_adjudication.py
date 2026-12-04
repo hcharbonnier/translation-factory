@@ -11,6 +11,7 @@ import pytest
 from scripts.audit.opus_adjudication import (
     AuditError,
     _quadratic_weighted_kappa,
+    _usage_value,
     build_batches,
     build_schema,
     parse_packet,
@@ -167,6 +168,18 @@ def test_quadratic_weighted_kappa_perfect() -> None:
 def test_quadratic_weighted_kappa_undefined_when_constant() -> None:
     labels = ("none", "minor", "major")
     assert _quadratic_weighted_kappa(["none", "none"], ["none", "none"], labels) is None
+
+
+def test_usage_value_reads_nested_details() -> None:
+    usage = {
+        "prompt_tokens": 10,
+        "completion_tokens": 20,
+        "completion_tokens_details": {"reasoning_tokens": 7},
+        "prompt_tokens_details": {"cached_tokens": 3},
+    }
+    assert _usage_value(usage, "reasoning_tokens") == 7
+    assert _usage_value(usage, "cached_tokens") == 3
+    assert _usage_value(usage, "prompt_tokens") == 10
 
 
 def _key_case(case_id: str, *, proxy: str, judge: str, kimi: str) -> dict[str, object]:

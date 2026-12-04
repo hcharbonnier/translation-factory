@@ -429,6 +429,8 @@ def _projected_cost(messages: Sequence[Mapping[str, str]]) -> float:
 
 
 def prepare(args: argparse.Namespace) -> dict[str, Any]:
+    if args.batch_size <= 0:
+        raise AuditError("batch size must be positive")
     packet_path = Path(args.packet)
     text = packet_path.read_text(encoding="utf-8")
     windows = parse_packet(text)
@@ -571,9 +573,7 @@ def _call_once(
     return _post_json(f"{BASE_URL}/chat/completions", body, key, timeout)
 
 
-def _usage_value(usage: Mapping[str, Any], name: str) -> int:
-    value = usage.get(name)
-    return int(value) if isinstance(value, (int, float)) else 0
+def _usage_value(usage: Mapping[str, Any], name: str) -> int:\n    if name == "reasoning_tokens":\n        details = usage.get("completion_tokens_details") or {}\n        value = details.get("reasoning_tokens") if isinstance(details, Mapping) else None\n    elif name == "cached_tokens":\n        details = usage.get("prompt_tokens_details") or {}\n        value = details.get("cached_tokens") if isinstance(details, Mapping) else None\n    else:\n        value = usage.get(name)\n    return int(value) if isinstance(value, (int, float)) else 0
 
 
 def _cost_from_usage(usage: Mapping[str, Any]) -> float:
@@ -604,8 +604,15 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     response_rows: list[dict[str, Any]] = []
     spent = 0.0
     totals: Counter[str] = Counter()
+    providers: Counter[str] = Counter()
     started = time.time()
     for index, payload in enumerate(payloads, 1):
+        projected = spent + float(payload["projected_worst_case_usd"])
+        if projected > args.cap_usd:
+            raise AuditError(
+                f"budget cap would be exceeded: spent {spent:.4f} + "
+                f"worst case {float(payload['projected_worst_case_usd']):.4f} > {args.cap_usd:.2f}"
+            )
         if spent > args.cap_usd:
             raise AuditError(f"budget cap reached: spent {spent:.4f} USD > {args.cap_usd:.2f}")
         attempt = 0
@@ -649,6 +656,9 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                         "seed": SEED,
                     },
                     "response": body,
+                    "provider": body.get("provider"),
+                    "model_response": body.get("model"),
+                    "system_fingerprint": body.get("system_fingerprint"),
                     "content": content,
                     "parsed": {"cases": answers},
                     "usage": usage,
@@ -677,6 +687,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                 totals["reasoning_tokens"] += _usage_value(usage, "reasoning_tokens")
                 totals["cached_tokens"] += _usage_value(usage, "cached_tokens")
                 totals["latency_ms"] += latency_ms
+                providers[str(body.get("provider"))] += 1
                 break
             except AuditError as exc:
                 last_error = str(exc)
@@ -730,6 +741,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         "seed": SEED,
         "reasoning_effort": REASONING_EFFORT,
         "temperature": None,
+        "providers": dict(providers),
     }
     write_json(out / "run_summary.json", summary)
     csv_lines = ["case_id,major_defect,severity,category,decision,comment"]
