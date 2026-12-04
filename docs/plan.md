@@ -929,6 +929,41 @@ chapitre/œuvre jamais traduits (E-4 ✔).
   de mapping severite/localisation ; ni saturation, ni pure capacite. Aucun seuil,
   prompt, modele, role, code applicatif ni donnee de production modifie ;
   **adjudication humaine obligatoire et toujours ouverte ; J9/R1 non cloture**.
+- **D-J24 (reference humaine designee : Opus 5.5, 04/12/2026)** : decision
+  operateur — `anthropic/claude-opus-5.5` est la **reference humaine designee**
+  pour la calibration et l'adjudication du juge a compter du 04/12/2026.
+  **Perimetre** : calibration/adjudication du juge uniquement ; les autres usages
+  du proxy sonnet-5.5 (D-P2, D-J4, labels du jeu annote, E.6) restent inchanges.
+  **Rationale** : (a) le proxy sonnet-5.5 est un outlier — Opus vs proxy kappa
+  majeur **-0,061**, aucun repair majeur partage, Opus ne repare aucun des 13
+  repairs proxy ; (b) Opus a rendu une adjudication aveugle gelee sur les 60
+  memes cas (packet aveugle, 25 appels, 0 erreur, 0,706964 USD) ; (c) decision
+  operateur du 04/12/2026. **Mesure de recalage sans nouvel appel LLM** : juge
+  configure vs Opus kappa majeur **0,302** [-0,050, 0,792], exactitude 0,933,
+  sensibilite 0,500, specificite 0,948 (TP 1 / FN 1 / FP 3 / TN 55) ; bras 1/3/10
+  kappa **0,366 / 0,294 / 0,222** (operationnel) et **0,474 / 0,366 / 0,266**
+  (semantique) ; Kimi **0,302**. Trois classes : juge **0,107**, bras 1/3/10
+  **0,066 / 0,035 / 0,015**, Kimi **0,030**. Localisation exacte F1 : juge
+  **0,286**, bras **0,321 / 0,286 / 0,327**, Kimi **0,327** ; severite QWK :
+  juge **0,308**, bras **0,335 / 0,262 / 0,195**, Kimi **0,255**. **Garde de
+  capacite : PAS eligible** pour tous : ECE acceptance juge **0,281**
+  [0,163, 0,399], bras **0,251 / 0,229 / 0,244**, Kimi **0,405** — tous > 0,10.
+  Le kappa global 0,302 du juge est en outre fragilise par la structure de
+  l'echantillon : les 2 seuls repairs Opus sont en test (35 cas), le pli dev
+  (25 cas) n'a aucun positif Opus et gonfle le kappa global ; le kappa test du
+  juge est **0,278** (< 0,30), ECE test **0,343**. Le bras 1 passe le kappa test
+  (**0,453**) mais echoue l'ECE test (**0,302**). **Limites** : Opus est un LLM,
+  pas un humain ; il partage la famille Anthropic avec le proxy sonnet-5.5 ;
+  n=60, 2 repairs Opus, IC tres larges ; la reference est une designation
+  operateur, pas une validation humaine. **Ce que D-J24 remplace** : D-J4
+  (proxy = relecture de reference) pour la **calibration/adjudication du juge
+  seulement** ; D-J4 et D-P2 restent en vigueur pour les autres usages.
+  **Statut** : J9/R1 restent ouverts ; aucun seuil, prompt, modele, code,
+  pipeline ou base n'est modifie ; le controle humain reste obligatoire.
+  Artefacts : `artifacts/audit/2026-12-04-opus-reference/` (`metrics.json`,
+  `summary.md`, `cases.csv`, `inputs.json`) ; script
+  `scripts/audit/opus_reference_metrics.py` ; tests
+  `tests/unit/test_opus_reference_metrics.py`.
 - **D-J2 (application du jeu B-8)** : l'application manuelle des valeurs calibrées
   (`ts-2026-10-30`) est **reportée** jusqu'au verdict de capacité de D-J1 (la
   calibration a été mesurée avec l'ancien juge).
@@ -1542,8 +1577,9 @@ test de sélection (la couverture est un test explicite, pas une convention impl
 *Etat au 27/10/2026 conserve comme historique. **Decision du 02/12/2026** : les pistes sont
 tranchees ci-dessous (deux tableaux, une par famille) et, pour les pistes retenues, ouvertes dans
 les jalons J10 a J12. Aucune piste ne reste ouverte sans proprietaire ni critere d'entree. Cette
-decision ne rouvre ni R1 (close, NOT APPLICABLE) ni le panel juge (D-J19 a D-J21, clos sans juge
-eligible) ; les dependances juge / relecture humaine sont nommees quand elles conditionnent une
+decision ne rouvre ni R1 (close, NOT APPLICABLE) ni le panel juge (D-J19 a D-J24, aucun juge
+eligible ; D-J24 change la reference de calibration sans clore J9) ; les dependances juge /
+relecture humaine sont nommees quand elles conditionnent une
 entree. Le tableau de questions qui suit est un etat historique, pas une decision ; les decisions
 sont les deux tableaux qui le suivent.*
 
@@ -2268,6 +2304,11 @@ sert du cache et n'est pas refacturé).*
    effet de classe rare et de laxisme du juge, pas un defaut de mapping ; le
    diagnostic n'est pas une configuration de production (violation volontaire
    de D-M9 dans une copie de base).
+   **Mise a jour du 04/12/2026 (D-J24)** : la reference de calibration/adjudication
+   du juge est desormais `anthropic/claude-opus-5.5` ; le recalcul sans nouvel
+   appel LLM confirme **PAS eligible** (juge kappa majeur 0,302, kappa test 0,278,
+   ECE 0,281 ; bras 1/3/10 kappa 0,366/0,294/0,222, ECE 0,251/0,229/0,244 ;
+   Kimi kappa 0,302, ECE 0,405). J9/R1 restent ouverts.
 4. **Budget** : `budget_usd` = **10** (par run, pause à 90 %). Pire cas des trois chaînes : 30 USD,
    inférieur au crédit restant de la clé. Estimation attendue de quelques dollars (de l'ordre de 0,4 à
    1 M de jetons selon le modèle d'`architecture.md` §13) — **à remplacer par le coût mesuré**.
@@ -2283,9 +2324,12 @@ uv run python scripts/pilot_setup.py       # backend OpenRouter (clé du .env ch
 `pilot`, enregistre les modèles avec leurs métadonnées publiées, assigne les 10 rôles, pose les réglages
 (`budget_usd` = 10, `second_chance_enabled` = faux, lingua faux, `llm_timeout_s` = 1800, concurrences 8) et
 vérifie `config_ready`. La webui (`web-user`, `npm run build`, `translate-factory web`) n'est nécessaire que
-pour suivre et piloter les jobs. Etat courant du juge : aucun juge teste n'est eligible (D-J19 a D-J21,
-D-J23) ; le suivi est porte par le backlog juge de `docs/CHECKLIST.md` section 10, OPEN et bloque par
-conception jusqu'a la fin des unites independantes du juge.
+pour suivre et piloter les jobs. Etat courant du juge : aucun juge teste n'est eligible (D-J19 a D-J24) ;
+depuis D-J24 (04/12/2026), `anthropic/claude-opus-5.5` est la reference designee pour la
+calibration/adjudication du juge, et le recalcul sans LLM confirme le verdict (ECE > 0,10 partout ;
+juge kappa majeur 0,302 mais kappa test 0,278 et 2 repairs Opus seulement). Le suivi est porte par le
+backlog juge de `docs/CHECKLIST.md` section 10, OPEN et bloque par conception jusqu'a la fin des unites
+independantes du juge.
 
 **E.2 Ingestion et contrôle**
 ```
