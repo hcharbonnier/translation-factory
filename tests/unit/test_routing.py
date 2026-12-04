@@ -42,20 +42,37 @@ def test_warning_failure_flags_without_repair() -> None:
     assert routing.route([_ok(), _fail(CheckSeverity.WARNING)], None) == RoutingDecision.FLAGGED
 
 
-def test_warning_failure_still_repairs_on_judge_major() -> None:
-    """La gradation ne protège pas d'un défaut `major` du juge : `repair`."""
+def test_warning_failure_with_judge_major_flags_without_repair() -> None:
+    """D-J30 : un `major` du juge est consultatif - il ne repare pas."""
     judge = JudgeResult(issues=[_issue(QaSeverity.MAJOR)], confidence=0.9)
-    assert routing.route([_fail(CheckSeverity.WARNING)], judge) == RoutingDecision.REPAIR
+    assert routing.route([_fail(CheckSeverity.WARNING)], judge) == RoutingDecision.FLAGGED
 
 
-def test_repair_on_critical() -> None:
+def test_flagged_on_critical() -> None:
     judge = JudgeResult(issues=[_issue(QaSeverity.CRITICAL)], confidence=0.9)
-    assert routing.route([_ok()], judge) == RoutingDecision.REPAIR
+    assert routing.route([_ok()], judge) == RoutingDecision.FLAGGED
 
 
-def test_repair_on_major() -> None:
+def test_flagged_on_major() -> None:
     judge = JudgeResult(issues=[_issue(QaSeverity.MAJOR)], confidence=0.9)
-    assert routing.route([_ok()], judge) == RoutingDecision.REPAIR
+    assert routing.route([_ok()], judge) == RoutingDecision.FLAGGED
+
+
+def test_judge_only_major_never_calls_repair() -> None:
+    """Regression D-J30 : un `major` du juge seul ne produit jamais `repair`."""
+    judge = JudgeResult(issues=[_issue(QaSeverity.MAJOR)], confidence=0.9)
+    assert routing.route([_ok()], judge) != RoutingDecision.REPAIR
+    assert routing.repair_targets(["s1"], judge.issues, [_ok()]) == []
+
+
+def test_deterministic_blocking_still_repairs_and_targets() -> None:
+    """Le deterministe bloquant reste la seule autorite de reparation."""
+    failing = DeterministicCheck(
+        name="x", passed=False, severity=CheckSeverity.BLOCKING, segment_ids=["s1"]
+    )
+    judge = JudgeResult(issues=[_issue(QaSeverity.MAJOR)], confidence=0.9)
+    assert routing.route([failing], judge) == RoutingDecision.REPAIR
+    assert routing.repair_targets(["s1"], judge.issues, [failing]) == ["s1"]
 
 
 def test_flagged_on_low_confidence() -> None:

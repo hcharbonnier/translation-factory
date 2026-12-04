@@ -839,7 +839,8 @@ async def test_scene_risks_trigger_targeted_second_pass(file_engine, tmp_path: P
     L'analyse de scène arrive après l'assemblage : les segments à risque sont
     re-traduits par un **second appel ciblé** (`goal="reformulate"`) à effort
     élevé, avant la QA ; la passe initiale, elle, reste en effort bas. La
-    réparation QA conserve l'escalade des risques de scène.
+    réparation QA conserve l'escalade des risques de scène ; elle est pilotée
+    ici par un contrôle deterministe bloquant (le juge est consultatif, D-J30).
     """
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
@@ -867,19 +868,46 @@ async def test_scene_risks_trigger_targeted_second_pass(file_engine, tmp_path: P
                 ensure_ascii=False,
             )
         if "correcteur bilingue" in system:
+            # D-J30 : le juge est consultatif, aucun defaut n'est signale ici.
             return json.dumps(
-                {
-                    "issues": [
-                        {
-                            "segment_id": seg_id,
-                            "category": "accuracy",
-                            "severity": "major",
-                            "description": "omission",
-                        }
-                    ],
-                    "confidence": 0.9,
-                    "notes": "",
-                },
+                {"issues": [], "confidence": 0.9, "notes": "ok"}, ensure_ascii=False
+            )
+        if "traducteur littéraire" in system and "FENÊTRE SOURCE" in user:
+            # Defaut bloquant deterministe sur le segment a risque : la ronde QA
+            # reste pilotee par le deterministe (le juge ne repare jamais).
+            window_block = user.split("== FENÊTRE SOURCE")[1]
+            translations = []
+            for match in re.finditer(r"\[(w1\.c\d+\.p\d+)(?:\|[^\]]+)?\]\s*(.+)", window_block):
+                sid, source = match.group(1), match.group(2).strip()
+                if sid.endswith(".p00000"):
+                    fr = "Titre."
+                elif "林黛玉" in source:
+                    fr = "Lin Daiyu."
+                else:
+                    fr = "Il vint."
+                if sid == seg_id:
+                    fr = fr + " 昨夜"
+                translations.append({"id": sid, "target": fr})
+            return json.dumps({"translations": translations}, ensure_ascii=False)
+        if "Réparation ciblée" in system:
+            seg_ids = re.findall(r"\[(w1\.c\d+\.p\d+)\]", user)
+            if "SEGMENTS À REFORMULER" in user:
+                # Le second appel cible ne corrige pas le residu : la QA doit
+                # encore le voir et declencher la ronde deterministe.
+                return json.dumps(
+                    {
+                        "translations": [
+                            {
+                                "id": sid,
+                                "target": "Il vint. 昨夜" if sid == seg_id else "Il vint.",
+                            }
+                            for sid in seg_ids
+                        ]
+                    },
+                    ensure_ascii=False,
+                )
+            return json.dumps(
+                {"translations": [{"id": sid, "target": "Il vint."} for sid in seg_ids]},
                 ensure_ascii=False,
             )
         return _handler(model, body)
@@ -1278,11 +1306,11 @@ async def test_partial_repair_targets_only_suspects(file_engine, tmp_path: Path)
 
 
 def _unattributed_judge_handler(risk: list[str]):
-    """Stub F-6 : défaut du juge **sans segment** (persistant), scène avec locus `risk`.
+    """Stub F-6/D-J30 : defaut du juge **sans segment** (persistant), scene avec locus `risk`.
 
-    Traductions saines (aucun contrôle ne nomme de suspect) : seul le défaut
-    non localisé du juge déclenche le routage `repair` — la cible dépend des
-    locus probables (`risk`), jamais de la fenêtre entière.
+    Traductions saines (aucun controle ne nomme de suspect) : le juge est
+    consultatif, son defaut non localise ne declenche jamais de reparation, meme
+    avec des locus probables dans la scene.
     """
 
     def handler(model: str, body: dict) -> str:
@@ -1339,8 +1367,10 @@ def _unattributed_judge_handler(risk: list[str]):
     return handler
 
 
-async def test_unattributed_defect_repairs_risk_locus_only(file_engine, tmp_path: Path) -> None:
-    """F-6 : défaut sans segment → réparation du **locus probable** (scène), pas la fenêtre."""
+async def test_judge_only_unattributed_major_never_repairs(
+    file_engine, tmp_path: Path
+) -> None:
+    """D-J30 : un `major` du juge non localise ne repare jamais, meme avec locus."""
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
     bodies: list[dict] = []
@@ -1358,8 +1388,8 @@ async def test_unattributed_defect_repairs_risk_locus_only(file_engine, tmp_path
             session, "w1", 1, gateway=gateway, settings=_settings(), models=default_models()
         )
         await session.commit()
-        assert result.repair_attempts == 2, "les rondes ciblent le locus, jamais la fenêtre"
-        assert result.flagged == 3, "défaut persistant non localisable : fenêtre flagged (B-3)"
+        assert result.repair_attempts == 0, "le juge ne declenche jamais de reparation"
+        assert result.flagged == 3, "defaut persistant non localisable : fenetre flagged (B-3)"
 
     repair_bodies = [
         b
@@ -1367,14 +1397,7 @@ async def test_unattributed_defect_repairs_risk_locus_only(file_engine, tmp_path
         if any("Réparation ciblée" in m["content"] for m in b["messages"])
         and "SEGMENTS À CORRIGER" in b["messages"][1]["content"]
     ]
-    assert len(repair_bodies) == 2
-    for body in repair_bodies:
-        repair_user = body["messages"][1]["content"]
-        assert f"[{SEG1}] source :" in repair_user, "le locus probable est la seule cible"
-        assert f"[{SEG0}] source :" not in repair_user
-        assert f"[{SEG2}] source :" not in repair_user
-        assert f"[{SEG0}] voisin" in repair_user, "voisinage ±2 inchangé"
-        assert f"[{SEG2}] voisin" in repair_user
+    assert repair_bodies == [], "aucune reparation pilotee par le juge"
 
 
 async def test_unattributed_defect_without_locus_flags_without_repair(
@@ -1482,8 +1505,12 @@ async def test_warning_only_failure_flags_without_repair(file_engine, tmp_path: 
         assert repair_bodies == [], "aucune réparation déclenchée par un contrôle warning"
 
 
-def _sticky_judge_handler(model: str, body: dict) -> str:
-    """Stub : juge qui signale toujours SEG1, réparation qui ne corrige jamais."""
+def _sticky_blocking_handler(model: str, body: dict) -> str:
+    """Stub : residu CJK bloquant sur SEG1, reparation qui ne corrige jamais.
+
+    Le juge ne signale rien (consultatif, D-J30) : seule la boucle deterministe
+    s'execute, jusqu'au plafond de rondes.
+    """
     system = body["messages"][0]["content"]
     user = body["messages"][1]["content"]
     if "traducteur littéraire" in system and "FENÊTRE SOURCE" in user:
@@ -1491,7 +1518,12 @@ def _sticky_judge_handler(model: str, body: dict) -> str:
         translations = []
         for match in re.finditer(r"\[(w1\.c\d+\.p\d+)(?:\|[^\]]+)?\]\s*(.+)", window_block):
             seg_id, source = match.group(1), match.group(2).strip()
-            fr = '"Bonjour," dit Lin Daiyu.' if "林黛玉" in source else "Il ouvrit les yeux."
+            if seg_id == SEG1:
+                fr = '"Bonjour," dit Lin Daiyu. 昨夜'
+            elif "林黛玉" in source:
+                fr = '"Bonjour," dit Lin Daiyu.'
+            else:
+                fr = "Il ouvrit les yeux."
             translations.append({"id": seg_id, "target": fr})
         return json.dumps({"translations": translations}, ensure_ascii=False)
     if "Analyse la scène de la fenêtre source" in user:
@@ -1500,32 +1532,34 @@ def _sticky_judge_handler(model: str, body: dict) -> str:
             ensure_ascii=False,
         )
     if "correcteur bilingue" in system:
+        return json.dumps({"issues": [], "confidence": 0.9, "notes": "ok"}, ensure_ascii=False)
+    if "Réparation ciblée" in system:
+        seg_ids = re.findall(r"\[(w1\.c\d+\.p\d+)\]", user)
         return json.dumps(
             {
-                "issues": [
+                "translations": [
                     {
-                        "segment_id": SEG1,
-                        "category": "accuracy",
-                        "severity": "major",
-                        "description": "toujours faux",
+                        "id": sid,
+                        "target": (
+                            '"Bonjour," dit Lin Daiyu. 昨夜'
+                            if sid == SEG1
+                            else "Il ouvrit les yeux."
+                        ),
                     }
-                ],
-                "confidence": 0.9,
-                "notes": "",
+                    for sid in seg_ids
+                ]
             },
             ensure_ascii=False,
         )
-    if "Réparation ciblée" in system:
-        return json.dumps({"translations": []}, ensure_ascii=False)
     return _handler(model, body)
 
 
 async def test_repair_stops_after_two_rounds(file_engine, tmp_path: Path) -> None:
-    """F8 : « max 2 tentatives » = 2 rondes de réparation, jamais une 3e.
+    """F8 : « max 2 tentatives » = 2 rondes de reparation, jamais une 3e.
 
-    Le juge signale un défaut persistant et la réparation ne corrige rien :
-    deux rondes s'exécutent (tentatives 1 et 2), puis la fenêtre est publiée
-    flaggée.
+    Un controle deterministe bloquant signale un defaut persistant (residu CJK)
+    et la reparation ne corrige rien : deux rondes s'executent (tentatives 1 et
+    2), puis la fenetre est publiee flaggee.
     """
     session_factory = async_sessionmaker(file_engine, expire_on_commit=False)
     await _ingest_and_prepass(session_factory, tmp_path)
@@ -1534,7 +1568,7 @@ async def test_repair_stops_after_two_rounds(file_engine, tmp_path: Path) -> Non
 
     def handler(model: str, body: dict) -> str:
         bodies.append(body)
-        return _sticky_judge_handler(model, body)
+        return _sticky_blocking_handler(model, body)
 
     async with session_factory() as session:
         gateway = build_stub_gateway(
@@ -1722,15 +1756,15 @@ async def test_qa_progress_reports_repair_rounds(file_engine, tmp_path: Path) ->
         work = await persist.load_work(session, "w1")
         assert work is not None
         gateway = build_stub_gateway(
-            session, make_transport(_sticky_judge_handler), tmp_path / "art", run_id="translate-w1"
+            session, make_transport(_sticky_blocking_handler), tmp_path / "art", run_id="translate-w1"
         )
         result = await translation_pipeline.run_translation(
             session, session_factory, work, gateway, _settings(), default_models(), progress=collect
         )
         await session.commit()
-        # B-3 : le doute est **localisé** — SEG1 (chapitre 1, issue major du
-        # juge) et le segment du chapitre 2 suspecté par `names` sont seuls
-        # `flagged` ; les deux segments sans signal restent `accepted`.
+        # B-3 : le doute est **localise** - SEG1 (chapitre 1, residu CJK bloquant)
+        # et le segment du chapitre 2 suspecte par `names` sont seuls `flagged` ;
+        # les deux segments sans signal restent `accepted`.
         assert result.total_flagged == 2
         assert result.total_accepted == 4
 

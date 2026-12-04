@@ -170,6 +170,25 @@ def test_machine_decision_penalty_and_blocking() -> None:
     assert audit.machine_decision(blocking, params) == "repair"
 
 
+def test_operational_decision_judge_is_advisory() -> None:
+    """D-J30 : le comparateur operationnel ne repare que sur le deterministe."""
+    params = Params()
+    major = _row(
+        "w.c0001.p00001",
+        "repair",
+        confidence=0.9,
+        issues=[{"segment_id": "w.c0001.p00001", "category": "accuracy", "severity": "major"}],
+    )
+    blocking = _row(
+        "w.c0001.p00002",
+        "repair",
+        confidence=0.9,
+        checks=[{"name": "numbers", "passed": False, "severity": "blocking", "segment_ids": []}],
+    )
+    assert audit.operational_decision(major, params) == "flagged"
+    assert audit.operational_decision(blocking, params) == "repair"
+
+
 def test_major_decision_ignores_confidence_and_minor() -> None:
     params = Params(confidence_threshold=0.99)
     minor = _row(

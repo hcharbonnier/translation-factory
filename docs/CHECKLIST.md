@@ -796,6 +796,19 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
       migration, artefact ni deploiement modifie. Artefacts : commits `e50a515` /
       `c470b09` (`eval/judge-confidence-calibration-v2`, hors depot) ; rapport
       `.kilo/reports/eval-judge-confidence-calibration-v2.md`.
+- [x] **Juge consultatif applique au routage (04/12/2026, D-J30, code + tests)** :
+      `qa/routing.route` ne renvoie plus `repair` sur un defaut `critical`/`major`
+      du juge : ces defauts produisent `flagged` (score conserve). Seuls les
+      controles deterministes bloquants reparent ; un echec `warning` signale
+      sans reparer. `qa/routing.repair_targets` ignore les issues du juge : seuls
+      les suspects des controles deterministes en echec ciblent des segments ;
+      sans cible deterministe, liste vide et publication `flagged` (invariant 5).
+      Le comparateur `evaluation/judge_audit.operational_decision` suit la meme
+      regle. Inchange : seuils, score, statuts par segment, prompts, modele,
+      passes, seconde chance (mecanisme differe distinct, non modifie). D-J27
+      reste en vigueur ; J9/R1 restent ouverts. Tests : `test_routing.py`,
+      `test_repair_targets.py`, `test_translation_pipeline.py`,
+      `test_audit_judge_metrics.py`.
 - [x] **Diagnostic J2-bis (30/10, « Diagnostiquer juge + contrôles »)** :
 
       `probes.propose_ratio_bounds` (nouvelle sonde) — bornes zh→fr re-calibrées
@@ -1266,8 +1279,10 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       rubrique v7 et l'a close negative pour l'eligibilite (ECE 0,26-0,36 partout),
       positive pour le design de severite, sans promotion. D-J29 (04/12/2026) a
       clos la calibration de confiance post-hoc comme negative (ECE test/challenge
-      0,2565 / 0,2546 pour v7-1), sans integration ; le juge reste en avis
-      consultatif seulement.
+      0,2565 / 0,2546 pour v7-1), sans integration ; D-J30 (04/12/2026) a applique
+      l'avis consultatif au routage (le juge ne repare plus, seuls les controles
+      deterministes bloquants reparent) ; le juge reste en avis consultatif
+      seulement.
       Origine : D-J19 (`deepseek/deepseek-v4.1-flash-1017`, kappa test 0.138 / ECE 0.715),
       D-J20 (`google/gemini-3.1-pro-preview`, 0.041 / 0.847), D-J21
       (`openai/gpt-6.1-sol`, -0.011 / 0.693), D-J23 (juge = traducteur
@@ -1369,6 +1384,15 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       pre-enregistree et approbation explicite de l'operateur. J9/R1 restent
       ouverts ; D-J19 a D-J28, XLSum/Gutenberg et les notes de calibration
       restent intacts.
+- [ ] **Mise a jour D-J30 (04/12/2026, juge consultatif applique au routage)** :
+      `qa/routing.route` ne renvoie plus `repair` sur un defaut
+      `critical`/`major` du juge (desormais `flagged`, score conserve) ; seuls
+      les controles deterministes bloquants reparent, un echec `warning` signale
+      sans reparer. `qa/routing.repair_targets` ignore les issues du juge : seuls
+      les suspects deterministes ciblent des segments, sinon liste vide et
+      publication `flagged`. Le comparateur operationnel de l'audit juge suit la
+      meme regle. Seuils, score, statuts par segment, prompts, modele, passes et
+      seconde chance inchanges ; D-J27 reste en vigueur, J9/R1 restent ouverts.
 - [ ] **Diagnostic (D-J23, non-production).** Kappa bas persistant explique par la classe
       rare (prevalence test 0.180) et le laxisme du juge (acceptation 96.7 %,
       sensibilite 0.0 (sensitivity 0.0), confusion TP 0 / FN 11 / FP 2 / TN 48) ; le bruit

@@ -1,14 +1,15 @@
-"""Routage QA (invariant 5) : accepted / flagged / réparation ciblée.
+"""Routage QA (invariant 5) : accepted / flagged / reparation ciblee.
 
-Règles :
-- tout contrôle déterministe **bloquant** en échec → `repair` (défaut objectif) ;
-  un échec **warning** (contrôle non calibré) ne répare jamais : il signale
-  (`flagged`) — jamais de réécriture déclenchée par un contrôle non calibré (lot B-6) ;
-- défaut `critical` ou `major` du juge → `repair` ;
-- confiance du juge basse ou trop de défauts `minor` → `flagged` (score conservé) ;
-- sinon → `accepted`.
+Regles :
+- tout controle deterministe **bloquant** en echec -> `repair` (defaut objectif) ;
+  un echec **warning** (controle non calibre) ne repare jamais : il signale
+  (`flagged`) - jamais de reecriture declenchee par un controle non calibre (lot B-6) ;
+- le juge est **consultatif** (D-J30) : un defaut `critical` ou `major` du juge
+  signale (`flagged`), il ne declenche jamais de reparation ;
+- confiance du juge basse ou trop de defauts `minor` -> `flagged` (score conserve) ;
+- sinon -> `accepted`.
 
-Le `flagged` n'implique aucun humain : c'est une donnée de comparaison (invariant 5).
+Le `flagged` n'implique aucun humain : c'est une donnee de comparaison (invariant 5).
 """
 
 from __future__ import annotations
@@ -153,7 +154,9 @@ def route(
         return RoutingDecision.REPAIR
     if judge is not None:
         if any(i.severity in (QaSeverity.CRITICAL, QaSeverity.MAJOR) for i in judge.issues):
-            return RoutingDecision.REPAIR
+            # D-J30 : le juge est consultatif - un defaut majeur signale, il ne
+            # declenche jamais de reparation (seul le deterministe bloquant repare).
+            return RoutingDecision.FLAGGED
         if judge.confidence < confidence_threshold:
             return RoutingDecision.FLAGGED
         minor = sum(1 for i in judge.issues if i.severity == QaSeverity.MINOR)
@@ -172,33 +175,31 @@ def repair_targets(
     *,
     risk_segments: Sequence[str] = (),
 ) -> list[str]:
-    """Cibles de réparation **localisées** (F-6) : jamais la fenêtre entière.
+    """Cibles de reparation **localisees** (F-6) : jamais la fenetre entiere.
 
-    Un défaut **sans segment** (issue du juge sans ID valide, contrôle global
-    sans suspect nommé) n'entraîne plus la réparation de la fenêtre entière
-    (T6) :
+    Seuls les **controles deterministes en echec** peuvent cibler une
+    reparation (D-J30) : les issues du juge sont consultatives et n'entrent
+    jamais dans les cibles.
 
-    - les défauts localisés nomment leurs segments (comportement inchangé) ;
-    - sans **aucun** signal localisé, les défauts non localisés s'attribuent
-      aux **locus probables** déterministes — les segments à risque de
-      l'analyse de scène présents dans la fenêtre (déclarés avant traduction ;
-      l'attribution ne relance jamais un appel LLM) ;
-    - sans locus : le défaut dégrade en `warning` : la liste est **vide**, la
-      fenêtre se publie `flagged` avec son score, sans réparation (jamais de
-      réécriture systématique — invariant 5).
+    - les suspects nommes par les controles en echec sont les cibles
+      (comportement inchange) ;
+    - sans suspect nomme, un echec deterministe s'attribue aux **locus
+      probables** deterministes - les segments a risque de l'analyse de scene
+      presents dans la fenetre (declares avant traduction ; l'attribution ne
+      relance jamais un appel LLM) ;
+    - sans locus : le defaut degrade en `warning` : la liste est **vide**, la
+      fenetre se publie `flagged` avec son score, sans reparation (jamais de
+      reecriture systematique - invariant 5).
     """
     window_set = set(window_ids)
-    named = {i.segment_id for i in issues if i.segment_id in window_set} | {
+    named = {
         sid for c in checks if not c.passed for sid in c.segment_ids if sid in window_set
     }
     if named:
         return sorted(named)
-    # Un défaut réparable sans segment (`major+` du juge ou contrôle en échec) :
-    # locus probables, sinon `warning`.
-    defects = any(i.severity in (QaSeverity.CRITICAL, QaSeverity.MAJOR) for i in issues) or any(
-        not c.passed for c in checks
-    )
-    if defects:
+    # Un echec deterministe sans segment nomme : locus probables, sinon warning.
+    # Les issues du juge (`issues`) sont ignorees : avis consultatif seulement.
+    if any(not c.passed for c in checks):
         risk = set(risk_segments)
         return [sid for sid in window_ids if sid in risk]
     return []

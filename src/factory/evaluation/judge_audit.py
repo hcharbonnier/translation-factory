@@ -468,14 +468,15 @@ def machine_reason(row: Json, params: Params, bar: Bar = "e6") -> str:
 def operational_decision(row: Json, params: Params) -> Decision:
     """Regle operationnelle (`qa/routing.route`), sans rejeu MQM.
 
-    Sert uniquement de comparateur de saturation fenetre : tout defaut juge
-    `critical`/`major` force `repair` et un controle bloquant aussi.
+    Sert uniquement de comparateur de saturation fenetre : seuls les controles
+    deterministes bloquants forcent `repair` ; le juge est consultatif (D-J30),
+    ses defauts `critical`/`major` ne produisent que `flagged`.
     """
     if any(_is_blocking_failure(check) for check in _checks(row)):
         return "repair"
     issues = _issues(row)
     if any(_severity(issue) in ("critical", "major") for issue in issues):
-        return "repair"
+        return "flagged"
     if _confidence(row) < params.confidence_threshold:
         return "flagged"
     if _minor_count(issues) > params.minor_issue_threshold:
