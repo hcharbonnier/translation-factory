@@ -770,6 +770,32 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
       notes de calibration restent intactes. Aucun seuil, prompt, modele, code,
       pipeline, base, UI, migration ni deploiement modifie. Artefacts : commit
       `9ea7297` (`eval-judge-rubric-v7`, artefacts hors depot).
+- [x] **Calibration de confiance v2 : negative, juge en avis consultatif
+      (04/12/2026, D-J29, docs-only)** : jeu d'ajustement enrichi de **626 cas**
+      (**39 panel dev** + **587 production labels Opus**, 20 positifs au total,
+      18 enrichis) ; **test 61** et **challenge 32** inchanges, disjoints, sans
+      recouvrement. **Verdict combine FAIL** : ECE test/challenge **0,2565 /
+      0,2546** pour le bras primaire **v7-1** et **0,2331 / 0,2605** pour
+      **v7-3** ; kappa inchange et bon (v7-1 **0,570 / 0,619**). L'enrichissement
+      en positifs ne supprime pas le decalage de prevalence ; la confiance brute
+      porte peu de signal (AUC **0,604 / 0,619**) et tous les bins de fiabilite
+      peuples restent surestimes. **Seul map numeriquement passant** : une
+      constante sans competence au taux de base (test **0,0798** / challenge
+      **0,0998**), qui n'est pas une calibration de P(accept | confidence),
+      explicitement **non eligible**, rapportee seulement comme diagnostic de
+      plancher de prevalence. **Aucun artefact de production eligible** ;
+      `judge_calibration_v7.json` est un enregistrement de reproductibilite
+      (`production_eligible = false`). **Decision** : juge de production en
+      **avis consultatif seulement** ; aucun prompt v7, aucun map, aucun
+      changement de seuil ou de passe, aucune integration. La voie post-hoc est
+      **close negative** ; tout travail futur doit refondre la sortie de
+      confiance ou accepter l'avis consultatif, avec nouvelle calibration
+      pre-enregistree et approbation explicite de l'operateur. J9/R1 restent
+      ouverts ; D-J19 a D-J28, XLSum/Gutenberg et les notes de calibration
+      restent intacts. Aucun seuil, prompt, modele, code, pipeline, base, UI,
+      migration, artefact ni deploiement modifie. Artefacts : commits `e50a515` /
+      `c470b09` (`eval/judge-confidence-calibration-v2`, hors depot) ; rapport
+      `.kilo/reports/eval-judge-confidence-calibration-v2.md`.
 - [x] **Diagnostic J2-bis (30/10, « Diagnostiquer juge + contrôles »)** :
 
       `probes.propose_ratio_bounds` (nouvelle sonde) — bornes zh→fr re-calibrées
@@ -1238,7 +1264,10 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       aucun changement de seuil/modele/prompt/passes sans rubrique experimentale
       pre-enregistree et approbation operateur. D-J28 (04/12/2026) a teste la
       rubrique v7 et l'a close negative pour l'eligibilite (ECE 0,26-0,36 partout),
-      positive pour le design de severite, sans promotion.
+      positive pour le design de severite, sans promotion. D-J29 (04/12/2026) a
+      clos la calibration de confiance post-hoc comme negative (ECE test/challenge
+      0,2565 / 0,2546 pour v7-1), sans integration ; le juge reste en avis
+      consultatif seulement.
       Origine : D-J19 (`deepseek/deepseek-v4.1-flash-1017`, kappa test 0.138 / ECE 0.715),
       D-J20 (`google/gemini-3.1-pro-preview`, 0.041 / 0.847), D-J21
       (`openai/gpt-6.1-sol`, -0.011 / 0.693), D-J23 (juge = traducteur
@@ -1323,6 +1352,23 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       pre-enregistree passant les deux jambes et approbation explicite de
       l'operateur. J9/R1 restent ouverts, aucune cloture ; D-J19 a D-J27
       intacts.
+- [ ] **Mise a jour D-J29 (04/12/2026, calibration de confiance close
+      negative)** : jeu d'ajustement enrichi de 626 cas (39 dev + 587 labels
+      Opus, 20 positifs dont 18 enrichis) ; test 61 et challenge 32 inchanges,
+      disjoints, zero recouvrement. Verdict combine FAIL : ECE test/challenge
+      0,2565 / 0,2546 (v7-1) et 0,2331 / 0,2605 (v7-3) ; kappa inchange et bon
+      (0,570 / 0,619 pour v7-1) ; AUC brute 0,604 / 0,619 ; tous les bins
+      peuples surestimes. Le seul map numeriquement passant est une constante
+      sans competence au taux de base (0,0798 / 0,0998), non eligible et
+      rapportee seulement comme plancher de prevalence ; aucun artefact de
+      production eligible (`judge_calibration_v7.json` : `production_eligible =
+      false`). **Decision** : juge de production en avis consultatif seulement ;
+      aucun prompt v7, aucun map, aucun seuil ni passe change, aucune
+      integration. Voie post-hoc close negative ; futur = refonte de la sortie
+      de confiance ou acceptation de l'avis consultatif, avec calibration
+      pre-enregistree et approbation explicite de l'operateur. J9/R1 restent
+      ouverts ; D-J19 a D-J28, XLSum/Gutenberg et les notes de calibration
+      restent intacts.
 - [ ] **Diagnostic (D-J23, non-production).** Kappa bas persistant explique par la classe
       rare (prevalence test 0.180) et le laxisme du juge (acceptation 96.7 %,
       sensibilite 0.0 (sensitivity 0.0), confusion TP 0 / FN 11 / FP 2 / TN 48) ; le bruit
