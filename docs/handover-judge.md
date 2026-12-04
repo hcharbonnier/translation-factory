@@ -50,7 +50,7 @@ critere de succes fixes avant tout appel LLM.
 
 ## 2. Journal des decisions et mesures (D-J19 a D-J30)
 
-### 2.1 Panel de requalification (meme protocole, protocole documente a 1 passe par lot)
+### 2.1 Panel de requalification (meme protocole, 1 passe documentee par lot; reserve de l'audit de protocole plus bas)
 
 Le jeu est inchange : 100 segments apparies (wpilot 60 + wwitness 40, dev 39 /
 test 61), labels proxy `anthropic/claude-sonnet-5.5` fixes, 20 fenetres
@@ -161,9 +161,10 @@ Details utiles du panel :
   et 3 passes, 224 appels, 0.91677705 USD, plafond 25 USD, 2 erreurs de passe
   sur une fenetre. Le kappa a la barre majeure s'ameliore nettement : panel v5
   0.115 -> v7 0.469; test 0.168 -> 0.570; challenge 0.518 -> v7-1 0.619. La
-  precision majeure challenge passe de 0.571 a 1.000; C008/C011/C029 sont
-  degrades en mineur; zero faux positif sur la barre majeure du challenge; 3/6
-  repairs Opus manques; QWK plus bas; localisation exacte non amelioree.
+  precision majeure challenge passe de 0.571 a 1.000 (v7-1); C008/C011/C029 sont
+  degrades en mineur; zero faux positif sur la barre majeure du challenge
+  (v7-1); 3/6 repairs Opus manques; QWK plus bas; localisation exacte non
+  amelioree.
   L'ECE acceptance reste 0.26-0.36 partout : panel 0.317 / 0.260; test 0.358 /
   0.292; held-out 0.351 / 0.304; challenge 0.345 / 0.362. La garde echoue
   partout; 3 passes ne corrigent pas l'ECE et degradent le kappa challenge
@@ -275,7 +276,7 @@ severite/localisation; ni la saturation, ni la capacite brute ne suffisent.
 
 - La **severite et la definition** du defaut juge : v7 corrige l'inflation de
   severite (kappa majeur 0.115 -> 0.469 sur le panel, 0.168 -> 0.570 sur le
-  test, 0.518 -> 0.619 sur le challenge) mais laisse l'ECE a 0.26-0.36.
+  test, 0.518 -> 0.619 (v7-1) sur le challenge) mais laisse l'ECE a 0.26-0.36.
 - La **qualite de la reference et des labels** : le proxy sonnet-5.5 est un
   outlier (kappa -0.080 contre l'or Opus etendu); Opus est un LLM, pas un humain;
   le panel n'a que 5 repairs Opus, le jeu enrichi 18, et l'echantillon primaire
@@ -304,8 +305,9 @@ challenge.
 ### (b) Garder le design de severite v7 et refondre la confiance
 
 v7 est une preuve positive pour la severite : inflation corrigee, precision
-majeure challenge 1.000, C008/C011/C029 degrades en mineur, zero faux positif
-sur la barre majeure du challenge. Son seul defaut bloquant est l'ECE. La voie
+majeure challenge 1.000 (v7-1), C008/C011/C029 degrades en mineur, zero faux
+positif sur la barre majeure du challenge (v7-1). Son seul defaut bloquant est
+l'ECE. La voie
 la plus econome est donc de conserver les regles de severite v7 et de remplacer
 uniquement l'elicitation / la calibration de confiance. Ne pas rejouer v7 tel
 quel : l'experience est close.
