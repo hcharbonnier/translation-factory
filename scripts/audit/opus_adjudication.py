@@ -766,7 +766,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         for answer in row["answers"]:
             comment = answer["comment"].replace('"', '""').replace("\n", " ")
             csv_lines.append(
-                f'{answer["id"]},{answer["major_defect"]},{answer["severity"]},'
+                f"{answer['id']},{answer['major_defect']},{answer['severity']},"
                 f'{answer["category"]},{answer["decision"]},"{comment}"'
             )
     (out / "responses.csv").write_text("\n".join(csv_lines) + "\n", encoding="utf-8", newline="\n")
@@ -855,14 +855,10 @@ def _compare(
         "accuracy": round(sum(1 for a, b in pairs if a == b) / len(pairs), 6) if pairs else None,
         "kappa": cohen_kappa(pairs, classes),
         "confusion": confusion_matrix(pairs, classes),
-        "prevalence_gold": round(
-            sum(1 for a, _b in pairs if a == positive) / len(pairs), 6
-        )
+        "prevalence_gold": round(sum(1 for a, _b in pairs if a == positive) / len(pairs), 6)
         if pairs
         else None,
-        "prevalence_pred": round(
-            sum(1 for _a, b in pairs if b == positive) / len(pairs), 6
-        )
+        "prevalence_pred": round(sum(1 for _a, b in pairs if b == positive) / len(pairs), 6)
         if pairs
         else None,
     }
@@ -885,6 +881,7 @@ def _compare(
             seed=seed,
         ),
     }
+
     def binary_ci(metric: str) -> Callable[[Sequence[Mapping[str, Any]]], float | None]:
         def compute(sample: Sequence[Mapping[str, Any]]) -> float | None:
             value = binary_metrics(
@@ -978,9 +975,7 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
         "opus_vs_proxy_major": _compare(
             records, "proxy_major", "opus_major", classes=("accepted", "repair"), seed=args.seed
         ),
-        "opus_vs_proxy_full": _compare(
-            records, "proxy_full", "opus_class", classes=CLASSES, seed=args.seed
-        ),
+        "opus_vs_proxy_full": _compare(records, "proxy_full", "opus_class", classes=CLASSES, seed=args.seed),
         "opus_vs_judge_major": _compare(
             records, "judge_major", "opus_major", classes=("accepted", "repair"), seed=args.seed
         ),
@@ -990,9 +985,7 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
         "opus_vs_kimi_major": _compare(
             records, "kimi_major", "opus_major", classes=("accepted", "repair"), seed=args.seed
         ),
-        "opus_vs_kimi_e6": _compare(
-            records, "kimi_e6", "opus_class", classes=CLASSES, seed=args.seed
-        ),
+        "opus_vs_kimi_e6": _compare(records, "kimi_e6", "opus_class", classes=CLASSES, seed=args.seed),
         "opus_vs_kimi_operational": _compare(
             records, "kimi_decision", "opus_class", classes=CLASSES, seed=args.seed
         ),
