@@ -51,6 +51,7 @@ REASONING_EFFORT = "high"
 PRICE_INPUT = 0.000004
 PRICE_OUTPUT = 0.00002
 CLASSES = ("accepted", "flagged", "repair")
+OPUS_DECISIONS = ("accept", "flag", "repair")
 SEVERITIES = ("critical", "major", "minor", "cosmetic", "none")
 CATEGORIES = (
     "accuracy",
@@ -350,7 +351,7 @@ def build_schema(case_ids: Sequence[str]) -> dict[str, Any]:
                         "major_defect": {"type": "string", "enum": ["yes", "no"]},
                         "severity": {"type": "string", "enum": list(SEVERITIES)},
                         "category": {"type": "string", "enum": list(CATEGORIES)},
-                        "decision": {"type": "string", "enum": list(CLASSES)},
+                        "decision": {"type": "string", "enum": list(OPUS_DECISIONS)},
                         "comment": {"type": "string"},
                     },
                     "required": ["id", "major_defect", "severity", "category", "decision", "comment"],
@@ -380,7 +381,7 @@ def validate_answers(parsed: Mapping[str, Any], case_ids: Sequence[str]) -> list
             ("major_defect", ("yes", "no")),
             ("severity", SEVERITIES),
             ("category", CATEGORIES),
-            ("decision", CLASSES),
+            ("decision", OPUS_DECISIONS),
         ):
             value = item.get(field)
             if value not in allowed:
@@ -745,8 +746,12 @@ def _major(label: str) -> str:
     return "repair" if label == "repair" else "accepted"
 
 
-def _e6_binary(label: str) -> str:
-    return "repair" if label == "repair" else "accepted"
+def _opus_class(label: str) -> str:
+    if label == "accept":
+        return "accepted"
+    if label == "flag":
+        return "flagged"
+    return "repair"
 
 
 def _issue_list(case: Mapping[str, Any], field: str) -> list[dict[str, str]]:
@@ -886,7 +891,7 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
         judge_issues = _issue_list(case, "judge_issues")
         kimi_issues = _issue_list(case, "kimi_issues")
         opus_issues = []
-        if answer["decision"] in ("flagged", "repair") and answer["category"] != "none":
+        if answer["decision"] in ("flag", "repair") and answer["category"] != "none":
             opus_issues.append(
                 {
                     "segment_id": str(case["segment_id"]),
@@ -914,6 +919,7 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
                 "proxy_full": case["proxy_full"],
                 "proxy_major": case["proxy_major"],
                 "opus_decision": answer["decision"],
+                "opus_class": _opus_class(answer["decision"]),
                 "opus_major": _major(answer["decision"]),
                 "opus_severity": answer["severity"],
                 "opus_category": answer["category"],
@@ -925,22 +931,22 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
             records, "proxy_major", "opus_major", classes=("accepted", "repair"), seed=args.seed
         ),
         "opus_vs_proxy_full": _compare(
-            records, "proxy_full", "opus_decision", classes=CLASSES, seed=args.seed
+            records, "proxy_full", "opus_class", classes=CLASSES, seed=args.seed
         ),
         "opus_vs_judge_major": _compare(
             records, "judge_major", "opus_major", classes=("accepted", "repair"), seed=args.seed
         ),
         "opus_vs_judge_full": _compare(
-            records, "judge_decision", "opus_decision", classes=CLASSES, seed=args.seed
+            records, "judge_decision", "opus_class", classes=CLASSES, seed=args.seed
         ),
         "opus_vs_kimi_major": _compare(
             records, "kimi_major", "opus_major", classes=("accepted", "repair"), seed=args.seed
         ),
         "opus_vs_kimi_e6": _compare(
-            records, "kimi_e6", "opus_decision", classes=CLASSES, seed=args.seed
+            records, "kimi_e6", "opus_class", classes=CLASSES, seed=args.seed
         ),
         "opus_vs_kimi_operational": _compare(
-            records, "kimi_decision", "opus_decision", classes=CLASSES, seed=args.seed
+            records, "kimi_decision", "opus_class", classes=CLASSES, seed=args.seed
         ),
     }
     severity = {
@@ -982,7 +988,7 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
         "opus_vs_kimi": _localization(records, "kimi_issues", "opus_issues"),
     }
     decision_counts = {
-        "opus": dict(Counter(record["opus_decision"] for record in records)),
+        "opus": dict(Counter(record["opus_class"] for record in records)),
         "judge": dict(Counter(record["judge_decision"] for record in records)),
         "kimi_e6": dict(Counter(record["kimi_e6"] for record in records)),
         "proxy_full": dict(Counter(record["proxy_full"] for record in records)),
@@ -1009,16 +1015,16 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
                         "reason": "major_bar",
                     }
                 )
-        if record["opus_decision"] != record["proxy_full"]:
+        if record["opus_class"] != record["proxy_full"]:
             pairs.append(
                 {
                     "reference": "proxy_full",
                     "reference_label": record["proxy_full"],
-                    "opus_label": record["opus_decision"],
+                    "opus_label": record["opus_class"],
                     "reason": "class",
                 }
             )
-        if record["opus_decision"] != record["judge_decision"]:
+        if record["opus_class"] != record["judge_decision"]:
             reason = "class"
             if record["opus_major"] == record["judge_major"]:
                 if record["opus_category"] != (record["judge_issues"][0]["category"] if record["judge_issues"] else "none"):
@@ -1029,11 +1035,11 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
                 {
                     "reference": "judge_full",
                     "reference_label": record["judge_decision"],
-                    "opus_label": record["opus_decision"],
+                    "opus_label": record["opus_class"],
                     "reason": reason,
                 }
             )
-        if record["opus_decision"] != record["kimi_e6"]:
+        if record["opus_class"] != record["kimi_e6"]:
             reason = "class"
             if record["opus_major"] == record["kimi_major"]:
                 if record["opus_category"] != (record["kimi_issues"][0]["category"] if record["kimi_issues"] else "none"):
@@ -1044,7 +1050,7 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
                 {
                     "reference": "kimi_e6",
                     "reference_label": record["kimi_e6"],
-                    "opus_label": record["opus_decision"],
+                    "opus_label": record["opus_class"],
                     "reason": reason,
                 }
             )
@@ -1055,7 +1061,7 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
                     "segment_id": record["segment_id"],
                     "split": record["split"],
                     "opus": {
-                        "decision": record["opus_decision"],
+                        "decision": record["opus_class"],
                         "severity": record["opus_severity"],
                         "category": record["opus_category"],
                     },
