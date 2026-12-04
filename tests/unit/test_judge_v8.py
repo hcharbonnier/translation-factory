@@ -357,7 +357,7 @@ def test_parse_output_missing_duplicate_unknown_and_range() -> None:
         },
         expected,
     )
-    assert missing.valid
+    assert not missing.valid
     assert missing.missing == ["S2"]
     duplicate = jv8.parse_output(
         {
@@ -498,13 +498,7 @@ def test_prepare_dry_run_and_score_fixture(tmp_path: Path, monkeypatch: pytest.M
     assert metrics["sets"]["test"]["n"] == 4
     assert metrics["sets"]["challenge"]["n"] == 4
     assert metrics["sets"]["test"]["coverage_3of3"] == pytest.approx(1.0)
-    assert metrics["classification"]["verdict"] in {
-        "succes",
-        "inconclusif_calibration",
-        "negatif_clair",
-        "inconclusif_couverture",
-        "run_invalide",
-    }
+    assert metrics["classification"]["verdict"] == "succes"
     assert (out / "metrics.md").exists()
 
 
@@ -694,8 +688,9 @@ def test_key_file_requires_mode_0600(tmp_path: Path) -> None:
 
 
 def test_out_dir_refuses_prompts() -> None:
+    repo = Path(__file__).resolve().parents[2]
     with pytest.raises(jv8.JudgeV8Error, match="refusing"):
-        jv8._assert_safe_out_dir(Path("prompts") / "judge-v8")
+        jv8._assert_safe_out_dir(repo / "prompts" / "judge-v8")
 
 
 def test_verify_prepared_detects_tampering(tmp_path: Path) -> None:
@@ -1084,10 +1079,11 @@ def test_class_count_policy_totals_and_repairs_only() -> None:
 
 
 def test_out_dir_refuses_docs_and_repo_root() -> None:
+    repo = Path(__file__).resolve().parents[2]
     with pytest.raises(jv8.JudgeV8Error, match="refusing"):
-        jv8._assert_safe_out_dir(Path("docs") / "judge-v8")
+        jv8._assert_safe_out_dir(repo / "docs" / "judge-v8")
     with pytest.raises(jv8.JudgeV8Error, match="refusing"):
-        jv8._assert_safe_out_dir(Path("."))
+        jv8._assert_safe_out_dir(repo)
 
 
 def test_execute_gating_confirm_key_and_frozen_spec(tmp_path: Path) -> None:
@@ -1117,9 +1113,14 @@ def test_execute_gating_confirm_key_and_frozen_spec(tmp_path: Path) -> None:
 def test_cli_dry_run_has_no_network(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     spec = _spec(tmp_path)
     monkeypatch.setattr(jv8, "default_pass_seeds", lambda: SEEDS)
-    monkeypatch.setattr(
-        jv8, "HttpJudgeClient", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("network"))
-    )
+    constructed: list[bool] = []
+
+    class _ForbiddenClient:
+        def __init__(self, *args, **kwargs):
+            constructed.append(True)
+            raise AssertionError("network client constructed")
+
+    monkeypatch.setattr(jv8, "HttpJudgeClient", _ForbiddenClient)
     code = jv8.main(
         [
             "dry-run",
@@ -1136,6 +1137,7 @@ def test_cli_dry_run_has_no_network(tmp_path: Path, monkeypatch: pytest.MonkeyPa
         ]
     )
     assert code == 0
+    assert constructed == []
 
 
 def test_manifest_records_backend_protocol_commit_and_lot_composition(tmp_path: Path) -> None:
@@ -1236,10 +1238,16 @@ def test_interrupted_run_rehydrates_spend_and_skips_completed_calls(tmp_path: Pa
             )
         )
     restarted = jv8.RawJournal(path)
-    assert restarted.spent_usd == pytest.approx(0.02)
+    assert restarted.spent_usd >= 0.02
     assert restarted.ok_ids == {"b0.v8p1of3", "b1.v8p1of3"}
-    pending = jv8.pending_payloads(payloads, restarted)
-    assert [payload["audit_id"] for payload in pending] == ["b2.v8p1of3"]
+    # The third call was interrupted after its durable reservation; it is
+    # counted at the reserved bound and never re-spent automatically.
+    assert "b2.v8p1of3" in restarted.done_ids
+    assert jv8.pending_payloads(payloads, restarted) == []
+    restarted.finalize_abandoned()
+    settled = jv8.RawJournal(path)
+    assert settled.spent_usd == pytest.approx(restarted.spent_usd)
+    assert settled.done_ids >= {"b0.v8p1of3", "b1.v8p1of3", "b2.v8p1of3"}
 
 
 def test_journal_compaction_drops_rows_from_a_different_prompt(tmp_path: Path) -> None:
@@ -1279,3 +1287,136 @@ def test_untrusted_cost_fails_closed() -> None:
     assert summary["failed"] is True
     assert summary["stop_reason"] == "untrusted_cost"
     assert guard.blocked_reason == "untrusted_cost"
+    assert guard.committed_usd == 0
+    assert guard.spent_usd == 0
+
+
+def test_inflight_reservation_is_durable_and_not_respent(tmp_path: Path) -> None:
+    path = tmp_path / "raw.jsonl"
+    payload = _one_payload()
+    journal = jv8.RawJournal(path)
+    journal.reserve(payload, 0.75)
+    restarted = jv8.RawJournal(path)
+    assert restarted.spent_usd >= 0.75
+    assert payload["audit_id"] in restarted.done_ids
+    restarted.finalize_abandoned()
+    settled = jv8.RawJournal(path)
+    assert settled.spent_usd == pytest.approx(0.75)
+    assert payload["audit_id"] in settled.done_ids
+    assert jv8.pending_payloads([payload], settled) == []
+
+
+def test_stop_with_missing_entry_is_schema_invalid() -> None:
+    parsed = jv8.parse_output(
+        {
+            "issues": [],
+            "confidence": 0.5,
+            "segment_acceptance": [{"segment_id": "S1", "accept_probability": 0.5}],
+        },
+        ["S1", "S2"],
+    )
+    assert parsed.valid is False
+    assert parsed.missing == ["S2"]
+
+    class _StopMissing:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def call(self, payload: dict) -> jv8.CallResult:
+            self.calls += 1
+            ids = payload["prompt_segment_ids"]
+            if self.calls <= 2:
+                return jv8.CallResult(
+                    status="ok",
+                    parsed={
+                        "issues": [],
+                        "confidence": 0.5,
+                        "segment_acceptance": [
+                            {"segment_id": ids[0], "accept_probability": 0.5}
+                        ],
+                    },
+                    finish_reason="stop",
+                    cost_usd=0.0,
+                )
+            return jv8.CallResult(
+                status="ok",
+                parsed={
+                    "issues": [],
+                    "confidence": 0.5,
+                    "segment_acceptance": [
+                        {"segment_id": sid, "accept_probability": 0.5} for sid in ids
+                    ],
+                },
+                finish_reason="stop",
+                cost_usd=0.0,
+            )
+
+    payload = _challenge_payload("b.v8p1of3", ["C001", "C002"])
+    summary = asyncio.run(
+        jv8.execute_payloads(
+            [payload], _StopMissing(), jv8.CostGuard(25.0), concurrency=1
+        )
+    )
+    assert summary["split"] == 1
+    assert summary["ok"] == 2
+
+
+def test_frozen_spec_hash_is_recorded_and_verified(tmp_path: Path) -> None:
+    spec = jv8.frozen_spec()
+    assert spec["sha256"]
+    with pytest.raises(jv8.JudgeV8Error, match="frozen spec hash"):
+        jv8.spec_from_manifest(
+            {"spec": {"frozen": True, "sha256": "0" * 64}}
+        )
+
+
+def test_bootstrap_seeds_and_p_ref_are_frozen() -> None:
+    assert jv8.BOOTSTRAP_SEEDS["test"] == 20261203
+    assert jv8.BOOTSTRAP_SEEDS["challenge"] == 20261203 + 1000
+    records = [
+        _record(f"s{i}", accepted=i % 2 == 0, probabilities=[0.8 if i % 2 == 0 else 0.2] * 3)
+        for i in range(10)
+    ]
+    recorded: list[float | None] = []
+    original = jv8.bss_score
+
+    def wrapper(probabilities, labels, p_ref=None):
+        recorded.append(p_ref)
+        return original(probabilities, labels, p_ref)
+
+    original_bss = jv8.bss_score
+    jv8.bss_score = wrapper
+    try:
+        jv8.bootstrap_metrics(records, 20261203, 10)
+    finally:
+        jv8.bss_score = original_bss
+    assert recorded
+    assert all(p_ref is not None for p_ref in recorded)
+
+
+def test_major_from_class_maps_flagged_to_accepted() -> None:
+    assert jv8._major_from_class("accepted") == "accepted"
+    assert jv8._major_from_class("flagged") == "accepted"
+    assert jv8._major_from_class("repair") == "repair"
+
+
+def test_harness_commit_uses_script_repository(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[list[str]] = []
+
+    class _Result:
+        stdout = "abc123\n"
+
+    def fake_run(args, **kwargs):
+        calls.append(list(args))
+        return _Result()
+
+    monkeypatch.setattr(jv8.subprocess, "run", fake_run)
+    assert jv8._git_commit() == "abc123"
+    assert calls and calls[0][:2] == ["git", "-C"]
+    assert str(jv8._repo_root()) in calls[0]
+
+
+def test_protocol_commit_is_asserted() -> None:
+    jv8.verify_protocol_commit(jv8.PROTOCOL_COMMIT_FULL)
+    with pytest.raises(jv8.JudgeV8Error, match="protocol commit"):
+        jv8.verify_protocol_commit("deadbeef")

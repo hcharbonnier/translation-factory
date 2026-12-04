@@ -302,40 +302,93 @@ def write_jsonl(path: Path, rows: Iterable[Mapping[str, Any]]) -> None:
 
 
 class RawJournal:
-    """Append-only, fsync'ed journal of settled calls; survives interruption."""
+    """Append-only, fsync'ed journal with durable in-flight reservations.
+
+    A reservation is written before the call. If the process dies before the
+    final settled row, the restart counts the reservation at its upper bound and
+    never re-runs that audit_id. ``finalize_abandoned`` turns such reservations
+    into explicit final rows so the compacted journal is the exact state.
+    """
 
     def __init__(self, path: Path):
         self.path = path
-        self.rows = read_jsonl_lenient(path)
+        self.rows: list[dict[str, Any]] = []
+        self.reservations: dict[str, tuple[float, str | None]] = {}
         self.spent_usd = 0.0
         self.ok_ids: set[str] = set()
         self.split_ids: set[str] = set()
-        for row in self.rows:
-            cost = _as_float(row.get("cost_usd"))
-            if cost is not None and cost >= 0:
-                self.spent_usd += cost
-            audit_id = str(row.get("audit_id"))
-            if row.get("status") == "ok":
-                self.ok_ids.add(audit_id)
-            elif row.get("status") == "split":
-                self.split_ids.add(audit_id)
+        self.done_ids: set[str] = set()
+        for row in read_jsonl_lenient(path):
+            if row.get("record_type") == "reserve":
+                audit_id = str(row.get("audit_id"))
+                reserved = _as_float(row.get("reserved_usd")) or 0.0
+                self.reservations[audit_id] = (reserved, row.get("prompt_sha256"))
+                continue
+            self._index_final(dict(row))
+        for audit_id, (reserved, _sha) in self.reservations.items():
+            self.spent_usd += reserved
+            self.done_ids.add(audit_id)
 
-    def append(self, row: Mapping[str, Any]) -> None:
+    def _index_final(self, row: dict[str, Any]) -> None:
+        self.rows.append(row)
+        audit_id = str(row.get("audit_id"))
+        self.reservations.pop(audit_id, None)
+        cost = _as_float(row.get("cost_usd"))
+        if cost is None:
+            cost = _as_float(row.get("reserved_usd"))
+        if cost is not None and cost >= 0:
+            self.spent_usd += cost
+        status = row.get("status")
+        if status == "ok":
+            self.ok_ids.add(audit_id)
+            self.done_ids.add(audit_id)
+        elif status == "split":
+            self.split_ids.add(audit_id)
+            self.done_ids.add(audit_id)
+        elif status == "inflight_abandoned":
+            self.done_ids.add(audit_id)
+
+    def _append_line(self, row: Mapping[str, Any]) -> None:
         line = json.dumps(dict(row), ensure_ascii=False, sort_keys=True) + "\n"
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.open("a", encoding="utf-8", newline="\n") as handle:
             handle.write(line)
             handle.flush()
             os.fsync(handle.fileno())
-        self.rows.append(dict(row))
-        cost = _as_float(row.get("cost_usd"))
-        if cost is not None and cost >= 0:
-            self.spent_usd += cost
-        audit_id = str(row.get("audit_id"))
-        if row.get("status") == "ok":
-            self.ok_ids.add(audit_id)
-        elif row.get("status") == "split":
-            self.split_ids.add(audit_id)
+
+    def reserve(self, payload: Mapping[str, Any], projected_usd: float) -> None:
+        audit_id = str(payload["audit_id"])
+        entry = {
+            "record_type": "reserve",
+            "audit_id": audit_id,
+            "reserved_usd": round(projected_usd, 8),
+            "prompt_sha256": payload.get("prompt_sha256"),
+            "created_at": utcnow(),
+        }
+        self._append_line(entry)
+        self.reservations[audit_id] = (projected_usd, entry["prompt_sha256"])
+
+    def append(self, row: Mapping[str, Any]) -> None:
+        item = dict(row)
+        self._append_line(item)
+        self.reservations.pop(str(item.get("audit_id")), None)
+        self._index_final(item)
+
+    def finalize_abandoned(self) -> None:
+        if not self.reservations:
+            return
+        for audit_id, (reserved, sha) in list(self.reservations.items()):
+            self.rows.append(
+                {
+                    "audit_id": audit_id,
+                    "status": "inflight_abandoned",
+                    "cost_usd": round(reserved, 8),
+                    "reserved_usd": round(reserved, 8),
+                    "prompt_sha256": sha,
+                    "error": "settled at reserved upper bound after interruption",
+                }
+            )
+        self.compact(self.rows)
 
     def compact(self, rows: Sequence[Mapping[str, Any]]) -> None:
         write_jsonl(self.path, rows)
@@ -365,7 +418,7 @@ def _as_str(value: Any) -> str:
 # Frozen specification / input verification
 # ---------------------------------------------------------------------------
 def frozen_spec() -> dict[str, Any]:
-    return {
+    spec: dict[str, Any] = {
         "hashes": dict(FROZEN_HASHES),
         "protocol_sha256": FROZEN_PROTOCOL_SHA256,
         "counts": dict(FROZEN_COUNTS),
@@ -374,7 +427,10 @@ def frozen_spec() -> dict[str, Any]:
         "batches": dict(FROZEN_BATCH_COUNTS),
         "calls": FROZEN_CALL_COUNT,
         "frozen": True,
+        "path": "<frozen>",
     }
+    spec["sha256"] = sha256_text(json.dumps(spec, ensure_ascii=False, sort_keys=True))
+    return spec
 
 
 def load_spec(path: Path | None) -> dict[str, Any]:
@@ -868,7 +924,12 @@ class ParsedOutput:
 
     @property
     def valid(self) -> bool:
-        return not (self.duplicates or self.unknown or self.invalid_probabilities)
+        return not (
+            self.missing
+            or self.duplicates
+            or self.unknown
+            or self.invalid_probabilities
+        )
 
 
 def parse_output(parsed: Any, expected_ids: Sequence[str]) -> ParsedOutput:
@@ -1212,7 +1273,8 @@ def bootstrap_metrics(
         pred = [record.machine_major_class for record in sample]
         kappa = cohen_kappa(gold, pred, ["accepted", "repair"])
         ece = ece_acceptance(probs, labels)
-        bss = bss_score(probs, labels)
+        p_ref = sum(1 for label in labels if label) / len(labels) if labels else None
+        bss = bss_score(probs, labels, p_ref=p_ref)
         auc = roc_auc(probs, labels)
         if kappa is not None:
             kappas.append(kappa)
@@ -2011,6 +2073,9 @@ class CostGuard:
         self.committed_usd += projected_usd
         return True
 
+    def release(self, reserved_usd: float) -> None:
+        self.committed_usd = max(0.0, self.committed_usd - reserved_usd)
+
     def settle(self, reserved_usd: float, actual_usd: float) -> None:
         self.committed_usd = max(0.0, self.committed_usd - reserved_usd)
         self.spent_usd += max(0.0, actual_usd)
@@ -2362,7 +2427,7 @@ def pending_payloads(
 
     def expand(payload: Mapping[str, Any]) -> None:
         audit_id = str(payload["audit_id"])
-        if audit_id in journal.ok_ids:
+        if audit_id in journal.done_ids and audit_id not in journal.split_ids:
             return
         if audit_id in journal.split_ids:
             children = split_payload(payload)
@@ -2421,6 +2486,12 @@ async def execute_payloads(
                     )
                     settle_row(row)
                     return row, [], False, False
+                if journal is not None:
+                    try:
+                        journal.reserve(payload, projected)
+                    except Exception:
+                        guard.release(projected)
+                        raise
                 try:
                     result = await client.call(payload)
                 except Exception as exc:  # noqa: BLE001 - audit runner fails closed
@@ -2432,7 +2503,9 @@ async def execute_payloads(
                 if result.cost_usd is None:
                     untrusted_cost = True
                     guard.blocked_reason = "untrusted_cost"
+                    guard.release(projected)
                     row = _raw_row(payload, result, "error", None)
+                    row["reserved_usd"] = projected
                     settle_row(row)
                     return row, [], True, True
                 guard.settle(projected, result.cost_usd)
@@ -2794,6 +2867,17 @@ def prepare(
     spec = load_spec(spec_path)
     strict = bool(spec.get("frozen"))
     protocol_sha = verify_protocol(protocol_path, spec.get("protocol_sha256"), strict)
+    resolved_protocol_commit = _git_commit_for_path(protocol_path) or PROTOCOL_COMMIT_FULL
+    if strict:
+        verify_protocol_commit(resolved_protocol_commit)
+    resolved_harness = harness_commit or _git_commit()
+    if resolved_harness is None:
+        if strict:
+            raise JudgeV8Error(
+                "cannot resolve the harness commit from its own repository; "
+                "pass --harness-commit explicitly"
+            )
+        resolved_harness = "fixture-unknown"
     datasets = load_datasets(v7_dir, enriched_dir, spec["hashes"], strict)
     paths = input_paths(v7_dir, enriched_dir)
     prompt_path = paths["prompt_v7.md"]
@@ -2880,12 +2964,10 @@ def prepare(
                 "output_usd_per_token": PRICE_OUTPUT,
             },
         },
-        "git_commit": harness_commit or _git_commit(),
-        "harness_commit": harness_commit or _git_commit(),
-        "protocol_commit": _git_commit_for_path(protocol_path) or PROTOCOL_COMMIT_FULL,
-        "protocol_commit_short": (
-            (_git_commit_for_path(protocol_path) or PROTOCOL_COMMIT_FULL)[:7]
-        ),
+        "git_commit": resolved_harness,
+        "harness_commit": resolved_harness,
+        "protocol_commit": resolved_protocol_commit,
+        "protocol_commit_short": resolved_protocol_commit[:7],
         "spec": {"path": spec.get("path"), "sha256": spec.get("sha256"), "frozen": strict},
         "inputs": {
             name: {"sha256": digest, "expected": spec["hashes"].get(name)}
@@ -2904,10 +2986,18 @@ def prepare(
     return manifest
 
 
+def _repo_root() -> Path:
+    return Path(__file__).resolve().parents[2]
+
+
 def _git_commit() -> str | None:
     try:
         result = subprocess.run(
-            ["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=False, timeout=10
+            ["git", "-C", str(_repo_root()), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
         )
     except (OSError, subprocess.SubprocessError):
         return None
@@ -2917,7 +3007,7 @@ def _git_commit() -> str | None:
 def _git_commit_for_path(path: Path) -> str | None:
     try:
         result = subprocess.run(
-            ["git", "log", "-1", "--format=%H", "--", str(path)],
+            ["git", "-C", str(_repo_root()), "log", "-1", "--format=%H", "--", str(path)],
             capture_output=True,
             text=True,
             check=False,
@@ -2926,6 +3016,13 @@ def _git_commit_for_path(path: Path) -> str | None:
     except (OSError, subprocess.SubprocessError):
         return None
     return result.stdout.strip() or None
+
+
+def verify_protocol_commit(commit: str | None) -> None:
+    if not commit or not commit.lower().startswith(PROTOCOL_COMMIT_EXPECTED):
+        raise JudgeV8Error(
+            f"protocol commit mismatch: {commit!r} does not start with {PROTOCOL_COMMIT_EXPECTED}"
+        )
 
 
 def run_dry(
@@ -2988,7 +3085,11 @@ def metric_self_check() -> dict[str, Any]:
 def spec_from_manifest(manifest: Mapping[str, Any]) -> dict[str, Any]:
     info = manifest.get("spec") or {}
     if info.get("frozen"):
-        return frozen_spec()
+        spec = frozen_spec()
+        expected = info.get("sha256")
+        if not expected or expected != spec["sha256"]:
+            raise JudgeV8Error("frozen spec hash mismatch; refusing to re-bind")
+        return spec
     path_value = info.get("path")
     expected_sha = info.get("sha256")
     if not path_value or not expected_sha:
@@ -3140,6 +3241,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         api_key = args.key_file.read_text(encoding="utf-8").strip()
         raw_path = args.out / "raw.jsonl"
         journal = RawJournal(raw_path)
+        journal.finalize_abandoned()
         journal.compact(
             [
                 row
