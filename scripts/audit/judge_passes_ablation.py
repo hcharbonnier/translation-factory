@@ -695,12 +695,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
             "output_tokens": sum(int(row.get("output_tokens") or 0) for row in rows),
             "reasoning_tokens": sum(int(row.get("reasoning_tokens") or 0) for row in rows),
             "cached_tokens": sum(int(row.get("cached_tokens") or 0) for row in rows),
-            "truncations": sum(
-                1
-                for row in rows
-                if "Truncated" in str(row.get("error") or "")
-                or int(row.get("output_tokens") or 0) >= MAX_TOKEN
-            ),
+            "truncations": sum(1 for row in rows if _is_truncation(row)),
         }
         calls_by_arm[str(arm)] = block
     calls = {
@@ -1097,12 +1092,7 @@ def _cost_latency(call_rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         "calls": count,
         "ok": sum(1 for row in call_rows if row.get("status") == "ok"),
         "errors": sum(1 for row in call_rows if row.get("status") != "ok"),
-        "truncations": sum(
-            1
-            for row in call_rows
-            if "Truncated" in str(row.get("error") or "")
-            or int(row.get("output_tokens") or 0) >= MAX_TOKEN
-        ),
+        "truncations": sum(1 for row in call_rows if _is_truncation(row)),
         "input_tokens": sum(int(row.get("input_tokens") or 0) for row in call_rows),
         "output_tokens": sum(int(row.get("output_tokens") or 0) for row in call_rows),
         "reasoning_tokens": sum(int(row.get("reasoning_tokens") or 0) for row in call_rows),

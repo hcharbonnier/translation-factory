@@ -224,8 +224,14 @@ def test_interpass_agreement_and_duplicates(mod: Any) -> None:
 
 def test_paired_delta_ci_perfect_agreement(mod: Any) -> None:
     records_by_arm = {
-        1: {"S1": {"proxy_full": "repair", "judge_e6_semantic": "repair"}},
-        10: {"S1": {"proxy_full": "repair", "judge_e6_semantic": "repair"}},
+        1: {
+            "S1": {"proxy_full": "repair", "judge_e6_semantic": "repair"},
+            "S2": {"proxy_full": "accepted", "judge_e6_semantic": "accepted"},
+        },
+        10: {
+            "S1": {"proxy_full": "repair", "judge_e6_semantic": "repair"},
+            "S2": {"proxy_full": "accepted", "judge_e6_semantic": "accepted"},
+        },
     }
     result = mod._paired_delta_ci(
         records_by_arm,
@@ -237,7 +243,7 @@ def test_paired_delta_ci_perfect_agreement(mod: Any) -> None:
         seed=7,
         iterations=50,
     )
-    assert result["n"] == 1
+    assert result["n"] == 2
     assert result["delta"] == pytest.approx(0.0)
     assert result["ci"]["low"] == pytest.approx(0.0)
     assert result["ci"]["high"] == pytest.approx(0.0)
@@ -312,9 +318,9 @@ def test_prepare_preserves_sample_bytes(mod: Any, tmp_path: Path) -> None:
     payloads = [
         {
             "audit_id": f"B{index}",
-            "segment_ids": [f"S{index * 6 + offset}" for offset in range(6)],
+            "segment_ids": [f"S{index * 3 + offset}" for offset in range(3)],
             "audit_to_production": {
-                f"A{index * 6 + offset}": f"S{index * 6 + offset}" for offset in range(6)
+                f"A{index * 3 + offset}": f"S{index * 3 + offset}" for offset in range(3)
             },
             "messages": [
                 {"role": "system", "content": "SYSTEM"},
@@ -328,7 +334,7 @@ def test_prepare_preserves_sample_bytes(mod: Any, tmp_path: Path) -> None:
             "prompt_fingerprint": "y",
             "bible_version": 88,
         }
-        for index in range(10)
+        for index in range(20)
     ]
     sample_text = "\n".join(json.dumps(row) for row in sample_rows) + "\n"
     sample_path = tmp_path / "sample.jsonl"
