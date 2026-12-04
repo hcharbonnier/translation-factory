@@ -1630,6 +1630,28 @@ def _write_markdown(path: str | Path, report: Mapping[str, Any]) -> Path:
             f"{cost.get('latency_ms_total')} | {_fmt(cost.get('latency_ms_mean'))} | "
             f"{cost.get('latency_ms_p50')} | {cost.get('latency_ms_p95')} |"
         )
+    totals = {
+        key: sum(int((report["cost"]["by_arm"].get(arm) or {}).get(key) or 0) for arm in ("1", "3", "10"))
+        for key in ("calls", "ok", "errors", "truncations", "latency_ms_total")
+    }
+    total_cost = sum(
+        float((report["cost"]["by_arm"].get(arm) or {}).get("cost_usd") or 0.0)
+        for arm in ("1", "3", "10")
+    )
+    lines.append(
+        f"| Total | {totals['calls']} | {totals['ok']} | {totals['errors']} | "
+        f"{totals['truncations']} | {_fmt(total_cost)} | "
+        f"{totals['latency_ms_total']} | n/a | n/a | n/a |"
+    )
+    lines.append("")
+    lines.append("| Bras | tokens entree | tokens sortie | tokens raisonnement | tokens caches |")
+    lines.append("|---:|---:|---:|---:|---:|")
+    for arm in ("1", "3", "10"):
+        cost = (report["cost"]["by_arm"].get(arm) or {})
+        lines.append(
+            f"| {arm} | {cost.get('input_tokens')} | {cost.get('output_tokens')} | "
+            f"{cost.get('reasoning_tokens')} | {cost.get('cached_tokens')} |"
+        )
     lines.append("")
     lines.append("## Qualite juge contre proxy (E.6 semantique, primaire)")
     lines.append("")
@@ -1688,7 +1710,7 @@ def _write_markdown(path: str | Path, report: Mapping[str, Any]) -> Path:
         union = item.get("mean_union_size_by_pass") or {}
         for index in sorted((int(key) for key in new_keys), key=int):
             lines.append(
-                f"| {arm}/{index + 1} | {_fmt(new_keys.get(str(index)))} | "
+                f"| {arm}/{index} | {_fmt(new_keys.get(str(index)))} | "
                 f"{_fmt(union.get(str(index)))} |"
             )
     lines.append("")
