@@ -34,7 +34,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 MODEL = "deepseek/deepseek-v4.1-flash-1017"
 PROVIDER = "openrouter"
@@ -917,8 +917,8 @@ def _interpass(
             pass_issues_exact.append(_issue_key_set(issues, exact=True))
             confidence = float(bounded.confidence)
             by_segment: dict[str, list[dict[str, Any]]] = defaultdict(list)
-            for issue in issues:
-                by_segment[str(issue.get("segment_id"))].append(issue)
+            for mapped_issue in issues:
+                by_segment[str(mapped_issue.get("segment_id"))].append(mapped_issue)
             pass_verdicts[int(payload["pass_index"])] = {}
             pass_verdicts_op[int(payload["pass_index"])] = {}
             for segment_id in payload.get("segment_ids") or ():
@@ -1115,8 +1115,11 @@ def _compare_block(
     positive: str,
     seed: int,
 ) -> dict[str, Any]:
-    return _jsr()._compare(
-        records, gold, pred, classes=classes, positive=positive, seed=seed
+    return cast(
+        dict[str, Any],
+        _jsr()._compare(
+            records, gold, pred, classes=classes, positive=positive, seed=seed
+        ),
     )
 
 
@@ -1231,8 +1234,14 @@ def _conclusion(
         )
     if unique_yield is not None:
         new_keys = interpass.get("mean_new_keys_by_pass") or {}
-        tail = [new_keys.get(str(index)) for index in range(4, 11) if new_keys.get(str(index)) is not None]
-        tail_mean = (sum(float(value) for value in tail) / len(tail)) if tail else None
+        tail_values: list[float] = []
+        for index in range(4, 11):
+            value = new_keys.get(str(index))
+            if value is not None:
+                tail_values.append(float(value))
+        tail_mean = (
+            (sum(tail_values) / len(tail_values)) if tail_values else None
+        )
         parts.append(
             f"Rendement moyen d'issues uniques par passe={unique_yield:.3f}, "
             f"taux de doublons={interpass.get('duplicate_rate')}, "
