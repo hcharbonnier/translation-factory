@@ -1253,3 +1253,29 @@ def test_journal_compaction_drops_rows_from_a_different_prompt(tmp_path: Path) -
     restarted = jv8.RawJournal(path)
     assert restarted.spent_usd == pytest.approx(0.02)
     assert restarted.ok_ids == {"new"}
+
+
+class _NoCostClient:
+    async def call(self, payload: dict) -> jv8.CallResult:
+        ids = payload["prompt_segment_ids"]
+        return jv8.CallResult(
+            status="ok",
+            parsed={
+                "issues": [],
+                "confidence": 0.8,
+                "segment_acceptance": [
+                    {"segment_id": sid, "accept_probability": 0.5} for sid in ids
+                ],
+            },
+            cost_usd=None,
+        )
+
+
+def test_untrusted_cost_fails_closed() -> None:
+    guard = jv8.CostGuard(25.0)
+    summary = asyncio.run(
+        jv8.execute_payloads([_one_payload()], _NoCostClient(), guard, concurrency=1)
+    )
+    assert summary["failed"] is True
+    assert summary["stop_reason"] == "untrusted_cost"
+    assert guard.blocked_reason == "untrusted_cost"
