@@ -888,6 +888,14 @@ def _compare(
             )[metric],
             seed=seed,
         )
+    result["ci"]["prevalence"] = bootstrap_ci(
+        records,
+        lambda sample: binary_metrics(
+            [(str(record[gold]), str(record[pred])) for record in sample],
+            positive=positive,
+        )["prevalence"],
+        seed=seed,
+    )
     return result
 
 
@@ -1164,7 +1172,7 @@ def _render_summary(result: Mapping[str, Any]) -> str:
         "## Opus vs references",
         "",
         "| Comparison | n | accuracy (CI95) | kappa (CI95) | "
-        "sensitivity | specificity | PPV | NPV | prevalence |",
+        "sensitivity | specificity | PPV | NPV | prevalence (CI95) |",
         "|---|---:|---|---|---:|---:|---:|---:|---:|",
     ]
     for name, item in result["comparisons"].items():
@@ -1173,7 +1181,7 @@ def _render_summary(result: Mapping[str, Any]) -> str:
             f"| {name} | {item['n']} | {_fmt(item['accuracy'])} {_ci(item, 'accuracy')} | "
             f"{_fmt(item['kappa'])} {_ci(item, 'kappa')} | {_fmt(binary.get('sensitivity'))} | "
             f"{_fmt(binary.get('specificity'))} | {_fmt(binary.get('ppv'))} | "
-            f"{_fmt(binary.get('npv'))} | {_fmt(item.get('prevalence_gold'))} |"
+            f"{_fmt(binary.get('npv'))} | {_fmt(item.get('prevalence_gold'))} {_ci(item, 'prevalence')} |"
         )
     lines += [
         "",
