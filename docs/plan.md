@@ -1037,6 +1037,38 @@ chapitre/œuvre jamais traduits (E-4 ✔).
   **Statut** : J9/R1 restent ouverts, aucune cloture ; toutes les decisions et
   notes anterieures restent intactes. Aucun seuil, prompt, modele, code,
   pipeline ni base modifie par cette decision.
+- **D-J28 (rubrique experimentale v7 : negative pour l'eligibilite, positive
+  pour la severite, 04/12/2026)** : la rubrique experimentale v7 (severite
+  stricte mutuellement exclusive, arbre de categories, une issue par segment,
+  preuve + localisation, regle de typographie, NOYAU, regle de confiance) a ete
+  testee sur **100 cas du panel** (39 dev / 61 test) et **32 cas de production
+  en cas-temoin** (16 controles / 9 mineurs / 7 severes), en **1 et 3 passes**,
+  **224 appels**, **0,916777 USD** < plafond 25, **2 erreurs de passe sur une
+  fenetre**. **Le kappa a la barre majeure s'ameliore nettement** : panel v5
+  **0,115** -> v7 **0,469** ; test **0,168** -> **0,570** ; challenge v5
+  **0,518** -> v7-1 **0,619**. **L'inflation de severite est corrigee** :
+  precision majeure challenge **0,571** -> **1,000**, les trois positifs severes
+  de production gonfles **C008/C011/C029** sont degrades en mineur par Opus, et
+  v7 n'a **aucun faux positif** sur la barre majeure du challenge. **Cout en
+  rappel** : **3/6 repairs Opus manques** sur le challenge ; QWK plus bas ;
+  localisation exacte non amelioree. **La garde de capacite echoue partout** :
+  ECE acceptance reste **0,26-0,36** sur chaque jeu (panel **0,317 / 0,260** ;
+  test **0,358 / 0,292** ; held-out **0,351 / 0,304** ; challenge
+  **0,345 / 0,362**), loin au-dessus de 0,10 ; **3 passes ne corrigent pas
+  l'ECE** et degradent le kappa challenge (**0,452** contre **0,619**) ;
+  **1 passe** est le meilleur bras sur ces preuves. **Decision** : v7 est
+  **close comme negative experimentale pour l'eligibilite** (echec ECE), mais
+  **preuve positive pour le design de severite**. v7 n'est **pas promue en
+  production** ; le juge de production reste
+  `deepseek/deepseek-v4.1-flash-1017`, en **avis consultatif seulement**,
+  seuils et passes inchanges (D-J27). Prochaines options : correction de la
+  calibration de confiance (ECE) ou acceptation definitive de l'avis
+  consultatif ; **aucun changement de production** sans une nouvelle
+  calibration pre-enregistree passant les **deux jambes** (kappa et ECE) et une
+  **approbation explicite de l'operateur**. **Statut** : J9/R1 restent ouverts ;
+  D-J19 a D-J27 et les notes de calibration restent intactes ; aucun seuil,
+  prompt, modele, code, pipeline, base, UI, migration ni deploiement modifie.
+  Artefacts : commit `9ea7297` (`eval-judge-rubric-v7`, artefacts hors depot).
 - **D-J2 (application du jeu B-8)** : l'application manuelle des valeurs calibrées
   (`ts-2026-10-30`) est **reportée** jusqu'au verdict de capacité de D-J1 (la
   calibration a été mesurée avec l'ancien juge).
@@ -1650,10 +1682,12 @@ test de sélection (la couverture est un test explicite, pas une convention impl
 *Etat au 27/10/2026 conserve comme historique. **Decision du 02/12/2026** : les pistes sont
 tranchees ci-dessous (deux tableaux, une par famille) et, pour les pistes retenues, ouvertes dans
 les jalons J10 a J12. Aucune piste ne reste ouverte sans proprietaire ni critere d'entree. Cette
-decision ne rouvre ni R1 (close, NOT APPLICABLE) ni le panel juge (D-J19 a D-J27, aucun juge
+decision ne rouvre ni R1 (close, NOT APPLICABLE) ni le panel juge (D-J19 a D-J28, aucun juge
 eligible ; D-J24 change la reference de calibration sans clore J9, D-J25 montre que
 l'alignement de prompt n'est pas le correctif, D-J26 confirme le juge en avis
-consultatif, et D-J27 fixe cet avis consultatif comme etat de production cible) ; les dependances juge /
+consultatif, D-J27 fixe cet avis consultatif comme etat de production cible, et D-J28
+clot la rubrique v7 comme negative pour l'eligibilite (echec ECE) mais positive pour le
+design de severite, sans promotion en production) ; les dependances juge /
 relecture humaine sont nommees quand elles conditionnent une
 entree. Le tableau de questions qui suit est un etat historique, pas une decision ; les decisions
 sont les deux tableaux qui le suivent.*
@@ -2437,6 +2471,16 @@ aucune porte autonome, seuils (`kappa >= 0,30`, `ECE <= 0,10`), modele (`deepsee
 (defaut 3 / renforce 10) inchanges jusqu'a un remplacement mesure approuve ; toute evolution doit etre
 une rubrique experimentale pre-enregistree (jeu enrichi, split test/challenge, garde de capacite,
 approbation explicite de l'operateur) et l'experience v7 reste ouverte, hors decision de production.
+**Mise a jour du 04/12/2026 (D-J28)** : l'experience v7 est desormais **close** ; elle est
+**negative pour l'eligibilite** (ECE acceptance 0,26-0,36 sur chaque jeu, garde de capacite en
+echec partout ; 3 passes ne corrigent pas l'ECE et degradent le kappa challenge, 0,452 contre
+0,619) mais **positive pour le design de severite** (kappa panel 0,115 -> 0,469, test 0,168 ->
+0,570, challenge 0,518 -> 0,619 ; precision majeure challenge 0,571 -> 1,000 ; C008/C011/C029
+degrades en mineur ; 3/6 repairs Opus manques). Aucune promotion en production : le juge reste
+`deepseek`, avis consultatif seulement, seuils et passes inchanges. Prochaines options :
+correction de la calibration de confiance (ECE) ou acceptation definitive de l'avis consultatif,
+sans changement de production hors calibration pre-enregistree passant les deux jambes et
+approbation explicite de l'operateur.
 Le suivi est porte par le backlog juge de `docs/CHECKLIST.md` section 10, OPEN et bloque par
 conception jusqu'a la fin des unites independantes du juge.
 
