@@ -1570,14 +1570,13 @@ async def _translate_window_unit(
                 continue
         if decision != RoutingDecision.REPAIR or repair_round >= repair_mod.MAX_REPAIR_ATTEMPTS:
             break
-        # Réparation ciblée : segments signalés par le juge ∪ suspects des
-        # contrôles déterministes en échec (`segment_ids`) ; la fenêtre entière
-        # seulement s'il n'existe aucun signal de segment.
-        # F-6 : réparation **locale** — les segments signalés par le juge ∪
-        # suspects des contrôles déterministes ; un défaut sans segment
-        # n'entraîne plus la réparation de la fenêtre entière (T6) : il
-        # s'attribue aux locus probables (segments à risque de la scène) ou
-        # dégrade en `warning` (`repair_targets`).
+        # Reparation ciblee : seuls les **suspects des controles deterministes
+        # en echec** (`segment_ids`) peuvent cibler une reparation (D-J30) ; le
+        # juge est consultatif et ne declenche jamais de reparation.
+        # F-6 : reparation **locale** - un echec deterministe sans segment
+        # n'entraine plus la reparation de la fenetre entiere (T6) : il
+        # s'attribue aux locus probables (segments a risque de la scene) ou
+        # degrade en `warning` (`repair_targets`).
         failed_ids = routing.repair_targets(
             window.segment_ids, judge_result.issues, checks,
             risk_segments=scene.risk_segments,
@@ -1790,6 +1789,10 @@ def _sc_targets(
     settings: Settings,
 ) -> list[str]:
     """Cibles d'une tentative de seconde chance : les segments **douteux** (B-3 §3).
+
+    Mecanisme distinct de la reparation (D-J30) : les issues du juge peuvent
+    participer au ciblage de cette re-traduction differee, mais jamais a une
+    reparation ; le routage de reparation ne lit que le deterministe.
 
     Segments signalés (issues localisées du juge ∪ suspects des contrôles
     déterministes) ou `flagged` par leur verdict de segment — la fenêtre

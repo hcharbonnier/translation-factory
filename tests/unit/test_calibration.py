@@ -108,7 +108,7 @@ def test_suggest_confidence_threshold_maximizes_agreement() -> None:
 
 
 def test_suggest_threshold_with_major_issues_is_stable() -> None:
-    """Une issue majoritaire force `repair` quel que soit le seuil (règle inchangée)."""
+    """Une issue majoritaire force `flagged` quel que soit le seuil (D-J30)."""
     data = []
     for i in range(30):
         issues = (
@@ -123,7 +123,7 @@ def test_suggest_threshold_with_major_issues_is_stable() -> None:
             if i < 15
             else []
         )
-        human = RoutingDecision.REPAIR if i < 15 else RoutingDecision.ACCEPTED
+        human = RoutingDecision.FLAGGED if i < 15 else RoutingDecision.ACCEPTED
         data.append(_annot(i, human, 0.9, issues=issues))
     threshold, report = calibration.suggest_confidence_threshold(data)
     assert report.accuracy == 1.0 and report.kappa == 1.0

@@ -1098,6 +1098,25 @@ chapitre/œuvre jamais traduits (E-4 ✔).
   pipeline, base, UI, migration, artefact ni deploiement modifie. Artefacts :
   commits `e50a515` / `c470b09` (`eval/judge-confidence-calibration-v2`,
   artefacts hors depot) ; rapport `.kilo/reports/eval-judge-confidence-calibration-v2.md`.
+- **D-J30 (juge consultatif applique au routage, 04/12/2026)** : decision
+  operateur : le juge est **consultatif seulement** dans le routage de
+  production. `qa/routing.route` ne renvoie plus `repair` sur un defaut
+  `critical`/`major` du juge : ces defauts produisent `flagged` (score
+  conserve), comme la confiance basse et le seuil de mineurs. Seuls les
+  **controles deterministes bloquants** autorisent `repair` ; un echec
+  deterministe `warning` signale sans reparer. `qa/routing.repair_targets`
+  n'accepte plus les issues du juge comme defauts reparables : seuls les
+  suspects des controles deterministes en echec ciblent des segments ; sans
+  cible deterministe, la liste est vide et la fenetre se publie `flagged`
+  (invariant 5, jamais de reecriture systematique). Le comparateur
+  operationnel de l'audit juge (`evaluation/judge_audit.operational_decision`)
+  suit la meme regle. **Inchange** : seuils, calcul du score, statuts par
+  segment (jamais `repair`), prompts, modele et passes du juge, seconde chance
+  (mecanisme differe distinct, non modifie), logique de re-traduction
+  deterministe. D-J27 reste en vigueur ; J9/R1 restent ouverts. Tests :
+  `tests/unit/test_routing.py`, `tests/unit/test_repair_targets.py`,
+  `tests/integration/test_translation_pipeline.py`,
+  `tests/unit/test_audit_judge_metrics.py`.
 - **D-J2 (application du jeu B-8)** : l'application manuelle des valeurs calibrées
   (`ts-2026-10-30`) est **reportée** jusqu'au verdict de capacité de D-J1 (la
   calibration a été mesurée avec l'ancien juge).
@@ -2524,6 +2543,11 @@ prevalence ; aucun artefact de production n'est eligible. Le juge reste
 change, aucune integration. Tout travail futur doit refondre la sortie de
 confiance ou accepter l'avis consultatif, avec calibration pre-enregistree et
 approbation explicite de l'operateur ; J9/R1 restent ouverts.
+**Mise a jour du 04/12/2026 (D-J30)** : le routage applique l'avis consultatif :
+le juge ne produit plus `repair`, seulement `flagged` ; seuls les controles
+deterministes bloquants reparent, et `repair_targets` ignore les issues du
+juge. Seuils, score, prompts, modele, passes et seconde chance inchanges ;
+D-J27 reste en vigueur, J9/R1 restent ouverts.
 Le suivi est porte par le backlog juge de `docs/CHECKLIST.md` section 10, OPEN et bloque par
 conception jusqu'a la fin des unites independantes du juge.
 
