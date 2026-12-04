@@ -1069,6 +1069,35 @@ chapitre/œuvre jamais traduits (E-4 ✔).
   D-J19 a D-J27 et les notes de calibration restent intactes ; aucun seuil,
   prompt, modele, code, pipeline, base, UI, migration ni deploiement modifie.
   Artefacts : commit `9ea7297` (`eval-judge-rubric-v7`, artefacts hors depot).
+- **D-J29 (calibration de confiance v2 : negative, juge en avis consultatif,
+  04/12/2026)** : la calibration post-hoc de la confiance du juge v7 a ete
+  testee sur un jeu d'ajustement enrichi de **626 cas** : **39 cas panel dev**
+  + **587 cas de production labels Opus** (20 positifs au total, 18 dans
+  l'enrichi) ; le **test (61 cas)** et le **challenge de production (32 cas)**
+  sont inchanges, disjoints et sans recouvrement. **Verdict combine : FAIL**
+  pour le bras primaire **v7-1** (ECE test **0,2565** / challenge **0,2546**)
+  et pour **v7-3** (test **0,2331** / challenge **0,2605**) ; le kappa reste
+  inchange et bon (v7-1 : **0,570 / 0,619**). L'enrichissement en positifs ne
+  supprime pas le decalage de prevalence, la confiance brute porte peu de
+  signal (AUC **0,604** test / **0,619** challenge) et tous les bins de
+  fiabilite peuples restent surestimes. **Le seul map qui passe numeriquement**
+  est une constante sans competence au taux de base de l'ajustement (test
+  **0,0798** / challenge **0,0998**) : ce n'est pas une calibration de
+  P(accept | confidence), il est explicitement **non eligible** et n'est
+  rapporte que comme diagnostic de plancher de prevalence. **Aucun artefact de
+  calibration de production n'est eligible** ; `judge_calibration_v7.json` est
+  un enregistrement de reproductibilite (`production_eligible = false`).
+  **Decision** : le juge de production reste **avis consultatif seulement** ;
+  **aucun prompt v7, aucun map de calibration, aucun changement de seuil ou de
+  passe, aucune integration**. La voie de la calibration post-hoc est **close
+  negative** ; tout travail futur du juge doit soit **refondre la sortie de
+  confiance**, soit **accepter l'avis consultatif**, avec une **nouvelle
+  calibration pre-enregistree** et une **approbation explicite de l'operateur**.
+  **Statut** : J9/R1 restent ouverts ; D-J19 a D-J28, XLSum/Gutenberg et les
+  notes de calibration restent intacts ; aucun seuil, prompt, modele, code,
+  pipeline, base, UI, migration, artefact ni deploiement modifie. Artefacts :
+  commits `e50a515` / `c470b09` (`eval/judge-confidence-calibration-v2`,
+  artefacts hors depot) ; rapport `.kilo/reports/eval-judge-confidence-calibration-v2.md`.
 - **D-J2 (application du jeu B-8)** : l'application manuelle des valeurs calibrées
   (`ts-2026-10-30`) est **reportée** jusqu'au verdict de capacité de D-J1 (la
   calibration a été mesurée avec l'ancien juge).
@@ -1682,12 +1711,13 @@ test de sélection (la couverture est un test explicite, pas une convention impl
 *Etat au 27/10/2026 conserve comme historique. **Decision du 02/12/2026** : les pistes sont
 tranchees ci-dessous (deux tableaux, une par famille) et, pour les pistes retenues, ouvertes dans
 les jalons J10 a J12. Aucune piste ne reste ouverte sans proprietaire ni critere d'entree. Cette
-decision ne rouvre ni R1 (close, NOT APPLICABLE) ni le panel juge (D-J19 a D-J28, aucun juge
+decision ne rouvre ni R1 (close, NOT APPLICABLE) ni le panel juge (D-J19 a D-J29, aucun juge
 eligible ; D-J24 change la reference de calibration sans clore J9, D-J25 montre que
 l'alignement de prompt n'est pas le correctif, D-J26 confirme le juge en avis
-consultatif, D-J27 fixe cet avis consultatif comme etat de production cible, et D-J28
+consultatif, D-J27 fixe cet avis consultatif comme etat de production cible, D-J28
 clot la rubrique v7 comme negative pour l'eligibilite (echec ECE) mais positive pour le
-design de severite, sans promotion en production) ; les dependances juge /
+design de severite, sans promotion en production, et D-J29 clot la calibration de
+confiance post-hoc comme negative sans integration) ; les dependances juge /
 relecture humaine sont nommees quand elles conditionnent une
 entree. Le tableau de questions qui suit est un etat historique, pas une decision ; les decisions
 sont les deux tableaux qui le suivent.*
@@ -2454,7 +2484,7 @@ uv run python scripts/pilot_setup.py       # backend OpenRouter (clé du .env ch
 `pilot`, enregistre les modèles avec leurs métadonnées publiées, assigne les 10 rôles, pose les réglages
 (`budget_usd` = 10, `second_chance_enabled` = faux, lingua faux, `llm_timeout_s` = 1800, concurrences 8) et
 vérifie `config_ready`. La webui (`web-user`, `npm run build`, `translate-factory web`) n'est nécessaire que
-pour suivre et piloter les jobs. Etat courant du juge : aucun juge teste n'est eligible (D-J19 a D-J27) ;
+pour suivre et piloter les jobs. Etat courant du juge : aucun juge teste n'est eligible (D-J19 a D-J29) ;
 depuis D-J24 (04/12/2026), `anthropic/claude-opus-5.5` est la reference designee pour la
 calibration/adjudication du juge, le proxy sonnet-5.5 restant un outlier (kappa -0,080 sur l'or Opus
 etendu). L'extension a 100 cas supersede le kappa 0,302 des 60 cas : juge kappa 0,115, ECE 0,319,
@@ -2481,6 +2511,19 @@ degrades en mineur ; 3/6 repairs Opus manques). Aucune promotion en production :
 correction de la calibration de confiance (ECE) ou acceptation definitive de l'avis consultatif,
 sans changement de production hors calibration pre-enregistree passant les deux jambes et
 approbation explicite de l'operateur.
+**Mise a jour du 04/12/2026 (D-J29)** : la calibration de confiance post-hoc est
+**close negative**. Sur 626 cas d'ajustement (39 dev + 587 labels Opus, 20 positifs
+dont 18 enrichis), le test (61) et le challenge (32) inchanges et disjoints, le
+verdict combine est **FAIL** : ECE test/challenge **0,2565 / 0,2546** (v7-1) et
+**0,2331 / 0,2605** (v7-3), kappa inchange et bon (0,570 / 0,619 pour v7-1),
+AUC brute **0,604 / 0,619**, tous les bins peuples surestimes. Le seul map qui
+passe numeriquement est une constante sans competence au taux de base (0,0798 /
+0,0998), explicitement non eligible, rapportee seulement comme plancher de
+prevalence ; aucun artefact de production n'est eligible. Le juge reste
+**avis consultatif seulement** : aucun prompt v7, aucun map, aucun seuil ni passe
+change, aucune integration. Tout travail futur doit refondre la sortie de
+confiance ou accepter l'avis consultatif, avec calibration pre-enregistree et
+approbation explicite de l'operateur ; J9/R1 restent ouverts.
 Le suivi est porte par le backlog juge de `docs/CHECKLIST.md` section 10, OPEN et bloque par
 conception jusqu'a la fin des unites independantes du juge.
 
