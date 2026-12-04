@@ -741,6 +741,35 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
       production. **Statut** : J9/R1 restent ouverts, aucune cloture ; toutes
       les decisions et notes anterieures restent intactes. Aucun seuil, prompt,
       modele, code, pipeline ni base modifie par cette decision.
+- [x] **Rubrique experimentale v7 : negative pour l'eligibilite, positive pour
+      la severite (04/12/2026, D-J28, docs-only)** : rubrique v7 (severite
+      stricte mutuellement exclusive, arbre de categories, une issue par
+      segment, preuve + localisation, regle de typographie, NOYAU, regle de
+      confiance) testee sur **100 cas panel** (39 dev / 61 test) + **32 cas de
+      production en cas-temoin** (16 controles / 9 mineurs / 7 severes), en
+      **1 et 3 passes**, **224 appels**, **0,916777 USD** < plafond 25, **2
+      erreurs de passe sur une fenetre**. Kappa barre majeure : panel v5
+      **0,115** -> v7 **0,469** ; test **0,168** -> **0,570** ; challenge v5
+      **0,518** -> v7-1 **0,619**. Inflation de severite corrigee : precision
+      majeure challenge **0,571** -> **1,000**, **C008/C011/C029** degrades en
+      mineur par Opus, **aucun faux positif** sur la barre majeure du
+      challenge. Cout en rappel : **3/6 repairs Opus manques**, QWK plus bas,
+      localisation exacte non amelioree. **Garde de capacite en echec
+      partout** : ECE acceptance **0,26-0,36** (panel 0,317 / 0,260 ; test
+      0,358 / 0,292 ; held-out 0,351 / 0,304 ; challenge 0,345 / 0,362),
+      loin de 0,10 ; 3 passes ne corrigent pas l'ECE et degradent le kappa
+      challenge (**0,452** contre **0,619**) ; **1 passe** est le meilleur bras.
+      **Verdict** : v7 **close negative experimentale pour l'eligibilite**
+      (echec ECE), **positive pour le design de severite** ; **pas de
+      promotion** en production, le juge reste `deepseek`, avis consultatif
+      seulement, seuils et passes inchanges (D-J27). Prochaines options :
+      correction de la calibration de confiance (ECE) ou acceptation definitive
+      de l'avis consultatif ; aucun changement de production sans calibration
+      pre-enregistree passant les deux jambes (kappa et ECE) et approbation
+      explicite de l'operateur. J9/R1 restent ouverts ; D-J19 a D-J27 et les
+      notes de calibration restent intactes. Aucun seuil, prompt, modele, code,
+      pipeline, base, UI, migration ni deploiement modifie. Artefacts : commit
+      `9ea7297` (`eval-judge-rubric-v7`, artefacts hors depot).
 - [x] **Diagnostic J2-bis (30/10, « Diagnostiquer juge + contrôles »)** :
 
       `probes.propose_ratio_bounds` (nouvelle sonde) — bornes zh→fr re-calibrées
@@ -1207,7 +1236,9 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       et le juge est en **avis consultatif seulement** depuis D-J26 (04/12/2026),
       etat de production cible fixe par D-J27 (04/12/2026) : aucune porte autonome,
       aucun changement de seuil/modele/prompt/passes sans rubrique experimentale
-      pre-enregistree et approbation operateur.
+      pre-enregistree et approbation operateur. D-J28 (04/12/2026) a teste la
+      rubrique v7 et l'a close negative pour l'eligibilite (ECE 0,26-0,36 partout),
+      positive pour le design de severite, sans promotion.
       Origine : D-J19 (`deepseek/deepseek-v4.1-flash-1017`, kappa test 0.138 / ECE 0.715),
       D-J20 (`google/gemini-3.1-pro-preview`, 0.041 / 0.847), D-J21
       (`openai/gpt-6.1-sol`, -0.011 / 0.693), D-J23 (juge = traducteur
@@ -1271,6 +1302,27 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       split test/challenge, garde de capacite et approbation explicite de
       l'operateur ; l'experience v7 est ouverte et n'est pas une decision de
       production. J9/R1 restent ouverts, aucune cloture.
+- [ ] **Mise a jour D-J28 (04/12/2026, rubrique v7 close)** : rubrique v7
+      testee sur 100 cas panel (39 dev / 61 test) + 32 cas de production
+      (16 controles / 9 mineurs / 7 severes), 1 et 3 passes, 224 appels,
+      0,916777 USD < plafond 25, 2 erreurs de passe sur une fenetre. Kappa
+      barre majeure : panel 0,115 -> 0,469 ; test 0,168 -> 0,570 ; challenge
+      0,518 -> 0,619. Precision majeure challenge 0,571 -> 1,000 ;
+      C008/C011/C029 degrades en mineur ; 0 faux positif sur la barre majeure
+      du challenge ; 3/6 repairs Opus manques, QWK plus bas, localisation
+      exacte non amelioree. ECE acceptance 0,26-0,36 partout (panel
+      0,317 / 0,260 ; test 0,358 / 0,292 ; held-out 0,351 / 0,304 ; challenge
+      0,345 / 0,362) : garde de capacite en echec partout ; 3 passes ne
+      corrigent pas l'ECE et degradent le kappa challenge (0,452 contre
+      0,619) ; 1 passe est le meilleur bras. **Verdict** : negative
+      experimentale pour l'eligibilite (echec ECE), positive pour le design de
+      severite ; pas de promotion, juge `deepseek` avis consultatif seulement,
+      seuils et passes inchanges (D-J27). Prochaines options : correction de la
+      calibration de confiance (ECE) ou acceptation definitive de l'avis
+      consultatif ; aucun changement de production sans calibration
+      pre-enregistree passant les deux jambes et approbation explicite de
+      l'operateur. J9/R1 restent ouverts, aucune cloture ; D-J19 a D-J27
+      intacts.
 - [ ] **Diagnostic (D-J23, non-production).** Kappa bas persistant explique par la classe
       rare (prevalence test 0.180) et le laxisme du juge (acceptation 96.7 %,
       sensibilite 0.0 (sensitivity 0.0), confusion TP 0 / FN 11 / FP 2 / TN 48) ; le bruit
