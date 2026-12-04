@@ -644,6 +644,30 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
       Aucun seuil, prompt, modele, role, code applicatif ni donnee de production
       modifie ; **adjudication humaine obligatoire et toujours ouverte ; J9/R1
       non cloture**.
+- [x] **Reference Opus 5.5 pour la calibration juge (04/12/2026,
+      `eval-judge-opus-reference`, non-production, sans LLM)** : decision
+      operateur **D-J24** — `anthropic/claude-opus-5.5` devient la reference
+      humaine designee pour la calibration/adjudication du juge ; les autres
+      usages du proxy sonnet-5.5 (D-P2, D-J4) restent inchanges. Recalcul a
+      partir des artefacts geles (60 reponses Opus aveugles, bras juge 1/3/10,
+      Kimi, proxy), **aucun nouvel appel LLM**. Juge configure vs Opus : kappa
+      majeur **0,302** [-0,050, 0,792], exactitude 0,933, sensibilite 0,500,
+      specificite 0,948 (TP 1 / FN 1 / FP 3 / TN 55). Bras 1/3/10 : kappa
+      majeur operationnel **0,366 / 0,294 / 0,222** (semantique 0,474 / 0,366 /
+      0,266) ; Kimi **0,302**. Trois classes : juge 0,107, bras 0,066 / 0,035 /
+      0,015, Kimi 0,030. Localisation exacte F1 : juge 0,286, bras 0,321 /
+      0,286 / 0,327, Kimi 0,327 ; severite QWK : juge 0,308, bras 0,335 /
+      0,262 / 0,195, Kimi 0,255. **Garde de capacite : PAS eligible** pour tous
+      (ECE acceptance juge 0,281 [0,163, 0,399], bras 0,251 / 0,229 / 0,244,
+      Kimi 0,405 ; tous > 0,10). Le kappa global du juge est fragilise par
+      l'echantillon : les 2 seuls repairs Opus sont en test (35 cas), le pli dev
+      (25 cas) n'a aucun positif Opus ; kappa test du juge 0,278, ECE test 0,343.
+      **J9/R1 restent ouverts** ; aucun seuil, prompt, modele, code, pipeline ou
+      base modifie ; controle humain toujours obligatoire. Detail :
+      `.kilo/reports/eval-judge-opus-reference.md` (local, hors git) ; artefacts
+      `artifacts/audit/2026-12-04-opus-reference/` ; script
+      `scripts/audit/opus_reference_metrics.py` ; tests
+      `tests/unit/test_opus_reference_metrics.py`.
 - [x] **Diagnostic J2-bis (30/10, « Diagnostiquer juge + contrôles »)** :
 
       `probes.propose_ratio_bounds` (nouvelle sonde) — bornes zh→fr re-calibrées
@@ -1112,10 +1136,21 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       (`openai/gpt-6.1-sol`, -0.011 / 0.693), D-J23 (juge = traducteur
       `z-ai/glm-5.3-flash`, -0.059 / 0.746). hy4-flash a ete arrete par decision
       operateur, sans chiffres ; `tencent/hy4` n'a deliberement pas ete lance.
-      Ce backlog ne rouvre pas les acquis : les labels proxy sonnet-5.5 font foi comme
-      reference humaine (D-P2, D-J19) et la calibration mesuree reste acquise ; il
-      porte sur l'enrichissement et le second annotateur (plus l'alignement des barres),
-      pas sur le statut humain des labels.
+      Ce backlog ne rouvre pas les acquis : pour la calibration/adjudication du
+      juge, la reference designee est Opus 5.5 depuis D-J24 ; le proxy sonnet-5.5
+      reste la reference pour les autres usages (D-P2, D-J19) et la calibration
+      mesuree reste acquise ; il porte sur l'enrichissement et le second annotateur
+      (plus l'alignement des barres), pas sur le statut humain des labels.
+- [ ] **Mise a jour D-J24 (04/12/2026, reference Opus 5.5)** : recalcul sans
+      nouvel appel LLM a partir des artefacts geles. Juge configure vs Opus :
+      kappa majeur **0,302** [-0,050, 0,792], ECE acceptance **0,281**
+      [0,163, 0,399] ; bras 1/3/10 kappa **0,366 / 0,294 / 0,222**, ECE
+      **0,251 / 0,229 / 0,244** ; Kimi kappa **0,302**, ECE **0,405**.
+      **Verdict : PAS eligible** (ECE > 0,10 partout). Le kappa global du juge
+      est gonflé par 25 cas dev sans positif Opus ; kappa test **0,278**
+      (< 0,30), ECE test **0,343** ; les 2 seuls repairs Opus sont en test.
+      J9/R1 restent ouverts. Detail : `.kilo/reports/eval-judge-opus-reference.md`
+      et `artifacts/audit/2026-12-04-opus-reference/`.
 - [ ] **Diagnostic (D-J23, non-production).** Kappa bas persistant explique par la classe
       rare (prevalence test 0.180) et le laxisme du juge (acceptation 96.7 %,
       sensibilite 0.0 (sensitivity 0.0), confusion TP 0 / FN 11 / FP 2 / TN 48) ; le bruit
