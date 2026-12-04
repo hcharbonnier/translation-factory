@@ -264,7 +264,7 @@ aucune clé de cache ou de routage calculée sur du texte libre côté serveur) 
 existante n'est retirée ni désactivée ; le pipeline reste exécutable sans personne dans la
 boucle (invariant 5).
 
-### W8 — Interface multilingue (langue par défaut : l'anglais)
+### W8 — Interface localisable (anglais livré, autres langues générées à la demande)
 
 Une langue d'interface = **un fichier JSON** (`locales/<code>.json`), traduisible
 par le modèle configuré.

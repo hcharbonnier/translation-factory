@@ -804,7 +804,7 @@ moteurs aujourd'hui.)*
 **Nouveaux** : `src/factory/llm/secrets.py`, `src/factory/llm/config_store.py`,
 `src/factory/llm/catalog.py`, `src/factory/llm/client.py` (enveloppe SDK),
 `src/factory/web/routers/models.py`, `webui/src/pages/ModelsPage.tsx`,
-`locales/parts/73-models.en.json` (autres langues generees a la demande),
+`locales/parts/73-models.en.json` (autres langues générées à la demande),
 `tests/unit/test_{secrets,config_store,catalog,thinking,llm_client}.py`
 (`tests/web/test_config_import.py` : **supprimé** avec l'import, D-M29).
 
