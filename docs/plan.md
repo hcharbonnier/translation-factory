@@ -989,6 +989,32 @@ chapitre/œuvre jamais traduits (E-4 ✔).
   l'enrichissement en classe positive et/ou la refonte de la grille du juge,
   sinon le juge est accepte comme **avis consultatif seulement**. J9/R1
   restent ouverts.
+- **D-J26 (positifs de production du juge, 04/12/2026, non-production)** : audit
+  cas-temoin aveugle des positifs du juge sur un instantane de production. Le
+  snapshot portait **17 lignes QA juge / 16 segments flagges distincts**, dont
+  **7 severes (6 major + 1 critical) et 9 mineurs**, et non 15 severes. Audit
+  Opus 5.5 aveugle en cas-temoin **N = 32** (16 flagges + 16 controles, 8
+  appels, 0 erreur, **0,413704 USD** < plafond 20) : les positifs severes sont
+  **7/7 reels a mineur ou pire**, dont **4/7 confirmes major/critical** (PPV
+  **57,1 %**, Wilson **25,0-84,2 %**), **3/7 reels mais degrades en mineur**,
+  **0 fabrique** ; les positifs mineurs sont **6/9 reels, 3/9 fausses alertes** ;
+  les controles donnent **1/16 faux negatif major/critical** (C024, "de la
+  Federation" ajoute ; meme entite que C008 flaggee) et **6/16 mineur ou pire**,
+  **10/16 propres**. Accord cas-temoin binaire kappa **0,518**, trois classes
+  **0,367**, severite **0,285** ; categorie exacte **10/16**. Aucune claim de
+  prevalence (echantillon 1:1). **Conclusion** : les positifs severes sont
+  reels mais la severite est gonflee ; reparer automatiquement chaque major du
+  juge sur-reparerait **3/7** severes, et accepter automatiquement sur
+  l'acceptation du juge manquerait **1 major + 5 mineurs** sur 16 controles. Le
+  juge est un **triage utile, pas une porte autonome**. **Decision** : le juge
+  reste **avis consultatif seulement**, aucun seuil, prompt, modele ni passe
+  modifie ; l'investigation des hypotheses modele/passes/prompt/meme-modele est
+  **close negative**. Tout travail futur doit etre une refonte de grille avec un
+  jeu positif enrichi, ou l'acceptation de l'avis consultatif, jamais un nouvel
+  echange de modele ou de passes. J9/R1 restent ouverts. Aucun code, test,
+  config, prompt, seuil, juge, UI, migration, artefact ni deploiement modifie
+  par cette decision. Script `scripts/audit/production_positives.py` ; tests
+  `tests/unit/test_production_positives.py`.
 - **D-J2 (application du jeu B-8)** : l'application manuelle des valeurs calibrées
   (`ts-2026-10-30`) est **reportée** jusqu'au verdict de capacité de D-J1 (la
   calibration a été mesurée avec l'ancien juge).
@@ -1602,9 +1628,10 @@ test de sélection (la couverture est un test explicite, pas une convention impl
 *Etat au 27/10/2026 conserve comme historique. **Decision du 02/12/2026** : les pistes sont
 tranchees ci-dessous (deux tableaux, une par famille) et, pour les pistes retenues, ouvertes dans
 les jalons J10 a J12. Aucune piste ne reste ouverte sans proprietaire ni critere d'entree. Cette
-decision ne rouvre ni R1 (close, NOT APPLICABLE) ni le panel juge (D-J19 a D-J25, aucun juge
-eligible ; D-J24 change la reference de calibration sans clore J9, et D-J25 montre que
-l'alignement de prompt n'est pas le correctif) ; les dependances juge /
+decision ne rouvre ni R1 (close, NOT APPLICABLE) ni le panel juge (D-J19 a D-J26, aucun juge
+eligible ; D-J24 change la reference de calibration sans clore J9, D-J25 montre que
+l'alignement de prompt n'est pas le correctif, et D-J26 confirme le juge en avis
+consultatif) ; les dependances juge /
 relecture humaine sont nommees quand elles conditionnent une
 entree. Le tableau de questions qui suit est un etat historique, pas une decision ; les decisions
 sont les deux tableaux qui le suivent.*
@@ -2342,9 +2369,20 @@ sert du cache et n'est pas refacturé).*
    a N=100. L'alignement de prompt (D-J25, 04/12/2026) est **negatif** :
    aligned-1 kappa 0,414 contre baseline 0,474 (delta -0,060), aligned-3 -0,023
    contre 0,366 (delta -0,389), ECE 0,234/0,277 > 0,10. Le nombre de passes
-   n'explique pas le kappa (coude a 3 passes mais aucune eligibilite). Prochaines
-   mesures : enrichissement en classe positive et/ou refonte de la grille, sinon
-   juge consultatif seulement. J9/R1 restent ouverts ; seuils inchanges.
+   n'explique pas le kappa (coude a 3 passes mais aucune eligibilite). L'audit
+   des positifs de production (D-J26, 04/12/2026) confirme le diagnostic : sur
+   17 lignes QA / 16 segments flagges (7 severes : 6 major + 1 critical ; 9
+   mineurs), les positifs severes sont 7/7 reels mais 4/7 seulement confirmes
+   major/critical (PPV 57,1 %, Wilson 25,0-84,2 %), 3/7 degrades en mineur, 0
+   fabrique ; les controles portent 1/16 faux negatif major/critical (C024) et
+   6/16 mineur ou pire. Une reparation automatique sur chaque major
+   sur-reparerait 3/7 severes ; une acceptation automatique manquerait 1 major +
+   5 mineurs sur 16 controles. Le juge est un triage utile, pas une porte
+   autonome : il reste **avis consultatif seulement**, sans changement de seuil,
+   prompt, modele ni passe ; les hypotheses modele/passes/prompt/meme-modele
+   sont closes negatives. Prochaines mesures : refonte de grille avec jeu
+   positif enrichi, ou acceptation de l'avis consultatif. J9/R1 restent ouverts ;
+   seuils inchanges.
 4. **Budget** : `budget_usd` = **10** (par run, pause à 90 %). Pire cas des trois chaînes : 30 USD,
    inférieur au crédit restant de la clé. Estimation attendue de quelques dollars (de l'ordre de 0,4 à
    1 M de jetons selon le modèle d'`architecture.md` §13) — **à remplacer par le coût mesuré**.
@@ -2360,14 +2398,18 @@ uv run python scripts/pilot_setup.py       # backend OpenRouter (clé du .env ch
 `pilot`, enregistre les modèles avec leurs métadonnées publiées, assigne les 10 rôles, pose les réglages
 (`budget_usd` = 10, `second_chance_enabled` = faux, lingua faux, `llm_timeout_s` = 1800, concurrences 8) et
 vérifie `config_ready`. La webui (`web-user`, `npm run build`, `translate-factory web`) n'est nécessaire que
-pour suivre et piloter les jobs. Etat courant du juge : aucun juge teste n'est eligible (D-J19 a D-J25) ;
+pour suivre et piloter les jobs. Etat courant du juge : aucun juge teste n'est eligible (D-J19 a D-J26) ;
 depuis D-J24 (04/12/2026), `anthropic/claude-opus-5.5` est la reference designee pour la
 calibration/adjudication du juge, le proxy sonnet-5.5 restant un outlier (kappa -0,080 sur l'or Opus
 etendu). L'extension a 100 cas supersede le kappa 0,302 des 60 cas : juge kappa 0,115, ECE 0,319,
 5 repairs Opus dont le juge en attrape 1 ; la garde de capacite echoue aux deux titres (kappa et ECE),
 le nombre de passes n'explique pas le kappa (coude a 3 passes, aucune eligibilite), et l'alignement de
-prompt (D-J25) est negatif. Restent requis : adjudication humaine/Opus et enrichissement en classe
-positive (ou refonte de la grille), sinon juge consultatif seulement ; J9/R1 restent ouverts, seuils
+prompt (D-J25) est negatif. L'audit des positifs de production (D-J26, 04/12/2026) confirme le
+diagnostic : 7 positifs severes (6 major + 1 critical) et 9 mineurs, 4/7 severes confirmes
+major/critical (PPV 57,1 %, Wilson 25,0-84,2 %), 3/7 degrades en mineur, 0 fabrique, et 1/16 faux
+negatif major/critical dans les controles (C024) : le juge est un triage utile, pas une porte
+autonome. Restent requis : adjudication humaine/Opus et refonte de grille avec jeu positif enrichi (ou
+acceptation de l'avis consultatif), sinon juge consultatif seulement ; J9/R1 restent ouverts, seuils
 inchanges. Le suivi est porte par le backlog juge de `docs/CHECKLIST.md` section 10, OPEN et bloque par
 conception jusqu'a la fin des unites independantes du juge.
 

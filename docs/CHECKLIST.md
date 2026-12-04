@@ -693,6 +693,30 @@ Chemin PostgreSQL (`FACTORY_TEST_PG_URL` sur PostgreSQL 16) : **1815 tests verts
       correctif ; prochaines mesures = enrichissement en classe positive et/ou
       refonte de la grille du juge, sinon juge accepte comme **avis consultatif
       seulement**. J9/R1 restent ouverts.
+- [x] **Positifs de production du juge (04/12/2026, D-J26, non-production)** :
+      audit cas-temoin aveugle Opus 5.5 des positifs du juge sur un instantane
+      de production. Le snapshot portait **17 lignes QA juge / 16 segments
+      flagges distincts**, dont **7 severes (6 major + 1 critical) et 9
+      mineurs**, et non 15 severes. Audit **N = 32** (16 flagges + 16
+      controles, 8 appels, 0 erreur, **0,413704 USD** < plafond 20) : positifs
+      severes **7/7 reels a mineur ou pire**, **4/7 confirmes major/critical**
+      (PPV **57,1 %**, Wilson **25,0-84,2 %**), **3/7 reels mais degrades en
+      mineur**, **0 fabrique** ; positifs mineurs **6/9 reels, 3/9 fausses
+      alertes** ; controles **1/16 faux negatif major/critical** (C024, "de la
+      Federation" ajoute ; meme entite que C008 flaggee) et **6/16 mineur ou
+      pire**, **10/16 propres**. Accord cas-temoin binaire kappa **0,518**,
+      trois classes **0,367**, severite **0,285** ; categorie exacte **10/16**.
+      Aucune claim de prevalence (echantillon 1:1). **Conclusion** : positifs
+      severes reels mais severite gonflee ; reparer chaque major du juge
+      sur-reparerait **3/7** severes, accepter sur l'acceptation du juge
+      manquerait **1 major + 5 mineurs** sur 16 controles ; le juge est un
+      **triage utile, pas une porte autonome**. **Decision** : juge **avis
+      consultatif seulement**, aucun seuil/prompt/modele/passe modifie ;
+      hypotheses modele/passes/prompt/meme-modele **closes negatives**. Tout
+      travail futur = refonte de grille avec jeu positif enrichi, ou
+      acceptation de l'avis consultatif, jamais un nouvel echange. J9/R1
+      restent ouverts. Script `scripts/audit/production_positives.py` ; tests
+      `tests/unit/test_production_positives.py`.
 - [x] **Diagnostic J2-bis (30/10, « Diagnostiquer juge + contrôles »)** :
 
       `probes.propose_ratio_bounds` (nouvelle sonde) — bornes zh→fr re-calibrées
@@ -1155,15 +1179,18 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
 **Backlog juge (apres tout le travail independant du juge)**
 
 - [ ] **Statut : OPEN, bloque par conception (non commence).** Aucun juge teste n'est
-      eligible vs kappa test 0.30 / ECE 0.10 ; le controle humain reste obligatoire.
+      eligible vs kappa test 0.30 / ECE 0.10 ; le controle humain reste obligatoire
+      et le juge est en **avis consultatif seulement** depuis D-J26 (04/12/2026).
       Origine : D-J19 (`deepseek/deepseek-v4.1-flash-1017`, kappa test 0.138 / ECE 0.715),
       D-J20 (`google/gemini-3.1-pro-preview`, 0.041 / 0.847), D-J21
       (`openai/gpt-6.1-sol`, -0.011 / 0.693), D-J23 (juge = traducteur
       `z-ai/glm-5.3-flash`, -0.059 / 0.746). hy4-flash a ete arrete par decision
       operateur, sans chiffres ; `tencent/hy4` n'a deliberement pas ete lance.
       Preuves recentes : D-J24 amendee (N = 100 : juge kappa 0.115 / ECE 0.319,
-      proxy kappa -0.080, 5 repairs Opus dont le juge en attrape 1) et D-J25
-      (alignement de prompt negatif : aligned-1 kappa 0.414 contre 0.474).
+      proxy kappa -0.080, 5 repairs Opus dont le juge en attrape 1), D-J25
+      (alignement de prompt negatif : aligned-1 kappa 0.414 contre 0.474) et D-J26
+      (positifs de production : 7 severes dont 4/7 confirmes major/critical,
+      PPV 57,1 %, 1/16 faux negatif major/critical dans les controles).
       Ce backlog ne rouvre pas les acquis : pour la calibration/adjudication du
       juge, la reference designee est Opus 5.5 depuis D-J24 ; le proxy sonnet-5.5
       reste la reference pour les autres usages (D-P2, D-J19) et la calibration
@@ -1190,6 +1217,22 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       prompt ni seuil de production modifie. Consequence : prochaines mesures =
       enrichissement en classe positive et/ou refonte de la grille, sinon juge
       consultatif seulement. J9/R1 restent ouverts.
+- [ ] **Mise a jour D-J26 (04/12/2026, positifs de production)** : audit
+      cas-temoin aveugle Opus 5.5. Snapshot : 17 lignes QA juge / 16 segments
+      flagges distincts, 7 severes (6 major + 1 critical) et 9 mineurs, pas 15
+      severes. N = 32 (16 flagges + 16 controles, 8 appels, 0 erreur,
+      0,413704 USD) : 7/7 severes reels a mineur ou pire, 4/7 confirmes
+      major/critical (PPV 57,1 %, Wilson 25,0-84,2 %), 3/7 degrades en mineur,
+      0 fabrique ; 6/9 mineurs reels, 3/9 fausses alertes ; controles 1/16
+      faux negatif major/critical (C024) et 6/16 mineur ou pire, 10/16 propres.
+      kappa cas-temoin binaire 0,518, trois classes 0,367, severite 0,285 ;
+      categorie exacte 10/16. Aucune claim de prevalence (1:1). **Verdict** :
+      triage utile, pas une porte autonome ; reparer chaque major
+      sur-reparerait 3/7 severes, accepter manquerait 1 major + 5 mineurs sur
+      16 controles. Juge **avis consultatif seulement** ; hypotheses
+      modele/passes/prompt/meme-modele closes negatives. Futur = refonte de
+      grille avec jeu positif enrichi, ou acceptation de l'avis consultatif.
+      J9/R1 restent ouverts.
 - [ ] **Diagnostic (D-J23, non-production).** Kappa bas persistant explique par la classe
       rare (prevalence test 0.180) et le laxisme du juge (acceptation 96.7 %,
       sensibilite 0.0 (sensitivity 0.0), confusion TP 0 / FN 11 / FP 2 / TN 48) ; le bruit
