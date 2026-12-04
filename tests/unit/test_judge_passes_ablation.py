@@ -84,9 +84,7 @@ def test_projection_bounds(mod: Any) -> None:
     assert projection["by_arm"]["3"]["calls"] == 3
     assert projection["by_arm"]["10"]["calls"] == 1
     assert projection["worst_case_cost_usd"] >= projection["projected_cost_usd"]
-    assert projection["projected_cost_1_5x_usd"] == pytest.approx(
-        1.5 * projection["projected_cost_usd"]
-    )
+    assert projection["projected_cost_1_5x_usd"] == pytest.approx(1.5 * projection["projected_cost_usd"])
 
 
 def _parsed(issues: list[dict[str, Any]], confidence: float = 0.9) -> dict[str, Any]:
@@ -360,9 +358,7 @@ def test_prepare_preserves_sample_bytes(mod: Any, tmp_path: Path) -> None:
     payloads_path = tmp_path / "payloads.jsonl"
     protocol_path = tmp_path / "protocol.md"
     sample_path.write_text(sample_text, encoding="utf-8")
-    payloads_path.write_text(
-        "\n".join(json.dumps(row) for row in payloads) + "\n", encoding="utf-8"
-    )
+    payloads_path.write_text("\n".join(json.dumps(row) for row in payloads) + "\n", encoding="utf-8")
     protocol_path.write_text("protocol\n", encoding="utf-8")
     out = tmp_path / "out"
     args = argparse.Namespace(

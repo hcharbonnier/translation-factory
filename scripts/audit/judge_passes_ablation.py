@@ -170,14 +170,8 @@ def project_payloads(payloads: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     for arm in ARMS:
         rows = [row for row in payloads if int(row["passes"]) == arm]
         input_tokens = sum(int(row.get("expected_input_tokens") or 0) for row in rows)
-        projected = sum(
-            estimate_cost(int(row.get("expected_input_tokens") or 0), OUTPUT_EST)
-            for row in rows
-        )
-        worst = sum(
-            estimate_cost(int(row.get("expected_input_tokens") or 0), MAX_TOKEN)
-            for row in rows
-        )
+        projected = sum(estimate_cost(int(row.get("expected_input_tokens") or 0), OUTPUT_EST) for row in rows)
+        worst = sum(estimate_cost(int(row.get("expected_input_tokens") or 0), MAX_TOKEN) for row in rows)
         by_arm[str(arm)] = {
             "calls": len(rows),
             "expected_input_tokens": input_tokens,
@@ -195,9 +189,7 @@ def project_payloads(payloads: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     }
 
 
-def _backend_credentials(
-    db_path: str, env: Mapping[str, str], backend_id: str
-) -> tuple[str, str]:
+def _backend_credentials(db_path: str, env: Mapping[str, str], backend_id: str) -> tuple[str, str]:
     """Read the judge backend and decrypt its key in memory (never logged)."""
     from factory.llm.secrets import decrypt
 
@@ -225,9 +217,7 @@ def _backend_credentials(
 def _judge_backend_id(db_path: str) -> str:
     connection = sqlite3.connect(f"file:{Path(db_path).as_posix()}?mode=ro", uri=True)
     try:
-        row = connection.execute(
-            "select backend_id from llm_roles where role = 'judge'"
-        ).fetchone()
+        row = connection.execute("select backend_id from llm_roles where role = 'judge'").fetchone()
     finally:
         connection.close()
     if row is None or not row[0]:
@@ -267,9 +257,7 @@ def _message_content(message: Any) -> str:
     return ""
 
 
-def _response_cost(
-    response: Any, input_tokens: int, output_tokens: int, cached_tokens: int
-) -> float:
+def _response_cost(response: Any, input_tokens: int, output_tokens: int, cached_tokens: int) -> float:
     try:
         from factory.llm.client import _hidden_params_costs, _usage_cost
     except Exception:  # pragma: no cover - fallback if the client module changes
@@ -347,16 +335,12 @@ async def _call_model(
             latency_ms = int((time.perf_counter() - started) * 1000)
             usage = getattr(response, "usage", None)
             content = _message_content(response.choices[0].message)
-            finish_reason = str(
-                getattr(response.choices[0], "finish_reason", "") or ""
-            )
+            finish_reason = str(getattr(response.choices[0], "finish_reason", "") or "")
             input_tokens = _usage_int(usage, "prompt_tokens")
             output_tokens = _usage_int(usage, "completion_tokens")
             cached_tokens = _usage_int(usage, "cache_read_input_tokens")
             reasoning_tokens = _usage_int(usage, "reasoning_tokens")
-            cost_usd = _response_cost(
-                response, input_tokens, output_tokens, cached_tokens
-            )
+            cost_usd = _response_cost(response, input_tokens, output_tokens, cached_tokens)
             last_metrics = {
                 "content": content,
                 "input_tokens": input_tokens,
@@ -401,10 +385,7 @@ async def _call_model(
         reasoning_tokens=int(last_metrics.get("reasoning_tokens") or 0),
         cached_tokens=int(last_metrics.get("cached_tokens") or 0),
         cost_usd=float(last_metrics.get("cost_usd") or 0.0),
-        latency_ms=int(
-            last_metrics.get("latency_ms")
-            or int((time.perf_counter() - queue_started) * 1000)
-        ),
+        latency_ms=int(last_metrics.get("latency_ms") or int((time.perf_counter() - queue_started) * 1000)),
         queue_ms=int(last_metrics.get("queue_ms") or queue_ms),
         attempts=2,
         finish_reason=str(last_metrics.get("finish_reason") or ""),
@@ -454,9 +435,7 @@ def _call_row(result: CallResult, payload: Mapping[str, Any]) -> dict[str, Any]:
 
 def _is_truncation(row: Mapping[str, Any]) -> bool:
     finish_reason = str(row.get("finish_reason") or "")
-    return finish_reason in ("length", "max_tokens") or int(
-        row.get("output_tokens") or 0
-    ) >= MAX_TOKEN
+    return finish_reason in ("length", "max_tokens") or int(row.get("output_tokens") or 0) >= MAX_TOKEN
 
 
 def prepare(args: argparse.Namespace) -> dict[str, Any]:
@@ -474,11 +453,7 @@ def prepare(args: argparse.Namespace) -> dict[str, Any]:
         raise AblationError("IDs d'echantillon dupliques")
     if len(set(base_ids)) != len(base_ids):
         raise AblationError("IDs de lot dupliques")
-    payload_ids = {
-        str(sid)
-        for row in base_payloads
-        for sid in (row.get("segment_ids") or ())
-    }
+    payload_ids = {str(sid) for row in base_payloads for sid in (row.get("segment_ids") or ())}
     if sample_ids != payload_ids:
         raise AblationError("les segments de l'echantillon et des charges utiles divergent")
     if sum(len(row.get("segment_ids") or ()) for row in base_payloads) != 60:
@@ -499,9 +474,7 @@ def prepare(args: argparse.Namespace) -> dict[str, Any]:
         }
         if len(mapping) != len(ids) or set(mapping.values()) != set(ids):
             raise AblationError("mapping audit_to_production incomplet ou incoherent")
-    system_prompts = {
-        str(base["messages"][0]["content"]) for base in base_payloads
-    }
+    system_prompts = {str(base["messages"][0]["content"]) for base in base_payloads}
     if len(system_prompts) != 1:
         raise AblationError("le prompt systeme varie entre les lots")
 
@@ -536,9 +509,7 @@ def prepare(args: argparse.Namespace) -> dict[str, Any]:
                         "audit_to_production": base.get("audit_to_production") or {},
                         "messages": messages,
                         "prompt_sha256": prompt_sha,
-                        "prompt_fingerprint": sha256_text(
-                            str(messages[0]["content"]) + "\n" + user
-                        ),
+                        "prompt_fingerprint": sha256_text(str(messages[0]["content"]) + "\n" + user),
                         "prompt_version": PROMPT_VERSION,
                         "bible_version": base.get("bible_version"),
                         "model": MODEL,
@@ -549,21 +520,17 @@ def prepare(args: argparse.Namespace) -> dict[str, Any]:
                         "output_mode": "json_schema",
                         "seed": SEED,
                         "max_token": MAX_TOKEN,
-                        "expected_input_tokens": int(
-                            base.get("expected_input_tokens") or 0
-                        ),
+                        "expected_input_tokens": int(base.get("expected_input_tokens") or 0),
                     }
                 )
     projection = project_payloads(expanded)
     if projection["projected_cost_1_5x_usd"] > args.cap_usd:
         raise AblationError(
-            f"projection 1.5x {projection['projected_cost_1_5x_usd']:.2f} > "
-            f"plafond {args.cap_usd:.2f} USD"
+            f"projection 1.5x {projection['projected_cost_1_5x_usd']:.2f} > plafond {args.cap_usd:.2f} USD"
         )
     if projection["worst_case_cost_usd"] > args.cap_usd:
         raise AblationError(
-            f"pire cas {projection['worst_case_cost_usd']:.2f} > "
-            f"plafond {args.cap_usd:.2f} USD"
+            f"pire cas {projection['worst_case_cost_usd']:.2f} > plafond {args.cap_usd:.2f} USD"
         )
 
     write_jsonl(out_dir / "payloads_arms.jsonl", expanded)
@@ -609,9 +576,7 @@ def prepare(args: argparse.Namespace) -> dict[str, Any]:
         },
         "files": {
             "sample": str(out_dir / "sample.jsonl"),
-            "sample_sha256": sha256_text(
-                (out_dir / "sample.jsonl").read_text(encoding="utf-8")
-            ),
+            "sample_sha256": sha256_text((out_dir / "sample.jsonl").read_text(encoding="utf-8")),
             "payloads_arms": str(out_dir / "payloads_arms.jsonl"),
             "payloads_arms_sha256": sha256_text(
                 (out_dir / "payloads_arms.jsonl").read_text(encoding="utf-8")
@@ -631,16 +596,8 @@ def prepare(args: argparse.Namespace) -> dict[str, Any]:
 async def run(args: argparse.Namespace) -> dict[str, Any]:
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
-    selected = (
-        {int(part) for part in args.arms.split(",") if part.strip()}
-        if args.arms
-        else set(ARMS)
-    )
-    payloads = [
-        row
-        for row in read_jsonl(args.payloads)
-        if int(row["passes"]) in selected
-    ]
+    selected = {int(part) for part in args.arms.split(",") if part.strip()} if args.arms else set(ARMS)
+    payloads = [row for row in read_jsonl(args.payloads) if int(row["passes"]) in selected]
     if not payloads:
         raise AblationError("aucune charge utile pour les bras demandes")
     env = _load_env(args.env_file)
@@ -651,9 +608,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
     base_url, api_key = _backend_credentials(args.db, env, backend_id)
     projection = project_payloads(payloads)
     if projection["worst_case_cost_usd"] > args.cap_usd:
-        raise AblationError(
-            f"pire cas {projection['worst_case_cost_usd']:.2f} > plafond {args.cap_usd:.2f}"
-        )
+        raise AblationError(f"pire cas {projection['worst_case_cost_usd']:.2f} > plafond {args.cap_usd:.2f}")
     semaphore = asyncio.Semaphore(max(1, args.concurrency))
     all_calls: list[dict[str, Any]] = []
     for arm in ARMS:
@@ -662,22 +617,12 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
             continue
         raw_path = out_dir / f"raw_arm{arm}.jsonl"
         existing_rows = read_jsonl(raw_path) if raw_path.exists() else []
-        existing = {
-            str(row["audit_id"]): row
-            for row in existing_rows
-            if row.get("status") == "ok"
-        }
+        existing = {str(row["audit_id"]): row for row in existing_rows if row.get("status") == "ok"}
         tasks = [row for row in arm_payloads if str(row["audit_id"]) not in existing]
-        results = await asyncio.gather(
-            *(_call_model(row, api_key, base_url, semaphore) for row in tasks)
-        )
+        results = await asyncio.gather(*(_call_model(row, api_key, base_url, semaphore) for row in tasks))
         for row, result in zip(tasks, results, strict=True):
             existing[result.audit_id] = _call_row(result, row)
-        ordered = [
-            existing[str(row["audit_id"])]
-            for row in arm_payloads
-            if str(row["audit_id"]) in existing
-        ]
+        ordered = [existing[str(row["audit_id"])] for row in arm_payloads if str(row["audit_id"]) in existing]
         write_jsonl(raw_path, ordered)
         all_calls.extend(ordered)
     spent = sum(float(row.get("cost_usd") or 0.0) for row in all_calls)
@@ -730,9 +675,7 @@ def _records_for_arm(
     from factory.qa.judge import aggregate_judge_results, sanitize_judge_result
 
     jsr = _jsr()
-    raw_by_id = {
-        str(row["audit_id"]): row for row in raw_rows if row.get("status") == "ok"
-    }
+    raw_by_id = {str(row["audit_id"]): row for row in raw_rows if row.get("status") == "ok"}
     payload_by_id = {str(row["audit_id"]): row for row in payloads}
     by_batch: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
     for audit_id, payload in payload_by_id.items():
@@ -772,18 +715,12 @@ def _records_for_arm(
             for check in (sample_by_id.get(segment_id, {}).get("judge_checks") or ())
         ]
         batch_semantic[jsr.e6_verdict(batch_issues, confidence=confidence)] += 1
-        batch_operational[
-            jsr.e6_verdict(batch_issues, batch_checks, confidence=confidence)
-        ] += 1
+        batch_operational[jsr.e6_verdict(batch_issues, batch_checks, confidence=confidence)] += 1
         for segment_id in batch_ids:
             sample_row = sample_by_id.get(segment_id)
             if sample_row is None:
                 continue
-            localized = [
-                issue
-                for issue in aggregated.issues
-                if str(issue.segment_id) == segment_id
-            ]
+            localized = [issue for issue in aggregated.issues if str(issue.segment_id) == segment_id]
             issues = [issue.model_dump() for issue in localized]
             checks = list(sample_row.get("judge_checks") or ())
             records[segment_id] = {
@@ -850,14 +787,11 @@ def fleiss_kappa(ratings: Sequence[Sequence[str]], classes: Sequence[str] = CLAS
         for cls in classes:
             counts[cls][index] = sum(1 for label in labels if label == cls)
     p_items = [
-        (sum(counts[cls][index] ** 2 for cls in classes) - n_raters)
-        / (n_raters * (n_raters - 1))
+        (sum(counts[cls][index] ** 2 for cls in classes) - n_raters) / (n_raters * (n_raters - 1))
         for index in range(n_items)
     ]
     p_bar = sum(p_items) / n_items
-    p_classes = {
-        cls: sum(counts[cls]) / (n_items * n_raters) for cls in classes
-    }
+    p_classes = {cls: sum(counts[cls]) / (n_items * n_raters) for cls in classes}
     p_expected = sum(value * value for value in p_classes.values())
     if p_expected >= 1.0:
         return None
@@ -939,9 +873,7 @@ def _interpass(
         for index in range(arm):
             for other in range(index + 1, arm):
                 jaccard_values.append(_jaccard(pass_issues[index], pass_issues[other]))
-                jaccard_exact_values.append(
-                    _jaccard(pass_issues_exact[index], pass_issues_exact[other])
-                )
+                jaccard_exact_values.append(_jaccard(pass_issues_exact[index], pass_issues_exact[other]))
         for segment_id in pass_verdicts[0]:
             labels = [pass_verdicts[index][segment_id] for index in range(arm)]
             labels_op = [pass_verdicts_op[index][segment_id] for index in range(arm)]
@@ -950,11 +882,7 @@ def _interpass(
             total_segments += 1
             if len(set(labels)) == 1:
                 all_equal += 1
-            pairs = [
-                (labels[i], labels[j])
-                for i in range(arm)
-                for j in range(i + 1, arm)
-            ]
+            pairs = [(labels[i], labels[j]) for i in range(arm) for j in range(i + 1, arm)]
             pairwise_values.extend(1.0 if left == right else 0.0 for left, right in pairs)
         counts = Counter(key for keys in pass_issues for key in keys)
         union = set().union(*pass_issues) if pass_issues else set()
@@ -971,12 +899,8 @@ def _interpass(
         multiplicities.update(counts.values())
         occurrences += sum(counts.values())
         unique_keys += len(union)
-    pairwise_agreement = (
-        sum(pairwise_values) / len(pairwise_values) if pairwise_values else None
-    )
-    duplicate_rate = (
-        (occurrences - unique_keys) / occurrences if occurrences else None
-    )
+    pairwise_agreement = sum(pairwise_values) / len(pairwise_values) if pairwise_values else None
+    duplicate_rate = (occurrences - unique_keys) / occurrences if occurrences else None
     mean_new = {
         str(index + 1): (sum(values) / len(values) if values else None)
         for index, values in sorted(new_by_pass.items())
@@ -993,21 +917,15 @@ def _interpass(
         "fleiss_kappa_e6_operational": fleiss_kappa(verdict_ratings_op, CLASSES),
         "jaccard_mean": (sum(jaccard_values) / len(jaccard_values)) if jaccard_values else None,
         "jaccard_exact_mean": (
-            sum(jaccard_exact_values) / len(jaccard_exact_values)
-            if jaccard_exact_values
-            else None
+            sum(jaccard_exact_values) / len(jaccard_exact_values) if jaccard_exact_values else None
         ),
         "unique_issue_yield_mean": (
-            sum(unique_yield_values) / len(unique_yield_values)
-            if unique_yield_values
-            else None
+            sum(unique_yield_values) / len(unique_yield_values) if unique_yield_values else None
         ),
         "mean_new_keys_by_pass": mean_new,
         "mean_union_size_by_pass": mean_union,
         "duplicate_rate": duplicate_rate,
-        "multiplicity_histogram": {
-            str(key): value for key, value in sorted(multiplicities.items())
-        },
+        "multiplicity_histogram": {str(key): value for key, value in sorted(multiplicities.items())},
         "issue_occurrences": occurrences,
         "unique_issue_keys": unique_keys,
     }
@@ -1026,37 +944,27 @@ def _paired_delta_ci(
 ) -> dict[str, Any]:
     """Paired bootstrap CI for the kappa delta right-left on shared segments."""
     jsr = _jsr()
-    shared = sorted(
-        set(records_by_arm.get(left, {})) & set(records_by_arm.get(right, {}))
-    )
+    shared = sorted(set(records_by_arm.get(left, {})) & set(records_by_arm.get(right, {})))
     if not shared:
         return {"left": left, "right": right, "n": 0, "delta": None, "ci": None}
     full_left = [
-        (str(records_by_arm[left][sid][gold]), str(records_by_arm[left][sid][pred]))
-        for sid in shared
+        (str(records_by_arm[left][sid][gold]), str(records_by_arm[left][sid][pred])) for sid in shared
     ]
     full_right = [
-        (str(records_by_arm[right][sid][gold]), str(records_by_arm[right][sid][pred]))
-        for sid in shared
+        (str(records_by_arm[right][sid][gold]), str(records_by_arm[right][sid][pred])) for sid in shared
     ]
     point_left = jsr.cohen_kappa(full_left, classes)
     point_right = jsr.cohen_kappa(full_right, classes)
-    point_delta = (
-        (point_right - point_left)
-        if point_left is not None and point_right is not None
-        else None
-    )
+    point_delta = (point_right - point_left) if point_left is not None and point_right is not None else None
     rng = random.Random(seed)
     values: list[float] = []
     for _ in range(iterations):
         sample = [rng.choice(shared) for _ in shared]
         left_pairs = [
-            (str(records_by_arm[left][sid][gold]), str(records_by_arm[left][sid][pred]))
-            for sid in sample
+            (str(records_by_arm[left][sid][gold]), str(records_by_arm[left][sid][pred])) for sid in sample
         ]
         right_pairs = [
-            (str(records_by_arm[right][sid][gold]), str(records_by_arm[right][sid][pred]))
-            for sid in sample
+            (str(records_by_arm[right][sid][gold]), str(records_by_arm[right][sid][pred])) for sid in sample
         ]
         left_kappa = jsr.cohen_kappa(left_pairs, classes)
         right_kappa = jsr.cohen_kappa(right_pairs, classes)
@@ -1085,10 +993,12 @@ def _paired_delta_ci(
 def _cost_latency(call_rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     latencies = sorted(int(row.get("latency_ms") or 0) for row in call_rows)
     count = len(latencies)
+
     def pct(share: float) -> int:
         if not latencies:
             return 0
         return latencies[min(count - 1, int(share * (count - 1)))]
+
     return {
         "calls": count,
         "ok": sum(1 for row in call_rows if row.get("status") == "ok"),
@@ -1117,9 +1027,7 @@ def _compare_block(
 ) -> dict[str, Any]:
     return cast(
         dict[str, Any],
-        _jsr()._compare(
-            records, gold, pred, classes=classes, positive=positive, seed=seed
-        ),
+        _jsr()._compare(records, gold, pred, classes=classes, positive=positive, seed=seed),
     )
 
 
@@ -1135,10 +1043,7 @@ def _verdict_changes(
     ):
         label = "e6" if "e6" in gold_key else "major"
         for left, right in ((1, 3), (3, 10), (1, 10)):
-            shared = sorted(
-                set(records_by_arm.get(left, {}))
-                & set(records_by_arm.get(right, {}))
-            )
+            shared = sorted(set(records_by_arm.get(left, {})) & set(records_by_arm.get(right, {})))
             matrix: dict[str, dict[str, int]] = {
                 cls: {other: 0 for other in (CLASSES if label == "e6" else ("accepted", "repair"))}
                 for cls in (CLASSES if label == "e6" else ("accepted", "repair"))
@@ -1175,11 +1080,7 @@ def _conclusion(
     primary_10 = kappa(10, "proxy_full_vs_judge_e6_semantic")
     kimi_1 = kappa(1, "kimi_e6_vs_judge_e6_semantic")
     kimi_10 = kappa(10, "kimi_e6_vs_judge_e6_semantic")
-    delta = (
-        (primary_10 - primary_1)
-        if primary_1 is not None and primary_10 is not None
-        else None
-    )
+    delta = (primary_10 - primary_1) if primary_1 is not None and primary_10 is not None else None
     latency = cost.get("by_arm") or {}
     lat_1 = float((latency.get("1") or {}).get("latency_ms_total") or 0)
     lat_3 = float((latency.get("3") or {}).get("latency_ms_total") or 0)
@@ -1204,6 +1105,7 @@ def _conclusion(
             "Le nombre de passes ne deplace pas materiellement le kappa proxy : "
             "le volume n'explique pas le kappa faible par un manque de passes."
         )
+
     def binary(arm: int, name: str) -> Mapping[str, Any]:
         block = comparisons.get(str(arm)) or {}
         return (block.get(name) or {}).get("binary") or {}
@@ -1215,9 +1117,7 @@ def _conclusion(
     ppv_1 = binary(1, "proxy_full_vs_judge_e6_semantic").get("ppv")
     ppv_10 = binary(10, "proxy_full_vs_judge_e6_semantic").get("ppv")
     if kimi_1 is not None and kimi_10 is not None:
-        parts.append(
-            f"Accord avec Kimi : kappa 1 passe={kimi_1}, 10 passes={kimi_10}."
-        )
+        parts.append(f"Accord avec Kimi : kappa 1 passe={kimi_1}, 10 passes={kimi_10}.")
     if all(value is not None for value in (sens_1, sens_10, spec_1, spec_10)):
         parts.append(
             f"Point de fonctionnement : sensibilite {sens_1} -> {sens_10}, "
@@ -1244,9 +1144,7 @@ def _conclusion(
             value = new_keys.get(str(index))
             if value is not None:
                 tail_values.append(float(value))
-        tail_mean = (
-            (sum(tail_values) / len(tail_values)) if tail_values else None
-        )
+        tail_mean = (sum(tail_values) / len(tail_values)) if tail_values else None
         parts.append(
             f"Rendement moyen d'issues uniques par passe={unique_yield:.3f}, "
             f"taux de doublons={interpass.get('duplicate_rate')}, "
@@ -1315,9 +1213,7 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
                 confidence=float(kimi.get("kimi_confidence") or 0.0),
             )
             enriched.append(item)
-        enriched_by_arm[arm] = {
-            str(item["segment_id"]): item for item in enriched
-        }
+        enriched_by_arm[arm] = {str(item["segment_id"]): item for item in enriched}
         comparisons[str(arm)] = {
             "n": len(enriched),
             "proxy_full_vs_judge_e6_semantic": _compare_block(
@@ -1385,20 +1281,14 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
                 seed=args.seed,
             ),
         }
-        arm_issues = [
-            issue for record in records.values() for issue in (record.get("judge_issues") or ())
-        ]
+        arm_issues = [issue for record in records.values() for issue in (record.get("judge_issues") or ())]
         kimi_issues = [
             issue
             for segment_id in records
-            for issue in (
-                kimi_by_segment.get(segment_id, {}).get("kimi_issues") or ()
-            )
+            for issue in (kimi_by_segment.get(segment_id, {}).get("kimi_issues") or ())
         ]
         gold_issues = [
-            issue
-            for segment_id in records
-            for issue in (sample_by_id[segment_id].get("judge_issues") or ())
+            issue for segment_id in records for issue in (sample_by_id[segment_id].get("judge_issues") or ())
         ]
         jsr = _jsr()
         localization[str(arm)] = {
@@ -1417,9 +1307,7 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
                 [row for row in payloads if int(row["passes"]) == arm],
                 sample_by_id,
             )
-        cost_by_arm[str(arm)] = _cost_latency(
-            [row for row in raw_rows if int(row.get("passes") or 0) == arm]
-        )
+        cost_by_arm[str(arm)] = _cost_latency([row for row in raw_rows if int(row.get("passes") or 0) == arm])
         semantic_counts = Counter(str(record["judge_e6_semantic"]) for record in records.values())
         operational_counts = Counter(str(record["judge_e6"]) for record in records.values())
         saturation[str(arm)] = {
@@ -1623,7 +1511,7 @@ def _write_markdown(path: str | Path, report: Mapping[str, Any]) -> Path:
     )
     lines.append("|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
     for arm in ("1", "3", "10"):
-        cost = (report["cost"]["by_arm"].get(arm) or {})
+        cost = report["cost"]["by_arm"].get(arm) or {}
         lines.append(
             f"| {arm} | {cost.get('calls')} | {cost.get('ok')} | {cost.get('errors')} | "
             f"{cost.get('truncations')} | {_fmt(cost.get('cost_usd'))} | "
@@ -1635,8 +1523,7 @@ def _write_markdown(path: str | Path, report: Mapping[str, Any]) -> Path:
         for key in ("calls", "ok", "errors", "truncations", "latency_ms_total")
     }
     total_cost = sum(
-        float((report["cost"]["by_arm"].get(arm) or {}).get("cost_usd") or 0.0)
-        for arm in ("1", "3", "10")
+        float((report["cost"]["by_arm"].get(arm) or {}).get("cost_usd") or 0.0) for arm in ("1", "3", "10")
     )
     lines.append(
         f"| Total | {totals['calls']} | {totals['ok']} | {totals['errors']} | "
@@ -1647,7 +1534,7 @@ def _write_markdown(path: str | Path, report: Mapping[str, Any]) -> Path:
     lines.append("| Bras | tokens entree | tokens sortie | tokens raisonnement | tokens caches |")
     lines.append("|---:|---:|---:|---:|---:|")
     for arm in ("1", "3", "10"):
-        cost = (report["cost"]["by_arm"].get(arm) or {})
+        cost = report["cost"]["by_arm"].get(arm) or {}
         lines.append(
             f"| {arm} | {cost.get('input_tokens')} | {cost.get('output_tokens')} | "
             f"{cost.get('reasoning_tokens')} | {cost.get('cached_tokens')} |"
@@ -1656,8 +1543,7 @@ def _write_markdown(path: str | Path, report: Mapping[str, Any]) -> Path:
     lines.append("## Qualite juge contre proxy (E.6 semantique, primaire)")
     lines.append("")
     lines.append(
-        "| Bras | n | accuracy (IC95) | kappa (IC95) | sensibilite | specificite | "
-        "PPV | NPV | prevalence |"
+        "| Bras | n | accuracy (IC95) | kappa (IC95) | sensibilite | specificite | PPV | NPV | prevalence |"
     )
     lines.append("|---:|---:|---|---|---:|---:|---:|---:|---:|")
     for arm in ("1", "3", "10"):
@@ -1710,8 +1596,7 @@ def _write_markdown(path: str | Path, report: Mapping[str, Any]) -> Path:
         union = item.get("mean_union_size_by_pass") or {}
         for index in sorted((int(key) for key in new_keys), key=int):
             lines.append(
-                f"| {arm}/{index} | {_fmt(new_keys.get(str(index)))} | "
-                f"{_fmt(union.get(str(index)))} |"
+                f"| {arm}/{index} | {_fmt(new_keys.get(str(index)))} | {_fmt(union.get(str(index)))} |"
             )
     lines.append("")
     lines.append("## Deltas apparies (bootstrap 1000, meme reechantillonnage)")
@@ -1736,10 +1621,7 @@ def _write_markdown(path: str | Path, report: Mapping[str, Any]) -> Path:
     lines.append("|---:|---|---|")
     for arm in ("1", "3", "10"):
         sat = report["saturation"].get(arm) or {}
-        lines.append(
-            f"| {arm} | {sat.get('segments_semantic')} | "
-            f"{sat.get('segments_operational')} |"
-        )
+        lines.append(f"| {arm} | {sat.get('segments_semantic')} | {sat.get('segments_operational')} |")
     lines.append("")
     lines.append("Lots accepted/flagged/repair :")
     lines.append("")
@@ -1747,10 +1629,7 @@ def _write_markdown(path: str | Path, report: Mapping[str, Any]) -> Path:
     lines.append("|---:|---:|---|---|")
     for arm in ("1", "3", "10"):
         sat = report["batch_saturation"].get(arm) or {}
-        lines.append(
-            f"| {arm} | {sat.get('batches')} | {sat.get('semantic')} | "
-            f"{sat.get('operational')} |"
-        )
+        lines.append(f"| {arm} | {sat.get('batches')} | {sat.get('semantic')} | {sat.get('operational')} |")
     lines.append("")
     lines.append("| Comparaison | n | changes | taux | matrice gauche -> droite |")
     lines.append("|---|---:|---:|---:|---|")
@@ -1842,11 +1721,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
-        result = (
-            args.func(args)
-            if args.command in ("prepare", "score")
-            else asyncio.run(args.func(args))
-        )
+        result = args.func(args) if args.command in ("prepare", "score") else asyncio.run(args.func(args))
     except AblationError as exc:
         print(f"ERREUR: {exc}", file=sys.stderr)
         return 2
