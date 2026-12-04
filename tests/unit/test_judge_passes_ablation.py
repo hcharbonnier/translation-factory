@@ -315,6 +315,7 @@ def test_prepare_preserves_sample_bytes(mod: Any, tmp_path: Path) -> None:
         }
         for index in range(60)
     ]
+    base_seed = mod.judge_seeds()[0]
     payloads = [
         {
             "audit_id": f"B{index}",
@@ -324,7 +325,7 @@ def test_prepare_preserves_sample_bytes(mod: Any, tmp_path: Path) -> None:
             },
             "messages": [
                 {"role": "system", "content": "SYSTEM"},
-                {"role": "user", "content": "SEED0 (passe 1/1)"},
+                {"role": "user", "content": f"{base_seed} (passe 1/1)"},
             ],
             "expected_input_tokens": 10,
             "work_id": "W1",
