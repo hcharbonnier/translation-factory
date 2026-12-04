@@ -78,6 +78,10 @@ function classList(node: Element): string[] {
   return (node.getAttribute("class") ?? "").split(/\s+/).filter(Boolean);
 }
 
+function toggleButton(name: string): HTMLElement {
+  return screen.getByRole("button", { name });
+}
+
 beforeEach(() => {
   localStorage.clear();
   vi.stubGlobal("matchMedia", (query: string) => ({
@@ -98,24 +102,38 @@ afterEach(() => {
 });
 
 describe("AppShell collapsible sidebar", () => {
-  it("starts expanded with labels and a full-width rail", () => {
+  it("starts expanded with labels, active route and an intact mobile nav", () => {
     setup();
 
     const aside = sidebar();
+    expect(classList(aside)).toContain("hidden");
+    expect(classList(aside)).toContain("lg:flex");
     expect(classList(aside)).toContain("w-60");
     expect(classList(aside)).not.toContain("w-16");
     expect(within(aside).getByText("My books")).toBeTruthy();
     expect(within(aside).getByText("Library")).toBeTruthy();
 
-    const toggle = within(aside).getByRole("button", { name: "Collapse the navigation" });
+    const active = within(aside).getByRole("link", { name: "My books" });
+    expect(active.getAttribute("aria-current")).toBe("page");
+    expect(classList(active)).toContain("bg-accent-soft");
+
+    const mobileNav = document.querySelector("header nav");
+    expect(mobileNav).not.toBeNull();
+    expect(classList(mobileNav as Element)).toContain("lg:hidden");
+    expect(within(mobileNav as HTMLElement).getByText("My books")).toBeTruthy();
+
+    const toggle = toggleButton("Collapse the navigation");
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.getAttribute("aria-controls")).toBe("app-sidebar");
+    expect(classList(toggle)).toContain("hidden");
+    expect(classList(toggle)).toContain("lg:inline-flex");
   });
 
-  it("collapses to an icon-only rail, hides labels and persists the choice", () => {
+  it("collapses to an icon-only rail, hides labels, keeps active route and persists the choice", () => {
     setup();
 
     const aside = sidebar();
-    fireEvent.click(within(aside).getByRole("button", { name: "Collapse the navigation" }));
+    fireEvent.click(toggleButton("Collapse the navigation"));
 
     expect(classList(aside)).toContain("w-16");
     expect(classList(aside)).not.toContain("w-60");
@@ -124,9 +142,12 @@ describe("AppShell collapsible sidebar", () => {
 
     const link = within(aside).getByRole("link", { name: "My books" });
     expect(link.getAttribute("title")).toBe("My books");
+    expect(link.getAttribute("aria-current")).toBe("page");
+    expect(classList(link)).toContain("bg-accent-soft");
 
-    const toggle = within(aside).getByRole("button", { name: "Expand the navigation" });
+    const toggle = toggleButton("Expand the navigation");
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(aside.contains(toggle)).toBe(false);
     expect(localStorage.getItem(STORAGE_KEY)).toBe("true");
   });
 
@@ -138,7 +159,7 @@ describe("AppShell collapsible sidebar", () => {
     expect(classList(aside)).toContain("w-16");
     expect(within(aside).queryByText("My books")).toBeNull();
 
-    fireEvent.click(within(aside).getByRole("button", { name: "Expand the navigation" }));
+    fireEvent.click(toggleButton("Expand the navigation"));
 
     expect(classList(aside)).toContain("w-60");
     expect(within(aside).getByText("My books")).toBeTruthy();

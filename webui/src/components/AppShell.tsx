@@ -254,14 +254,15 @@ export function AppShell({ children }: { children: ReactNode }) {
       >
         <div
           className={cn(
-            "flex gap-2.5 py-4",
-            sidebarCollapsed ? "flex-col items-center px-2" : "items-center px-5",
+            "flex",
+            sidebarCollapsed ? "flex-col items-center px-2 py-4" : "items-center px-5 py-5",
           )}
         >
           <Link
             to="/"
-            className={cn("flex min-w-0 items-center gap-2.5", !sidebarCollapsed && "flex-1")}
+            aria-label="translation-factory"
             title={sidebarCollapsed ? "translation-factory" : undefined}
+            className="flex min-w-0 items-center gap-2.5"
           >
             <span className="flex size-8 shrink-0 items-center justify-center rounded-control bg-accent text-sm font-bold text-on-accent">
               tf
@@ -272,17 +273,6 @@ export function AppShell({ children }: { children: ReactNode }) {
               </span>
             )}
           </Link>
-          <button
-            type="button"
-            onClick={toggleSidebar}
-            aria-expanded={!sidebarCollapsed}
-            aria-controls="app-sidebar"
-            aria-label={sidebarCollapsed ? t("nav.expand") : t("nav.collapse")}
-            title={sidebarCollapsed ? t("nav.expand") : t("nav.collapse")}
-            className="inline-flex size-8 shrink-0 items-center justify-center rounded-control border border-line-strong bg-surface text-ink-soft transition-colors hover:bg-surface-3 hover:text-ink"
-          >
-            <Icon path={sidebarCollapsed ? ICON_EXPAND : ICON_COLLAPSE} />
-          </button>
         </div>
 
         <nav
@@ -372,6 +362,17 @@ export function AppShell({ children }: { children: ReactNode }) {
               </span>
               <span className="text-sm font-semibold text-ink">translation-factory</span>
             </Link>
+            <button
+              type="button"
+              onClick={toggleSidebar}
+              aria-expanded={!sidebarCollapsed}
+              aria-controls="app-sidebar"
+              aria-label={sidebarCollapsed ? t("nav.expand") : t("nav.collapse")}
+              title={sidebarCollapsed ? t("nav.expand") : t("nav.collapse")}
+              className="hidden size-8 shrink-0 items-center justify-center rounded-control border border-line-strong bg-surface text-ink-soft transition-colors hover:bg-surface-3 hover:text-ink lg:inline-flex"
+            >
+              <Icon path={sidebarCollapsed ? ICON_EXPAND : ICON_COLLAPSE} />
+            </button>
             <div className="ml-auto flex flex-wrap items-center gap-2">
               <LiveHud />
               <BudgetBadge />
