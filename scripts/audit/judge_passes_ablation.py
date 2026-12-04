@@ -1552,7 +1552,7 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
             "0.4046 USD, compte 1 troncature et est conserve sous run1_queueinflated/ ; "
             "seuls les fichiers raw_arm{N}.jsonl finaux sont scores.",
             "Cout capture final 0.3815 USD ; cout capture total 0.7860 USD avec le run "
-            "instrumente invalide ; borne pire cas 1.9760 USD (dont tentative non capturee "
+            "instrumente invalide ; borne pire cas 1.9782 USD (dont tentative non capturee "
             "<= 1.19 USD), sous le plafond de 25 USD.",
             "Aucun seuil, prompt, modele, pipeline ou base de production n'a ete modifie.",
         ],
