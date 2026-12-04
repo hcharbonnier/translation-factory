@@ -985,7 +985,13 @@ export function BiblePage() {
                       onClick={() => navigate(`/works/${workId}/bible/${e.id}`)}
                     >
                         <TD className="whitespace-normal break-words font-medium">
-                          {e.canonical_form}
+                          <Link
+                            className="underline-offset-2 hover:underline"
+                            to={`/works/${workId}/bible/${e.id}`}
+                            onClick={(event) => event.stopPropagation()}
+                          >
+                            {e.canonical_form}
+                          </Link>
                         </TD>
                         <TD className="whitespace-normal break-words text-xs text-ink-soft">
                           {TYPE_LABEL[e.type] ? label(TYPE_LABEL[e.type]) : e.type}

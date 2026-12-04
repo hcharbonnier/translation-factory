@@ -221,6 +221,13 @@ describe("BiblePage filters", () => {
     expect(screen.queryByText("Place One")).toBeNull();
     // Counts stay global, they are not intersected with the active filter.
     expect(screen.getByRole("option", { name: "Character (2)" })).toBeTruthy();
+
+    fireEvent.change(genderSelect, { target: { value: "unknown" } });
+
+    expect(screen.getByText("Hero Two")).toBeTruthy();
+    expect(screen.getByText("Place One")).toBeTruthy();
+    expect(screen.getByText("Group One")).toBeTruthy();
+    expect(screen.queryByText("Hero One")).toBeNull();
   });
 
   it("navigates to the entity detail page from a row and no longer renders the editor inline", async () => {
@@ -229,7 +236,12 @@ describe("BiblePage filters", () => {
     await screen.findByText("Hero One");
     expect(screen.queryByText("Target form")).toBeNull();
 
-    fireEvent.click(screen.getByText("Hero One"));
+    const link = screen.getByRole("link", { name: "Hero One" });
+    expect(link.getAttribute("href")).toBe("/works/w1/bible/e1");
+
+    const row = screen.getByText("Hero One").closest("tr");
+    expect(row).not.toBeNull();
+    fireEvent.click(row as HTMLTableRowElement);
 
     await screen.findByText("Target form");
     expect(screen.getByText("Back to the list")).toBeTruthy();
