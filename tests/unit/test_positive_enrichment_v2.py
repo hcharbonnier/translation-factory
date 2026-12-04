@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from scripts.audit.positive_enrichment_v2 import (
     _aggregate_judge,
+    _assign_prefixed_ids,
     _wilson_ci,
     allocate_largest_remainder,
     judge_class,
@@ -101,3 +104,18 @@ def test_wilson_ci_bounds() -> None:
     interval = _wilson_ci(5, 10)
     assert interval["low"] is not None and interval["high"] is not None
     assert 0.0 <= interval["low"] < 0.5 < interval["high"] <= 1.0
+
+
+@dataclass(frozen=True)
+class _FakeCase:
+    opaque_id: str
+    value: int
+
+
+def test_assign_prefixed_ids_is_deterministic_and_unique() -> None:
+    cases = [_FakeCase(opaque_id="", value=index) for index in range(5)]
+    first = _assign_prefixed_ids(cases, "E", 20261204)
+    second = _assign_prefixed_ids(cases, "E", 20261204)
+    assert [case.opaque_id for case in first] == [case.opaque_id for case in second]
+    assert [case.opaque_id for case in first] == [f"E{index:03d}" for index in range(1, 6)]
+    assert sorted(case.value for case in first) == list(range(5))

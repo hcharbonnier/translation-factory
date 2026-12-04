@@ -42,11 +42,12 @@ import contextlib
 import hashlib
 import json
 import os
+import random
 import sqlite3
 import time
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -1287,6 +1288,157 @@ def opus_prepare(args: argparse.Namespace) -> dict[str, Any]:
     return selection
 
 
+def _assign_prefixed_ids(cases: Sequence[Any], prefix: str, seed: int) -> list[Any]:
+    ordered = list(cases)
+    random.Random(seed).shuffle(ordered)
+    return [replace(case, opaque_id=f"{prefix}{index:03d}") for index, case in enumerate(ordered, 1)]
+
+
+def extension_controls(args: argparse.Namespace) -> dict[str, Any]:
+    from scripts.audit import production_positives as pp
+
+    out = Path(args.out)
+    ext = out / "extension2"
+    ext.mkdir(parents=True, exist_ok=True)
+    sample = read_json(out / "sample.json")
+    verdicts = {str(row["segment_id"]): row for row in read_jsonl(out / "judge_verdicts.jsonl")}
+    primary_ids = set(str(sid) for sid in sample["primary_ids"])
+    screening_ids = [str(sid) for sid in sample["screening_ids"]]
+    labeled = set(primary_ids)
+    for sid in screening_ids:
+        if verdicts.get(sid, {}).get("judge_class") in ("repair", "flagged"):
+            labeled.add(sid)
+    pool_by_chapter: dict[str, list[str]] = defaultdict(list)
+    for sid in screening_ids:
+        if sid in labeled:
+            continue
+        if verdicts.get(sid, {}).get("judge_class") == "accepted":
+            pool_by_chapter[str(verdicts[sid]["chapter_index"])].append(sid)
+    weights = {chapter: len(ids) for chapter, ids in pool_by_chapter.items()}
+    allocation = allocate_largest_remainder(args.count, weights)
+    selected: list[str] = []
+    for chapter in sorted(pool_by_chapter):
+        ids = sorted(pool_by_chapter[chapter], key=lambda sid: rank(args.seed, "control2", sid))
+        selected.extend(ids[: allocation.get(chapter, 0)])
+    if not selected:
+        raise AuditError("no judge-accepted control left to label")
+    cases: list[Any] = []
+    connection = _connect_ro(Path(args.db))
+    try:
+        for sid in selected:
+            cases.append(
+                _case_from_segment(connection, sid, stratum="extend_control", judge=verdicts.get(sid, {}))
+            )
+    finally:
+        connection.close()
+    cases = _assign_prefixed_ids(cases, "E", args.seed)
+    remaining = max(0.0, args.cap_usd - float(args.judge_spent) - float(args.opus_spent))
+    projection = _opus_projection(cases)
+    while projection > remaining and len(cases) > 1:
+        cases = _assign_prefixed_ids(cases[:-1], "E", args.seed)
+        projection = _opus_projection(cases)
+    if projection > remaining:
+        raise AuditError(
+            f"extension Opus worst case {projection:.2f} USD > remaining cap {remaining:.2f} USD"
+        )
+    packet = pp._packet_document(cases)
+    packet["unit"] = UNIT
+    packet["instructions"] = (
+        "Evaluate only the listed case. Neighbouring context is not evaluated. "
+        "Return one JSON verdict per case, without text around it."
+    )
+    answer_key = pp._answer_key_document(cases)
+    answer_key["unit"] = UNIT
+    answer_key["design"] = "extension 2 - random judge-accepted control set"
+    answer_key["prevalence_note"] = (
+        "These cases are a random control set of judge-accepted segments; they are "
+        "not a prevalence sample and are pooled with the enrichment strata."
+    )
+    answer_key["cases"] = {
+        opaque_id: {
+            **meta,
+            "primary": False,
+            "screening": True,
+            "judge_class": judge_class(str(meta.get("judge_severity") or "none")),
+            "judge_issues": verdicts.get(str(meta.get("segment_id")), {}).get("judge_issues") or [],
+        }
+        for opaque_id, meta in answer_key["cases"].items()
+    }
+    write_json(ext / "blind_packet.json", packet)
+    (ext / "blind_packet.md").write_text(
+        pp._packet_markdown(cases).replace(
+            "Blind packet - production judge positives", "Blind packet - extension 2 controls"
+        ),
+        encoding="utf-8",
+        newline="\n",
+    )
+    write_json(ext / "answer_key.json", answer_key)
+    protocol = _extension_protocol_text(args, len(selected), len(cases), projection, remaining)
+    (ext / "protocol.md").write_text(protocol, encoding="utf-8", newline="\n")
+    extension = {
+        "created_at": utcnow(),
+        "unit": UNIT,
+        "reason": (
+            "The main adjudication set yielded 7 Opus repairs, below the 15-repair "
+            "target. Add a random control set of judge-accepted segments from the "
+            "screening sample, as pre-registered in the case-control control arm."
+        ),
+        "count_requested": args.count,
+        "count_selected": len(selected),
+        "n_cases": len(cases),
+        "seed": args.seed,
+        "projected_worst_case_usd": round(projection, 6),
+        "remaining_cap_usd": round(remaining, 6),
+        "by_chapter": {chapter: len(ids) for chapter, ids in sorted(pool_by_chapter.items())},
+    }
+    write_json(out / "extension2.json", extension)
+    prepare_manifest = pp.prepare(argparse.Namespace(out=str(ext), cap_usd=remaining))
+    manifest = {
+        "unit": UNIT,
+        "status": "extension2-prepared",
+        "created_at": extension["created_at"],
+        "extension": extension,
+        "protocol_sha256": sha256_text(protocol),
+        "packet_sha256": sha256_file(ext / "blind_packet.json"),
+        "answer_key_sha256": sha256_file(ext / "answer_key.json"),
+        "prepare": prepare_manifest,
+    }
+    write_json(ext / "manifest.json", manifest)
+    print(json.dumps(extension, ensure_ascii=True, indent=2))
+    return extension
+
+
+def _extension_protocol_text(
+    args: argparse.Namespace, selected: int, n_cases: int, projection: float, remaining: float
+) -> str:
+    return f"""# Pre-registration - extension 2 random controls
+
+Written: {utcnow()}
+Unit: `{UNIT}`
+
+The main adjudication set (primary random 100, all judge repair candidates and
+all judge minor candidates) yielded **7 Opus repairs** after 218 scored cases.
+This is below the 15-repair target and too small for stable calibration.
+
+The pre-registered case-control design includes a random control set among
+judge non-positive screening segments. This extension applies that control arm
+to search for under-called positives.
+
+- Pool: judge `accepted` screening segments not already in the primary sample
+  and not already labelled (judge repair and judge minor were all labelled).
+- Requested: {args.count}; selected: {selected}; adjudication cases: {n_cases}.
+- Stratified by chapter, proportional allocation, seed `{args.seed}`, ascending
+  `sha256("{args.seed}:control2:<segment_id>")`.
+- Blind packet, Opus `{OPUS_MODEL}`, reasoning `{OPUS_REASONING}`,
+  `max_tokens={OPUS_MAX_TOKEN}`, seed `{args.seed}`, strict JSON schema,
+  temperature omitted, batch <= {OPUS_BATCH_SIZE}, one attempt.
+- Opus worst-case projection: {projection:.2f} USD; remaining cap:
+  {remaining:.2f} USD; total project cap {OPUS_CAP_USD:.2f} USD.
+- These cases are an enrichment control arm: no prevalence claim.
+- No production write, no model registration, no production `llm_calls` row.
+"""
+
+
 def opus_run(args: argparse.Namespace) -> dict[str, Any]:
     from scripts.audit import production_positives as pp
 
@@ -1331,58 +1483,67 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
     from scripts.audit.judge_second_rater import binary_metrics, cohen_kappa, confusion_matrix
 
     out = Path(args.out)
-    answer_key = read_json(out / "answer_key.json")
-    response_rows = read_jsonl(out / "responses.jsonl")
-    answers: dict[str, dict[str, Any]] = {}
-    for row in response_rows:
-        for answer in row.get("answers") or []:
-            if isinstance(answer, dict) and isinstance(answer.get("id"), str):
-                answers[answer["id"]] = answer
+    sources = [(out, "main")] + [(Path(path), Path(path).name) for path in (args.extra or [])]
     records: list[dict[str, Any]] = []
     missing: list[str] = []
-    for opaque_id, meta in answer_key["cases"].items():
-        answer = answers.get(opaque_id)
-        if answer is None:
-            missing.append(opaque_id)
-            continue
-        judge_severity = str(meta.get("judge_severity") or "none")
-        opus_severity = str(answer.get("severity") or "none")
-        records.append(
-            {
-                "opaque_id": opaque_id,
-                "segment_id": meta.get("segment_id"),
-                "chapter_index": meta.get("chapter_index"),
-                "segment_index": meta.get("segment_index"),
-                "stratum": meta.get("stratum"),
-                "primary": bool(meta.get("primary")),
-                "screening": bool(meta.get("screening")),
-                "source_sha256": meta.get("source_sha256"),
-                "target_sha256": meta.get("target_sha256"),
-                "translation_id": meta.get("translation_id"),
-                "translation_status": meta.get("translation_status"),
-                "translation_model": meta.get("translation_model"),
-                "judge_severity": judge_severity,
-                "judge_class": judge_class(judge_severity),
-                "judge_primary_category": meta.get("judge_primary_category"),
-                "judge_issues": meta.get("judge_issues") or [],
-                "opus_decision": str(answer.get("decision") or "accept"),
-                "opus_class": pp._opus_class(answer),
-                "opus_severity": opus_severity,
-                "opus_category": str(answer.get("category") or "none"),
-                "opus_major_defect": str(answer.get("major_defect") or "no"),
-                "opus_consistent": bool(answer.get("consistent", True)),
-                "opus_comment": str(answer.get("comment") or ""),
-            }
-        )
+    n_key_cases = 0
+    packet_counts: dict[str, dict[str, int]] = {}
+    for source, packet in sources:
+        answer_key = read_json(source / "answer_key.json")
+        response_rows = read_jsonl(source / "responses.jsonl")
+        n_key_cases += len(answer_key["cases"])
+        answers: dict[str, dict[str, Any]] = {}
+        for row in response_rows:
+            for answer in row.get("answers") or []:
+                if isinstance(answer, dict) and isinstance(answer.get("id"), str):
+                    answers[answer["id"]] = answer
+        packet_counts[packet] = {"key_cases": len(answer_key["cases"]), "scored": 0}
+        for opaque_id, meta in answer_key["cases"].items():
+            answer = answers.get(opaque_id)
+            if answer is None:
+                missing.append(f"{packet}:{opaque_id}")
+                continue
+            packet_counts[packet]["scored"] += 1
+            judge_severity = str(meta.get("judge_severity") or "none")
+            opus_severity = str(answer.get("severity") or "none")
+            records.append(
+                {
+                    "packet": packet,
+                    "opaque_id": opaque_id,
+                    "segment_id": meta.get("segment_id"),
+                    "chapter_index": meta.get("chapter_index"),
+                    "segment_index": meta.get("segment_index"),
+                    "stratum": meta.get("stratum"),
+                    "primary": bool(meta.get("primary")),
+                    "screening": bool(meta.get("screening")),
+                    "source_sha256": meta.get("source_sha256"),
+                    "target_sha256": meta.get("target_sha256"),
+                    "translation_id": meta.get("translation_id"),
+                    "translation_status": meta.get("translation_status"),
+                    "translation_model": meta.get("translation_model"),
+                    "judge_severity": judge_severity,
+                    "judge_class": judge_class(judge_severity),
+                    "judge_primary_category": meta.get("judge_primary_category"),
+                    "judge_issues": meta.get("judge_issues") or [],
+                    "opus_decision": str(answer.get("decision") or "accept"),
+                    "opus_class": pp._opus_class(answer),
+                    "opus_severity": opus_severity,
+                    "opus_category": str(answer.get("category") or "none"),
+                    "opus_major_defect": str(answer.get("major_defect") or "no"),
+                    "opus_consistent": bool(answer.get("consistent", True)),
+                    "opus_comment": str(answer.get("comment") or ""),
+                }
+            )
     write_jsonl(out / "labels.jsonl", records)
     csv_lines = [
-        "opaque_id,segment_id,stratum,primary,judge_class,judge_severity,"
+        "packet,opaque_id,segment_id,stratum,primary,judge_class,judge_severity,"
         "opus_class,opus_severity,opus_category,opus_decision,source_sha256,target_sha256"
     ]
     for record in records:
         csv_lines.append(
             ",".join(
                 [
+                    str(record["packet"]),
                     str(record["opaque_id"]),
                     str(record["segment_id"]),
                     str(record["stratum"]),
@@ -1419,9 +1580,10 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
     result = {
         "created_at": utcnow(),
         "unit": UNIT,
-        "n_key_cases": len(answer_key["cases"]),
+        "n_key_cases": n_key_cases,
         "n_scored": len(records),
         "missing_case_ids": missing,
+        "packets": packet_counts,
         "design": "primary random + case-control enrichment",
         "class_balance": {
             "opus": {name: opus_counts.get(name, 0) for name in CLASSES},
@@ -1505,6 +1667,15 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
             "summary.md",
             "stage.json",
             "provenance.md",
+            "extension.json",
+            "extension2.json",
+            "extension2/protocol.md",
+            "extension2/blind_packet.json",
+            "extension2/answer_key.json",
+            "extension2/payloads.jsonl",
+            "extension2/raw.jsonl",
+            "extension2/responses.jsonl",
+            "extension2/run_summary.json",
         )
     }
     manifest["counts"] = {
@@ -1545,6 +1716,7 @@ def _summary_markdown(result: Mapping[str, Any]) -> str:
         f"- Opus: accepted {opus['accepted']}, flagged {opus['flagged']}, repair {opus['repair']}.",
         f"- Judge: accepted {judge['accepted']}, flagged {judge['flagged']}, repair {judge['repair']}.",
         f"- Opus repairs: **{result['opus_repair_count']}**; judge repairs: {result['judge_repair_count']}.",
+        f"- Packets: {result.get('packets')}.",
         "",
         f"## Primary random stratum (n = {primary['n']})",
         "",
@@ -1630,8 +1802,18 @@ def _build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument("--cap-usd", type=float, required=True)
     run_parser.add_argument("--timeout", type=int, default=300)
 
+    extension_parser = sub.add_parser("extension-controls")
+    extension_parser.add_argument("--db", default=str(DEFAULT_DB))
+    extension_parser.add_argument("--out", default=str(DEFAULT_OUT))
+    extension_parser.add_argument("--count", type=int, required=True)
+    extension_parser.add_argument("--seed", type=int, default=EXTENSION_SEED)
+    extension_parser.add_argument("--cap-usd", type=float, default=OPUS_CAP_USD)
+    extension_parser.add_argument("--judge-spent", type=float, required=True)
+    extension_parser.add_argument("--opus-spent", type=float, required=True)
+
     score_parser = sub.add_parser("score")
     score_parser.add_argument("--out", default=str(DEFAULT_OUT))
+    score_parser.add_argument("--extra", action="append", default=[])
     return parser
 
 
@@ -1648,6 +1830,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         opus_prepare(args)
     elif args.command == "opus-run":
         opus_run(args)
+    elif args.command == "extension-controls":
+        extension_controls(args)
     elif args.command == "score":
         score(args)
     else:
