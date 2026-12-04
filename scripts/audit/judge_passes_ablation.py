@@ -1182,8 +1182,13 @@ def _conclusion(
     )
     latency = cost.get("by_arm") or {}
     lat_1 = float((latency.get("1") or {}).get("latency_ms_total") or 0)
+    lat_3 = float((latency.get("3") or {}).get("latency_ms_total") or 0)
     lat_10 = float((latency.get("10") or {}).get("latency_ms_total") or 0)
     ratio = (lat_10 / lat_1) if lat_1 else None
+    lat_ratio_3_10 = (lat_3 / lat_10) if lat_10 else None
+    cost_3 = float((latency.get("3") or {}).get("cost_usd") or 0)
+    cost_10 = float((latency.get("10") or {}).get("cost_usd") or 0)
+    cost_ratio_3_10 = (cost_3 / cost_10) if cost_10 else None
     unique_yield = interpass.get("unique_issue_yield_mean")
     parts = [
         "Effet mesure des passes, barre E.6 semantique contre le proxy : "
@@ -1252,7 +1257,8 @@ def _conclusion(
     parts.append(
         "Recommandation mesure-first : ne pas augmenter les passes pour corriger "
         "le kappa ; si le cout domine, 1 ou 3 passes suffisent, et 3 passes "
-        "conservent l'essentiel du rappel a un tiers du cout du bras 10. "
+        f"conservent l'essentiel du rappel a {100 * (cost_ratio_3_10 or 0):.1f}% du cout "
+        f"et {100 * (lat_ratio_3_10 or 0):.1f}% de la latence totale du bras 10. "
         "Aucun seuil n'est modifie ; l'arbitrage humain reste requis."
     )
     return " ".join(parts)
@@ -1542,10 +1548,12 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
             "cout non capture, pire cas estime 1.19 USD) ; ces sorties sont conservees sous "
             "run1_queueinflated/ et exclues des metriques.",
             "Un premier passage des bras 1/3/10 a ete refait apres correction de la mesure "
-            "de latence (attente de semaphore exclue) ; seuls les fichiers raw_arm{N}.jsonl "
-            "finaux sont scores.",
-            "Cout mesure final 0.381 USD ; avec la tentative invalide, borne <= 1.57 USD, "
-            "sous le plafond de 25 USD.",
+            "de latence (attente de semaphore exclue) ; ce run instrumente invalide a coute "
+            "0.4046 USD, compte 1 troncature et est conserve sous run1_queueinflated/ ; "
+            "seuls les fichiers raw_arm{N}.jsonl finaux sont scores.",
+            "Cout capture final 0.3815 USD ; cout capture total 0.7860 USD avec le run "
+            "instrumente invalide ; borne pire cas 1.9760 USD (dont tentative non capturee "
+            "<= 1.19 USD), sous le plafond de 25 USD.",
             "Aucun seuil, prompt, modele, pipeline ou base de production n'a ete modifie.",
         ],
         "no_production_write": True,
