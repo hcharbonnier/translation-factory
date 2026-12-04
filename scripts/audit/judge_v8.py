@@ -3281,6 +3281,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "not_run",
             )
         }
+        manifest["run"]["guard_spent_usd"] = summary["spent_usd"]
+        manifest["run"]["spent_usd"] = round(journal.spent_usd, 8)
         if summary["failed"]:
             manifest["status"] = "FAILED"
             manifest["verdict"] = "run_invalide"
