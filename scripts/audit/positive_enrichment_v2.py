@@ -1488,6 +1488,7 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
     missing: list[str] = []
     n_key_cases = 0
     packet_counts: dict[str, dict[str, int]] = {}
+    judge_by_segment = {str(row["segment_id"]): row for row in read_jsonl(out / "judge_verdicts.jsonl")}
     for source, packet in sources:
         answer_key = read_json(source / "answer_key.json")
         response_rows = read_jsonl(source / "responses.jsonl")
@@ -1525,6 +1526,17 @@ def score(args: argparse.Namespace) -> dict[str, Any]:
                     "judge_class": judge_class(judge_severity),
                     "judge_primary_category": meta.get("judge_primary_category"),
                     "judge_issues": meta.get("judge_issues") or [],
+                    "judge_model": (judge_by_segment.get(str(meta.get("segment_id")), {}) or {}).get(
+                        "judge_model"
+                    ),
+                    "judge_prompt_version": (judge_by_segment.get(str(meta.get("segment_id")), {}) or {}).get(
+                        "prompt_version"
+                    ),
+                    "judge_audit_id": (judge_by_segment.get(str(meta.get("segment_id")), {}) or {}).get(
+                        "audit_id"
+                    ),
+                    "opus_model": OPUS_MODEL,
+                    "label_source": "opus_blind",
                     "opus_decision": str(answer.get("decision") or "accept"),
                     "opus_class": pp._opus_class(answer),
                     "opus_severity": opus_severity,
