@@ -1015,6 +1015,28 @@ chapitre/œuvre jamais traduits (E-4 ✔).
   config, prompt, seuil, juge, UI, migration, artefact ni deploiement modifie
   par cette decision. Script `scripts/audit/production_positives.py` ; tests
   `tests/unit/test_production_positives.py`.
+- **D-J27 (juge en avis consultatif comme etat de production cible, 04/12/2026)** :
+  decision operateur : le juge reste **avis consultatif seulement** dans l'etat
+  de production cible. **Aucune porte autonome** : pas de blocage, pas de
+  reparation automatique et pas d'acceptation automatique sur la base du verdict
+  du juge. La relecture humaine/Opus et les controles deterministes bloquants
+  restent **autoritaires**. **Aucun changement** de seuil (`kappa >= 0,30`,
+  `ECE <= 0,10`), de modele (le role `judge` reste
+  `deepseek/deepseek-v4.1-flash-1017`), de prompt ni de nombre de passes
+  (defaut 3 / renforce 10) tant qu'un remplacement mesure n'est pas approuve.
+  **Rationale** : D-J24 (reference Opus 5.5 ; juge kappa 0,115 / ECE 0,319 a
+  N = 100, PAS eligible), D-J25 (alignement de prompt negatif), D-J26 (le
+  nombre de passes n'explique pas le kappa ; positifs de production reels mais
+  severite gonflee, 4/7 confirmes major/critical, 3/7 sur-repares par une
+  reparation automatique, 1/16 faux negatif major/critical dans les controles
+  et 5 mineurs manques par une acceptation automatique). **Tout changement futur
+  du juge** doit etre une **rubrique experimentale** avec un jeu de calibration
+  enrichi **pre-enregistre**, un split **test/challenge**, la **garde de
+  capacite** et une **approbation explicite de l'operateur** avant production ;
+  l'experience **v7 est ouverte** et n'est **pas** une decision de production.
+  **Statut** : J9/R1 restent ouverts, aucune cloture ; toutes les decisions et
+  notes anterieures restent intactes. Aucun seuil, prompt, modele, code,
+  pipeline ni base modifie par cette decision.
 - **D-J2 (application du jeu B-8)** : l'application manuelle des valeurs calibrées
   (`ts-2026-10-30`) est **reportée** jusqu'au verdict de capacité de D-J1 (la
   calibration a été mesurée avec l'ancien juge).
@@ -1628,10 +1650,10 @@ test de sélection (la couverture est un test explicite, pas une convention impl
 *Etat au 27/10/2026 conserve comme historique. **Decision du 02/12/2026** : les pistes sont
 tranchees ci-dessous (deux tableaux, une par famille) et, pour les pistes retenues, ouvertes dans
 les jalons J10 a J12. Aucune piste ne reste ouverte sans proprietaire ni critere d'entree. Cette
-decision ne rouvre ni R1 (close, NOT APPLICABLE) ni le panel juge (D-J19 a D-J26, aucun juge
+decision ne rouvre ni R1 (close, NOT APPLICABLE) ni le panel juge (D-J19 a D-J27, aucun juge
 eligible ; D-J24 change la reference de calibration sans clore J9, D-J25 montre que
-l'alignement de prompt n'est pas le correctif, et D-J26 confirme le juge en avis
-consultatif) ; les dependances juge /
+l'alignement de prompt n'est pas le correctif, D-J26 confirme le juge en avis
+consultatif, et D-J27 fixe cet avis consultatif comme etat de production cible) ; les dependances juge /
 relecture humaine sont nommees quand elles conditionnent une
 entree. Le tableau de questions qui suit est un etat historique, pas une decision ; les decisions
 sont les deux tableaux qui le suivent.*
@@ -2398,7 +2420,7 @@ uv run python scripts/pilot_setup.py       # backend OpenRouter (clé du .env ch
 `pilot`, enregistre les modèles avec leurs métadonnées publiées, assigne les 10 rôles, pose les réglages
 (`budget_usd` = 10, `second_chance_enabled` = faux, lingua faux, `llm_timeout_s` = 1800, concurrences 8) et
 vérifie `config_ready`. La webui (`web-user`, `npm run build`, `translate-factory web`) n'est nécessaire que
-pour suivre et piloter les jobs. Etat courant du juge : aucun juge teste n'est eligible (D-J19 a D-J26) ;
+pour suivre et piloter les jobs. Etat courant du juge : aucun juge teste n'est eligible (D-J19 a D-J27) ;
 depuis D-J24 (04/12/2026), `anthropic/claude-opus-5.5` est la reference designee pour la
 calibration/adjudication du juge, le proxy sonnet-5.5 restant un outlier (kappa -0,080 sur l'or Opus
 etendu). L'extension a 100 cas supersede le kappa 0,302 des 60 cas : juge kappa 0,115, ECE 0,319,
@@ -2410,7 +2432,12 @@ major/critical (PPV 57,1 %, Wilson 25,0-84,2 %), 3/7 degrades en mineur, 0 fabri
 negatif major/critical dans les controles (C024) : le juge est un triage utile, pas une porte
 autonome. Restent requis : adjudication humaine/Opus et refonte de grille avec jeu positif enrichi (ou
 acceptation de l'avis consultatif), sinon juge consultatif seulement ; J9/R1 restent ouverts, seuils
-inchanges. Le suivi est porte par le backlog juge de `docs/CHECKLIST.md` section 10, OPEN et bloque par
+inchanges. D-J27 (04/12/2026) fixe le juge en **avis consultatif comme etat de production cible** :
+aucune porte autonome, seuils (`kappa >= 0,30`, `ECE <= 0,10`), modele (`deepseek`), prompt et passes
+(defaut 3 / renforce 10) inchanges jusqu'a un remplacement mesure approuve ; toute evolution doit etre
+une rubrique experimentale pre-enregistree (jeu enrichi, split test/challenge, garde de capacite,
+approbation explicite de l'operateur) et l'experience v7 reste ouverte, hors decision de production.
+Le suivi est porte par le backlog juge de `docs/CHECKLIST.md` section 10, OPEN et bloque par
 conception jusqu'a la fin des unites independantes du juge.
 
 **E.2 Ingestion et contrôle**
