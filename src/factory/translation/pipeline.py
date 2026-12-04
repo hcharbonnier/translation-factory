@@ -1790,6 +1790,10 @@ def _sc_targets(
 ) -> list[str]:
     """Cibles d'une tentative de seconde chance : les segments **douteux** (B-3 §3).
 
+    Mecanisme distinct de la reparation (D-J30) : les issues du juge peuvent
+    participer au ciblage de cette re-traduction differee, mais jamais a une
+    reparation ; le routage de reparation ne lit que le deterministe.
+
     Segments signalés (issues localisées du juge ∪ suspects des contrôles
     déterministes) ou `flagged` par leur verdict de segment — la fenêtre
     entière seulement quand aucun signal ne se localise (doute non
