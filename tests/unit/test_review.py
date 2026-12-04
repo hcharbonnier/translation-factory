@@ -469,7 +469,7 @@ def test_policy_keep_routes_until_source_form_is_chosen() -> None:
     Une conservation tracée n'existe que si la forme cible est la forme source ;
     toute autre stratégie (translate, transliterate, hybrid) contredit le choix.
     """
-    from factory.prepass.review import needs_council
+    from factory.prepass.review import _council_reasons, needs_council
 
     agree = ReviewVerdict(entity_id="w1.e1", agree=True)
     policy = _policy(characters="keep")
@@ -477,9 +477,20 @@ def test_policy_keep_routes_until_source_form_is_chosen() -> None:
     assert not needs_council(
         agree, _dec("甲", "甲", strategie="namer : keep"), policy=policy
     )
+    assert not needs_council(agree, _dec("甲", "甲", strategie="keep"), policy=policy)
     # Stratégie `keep` mais forme cible différente de la source : violation.
     assert needs_council(
         agree, _dec("甲", "Jia", strategie="namer : keep"), policy=policy
+    )
+    assert (
+        _council_reasons(
+            agree,
+            _dec("甲", "Jia", strategie="namer : keep"),
+            in_collision=False,
+            threshold=0.6,
+            policy=policy,
+        )
+        == ["politique de noms : conservation exigée"]
     )
     # Chaque autre stratégie contredit la conservation explicite.
     for strategie in ("translate", "transliterate", "hybrid"):
@@ -568,6 +579,22 @@ def test_policy_reasons_are_additive_and_after_existing_ones() -> None:
         policy=_policy(characters="translate"),
     )
     assert reasons == ["désaccord du relecteur", "politique de noms : traduction exigée"]
+
+
+def test_policy_unknown_or_partial_value_falls_back_to_auto() -> None:
+    """Valeur inconnue ou catégorie absente : dégradation sûre vers `auto`.
+
+    `_policy_reasons` passe par `value_for_entity`, qui normalise la politique :
+    une politique brute illisible ne contraint rien (aucune exception).
+    """
+    from factory.prepass.review import needs_council
+
+    agree = ReviewVerdict(entity_id="w1.e1", agree=True)
+    decision = _dec("甲", "Jia", strategie="namer : keep")
+    assert not needs_council(agree, decision, policy={"characters": "bogus"})
+    assert not needs_council(agree, decision, policy={})
+    # Catégorie absente de la politique : `auto` pour les personnages.
+    assert not needs_council(agree, decision, policy={"places": "translate"})
 
 
 def test_no_policy_preserves_backward_compatible_routing() -> None:

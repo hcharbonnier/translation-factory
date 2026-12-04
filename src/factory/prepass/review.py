@@ -6,10 +6,11 @@ décroissante, par lots de `JUDGE_CHUNK`. Le routage par risque (`needs_council`
 D-N6) saisit le rôle `council` au-delà du seul désaccord : conservation
 (`keep`) non confirmée sur un type commun, confiance déclarée sous le seuil,
 collision de forme cible, incohérence d'entité composée (N4/D-N7, détectée
-mécaniquement par `prepass/composition.py`) — même si le relecteur est
-d'accord. Les collisions sont **résolues** (B5 résiduel) : le conseil les
-reçoit comme des points à trancher ; `remaining_collisions` ne garde que les
-identités que le conseil laisse volontairement identiques (justifiées).
+mécaniquement par `prepass/composition.py`), violation de la politique
+explicite de noms du travail (D-N10) — même si le relecteur est d'accord. Les
+collisions sont **résolues** (B5 résiduel) : le conseil les reçoit comme des
+points à trancher ; `remaining_collisions` ne garde que les identités que le
+conseil laisse volontairement identiques (justifiées).
 
 La relecture est portée par un rôle **distinct du `judge`** : le juge est un
 petit modèle dédié à la traduction (volume élevé, QA des fenêtres), tandis que
