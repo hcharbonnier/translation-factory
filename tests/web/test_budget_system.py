@@ -124,6 +124,7 @@ async def test_budget_reset_clears_llm_calls(harness: Harness) -> None:
 
     async with harness.session_factory() as session:
         assert (await session.execute(select(LlmCall))).scalars().all() == []
+        assert (await session.execute(select(WorkRow))).scalars().all() != []
         audit_rows = (
             await session.execute(select(AuditLog).where(AuditLog.action == "budget.reset"))
         ).scalars().all()

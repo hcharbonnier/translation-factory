@@ -474,6 +474,20 @@ async def test_analytics_reset_work_scope_and_all(client: httpx.AsyncClient, app
 
     async with app.state.session_factory() as session:
         assert (await session.execute(select(LlmCallRow))).scalars().all() == []
+        assert len((await session.execute(select(RunRow))).scalars().all()) == 2
+        assert len((await session.execute(select(JobRow))).scalars().all()) == 3
+        assert len((await session.execute(select(ChapterRow))).scalars().all()) == 4
+        assert len((await session.execute(select(SegmentRow))).scalars().all()) == 4
+        audit_rows = (
+            await session.execute(
+                select(AuditLog)
+                .where(AuditLog.action == "analytics.reset")
+                .order_by(AuditLog.id)
+            )
+        ).scalars().all()
+        assert len(audit_rows) == 2
+        assert audit_rows[1].entity_id is None
+        assert audit_rows[1].detail == {"deleted": 1, "work_id": None}
     budget = (await client.get("/api/budget")).json()
     assert budget["spent_usd"] == 0.0
 
