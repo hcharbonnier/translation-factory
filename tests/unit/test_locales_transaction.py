@@ -12,6 +12,7 @@ pendant que la traduction tourne, une **seconde session** met a jour une ligne
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -24,7 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from factory.db.orm import Base, Job, LlmCall, Work
 from factory.llm.client import find_llm_call
-from factory.locales.bundle import Bundle, BundleString
+from factory.locales.bundle import Bundle, BundleString, bundle_items
 from factory.locales.translate import TranslatedItem, translate_bundle
 
 
@@ -114,6 +115,58 @@ class RecordingGateway:
         await session.flush()
         if self._fail_after_flush_at is not None and index == self._fail_after_flush_at:
             raise RuntimeError("panne simulee apres le flush du lot")
+        return schema(items=items), call
+
+
+class ConcurrentGateway:
+    """Passerelle factice concurrente : mesure le recouvrement, n'ecrit pas en base.
+
+    `delays` fixe un delai par index de lot (lu dans la cle d'idempotence) : les
+    lots peuvent ainsi finir dans un ordre different de leur ordre d'emission.
+    """
+
+    def __init__(self, delay: float = 0.02, delays: dict[int, float] | None = None) -> None:
+        self.live = 0
+        self.peak = 0
+        self.sessions: list[Any] = []
+        self.completion_order: list[int] = []
+        self._delay = delay
+        self._delays = delays or {}
+        self._lock = asyncio.Lock()
+
+    async def complete(
+        self,
+        *,
+        session: AsyncSession,
+        role: str,
+        messages: list[dict[str, str]],
+        schema: type[Any],
+        idempotency_key: str,
+        prompt_version: str | None = None,
+        **_kwargs: Any,
+    ) -> tuple[Any, LlmCall]:
+        chunk_index = int(idempotency_key.rsplit(":c", 1)[1].split(":", 1)[0])
+        async with self._lock:
+            self.live += 1
+            self.peak = max(self.peak, self.live)
+            self.sessions.append(session)
+        try:
+            await asyncio.sleep(self._delays.get(chunk_index, self._delay))
+        finally:
+            async with self._lock:
+                self.live -= 1
+                self.completion_order.append(chunk_index)
+        payload = json.loads(messages[-1]["content"])
+        items = [
+            TranslatedItem(key=item["key"], text=f"fr:{item.get('text', '')}") for item in payload["items"]
+        ]
+        call = LlmCall(
+            role=role,
+            model=f"stub-{chunk_index}",
+            prompt_version=prompt_version,
+            idempotency_key=idempotency_key,
+            status="ok",
+        )
         return schema(items=items), call
 
 
@@ -302,6 +355,61 @@ async def test_resume_reuses_committed_chunks_by_idempotency_key(
     assert len(calls) == 3
     assert (await _scalar_count(session_factory, LlmCall)) == 3
     assert bundle.locale == "fr"
+
+
+@pytest.mark.parametrize("concurrency", [0, 3])
+async def test_translate_bundle_runs_chunks_concurrently_in_order(
+    lock_engine: AsyncEngine, tmp_path: Path, concurrency: int
+) -> None:
+    """Avec une fabrique, les lots tournent en parallele mais restent ordonnes.
+
+    `concurrency=0` (illimite) et `3` couvrent les deux bornes ; les delais
+    inverses forcent des arrivees non monotones, pour prouver que la progression
+    l'est malgre tout.
+    """
+    session_factory = async_sessionmaker(lock_engine, expire_on_commit=False)
+    gateway = ConcurrentGateway(delays={0: 0.05, 1: 0.02, 2: 0.005})
+    progress: list[tuple[int, int]] = []
+
+    async with session_factory() as session:
+        bundle, calls = await translate_bundle(
+            session,
+            gateway,  # type: ignore[arg-type]
+            source=_source_bundle(),
+            target_locale="fr",
+            target_language="Francais",
+            prompts_dir=_write_prompt(tmp_path),
+            prompt_version="v-test",
+            on_progress=lambda done, total: progress.append((done, total)),
+            session_factory=session_factory,
+            concurrency=concurrency,
+        )
+
+    # Les lots finissent dans l'ordre inverse de leur emission : le resultat ne
+    # doit pas en dependre.
+    assert gateway.completion_order == [2, 1, 0]
+
+    # Tous les lots sont traduits, et les resultats suivent l'ordre des lots.
+    assert len(calls) == 3
+    assert [call.idempotency_key.split(":c")[1].split(":")[0] for call in calls] == [
+        "0",
+        "1",
+        "2",
+    ]
+    assert [call.model for call in calls] == ["stub-0", "stub-1", "stub-2"]
+    assert [item.key for item in bundle_items(bundle)] == [f"key.{index}" for index in range(85)]
+    assert bundle.strings["key.0"].text == "fr:source 0"
+    assert bundle.strings["key.84"].text == "fr:source 84"
+    assert len(bundle.strings) == 85
+    # `first_model` vient du premier lot, jamais de la premiere arrivee.
+    assert bundle.generator == "llm:stub-0"
+
+    # Progression monotone (compteur partage sous verrou), jamais l'ordre d'arrivee.
+    assert progress == [(1, 3), (2, 3), (3, 3)]
+
+    # Le fan-out est reellement parallele : plusieurs lots en vol, sessions dediees.
+    assert gateway.peak > 1
+    assert len({id(session) for session in gateway.sessions}) == 3
 
 
 async def _scalar_count(
