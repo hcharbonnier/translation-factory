@@ -100,10 +100,19 @@ def test_measurement_block_lists_each_dimension_and_rule() -> None:
     block = measurement_policy_block(
         {"measurements": {"distance": "metric", "temperature": "celsius"}}
     )
-    for dimension in MEASUREMENT_DIMENSIONS:
-        assert dimension.value in block
+    for label in (
+        "distance et longueur",
+        "poids",
+        "volume",
+        "surface",
+        "vitesse",
+        "temperature",
+    ):
+        assert label in block
     assert "original" in block
     assert "conversion" in block
+    assert "metric" in block
+    assert "celsius" in block
 
 
 def test_default_policy_keeps_context_hash_and_stable_prefix() -> None:
@@ -123,8 +132,11 @@ def test_measurement_change_changes_hash_and_adds_block() -> None:
     assert metric.measurement_block in metric.stable_prefix
 
 
-def test_name_only_change_still_changes_hash_without_measurement_block() -> None:
+def test_name_only_change_still_works_without_measurement_block() -> None:
     default = _assemble(None)
     names = _assemble({"characters": "keep"})
-    assert default.context_hash != names.context_hash
+    # La politique de noms ne contraint que la pre-passe : elle n'ajoute aucun
+    # bloc de mesures et ne change pas le contexte de traduction.
     assert names.measurement_block == ""
+    assert names.context_hash == default.context_hash
+    assert names.stable_prefix == default.stable_prefix
