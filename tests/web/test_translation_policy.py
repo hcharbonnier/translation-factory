@@ -115,12 +115,17 @@ async def test_policy_put_round_trip_validation_audit_and_archived_guard(app_lif
         assert body["origin_title"] is None
         confirmed_at = body["confirmed_at"]
         assert isinstance(confirmed_at, str), "le PUT explicite confirme la politique"
-        datetime.fromisoformat(confirmed_at.replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(confirmed_at.replace("Z", "+00:00"))
         again = await client.get("/api/works/w1/translation-policy")
         assert again.json()["organizations"] == "translate"
         assert again.json()["measurements"]["distance"] == "metric"
         assert again.json()["measurements"]["temperature"] == "celsius"
-        assert again.json()["confirmed_at"] == confirmed_at, "GET renvoie la confirmation"
+        returned = datetime.fromisoformat(
+            again.json()["confirmed_at"].replace("Z", "+00:00")
+        )
+        assert returned.replace(tzinfo=None) == parsed.replace(tzinfo=None), (
+            "GET renvoie la confirmation (SQLite perd la timezone au stockage)"
+        )
 
         invalid = await client.put(
             "/api/works/w1/translation-policy",

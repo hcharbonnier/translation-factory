@@ -246,8 +246,8 @@ it("shows the inherited origin notice on the grouped card", async () => {
 
 it("warns before launching an unconfirmed prepass and can cancel", async () => {
   const { calls } = setup(makeWork());
-  await screen.findByRole("heading", { name: /2\. Prepass/i });
-  fireEvent.click(buttonStartingWith(stageCard(/2\. Prepass/i), "Start"));
+  await screen.findByRole("heading", { name: /2\. Prepare the vocabulary/i });
+  fireEvent.click(buttonStartingWith(stageCard(/2\. Prepare the vocabulary/i), "Start"));
 
   const dialog = await screen.findByRole("dialog");
   expect(within(dialog).getByText(/Translation settings not confirmed/i)).toBeTruthy();
@@ -259,8 +259,8 @@ it("warns before launching an unconfirmed prepass and can cancel", async () => {
 
 it("launches anyway from the unconfirmed prepass warning", async () => {
   const { calls } = setup(makeWork());
-  await screen.findByRole("heading", { name: /2\. Prepass/i });
-  fireEvent.click(buttonStartingWith(stageCard(/2\. Prepass/i), "Start"));
+  await screen.findByRole("heading", { name: /2\. Prepare the vocabulary/i });
+  fireEvent.click(buttonStartingWith(stageCard(/2\. Prepare the vocabulary/i), "Start"));
 
   const dialog = await screen.findByRole("dialog");
   fireEvent.click(within(dialog).getByRole("button", { name: /Launch anyway/i }));
@@ -276,8 +276,8 @@ it("launches anyway from the unconfirmed prepass warning", async () => {
 
 it("opens the settings dialog from the prepass warning without launching", async () => {
   const { calls } = setup(makeWork());
-  await screen.findByRole("heading", { name: /2\. Prepass/i });
-  fireEvent.click(buttonStartingWith(stageCard(/2\. Prepass/i), "Start"));
+  await screen.findByRole("heading", { name: /2\. Prepare the vocabulary/i });
+  fireEvent.click(buttonStartingWith(stageCard(/2\. Prepare the vocabulary/i), "Start"));
 
   const warning = await screen.findByRole("dialog");
   fireEvent.click(within(warning).getByRole("button", { name: /Define translation settings/i }));
@@ -291,9 +291,9 @@ it("opens the settings dialog from the prepass warning without launching", async
 
 it("launches a confirmed prepass directly, even with default values", async () => {
   const { calls } = setup(makeWork({ confirmed_at: "2026-12-05T12:00:00Z" }));
-  await screen.findByRole("heading", { name: /2\. Prepass/i });
+  await screen.findByRole("heading", { name: /2\. Prepare the vocabulary/i });
   expect(screen.getByText(/^Configured$/i)).toBeTruthy();
-  fireEvent.click(buttonStartingWith(stageCard(/2\. Prepass/i), "Start"));
+  fireEvent.click(buttonStartingWith(stageCard(/2\. Prepare the vocabulary/i), "Start"));
 
   await waitFor(() => {
     const posts = calls.filter(
@@ -303,3 +303,4 @@ it("launches a confirmed prepass directly, even with default values", async () =
   });
   expect(screen.queryByText(/Translation settings not confirmed/i)).toBeNull();
 });
+
