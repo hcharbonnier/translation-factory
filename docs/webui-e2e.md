@@ -86,9 +86,9 @@ npm run e2e
    vérification que le corps multipart contient bien la partie fichier avec le
    nom `smoke-book.txt`. Le rapport d'import doit exposer le lien structurel vers
    l'œuvre.
-2. Liste et pipeline : la liste `/works` est vide avant l'import, puis l'œuvre
-   apparaît sur le tableau de bord ; la vue pipeline s'ouvre avec son titre et
-   son onglet pipeline.
+2. Liste et pipeline : le mock renvoie une liste `/works` vide avant l'import,
+   puis l'œuvre apparaît sur le tableau de bord ; la vue pipeline s'ouvre avec
+   son titre et son onglet pipeline.
 3. Export : aucun lien d'artefact avant le déclenchement ; après le clic sur le
    bouton primaire d'export, le lien de téléchargement apparaît et le fichier
    téléchargé est vérifié (`smoke-work.epub`).
