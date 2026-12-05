@@ -106,7 +106,7 @@ function LlmCallDetailBody({
   onCopy: () => void;
   copyState: "idle" | "copied" | "failed";
 }) {
-  const { t, label, locale } = useI18n();
+  const { t, locale } = useI18n();
   const request = prettyPayload(detail.request_payload);
   const response = prettyPayload(detail.response_payload);
   const thinking =
@@ -123,7 +123,7 @@ function LlmCallDetailBody({
         <MetaItem label={t("hud.col.model")}>{detail.model || call.model}</MetaItem>
         <MetaItem label={t("hud.detail.status")}>
           {LLM_CALL_STATUS_KEYS[detail.status]
-            ? label(LLM_CALL_STATUS_KEYS[detail.status])
+            ? t(LLM_CALL_STATUS_KEYS[detail.status])
             : detail.status}
         </MetaItem>
         <MetaItem label={t("hud.col.duration")}>
@@ -410,7 +410,7 @@ export function LiveHud() {
                                   status={call.status}
                                   label={
                                     LLM_CALL_STATUS_KEYS[call.status]
-                                      ? label(LLM_CALL_STATUS_KEYS[call.status])
+                                      ? t(LLM_CALL_STATUS_KEYS[call.status])
                                       : call.status
                                   }
                                 />
