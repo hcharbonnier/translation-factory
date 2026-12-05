@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from factory.db.orm import Base, Job, LlmCall, Work
 from factory.locales.bundle import Bundle, BundleString
-from factory.locales.translate import TranslatedChunk, TranslatedItem, translate_bundle
+from factory.locales.translate import TranslatedItem, translate_bundle
 
 
 class RecordingGateway:
