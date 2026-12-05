@@ -953,10 +953,21 @@ export interface WorkPurge {
 
 // ------------------------------------------------------------------ W6 : système
 
+export interface BackendHealth {
+  id: string;
+  name: string;
+  ok: boolean;
+  status_code: number | null;
+  latency_ms: number | null;
+  detail: string | null;
+}
+
 export interface ServiceHealth {
   name: string;
   ok: boolean;
+  status: "ok" | "down" | "not_configured";
   detail: string | null;
+  backends: BackendHealth[];
 }
 
 export interface Health {

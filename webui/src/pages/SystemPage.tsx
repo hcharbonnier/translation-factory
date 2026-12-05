@@ -51,6 +51,19 @@ const PROGRESS_KEY: Record<string, string> = {
   interrupted: "system.languages_status_interrupted",
 };
 
+/** États de service renvoyés par l'API : libellé et ton de la pastille. */
+const SERVICE_KEY: Record<string, string> = {
+  ok: "system.service_ok",
+  down: "system.service_down",
+  not_configured: "system.service_not_configured",
+};
+
+const SERVICE_TONE: Record<string, "ok" | "danger" | "neutral"> = {
+  ok: "ok",
+  down: "danger",
+  not_configured: "neutral",
+};
+
 const BUDGET_RESET_INVALIDATED_KEYS = [
   ["analytics"],
   ["budget"],
@@ -317,11 +330,35 @@ export function SystemPage() {
           <ul className="space-y-2">
             {health.data.services.map((s) => (
               <li key={s.name} className="flex flex-wrap items-center gap-2.5 text-sm">
-                <Chip tone={s.ok ? "ok" : "danger"}>
-                  {s.ok ? t("system.service_ok") : t("system.service_down")}
+                <Chip tone={SERVICE_TONE[s.status] ?? "neutral"}>
+                  {t(SERVICE_KEY[s.status] ?? "system.service_down")}
                 </Chip>
                 <span className="font-medium text-ink">{s.name}</span>
                 {s.detail && <span className="text-xs text-ink-mute">{s.detail}</span>}
+                {s.backends.length > 0 && (
+                  <ul className="mt-1 w-full space-y-1 pl-5">
+                    <li className="text-xs font-medium text-ink-mute">
+                      {t("system.llm.backends_title")}
+                    </li>
+                    {s.backends.map((backend) => (
+                      <li key={backend.id} className="flex flex-wrap items-center gap-2 text-xs">
+                        <Chip tone={backend.ok ? "ok" : "danger"}>
+                          {backend.ok
+                            ? t("system.llm.backend_ok")
+                            : t("system.llm.backend_down")}
+                        </Chip>
+                        <span className="font-medium text-ink-soft">{backend.name}</span>
+                        {backend.status_code != null && (
+                          <span className="text-ink-mute">HTTP {backend.status_code}</span>
+                        )}
+                        {backend.latency_ms != null && (
+                          <span className="text-ink-mute">{backend.latency_ms} ms</span>
+                        )}
+                        {backend.detail && <span className="text-ink-mute">{backend.detail}</span>}
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </li>
             ))}
           </ul>

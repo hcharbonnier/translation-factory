@@ -21,7 +21,9 @@ Ce module ne touche jamais au secret : la clé est résolue depuis la base par
 
 from __future__ import annotations
 
+import re
 import time
+from dataclasses import dataclass
 from typing import Any
 
 import httpx
@@ -31,6 +33,75 @@ from factory.db.orm import LlmBackend
 
 class CatalogError(RuntimeError):
     """Listing fournisseur injoignable ou illisible."""
+
+
+@dataclass(frozen=True)
+class BackendHealth:
+    """Joignabilité d'un backend (sonde HTTP) : jamais de secret ni de corps."""
+
+    backend_id: str
+    name: str
+    ok: bool
+    status_code: int | None = None
+    latency_ms: int | None = None
+    detail: str | None = None
+
+
+def _short_error(exc: BaseException) -> str:
+    """Type et message courts ; toute URL (donc tout credential d'URL) est masquée."""
+    message = " ".join(str(exc).split())
+    message = re.sub(r"\w[\w+.-]*://\S+", "<url>", message)
+    return f"{type(exc).__name__}: {message}"[:200] if message else type(exc).__name__
+
+
+async def probe_backend(
+    backend: LlmBackend,
+    *,
+    timeout_s: float = 3.0,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> BackendHealth:
+    """Sonde l'API d'un backend : toute réponse HTTP prouve la joignabilité.
+
+    On n'appelle ni le listing ni un modèle (et on n'envoie aucun secret) :
+    une réponse 401/403/404/405 suffit. Seuls DNS/TCP/TLS/timeout/transport
+    sont « hors service ». Le corps de la réponse n'est jamais lu ni renvoyé.
+    """
+    url = (backend.base_url or "").rstrip("/")
+    if not url:
+        return BackendHealth(
+            backend_id=backend.id,
+            name=backend.name,
+            ok=False,
+            detail="adresse vide",
+        )
+    started = time.perf_counter()
+    try:
+        async with (
+            httpx.AsyncClient(
+                timeout=httpx.Timeout(timeout_s),
+                follow_redirects=False,
+                transport=transport,
+            ) as client,
+            client.stream("GET", url) as response,
+        ):
+            status_code = response.status_code
+    except Exception as exc:  # noqa: BLE001 - l'échec est rapporté sans secret
+        latency_ms = int((time.perf_counter() - started) * 1000)
+        return BackendHealth(
+            backend_id=backend.id,
+            name=backend.name,
+            ok=False,
+            latency_ms=latency_ms,
+            detail=_short_error(exc),
+        )
+    latency_ms = int((time.perf_counter() - started) * 1000)
+    return BackendHealth(
+        backend_id=backend.id,
+        name=backend.name,
+        ok=True,
+        status_code=status_code,
+        latency_ms=latency_ms,
+    )
 
 
 #: Registre communautaire de métadonnées (`models.dev`) — croisement des

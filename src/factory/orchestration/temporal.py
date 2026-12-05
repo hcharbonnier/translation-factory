@@ -6,12 +6,77 @@ réel (`temporalio`). Le workflow_id reste `book-{work_id}` (parité avec la CLI
 
 from __future__ import annotations
 
-from dataclasses import asdict, is_dataclass
+import asyncio
+import time
+from dataclasses import asdict, dataclass, is_dataclass
 from typing import Any, Protocol
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from factory.db import persist
+
+#: Borne de la sonde Temporal : une page Web ne doit pas attendre un serveur
+#: absent plus de quelques secondes (même ordre que la sonde LLM).
+TEMPORAL_PROBE_TIMEOUT_S = 3.0
+
+
+@dataclass(frozen=True)
+class TemporalReachability:
+    """Résultat d'une sonde de joignabilité Temporal (lecture seule)."""
+
+    ok: bool
+    latency_ms: int | None = None
+    detail: str | None = None
+
+
+def _short_error(exc: BaseException) -> str:
+    """Message court et sans secret (adresse publique seulement, jamais de creds)."""
+    message = " ".join(str(exc).split())
+    return f"{type(exc).__name__}: {message}"[:200] if message else type(exc).__name__
+
+
+async def probe_temporal(
+    address: str, *, timeout_s: float = TEMPORAL_PROBE_TIMEOUT_S
+) -> TemporalReachability:
+    """Sonde réelle d'un serveur Temporal : RPC de santé borné, client non retenu.
+
+    `Client.connect` seul ne prouve rien (la connexion gRPC est paresseuse) :
+    la sonde ouvre un client `lazy`, émet le RPC de santé du `WorkflowService`
+    avec un timeout, puis relâche sa référence. `temporalio` 1.34 n'expose
+    aucun `close` sur le client : supprimer la dernière référence laisse
+    SDK-core libérer la connexion. Aucune commande n'est envoyée : la sonde ne
+    démarre, ne met en pause et n'arrête rien.
+    """
+    from datetime import timedelta
+
+    from temporalio.client import Client
+
+    started = time.perf_counter()
+
+    async def _connect_and_check() -> bool:
+        client = await Client.connect(address, lazy=True)
+        try:
+            return await client.service_client.check_health(
+                timeout=timedelta(seconds=timeout_s)
+            )
+        finally:
+            # Pas de `client.close()` dans temporalio 1.34 : relâcher la
+            # référence permet à SDK-core de fermer la connexion.
+            del client
+
+    try:
+        serving = await asyncio.wait_for(_connect_and_check(), timeout=timeout_s)
+    except Exception as exc:  # noqa: BLE001 - la sonde doit rapporter l'échec
+        latency_ms = int((time.perf_counter() - started) * 1000)
+        return TemporalReachability(ok=False, latency_ms=latency_ms, detail=_short_error(exc))
+    latency_ms = int((time.perf_counter() - started) * 1000)
+    if not serving:
+        return TemporalReachability(
+            ok=False,
+            latency_ms=latency_ms,
+            detail="serveur joignable mais WorkflowService non disponible",
+        )
+    return TemporalReachability(ok=True, latency_ms=latency_ms)
 
 
 class TemporalBridge(Protocol):
@@ -24,6 +89,8 @@ class TemporalBridge(Protocol):
     async def stop(self, workflow_id: str) -> None: ...
 
     async def result(self, workflow_id: str) -> dict[str, Any]: ...
+
+    async def probe(self) -> TemporalReachability: ...
 
 
 def _chapter_scope(params: dict[str, Any], work: Any) -> set[int] | None:
@@ -99,6 +166,10 @@ class RealTemporalBridge:
 
             self._client = await Client.connect(self._address)
         return self._client
+
+    async def probe(self) -> TemporalReachability:
+        """Sonde de joignabilité (RPC de santé réel, client éphémère)."""
+        return await probe_temporal(self._address)
 
     async def _handle(self, workflow_id: str) -> Any:
         client = await self._get_client()
