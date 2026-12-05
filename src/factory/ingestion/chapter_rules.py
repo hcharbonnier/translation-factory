@@ -96,7 +96,14 @@ VOLUME_NAME_MIN_CHARS = 2
 # Numéro de chapitre dans une ligne de titre : arabe (y compris pleine largeur
 # et arabes orientaux) ou romain majuscule d'au moins deux lettres. Les numéros
 # chinois/kanji relèvent des classes explicites des patterns de profil.
-_HEADING_NUM_RE = re.compile(r"\b([0-9０-９٠-٩]+|[IVXLCDM]{2,8})\b")
+# Les bornes sont « pas un caractère de mot ASCII » plutôt que ``\b`` : en
+# coréen (« 제1장 ») et en chinois (« 第1章 »), le chiffre est collé à des lettres
+# non-ASCII, donc sans frontière de mot Unicode ; ``\b`` manquait ces titres et
+# l'heuristique retombait sur le chapitre unique. Un chiffre collé à une lettre
+# ASCII (« COVID19 ») reste exclu.
+_HEADING_NUM_RE = re.compile(
+    r"(?<![A-Za-z0-9_])([0-9０-９٠-٩]+|[IVXLCDM]{2,8})(?![A-Za-z0-9_])"
+)
 _MAX_HEADING_CHARS = 40
 _SENTENCE_END_CHARS = frozenset(".!?。！？…；;:")
 _CLOSING_CHARS = frozenset("'\"”’」』）)]}>》")
