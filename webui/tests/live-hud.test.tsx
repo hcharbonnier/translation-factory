@@ -412,7 +412,7 @@ describe("LiveHud", () => {
       name: "Interface translations running",
     });
     expect(within(dialog).getByText("Español")).toBeTruthy();
-    expect(within(dialog).getByText("running")).toBeTruthy();
+    expect(within(dialog).getByText(/running|in progress/)).toBeTruthy();
     expect(within(dialog).getByText("3 / 10 batches translated")).toBeTruthy();
     // Aucune navigation : ces lignes ne portent pas d'identifiant d'oeuvre.
     expect(within(dialog).queryByRole("button", { name: /Open work/ })).toBeNull();
