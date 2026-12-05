@@ -3257,7 +3257,8 @@ def _payload_line(payload: Mapping[str, Any]) -> str:
 
 def _read_payload_lines(path: Path) -> list[tuple[str, dict[str, Any]]]:
     entries: list[tuple[str, dict[str, Any]]] = []
-    for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+    text = path.read_text(encoding="utf-8")
+    for lineno, line in enumerate(text.split("\n"), 1):
         if not line.strip():
             continue
         try:
@@ -3302,6 +3303,11 @@ def repair_payloads(
             f"{input_sha} != {declared_input_sha}"
         )
     entries = _read_payload_lines(input_path)
+    declared_calls = input_manifest.get("calls")
+    if declared_calls is not None and int(declared_calls) != len(entries):
+        raise JudgeV8Error(
+            f"prepared payload count {len(entries)} != manifest calls {declared_calls}"
+        )
     payloads = [row for _, row in entries]
 
     by_base: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -3311,10 +3317,14 @@ def repair_payloads(
     for base_id, group in by_base.items():
         missing = candidate_only_ids(group[0])
         if missing:
-            if len(group) != PASSES:
-                raise JudgeV8Error(
-                    f"lot {base_id}: {len(group)} payloads, expected {PASSES}"
-                )
+            pass_indexes = {int(payload.get("pass_index", -1)) for payload in group}
+            if len(group) != PASSES or pass_indexes != set(range(PASSES)):
+                raise JudgeV8Error(f"lot {base_id}: payload pass coverage invalid")
+            for payload in group:
+                if candidate_only_ids(payload) != missing:
+                    raise JudgeV8Error(
+                        f"lot {base_id}: candidate-only ids differ across passes"
+                    )
             affected[base_id] = missing
     lot_id_maps: dict[str, dict[str, str]] = {}
     for base_id in affected:
@@ -3322,13 +3332,16 @@ def repair_payloads(
             str(key): str(value)
             for key, value in (by_base[base_id][0].get("id_map") or {}).items()
         }
-    missing_production_ids = sorted(
-        {
-            lot_id_maps[base_id][segment_id]
-            for base_id, ids in affected.items()
-            for segment_id in ids
-        }
-    )
+    missing_production_ids: set[str] = set()
+    for base_id, ids in affected.items():
+        for segment_id in ids:
+            production_id = lot_id_maps[base_id].get(segment_id)
+            if not production_id:
+                raise JudgeV8Error(
+                    f"lot {base_id}: prompt id {segment_id} has no production id"
+                )
+            missing_production_ids.add(production_id)
+    missing_production_ids = sorted(missing_production_ids)
     sources_by_production = load_segment_sources(pilot_db, missing_production_ids)
 
     affected_details: dict[str, list[dict[str, str]]] = {}
@@ -3418,6 +3431,27 @@ def repair_payloads(
                 )
 
     inserted_lines = sum(len(ids) for ids in affected.values())
+    prompt_in = in_dir / "prompt_v8.md"
+    if not prompt_in.exists():
+        raise JudgeV8Error(f"missing prepared prompt: {prompt_in}")
+    prompt_text = prompt_in.read_text(encoding="utf-8")
+    backend_path = in_dir / "backend.json"
+    backend_info: dict[str, Any] = {}
+    if backend_path.exists():
+        raw_backend = read_json(backend_path)
+        if isinstance(raw_backend, dict):
+            backend_info = {
+                key: raw_backend.get(key)
+                for key in (
+                    "backend_id",
+                    "backend_name",
+                    "model",
+                    "provider",
+                    "protocol",
+                    "role",
+                )
+            }
+    resolved_harness = harness_commit or _git_commit()
     out_dir.mkdir(parents=True, exist_ok=True)
     repaired_text = "".join(line + "\n" for line, _ in repaired_entries)
     _atomic_write_text(out_dir / "payloads.jsonl", repaired_text)
@@ -3425,9 +3459,7 @@ def repair_payloads(
         out_dir / "payloads_repair.jsonl",
         "".join(_payload_line(row) + "\n" for row in changed_payloads),
     )
-    prompt_in = in_dir / "prompt_v8.md"
-    if prompt_in.exists():
-        _atomic_write_text(out_dir / "prompt_v8.md", prompt_in.read_text(encoding="utf-8"))
+    _atomic_write_text(out_dir / "prompt_v8.md", prompt_text)
 
     repaired_sha = sha256_file(out_dir / "payloads.jsonl")
     repair_protocol_commit = repair_protocol_commit or _git_commit_for_path(
@@ -3472,7 +3504,8 @@ def repair_payloads(
         "v8_protocol_sha256": input_manifest.get("protocol_sha256"),
         "v8_harness_commit": input_manifest.get("harness_commit")
         or input_manifest.get("git_commit"),
-        "harness_commit": harness_commit or _git_commit(),
+        "harness_commit": resolved_harness,
+        "backend": backend_info,
         "repair_protocol_path": str(DEFAULT_REPAIR_PROTOCOL),
         "repair_protocol_commit": repair_protocol_commit,
     }
@@ -3511,6 +3544,22 @@ def repair_payloads(
             "status": "repair-dry-run" if dry_run else "prepared",
             "payloads_sha256": repaired_sha,
             "calls": len(repaired_entries),
+            "harness_commit": resolved_harness,
+            "git_commit": resolved_harness,
+            "v8_harness_commit": input_manifest.get("harness_commit")
+            or input_manifest.get("git_commit"),
+            "v8_protocol_commit": input_manifest.get("protocol_commit"),
+            "v8_protocol_sha256": input_manifest.get("protocol_sha256"),
+            "repair_protocol_path": str(DEFAULT_REPAIR_PROTOCOL),
+            "repair_protocol_commit": repair_protocol_commit,
+            "backend": {
+                **dict(input_manifest.get("backend") or {}),
+                "backend_id": backend_info.get("backend_id"),
+                "backend_name": backend_info.get("backend_name"),
+                "model": backend_info.get("model") or input_manifest.get("model"),
+                "provider": backend_info.get("provider")
+                or input_manifest.get("provider"),
+            },
             "repair": {
                 "input_payloads_sha256": input_sha,
                 "repaired_payloads_sha256": repaired_sha,
@@ -3519,6 +3568,7 @@ def repair_payloads(
                 "changed_payload_ids": changed_ids,
                 "repair_protocol_path": str(DEFAULT_REPAIR_PROTOCOL),
                 "repair_protocol_commit": repair_protocol_commit,
+                "backend_id": backend_info.get("backend_id"),
             },
         }
     )
@@ -3531,10 +3581,7 @@ def repair_payloads(
             run_dir / "payloads.jsonl",
             "".join(_payload_line(row) + "\n" for row in changed_payloads),
         )
-        if prompt_in.exists():
-            _atomic_write_text(
-                run_dir / "prompt_v8.md", prompt_in.read_text(encoding="utf-8")
-            )
+        _atomic_write_text(run_dir / "prompt_v8.md", prompt_text)
         run_manifest = dict(full_manifest)
         run_manifest.update(
             {
@@ -3611,6 +3658,11 @@ def merge(
         1 for row in old_rows if str(row.get("base_id")) in affected_set
     )
     merged = merge_raw_rows(old_rows, new_rows, affected, changed)
+    expected_total = repair_manifest.get("repaired_payloads_count")
+    if expected_total is not None and len(merged) != int(expected_total):
+        raise JudgeV8Error(
+            f"merged raw has {len(merged)} rows, expected {expected_total}"
+        )
     write_jsonl(merged_raw, merged)
     report = {
         "status": "merged",
@@ -3823,7 +3875,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 journal=journal,
             )
         )
-        manifest["backend"] = {"base_url": args.base_url, "concurrency": args.concurrency}
+        manifest["backend"] = {
+            **dict(manifest.get("backend") or {}),
+            "base_url": args.base_url,
+            "concurrency": args.concurrency,
+        }
         manifest["run"] = {
             key: summary[key]
             for key in (
