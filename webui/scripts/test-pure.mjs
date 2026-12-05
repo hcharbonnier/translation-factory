@@ -575,6 +575,21 @@ assert.equal(
   "budget_tokens : hard_bound",
 );
 assert.equal(
+  reasoningCompatibility({ type: "budget_tokens", mandatory: true }).can_disable,
+  false,
+  "budget_tokens mandatory : borne dure mais kill-switch ignore",
+);
+assert.equal(
+  reasoningCompatibility({ type: "effort" }).can_disable,
+  true,
+  "effort : kill-switch disponible",
+);
+assert.equal(
+  reasoningCompatibility({ type: "effort", mandatory: true }).can_disable,
+  false,
+  "effort mandatory : borne indicative mais kill-switch ignore",
+);
+assert.equal(
   reasoningCompatibility({ type: "effort", values: ["low", "high"] }).status,
   "indicative",
   "effort : borne indicative, pas un plafond dur",

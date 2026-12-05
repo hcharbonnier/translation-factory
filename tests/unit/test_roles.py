@@ -198,9 +198,22 @@ def test_reasoning_compatibility_classification() -> None:
     """Budget dur, effort indicatif, toggle fiable, impose/inconnu incompatible."""
     budget = reasoning_compatibility({"type": "budget_tokens", "min": 1024})
     assert budget.status == "compatible" and budget.hard_bound is True
+    assert budget.can_disable is True
 
     effort = reasoning_compatibility({"type": "effort", "values": ["low", "high"]})
     assert effort.status == "indicative" and effort.hard_bound is False
+    assert effort.can_disable is True
+
+    # Un profil borne mais non desactivable reste borne ; `can_disable` le dit.
+    mandatory_budget = reasoning_compatibility(
+        {"type": "budget_tokens", "mandatory": True}
+    )
+    assert mandatory_budget.status == "compatible"
+    assert mandatory_budget.hard_bound is True
+    assert mandatory_budget.can_disable is False
+    mandatory_effort = reasoning_compatibility({"type": "effort", "mandatory": True})
+    assert mandatory_effort.status == "indicative"
+    assert mandatory_effort.can_disable is False
 
     assert reasoning_compatibility({"type": "toggle"}).status == "compatible"
 

@@ -233,6 +233,20 @@ class ReasoningCompatibility:
         }
 
 
+def _reasoning_refuses_disable(reasoning_options: dict[str, Any]) -> bool:
+    """Le provider refuse-t-il explicitement la desactivation du raisonnement ?
+
+    Tout refus publie gagne : `mandatory` lu par verite (bool, 1, chaine non
+    vide), `can_disable: false` ou `disable: false`. Des champs contradictoires
+    ne peuvent donc jamais produire un faux compatible.
+    """
+    return (
+        bool(reasoning_options.get("mandatory"))
+        or reasoning_options.get("can_disable") is False
+        or reasoning_options.get("disable") is False
+    )
+
+
 def reasoning_compatibility(
     reasoning_options: dict[str, Any] | None,
 ) -> ReasoningCompatibility:
@@ -245,7 +259,9 @@ def reasoning_compatibility(
       plafonner (degradation assumee, signalee dans l'UI) ;
     - `toggle` -> `compatible` si la desactivation est possible, sinon
       `incompatible` (`mandatory: true`, `can_disable: false` ou
-      `disable: false` publies par le provider) ;
+      `disable: false` publies par le provider). Un `toggle` sans refus publie
+      est suppose desactivable (le provider ne publie que on/off) ; un refus
+      explicite gagne toujours, y compris face a un champ contradictoire ;
     - profil absent ou inconnu -> `incompatible` (raison `unknown`).
 
     `None`/`unknown` n'est **pas** un refus inconditionnel : la validation ne
@@ -267,7 +283,7 @@ def reasoning_compatibility(
             status=REASONING_COMPATIBLE,
             profile=profile,
             hard_bound=True,
-            can_disable=True,
+            can_disable=not _reasoning_refuses_disable(reasoning_options),
             reason=REASONING_REASON_BUDGET,
         )
     if profile == "effort":
@@ -275,7 +291,7 @@ def reasoning_compatibility(
             status=REASONING_INDICATIVE,
             profile=profile,
             hard_bound=False,
-            can_disable=True,
+            can_disable=not _reasoning_refuses_disable(reasoning_options),
             reason=REASONING_REASON_EFFORT,
         )
     if profile == "toggle":
@@ -283,11 +299,7 @@ def reasoning_compatibility(
         # chaine non vide) et une desactivation explicitement refusee
         # (`can_disable: false`, `disable: false`) suffit. Des champs
         # contradictoires ne peuvent donc jamais produire un faux compatible.
-        mandatory = (
-            bool(reasoning_options.get("mandatory"))
-            or reasoning_options.get("can_disable") is False
-            or reasoning_options.get("disable") is False
-        )
+        mandatory = _reasoning_refuses_disable(reasoning_options)
         if mandatory:
             return ReasoningCompatibility(
                 status=REASONING_INCOMPATIBLE,

@@ -25,6 +25,14 @@ export interface ReasoningOptionsLike {
   disable?: boolean;
 }
 
+function reasoningRefusesDisable(options: ReasoningOptionsLike): boolean {
+  return (
+    Boolean(options.mandatory) ||
+    options.can_disable === false ||
+    options.disable === false
+  );
+}
+
 /**
  * Repli pur de la garde backend : classe un profil publie en borne dure
  * (`budget_tokens`), indicative (`effort`) ou incompatible (inconnu, raisonnement
@@ -48,7 +56,7 @@ export function reasoningCompatibility(
       status: "compatible",
       profile: options.type,
       hard_bound: true,
-      can_disable: true,
+      can_disable: !reasoningRefusesDisable(options),
       reason: "budget_tokens",
     };
   }
@@ -57,15 +65,12 @@ export function reasoningCompatibility(
       status: "indicative",
       profile: options.type,
       hard_bound: false,
-      can_disable: true,
+      can_disable: !reasoningRefusesDisable(options),
       reason: "effort_indicative",
     };
   }
   if (options.type === "toggle") {
-    const mandatory =
-      Boolean(options.mandatory) ||
-      options.can_disable === false ||
-      options.disable === false;
+    const mandatory = reasoningRefusesDisable(options);
     if (mandatory) {
       return {
         status: "incompatible",

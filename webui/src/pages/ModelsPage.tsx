@@ -707,6 +707,9 @@ function ReasoningCompatibilityNote({
       {compat.status !== "compatible" && (
         <p className="mt-1 text-xs text-ink-mute">{t(compatibilityReasonKey(compat))}</p>
       )}
+      {!compat.can_disable && compat.status !== "incompatible" && (
+        <p className="mt-1 text-xs text-warn">{t("models.models.compat.cannot_disable")}</p>
+      )}
     </div>
   );
 }

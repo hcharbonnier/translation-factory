@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-05T22:21:56.721Z",
+  "generated_at": "2026-12-05T22:31:03.633Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -5243,6 +5243,11 @@
     "models.models.compat.unknown": {
       "text": "No published reasoning profile: this model cannot bound its reasoning tokens.",
       "context": "Explanation for a model with no published reasoning profile.",
+      "help": "models.thinking"
+    },
+    "models.models.compat.cannot_disable": {
+      "text": "This model cannot disable reasoning: thinking: off is ignored by the provider.",
+      "context": "Warning on a bounded/indicative model that still refuses the reasoning kill-switch.",
       "help": "models.thinking"
     },
     "models.models.cost_off_card": {

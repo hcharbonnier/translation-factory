@@ -420,6 +420,11 @@
       "context": "Explanation for a model with no published reasoning profile.",
       "help": "models.thinking"
     },
+    "models.models.compat.cannot_disable": {
+      "text": "This model cannot disable reasoning: thinking: off is ignored by the provider.",
+      "context": "Warning on a bounded/indicative model that still refuses the reasoning kill-switch.",
+      "help": "models.thinking"
+    },
     "models.models.cost_off_card": {
       "text": "cost $0 (outside the SDK card)",
       "context": "Model cost line when the model is not in the SDK pricing card (local or recent model).",
