@@ -971,7 +971,7 @@
       "help": "models.settings"
     },
     "settings.llm_phase_concurrency.help": {
-      "text": "Parallel translation windows inside a run.",
+      "text": "0 means unlimited. Parallel translation windows inside a run.",
       "context": "Setting help text for phase concurrency.",
       "help": "models.settings"
     },

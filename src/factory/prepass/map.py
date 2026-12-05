@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from factory.db.orm import Summary
 from factory.languages import get_profile
 from factory.llm.client import CallPlan, LlmError, LlmGateway, idempotency_key, prompt_fingerprint
+from factory.llm.parallel import optional_semaphore
 from factory.models.ir import Chapter, Work, chapter_hash
 from factory.models.prepass import ChapterExtraction
 from factory.orchestration.errors import JobCanceled
@@ -289,12 +290,15 @@ async def map_work(
 ) -> dict[int, ChapterExtraction]:
     """Extraction de tous les chapitres, parallélisée (concurrency bornée).
 
+    `concurrency <= 0` = illimité : tous les chapitres démarrent, bornés par le
+    nombre de chapitres, `llm_max_concurrency` et le débit.
+
     `checkpoint` (pause coopérative, D-W3) est consulté avant chaque chapitre :
     aucune unité n'est coupée en plein milieu, la reprise repart à la suivante et
     l'idempotence par chapitre garantit zéro doublon. `progress` est appelé après
     chaque chapitre (`phase="map"`, `current`/`total`).
     """
-    sem = asyncio.Semaphore(concurrency)
+    sem = optional_semaphore(concurrency)
     total = len(work.chapters)
     done = 0
 

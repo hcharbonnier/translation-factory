@@ -36,6 +36,7 @@ from factory.db.orm import Translation
 from factory.evaluation.annotation import SheetRow
 from factory.languages import get_profile
 from factory.llm.client import LlmGateway, idempotency_key, prompt_fingerprint
+from factory.llm.parallel import optional_semaphore
 from factory.models.qa import QaCategory, QaSeverity
 
 #: Étiquette de version du prompt d'annotation (journal `llm_calls`, invariant 9).
@@ -209,7 +210,7 @@ async def fill_sheet_proxy(
             ):
                 translations[tr.segment_id] = (tr.id, tr.texte)
         fingerprint = prompt_fingerprint(SYSTEM_PROMPT)
-        sem = asyncio.Semaphore(concurrency)
+        sem = optional_semaphore(concurrency)
 
         async def _one(row: SheetRow) -> tuple[str, SheetRow]:
             found = translations.get(row.segment_id)
@@ -295,7 +296,7 @@ async def fill_candidates_proxy(
     filled: dict[str, SheetRow] = {}
     if todo:
         fingerprint = prompt_fingerprint(SYSTEM_PROMPT)
-        sem = asyncio.Semaphore(concurrency)
+        sem = optional_semaphore(concurrency)
 
         async def _one(row: SheetRow) -> tuple[str, SheetRow]:
             async with sem, session_factory() as call_session:

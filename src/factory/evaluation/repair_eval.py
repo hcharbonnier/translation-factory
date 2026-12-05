@@ -62,6 +62,7 @@ from factory.db.orm import LlmCall, QaResult, Translation
 from factory.db.qa_payload import decode_qa_payload
 from factory.evaluation.annotation import split_for
 from factory.llm.client import LlmGateway, idempotency_key, prompt_fingerprint
+from factory.llm.parallel import optional_semaphore
 from factory.llm.roles import ModelsConfig, RoleConfig
 from factory.models.bible import Bible
 from factory.models.ir import Chapter as ChapterIR
@@ -669,7 +670,7 @@ async def run_stage1(
         work.source_language,
         work.target_language,
     )
-    sem = asyncio.Semaphore(max(1, concurrency))
+    sem = optional_semaphore(concurrency)
 
     async def _one(entry: SampledSegment) -> SegmentEval:
         async with sem:

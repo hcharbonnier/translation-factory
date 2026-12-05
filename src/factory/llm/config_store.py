@@ -386,7 +386,7 @@ def _specs() -> tuple[SettingSpec, ...]:
             minimum=0.0,
             order=17,
         ),
-        SettingSpec("llm_phase_concurrency", "int", _default("llm_phase_concurrency"), minimum=1, order=23),
+        SettingSpec("llm_phase_concurrency", "int", _default("llm_phase_concurrency"), minimum=0, order=23),
         SettingSpec("arc_concurrency", "int", _default("arc_concurrency"), minimum=1, order=24),
         SettingSpec(
             "review_max_decisions",

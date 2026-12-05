@@ -227,7 +227,7 @@ Seuls les segments dont le contexte injecté change sont retraités (D8). Une mo
 • Temporal assure retries avec backoff, timeouts par activité, reprise après crash du worker ou du conteneur.
 • Historique Temporal borné : les workflows manipulent des IDs, jamais de gros contenus ; ChapterWorkflow est un workflow enfant, et BookWorkflow utilise continue-as-new pour éviter la saturation de l'historique sur des milliers de chapitres.
 11. Parallélisme et ordonnancement
-1. Pré-passe (map) : massivement parallèle, plafonné par le budget de débit.
+1. Pré-passe (map) : massivement parallèle, plafonné par le budget de débit. `llm_phase_concurrency` borne les unités indépendantes en vol par phase (défaut 4) ; 0 = illimité, borné seulement par le nombre d'items, `llm_max_concurrency` et le débit.
 2. Gel de la bible v0 après reduce et contrôle qualité.
 3. Arcs en parallèle : jusqu'à N arcs simultanés (N configurable). À l'intérieur d'un arc, les chapitres sont séquentiels pour garantir la continuité avec les dernières lignes traduites.
 4. Démarrage d'un arc : puisque l'arc précédent n'est pas encore traduit, la continuité initiale vient du résumé de pré-passe et du dernier paragraphe du source de l'arc précédent. Une passe de couture retraduit après coup les deux ou trois premiers chapitres de chaque arc avec les vraies dernières lignes traduites de l'arc précédent.

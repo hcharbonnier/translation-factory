@@ -34,6 +34,7 @@ from factory.db.orm import LlmCall, Translation
 from factory.evaluation import annotation, proxy_annotation
 from factory.languages import get_profile
 from factory.llm.client import LlmGateway, idempotency_key, prompt_fingerprint
+from factory.llm.parallel import optional_semaphore
 from factory.llm.roles import ModelsConfig, RoleConfig, without_thinking
 from factory.models.ir import Work
 from factory.translation import pipeline as translation_pipeline
@@ -420,7 +421,7 @@ async def score_texts(
         return {}
     judge_spec = gateway.models.get("judge").spec
     fingerprint = prompt_fingerprint(SCORE_SYSTEM_PROMPT)
-    sem = asyncio.Semaphore(concurrency)
+    sem = optional_semaphore(concurrency)
 
     async def _one(segment_id: str, source: str, text: str) -> tuple[str, float]:
         context_block = (contexts or {}).get(segment_id, "")
@@ -704,7 +705,8 @@ async def run_translator_ab(
         }
         # Les deux côtés partagent les IDs de segment : deux lots indépendants,
         # lancés ensemble, la concurrence déclarée étant répartie entre eux.
-        side_concurrency = max(1, (concurrency + 1) // 2)
+        # 0 = illimité : les deux côtés le restent.
+        side_concurrency = 0 if concurrency <= 0 else max(1, (concurrency + 1) // 2)
         judge_scores_pub, judge_scores_cand = await asyncio.gather(
             score_texts(
                 gateway,

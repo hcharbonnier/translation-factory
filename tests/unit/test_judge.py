@@ -771,6 +771,31 @@ async def test_judge_window_parallel_passes_aggregate_in_pass_order(
     assert len(rows) == 3, "chaque passe journalisée sur sa session dédiée (commit)"
 
 
+async def test_judge_window_unlimited_concurrency_does_not_block(
+    session: AsyncSession, session_factory, tmp_path: Path
+) -> None:
+    """`concurrency=0` = illimité : toutes les passes partent, aucun sémaphore à 0."""
+
+    def handler(model: str, body: dict) -> str:
+        return json.dumps({"issues": [], "confidence": 0.8, "notes": "ok"})
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    outcome = await judge_mod.judge_window(
+        gateway,
+        session,
+        _context(),
+        {"w1.c0002.p00001": "trad"},
+        judge_prompt="PROMPT",
+        confirm_prompt="CONFIRM",
+        prompt_version="v1",
+        judge_model="m/judge",
+        passes=3,
+        session_factory=session_factory,
+        concurrency=0,
+    )
+    assert [p.index for p in outcome.passes] == [0, 1, 2]
+
+
 def _critical_payload() -> dict:
     return {
         "segment_id": "w1.c0002.p00001",

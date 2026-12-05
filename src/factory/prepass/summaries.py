@@ -469,7 +469,10 @@ async def build_arc_summaries(
         if entries:
             active.append((arc, entries))
     limit = unit_limit(session_factory, concurrency)
-    chunk_parallelism = max(1, limit // min(limit, max(1, len(active))))
+    # 0 = illimité (avec fabrique de session) : les lots de pliage le restent.
+    chunk_parallelism = (
+        0 if limit <= 0 else max(1, limit // min(limit, max(1, len(active))))
+    )
 
     async def _one(item: tuple[Arc, list[tuple[str, int, str]]]) -> tuple[int, int, int]:
         arc, entries = item
@@ -487,7 +490,7 @@ async def build_arc_summaries(
                 role=role,
                 thinking=thinking,
                 progress=progress,
-                session_factory=session_factory if chunk_parallelism > 1 else None,
+                session_factory=session_factory if chunk_parallelism != 1 else None,
                 concurrency=chunk_parallelism,
             )
             await store_summary(s, work.id, "arc", arc_ref_id(work.id, arc.index), summary)
