@@ -1315,8 +1315,8 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
 - [!] **Non déployé (05/12/2026)** : les trois changements ci-dessus sont fusionnés
       dans `litellm` à HEAD `9aedb16` mais **ne sont pas déployés** ; le conteneur
       `tf-web` tourne toujours l'image précédente
-      `translation-factory:litellm-a4707c0`. Aucune migration, aucun changement de
-      configuration de production.
+      `translation-factory:litellm-f602ea3` (qui contient les quatre correctifs
+      antérieurs). Aucune migration, aucun changement de configuration de production.
 
 ## 10. Étapes opérateur / hors code (un seul endroit)
 
@@ -1558,7 +1558,7 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
 - [ ] **Mise a jour D-J34 a D-J36 (05/12/2026, raisonnement effectif, garde admin,
       resilience a la troncature)** : trois changements fusionnes dans `litellm` a
       HEAD `9aedb16`, **non deployes** (conteneur `tf-web` toujours sur
-      `translation-factory:litellm-a4707c0`). D-J34 : bornes de raisonnement par
+      `translation-factory:litellm-f602ea3`). D-J34 : bornes de raisonnement par
       defaut resolues avant le `spec` (0 role change sur la configuration courante).
       D-J35 : garde profile-aware de l'admin Modeles (badge, sauvegarde bloquee).
       D-J36 : troncature du juge -> un repli `thinking=False`, puis indisponibilite
