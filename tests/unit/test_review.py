@@ -456,6 +456,167 @@ def test_needs_council_truth_table() -> None:
     assert needs_council(agree, _dec("甲", "Jia"), in_composite=True)
 
 
+def _policy(**overrides: str) -> dict[str, str]:
+    """Politique normalisée : `auto` partout, catégories surchargées."""
+    from factory.translation_policy import default_policy
+
+    return {**default_policy(), **overrides}
+
+
+def test_policy_keep_routes_until_source_form_is_chosen() -> None:
+    """(vi) `keep` : stratégie `keep` **et** forme source exigées (D-N10).
+
+    Une conservation tracée n'existe que si la forme cible est la forme source ;
+    toute autre stratégie (translate, transliterate, hybrid) contredit le choix.
+    """
+    from factory.prepass.review import _council_reasons, needs_council
+
+    agree = ReviewVerdict(entity_id="w1.e1", agree=True)
+    policy = _policy(characters="keep")
+    # Stratégie `keep` + forme cible = forme source : rien à arbitrer.
+    assert not needs_council(
+        agree, _dec("甲", "甲", strategie="namer : keep"), policy=policy
+    )
+    assert not needs_council(agree, _dec("甲", "甲", strategie="keep"), policy=policy)
+    # Stratégie `keep` mais forme cible différente de la source : violation.
+    assert needs_council(
+        agree, _dec("甲", "Jia", strategie="namer : keep"), policy=policy
+    )
+    assert (
+        _council_reasons(
+            agree,
+            _dec("甲", "Jia", strategie="namer : keep"),
+            in_collision=False,
+            threshold=0.6,
+            policy=policy,
+        )
+        == ["politique de noms : conservation exigée"]
+    )
+    # Chaque autre stratégie contredit la conservation explicite.
+    for strategie in ("translate", "transliterate", "hybrid"):
+        assert needs_council(
+            agree,
+            _dec("甲", "甲", strategie=strategie),
+            policy=policy,
+        ), strategie
+
+
+def test_policy_translate_accepts_translate_and_hybrid_only() -> None:
+    """(vi) `translate` : seules `translate` et `hybrid` respectent le choix.
+
+    `keep` et `transliterate` violent une politique de traduction explicite.
+    """
+    from factory.prepass.review import needs_council
+
+    agree = ReviewVerdict(entity_id="w1.e1", agree=True)
+    policy = _policy(characters="translate")
+    for strategie in ("keep", "transliterate"):
+        assert needs_council(
+            agree,
+            _dec("甲", "Jia", strategie=f"namer : {strategie}"),
+            policy=policy,
+        ), strategie
+    for strategie in ("translate", "hybrid"):
+        assert not needs_council(
+            agree,
+            _dec("甲", "Jia", strategie=f"namer : {strategie}"),
+            policy=policy,
+        ), strategie
+
+
+def test_policy_applies_to_entity_category_only() -> None:
+    """La politique d'une catégorie ne contraint pas les autres types."""
+    from factory.prepass.review import needs_council
+
+    agree = ReviewVerdict(entity_id="w1.e1", agree=True)
+    policy = _policy(places="translate")
+    # Une organisation (faction) n'est pas un lieu : aucune contrainte.
+    assert not needs_council(
+        agree,
+        _dec("青云宗", "Qingyun", type_=EntityType.FACTION, strategie="namer : transliterate"),
+        policy=policy,
+    )
+    # Le lieu, lui, est soumis à la traduction exigée.
+    assert needs_council(
+        agree,
+        _dec("Aldervale", "Aldervale", type_=EntityType.PLACE, strategie="namer : transliterate"),
+        policy=policy,
+    )
+
+
+def test_policy_auto_and_meaningful_add_no_reason() -> None:
+    """`auto` et `meaningful` ne contraignent pas le routage (D-N10)."""
+    from factory.prepass.review import _council_reasons, needs_council
+
+    agree = ReviewVerdict(entity_id="w1.e1", agree=True)
+    for value in ("auto", "meaningful"):
+        policy = _policy(characters=value)
+        for strategie in ("keep", "translate", "transliterate", "hybrid"):
+            decision = _dec("甲", "Jia", strategie=strategie)
+            assert not needs_council(agree, decision, policy=policy), (value, strategie)
+            reasons = _council_reasons(
+                agree, decision, in_collision=False, threshold=0.6, policy=policy
+            )
+            assert not any(reason.startswith("politique de noms") for reason in reasons)
+
+
+def test_policy_reasons_are_additive_and_after_existing_ones() -> None:
+    """Les motifs de politique s'ajoutent après les motifs historiques.
+
+    Un désaccord de relecteur **et** une violation de politique produisent les
+    deux motifs, dans l'ordre historique puis politique.
+    """
+    from factory.prepass.review import _council_reasons
+
+    verdict = ReviewVerdict(
+        entity_id="w1.e1", agree=False, proposed_target_form="Jia bis", reason="ambigu"
+    )
+    reasons = _council_reasons(
+        verdict,
+        _dec("甲", "Jia", strategie="namer : keep"),
+        in_collision=False,
+        threshold=0.6,
+        policy=_policy(characters="translate"),
+    )
+    assert reasons == ["désaccord du relecteur", "politique de noms : traduction exigée"]
+
+
+def test_policy_unknown_or_partial_value_falls_back_to_auto() -> None:
+    """Valeur inconnue ou catégorie absente : dégradation sûre vers `auto`.
+
+    `_policy_reasons` passe par `value_for_entity`, qui normalise la politique :
+    une politique brute illisible ne contraint rien (aucune exception).
+    """
+    from factory.prepass.review import needs_council
+
+    agree = ReviewVerdict(entity_id="w1.e1", agree=True)
+    decision = _dec("甲", "Jia", strategie="namer : keep")
+    assert not needs_council(agree, decision, policy={"characters": "bogus"})
+    assert not needs_council(agree, decision, policy={})
+    # Catégorie absente de la politique : `auto` pour les personnages.
+    assert not needs_council(agree, decision, policy={"places": "translate"})
+
+
+def test_no_policy_preserves_backward_compatible_routing() -> None:
+    """Sans politique (`None`), le routage est identique à l'historique.
+
+    `None` et une politique entièrement `auto` n'ajoutent aucun motif ; une
+    décision auparavant non routée le reste.
+    """
+    from factory.prepass.review import _council_reasons, needs_council
+
+    agree = ReviewVerdict(entity_id="w1.e1", agree=True)
+    decision = _dec("甲", "Jia", strategie="namer : keep")
+    assert not needs_council(agree, decision)
+    assert not needs_council(agree, decision, policy=None)
+    assert not needs_council(agree, decision, policy=_policy())
+    assert _council_reasons(
+        agree, decision, in_collision=False, threshold=0.6
+    ) == _council_reasons(
+        agree, decision, in_collision=False, threshold=0.6, policy=None
+    )
+
+
 def test_review_payload_carries_full_decision() -> None:
     """Payload relecteur enrichi (N3) : stratégie, confiance, forme mécanique.
 
@@ -618,6 +779,104 @@ async def test_review_keep_on_common_type_routes_even_when_agreed(session, tmp_p
     assert outcome.corrections[0].target_form == "Compagnie Rouge"
     assert outcome.corrections[0].auteur == "council"
     assert council_payloads[0][0]["motifs"] == ["conservation non confirmée (keep)"]
+
+
+async def test_review_policy_violation_routes_when_reviewer_agrees(session, tmp_path) -> None:
+    """(vi) Politique `translate` violée : le conseil tranche malgré l'accord.
+
+    Le relecteur approuve une translittération, mais la politique explicite du
+    travail exige une traduction : le motif est objectif et additif.
+    """
+    from factory.models.ir import Work
+    from factory.prepass import review as review_mod
+    from tests.helpers import build_stub_gateway, make_transport
+
+    council_payloads: list[list[dict]] = []
+    eid = entity_id("w1", "甲")
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+            council_payloads.append(json.loads(body["messages"][1]["content"].split(":\n", 1)[1]))
+            return _council_stub(body, {eid: "Jia traduit"})
+        payload = json.loads(body["messages"][1]["content"].split("Décisions à relire :\n")[1])
+        return json.dumps(
+            {"verdicts": [{"entity_id": item["entity_id"], "agree": True} for item in payload]}
+        )
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    work = Work(
+        id="w1",
+        title="T",
+        translation_policy=_policy(characters="translate"),
+    )
+    await _seed(session, work, [eid])
+    decision = _dec("甲", "Jia", strategie="namer : transliterate", confidence=0.9)
+    outcome = await review_mod.review_decisions(
+        gateway,
+        session,
+        work,
+        [decision],
+        prompt_version="v1",
+        reviewer_model="m",
+        council_model="m",
+    )
+    assert len(outcome.corrections) == 1
+    assert outcome.corrections[0].target_form == "Jia traduit"
+    assert council_payloads[0][0]["motifs"] == ["politique de noms : traduction exigée"]
+
+
+async def test_review_policy_and_disagreement_reasons_are_additive(session, tmp_path) -> None:
+    """Désaccord **et** violation de politique : les deux motifs sont transmis."""
+    from factory.models.ir import Work
+    from factory.prepass import review as review_mod
+    from tests.helpers import build_stub_gateway, make_transport
+
+    council_payloads: list[list[dict]] = []
+    eid = entity_id("w1", "甲")
+
+    def handler(model: str, body: dict) -> str:
+        system = body["messages"][0]["content"]
+        if "conseil" in system.lower() or "tranches" in system or "arbitre" in system:
+            council_payloads.append(json.loads(body["messages"][1]["content"].split(":\n", 1)[1]))
+            return _council_stub(body, {eid: "Jia traduit"})
+        payload = json.loads(body["messages"][1]["content"].split("Décisions à relire :\n")[1])
+        return json.dumps(
+            {
+                "verdicts": [
+                    {
+                        "entity_id": item["entity_id"],
+                        "agree": False,
+                        "proposed_target_form": "Jia autre",
+                        "reason": "ambigu",
+                    }
+                    for item in payload
+                ]
+            }
+        )
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    work = Work(
+        id="w1",
+        title="T",
+        translation_policy=_policy(characters="translate"),
+    )
+    await _seed(session, work, [eid])
+    decision = _dec("甲", "Jia", strategie="namer : keep", confidence=0.9)
+    outcome = await review_mod.review_decisions(
+        gateway,
+        session,
+        work,
+        [decision],
+        prompt_version="v1",
+        reviewer_model="m",
+        council_model="m",
+    )
+    assert len(outcome.corrections) == 1
+    assert council_payloads[0][0]["motifs"] == [
+        "désaccord du relecteur",
+        "politique de noms : traduction exigée",
+    ]
 
 
 async def test_review_confirmed_keep_skips_council(session, tmp_path) -> None:
