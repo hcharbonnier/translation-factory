@@ -196,6 +196,11 @@ async def translate_bundle(
     appels) sont toujours rendus **dans l'ordre des lots**, jamais a l'arrivee ;
     la progression est monotone (compteur partage sous verrou).
 
+    Avec une fabrique, **tous** les lots sont tentes meme si l'un echoue, puis la
+    premiere erreur dans l'ordre des lots est levee : les lots deja commites
+    restent valides et une reprise rejoue les manquants (memes cles, index
+    inchanges). Sans fabrique, le premier echec interrompt les lots suivants.
+
     Consequence assumee : la progression est **partielle mais valide** - si un
     lot ulterieur echoue, les lots deja commites restent acquis et une reprise
     rejoue seulement les lots manquants (memes cles d'idempotence). L'appelant
@@ -206,7 +211,9 @@ async def translate_bundle(
     configuree avec `expire_on_commit=False`, comme le fait
     `make_session_factory`, car les objets `LlmCall` renvoyes sont lus apres les
     commits. En parallele, chaque session de lot vient de `session_factory` et
-    est refermee (donc annulee si non commitee) apres son lot.
+    est refermee (donc annulee si non commitee) apres son lot ; elle doit aussi
+    avoir `expire_on_commit=False` pour que les `LlmCall` restent lisibles une
+    fois la session refermee.
     """
     items = bundle_items(source)
     chunks = chunk_items(items)
