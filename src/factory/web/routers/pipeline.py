@@ -287,6 +287,7 @@ async def _translation_policy_out(
         **normalize_policy(work.translation_policy),
         origin=work.translation_policy_origin,
         origin_title=origin_title,
+        confirmed_at=work.translation_policy_confirmed_at,
     )
 
 
@@ -423,6 +424,10 @@ async def set_translation_policy(
                 effective["measurements"][measurement_dimension.value] = value
     work.translation_policy = effective
     work.translation_policy_origin = None
+    # Action explicite de l'utilisateur : la politique est confirmee, meme si
+    # tous les choix sont les valeurs par defaut. Metadonnee hors du JSON et
+    # des empreintes (aucune invalidation), jamais heritee par un tome enfant.
+    work.translation_policy_confirmed_at = utcnow()
     audit.record(
         session,
         action="work.translation_policy.update",

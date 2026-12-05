@@ -46,6 +46,7 @@ const BASE_WORK: WorkDetail = {
     },
     origin: null,
     origin_title: null,
+    confirmed_at: null,
   },
   jobs: [],
   stages: {},

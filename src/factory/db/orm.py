@@ -71,6 +71,13 @@ class Work(Base):
     translation_policy_origin: Mapped[str | None] = mapped_column(
         String(64), nullable=True
     )
+    # Confirmation explicite de la politique (migration `0035`) : chaque PUT
+    # reussi pose la date courante. `NULL` = jamais confirmee (la pre-passe
+    # avertit sans bloquer). Metadonnee hors du JSON de politique et hors de
+    # toute empreinte : elle n'invalide rien. Jamais copiee par l'heritage.
+    translation_policy_confirmed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     arcs: Mapped[list[Arc]] = relationship(back_populates="work")
     chapters: Mapped[list[Chapter]] = relationship(back_populates="work")

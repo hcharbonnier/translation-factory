@@ -22,6 +22,7 @@ const POLICY: TranslationPolicy = {
   },
   origin: null,
   origin_title: null,
+  confirmed_at: null,
 };
 
 describe("measurement policy helpers", () => {

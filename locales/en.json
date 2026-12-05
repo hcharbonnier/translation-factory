@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-05T14:03:00.389Z",
+  "generated_at": "2026-12-05T14:44:26.280Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -1853,6 +1853,76 @@
     "work.name_policy.warning": {
       "text": "Set this policy before the prepass. A change re-runs naming for entities still undecided; existing decisions are not re-litigated.",
       "context": "Warning displayed in the proper-name translation policy panel.",
+      "help": "stage.prepass"
+    },
+    "work.translation_settings.title": {
+      "text": "Translation settings",
+      "context": "Title of the single card on the work pipeline page that groups proper-name and measurement choices.",
+      "help": "stage.prepass"
+    },
+    "work.translation_settings.intro": {
+      "text": "Review and confirm the proper-name and measurement choices before the prepass. Saving is the explicit confirmation.",
+      "context": "Short description under the translation settings card title.",
+      "help": "stage.prepass"
+    },
+    "work.translation_settings.status.configured": {
+      "text": "Configured",
+      "context": "Status chip shown when the translation settings were explicitly confirmed by a user.",
+      "help": "stage.prepass"
+    },
+    "work.translation_settings.status.unconfigured": {
+      "text": "Not configured",
+      "context": "Warning status chip shown when the translation settings were never confirmed.",
+      "help": "stage.prepass"
+    },
+    "work.translation_settings.define": {
+      "text": "Define translation settings",
+      "context": "Button that opens the dialog containing both proper-name and measurement choices.",
+      "help": "stage.prepass"
+    },
+    "work.translation_settings.save": {
+      "text": "Save translation settings",
+      "context": "Button in the translation settings dialog that saves both sections and confirms them.",
+      "help": "stage.prepass"
+    },
+    "work.translation_settings.names_label": {
+      "text": "Proper names",
+      "context": "Label of the compact proper-name summary in the translation settings card.",
+      "help": "stage.prepass"
+    },
+    "work.translation_settings.measurements_label": {
+      "text": "Measurements",
+      "context": "Label of the compact measurement summary in the translation settings card.",
+      "help": "stage.translate"
+    },
+    "work.translation_settings.unconfirmed_hint": {
+      "text": "These settings are not confirmed yet. The prepass asks for confirmation before starting; launching anyway remains possible.",
+      "context": "Warning note shown on the translation settings card while the policy has not been confirmed.",
+      "help": "stage.prepass"
+    },
+    "work.policy_warning.title": {
+      "text": "Translation settings not confirmed",
+      "context": "Title of the warning dialog shown when launching the prepass without confirmed translation settings.",
+      "help": "stage.prepass"
+    },
+    "work.policy_warning.message": {
+      "text": "The proper-name and measurement choices have not been confirmed for this work. Define them now, or launch the prepass anyway.",
+      "context": "Main explanation of the unconfirmed translation settings warning before the prepass.",
+      "help": "stage.prepass"
+    },
+    "work.policy_warning.consequence": {
+      "text": "Launching anyway keeps the current choices. Default values are valid, but they must be saved once to count as confirmed.",
+      "context": "Consequence listed in the unconfirmed translation settings warning dialog.",
+      "help": "stage.prepass"
+    },
+    "work.policy_warning.define": {
+      "text": "Define translation settings",
+      "context": "Primary action of the unconfirmed settings warning that opens the settings dialog.",
+      "help": "stage.prepass"
+    },
+    "work.policy_warning.launch_anyway": {
+      "text": "Launch anyway",
+      "context": "Secondary action of the unconfirmed settings warning that proceeds with the prepass launch.",
       "help": "stage.prepass"
     },
     "work.measurement_policy.title": {

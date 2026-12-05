@@ -74,6 +74,7 @@ function translationPolicy() {
     },
     origin: null,
     origin_title: null,
+    confirmed_at: null,
   };
 }
 

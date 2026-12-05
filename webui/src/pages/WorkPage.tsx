@@ -8,8 +8,9 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import { useDialogFocus } from "../a11y";
 import {
   api,
   workQueryKey,
@@ -41,7 +42,6 @@ import {
 import {
   DEFAULT_NAME_POLICY,
   NAME_POLICY_DIMENSIONS,
-  namePolicyChanged,
   namePolicyDraft,
   namePolicyPayload,
   type NamePolicyDimension,
@@ -50,7 +50,6 @@ import {
 import {
   DEFAULT_MEASUREMENT_POLICY,
   MEASUREMENT_DIMENSIONS,
-  measurementPolicyChanged,
   measurementPolicyDraft,
   measurementPolicyPayload,
   measurementValues,
@@ -244,6 +243,201 @@ function JobResultChips({ result }: { result: Record<string, unknown> }) {
   );
 }
 
+// ------------------------------------------------------- translation settings
+
+type PolicyWarningChoice = "settings" | "launch" | "cancel";
+
+/** Dialogue unique de definition des reglages de traduction (noms + mesures). */
+function TranslationSettingsDialog({
+  namePolicy,
+  measurementPolicy,
+  onNamePolicy,
+  onMeasurementPolicy,
+  onSave,
+  onClose,
+  saving,
+  disabled,
+  origin,
+  originTitle,
+}: {
+  namePolicy: NamePolicyDraft;
+  measurementPolicy: MeasurementPolicyDraft;
+  onNamePolicy: (draft: NamePolicyDraft) => void;
+  onMeasurementPolicy: (draft: MeasurementPolicyDraft) => void;
+  onSave: () => void;
+  onClose: () => void;
+  saving: boolean;
+  disabled: boolean;
+  origin: string | null;
+  originTitle: string | null;
+}) {
+  const { t } = useI18n();
+  const titleId = useId();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const cancelRef = useRef<HTMLButtonElement | null>(null);
+
+  useDialogFocus(dialogRef, cancelRef, true, onClose);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
+      onClick={onClose}
+    >
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="max-h-[88vh] w-full max-w-3xl overflow-y-auto rounded-card border border-line bg-surface p-6 shadow-pop"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <h2 id={titleId} className="flex items-center gap-1 text-base font-semibold text-ink">
+          {t("work.translation_settings.title")}
+          <HelpTip topic="stage.prepass" />
+        </h2>
+        <p className="mt-2 text-sm leading-relaxed text-ink-soft">
+          {t("work.translation_settings.intro")}
+        </p>
+        {origin && (
+          <p className="mt-2 text-xs text-ink-mute">
+            {t("work.name_policy.inherited", { work: originTitle || origin })}
+          </p>
+        )}
+
+        <section className="mt-5">
+          <h3 className="text-sm font-semibold text-ink">{t("work.name_policy.title")}</h3>
+          <p className="mt-1 text-xs text-ink-mute">{t("work.name_policy.intro")}</p>
+          <div className="mt-3 grid gap-4 sm:grid-cols-3">
+            {NAME_POLICY_DIMENSIONS.map((dimension: NamePolicyDimension) => (
+              <Field key={dimension} label={t(`work.name_policy.dimension.${dimension}`)}>
+                <Select
+                  value={namePolicy[dimension]}
+                  disabled={disabled}
+                  onChange={(event) =>
+                    onNamePolicy({
+                      ...namePolicy,
+                      [dimension]: event.target.value as NamePolicyDraft[NamePolicyDimension],
+                    })
+                  }
+                >
+                  <option value="auto">{t("work.name_policy.value.auto")}</option>
+                  <option value="translate">{t("work.name_policy.value.translate")}</option>
+                  <option value="keep">{t("work.name_policy.value.keep")}</option>
+                  <option value="meaningful">{t("work.name_policy.value.meaningful")}</option>
+                </Select>
+              </Field>
+            ))}
+          </div>
+          <HelpNote tone="warning" className="mt-3">
+            {t("work.name_policy.warning")}
+          </HelpNote>
+        </section>
+
+        <section className="mt-6">
+          <h3 className="text-sm font-semibold text-ink">
+            {t("work.measurement_policy.title")}
+          </h3>
+          <p className="mt-1 text-xs text-ink-mute">{t("work.measurement_policy.intro")}</p>
+          <div className="mt-3 grid gap-4 sm:grid-cols-3">
+            {MEASUREMENT_DIMENSIONS.map((dimension: MeasurementDimension) => (
+              <Field
+                key={dimension}
+                label={t(`work.measurement_policy.dimension.${dimension}`)}
+              >
+                <Select
+                  value={measurementPolicy[dimension]}
+                  disabled={disabled}
+                  onChange={(event) =>
+                    onMeasurementPolicy({
+                      ...measurementPolicy,
+                      [dimension]: event.target
+                        .value as MeasurementPolicyDraft[MeasurementDimension],
+                    })
+                  }
+                >
+                  {measurementValues(dimension).map((value) => (
+                    <option key={value} value={value}>
+                      {t(`work.measurement_policy.value.${value}`)}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            ))}
+          </div>
+          <HelpNote tone="warning" className="mt-3">
+            {t("work.measurement_policy.warning")}
+          </HelpNote>
+        </section>
+
+        <div className="mt-6 flex justify-end gap-2">
+          <Button ref={cancelRef} variant="secondary" onClick={onClose}>
+            {t("dialog.cancel")}
+          </Button>
+          <Button variant="primary" busy={saving} disabled={disabled} onClick={onSave}>
+            {t("work.translation_settings.save")}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Avertissement de pre-passe : politique non confirmee, lancement permis. */
+function PolicyWarningDialog({
+  onDefine,
+  onLaunchAnyway,
+  onCancel,
+}: {
+  onDefine: () => void;
+  onLaunchAnyway: () => void;
+  onCancel: () => void;
+}) {
+  const { t } = useI18n();
+  const titleId = useId();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const cancelRef = useRef<HTMLButtonElement | null>(null);
+
+  useDialogFocus(dialogRef, cancelRef, true, onCancel);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
+      onClick={onCancel}
+    >
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="w-full max-w-lg rounded-card border border-line bg-surface p-6 shadow-pop"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <h2 id={titleId} className="flex items-center gap-1 text-base font-semibold text-ink">
+          {t("work.policy_warning.title")}
+          <HelpTip topic="stage.prepass" />
+        </h2>
+        <p className="mt-2 text-sm leading-relaxed text-ink-soft">
+          {t("work.policy_warning.message")}
+        </p>
+        <HelpNote tone="warning" className="mt-3">
+          {t("work.policy_warning.consequence")}
+        </HelpNote>
+        <div className="mt-6 flex flex-wrap justify-end gap-2">
+          <Button ref={cancelRef} variant="secondary" onClick={onCancel}>
+            {t("dialog.cancel")}
+          </Button>
+          <Button variant="secondary" onClick={onLaunchAnyway}>
+            {t("work.policy_warning.launch_anyway")}
+          </Button>
+          <Button variant="primary" onClick={onDefine}>
+            {t("work.policy_warning.define")}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ------------------------------------------------------------- page
 
 export function WorkPage() {
@@ -269,6 +463,10 @@ export function WorkPage() {
   const [measurementPolicy, setMeasurementPolicy] = useState<MeasurementPolicyDraft>(
     DEFAULT_MEASUREMENT_POLICY,
   );
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [policyWarning, setPolicyWarning] = useState<{
+    resolve: (choice: PolicyWarningChoice) => void;
+  } | null>(null);
 
   const work = useQuery({
     queryKey: workQueryKey(workId),
@@ -378,6 +576,7 @@ export function WorkPage() {
       setError(null);
       setNamePolicy(namePolicyDraft(data));
       setMeasurementPolicy(measurementPolicyDraft(data));
+      setSettingsOpen(false);
       invalidate();
     },
     onError,
@@ -391,6 +590,36 @@ export function WorkPage() {
   }
 
   const detail = work.data;
+  const policyConfirmed = Boolean(detail.translation_policy.confirmed_at);
+
+  function openTranslationSettings() {
+    setNamePolicy(namePolicyDraft(detail.translation_policy));
+    setMeasurementPolicy(measurementPolicyDraft(detail.translation_policy));
+    setSettingsOpen(true);
+  }
+
+  function askPolicyConfirmation(): Promise<PolicyWarningChoice> {
+    return new Promise((resolve) => setPolicyWarning({ resolve }));
+  }
+
+  function resolvePolicyWarning(choice: PolicyWarningChoice) {
+    policyWarning?.resolve(choice);
+    setPolicyWarning(null);
+  }
+
+  /** Avertit (sans bloquer) tant que les reglages ne sont pas confirmes. */
+  async function confirmPolicyBeforePrepass(stageKey: string): Promise<boolean> {
+    if (stageKey !== "prepass" || policyConfirmed) {
+      return true;
+    }
+    const choice = await askPolicyConfirmation();
+    if (choice === "settings") {
+      openTranslationSettings();
+      return false;
+    }
+    return choice === "launch";
+  }
+
   const jobsByStage = new Map<string, Job[]>();
   for (const job of detail.jobs) {
     const list = jobsByStage.get(job.stage) ?? [];
@@ -576,6 +805,9 @@ export function WorkPage() {
       }
       return;
     }
+    if (!(await confirmPolicyBeforePrepass(stageKey))) {
+      return;
+    }
     const stage = STAGES.find((s) => s.key === stageKey);
     const unmet = unmetStagePrerequisites(stageKey, detail);
     if (unmet.length > 0) {
@@ -643,6 +875,9 @@ export function WorkPage() {
   }
 
   async function relaunch(job: Job) {
+    if (!(await confirmPolicyBeforePrepass(job.stage))) {
+      return;
+    }
     const stage = STAGES.find((s) => s.key === job.stage);
     const conflicts = await conflictsFor(job.stage);
     if (conflicts === null) {
@@ -917,6 +1152,19 @@ export function WorkPage() {
   const pipelineJob = latestByStage.get("pipeline");
   const pipelineStatus = pipelineJob?.status ?? "none";
 
+  const savedNames = namePolicyDraft(detail.translation_policy);
+  const savedMeasurements = measurementPolicyDraft(detail.translation_policy);
+  const nameSummary = NAME_POLICY_DIMENSIONS.map(
+    (dimension) =>
+      `${t(`work.name_policy.dimension.${dimension}`)}: ` +
+      `${t(`work.name_policy.value.${savedNames[dimension]}`)}`,
+  ).join("; ");
+  const measurementSummary = MEASUREMENT_DIMENSIONS.map(
+    (dimension) =>
+      `${t(`work.measurement_policy.dimension.${dimension}`)}: ` +
+      `${t(`work.measurement_policy.value.${savedMeasurements[dimension]}`)}`,
+  ).join("; ");
+
   return (
     <WorkLayout>
       {drift.data?.deprecated && (
@@ -1063,55 +1311,49 @@ export function WorkPage() {
         </div>
       </Panel>
 
-      {/* Politique de noms : a poser avant la pre-passe. Trois categories
-          independantes, `auto` par defaut pour ne rien changer aux oeuvres
-          existantes. */}
+      {/* Reglages de traduction : noms propres et mesures reunis dans une
+          seule vue. Enregistrer confirme explicitement la politique (meme par
+          defaut) ; la pre-passe avertit tant que la confirmation manque. */}
       <Panel
         className="mb-5"
-        title={t("work.name_policy.title")}
-        description={t("work.name_policy.intro")}
+        title={t("work.translation_settings.title")}
+        description={t("work.translation_settings.intro")}
         actions={
-          <Button
-            size="sm"
-            variant="primary"
-            disabled={
-              !canEdit ||
-              archived ||
-              savePolicy.isPending ||
-              !namePolicyChanged(namePolicy, detail.translation_policy)
-            }
-            onClick={() => savePolicy.mutate()}
-          >
-            {t("work.name_policy.save")}
-          </Button>
+          <>
+            <Chip tone={policyConfirmed ? "ok" : "warn"}>
+              {t(
+                policyConfirmed
+                  ? "work.translation_settings.status.configured"
+                  : "work.translation_settings.status.unconfigured",
+              )}
+            </Chip>
+            {canEdit && (
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={archived}
+                onClick={openTranslationSettings}
+              >
+                {t("work.translation_settings.define")}
+              </Button>
+            )}
+          </>
         }
       >
-        <div className="grid gap-4 sm:grid-cols-3">
-          {NAME_POLICY_DIMENSIONS.map((dimension: NamePolicyDimension) => (
-            <Field
-              key={dimension}
-              label={t(`work.name_policy.dimension.${dimension}`)}
-            >
-              <Select
-                value={namePolicy[dimension]}
-                disabled={!canEdit || archived}
-                onChange={(event) =>
-                  setNamePolicy((current) => ({
-                    ...current,
-                    [dimension]: event.target.value as NamePolicyDraft[NamePolicyDimension],
-                  }))
-                }
-              >
-                <option value="auto">{t("work.name_policy.value.auto")}</option>
-                <option value="translate">{t("work.name_policy.value.translate")}</option>
-                <option value="keep">{t("work.name_policy.value.keep")}</option>
-                <option value="meaningful">
-                  {t("work.name_policy.value.meaningful")}
-                </option>
-              </Select>
-            </Field>
-          ))}
-        </div>
+        <dl className="grid gap-3 text-sm sm:grid-cols-2">
+          <div>
+            <dt className="text-xs font-medium text-ink-mute">
+              {t("work.translation_settings.names_label")}
+            </dt>
+            <dd className="mt-0.5 text-ink-soft">{nameSummary}</dd>
+          </div>
+          <div>
+            <dt className="text-xs font-medium text-ink-mute">
+              {t("work.translation_settings.measurements_label")}
+            </dt>
+            <dd className="mt-0.5 text-ink-soft">{measurementSummary}</dd>
+          </div>
+        </dl>
         {detail.translation_policy.origin && (
           <p className="mt-3 text-xs text-ink-mute">
             {t("work.name_policy.inherited", {
@@ -1121,64 +1363,11 @@ export function WorkPage() {
             })}
           </p>
         )}
-        <HelpNote tone="warning" className="mt-3">
-          {t("work.name_policy.warning")}
-        </HelpNote>
-      </Panel>
-
-      {/* Conventions de mesures : six dimensions, `original` par defaut pour ne
-          rien changer aux oeuvres existantes. Enregistre la politique
-          complete (noms + mesures) pour ne jamais remettre l'autre panneau a
-          zero. */}
-      <Panel
-        className="mb-5"
-        title={t("work.measurement_policy.title")}
-        description={t("work.measurement_policy.intro")}
-        actions={
-          <Button
-            size="sm"
-            variant="primary"
-            disabled={
-              !canEdit ||
-              archived ||
-              savePolicy.isPending ||
-              !measurementPolicyChanged(measurementPolicy, detail.translation_policy)
-            }
-            onClick={() => savePolicy.mutate()}
-          >
-            {t("work.measurement_policy.save")}
-          </Button>
-        }
-      >
-        <div className="grid gap-4 sm:grid-cols-3">
-          {MEASUREMENT_DIMENSIONS.map((dimension: MeasurementDimension) => (
-            <Field
-              key={dimension}
-              label={t(`work.measurement_policy.dimension.${dimension}`)}
-            >
-              <Select
-                value={measurementPolicy[dimension]}
-                disabled={!canEdit || archived}
-                onChange={(event) =>
-                  setMeasurementPolicy((current) => ({
-                    ...current,
-                    [dimension]: event.target
-                      .value as MeasurementPolicyDraft[MeasurementDimension],
-                  }))
-                }
-              >
-                {measurementValues(dimension).map((value) => (
-                  <option key={value} value={value}>
-                    {t(`work.measurement_policy.value.${value}`)}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-          ))}
-        </div>
-        <HelpNote tone="warning" className="mt-3">
-          {t("work.measurement_policy.warning")}
-        </HelpNote>
+        {!policyConfirmed && (
+          <HelpNote tone="warning" className="mt-3">
+            {t("work.translation_settings.unconfirmed_hint")}
+          </HelpNote>
+        )}
       </Panel>
 
       {/* Rail des étapes : l'état de l'étape ET celui de son job, ensemble */}
@@ -1439,6 +1628,29 @@ export function WorkPage() {
         >
           <p className="text-xs text-ink-mute">{t("work.lifecycle.help")}</p>
         </Panel>
+      )}
+
+      {settingsOpen && (
+        <TranslationSettingsDialog
+          namePolicy={namePolicy}
+          measurementPolicy={measurementPolicy}
+          onNamePolicy={setNamePolicy}
+          onMeasurementPolicy={setMeasurementPolicy}
+          onSave={() => savePolicy.mutate()}
+          onClose={() => setSettingsOpen(false)}
+          saving={savePolicy.isPending}
+          disabled={!canEdit || archived}
+          origin={detail.translation_policy.origin}
+          originTitle={detail.translation_policy.origin_title}
+        />
+      )}
+
+      {policyWarning && (
+        <PolicyWarningDialog
+          onDefine={() => resolvePolicyWarning("settings")}
+          onLaunchAnyway={() => resolvePolicyWarning("launch")}
+          onCancel={() => resolvePolicyWarning("cancel")}
+        />
       )}
     </WorkLayout>
   );

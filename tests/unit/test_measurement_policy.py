@@ -165,3 +165,19 @@ def test_slice_context_preserves_measurement_block() -> None:
     sliced = slice_context(context, [context.window.segments[0].id])
     assert sliced.measurement_block == context.measurement_block
     assert sliced.measurement_block in sliced.stable_prefix
+
+def test_confirmation_metadata_does_not_change_context_hash() -> None:
+    """Une metadonnee de confirmation (meme stockee dans le JSON) est ignoree.
+
+    Le contrat est structurel : la confirmation vit hors de la politique. Ce
+    test verrouille aussi la robustesse si un jour une cle inconnue s'y glissait
+    (normalisation), pour que ni l'empreinte ni le contexte ne soient rejoues.
+    """
+    base = {"characters": "keep", "measurements": {"distance": "metric"}}
+    with_confirmation = {
+        **base,
+        "confirmed_at": "2026-12-05T12:00:00+00:00",
+    }
+    assert policy_fingerprint(with_confirmation) == policy_fingerprint(base)
+    assert name_policy_fingerprint(with_confirmation) == name_policy_fingerprint(base)
+    assert _assemble(with_confirmation).context_hash == _assemble(base).context_hash

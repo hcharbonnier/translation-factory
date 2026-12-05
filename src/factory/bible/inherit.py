@@ -331,6 +331,10 @@ async def inherit_translation_policy(
         return False
     child.translation_policy = normalize_policy(parent.translation_policy)
     child.translation_policy_origin = parent.id
+    # La confirmation explicite (`translation_policy_confirmed_at`) n'est
+    # jamais copiee : l'enfant demarre non confirme pour que l'utilisateur
+    # relise et valide ses reglages. On ne remet pas non plus a zero une
+    # confirmation deja posee sur l'enfant.
     await session.flush()
     return True
 
