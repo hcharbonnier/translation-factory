@@ -14,7 +14,7 @@ from __future__ import annotations
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import JSON, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
@@ -57,7 +57,8 @@ async def llm_calls_detail(
         count_stmt = count_stmt.where(LlmCall.status == status_filter)
     total = int((await session.execute(count_stmt)).scalar_one())
     has_debug = or_(
-        LlmCall.request_payload.is_not(None), LlmCall.response_payload.is_not(None)
+        LlmCall.request_payload.is_not(JSON.NULL),
+        LlmCall.response_payload.is_not(None),
     )
     rows = (
         await session.execute(
