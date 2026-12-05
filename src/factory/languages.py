@@ -7,8 +7,13 @@ vouvoiement. Les modules d'ingestion / QA / export consultent le profil au lieu 
 constantes durcies (invariants 1 et 7 préservés : déterminisme et idempotence).
 
 Les profils ``zh-s`` / ``zh-t`` reproduisent exactement le comportement historique
-zh→fr ; les autres profils reçoivent des valeurs par défaut sûres (nomenclature
-identité, typographie identité, QA résiduel par script, ratios neutres).
+zh→fr ; le profil ``fr`` reste la référence figée (non-régression octet pour
+octet). Le jeu prioritaire multilingue (``en``, ``es``, ``de``, ``it``, ``pt``,
+``ru``, ``ja``, ``ko``, ``zh-t``, ``ar``, ``hi``) porte des profils déterministes
+complets (script, sens d'écriture, chapitrage, typographie, pourcentage,
+groupement des nombres). Chaque profil déclare un ``status`` explicite
+(``implemented`` ou ``identity``) et sa raison ; ``other`` est l'identité
+déclarée, jamais un silence.
 
 Aucune dépendance lourde n'est importée ici (``opencc`` / ``pypinyin`` sont chargés
 à la demande par les modules qui en ont besoin), de sorte qu'un environnement sans
@@ -20,6 +25,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from enum import StrEnum
 
 # ---------------------------------------------------------------------------
 # Règles de base (chinois) : conservées telles quelles (non-régression zh→fr).
@@ -301,6 +307,33 @@ _KO_FRONT_RE = re.compile(
     r"^\s*(프롤로그|에필로그|에피로그|부록|서문|후기|작가의 말)\s*(.*?)\s*$"
 )
 
+# --- Profils arabes et hindi (jeu prioritaire multilingue) --------------------
+# Chapitrage : numéros arabes/arabes-indiens et latins/devanagari. Les chiffres
+# Unicode décimaux sont acceptés par `_latin_to_int` (`str.isdigit` + `int`).
+_AR_CHAPTER_RE = re.compile(
+    r"^\s*(?:[\#*>~=_-]\s*)*(?:الفصل|الباب)\s+([0-9٠-٩]+)\s*[.:—–\-]?\s*(.*?)\s*$"
+)
+_AR_VOLUME_RULE_RE = re.compile(
+    r"^\s*(?:[\#*>~=_-]\s*)*(?:الجزء|المجلد)\s+([0-9٠-٩]+)\s*[.:—–\-]?\s*(.*?)\s*$"
+)
+_AR_FRONT_RE = re.compile(
+    r"^\s*(المقدمة|مقدمة|الخاتمة|خاتمة|تمهيد|ملحق)\s*(.*?)\s*$"
+)
+_HI_CHAPTER_RE = re.compile(
+    r"^\s*(?:[\#*>~=_-]\s*)*(?:अध्याय|अधयाय)\s+([0-9०-९]+)\s*[.:—–\-]?\s*(.*?)\s*$"
+)
+_HI_VOLUME_RULE_RE = re.compile(
+    r"^\s*(?:[\#*>~=_-]\s*)*(?:खंड|भाग)\s+([0-9०-९]+)\s*[.:—–\-]?\s*(.*?)\s*$"
+)
+_HI_FRONT_RE = re.compile(
+    r"^\s*(प्रस्तावना|प्राक्कथन|उपसंहार|परिशिष्ट|अनुबंध)\s*(.*?)\s*$"
+)
+
+# Script résiduel arabe / devanagari (source `ar` / `hi`) : même régime que les
+# autres profils non latins — caractères du script source restés dans la cible.
+_AR_RESIDUAL_RE = re.compile(r"[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff]")
+_HI_RESIDUAL_RE = re.compile(r"[\u0900-\u097f]")
+
 # Vouvoiement T-V (E-6) par profil cible. Règles de sélectivité :
 # - les possessifs homographes sont écartés (es : « tu casa » ≠ « tú ») ;
 # - les formes allemandes de politesse restent capitalisées (Sie/Ihr),
@@ -504,6 +537,24 @@ def detect_zh_variant(text: str) -> str:
 # ---------------------------------------------------------------------------
 # Structure des profils.
 # ---------------------------------------------------------------------------
+
+
+class ProfileStatus(StrEnum):
+    """Statut explicite d'un profil de langue (jamais implicite).
+
+    ``implemented`` : le profil porte des règles déterministes propres (script,
+    typographie, chapitrage, QA). ``identity`` : le profil est un repli déclaré
+    — aucune transformation n'est appliquée, la raison est portée par
+    ``LanguageProfile.status_reason``. Ce statut rend la dégradation visible
+    (D-Q9) et évite de confondre « identité par choix » et « profil manquant ».
+    """
+
+    IMPLEMENTED = "implemented"
+    IDENTITY = "identity"
+
+
+DIRECTION_LTR = "ltr"
+DIRECTION_RTL = "rtl"
 
 
 @dataclass(frozen=True)
@@ -724,6 +775,18 @@ class TypographyProfile:
     # ordinaux anglais résiduels : fr seul (`1st` → `1er`).
     format_numbers: bool = False
     format_ordinals: bool = False
+    # --- Multilingue : format des nombres et des pourcentages (déterministe).
+    # ``percent_space`` : espace canonique avant ``%`` — ``None`` = règle
+    # inactive (le texte est laissé tel quel, comportement historique `fr`),
+    # ``""`` = collé (``50%``), ``" "``/NBSP = espace inséré et normalisé.
+    # ``number_thousands_sep`` : séparateur de groupement cible — ``None`` =
+    # pas de regroupement générique (le profil peut garder ``format_numbers``
+    # pour un comportement historique, comme `fr`). Le regroupement n'agit que
+    # sur des nombres non ambigus (au moins deux groupes de trois chiffres,
+    # séparateur homogène, aucun séparateur décimal adjacent).
+    percent_space: str | None = None
+    number_thousands_sep: str | None = None
+    number_decimal_sep: str = "."
 
 
 TYPOGRAPHY_REGISTRY: dict[str, TypographyProfile] = {
@@ -749,6 +812,8 @@ TYPOGRAPHY_REGISTRY: dict[str, TypographyProfile] = {
         quote_close="\u201d",
         nested_open="\u2018",
         nested_close="\u2019",
+        percent_space="",
+        number_thousands_sep=",",
     ),
     "es": TypographyProfile(
         code="es",
@@ -760,6 +825,9 @@ TYPOGRAPHY_REGISTRY: dict[str, TypographyProfile] = {
         nested_open="\u201c",
         nested_close="\u201d",
         dash_spacing="glued",
+        percent_space="\u00a0",
+        number_thousands_sep=".",
+        number_decimal_sep=",",
     ),
     "de": TypographyProfile(
         code="de",
@@ -769,6 +837,9 @@ TYPOGRAPHY_REGISTRY: dict[str, TypographyProfile] = {
         quote_close="\u201c",
         nested_open="\u201a",
         nested_close="\u2018",
+        percent_space="\u00a0",
+        number_thousands_sep=".",
+        number_decimal_sep=",",
     ),
     "it": TypographyProfile(
         code="it",
@@ -778,6 +849,9 @@ TYPOGRAPHY_REGISTRY: dict[str, TypographyProfile] = {
         quote_close="\u00bb",
         nested_open="\u201c",
         nested_close="\u201d",
+        percent_space="",
+        number_thousands_sep=".",
+        number_decimal_sep=",",
     ),
     "ru": TypographyProfile(
         code="ru",
@@ -788,6 +862,9 @@ TYPOGRAPHY_REGISTRY: dict[str, TypographyProfile] = {
         quote_close="\u00bb",
         nested_open="\u201c",
         nested_close="\u201d",
+        percent_space="\u00a0",
+        number_thousands_sep="\u00a0",
+        number_decimal_sep=",",
     ),
     "pt": TypographyProfile(
         code="pt",
@@ -797,6 +874,9 @@ TYPOGRAPHY_REGISTRY: dict[str, TypographyProfile] = {
         quote_close="\u00bb",
         nested_open="\u201c",
         nested_close="\u201d",
+        percent_space="",
+        number_thousands_sep=".",
+        number_decimal_sep=",",
     ),
     "ja": TypographyProfile(
         code="ja",
@@ -807,6 +887,8 @@ TYPOGRAPHY_REGISTRY: dict[str, TypographyProfile] = {
         nested_open="\u300e",
         nested_close="\u300f",
         dash_spacing="glued",
+        percent_space="",
+        number_thousands_sep=",",
     ),
     "zh": TypographyProfile(
         code="zh",
@@ -817,6 +899,8 @@ TYPOGRAPHY_REGISTRY: dict[str, TypographyProfile] = {
         nested_open="\u2018",
         nested_close="\u2019",
         dash_spacing="glued",
+        percent_space="",
+        number_thousands_sep=",",
     ),
     "ko": TypographyProfile(
         code="ko",
@@ -827,6 +911,37 @@ TYPOGRAPHY_REGISTRY: dict[str, TypographyProfile] = {
         nested_open="\u2018",
         nested_close="\u2019",
         dash_spacing="glued",
+        percent_space="",
+        number_thousands_sep=",",
+    ),
+    # Arabe : guillemets français (usage éditorial courant), imbrication
+    # ``‹ ›``. Le texte arabe n'est jamais réordonné : le sens RTL est porté
+    # par ``LanguageProfile.direction`` et le rendu, pas par la typographie.
+    "ar": TypographyProfile(
+        code="ar",
+        title_case="sentence",
+        dialogue_quotes=("\u00ab", "\u00bb", "\u2039", "\u203a", "\u201c", "\u201d", '"'),
+        quote_open="\u00ab",
+        quote_close="\u00bb",
+        nested_open="\u2039",
+        nested_close="\u203a",
+        dash_spacing="spaced",
+        percent_space="",
+        number_thousands_sep="\u066c",
+        number_decimal_sep="\u066b",
+    ),
+    # Hindi : guillemets courbes anglais (``“ ”``), imbrication ``‘ ’``.
+    "hi": TypographyProfile(
+        code="hi",
+        title_case="sentence",
+        dialogue_quotes=("\u201c", "\u201d", "\u2018", "\u2019", '"'),
+        quote_open="\u201c",
+        quote_close="\u201d",
+        nested_open="\u2018",
+        nested_close="\u2019",
+        dash_spacing="spaced",
+        percent_space="",
+        number_thousands_sep=",",
     ),
     "none": TypographyProfile(
         code="none",
@@ -844,6 +959,14 @@ class LanguageProfile:
     # kana), « cyrillic », … ; `None` = script inconnu (profil « other »), le
     # contrôle `target_script` est alors inerte. Vocabulaire : qa.generic.
     script: str | None = None
+    # Sens d'écriture : ``ltr`` par défaut, ``rtl`` pour l'arabe (et l'hébreu
+    # si un profil est ajouté). Métadonnée déclarative : la typographie ne
+    # réordonne jamais le texte — le rendu RTL relève du format de sortie.
+    direction: str = DIRECTION_LTR
+    # Statut explicite (jamais implicite) : ``implemented`` ou ``identity``,
+    # avec la raison portée par ``status_reason``.
+    status: ProfileStatus = ProfileStatus.IMPLEMENTED
+    status_reason: str = "profil déterministe enregistré"
     is_cjk: bool = False  # opencc / pleine largeur / ponctuation CJK
     space_aware: bool = False  # True = langue espacée (préserver les espaces)
     chapter_rules: tuple[ChapterRule, ...] = ()
@@ -1400,9 +1523,87 @@ REGISTRY: dict[str, LanguageProfile] = {
         description_template="자동 번역: {title}",
         gendered_source=True,
     ),
+    "ar": LanguageProfile(
+        code="ar",
+        name="arabe",
+        script="arabic",
+        direction=DIRECTION_RTL,
+        is_cjk=False,
+        space_aware=True,
+        chapter_rules=(ChapterRule(_AR_CHAPTER_RE, _latin_to_int),),
+        front_rules=(_AR_FRONT_RE,),
+        volume_rules=(ChapterRule(_AR_VOLUME_RULE_RE, _latin_to_int),),
+        cleaner=None,
+        segment_rules=None,
+        nomenclature="identity",
+        typography="ar",
+        residual_re=_AR_RESIDUAL_RE,
+        politeness=None,
+        term_rules=TermRules(
+            inflections=("ة", "ات", "ين", "ون", "ها", "هم", "ه", "ك", "ي"),
+            min_core_len=3,
+        ),
+        ratio_bounds=(0.4, 3.0),
+        ratio_min_source_chars=30,
+        number_separators=("\u066c", ",", " ", "\u00a0"),
+        chapter_label="الفصل {n}",
+        glossary_label="المصطلحات",
+        notes_label="ملاحظات",
+        description_template="ترجمة آلية: {title}",
+        gendered_source=True,
+        has_grammatical_gender=True,
+        gender_rules=GenderRules(
+            pronouns={
+                "masculine": ("هو", "ه", "له"),
+                "feminine": ("هي", "ها", "لها"),
+                "plural": ("هم", "هن", "لهم"),
+            }
+        ),
+    ),
+    "hi": LanguageProfile(
+        code="hi",
+        name="hindi",
+        script="devanagari",
+        is_cjk=False,
+        space_aware=True,
+        chapter_rules=(ChapterRule(_HI_CHAPTER_RE, _latin_to_int),),
+        front_rules=(_HI_FRONT_RE,),
+        volume_rules=(ChapterRule(_HI_VOLUME_RULE_RE, _latin_to_int),),
+        cleaner=None,
+        segment_rules=None,
+        nomenclature="identity",
+        typography="hi",
+        residual_re=_HI_RESIDUAL_RE,
+        politeness=None,
+        term_rules=TermRules(
+            inflections=("ा", "े", "ी", "ों", "ें", "ने", "को", "का", "की", "के"),
+            min_core_len=3,
+        ),
+        ratio_bounds=(0.4, 3.0),
+        ratio_min_source_chars=30,
+        number_separators=(",", " ", "\u00a0"),
+        chapter_label="अध्याय {n}",
+        glossary_label="शब्दावली",
+        notes_label="टिप्पणियाँ",
+        description_template="स्वचालित अनुवाद: {title}",
+        gendered_source=True,
+        has_grammatical_gender=True,
+        gender_rules=GenderRules(
+            pronouns={
+                "masculine": ("वह", "उसे", "उसका"),
+                "feminine": ("वह", "उसे", "उसकी"),
+                "plural": ("वे", "उन्हें", "उनका"),
+            }
+        ),
+    ),
     "other": LanguageProfile(
         code="other",
         name="autre",
+        status=ProfileStatus.IDENTITY,
+        status_reason=(
+            "aucun profil enregistré : typographie et règles de script en "
+            "identité explicite (repli visible, jamais silencieux)"
+        ),
         is_cjk=False,
         space_aware=True,
         # Filet de sécurité uniquement : le parser teste pour ce profil le
@@ -1428,6 +1629,80 @@ REGISTRY: dict[str, LanguageProfile] = {
 
 _FALLBACK_CODE = "other"
 
+#: Jeu prioritaire défendu (source ou cible) : profils déterministes complets.
+#: ``zh-Hant`` se normalise en ``zh-t`` (voir ``normalize_language_code``).
+PRIORITY_LANGUAGES: tuple[str, ...] = (
+    "en",
+    "es",
+    "de",
+    "it",
+    "pt",
+    "ru",
+    "ja",
+    "ko",
+    "zh-t",
+    "ar",
+    "hi",
+)
+
+#: Profil de référence : comportement historique zh→fr figé (non-régression).
+REFERENCE_LANGUAGE = "fr"
+
+
+@dataclass(frozen=True)
+class ProfileInventoryEntry:
+    """Vue synthétique d'un profil (inventaire explicite, testable).
+
+    Le schéma expose ce dont dépendent l'ingestion, la QA et l'export : script,
+    sens d'écriture, statut, paire de guillemets, convention de dialogue,
+    espacement des pourcentages et séparateur de milliers. Les valeurs viennent
+    du `LanguageProfile` et de son `TypographyProfile` — jamais dupliquées.
+    """
+
+    code: str
+    name: str
+    script: str | None
+    direction: str
+    status: ProfileStatus
+    status_reason: str
+    typography: str
+    typography_identity: bool
+    dialogue_style: str
+    quote_open: str
+    quote_close: str
+    percent_space: str | None
+    number_thousands_sep: str | None
+
+
+def language_inventory() -> tuple[ProfileInventoryEntry, ...]:
+    """Inventaire ordonné des profils enregistrés (ordre du registre)."""
+    entries: list[ProfileInventoryEntry] = []
+    for profile in REGISTRY.values():
+        typo = TYPOGRAPHY_REGISTRY[profile.typography]
+        entries.append(
+            ProfileInventoryEntry(
+                code=profile.code,
+                name=profile.name,
+                script=profile.script,
+                direction=profile.direction,
+                status=profile.status,
+                status_reason=profile.status_reason,
+                typography=profile.typography,
+                typography_identity=typo.identity,
+                dialogue_style=typo.dialogue_style,
+                quote_open=typo.quote_open,
+                quote_close=typo.quote_close,
+                percent_space=typo.percent_space,
+                number_thousands_sep=typo.number_thousands_sep,
+            )
+        )
+    return tuple(entries)
+
+
+def is_rtl(code: str | None) -> bool:
+    """Vrai si le profil de langue est de sens droite-à-gauche (arabe)."""
+    return get_profile(code).direction == DIRECTION_RTL
+
 # Codes ISO 639-2/3 rencontrés dans les métadonnées (EPUB, Calibre, exports)
 # → code primaire BCP-47 (clé de profil).
 _ISO3_TO_PRIMARY = {
@@ -1445,6 +1720,7 @@ _ISO3_TO_PRIMARY = {
     "ita": "it",
     "por": "pt",
     "ara": "ar",
+    "hin": "hi",
     "nld": "nl",
     "dut": "nl",
     "vie": "vi",
@@ -1608,6 +1884,8 @@ def alias_form_word_bounded_anywhere(text: str, form: str) -> bool:
 _CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 _CYRILLIC_RE = re.compile(r"[\u0400-\u04ff]")
 _ARABIC_RE = re.compile(r"[\u0600-\u06ff]")
+_DEVANAGARI_RE = re.compile(r"[\u0900-\u097f]")
+_HANGUL_RE = re.compile(r"[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]")
 _LATIN_RE = re.compile(r"[A-Za-z]")
 # Marqueurs français forts (diacritiques + mots invariables) pour départager latin.
 _FR_MARKERS_RE = re.compile(r"[àâéèêëîïôûç]|(?:\ble\b|\bla\b|\bdes\b|\bune\b|\best\b|\bet\b)", re.IGNORECASE)
@@ -1617,9 +1895,14 @@ def script_counts(text: str) -> dict[str, int]:
     """Nombre de caractères par script sur un échantillon (50k).
 
     Sert de garde-fou à une déclaration de langue : une langue déclarée
-    contredit par l'évidence du texte (ex. EPUB déclaré ``en`` mais 99 % hanzi,
+    contredite par l'évidence du texte (ex. EPUB déclaré ``en`` mais 99 % hanzi,
     ou inversement un seul hanzi résiduel dans un texte latin) retombe sur la
     détection par script.
+
+    Le dictionnaire garde ses clés historiques (``latin``, ``cjk``, ``kana``,
+    ``cyrillique``, ``arabe``) : les codecs d'ingestion en dépendent. Les scripts
+    hangul et devanagari sont comptés par ``_script_family_counts`` pour la
+    détection de source, sans élargir cette vue consommée ailleurs.
     """
     sample = text[:50_000]
     return {
@@ -1631,13 +1914,24 @@ def script_counts(text: str) -> dict[str, int]:
     }
 
 
+def _script_family_counts(text: str) -> dict[str, int]:
+    """Comptage étendu pour la détection de source (hangul, devanagari inclus)."""
+    sample = text[:50_000]
+    counts = script_counts(sample)
+    counts["hangul"] = len(_HANGUL_RE.findall(sample))
+    counts["devanagari"] = len(_DEVANAGARI_RE.findall(sample))
+    return counts
+
+
 def detect_source_language(text: str) -> str:
     """Détection de la langue source par script (robuste, sans dépendance).
 
     - kana présents → ``ja`` (le japonais contient toujours des kana, le chinois
       jamais ; testé avant la branche CJK car le japonais utilise aussi des kanji) ;
     - sinon le script **dominant** décide : CJK → sous-détection ``zh-s``/``zh-t`` ;
-      cyrillique / arabe → ``other`` ; latin → ``fr`` si marqueurs français, sinon ``en``.
+      hangul → ``ko`` ; cyrillique → ``ru`` ; arabe → ``ar`` ; devanagari → ``hi`` ;
+      latin → ``fr`` si marqueurs français, sinon ``en`` ; script inconnu ou vide
+      → ``other``.
 
     Le script **dominant**, jamais le premier trouvé : un hanzi isolé (glose, nom,
     glyphe cité dans le récit) dans un texte massivement latin ne fait pas une
@@ -1653,10 +1947,27 @@ def detect_source_language(text: str) -> str:
     sample = text[:50_000]
     if _KANA_RE.search(sample):
         return "ja"
-    counts = script_counts(sample)
-    dominant = max(("cjk", "cyrillique", "arabe", "latin"), key=lambda k: counts[k])
+    counts = _script_family_counts(sample)
+    dominant = max(
+        ("cjk", "hangul", "cyrillique", "arabe", "devanagari", "latin"),
+        key=lambda k: counts[k],
+    )
     if counts[dominant] == 0:
         return _FALLBACK_CODE
+    if dominant == "cjk":
+        return detect_zh_variant(sample)
+    if dominant == "hangul":
+        return "ko"
+    if dominant == "cyrillique":
+        return "ru"
+    if dominant == "arabe":
+        return "ar"
+    if dominant == "devanagari":
+        return "hi"
+    if dominant == "latin":
+        return "fr" if _FR_MARKERS_RE.search(sample) else "en"
+    return _FALLBACK_CODE
+
     if dominant == "cjk":
         return detect_zh_variant(sample)
     if dominant == "latin":

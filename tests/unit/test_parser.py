@@ -154,17 +154,17 @@ def test_parse_text_preserves_preamble() -> None:
 
 
 def test_parse_text_heuristic_russian() -> None:
-    # E2.2 : « Глава N » (cyrillique) n'est couvert par aucun mot-clé de profil —
-    # l'heuristique agnostique de script (numéros monotones) découpe.
+    # Profil `ru` réel : « Глава N » est reconnu par le profil (plus de repli
+    # heuristique), avec le titre capturé après le numéro.
     raw = (
         "Глава 1 Начало\nОн проснулся рано утром и выглянул в окно.\n\n"
         "Глава 2 Конец\nИ всё закончилось довольно быстро."
     )
     parsed = parse_text(raw)
-    assert parsed.language == "other"
-    assert parsed.fallback == "heuristic-headings"
+    assert parsed.language == "ru"
+    assert parsed.fallback is None
     assert [c.index for c in parsed.chapters] == [1, 2]
-    assert parsed.chapters[0].title == "Глава 1 Начало"
+    assert parsed.chapters[0].title == "Начало"
     assert parsed.chapters[0].text == "Он проснулся рано утром и выглянул в окно."
 
 
@@ -174,11 +174,14 @@ def test_parse_text_heuristic_arabic() -> None:
         "الفصل 2 النهاية\nوانتهت القصة كما بدأت، بهدوء."
     )
     parsed = parse_text(raw)
-    assert parsed.fallback == "heuristic-headings"
+    assert parsed.language == "ar"
+    assert parsed.fallback is None
     assert [c.index for c in parsed.chapters] == [1, 2]
+    assert parsed.chapters[0].title == "البداية"
 
 
 def test_parse_text_heuristic_unnumbered() -> None:
+
     # Sans aucune numérotation : lignes isolées courtes ≥ 2, blocs de prose
     # suffisants → chapitres à index séquentiels.
     raw = (

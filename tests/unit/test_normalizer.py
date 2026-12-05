@@ -69,5 +69,5 @@ def test_detect_language_french() -> None:
     assert detect_language("Il est entré dans la pièce. C'était très sombre et froid.") == "fr"
 
 
-def test_detect_language_cyrillic_fallback() -> None:
-    assert detect_language("Он вошёл в комнату. Было очень темно и холодно.") == "other"
+def test_detect_language_cyrillic_resolves_russian_profile() -> None:
+    assert detect_language("Он вошёл в комнату. Было очень темно и холодно.") == "ru"
