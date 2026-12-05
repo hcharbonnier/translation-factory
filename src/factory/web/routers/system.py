@@ -13,13 +13,13 @@ from __future__ import annotations
 
 import asyncio
 import re
-from typing import Annotated, Any, cast
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy import CursorResult, delete, func, select, text
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from factory.db.orm import LlmCall
+from factory.db import persist
 from factory.llm import config_store as llm_config
 from factory.llm.catalog import probe_backend
 from factory.orchestration.temporal import TEMPORAL_PROBE_TIMEOUT_S
@@ -163,16 +163,14 @@ async def reset_budget(
     auth: EditorUser,
     session: DbSession,
 ) -> BudgetOut:
-    """Supprime tout l'historique des appels LLM : le consomme repart a zero."""
-    expected = int((await session.execute(select(func.count(LlmCall.id)))).scalar_one())
-    result = cast(
-        "CursorResult[Any]",
-        await session.execute(
-            delete(LlmCall).execution_options(synchronize_session=False)
-        ),
-    )
-    rowcount = result.rowcount
-    deleted = rowcount if rowcount is not None and rowcount >= 0 else expected
+    """Supprime tout l'historique des appels LLM : le consomme repart a zero.
+
+    Suppression par lots commites (verrou d'ecriture SQLite relache entre deux
+    lots) ; la lecture de budget qui suit voit un etat commite et coherent. Un
+    appel LLM insere concurremment apres le debut du reset (id superieur) n'est
+    pas poursuivi et reste compte.
+    """
+    deleted = await persist.delete_llm_calls(session)
     audit.record(
         session,
         action="budget.reset",
@@ -181,7 +179,7 @@ async def reset_budget(
         entity_id=None,
         detail={"deleted": deleted},
     )
-    await session.flush()
+    await session.commit()
     settings = request.app.state.orchestrator.settings
     return await budgetstate.budget_out(session, settings)
 

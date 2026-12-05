@@ -20,6 +20,7 @@ from factory.db.orm import CharacterFact as CharacterFactRow
 from factory.db.orm import Entity as EntityRow
 from factory.db.orm import EntityRelation as EntityRelationRow
 from factory.db.orm import Job as JobRow
+from factory.db.orm import LlmCall as LlmCallRow
 from factory.db.orm import PersonMarker as PersonMarkerRow
 from factory.db.orm import QaResult as QaResultRow
 from factory.db.orm import Segment as SegmentRow
@@ -847,22 +848,71 @@ async def revoke_unevaluated_drafts(session: AsyncSession) -> int:
     return int(result.rowcount or 0)
 
 
-async def save_work(session: AsyncSession, work: WorkIR) -> None:
-    """Insère ou remplace l'œuvre et sa hiérarchie (arcs, chapitres, segments).
+def _add_chapter(session: AsyncSession, work: WorkIR, chapter: Chapter) -> None:
+    """Ajoute un chapitre et ses dependances (notes, segments) a la session."""
+    chapter_id = f"{work.id}.c{chapter.index:04d}"
+    arc_id = _arc_id_for(work, chapter.index)
+    session.add(
+        ChapterRow(
+            id=chapter_id,
+            work_id=work.id,
+            arc_id=arc_id,
+            index=chapter.index,
+            title=chapter.title,
+            char_count=chapter.char_count,
+            segment_count=len(chapter.segments),
+            status="ingested",
+        )
+    )
+    for note in chapter.author_notes:
+        session.add(
+            ChapterAuthorNoteRow(
+                chapter_id=chapter_id,
+                text=note.text,
+                cause=note.cause,
+            )
+        )
+    for segment in chapter.segments:
+        tags = _inline_tags(segment.source_text)
+        session.add(
+            SegmentRow(
+                id=segment.id,
+                chapter_id=chapter_id,
+                index=segment.index,
+                source_text=segment.source_text,
+                source_hash=segment.source_hash,
+                char_count=segment.char_count,
+                type=segment.type.value,
+                inline_tags=json.dumps(tags, ensure_ascii=False) if tags else None,
+            )
+        )
 
-    La ligne `works` est mise à jour **en place** (jamais supprimée) : `jobs`,
-    entités et bible la référencent (FK stricte sur PG, provenance invariant 9).
-    Les dépendances des segments (QA, traductions, termes, risques, signalements
-    d'audit) sont purgées
-    avant recréation — sur **tous** les chapitres existants de l'œuvre, pas
-    seulement ceux de la nouvelle IR (un fichier tronqué ne doit pas laisser
-    d'orphelins). La bible est conservée.
+
+async def save_work(session: AsyncSession, work: WorkIR) -> None:
+    """Insere ou remplace l'oeuvre et sa hierarchie (arcs, chapitres, segments).
+
+    La ligne `works` est mise a jour **en place** (jamais supprimee) : `jobs`,
+    entites et bible la referencent (FK stricte sur PG, provenance invariant 9).
+    Les dependances des segments (QA, traductions, termes, risques, signalements
+    d'audit) sont purgees avant recreation — sur **tous** les chapitres existants
+    de l'oeuvre, pas seulement ceux de la nouvelle IR (un fichier tronque ne doit
+    pas laisser d'orphelins). La bible est conservee.
+
+    **Frontiere de commit (SQLite, un seul ecrivain).** La purge, la fiche
+    `works` et les arcs sont commites d'abord ; chaque chapitre (avec ses notes
+    et segments) est ensuite commite dans sa propre transaction courte. Le
+    `source_sha256` n'est ecrit qu'au commit final : une ingestion interrompue
+    laisse le hash a `NULL` et seulement les chapitres deja commites — elle ne
+    peut donc pas se faire passer pour une oeuvre complete. La re-ingestion est
+    idempotente (la purge retire l'etat partiel). La session de l'appelant est
+    commitee par cette fonction : elle doit etre dediee a l'ingestion (aucune
+    ecriture sans rapport en attente).
     """
     existing = await session.get(WorkRow, work.id)
     if existing is not None:
-        # Dépendances des segments d'abord (FK stricte sur PG) : QA, risques,
+        # Dependances des segments d'abord (FK stricte sur PG) : QA, risques,
         # termes de segment, traductions et signalements d'audit — sinon la
-        # ré-ingestion casse sur `qa_results` puis `segment_risks`.
+        # re-ingestion casse sur `qa_results` puis `segment_risks`.
         chapter_ids = select(ChapterRow.id).where(ChapterRow.work_id == work.id)
         segment_ids = select(SegmentRow.id).where(SegmentRow.chapter_id.in_(chapter_ids))
         translation_ids = select(TranslationRow.id).where(
@@ -887,23 +937,21 @@ async def save_work(session: AsyncSession, work: WorkIR) -> None:
         existing.source_language = work.source_language
         existing.target_language = work.target_language
         existing.source_file = work.source_file
-        existing.source_sha256 = work.source_sha256
-        existing.ingested_at = utcnow()
-        await session.flush()
-
+        # Marqueur d'incompletude : pose au debut, remplace au commit final.
+        existing.source_sha256 = None
+        work_row = existing
     else:
-        session.add(
-            WorkRow(
-                id=work.id,
-                title=work.title,
-                author=work.author,
-                source_language=work.source_language,
-                target_language=work.target_language,
-                source_file=work.source_file,
-                source_sha256=work.source_sha256,
-                translation_policy=work.translation_policy,
-            )
+        work_row = WorkRow(
+            id=work.id,
+            title=work.title,
+            author=work.author,
+            source_language=work.source_language,
+            target_language=work.target_language,
+            source_file=work.source_file,
+            source_sha256=None,
+            translation_policy=work.translation_policy,
         )
+        session.add(work_row)
     for arc in work.arcs:
         session.add(
             ArcRow(
@@ -915,44 +963,27 @@ async def save_work(session: AsyncSession, work: WorkIR) -> None:
                 chapter_end=arc.chapter_end,
             )
         )
-    for chapter in work.chapters:
-        chapter_id = f"{work.id}.c{chapter.index:04d}"
-        arc_id = _arc_id_for(work, chapter.index)
-        session.add(
-            ChapterRow(
-                id=chapter_id,
-                work_id=work.id,
-                arc_id=arc_id,
-                index=chapter.index,
-                title=chapter.title,
-                char_count=chapter.char_count,
-                segment_count=len(chapter.segments),
-                status="ingested",
-            )
-        )
-        for note in chapter.author_notes:
-            session.add(
-                ChapterAuthorNoteRow(
-                    chapter_id=chapter_id,
-                    text=note.text,
-                    cause=note.cause,
-                )
-            )
-        for segment in chapter.segments:
-            tags = _inline_tags(segment.source_text)
-            session.add(
-                SegmentRow(
-                    id=segment.id,
-                    chapter_id=chapter_id,
-                    index=segment.index,
-                    source_text=segment.source_text,
-                    source_hash=segment.source_hash,
-                    char_count=segment.char_count,
-                    type=segment.type.value,
-                    inline_tags=json.dumps(tags, ensure_ascii=False) if tags else None,
-                )
-            )
     await session.commit()
+
+    try:
+        for chapter in work.chapters:
+            _add_chapter(session, work, chapter)
+            await session.commit()
+    except Exception:
+        # Le lot courant est annule ; les chapitres deja commites restent.
+        await session.rollback()
+        raise
+
+    # Commit final : marque l'ingestion complete (hash source + date).
+    await session.execute(
+        update(WorkRow)
+        .where(WorkRow.id == work.id)
+        .values(source_sha256=work.source_sha256, ingested_at=utcnow())
+    )
+    await session.commit()
+    # Le hash final a ete ecrit en SQL : rafraichit l'objet eventuellement en
+    # cache pour que la meme session ne relise pas l'ancien etat.
+    await session.refresh(work_row)
 
 
 # --- Relations entre œuvres (série littéraire) ---------------------------------
@@ -1159,6 +1190,61 @@ async def purge_work(session: AsyncSession, work_id: str) -> dict[str, int]:
     for label, stmt in statements:
         result = cast("CursorResult[Any]", await session.execute(stmt))
         deleted[label] = int(result.rowcount or 0)
+    return deleted
+
+
+LLM_CALL_DELETE_BATCH = 500
+
+
+async def delete_llm_calls(
+    session: AsyncSession,
+    condition: Any | None = None,
+    *,
+    batch_size: int = LLM_CALL_DELETE_BATCH,
+) -> int:
+    """Supprime des `llm_calls` par lots commites (SQLite : un seul ecrivain).
+
+    Le lot est borne a l'`id` maximal visible au debut de l'appel : les appels
+    inseres concurremment ensuite (id superieur) ne sont pas poursuivis et
+    restent visibles pour la lecture de budget qui suit. Chaque lot est commite
+    dans sa propre transaction courte, ce qui relache le verrou d'ecriture entre
+    deux lots. La session de l'appelant est commitee : elle doit etre dediee a
+    cette purge. Retourne le nombre de lignes supprimees.
+    """
+    if batch_size < 1:
+        raise ValueError("batch_size doit etre >= 1")
+    max_stmt = select(func.max(LlmCallRow.id))
+    if condition is not None:
+        max_stmt = max_stmt.where(condition)
+    max_id = (await session.execute(max_stmt)).scalar_one_or_none()
+    if max_id is None:
+        await session.commit()
+        return 0
+
+    deleted = 0
+    while True:
+        ids_stmt = (
+            select(LlmCallRow.id)
+            .where(LlmCallRow.id <= int(max_id))
+            .order_by(LlmCallRow.id)
+            .limit(batch_size)
+        )
+        if condition is not None:
+            ids_stmt = ids_stmt.where(condition)
+        ids = (await session.execute(ids_stmt)).scalars().all()
+        if not ids:
+            break
+        result = cast(
+            "CursorResult[Any]",
+            await session.execute(
+                delete(LlmCallRow)
+                .where(LlmCallRow.id.in_(ids))
+                .execution_options(synchronize_session=False)
+            ),
+        )
+        rowcount = result.rowcount
+        deleted += int(rowcount) if rowcount is not None and rowcount >= 0 else len(ids)
+        await session.commit()
     return deleted
 
 

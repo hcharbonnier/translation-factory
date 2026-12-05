@@ -44,6 +44,7 @@ from factory.context.continuity import (
 from factory.db import persist
 from factory.db.orm import Chapter as ChapterRow
 from factory.db.orm import Segment, Translation
+from factory.db.orm import Work as WorkRow
 from factory.llm.roles import RoleConfig
 from factory.models.bible import Bible
 from factory.models.ir import Chapter, Work
@@ -230,48 +231,121 @@ async def find_stale_chapters(
     return stale
 
 
-async def mark_stale(
-    session: AsyncSession,
-    work_id: str,
-    chapter_indices: list[int],
-) -> int:
-    """Marque les traductions finales des chapitres comme `stale`."""
-    if not chapter_indices:
-        return 0
-    count = 0
-    for ci in chapter_indices:
-        chapter_id = f"{work_id}.c{ci:04d}"
-        n = (
-            (
-                await session.execute(
-                    select(func.count(Translation.id)).where(
-                        Translation.status.in_(FINAL_STATUSES),
-                        Translation.segment_id.in_(
-                            select(Segment.id).where(Segment.chapter_id == chapter_id)
-                        ),
-                    )
-                )
-            )
-            .scalar_one()
-        )
-        if n:
+async def _mark_chapter_stale(session: AsyncSession, work_id: str, chapter_index: int) -> int:
+    """Marque les traductions finales d'un chapitre comme `stale` (sans commit)."""
+    chapter_id = f"{work_id}.c{chapter_index:04d}"
+    n = (
+        (
             await session.execute(
-                update(Translation)
-                .where(
+                select(func.count(Translation.id)).where(
                     Translation.status.in_(FINAL_STATUSES),
                     Translation.segment_id.in_(
                         select(Segment.id).where(Segment.chapter_id == chapter_id)
                     ),
                 )
-                .values(status="stale")
             )
-            # W6 : le compteur de chapitres reflète la file de re-traduction.
+        )
+        .scalar_one()
+    )
+    if n:
+        await session.execute(
+            update(Translation)
+            .where(
+                Translation.status.in_(FINAL_STATUSES),
+                Translation.segment_id.in_(
+                    select(Segment.id).where(Segment.chapter_id == chapter_id)
+                ),
+            )
+            .values(status="stale")
+        )
+        # W6 : le compteur de chapitres reflete la file de re-traduction.
+        await session.execute(
+            update(ChapterRow).where(ChapterRow.id == chapter_id).values(status="stale")
+        )
+    return int(n)
+
+
+async def mark_stale(
+    session: AsyncSession,
+    work_id: str,
+    chapter_indices: list[int],
+    *,
+    batch_commit: bool = False,
+    lock_work: bool = False,
+) -> int:
+    """Marque les traductions finales des chapitres comme `stale`.
+
+    Sans `batch_commit`, une seule instruction met a jour tous les chapitres
+    (transaction courte, atomique avec l'appelant). Avec `batch_commit`, chaque
+    chapitre est commite separement : le verrou d'ecriture SQLite est relache
+    entre deux chapitres et une panne laisse un prefixe `stale` (reprise
+    idempotente : les lignes deja `stale` ne sont plus finales et les autres
+    restent a marquer). `lock_work` re-acquiert le verrou de ligne `works` a
+    chaque lot pour serialiser les ecritures avec la creation de jobs.
+    """
+    if not chapter_indices:
+        return 0
+    if batch_commit:
+        count = 0
+        for ci in sorted({int(index) for index in chapter_indices}):
+            if lock_work:
+                await session.execute(
+                    update(WorkRow)
+                    .where(WorkRow.id == work_id)
+                    .values(job_lock_seq=WorkRow.job_lock_seq + 1)
+                )
+            count += await _mark_chapter_stale(session, work_id, ci)
+            await session.commit()
+        return count
+
+    chapter_ids = [f"{work_id}.c{int(ci):04d}" for ci in sorted(set(chapter_indices))]
+    target_segments = select(Segment.id).where(Segment.chapter_id.in_(chapter_ids))
+    n = (
+        (
             await session.execute(
-                update(ChapterRow).where(ChapterRow.id == chapter_id).values(status="stale")
+                select(func.count(Translation.id)).where(
+                    Translation.status.in_(FINAL_STATUSES),
+                    Translation.segment_id.in_(target_segments),
+                )
             )
-            count += n
+        )
+        .scalar_one()
+    )
+    if n:
+        # Chapitres a marquer : calcules **avant** l'UPDATE des traductions
+        # (apres, plus aucune ligne n'est finale).
+        chapters_with_final = (
+            (
+                await session.execute(
+                    select(Segment.chapter_id)
+                    .join(Translation, Translation.segment_id == Segment.id)
+                    .where(
+                        Translation.status.in_(FINAL_STATUSES),
+                        Segment.chapter_id.in_(chapter_ids),
+                    )
+                    .distinct()
+                )
+            )
+            .scalars()
+            .all()
+        )
+        await session.execute(
+            update(Translation)
+            .where(
+                Translation.status.in_(FINAL_STATUSES),
+                Translation.segment_id.in_(target_segments),
+            )
+            .values(status="stale")
+        )
+        # Seuls les chapitres qui avaient des lignes finales passent `stale`
+        # (meme semantique que la boucle historique, sans faux marquage).
+        await session.execute(
+            update(ChapterRow)
+            .where(ChapterRow.id.in_(chapters_with_final))
+            .values(status="stale")
+        )
     await session.flush()
-    return count
+    return int(n)
 
 
 async def mark_segments_stale(
@@ -330,8 +404,14 @@ async def invalidate_stale(
     prompt_version: str,
     *,
     chapter_indices: Sequence[int] | None = None,
+    batch_commit: bool = False,
+    lock_work: bool = False,
 ) -> list[int]:
-    """Trouve et marque les chapitres stale. Retourne la file priorisée de re-traduction."""
+    """Trouve et marque les chapitres stale. Retourne la file priorisee de re-traduction.
+
+    `batch_commit` / `lock_work` sont transmis a `mark_stale` (voir sa
+    docstring) ; par defaut le marquage reste atomique avec l'appelant.
+    """
     stale = await find_stale_chapters(
         session,
         work_id,
@@ -342,5 +422,11 @@ async def invalidate_stale(
         chapter_indices=chapter_indices,
     )
     if stale:
-        await mark_stale(session, work_id, stale)
+        await mark_stale(
+            session,
+            work_id,
+            stale,
+            batch_commit=batch_commit,
+            lock_work=lock_work,
+        )
     return stale
