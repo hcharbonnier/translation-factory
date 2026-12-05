@@ -1,0 +1,780 @@
+{
+  "schema_version": 1,
+  "description": "Registre versionne des seuils pre-enregistres (plan 2.1, 6.3). Voir docs/threshold-policy.md : toute modification de valeur exige une mise a jour du registre et un artefact de pre-enregistrement.",
+  "thresholds": [
+    {
+      "id": "qa.routing.confidence_threshold",
+      "group": "confidence_threshold",
+      "kind": "routing",
+      "source": "src/factory/qa/routing.py",
+      "symbol": "CONFIDENCE_THRESHOLD",
+      "value": 0.6,
+      "baseline_value": 0.6,
+      "provenance": {
+        "decision": "R-2 / B-8",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "qa.routing.minor_issue_threshold",
+      "group": "minor_issue_threshold",
+      "kind": "routing",
+      "source": "src/factory/qa/routing.py",
+      "symbol": "MINOR_ISSUE_THRESHOLD",
+      "value": 3,
+      "baseline_value": 3,
+      "provenance": {
+        "decision": "B-6 / B-8",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "qa.routing.mqm_fail_threshold",
+      "group": "mqm_fail_threshold",
+      "kind": "score",
+      "source": "src/factory/qa/routing.py",
+      "symbol": "MQM_FAIL_THRESHOLD",
+      "value": 10.0,
+      "baseline_value": 10.0,
+      "provenance": {
+        "decision": "B-2 / B-8",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "qa.routing.score_reference_units",
+      "group": "score_reference_units",
+      "kind": "score",
+      "source": "src/factory/qa/routing.py",
+      "symbol": "SCORE_REFERENCE_UNITS",
+      "value": 100,
+      "baseline_value": 100,
+      "provenance": {
+        "decision": "B-2",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "qa.routing.mqm_severity_weight",
+      "group": "mqm_severity_weight",
+      "kind": "score",
+      "source": "src/factory/qa/routing.py",
+      "symbol": "MQM_SEVERITY_WEIGHT",
+      "value": {
+        "CRITICAL": 25.0,
+        "MAJOR": 5.0,
+        "MINOR": 1.0,
+        "COSMETIC": 0.0
+      },
+      "baseline_value": {
+        "CRITICAL": 25.0,
+        "MAJOR": 5.0,
+        "MINOR": 1.0,
+        "COSMETIC": 0.0
+      },
+      "provenance": {
+        "decision": "B-2 / B-8",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "qa.deterministic.ratio_online_min_samples",
+      "group": "ratio_online_min_samples",
+      "kind": "warning",
+      "source": "src/factory/qa/deterministic.py",
+      "symbol": "RATIO_ONLINE_MIN_SAMPLES",
+      "value": 30,
+      "baseline_value": 30,
+      "provenance": {
+        "decision": "B-9",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "qa.deterministic.ratio_online_low_factor",
+      "group": "ratio_online_low_factor",
+      "kind": "warning",
+      "source": "src/factory/qa/deterministic.py",
+      "symbol": "RATIO_ONLINE_LOW_FACTOR",
+      "value": 0.4,
+      "baseline_value": 0.4,
+      "provenance": {
+        "decision": "B-9",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "qa.deterministic.ratio_online_high_factor",
+      "group": "ratio_online_high_factor",
+      "kind": "warning",
+      "source": "src/factory/qa/deterministic.py",
+      "symbol": "RATIO_ONLINE_HIGH_FACTOR",
+      "value": 3.0,
+      "baseline_value": 3.0,
+      "provenance": {
+        "decision": "B-9",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "qa.deterministic.default_ratio",
+      "group": "default_ratio",
+      "kind": "warning",
+      "source": "src/factory/qa/deterministic.py",
+      "symbol": "_DEFAULT_RATIO",
+      "value": [
+        0.5,
+        3.0
+      ],
+      "baseline_value": [
+        0.5,
+        3.0
+      ],
+      "provenance": {
+        "decision": "B-9",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "qa.deterministic.zh_fr_ratios",
+      "group": "zh_fr_ratios",
+      "kind": "warning",
+      "source": "src/factory/qa/deterministic.py",
+      "symbol": "_ZH_FR_RATIOS",
+      "value": {
+        "dialogue": [
+          0.9,
+          6.2
+        ],
+        "narration": [
+          1.58,
+          6.53
+        ],
+        "poem": [
+          0.3,
+          5.0
+        ],
+        "system": [
+          0.4,
+          4.0
+        ],
+        "author_note": [
+          0.0,
+          10.0
+        ]
+      },
+      "baseline_value": {
+        "dialogue": [
+          0.9,
+          6.2
+        ],
+        "narration": [
+          1.58,
+          6.53
+        ],
+        "poem": [
+          0.3,
+          5.0
+        ],
+        "system": [
+          0.4,
+          4.0
+        ],
+        "author_note": [
+          0.0,
+          10.0
+        ]
+      },
+      "provenance": {
+        "decision": "B-9 / J2-bis",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "qa.deterministic.alphabetic_to_cjk_ratio_floor",
+      "group": "alphabetic_to_cjk_ratio_floor",
+      "kind": "warning",
+      "source": "src/factory/qa/deterministic.py",
+      "symbol": "ALPHABETIC_TO_CJK_RATIO_FLOOR",
+      "value": 0.15,
+      "baseline_value": 0.15,
+      "provenance": {
+        "decision": "B-9",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "qa.generic.copy_of_source_ratio",
+      "group": "copy_of_source_ratio",
+      "kind": "blocking",
+      "source": "src/factory/qa/generic.py",
+      "symbol": "DEFAULT_COPY_OF_SOURCE_RATIO",
+      "value": 90.0,
+      "baseline_value": 90.0,
+      "provenance": {
+        "decision": "B-5 / V-13",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "qa.generic.script_majority",
+      "group": "script_majority",
+      "kind": "warning",
+      "source": "src/factory/qa/generic.py",
+      "symbol": "SCRIPT_MAJORITY",
+      "value": 0.5,
+      "baseline_value": 0.5,
+      "provenance": {
+        "decision": "B-5 / V-13",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "qa.generic.min_compare_chars",
+      "group": "min_compare_chars",
+      "kind": "warning",
+      "source": "src/factory/qa/generic.py",
+      "symbol": "MIN_COMPARE_CHARS",
+      "value": 10,
+      "baseline_value": 10,
+      "provenance": {
+        "decision": "B-5",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "qa.generic.min_loop_tokens",
+      "group": "min_loop_tokens",
+      "kind": "warning",
+      "source": "src/factory/qa/generic.py",
+      "symbol": "MIN_LOOP_TOKENS",
+      "value": 6,
+      "baseline_value": 6,
+      "provenance": {
+        "decision": "B-5",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "qa.judge.passes_default",
+      "group": "judge_passes",
+      "kind": "judge",
+      "source": "src/factory/qa/judge.py",
+      "symbol": "JUDGE_PASSES_DEFAULT",
+      "value": 3,
+      "baseline_value": 3,
+      "provenance": {
+        "decision": "C2.1",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "qa.judge.passes_reinforced",
+      "group": "judge_passes_reinforced",
+      "kind": "judge",
+      "source": "src/factory/qa/judge.py",
+      "symbol": "JUDGE_PASSES_REINFORCED",
+      "value": 10,
+      "baseline_value": 10,
+      "provenance": {
+        "decision": "C2.1",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "qa.judge.passes_max",
+      "group": "judge_passes_max",
+      "kind": "judge",
+      "source": "src/factory/qa/judge.py",
+      "symbol": "JUDGE_PASSES_MAX",
+      "value": 10,
+      "baseline_value": 10,
+      "provenance": {
+        "decision": "C2.1",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "qa.judge.disagreement_rejudge",
+      "group": "judge_disagreement_rejudge",
+      "kind": "judge",
+      "source": "src/factory/qa/judge.py",
+      "symbol": "JUDGE_DISAGREEMENT_REJUDGE_DEFAULT",
+      "value": 0.3333333333333333,
+      "baseline_value": 0.3333333333333333,
+      "provenance": {
+        "decision": "B-6 / J2",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "qa.judge.confirm_floor_default",
+      "group": "judge_confirm_floor_default",
+      "kind": "judge",
+      "source": "src/factory/qa/judge.py",
+      "symbol": "JUDGE_CONFIRM_FLOOR_DEFAULT",
+      "value": 1,
+      "baseline_value": 1,
+      "provenance": {
+        "decision": "B-4",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "qa.judge.confirm_floor_reinforced",
+      "group": "judge_confirm_floor_reinforced",
+      "kind": "judge",
+      "source": "src/factory/qa/judge.py",
+      "symbol": "JUDGE_CONFIRM_FLOOR_REINFORCED",
+      "value": 2,
+      "baseline_value": 2,
+      "provenance": {
+        "decision": "B-4",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "audit.style.drift_z",
+      "group": "style_drift_z",
+      "kind": "warning",
+      "source": "src/factory/audit/style.py",
+      "symbol": "STYLE_DRIFT_Z",
+      "value": 2.5,
+      "baseline_value": 2.5,
+      "provenance": {
+        "decision": "G-2",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "audit.style.drift_min_arcs",
+      "group": "style_drift_min_arcs",
+      "kind": "warning",
+      "source": "src/factory/audit/style.py",
+      "symbol": "STYLE_DRIFT_MIN_ARCS",
+      "value": 3,
+      "baseline_value": 3,
+      "provenance": {
+        "decision": "G-2",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "audit.style.audit_max_pairs",
+      "group": "style_audit_max_pairs",
+      "kind": "warning",
+      "source": "src/factory/audit/style.py",
+      "symbol": "STYLE_AUDIT_MAX_PAIRS",
+      "value": 8,
+      "baseline_value": 8,
+      "provenance": {
+        "decision": "G-2",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "audit.style.audit_segments",
+      "group": "style_audit_segments",
+      "kind": "warning",
+      "source": "src/factory/audit/style.py",
+      "symbol": "STYLE_AUDIT_SEGMENTS",
+      "value": 3,
+      "baseline_value": 3,
+      "provenance": {
+        "decision": "G-2",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "audit.style.audit_min_chars",
+      "group": "style_audit_min_chars",
+      "kind": "warning",
+      "source": "src/factory/audit/style.py",
+      "symbol": "STYLE_AUDIT_MIN_CHARS",
+      "value": 200,
+      "baseline_value": 200,
+      "provenance": {
+        "decision": "G-2",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "evaluation.calibration.min_annotated",
+      "group": "min_annotated",
+      "kind": "calibration",
+      "source": "src/factory/evaluation/calibration.py",
+      "symbol": "MIN_ANNOTATED",
+      "value": 30,
+      "baseline_value": 30,
+      "provenance": {
+        "decision": "R-2 / plan 2.1",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "evaluation.calibration.ece_max",
+      "group": "ece_max",
+      "kind": "calibration",
+      "source": "src/factory/evaluation/calibration.py",
+      "symbol": "ECE_MAX",
+      "value": 0.1,
+      "baseline_value": 0.1,
+      "provenance": {
+        "decision": "V-8 / plan 6.3",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "evaluation.judge_audit.ece_max",
+      "group": "ece_max",
+      "kind": "calibration",
+      "source": "src/factory/evaluation/judge_audit.py",
+      "symbol": "ECE_MAX",
+      "value": 0.1,
+      "baseline_value": 0.1,
+      "provenance": {
+        "decision": "V-8 / plan 6.3",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "ingestion.cleaner.paratext_repeat_ratio",
+      "group": "paratext_repeat_ratio",
+      "kind": "warning",
+      "source": "src/factory/ingestion/cleaner.py",
+      "symbol": "PARATEXT_REPEAT_RATIO_DEFAULT",
+      "value": 0.8,
+      "baseline_value": 0.8,
+      "provenance": {
+        "decision": "E-5b / V-14",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "context.assembler.hard_window_share",
+      "group": "hard_window_share",
+      "kind": "warning",
+      "source": "src/factory/context/assembler.py",
+      "symbol": "HARD_WINDOW_SHARE",
+      "value": 0.2,
+      "baseline_value": 0.2,
+      "provenance": {
+        "decision": "F-9",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "context.assembler.hard_window_full_share",
+      "group": "hard_window_full_share",
+      "kind": "warning",
+      "source": "src/factory/context/assembler.py",
+      "symbol": "HARD_WINDOW_FULL_SHARE",
+      "value": 0.5,
+      "baseline_value": 0.5,
+      "provenance": {
+        "decision": "F-9",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "settings.second_chance_min_gain",
+      "group": "second_chance_min_gain",
+      "kind": "selection",
+      "source": "src/factory/config.py",
+      "symbol": "second_chance_min_gain",
+      "value": 0.05,
+      "baseline_value": 0.05,
+      "provenance": {
+        "decision": "A-6",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "settings.audit_max_rounds",
+      "group": "audit_max_rounds",
+      "kind": "structural",
+      "source": "src/factory/config.py",
+      "symbol": "audit_max_rounds",
+      "value": 2,
+      "baseline_value": 2,
+      "provenance": {
+        "decision": "G-1",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "settings.style_drift_z",
+      "group": "style_drift_z",
+      "kind": "warning",
+      "source": "src/factory/config.py",
+      "symbol": "style_drift_z",
+      "value": 2.5,
+      "baseline_value": 2.5,
+      "provenance": {
+        "decision": "G-2",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "settings.style_drift_min_arcs",
+      "group": "style_drift_min_arcs",
+      "kind": "warning",
+      "source": "src/factory/config.py",
+      "symbol": "style_drift_min_arcs",
+      "value": 3,
+      "baseline_value": 3,
+      "provenance": {
+        "decision": "G-2",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "settings.style_audit_max_pairs",
+      "group": "style_audit_max_pairs",
+      "kind": "warning",
+      "source": "src/factory/config.py",
+      "symbol": "style_audit_max_pairs",
+      "value": 8,
+      "baseline_value": 8,
+      "provenance": {
+        "decision": "G-2",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "settings.style_audit_segments",
+      "group": "style_audit_segments",
+      "kind": "warning",
+      "source": "src/factory/config.py",
+      "symbol": "style_audit_segments",
+      "value": 3,
+      "baseline_value": 3,
+      "provenance": {
+        "decision": "G-2",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "settings.style_audit_min_chars",
+      "group": "style_audit_min_chars",
+      "kind": "warning",
+      "source": "src/factory/config.py",
+      "symbol": "style_audit_min_chars",
+      "value": 200,
+      "baseline_value": 200,
+      "provenance": {
+        "decision": "G-2",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "settings.naming_confidence_threshold",
+      "group": "naming_confidence_threshold",
+      "kind": "routing",
+      "source": "src/factory/config.py",
+      "symbol": "naming_confidence_threshold",
+      "value": 0.6,
+      "baseline_value": 0.6,
+      "provenance": {
+        "decision": "N3 / D-N6",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "settings.judge_passes",
+      "group": "judge_passes",
+      "kind": "judge",
+      "source": "src/factory/config.py",
+      "symbol": "judge_passes",
+      "value": 3,
+      "baseline_value": 3,
+      "provenance": {
+        "decision": "C2.1",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "settings.judge_passes_reinforced",
+      "group": "judge_passes_reinforced",
+      "kind": "judge",
+      "source": "src/factory/config.py",
+      "symbol": "judge_passes_reinforced",
+      "value": 10,
+      "baseline_value": 10,
+      "provenance": {
+        "decision": "C2.1",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "settings.judge_disagreement_rejudge",
+      "group": "judge_disagreement_rejudge",
+      "kind": "judge",
+      "source": "src/factory/config.py",
+      "symbol": "judge_disagreement_rejudge",
+      "value": 0.3333333333333333,
+      "baseline_value": 0.3333333333333333,
+      "provenance": {
+        "decision": "B-6 / J2",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "settings.judge_kappa_min",
+      "group": "judge_kappa_min",
+      "kind": "calibration",
+      "source": "src/factory/config.py",
+      "symbol": "judge_kappa_min",
+      "value": 0.3,
+      "baseline_value": 0.3,
+      "provenance": {
+        "decision": "D-J10",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "settings.mqm_weight_critical",
+      "group": "mqm_weight_critical",
+      "kind": "score",
+      "source": "src/factory/config.py",
+      "symbol": "mqm_weight_critical",
+      "value": 25.0,
+      "baseline_value": 25.0,
+      "provenance": {
+        "decision": "B-2 / B-8",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "settings.mqm_weight_major",
+      "group": "mqm_weight_major",
+      "kind": "score",
+      "source": "src/factory/config.py",
+      "symbol": "mqm_weight_major",
+      "value": 5.0,
+      "baseline_value": 5.0,
+      "provenance": {
+        "decision": "B-2 / B-8",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "settings.mqm_weight_minor",
+      "group": "mqm_weight_minor",
+      "kind": "score",
+      "source": "src/factory/config.py",
+      "symbol": "mqm_weight_minor",
+      "value": 1.0,
+      "baseline_value": 1.0,
+      "provenance": {
+        "decision": "B-2 / B-8",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "settings.mqm_weight_cosmetic",
+      "group": "mqm_weight_cosmetic",
+      "kind": "score",
+      "source": "src/factory/config.py",
+      "symbol": "mqm_weight_cosmetic",
+      "value": 0.0,
+      "baseline_value": 0.0,
+      "provenance": {
+        "decision": "B-2 / B-8",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "settings.mqm_fail_threshold",
+      "group": "mqm_fail_threshold",
+      "kind": "score",
+      "source": "src/factory/config.py",
+      "symbol": "mqm_fail_threshold",
+      "value": 10.0,
+      "baseline_value": 10.0,
+      "provenance": {
+        "decision": "B-2 / B-8",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "settings.confidence_threshold",
+      "group": "confidence_threshold",
+      "kind": "routing",
+      "source": "src/factory/config.py",
+      "symbol": "confidence_threshold",
+      "value": 0.6,
+      "baseline_value": 0.6,
+      "provenance": {
+        "decision": "R-2 / B-8",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "settings.minor_issue_threshold",
+      "group": "minor_issue_threshold",
+      "kind": "routing",
+      "source": "src/factory/config.py",
+      "symbol": "minor_issue_threshold",
+      "value": 3,
+      "baseline_value": 3,
+      "provenance": {
+        "decision": "B-6 / B-8",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "settings.generic_copy_of_source_ratio",
+      "group": "copy_of_source_ratio",
+      "kind": "blocking",
+      "source": "src/factory/config.py",
+      "symbol": "generic_copy_of_source_ratio",
+      "value": 90.0,
+      "baseline_value": 90.0,
+      "provenance": {
+        "decision": "B-5 / V-13",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "settings.generic_ngram_min_repeats",
+      "group": "generic_ngram_min_repeats",
+      "kind": "warning",
+      "source": "src/factory/config.py",
+      "symbol": "generic_ngram_min_repeats",
+      "value": 3,
+      "baseline_value": 3,
+      "provenance": {
+        "decision": "B-5",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "settings.generic_lingua_min_confidence",
+      "group": "generic_lingua_min_confidence",
+      "kind": "warning",
+      "source": "src/factory/config.py",
+      "symbol": "generic_lingua_min_confidence",
+      "value": 0.5,
+      "baseline_value": 0.5,
+      "provenance": {
+        "decision": "B-5 / V-13",
+        "artifact": "docs/plan.md"
+      }
+    },
+    {
+      "id": "settings.paratext_repeat_ratio",
+      "group": "paratext_repeat_ratio",
+      "kind": "warning",
+      "source": "src/factory/config.py",
+      "symbol": "paratext_repeat_ratio",
+      "value": 0.8,
+      "baseline_value": 0.8,
+      "provenance": {
+        "decision": "E-5b / V-14",
+        "artifact": "docs/plan.md"
+      }
+    }
+  ],
+  "changes": []
+}
