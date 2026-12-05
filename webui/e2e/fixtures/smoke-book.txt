@@ -1,0 +1,8 @@
+Chapter 1: The Lantern
+
+This synthetic text exists only to drive the browser smoke test.
+It contains no story content from any real work.
+
+Chapter 2: The Ledger
+
+The second chapter keeps the fixture deterministic and easy to audit.
