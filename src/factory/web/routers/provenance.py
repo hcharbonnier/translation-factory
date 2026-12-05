@@ -4,7 +4,7 @@ Tout est déjà journalisé (`runs`, `llm_calls`, payloads content-addressés) ;
 cette API rend la consultation possible depuis l'UI :
 - `GET /api/llm-calls/detail` — journal paginé et filtrable des appels LLM ;
 - `GET /api/llm-calls/{id}/payload` — brouillon intermédiaire (artefact décodé) ;
-- `GET /api/llm-calls/{id}/debug` — payloads de debug persistés (bornés, assainis) ;
+- `GET /api/llm-calls/{id}/debug` - payloads de debug persistes (bornes, assainis) ;
 - `GET /api/works/{id}/runs` — manifestes de run (modèles, prompts, bible, conf,
   commit Git).
 """
@@ -14,14 +14,17 @@ from __future__ import annotations
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import JSON, func, or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
 from factory.db.orm import LlmCall, Run
 from factory.llm.artifacts import ArtifactStore
 from factory.web.deps import AuthContext, get_auth, get_session
-from factory.web.payload_view import provenance_debug_view
+from factory.web.payload_view import (
+    has_debug_payload_expression,
+    provenance_debug_view,
+)
 
 router = APIRouter(prefix="/api", tags=["provenance"])
 
@@ -56,10 +59,8 @@ async def llm_calls_detail(
         stmt = stmt.where(LlmCall.status == status_filter)
         count_stmt = count_stmt.where(LlmCall.status == status_filter)
     total = int((await session.execute(count_stmt)).scalar_one())
-    has_debug = or_(
-        LlmCall.request_payload.is_not(JSON.NULL),
-        LlmCall.response_payload.is_not(None),
-    )
+    # Presence is computed in SQL, so the list never loads full bodies.
+    has_debug = has_debug_payload_expression()
     rows = (
         await session.execute(
             stmt.add_columns(has_debug.label("has_debug_payload"))
@@ -123,11 +124,11 @@ async def llm_call_payload(
 
 @router.get("/llm-calls/{call_id}/debug")
 async def llm_call_debug(call_id: int, auth: Viewer, session: DbSession) -> dict[str, Any]:
-    """Payloads de debug persistés d'un appel : bornés, assainis, consultables.
+    """Persisted debug payloads of a call: bounded, sanitized, consultable.
 
-    Contrairement à `/payload` (artefact content-addressé), cet endpoint lit les
-    colonnes `llm_calls` écrites uniquement quand `llm_debug_payloads` était
-    actif. Un appel sans capture répond `available=false` avec une raison.
+    Unlike `/payload` (content-addressed artifact), this endpoint reads the
+    `llm_calls` columns written only when `llm_debug_payloads` was enabled. A
+    call without a capture answers `available=false` with a reason.
     """
     del auth
     row = await session.get(LlmCall, call_id)

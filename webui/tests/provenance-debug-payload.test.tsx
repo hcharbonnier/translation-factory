@@ -58,6 +58,7 @@ const CALLS: CallFixture[] = [
     payload_ref: null,
     has_debug_payload: true,
   }),
+  call({ id: 4, role: "judge", payload_ref: "artifact-4", has_debug_payload: false }),
 ];
 
 const DEBUG = {
@@ -207,6 +208,14 @@ describe("ProvenancePage debug payloads", () => {
     ).toBeTruthy();
     expect(
       within(failedDebugOnly).queryByRole("button", { name: "See the raw response" }),
+    ).toBeNull();
+
+    const artifactOnly = rowFor(4);
+    expect(
+      within(artifactOnly).getByRole("button", { name: "See the raw response" }),
+    ).toBeTruthy();
+    expect(
+      within(artifactOnly).queryByRole("button", { name: "See request and response" }),
     ).toBeNull();
   });
 

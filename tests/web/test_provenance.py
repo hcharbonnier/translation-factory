@@ -7,6 +7,7 @@ from typing import Any
 
 import httpx
 import pytest_asyncio
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from factory.config import get_settings
@@ -198,6 +199,52 @@ async def test_llm_calls_detail_exposes_has_debug_payload(harness: Harness) -> N
     assert "response_payload" not in with_debug
 
 
+async def test_llm_calls_detail_has_debug_payload_counts_response_only(
+    harness: Harness,
+) -> None:
+    call_id = await _add_call(
+        harness.session_factory,
+        request_payload=None,
+        response_payload="upstream timeout",
+        response_bytes=16,
+    )
+
+    async with harness.client() as client:
+        await login(client, "admin", "admin")
+        page = (await client.get("/api/llm-calls/detail")).json()
+        row = next(item for item in page["items"] if item["id"] == call_id)
+        detail = (await client.get(f"/api/llm-calls/{call_id}/debug")).json()
+
+    assert row["has_debug_payload"] is True
+    assert detail["available"] is True
+    assert detail["request_payload"] is None
+    assert detail["response_payload"] == "upstream timeout"
+
+
+async def test_llm_calls_detail_has_debug_payload_false_on_sql_null(
+    harness: Harness,
+) -> None:
+    call_id = await _add_call(harness.session_factory)
+    # The ORM writes JSON null, but a legacy or external row may hold SQL NULL.
+    async with harness.session_factory() as session:
+        await session.execute(
+            text("UPDATE llm_calls SET request_payload = NULL WHERE id = :id"),
+            {"id": call_id},
+        )
+        await session.commit()
+
+    async with harness.client() as client:
+        await login(client, "admin", "admin")
+        page = (await client.get("/api/llm-calls/detail")).json()
+        row = next(item for item in page["items"] if item["id"] == call_id)
+        detail = (await client.get(f"/api/llm-calls/{call_id}/debug")).json()
+
+    assert row["has_debug_payload"] is False
+    assert detail["available"] is False
+    assert detail["request_payload"] is None
+    assert detail["response_payload"] is None
+
+
 async def test_llm_call_debug_available_and_sanitized(harness: Harness) -> None:
     call_id = await _add_call(
         harness.session_factory,
@@ -235,7 +282,7 @@ async def test_llm_call_debug_available_and_sanitized(harness: Harness) -> None:
         }
         assert detail["truncated"] is False
 
-        # L'artefact content-addressé reste distinct et absent pour un echec.
+        # The content-addressed artifact remains distinct and absent on failure.
         artifact = await client.get(f"/api/llm-calls/{call_id}/payload")
         assert artifact.status_code == 404
 

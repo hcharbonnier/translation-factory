@@ -10,6 +10,9 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from sqlalchemy import JSON, and_, or_
+from sqlalchemy.sql.elements import ColumnElement
+
 from factory.db.orm import LlmCall
 from factory.llm import inflight
 
@@ -24,6 +27,24 @@ UNAVAILABLE_REASON = (
 
 def serialize(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
+
+
+def has_debug_payload_expression() -> ColumnElement[bool]:
+    """SQL predicate: the row carries a request or response debug body.
+
+    JSON columns store a Python None as JSON null, while legacy or external
+    rows may hold SQL NULL. Both must count as absent, so the request column
+    needs a SQL-NULL guard and a JSON-null guard. The response column is plain
+    text and only needs the SQL-NULL guard. This stays portable across the
+    SQLite JSON variant and PostgreSQL JSONB used by `JsonType`.
+    """
+    return or_(
+        and_(
+            LlmCall.request_payload.is_not(None),
+            LlmCall.request_payload.is_not(JSON.NULL),
+        ),
+        LlmCall.response_payload.is_not(None),
+    )
 
 
 def cap_payload(value: Any) -> tuple[Any, bool]:

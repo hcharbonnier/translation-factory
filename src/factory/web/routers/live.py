@@ -51,7 +51,7 @@ router = APIRouter(prefix="/api", tags=["live"])
 Viewer = Annotated[AuthContext, Depends(require_role(Role.READER))]
 DbSession = Annotated[AsyncSession, Depends(get_session)]
 
-#: Bound of detail lists: counters remain the totals.
+#: Borne des listes de detail : les compteurs restent les totaux.
 LIVE_LIMIT = 50
 
 
