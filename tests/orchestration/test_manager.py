@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import sqlite3
 import types
 from typing import Any
@@ -1056,6 +1057,43 @@ async def test_gate_progress_swallows_db_errors_and_still_emits() -> None:
     assert emitted == [
         {"phase": "réduction", "current": 1, "total": 1, "kind": "job.progress", "job_id": 1}
     ]
+
+
+async def test_gate_progress_logs_lock_failure_once(caplog) -> None:
+    """Un echec de progression est journalise une fois, sans casser le job."""
+
+    class _BrokenSession:
+        async def __aenter__(self) -> _BrokenSession:
+            return self
+
+        async def __aexit__(self, *exc: object) -> bool:
+            return False
+
+        async def get(self, _model: object, _ident: object) -> object:
+            return types.SimpleNamespace(progress=None)
+
+        async def commit(self) -> None:
+            raise sqlite3.OperationalError("database is locked")
+
+    emitted: list[dict[str, Any]] = []
+
+    async def _emit(work_id: str, event: dict[str, Any]) -> None:
+        del work_id
+        emitted.append(event)
+
+    gate = _Gate(lambda: _BrokenSession(), 7, "w-test", _emit, poll_interval=0.05)
+    with caplog.at_level(logging.WARNING, logger="factory.orchestration.manager"):
+        await gate.progress({"phase": "map", "current": 1, "total": 2})
+        await gate.progress({"phase": "map", "current": 2, "total": 2})
+
+    warnings = [
+        record
+        for record in caplog.records
+        if record.levelno == logging.WARNING and record.name == "factory.orchestration.manager"
+    ]
+    assert len(warnings) == 1, "un seul avertissement par porte (pas de spam)"
+    assert "database is locked" in warnings[0].getMessage()
+    assert len(emitted) == 2, "les evenements SSE restent emis malgre l'echec"
 
 
 async def test_gate_progress_persists_payload_column(engine) -> None:

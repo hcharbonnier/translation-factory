@@ -1548,17 +1548,39 @@ async def invalidate_work(
     auth: EditorUser,
     session: DbSession,
 ) -> InvalidateOut:
-    """Marque `stale` les traductions dont le `context_hash` a changé (invariant 6)."""
+    """Marque `stale` les traductions dont le `context_hash` a change (invariant 6).
+
+    Le balayage (relecture des fenetres et recalcul des hash) est **lecture
+    seule** et peut etre long : il tourne avant le verrou d'ecriture, puis la
+    transaction de lecture est close. La section critique courte acquiert le
+    verrou de ligne `works` (meme verrou que la creation de jobs), revalide les
+    gardes, puis marque les chapitres par lots commites (`mark_stale`). Une
+    interruption laisse un prefixe `stale` : la reprise est idempotente, les
+    lignes deja `stale` ne sont plus finales et les autres restent a marquer.
+    """
     manager = _manager(request)
-    await _lock_review_write(manager, session, work_id)
     bible, index, translator_cfg, prompt_version = await bible_inputs(
         session, work_id, await effective_settings(session, manager.settings)
     )
-    stale = await invalidation.invalidate_stale(
+    # Scan lecture seule : ne pas tenir le verrou d'ecriture SQLite pendant le
+    # replay des hash. Commit pour clore le snapshot avant d'ecrire (evite une
+    # mise a niveau de transaction perimee si un autre ecrivain a commite).
+    stale = await invalidation.find_stale_chapters(
         session, work_id, bible, index, translator_cfg, prompt_version
     )
+    await session.commit()
+    # Section critique d'ecriture courte : verrou `works` (re-acquis par lot
+    # dans `mark_stale`), gardes revalidees sous le verrou, puis marquage.
+    await _lock_review_write(manager, session, work_id)
     count = 0
     if stale:
+        await invalidation.mark_stale(
+            session,
+            work_id,
+            stale,
+            batch_commit=True,
+            lock_work=True,
+        )
         count = (
             await session.execute(
                 select(func.count(Translation.id))

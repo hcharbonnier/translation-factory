@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import UTC, datetime
 from typing import Any, cast
 
@@ -40,6 +41,8 @@ from factory.orchestration.temporal import TemporalBridge
 ACTIVE_STATUSES = ("pending", "running", "paused", "stopping")
 FINAL_STATUSES = ("done", "failed", "canceled")
 STAGES = tuple(REGISTRY.keys())
+
+logger = logging.getLogger(__name__)
 
 # Dépendances entre étapes (BF-05) : fermeture symétrique des **incompatibilités**.
 # Tout ce qui n'est pas déclaré compatible est incompatible — deux exécutions
@@ -987,6 +990,7 @@ class _Gate:
         self._emit = emit
         self._poll_interval = poll_interval
         self.units = 0
+        self._progress_warning_logged = False
 
     async def _status(self) -> str:
         async with self._session_factory() as session:
@@ -1021,10 +1025,12 @@ class _Gate:
         événements SSE sont éphémères) — payload standard :
         `{phase, current, total, message}`.
 
-        La persistance est **au mieux** : une transaction d'écriture ouverte
-        sur une autre connexion (SQLite sérialise les écritures) ne doit jamais
-        faire échouer le job pour un indicateur de progression — même contrat
-        que `_watch_temporal_progress`.
+        La persistance est **au mieux** : une transaction d'ecriture ouverte
+        sur une autre connexion (SQLite serialise les ecritures) ne doit jamais
+        faire echouer le job pour un indicateur de progression - meme contrat
+        que `_watch_temporal_progress`. Le premier echec est journalise en
+        `warning` (une seule fois par porte, pas de spam) pour rendre la
+        contention de verrou visible ; les suivants restent silencieux.
         """
         payload = dict(event)
         payload.setdefault("kind", "job.progress")
@@ -1042,6 +1048,13 @@ class _Gate:
                         if key in payload
                     }
                     await session.commit()
-        except Exception:  # noqa: BLE001 — la progression ne doit jamais faire échouer le job
-            pass
+        except Exception as exc:  # noqa: BLE001 - la progression ne doit jamais faire echouer le job
+            if not self._progress_warning_logged:
+                self._progress_warning_logged = True
+                logger.warning(
+                    "job %s: progress write failed (further failures suppressed): %s: %s",
+                    self._job_id,
+                    type(exc).__name__,
+                    str(exc)[:200],
+                )
         await self._emit(self._work_id, payload)

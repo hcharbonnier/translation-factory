@@ -26,12 +26,13 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timedelta
-from typing import Annotated, Any, cast
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import CursorResult, delete, distinct, func, or_, select
+from sqlalchemy import distinct, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from factory.db import persist
 from factory.db.orm import (
     Alias as AliasRow,
 )
@@ -164,18 +165,12 @@ def _work_call_scope(work_id: str) -> Any:
 
 
 async def _delete_calls(session: AsyncSession, condition: Any | None) -> int:
-    count_stmt = select(func.count(LlmCallRow.id))
-    delete_stmt = delete(LlmCallRow)
-    if condition is not None:
-        count_stmt = count_stmt.where(condition)
-        delete_stmt = delete_stmt.where(condition)
-    expected = int((await session.execute(count_stmt)).scalar_one())
-    result = cast(
-        "CursorResult[Any]",
-        await session.execute(delete_stmt.execution_options(synchronize_session=False)),
-    )
-    rowcount = result.rowcount
-    return rowcount if rowcount is not None and rowcount >= 0 else expected
+    """Supprime les `llm_calls` par lots commites (verrou SQLite relache).
+
+    Delegue a `persist.delete_llm_calls` : la session de la requete est commitee
+    par lots, puis l'audit du reset est commite par l'appelant.
+    """
+    return await persist.delete_llm_calls(session, condition)
 
 
 def _error_summary(raw: str | None) -> str | None:
@@ -653,7 +648,7 @@ async def reset_analytics(
         entity_id=work_id,
         detail={"deleted": deleted, "work_id": work_id},
     )
-    await session.flush()
+    await session.commit()
     return AnalyticsResetOut(deleted=deleted, work_id=work_id)
 
 
