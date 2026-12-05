@@ -415,10 +415,10 @@ async def set_translation_policy(
         if value is not None:
             effective[dimension.value] = value.value
     if payload.measurements is not None:
-        for dimension in MEASUREMENT_DIMENSIONS:
-            value = getattr(payload.measurements, dimension.value)
+        for measurement_dimension in MEASUREMENT_DIMENSIONS:
+            value = getattr(payload.measurements, measurement_dimension.value)
             if value is not None:
-                effective["measurements"][dimension.value] = value
+                effective["measurements"][measurement_dimension.value] = value
     work.translation_policy = effective
     work.translation_policy_origin = None
     audit.record(
