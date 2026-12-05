@@ -29,7 +29,7 @@ from factory.qa import judge as judge_mod
 from tests.helpers import build_stub_gateway, make_transport
 
 
-def _context() -> AssembledContext:
+def _context(translation_policy: dict[str, object] | None = None) -> AssembledContext:
     seg = Segment(
         id="w1.c0002.p00001",
         chapter_index=2,
@@ -48,6 +48,7 @@ def _context() -> AssembledContext:
         continuity=Continuity(),
         translator_model="m/translator",
         prompt_version="v1",
+        translation_policy=translation_policy,
     )
 
 
@@ -83,6 +84,17 @@ def test_judge_messages_carry_distinct_seeds() -> None:
     ]
     assert len(set(contents)) == 3, "amorces distinctes par passe"
     assert "(passe 1/3)" in contents[0] and "(passe 3/3)" in contents[2]
+
+
+def test_judge_messages_include_measurement_conventions() -> None:
+    """Une conversion exigee par la politique n'est pas une erreur d'exactitude."""
+    ctx = _context({"measurements": {"distance": "metric"}})
+    user = judge_mod.build_judge_messages(ctx, {"s": "x"}, "PROMPT")[1]["content"]
+    assert "CONVENTIONS D'UNITES" in user
+    assert "systeme metrique" in user
+
+    default_user = judge_mod.build_judge_messages(_context(), {"s": "x"}, "PROMPT")[1]["content"]
+    assert "CONVENTIONS D'UNITES" not in default_user
 
 
 def test_judge_key_per_pass_and_model() -> None:
