@@ -368,9 +368,9 @@ async def test_no_limiter_branch_captures_debug_payload(
     assert entry["debug_payloads"] is True
     assert entry["request_payload"] is not None
     assert entry["request_payload"]["model"] == "anthropic/claude-sonnet-4-5"
-    # Transport injecte (non gate) : aucune porte de debit, la phase reste
-    # `queued` ; ce test porte sur la capture du corps, pas sur le debit.
-    assert entry["status"] == "queued"
+    # Transport injecte (desormais gate, D-M25 revise) : la phase est `running`
+    # au moment de l'emission ; ce test porte sur la capture du corps.
+    assert entry["status"] == "running"
     assert inflight.snapshot() == []
 
 

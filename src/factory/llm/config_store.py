@@ -235,6 +235,9 @@ SETTINGS_FIELDS: dict[str, str] = {
     "llm_timeout_s": "llm_timeout",
     "llm_max_concurrency": "llm_max_concurrency",
     "llm_rate_limit_per_second": "llm_rate_limit_per_second",
+    "llm_max_attempts": "llm_max_attempts",
+    "llm_retry_base_delay_s": "llm_retry_base_delay_s",
+    "llm_retry_max_delay_s": "llm_retry_max_delay_s",
     "llm_phase_concurrency": "llm_phase_concurrency",
     "llm_data_collection": "llm_data_collection",
     "llm_zdr": "llm_zdr",
@@ -357,6 +360,31 @@ def _specs() -> tuple[SettingSpec, ...]:
             _default("llm_rate_limit_per_second"),
             minimum=0.0,
             order=22,
+        ),
+        # Retries applicatifs (D-M25 revise) : le SDK ne rejoue plus, la
+        # passerelle seule reessaie les pannes transitoires. Chaque tentative
+        # franchit la porte de debit ci-dessus.
+        SettingSpec(
+            "llm_max_attempts",
+            "int",
+            _default("llm_max_attempts"),
+            minimum=1,
+            maximum=15,
+            order=15,
+        ),
+        SettingSpec(
+            "llm_retry_base_delay_s",
+            "float",
+            _default("llm_retry_base_delay_s"),
+            minimum=0.0,
+            order=16,
+        ),
+        SettingSpec(
+            "llm_retry_max_delay_s",
+            "float",
+            _default("llm_retry_max_delay_s"),
+            minimum=0.0,
+            order=17,
         ),
         SettingSpec("llm_phase_concurrency", "int", _default("llm_phase_concurrency"), minimum=1, order=23),
         SettingSpec("arc_concurrency", "int", _default("arc_concurrency"), minimum=1, order=24),

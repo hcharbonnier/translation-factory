@@ -88,8 +88,9 @@ illimité) impose un intervalle minimal **strict** entre deux émissions réelle
 par backend, avec surcharge nullable `llm_backends.rate_limit_per_second`. Le
 registre est **processus-local** : partagé par toutes les passerelles d'un
 processus (worker Temporal, gestionnaire de jobs), jamais distribué (pas de
-Redis/DB). Les retries du SDK (`num_retries`, D-M25) ne passent pas par cette
-porte. Ce n'est pas la borne de concurrence (`llm_max_concurrency`).
+Redis/DB). Les retries sont **applicatifs** (D-M25 revise) : le SDK est emis
+avec `num_retries=0` et chaque tentative, retries et replis compris, franchit
+cette porte. Ce n'est pas la borne de concurrence (`llm_max_concurrency`).
 
 ## Rôles LLM (config en base, carte-guide par rôle — annexe 2 du plan LiteLLM)
 

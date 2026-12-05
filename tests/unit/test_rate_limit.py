@@ -544,10 +544,14 @@ async def test_gateway_strict_spacing_with_fake_clock(
     assert clock.now == pytest.approx(0.5), "la deuxieme emission attend 1/rate"
 
 
-async def test_gateway_injected_transport_is_not_gated(
+async def test_gateway_injected_transport_is_gated(
     session: AsyncSession, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Un transport injecte (tests, mode stub) ne passe pas par la porte."""
+    """Un transport injecte (tests, mode stub) franchit la porte de debit.
+
+    Depuis la revision D-M25, le transport injecte n'est plus un chemin hors
+    porte : chaque emission (et chaque retry) est soumise au debit.
+    """
     registry = RateLimitRegistry()
     seen = _recorder(monkeypatch, registry)
     models = ModelsConfig(version=1, roles={"extractor": RoleConfig(model="m/e")})
@@ -562,7 +566,7 @@ async def test_gateway_injected_transport_is_not_gated(
     await gateway.complete(
         session=session, role="extractor", messages=_messages(), schema=_Schema, idempotency_key="k6"
     )
-    assert seen == []
+    assert seen == [("default:http://stub", 1.0)]
 
 
 async def test_temporal_worker_shares_rate_limit_registry(

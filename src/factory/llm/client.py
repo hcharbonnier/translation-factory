@@ -19,9 +19,11 @@ Invariants :
   (invariant 6) ;
 - les échecs gardent leur preuve : usage réel et sortie brute sont archivés avec
   la ligne `error` (invariant 9) ;
-- **aucun retry applicatif** (D-M25) : les retries sont ceux du SDK
-  (`num_retries`), un échec reste un échec — jamais de bascule de modèle
-  (annexe 1a, D-M17).
+- **une seule couche de retry, applicative** (D-M25 revise, 05/12/2026) : le
+  SDK est emis avec `num_retries=0` ; la passerelle rejoue les pannes
+  transitoires, chaque tentative franchissant la porte de debit. Un echec
+  epuise remonte en `LlmTransportError` (jamais en `LlmResponseError`) ; jamais
+  de bascule de modele (annexe 1a, D-M17).
 
 La session est passée par appel : la passerelle est sans état et peut servir
 plusieurs sessions concurrentes (pré-passe parallèle, une session par chapitre).
@@ -33,10 +35,13 @@ import asyncio
 import contextlib
 import hashlib
 import json
+import random
 import time
 import warnings
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import UTC
+from email.utils import parsedate_to_datetime
 from typing import Any, Literal, TypeVar, cast
 from urllib.parse import urlsplit
 
@@ -56,8 +61,8 @@ from factory.llm.adapter import (
 )
 from factory.llm.affinity import Limiter, ModelAffinityGate
 from factory.llm.artifacts import ArtifactStore
-from factory.llm.budget import Budget
-from factory.llm.rate_limit import RateLimitRegistry
+from factory.llm.budget import Budget, BudgetExceeded
+from factory.llm.rate_limit import Clock, RateLimitRegistry, Sleep
 from factory.llm.roles import ModelsConfig, RoleConfig
 from factory.llm.structured import build_json_schema_response, build_tool
 
@@ -104,6 +109,18 @@ def sdk_model_card(model_name: str) -> dict[str, Any] | None:
 
 class LlmError(RuntimeError):
     """Échec définitif d'un appel LLM (tous les modèles ont échoué)."""
+
+
+class LlmTransportError(LlmError):
+    """Echec transitoire epuise apres toutes les tentatives applicatives.
+
+    Deliberement **hors** de la famille `LlmResponseError` : une panne de
+    transport (408/409/425/429/5xx, connexion, timeout) n'est pas une sortie
+    inexploitable. `complete_resilient` ne doit donc pas la traiter comme un
+    rejet de schema et lancer un replay de reparation : l'echec remonte tel
+    quel. Le message conserve le format `SDK : ...` et porte le nombre de
+    tentatives pour le diagnostic.
+    """
 
 
 class LlmResponseError(LlmError):
@@ -405,9 +422,100 @@ def _is_mandatory_reasoning(status: int, text: str) -> bool:
     return "reasoning is mandatory" in lowered or "cannot be disabled" in lowered
 
 
+#: Statuts HTTP transitoires qui meritent une nouvelle tentative applicative.
+_RETRYABLE_STATUSES = frozenset({408, 409, 425, 429, 500, 502, 503, 504, 529})
+
+#: Indices de message de transport : un echec de connexion ou de timeout est
+#: transitoire meme sans code HTTP.
+_CONNECTION_TOKENS = ("connection", "timeout", "timed out")
+
+
+def _exception_status(exc: BaseException) -> int | None:
+    """Code HTTP porte par une exception SDK, ou `None`."""
+    status = getattr(exc, "status_code", None)
+    if isinstance(status, bool):
+        return None
+    if isinstance(status, int):
+        return status
+    response = getattr(exc, "response", None)
+    status = getattr(response, "status_code", None)
+    if isinstance(status, bool):
+        return None
+    return status if isinstance(status, int) else None
+
+
+def _is_connection_or_timeout(exc: BaseException) -> bool:
+    """L'exception designe-t-elle une panne de connexion ou un timeout ?"""
+    name = type(exc).__name__.lower()
+    text = str(exc).lower()
+    return any(token in name or token in text for token in _CONNECTION_TOKENS)
+
+
+def _is_retryable_transport_error(exc: BaseException) -> bool:
+    """Seules les pannes transitoires sont rejouees (D-M25 revise).
+
+    Ne sont **jamais** rejouees : les sorties inexploitables et refus
+    structurels (`LlmResponseError` et ses sous-classes), les erreurs
+    d'authentification, un depassement de budget et une annulation.
+    """
+    if isinstance(exc, (LlmResponseError, BudgetExceeded, asyncio.CancelledError)):
+        return False
+    if _is_auth_failure(exc):
+        return False
+    status = _exception_status(exc)
+    if status in _RETRYABLE_STATUSES:
+        return True
+    return _is_connection_or_timeout(exc)
+
+
+def _exception_headers(exc: BaseException) -> Mapping[str, Any] | None:
+    """En-tetes HTTP portes par une exception SDK (formes courantes), ou `None`."""
+    response = getattr(exc, "response", None)
+    candidates = (
+        getattr(response, "headers", None),
+        getattr(exc, "headers", None),
+        getattr(exc, "litellm_response_headers", None),
+    )
+    for headers in candidates:
+        if headers is not None and hasattr(headers, "items"):
+            return headers
+    return None
+
+
+def _retry_after_seconds(exc: BaseException, *, now: float) -> float | None:
+    """`Retry-After` (secondes ou date HTTP) d'une exception, ou `None`.
+
+    La date HTTP est convertie relativement a `now` (horloge epoch injectable).
+    Une valeur negative ou illisible est ignoree.
+    """
+    headers = _exception_headers(exc)
+    if headers is None:
+        return None
+    raw: Any = None
+    for key, value in headers.items():
+        if str(key).strip().lower() == "retry-after":
+            raw = value
+            break
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    try:
+        return max(0.0, float(text))
+    except ValueError:
+        pass
+    try:
+        when = parsedate_to_datetime(text)
+    except (TypeError, ValueError):
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=UTC)
+    return max(0.0, when.timestamp() - now)
+
+
 def _relax_reasoning(body: dict[str, Any]) -> dict[str, Any] | None:
     """Requête dont le levier de raisonnement est relâché (le backend l'exige).
-
     Retire le **kill-switch** `thinking: {"type": "disabled"}` : le backend
     refuse qu'on coupe la pensée, la requête est donc servie **avec** la pensée
     (dégradation de livraison assumée, `ReasoningMandatory`). L'effort et le
@@ -992,16 +1100,15 @@ async def role_usage(
 class AttemptJournal:
     """Journalisation des tentatives d'un appel (§5.2, invariant 9).
 
-    Les retries sont ceux du SDK (`num_retries`, D-M25) : le SDK rejoue en
-    interne et **chaque tentative échouée** (retries incluses) est journalisée
-    par le callback d'échec branché ci-dessous — la ligne `error` porte l'usage
-    et la sortie brute quand l'appel les a produits. Le token `factory_attempt`
-    porté par les `metadata` du SDK relie la callback à son appel ; la `session`
-    (objets jamais sérialisés par le SDK) vit dans le registre, pas dans les
-    métadonnées.
+    Les retries sont **applicatifs** (D-M25 revise) : chaque tentative
+    echouee est journalisee par le callback d'echec branche ci-dessous - la
+    ligne `error` porte l'usage et la sortie brute quand l'appel les a
+    produits. Le token `factory_attempt` porte par les `metadata` du SDK relie
+    la callback a son appel ; la `session` (objets jamais serialises par le
+    SDK) vit dans le registre, pas dans les metadonnees.
 
-    Chemin stub (tests, `transport` injecté) : aucun callback ne se déclenche —
-    le client journalise alors lui-même l'issue (`log_failure`).
+    Chemin stub (tests, `transport` injecte) : aucun callback ne se declenche -
+    le client journalise alors lui-meme l'issue (`log_failure`).
     """
 
     registry: dict[str, AttemptJournal] = {}
@@ -1177,7 +1284,11 @@ class LlmGateway:
         rate_limiters: RateLimitRegistry | None = None,
         rate_limit_per_second: float = 0.0,
         timeout: float = 600.0,
-        max_attempts: int = 15,
+        max_attempts: int = 3,
+        retry_base_delay_s: float = 1.0,
+        retry_max_delay_s: float = 30.0,
+        sleep: Sleep | None = None,
+        clock: Clock | None = None,
         extra_headers: dict[str, str] | None = None,
         data_collection: Literal["deny", "allow"] | None = None,
         zdr: bool = True,
@@ -1230,17 +1341,20 @@ class LlmGateway:
         # est partage par toutes les passerelles quand il est injecte (worker
         # Temporal, gestionnaire de jobs). `None` = registre propre a cette
         # passerelle ; la construction directe (tests) reste illimitee par
-        # defaut (`rate_limit_per_second=0`). Les retries du SDK (`num_retries`)
-        # ne passent pas par cette porte (D-M25).
+        # defaut (`rate_limit_per_second=0`). Chaque tentative applicative
+        # franchit cette porte (D-M25 revise) : le SDK ne rejoue plus.
         self._rate_limiters = rate_limiters if rate_limiters is not None else RateLimitRegistry()
         self._rate_limit_per_second = rate_limit_per_second
-        # Nombre d'essais d'un même appel : délégué au SDK (`num_retries`, D-M25) —
-        # **aucun** retry applicatif, **jamais** de bascule de modèle (annexe 1a).
-        # Défaut 15 : les retries SDK font du backoff exponentiel sur les 429
-        # (fenêtre de débit du provider) mais plafonné (`MAX_RETRY_DELAY` = 8 s) :
-        # il faut ~15 essais pour traverser une fenêtre de rejet de 90 s observée
-        # chez le provider ; un seul retry laisse mourir le job.
-        self._default_max_attempts = max_attempts
+        # Retries applicatifs (D-M25 revise) : le SDK est emis avec
+        # `num_retries=0` ; cette passerelle porte l'unique couche de retry,
+        # avec backoff exponentiel borne, jitter borne et `Retry-After` honore.
+        self._default_max_attempts = max(1, int(max_attempts))
+        self._retry_base_delay_s = max(0.0, float(retry_base_delay_s))
+        self._retry_max_delay_s = max(0.0, float(retry_max_delay_s))
+        # Sommeil et horloge injectables (tests deterministes) : l'horloge est
+        # une horloge epoch, utilisee pour convertir une date `Retry-After`.
+        self._sleep: Sleep = sleep if sleep is not None else asyncio.sleep
+        self._clock: Clock = clock if clock is not None else time.time
         # Timeout transport (secondes) : borne des appels au backend. Contrairement
         # aux réglages sémantiques (modèle, raisonnement), sa modification
         # n'invalide aucune clé d'idempotence (invariant 6).
@@ -1549,10 +1663,10 @@ class LlmGateway:
         response_format = self._structured_response_format(schema, role, role_cfg)
         self._auto_tool_fallback = role_cfg.output_mode == "auto"
         model = role_cfg.model
-        # Tentative **unique** côté applicatif : les retries sont ceux du SDK
-        # (`num_retries`, D-M25), journalisés tentative par tentative via les
-        # callbacks du SDK (§5.2) ; jamais de bascule de modèle (annexe 1a —
-        # D-M17), la provenance dit toujours exactement quel modèle a produit quoi.
+        # Une entree de journal par appel logique ; les retries applicatifs
+        # (D-M25 revise) sont journalises tentative par tentative via les
+        # callbacks du SDK (§5.2) ; jamais de bascule de modele (annexe 1a -
+        # D-M17), la provenance dit toujours exactement quel modele a produit quoi.
         journal = AttemptJournal(
             session=session,
             run_id=self.run_id,
@@ -1674,11 +1788,14 @@ class LlmGateway:
                     None if logged is None else logged.id,
                     "error",
                 )
-                if isinstance(exc, (LlmTruncatedError, LlmResponseError)):
+                if isinstance(exc, (LlmTruncatedError, LlmResponseError, LlmTransportError)):
                     # Sortie inexploitable (troncature, sans JSON, non conforme) :
-                    # échec **déterministe**, jamais rejoué à l'identique — il remonte
-                    # typé pour que l'appelant répare par un appel différent
-                    # (`complete_resilient`, clé d'idempotence distincte).
+                    # echec **deterministe**, jamais rejoue a l'identique - il remonte
+                    # type pour que l'appelant repare par un appel different
+                    # (`complete_resilient`, cle d'idempotence distincte).
+                    # `LlmTransportError` (pannes transitoires epuisees) remonte
+                    # aussi telle quelle : ce n'est pas une sortie inexploitable,
+                    # donc aucun replay de reparation ne doit etre lance.
                     raise
                 raise LlmError(
                     f"rôle `{role}` : le modèle `{model}` a échoué "
@@ -1728,7 +1845,7 @@ class LlmGateway:
         max_tokens: int | None,
         thinking: dict[str, Any] | None = None,
         response_format: dict[str, Any] | None = None,
-        max_attempts: int = 15,
+        max_attempts: int = 3,
         attempt_id: str = "",
         conn: BackendConn | None = None,
         capture: DebugCapture | None = None,
@@ -1804,7 +1921,7 @@ class LlmGateway:
         tool: dict[str, Any] | None,
         structured: bool,
         conn: BackendConn | None = None,
-        max_attempts: int = 15,
+        max_attempts: int = 3,
         capture: DebugCapture | None = None,
         token: str = "",
     ) -> tuple[str, Usage, int, float | None]:
@@ -1885,54 +2002,99 @@ class LlmGateway:
         *,
         structured: bool = False,
         conn: BackendConn | None = None,
-        max_attempts: int = 15,
+        max_attempts: int = 3,
         capture: DebugCapture | None = None,
         token: str = "",
     ) -> tuple[str, Usage, int, float | None]:
-        """Émission d'une requête (stub injecté ou SDK LiteLLM) et parsing.
+        """Emission d'une requete (stub injecte ou SDK LiteLLM) et parsing.
 
-        Chemin réel : `litellm.acompletion` (chat) ou `litellm.aresponses`
-        (protocole OpenAI Responses) — chaque appel porte son `api_base`, sa clé,
-        son modèle et ses en-têtes (D-M5) ; les retries sont ceux du SDK
-        (`num_retries`, D-M25), les tentatives échouées sont journalisées par les
-        callbacks (§5.2). Appelée sous le limiteur de concurrence : la latence
-        journalisée exclut l'attente en file. Tout défaut de réponse (sans
-        choices, message illisible, usage à `null`) est normalisé en
-        `LlmResponseError` — ou dégradé sûrement pour l'usage.
+        Unique couche de retry (D-M25 revise) : chaque tentative franchit la
+        porte de debit juste avant son emission, y compris le transport injecte
+        (tests) et les replis de transport. Le SDK est emis avec
+        `num_retries=0` ; seules les pannes transitoires sont rejouees, avec
+        backoff exponentiel borne et `Retry-After` honore. Apres epuisement,
+        l'echec remonte en `LlmTransportError`, jamais en `LlmResponseError`
+        (aucun replay de reparation).
 
         Point de capture commun aux deux transports (`llm_debug_payloads`) : le
-        corps sémantique effectivement envoyé (modèle, messages, température,
+        corps semantique effectivement envoye (modele, messages, temperature,
         `max_tokens`, `tools`/`response_format`, leviers de raisonnement) et le
-        texte de réponse brut (ou le texte d'erreur). Le corps ne porte jamais
-        de clé API ni d'en-tête d'authentification : ceux-ci vivent dans
+        texte de reponse brut (ou le texte d'erreur). Le corps ne porte jamais
+        de cle API ni d'en-tete d'authentification : ceux-ci vivent dans
         `params`/`BackendConn`, jamais dans `body`.
         """
-        if capture is not None:
-            capture.record_request(body)
-            # Point de capture commun : le corps **reellement** emis, une seule
-            # mise a jour par tentative (_send_request), repli de transport
-            # inclus (la derniere requete emise gagne). Debug desactive : jamais
-            # attache, aucun cout.
-            inflight.set_request(token, body)
-        if self._transport is not None:
-            try:
-                content, usage, latency_ms, cost = await self._transport(model, body)
-            except Exception as exc:
-                if capture is not None:
-                    capture.record_response(str(exc))
-                raise
-            if capture is not None:
-                capture.record_response(content)
-            return content, usage, latency_ms, cost
-
         target = conn or self._default_conn
+        effective_rate = (
+            target.rate_limit_per_second
+            if target.rate_limit_per_second is not None
+            else self._rate_limit_per_second
+        )
+        params: dict[str, Any] | None = None
+        if self._transport is None:
+            params = self._sdk_params(model, body, target)
+        attempts = max(1, int(max_attempts))
+        last_error: Exception | None = None
+        for attempt in range(1, attempts + 1):
+            if attempt > 1:
+                # Le backoff est une attente : le HUD reste `rate_limited`,
+                # puis la prochaine emission repasse `running`.
+                inflight.set_phase(token, "rate_limited")
+                await self._sleep(self._retry_delay(attempt - 1, last_error))
+            if capture is not None:
+                capture.record_request(body)
+                # Point de capture commun : le corps **reellement** emis, une
+                # mise a jour par tentative (repli de transport inclus, la
+                # derniere requete emise gagne). Debug desactive : jamais
+                # attache, aucun cout.
+                inflight.set_request(token, body)
+            # HUD : l'attente du creneau est `rate_limited`, l'emission reelle
+            # `running`. La porte est franchie a chaque tentative.
+            if effective_rate > 0:
+                inflight.set_phase(token, "rate_limited")
+            else:
+                inflight.set_phase(token, "running")
+            await self._rate_limiters.acquire(target.bucket_key, effective_rate)
+            inflight.set_phase(token, "running")
+            try:
+                if self._transport is not None:
+                    content, usage, latency_ms, cost = await self._transport(model, body)
+                    if capture is not None:
+                        capture.record_response(content)
+                    return content, usage, latency_ms, cost
+                assert params is not None
+                return await self._emit_sdk(model, params, target, structured, capture)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - classe ci-dessous
+                last_error = exc
+                if capture is not None and (
+                    capture.response_payload is None
+                    or not capture.response_payload.strip()
+                ):
+                    capture.record_response(str(exc))
+                if not _is_retryable_transport_error(exc):
+                    raise self._normalized_error(exc, target) from exc
+                if attempt >= attempts:
+                    raise self._transport_exhausted(exc, attempt) from exc
+        # Inatteignable : la boucle retourne ou leve a chaque iteration.
+        raise self._transport_exhausted(
+            last_error if last_error is not None else RuntimeError("echec inconnu"),
+            attempts,
+        )
+
+    def _sdk_params(
+        self, model: str, body: dict[str, Any], target: BackendConn
+    ) -> dict[str, Any]:
+        """Params LiteLLM d'une emission reelle (`num_retries=0`)."""
         params: dict[str, Any] = {
-            # Routage forcé OpenAI-compatible : l'identifiant enregistré part
+            # Routage force OpenAI-compatible : l'identifiant enregistre part
             # tel quel vers `base_url` (`_wire_model`).
             "model": _wire_model(model),
             "messages": body.get("messages", []),
             "temperature": body.get("temperature", 0.0),
-            "num_retries": max(0, max_attempts - 1),
+            # Retries applicatifs uniquement (D-M25 revise) : le SDK ne rejoue
+            # jamais en interne, donc chaque tentative franchit la porte.
+            "num_retries": 0,
             "timeout": target.timeout_s,
         }
         if target.base_url:
@@ -1941,9 +2103,9 @@ class LlmGateway:
             params["api_key"] = target.api_key
         if target.extra_headers:
             params["extra_headers"] = dict(target.extra_headers)
-        # Le SDK importe son pont MCP dès qu'il voit des `tools` (dépendance
+        # Le SDK importe son pont MCP des qu'il voit des `tools` (dependance
         # `mcp` optionnelle, absente d'ici) : nous n'utilisons jamais d'outils
-        # MCP — le pont est désactivé pour ne pas faire échouer tout appel en
+        # MCP - le pont est desactive pour ne pas faire echouer tout appel en
         # `output_mode: tool_call`.
         params["_skip_mcp_handler"] = True
         metadata = body.get("metadata")
@@ -1959,20 +2121,18 @@ class LlmGateway:
             if key in body:
                 params[key] = body[key]
         if body.get("thinking") is not None:
-            # `thinking` (kill-switch / budget, D-M21) n'est pas un paramètre
-            # « supporté » du provider openai — le SDK refuserait la requête
+            # `thinking` (kill-switch / budget, D-M21) n'est pas un parametre
+            # supporte du provider openai : le SDK refuserait la requete
             # (UnsupportedParamsError) alors que nos passerelles l'attendent
-            # dans le corps. `extra_body` le porte **tel quel** (annexe 1c).
+            # dans le corps. `extra_body` le porte tel quel (annexe 1c).
             params.setdefault("extra_body", {})["thinking"] = body["thinking"]
             if body["thinking"] == {"type": "disabled"} and _is_openrouter(target):
                 # Kill-switch OpenRouter (sonde du 01/11/2026) : `thinking:
-                # disabled` y est **ignoré** — la pensée tourne et le raisonnement
-                # est facturé (12 tokens de raisonnement mesurés pour une réponse
-                # de 3 tokens). Le levier natif du endpoint est
-                # `reasoning: {"enabled": false}` (0 token de raisonnement, mesuré).
-                # Mapping **transport** du kill-switch SDK vers le fil du provider,
-                # périmètre D-M21 : les leviers restent ceux du SDK, la conversion
-                # par provider est l'affaire du transport (le SDK ne mappe pas ce cas).
+                # disabled` y est ignore - la pensee tourne et le raisonnement
+                # est facture. Le levier natif du endpoint est
+                # `reasoning: {"enabled": false}` (0 token mesure). Mapping
+                # transport du kill-switch SDK vers le fil du provider,
+                # perimetre D-M21.
                 params["extra_body"]["reasoning"] = {"enabled": False}
         provider: dict[str, Any] = {}
         if self._data_collection is not None:
@@ -1985,44 +2145,24 @@ class LlmGateway:
         # la requete inchangee.
         if provider and _is_openrouter(target):
             params.setdefault("extra_body", {})["provider"] = provider
+        if _uses_responses_api(target):
+            params["input"] = params.pop("messages", [])
+        return params
 
-        # Debit : surcharge du backend si presente, sinon defaut de la
-        # passerelle. L'attente du creneau precede le chronometre : la latence
-        # journalisee mesure la requete seule, jamais la file de debit. Chaque
-        # emission reelle passe ici, replis de transport compris ; les retries
-        # internes du SDK (D-M25) restent hors de cette porte.
-        effective_rate = (
-            target.rate_limit_per_second
-            if target.rate_limit_per_second is not None
-            else self._rate_limit_per_second
-        )
-        # HUD : la phase distingue l'attente de creneau (`rate_limited`) de
-        # l'emission reelle (`running`). Le debit ne change pas : seule la phase
-        # affichee differe ; `acquire` reste appele exactement comme avant.
-        if effective_rate > 0:
-            inflight.set_phase(token, "rate_limited")
-        else:
-            inflight.set_phase(token, "running")
-        await self._rate_limiters.acquire(target.bucket_key, effective_rate)
-        inflight.set_phase(token, "running")
-
+    async def _emit_sdk(
+        self,
+        model: str,
+        params: dict[str, Any],
+        target: BackendConn,
+        structured: bool,
+        capture: DebugCapture | None,
+    ) -> tuple[str, Usage, int, float | None]:
+        """Emission SDK unique (chat ou Responses) et parsing de la reponse."""
         start = time.perf_counter()
-        try:
-            if _uses_responses_api(target):
-                params.setdefault("input", params.pop("messages", []))
-                response = await litellm.aresponses(**params)
-            else:
-                response = await litellm.acompletion(**params)
-        except Exception as exc:  # noqa: BLE001 — normalisé ci-dessous, jamais tu
-            latency_ms = int((time.perf_counter() - start) * 1000)
-            if capture is not None:
-                capture.record_response(str(exc))
-            error = self._sdk_error(exc, latency_ms=latency_ms)
-            if _is_auth_failure(exc):
-                raise LlmResponseError(
-                    f"SDK : authentification refusée par le endpoint — {_auth_report(target)}"
-                ) from exc
-            raise error from exc
+        if _uses_responses_api(target):
+            response = await litellm.aresponses(**params)
+        else:
+            response = await litellm.acompletion(**params)
         latency_ms = int((time.perf_counter() - start) * 1000)
         data = response.model_dump(mode="json") if hasattr(response, "model_dump") else (
             dict(response) if isinstance(response, dict) else {}
@@ -2033,24 +2173,59 @@ class LlmGateway:
             data, structured=structured, latency_ms=latency_ms, cost=sdk_cost(model, response)
         )
 
+    def _retry_delay(self, retry_index: int, exc: Exception | None) -> float:
+        """Delai avant la tentative suivante (secondes).
+
+        `Retry-After` (secondes ou date HTTP) prime sur le backoff exponentiel ;
+        les deux sont plafonnes par `retry_max_delay_s`. Le jitter est borne a
+        10 % du delai exponentiel.
+        """
+        cap = self._retry_max_delay_s
+        if exc is not None:
+            retry_after = _retry_after_seconds(exc, now=self._clock())
+            if retry_after is not None:
+                return min(cap, retry_after)
+        base = self._retry_base_delay_s
+        if base <= 0:
+            return 0.0
+        exponential = base * (2 ** (retry_index - 1))
+        jitter = exponential * random.uniform(0.0, 0.1)
+        return min(cap, exponential + jitter)
+
+    def _transport_exhausted(self, exc: Exception, attempts: int) -> LlmTransportError:
+        """Erreur dediee apres epuisement des tentatives transitoires."""
+        text = str(exc)[:500]
+        return LlmTransportError(f"SDK : {text} (tentatives: {attempts})")
+
+    def _normalized_error(self, exc: Exception, target: BackendConn) -> Exception:
+        """Erreur typee d'une exception non rejouee."""
+        if isinstance(exc, LlmError):
+            return exc
+        if _is_auth_failure(exc):
+            return LlmResponseError(
+                f"SDK : authentification refusee par le endpoint - {_auth_report(target)}"
+            )
+        return self._sdk_error(exc, latency_ms=0)
+
     def _sdk_error(self, exc: Exception, *, latency_ms: int) -> Exception:
-        """Normalise une exception SDK en erreurs typées de la passerelle.
+        """Normalise une exception SDK en erreurs typees de la passerelle.
 
         Refus de champ (`response_format`) et refus de couper le raisonnement
-        sont reconnus sur le message du backend (les deux sont structurels) ;
-        les pannes de transport restent des exceptions d'origine (classées en
-        `LlmError` par `_complete`).
+        sont reconnus sur le message du backend (les deux sont structurels).
+        Les pannes transitoires deviennent `LlmTransportError` (jamais
+        `LlmResponseError`) ; les autres pannes de transport restent typees.
         """
+        del latency_ms
         text = str(exc)
-        if _is_unsupported_json_schema(getattr(exc, "status_code", 400) or 400, text):
+        status = _exception_status(exc)
+        if _is_unsupported_json_schema(status or 400, text):
             return JsonSchemaUnsupported(text[:500])
-        if _is_mandatory_reasoning(getattr(exc, "status_code", 400) or 400, text):
+        if _is_mandatory_reasoning(status or 400, text):
             return ReasoningMandatory(text[:500])
-        if any(
-            token in type(exc).__name__.lower() or token in text.lower()
-            for token in ("connection", "timeout", "timed out")
-        ):
-            return exc
+        if _is_auth_failure(exc):
+            return LlmResponseError(f"SDK : {text[:500]}")
+        if _is_retryable_transport_error(exc):
+            return LlmTransportError(f"SDK : {text[:500]}")
         return LlmResponseError(f"SDK : {text[:500]}")
 
 

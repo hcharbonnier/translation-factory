@@ -44,6 +44,9 @@ def test_setting_schemas_inventory() -> None:
         "llm_timeout_s",
         "llm_max_concurrency",
         "llm_rate_limit_per_second",
+        "llm_max_attempts",
+        "llm_retry_base_delay_s",
+        "llm_retry_max_delay_s",
         "llm_phase_concurrency",
         "arc_concurrency",
         "review_max_decisions",
@@ -134,6 +137,24 @@ def test_setting_defaults_are_typed() -> None:
     for bad in (float("nan"), float("inf"), float("-inf")):
         with pytest.raises(cs.SettingValidationError, match="nombre fini"):
             cs.validate_setting("llm_rate_limit_per_second", bad)
+    assert cs.SETTING_SCHEMAS["llm_max_attempts"].kind == "int"
+    assert cs.SETTING_SCHEMAS["llm_max_attempts"].default == 3
+    assert cs.validate_setting("llm_max_attempts", 1) == 1
+    assert cs.validate_setting("llm_max_attempts", 15) == 15
+    for bad in (0, 16, True):
+        with pytest.raises(cs.SettingValidationError):
+            cs.validate_setting("llm_max_attempts", bad)
+    assert cs.SETTING_SCHEMAS["llm_retry_base_delay_s"].kind == "float"
+    assert cs.SETTING_SCHEMAS["llm_retry_base_delay_s"].default == 1.0
+    assert cs.validate_setting("llm_retry_base_delay_s", 0) == 0.0
+    assert cs.validate_setting("llm_retry_base_delay_s", 2.5) == 2.5
+    assert cs.SETTING_SCHEMAS["llm_retry_max_delay_s"].kind == "float"
+    assert cs.SETTING_SCHEMAS["llm_retry_max_delay_s"].default == 30.0
+    assert cs.validate_setting("llm_retry_max_delay_s", 0) == 0.0
+    for key in ("llm_retry_base_delay_s", "llm_retry_max_delay_s"):
+        for bad in (float("nan"), float("inf"), float("-inf"), -0.1):
+            with pytest.raises(cs.SettingValidationError):
+                cs.validate_setting(key, bad)
     assert cs.validate_setting("artifacts_dir", "artifacts").as_posix() == "artifacts"
     assert cs.validate_setting("log_level", "INFO") == "INFO"
     assert cs.validate_setting("dev_override_model", None) is None

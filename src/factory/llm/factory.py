@@ -50,7 +50,7 @@ def build_gateway(
     # Debit d'emissions (appels/s, 0 = illimite) : registre processus-local. Un
     # registre partage peut etre injecte (worker Temporal, gestionnaire de jobs)
     # pour borner l'ensemble des passerelles du processus ; sinon il est propre
-    # a cette passerelle (cas CLI). Les retries du SDK restent hors de la porte.
+    # a cette passerelle (cas CLI). Les retries applicatifs franchissent la porte.
     if rate_limiters is None:
         rate_limiters = RateLimitRegistry()
     # Les variables OPENAI_* (fichier .env, hors dépôt) donnent l'accès dev/test à un
@@ -88,6 +88,9 @@ def build_gateway(
         rate_limiters=rate_limiters,
         rate_limit_per_second=settings.llm_rate_limit_per_second,
         timeout=settings.llm_timeout,
+        max_attempts=settings.llm_max_attempts,
+        retry_base_delay_s=settings.llm_retry_base_delay_s,
+        retry_max_delay_s=settings.llm_retry_max_delay_s,
         data_collection=settings.llm_data_collection,
         zdr=settings.llm_zdr,
         debug_payloads=settings.llm_debug_payloads,

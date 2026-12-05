@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-05T13:03:43.978Z",
+  "generated_at": "2026-12-05T13:45:09.343Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -5581,8 +5581,38 @@
       "help": "models.settings"
     },
     "settings.llm_rate_limit_per_second.help": {
-      "text": "Strict minimum interval between two calls, per backend. 0 means unlimited. A backend may override it; SDK retries are not gated.",
+      "text": "Strict minimum interval between two calls, per backend. 0 means unlimited. A backend may override it; every attempt, including retries, is gated.",
       "context": "Setting help text for the global LLM rate limit.",
+      "help": "models.settings"
+    },
+    "settings.llm_max_attempts.label": {
+      "text": "LLM max attempts",
+      "context": "Setting label: maximum attempts per logical LLM call.",
+      "help": "models.settings"
+    },
+    "settings.llm_max_attempts.help": {
+      "text": "Maximum attempts per logical call (1-15, default 3). SDK retries are disabled; the application retries transient failures and each attempt passes the rate gate.",
+      "context": "Setting help text for the application-level retry attempt cap.",
+      "help": "models.settings"
+    },
+    "settings.llm_retry_base_delay_s.label": {
+      "text": "LLM retry base delay (s)",
+      "context": "Setting label: exponential backoff base between LLM retries.",
+      "help": "models.settings"
+    },
+    "settings.llm_retry_base_delay_s.help": {
+      "text": "Base delay of the exponential backoff between transient retries (default 1 s).",
+      "context": "Setting help text for the retry backoff base delay.",
+      "help": "models.settings"
+    },
+    "settings.llm_retry_max_delay_s.label": {
+      "text": "LLM retry max delay (s)",
+      "context": "Setting label: maximum backoff delay between LLM retries.",
+      "help": "models.settings"
+    },
+    "settings.llm_retry_max_delay_s.help": {
+      "text": "Maximum backoff delay, including jitter and Retry-After (default 30 s).",
+      "context": "Setting help text for the retry backoff cap.",
       "help": "models.settings"
     },
     "settings.llm_phase_concurrency.label": {

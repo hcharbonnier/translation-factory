@@ -12,10 +12,11 @@ passerelles d'un meme processus (worker Temporal, gestionnaire de jobs), jamais
 entre processus. Aucun limiteur distribue (base, Redis) n'est construit : le
 debit est une protection de l'instance courante, pas une garantie globale.
 
-Les retries du SDK (`num_retries`, D-M25) ne passent pas par cette porte : le
-SDK rejoue en interne, apres l'emission initiale, et son backoff est sa propre
-protection. La porte ne s'applique qu'aux **emissions reelles** de la
-passerelle (`_send_request`), replis de transport compris.
+Les retries sont **applicatifs** (D-M25 revise) : le SDK est emis avec
+`num_retries=0` et la passerelle rejoue les pannes transitoires. Chaque
+tentative, y compris dans le transport injecte et les replis de transport,
+franchit cette porte juste avant son emission : aucun retry ne contourne le
+debit.
 
 Horloge et sommeil sont injectables : les tests verifient l'espacement strict
 sans attendre reellement.

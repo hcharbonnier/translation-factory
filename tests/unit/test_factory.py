@@ -115,6 +115,42 @@ def test_settings_rejects_negative_rate_limit(no_dotenv: None) -> None:
             Settings(_env_file=None, llm_rate_limit_per_second=bad)
 
 
+def test_build_gateway_retry_defaults(no_dotenv: None) -> None:
+    """Retries applicatifs : 3 tentatives, base 1 s, plafond 30 s (D-M25 revise)."""
+    gw = build_gateway(Settings(_env_file=None), default_models(), object())
+    assert gw._default_max_attempts == 3
+    assert gw._retry_base_delay_s == 1.0
+    assert gw._retry_max_delay_s == 30.0
+
+
+def test_build_gateway_retry_settings_from_env(no_dotenv: None) -> None:
+    gw = build_gateway(
+        Settings(
+            _env_file=None,
+            llm_max_attempts=5,
+            llm_retry_base_delay_s=0.5,
+            llm_retry_max_delay_s=12.0,
+        ),
+        default_models(),
+        object(),
+    )
+    assert gw._default_max_attempts == 5
+    assert gw._retry_base_delay_s == 0.5
+    assert gw._retry_max_delay_s == 12.0
+
+
+def test_settings_rejects_out_of_range_retry_values(no_dotenv: None) -> None:
+    for bad in (0, 16):
+        with pytest.raises(ValidationError):
+            Settings(_env_file=None, llm_max_attempts=bad)
+    for key in ("llm_retry_base_delay_s", "llm_retry_max_delay_s"):
+        with pytest.raises(ValidationError):
+            Settings(_env_file=None, **{key: -0.1})
+        for bad in (float("nan"), float("inf"), float("-inf")):
+            with pytest.raises(ValidationError):
+                Settings(_env_file=None, **{key: bad})
+
+
 def test_build_gateway_llm_timeout_default(no_dotenv: None, monkeypatch: pytest.MonkeyPatch) -> None:
     """Sans FACTORY_LLM_TIMEOUT : borne transport par défaut (600 s, conf serveur LLM)."""
     monkeypatch.delenv("FACTORY_LLM_TIMEOUT", raising=False)
