@@ -3651,8 +3651,8 @@ def merge(
         raise JudgeV8Error(f"missing v8 raw journal: {old_raw_path}")
     if not new_raw.exists():
         raise JudgeV8Error(f"missing repaired raw journal: {new_raw}")
-    old_rows = read_jsonl(old_raw_path)
-    new_rows = read_jsonl(new_raw)
+    old_rows = RawJournal(old_raw_path).rows
+    new_rows = RawJournal(new_raw).rows
     affected_set = set(affected)
     discarded = sum(
         1 for row in old_rows if str(row.get("base_id")) in affected_set

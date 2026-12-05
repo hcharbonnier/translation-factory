@@ -2158,3 +2158,67 @@ def test_merge_rejects_wrong_total(repair_fixture, tmp_path: Path) -> None:
             new_raw=new_raw,
             merged_raw=tmp_path / "merged.jsonl",
         )
+
+def test_merge_ignores_reserve_rows(repair_fixture, tmp_path: Path) -> None:
+    in_dir, db_path, payloads = repair_fixture
+    repair_dir = tmp_path / "repair"
+    jv8.repair_payloads(
+        in_dir=in_dir, out_dir=repair_dir, pilot_db=db_path, harness_commit="h" * 40
+    )
+    manifest = jv8.read_json(repair_dir / "repair_manifest.json")
+    affected = set(manifest["affected_lots"])
+    old_journal: list[dict] = []
+    for payload in payloads:
+        old_journal.append(
+            {
+                "record_type": "reserve",
+                "audit_id": payload["audit_id"],
+                "reserved_usd": 0.01,
+                "prompt_sha256": payload["prompt_sha256"],
+            }
+        )
+        old_journal.append(
+            {
+                "audit_id": payload["audit_id"],
+                "base_id": payload["base_id"],
+                "status": "ok",
+                "marker": "old",
+            }
+        )
+    new_journal: list[dict] = []
+    for payload in payloads:
+        if payload["base_id"] in affected:
+            new_journal.append(
+                {
+                    "record_type": "reserve",
+                    "audit_id": payload["audit_id"],
+                    "reserved_usd": 0.01,
+                    "prompt_sha256": payload["prompt_sha256"],
+                }
+            )
+            new_journal.append(
+                {
+                    "audit_id": payload["audit_id"],
+                    "base_id": payload["base_id"],
+                    "status": "ok",
+                    "marker": "new",
+                }
+            )
+    jv8.write_jsonl(in_dir / "raw.jsonl", old_journal)
+    new_raw = tmp_path / "new_raw.jsonl"
+    jv8.write_jsonl(new_raw, new_journal)
+    merged_raw = tmp_path / "merged.jsonl"
+    report = jv8.merge(
+        in_dir=in_dir,
+        repair_dir=repair_dir,
+        new_raw=new_raw,
+        merged_raw=merged_raw,
+    )
+    assert report["old_raw_rows"] == 489
+    assert report["new_raw_rows"] == 33
+    assert report["old_rows_discarded"] == 33
+    assert report["old_rows_kept"] == 456
+    assert report["merged_raw_rows"] == 489
+    merged_rows = jv8.read_jsonl(merged_raw)
+    assert len(merged_rows) == 489
+    assert all(row.get("record_type") != "reserve" for row in merged_rows)
