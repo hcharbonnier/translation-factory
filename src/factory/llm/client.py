@@ -478,7 +478,7 @@ def _exception_headers(exc: BaseException) -> Mapping[str, Any] | None:
     )
     for headers in candidates:
         if headers is not None and hasattr(headers, "items"):
-            return headers
+            return cast(Mapping[str, Any], headers)
     return None
 
 
@@ -658,7 +658,7 @@ def unpriced_role_models(models: ModelsConfig) -> tuple[tuple[str, str], ...]:
     return tuple(unpriced)
 
 
-def _is_auth_failure(exc: Exception) -> bool:
+def _is_auth_failure(exc: BaseException) -> bool:
     """Échec d'authentification : refus de credentials ou 401 côté endpoint."""
     name = type(exc).__name__
     text = str(exc)
@@ -2180,17 +2180,17 @@ class LlmGateway:
         les deux sont plafonnes par `retry_max_delay_s`. Le jitter est borne a
         10 % du delai exponentiel.
         """
-        cap = self._retry_max_delay_s
+        cap: float = self._retry_max_delay_s
         if exc is not None:
             retry_after = _retry_after_seconds(exc, now=self._clock())
             if retry_after is not None:
-                return min(cap, retry_after)
-        base = self._retry_base_delay_s
+                return float(min(cap, retry_after))
+        base: float = self._retry_base_delay_s
         if base <= 0:
             return 0.0
-        exponential = base * (2 ** (retry_index - 1))
-        jitter = exponential * random.uniform(0.0, 0.1)
-        return min(cap, exponential + jitter)
+        exponential: float = base * float(2 ** (retry_index - 1))
+        jitter: float = exponential * random.uniform(0.0, 0.1)
+        return float(min(cap, exponential + jitter))
 
     def _transport_exhausted(self, exc: Exception, attempts: int) -> LlmTransportError:
         """Erreur dediee apres epuisement des tentatives transitoires."""
