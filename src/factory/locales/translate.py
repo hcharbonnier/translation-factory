@@ -170,7 +170,19 @@ async def translate_bundle(
     prompt_version: str,
     on_progress: Callable[[int, int], None] | None = None,
 ) -> tuple[Bundle, list[LlmCall]]:
-    """Traduit l'intégralité du bundle et renvoie le bundle traduit + les appels."""
+    """Traduit l'intégralité du bundle et renvoie le bundle traduit + les appels.
+
+    Chaque lot est **validé (commit) dès qu'il est traduit**, avant d'appeler
+    `on_progress`. Une transaction d'écriture ne couvre donc jamais plusieurs
+    lots : sur SQLite, le verrou d'écriture pris par le journal `llm_calls` est
+    relâché entre deux lots, et les écritures concurrentes des autres jobs ne
+    sont plus bloquées pendant les appels LLM.
+
+    Conséquence assumée : la progression est **partielle mais valide** — si un
+    lot ultérieur échoue, les lots déjà commités restent acquis et une reprise
+    rejoue seulement les lots manquants (mêmes clés d'idempotence). L'appelant
+    reste responsable du commit final des éventuelles écritures hors lots.
+    """
     items = bundle_items(source)
     chunks = chunk_items(items)
     digest = bundle_digest(source)
@@ -213,6 +225,10 @@ async def translate_bundle(
                     help_plain=item.help_plain,
                 )
             )
+        # Un lot = une transaction : le verrou d'écriture SQLite est relâché
+        # avant le lot suivant (et avant la progression, qui reflète donc l'état
+        # réellement commité). Un échec ultérieur ne défait pas ce lot.
+        await session.commit()
         if on_progress is not None:
             on_progress(index + 1, len(chunks))
     result_bundle = apply_items(source, translated)
