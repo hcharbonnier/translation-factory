@@ -13,6 +13,7 @@ import pytest_asyncio
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from factory.audit import invalidation
 from factory.config import Settings
 from factory.db import persist
 from factory.db.orm import Alias as AliasRow
@@ -35,6 +36,7 @@ from factory.orchestration.manager import JobManager
 from factory.qa import routing
 from factory.translation import pipeline as translation_pipeline
 from factory.web.app import create_app
+from factory.web.routers import review as review_router
 from tests.helpers import build_stub_gateway, make_transport
 from tests.web.conftest import login, make_user, seed_llm_config
 
@@ -1379,6 +1381,33 @@ async def test_audit_findings_and_invalidate(harness: ReviewHarness) -> None:
         async with harness.session_factory() as session:
             rows = (await session.execute(select(Translation))).scalars().all()
         assert {r.status for r in rows} == {"stale"}
+
+
+async def test_invalidate_scans_before_taking_the_write_lock(
+    harness: ReviewHarness, monkeypatch
+) -> None:
+    """Le replay lecture seule precede le verrou d'ecriture court (finding 5)."""
+    order: list[str] = []
+    original_find = invalidation.find_stale_chapters
+    original_lock = review_router._lock_review_write
+
+    async def find_spy(*args: Any, **kwargs: Any) -> Any:
+        order.append("scan")
+        return await original_find(*args, **kwargs)
+
+    async def lock_spy(*args: Any, **kwargs: Any) -> Any:
+        order.append("lock")
+        return await original_lock(*args, **kwargs)
+
+    monkeypatch.setattr(invalidation, "find_stale_chapters", find_spy)
+    monkeypatch.setattr(review_router, "_lock_review_write", lock_spy)
+
+    client = harness.client()
+    async with client:
+        headers = await login(client, "admin", "admin")
+        response = await client.post("/api/works/w1/invalidate", headers=headers)
+    assert response.status_code == 200, response.text
+    assert order == ["scan", "lock"]
 
 
 async def test_audit_findings_expose_severity_and_persisted_rounds(
