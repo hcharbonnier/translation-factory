@@ -458,10 +458,11 @@ def _metric_report(
     if n_pairs < min_pairs or ci_low is None or ci_high is None or mde is None:
         verdict = "insufficient_data"
     elif ci_low > 0.0 or ci_high < 0.0:
-        if mean_delta is not None and abs(mean_delta) < mde:
-            verdict = "below_mde"
-        else:
-            verdict = "conclusive"
+        verdict = (
+            "below_mde"
+            if mean_delta is not None and abs(mean_delta) < mde
+            else "conclusive"
+        )
     else:
         verdict = "non_conclusive"
 
