@@ -38,7 +38,7 @@ import json
 import random
 import time
 import warnings
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC
 from email.utils import parsedate_to_datetime
@@ -463,8 +463,11 @@ def _is_retryable_transport_error(exc: BaseException) -> bool:
     if _is_auth_failure(exc):
         return False
     status = _exception_status(exc)
-    if status in _RETRYABLE_STATUSES:
-        return True
+    if status is not None:
+        # Un code HTTP tranche : seuls les statuts transitoires listes sont
+        # rejoues. Un 400/401/403/404/422 n'est jamais rejoue, meme si son
+        # message contient par accident "timeout" ou "connection".
+        return status in _RETRYABLE_STATUSES
     return _is_connection_or_timeout(exc)
 
 
@@ -1889,29 +1892,34 @@ class LlmGateway:
 
         structured = _schema_present(body)
         target_conn = conn or self._default_conn
+        # La place de concurrence est acquise **par tentative** dans
+        # `_send_request` : le backoff d'un retry ne retient pas un slot (voir
+        # `_concurrency_slot`). Chaque tentative passe donc bien par la file,
+        # et une panne transitoire ne peut pas affamer les autres appels.
+        return await self._dispatch(
+            model, body, tool=tool, structured=structured, conn=target_conn,
+            max_attempts=max_attempts, capture=capture, token=token,
+        )
+
+    @contextlib.asynccontextmanager
+    async def _concurrency_slot(self, model: str, token: str) -> AsyncIterator[None]:
+        """Place de concurrence d'une seule tentative d'emission.
+
+        Le contexte est ouvert dans la boucle de retry, donc la place est
+        liberee avant le backoff et reste libre pendant l'attente entre deux
+        tentatives. Le HUD affiche `queued` uniquement pendant l'attente de
+        cette place.
+        """
         if self._limiter is None:
-            return await self._dispatch(
-                model, body, tool=tool, structured=structured, conn=target_conn,
-                max_attempts=max_attempts, capture=capture, token=token,
-            )
-        # File d'attente : au plus N requêtes en vol vers le backend, les autres
-        # patientent ici ; chaque tentative passe par la file. Porte d'affinité :
-        # la place est demandée **pour ce modèle** — les requêtes d'un même modèle
-        # se suivent (O2), avec une borne d'équité.
-        # HUD : tant que la place n'est pas obtenue, l'appel est `queued` (et non
-        # `running`) — le plafond de concurrence explique la file, pas le debit.
+            yield
+            return
         inflight.set_phase(token, "queued")
         if isinstance(self._limiter, ModelAffinityGate):
             async with self._limiter.slot(model):
-                return await self._dispatch(
-                    model, body, tool=tool, structured=structured, conn=target_conn,
-                    max_attempts=max_attempts, capture=capture, token=token,
-                )
-        async with self._limiter:
-            return await self._dispatch(
-                model, body, tool=tool, structured=structured, conn=target_conn,
-                max_attempts=max_attempts, capture=capture, token=token,
-            )
+                yield
+        else:
+            async with self._limiter:
+                yield
 
     async def _dispatch(
         self,
@@ -2047,35 +2055,37 @@ class LlmGateway:
                 # derniere requete emise gagne). Debug desactive : jamais
                 # attache, aucun cout.
                 inflight.set_request(token, body)
-            # HUD : l'attente du creneau est `rate_limited`, l'emission reelle
-            # `running`. La porte est franchie a chaque tentative.
-            if effective_rate > 0:
-                inflight.set_phase(token, "rate_limited")
-            else:
+            # La place de concurrence est acquise par tentative : elle est
+            # relachee avant le backoff. La porte de debit est franchie juste
+            # avant l'emission, sous cette place.
+            async with self._concurrency_slot(model, token):
+                if effective_rate > 0:
+                    inflight.set_phase(token, "rate_limited")
+                else:
+                    inflight.set_phase(token, "running")
+                await self._rate_limiters.acquire(target.bucket_key, effective_rate)
                 inflight.set_phase(token, "running")
-            await self._rate_limiters.acquire(target.bucket_key, effective_rate)
-            inflight.set_phase(token, "running")
-            try:
-                if self._transport is not None:
-                    content, usage, latency_ms, cost = await self._transport(model, body)
-                    if capture is not None:
-                        capture.record_response(content)
-                    return content, usage, latency_ms, cost
-                assert params is not None
-                return await self._emit_sdk(model, params, target, structured, capture)
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:  # noqa: BLE001 - classe ci-dessous
-                last_error = exc
-                if capture is not None and (
-                    capture.response_payload is None
-                    or not capture.response_payload.strip()
-                ):
-                    capture.record_response(str(exc))
-                if not _is_retryable_transport_error(exc):
-                    raise self._normalized_error(exc, target) from exc
-                if attempt >= attempts:
-                    raise self._transport_exhausted(exc, attempt) from exc
+                try:
+                    if self._transport is not None:
+                        content, usage, latency_ms, cost = await self._transport(model, body)
+                        if capture is not None:
+                            capture.record_response(content)
+                        return content, usage, latency_ms, cost
+                    assert params is not None
+                    return await self._emit_sdk(model, params, target, structured, capture)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - classe ci-dessous
+                    last_error = exc
+                    if capture is not None and (
+                        capture.response_payload is None
+                        or not capture.response_payload.strip()
+                    ):
+                        capture.record_response(str(exc))
+                    if not _is_retryable_transport_error(exc):
+                        raise self._normalized_error(exc, target) from exc
+                    if attempt >= attempts:
+                        raise self._transport_exhausted(exc, attempt) from exc
         # Inatteignable : la boucle retourne ou leve a chaque iteration.
         raise self._transport_exhausted(
             last_error if last_error is not None else RuntimeError("echec inconnu"),

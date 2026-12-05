@@ -85,6 +85,7 @@ def build_stub_gateway(
     retry_max_delay_s: float = 30.0,
     sleep: Any = None,
     clock: Any = None,
+    limiter: Any = None,
 ) -> LlmGateway:
     # `session` est conservé pour compatibilité : la passerelle reçoit la session
     # par appel (`complete(session=...)`), pas au constructeur.
@@ -107,4 +108,5 @@ def build_stub_gateway(
         retry_max_delay_s=retry_max_delay_s,
         sleep=sleep,
         clock=clock,
+        limiter=limiter,
     )

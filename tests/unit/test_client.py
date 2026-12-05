@@ -20,6 +20,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.llm import inflight
+from factory.llm.budget import BudgetExceeded
 from factory.llm.client import (
     CallPlan,
     JsonSchemaUnsupported,
@@ -27,6 +28,7 @@ from factory.llm.client import (
     LlmTransportError,
     ReasoningMandatory,
     Usage,
+    _is_retryable_transport_error,
 )
 from factory.llm.rate_limit import RateLimitRegistry
 from factory.llm.roles import ModelsConfig, RoleConfig
@@ -101,6 +103,7 @@ def _gateway(
     rate: float = 0.0,
     registry: RateLimitRegistry | None = None,
     clock: FakeClock | None = None,
+    limiter: Any = None,
 ) -> Any:
     return build_stub_gateway(
         session,
@@ -114,6 +117,7 @@ def _gateway(
         rate_limit_per_second=rate,
         sleep=None if clock is None else clock.sleep,
         clock=None if clock is None else clock.clock,
+        limiter=limiter,
     )
 
 
@@ -122,6 +126,29 @@ def _clean_inflight():
     inflight.clear()
     yield
     inflight.clear()
+
+
+@pytest.mark.parametrize("status", [408, 409, 425, 429, 500, 502, 503, 504, 529])
+def test_retryable_statuses(status: int) -> None:
+    assert _is_retryable_transport_error(TransientError(status))
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 404, 422])
+def test_non_retryable_statuses_ignore_timeout_text(status: int) -> None:
+    """Un code HTTP tranche : 400/401/403/404/422 ne sont jamais rejoues."""
+    assert not _is_retryable_transport_error(TransientError(status, "timeout while reading"))
+
+
+def test_connection_and_timeout_are_retryable() -> None:
+    assert _is_retryable_transport_error(RuntimeError("APIConnectionError: boom"))
+    assert _is_retryable_transport_error(TimeoutError("timed out"))
+
+
+def test_structural_and_budget_errors_are_not_retryable() -> None:
+    assert not _is_retryable_transport_error(ReasoningMandatory("reasoning is mandatory"))
+    assert not _is_retryable_transport_error(JsonSchemaUnsupported("response_format"))
+    assert not _is_retryable_transport_error(BudgetExceeded("budget"))
+    assert not _is_retryable_transport_error(LlmResponseError("SDK : 429 rate limited"))
 
 
 async def _complete(gateway: Any, session: AsyncSession, key: str = "k"):
@@ -170,6 +197,29 @@ async def test_429_then_success_is_gated_each_attempt(
     assert clock.delays == [pytest.approx(0.5), pytest.approx(1.5)]
 
 
+async def test_backoff_releases_concurrency_slot(
+    session: AsyncSession, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Le slot de concurrence est libere avant le backoff (pas de famine)."""
+    limiter = asyncio.Semaphore(1)
+    locked_during_backoff: list[bool] = []
+
+    class SlotClock(FakeClock):
+        async def sleep(self, delay: float) -> None:
+            locked_during_backoff.append(limiter.locked())
+            await super().sleep(delay)
+
+    clock = SlotClock()
+    monkeypatch.setattr("factory.llm.client.random.uniform", lambda _a, _b: 0.0)
+    transport, calls = _sequence_transport([TransientError(429), '{"a": 1}'])
+    gateway = _gateway(session, tmp_path, transport, clock=clock, limiter=limiter)
+
+    parsed, _call = await _complete(gateway, session)
+    assert parsed.a == 1
+    assert len(calls) == 2
+    assert locked_during_backoff == [False], "le slot doit etre libre pendant le backoff"
+
+
 async def test_retry_after_seconds_is_honored(
     session: AsyncSession, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -214,6 +264,18 @@ async def test_backoff_is_capped(
     await _complete(gateway, session)
     assert len(calls) == 3
     assert clock.delays == [pytest.approx(3.0), pytest.approx(3.0)]
+
+
+async def test_backoff_jitter_is_bounded(
+    session: AsyncSession, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = FakeClock()
+    monkeypatch.setattr("factory.llm.client.random.uniform", lambda _a, _b: 0.1)
+    transport, _calls = _sequence_transport([TransientError(429), '{"a": 1}'])
+    gateway = _gateway(session, tmp_path, transport, base=1.0, cap=30.0, clock=clock)
+
+    await _complete(gateway, session)
+    assert clock.delays == [pytest.approx(1.1)], "jitter borne a 10 % du backoff"
 
 
 async def test_non_retryable_400_is_not_retried(
