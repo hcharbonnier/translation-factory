@@ -150,6 +150,168 @@ def test_names_no_stray_for_unknown_common_noun() -> None:
     assert check.passed
 
 
+def test_outermost_entities_keeps_order_and_dedups() -> None:
+    """Occurrences autonomes conservées dans l'ordre, IDs dédupliqués ; l'occurrence
+    imbriquée de `垃圾` est ignorée alors que ses occurrences autonomes restent."""
+    place = "联邦第二十三号特种垃圾处理场"
+    short = "垃圾"
+    index = AliasIndex([(short, "w1.char"), (place, "w1.place")])
+    text = short + "。后来，" + place + "。再后来，" + short + "。"
+    assert det._outermost_entities(index, text) == ["w1.char", "w1.place"]
+
+
+def test_names_nested_alias_inside_longer_entity_not_flagged() -> None:
+    """Alias court (`垃圾`, EXACT) imbriqué dans un nom de lieu plus long : ignoré.
+
+    Le lieu se traduit légitimement au pluriel (« déchets ») alors que la forme
+    décidée du personnage court est au singulier (« Déchet ») : l'occurrence
+    intérieure n'est pas une mention autonome et ne doit pas faire échouer le
+    contrôle.
+    """
+    bible = Bible(
+        work_id="w1",
+        version=1,
+        entities=[
+            Entity(
+                id="w1.place",
+                work_id="w1",
+                type=EntityType.PLACE,
+                canonical_form="联邦第二十三号特种垃圾处理场",
+            ),
+            Entity(
+                id="w1.char",
+                work_id="w1",
+                type=EntityType.CHARACTER,
+                canonical_form="垃圾",
+            ),
+        ],
+        decisions=[
+            TermDecision(
+                id="1",
+                entity_id="w1.place",
+                target_form="Site de traitement des déchets n° 23",
+                version=2,
+            ),
+            TermDecision(id="2", entity_id="w1.char", target_form="Déchet", version=1),
+        ],
+    )
+    index = AliasIndex(
+        [("联邦第二十三号特种垃圾处理场", "w1.place"), ("垃圾", "w1.char")]
+    )
+    w = _window(_seg("s1", "联邦第二十三号特种垃圾处理场到了。"))
+    check = det.check_names(
+        w, {"s1": "Le Site de traitement des déchets n° 23 arriva."}, bible, index
+    )
+    assert check.passed
+
+
+def test_names_standalone_short_alias_still_flagged() -> None:
+    """Un alias court hors de tout nom plus long reste contrôlé (pas de mutisme)."""
+    bible = Bible(
+        work_id="w1",
+        version=1,
+        entities=[
+            Entity(
+                id="w1.place",
+                work_id="w1",
+                type=EntityType.PLACE,
+                canonical_form="联邦第二十三号特种垃圾处理场",
+            ),
+            Entity(
+                id="w1.char",
+                work_id="w1",
+                type=EntityType.CHARACTER,
+                canonical_form="垃圾",
+            ),
+        ],
+        decisions=[
+            TermDecision(
+                id="1",
+                entity_id="w1.place",
+                target_form="Site de traitement des déchets n° 23",
+                version=2,
+            ),
+            TermDecision(id="2", entity_id="w1.char", target_form="Déchet", version=1),
+        ],
+    )
+    index = AliasIndex(
+        [("联邦第二十三号特种垃圾处理场", "w1.place"), ("垃圾", "w1.char")]
+    )
+    w = _window(_seg("s1", "垃圾堆积如山。"))
+    check = det.check_names(w, {"s1": "Les ordures s'amoncelaient."}, bible, index)
+    assert not check.passed
+    assert "Déchet" in (check.details or "")
+    assert check.segment_ids == ["s1"]
+
+
+def test_names_standalone_alias_flagged_even_beside_nested_one() -> None:
+    """La suppression est par occurrence : un `垃圾` autonome dans le même segment
+    reste contrôlé, tandis que l'occurrence imbriquée est ignorée."""
+    bible = Bible(
+        work_id="w1",
+        version=1,
+        entities=[
+            Entity(
+                id="w1.place",
+                work_id="w1",
+                type=EntityType.PLACE,
+                canonical_form="联邦第二十三号特种垃圾处理场",
+            ),
+            Entity(
+                id="w1.char",
+                work_id="w1",
+                type=EntityType.CHARACTER,
+                canonical_form="垃圾",
+            ),
+        ],
+        decisions=[
+            TermDecision(
+                id="1",
+                entity_id="w1.place",
+                target_form="Site de traitement des déchets n° 23",
+                version=2,
+            ),
+            TermDecision(id="2", entity_id="w1.char", target_form="Déchet", version=1),
+        ],
+    )
+    index = AliasIndex(
+        [("联邦第二十三号特种垃圾处理场", "w1.place"), ("垃圾", "w1.char")]
+    )
+    w = _window(_seg("s1", "联邦第二十三号特种垃圾处理场旁，垃圾堆积。"))
+    check = det.check_names(
+        w, {"s1": "Près du Site de traitement des déchets n° 23, tout s'amoncelait."},
+        bible,
+        index,
+    )
+    assert not check.passed
+    assert "Déchet" in (check.details or "")
+
+
+def test_names_partial_overlap_not_suppressed() -> None:
+    """Deux alias qui se chevauchent partiellement ne sont pas une inclusion :
+    chacun reste contrôlé."""
+    bible = Bible(
+        work_id="w1",
+        version=1,
+        entities=[
+            Entity(id="w1.e1", work_id="w1", type=EntityType.PLACE, canonical_form="青云宗"),
+            Entity(id="w1.e2", work_id="w1", type=EntityType.CHARACTER, canonical_form="云宗主"),
+        ],
+        decisions=[
+            TermDecision(id="1", entity_id="w1.e1", target_form="Secte Qingyun", version=1),
+            TermDecision(id="2", entity_id="w1.e2", target_form="Chef Yun", version=1),
+        ],
+    )
+    index = AliasIndex([("青云宗", "w1.e1"), ("云宗主", "w1.e2")])
+    w = _window(_seg("s1", "青云宗主来了。"))
+    # La forme du lieu est présente : si `云宗主` était supprimé à tort comme
+    # « imbriqué », le contrôle passerait. Il doit échouer sur le personnage.
+    check = det.check_names(w, {"s1": "La Secte Qingyun arriva."}, bible, index)
+    assert not check.passed
+    assert "Chef Yun" in (check.details or "")
+    assert check.segment_ids == ["s1"]
+
+
 def test_loops_fail() -> None:
     w = _window(_seg("s1", "文本甲。"), _seg("s2", "文本乙。"))
     check = det.check_loops(w, {"s1": "Traduction identique.", "s2": "Traduction identique."})
