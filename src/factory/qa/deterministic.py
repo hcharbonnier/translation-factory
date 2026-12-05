@@ -531,6 +531,40 @@ def check_numbers(
     return _check("numbers", True)
 
 
+def _outermost_entities(alias_index: AliasIndex, text: str) -> list[str]:
+    """Entités présentes dans `text`, en ignorant les alias **inclus** dans un plus long.
+
+    Un alias court peut être imbriqué dans le nom plus long d'une autre entité
+    (« 垃圾 » dans « 联邦第二十三号特种垃圾处理场 ») : l'occurrence intérieure
+    n'est pas une mention autonome et ne doit pas être contrôlée séparément, sinon
+    la forme décidée du terme court (souvent un nom commun traduit au singulier)
+    ferait échouer le contrôle sur une traduction légitime du nom long.
+
+    Seuls les matchs **strictement inclus** dans un match de portée plus grande
+    sont supprimés. Les occurrences autonomes du même alias restent donc
+    contrôlées ; deux entités de portée **égale** sur le même span ne se
+    suppriment pas l'une l'autre ; un chevauchement partiel n'est pas une
+    inclusion et est conservé. La suppression est faite occurrence par occurrence,
+    puis les entités restantes sont dédupliquées dans l'ordre d'apparition.
+    """
+    matches = alias_index.detect(text)
+    kept: list[str] = []
+    seen: set[str] = set()
+    for match in matches:
+        match_len = match.end - match.start
+        if any(
+            other.end - other.start > match_len
+            and other.start <= match.start
+            and other.end >= match.end
+            for other in matches
+        ):
+            continue
+        if match.entity_id not in seen:
+            seen.add(match.entity_id)
+            kept.append(match.entity_id)
+    return kept
+
+
 def check_names(
     window: Window,
     translations: dict[str, str],
@@ -567,7 +601,7 @@ def check_names(
             continue
         fr = translations.get(seg.id, "")
         seg_failure: str | None = None
-        for entity_id in alias_index.entities_in(seg.source_text):
+        for entity_id in _outermost_entities(alias_index, seg.source_text):
             decision = decision_by_entity.get(entity_id)
             if decision is None:
                 continue
