@@ -214,7 +214,7 @@ async def test_mark_stale_bulk_skips_chapters_without_final_rows(
     await _seed(session_factory, translated_chapters=(1, 3))
 
     async with session_factory() as session:
-        count = await mark_stale(session, "w-inv", [1, 2, 3])
+        count = await mark_stale(session, "w-inv", [1, 2, 3], batch_commit=False)
         await session.commit()
 
     assert count == 2

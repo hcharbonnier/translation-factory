@@ -270,18 +270,19 @@ async def mark_stale(
     work_id: str,
     chapter_indices: list[int],
     *,
-    batch_commit: bool = False,
+    batch_commit: bool = True,
     lock_work: bool = False,
 ) -> int:
     """Marque les traductions finales des chapitres comme `stale`.
 
-    Sans `batch_commit`, une seule instruction met a jour tous les chapitres
-    (transaction courte, atomique avec l'appelant). Avec `batch_commit`, chaque
-    chapitre est commite separement : le verrou d'ecriture SQLite est relache
-    entre deux chapitres et une panne laisse un prefixe `stale` (reprise
-    idempotente : les lignes deja `stale` ne sont plus finales et les autres
-    restent a marquer). `lock_work` re-acquiert le verrou de ligne `works` a
-    chaque lot pour serialiser les ecritures avec la creation de jobs.
+    Par defaut (`batch_commit=True`), chaque chapitre est commite separement :
+    le verrou d'ecriture SQLite est relache entre deux chapitres et une panne
+    laisse un prefixe `stale` (reprise idempotente : les lignes deja `stale` ne
+    sont plus finales et les autres restent a marquer). Passer
+    `batch_commit=False` fait une seule instruction atomique avec l'appelant
+    (utile quand des ecritures de bible doivent rester dans la meme
+    transaction). `lock_work` re-acquiert le verrou de ligne `works` a chaque
+    lot pour serialiser les ecritures avec la creation de jobs.
     """
     if not chapter_indices:
         return 0
