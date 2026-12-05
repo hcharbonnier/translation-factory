@@ -1574,7 +1574,11 @@ def test_repair_counts_and_inventory(repair_fixture, tmp_path: Path) -> None:
     in_dir, db_path, payloads = repair_fixture
     out_dir = tmp_path / "out"
     report = jv8.repair_payloads(
-        in_dir=in_dir, out_dir=out_dir, pilot_db=db_path
+        in_dir=in_dir,
+        out_dir=out_dir,
+        pilot_db=db_path,
+        harness_commit="h" * 40,
+        repair_protocol_commit="r" * 40,
     )
     assert report["network_calls"] == 0
     assert report["input_payloads"] == 489
@@ -1593,6 +1597,8 @@ def test_repair_counts_and_inventory(repair_fixture, tmp_path: Path) -> None:
     assert len(manifest["segments"]) == 17
     assert manifest["input_payloads_count"] == 489
     assert manifest["repaired_payloads_count"] == 489
+    assert manifest["harness_commit"] == "h" * 40
+    assert manifest["repair_protocol_commit"] == "r" * 40
 
 
 def test_repair_inserts_exactly_17_source_lines(repair_fixture, tmp_path: Path) -> None:

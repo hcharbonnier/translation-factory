@@ -3277,6 +3277,7 @@ def repair_payloads(
     pilot_db: Path,
     dry_run: bool = False,
     harness_commit: str | None = None,
+    repair_protocol_commit: str | None = None,
 ) -> dict[str, Any]:
     """Repair the candidate-only source lines of the prepared v8 payloads.
 
@@ -3429,7 +3430,9 @@ def repair_payloads(
         _atomic_write_text(out_dir / "prompt_v8.md", prompt_in.read_text(encoding="utf-8"))
 
     repaired_sha = sha256_file(out_dir / "payloads.jsonl")
-    repair_protocol_commit = _git_commit_for_path(_repo_root() / DEFAULT_REPAIR_PROTOCOL)
+    repair_protocol_commit = repair_protocol_commit or _git_commit_for_path(
+        _repo_root() / DEFAULT_REPAIR_PROTOCOL
+    )
     repair_manifest = {
         "unit": REPAIR_UNIT,
         "created_at": utcnow(),
@@ -3702,6 +3705,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--second-annotator-model", default=None)
     parser.add_argument("--second-annotator-key-file", type=Path, default=None)
     parser.add_argument("--harness-commit", default=None)
+    parser.add_argument("--repair-protocol-commit", default=None)
     parser.add_argument("--no-score", action="store_true")
     return parser
 
@@ -3759,6 +3763,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             pilot_db=args.pilot_db,
             dry_run=args.dry_run,
             harness_commit=args.harness_commit,
+            repair_protocol_commit=args.repair_protocol_commit,
         )
         print(json.dumps(report, indent=1))
         return 0
