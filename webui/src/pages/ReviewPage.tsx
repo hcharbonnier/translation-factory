@@ -542,11 +542,13 @@ export function SegmentRow({
           <div className="space-y-2">
             <TextArea
               rows={3}
+              aria-label={t("review.title")}
               value={texte}
               onChange={(e) => setTexte(e.target.value)}
               className="font-sans text-sm"
             />
             <TextInput
+              aria-label={t("review.edit.reason_placeholder")}
               placeholder={t("review.edit.reason_placeholder")}
               value={reason}
               onChange={(e) => setReason(e.target.value)}
@@ -872,7 +874,7 @@ function AuthorNoteRow({
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs font-medium text-ink-soft">{cause}</span>
         {canEdit && !editing && (
-          <span className="ml-auto flex items-center gap-2">
+          <span className="ms-auto flex items-center gap-2">
             <Button
               variant="quiet"
               size="sm"
@@ -1065,6 +1067,7 @@ export function ReviewPage() {
             <Select
               className="w-64"
               value={activeChapter}
+              aria-label={t("review.chapter_label")}
               onChange={(e) => setChapterIndex(Number(e.target.value))}
             >
               {chapters.data?.map((c) => (

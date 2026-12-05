@@ -169,7 +169,7 @@ export function GuidePage() {
     <section>
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <h1 className="text-xl font-semibold tracking-tight text-ink">{t("guide.title")}</h1>
-        <label className="ml-auto flex items-center gap-2 text-sm text-ink-soft">
+        <label className="ms-auto flex items-center gap-2 text-sm text-ink-soft">
           {t("guide.search_label")}
           <input
             value={search}

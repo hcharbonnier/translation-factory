@@ -188,13 +188,13 @@ export function AliasPanel({
       {error && <p className="mb-2 rounded bg-danger-soft px-2 py-1 text-xs text-danger">{error}</p>}
       <table className="w-full text-xs">
         <thead>
-          <tr className="border-b border-line text-left text-ink-mute">
-            <th className="p-1">{t("bible.alias.col.form")}</th>
-            <th className="p-1">{t("bible.alias.col.from")}</th>
-            <th className="p-1">{t("bible.alias.col.to")}</th>
-            <th className="p-1">{t("bible.alias.col.frequency")}</th>
-            <th className="p-1">{t("bible.alias.col.version")}</th>
-            {canEdit && <th className="p-1"></th>}
+          <tr className="border-b border-line text-start text-ink-mute">
+            <th scope="col" className="p-1">{t("bible.alias.col.form")}</th>
+            <th scope="col" className="p-1">{t("bible.alias.col.from")}</th>
+            <th scope="col" className="p-1">{t("bible.alias.col.to")}</th>
+            <th scope="col" className="p-1">{t("bible.alias.col.frequency")}</th>
+            <th scope="col" className="p-1">{t("bible.alias.col.version")}</th>
+            {canEdit && <th scope="col" className="p-1"></th>}
           </tr>
         </thead>
         <tbody>
@@ -206,6 +206,7 @@ export function AliasPanel({
                 {editingId === a.id ? (
                   <input
                     className="w-16 rounded border border-line-strong px-1"
+                    aria-label={t("bible.alias.col.to")}
                     value={bounds.to_chapter}
                     onChange={(e) => setBounds({ ...bounds, to_chapter: e.target.value })}
                   />
@@ -218,7 +219,7 @@ export function AliasPanel({
                 v{a.version} · {auteurLabel(t, a.auteur)}
               </td>
               {canEdit && (
-                <td className="p-1 text-right">
+                <td className="p-1 text-end">
                   {editingId === a.id ? (
                     <>
                       <button
@@ -389,6 +390,7 @@ export function FactPanel({
                 <textarea
                   className={`${INPUT} w-full`}
                   rows={2}
+                  aria-label={t("bible.facts.title")}
                   value={editing.fact}
                   onChange={(e) => setEditing({ ...editing, fact: e.target.value })}
                 />
@@ -425,7 +427,7 @@ export function FactPanel({
                 </div>
                 {canEdit && (
                   <button
-                    className={`${BTN} ml-auto`}
+                    className={`${BTN} ms-auto`}
                     onClick={() =>
                       setEditing({
                         id: f.id,
@@ -450,6 +452,7 @@ export function FactPanel({
           <textarea
             className={`${INPUT} w-full`}
             rows={2}
+            aria-label={t("bible.facts.placeholder")}
             placeholder={t("bible.facts.placeholder")}
             value={form.fact}
             onChange={(e) => setForm({ ...form, fact: e.target.value })}
@@ -545,13 +548,13 @@ export function AddressMatrixPanel({
       {error && <p className="mb-2 rounded bg-danger-soft px-2 py-1 text-xs text-danger">{error}</p>}
       <table className="w-full text-sm">
         <thead>
-          <tr className="border-b border-line text-left text-ink-mute">
-            <th className="p-2">{t("bible.address.col.from")}</th>
-            <th className="p-2">{t("bible.address.col.to")}</th>
-            <th className="p-2">{t("bible.address.col.form")}</th>
-            <th className="p-2">{t("bible.address.col.range")}</th>
-            <th className="p-2">{t("bible.address.col.version")}</th>
-            {canEdit && <th className="p-2"></th>}
+          <tr className="border-b border-line text-start text-ink-mute">
+            <th scope="col" className="p-2">{t("bible.address.col.from")}</th>
+            <th scope="col" className="p-2">{t("bible.address.col.to")}</th>
+            <th scope="col" className="p-2">{t("bible.address.col.form")}</th>
+            <th scope="col" className="p-2">{t("bible.address.col.range")}</th>
+            <th scope="col" className="p-2">{t("bible.address.col.version")}</th>
+            {canEdit && <th scope="col" className="p-2"></th>}
           </tr>
         </thead>
         <tbody>
@@ -567,6 +570,7 @@ export function AddressMatrixPanel({
                 {canEdit ? (
                   <select
                     className="rounded border border-line-strong px-1 py-0.5"
+                    aria-label={t("bible.address.col.form")}
                     value={r.form}
                     onChange={(e) =>
                       patch.mutate({
@@ -785,7 +789,7 @@ export function RelationsPanel({
               </div>
               {canEdit && (
                 <button
-                  className={`${BTN} ml-auto`}
+                  className={`${BTN} ms-auto`}
                   onClick={() =>
                     setEditing({
                       id: r.id,
@@ -803,6 +807,7 @@ export function RelationsPanel({
                 <textarea
                   className={`${INPUT} w-full font-mono text-xs`}
                   rows={3}
+                  aria-label={t("bible.relations.evidence_placeholder")}
                   placeholder={t("bible.relations.evidence_placeholder")}
                   value={editing.evidence}
                   onChange={(e) => setEditing({ ...editing, evidence: e.target.value })}
@@ -949,6 +954,7 @@ export function StylePanel({
       {error && <p className="mb-2 rounded bg-danger-soft px-2 py-1 text-xs text-danger">{error}</p>}
       <textarea
         className={`${INPUT} h-64 w-full font-mono text-xs`}
+        aria-label={t("bible.style.intro", { version: styleVersion ?? 0 })}
         value={text}
         onChange={(e) => setText(e.target.value)}
         readOnly={!canEdit}

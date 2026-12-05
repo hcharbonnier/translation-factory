@@ -145,13 +145,13 @@ export function EvaluationPage() {
         value={tab}
         onChange={(key) => setTab(key as "bench" | "probes")}
         items={[
-          { key: "bench", label: t("eval.tab.bench") },
-          { key: "probes", label: t("eval.tab.probes") },
+          { key: "bench", label: t("eval.tab.bench"), panelId: "eval-panel-bench" },
+          { key: "probes", label: t("eval.tab.probes"), panelId: "eval-panel-probes" },
         ]}
       />
 
       {tab === "bench" && (
-        <>
+        <div role="tabpanel" id="eval-panel-bench" aria-labelledby="eval-panel-bench-tab" tabIndex={0}>
           <Panel
         className="mb-5"
         title={
@@ -315,6 +315,7 @@ export function EvaluationPage() {
             <TextArea
               rows={6}
               className="ui-mono text-xs"
+              aria-label={t("eval.calibration.title")}
               placeholder='{"segment_id": "w1.c0001.p00001", "human": "accepted", "issues": [], "confidence": 0.9}'
               value={annotations}
               onChange={(e) => setAnnotations(e.target.value)}
@@ -353,10 +354,11 @@ export function EvaluationPage() {
           </div>
         )}
       </Panel>
-        </>
+        </div>
       )}
 
       {tab === "probes" && (
+        <div role="tabpanel" id="eval-panel-probes" aria-labelledby="eval-panel-probes-tab" tabIndex={0}>
         <Panel
           title={
             <span className="flex items-center gap-1">
@@ -420,6 +422,7 @@ export function EvaluationPage() {
             </Table>
           )}
         </Panel>
+        </div>
       )}
     </WorkLayout>
   );

@@ -184,6 +184,7 @@ function PasswordChangeForm() {
         value={current}
         onChange={(e) => setCurrent(e.target.value)}
         placeholder={t("app.password_current_placeholder")}
+        aria-label={t("app.password_current_placeholder")}
         autoComplete="current-password"
         className="w-48 bg-surface"
       />
@@ -192,6 +193,7 @@ function PasswordChangeForm() {
         value={next}
         onChange={(e) => setNext(e.target.value)}
         placeholder={t("app.password_new_placeholder")}
+        aria-label={t("app.password_new_placeholder")}
         autoComplete="new-password"
         className="w-48 bg-surface"
       />
@@ -244,11 +246,17 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex min-h-screen">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:start-4 focus:top-4 focus:z-[200] focus:rounded-control focus:border focus:border-accent focus:bg-surface focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-ink focus:shadow-pop"
+      >
+        Skip to main content
+      </a>
       {/* Rail de navigation (desktop) */}
       <aside
         id="app-sidebar"
         className={cn(
-          "sticky top-0 hidden h-screen shrink-0 flex-col overflow-hidden border-r border-line bg-surface transition-[width] duration-200 ease-out lg:flex",
+          "sticky top-0 hidden h-screen shrink-0 flex-col overflow-hidden border-e border-line bg-surface transition-[width] duration-200 ease-out lg:flex",
           sidebarCollapsed ? "w-16" : "w-60",
         )}
       >
@@ -276,6 +284,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
 
         <nav
+          aria-label="Main navigation"
           className={cn(
             "flex-1 overflow-y-auto pb-4",
             sidebarCollapsed ? "space-y-1 px-2" : "space-y-5 px-3",
@@ -340,7 +349,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               <Button
                 size="sm"
                 variant="ghost"
-                className="ml-auto"
+                className="ms-auto"
                 onClick={() => {
                   void logout().then(() => navigate("/login"));
                 }}
@@ -373,7 +382,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             >
               <Icon path={sidebarCollapsed ? ICON_EXPAND : ICON_COLLAPSE} />
             </button>
-            <div className="ml-auto flex flex-wrap items-center gap-2">
+            <div className="ms-auto flex flex-wrap items-center gap-2">
               <LiveHud />
               <BudgetBadge />
               <select
@@ -404,7 +413,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
 
           {/* Navigation mobile */}
-          <nav className="ui-scroll flex gap-1 overflow-x-auto px-4 pb-2 lg:hidden">
+          <nav aria-label="Main navigation" className="ui-scroll flex gap-1 overflow-x-auto px-4 pb-2 lg:hidden">
             {visibleGroups.flatMap((group) =>
               group.items.map((item) => (
                 <NavLink key={item.to} to={item.to} end={item.end} className={navClass}>
@@ -429,7 +438,13 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         )}
 
-        <main className="mx-auto w-full max-w-[1180px] flex-1 px-5 py-6 lg:px-8">{children}</main>
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="mx-auto w-full max-w-[1180px] flex-1 px-5 py-6 lg:px-8"
+        >
+          {children}
+        </main>
 
         <footer className="mx-auto w-full max-w-[1180px] px-5 pb-8 text-xs text-ink-mute lg:px-8">
           <span className="inline-flex items-center gap-1">

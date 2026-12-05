@@ -270,7 +270,8 @@ export function ImportPage() {
           <input
             type="file"
             accept=".txt,.epub"
-            className="block w-full cursor-pointer rounded-control border border-line-strong bg-surface-2 px-2.5 py-1.5 text-sm text-ink file:mr-3 file:rounded-control file:border-0 file:bg-surface-3 file:px-3 file:py-1 file:text-xs file:font-medium"
+            aria-label={t("import.field.file.label")}
+            className="block w-full cursor-pointer rounded-control border border-line-strong bg-surface-2 px-2.5 py-1.5 text-sm text-ink file:me-3 file:rounded-control file:border-0 file:bg-surface-3 file:px-3 file:py-1 file:text-xs file:font-medium"
             onChange={(e) => setFile(e.target.files?.[0] ?? null)}
           />
           <p className="mt-1 text-xs text-ink-mute">{t("import.field.file.hint")}</p>
@@ -443,6 +444,7 @@ export function ImportPage() {
           >
             {running ? (
               <Progress
+                label={t("import.progress.title")}
                 value={
                   current?.progress?.total
                     ? (current.progress.current ?? 0) / current.progress.total
@@ -460,7 +462,7 @@ export function ImportPage() {
               : ""}
             {current.progress?.message ? ` · ${current.progress.message}` : ""}
             {current.status === "running" && etaReady && (
-              <span className="ml-2 inline-block align-middle">
+              <span className="ms-2 inline-block align-middle">
                 <JobEtaChip estimate={eta} />
               </span>
             )}

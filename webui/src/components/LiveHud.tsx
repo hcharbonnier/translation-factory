@@ -1,6 +1,7 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
+import { useDialogFocus } from "../a11y";
 import {
   api,
   type JobProgress,
@@ -218,6 +219,11 @@ export function LiveHud() {
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const titleId = useId();
   const detailTitleId = useId();
+  const listDialogRef = useRef<HTMLDivElement | null>(null);
+  const detailDialogRef = useRef<HTMLDivElement | null>(null);
+
+  useDialogFocus(listDialogRef, undefined, open !== null && selectedCall === null);
+  useDialogFocus(detailDialogRef, undefined, selectedCall !== null);
 
   const live = useQuery({
     queryKey: ["live"],
@@ -335,8 +341,11 @@ export function LiveHud() {
             onClick={close}
           >
             <div
+              ref={listDialogRef}
               role="dialog"
               aria-modal="true"
+              aria-hidden={selectedCall !== null || undefined}
+              inert={selectedCall !== null || undefined}
               aria-labelledby={titleId}
               className="my-6 w-full max-w-3xl rounded-card border border-line bg-surface shadow-pop"
               onClick={(event) => event.stopPropagation()}
@@ -354,7 +363,7 @@ export function LiveHud() {
                   onClick={close}
                   aria-label={t("hud.close")}
                   autoFocus
-                  className="ml-auto rounded-control border border-line-strong bg-surface-2 px-2.5 py-1 text-xs font-medium text-ink-soft hover:text-ink"
+                  className="ms-auto rounded-control border border-line-strong bg-surface-2 px-2.5 py-1 text-xs font-medium text-ink-soft hover:text-ink"
                 >
                   {t("hud.close")}
                 </button>
@@ -371,8 +380,9 @@ export function LiveHud() {
                   ) : (
                     <div className="ui-scroll overflow-x-auto">
                       <table className="w-full border-collapse text-sm">
+                        <caption className="sr-only">{t("hud.title.llm")}</caption>
                         <thead>
-                          <tr className="border-b border-line text-left text-xs uppercase tracking-wide text-ink-mute">
+                          <tr className="border-b border-line text-start text-xs uppercase tracking-wide text-ink-mute">
                             <th scope="col" className="px-2 py-2">{t("hud.col.role")}</th>
                             <th scope="col" className="px-2 py-2">{t("hud.col.model")}</th>
                             <th scope="col" className="px-2 py-2">{t("hud.col.run")}</th>
@@ -430,8 +440,9 @@ export function LiveHud() {
                 ) : (
                   <div className="ui-scroll overflow-x-auto">
                     <table className="w-full border-collapse text-sm">
+                      <caption className="sr-only">{t("hud.title.jobs")}</caption>
                       <thead>
-                        <tr className="border-b border-line text-left text-xs uppercase tracking-wide text-ink-mute">
+                        <tr className="border-b border-line text-start text-xs uppercase tracking-wide text-ink-mute">
                           <th scope="col" className="px-2 py-2">{t("hud.col.work")}</th>
                           <th scope="col" className="px-2 py-2">{t("hud.col.stage")}</th>
                           <th scope="col" className="px-2 py-2">{t("hud.col.status")}</th>
@@ -483,6 +494,7 @@ export function LiveHud() {
             onClick={closeCall}
           >
             <div
+              ref={detailDialogRef}
               role="dialog"
               aria-modal="true"
               aria-labelledby={detailTitleId}
@@ -500,7 +512,7 @@ export function LiveHud() {
                   onClick={closeCall}
                   aria-label={t("hud.close")}
                   autoFocus
-                  className="ml-auto rounded-control border border-line-strong bg-surface-2 px-2.5 py-1 text-xs font-medium text-ink-soft hover:text-ink"
+                  className="ms-auto rounded-control border border-line-strong bg-surface-2 px-2.5 py-1 text-xs font-medium text-ink-soft hover:text-ink"
                 >
                   {t("hud.close")}
                 </button>

@@ -32,6 +32,14 @@ export const DEFAULT_LOCALE = "en";
 
 const STORAGE_KEY = "ui_locale";
 
+/** Locales écrites de droite à gauche (attribut `dir` de `<html>`). */
+const RTL_LOCALES = new Set(["ar", "arc", "ckb", "dv", "fa", "he", "ku", "ps", "sd", "ug", "ur", "yi"]);
+
+function directionFor(code: string): "ltr" | "rtl" {
+  return RTL_LOCALES.has(code.split("-")[0]?.toLowerCase() ?? "") ? "rtl" : "ltr";
+}
+
+
 /** Bundles livrés avec le front (aucun appel réseau nécessaire). */
 const BUNDLED: Record<string, Bundle> = {
   en: enBundle as unknown as Bundle,
@@ -131,6 +139,15 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     setGlobalTranslator(t);
   }, [t]);
+
+  // Langue et sens de lecture du document : `lang` reflète la langue active
+  // (jamais un code figé) et `dir` prépare les locales RTL sans traduction.
+  useEffect(() => {
+    const root = document.documentElement;
+    root.lang = locale;
+    root.dir = directionFor(locale);
+  }, [locale]);
+
 
   // Liste des langues disponibles (bundles d'origine + traductions générées).
   useEffect(() => {

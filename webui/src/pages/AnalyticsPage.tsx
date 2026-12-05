@@ -107,11 +107,11 @@ function BreakdownTable({
           <thead>
             <tr>
               <TH>{t("analytics.key")}</TH>
-              <TH className="text-right">{t("analytics.calls")}</TH>
-              <TH className="text-right">{t("analytics.input_tokens")}</TH>
-              <TH className="text-right">{t("analytics.output_tokens")}</TH>
-              <TH className="text-right">{t("analytics.cost_usd")}</TH>
-              <TH className="text-right">{t("analytics.avg_latency")}</TH>
+              <TH className="text-end">{t("analytics.calls")}</TH>
+              <TH className="text-end">{t("analytics.input_tokens")}</TH>
+              <TH className="text-end">{t("analytics.output_tokens")}</TH>
+              <TH className="text-end">{t("analytics.cost_usd")}</TH>
+              <TH className="text-end">{t("analytics.avg_latency")}</TH>
             </tr>
           </thead>
           <tbody>
@@ -129,11 +129,11 @@ function BreakdownTable({
                     />
                   </span>
                 </TD>
-                <TD className="text-right tabular-nums">{count(row.calls)}</TD>
-                <TD className="text-right tabular-nums">{num(row.input_tokens)}</TD>
-                <TD className="text-right tabular-nums">{num(row.output_tokens)}</TD>
-                <TD className="text-right tabular-nums">{money(row.cost_usd)}</TD>
-                <TD className="text-right tabular-nums">{row.avg_latency_ms.toFixed(0)} ms</TD>
+                <TD className="text-end tabular-nums">{count(row.calls)}</TD>
+                <TD className="text-end tabular-nums">{num(row.input_tokens)}</TD>
+                <TD className="text-end tabular-nums">{num(row.output_tokens)}</TD>
+                <TD className="text-end tabular-nums">{money(row.cost_usd)}</TD>
+                <TD className="text-end tabular-nums">{row.avg_latency_ms.toFixed(0)} ms</TD>
               </TR>
             ))}
           </tbody>
@@ -427,14 +427,14 @@ export function AnalyticsPage() {
                   <thead>
                     <tr>
                       <TH>{t("analytics.status")}</TH>
-                      <TH className="text-right">{t("analytics.count")}</TH>
+                      <TH className="text-end">{t("analytics.count")}</TH>
                     </tr>
                   </thead>
                   <tbody>
                     {TRANSLATION_STATUSES.map((status) => (
                       <TR key={status}>
                         <TD>{t(`analytics.tstatus.${status}`)}</TD>
-                        <TD className="text-right tabular-nums">
+                        <TD className="text-end tabular-nums">
                           {count(data.quality.translations[status])}
                         </TD>
                       </TR>
@@ -551,7 +551,7 @@ export function AnalyticsPage() {
                   <thead>
                     <tr>
                       <TH>{t("analytics.status")}</TH>
-                      <TH className="text-right">{t("analytics.count")}</TH>
+                      <TH className="text-end">{t("analytics.count")}</TH>
                     </tr>
                   </thead>
                   <tbody>
@@ -561,7 +561,7 @@ export function AnalyticsPage() {
                     {Object.entries(data.throughput.jobs.by_status).map(([status, value]) => (
                       <TR key={status}>
                         <TD>{jobStatusLabel(status, t)}</TD>
-                        <TD className="text-right tabular-nums">{count(value)}</TD>
+                        <TD className="text-end tabular-nums">{count(value)}</TD>
                       </TR>
                     ))}
                   </tbody>

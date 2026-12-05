@@ -184,14 +184,14 @@ export function JobProgressBlock({
       <div className="space-y-2">
         {view.overall && (
           <div className="space-y-1">
-            <Progress value={view.overall.ratio} />
+            <Progress label={t("hud.progress")} value={view.overall.ratio} />
             <p className="text-xs text-ink-mute">{text(view.overall)}</p>
             {running && hasEtaTarget && <JobEtaChip estimate={estimate} />}
           </div>
         )}
         {view.task && (
           <div className="space-y-1">
-            <Progress value={view.task.ratio} tone="ok" />
+            <Progress label={t("hud.progress")} value={view.task.ratio} tone="ok" />
             <p className="text-xs text-ink-mute">{text(view.task)}</p>
           </div>
         )}
@@ -201,7 +201,7 @@ export function JobProgressBlock({
   }
   return (
     <div className="space-y-1.5">
-      <Progress value={view.legacy.ratio} />
+      <Progress label={t("hud.progress")} value={view.legacy.ratio} />
       <p className="text-xs text-ink-mute">
         {phase ? `${phaseText} ` : ""}
         {typeof current === "number" && typeof total === "number"
@@ -1150,7 +1150,7 @@ export function WorkPage() {
                       {job.triggered_by && <> · {t("work.history.by")} {job.triggered_by}</>}
                     </span>
                   )}
-                  <div className="ml-auto flex flex-wrap items-center gap-2">
+                  <div className="ms-auto flex flex-wrap items-center gap-2">
                     {stageActions(key, job, status)}
                   </div>
                 </header>

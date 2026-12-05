@@ -38,6 +38,7 @@ import {
   type RoleReasoningForm,
 } from "./modelReasoning";
 import { useAuth } from "../auth";
+import { useDialogFocus } from "../a11y";
 import { HelpField, HelpNote, HelpTip, useConfirm } from "../help";
 import { useI18n } from "../i18n";
 import {
@@ -109,10 +110,10 @@ export function ModelsPage() {
   });
 
   const tabs: TabItem[] = [
-    { key: "backends", label: label("models.tab.backends") },
-    { key: "models", label: label("models.tab.models") },
-    { key: "roles", label: label("models.tab.roles") },
-    { key: "settings", label: label("models.tab.settings") },
+    { key: "backends", label: label("models.tab.backends"), panelId: "models-panel-backends" },
+    { key: "models", label: label("models.tab.models"), panelId: "models-panel-models" },
+    { key: "roles", label: label("models.tab.roles"), panelId: "models-panel-roles" },
+    { key: "settings", label: label("models.tab.settings"), panelId: "models-panel-settings" },
   ];
 
   return (
@@ -143,11 +144,25 @@ export function ModelsPage() {
       {error && <HelpNote tone="danger" className="mb-4"><p>{error}</p></HelpNote>}
       <Tabs items={tabs} value={tab} onChange={(key) => setTab(key as TabKey)} className="mb-5" />
       {tab === "backends" && (
-        <BackendsTab canWrite={canWrite} onError={setError} />
+        <div role="tabpanel" id="models-panel-backends" aria-labelledby="models-panel-backends-tab" tabIndex={0}>
+          <BackendsTab canWrite={canWrite} onError={setError} />
+        </div>
       )}
-      {tab === "models" && <ModelsTab canWrite={canWrite} onError={setError} />}
-      {tab === "roles" && <RolesTab canWrite={canWrite} onError={setError} />}
-      {tab === "settings" && <SettingsTab canWrite={canWrite} onError={setError} />}
+      {tab === "models" && (
+        <div role="tabpanel" id="models-panel-models" aria-labelledby="models-panel-models-tab" tabIndex={0}>
+          <ModelsTab canWrite={canWrite} onError={setError} />
+        </div>
+      )}
+      {tab === "roles" && (
+        <div role="tabpanel" id="models-panel-roles" aria-labelledby="models-panel-roles-tab" tabIndex={0}>
+          <RolesTab canWrite={canWrite} onError={setError} />
+        </div>
+      )}
+      {tab === "settings" && (
+        <div role="tabpanel" id="models-panel-settings" aria-labelledby="models-panel-settings-tab" tabIndex={0}>
+          <SettingsTab canWrite={canWrite} onError={setError} />
+        </div>
+      )}
     </section>
   );
 }
@@ -664,6 +679,8 @@ function ModelEditDialog({
 }) {
   const { t, label } = useI18n();
   const titleId = useId();
+  const dialogRef = useRef<HTMLFormElement | null>(null);
+  useDialogFocus(dialogRef);
   const [form, setForm] = useState<LlmModelInput>(() => ({
     model_name: model?.model_name ?? "",
     source: model?.source ?? "manual",
@@ -691,6 +708,7 @@ function ModelEditDialog({
       onClick={onCancel}
     >
       <form
+        ref={dialogRef}
         onSubmit={submit}
         role="dialog"
         aria-modal="true"
