@@ -29,7 +29,9 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from factory.config import Settings
-from factory.db.orm import Base, Entity as EntityRow, Job, LlmBackend, Work as WorkRow
+from factory.db.orm import Base, Job, LlmBackend
+from factory.db.orm import Entity as EntityRow
+from factory.db.orm import Work as WorkRow
 from factory.db.persist import save_work
 from factory.evaluation import chapter_ab as chab_mod
 from factory.evaluation import translator_ab as ab_mod
