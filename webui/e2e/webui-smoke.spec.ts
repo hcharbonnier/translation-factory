@@ -57,7 +57,7 @@ test("import -> liste/pipeline -> export, sans backend ni appel LLM", async ({
   await expect(page.locator(`nav a[href="/works/${SMOKE_WORK_ID}/export"]`)).toBeVisible();
 
   // 3. Export : navigation directe vers la route (chargement complet), pour ne
-  //    pas dépendre de la transition DOM entre la vue pipeline et l'export.
+  //    pas dépendre du changement de DOM entre la vue pipeline et l'export.
   await page.goto(`/works/${SMOKE_WORK_ID}/export`);
   await expect(page.locator("main button.bg-accent")).toHaveCount(1);
 
