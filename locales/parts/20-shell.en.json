@@ -221,6 +221,36 @@
       "context": "Tooltip of a row in the LLM table of the detail dialog.",
       "help": null
     },
+    "hud.llm.status.queued": {
+      "text": "queued",
+      "context": "Status of an in-flight LLM call waiting for a free concurrency slot before it is sent.",
+      "help": null
+    },
+    "hud.llm.status.rate_limited": {
+      "text": "rate limited",
+      "context": "Status of an in-flight LLM call waiting for its rate-limit slot before the request is sent.",
+      "help": null
+    },
+    "hud.llm.status.running": {
+      "text": "running",
+      "context": "Status of an in-flight LLM call whose request has actually been sent to the backend.",
+      "help": null
+    },
+    "hud.llm.status.ok": {
+      "text": "ok",
+      "context": "Terminal status of an LLM call that completed successfully.",
+      "help": null
+    },
+    "hud.llm.status.error": {
+      "text": "error",
+      "context": "Terminal status of an LLM call that failed.",
+      "help": null
+    },
+    "hud.llm.status.canceled": {
+      "text": "canceled",
+      "context": "Terminal status of an LLM call that was canceled (operator stop or cancellation).",
+      "help": null
+    },
     "hud.detail.title": {
       "text": "LLM request",
       "context": "Title of the read-only dialog that shows the request body and the response of an LLM call.",

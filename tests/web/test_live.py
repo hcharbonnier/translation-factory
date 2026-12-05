@@ -89,6 +89,7 @@ def _call(index: int) -> dict[str, Any]:
         "started_at": datetime(2026, 1, 1, 12, 0, 0, tzinfo=UTC).isoformat(),
         "elapsed_ms": index * 10,
         "thinking": bool(index % 2),
+        "status": "running",
     }
 
 
@@ -108,6 +109,7 @@ async def test_live_shape_counts_and_join(
     assert len(body["llm"]["calls"]) == 3
     assert body["llm"]["calls"][0]["role"] == "translator"
     assert body["llm"]["calls"][0]["model"] == "m/0"
+    assert body["llm"]["calls"][0]["status"] == "running"
 
     assert body["jobs"]["count"] == 2, "les jobs termines ne comptent pas"
     jobs = body["jobs"]["jobs"]
@@ -171,6 +173,7 @@ async def test_live_llm_detail_from_live_registry(harness: Harness) -> None:
             "headers": {"Authorization": "Bearer should-never-leak"},
         },
     )
+    inflight.set_phase(token, "running")
 
     async with harness.client() as client:
         headers = await login(client, "admin", "admin")
@@ -187,6 +190,23 @@ async def test_live_llm_detail_from_live_registry(harness: Harness) -> None:
     assert body["request_bytes"] > 0
     assert "should-never-leak" not in response.text
     assert "Authorization" not in response.text
+    inflight.end(token)
+
+
+async def test_live_llm_detail_reports_rate_limited_phase(harness: Harness) -> None:
+    """Une entree en attente de creneau expose `rate_limited` et la raison dediee."""
+    token = inflight.begin("translator", "m/wait", debug_payloads=True)
+    inflight.set_phase(token, "rate_limited")
+
+    async with harness.client() as client:
+        headers = await login(client, "admin", "admin")
+        response = await client.get(f"/api/live/llm/{token}", headers=headers)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "rate_limited"
+    assert body["available"] is False
+    assert body["reason"] == "request not captured yet"
     inflight.end(token)
 
 

@@ -152,7 +152,9 @@ def _entry_detail(entry: dict[str, Any], row: LlmCall | None) -> dict[str, Any]:
         reason = None
     elif not entry.get("debug_payloads"):
         reason = "debug payloads disabled (llm_debug_payloads off)"
-    elif entry.get("status") == "running":
+    elif entry.get("status") in inflight.INFLIGHT_PHASES:
+        # `queued`/`rate_limited`/`running` : l'appel est encore en vol, le corps
+        # n'est simplement pas encore attache (ou jamais, si la capture est off).
         reason = "request not captured yet"
     else:
         reason = "no payload recorded"
@@ -167,7 +169,7 @@ def _entry_detail(entry: dict[str, Any], row: LlmCall | None) -> dict[str, Any]:
         "run_id": entry.get("run_id"),
         "backend_id": entry.get("backend_id"),
         "thinking": thinking,
-        "status": row.status if row is not None else entry.get("status", "running"),
+        "status": row.status if row is not None else entry.get("status", "queued"),
         "started_at": entry.get("started_at"),
         "elapsed_ms": entry.get("elapsed_ms"),
         "cost_usd": row.cost_usd if row is not None else None,

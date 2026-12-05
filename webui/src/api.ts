@@ -885,6 +885,8 @@ export interface LiveLlmCall {
   started_at: string;
   elapsed_ms: number;
   thinking: boolean | null;
+  /** Phase en vol (`queued`, `rate_limited`, `running`) ou statut terminal. */
+  status: string;
 }
 
 /**
