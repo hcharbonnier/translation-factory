@@ -340,6 +340,11 @@ async def run_chapter_ab(
             analyst_model_plain=analyst_model_plain,
             bible_version=bible.version,
         )
+        # L'analyse de scene a journalise sa ligne `llm_calls` (flush) : la
+        # committer avant la traduction libere le verrou d'ecriture SQLite
+        # pendant l'appel HTTP de traduction (sinon `database is locked` pour
+        # les autres ecrivains). Le contexte et la scene restent en memoire.
+        await session.commit()
         messages = build_chapter_messages(context, scene, chapter_prompt, work.target_language)
         key = translator_mod.translation_key(
             context, analyst_model, eff_cfg.spec, translate_prompt=chapter_prompt

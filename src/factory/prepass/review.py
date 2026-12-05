@@ -663,8 +663,12 @@ async def review_decisions(
 
     await _review_report(progress, 0, 1, "persistance des corrections")
     await persist_corrections(session, work, corrections)
-    await _review_report(progress, 1, 1, "persistance des corrections")
+    # Commit **avant** le report de progression : `jobs.progress` s'ecrit sur une
+    # autre connexion. Tant que les `term_decisions` corrigees ne sont pas
+    # commitees, SQLite garde le verrou d'ecriture et cette seconde connexion
+    # attend puis echoue en `database is locked` (auto-interblocage).
     await session.commit()
+    await _review_report(progress, 1, 1, "persistance des corrections")
 
     # Collisions résiduelles après corrections (les entités corrigées changent
     # de traduction) ; la forme mécanique et la confiance suivent la décision
