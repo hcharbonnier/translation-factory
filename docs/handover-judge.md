@@ -4,14 +4,16 @@
 
 Ce document est un point d'entree autonome pour reprendre l'investigation du juge
 sans refaire les experiences closes. Il resume l'etat, les mesures, les decisions
-D-J19 a D-J32, ce qui est exclu, les hypotheses encore ouvertes, les artefacts et
+D-J19 a D-J33, ce qui est exclu, les hypotheses encore ouvertes, les artefacts et
 les pieges. Il ne remplace ni `docs/plan.md` ni `docs/CHECKLIST.md` : en cas de
 divergence, ces deux fichiers font foi.
 
-Regle de lecture : les experiences D-J19 a D-J32 sont closes. Ne pas les relancer
-pour "verifier" un resultat deja etabli. La suite doit etre une nouvelle
-experience pre-enregistree, sur une hypothese nouvelle, avec un budget et un
-critere de succes fixes avant tout appel LLM.
+Regle de lecture : les experiences D-J19 a D-J32 sont closes et D-J33 acte
+l'avis consultatif comme etat cible durable. Ne pas les relancer pour "verifier"
+un resultat deja etabli. Aucune nouvelle experience juge ne doit demarrer sans
+une decision operateur explicite ; le cas echeant, elle devra etre
+pre-enregistree, sur une hypothese nouvelle, avec un budget et un critere de
+succes fixes avant tout appel LLM.
 
 ## 1. Contexte et etat courant
 
@@ -34,7 +36,9 @@ critere de succes fixes avant tout appel LLM.
   (`src/factory/qa/judge.py`), seuils de capacite `kappa >= 0.30` et
   `ECE <= 0.10`.
 - Etat de production cible : juge en **avis consultatif seulement** (D-J27),
-  applique au routage par D-J30. Le juge signale et score (`flagged`), il ne
+  applique au routage par D-J30 et confirme comme **etat cible durable** par
+  D-J33 (05/12/2026), pas un repli temporaire. Le juge signale et score
+  (`flagged`), il ne
   declenche **jamais** de reparation. Seuls les controles deterministes
   bloquants autorisent `repair`; un echec deterministe `warning` signale sans
   reparer. `qa/routing.repair_targets` ignore les issues du juge
@@ -42,13 +46,14 @@ critere de succes fixes avant tout appel LLM.
 - Reference de calibration et d'adjudication : `anthropic/claude-opus-5.5`
   depuis D-J24, pour le juge uniquement. Le proxy `anthropic/claude-sonnet-5.5`
   reste la reference des autres usages (D-P2, D-J4, labels du jeu annote, E.6).
-- Statut : **J9/R1 restent ouverts**. Aucune decision de ce handover ne les
-  cloture. Le backlog juge de `docs/CHECKLIST.md` (section 10) est OPEN et
-  bloque par conception.
+- Statut : **J9/R1 restent ouverts**, **parques par D-J33**. Aucune decision de
+  ce handover ne les cloture. Le backlog juge de `docs/CHECKLIST.md` (section 10)
+  est OPEN mais parke ; aucune autre experience juge n'est sur la feuille de
+  route sans une nouvelle decision operateur explicite.
 - Seconde chance : mecanisme differe distinct, gate `second_chance_enabled`
   toujours ferme par defaut. D-J30 ne l'a pas modifie.
 
-## 2. Journal des decisions et mesures (D-J19 a D-J32)
+## 2. Journal des decisions et mesures (D-J19 a D-J33)
 
 ### 2.1 Panel de requalification (meme protocole, 1 passe documentee par lot; reserve de l'audit de protocole plus bas)
 
@@ -273,6 +278,25 @@ Details utiles du panel :
   sur `ai` (reference de chemin seulement, contenu non copie) :
   `<remote-workspace>/workspaces/wt-kilo-worktrees-chore-judge-v8-1-run-c40f-157b127b1b/artifacts/audit/2026-12-05-judge-v8.1-run`.
   Seuils, modele et passes inchanges ; juge en avis consultatif seulement.
+- **D-J33 (05/12/2026, avis consultatif comme etat cible durable)** : decision
+  operateur. Le juge est **avis consultatif seulement de facon durable**, etat
+  cible assume et non repli temporaire. Production inchangee :
+  `deepseek/deepseek-v4.1-flash-1017`, 3 passes par defaut (10 en renforce),
+  seuils `kappa >= 0.30` / `ECE <= 0.10` ; les verdicts signalent et scorent
+  (`flagged`) et ne declenchent **jamais** de reparation automatique ; seuls les
+  controles deterministes bloquants reparent (D-J27/D-J30). **Justification** :
+  v8 close `run_invalide` (D-J31, defaut de payload latent herite de v7, pas un
+  negatif scientifique) ; v8.1 close `negatif_clair` (D-J32) avec ECE
+  0,373934 test / 0,310938 challenge (> 0,10 et > 0,20), BSS -0,510058 /
+  -0,233684 (< 0) malgre kappa 0,375427 / 0,452055 et AUC 0,668132 / 0,710526 ;
+  severite v7 utilisable, confiance non calibree, aucune porte autonome
+  justifiee ; la relecture humaine / Opus reste autoritaire. **Avenues closes** :
+  elicitation de confiance v8/v8.1, panel de modeles (deepseek/gemini/gpt/glm),
+  ablations de passes 1/3/10, calibration v1/v2, re-runs de la rubrique v7.
+  **Statut** : J9/R1 restent **OUVERTS mais parques** (cette decision ne les
+  cloture pas) ; tout travail futur sur le juge exige une **nouvelle decision
+  operateur explicite** et une **nouvelle hypothese pre-enregistree** ; ne pas
+  rejouer v8/v8.1 ni leurs variantes cosmetiques. Reference D-J31/D-J32.
 
 ## 3. Ce qui est exclu, avec preuves
 
@@ -357,11 +381,12 @@ severite/localisation; ni la saturation, ni la capacite brute ne suffisent.
 - La **sortie de confiance** : elle n'a pas de signal discriminant suffisant
   (AUC 0.604 / 0.619) et reste surestimee dans tous les bins peuples.
 
-## 4. Hypotheses ouvertes et prochaines voies
+## 4. Voies instruites et decision
 
-Ordre recommande. Ne pas sauter directement a (d) ou (e) sans avoir instruit
-(a) et (b), car les preuves actuelles pointent vers la confiance et la
-definition, pas vers le modele.
+Les voies (a) et (b) ont ete instruites par v8/v8.1 et closent negative
+l'elicitation de confiance par segment. D-J33 a tranche (e) : l'avis consultatif
+est l'etat cible durable. Les voies (c) et (d) sont differees ; aucune nouvelle
+experience juge n'est engagee sans une nouvelle decision operateur explicite.
 
 **Etat apres v8.1 (05/12/2026).** La voie (a)/(b) a ete tentee par l'experience
 v8 (confiance par segment, severite v7 conservee), close `run_invalide` pour un
@@ -371,11 +396,12 @@ payloads affectes. **v8.1 est un negatif clair** : population reparee a 100 %,
 BSS negatif sur test et challenge, ECE > 0,20 sur les deux jeux ; la probabilite
 par segment est plus surestimee que le scalaire v7 sur le test. La voie de
 l'elicitation de confiance par segment est donc **close negative** et ne doit
-pas etre rejouee telle quelle ni par variantes cosmetiques. La prochaine etape
-n'est plus un nouveau pre-enregistrement de confiance mais une **decision
-operateur** entre (c) un jeu enrichi/or correctement puissant avec second
-annotateur et (e) formaliser l'avis consultatif comme etat durable ; les deux
-laissent J9/R1 ouverts. Les voies (d) et (e) restent inchangees.
+pas etre rejouee telle quelle ni par variantes cosmetiques. **D-J33 (05/12/2026)
+a tranche la decision operateur : (e) est la decision.** L'avis consultatif est
+l'etat cible durable, la production n'attend pas de porte autonome, la relecture
+humaine / Opus reste autoritaire et J9/R1 restent ouverts mais parques. Les
+voies (a) a (d) sont closes ou differees ; aucune n'est sur la feuille de route
+sans une nouvelle decision operateur explicite.
 
 ### (a) Refondre la sortie de confiance (pas un map post-hoc)
 
@@ -418,6 +444,7 @@ la meme garde. Ne pas enregistrer de modele en production pour un test.
 
 ### (e) Accepter l'avis consultatif
 
+**Decision D-J33 (05/12/2026) : etat cible durable, pas un repli temporaire.**
 C'est l'etat de production actuel (D-J27, D-J30). Le juge est un triage utile :
 7/7 positifs severes reels, 4/7 confirmes major/critical, mais 3/7 sur-repares
 et 1/16 faux negatif major/critical dans les controles. Accepter l'avis
@@ -625,10 +652,11 @@ production.
 
 ## 6. Contraintes et pieges pour le prochain agent
 
-- **Ne pas relancer les experiences closes** : D-J19 a D-J32, panel
+- **Ne pas relancer les experiences closes** : D-J19 a D-J33, panel
   deepseek/gemini/gpt, diagnostic glm, ablation 1/3/10, alignement de prompt,
   calibration v1/v2, rubrique v7, experience v8, experience v8.1. Un nouveau
-  travail doit etre une hypothese nouvelle, pre-enregistree.
+  travail doit etre une hypothese nouvelle, pre-enregistree, et n'est engage
+  qu'apres une nouvelle decision operateur explicite (D-J33).
 - **Ne pas changer la production** : aucun prompt, seuil, passe, modele, role,
   routage, UI, migration ou configuration de production. Le juge reste
   `deepseek/deepseek-v4.1-flash-1017`, 3 / 10 passes, avis consultatif.
@@ -662,25 +690,29 @@ production.
 - **Juge consultatif par code** : `src/factory/qa/routing.py` ne renvoie plus
   `repair` sur un defaut juge; seuls les controles deterministes bloquants
   reparent. Ne pas "corriger" ce comportement sans decision operateur.
-- **Ne pas toucher aux notes existantes** : D-J19 a D-J32, les notes
+- **Ne pas toucher aux notes existantes** : D-J19 a D-J33, les notes
   XLSum/Gutenberg et les notes de calibration de `docs/plan.md` et
   `docs/CHECKLIST.md` restent intactes. Ce handover les resume, il ne les
   remplace pas.
-- **Ne pas fermer J9/R1** : aucune experience de ce handover ne les cloture.
+- **Ne pas fermer J9/R1** : aucune experience de ce handover ne les cloture ;
+  D-J33 les laisse ouverts mais parques.
 - **Pas de merge, pas de changement de branche, pas de contact en ecriture avec
   `litellm`, `master` ou un autre worktree** pendant une unite d'audit.
 
 ## 7. Demarrage pour le prochain agent
 
 1. Lire `AGENTS.md` (invariants, roles, stack, conventions).
-2. Lire `docs/plan.md`, section 4.5, decisions D-J19 a D-J32.
-3. Lire `docs/CHECKLIST.md`, section 10, backlog juge (statut OPEN, blocage par
-   conception).
+2. Lire `docs/plan.md`, section 4.5, decisions D-J19 a D-J33.
+3. Lire `docs/CHECKLIST.md`, section 10, backlog juge (statut OPEN mais parke
+   par D-J33).
 4. Lire ce handover en entier, puis les rapports des unites pertinentes dans
    `.kilo/reports/`.
-5. Choisir **une seule** voie ouverte parmi (a) a (e), de preference (a) ou (b).
-6. Pre-enregistrer le protocole avant tout appel : hypothese, modele/prompt,
-   jeu d'ajustement, test, challenge, metriques, garde, regles d'arret, budget.
+5. Ne pas demarrer de nouvelle experience juge : (e) est la decision (avis
+   consultatif durable) et les voies (a) a (d) sont closes ou differees. Une
+   nouvelle experience exige d'abord une nouvelle decision operateur explicite.
+6. Si et seulement si une telle decision est prise, pre-enregistrer le protocole
+   avant tout appel : hypothese, modele/prompt, jeu d'ajustement, test,
+   challenge, metriques, garde, regles d'arret, budget.
 7. Verifier que le protocole ne reutilise pas le test pour choisir une methode,
    un bin, un seuil ou un prompt.
 8. Faire valider le budget et, si necessaire, l'usage d'un modele non enregistre
@@ -692,21 +724,28 @@ production.
     decision operateur explicite.
 
 Ne pas repartir du panel. Le panel est clos. v8.1 a ete execute et clos
-`negatif_clair` ; ne pas rejouer l'elicitation de confiance par segment. La
-prochaine etape est une **decision operateur** entre (c) un jeu enrichi/or
-correctement puissant avec un second annotateur et (e) formaliser l'avis
-consultatif comme etat durable ; les deux laissent J9/R1 ouverts et aucun
-changement de production n'est autorise sans approbation explicite.
+`negatif_clair` ; ne pas rejouer l'elicitation de confiance par segment. D-J33
+a tranche (e) : l'avis consultatif est l'etat cible durable, la production
+n'attend pas de porte autonome, et J9/R1 restent ouverts mais parques. Aucune
+nouvelle experience juge n'est engagee sans une nouvelle decision operateur
+explicite, et aucun changement de production n'est autorise sans approbation
+explicite.
 
 ## 8. Statut final de ce handover
 
-- J9/R1 : ouverts.
+- J9/R1 : ouverts, parques par D-J33.
+- Decision D-J33 : l'avis consultatif est l'**etat cible durable** (pas un
+  repli temporaire) ; production inchangee ; aucune reparation automatique sur
+  verdict du juge ; seuls les controles deterministes bloquants reparent.
 - Experience v8 : close `run_invalide` (defaut de harnais, pas negatif
   scientifique) ; protocole non rejouable tel quel.
 - Experience v8.1 : close `negatif_clair` (BSS < 0 sur test et challenge, ECE >
   0,20) ; la voie d'elicitation de confiance par segment est close negative et
-  ne doit pas etre rejouee. Prochaine etape : decision operateur entre (c) et
-  (e), sans changement de production.
+  ne doit pas etre rejouee. Avenues closes : elicitation de confiance v8/v8.1,
+  panel de modeles, ablations de passes, calibration v1/v2, re-runs de la
+  rubrique v7.
+- Aucune nouvelle experience juge sur la feuille de route sans une nouvelle
+  decision operateur explicite et une nouvelle hypothese pre-enregistree.
 - Juge de production : inchange, avis consultatif seulement.
 - Seuils : inchanges (`kappa >= 0.30`, `ECE <= 0.10`).
 - Passes : inchangees (3 par defaut, 10 en renforce).

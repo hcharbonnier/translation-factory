@@ -1272,7 +1272,7 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
 
 **Backlog juge (apres tout le travail independant du juge)**
 
-- [ ] **Statut : OPEN, bloque par conception (non commence).** Aucun juge teste n'est
+- [ ] **Statut : OPEN, parke par D-J33 (05/12/2026, avis consultatif durable).** Aucun juge teste n'est
       eligible vs kappa test 0.30 / ECE 0.10 ; le controle humain reste obligatoire
       et le juge est en **avis consultatif seulement** depuis D-J26 (04/12/2026),
       etat de production cible fixe par D-J27 (04/12/2026) : aucune porte autonome,
@@ -1289,10 +1289,15 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       pas comme negatif scientifique ; D-J32 (05/12/2026) a execute le
       pre-enregistrement v8.1 (reparation des payloads) et l'a clos
       **negatif_clair** (BSS < 0 sur test et challenge, ECE > 0,20), ce qui
-      ferme la voie de l'elicitation de confiance par segment ; la suite est une
-      decision operateur entre (c) un jeu enrichi/or correctement puissant avec
-      second annotateur et (e) l'avis consultatif comme etat durable ; le juge
-      reste en avis consultatif seulement.
+      ferme la voie de l'elicitation de confiance par segment. D-J33 (05/12/2026)
+      a tranche la decision operateur : le juge est en **avis consultatif durable**
+      (etat cible, pas un repli temporaire), sans porte autonome ni reparation
+      automatique ; production inchangee (`deepseek/deepseek-v4.1-flash-1017`,
+      3/10 passes, seuils `kappa >= 0.30` / `ECE <= 0.10`). Le backlog est
+      **OPEN mais parke** : v8/v8.1 closes, aucune autre experience juge sur la
+      feuille de route sans une nouvelle decision operateur explicite et une
+      nouvelle hypothese pre-enregistree ; ne pas rejouer v8/v8.1 ni leurs
+      variantes cosmetiques.
       Origine : D-J19 (`deepseek/deepseek-v4.1-flash-1017`, kappa test 0.138 / ECE 0.715),
       D-J20 (`google/gemini-3.1-pro-preview`, 0.041 / 0.847), D-J21
       (`openai/gpt-6.1-sol`, -0.011 / 0.693), D-J23 (juge = traducteur
@@ -1465,6 +1470,24 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       d'union) et affectait l'interpretation de v7 (pas de regle de couverture
       par segment) : lecon de harnais durable, pas bug propre a v8. Seuils,
       modele et passes inchanges ; juge en avis consultatif seulement.
+- [ ] **Mise a jour D-J33 (05/12/2026, avis consultatif comme etat cible
+      durable)** : decision operateur. Le juge est **avis consultatif seulement
+      de facon durable**, etat cible assume et non repli temporaire. Production
+      inchangee : `deepseek/deepseek-v4.1-flash-1017`, 3 passes par defaut
+      (10 en renforce), seuils `kappa >= 0.30` / `ECE <= 0.10` ; les verdicts
+      signalent et scorent (`flagged`) et ne declenchent jamais de reparation
+      automatique ; seuls les controles deterministes bloquants reparent
+      (D-J27/D-J30). Justification : v8 close `run_invalide` (D-J31, defaut de
+      payload latent, pas un negatif scientifique) ; v8.1 close `negatif_clair`
+      (D-J32) avec ECE 0,373934 test / 0,310938 challenge (> 0,20), BSS
+      -0,510058 / -0,233684 malgre kappa 0,375427 / 0,452055 et AUC 0,668132 /
+      0,710526 ; severite v7 utilisable, confiance non calibree, aucune porte
+      autonome justifiee ; relecture humaine / Opus autoritaire. Avenues closes :
+      elicitation de confiance v8/v8.1, panel de modeles, ablations de passes,
+      calibration v1/v2, re-runs de la rubrique v7. J9/R1 restent **OUVERTS mais
+      parques** (non clotures) ; tout travail futur exige une nouvelle decision
+      operateur explicite et une nouvelle hypothese pre-enregistree ; ne pas
+      rejouer v8/v8.1 ni leurs variantes cosmetiques.
 - [ ] **Diagnostic (D-J23, non-production).** Kappa bas persistant explique par la classe
       rare (prevalence test 0.180) et le laxisme du juge (acceptation 96.7 %,
       sensibilite 0.0 (sensitivity 0.0), confusion TP 0 / FN 11 / FP 2 / TN 48) ; le bruit

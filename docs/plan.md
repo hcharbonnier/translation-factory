@@ -1244,6 +1244,28 @@ chapitre/œuvre jamais traduits (E-4 ✔).
   `<remote-workspace>/workspaces/wt-kilo-worktrees-chore-judge-v8-1-run-c40f-157b127b1b/artifacts/audit/2026-12-05-judge-v8.1-run`.
   **Statut** : J9/R1 restent ouverts ; aucune promotion, aucun changement de
   production ; seuils, modele et passes inchanges.
+- **D-J33 (juge avis consultatif comme etat cible durable, 05/12/2026)** :
+  decision operateur : le juge est **avis consultatif seulement de facon
+  durable**, etat cible assume et non repli temporaire. La production reste
+  inchangee : `deepseek/deepseek-v4.1-flash-1017`, 3 passes par defaut (10 en
+  renforce), seuils `kappa >= 0.30` / `ECE <= 0.10` ; ses verdicts ne font que
+  **signaler et scorer** (`flagged`) et ne declenchent **jamais** de reparation
+  automatique ; seuls les **controles deterministes bloquants** autorisent
+  `repair` (D-J27/D-J30, invariant 5). **Justification** : v8 est close
+  `run_invalide` (D-J31, defaut de payload latent herite de v7, pas un negatif
+  scientifique) et v8.1, apres reparation deterministe a couverture complete
+  (61/61 test, 32/32 challenge), est un **negatif clair** (D-J32) : ECE
+  **0,373934** test / **0,310938** challenge (> 0,10 et > 0,20, negatif clair),
+  BSS **-0,510058** / **-0,233684** (< 0) malgre kappa **0,375427** / **0,452055**
+  et AUC **0,668132** / **0,710526**. La severite v7 est utilisable ; la
+  confiance n'est pas calibree ; aucune porte autonome n'est justifiee. La
+  relecture humaine / Opus reste autoritaire. **Avenues closes** : elicitation
+  de confiance v8/v8.1, panel de modeles (deepseek/gemini/gpt/glm), ablations
+  de passes 1/3/10, calibration v1/v2, re-runs de la rubrique v7. **Statut** :
+  J9/R1 restent **OUVERTS mais parques** (cette decision ne les cloture pas) ;
+  tout travail futur sur le juge exige une **nouvelle decision operateur
+  explicite** et une **nouvelle hypothese pre-enregistree** ; ne pas rejouer
+  v8/v8.1 ni leurs variantes cosmetiques. Reference D-J31/D-J32.
 - **D-J2 (application du jeu B-8)** : l'application manuelle des valeurs calibrées
   (`ts-2026-10-30`) est **reportée** jusqu'au verdict de capacité de D-J1 (la
   calibration a été mesurée avec l'ancien juge).
