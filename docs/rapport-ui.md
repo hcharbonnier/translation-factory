@@ -212,13 +212,14 @@ d'interaction) vérifié fichier par fichier. Seuls des **déplacements** et que
 
 ## 9. i18n
 
-- Nouvelles clés dans `locales/parts/70-redesign.{en,fr}.json` : 8 chaînes
+- Nouvelles clés dans `locales/parts/70-redesign.en.json` : 8 chaînes
   (`nav.section.*`, `work.tab.nav_aria`, `work.summary.active_jobs`,
   `work.details.*`, `work.lifecycle.*`, `dashboard.idle_jobs`) + 1 libellé
   (`work.tab.pipeline` : « Étapes » / « Pipeline » selon le mode guidé).
 - Toutes les autres clés existantes sont réutilisées ; `npm run i18n:bundle`
-  régénère `locales/en.json` / `fr.json` (652 chaînes, 60 libellés, 111 sujets,
-  parité EN/FR vérifiée par `i18n:check`).
+  régénère `locales/en.json` (652 chaînes, 60 libellés, 111 sujets,
+  liens d'aide vérifiés par `i18n:check`). Les autres langues sont générées
+  à la demande.
 - Audit automatique : chaque clé littérale `t()` / `label()` / `topic=` du front
   existe dans le bundle source (0 manquant).
 
@@ -244,15 +245,15 @@ d'interaction) vérifié fichier par fichier. Seuls des **déplacements** et que
 - **Tests UI automatisés** : inexistants aujourd'hui (le build + `tsc` font foi) ;
   un smoke Playwright sur les 3 parcours clés (import → pipeline → export) est à
   envisager.
-- **Chargement du bundle** : les deux bundles EN/FR restent embarqués dans le chunk
-  principal (> 500 kB) — un découpage par langue serait opportun si d'autres
-  langues sont embarquées.
+- **Chargement du bundle** : seul le bundle anglais est embarqué dans le chunk
+  principal (> 500 kB) ; les autres langues sont générées à la demande et
+  chargées depuis l'API.
 
 ## 12. Fichiers
 
 - Nouveaux : `webui/src/ui.tsx`, `webui/src/styles.css` (jetons),
   `webui/src/components/WorkLayout.tsx`, `webui/src/components/BudgetBadge.tsx`,
-  `webui/src/events.ts`, `locales/parts/70-redesign.{en,fr}.json`.
+  `webui/src/events.ts`, `locales/parts/70-redesign.en.json`.
 - Réécrits : `components/AppShell.tsx`, `components/{Theme,SimpleMode}Toggle.tsx`,
   `help/index.tsx` (habillage), `pages/*` (14 fichiers), `App.tsx` (léger).
 - Inchangés : `api.ts`, `auth.tsx`, `theme.ts`, `i18n/*`, `help/content.ts`,

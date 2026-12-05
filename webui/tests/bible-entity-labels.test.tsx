@@ -4,7 +4,6 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AddressRuleInfo, BibleEntity, RelationInfo } from "../src/api";
 import enBundle from "@locales/en.json";
-import frBundle from "@locales/fr.json";
 import {
   AddressMatrixPanel,
   RelationsPanel,
@@ -222,8 +221,7 @@ describe("relations entity labels", () => {
     expect(screen.getAllByText(/Barthelemy du Tres Long Nom Sujet/).length).toBeGreaterThan(0);
   });
 
-  it("defines the relation type label in both locales", () => {
+  it("defines the relation type label in the English bundle", () => {
     expect(enBundle.strings["bible.relations.type"]?.text).toBeTruthy();
-    expect(frBundle.strings["bible.relations.type"]?.text).toBeTruthy();
   });
 });

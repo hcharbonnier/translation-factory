@@ -4,6 +4,7 @@ import { useAuth } from "./auth";
 import { AppShell } from "./components/AppShell";
 import { AnalyticsPage } from "./pages/AnalyticsPage";
 import { BiblePage } from "./pages/BiblePage";
+import { BibleEntityPage } from "./pages/BibleEntityPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { AuditPage } from "./pages/AuditPage";
 import { EvaluationPage } from "./pages/EvaluationPage";
@@ -133,6 +134,14 @@ export default function App() {
         element={
           <RequireAuth>
             <BiblePage />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/works/:workId/bible/:entityId"
+        element={
+          <RequireAuth>
+            <BibleEntityPage />
           </RequireAuth>
         }
       />

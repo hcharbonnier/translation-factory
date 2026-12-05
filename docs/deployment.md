@@ -107,9 +107,10 @@ server {
 
 ## Langues de l'interface
 
-L'interface est multilingue, **anglais par défaut**. Une langue = un fichier
+L'interface est livrée **en anglais uniquement**. Une langue = un fichier
 JSON (`locales/<code>.json`, `FACTORY_LOCALES_DIR`, copié dans l'image) ;
-l'anglais (`locales/en.json`) est la langue source.
+l'anglais (`locales/en.json`) est la langue source, seul bundle livré. Les
+autres langues sont générées à la demande depuis l'écran Système.
 
 - La liste des langues et la lecture des bundles sont **publiques** (l'écran de
   connexion choisit sa langue avant toute authentification) ; aucun secret n'y figure.

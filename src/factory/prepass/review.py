@@ -6,10 +6,11 @@ décroissante, par lots de `JUDGE_CHUNK`. Le routage par risque (`needs_council`
 D-N6) saisit le rôle `council` au-delà du seul désaccord : conservation
 (`keep`) non confirmée sur un type commun, confiance déclarée sous le seuil,
 collision de forme cible, incohérence d'entité composée (N4/D-N7, détectée
-mécaniquement par `prepass/composition.py`) — même si le relecteur est
-d'accord. Les collisions sont **résolues** (B5 résiduel) : le conseil les
-reçoit comme des points à trancher ; `remaining_collisions` ne garde que les
-identités que le conseil laisse volontairement identiques (justifiées).
+mécaniquement par `prepass/composition.py`), violation de la politique
+explicite de noms du travail (D-N10) — même si le relecteur est d'accord. Les
+collisions sont **résolues** (B5 résiduel) : le conseil les reçoit comme des
+points à trancher ; `remaining_collisions` ne garde que les identités que le
+conseil laisse volontairement identiques (justifiées).
 
 La relecture est portée par un rôle **distinct du `judge`** : le juge est un
 petit modèle dédié à la traduction (volume élevé, QA des fenêtres), tandis que
@@ -23,7 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -43,9 +44,11 @@ from factory.prepass import composition
 from factory.prepass.nomenclature import NomenclatureDecision
 from factory.prepass.reduce import entity_id
 from factory.translation_policy import (
+    PolicyValue,
     normalize_policy,
     policy_block,
     policy_fingerprint,
+    value_for_entity,
 )
 
 # Taille d'un lot de relecture : borne la sortie du juge (verdicts + raisonnement)
@@ -176,6 +179,27 @@ def _resolved_threshold(threshold: float | None) -> float:
     return threshold
 
 
+def _policy_reasons(
+    decision: NomenclatureDecision, policy: Mapping[str, Any]
+) -> list[str]:
+    """Motifs objectifs issus de la politique de noms du travail (D-N10).
+
+    Une politique explicite rend la décision mesurable : `keep` exige la
+    stratégie nue `keep` **et** la forme source comme forme cible (choix tracé,
+    invariant 2) ; `translate` exige une stratégie `translate` ou `hybrid`
+    (`keep` et `transliterate` contredisent le choix). `meaningful` et `auto`
+    ne contraignent rien au routage.
+    """
+    value = value_for_entity(policy, decision.entity.type)
+    strategy = bare_strategy(decision.strategie)
+    if value is PolicyValue.KEEP:
+        if strategy != "keep" or decision.target_form != decision.entity.canonical_form:
+            return ["politique de noms : conservation exigée"]
+    elif value is PolicyValue.TRANSLATE and strategy not in {"translate", "hybrid"}:
+        return ["politique de noms : traduction exigée"]
+    return []
+
+
 def _council_reasons(
     verdict: ReviewVerdict,
     decision: NomenclatureDecision,
@@ -183,6 +207,7 @@ def _council_reasons(
     in_collision: bool,
     threshold: float,
     in_composite: bool = False,
+    policy: Mapping[str, Any] | None = None,
 ) -> list[str]:
     """Motifs de routage vers le conseil (D-N6), chacun évalué indépendamment.
 
@@ -194,7 +219,13 @@ def _council_reasons(
     (iv) collision de forme cible ;
     (v) incohérence d'entité composée (N4/D-N7 : signal mécanique de
     `prepass/composition.py`, sur l'**entité englobante** — sa forme cible
-    doit contenir celle de la composante).
+    doit contenir celle de la composante) ;
+    (vi) violation de la politique de noms explicite du travail (D-N10) :
+    additif, même lorsque le relecteur est d'accord.
+
+    `policy` normalisée (`normalize_policy`) ; `None` n'ajoute aucune
+    contrainte. Les motifs historiques restent indépendants et dans le même
+    ordre ; les motifs de politique s'ajoutent à la fin.
     """
     reasons: list[str] = []
     if (not verdict.agree) and verdict.proposed_target_form:
@@ -213,6 +244,8 @@ def _council_reasons(
         reasons.append("collision de forme cible")
     if in_composite:
         reasons.append("incohérence d'entité composée")
+    if policy is not None:
+        reasons.extend(_policy_reasons(decision, policy))
     return reasons
 
 
@@ -223,12 +256,15 @@ def needs_council(
     in_collision: bool = False,
     threshold: float | None = None,
     in_composite: bool = False,
+    policy: Mapping[str, Any] | None = None,
 ) -> bool:
     """Table de vérité du routage par risque (pure, D-N6/N3).
 
     Le conseil est saisi si **au moins un** motif tient (voir `_council_reasons`)
     — y compris lorsque le relecteur est d'accord. `threshold` : seuil de
     confiance, lu depuis `Settings.naming_confidence_threshold` par défaut.
+    `policy` : politique de noms normalisée (D-N10), `None` = aucune contrainte
+    (comportement historique).
     """
     reasons = _council_reasons(
         verdict,
@@ -236,6 +272,7 @@ def needs_council(
         in_collision=in_collision,
         threshold=_resolved_threshold(threshold),
         in_composite=in_composite,
+        policy=policy,
     )
     return bool(reasons)
 
@@ -494,11 +531,12 @@ async def review_decisions(
     Routage par risque : le conseil arbitre les désaccords **et** les décisions
     à risque (conservation non confirmée, confiance sous `confidence_threshold`
     — défaut `Settings.naming_confidence_threshold` —, collision, incohérence
-    d'entité composée sur l'entité englobante), même si le relecteur est
-    d'accord. Les collisions sont résolues : `remaining_collisions` ne garde
-    que les identités que le conseil laisse volontairement ; les incohérences
-    d'entités composées laissées en l'état sont rendues dans
-    `remaining_composite_issues` (N4 : jamais de correction automatique).
+    d'entité composée sur l'entité englobante, violation de la politique de
+    noms explicite du travail, D-N10), même si le relecteur est d'accord. Les
+    collisions sont résolues : `remaining_collisions` ne garde que les identités
+    que le conseil laisse volontairement ; les incohérences d'entités composées
+    laissées en l'état sont rendues dans `remaining_composite_issues` (N4 :
+    jamais de correction automatique).
 
     `reviewer_role` : rôle de la passerelle pour la relecture — `reviewer` dans
     la configuration cible (le modèle le plus capable, hors du petit `judge`
@@ -544,6 +582,9 @@ async def review_decisions(
     composite_eids = {issue.entity_long for issue in issues}
     composite_with = _composite_with_forms(issues, by_eid)
     threshold = _resolved_threshold(confidence_threshold)
+    # Politique de noms normalisée une seule fois : contrainte objective du
+    # routage, jamais re-normalisée dans la boucle (D-N10).
+    policy = normalize_policy(work.translation_policy)
     routed: list[Arbitration] = []
     # Un relecteur qui omet une décision ne la soustrait pas au routage : les
     # motifs déterministes (collision, confiance basse, keep non confirmé,
@@ -569,6 +610,7 @@ async def review_decisions(
             in_collision=verdict.entity_id in collision_eids,
             threshold=threshold,
             in_composite=verdict.entity_id in composite_eids,
+            policy=policy,
         ):
             routed.append(
                 Arbitration(
@@ -580,6 +622,7 @@ async def review_decisions(
                         in_collision=verdict.entity_id in collision_eids,
                         threshold=threshold,
                         in_composite=verdict.entity_id in composite_eids,
+                        policy=policy,
                     ),
                     collision_with.get(verdict.entity_id, []),
                     composite_with.get(verdict.entity_id, []),

@@ -1182,7 +1182,7 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
 - [x] **W1** socle (FastAPI, sessions, CSRF, rôles) · **W2** pilotage (jobs, SSE) · **W3** bible
       éditable + synonymes · **W4** relecture bilingue, audit/invalidation, export · **W5**
       durcissement · **W6** parité des actions · **W7** aide contextuelle · **W8** interface
-      multilingue (EN par défaut) · **W9** refonte UI/UX (`rapport-ui.md`)
+      anglaise (autres langues générées à la demande) · **W9** refonte UI/UX (`rapport-ui.md`)
 - [x] Relecture : chapitres flaggés resynchronisés, contexte d'usage, relecture en deux temps
       (brouillon soumis au juge)
 - [x] Séries en webui (import avec relation, badges, héritage)
@@ -1735,7 +1735,7 @@ Etat de reference : HEAD `669d7dc` (merge de `eval/judge-second-rater-kimi` dans
       bornes de famille, etat `online` avec provenance (`state`, `samples`,
       `median`, `bounds`, `source_family`, jamais de texte brut). `ja->fr` reste en
       `default`, sans cas special et **sans blocage** ; segments courts exclus ;
-      puce `RatioCalibrationChip` en/fr.
+      puce `RatioCalibrationChip` en anglais.
 - [x] **Payloads LLM de debug** (opt-in) : reglage `llm_debug_payloads`
       **desactive par defaut**, migration **0031** (`llm_calls.request_payload`,
       `response_payload`, `request_bytes`, `response_bytes`, `thinking`), capture au

@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   api,
   workQueryKey,
@@ -33,7 +33,6 @@ import {
   Button,
   Checkbox,
   Chip,
-  EmptyState,
   Panel,
   Select,
   Table,
@@ -45,7 +44,6 @@ import {
   TR,
   TEmpty,
   Toolbar,
-  cn,
 } from "../ui";
 
 const TYPES = ["character", "place", "faction", "item", "technique", "title"];
@@ -62,6 +60,8 @@ const DECISION_FILTERS = [
   "nomenclature",
 ] as const;
 
+const GENDER_FILTERS = ["all", "masculine", "feminine", "neuter", "plural", "unknown"] as const;
+
 /**
  * Columns wrap by content instead of being pinned or width-constrained: the
  * decision chip (version + target) breaks onto several lines, and the table
@@ -71,7 +71,7 @@ const WRAP_HEADER_CLASS = "whitespace-normal break-words";
 const DECISION_HEADER_CLASS = WRAP_HEADER_CLASS;
 const DECISION_CELL_CLASS = "whitespace-normal break-words";
 
-const TYPE_LABEL: Record<string, string> = {
+export const TYPE_LABEL: Record<string, string> = {
   character: "type.character",
   place: "type.place",
   faction: "type.faction",
@@ -90,7 +90,7 @@ interface DecisionForm {
   reason: string;
 }
 
-function EntityEditor({
+export function EntityEditor({
   workId,
   entity,
   detail,
@@ -519,10 +519,11 @@ export function BiblePage() {
   const { t, label } = useI18n();
   const queryClient = useQueryClient();
   const confirm = useConfirm();
+  const navigate = useNavigate();
   const [typeFilter, setTypeFilter] = useState("all");
   const [decisionFilter, setDecisionFilter] = useState<(typeof DECISION_FILTERS)[number]>("all");
+  const [genderFilter, setGenderFilter] = useState<(typeof GENDER_FILTERS)[number]>("all");
   const [confidenceSort, setConfidenceSort] = useState<"none" | "asc" | "desc">("none");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [tab, setTab] = useState<BibleTab>("entites");
   const [massBusy, setMassBusy] = useState(false);
   const [massNote, setMassNote] = useState<string | null>(null);
@@ -532,11 +533,6 @@ export function BiblePage() {
   const bible = useQuery({
     queryKey: ["bible", workId],
     queryFn: () => api<BibleData>(`/works/${workId}/bible`),
-  });
-  const detail = useQuery({
-    queryKey: ["bible-entity", workId, selectedId],
-    queryFn: () => api<BibleEntityDetail>(`/works/${workId}/bible/entities/${selectedId}`),
-    enabled: selectedId !== null,
   });
 
   if (bible.isLoading) {
@@ -747,9 +743,14 @@ export function BiblePage() {
   // C-5 : entités sans genre décidé — jamais devinées.
   const unknownGenderCount = bible.data.unknown_gender_count;
 
-  const matchesDecisionFilter = (e: BibleEntity) => {
+  const entitiesAll = bible.data.entities;
+
+  const normalizeGender = (gender: string | null): string =>
+    gender === null || gender === "" || gender === "unknown" ? "unknown" : gender;
+
+  const matchesDecisionValue = (e: BibleEntity, value: string) => {
     const d = e.current_decision;
-    switch (decisionFilter) {
+    switch (value) {
       case "all":
         return true;
       case "undecided":
@@ -757,11 +758,29 @@ export function BiblePage() {
       case "keep":
         return d?.strategie?.includes("keep") ?? false;
       default:
-        return d?.auteur === decisionFilter;
+        return d?.auteur === value;
     }
   };
-  let entities = bible.data.entities.filter(
-    (e) => (typeFilter === "all" || e.type === typeFilter) && matchesDecisionFilter(e),
+
+  const typeCounts = new Map<string, number>();
+  const genderCounts = new Map<string, number>();
+  for (const e of entitiesAll) {
+    typeCounts.set(e.type, (typeCounts.get(e.type) ?? 0) + 1);
+    const g = normalizeGender(e.gender);
+    genderCounts.set(g, (genderCounts.get(g) ?? 0) + 1);
+  }
+  const countIn = (counts: Map<string, number>, value: string) =>
+    value === "all" ? entitiesAll.length : (counts.get(value) ?? 0);
+  const decisionCount = (value: string) =>
+    entitiesAll.filter((e) => matchesDecisionValue(e, value)).length;
+  const optionLabel = (text: string, count: number) =>
+    t("bible.filter.option", { label: text, count });
+
+  let entities = entitiesAll.filter(
+    (e) =>
+      (typeFilter === "all" || e.type === typeFilter) &&
+      matchesDecisionValue(e, decisionFilter) &&
+      (genderFilter === "all" || normalizeGender(e.gender) === genderFilter),
   );
   if (confidenceSort !== "none") {
     // Tri croissant par défaut (les propositions les plus fragiles d'abord) ;
@@ -773,7 +792,6 @@ export function BiblePage() {
       return order * (ca - cb);
     });
   }
-  const selected = bible.data.entities.find((e) => e.id === selectedId) ?? null;
 
   return (
     <WorkLayout>
@@ -837,10 +855,15 @@ export function BiblePage() {
                 value={typeFilter}
                 onChange={(e) => setTypeFilter(e.target.value)}
               >
-                <option value="all">{t("bible.filter.all")}</option>
+                <option value="all">
+                  {optionLabel(t("bible.filter.all"), countIn(typeCounts, "all"))}
+                </option>
                 {TYPES.map((typ) => (
                   <option key={typ} value={typ}>
-                    {TYPE_LABEL[typ] ? label(TYPE_LABEL[typ]) : typ}
+                    {optionLabel(
+                      TYPE_LABEL[typ] ? label(TYPE_LABEL[typ]) : typ,
+                      countIn(typeCounts, typ),
+                    )}
                   </option>
                 ))}
               </Select>
@@ -859,7 +882,31 @@ export function BiblePage() {
               >
                 {DECISION_FILTERS.map((value) => (
                   <option key={value} value={value}>
-                    {t(`bible.filter.decision.${value}`)}
+                    {optionLabel(t(`bible.filter.decision.${value}`), decisionCount(value))}
+                  </option>
+                ))}
+              </Select>
+            </label>
+            <label className="flex items-center gap-2 text-sm text-ink-soft">
+              <span className="flex items-center gap-1">
+                {t("bible.filter.gender")}
+                <HelpTip topic="bible.gender" />
+              </span>
+              <Select
+                className="w-44"
+                value={genderFilter}
+                onChange={(e) =>
+                  setGenderFilter(e.target.value as (typeof GENDER_FILTERS)[number])
+                }
+              >
+                {GENDER_FILTERS.map((value) => (
+                  <option key={value} value={value}>
+                    {optionLabel(
+                      value === "all"
+                        ? t("bible.filter.all")
+                        : t(`bible.entity.gender.${value}`),
+                      countIn(genderCounts, value),
+                    )}
                   </option>
                 ))}
               </Select>
@@ -900,11 +947,8 @@ export function BiblePage() {
             </HelpNote>
           )}
 
-          {/* Split only on genuinely wide screens: at common laptop widths the
-              table owns the full content width and the editor stacks below. */}
-          <div className="grid gap-4 2xl:grid-cols-2">
-            <Panel padded={false} className="self-start">
-              <Table>
+          <Panel padded={false}>
+            <Table>
                 <thead>
                   <tr>
                     <TH className={WRAP_HEADER_CLASS}>{t("bible.col.entity")}</TH>
@@ -934,19 +978,20 @@ export function BiblePage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {entities.map((e) => {
-                    const isSelected = e.id === selectedId;
-                    return (
-                      <TR
-                        key={e.id}
-                        className={cn(
-                          "group cursor-pointer",
-                          isSelected && "bg-accent-soft hover:bg-accent-soft",
-                        )}
-                        onClick={() => setSelectedId(e.id)}
-                      >
+                  {entities.map((e) => (
+                    <TR
+                      key={e.id}
+                      className="group cursor-pointer"
+                      onClick={() => navigate(`/works/${workId}/bible/${e.id}`)}
+                    >
                         <TD className="whitespace-normal break-words font-medium">
-                          {e.canonical_form}
+                          <Link
+                            className="underline-offset-2 hover:underline"
+                            to={`/works/${workId}/bible/${e.id}`}
+                            onClick={(event) => event.stopPropagation()}
+                          >
+                            {e.canonical_form}
+                          </Link>
                         </TD>
                         <TD className="whitespace-normal break-words text-xs text-ink-soft">
                           {TYPE_LABEL[e.type] ? label(TYPE_LABEL[e.type]) : e.type}
@@ -976,26 +1021,14 @@ export function BiblePage() {
                             "—"
                           )}
                         </TD>
-                      </TR>
-                    );
-                  })}
+                    </TR>
+                  ))}
                   {entities.length === 0 && (
                     <TEmpty colSpan={7}>{t("bible.empty.type")}</TEmpty>
                   )}
                 </tbody>
               </Table>
-            </Panel>
-            {selected ? (
-              <EntityEditor
-                workId={workId}
-                entity={selected}
-                detail={detail.data}
-                canEdit={canEdit}
-              />
-            ) : (
-              <EmptyState className="self-start">{t("bible.empty.select")}</EmptyState>
-            )}
-          </div>
+          </Panel>
         </>
       )}
 

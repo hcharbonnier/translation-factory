@@ -639,9 +639,10 @@ Modèles » ; `GET /api/system/health` affiche « N backends · N rôles · conf
 
 ### 7.6 i18n et aide
 
-Clés `locales/parts/73-models.{en,fr}.json` ; sujets d'aide (`models.backends`,
-`models.roles`, `models.thinking`, `models.impact`) ; parité EN/FR
-(`i18n:check`) ; mode « mots simples » respecté.
+Clés `locales/parts/73-models.en.json` ; sujets d'aide (`models.backends`,
+`models.roles`, `models.thinking`, `models.impact`) ; liens d'aide et doublons
+vérifiés par `i18n:check` ; les autres langues sont générées à la demande ;
+mode « mots simples » respecté.
 
 ---
 
@@ -717,7 +718,7 @@ s'évalue sur le périmètre restant (981 tests verts au 25/10).
 | **M1 — Socle** | tables (§3.1), migration `0015`, `secrets.py`, `config_store.py`, `cryptography` | CRUD base + tests unitaires verts |
 | **M2 — Résolution** | `ModelsConfig` depuis la base ; `RoleConfig.backend_id` ; `spec` avec `backend:` ; **suppression fallback + stack famille** (annexe 1) ; remplacement des 16 `load_models(...)` | les 16 sites lisent la base ; aucun repli fichier (D-M29) |
 | **M3 — API** | endpoints §6 ; audit ; `llm_calls.backend_id` (migration `0016`) ; manifeste enrichi | `tests/web/test_llm_config.py` vert |
-| **M4 — UI** | trois écrans (Backends/Modèles/Rôles) + écran **Réglages** (§6.3), cartes-guide, choix de thinking, saisie manuelle, test, impact, i18n EN/FR + aide ; retouches Audit/System/santé | build front vert, `i18n:check` vert |
+| **M4 — UI** | trois écrans (Backends/Modèles/Rôles) + écran **Réglages** (§6.3), cartes-guide, choix de thinking, saisie manuelle, test, impact, i18n anglais + aide (autres langues à la demande) ; retouches Audit/System/santé | build front vert, `i18n:check` vert |
 | **M5 — SDK LiteLLM** | dépendance `litellm==0.106.3` ; `factory/llm/client.py` enveloppant `acompletion`/`responses` ; **callbacks → `llm_calls`** (tentatives échouées incluses) ; coût natif (0 hors carte) ; suppression des params de thinking maison et du transport maison (`gateway.py`, `batch.py` → batch SDK) | tests à la frontière SDK verts + comparaison avant/après |
 | **M6 — Bascule** | export JSON, `.env.example`, docs (`architecture`, `rapport`, `CHECKLIST`, `AGENTS.md` — invariant 5 requalifié), annonce de l'invalidation | run de bout en bout sur la config saisie en webui + **pilote de coût sur 20 chapitres** (D-M28) |
 
@@ -803,7 +804,7 @@ moteurs aujourd'hui.)*
 **Nouveaux** : `src/factory/llm/secrets.py`, `src/factory/llm/config_store.py`,
 `src/factory/llm/catalog.py`, `src/factory/llm/client.py` (enveloppe SDK),
 `src/factory/web/routers/models.py`, `webui/src/pages/ModelsPage.tsx`,
-`locales/parts/73-models.{en,fr}.json`,
+`locales/parts/73-models.en.json` (autres langues générées à la demande),
 `tests/unit/test_{secrets,config_store,catalog,thinking,llm_client}.py`
 (`tests/web/test_config_import.py` : **supprimé** avec l'import, D-M29).
 

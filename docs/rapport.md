@@ -33,7 +33,7 @@ rejouée (marquée « mesure non rejouée »). Compteur a la date du 22/10 :
 | Orchestration / reprise | **Fait** (Temporal + `JobManager`, pause/reprise, **arrêt dur**, retry avec backoff, crash recovery, pipeline complet incrémental) | aucun (reprise harmonisee le 02/12, §4) |
 | Parallélisme LLM | **Fait** (`fan_out` partout, `FACTORY_LLM_PHASE_CONCURRENCY`, stabilisation M4) | mesures d'impact (§4) |
 | Export / typographie | **Fait** (EPUB reconstruit, JSONL bilingue, glossaire, typographie par profil de langue) | — |
-| Webui (W1–W8) | **Fait** (auth, pilotage, bible éditable, relecture, audit, export, évaluation, provenance, budget, système, aide, i18n EN/FR) | édition de conf : hors UI **assumé** |
+| Webui (W1–W8) | **Fait** (auth, pilotage, bible éditable, relecture, audit, export, évaluation, provenance, budget, système, aide, i18n anglais ; autres langues générées à la demande) | édition de conf : hors UI **assumé** |
 | Séries littéraires | **MVP fait** (P0–P5 : relations, héritage de lexique, résumé lu à travers, webui) | hors MVP : audit de dérive inter-ouvrages, contexte série dans les prompts (`v5`) |
 | Modèles LLM / coûts | **Fait** (regroupement O1–O8, porte d'affinité, prix réels, budget, remise batch) | gates hardware et calibration (§6) |
 | Schémas de sortie / contexte | **Fait** (F1-F15 traités ou assumés, prompts `v5`, `output_mode`) | mesures de validation chiffrées (§7) |
@@ -459,7 +459,7 @@ contre l'ecrasement silencieux - refus par defaut d'un rapport existant, remplac
 par `--force`, ecriture atomique et contrat de chemin inchange), provenance (journal d'appels, payloads, manifestes de run), budget
 (badges, pause/resume/stop), séries (relations, héritage), archivage/purge, comptes et
 sessions, santé système, aide contextuelle intégrale (mode « mots simples », guide,
-dialogues de conséquences), interface multilingue EN/FR + ajout de langues par le modèle.
+dialogues de conséquences), interface anglaise + ajout de langues à la demande par le modèle.
 
 **Refonte UI/UX (W9, 22/10)** : la webui a été repensée de bout en bout (design
 system à jetons, shell à rail latéral, onglets par œuvre, fiche œuvre = vue pipeline

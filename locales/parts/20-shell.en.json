@@ -65,6 +65,16 @@
       "context": "Tooltip of the header toggle button while the technical vocabulary is active, explaining what the click will do.",
       "help": "simpleMode"
     },
+    "nav.collapse": {
+      "text": "Collapse the navigation",
+      "context": "Tooltip and accessible name of the button that collapses the left navigation sidebar to an icon-only rail.",
+      "help": null
+    },
+    "nav.expand": {
+      "text": "Expand the navigation",
+      "context": "Tooltip and accessible name of the button that expands the icon-only left navigation rail back to the full sidebar.",
+      "help": null
+    },
 
     "hud.llm.short": {
       "text": "LLM",
@@ -648,6 +658,46 @@
     "system.budget.stop_confirm": {
       "text": "Stop",
       "context": "Button that confirms stopping all the stages in the confirmation dialog of the System page.",
+      "help": "sys.budget"
+    },
+    "system.budget.reset": {
+      "text": "Reset spent",
+      "context": "Button in the budget block of the System page that deletes the entire LLM call and cost history.",
+      "help": "sys.budget"
+    },
+    "system.budget.reset_pending": {
+      "text": "Resetting...",
+      "context": "Label of the budget reset button while the deletion is running.",
+      "help": "sys.budget"
+    },
+    "system.budget.reset_title": {
+      "text": "Reset the spent budget?",
+      "context": "Title of the confirmation dialog shown before deleting the entire LLM call history.",
+      "help": "sys.budget"
+    },
+    "system.budget.reset_message": {
+      "text": "This permanently deletes the entire LLM call and cost history, so the spent amount returns to zero.",
+      "context": "Message of the budget reset dialog explaining that the spent amount restarts from zero.",
+      "help": "sys.budget"
+    },
+    "system.budget.reset_consequence_1": {
+      "text": "the spent amount becomes 0 USD",
+      "context": "First consequence listed in the budget reset dialog.",
+      "help": "sys.budget"
+    },
+    "system.budget.reset_consequence_2": {
+      "text": "the budget limit and operator state are unchanged",
+      "context": "Second consequence listed in the budget reset dialog.",
+      "help": "sys.budget"
+    },
+    "system.budget.reset_consequence_3": {
+      "text": "this cannot be undone",
+      "context": "Third consequence listed in the budget reset dialog.",
+      "help": "sys.budget"
+    },
+    "system.budget.reset_confirm": {
+      "text": "Reset spent",
+      "context": "Button that confirms the budget reset in its confirmation dialog.",
       "help": "sys.budget"
     },
     "system.sessions_title": {

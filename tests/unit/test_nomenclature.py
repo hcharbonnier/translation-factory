@@ -1,11 +1,20 @@
-"""Tests de la nomenclature : règles déterministes par type, ordre de fréquence."""
+"""Tests de la nomenclature : candidats mécaniques par type, ordre de fréquence."""
 
 from __future__ import annotations
 
+import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.models.bible import EntityType
-from factory.prepass.nomenclature import build_decisions, decide, decided_decisions
+from factory.prepass import nomenclature as nomenclature_mod
+from factory.prepass.nomenclature import (
+    MECHANICAL_CANDIDATE_VERSION,
+    MECHANICAL_CANDIDATES_MAX,
+    build_decisions,
+    decide,
+    decided_decisions,
+    mechanical_candidates,
+)
 from factory.prepass.reduce import ResolvedEntity
 
 
@@ -125,6 +134,47 @@ def test_hepburn_nomenclature_non_character_nospace() -> None:
     d = decide(_ent("魔王", EntityType.FACTION), source_language="ja")
     assert d.target_form == "Maou"
     assert d.strategie == "hepburn"
+
+
+def test_mechanical_candidates_character_default_first_and_variants() -> None:
+    """Le candidat par défaut vient en tête ; ordre et espacement sont bornés."""
+    candidates = mechanical_candidates(_ent("林黛玉", EntityType.CHARACTER), "zh-s")
+    assert candidates[0] == "Lin Daiyu", "la forme mécanique par défaut est première"
+    assert len(candidates) == len(set(candidates)), "liste dédupliquée"
+    assert "Daiyu Lin" in candidates, "variante prénom d'abord"
+    assert "LinDaiyu" in candidates, "variante sans espace"
+    assert len(candidates) <= MECHANICAL_CANDIDATES_MAX
+
+
+def test_mechanical_candidates_identity_profile_empty() -> None:
+    """Profil identité : aucun candidat mécanique, l'entité reste non décidée."""
+    assert mechanical_candidates(_ent("Le Châtelain", EntityType.CHARACTER), "fr") == []
+
+
+def test_mechanical_candidates_place_has_space_variant() -> None:
+    """Hors personnage : la variante syllabes espacées est fournie, jamais en tête."""
+    candidates = mechanical_candidates(_ent("洛阳", EntityType.PLACE), "zh-s")
+    assert candidates[0] == "Luoyang"
+    assert "Luo Yang" in candidates
+    assert len(candidates) == len(set(candidates))
+    assert len(candidates) <= MECHANICAL_CANDIDATES_MAX
+
+
+def test_mechanical_candidates_deterministic_and_capped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entity = _ent("田中太郎", EntityType.CHARACTER)
+    first = mechanical_candidates(entity, "ja")
+    assert first == mechanical_candidates(entity, "ja"), "génération déterministe"
+    assert first[0] == "Tanaka Tarou"
+    assert len(first) <= MECHANICAL_CANDIDATES_MAX
+    monkeypatch.setattr(nomenclature_mod, "MECHANICAL_CANDIDATES_MAX", 2)
+    assert mechanical_candidates(entity, "ja") == first[:2], "plafond dur respecté"
+
+
+def test_mechanical_candidate_version_is_exposed() -> None:
+    """La version du générateur entre dans la clé d'idempotence du nommage."""
+    assert MECHANICAL_CANDIDATE_VERSION >= 1
 
 
 async def test_identity_proposal_is_not_persisted(session: AsyncSession) -> None:

@@ -12,6 +12,9 @@ from factory.db.orm import (
     Alias as AliasRow,
 )
 from factory.db.orm import (
+    AuditLog,
+)
+from factory.db.orm import (
     Chapter as ChapterRow,
 )
 from factory.db.orm import (
@@ -41,7 +44,7 @@ from factory.db.orm import (
 from factory.db.orm import (
     Work as WorkRow,
 )
-from tests.web.conftest import login
+from tests.web.conftest import login, make_user
 
 NOW = datetime.now(UTC)
 OLD = NOW - timedelta(days=40)
@@ -422,3 +425,139 @@ async def test_analytics_empty_database_is_zero(client: httpx.AsyncClient) -> No
 async def test_analytics_requires_authentication(client: httpx.AsyncClient) -> None:
     response = await client.get("/api/analytics")
     assert response.status_code == 401
+
+
+async def test_analytics_reset_requires_editor_and_csrf(client: httpx.AsyncClient, app) -> None:
+    await _seed(app)
+
+    unauth = await client.post("/api/analytics/reset", json={})
+    assert unauth.status_code == 401
+
+    await make_user(app, "reader1", "readerpass1", "reader")
+    reader_headers = await login(client, "reader1", "readerpass1")
+    forbidden = await client.post("/api/analytics/reset", headers=reader_headers, json={})
+    assert forbidden.status_code == 403
+
+    await login(client, "admin", "admin")
+    no_csrf = await client.post("/api/analytics/reset", json={})
+    assert no_csrf.status_code == 403
+
+
+async def test_analytics_reset_work_scope_and_all(client: httpx.AsyncClient, app) -> None:
+    await _seed(app)
+    headers = await login(client, "admin", "admin")
+
+    missing = await client.post(
+        "/api/analytics/reset", headers=headers, json={"work_id": "nope"}
+    )
+    assert missing.status_code == 404
+
+    empty = await client.post(
+        "/api/analytics/reset", headers=headers, json={"work_id": ""}
+    )
+    assert empty.status_code == 404
+
+    scoped = await client.post(
+        "/api/analytics/reset", headers=headers, json={"work_id": "w1"}
+    )
+    assert scoped.status_code == 200, scoped.text
+    assert scoped.json() == {"deleted": 3, "work_id": "w1"}
+
+    async with app.state.session_factory() as session:
+        remaining = (await session.execute(select(LlmCallRow))).scalars().all()
+        assert {row.run_id for row in remaining} == {"translate-w2"}
+        audit_rows = (
+            await session.execute(select(AuditLog).where(AuditLog.action == "analytics.reset"))
+        ).scalars().all()
+    assert len(audit_rows) == 1
+    assert audit_rows[0].entity_type == "analytics"
+    assert audit_rows[0].entity_id == "w1"
+    assert audit_rows[0].detail == {"deleted": 3, "work_id": "w1"}
+
+    all_rows = await client.post("/api/analytics/reset", headers=headers)
+    assert all_rows.status_code == 200, all_rows.text
+    assert all_rows.json() == {"deleted": 1, "work_id": None}
+
+    async with app.state.session_factory() as session:
+        assert (await session.execute(select(LlmCallRow))).scalars().all() == []
+        assert len((await session.execute(select(RunRow))).scalars().all()) == 2
+        assert len((await session.execute(select(JobRow))).scalars().all()) == 3
+        assert len((await session.execute(select(ChapterRow))).scalars().all()) == 4
+        assert len((await session.execute(select(SegmentRow))).scalars().all()) == 4
+        assert len((await session.execute(select(TranslationRow))).scalars().all()) == 4
+        assert len((await session.execute(select(QaResultRow))).scalars().all()) == 2
+        assert len((await session.execute(select(WorkRow))).scalars().all()) == 2
+        audit_rows = (
+            await session.execute(
+                select(AuditLog)
+                .where(AuditLog.action == "analytics.reset")
+                .order_by(AuditLog.id)
+            )
+        ).scalars().all()
+        assert len(audit_rows) == 2
+        assert audit_rows[1].entity_id is None
+        assert audit_rows[1].detail == {"deleted": 1, "work_id": None}
+    budget = (await client.get("/api/budget")).json()
+    assert budget["spent_usd"] == 0.0
+
+
+async def test_analytics_reset_run_prefixes_and_provenance(
+    client: httpx.AsyncClient, app
+) -> None:
+    await _seed(app)
+    async with app.state.session_factory() as session:
+        job_id = (
+            await session.execute(select(JobRow.id).where(JobRow.work_id == "w1").limit(1))
+        ).scalar_one()
+        session.add_all(
+            [
+                LlmCallRow(
+                    role="judge", model="m/judge", cost_usd=0.0, status="ok", run_id="audit-w1"
+                ),
+                LlmCallRow(
+                    role="namer", model="m/namer", cost_usd=0.0, status="ok", run_id="rename-w1"
+                ),
+                LlmCallRow(
+                    role="translator",
+                    model="m/translator",
+                    cost_usd=0.0,
+                    status="ok",
+                    run_id="translate-w10",
+                ),
+                LlmCallRow(
+                    role="judge", model="m/judge", cost_usd=0.0, status="ok", run_id="audit-w2"
+                ),
+                LlmCallRow(
+                    role="translator",
+                    model="m/translator",
+                    cost_usd=0.0,
+                    status="ok",
+                    job_id=job_id,
+                ),
+                LlmCallRow(
+                    role="translator",
+                    model="m/translator",
+                    cost_usd=0.0,
+                    status="ok",
+                    chapter_id="c1",
+                ),
+                LlmCallRow(role="judge", model="m/judge", cost_usd=0.0, status="ok"),
+            ]
+        )
+        await session.commit()
+
+    headers = await login(client, "admin", "admin")
+    scoped = await client.post(
+        "/api/analytics/reset", headers=headers, json={"work_id": "w1"}
+    )
+    assert scoped.status_code == 200, scoped.text
+    assert scoped.json() == {"deleted": 7, "work_id": "w1"}
+
+    async with app.state.session_factory() as session:
+        remaining = (await session.execute(select(LlmCallRow))).scalars().all()
+    assert {(row.run_id, row.job_id, row.chapter_id) for row in remaining} == {
+        ("translate-w2", None, None),
+        ("translate-w10", None, None),
+        ("audit-w2", None, None),
+        (None, None, None),
+    }
