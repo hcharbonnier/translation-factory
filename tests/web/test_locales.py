@@ -200,6 +200,16 @@ async def test_translate_locale_writes_bundle_and_logs_calls(harness: LocalesHar
         assert bundle["help"]["app"]["steps"] == ["ES:Import", "ES:Translate"]
         assert (harness.locales_dir / "es.json").is_file()
 
+        # L'etat persistant conserve le libelle demande (lu par le bandeau live).
+        state_file = (
+            Path(harness.app.state.orchestrator.settings.artifacts_dir)
+            / "i18n"
+            / "es.state.json"
+        )
+        state = json.loads(state_file.read_text(encoding="utf-8"))
+        assert state["label"] == "Español"
+        assert state["status"] == "done"
+
         # La langue apparaît dans la liste.
         listed = (await client.get("/api/locales")).json()
         assert [item["code"] for item in listed["locales"]] == ["en", "es"]

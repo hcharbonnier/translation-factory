@@ -152,8 +152,10 @@ async def test_live_ignores_inactive_and_finished_locale_states(
     _write_locale_state(harness, "es")
     _write_locale_state(harness, "de")
     _write_locale_state(harness, "fr", status="done")
+    _write_locale_state(harness, "it", status="error")
     monkeypatch.setattr(
-        "factory.web.routers.locales.running_translation_codes", lambda: {"es", "fr"}
+        "factory.web.routers.locales.running_translation_codes",
+        lambda: {"es", "fr", "it"},
     )
 
     async with harness.client() as client:
@@ -161,6 +163,47 @@ async def test_live_ignores_inactive_and_finished_locale_states(
         body = (await client.get("/api/live", headers=headers)).json()
 
     assert [job["code"] for job in body["locale_jobs"]] == ["es"]
+
+
+async def test_live_tolerates_malformed_locale_states(
+    harness: Harness, monkeypatch
+) -> None:
+    """Fichiers invalides, champs manquants et doublons ne cassent pas /api/live."""
+    directory = harness.artifacts_dir / "i18n"
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "bad.state.json").write_text("{not json", encoding="utf-8")
+    (directory / "list.state.json").write_text("[1, 2, 3]", encoding="utf-8")
+    _write_locale_state(
+        harness,
+        "es",
+        label=None,
+        done="oops",
+        total=None,
+        model=None,
+        cost_usd="x",
+        started_at="not-a-date",
+    )
+    (directory / "z-duplicate.state.json").write_text(
+        json.dumps({"code": "es", "status": "running", "done": 99, "total": 100}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "factory.web.routers.locales.running_translation_codes", lambda: {"es"}
+    )
+
+    async with harness.client() as client:
+        headers = await login(client, "admin", "admin")
+        response = await client.get("/api/live", headers=headers)
+
+    assert response.status_code == 200, response.text
+    [job] = response.json()["locale_jobs"]
+    assert job["code"] == "es"
+    assert job["label"] == "es", "repli sur le code quand le libelle manque"
+    assert job["done"] == 0
+    assert job["total"] == 0
+    assert job["model"] == ""
+    assert job["cost_usd"] == 0.0
+    assert job["started_at"] is None
 
 
 async def test_live_shape_counts_and_join(
@@ -188,6 +231,8 @@ async def test_live_shape_counts_and_join(
     assert jobs[1]["stage"] == "translate"
     assert jobs[1]["status"] == "running"
     assert jobs[1]["progress"] == {"phase": "map", "current": 1, "total": 2}
+    # Aucun repertoire `artifacts/i18n` : aucune traduction de langue listee.
+    assert body["locale_jobs"] == []
 
 
 async def test_live_caps_lists_but_not_counts(

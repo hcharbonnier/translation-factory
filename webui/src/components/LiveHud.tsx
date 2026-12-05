@@ -658,10 +658,12 @@ export function LiveHud() {
                                   {formatTime(job.started_at, locale)}
                                 </td>
                                 <td className="px-2 py-2 text-ink-soft">
-                                  {t("hud.locale.progress", {
-                                    done: job.done,
-                                    total: job.total,
-                                  })}
+                                  {job.total > 0
+                                    ? t("hud.locale.progress", {
+                                        done: job.done,
+                                        total: job.total,
+                                      })
+                                    : "--"}
                                 </td>
                               </tr>
                             );

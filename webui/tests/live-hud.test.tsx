@@ -433,6 +433,31 @@ describe("LiveHud", () => {
     expect(screen.queryByRole("button", { name: /interface translation/ })).toBeNull();
   });
 
+  it("affiche -- quand la progression d'une langue n'est pas connue", async () => {
+    mockLive({
+      ...SNAPSHOT,
+      locale_jobs: [
+        {
+          code: "de",
+          label: "Deutsch",
+          status: "running",
+          done: 0,
+          total: 0,
+          started_at: "2026-01-01T12:00:00+00:00",
+          model: "",
+          cost_usd: 0,
+        },
+      ],
+    });
+    render(wrap(<LiveHud />));
+
+    fireEvent.click(await screen.findByRole("button", { name: /1 interface translation/ }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Interface translations running",
+    });
+    expect(within(dialog).getByText("--")).toBeTruthy();
+  });
+
   it("rend un etat vide lisible quand aucun job ni requete n'est en vol", async () => {
     mockLive(EMPTY);
     render(wrap(<LiveHud />));

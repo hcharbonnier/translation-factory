@@ -36,7 +36,7 @@ def read_state(path: Path) -> dict[str, Any]:
         return {}
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeError, json.JSONDecodeError):
         return {}
     return payload if isinstance(payload, dict) else {}
 
@@ -46,8 +46,12 @@ def iter_states(settings: Any) -> list[dict[str, Any]]:
     directory = state_dir(settings)
     if not directory.is_dir():
         return []
+    try:
+        paths = sorted(directory.glob(f"*{STATE_SUFFIX}"))
+    except OSError:
+        return []
     states: list[dict[str, Any]] = []
-    for path in sorted(directory.glob(f"*{STATE_SUFFIX}")):
+    for path in paths:
         state = read_state(path)
         if state:
             states.append(state)

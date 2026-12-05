@@ -1,6 +1,6 @@
 """Webui : compteurs temps reel du bandeau (`GET /api/live`) et detail LLM.
 
-Lecture seule, reservee aux comptes `reader`+. Trois sources :
+Lecture seule, reservee aux comptes `reader`+. Quatre sources :
 
 - **Requetes LLM en vol** : registre process-local `factory.llm.inflight`. Le
   processus web ne voit que les appels qu'il emet lui-meme ; les appels d'un
@@ -176,6 +176,10 @@ def _started_at(value: Any) -> datetime | None:
         return None
 
 
+def _text(value: Any) -> str:
+    return str(value).strip() if value else ""
+
+
 def _locale_jobs(settings: Any) -> list[LocaleJobOut]:
     """Traductions de langues actives, projetees depuis les fichiers d'etat.
 
@@ -184,21 +188,23 @@ def _locale_jobs(settings: Any) -> list[LocaleJobOut]:
     """
     active = locales_router.running_translation_codes()
     jobs: list[LocaleJobOut] = []
+    seen: set[str] = set()
     for state in iter_states(settings):
-        code = str(state.get("code", ""))
-        if not code or code not in active:
+        code = _text(state.get("code"))
+        if not code or code in seen or code not in active:
             continue
         if state.get("status") != "running":
             continue
+        seen.add(code)
         jobs.append(
             LocaleJobOut(
                 code=code,
-                label=str(state.get("label", "")) or code,
+                label=_text(state.get("label")) or code,
                 status="running",
                 done=_as_int(state.get("done", 0)),
                 total=_as_int(state.get("total", 0)),
                 started_at=_started_at(state.get("started_at")),
-                model=str(state.get("model", "")),
+                model=_text(state.get("model")),
                 cost_usd=_as_float(state.get("cost_usd", 0.0)),
             )
         )
