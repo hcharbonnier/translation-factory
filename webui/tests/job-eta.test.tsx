@@ -4,9 +4,9 @@ import { I18nProvider, SimpleModeProvider } from "../src/i18n";
 import { JobProgressBlock } from "../src/pages/WorkPage";
 import type { JobProgress } from "../src/api";
 
-function progress(current: number, total: number): JobProgress {
+function progress(current: number, total: number, label = "translate"): JobProgress {
   return {
-    overall: { current, total, unit: "segments", label: "translate" },
+    overall: { current, total, unit: "segments", label },
   };
 }
 
@@ -87,6 +87,28 @@ describe("JobProgressBlock ETA", () => {
 
     // 2 units in 60 s -> 30 s per unit, 8 remaining -> 4 min.
     expect(screen.getByTestId("job-eta").textContent).toMatch(/4 min remaining/);
+  });
+
+  it("resets the estimate across a stage transition", () => {
+    const startedAt = new Date(Date.now() - 60_000).toISOString();
+    const { rerender } = render(view(progress(2, 10, "a"), "running", startedAt));
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.getByTestId("job-eta").textContent).toMatch(/4 min remaining/);
+
+    // New stage: the old job-start anchor must not be reused.
+    rerender(view(progress(0, 10, "b"), "running", startedAt));
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.getByTestId("job-eta").textContent).toContain("calculating");
+
+    rerender(view(progress(1, 10, "b"), "running", startedAt));
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.getByTestId("job-eta").textContent).toMatch(/9 s remaining/);
   });
 
   it("never shows an ETA when the job is not running", () => {

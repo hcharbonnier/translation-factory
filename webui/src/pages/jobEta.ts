@@ -72,6 +72,30 @@ function isNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
+const NAIVE_ISO_DATE_TIME =
+  /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)$/;
+
+/**
+ * Parse a backend `started_at` timestamp.
+ *
+ * The API normally emits a timezone-aware ISO string, but a naive ISO value can
+ * slip through a database driver that drops the offset. Such a value is UTC by
+ * project convention, so it is parsed as UTC instead of the browser timezone.
+ * Invalid input returns null and simply disables the anchor.
+ */
+export function etaStartTime(startedAt: string | null | undefined): number | null {
+  if (!startedAt) {
+    return null;
+  }
+  const trimmed = startedAt.trim();
+  if (trimmed === "") {
+    return null;
+  }
+  const naive = NAIVE_ISO_DATE_TIME.exec(trimmed);
+  const parsed = Date.parse(naive ? `${naive[1]}T${naive[2]}Z` : trimmed);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 /** Build a timestamped sample from a progress payload, or null without a total. */
 export function etaSampleFromProgress(
   progress: EtaProgressInput | null | undefined,
@@ -173,11 +197,20 @@ export function computeEta(
   now: number,
   options: EtaOptions = {},
 ): EtaEstimate {
-  const windowSize = Math.max(2, Math.floor(options.windowSize ?? DEFAULT_WINDOW_SIZE));
-  const windowMs = Math.max(1, options.windowMs ?? DEFAULT_WINDOW_MS);
-  const minSamples = Math.max(2, options.minSamples ?? DEFAULT_MIN_SAMPLES);
-  const maxRemainingMs = options.maxRemainingMs ?? DEFAULT_MAX_REMAINING_MS;
-  const staleMs = Math.max(1, options.staleMs ?? DEFAULT_STALE_MS);
+  const windowSize = isNumber(options.windowSize)
+    ? Math.max(2, Math.floor(options.windowSize))
+    : DEFAULT_WINDOW_SIZE;
+  const windowMs = isNumber(options.windowMs)
+    ? Math.max(1, options.windowMs)
+    : DEFAULT_WINDOW_MS;
+  const minSamples = isNumber(options.minSamples)
+    ? Math.max(2, Math.floor(options.minSamples))
+    : DEFAULT_MIN_SAMPLES;
+  const maxRemainingMs = isNumber(options.maxRemainingMs)
+    ? Math.max(0, options.maxRemainingMs)
+    : DEFAULT_MAX_REMAINING_MS;
+  const staleMs = isNumber(options.staleMs) ? Math.max(1, options.staleMs) : DEFAULT_STALE_MS;
+  const adaptive = options.adaptiveWindow === true;
 
   if (!Array.isArray(samples) || samples.length === 0) {
     return { ...EMPTY, samples: samples?.length ?? 0 };
@@ -186,9 +219,6 @@ export function computeEta(
   const last = samples[samples.length - 1];
   if (!isNumber(last.current) || !isNumber(last.total) || !isNumber(last.at)) {
     return EMPTY;
-  }
-  if (isNumber(now) && now - last.at > staleMs) {
-    return { ...EMPTY, samples: 0 };
   }
 
   // Keep the suffix belonging to the latest total and stage: a new stage or a
@@ -202,9 +232,31 @@ export function computeEta(
     suffix.unshift(sample);
   }
 
+  if (adaptive && isNumber(now)) {
+    // A legitimate chapter can be long: allow the latest sample to age by at
+    // least twice the observed stage cadence before calling it stale.
+    let allowedAge = staleMs;
+    const intervals: number[] = [];
+    for (let index = 1; index < suffix.length; index += 1) {
+      const gap = suffix[index].at - suffix[index - 1].at;
+      if (isNumber(gap) && gap > 0) {
+        intervals.push(gap);
+      }
+    }
+    if (intervals.length > 0) {
+      const typical = median(intervals);
+      if (Number.isFinite(typical) && typical > 0) {
+        allowedAge = Math.max(allowedAge, typical * 2);
+      }
+    }
+    if (now - last.at > allowedAge) {
+      return { ...EMPTY, samples: 0 };
+    }
+  }
+
   const anchor = validAnchor(options.anchor, suffix[0], last);
   let history: EtaSample[];
-  if (options.adaptiveWindow === true) {
+  if (adaptive) {
     // A stage that advances once per chapter can be several minutes between
     // samples: keep the whole stage history (bounded by `windowSize`) instead
     // of discarding the previous chapter boundary after 45 seconds.
@@ -264,10 +316,14 @@ export function computeEta(
   if (!Number.isFinite(remaining)) {
     return { ...EMPTY, samples: monotonic.length };
   }
-  const clamped = Math.min(maxRemainingMs, Math.max(0, remaining));
+  const clamped = Math.max(0, Math.min(maxRemainingMs, remaining));
+  if (!Number.isFinite(clamped)) {
+    return { ...EMPTY, samples: monotonic.length };
+  }
+  const msPerUnit = 1 / rate;
   return {
     remainingMs: clamped,
-    msPerUnit: 1 / rate,
+    msPerUnit: Number.isFinite(msPerUnit) ? msPerUnit : null,
     samples: monotonic.length,
   };
 }

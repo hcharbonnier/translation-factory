@@ -7,6 +7,7 @@ import { Chip } from "../ui";
 import {
   computeEta,
   etaSampleFromProgress,
+  etaStartTime,
   formatEtaParts,
   pushEtaSample,
   type EtaEstimate,
@@ -15,21 +16,13 @@ import {
 
 const EMPTY: EtaEstimate = { remainingMs: null, msPerUnit: null, samples: 0 };
 
-function startedAtMs(startedAt: string | null | undefined): number | null {
-  if (!startedAt) {
-    return null;
-  }
-  const parsed = Date.parse(startedAt);
-  return Number.isFinite(parsed) ? parsed : null;
-}
-
 /**
  * Anchor the first stage at the job start so a single post-start sample already
  * yields a rate. Without a usable timestamp the first sample is still kept, but
  * no rate is inferred from it alone.
  */
 function stageAnchor(sample: EtaSample, startedAt: string | null | undefined): EtaSample | null {
-  const start = startedAtMs(startedAt);
+  const start = etaStartTime(startedAt);
   if (start === null || start >= sample.at) {
     return null;
   }
