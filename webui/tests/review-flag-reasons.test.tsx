@@ -56,6 +56,36 @@ const FLAGGED_SEGMENT: SegmentInfo = {
   ],
 };
 
+const DRAFT_SEGMENT: SegmentInfo = {
+  ...BASE_SEGMENT,
+  translation: { ...BASE_SEGMENT.translation!, status: "draft" },
+  qa: [
+    {
+      kind: "deterministic",
+      checks: [],
+      score: null,
+      score_version: null,
+      verdict: null,
+      judge_model: null,
+    },
+  ],
+};
+
+const HUMAN_SEGMENT: SegmentInfo = {
+  ...BASE_SEGMENT,
+  translation: { ...BASE_SEGMENT.translation!, model: "human" },
+  qa: [
+    {
+      kind: "deterministic",
+      checks: [],
+      score: null,
+      score_version: null,
+      verdict: null,
+      judge_model: null,
+    },
+  ],
+};
+
 function renderRow(segment: SegmentInfo) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -105,5 +135,40 @@ describe("ReviewPage flag reasons", () => {
   it("does not render the reason block on an accepted row", () => {
     renderRow(BASE_SEGMENT);
     expect(screen.queryByText("Flag reason")).toBeNull();
+  });
+
+  it("labels window-level QA and separates it from the translation text", () => {
+    renderRow(FLAGGED_SEGMENT);
+    const translationCell = screen.getByText("Translated text").closest("td");
+    const qaCell = screen.getByText("Window-level QA").closest("td");
+    expect(translationCell).not.toBeNull();
+    expect(qaCell).not.toBeNull();
+    // Copier la cellule de traduction ne ramène jamais les libellés QA/flag.
+    expect(translationCell!.textContent).not.toContain("Flag reason");
+    expect(translationCell!.textContent).not.toContain("Window-level QA");
+    // La cellule QA s'ouvre sur un séparateur textuel réel, pas seulement CSS.
+    expect(qaCell!.textContent?.trimStart()).toMatch(/^\|\s*Window-level QA/);
+    // Le textContent de la ligne complète est délimité entre traduction et QA.
+    const row = translationCell!.closest("tr");
+    expect(row?.textContent).toMatch(/Translated text[\s\S]*\|\s*Window-level QA/);
+  });
+
+  it("labels paragraph-level QA for a draft", () => {
+    renderRow(DRAFT_SEGMENT);
+    expect(screen.getByText("Segment QA")).toBeTruthy();
+    expect(screen.queryByText("Window-level QA")).toBeNull();
+  });
+
+  it("labels paragraph-level QA for a human correction", () => {
+    renderRow(HUMAN_SEGMENT);
+    expect(screen.getByText("Segment QA")).toBeTruthy();
+    expect(screen.queryByText("Window-level QA")).toBeNull();
+  });
+
+  it("renders no scope heading on a row without QA", () => {
+    renderRow(BASE_SEGMENT);
+    expect(screen.queryByText("Window-level QA")).toBeNull();
+    expect(screen.queryByText("Segment QA")).toBeNull();
+    expect(screen.getAllByText("—").length).toBeGreaterThan(0);
   });
 });
