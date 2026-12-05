@@ -19,6 +19,13 @@ Les commandes CLI ponctuelles (rejudge, A/B, repair-eval, etc.) ne creent ni
 `JobManager` ni moteur long : elles passent leur `Settings` d'environnement aux
 pipelines, donc leur concurrence et leur pool restent coherents et elles sont
 hors de ce chemin.
+
+Suppose une base persistante (fichier SQLite ou PostgreSQL) : un moteur
+`:memory:` perdrait son schema entre l'amorcage et le moteur reel. Le pool est
+dimensionne une seule fois au demarrage ; une hausse ulterieure de
+`llm_phase_concurrency` en base prend effet pour la concurrence mais pas pour la
+taille du pool avant redemarrage (les sessions excedentaires patientent jusqu'a
+`pool_timeout`).
 """
 
 from __future__ import annotations

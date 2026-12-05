@@ -41,7 +41,9 @@ log = getLogger(__name__)
 # prepares the schema with a short-lived bootstrap engine), then build their
 # real engine from the result. The startup line below therefore reflects the
 # administrative configuration. The bootstrap engine itself is created with
-# `log_pool_config=False` so its temporary default pool is never logged.
+# `log_pool_config=False` so its temporary default pool is never logged. The
+# pool is fixed at engine creation: a later increase of the DB phase setting
+# changes concurrency but does not resize the pool until the process restarts.
 _DEFAULT_POOL_SIZE = 10
 _DEFAULT_MAX_OVERFLOW = 20
 _DEFAULT_POOL_TIMEOUT = 30.0
