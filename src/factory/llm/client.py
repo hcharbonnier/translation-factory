@@ -57,6 +57,7 @@ from factory.llm.adapter import (
 from factory.llm.affinity import Limiter, ModelAffinityGate
 from factory.llm.artifacts import ArtifactStore
 from factory.llm.budget import Budget
+from factory.llm.rate_limit import RateLimitRegistry
 from factory.llm.roles import ModelsConfig, RoleConfig
 from factory.llm.structured import build_json_schema_response, build_tool
 
@@ -1151,6 +1152,13 @@ class BackendConn:
     protocol: str = ""
     # Nom du backend (diagnostics d'erreur uniquement, jamais la clé).
     name: str = ""
+    # Seau du limiteur de débit : l'id stable du backend, ou `default:<url>`
+    # pour la connexion par défaut. Deux backends distincts ne partagent jamais
+    # un seau, même s'ils servent le même modèle.
+    bucket_key: str = ""
+    # Débit de ce backend (appels/s) : `None` = hérite du défaut de la passerelle,
+    # 0 = illimité, > 0 = intervalle minimal strict entre deux émissions.
+    rate_limit_per_second: float | None = None
 
 
 class LlmGateway:
@@ -1166,6 +1174,8 @@ class LlmGateway:
         transport: Transport | None = None,
         json_mode: bool = True,
         limiter: Limiter | None = None,
+        rate_limiters: RateLimitRegistry | None = None,
+        rate_limit_per_second: float = 0.0,
         timeout: float = 600.0,
         max_attempts: int = 15,
         extra_headers: dict[str, str] | None = None,
@@ -1196,7 +1206,11 @@ class LlmGateway:
             api_key=api_key,
             extra_headers=extra_headers,
             timeout_s=timeout,
+            bucket_key=f"default:{self.base_url}",
         )
+        # Cache par backend : comme le timeout, la surcharge de debit est figee
+        # pour la duree de la passerelle. Un changement admin s'applique a la
+        # prochaine passerelle (activite/job), jamais a un vol deja engage.
         self._conn_cache: dict[str, BackendConn] = {}
         # `response_format: json_object` est un mode standard OpenAI, mais certains
         # modèles de raisonnement (backend dev/test) y répondent en plaçant le JSON
@@ -1212,6 +1226,14 @@ class LlmGateway:
         # avec une borne d'équité (l'autre modèle n'attend jamais plus de `batch`
         # requêtes) : pas de blocage en tête de file.
         self._limiter = limiter
+        # Debit d'emissions (appels/s), porte **processus-local** : le registre
+        # est partage par toutes les passerelles quand il est injecte (worker
+        # Temporal, gestionnaire de jobs). `None` = registre propre a cette
+        # passerelle ; la construction directe (tests) reste illimitee par
+        # defaut (`rate_limit_per_second=0`). Les retries du SDK (`num_retries`)
+        # ne passent pas par cette porte (D-M25).
+        self._rate_limiters = rate_limiters if rate_limiters is not None else RateLimitRegistry()
+        self._rate_limit_per_second = rate_limit_per_second
         # Nombre d'essais d'un même appel : délégué au SDK (`num_retries`, D-M25) —
         # **aucun** retry applicatif, **jamais** de bascule de modèle (annexe 1a).
         # Défaut 15 : les retries SDK font du backoff exponentiel sur les 429
@@ -1239,6 +1261,16 @@ class LlmGateway:
     def limiter(self) -> Limiter | None:
         """Borne des requêtes concurrentes au backend (None = illimité)."""
         return self._limiter
+
+    @property
+    def rate_limiters(self) -> RateLimitRegistry:
+        """Registre de débit processus-local (partagé si injecté)."""
+        return self._rate_limiters
+
+    @property
+    def rate_limit_per_second(self) -> float:
+        """Débit global de la passerelle (appels/s ; 0 = illimité)."""
+        return self._rate_limit_per_second
 
     async def __aenter__(self) -> LlmGateway:
         return self
@@ -1290,6 +1322,8 @@ class LlmGateway:
             extra_headers=extra_headers,
             timeout_s=row.timeout_s,
             name=row.name,
+            bucket_key=backend_id,
+            rate_limit_per_second=row.rate_limit_per_second,
         )
         self._conn_cache[backend_id] = conn
         return conn
@@ -1948,6 +1982,18 @@ class LlmGateway:
         # la requete inchangee.
         if provider and _is_openrouter(target):
             params.setdefault("extra_body", {})["provider"] = provider
+
+        # Debit : surcharge du backend si presente, sinon defaut de la
+        # passerelle. L'attente du creneau precede le chronometre : la latence
+        # journalisee mesure la requete seule, jamais la file de debit. Chaque
+        # emission reelle passe ici, replis de transport compris ; les retries
+        # internes du SDK (D-M25) restent hors de cette porte.
+        effective_rate = (
+            target.rate_limit_per_second
+            if target.rate_limit_per_second is not None
+            else self._rate_limit_per_second
+        )
+        await self._rate_limiters.acquire(target.bucket_key, effective_rate)
 
         start = time.perf_counter()
         try:

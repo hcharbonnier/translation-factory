@@ -558,8 +558,11 @@ l'échelle ; **annoncer l'invalidation/re-traduction complète** avant (changeme
 
 Dérive stylistique sur échantillons relus · bornes de ratio par paire · translittérations
 (R4) · typographie éditoriale par profil (R5) · limites de débit fournisseur (RPM/TPM,
-backoff, repli) · modèle épinglé dans le manifeste, alerte sur changement en cours de
-run · qualité de la pré-passe (collisions résiduelles = 0) · points assumés à ne pas
+backoff, repli) · **limiteur applicatif d'appels par seconde par backend** (intervalle
+minimal strict, global 1 appel/s avec surcharge nullable par backend, partagé par les
+passerelles d'un processus ; les retries du SDK restent hors de la porte) · modèle épinglé
+dans le manifeste, alerte sur changement en cours de
+run · qualité de la pré-pass (collisions résiduelles = 0) · points assumés à ne pas
 réouvrir sans raison : F5 (noyau top-50 global), F8 (cache préfixe = contrainte
 backend), F14 (sans objet), O3/O4 (différés volontairement).
 

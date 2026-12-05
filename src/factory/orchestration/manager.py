@@ -24,6 +24,7 @@ from factory.llm.affinity import Limiter, ModelAffinityGate
 from factory.llm.client import LlmGateway
 from factory.llm.config_store import effective_models, effective_settings
 from factory.llm.factory import build_gateway
+from factory.llm.rate_limit import RateLimitRegistry
 from factory.orchestration import guards
 from factory.orchestration.errors import JobCanceled
 from factory.orchestration.events import EventBus
@@ -132,6 +133,11 @@ class JobManager:
         # plafond, les requêtes d'un même modèle se suivent.
         self._llm_limiter: Limiter | None = None
         self._llm_limiter_ready = False
+        # Debit d'emissions LLM (appels/s, par backend) : un seul registre pour
+        # toutes les passerelles du processus, comme `_llm_limiter`. Portee
+        # **processus-local** (aucun limiteur distribue) ; le worker Temporal a
+        # son propre registre, partage entre ses activites.
+        self._rate_limiters = RateLimitRegistry()
 
     @property
     def bus(self) -> EventBus:
@@ -141,6 +147,11 @@ class JobManager:
     def llm_limiter(self) -> Limiter | None:
         """Borne partagée du plafond LLM (None = illimité, ou pas encore dérivée)."""
         return self._llm_limiter
+
+    @property
+    def rate_limiters(self) -> RateLimitRegistry:
+        """Registre de débit partagé par les passerelles du processus."""
+        return self._rate_limiters
 
     @property
     def settings(self) -> Settings:
@@ -593,6 +604,7 @@ class JobManager:
             self._session_factory,
             run_id=run_id,
             limiter=self._llm_limiter,
+            rate_limiters=self._rate_limiters,
         )
 
     async def _run_local(self, job_id: int) -> None:

@@ -87,6 +87,7 @@ def _backend_out(row: Any) -> BackendOut:
         extra_headers=sec.header_hints(row.extra_headers),
         timeout_s=row.timeout_s,
         max_concurrency=row.max_concurrency,
+        rate_limit_per_second=row.rate_limit_per_second,
         enabled=row.enabled,
         created_at=row.created_at,
         updated_at=row.updated_at,
@@ -247,6 +248,7 @@ async def create_backend(
             extra_headers=payload.extra_headers,
             timeout_s=payload.timeout_s,
             max_concurrency=payload.max_concurrency,
+            rate_limit_per_second=payload.rate_limit_per_second,
             enabled=payload.enabled,
             created_by=auth.user.id,
         )
@@ -258,7 +260,12 @@ async def create_backend(
         user_id=auth.user.id,
         entity_type="llm_backend",
         entity_id=row.id,
-        detail={"name": row.name, "provider": row.provider, "base_url": row.base_url},
+        detail={
+            "name": row.name,
+            "provider": row.provider,
+            "base_url": row.base_url,
+            "rate_limit_per_second": row.rate_limit_per_second,
+        },
     )
     return _backend_out(row)
 
@@ -285,6 +292,8 @@ async def update_backend(
             extra_headers=payload.extra_headers,
             timeout_s=payload.timeout_s,
             max_concurrency=payload.max_concurrency,
+            rate_limit_per_second=payload.rate_limit_per_second,
+            clear_rate_limit=payload.clear_rate_limit,
             enabled=payload.enabled,
         )
     except cs.ConfigError as exc:
@@ -295,7 +304,10 @@ async def update_backend(
         user_id=auth.user.id,
         entity_type="llm_backend",
         entity_id=row.id,
-        detail={"name": row.name},
+        detail={
+            "name": row.name,
+            "rate_limit_per_second": row.rate_limit_per_second,
+        },
     )
     return _backend_out(row)
 

@@ -156,6 +156,40 @@ async def test_backend_crud_never_returns_the_key(harness: LlmHarness) -> None:
         ).status_code == 204
 
 
+async def test_backend_rate_limit_override_roundtrip(harness: LlmHarness) -> None:
+    """Debit par backend : NULL herite, valeur posee, clear efface (D-M26)."""
+    client = harness.client()
+    async with client:
+        headers = await login(client, "admin", "admin")
+        created = await _create_backend(client, headers, rate_limit_per_second=2.5)
+        assert created["rate_limit_per_second"] == 2.5
+
+        patched = (
+            await client.patch(
+                f"/api/llm/backends/{created['id']}",
+                headers=headers,
+                json={"rate_limit_per_second": 0},
+            )
+        ).json()
+        assert patched["rate_limit_per_second"] == 0
+
+        cleared = (
+            await client.patch(
+                f"/api/llm/backends/{created['id']}",
+                headers=headers,
+                json={"clear_rate_limit": True},
+            )
+        ).json()
+        assert cleared["rate_limit_per_second"] is None
+
+        refused = await client.patch(
+            f"/api/llm/backends/{created['id']}",
+            headers=headers,
+            json={"rate_limit_per_second": -1},
+        )
+        assert refused.status_code == 422
+
+
 async def test_backend_name_conflict_and_used_deletion(harness: LlmHarness) -> None:
     client = harness.client()
     async with client:

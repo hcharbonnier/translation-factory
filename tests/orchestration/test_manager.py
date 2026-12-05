@@ -756,6 +756,20 @@ async def test_llm_limiter_shared_across_gateways(engine) -> None:
     assert (await unlimited.gateway("prepass-w1")).limiter is None, "0 = illimité"
 
 
+async def test_rate_limit_registry_shared_across_gateways(engine) -> None:
+    """Debit LLM : un registre **partage** par toutes les passerelles du processus."""
+    from factory.config import get_settings
+
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    settings = get_settings().model_copy(update={"llm_rate_limit_per_second": 2.0})
+    manager = JobManager(session_factory, settings=settings, poll_interval=0.05)
+    first = await manager.gateway("prepass-w1")
+    second = await manager.gateway("translate-w1")
+    assert first.rate_limiters is second.rate_limiters
+    assert first.rate_limiters is manager.rate_limiters
+    assert first.rate_limit_per_second == 2.0
+
+
 async def test_progress_persisted_and_emitted(engine) -> None:
     """Progression d'une étape : persistée sur le job + diffusée en SSE (W6)."""
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
