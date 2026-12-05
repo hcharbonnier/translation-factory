@@ -563,7 +563,7 @@ export function Tabs({
             type="button"
             role="tab"
             id={item.panelId ? `${item.panelId}-tab` : undefined}
-            aria-controls={item.panelId}
+            aria-controls={active ? item.panelId : undefined}
             aria-selected={active}
             tabIndex={active ? 0 : -1}
             onClick={() => onChange(item.key)}
