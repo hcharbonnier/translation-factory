@@ -128,7 +128,7 @@ function mockApi(debug: unknown = DEBUG): RecordedCall[] {
     if (path === "/api/llm-calls/1/payload") {
       return json({ parsed: { draft: "brouillon" }, raw: "sortie brute" });
     }
-    if (path === "/api/llm-calls/3/debug") return json(debug);
+    if (path.endsWith("/debug")) return json(debug);
     return json({ detail: "not found" }, 404);
   });
   vi.stubGlobal("fetch", fetchMock);
