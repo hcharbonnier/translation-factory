@@ -31,6 +31,7 @@ from factory.llm.client import LlmError
 from factory.llm.config_store import effective_settings
 from factory.locales import bundle as bundle_mod
 from factory.locales import translate as translate_mod
+from factory.locales.state import read_state, state_path
 from factory.web import audit
 from factory.web.deps import AuthContext, get_auth, get_session, require_csrf, require_role
 from factory.web.schemas import Role
@@ -109,23 +110,19 @@ async def _effective_settings(app: Any) -> Any:
         return await effective_settings(session, base)
 
 
-def _state_path(settings: Any, code: str) -> Path:
-    return Path(settings.artifacts_dir) / "i18n" / f"{code}.state.json"
-
-
 def _write_state(path: Path, state: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def _read_state(path: Path) -> dict[str, Any]:
-    if not path.is_file():
-        return {}
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {}
-    return payload if isinstance(payload, dict) else {}
+def running_translation_codes() -> set[str]:
+    """Codes des traductions actives dans ce processus web.
+
+    Le registre est process-local : apres un redemarrage, un fichier d'etat
+    encore `running` est considere comme interrompu par l'endpoint d'avancement
+    et n'apparait donc plus dans le bandeau temps reel.
+    """
+    return {code for code, task in _TASKS.items() if not task.done()}
 
 
 def _list_locales(settings: Any) -> list[LocaleInfoOut]:
@@ -189,7 +186,7 @@ async def locale_progress(code: str, request: Request, auth: Viewer) -> LocalePr
         normalized = bundle_mod.validate_locale_code(code)
     except bundle_mod.BundleError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-    state = _read_state(_state_path(settings, normalized))
+    state = read_state(state_path(settings, normalized))
     if not state:
         return LocaleProgressOut(code=normalized, status="idle")
     if state.get("status") == "running" and normalized not in _TASKS:
@@ -248,9 +245,10 @@ async def start_locale_translation(
         ) from exc
 
     total = len(bundle_mod.chunk_items(bundle_mod.bundle_items(source)))
-    state_path = _state_path(settings, code)
+    path = state_path(settings, code)
     state = {
         "code": code,
+        "label": payload.label.strip(),
         "status": "running",
         "done": 0,
         "total": total,
@@ -261,7 +259,7 @@ async def start_locale_translation(
         "started_at": utcnow().isoformat(),
         "finished_at": "",
     }
-    _write_state(state_path, state)
+    _write_state(path, state)
     audit.record(
         session,
         action="locales.translate",
@@ -273,7 +271,7 @@ async def start_locale_translation(
     await session.flush()
 
     task = asyncio.create_task(
-        _run_translation(request.app, code, payload.label.strip(), state_path),
+        _run_translation(request.app, code, payload.label.strip(), path),
         name=f"i18n-{code}",
     )
     _TASKS[code] = task
@@ -315,7 +313,7 @@ async def delete_locale(code: str, request: Request, auth: AdminUser, session: D
             detail=f"langue inconnue : {normalized}",
         )
     path.unlink()
-    _state_path(settings, normalized).unlink(missing_ok=True)
+    state_path(settings, normalized).unlink(missing_ok=True)
     audit.record(
         session,
         action="locales.delete",
@@ -330,13 +328,13 @@ async def delete_locale(code: str, request: Request, auth: AdminUser, session: D
 
 
 async def _run_translation(
-    app: Any, code: str, label: str, state_path: Path
+    app: Any, code: str, label: str, path: Path
 ) -> None:
     """Traduit le bundle source et écrit `locales/<code>.json` (tâche de fond)."""
     settings = await _effective_settings(app)
     session_factory = app.state.session_factory
     gateway = await app.state.orchestrator.gateway(f"i18n-{code}-{uuid.uuid4().hex[:8]}")
-    state = _read_state(state_path)
+    state = read_state(path)
     try:
         source = bundle_mod.load_bundle(
             bundle_mod.bundle_path(settings.locales_dir, bundle_mod.SOURCE_LOCALE)
@@ -346,7 +344,7 @@ async def _run_translation(
 
             def on_progress(done: int, total: int) -> None:
                 state.update({"done": done, "total": total})
-                _write_state(state_path, state)
+                _write_state(path, state)
 
             bundle, calls = await translate_mod.translate_bundle(
                 session,
@@ -379,4 +377,4 @@ async def _run_translation(
                 "finished_at": utcnow().isoformat(),
             }
         )
-    _write_state(state_path, state)
+    _write_state(path, state)

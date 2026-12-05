@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-05T14:44:26.280Z",
+  "generated_at": "2026-12-05T18:46:49.491Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -108,6 +108,41 @@
     "hud.jobs.aria": {
       "text": "{count} running job(s) - open the detail",
       "context": "Accessible name of the jobs live counter button in the application header; it announces the number and what a click does.",
+      "help": null
+    },
+    "hud.locales.short": {
+      "text": "Locales",
+      "context": "Short label of the live counter of interface-language translations currently running, in the application header.",
+      "help": null
+    },
+    "hud.locales.title": {
+      "text": "Interface translations running",
+      "context": "Tooltip of the interface-language translations live counter in the application header.",
+      "help": null
+    },
+    "hud.locales.aria": {
+      "text": "{count} interface translation(s) running - open the detail",
+      "context": "Accessible name of the interface-language translations live counter button in the application header; it announces the number and what a click does.",
+      "help": null
+    },
+    "hud.title.locales": {
+      "text": "Interface translations running",
+      "context": "Title of the dialog listing the interface-language translations currently running.",
+      "help": null
+    },
+    "hud.empty.locales": {
+      "text": "No interface translation running.",
+      "context": "Message displayed in the interface-language translations dialog when no translation is running.",
+      "help": null
+    },
+    "hud.col.language": {
+      "text": "Language",
+      "context": "Column header of the interface-language translations dialog: the language being translated.",
+      "help": null
+    },
+    "hud.locale.progress": {
+      "text": "{done} / {total} batches translated",
+      "context": "Progress of an interface-language translation in the live translations dialog, showing translated batches over the total.",
       "help": null
     },
     "hud.title.llm": {

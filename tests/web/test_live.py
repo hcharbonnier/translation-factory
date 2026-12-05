@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from factory.config import Settings
 from factory.db.orm import Job, LlmCall, Work
 from factory.llm import inflight
 from factory.orchestration.manager import JobManager
@@ -24,9 +26,10 @@ from tests.web.conftest import login
 
 
 class Harness:
-    def __init__(self, app: Any, session_factory: Any) -> None:
+    def __init__(self, app: Any, session_factory: Any, artifacts_dir: Path) -> None:
         self.app = app
         self.session_factory = session_factory
+        self.artifacts_dir = artifacts_dir
 
     def client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(
@@ -35,9 +38,10 @@ class Harness:
 
 
 @pytest_asyncio.fixture
-async def harness(engine) -> Harness:
+async def harness(engine, tmp_path: Path) -> Harness:
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
-    manager = JobManager(session_factory, poll_interval=0.05)
+    settings = Settings(artifacts_dir=tmp_path / "artifacts")
+    manager = JobManager(session_factory, settings=settings, poll_interval=0.05)
     app = create_app(session_factory, cookie_secure=False, orchestrator=manager)
     inflight.clear()
     async with app.router.lifespan_context(app):
@@ -75,7 +79,7 @@ async def harness(engine) -> Harness:
                 )
             )
             await session.commit()
-        yield Harness(app, session_factory)
+        yield Harness(app, session_factory, settings.artifacts_dir)
     inflight.clear()
 
 
@@ -91,6 +95,72 @@ def _call(index: int) -> dict[str, Any]:
         "thinking": bool(index % 2),
         "status": "running",
     }
+
+
+def _write_locale_state(harness: Harness, code: str, **overrides: Any) -> None:
+    state: dict[str, Any] = {
+        "code": code,
+        "label": "Español",
+        "status": "running",
+        "done": 3,
+        "total": 10,
+        "error": "",
+        "model": "",
+        "cost_usd": 0.0,
+        "strings": 120,
+        "started_at": "2026-01-01T12:00:00+00:00",
+        "finished_at": "",
+    }
+    state.update(overrides)
+    directory = harness.artifacts_dir / "i18n"
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / f"{code}.state.json").write_text(
+        json.dumps(state, ensure_ascii=False), encoding="utf-8"
+    )
+
+
+async def test_live_includes_running_locale_translations(
+    harness: Harness, monkeypatch
+) -> None:
+    """Une traduction de langue active est projetee depuis son fichier d'etat."""
+    _write_locale_state(harness, "es")
+    monkeypatch.setattr(
+        "factory.web.routers.locales.running_translation_codes", lambda: {"es"}
+    )
+
+    async with harness.client() as client:
+        headers = await login(client, "admin", "admin")
+        response = await client.get("/api/live", headers=headers)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    [job] = body["locale_jobs"]
+    assert job["code"] == "es"
+    assert job["label"] == "Español"
+    assert job["status"] == "running"
+    assert job["done"] == 3
+    assert job["total"] == 10
+    assert job["model"] == ""
+    assert job["cost_usd"] == 0.0
+    assert job["started_at"].startswith("2026-01-01T12:00:00")
+
+
+async def test_live_ignores_inactive_and_finished_locale_states(
+    harness: Harness, monkeypatch
+) -> None:
+    """Un etat orphelin (processus precedent) ou termine n'est pas liste."""
+    _write_locale_state(harness, "es")
+    _write_locale_state(harness, "de")
+    _write_locale_state(harness, "fr", status="done")
+    monkeypatch.setattr(
+        "factory.web.routers.locales.running_translation_codes", lambda: {"es", "fr"}
+    )
+
+    async with harness.client() as client:
+        headers = await login(client, "admin", "admin")
+        body = (await client.get("/api/live", headers=headers)).json()
+
+    assert [job["code"] for job in body["locale_jobs"]] == ["es"]
 
 
 async def test_live_shape_counts_and_join(

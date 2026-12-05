@@ -74,6 +74,22 @@ const EMPTY = {
   jobs: { count: 0, jobs: [] },
 };
 
+const LOCALE_SNAPSHOT = {
+  ...SNAPSHOT,
+  locale_jobs: [
+    {
+      code: "es",
+      label: "Español",
+      status: "running",
+      done: 3,
+      total: 10,
+      started_at: "2026-01-01T12:00:00+00:00",
+      model: "",
+      cost_usd: 0,
+    },
+  ],
+};
+
 const DETAIL = {
   id: "call-1",
   role: "translator",
@@ -381,6 +397,38 @@ describe("LiveHud", () => {
     await screen.findByRole("dialog", { name: "LLM request" });
     expect(screen.getByTestId("hud-location").textContent).toBe("/");
     expect(screen.queryByTestId("hud-work")).toBeNull();
+  });
+
+  it("affiche une traduction de langue en cours sans naviguer", async () => {
+    mockLive(LOCALE_SNAPSHOT);
+    render(wrap(<LiveHud />));
+
+    const localesButton = await screen.findByRole("button", {
+      name: /1 interface translation/,
+    });
+    fireEvent.click(localesButton);
+
+    const dialog = await screen.findByRole("dialog", {
+      name: "Interface translations running",
+    });
+    expect(within(dialog).getByText("Español")).toBeTruthy();
+    expect(within(dialog).getByText("running")).toBeTruthy();
+    expect(within(dialog).getByText("3 / 10 batches translated")).toBeTruthy();
+    // Aucune navigation : ces lignes ne portent pas d'identifiant d'oeuvre.
+    expect(within(dialog).queryByRole("button", { name: /Open work/ })).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: /Open LLM request/ })).toBeNull();
+    expect(screen.getByTestId("hud-location").textContent).toBe("/");
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("n'affiche pas de badge de langue quand aucune traduction n'est en cours", async () => {
+    mockLive(EMPTY);
+    render(wrap(<LiveHud />));
+
+    await screen.findByRole("button", { name: /0 running job/ });
+    expect(screen.queryByRole("button", { name: /interface translation/ })).toBeNull();
   });
 
   it("rend un etat vide lisible quand aucun job ni requete n'est en vol", async () => {
