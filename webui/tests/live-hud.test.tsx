@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
+import { MemoryRouter, Route, Routes, useLocation, useParams } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider, SimpleModeProvider } from "../src/i18n";
 import { LiveHud } from "../src/components/LiveHud";
@@ -162,6 +163,16 @@ function mockLive(
   return fetchMock;
 }
 
+function LocationProbe() {
+  const location = useLocation();
+  return <div data-testid="hud-location">{location.pathname}</div>;
+}
+
+function WorkRouteProbe() {
+  const { workId } = useParams();
+  return <div data-testid="hud-work">{workId}</div>;
+}
+
 function wrap(node: ReactNode): ReactNode {
   const client = new QueryClient({
     defaultOptions: {
@@ -172,7 +183,16 @@ function wrap(node: ReactNode): ReactNode {
   return (
     <QueryClientProvider client={client}>
       <SimpleModeProvider>
-        <I18nProvider>{node}</I18nProvider>
+        <I18nProvider>
+          <MemoryRouter initialEntries={["/"]}>
+            {node}
+            <LocationProbe />
+            <Routes>
+              <Route path="/works/:workId" element={<WorkRouteProbe />} />
+              <Route path="*" element={null} />
+            </Routes>
+          </MemoryRouter>
+        </I18nProvider>
       </SimpleModeProvider>
     </QueryClientProvider>
   );
@@ -265,6 +285,73 @@ describe("LiveHud", () => {
     expect(within(dialog).getByText("translate")).toBeTruthy();
     expect(dialog.textContent ?? "").toMatch(/running|in progress/i);
     expect(within(dialog).getByText("prepass : 3 / 10")).toBeTruthy();
+  });
+
+  it("navigue vers le pipeline de l'oeuvre au clic sur une ligne de job", async () => {
+    mockLive(SNAPSHOT);
+    render(wrap(<LiveHud />));
+
+    const jobsButton = await screen.findByRole("button", { name: /1 running job/ });
+    fireEvent.click(jobsButton);
+    const dialog = await screen.findByRole("dialog", { name: "Jobs running" });
+
+    const row = within(dialog).getByRole("button", { name: /Open work Alpha/ });
+    expect(row.getAttribute("aria-label")).toBe("Open work Alpha (stage translate)");
+    expect(row.getAttribute("title")).toBe("Open the work pipeline");
+    expect(row.getAttribute("tabindex")).toBe("0");
+    fireEvent.click(row);
+
+    await waitFor(() => expect(screen.getByTestId("hud-location").textContent).toBe("/works/w1"));
+    await waitFor(() => expect(screen.getByTestId("hud-work").textContent).toBe("w1"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // Le bandeau reste monte : le popover doit pouvoir se rouvrir apres navigation.
+    fireEvent.click(await screen.findByRole("button", { name: /1 running job/ }));
+    await screen.findByRole("dialog", { name: "Jobs running" });
+  });
+
+  it("active une ligne de job au clavier (Entree et Espace) et ferme le detail", async () => {
+    mockLive(SNAPSHOT);
+    render(wrap(<LiveHud />));
+
+    const jobsButton = await screen.findByRole("button", { name: /1 running job/ });
+    fireEvent.click(jobsButton);
+    let dialog = await screen.findByRole("dialog", { name: "Jobs running" });
+
+    let row = within(dialog).getByRole("button", { name: /Open work Alpha/ });
+    expect(fireEvent.keyDown(row, { key: "Enter" })).toBe(false);
+
+    await waitFor(() => expect(screen.getByTestId("hud-location").textContent).toBe("/works/w1"));
+    await waitFor(() => expect(screen.getByTestId("hud-work").textContent).toBe("w1"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    fireEvent.click(await screen.findByRole("button", { name: /1 running job/ }));
+    dialog = await screen.findByRole("dialog", { name: "Jobs running" });
+
+    row = within(dialog).getByRole("button", { name: /Open work Alpha/ });
+    // Espace est annule : la page ne defile pas et l'activation reste unique.
+    expect(fireEvent.keyDown(row, { key: " " })).toBe(false);
+
+    await waitFor(() => expect(screen.getByTestId("hud-location").textContent).toBe("/works/w1"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("ne navigue pas depuis une ligne LLM (elle ouvre la requete)", async () => {
+    mockLive(SNAPSHOT);
+    render(wrap(<LiveHud />));
+
+    const llmButton = await screen.findByRole("button", { name: /2 LLM request/ });
+    fireEvent.click(llmButton);
+    const hud = await screen.findByRole("dialog", { name: "LLM requests in flight" });
+
+    const row = within(hud).getByRole("button", {
+      name: /Open LLM request translator on m\/one/,
+    });
+    fireEvent.click(row);
+
+    await screen.findByRole("dialog", { name: "LLM request" });
+    expect(screen.getByTestId("hud-location").textContent).toBe("/");
+    expect(screen.queryByTestId("hud-work")).toBeNull();
   });
 
   it("rend un etat vide lisible quand aucun job ni requete n'est en vol", async () => {

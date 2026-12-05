@@ -221,6 +221,16 @@
       "context": "Tooltip of a row in the LLM table of the detail dialog.",
       "help": null
     },
+    "hud.jobs.row_aria": {
+      "text": "Open work {work} (stage {stage})",
+      "context": "Accessible name of a row in the jobs table of the detail dialog; pressing it closes the dialog and opens the pipeline page of the work.",
+      "help": null
+    },
+    "hud.jobs.row_title": {
+      "text": "Open the work pipeline",
+      "context": "Tooltip of a row in the jobs table of the detail dialog; it navigates to the work pipeline page.",
+      "help": null
+    },
     "hud.llm.status.queued": {
       "text": "queued",
       "context": "Status of an in-flight LLM call waiting for a free concurrency slot before it is sent.",
