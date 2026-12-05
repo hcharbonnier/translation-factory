@@ -238,6 +238,10 @@ async def _fold_call(
 
     Une troncature qui résiste à la réparation remonte : on ne fabrique pas de
     résumé à partir d'une sortie incomplète (invariant 4).
+
+    Contrat de session : `session` est dediee a ce pliage (aucune ecriture
+    etrangere en attente) ; le commit avant la reparation est volontaire et
+    preserve le cache d'idempotence (le nominal commite est reutilise).
     """
     nominal = CallPlan(
         role=role,
@@ -277,8 +281,16 @@ async def _fold_call(
     if len(summary) <= MAX_SUMMARY_CHARS:
         return summary, False, 0
 
-    # Hors budget malgré tout : le modèle a reproduit au lieu de condenser. On lui
-    # redemande un résumé plus court (appel distinct, clé distincte).
+    # Hors budget malgre tout : le modele a reproduit au lieu de condenser. On lui
+    # redemande un resume plus court (appel distinct, cle distincte).
+    #
+    # Commit **avant** l'appel de reparation : le resume nominal a deja journalise
+    # sa ligne `llm_calls` (flush). Garder cette transaction ouverte pendant le
+    # second appel HTTP tiendrait le verrou d'ecriture SQLite (les autres
+    # ecrivains attendent puis echouent en `database is locked`). Le nominal est
+    # un appel valide et mis en cache : le committer ne perd rien, la reprise le
+    # reutilise et ne rejoue que la reparation (invariant 6).
+    await session.commit()
     decision, _call = await gateway.complete_resilient(
         session=session,
         plan=repair,

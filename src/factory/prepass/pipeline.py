@@ -20,6 +20,7 @@ from factory.languages import fallback_language_codes
 from factory.llm.client import LlmGateway, litellm_version
 from factory.llm.roles import ModelsConfig, ModelWindowLimits, without_thinking
 from factory.models.ir import Work
+from factory.models.prepass import ChapterExtraction
 from factory.orchestration.progress import counter, enrich, progress_event
 from factory.prepass import map as map_mod
 from factory.prepass import naming as naming_mod
@@ -60,6 +61,38 @@ class PrepassResult:
 
 def _run_id(work: Work) -> str:
     return f"prepass-{work.id}"
+
+
+async def _persist_reduction(
+    session: AsyncSession,
+    work: Work,
+    entities: list[reduce_mod.ResolvedEntity],
+    extractions: dict[int, ChapterExtraction],
+) -> None:
+    """Persiste la reduction, **une transaction par famille**.
+
+    Les familles sont idempotentes (reconstruction de la projection ou
+    append-only) et ne dependent pas d'un ordre transactionnel strict : chaque
+    famille est commitee avant la suivante. Une panne laisse les familles deja
+    terminees acquises (progression partielle assumee) et la famille fautive est
+    annulee par le rollback de session : jamais de famille a moitie ecrite. La
+    reprise rejoue sans doublon depuis les donnees persistees.
+
+    Ce decoupage borne aussi la duree du verrou d'ecriture SQLite : une seule
+    famille en cours a la fois, jamais l'ensemble des ecritures de la reduction.
+    """
+    await reduce_mod.persist_entities(session, work, entities)
+    await session.commit()
+    await reduce_mod.persist_facts(session, work, extractions, entities)
+    await session.commit()
+    await reduce_mod.persist_person_markers(session, work, extractions, entities)
+    await session.commit()
+    await reduce_mod.persist_address_rules(session, work, extractions, entities)
+    await session.commit()
+    await reduce_mod.persist_relations(session, work, extractions, entities)
+    await session.commit()
+    await reduce_mod.persist_risks(session, work, extractions)
+    await session.commit()
 
 
 async def run_prepass(
@@ -336,12 +369,7 @@ async def run_prepass(
         task_label="reduction",
         task_unit="steps",
     )
-    await reduce_mod.persist_entities(session, work, entities)
-    await reduce_mod.persist_facts(session, work, extractions, entities)
-    await reduce_mod.persist_person_markers(session, work, extractions, entities)
-    await reduce_mod.persist_address_rules(session, work, extractions, entities)
-    await reduce_mod.persist_relations(session, work, extractions, entities)
-    await reduce_mod.persist_risks(session, work, extractions)
+    await _persist_reduction(session, work, entities, extractions)
     reduce_message = "persistance des entités et faits"
     variant_pairs_dropped = entities.reliquat
     if variant_pairs_dropped or unfound:

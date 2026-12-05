@@ -568,6 +568,11 @@ async def run_translator_ab(
             analyst_model_plain=analyst_model_plain,
             bible_version=bible.version,
         )
+        # L'analyse de scene a journalise sa ligne `llm_calls` (flush). La
+        # committer avant l'appel de traduction libere le verrou d'ecriture
+        # SQLite pendant cet appel HTTP (sinon `database is locked` pour les
+        # autres ecrivains). Le contexte et la scene sont en memoire.
+        await session.commit()
         texts = await translator_mod.translate_window(
             gateway,
             session,
@@ -580,6 +585,11 @@ async def run_translator_ab(
             target_language=work.target_language,
             bible_version=bible.version,
         )
+        # Commit par chapitre : la traduction du chapitre est acquise avant le
+        # chapitre suivant. Une panne laisse les chapitres deja traduits
+        # committes (progression partielle documentee) ; la reprise reutilise
+        # leurs appels via le cache d'idempotence, sans re-generation.
+        await session.commit()
         window_texts.update(texts)
         for seg_id in wanted[chapter.index]:
             if seg_id in texts:

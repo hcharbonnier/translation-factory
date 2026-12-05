@@ -976,6 +976,14 @@ async def refresh_catalog(auth: AdminUser, session: DbSession) -> list[ModelsRef
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"{exc} — ressaisir la clé du backend",
             ) from exc
+        # Commit par backend : le releve du backend suivant est un appel reseau
+        # (HTTP). Les upserts du backend courant sont deja flushes ; les garder
+        # non committes ferait tenir le verrou d'ecriture SQLite pendant ce
+        # second releve (les autres ecrivains attendent puis echouent en
+        # `database is locked`). Le releve reseau precede toutes les ecritures
+        # d'un backend : un backend en echec ne committe rien, les backends
+        # precedents restent committes (progression partielle, releve idempotent).
+        await session.commit()
     audit.record(
         session,
         action="llm.catalog.refreshed",
