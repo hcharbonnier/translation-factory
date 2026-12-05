@@ -9,8 +9,10 @@ ne soit cree, sinon le pool reste dimensionne sur le seul `.env` (regression
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
+import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from factory.config import Settings
@@ -73,9 +75,13 @@ async def test_app_settings_primes_phase_and_arc(tmp_path: Path) -> None:
     engine = make_engine(resolved)
     try:
         # Pointe 2 * (1 + 50) = 102 : pool_size plafonne a 100, overflow 20.
+        # Capacite 120 couvre la pointe ; 150 n'est atteint qu'a phase 0
+        # (plafond backend complet, voir le test suivant).
+        peak = 2 * (1 + 50)
         assert engine.pool.size() == 100
         assert engine.pool._max_overflow == 20  # type: ignore[attr-defined]
         assert _capacity(engine) == 120
+        assert _capacity(engine) >= peak
         assert _pool_timeout(engine) == 120.0
     finally:
         await engine.dispose()
@@ -123,10 +129,12 @@ async def test_unlimited_phase_effective_reaches_full_sqlite_ceiling(tmp_path: P
         await engine.dispose()
 
 
-async def test_bootstrap_engine_is_disposed(tmp_path: Path, monkeypatch) -> None:
-    """Le moteur d'amorcage est toujours libere : aucune connexion ne reste ouverte."""
-    base = _env_settings(tmp_path)
+def _track_bootstrap_engine(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[dict[str, AsyncEngine], list[AsyncEngine]]:
+    """Capture le moteur d'amorcage et les appels a `dispose`."""
     created: dict[str, AsyncEngine] = {}
+    disposed: list[AsyncEngine] = []
     real_make = db_engine.make_engine
 
     def tracking_make(
@@ -140,8 +148,6 @@ async def test_bootstrap_engine_is_disposed(tmp_path: Path, monkeypatch) -> None
         return engine
 
     monkeypatch.setattr(bootstrap_mod, "make_engine", tracking_make)
-
-    disposed: list[AsyncEngine] = []
     original_dispose = AsyncEngine.dispose
 
     async def tracking_dispose(self: AsyncEngine) -> None:
@@ -149,9 +155,61 @@ async def test_bootstrap_engine_is_disposed(tmp_path: Path, monkeypatch) -> None
         await original_dispose(self)
 
     monkeypatch.setattr(AsyncEngine, "dispose", tracking_dispose)
+    return created, disposed
+
+
+async def test_bootstrap_engine_is_disposed(tmp_path: Path, monkeypatch) -> None:
+    """Le moteur d'amorcage est toujours libere : aucune connexion ne reste ouverte."""
+    base = _env_settings(tmp_path)
+    created, disposed = _track_bootstrap_engine(monkeypatch)
 
     await resolve_effective_settings(base)
 
     assert "engine" in created
     assert created["engine"] in disposed
     assert created["engine"].pool.checkedout() == 0
+
+
+async def test_bootstrap_engine_disposed_when_schema_preparation_fails(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Une exception pendant la preparation libere quand meme le moteur."""
+    base = _env_settings(tmp_path)
+    created, disposed = _track_bootstrap_engine(monkeypatch)
+
+    async def failing_prepare(engine: AsyncEngine, settings: Settings) -> None:
+        raise RuntimeError("schema failed")
+
+    monkeypatch.setattr(bootstrap_mod, "prepare_schema", failing_prepare)
+
+    with pytest.raises(RuntimeError, match="schema failed"):
+        await resolve_effective_settings(base)
+
+    assert "engine" in created
+    assert created["engine"] in disposed
+    assert created["engine"].pool.checkedout() == 0
+
+
+async def test_bootstrap_does_not_log_and_real_engine_logs_effective_capacity(
+    tmp_path: Path, monkeypatch, caplog
+) -> None:
+    """Seul le moteur reel journalise, avec la capacite effective (phase 50)."""
+    base = await _seed(tmp_path, phase=50, arc=2)
+    caplog.clear()
+    monkeypatch.setattr(db_engine, "_logged_pool_configs", set())
+
+    with caplog.at_level(logging.INFO, logger="factory.db.engine"):
+        resolved = await resolve_effective_settings(base)
+    bootstrap_lines = [r for r in caplog.records if r.name == "factory.db.engine"]
+    assert bootstrap_lines == [], "le pool d'amorcage ne doit pas etre journalise"
+
+    with caplog.at_level(logging.INFO, logger="factory.db.engine"):
+        engine = make_engine(resolved)
+    try:
+        lines = [r.getMessage() for r in caplog.records if r.name == "factory.db.engine"]
+        assert len(lines) == 1
+        assert "backend=sqlite" in lines[0]
+        assert "capacity=120" in lines[0]
+        assert "bootstrap.db" not in lines[0], "le log ne doit pas exposer le chemin/URL"
+    finally:
+        await engine.dispose()

@@ -23,6 +23,7 @@ from factory.llm.client import LlmGateway
 from factory.llm.config_store import effective_models, effective_settings
 from factory.llm.factory import build_gateway
 from factory.llm.rate_limit import RateLimitRegistry
+from factory.logging import configure_logging
 from factory.temporal import deps as deps_mod
 from factory.temporal.activities.audit import (
     arc_audit_activity,
@@ -111,10 +112,19 @@ def build_worker(client: Client, settings: Settings, engine: AsyncEngine | None 
 
 async def run_worker() -> None:
     """Boucle du worker : connecte à Temporal et poll le task queue (jusqu'à arrêt)."""
+    # Configurer tot depuis `.env` rend visibles les logs d'amorcage
+    # (migrations PostgreSQL) ; le niveau effectif (base) est reapplique apres
+    # resolution.
+    base = get_settings()
+    configure_logging(base.log_level)
     # Les reglages effectifs (base avant `.env`, D-M23) resolvent le pool et les
     # valeurs lues par les activites ; le bootstrap prepare le schema
-    # (idempotent) avant que le moteur reel ne soit cree.
-    settings = await resolve_effective_settings(get_settings())
+    # (idempotent) avant que le moteur reel ne soit cree. L'instantane effectif
+    # est porte par `deps.settings` ; chaque activite re-resout par-dessus via
+    # `effective_settings`, donc les changements DB ulterieurs s'appliquent
+    # (seule une cle retiree de la base garderait l'instantane).
+    settings = await resolve_effective_settings(base)
+    configure_logging(settings.log_level)
     engine = make_engine(settings)
     client = await Client.connect(settings.temporal_address)
     worker = build_worker(client, settings, engine=engine)

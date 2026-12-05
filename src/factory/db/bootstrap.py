@@ -9,6 +9,16 @@ lit `effective_settings`, puis est toujours libere. Le moteur reel des services
 longs (`web`, worker Temporal, jobs CLI) est ensuite cree depuis les reglages
 resolus, donc le pool reflete la configuration administrative et non le seul
 `.env`.
+
+Le schema est prepare par `prepare_schema` : `create_all` en dev SQLite, Alembic
+en PostgreSQL (idempotent). `_run_job` migre donc aussi le schema PostgreSQL au
+demarrage, la ou l'ancien chemin appelait seulement `ensure_schema` (sans effet
+hors SQLite) - le comportement rejoint celui de `web` et du worker.
+
+Les commandes CLI ponctuelles (rejudge, A/B, repair-eval, etc.) ne creent ni
+`JobManager` ni moteur long : elles passent leur `Settings` d'environnement aux
+pipelines, donc leur concurrence et leur pool restent coherents et elles sont
+hors de ce chemin.
 """
 
 from __future__ import annotations
