@@ -53,6 +53,7 @@ export function LoginPage() {
             value={username}
             onChange={(e) => setUsername(e.target.value)}
             autoComplete="username"
+            autoFocus
           />
         </label>
         <label className="mb-4 block text-xs font-medium text-ink-soft">
@@ -67,7 +68,10 @@ export function LoginPage() {
         </label>
 
         {error && (
-          <p className="mb-3.5 rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger">
+          <p
+            role="alert"
+            className="mb-3.5 rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger"
+          >
             {error}
           </p>
         )}

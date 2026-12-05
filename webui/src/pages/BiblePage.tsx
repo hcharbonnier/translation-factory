@@ -420,7 +420,7 @@ export function EntityEditor({
                     {canEdit && (
                       <Button
                         size="sm"
-                        className="ml-auto"
+                        className="ms-auto"
                         onClick={() => setForm({ ...form, target_form: c.form })}
                       >
                         {t("bible.synonyms.use")}
@@ -505,11 +505,11 @@ export function EntityEditor({
 
 type BibleTab = "entites" | "matrice" | "relations" | "style";
 
-const TABS: { key: BibleTab; labelKey: string; topic: string }[] = [
-  { key: "entites", labelKey: "bible.tab.entities", topic: "bible.entity" },
-  { key: "matrice", labelKey: "bible.tab.address", topic: "bible.address" },
-  { key: "relations", labelKey: "bible.tab.relations", topic: "bible.relations" },
-  { key: "style", labelKey: "bible.tab.style", topic: "bible.style" },
+const TABS: { key: BibleTab; labelKey: string; topic: string; panelId: string }[] = [
+  { key: "entites", labelKey: "bible.tab.entities", topic: "bible.entity", panelId: "bible-panel-entites" },
+  { key: "matrice", labelKey: "bible.tab.address", topic: "bible.address", panelId: "bible-panel-matrice" },
+  { key: "relations", labelKey: "bible.tab.relations", topic: "bible.relations", panelId: "bible-panel-relations" },
+  { key: "style", labelKey: "bible.tab.style", topic: "bible.style", panelId: "bible-panel-style" },
 ];
 
 export function BiblePage() {
@@ -831,8 +831,9 @@ export function BiblePage() {
         className="mb-5"
         value={tab}
         onChange={(key) => setTab(key as BibleTab)}
-        items={TABS.map(({ key, labelKey }) => ({
+        items={TABS.map(({ key, labelKey, panelId }) => ({
           key,
+          panelId,
           label: (
             <span className="flex items-center gap-1">
               {t(labelKey)}
@@ -843,7 +844,7 @@ export function BiblePage() {
       />
 
       {tab === "entites" && (
-        <>
+        <div role="tabpanel" id="bible-panel-entites" aria-labelledby="bible-panel-entites-tab">
           <Toolbar className="mb-4">
             <label className="flex items-center gap-2 text-sm text-ink-soft">
               <span className="flex items-center gap-1">
@@ -913,7 +914,7 @@ export function BiblePage() {
             </label>
             {canEdit && (
               <>
-                <Button className="ml-auto" busy={massBusy} onClick={() => void applyProposals()}>
+                <Button className="ms-auto" busy={massBusy} onClick={() => void applyProposals()}>
                   {t("bible.naming.apply")}
                   <HelpTip topic="bible.naming" />
                 </Button>
@@ -1029,10 +1030,11 @@ export function BiblePage() {
                 </tbody>
               </Table>
           </Panel>
-        </>
+        </div>
       )}
 
       {tab === "matrice" && (
+        <div role="tabpanel" id="bible-panel-matrice" aria-labelledby="bible-panel-matrice-tab">
         <Panel>
           <AddressMatrixPanel
             workId={workId}
@@ -1041,8 +1043,10 @@ export function BiblePage() {
             canEdit={canEdit}
           />
         </Panel>
+        </div>
       )}
       {tab === "relations" && (
+        <div role="tabpanel" id="bible-panel-relations" aria-labelledby="bible-panel-relations-tab">
         <Panel>
           <RelationsPanel
             workId={workId}
@@ -1051,8 +1055,10 @@ export function BiblePage() {
             canEdit={canEdit}
           />
         </Panel>
+        </div>
       )}
       {tab === "style" && (
+        <div role="tabpanel" id="bible-panel-style" aria-labelledby="bible-panel-style-tab">
         <Panel>
           <StylePanel
             workId={workId}
@@ -1061,6 +1067,7 @@ export function BiblePage() {
             canEdit={canEdit}
           />
         </Panel>
+        </div>
       )}
     </WorkLayout>
   );

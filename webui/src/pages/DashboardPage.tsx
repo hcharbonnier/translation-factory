@@ -98,7 +98,7 @@ function Onboarding() {
             {step.to && (
               <Link
                 to={step.to}
-                className="ml-1.5 font-medium text-accent hover:underline"
+                className="ms-1.5 font-medium text-accent hover:underline"
               >
                 → {label("nav.import")}
               </Link>

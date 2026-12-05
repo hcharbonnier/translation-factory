@@ -25,7 +25,9 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
+import { useDialogFocus } from "../a11y";
 import { useI18n } from "../i18n";
 
 export { useSimpleMode } from "../i18n";
@@ -35,7 +37,8 @@ export { useSimpleMode } from "../i18n";
 const POPOVER_WIDTH = 340;
 
 function usePopover(open: boolean) {
-  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const triggerRef = useRef<HTMLElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
   const [rect, setRect] = useState<DOMRect | null>(null);
 
   const measure = useCallback(() => {
@@ -60,7 +63,7 @@ function usePopover(open: boolean) {
     };
   }, [open, measure]);
 
-  return { triggerRef, rect };
+  return { triggerRef, panelRef, rect };
 }
 
 function positionStyle(rect: DOMRect | null): React.CSSProperties {
@@ -69,7 +72,10 @@ function positionStyle(rect: DOMRect | null): React.CSSProperties {
   }
   const spaceBelow = window.innerHeight - rect.bottom;
   const openUp = spaceBelow < 220 && rect.top > spaceBelow;
-  const left = Math.max(8, Math.min(rect.left, window.innerWidth - POPOVER_WIDTH - 8));
+  const rtl = document.documentElement.dir === "rtl";
+  const left = rtl
+    ? Math.max(8, Math.min(rect.right - POPOVER_WIDTH, window.innerWidth - POPOVER_WIDTH - 8))
+    : Math.max(8, Math.min(rect.left, window.innerWidth - POPOVER_WIDTH - 8));
   return {
     position: "fixed",
     width: POPOVER_WIDTH,
@@ -98,7 +104,7 @@ function PopoverBody({
   const related = (content.related ?? []).filter((id) => help(id));
   return (
     <div className="space-y-2.5">
-      <p className="pr-6 text-sm font-semibold text-ink">{content.title}</p>
+      <p className="pe-6 text-sm font-semibold text-ink">{content.title}</p>
       <p className="text-sm leading-relaxed text-ink-soft">{content.plain}</p>
       {content.steps && content.steps.length > 0 && (
         <ol className="list-inside list-decimal space-y-1 text-sm text-ink-soft">
@@ -157,10 +163,11 @@ interface PopoverProps {
   onEnter: () => void;
   onLeave: () => void;
   rect: DOMRect | null;
+  panelRef: React.RefObject<HTMLDivElement | null>;
 }
 
 /** Contenu flottant (positionné en `fixed` pour ne pas être rogné par un tableau). */
-function Popover({ topic, onClose, onEnter, onLeave, rect }: PopoverProps) {
+function Popover({ topic, onClose, onEnter, onLeave, rect, panelRef }: PopoverProps) {
   const { t } = useI18n();
   const [current, setCurrent] = useState(topic);
   useEffect(() => {
@@ -169,9 +176,10 @@ function Popover({ topic, onClose, onEnter, onLeave, rect }: PopoverProps) {
 
   return (
     <div
+      ref={panelRef}
       role="dialog"
       aria-label={t("help.popover.title")}
-      className="z-50 rounded-card border border-line bg-surface p-4 text-left shadow-pop"
+      className="z-50 rounded-card border border-line bg-surface p-4 text-start shadow-pop"
       style={positionStyle(rect)}
       onMouseEnter={onEnter}
       onMouseLeave={onLeave}
@@ -180,7 +188,7 @@ function Popover({ topic, onClose, onEnter, onLeave, rect }: PopoverProps) {
       <PopoverBody topic={current} onPick={setCurrent} onClose={onClose} />
       <button
         type="button"
-        className="absolute right-2 top-2 rounded-control px-1.5 py-0.5 text-xs text-ink-mute hover:bg-surface-3 hover:text-ink"
+        className="absolute end-2 top-2 rounded-control px-1.5 py-0.5 text-xs text-ink-mute hover:bg-surface-3 hover:text-ink"
         onClick={(event) => {
           event.stopPropagation();
           onClose();
@@ -197,54 +205,111 @@ function useHelpPopover() {
   const [open, setOpen] = useState(false);
   const [pinned, setPinned] = useState(false);
   const [overPanel, setOverPanel] = useState(false);
-  const { triggerRef, rect } = usePopover(open);
+  // On démarre en indicateur non focalisable : le premier rendu ne peut donc
+  // jamais imbriquer un bouton dans un bouton. Après montage, si le déclencheur
+  // n'est pas dans un contrôle interactif, il devient un vrai bouton.
+  const [nested, setNested] = useState(true);
+  const { triggerRef, panelRef, rect } = usePopover(open);
+  const pinnedRef = useRef(pinned);
+  const overPanelRef = useRef(overPanel);
+  const hideTimer = useRef<number | null>(null);
+
+  useDialogFocus(panelRef, undefined, open && pinned, () => {
+    setOpen(false);
+    setPinned(false);
+  });
+
+  useEffect(() => {
+    pinnedRef.current = pinned;
+  }, [pinned]);
+
+  useEffect(() => {
+    overPanelRef.current = overPanel;
+  }, [overPanel]);
+
+  // Un déclencheur placé dans un bouton, un lien ou un libellé ne doit pas
+  // ajouter un contrôle focalisable imbriqué : il devient alors un simple
+  // indicateur visuel (le survol et le clic restent fonctionnels).
+  useEffect(() => {
+    const node = triggerRef.current;
+    if (!node) return;
+    setNested(
+      Boolean(
+        node.closest('button, a, label, [role="button"], [role="link"], [role="tab"]'),
+      ),
+    );
+  }, [triggerRef]);
+
+  const clearHide = useCallback(() => {
+    if (hideTimer.current !== null) {
+      window.clearTimeout(hideTimer.current);
+      hideTimer.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearHide, [clearHide]);
 
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setOpen(false);
-        setPinned(false);
-        setOverPanel(false);
-      }
+      // Une infobulle épinglée est gérée par `useDialogFocus` (pile des
+      // dialogues). Ici on ne traite que l'ouverture au survol/focus, qui ne
+      // doit pas fermer le dialogue parent.
+      if (event.key !== "Escape" || pinnedRef.current) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setOpen(false);
+      setPinned(false);
+      setOverPanel(false);
     };
     const onPointerDown = (event: MouseEvent) => {
       const target = event.target as Node | null;
-      if (target && triggerRef.current && !triggerRef.current.contains(target)) {
-        // le clic en dehors ferme l'infobulle (le panneau est rendu dans le
-        // trigger, le `contains` suffit).
-        setOpen(false);
-        setPinned(false);
-        setOverPanel(false);
-      }
+      if (!target) return;
+      if (triggerRef.current?.contains(target) || panelRef.current?.contains(target)) return;
+      setOpen(false);
+      setPinned(false);
+      setOverPanel(false);
     };
-    document.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
     document.addEventListener("mousedown", onPointerDown);
     return () => {
-      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, true);
       document.removeEventListener("mousedown", onPointerDown);
     };
-  }, [open, triggerRef]);
+  }, [open, triggerRef, panelRef]);
 
-  const show = useCallback(() => setOpen(true), []);
+  const show = useCallback(() => {
+    clearHide();
+    setOpen(true);
+  }, [clearHide]);
+
   const hide = useCallback(() => {
-    // l'infobulle reste ouverte si le pointeur est dans le panneau ou si
-    // l'utilisateur l'a épinglée (clic).
-    if (!pinned && !overPanel) setOpen(false);
-  }, [pinned, overPanel]);
+    // Petit délai : le pointeur doit pouvoir passer du déclencheur au panneau
+    // (rendu dans un portail, donc hors du DOM du déclencheur).
+    clearHide();
+    hideTimer.current = window.setTimeout(() => {
+      if (!pinnedRef.current && !overPanelRef.current) setOpen(false);
+    }, 120);
+  }, [clearHide]);
 
-  const panelEnter = useCallback(() => setOverPanel(true), []);
+  const panelEnter = useCallback(() => {
+    clearHide();
+    setOverPanel(true);
+  }, [clearHide]);
+
   const panelLeave = useCallback(() => {
     setOverPanel(false);
-    if (!pinned) setOpen(false);
-  }, [pinned]);
+    if (!pinnedRef.current) setOpen(false);
+  }, []);
 
   return {
     open,
     pinned,
+    nested,
     setPinned,
     setOpen,
     triggerRef,
+    panelRef,
     rect,
     show,
     hide,
@@ -267,9 +332,11 @@ export function HelpTip({ topic, label = "?", className, title }: HelpTipProps) 
   const {
     open,
     pinned,
+    nested,
     setPinned,
     setOpen,
     triggerRef,
+    panelRef,
     rect,
     show,
     hide,
@@ -283,47 +350,73 @@ export function HelpTip({ topic, label = "?", className, title }: HelpTipProps) 
     return null;
   }
 
+  const toggle = (event: React.MouseEvent) => {
+    // `preventDefault` : évite d'activer un `<label>` ou un bouton englobant.
+    event.preventDefault();
+    event.stopPropagation();
+    if (pinned && open) {
+      setOpen(false);
+      setPinned(false);
+    } else {
+      setPinned(true);
+      setOpen(true);
+    }
+  };
+
+  const triggerClass = `ms-1 inline-flex size-5 items-center justify-center rounded-full border border-line-strong bg-surface-2 text-[11px] font-semibold leading-none text-ink-mute hover:border-accent hover:bg-accent-soft hover:text-accent ${className ?? ""}`;
+
   return (
     <span className="relative inline-block align-middle">
-      <button
-        type="button"
-        ref={triggerRef}
-        title={title ?? content.title}
-        aria-label={t("help.tip.aria", { title: content.title })}
-        aria-expanded={open}
-        className={`ml-1 inline-flex size-5 items-center justify-center rounded-full border border-line-strong bg-surface-2 text-[11px] font-semibold leading-none text-ink-mute hover:border-accent hover:bg-accent-soft hover:text-accent ${className ?? ""}`}
-        onMouseEnter={show}
-        onMouseLeave={hide}
-        onFocus={show}
-        onBlur={hide}
-        onClick={(event) => {
-          // `preventDefault` : évite d'activer un `<label>` englobant (case à
-          // cocher) quand le « ? » est posé à côté d'un contrôle.
-          event.preventDefault();
-          event.stopPropagation();
-          if (pinned && open) {
-            setOpen(false);
-            setPinned(false);
-          } else {
-            setPinned(true);
-            setOpen(true);
-          }
-        }}
-      >
-        {label}
-      </button>
-      {open && (
-        <Popover
-          topic={topic}
-          rect={rect}
-          onEnter={panelEnter}
-          onLeave={panelLeave}
-          onClose={() => {
-            setOpen(false);
-            setPinned(false);
+      {nested ? (
+        <span
+          ref={(node) => {
+            triggerRef.current = node;
           }}
-        />
+          title={title ?? content.title}
+          aria-hidden="true"
+          className={triggerClass}
+          onMouseEnter={show}
+          onMouseLeave={hide}
+          onClick={toggle}
+        >
+          {label}
+        </span>
+      ) : (
+        <button
+          type="button"
+          ref={(node) => {
+            triggerRef.current = node;
+          }}
+          title={title ?? content.title}
+          aria-label={t("help.tip.aria", { title: content.title })}
+          aria-expanded={open}
+          aria-haspopup="dialog"
+          className={triggerClass}
+          onMouseEnter={show}
+          onMouseLeave={hide}
+          onFocus={show}
+          onBlur={hide}
+          onClick={toggle}
+        >
+          {label}
+        </button>
       )}
+      {open &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <Popover
+            topic={topic}
+            rect={rect}
+            panelRef={panelRef}
+            onEnter={panelEnter}
+            onLeave={panelLeave}
+            onClose={() => {
+              setOpen(false);
+              setPinned(false);
+            }}
+          />,
+          document.body,
+        )}
     </span>
   );
 }
@@ -341,9 +434,11 @@ export function Term({
   const {
     open,
     pinned,
+    nested,
     setPinned,
     setOpen,
     triggerRef,
+    panelRef,
     rect,
     show,
     hide,
@@ -355,43 +450,69 @@ export function Term({
   if (!content) {
     return <>{children}</>;
   }
+
+  const toggle = (event: React.MouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (pinned && open) {
+      setOpen(false);
+      setPinned(false);
+    } else {
+      setPinned(true);
+      setOpen(true);
+    }
+  };
+
+  const triggerClass = `cursor-help border-b border-dotted border-line-strong text-start text-ink hover:border-accent hover:text-accent ${className ?? ""}`;
+
   return (
     <span className="relative inline-block">
-      <button
-        type="button"
-        ref={triggerRef}
-        title={content.title}
-        className={`cursor-help border-b border-dotted border-line-strong text-left text-ink hover:border-accent hover:text-accent ${className ?? ""}`}
-        onMouseEnter={show}
-        onMouseLeave={hide}
-        onFocus={show}
-        onBlur={hide}
-        onClick={(event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          if (pinned && open) {
-            setOpen(false);
-            setPinned(false);
-          } else {
-            setPinned(true);
-            setOpen(true);
-          }
-        }}
-      >
-        {children ?? content.title}
-      </button>
-      {open && (
-        <Popover
-          topic={topic}
-          rect={rect}
-          onEnter={panelEnter}
-          onLeave={panelLeave}
-          onClose={() => {
-            setOpen(false);
-            setPinned(false);
+      {nested ? (
+        <span
+          ref={(node) => {
+            triggerRef.current = node;
           }}
-        />
+          title={content.title}
+          className={triggerClass}
+          onMouseEnter={show}
+          onMouseLeave={hide}
+          onClick={toggle}
+        >
+          {children ?? content.title}
+        </span>
+      ) : (
+        <button
+          type="button"
+          ref={(node) => {
+            triggerRef.current = node;
+          }}
+          title={content.title}
+          className={triggerClass}
+          onMouseEnter={show}
+          onMouseLeave={hide}
+          onFocus={show}
+          onBlur={hide}
+          onClick={toggle}
+        >
+          {children ?? content.title}
+        </button>
       )}
+      {open &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <Popover
+            topic={topic}
+            rect={rect}
+            panelRef={panelRef}
+            onEnter={panelEnter}
+            onLeave={panelLeave}
+            onClose={() => {
+              setOpen(false);
+              setPinned(false);
+            }}
+          />,
+          document.body,
+        )}
     </span>
   );
 }
@@ -413,14 +534,16 @@ export interface HelpFieldProps {
 /** Libellé + infobulle + phrase d'explication : le trio de base d'un champ. */
 export function HelpField({ topic, label, hint, children, className }: HelpFieldProps) {
   return (
-    <label className={`block text-sm ${className ?? ""}`}>
-      <span className="inline-flex items-baseline gap-0.5 text-xs font-medium text-ink-soft">
-        <span>{label}</span>
-        {topic && <HelpTip topic={topic} />}
-      </span>
-      {children}
+    <div className={className}>
+      <label className="block text-sm">
+        <span className="inline-flex items-baseline gap-0.5 text-xs font-medium text-ink-soft">
+          <span>{label}</span>
+          {topic && <HelpTip topic={topic} />}
+        </span>
+        {children}
+      </label>
       {hint && <span className="mt-1 block text-xs text-ink-mute">{hint}</span>}
-    </label>
+    </div>
   );
 }
 
@@ -474,6 +597,7 @@ export function ErrorNote({
 }) {
   return (
     <div
+      role="alert"
       className={`rounded-control border border-danger/30 bg-danger-soft px-3.5 py-2.5 text-sm text-danger ${className ?? ""}`}
     >
       <p className="font-semibold">
@@ -560,16 +684,11 @@ function ConfirmDialog({
 }) {
   const { t } = useI18n();
   const titleId = useId();
+  const messageId = useId();
   const confirmRef = useRef<HTMLButtonElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
 
-  useEffect(() => {
-    confirmRef.current?.focus();
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onCancel();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onCancel]);
+  useDialogFocus(dialogRef, confirmRef, true, onCancel);
 
   return (
     <div
@@ -577,9 +696,11 @@ function ConfirmDialog({
       onClick={onCancel}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        aria-describedby={options.message ? messageId : undefined}
         className="w-full max-w-lg rounded-card border border-line bg-surface p-6 shadow-pop"
         onClick={(event) => event.stopPropagation()}
       >
@@ -588,7 +709,9 @@ function ConfirmDialog({
           {options.topic && <HelpTip topic={options.topic} />}
         </h2>
         {options.message && (
-          <p className="mt-2 text-sm leading-relaxed text-ink-soft">{options.message}</p>
+          <p id={messageId} className="mt-2 text-sm leading-relaxed text-ink-soft">
+            {options.message}
+          </p>
         )}
         {options.consequences && options.consequences.length > 0 && (
           <ul className="mt-3.5 list-inside list-disc space-y-1 rounded-control bg-surface-2 p-3.5 text-sm text-ink-soft">
@@ -608,7 +731,7 @@ function ConfirmDialog({
           <button
             type="button"
             ref={confirmRef}
-            className={`rounded-control px-3.5 py-1.5 text-sm font-medium text-white ${
+            className={`rounded-control px-3.5 py-1.5 text-sm font-medium text-on-accent ${
               options.danger ? "bg-danger hover:opacity-90" : "bg-accent text-on-accent hover:bg-accent-ink"
             }`}
             onClick={onConfirm}
@@ -696,18 +819,14 @@ function PromptDialog({
 }) {
   const { t } = useI18n();
   const titleId = useId();
+  const messageId = useId();
+  const errorId = useId();
   const [value, setValue] = useState(options.defaultValue ?? "");
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const dialogRef = useRef<HTMLFormElement | null>(null);
 
-  useEffect(() => {
-    inputRef.current?.focus();
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onCancel();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onCancel]);
+  useDialogFocus(dialogRef, inputRef, true, onCancel);
 
   function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -725,10 +844,12 @@ function PromptDialog({
       onClick={onCancel}
     >
       <form
+        ref={dialogRef}
         onSubmit={submit}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        aria-describedby={options.message ? messageId : undefined}
         className="w-full max-w-md rounded-card border border-line bg-surface p-6 shadow-pop"
         onClick={(event) => event.stopPropagation()}
       >
@@ -737,7 +858,9 @@ function PromptDialog({
           {options.topic && <HelpTip topic={options.topic} />}
         </h2>
         {options.message && (
-          <p className="mt-2 text-sm leading-relaxed text-ink-soft">{options.message}</p>
+          <p id={messageId} className="mt-2 text-sm leading-relaxed text-ink-soft">
+            {options.message}
+          </p>
         )}
         <label className="mt-4 block text-xs font-medium text-ink-soft">
           {options.label}
@@ -746,6 +869,8 @@ function PromptDialog({
             type={options.type ?? "password"}
             value={value}
             placeholder={options.placeholder}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? errorId : undefined}
             onChange={(event) => {
               setValue(event.target.value);
               setError(null);
@@ -753,7 +878,11 @@ function PromptDialog({
             className="mt-1.5 w-full rounded-control border border-line-strong bg-surface px-2.5 py-1.5 text-sm text-ink placeholder:text-ink-mute focus:border-accent"
           />
         </label>
-        {error && <p className="mt-2 text-sm text-danger">{error}</p>}
+        {error && (
+          <p id={errorId} role="alert" className="mt-2 text-sm text-danger">
+            {error}
+          </p>
+        )}
         <div className="mt-6 flex justify-end gap-2">
           <button
             type="button"

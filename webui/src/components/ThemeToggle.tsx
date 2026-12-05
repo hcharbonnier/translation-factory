@@ -93,8 +93,9 @@ export function ThemeToggle() {
     <button
       type="button"
       onClick={toggle}
-      aria-label={dark ? "Activer le mode clair" : "Activer le mode sombre"}
-      title={dark ? "Mode clair" : "Mode sombre"}
+      aria-pressed={dark}
+      aria-label={dark ? "Switch to light theme" : "Switch to dark theme"}
+      title={dark ? "Switch to light theme" : "Switch to dark theme"}
       className="inline-flex size-8 items-center justify-center rounded-control border border-line-strong bg-surface text-ink-soft transition-colors hover:bg-surface-3 hover:text-ink"
     >
       {dark ? <SunIcon /> : <MoonIcon />}

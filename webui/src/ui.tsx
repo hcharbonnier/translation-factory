@@ -9,10 +9,13 @@
 
 import {
   forwardRef,
+  useId,
+  useRef,
   useState,
   type ButtonHTMLAttributes,
   type HTMLAttributes,
   type InputHTMLAttributes,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
@@ -36,7 +39,7 @@ const BUTTON_VARIANT: Record<ButtonVariant, string> = {
   secondary:
     "border border-line-strong bg-surface text-ink hover:bg-surface-3",
   ghost: "text-ink-soft hover:bg-surface-3 hover:text-ink",
-  danger: "bg-danger text-white hover:opacity-90",
+  danger: "bg-danger text-on-accent hover:opacity-90",
   quiet: "border border-danger/35 bg-transparent text-danger hover:bg-danger-soft",
 };
 
@@ -106,7 +109,7 @@ export function Panel({
             {title && <h2 className="text-sm font-semibold text-ink">{title}</h2>}
             {description && <p className="mt-0.5 text-xs text-ink-mute">{description}</p>}
           </div>
-          {actions && <div className="ml-auto flex flex-wrap items-center gap-2">{actions}</div>}
+          {actions && <div className="ms-auto flex flex-wrap items-center gap-2">{actions}</div>}
         </header>
       )}
       <div className={cn(padded && "px-5 py-4", bodyClassName)}>{children}</div>
@@ -131,7 +134,7 @@ export function PageHeader({
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-xl font-semibold tracking-tight text-ink">{title}</h1>
         {meta}
-        {actions && <div className="ml-auto flex flex-wrap items-center gap-2">{actions}</div>}
+        {actions && <div className="ms-auto flex flex-wrap items-center gap-2">{actions}</div>}
       </div>
       {children && <div className="mt-1.5 text-sm text-ink-soft">{children}</div>}
     </header>
@@ -260,7 +263,10 @@ export function StatusPill({
         className,
       )}
     >
-      <span className={cn("size-1.5 rounded-full", STATUS_DOT[status] ?? STATUS_DOT.none)} />
+      <span
+        className={cn("size-1.5 rounded-full", STATUS_DOT[status] ?? STATUS_DOT.none)}
+        aria-hidden="true"
+      />
       {label}
     </span>
   );
@@ -307,10 +313,13 @@ export function Progress({
   value,
   tone = "run",
   className,
+  label,
 }: {
   value: number | null;
   tone?: "run" | "ok" | "warn" | "danger";
   className?: string;
+  /** Nom accessible de la barre (recommandé : le libellé de l'étape). */
+  label?: string;
 }) {
   const pct = value === null ? 8 : Math.min(100, Math.max(0, Math.round(value * 100)));
   const bar = {
@@ -322,9 +331,11 @@ export function Progress({
   return (
     <div
       role="progressbar"
+      aria-label={label}
       aria-valuenow={value === null ? undefined : Math.round(value * 100)}
       aria-valuemin={0}
       aria-valuemax={100}
+      aria-valuetext={value === null ? label : undefined}
       className={cn("h-1.5 w-full overflow-hidden rounded-pill bg-surface-3", className)}
     >
       <div
@@ -372,22 +383,35 @@ export function Checkbox({
   className,
   ...rest
 }: InputHTMLAttributes<HTMLInputElement> & { label: ReactNode; hint?: ReactNode }) {
+  const hintId = useId();
   return (
-    <label className={cn("flex items-start gap-2 text-sm text-ink", className)}>
-      <input
-        type="checkbox"
-        className="mt-0.5 size-4 shrink-0 cursor-pointer accent-[var(--color-accent)]"
-        {...rest}
-      />
-      <span>
-        {label}
-        {hint && <span className="mt-0.5 block text-xs text-ink-mute">{hint}</span>}
-      </span>
-    </label>
+    <div className={className}>
+      <label className="flex items-start gap-2 text-sm text-ink">
+        <input
+          type="checkbox"
+          className="mt-0.5 size-4 shrink-0 cursor-pointer accent-[var(--color-accent)]"
+          aria-describedby={hint ? hintId : undefined}
+          {...rest}
+        />
+        <span>{label}</span>
+      </label>
+      {hint && (
+        <span id={hintId} className="mt-0.5 ms-6 block text-xs text-ink-mute">
+          {hint}
+        </span>
+      )}
+    </div>
   );
 }
 
-/** Champ de formulaire : libellé, contrôle, aide contextuelle, indicateur. */
+/** Champ de formulaire : libellé, contrôle, aide contextuelle, indicateur.
+ *
+ * Le libellé est un `<label>` qui enveloppe le contrôle (input, select,
+ * textarea) : le nom accessible ne contient donc ni l'aide (`hint`) ni le
+ * `HelpTip`, tous deux rendus hors du `<label>` ou masqués aux lecteurs
+ * d'écran. `HelpTip` sait qu'il est imbriqué et ne rend alors pas de contrôle
+ * focalisable.
+ */
 export function Field({
   label,
   hint,
@@ -402,13 +426,15 @@ export function Field({
   className?: string;
 }) {
   return (
-    <div className={cn("space-y-1", className)}>
-      <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-ink-soft">
-        <span>{label}</span>
-        {aside}
-      </div>
-      {children}
-      {hint && <p className="text-xs text-ink-mute">{hint}</p>}
+    <div className={className}>
+      <label className="block space-y-1">
+        <span className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-ink-soft">
+          <span>{label}</span>
+          {aside}
+        </span>
+        {children}
+      </label>
+      {hint && <span className="mt-1 block text-xs text-ink-mute">{hint}</span>}
     </div>
   );
 }
@@ -430,8 +456,9 @@ export function TH({
 }: HTMLAttributes<HTMLTableCellElement> & { children?: ReactNode }) {
   return (
     <th
+      scope="col"
       className={cn(
-        "border-b border-line px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-ink-mute",
+        "border-b border-line px-3 py-2 text-start text-xs font-semibold uppercase tracking-wide text-ink-mute",
         className,
       )}
       {...rest}
@@ -481,9 +508,16 @@ export interface TabItem {
   key: string;
   label: ReactNode;
   badge?: ReactNode;
+  /** Id du panneau contrôlé (ajoute `aria-controls` et l'id de l'onglet). */
+  panelId?: string;
 }
 
-/** Onglets internes à une page (état local). */
+/** Onglets internes à une page (état local).
+ *
+ * Navigation clavier conforme au motif ARIA « tabs » : une seule tabulation
+ * entre dans la liste (`tabIndex` mobile), puis flèches / Home / End changent
+ * d'onglet. Le sens des flèches suit `dir` (RTL prêt).
+ */
 export function Tabs({
   items,
   value,
@@ -495,17 +529,47 @@ export function Tabs({
   onChange: (key: string) => void;
   className?: string;
 }) {
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  function move(event: ReactKeyboardEvent<HTMLButtonElement>, index: number) {
+    const rtl = document.documentElement.dir === "rtl";
+    const previousKey = rtl ? "ArrowRight" : "ArrowLeft";
+    const nextKey = rtl ? "ArrowLeft" : "ArrowRight";
+    let target: number | null = null;
+    if (event.key === previousKey) target = (index - 1 + items.length) % items.length;
+    else if (event.key === nextKey) target = (index + 1) % items.length;
+    else if (event.key === "Home") target = 0;
+    else if (event.key === "End") target = items.length - 1;
+    if (target === null) return;
+    event.preventDefault();
+    const item = items[target];
+    if (!item) return;
+    onChange(item.key);
+    tabRefs.current[target]?.focus();
+  }
+
   return (
-    <div className={cn("ui-scroll flex gap-1 overflow-x-auto border-b border-line", className)} role="tablist">
-      {items.map((item) => {
+    <div
+      className={cn("ui-scroll flex gap-1 overflow-x-auto border-b border-line", className)}
+      role="tablist"
+      aria-orientation="horizontal"
+    >
+      {items.map((item, index) => {
         const active = item.key === value;
         return (
           <button
             key={item.key}
+            ref={(node) => {
+              tabRefs.current[index] = node;
+            }}
             type="button"
             role="tab"
+            id={item.panelId ? `${item.panelId}-tab` : undefined}
+            aria-controls={active ? item.panelId : undefined}
             aria-selected={active}
+            tabIndex={active ? 0 : -1}
             onClick={() => onChange(item.key)}
+            onKeyDown={(event) => move(event, index)}
             className={cn(
               "-mb-px flex items-center gap-2 border-b-2 px-3.5 py-2.5 text-sm font-medium whitespace-nowrap transition-colors",
               active
@@ -602,6 +666,7 @@ export function Collapsible({
   className?: string;
 }) {
   const [open, setOpen] = useState(defaultOpen);
+  const contentId = useId();
   return (
     <div className={cn("rounded-card border border-line bg-surface", className)}>
       <div className="flex items-center gap-2 px-4 py-2.5">
@@ -609,7 +674,8 @@ export function Collapsible({
           type="button"
           onClick={() => setOpen(!open)}
           aria-expanded={open}
-          className="flex min-w-0 flex-1 items-center gap-2 text-left text-sm font-medium text-ink"
+          aria-controls={contentId}
+          className="flex min-w-0 flex-1 items-center gap-2 text-start text-sm font-medium text-ink"
         >
           <svg
             className={cn("size-3.5 shrink-0 text-ink-mute transition-transform", open && "rotate-90")}
@@ -623,7 +689,11 @@ export function Collapsible({
         </button>
         {actions && <div className="flex items-center gap-2">{actions}</div>}
       </div>
-      {open && <div className="border-t border-line px-4 py-3.5">{children}</div>}
+      {open && (
+        <div id={contentId} className="border-t border-line px-4 py-3.5">
+          {children}
+        </div>
+      )}
     </div>
   );
 }

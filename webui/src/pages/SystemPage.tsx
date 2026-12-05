@@ -336,7 +336,7 @@ export function SystemPage() {
                 <span className="font-medium text-ink">{s.name}</span>
                 {s.detail && <span className="text-xs text-ink-mute">{s.detail}</span>}
                 {s.backends.length > 0 && (
-                  <ul className="mt-1 w-full space-y-1 pl-5">
+                  <ul className="mt-1 w-full space-y-1 ps-5">
                     <li className="text-xs font-medium text-ink-mute">
                       {t("system.llm.backends_title")}
                     </li>
@@ -440,6 +440,7 @@ export function SystemPage() {
               })}
             </p>
             <Progress
+              label={t("system.budget_title")}
               value={Math.min(1, budget.data.ratio)}
               tone={
                 budget.data.ratio >= 1 ? "danger" : budget.data.ratio >= 0.9 ? "warn" : "ok"
@@ -515,7 +516,7 @@ export function SystemPage() {
                     ? t("system.languages_origin_source")
                     : t("system.languages_origin_translated")}
                   {item.model && (
-                    <span className="ml-1">
+                    <span className="ms-1">
                       ({t("system.languages_model", { model: item.model })})
                     </span>
                   )}

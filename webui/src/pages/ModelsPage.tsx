@@ -38,6 +38,7 @@ import {
   type RoleReasoningForm,
 } from "./modelReasoning";
 import { useAuth } from "../auth";
+import { useDialogFocus } from "../a11y";
 import { HelpField, HelpNote, HelpTip, useConfirm } from "../help";
 import { useI18n } from "../i18n";
 import {
@@ -109,10 +110,10 @@ export function ModelsPage() {
   });
 
   const tabs: TabItem[] = [
-    { key: "backends", label: label("models.tab.backends") },
-    { key: "models", label: label("models.tab.models") },
-    { key: "roles", label: label("models.tab.roles") },
-    { key: "settings", label: label("models.tab.settings") },
+    { key: "backends", label: label("models.tab.backends"), panelId: "models-panel-backends" },
+    { key: "models", label: label("models.tab.models"), panelId: "models-panel-models" },
+    { key: "roles", label: label("models.tab.roles"), panelId: "models-panel-roles" },
+    { key: "settings", label: label("models.tab.settings"), panelId: "models-panel-settings" },
   ];
 
   return (
@@ -143,11 +144,25 @@ export function ModelsPage() {
       {error && <HelpNote tone="danger" className="mb-4"><p>{error}</p></HelpNote>}
       <Tabs items={tabs} value={tab} onChange={(key) => setTab(key as TabKey)} className="mb-5" />
       {tab === "backends" && (
-        <BackendsTab canWrite={canWrite} onError={setError} />
+        <div role="tabpanel" id="models-panel-backends" aria-labelledby="models-panel-backends-tab">
+          <BackendsTab canWrite={canWrite} onError={setError} />
+        </div>
       )}
-      {tab === "models" && <ModelsTab canWrite={canWrite} onError={setError} />}
-      {tab === "roles" && <RolesTab canWrite={canWrite} onError={setError} />}
-      {tab === "settings" && <SettingsTab canWrite={canWrite} onError={setError} />}
+      {tab === "models" && (
+        <div role="tabpanel" id="models-panel-models" aria-labelledby="models-panel-models-tab">
+          <ModelsTab canWrite={canWrite} onError={setError} />
+        </div>
+      )}
+      {tab === "roles" && (
+        <div role="tabpanel" id="models-panel-roles" aria-labelledby="models-panel-roles-tab">
+          <RolesTab canWrite={canWrite} onError={setError} />
+        </div>
+      )}
+      {tab === "settings" && (
+        <div role="tabpanel" id="models-panel-settings" aria-labelledby="models-panel-settings-tab">
+          <SettingsTab canWrite={canWrite} onError={setError} />
+        </div>
+      )}
     </section>
   );
 }
@@ -576,7 +591,6 @@ export function BackendsTab({
               <TextInput
                 type="number"
                 min={1}
-                aria-label={t("models.backends.form.timeout")}
                 value={form.timeout_s ?? 600}
                 onChange={(e) => {
                   const next = clampNumericInput(e.target.value, 1, false);
@@ -588,7 +602,6 @@ export function BackendsTab({
               <TextInput
                 type="number"
                 min={0}
-                aria-label={t("models.backends.form.concurrency")}
                 value={form.max_concurrency ?? 0}
                 onChange={(e) => {
                   const next = clampNumericInput(e.target.value, 0, true);
@@ -689,20 +702,14 @@ function ModelEditDialog({
 }) {
   const { t, label } = useI18n();
   const titleId = useId();
+  const dialogRef = useRef<HTMLFormElement | null>(null);
+  useDialogFocus(dialogRef, undefined, true, onCancel);
   const [form, setForm] = useState<LlmModelInput>(() => ({
     model_name: model?.model_name ?? "",
     source: model?.source ?? "manual",
     context_window: model?.context_window ?? null,
     supports_structured_output: model?.supports_structured_output ?? null,
   }));
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onCancel();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onCancel]);
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -716,6 +723,7 @@ function ModelEditDialog({
       onClick={onCancel}
     >
       <form
+        ref={dialogRef}
         onSubmit={submit}
         role="dialog"
         aria-modal="true"
@@ -1810,7 +1818,6 @@ export function SettingsTab({
                       min={isNumericKind(setting.kind) ? (setting.minimum ?? undefined) : undefined}
                       max={isNumericKind(setting.kind) ? (setting.maximum ?? undefined) : undefined}
                       step={setting.kind === "float" ? "any" : isNumericKind(setting.kind) ? 1 : undefined}
-                      aria-label={t(setting.label_key)}
                       value={rawValue(setting)}
                       disabled={!canWrite}
                       onChange={(e) =>

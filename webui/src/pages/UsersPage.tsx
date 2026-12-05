@@ -250,6 +250,7 @@ export function UsersPage() {
                       className="w-36"
                       value={u.role}
                       disabled={isLastActiveAdmin(u)}
+                      aria-label={t("users.col.role")}
                       title={isLastActiveAdmin(u) ? t("users.hint.last_admin") : undefined}
                       onChange={(e) =>
                         update.mutate({ id: u.id, body: { role: e.target.value as Role } })
@@ -267,6 +268,7 @@ export function UsersPage() {
                 <TD>
                   <input
                     type="checkbox"
+                    aria-label={t("users.col.active")}
                     className="size-4 cursor-pointer accent-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
                     checked={u.is_active}
                     disabled={isLastActiveAdmin(u)}

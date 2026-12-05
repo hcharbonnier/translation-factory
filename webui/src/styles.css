@@ -24,12 +24,16 @@
 
   /* Traits */
   --color-line: #e3e7f0;
-  --color-line-strong: #c9d0e0;
+  /* `line-strong` borde les contrôles (champs, boutons secondaires) : la
+     valeur respecte le contraste non textuel 3:1 de WCAG AA. */
+  --color-line-strong: #7f889c;
 
   /* Textes */
   --color-ink: #182033;
   --color-ink-soft: #4c566c;
-  --color-ink-mute: #78829b;
+  /* `ink-mute` porte du texte de 11–12 px : 4.5:1 minimum sur toutes les
+     surfaces claires (blanc, canvas, surface-2, surface-3). */
+  --color-ink-mute: #5e6880;
 
   /* Accent */
   --color-accent: #4338ca;
@@ -42,11 +46,11 @@
   --color-ok-soft: #d9f2e7;
   --color-run: #1d4ed8;
   --color-run-soft: #dce7fd;
-  --color-warn: #b45309;
+  --color-warn: #9a4708;
   --color-warn-soft: #fbeed7;
   --color-danger: #b91c1c;
   --color-danger-soft: #fbdede;
-  --color-idle: #64748b;
+  --color-idle: #566175;
   --color-idle-soft: #e9edf4;
 
   /* Rayons et ombres */
@@ -70,11 +74,11 @@
   --color-surface-3: #1d2637;
 
   --color-line: #253048;
-  --color-line-strong: #35425e;
+  --color-line-strong: #64708d;
 
   --color-ink: #e9eef8;
   --color-ink-soft: #a7b2c8;
-  --color-ink-mute: #7c879e;
+  --color-ink-mute: #8b95ab;
 
   --color-accent: #8b9cff;
   --color-accent-ink: #b4c0ff;
@@ -134,3 +138,18 @@ body {
   scrollbar-width: thin;
   scrollbar-color: var(--color-line-strong) transparent;
 }
+
+/* Mouvement réduit : les animations décoratives (pulsation, transitions de
+   largeur, rotation des chevrons) ne sont pas indispensables à la
+   compréhension. On les neutralise sans supprimer les changements d'état. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
