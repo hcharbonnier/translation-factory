@@ -272,6 +272,15 @@ class _ChatResponse:
         return self._data
 
 
+class _JsonSchemaBoom(Exception):
+    """Refus structurel de `response_format` (declenche le repli tool_call)."""
+
+    status_code = 400
+
+    def __init__(self) -> None:
+        super().__init__("response_format json_schema unsupported")
+
+
 async def test_complete_phases_rate_limited_then_running(
     session: AsyncSession, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -441,3 +450,65 @@ async def test_complete_cancel_is_running_then_canceled(
     entry = inflight.get(captured[0]["id"])
     assert entry is not None
     assert entry["status"] == "canceled"
+
+
+async def test_fallback_attempts_are_running_when_sent(
+    session: AsyncSession, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Chaque tentative reelle du repli `json_schema` -> `tool_call` part en `running`.
+
+    Le repli re-emet une requete : chaque emission doit avoir franchi la porte de
+    debit (`running`), jamais rester sur `rate_limited`.
+    """
+    registry = RateLimitRegistry()
+    phases_at_acquire: list[list[str]] = []
+    phases_at_send: list[list[str]] = []
+    attempts = {"count": 0}
+
+    async def fake_acquire(bucket: str, rate: float) -> None:
+        del bucket, rate
+        phases_at_acquire.append([row["status"] for row in inflight.snapshot()])
+
+    monkeypatch.setattr(registry, "acquire", fake_acquire)
+
+    async def fake_acompletion(**kwargs: Any) -> _ChatResponse:
+        del kwargs
+        attempts["count"] += 1
+        phases_at_send.append([row["status"] for row in inflight.snapshot()])
+        if attempts["count"] == 1:
+            raise _JsonSchemaBoom
+        return _ChatResponse(
+            {
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "stop",
+                        "message": {"role": "assistant", "content": '{"a": 1}'},
+                    }
+                ],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+            }
+        )
+
+    monkeypatch.setattr("factory.llm.client.litellm.acompletion", fake_acompletion)
+    models = ModelsConfig(
+        version=1,
+        roles={"extractor": RoleConfig(model="m/e", output_mode="auto")},
+    )
+    gateway = build_stub_gateway(
+        session,
+        never_called(),
+        tmp_path,
+        models=models,
+        rate_limiters=registry,
+        rate_limit_per_second=1.0,
+    )
+    gateway._transport = None
+
+    parsed, call = await _complete(gateway, session, "inflight-fallback")
+    assert parsed.a == 1
+    assert attempts["count"] == 2
+    assert phases_at_acquire == [["rate_limited"], ["rate_limited"]]
+    assert phases_at_send == [["running"], ["running"]]
+    assert inflight.snapshot() == []
+
