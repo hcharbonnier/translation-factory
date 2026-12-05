@@ -250,8 +250,8 @@ class AssembledContext:
     #: la clé de scène et re-payait l'analyse pour un message identique.
     scene_hash: str = ""
     #: Conventions d'unites de l'oeuvre (politique de mesures non par defaut) :
-    #: bloc contraignant rendu en tete du prefixe stable, et transmis au juge
-    #: pour qu'une conversion exigee ne soit pas signalee comme une erreur.
+    #: bloc contraignant ajoute au prefixe stable, et transmis au juge pour
+    #: qu'une conversion exigee ne soit pas signalee comme une erreur.
     #: Vide quand toutes les dimensions valent ``original`` (aucun changement de
     #: prefixe ni de `context_hash` pour les oeuvres existantes).
     measurement_block: str = ""
@@ -805,8 +805,12 @@ def _build_prefix_parts(
     *,
     core_limit: int,
     chapter_index: int,
+    budget_tokens: int = PREFIX_BUDGET_TOKENS,
 ) -> PrefixParts:
     """Préfixe stable sous **budget de tokens** (D-8) : dégradation visible.
+
+    `budget_tokens` peut etre reduit pour reserver la place d'un bloc
+    contraignant ajoute au prefixe (conventions de mesures).
 
     Quatre composantes : guide de style (jamais dégradé), résumé de série,
     résumé de l'œuvre, noyau de bible. Au-delà de `PREFIX_BUDGET_TOKENS`, la
@@ -864,15 +868,15 @@ def _build_prefix_parts(
 
     text, parts = render()
     # 1. Noyau périphérique d'abord (la queue de l'ordre composite).
-    while core_lines and estimate_tokens(text) > PREFIX_BUDGET_TOKENS:
+    while core_lines and estimate_tokens(text) > budget_tokens:
         core_lines.pop()
         decisions.pop()
         dropped = True
         text, parts = render()
     # 2. Puis les résumés : l'œuvre cède avant la série.
     for _which in ("work", "prior"):
-        while estimate_tokens(text) > PREFIX_BUDGET_TOKENS:
-            over = estimate_tokens(text) - PREFIX_BUDGET_TOKENS
+        while estimate_tokens(text) > budget_tokens:
+            over = estimate_tokens(text) - budget_tokens
             source = work_text if _which == "work" else prior_text
             if not source:
                 break
@@ -1504,8 +1508,22 @@ def assemble_context(
     arc_sum = arc_summary if arc_summary is not None else ArcSummary()
     # Résumé d'œuvre dérivé de la bible ; le préfixe (D-8) tronque sous budget.
     work_sum = work_summary_for(bible, window.work_id)
+    # Conventions d'unites : bloc contraignant dans le prefixe stable uniquement
+    # quand la politique n'est pas par defaut. Le payload de hash suit la meme
+    # condition : une oeuvre existante garde prefixe et hash historiques. Le
+    # budget du prefixe est reduit d'autant pour ne pas depasser D-8.
+    measurement_block = (
+        measurement_policy_block(translation_policy)
+        if has_measurement_policy(translation_policy)
+        else ""
+    )
+    measurements = measurements_for(translation_policy) if measurement_block else None
     parts = _build_prefix_parts(
-        bible, work_sum, core_limit=core_limit, chapter_index=window.chapter_index
+        bible,
+        work_sum,
+        core_limit=core_limit,
+        chapter_index=window.chapter_index,
+        budget_tokens=PREFIX_BUDGET_TOKENS - estimate_tokens(measurement_block),
     )
     prior_sum = (
         WorkSummary(
@@ -1532,15 +1550,6 @@ def assemble_context(
     # F-4 : extrait voix/temps du guide, en tête du préfixe-scène (à la place
     # du guide complet). Rendu unique partagé avec l'empreinte `scene_hash`.
     voice_tense = _style_voice_tense_block(bible)
-    # Conventions d'unites : bloc contraignant dans le prefixe stable uniquement
-    # quand la politique n'est pas par defaut. Le payload de hash suit la meme
-    # condition : une oeuvre existante garde prefixe et hash historiques.
-    measurement_block = (
-        measurement_policy_block(translation_policy)
-        if has_measurement_policy(translation_policy)
-        else ""
-    )
-    measurements = measurements_for(translation_policy) if measurement_block else None
     prefix = _render_prefix_parts(parts, with_style=True)
     if measurement_block:
         prefix = f"{prefix}\n\n{measurement_block}"

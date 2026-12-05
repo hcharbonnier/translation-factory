@@ -97,6 +97,16 @@ def test_judge_messages_include_measurement_conventions() -> None:
     assert "CONVENTIONS D'UNITES" not in default_user
 
 
+def test_confirmation_messages_include_measurement_conventions() -> None:
+    ctx = _context({"measurements": {"distance": "metric"}})
+    messages = judge_mod.build_confirmation_messages(
+        ctx, {"w1.c0002.p00001": "x"}, _mk_issue("unite"), "CONFIRM"
+    )
+    assert messages is not None
+    assert "CONVENTIONS D'UNITES" in messages[1]["content"]
+    assert "systeme metrique" in messages[1]["content"]
+
+
 def test_judge_key_per_pass_and_model() -> None:
     """C2.1 : clé d'idempotence par passe ; le spec du juge entre dedans (invariant 6)."""
     ctx = _context()

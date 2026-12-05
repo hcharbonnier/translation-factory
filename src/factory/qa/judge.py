@@ -360,7 +360,7 @@ def build_confirmation_messages(
         return None
     translation = translations.get(issue.segment_id, "")
     quote_block = f"extrait cité : {issue.quote}\n" if issue.quote else ""
-    user = (
+    body = (
         f"== SEGMENT ==\n[{issue.segment_id}] {segment.source_text}\n\n"
         f"== TRADUCTION CANDIDATE ==\n[{issue.segment_id}] {translation}\n\n"
         "== DÉFAUT SIGNALÉ ==\n"
@@ -369,6 +369,11 @@ def build_confirmation_messages(
         f"description : {issue.description}\n"
         f"{quote_block}\n"
         "Vérifie ce défaut précis : confirme ou infirme avec citation."
+    )
+    # La confirmation doit voir les memes conventions d'unites que le juge
+    # principal ; le bloc entre dans le message donc dans la cle (fingerprint).
+    user = (
+        f"{context.measurement_block}\n\n{body}" if context.measurement_block else body
     )
     return [{"role": "system", "content": confirm_prompt}, {"role": "user", "content": user}]
 

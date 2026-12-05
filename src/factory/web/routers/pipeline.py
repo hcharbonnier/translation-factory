@@ -278,7 +278,7 @@ async def _relations_out(session: AsyncSession, work_id: str) -> list[WorkRelati
 async def _translation_policy_out(
     session: AsyncSession, work: WorkRow
 ) -> TranslationPolicyOut:
-    """Politique effective de l'oeuvre (``auto`` quand la colonne est NULL)."""
+    """Politique effective (noms ``auto`` et mesures ``original`` si NULL)."""
     origin_title: str | None = None
     if work.translation_policy_origin:
         origin_work = await session.get(WorkRow, work.translation_policy_origin)
@@ -389,13 +389,15 @@ async def set_translation_policy(
     auth: EditorUser,
     session: DbSession,
 ) -> TranslationPolicyOut:
-    """Enregistre la politique de noms du travail (admin/editeur, tracee).
+    """Enregistre la politique de traduction (noms + mesures), tracee.
 
     L'ecriture est locale : ``translation_policy_origin`` retombe a ``NULL``.
-    La politique entre dans le manifeste de pre-passe et dans la cle
-    d'idempotence du nommage : un changement rejoue les entites **encore non
-    decidees**. Les decisions existantes ne sont jamais re-tranchees (invariant
-    2) ; le re-nommage explicite reste le seul chemin pour les reviser.
+    Les sections absentes du PUT conservent leur valeur stockee. Les noms
+    entrent dans le manifeste de pre-passe et dans la cle d'idempotence du
+    nommage : un changement rejoue les entites **encore non decidees** (les
+    decisions existantes ne sont jamais re-tranchees, invariant 2). Les mesures
+    entrent dans le ``context_hash`` de traduction : un changement invalide les
+    fenetres concernees au prochain rejeu (invariant 6).
     """
     work = await session.get(WorkRow, work_id)
     if work is None:

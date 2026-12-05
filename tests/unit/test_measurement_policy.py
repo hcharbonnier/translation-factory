@@ -130,6 +130,13 @@ def test_default_policy_keeps_context_hash_and_stable_prefix() -> None:
     assert default.context_hash == explicit_default.context_hash
     assert default.stable_prefix == explicit_default.stable_prefix
     assert default.measurement_block == ""
+    # Garde de regression : le hash historique de cette fenetre ne bouge pas
+    # (aucun bump de CONTEXT_RENDER_VERSION, aucune cle ajoutee par defaut).
+    assert (
+        default.context_hash
+        == "92c9aa6b5fb29e0fc5c73da19d31226d1f909e57ed214b27e754999f6c9d2eea"
+    )
+    assert "CONVENTIONS D'UNITES" not in default.stable_prefix
 
 
 def test_measurement_change_changes_hash_and_adds_block() -> None:
@@ -149,3 +156,12 @@ def test_name_only_change_still_works_without_measurement_block() -> None:
     assert names.measurement_block == ""
     assert names.context_hash == default.context_hash
     assert names.stable_prefix == default.stable_prefix
+
+
+def test_slice_context_preserves_measurement_block() -> None:
+    from factory.context.assembler import slice_context
+
+    context = _assemble({"measurements": {"distance": "metric"}})
+    sliced = slice_context(context, [context.window.segments[0].id])
+    assert sliced.measurement_block == context.measurement_block
+    assert sliced.measurement_block in sliced.stable_prefix

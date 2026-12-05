@@ -991,7 +991,7 @@
       "help": "stage.translate"
     },
     "work.measurement_policy.warning": {
-      "text": "Set this policy before the translation. A change invalidates the affected translations; a default policy leaves existing translations valid.",
+      "text": "Set this policy before the translation. A change invalidates the affected translations on the next translation run; a default policy leaves existing translations valid.",
       "context": "Warning displayed in the measurements and units panel.",
       "help": "stage.translate"
     },

@@ -161,7 +161,15 @@ it("renders the policy panel and saves the three categories", async () => {
 });
 
 it("saves the measurement panel without resetting names", async () => {
-  const calls = setup(WORK);
+  const namedWork = {
+    ...WORK,
+    translation_policy: {
+      ...WORK.translation_policy,
+      characters: "keep" as const,
+      organizations: "translate" as const,
+    },
+  };
+  const calls = setup(namedWork);
   await screen.findByRole("heading", { name: /Measurements and units/i });
   const selects = await screen.findAllByRole("combobox");
   fireEvent.change(selects[3], { target: { value: "metric" } });
@@ -172,8 +180,8 @@ it("saves the measurement panel without resetting names", async () => {
         (call as { method: string }).method === "PUT",
     ) as { body: Record<string, unknown> } | undefined;
     expect(put?.body).toEqual({
-      characters: "auto",
-      organizations: "auto",
+      characters: "keep",
+      organizations: "translate",
       places: "auto",
       measurements: {
         distance: "metric",

@@ -57,9 +57,11 @@ class Work(Base):
     # atomise la section critique « contrôle des conflits + insertion » entre
     # processus. Aucune logique métier ne lit cette valeur.
     job_lock_seq: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
-    # Politique de traduction des noms (personnages, organisations, lieux).
-    # `NULL` = `auto` sur les trois categories : comportement historique des
-    # oeuvres anterieures. Les valeurs sont validees a l'ecriture par l'API
+    # Politique de traduction : noms (personnages, organisations, lieux) et
+    # conventions de mesures (distance, poids, volume, surface, vitesse,
+    # temperature). `NULL` = `auto` sur les trois categories de noms et
+    # `original` sur les six mesures : comportement historique des oeuvres
+    # anterieures. Les valeurs sont validees a l'ecriture par l'API
     # (`factory.translation_policy`).
     translation_policy: Mapped[dict[str, Any] | None] = mapped_column(
         JsonType, nullable=True

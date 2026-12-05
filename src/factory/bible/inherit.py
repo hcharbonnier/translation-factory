@@ -306,13 +306,13 @@ async def declare_relation(
 async def inherit_translation_policy(
     session: AsyncSession, relation: WorkRelation
 ) -> bool:
-    """Copie la politique de noms du parent si l'enfant n'a pas de choix local.
+    """Copie la politique de traduction (noms + mesures) si l'enfant n'a pas de choix local.
 
     Idempotent. Regles :
 
     - la nature de la relation doit autoriser l'heritage (`PROFILES[kind].policy`) ;
-    - une politique locale **explicite** (au moins une categorie non ``auto``)
-      n'est jamais ecrasee ;
+    - une politique locale **explicite** (au moins une categorie de noms non
+      ``auto`` ou une mesure non ``original``) n'est jamais ecrasee ;
     - un parent sans politique explicite ne transmet rien (pas d'``origin``
       trompeur) ;
     - quand la copie a lieu, ``translation_policy_origin`` porte l'id du parent.

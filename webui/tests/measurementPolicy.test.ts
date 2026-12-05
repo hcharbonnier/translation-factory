@@ -47,6 +47,17 @@ describe("measurement policy helpers", () => {
     expect(measurementPolicyDraft(legacy)).toEqual(DEFAULT_MEASUREMENT_POLICY);
   });
 
+  it("falls back per dimension when measurements is partial", () => {
+    const partial = {
+      ...POLICY,
+      measurements: { distance: "metric" },
+    } as unknown as TranslationPolicy;
+    expect(measurementPolicyDraft(partial)).toEqual({
+      ...DEFAULT_MEASUREMENT_POLICY,
+      distance: "metric",
+    });
+  });
+
   it("detects a measurement change", () => {
     const draft = { ...DEFAULT_MEASUREMENT_POLICY, distance: "metric" as const };
     expect(measurementPolicyChanged(draft, POLICY)).toBe(true);

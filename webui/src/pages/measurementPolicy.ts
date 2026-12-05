@@ -40,6 +40,11 @@ export const DEFAULT_MEASUREMENT_POLICY: MeasurementPolicyDraft = {
   temperature: "original",
 };
 
+/** Valeur servie, ou defaut si la reponse est partielle (legacy/corrompue). */
+function pick<T extends string>(value: T | undefined, fallback: T): T {
+  return value ?? fallback;
+}
+
 /** Copie de travail a partir de la politique servie par l'API. */
 export function measurementPolicyDraft(
   policy: TranslationPolicy | null | undefined,
@@ -49,12 +54,12 @@ export function measurementPolicyDraft(
     return { ...DEFAULT_MEASUREMENT_POLICY };
   }
   return {
-    distance: measurements.distance,
-    weight: measurements.weight,
-    volume: measurements.volume,
-    area: measurements.area,
-    speed: measurements.speed,
-    temperature: measurements.temperature,
+    distance: pick(measurements.distance, DEFAULT_MEASUREMENT_POLICY.distance),
+    weight: pick(measurements.weight, DEFAULT_MEASUREMENT_POLICY.weight),
+    volume: pick(measurements.volume, DEFAULT_MEASUREMENT_POLICY.volume),
+    area: pick(measurements.area, DEFAULT_MEASUREMENT_POLICY.area),
+    speed: pick(measurements.speed, DEFAULT_MEASUREMENT_POLICY.speed),
+    temperature: pick(measurements.temperature, DEFAULT_MEASUREMENT_POLICY.temperature),
   };
 }
 
