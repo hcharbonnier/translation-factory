@@ -150,6 +150,16 @@ def test_names_no_stray_for_unknown_common_noun() -> None:
     assert check.passed
 
 
+def test_outermost_entities_keeps_order_and_dedups() -> None:
+    """Occurrences autonomes conservées dans l'ordre, IDs dédupliqués ; l'occurrence
+    imbriquée de `垃圾` est ignorée alors que ses occurrences autonomes restent."""
+    place = "联邦第二十三号特种垃圾处理场"
+    short = "垃圾"
+    index = AliasIndex([(short, "w1.char"), (place, "w1.place")])
+    text = short + "。后来，" + place + "。再后来，" + short + "。"
+    assert det._outermost_entities(index, text) == ["w1.char", "w1.place"]
+
+
 def test_names_nested_alias_inside_longer_entity_not_flagged() -> None:
     """Alias court (`垃圾`, EXACT) imbriqué dans un nom de lieu plus long : ignoré.
 
@@ -294,8 +304,11 @@ def test_names_partial_overlap_not_suppressed() -> None:
     )
     index = AliasIndex([("青云宗", "w1.e1"), ("云宗主", "w1.e2")])
     w = _window(_seg("s1", "青云宗主来了。"))
-    check = det.check_names(w, {"s1": "Le chef arriva."}, bible, index)
+    # La forme du lieu est présente : si `云宗主` était supprimé à tort comme
+    # « imbriqué », le contrôle passerait. Il doit échouer sur le personnage.
+    check = det.check_names(w, {"s1": "La Secte Qingyun arriva."}, bible, index)
     assert not check.passed
+    assert "Chef Yun" in (check.details or "")
     assert check.segment_ids == ["s1"]
 
 
