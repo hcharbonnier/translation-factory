@@ -278,7 +278,7 @@ export function LiveHud() {
   /** Generation du dialogue : invalide une resolution lancee avant sa fermeture. */
   const dialogSession = useRef(0);
   /** Instantane deja consomme par la resolution : borne a un lot par poll. */
-  const fallbackPoll = useRef<unknown>(null);
+  const fallbackPoll = useRef(-1);
   const titleId = useId();
   const detailTitleId = useId();
   const listDialogRef = useRef<HTMLDivElement | null>(null);
@@ -306,6 +306,9 @@ export function LiveHud() {
   });
 
   const data = live.data;
+  // Compteur de fetches : change a chaque poll, meme si la reponse est
+  // structurellement identique (React Query partage alors la meme reference).
+  const livePoll = live.dataUpdateCount;
   const llmCount = asNumber(data?.llm.count);
   const jobsCount = asNumber(data?.jobs.count);
   const calls = (data?.llm.calls ?? []).slice(0, DETAIL_LIMIT);
@@ -335,12 +338,12 @@ export function LiveHud() {
     // posees : la prochaine ouverture repart d'une liste et d'un etat neufs.
     dialogSession.current += 1;
     resolvedFallbacks.current.clear();
-    fallbackPoll.current = null;
+    fallbackPoll.current = -1;
   }, [open]);
 
   useEffect(() => {
     if (open !== "llm" || !data) return;
-    if (fallbackPoll.current === data) return;
+    if (fallbackPoll.current === livePoll) return;
     const liveIds = new Set((data.llm.calls ?? []).map((row) => row.id));
     const completedIds = new Set((data.llm.completed ?? []).map((row) => row.id));
     // Une ligne disparue des deux listes alors qu'elle etait encore en vol :
@@ -355,9 +358,9 @@ export function LiveHud() {
       )
       .slice(0, MAX_FALLBACK_LOOKUPS);
     if (candidates.length === 0) return;
-    // Un seul lot par instantane : la mise a jour d'etat issue de la reponse ne
-    // declenche pas un second lot dans le meme poll.
-    fallbackPoll.current = data;
+    // Un seul lot par poll : la mise a jour d'etat issue de la reponse ne
+    // declenche pas un second lot avant le fetch suivant.
+    fallbackPoll.current = livePoll;
     for (const row of candidates) resolvedFallbacks.current.add(row.id);
     const session = dialogSession.current;
     void Promise.all(
@@ -396,7 +399,7 @@ export function LiveHud() {
         }),
       );
     });
-  }, [open, data, retainedCalls]);
+  }, [open, data, retainedCalls, livePoll]);
 
   useEffect(() => {
     setCopyState("idle");
@@ -405,7 +408,7 @@ export function LiveHud() {
   const openLlm = () => {
     dialogSession.current += 1;
     resolvedFallbacks.current.clear();
-    fallbackPoll.current = null;
+    fallbackPoll.current = -1;
     setRetainedCalls((data?.llm.calls ?? []).slice(0, DETAIL_LIMIT));
     setOpen("llm");
   };
