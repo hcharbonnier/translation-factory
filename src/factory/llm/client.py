@@ -2057,7 +2057,8 @@ class LlmGateway:
                 inflight.set_request(token, body)
             # La place de concurrence est acquise par tentative : elle est
             # relachee avant le backoff. La porte de debit est franchie juste
-            # avant l'emission, sous cette place.
+            # avant l'emission, sous cette place ; son attente reste bornee par
+            # 1/rate, alors que le backoff (jusqu'a 30 s) est hors du slot.
             async with self._concurrency_slot(model, token):
                 if effective_rate > 0:
                     inflight.set_phase(token, "rate_limited")
