@@ -28,8 +28,14 @@ production. Il constate et bloque en integration continue.
 `config/thresholds.json` contient :
 
 - `schema_version` : version du format, actuellement `1` ;
+- `baseline_digest` : empreinte SHA-256 canonique de toutes les
+  `baseline_value`, pour detecter une edition d'une valeur de reference ;
 - `thresholds` : liste des seuils surveilles ;
 - `changes` : liste des changements acceptes.
+
+Tous les chemins du registre (`source`, `provenance.artifact`,
+`changes[].preregistration`) sont relatifs a la racine du depot. Un chemin
+absolu ou qui sort du depot est refuse par le controle.
 
 Chaque entree de `thresholds` porte :
 
@@ -74,6 +80,9 @@ La procedure s'applique avant toute mesure qui justifierait le nouveau seuil.
 3. **Mettre a jour le registre** : conserver `baseline_value`, ecrire la nouvelle
    `value` sur toutes les entrees du groupe, puis ajouter une entree dans
    `changes` avec `previous_value`, `value`, `decision` et `preregistration`.
+   Ne pas modifier `baseline_digest` pour un seuil existant : cette empreinte
+   couvre les valeurs de reference et ne doit changer que lors de l'ajout d'un
+   nouveau seuil (voir section 5).
 4. **Verifier** :
 
    ```sh
@@ -121,6 +130,12 @@ registre avec :
 Le controle ne devine pas les constantes non enregistrees : l'exhaustivite du
 registre est une responsabilite de revue. Un seuil non enregistre n'est pas
 protege par la presente politique.
+
+L'ajout d'un nouveau seuil modifie la liste des identifiants : il faut alors
+recalculer `baseline_digest` avec la formule canonique (objet JSON
+`{id: baseline_value}`, cles triees, SHA-256). En revanche, `baseline_digest` ne
+doit jamais etre recalcule pour un seuil existant dont la `baseline_value` aurait
+ete modifiee : ce serait une tentative de contournement de l'immutabilite.
 
 ## 6. Perimetre et limites
 

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import hashlib
 import json
 import sys
 from dataclasses import dataclass
@@ -26,6 +27,22 @@ from typing import Any
 
 class ThresholdError(Exception):
     """Erreur de registre ou d'extraction d'une valeur de seuil."""
+
+
+#: Natures acceptees par le registre. Une nouvelle nature exige une mise a jour
+#: explicite du controle et de sa documentation.
+ALLOWED_KINDS = frozenset(
+    {
+        "blocking",
+        "warning",
+        "score",
+        "routing",
+        "judge",
+        "calibration",
+        "selection",
+        "structural",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -53,6 +70,7 @@ class ChangeEntry:
 @dataclass(frozen=True)
 class Registry:
     schema_version: int
+    baseline_digest: str
     thresholds: tuple[ThresholdEntry, ...]
     changes: tuple[ChangeEntry, ...]
 
@@ -84,6 +102,26 @@ def _optional_str(mapping: dict[str, Any], key: str, where: str) -> str | None:
     return value
 
 
+def _resolve_within(root: Path, relative: str, label: str) -> Path:
+    """Resout un chemin relatif en refusant l'absolu et la sortie du depot."""
+    candidate = Path(relative)
+    if candidate.is_absolute():
+        raise ThresholdError(f"{label} : chemin absolu interdit : {relative}")
+    root_resolved = root.resolve()
+    resolved = (root_resolved / candidate).resolve()
+    try:
+        resolved.relative_to(root_resolved)
+    except ValueError:
+        raise ThresholdError(f"{label} : chemin hors du depot interdit : {relative}") from None
+    return resolved
+
+
+def compute_baseline_digest(values: dict[str, Any]) -> str:
+    """Empreinte canonique des valeurs de reference, pour detecter une edition."""
+    encoded = json.dumps(values, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
 def load_registry(path: Path) -> Registry:
     """Charge et valide le registre JSON."""
     try:
@@ -97,6 +135,9 @@ def load_registry(path: Path) -> Registry:
     schema_version = _require(raw, "schema_version", int, "registre")
     if schema_version != 1:
         raise ThresholdError(f"registre : schema_version non supportee : {schema_version}")
+    baseline_digest = _require(raw, "baseline_digest", str, "registre")
+    if not baseline_digest.strip():
+        raise ThresholdError("registre : baseline_digest vide")
     raw_thresholds = _require(raw, "thresholds", list, "registre")
     if not raw_thresholds:
         raise ThresholdError("registre : la liste thresholds est vide")
@@ -118,8 +159,14 @@ def load_registry(path: Path) -> Registry:
         seen_ids.add(threshold_id)
         group = _optional_str(item, "group", where) or threshold_id
         kind = _require(item, "kind", str, where)
+        if kind not in ALLOWED_KINDS:
+            raise ThresholdError(f"{where} : kind inconnue : {kind}")
         source = _require(item, "source", str, where)
+        if not source.strip():
+            raise ThresholdError(f"{where} : source vide")
         symbol = _require(item, "symbol", str, where)
+        if not symbol.strip():
+            raise ThresholdError(f"{where} : symbol vide")
         value = _require(item, "value", object, where)
         baseline_value = _require(item, "baseline_value", object, where)
         provenance = _require(item, "provenance", dict, where)
@@ -147,6 +194,8 @@ def load_registry(path: Path) -> Registry:
         if not isinstance(item, dict):
             raise ThresholdError(f"{where} : objet JSON attendu")
         group = _require(item, "group", str, where)
+        if not group.strip():
+            raise ThresholdError(f"{where} : group vide")
         previous_value = _require(item, "previous_value", object, where)
         value = _require(item, "value", object, where)
         decision = _require(item, "decision", str, where)
@@ -167,6 +216,7 @@ def load_registry(path: Path) -> Registry:
 
     return Registry(
         schema_version=schema_version,
+        baseline_digest=baseline_digest,
         thresholds=tuple(thresholds),
         changes=tuple(changes),
     )
@@ -225,7 +275,7 @@ class SourceIndex:
         return module
 
     def evaluate(self, source: str, symbol: str) -> Any:
-        path = (self.root / source).resolve()
+        path = _resolve_within(self.root, source, f"source {source}")
         module = self._module(path)
         if symbol not in module.assignments:
             raise ThresholdError(f"symbole introuvable : {source}:{symbol}")
@@ -305,8 +355,15 @@ class SourceIndex:
                 raise ThresholdError(
                     f"symbole importe introuvable : {imported_module}:{imported_name}"
                 )
+            target_key = (target.path, imported_name)
+            if target_key in stack:
+                raise ThresholdError(
+                    f"cycle de resolution : {imported_module}:{imported_name}"
+                )
             return self._eval(
-                target.assignments[imported_name], target, stack + (key,)
+                target.assignments[imported_name],
+                target,
+                stack + (key, target_key),
             )
         raise ThresholdError(f"nom non resolu ({module.path.name}) : {name}")
 
@@ -377,11 +434,20 @@ def _check_changes(registry: Registry, root: Path) -> list[str]:
             errors.append(f"changement {change.group} : groupe inconnu du registre")
         if change.value == change.previous_value:
             errors.append(f"changement {change.group} : valeur identique a la precedente")
-        if not (root / change.preregistration).is_file():
-            errors.append(
-                f"changement {change.group} : artefact de pre-enregistrement absent : "
-                f"{change.preregistration}"
+        try:
+            preregistration = _resolve_within(
+                root,
+                change.preregistration,
+                f"changement {change.group} : pre-enregistrement",
             )
+        except ThresholdError as exc:
+            errors.append(str(exc))
+        else:
+            if not preregistration.is_file():
+                errors.append(
+                    f"changement {change.group} : artefact de pre-enregistrement absent : "
+                    f"{change.preregistration}"
+                )
     for group, changes in sorted(grouped_changes.items()):
         entries = _grouped(registry).get(group)
         if not entries:
@@ -418,13 +484,29 @@ def check_registry(registry_path: Path, root: Path) -> list[str]:
     """Retourne la liste des ecarts ; liste vide si le registre est conforme."""
     registry = load_registry(registry_path)
     errors = _check_group_consistency(registry)
+    expected_digest = compute_baseline_digest(
+        {entry.id: entry.baseline_value for entry in registry.thresholds}
+    )
+    if expected_digest != registry.baseline_digest:
+        errors.append(
+            "registre : baseline_digest ne correspond pas aux baseline_value "
+            "(une valeur de reference a ete modifiee)"
+        )
     errors.extend(_check_changes(registry, root))
     index = SourceIndex(root)
     for entry in registry.thresholds:
-        if entry.artifact is not None and not (root / entry.artifact).is_file():
-            errors.append(
-                f"{entry.id} : artefact de provenance absent : {entry.artifact}"
-            )
+        if entry.artifact is not None:
+            try:
+                artifact = _resolve_within(
+                    root, entry.artifact, f"{entry.id} : provenance"
+                )
+            except ThresholdError as exc:
+                errors.append(str(exc))
+            else:
+                if not artifact.is_file():
+                    errors.append(
+                        f"{entry.id} : artefact de provenance absent : {entry.artifact}"
+                    )
         try:
             actual = index.evaluate(entry.source, entry.symbol)
         except ThresholdError as exc:

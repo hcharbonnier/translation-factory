@@ -1,5 +1,6 @@
 {
   "schema_version": 1,
+  "baseline_digest": "70c7ac42e71b4c714984d5958300d0a0514862c037da8ce4bb9d8cd3d532b0e7",
   "description": "Registre versionne des seuils pre-enregistres (plan 2.1, 6.3). Voir docs/threshold-policy.md : toute modification de valeur exige une mise a jour du registre et un artefact de pre-enregistrement.",
   "thresholds": [
     {

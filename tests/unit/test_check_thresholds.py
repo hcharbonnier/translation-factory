@@ -35,6 +35,7 @@ def _setup(
     source_value: str = "0.5",
     registry_value: float = 0.5,
     baseline_value: float | None = None,
+    digest_baseline_value: float | None = None,
     changes: list[dict[str, Any]] | None = None,
     with_preregistration: bool = False,
 ) -> tuple[Path, Path]:
@@ -48,8 +49,19 @@ def _setup(
         (tmp_path / "docs" / "preregistration-test.md").write_text(
             "pre-registration\n", encoding="utf-8"
         )
+    effective_baseline = (
+        registry_value if baseline_value is None else baseline_value
+    )
+    digested_baseline = (
+        effective_baseline
+        if digest_baseline_value is None
+        else digest_baseline_value
+    )
     registry = {
         "schema_version": 1,
+        "baseline_digest": checker.compute_baseline_digest(
+            {"sample.threshold": digested_baseline}
+        ),
         "thresholds": [
             {
                 "id": "sample.threshold",
@@ -58,9 +70,7 @@ def _setup(
                 "source": "src/sample.py",
                 "symbol": "SAMPLE_THRESHOLD",
                 "value": registry_value,
-                "baseline_value": (
-                    registry_value if baseline_value is None else baseline_value
-                ),
+                "baseline_value": effective_baseline,
                 "provenance": {"decision": "T-1", "artifact": "docs/plan.md"},
             }
         ],
@@ -146,6 +156,49 @@ def test_change_record_without_registry_update_fails(tmp_path: Path) -> None:
     errors = checker.check_registry(registry_path, root)
     assert errors
     assert any("dernier changement" in error for error in errors)
+
+
+def test_baseline_edit_without_digest_update_fails(tmp_path: Path) -> None:
+    registry_path, root = _setup(
+        tmp_path,
+        source_value="0.5",
+        registry_value=0.5,
+        baseline_value=0.75,
+        digest_baseline_value=0.5,
+    )
+    errors = checker.check_registry(registry_path, root)
+    assert errors
+    assert any("baseline_digest" in error for error in errors)
+
+
+def test_source_path_traversal_fails(tmp_path: Path) -> None:
+    registry_path, root = _setup(tmp_path)
+    data = json.loads(registry_path.read_text(encoding="utf-8"))
+    data["thresholds"][0]["source"] = "../outside.py"
+    registry_path.write_text(json.dumps(data), encoding="utf-8")
+    errors = checker.check_registry(registry_path, root)
+    assert errors
+    assert any("hors du depot" in error or "absolu" in error for error in errors)
+
+
+def test_preregistration_path_traversal_fails(tmp_path: Path) -> None:
+    registry_path, root = _setup(
+        tmp_path,
+        source_value="0.75",
+        registry_value=0.75,
+        baseline_value=0.5,
+        changes=[_change(preregistration="../outside.md")],
+    )
+    errors = checker.check_registry(registry_path, root)
+    assert errors
+    assert any("hors du depot" in error or "absolu" in error for error in errors)
+
+
+def test_malformed_registry_exits_nonzero(tmp_path: Path, capsys: Any) -> None:
+    registry_path = tmp_path / "bad.json"
+    registry_path.write_text("{", encoding="utf-8")
+    assert checker.main(["--registry", str(registry_path), "--root", str(tmp_path)]) == 1
+    assert "ERREUR" in capsys.readouterr().err
 
 
 def test_repository_registry_is_current() -> None:
