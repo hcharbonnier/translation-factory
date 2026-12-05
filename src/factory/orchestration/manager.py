@@ -1052,8 +1052,9 @@ class _Gate:
             if not self._progress_warning_logged:
                 self._progress_warning_logged = True
                 logger.warning(
-                    "job %s: progress write failed (further failures suppressed): %s",
+                    "job %s: progress write failed (further failures suppressed): %s: %s",
                     self._job_id,
-                    exc,
+                    type(exc).__name__,
+                    str(exc)[:200],
                 )
         await self._emit(self._work_id, payload)

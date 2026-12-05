@@ -1208,8 +1208,9 @@ async def delete_llm_calls(
     inseres concurremment ensuite (id superieur) ne sont pas poursuivis et
     restent visibles pour la lecture de budget qui suit. Chaque lot est commite
     dans sa propre transaction courte, ce qui relache le verrou d'ecriture entre
-    deux lots. La session de l'appelant est commitee : elle doit etre dediee a
-    cette purge. Retourne le nombre de lignes supprimees.
+    deux lots. Une panne laisse un prefixe supprime ; un nouvel appel termine la
+    purge (idempotent). La session de l'appelant est commitee : elle doit etre
+    dediee a cette purge. Retourne le nombre de lignes supprimees.
     """
     if batch_size < 1:
         raise ValueError("batch_size doit etre >= 1")
