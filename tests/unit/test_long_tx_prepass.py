@@ -339,7 +339,6 @@ def _segment(work_id: str, chapter_index: int) -> Segment:
 
 def _install_translator_ab_fakes(
     monkeypatch: Any,
-    work: Work,
     candidate: Any,
     chapter_segments: dict[int, list[str]],
 ) -> None:
@@ -413,7 +412,7 @@ async def test_translator_ab_commits_scene_and_each_chapter(
         chapter.index: [segment.id for segment in chapter.segments]
         for chapter in work.chapters
     }
-    _install_translator_ab_fakes(monkeypatch, work, candidate, chapter_segments)
+    _install_translator_ab_fakes(monkeypatch, candidate, chapter_segments)
 
     # Chapter 1: scene (call 0), translation (call 1). Chapter 2: scene (call 2).
     # Pre-fix chapter 1's rows are uncommitted at call 2 -> database is locked.
@@ -782,7 +781,7 @@ async def test_translator_ab_failure_keeps_earlier_chapters_and_resume_reuses_ca
         chapter.index: [segment.id for segment in chapter.segments]
         for chapter in work.chapters
     }
-    _install_translator_ab_fakes(monkeypatch, work, candidate, chapter_segments)
+    _install_translator_ab_fakes(monkeypatch, candidate, chapter_segments)
     settings = Settings(prompts_dir=REPO_ROOT / "prompts", artifacts_dir=tmp_path)
     game_rows = [
         {"segment_id": seg.id, "human": "accepted"}
