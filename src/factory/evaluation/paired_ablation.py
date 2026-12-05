@@ -43,9 +43,10 @@ import hashlib
 import json
 import math
 import random
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping, Sequence, cast
+from typing import Any, cast
 
 SCHEMA = "paired-ablation"
 SCHEMA_VERSION = 1
@@ -276,7 +277,7 @@ def _round(value: float | None, digits: int = 6) -> float | None:
 
 
 def _metric_seed(seed: int, metric: str) -> int:
-    digest = hashlib.sha256(f"{seed}:{metric}".encode("utf-8")).digest()
+    digest = hashlib.sha256(f"{seed}:{metric}".encode()).digest()
     return int.from_bytes(digest[:8], "big")
 
 
