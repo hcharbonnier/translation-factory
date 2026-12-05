@@ -130,6 +130,10 @@ function flagReasonLabel(reason: FlagReason, t: Translate): string {
       return t("review.flag_reason.verdict", {
         verdict: t(verdictLabelKey(reason.detail)),
       });
+    case "judge_unavailable":
+      return t("review.flag_reason.judge_unavailable", {
+        reason: reason.detail ?? "unavailable",
+      });
     default:
       return reason.detail ?? reason.code;
   }
@@ -232,7 +236,12 @@ function ProposalEvaluation({
     issues?: Array<{ category: string; severity: string; description: string }>;
     confidence?: number;
     notes?: string | null;
+    unavailable?: string;
   };
+  // Juge indisponible : marque explicite, jamais présentée comme un verdict
+  // propre (score absent, aucune issue) ni comme une absence d'issue.
+  const judgeUnavailable =
+    typeof judgeChecks.unavailable === "string" ? judgeChecks.unavailable : null;
   const checks = (deterministic?.checks ?? []) as Array<{
     name: string;
     passed: boolean;
@@ -266,15 +275,24 @@ function ProposalEvaluation({
       <p className="mt-0.5 text-ink-soft">{t("review.draft.pending")}</p>
       {judge && (
         <p className="mt-1.5 text-ink">
-          {t("review.draft.verdict")} : <strong>{t(verdictLabelKey(judge.verdict))}</strong>
-          {judge.score !== null && (
-            <> · {t("review.qa.score", { score: judge.score.toFixed(2) })}</>
-          )}
-          {typeof judgeChecks.confidence === "number" && (
-            <> · {t("review.draft.confidence", { value: judgeChecks.confidence.toFixed(2) })}</>
-          )}
-          {judge.judge_model && (
-            <span className="ui-mono text-ink-mute"> · {judge.judge_model}</span>
+          {judgeUnavailable ? (
+            <strong className="text-warn">
+              {t("review.draft.judge_unavailable", { reason: judgeUnavailable })}
+            </strong>
+          ) : (
+            <>
+              {t("review.draft.verdict")} :{" "}
+              <strong>{t(verdictLabelKey(judge.verdict))}</strong>
+              {judge.score !== null && (
+                <> · {t("review.qa.score", { score: judge.score.toFixed(2) })}</>
+              )}
+              {typeof judgeChecks.confidence === "number" && (
+                <> · {t("review.draft.confidence", { value: judgeChecks.confidence.toFixed(2) })}</>
+              )}
+              {judge.judge_model && (
+                <span className="ui-mono text-ink-mute"> · {judge.judge_model}</span>
+              )}
+            </>
           )}
         </p>
       )}
@@ -295,20 +313,22 @@ function ProposalEvaluation({
           )}
         </p>
       )}
-      <div className="mt-1">
-        <span className="font-medium text-ink-soft">{t("review.draft.issues")}</span>
-        {(judgeChecks.issues ?? []).length === 0 ? (
-          <span className="text-ink-mute"> {t("review.draft.no_issues")}</span>
-        ) : (
-          <ul className="mt-0.5 space-y-0.5">
-            {(judgeChecks.issues ?? []).map((issue, i) => (
-              <li key={i} className="text-ink-soft">
-                {issue.category} · {issue.severity} — {issue.description}
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
+      {!judgeUnavailable && (
+        <div className="mt-1">
+          <span className="font-medium text-ink-soft">{t("review.draft.issues")}</span>
+          {(judgeChecks.issues ?? []).length === 0 ? (
+            <span className="text-ink-mute"> {t("review.draft.no_issues")}</span>
+          ) : (
+            <ul className="mt-0.5 space-y-0.5">
+              {(judgeChecks.issues ?? []).map((issue, i) => (
+                <li key={i} className="text-ink-soft">
+                  {issue.category} · {issue.severity} — {issue.description}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
       {deterministic && (
         <div className="mt-1 flex flex-wrap items-center gap-1.5">
           <p className="text-ink-mute">
@@ -652,14 +672,28 @@ export function SegmentRow({
               </p>
             </div>
             {flagged && <FlagReasons reasons={segment.flag_reasons ?? []} />}
-            {segment.qa.map((q, i) => (
-              <div key={i} className="text-ink-soft">
-                {q.kind}
-                {q.score !== null && ` · ${t("review.qa.score", { score: q.score.toFixed(2) })}`}
-                {q.verdict && ` · ${q.verdict}`}
-                {q.judge_model && ` · ${q.judge_model}`}
-              </div>
-            ))}
+            {segment.qa.map((q, i) => {
+              const unavailable =
+                q.kind === "judge" &&
+                typeof (q.checks as { unavailable?: unknown } | null)?.unavailable === "string"
+                  ? (q.checks as { unavailable: string }).unavailable
+                  : null;
+              return (
+                <div key={i} className="text-ink-soft">
+                  {q.kind}
+                  {unavailable
+                    ? ` · ${t("review.draft.judge_unavailable", { reason: unavailable })}`
+                    : (
+                        <>
+                          {q.score !== null &&
+                            ` · ${t("review.qa.score", { score: q.score.toFixed(2) })}`}
+                          {q.verdict && ` · ${q.verdict}`}
+                          {q.judge_model && ` · ${q.judge_model}`}
+                        </>
+                      )}
+                </div>
+              );
+            })}
           </>
         ) : (
           <span className="text-ink-mute">—</span>

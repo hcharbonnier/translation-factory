@@ -86,6 +86,36 @@ const HUMAN_SEGMENT: SegmentInfo = {
   ],
 };
 
+const UNAVAILABLE_SEGMENT: SegmentInfo = {
+  ...BASE_SEGMENT,
+  qa: [
+    {
+      kind: "judge",
+      checks: { issues: [], confidence: null, notes: null, unavailable: "truncated" },
+      score: null,
+      score_version: null,
+      verdict: "accepted",
+      judge_model: "b1:m/judge",
+    },
+  ],
+};
+
+const UNAVAILABLE_FLAGGED_SEGMENT: SegmentInfo = {
+  ...UNAVAILABLE_SEGMENT,
+  translation: { ...UNAVAILABLE_SEGMENT.translation!, status: "flagged" },
+  flag_reasons: [
+    {
+      source: "judge",
+      code: "judge_unavailable",
+      severity: "warning",
+      segment_id: null,
+      confidence: null,
+      count: null,
+      detail: "truncated",
+    },
+  ],
+};
+
 function renderRow(segment: SegmentInfo) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -163,6 +193,16 @@ describe("ReviewPage flag reasons", () => {
     renderRow(HUMAN_SEGMENT);
     expect(screen.getByText("Segment QA")).toBeTruthy();
     expect(screen.queryByText("Window-level QA")).toBeNull();
+  });
+
+  it("renders an explicit judge-unavailable marker, never a clean verdict", () => {
+    renderRow(UNAVAILABLE_SEGMENT);
+    expect(screen.getByText(/Judge unavailable \(truncated\)/)).toBeTruthy();
+  });
+
+  it("renders the judge-unavailable flag reason", () => {
+    renderRow(UNAVAILABLE_FLAGGED_SEGMENT);
+    expect(screen.getAllByText("Judge unavailable: truncated").length).toBeGreaterThan(0);
   });
 
   it("renders no scope heading on a row without QA", () => {

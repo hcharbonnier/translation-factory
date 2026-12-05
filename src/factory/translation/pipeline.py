@@ -323,7 +323,8 @@ class _SecondChanceCandidate:
     #: segment inéligible, même sans nouvelle ligne.
     published_statuses: dict[str, str]
     baseline_decision: RoutingDecision
-    baseline_score: float
+    #: `None` = juge indisponible à la collecte : aucun score fabriqué.
+    baseline_score: float | None
     # Segments `accepted` de la référence (B-3 §6, constat T8) : départage
     # deux candidats de même verdict avant les scores.
     baseline_accepted: int
@@ -635,23 +636,31 @@ async def evaluate_candidate(
         work.target_language,
     )
     judge_model = models.get("judge").spec
-    judge_outcome = await judge_mod.judge_window(
-        gateway,
-        session,
-        context,
-        translations,
-        judge_prompt=judge_prompt,
-        confirm_prompt=judge_confirm_prompt,
-        prompt_version=settings.prompts_version,
-        judge_model=judge_model,
-        passes=settings.judge_passes,
-        target_language=work.target_language,
-        bible_version=bible.version,
-        session_factory=session_factory,
-        concurrency=settings.llm_phase_concurrency,
-        call_context=_call_context(window),
-    )
-    decision = routing.route(checks, judge_outcome.result, settings=settings)
+    judge_outcome: judge_mod.JudgeOutcome | None = None
+    judge_unavailable: str | None = None
+    try:
+        judge_outcome = await judge_mod.judge_window(
+            gateway,
+            session,
+            context,
+            translations,
+            judge_prompt=judge_prompt,
+            confirm_prompt=judge_confirm_prompt,
+            prompt_version=settings.prompts_version,
+            judge_model=judge_model,
+            passes=settings.judge_passes,
+            target_language=work.target_language,
+            bible_version=bible.version,
+            session_factory=session_factory,
+            concurrency=settings.llm_phase_concurrency,
+            call_context=_call_context(window),
+        )
+    except judge_mod.JudgeUnavailableError as exc:
+        # Avis consultatif (D-J30/D-J33) : le juge indisponible ne bloque pas
+        # l'évaluation déterministe ni la proposition.
+        judge_unavailable = exc.reason
+    judge_result = judge_outcome.result if judge_outcome is not None else None
+    decision = routing.route(checks, judge_result, settings=settings)
 
     threshold_set_id = build_threshold_set(settings).id
     await _persist_qa(
@@ -669,19 +678,26 @@ async def evaluate_candidate(
         translation_id=translation_id,
         kind="judge",
         checks=None,
-        score=routing.score(
-            judge_outcome.result,
-            source_units=_window_source_units(window, work.source_language),
-            settings=settings,
+        score=(
+            None
+            if judge_result is None
+            else routing.score(
+                judge_result,
+                source_units=_window_source_units(window, work.source_language),
+                settings=settings,
+            )
         ),
         verdict=decision.value,
         judge_model=judge_model,
-        judge_passes=[p.to_dict() for p in judge_outcome.passes],
-        judge_result=judge_outcome.result,
+        judge_passes=(
+            [p.to_dict() for p in judge_outcome.passes] if judge_outcome is not None else None
+        ),
+        judge_result=judge_result,
+        judge_unavailable=judge_unavailable,
         score_version=routing.SEGMENT_SCORE_VERSION,
         threshold_set=threshold_set_id,
     )
-    return checks, judge_outcome.result, decision
+    return checks, judge_result, decision
 
 
 @dataclass(frozen=True)
@@ -952,7 +968,14 @@ async def rejudge_windows(
             row.id for row in rows if not persist.is_human_model(row.model)
         ]
         pending: list[
-            tuple[int, list[DeterministicCheck], str, judge_mod.JudgeOutcome, int]
+            tuple[
+                int,
+                list[DeterministicCheck],
+                str,
+                judge_mod.JudgeOutcome | None,
+                str | None,
+                int,
+            ]
         ] = []
         for group_segments in groups.values():
             # Le groupe `None` (sans provenance) reste jugeable : la clé ne
@@ -1001,18 +1024,24 @@ async def rejudge_windows(
                 target_language=work.target_language,
                 generic=_generic_thresholds(settings),
             )
-            judge_outcome = await judge_mod.judge_window(
-                gateway, session, context, translations,
-                judge_prompt=judge_prompt, confirm_prompt=judge_confirm_prompt,
-                prompt_version=prompt_version, judge_model=judge_model,
-                passes=settings.judge_passes, target_language=work.target_language,
-                scene=scene,
-                bible_version=bible.version,
-                session_factory=session_factory,
-                concurrency=settings.llm_phase_concurrency,
-                call_context=_call_context(window),
-            )
-            decision = routing.route(checks, judge_outcome.result, settings=settings)
+            judge_outcome: judge_mod.JudgeOutcome | None = None
+            judge_unavailable: str | None = None
+            try:
+                judge_outcome = await judge_mod.judge_window(
+                    gateway, session, context, translations,
+                    judge_prompt=judge_prompt, confirm_prompt=judge_confirm_prompt,
+                    prompt_version=prompt_version, judge_model=judge_model,
+                    passes=settings.judge_passes, target_language=work.target_language,
+                    scene=scene,
+                    bible_version=bible.version,
+                    session_factory=session_factory,
+                    concurrency=settings.llm_phase_concurrency,
+                    call_context=_call_context(window),
+                )
+            except judge_mod.JudgeUnavailableError as exc:
+                judge_unavailable = exc.reason
+            judge_result = judge_outcome.result if judge_outcome is not None else None
+            decision = routing.route(checks, judge_result, settings=settings)
             # Ancre : première ligne publiée **machine** (les lignes humaines gardent
             # leur propre QA — convention BF-10) ; une fenêtre entièrement humaine
             # n'a pas de paire machine à remplacer.
@@ -1033,11 +1062,12 @@ async def rejudge_windows(
                     checks,
                     decision.value,
                     judge_outcome,
+                    judge_unavailable,
                     _window_source_units(window, work.source_language),
                 )
             )
             counts["windows"] += 1
-            counts["judge_calls"] += len(judge_outcome.passes)
+            counts["judge_calls"] += len(judge_outcome.passes) if judge_outcome else 0
         if pending:
             # Remplacement atomique des paires du chapitre : les lignes
             # `llm_calls` des appels ci-dessus sont deja validees (session du
@@ -1052,7 +1082,15 @@ async def rejudge_windows(
                     )
                 ).scalars():
                     await session.delete(qa)
-            for anchor_id, checks, verdict, judge_outcome, source_units in pending:
+            for (
+                anchor_id,
+                checks,
+                verdict,
+                judge_outcome,
+                judge_unavailable,
+                source_units,
+            ) in pending:
+                judge_result = judge_outcome.result if judge_outcome is not None else None
                 await _persist_qa(
                     session, translation_id=anchor_id, kind="deterministic",
                     checks=checks, score=None, verdict=verdict, judge_model=None,
@@ -1061,14 +1099,23 @@ async def rejudge_windows(
                 await _persist_qa(
                     session, translation_id=anchor_id, kind="judge",
                     checks=None,
-                    score=routing.score(
-                        judge_outcome.result,
-                        source_units=source_units,
-                        settings=settings,
+                    score=(
+                        None
+                        if judge_result is None
+                        else routing.score(
+                            judge_result,
+                            source_units=source_units,
+                            settings=settings,
+                        )
                     ),
                     verdict=verdict, judge_model=judge_model,
-                    judge_passes=[p.to_dict() for p in judge_outcome.passes],
-                    judge_result=judge_outcome.result,
+                    judge_passes=(
+                        [p.to_dict() for p in judge_outcome.passes]
+                        if judge_outcome is not None
+                        else None
+                    ),
+                    judge_result=judge_result,
+                    judge_unavailable=judge_unavailable,
                     score_version=routing.SCORE_VERSION,
                     threshold_set=threshold_set_id,
                 )
@@ -1087,6 +1134,7 @@ async def _persist_qa(
     judge_model: str | None,
     judge_passes: list[dict[str, object]] | None = None,
     judge_result: JudgeResult | None = None,
+    judge_unavailable: str | None = None,
     score_version: str | None = None,
     threshold_set: str | None = None,
 ) -> None:
@@ -1095,6 +1143,9 @@ async def _persist_qa(
 
     `judge_result` (relecture) enrichit la charge avec les issues agrégées du
     juge : sans elles, l'humain ne peut pas évaluer la qualité d'une proposition.
+    `judge_unavailable` (code borné `truncated`/`schema`/`response`) marque une
+    évaluation **indisponible** — distincte d'un verdict propre : le score reste
+    `None`, jamais un `1.0` fabriqué.
     `score_version` (`qa/routing.SCORE_VERSION`, migration `0021`) marque le
     protocole du `score` : jamais de comparaison entre deux versions.
     `threshold_set` (`qa/thresholds.ThresholdSet.id`, migration `0022`) marque
@@ -1102,15 +1153,18 @@ async def _persist_qa(
     """
     if checks is not None:
         payload: Any = [c.model_dump() for c in checks]
-    elif judge_passes is not None or judge_result is not None:
+    elif judge_passes is not None or judge_result is not None or judge_unavailable is not None:
         # Enveloppe unique pour le juge : passes + issues agrégées + confiance —
         # un seul schéma pour les lecteurs de provenance et l'écran de relecture.
+        # `unavailable` est un code borné, jamais le texte brut du modèle.
         payload = {
             "passes": judge_passes or [],
             "issues": [i.model_dump() for i in judge_result.issues] if judge_result else [],
             "confidence": judge_result.confidence if judge_result else None,
             "notes": judge_result.notes if judge_result else None,
         }
+        if judge_unavailable is not None:
+            payload["unavailable"] = judge_unavailable
     else:
         payload = None
     session.add(
@@ -1523,6 +1577,7 @@ async def _translate_window_unit(
     checks: list[DeterministicCheck] = []
     judge_result: JudgeResult | None = None
     judge_outcome: judge_mod.JudgeOutcome | None = None
+    judge_unavailable: str | None = None
     decision = RoutingDecision.ACCEPTED
     repair_round = 0
     # Segments réellement réparés : clé + spec de la **dernière ronde** qui les
@@ -1534,18 +1589,26 @@ async def _translate_window_unit(
             source_language=work.source_language, target_language=work.target_language,
             scene=scene, generic=_generic_thresholds(settings),
         )
-        judge_outcome = await judge_mod.judge_window(
-            gateway, session, context, translations,
-            judge_prompt=judge_prompt, confirm_prompt=judge_confirm_prompt,
-            prompt_version=prompt_version, judge_model=judge_model,
-            passes=judge_passes, target_language=work.target_language,
-            scene=scene,
-            bible_version=bible.version,
-            session_factory=session_factory,
-            concurrency=settings.llm_phase_concurrency,
-            call_context=judge_context,
-        )
-        judge_result = judge_outcome.result
+        judge_outcome = None
+        judge_unavailable = None
+        try:
+            judge_outcome = await judge_mod.judge_window(
+                gateway, session, context, translations,
+                judge_prompt=judge_prompt, confirm_prompt=judge_confirm_prompt,
+                prompt_version=prompt_version, judge_model=judge_model,
+                passes=judge_passes, target_language=work.target_language,
+                scene=scene,
+                bible_version=bible.version,
+                session_factory=session_factory,
+                concurrency=settings.llm_phase_concurrency,
+                call_context=judge_context,
+            )
+        except judge_mod.JudgeUnavailableError as exc:
+            # Avis consultatif (D-J30/D-J33) : juge indisponible -> le pipeline
+            # continue sur les seuls contrôles déterministes, sans score fabriqué.
+            judge_unavailable = exc.reason
+            await _sub_emit(sub, "qa", f"juge indisponible ({exc.reason}) : verdict omis")
+        judge_result = judge_outcome.result if judge_outcome is not None else None
         decision = routing.route(checks, judge_result, settings=settings)
         # B-6 : re-juge renforcé **avant** publication `flagged`, déclenché par le
         # désaccord inter-passes sur la présence d'un défaut `major+` (jamais la
@@ -1555,7 +1618,8 @@ async def _translate_window_unit(
         # `repair` (puis ses rondes, qui re-jugent) n'est pas concerné — « avant
         # flagged » porte sur le verdict `flagged`.
         if (
-            decision == RoutingDecision.FLAGGED
+            judge_outcome is not None
+            and decision == RoutingDecision.FLAGGED
             and judge_passes < settings.judge_passes_reinforced
         ):
             disagreement = judge_mod.interpass_disagreement(judge_outcome.passes)
@@ -1577,8 +1641,9 @@ async def _translate_window_unit(
         # n'entraine plus la reparation de la fenetre entiere (T6) : il
         # s'attribue aux locus probables (segments a risque de la scene) ou
         # degrade en `warning` (`repair_targets`).
+        judge_issues = list(judge_result.issues) if judge_result is not None else []
         failed_ids = routing.repair_targets(
-            window.segment_ids, judge_result.issues, checks,
+            window.segment_ids, judge_issues, checks,
             risk_segments=scene.risk_segments,
         )
         if not failed_ids:
@@ -1589,7 +1654,7 @@ async def _translate_window_unit(
         chapter_result.repair_attempts += 1
         await _sub_emit(sub, "qa", f"réparation ronde {repair_round} · {len(failed_ids)} segment(s)")
         repaired = await repair_mod.repair_window(
-            gateway, session, context, window, failed_ids, translations, judge_result.issues, checks,
+            gateway, session, context, window, failed_ids, translations, judge_issues, checks,
             repair_prompt=repair_prompt, prompt_version=prompt_version,
             translator_model=repair_model, attempt=repair_round,
             reasoning_effort=repair_effort or repair_cfg.reasoning_effort,
@@ -1603,7 +1668,7 @@ async def _translate_window_unit(
                 continue  # la réparation ne touche que les segments signalés
             repaired_rows[seg_id] = _AttemptRecord(
                 idempotency_key=repair_mod.repair_row_key(
-                    context, failed_ids, judge_result.issues, checks, repair_round, repair_model, seg_id,
+                    context, failed_ids, judge_issues, checks, repair_round, repair_model, seg_id,
                     repair_prompt=repair_prompt, scene=scene,
                     window=window, translations=translations,
                 ),
@@ -1633,10 +1698,15 @@ async def _translate_window_unit(
     # (modèle de réparation, tentative de la ronde). Les lignes de seconde
     # chance (retenues ou écartées) sont persistées par la phase différée.
     final_status = "accepted" if decision == RoutingDecision.ACCEPTED else "flagged"
-    final_score = routing.score(
-        judge_result,
-        source_units=_window_source_units(window, work.source_language),
-        settings=settings,
+    # Juge indisponible : aucun score fabriqué (jamais le `1.0` de `score(None)`).
+    final_score = (
+        None
+        if judge_result is None
+        else routing.score(
+            judge_result,
+            source_units=_window_source_units(window, work.source_language),
+            settings=settings,
+        )
     )
     # Verdict **par segment** (B-3) : chaque ligne publiée porte le statut de
     # **ses** issues localisées + suspects déterministes — le verdict de fenêtre
@@ -1709,6 +1779,7 @@ async def _translate_window_unit(
         checks=None, score=final_score, verdict=final_status, judge_model=judge_model,
         judge_passes=[p.to_dict() for p in judge_outcome.passes] if judge_outcome else None,
         judge_result=judge_result,
+        judge_unavailable=judge_unavailable,
         score_version=routing.SCORE_VERSION,
         threshold_set=threshold_set_id,
     )
@@ -1763,10 +1834,14 @@ async def _translate_window_unit(
                     if decision == RoutingDecision.ACCEPTED
                     else RoutingDecision.FLAGGED
                 ),
-                baseline_score=routing.score(
-                    judge_result,
-                    source_units=_window_source_units(window, work.source_language),
-                    settings=settings,
+                baseline_score=(
+                    None
+                    if judge_result is None
+                    else routing.score(
+                        judge_result,
+                        source_units=_window_source_units(window, work.source_language),
+                        settings=settings,
+                    )
                 ),
                 baseline_accepted=sum(
                     1 for st in seg_statuses.values() if st == RoutingDecision.ACCEPTED
@@ -1930,12 +2005,17 @@ async def _recover_sc_candidate(
     )
     checks: list[DeterministicCheck] = []
     judge = JudgeResult()
+    judge_available = True
     judge_passes = judge_mod.JUDGE_PASSES_DEFAULT
     for qa in qa_rows:
         payload = decode_qa_payload(qa.checks)
         if qa.kind == "deterministic" and payload:
             checks = [DeterministicCheck.model_validate(c) for c in payload]
         elif qa.kind == "judge" and payload:
+            if isinstance(payload, dict) and payload.get("unavailable"):
+                # Juge indisponible à la publication : aucun score fabriqué.
+                judge_available = False
+                continue
             judge = JudgeResult(
                 issues=[QaIssue.model_validate(i) for i in payload.get("issues", [])],
                 confidence=float(payload.get("confidence") or 0.0),
@@ -1976,10 +2056,14 @@ async def _recover_sc_candidate(
             published_row_ids={seg: current[seg].id for seg in window.segment_ids},
             published_statuses={seg: current[seg].status for seg in window.segment_ids},
             baseline_decision=RoutingDecision.FLAGGED,
-            baseline_score=routing.score(
-                judge,
-                source_units=_window_source_units(window, source_language),
-                settings=settings,
+            baseline_score=(
+                routing.score(
+                    judge,
+                    source_units=_window_source_units(window, source_language),
+                    settings=settings,
+                )
+                if judge_available
+                else None
             ),
             baseline_accepted=sum(
                 1 for seg in window.segment_ids if current[seg].status == "accepted"
@@ -2128,19 +2212,24 @@ async def _run_second_chance_phase(
                     source_language=work.source_language, target_language=work.target_language,
                     scene=candidate.scene, generic=_generic_thresholds(settings),
                 )
-                sc_outcome = await judge_mod.judge_window(
-                    gateway, sc_session, candidate.context, sc_translations,
-                    judge_prompt=judge_prompt, confirm_prompt=judge_confirm_prompt,
-                    prompt_version=prompt_version,
-                    judge_model=judge_model,
-                    passes=candidate.judge_passes, target_language=work.target_language,
-                    scene=candidate.scene,
-                    bible_version=bible.version,
-                    session_factory=session_factory,
-                    concurrency=settings.llm_phase_concurrency,
-                    call_context=judge_context,
-                )
-                sc_judge = sc_outcome.result
+                sc_outcome: judge_mod.JudgeOutcome | None = None
+                sc_unavailable: str | None = None
+                try:
+                    sc_outcome = await judge_mod.judge_window(
+                        gateway, sc_session, candidate.context, sc_translations,
+                        judge_prompt=judge_prompt, confirm_prompt=judge_confirm_prompt,
+                        prompt_version=prompt_version,
+                        judge_model=judge_model,
+                        passes=candidate.judge_passes, target_language=work.target_language,
+                        scene=candidate.scene,
+                        bible_version=bible.version,
+                        session_factory=session_factory,
+                        concurrency=settings.llm_phase_concurrency,
+                        call_context=judge_context,
+                    )
+                except judge_mod.JudgeUnavailableError as exc:
+                    sc_unavailable = exc.reason
+                sc_judge = sc_outcome.result if sc_outcome is not None else None
                 sc_decision = routing.route(sc_checks, sc_judge, settings=settings)
                 # B-6 : même porte de re-juge que la boucle QA principale — le
                 # verdict `flagged` qui va être comparé (et parfois publié) ici
@@ -2149,30 +2238,41 @@ async def _run_second_chance_phase(
                 # judge_passes_reinforced`), jamais de boucle ; le verdict
                 # `repair` reste hors porte (règle du plan §5).
                 if (
-                    sc_decision == RoutingDecision.FLAGGED
+                    sc_outcome is not None
+                    and sc_decision == RoutingDecision.FLAGGED
                     and candidate.judge_passes < settings.judge_passes_reinforced
                 ):
                     disagreement = judge_mod.interpass_disagreement(sc_outcome.passes)
                     if disagreement >= settings.judge_disagreement_rejudge:
-                        sc_outcome = await judge_mod.judge_window(
-                            gateway, sc_session, candidate.context, sc_translations,
-                            judge_prompt=judge_prompt, confirm_prompt=judge_confirm_prompt,
-                            prompt_version=prompt_version,
-                            judge_model=judge_model,
-                            passes=settings.judge_passes_reinforced,
-                            target_language=work.target_language,
-                            scene=candidate.scene,
-                            bible_version=bible.version,
-                            session_factory=session_factory,
-                            concurrency=settings.llm_phase_concurrency,
-                            call_context=judge_context,
-                        )
-                        sc_judge = sc_outcome.result
+                        try:
+                            sc_outcome = await judge_mod.judge_window(
+                                gateway, sc_session, candidate.context, sc_translations,
+                                judge_prompt=judge_prompt, confirm_prompt=judge_confirm_prompt,
+                                prompt_version=prompt_version,
+                                judge_model=judge_model,
+                                passes=settings.judge_passes_reinforced,
+                                target_language=work.target_language,
+                                scene=candidate.scene,
+                                bible_version=bible.version,
+                                session_factory=session_factory,
+                                concurrency=settings.llm_phase_concurrency,
+                                call_context=judge_context,
+                            )
+                        except judge_mod.JudgeUnavailableError as exc:
+                            sc_outcome = None
+                            sc_unavailable = exc.reason
+                        sc_judge = sc_outcome.result if sc_outcome is not None else None
                         sc_decision = routing.route(sc_checks, sc_judge, settings=settings)
-                sc_score = routing.score(
-                    sc_judge,
-                    source_units=_window_source_units(candidate.window, work.source_language),
-                    settings=settings,
+                sc_score = (
+                    None
+                    if sc_judge is None
+                    else routing.score(
+                        sc_judge,
+                        source_units=_window_source_units(
+                            candidate.window, work.source_language
+                        ),
+                        settings=settings,
+                    )
                 )
                 sc_statuses = routing.segment_statuses(
                     candidate.window.segment_ids, sc_checks, sc_judge, settings=settings
@@ -2263,8 +2363,13 @@ async def _run_second_chance_phase(
                         await _persist_qa(
                             sc_session, translation_id=final_row_id, kind="judge",
                             checks=None, score=sc_score, verdict=final_status, judge_model=judge_model,
-                            judge_passes=[p.to_dict() for p in sc_outcome.passes],
+                            judge_passes=(
+                                [p.to_dict() for p in sc_outcome.passes]
+                                if sc_outcome is not None
+                                else None
+                            ),
                             judge_result=sc_judge,
+                            judge_unavailable=sc_unavailable,
                             score_version=routing.SCORE_VERSION,
                             threshold_set=threshold_set_id,
                         )
@@ -2306,8 +2411,13 @@ async def _run_second_chance_phase(
                             sc_session, translation_id=sc_row_id, kind="judge",
                             checks=None, score=sc_score, verdict=sc_decision.value,
                             judge_model=judge_model,
-                            judge_passes=[p.to_dict() for p in sc_outcome.passes],
+                            judge_passes=(
+                                [p.to_dict() for p in sc_outcome.passes]
+                                if sc_outcome is not None
+                                else None
+                            ),
                             judge_result=sc_judge,
+                            judge_unavailable=sc_unavailable,
                             score_version=routing.SCORE_VERSION,
                             threshold_set=threshold_set_id,
                         )
@@ -2945,18 +3055,23 @@ async def retranslate_segments(
                 if is_hard_window(window, bible) or scene.risk_segments
                 else settings.judge_passes
             )
-            judge_outcome = await judge_mod.judge_window(
-                gateway, session, context, window_texts,
-                judge_prompt=judge_prompt, confirm_prompt=judge_confirm_prompt,
-                prompt_version=prompt_version, judge_model=judge_model,
-                passes=judge_passes, target_language=work.target_language,
-                scene=scene,
-                bible_version=bible.version,
-                session_factory=session_factory,
-                concurrency=settings.llm_phase_concurrency,
-                call_context=base_context,
-            )
-            judge_result = judge_outcome.result
+            judge_outcome: judge_mod.JudgeOutcome | None = None
+            judge_unavailable: str | None = None
+            try:
+                judge_outcome = await judge_mod.judge_window(
+                    gateway, session, context, window_texts,
+                    judge_prompt=judge_prompt, confirm_prompt=judge_confirm_prompt,
+                    prompt_version=prompt_version, judge_model=judge_model,
+                    passes=judge_passes, target_language=work.target_language,
+                    scene=scene,
+                    bible_version=bible.version,
+                    session_factory=session_factory,
+                    concurrency=settings.llm_phase_concurrency,
+                    call_context=base_context,
+                )
+            except judge_mod.JudgeUnavailableError as exc:
+                judge_unavailable = exc.reason
+            judge_result = judge_outcome.result if judge_outcome is not None else None
             decision = routing.route(checks, judge_result, settings=settings)
             # B-6 : même porte de re-juge que la boucle QA principale — un
             # verdict `flagged` n'est publié qu'après re-juge renforcé si le
@@ -2964,30 +3079,39 @@ async def retranslate_segments(
             # de boucle ; le verdict `repair` (publié `flagged` ici) reste hors
             # porte (règle du plan §5).
             if (
-                decision == RoutingDecision.FLAGGED
+                judge_outcome is not None
+                and decision == RoutingDecision.FLAGGED
                 and judge_passes < settings.judge_passes_reinforced
             ):
                 disagreement = judge_mod.interpass_disagreement(judge_outcome.passes)
                 if disagreement >= settings.judge_disagreement_rejudge:
-                    judge_outcome = await judge_mod.judge_window(
-                        gateway, session, context, window_texts,
-                        judge_prompt=judge_prompt, confirm_prompt=judge_confirm_prompt,
-                        prompt_version=prompt_version, judge_model=judge_model,
-                        passes=settings.judge_passes_reinforced,
-                        target_language=work.target_language,
-                        scene=scene,
-                        bible_version=bible.version,
-                        session_factory=session_factory,
-                        concurrency=settings.llm_phase_concurrency,
-                        call_context=base_context,
-                    )
-                    judge_result = judge_outcome.result
+                    try:
+                        judge_outcome = await judge_mod.judge_window(
+                            gateway, session, context, window_texts,
+                            judge_prompt=judge_prompt, confirm_prompt=judge_confirm_prompt,
+                            prompt_version=prompt_version, judge_model=judge_model,
+                            passes=settings.judge_passes_reinforced,
+                            target_language=work.target_language,
+                            scene=scene,
+                            bible_version=bible.version,
+                            session_factory=session_factory,
+                            concurrency=settings.llm_phase_concurrency,
+                            call_context=base_context,
+                        )
+                    except judge_mod.JudgeUnavailableError as exc:
+                        judge_outcome = None
+                        judge_unavailable = exc.reason
+                    judge_result = judge_outcome.result if judge_outcome is not None else None
                     decision = routing.route(checks, judge_result, settings=settings)
             publish_status = "accepted" if decision == RoutingDecision.ACCEPTED else "flagged"
-            final_score = routing.score(
-                judge_result,
-                source_units=_window_source_units(window, work.source_language),
-                settings=settings,
+            final_score = (
+                None
+                if judge_result is None
+                else routing.score(
+                    judge_result,
+                    source_units=_window_source_units(window, work.source_language),
+                    settings=settings,
+                )
             )
             published_rows: list[int] = []
             # G-1 : invalidation ciblée, au moment de la publication (la
@@ -3047,8 +3171,13 @@ async def retranslate_segments(
                     session, translation_id=published_rows[0], kind="judge",
                     checks=None, score=final_score, verdict=publish_status,
                     judge_model=judge_model,
-                    judge_passes=[p.to_dict() for p in judge_outcome.passes],
+                    judge_passes=(
+                        [p.to_dict() for p in judge_outcome.passes]
+                        if judge_outcome is not None
+                        else None
+                    ),
                     judge_result=judge_result,
+                    judge_unavailable=judge_unavailable,
                     score_version=routing.SCORE_VERSION,
                     threshold_set=threshold_set_id,
                 )

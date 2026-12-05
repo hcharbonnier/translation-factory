@@ -131,6 +131,23 @@ def test_status_unknown_reason_when_no_qa() -> None:
     assert reasons[0].detail == "reason not recorded"
 
 
+def test_judge_unavailable_is_distinct_from_clean() -> None:
+    """Un juge indisponible signale `judge_unavailable`, jamais un verdict propre."""
+    unavailable = build_flag_reasons(
+        "flagged",
+        [_qa("judge", {"issues": [], "confidence": None, "unavailable": "truncated"}, verdict="flagged")],
+    )
+    assert _codes(unavailable) == ["status_flagged", "judge_unavailable"]
+    assert unavailable[1].source == "judge"
+    assert unavailable[1].severity == "warning"
+    assert unavailable[1].detail == "truncated"
+
+    clean = build_flag_reasons(
+        "flagged", [_qa("judge", {"issues": [], "confidence": 0.9}, verdict="accepted")]
+    )
+    assert "judge_unavailable" not in _codes(clean)
+
+
 def test_malformed_checks_are_tolerated() -> None:
     reasons = build_flag_reasons(
         "flagged",

@@ -333,6 +333,64 @@ async def test_flagged_segment_exposes_readable_flag_reasons(harness: ReviewHarn
     assert all("raw story" not in (reason["detail"] or "") for reason in reasons)
 
 
+async def test_judge_unavailable_is_distinct_from_clean(harness: ReviewHarness) -> None:
+    """Le lecteur web distingue un juge indisponible d'un verdict propre."""
+    async with harness.session_factory() as session:
+        translation = (
+            await session.execute(
+                select(Translation).where(Translation.segment_id == SEGMENTS[0])
+            )
+        ).scalar_one()
+        judge = (
+            await session.execute(
+                select(QaResult).where(
+                    QaResult.translation_id == translation.id,
+                    QaResult.kind == "judge",
+                )
+            )
+        ).scalar_one()
+        judge.checks = json.dumps(
+            {"issues": [], "confidence": None, "notes": None, "unavailable": "truncated"}
+        )
+        judge.score = None
+        judge.verdict = "accepted"
+        translation.status = "accepted"
+        await session.commit()
+
+    client = harness.client()
+    async with client:
+        await login(client, "admin", "admin")
+        segment = (await client.get("/api/works/w1/chapters/1/segments")).json()[0]
+
+    assert segment["translation"]["status"] == "accepted"
+    judge_out = next(q for q in segment["qa"] if q["kind"] == "judge")
+    assert judge_out["score"] is None, "aucun score fabriqué pour un juge indisponible"
+    assert judge_out["checks"]["unavailable"] == "truncated"
+    assert segment["flag_reasons"] == [], "un statut accepté n'expose pas de raison de flag"
+
+    # Statut flaggé : l'indisponibilité est une raison explicite, pas un verdict.
+    async with harness.session_factory() as session:
+        translation = (
+            await session.execute(
+                select(Translation).where(Translation.segment_id == SEGMENTS[0])
+            )
+        ).scalar_one()
+        translation.status = "flagged"
+        await session.commit()
+
+    client = harness.client()
+    async with client:
+        await login(client, "admin", "admin")
+        segment = (await client.get("/api/works/w1/chapters/1/segments")).json()[0]
+    codes = [reason["code"] for reason in segment["flag_reasons"]]
+    assert "judge_unavailable" in codes
+    unavailable = next(
+        reason for reason in segment["flag_reasons"] if reason["code"] == "judge_unavailable"
+    )
+    assert unavailable["severity"] == "warning"
+    assert unavailable["detail"] == "truncated"
+
+
 async def test_malformed_qa_checks_do_not_break_segments(harness: ReviewHarness) -> None:
     """Une charge QA historique/illisible ne produit jamais de 500."""
     async with harness.session_factory() as session:
