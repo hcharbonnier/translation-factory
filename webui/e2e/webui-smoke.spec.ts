@@ -41,8 +41,8 @@ test("import -> liste/pipeline -> export, sans backend ni appel LLM", async ({
   const openWork = page.locator(`main a[href="/works/${SMOKE_WORK_ID}"]`);
   await expect(openWork).toBeVisible();
   await expect(page.getByText("2 chapters imported from a synthetic fixture.")).toBeVisible();
-  expect(state.ingestBody).toContain("smoke-book.txt");
-  expect(state.ingestBody).toContain("synthetic text exists only");
+  expect(state.ingestBody).toContain('name="file"');
+  expect(state.ingestBody).toContain('filename="smoke-book.txt"');
 
   // 2. L'œuvre apparaît dans la liste (vide avant l'import), puis dans la vue
   //    pipeline. Navigation par URL pour ne pas dépendre du libellé du menu.

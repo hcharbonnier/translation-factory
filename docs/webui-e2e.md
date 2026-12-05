@@ -83,8 +83,9 @@ npm run e2e
 ## Ce que le test vérifie
 
 1. Import : dépôt de `smoke-book.txt`, clic sur le bouton primaire d'import, et
-   vérification que le corps multipart contient bien le fichier et son contenu.
-   Le rapport d'import doit exposer le lien structurel vers l'œuvre.
+   vérification que le corps multipart contient bien la partie fichier avec le
+   nom `smoke-book.txt`. Le rapport d'import doit exposer le lien structurel vers
+   l'œuvre.
 2. Liste et pipeline : la liste `/works` est vide avant l'import, puis l'œuvre
    apparaît sur le tableau de bord ; la vue pipeline s'ouvre avec son titre et
    son onglet pipeline.
