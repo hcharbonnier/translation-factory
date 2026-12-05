@@ -1286,9 +1286,13 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       deterministes bloquants reparent) ; D-J31 (05/12/2026) a execute
       l'experience v8 (confiance par segment) et l'a close **run_invalide** par
       defaut de harnais (segments candidate-only omis, validite tout-ou-rien),
-      pas comme negatif scientifique, avec un pre-enregistrement v8.1 a venir
-      sur approbation de l'operateur ; le juge reste en avis consultatif
-      seulement.
+      pas comme negatif scientifique ; D-J32 (05/12/2026) a execute le
+      pre-enregistrement v8.1 (reparation des payloads) et l'a clos
+      **negatif_clair** (BSS < 0 sur test et challenge, ECE > 0,20), ce qui
+      ferme la voie de l'elicitation de confiance par segment ; la suite est une
+      decision operateur entre (c) un jeu enrichi/or correctement puissant avec
+      second annotateur et (e) l'avis consultatif comme etat durable ; le juge
+      reste en avis consultatif seulement.
       Origine : D-J19 (`deepseek/deepseek-v4.1-flash-1017`, kappa test 0.138 / ECE 0.715),
       D-J20 (`google/gemini-3.1-pro-preview`, 0.041 / 0.847), D-J21
       (`openai/gpt-6.1-sol`, -0.011 / 0.693), D-J23 (juge = traducteur
@@ -1428,6 +1432,39 @@ Classes : **P** propriété (CI) · **M** mesure sans LLM · **J** jugement (hor
       segment, detection du defaut avant run payant), non concu ni execute ici,
       sur approbation de l'operateur. J9/R1 restent ouverts ; seuils, modele et
       passes inchanges.
+- [ ] **Mise a jour D-J32 (05/12/2026, experience v8.1 close `negatif_clair`)** :
+      reparation de payload pre-enregistree v8.1 (17 lignes source candidate-only
+      sur 11 lots) executee sur `deepseek/deepseek-v4.1-flash-1017` (backend
+      `bk_f00815c91768`, `openrouter`), protocole `5f2bc5a`, harnais `5eba140`
+      (protocole v8 `3ec03a0`, harnais v8 `c6c9667` en provenance). Reparation
+      deterministe (`network_calls` 0) : 489 payloads en entree, 33 modifies,
+      456 identiques, 11 lots, 17 lignes source (51 occurrences), hash
+      `dcf52c42...` -> `e0e6d9ff...` ; fusion 33 ecartes / 456 conserves / 33
+      nouveaux / 489, idempotente. Couverture test 61/61 3/3, challenge 32/32
+      3/3, panel_dev 39/39, enrichi 587/587 ; 0 exclu. Verdict fige
+      **`negatif_clair`** : test kappa 0,375427 (passe), ECE 0,373934 (echec),
+      BSS -0,510058 (echec, IC [-1,158970, -0,166370]), AUC 0,668132 ;
+      challenge kappa 0,452055 (passe), ECE 0,310938 (echec), BSS -0,233684
+      (echec, IC [-1,192677, 0,217834]), AUC 0,710526 ; ECE > 0,20 sur les
+      deux jeux. Reference v7 meme population/evenement : ECE 0,358115 /
+      0,345313, AUC 0,604396 / 0,619433 ; v8.1 est plus surestime que v7 sur le
+      test et a un BSS negatif sur les deux jeux. P1 passe la jambe kappa mais
+      le test 0,375 est 0,195 sous v7-3 0,570 (hors +/-0,10), challenge replique
+      0,452 ; P2 echoue ; P3 echoue sur le BSS malgre l'AUC directionnelle
+      (+0,064 / +0,092) ; P4/P6 passent ; P5 echoue test/dev/enrichi, passe
+      challenge. Aucun `v8-B`, aucun second annotateur, aucune promotion ;
+      J9/R1 restent ouverts. Appels/cout : 33/33 payloads, 34 tentatives HTTP,
+      33 ok, 0 erreur, 0 split, 0,07148361 USD. Le protocole v8.1 prevoyait un
+      plafond de 5 USD / arret 4 USD, mais le harnais a utilise le `CostGuard`
+      v8 (25 / 20 USD) : ecart de harnais a corriger avant tout run plafonne
+      futur, pas un echec du run. La voie d'elicitation de confiance v8/v8.1 est
+      close negative et ne doit pas etre rejouee telle quelle ; prochaine etape =
+      decision operateur entre (c) jeu enrichi/or avec second annotateur et (e)
+      avis consultatif comme etat durable. Le defaut latent des payloads du
+      panel v7 est repare dans le harnais (segments candidate-only + fenetre
+      d'union) et affectait l'interpretation de v7 (pas de regle de couverture
+      par segment) : lecon de harnais durable, pas bug propre a v8. Seuils,
+      modele et passes inchanges ; juge en avis consultatif seulement.
 - [ ] **Diagnostic (D-J23, non-production).** Kappa bas persistant explique par la classe
       rare (prevalence test 0.180) et le laxisme du juge (acceptation 96.7 %,
       sensibilite 0.0 (sensitivity 0.0), confusion TP 0 / FN 11 / FP 2 / TN 48) ; le bruit

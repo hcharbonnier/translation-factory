@@ -1192,6 +1192,58 @@ chapitre/œuvre jamais traduits (E-4 ✔).
   cette unite, il reste soumis a l'approbation de l'operateur. **Statut** :
   J9/R1 restent ouverts ; **aucune promotion, aucun changement de production** ;
   seuils, modele et passes inchanges.
+- **D-J32 (experience juge v8.1 : negative claire, 05/12/2026)** : la reparation
+  de payload pre-enregistree v8.1 (17 lignes source candidate-only sur 11 lots)
+  a ete executee puis notee sur `deepseek/deepseek-v4.1-flash-1017` (backend
+  `bk_f00815c91768`, `openrouter`), protocole
+  `docs/preregistration-judge-v8.1-payload-repair.md` au commit `5f2bc5a`,
+  harnais `scripts/audit/judge_v8.py` au commit `5eba140` ; le protocole v8
+  (`3ec03a0`) et son harnais (`c6c9667`) restent la reference de provenance.
+  **Reparation deterministe** (`network_calls = 0`) : entree **489** payloads,
+  **33** modifies, **456** identiques octet pour octet, 11 lots affectes,
+  17 lignes source inserees (51 occurrences), hash d'entree `dcf52c42...` ->
+  hash repare `e0e6d9ff...` ; fusion **33 ecartes / 456 conserves / 33 nouveaux
+  / 489**, idempotente. **Couverture** : test **61/61** a 3/3, challenge
+  **32/32** a 3/3, panel_dev **39/39**, enrichi **587/587**, **0 exclu** ; les
+  deux prealables (couverture et exclusion) sont satisfaits. **Verdict fige :
+  `negatif_clair`.** Test : kappa majeur **0,375427** (`>= 0,30`, passe), ECE
+  acceptance **0,373934** (`> 0,10`, echec), BSS **-0,510058** (echec, IC
+  [-1,158970, -0,166370]) ; challenge : kappa **0,452055** (passe), ECE
+  **0,310938** (echec), BSS **-0,233684** (echec, IC [-1,192677, 0,217834]).
+  L'ECE depasse **0,20** sur les deux jeux, d'ou `negatif_clair` ; AUC test
+  **0,668132**, challenge **0,710526**. **Reference v7 sur la meme population
+  et le meme evenement** : ECE test **0,358115**, challenge **0,345313**, AUC
+  **0,604396 / 0,619433** ; la probabilite par segment v8.1 est **plus
+  surestimee que le scalaire v7 sur le test** et son BSS est negatif sur les
+  deux jeux. **Predictions** : **P1** passe la jambe kappa mais le test
+  (**0,375**) est **0,195 sous v7-3 (0,570)**, hors bande diagnostique
+  +/-0,10, le challenge replique (0,452) ; **P2** echoue ; **P3** echoue sur le
+  BSS malgre l'amelioration directionnelle de l'AUC (+0,064 test, +0,092
+  challenge) ; **P4/P6** passent ; **P5** echoue sur test/dev/enrichi et passe
+  sur challenge. **Aucun `v8-B`** (reserve a `inconclusif_calibration`),
+  **aucun second annotateur** declenche, **aucune promotion** ; J9/R1 restent
+  ouverts. **Appels et cout** : 33/33 payloads repares, 34 tentatives HTTP,
+  33 ok, 0 erreur, 0 split, cout **0,07148361 USD**. Le protocole v8.1 fixait
+  un plafond de 5 USD et un arret a 4 USD, mais le harnais a utilise le
+  `CostGuard` v8 (25 USD / 20 USD) ; la depense reelle est tres en dessous des
+  deux et aucun parametre de plafond n'a ete change. C'est un **ecart de
+  harnais a corriger avant tout run plafonne futur**, pas un echec du run.
+  **Conclusion scientifique** : l'elicitation d'une probabilite d'acceptation
+  par segment sur echelle ancree est un **negatif clair** sur la population
+  reparee (BSS < 0 sur les deux jeux, ECE > 0,20) ; cela **ferme la voie
+  d'elicitation de confiance v8/v8.1**, qui ne doit **pas** etre rejouee telle
+  quelle ni par variantes cosmetiques. La prochaine etape est une **decision
+  operateur** entre (c) un jeu enrichi/or correctement puissant avec un
+  second annotateur et (e) formaliser l'avis consultatif comme etat durable ;
+  les deux laissent J9/R1 ouverts. **Lecon de harnais durable** : le defaut
+  latent des payloads du panel v7 est repare dans le harnais (segments
+  candidate-only + fenetre d'union), et il affectait l'interpretation de v7
+  (v7 n'avait pas de regle de couverture par segment) ; ce n'est pas un bug
+  propre a v8. **Artefacts** sur `ai`, gitignores et contenant du texte
+  d'histoire (reference de chemin seulement, contenu non copie dans les docs) :
+  `<remote-workspace>/workspaces/wt-kilo-worktrees-chore-judge-v8-1-run-c40f-157b127b1b/artifacts/audit/2026-12-05-judge-v8.1-run`.
+  **Statut** : J9/R1 restent ouverts ; aucune promotion, aucun changement de
+  production ; seuils, modele et passes inchanges.
 - **D-J2 (application du jeu B-8)** : l'application manuelle des valeurs calibrées
   (`ts-2026-10-30`) est **reportée** jusqu'au verdict de capacité de D-J1 (la
   calibration a été mesurée avec l'ancien juge).

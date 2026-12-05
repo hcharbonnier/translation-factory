@@ -4,11 +4,11 @@
 
 Ce document est un point d'entree autonome pour reprendre l'investigation du juge
 sans refaire les experiences closes. Il resume l'etat, les mesures, les decisions
-D-J19 a D-J31, ce qui est exclu, les hypotheses encore ouvertes, les artefacts et
+D-J19 a D-J32, ce qui est exclu, les hypotheses encore ouvertes, les artefacts et
 les pieges. Il ne remplace ni `docs/plan.md` ni `docs/CHECKLIST.md` : en cas de
 divergence, ces deux fichiers font foi.
 
-Regle de lecture : les experiences D-J19 a D-J31 sont closes. Ne pas les relancer
+Regle de lecture : les experiences D-J19 a D-J32 sont closes. Ne pas les relancer
 pour "verifier" un resultat deja etabli. La suite doit etre une nouvelle
 experience pre-enregistree, sur une hypothese nouvelle, avec un budget et un
 critere de succes fixes avant tout appel LLM.
@@ -48,7 +48,7 @@ critere de succes fixes avant tout appel LLM.
 - Seconde chance : mecanisme differe distinct, gate `second_chance_enabled`
   toujours ferme par defaut. D-J30 ne l'a pas modifie.
 
-## 2. Journal des decisions et mesures (D-J19 a D-J31)
+## 2. Journal des decisions et mesures (D-J19 a D-J32)
 
 ### 2.1 Panel de requalification (meme protocole, 1 passe documentee par lot; reserve de l'audit de protocole plus bas)
 
@@ -237,6 +237,42 @@ Details utiles du panel :
   definissant la detection de ce defaut de harnais avant tout run payant ;
   v8.1 n'est ni concu ni execute par cette unite, sur approbation de
   l'operateur. J9/R1 restent ouverts ; seuils, modele et passes inchanges.
+- **D-J32 (05/12/2026, experience v8.1 close `negatif_clair`)** : la reparation
+  de payload pre-enregistree v8.1 (17 lignes source candidate-only sur 11 lots)
+  a ete executee sur `deepseek/deepseek-v4.1-flash-1017` (backend
+  `bk_f00815c91768`, `openrouter`), protocole `5f2bc5a`, harnais `5eba140`
+  (protocole v8 `3ec03a0`, harnais v8 `c6c9667` en provenance). **Reparation
+  deterministe** (`network_calls = 0`) : 489 payloads en entree, 33 modifies,
+  456 identiques octet pour octet, 11 lots, 17 lignes source inserees (51
+  occurrences), hash `dcf52c42...` -> `e0e6d9ff...` ; fusion 33 ecartes / 456
+  conserves / 33 nouveaux / 489, idempotente. **Couverture** : test 61/61 a
+  3/3, challenge 32/32 a 3/3, panel_dev 39/39, enrichi 587/587 ; 0 exclu.
+  **Verdict fige `negatif_clair`** : test kappa 0,375427 (`>= 0,30`, passe),
+  ECE 0,373934 (`> 0,10`, echec), BSS -0,510058 (echec, IC [-1,158970,
+  -0,166370]), AUC 0,668132 ; challenge kappa 0,452055 (passe), ECE 0,310938
+  (echec), BSS -0,233684 (echec, IC [-1,192677, 0,217834]), AUC 0,710526.
+  L'ECE depasse 0,20 sur les deux jeux. Reference v7 sur la meme population et
+  le meme evenement : ECE 0,358115 / 0,345313, AUC 0,604396 / 0,619433 ; v8.1
+  est plus surestime que v7 sur le test et a un BSS negatif sur les deux jeux.
+  Predictions : P1 passe la jambe kappa mais le test 0,375 est 0,195 sous v7-3
+  0,570 (hors +/-0,10), challenge replique 0,452 ; P2 echoue ; P3 echoue sur le
+  BSS malgre l'AUC directionnelle (+0,064 / +0,092) ; P4/P6 passent ; P5 echoue
+  test/dev/enrichi, passe challenge. **Aucun `v8-B`, aucun second annotateur,
+  aucune promotion** ; J9/R1 restent ouverts. **Appels/cout** : 33/33 payloads,
+  34 tentatives HTTP, 33 ok, 0 erreur, 0 split, 0,07148361 USD. Le protocole
+  v8.1 prevoyait un plafond de 5 USD / arret 4 USD, mais le harnais a utilise
+  le `CostGuard` v8 (25 / 20 USD) : ecart de harnais a corriger avant tout run
+  plafonne futur, pas un echec du run. **Conclusion** : la voie d'elicitation
+  de confiance v8/v8.1 est close negative et ne doit pas etre rejouee telle
+  quelle ni par variantes cosmetiques ; prochaine etape = decision operateur
+  entre (c) jeu enrichi/or avec second annotateur et (e) avis consultatif comme
+  etat durable, les deux laissant J9/R1 ouverts. **Lecon durable** : le defaut
+  latent des payloads du panel v7 est repare dans le harnais (segments
+  candidate-only + fenetre d'union) et affectait l'interpretation de v7 (pas de
+  regle de couverture par segment) ; ce n'est pas un bug propre a v8. Artefacts
+  sur `ai` (reference de chemin seulement, contenu non copie) :
+  `<remote-workspace>/workspaces/wt-kilo-worktrees-chore-judge-v8-1-run-c40f-157b127b1b/artifacts/audit/2026-12-05-judge-v8.1-run`.
+  Seuils, modele et passes inchanges ; juge en avis consultatif seulement.
 
 ## 3. Ce qui est exclu, avec preuves
 
@@ -327,16 +363,19 @@ Ordre recommande. Ne pas sauter directement a (d) ou (e) sans avoir instruit
 (a) et (b), car les preuves actuelles pointent vers la confiance et la
 definition, pas vers le modele.
 
-**Etat apres v8 (05/12/2026).** La voie (a)/(b) a ete tentee par l'experience
-v8 (confiance par segment, severite v7 conservee) et s'est soldee par un
-`run_invalide`, pas par un negatif scientifique : l'echec est un defaut de
-harnais (segments presents uniquement dans la candidate omis, validite
-tout-ou-rien de la passe) qui a fait tomber la couverture test a 55,74 % et le
-taux d'exclusion a 19,67 %. La prochaine etape n'est donc pas de relancer v8,
-mais un pre-enregistrement **v8.1** qui corrige cette interaction (construction
-des payloads et completude de la sortie par segment) et definit la detection du
-defaut avant un run payant ; v8.1 reste soumis a l'approbation de l'operateur.
-Les voies (c), (d) et (e) restent inchangees.
+**Etat apres v8.1 (05/12/2026).** La voie (a)/(b) a ete tentee par l'experience
+v8 (confiance par segment, severite v7 conservee), close `run_invalide` pour un
+defaut de harnais (segments presents uniquement dans la candidate omis, validite
+tout-ou-rien de la passe), puis par la reparation de payload v8.1 sur les 33
+payloads affectes. **v8.1 est un negatif clair** : population reparee a 100 %,
+BSS negatif sur test et challenge, ECE > 0,20 sur les deux jeux ; la probabilite
+par segment est plus surestimee que le scalaire v7 sur le test. La voie de
+l'elicitation de confiance par segment est donc **close negative** et ne doit
+pas etre rejouee telle quelle ni par variantes cosmetiques. La prochaine etape
+n'est plus un nouveau pre-enregistrement de confiance mais une **decision
+operateur** entre (c) un jeu enrichi/or correctement puissant avec second
+annotateur et (e) formaliser l'avis consultatif comme etat durable ; les deux
+laissent J9/R1 ouverts. Les voies (d) et (e) restent inchangees.
 
 ### (a) Refondre la sortie de confiance (pas un map post-hoc)
 
@@ -442,6 +481,8 @@ ils peuvent ne pas exister dans un clone frais.
 - `docs-judge-d-j29.md`
 - `judge-v8-run.md`
 - `judge-v8-results-docs.md`
+- `judge-v8.1-run.md`
+- `judge-v8.1-results-docs.md`
 - `docs-judge-backlog-entry.md`
 - `fix-judge-advisory-routing.md`
 - `deploy-litellm-a4707c0.md`
@@ -502,6 +543,14 @@ peuvent ne pas exister dans un clone frais.
   conteneur `tf-web` a ete recree en externe pendant ce run avec l'image
   `translation-factory:litellm-94cbaaf` le `2026-12-05T00:49:47Z` (demande de
   l'operateur, autre agent) ; le harnais n'a pas ecrit la base de production.
+- `artifacts/audit/2026-12-05-judge-v8.1-run/` : `repair/` (manifest, report,
+  `payloads_repair.jsonl`), `repair/run/` (33 payloads, journal, `run.log`),
+  `raw_merged.jsonl`, `metrics.json`, `metrics.md`, `manifest.json` du score.
+  Vit dans le worktree `wt-kilo-worktrees-chore-judge-v8-1-run-c40f-157b127b1b`
+  sur `ai`
+  (`<remote-workspace>/workspaces/wt-kilo-worktrees-chore-judge-v8-1-run-c40f-157b127b1b/artifacts/audit/2026-12-05-judge-v8.1-run`) ;
+  contient du texte d'histoire, ne jamais committer. Les entrees v8 et v7 sont
+  lues en reference, non modifiees.
 
 ### 5.3 Scripts cles
 
@@ -550,6 +599,7 @@ Les campagnes n'ont pas suivi le chemin de production :
 | Rubrique v7 | 0.91677705 | 25 |
 | Positive enrichment v2 | 8.0960749 (juge 0.7918389 + Opus 2.909248 + extension2 4.394988) | 30 (sous-plafond juge 20) |
 | Experience v8 | 1.16308054 | 25 |
+| Experience v8.1 (reparation) | 0.07148361 | 25 (garde v8 ; plafond protocole 5 non applique) |
 
 Autres depenses d'audit, pour memoire : D-J19 0.2345 USD (plafond 5), D-J20
 5.7367 USD (plafond 8), D-J21 1.3551 USD (plafond 8), D-J23 0.0914 USD (plafond
@@ -575,10 +625,10 @@ production.
 
 ## 6. Contraintes et pieges pour le prochain agent
 
-- **Ne pas relancer les experiences closes** : D-J19 a D-J31, panel
+- **Ne pas relancer les experiences closes** : D-J19 a D-J32, panel
   deepseek/gemini/gpt, diagnostic glm, ablation 1/3/10, alignement de prompt,
-  calibration v1/v2, rubrique v7, experience v8. Un nouveau travail doit etre
-  une hypothese nouvelle, pre-enregistree.
+  calibration v1/v2, rubrique v7, experience v8, experience v8.1. Un nouveau
+  travail doit etre une hypothese nouvelle, pre-enregistree.
 - **Ne pas changer la production** : aucun prompt, seuil, passe, modele, role,
   routage, UI, migration ou configuration de production. Le juge reste
   `deepseek/deepseek-v4.1-flash-1017`, 3 / 10 passes, avis consultatif.
@@ -612,7 +662,7 @@ production.
 - **Juge consultatif par code** : `src/factory/qa/routing.py` ne renvoie plus
   `repair` sur un defaut juge; seuls les controles deterministes bloquants
   reparent. Ne pas "corriger" ce comportement sans decision operateur.
-- **Ne pas toucher aux notes existantes** : D-J19 a D-J31, les notes
+- **Ne pas toucher aux notes existantes** : D-J19 a D-J32, les notes
   XLSum/Gutenberg et les notes de calibration de `docs/plan.md` et
   `docs/CHECKLIST.md` restent intactes. Ce handover les resume, il ne les
   remplace pas.
@@ -623,7 +673,7 @@ production.
 ## 7. Demarrage pour le prochain agent
 
 1. Lire `AGENTS.md` (invariants, roles, stack, conventions).
-2. Lire `docs/plan.md`, section 4.5, decisions D-J19 a D-J31.
+2. Lire `docs/plan.md`, section 4.5, decisions D-J19 a D-J32.
 3. Lire `docs/CHECKLIST.md`, section 10, backlog juge (statut OPEN, blocage par
    conception).
 4. Lire ce handover en entier, puis les rapports des unites pertinentes dans
@@ -641,17 +691,22 @@ production.
 11. Ne pas promouvoir, ne pas changer la production, ne pas fermer J9/R1 sans
     decision operateur explicite.
 
-Ne pas repartir du panel. Le panel est clos; la prochaine etape est un
-pre-enregistrement **v8.1** qui corrige le defaut de harnais de v8 (segments
-candidate-only omis, validite tout-ou-rien), appuye sur le design de severite
-v7 (b) et le jeu enrichi (c), sur approbation de l'operateur.
+Ne pas repartir du panel. Le panel est clos. v8.1 a ete execute et clos
+`negatif_clair` ; ne pas rejouer l'elicitation de confiance par segment. La
+prochaine etape est une **decision operateur** entre (c) un jeu enrichi/or
+correctement puissant avec un second annotateur et (e) formaliser l'avis
+consultatif comme etat durable ; les deux laissent J9/R1 ouverts et aucun
+changement de production n'est autorise sans approbation explicite.
 
 ## 8. Statut final de ce handover
 
 - J9/R1 : ouverts.
 - Experience v8 : close `run_invalide` (defaut de harnais, pas negatif
-  scientifique) ; protocole non rejouable tel quel ; prochain pre-enregistrement
-  v8.1 sur approbation de l'operateur.
+  scientifique) ; protocole non rejouable tel quel.
+- Experience v8.1 : close `negatif_clair` (BSS < 0 sur test et challenge, ECE >
+  0,20) ; la voie d'elicitation de confiance par segment est close negative et
+  ne doit pas etre rejouee. Prochaine etape : decision operateur entre (c) et
+  (e), sans changement de production.
 - Juge de production : inchange, avis consultatif seulement.
 - Seuils : inchanges (`kappa >= 0.30`, `ECE <= 0.10`).
 - Passes : inchangees (3 par defaut, 10 en renforce).
