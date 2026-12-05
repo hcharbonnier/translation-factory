@@ -644,7 +644,7 @@ export function SegmentRow({
                 Le libellé porte aussi la portée (fenêtre vs segment). */}
             <div className="mb-1.5">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-mute">
-                <span aria-hidden="true">{"| "}</span>
+                <span aria-hidden="true">{" | "}</span>
                 {windowQa ? t("review.qa.window_label") : t("review.qa.segment_label")}
               </p>
               <p className="text-[11px] leading-snug text-ink-mute">
@@ -1121,7 +1121,7 @@ export function ReviewPage() {
                   <HelpTip topic="review.translation" />
                 </span>
               </TH>
-              <TH>
+              <TH className="border-l border-line">
                 <span className="flex items-center gap-1">
                   <Term topic="term.qa">{label("col.qa")}</Term>
                   <HelpTip topic="review.qa" />

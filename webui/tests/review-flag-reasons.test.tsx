@@ -71,6 +71,21 @@ const DRAFT_SEGMENT: SegmentInfo = {
   ],
 };
 
+const HUMAN_SEGMENT: SegmentInfo = {
+  ...BASE_SEGMENT,
+  translation: { ...BASE_SEGMENT.translation!, model: "human" },
+  qa: [
+    {
+      kind: "deterministic",
+      checks: [],
+      score: null,
+      score_version: null,
+      verdict: null,
+      judge_model: null,
+    },
+  ],
+};
+
 function renderRow(segment: SegmentInfo) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -142,5 +157,18 @@ describe("ReviewPage flag reasons", () => {
     renderRow(DRAFT_SEGMENT);
     expect(screen.getByText("Segment QA")).toBeTruthy();
     expect(screen.queryByText("Window-level QA")).toBeNull();
+  });
+
+  it("labels paragraph-level QA for a human correction", () => {
+    renderRow(HUMAN_SEGMENT);
+    expect(screen.getByText("Segment QA")).toBeTruthy();
+    expect(screen.queryByText("Window-level QA")).toBeNull();
+  });
+
+  it("renders no scope heading on a row without QA", () => {
+    renderRow(BASE_SEGMENT);
+    expect(screen.queryByText("Window-level QA")).toBeNull();
+    expect(screen.queryByText("Segment QA")).toBeNull();
+    expect(screen.getAllByText("—").length).toBeGreaterThan(0);
   });
 });
