@@ -334,10 +334,15 @@ def is_better(
     référence (le premier traduit) est conservé — la seconde chance n'est
     retenue que si elle **améliore** quelque chose (statu quo sinon).
 
-    Un score `None` signifie **juge indisponible** (jamais `1.0` fabriqué) : la
-    comparaison de scores est alors impossible, et à décision et compte
-    d'acceptés égaux, le candidat de référence est conservé.
+    Un score `None` signifie **juge indisponible** (jamais `1.0` fabriqué) : un
+    candidat non noté ne peut pas être prouvé meilleur qu'une référence **notée**
+    — la référence est conservée (sinon un `accepted` déterministe non jugé
+    remplacerait un `flagged` jugé et ferait perdre ses défauts). Quand les deux
+    scores sont `None`, la décision et le compte d'acceptés restent seuls
+    départageurs, et une stricte égalité conserve la référence.
     """
+    if candidate_score is None and baseline_score is not None:
+        return False
     rank = _DECISION_RANK[decision] - _DECISION_RANK[baseline]
     if rank != 0:
         return rank > 0

@@ -20,7 +20,7 @@ from factory.context.assembler import (
     slice_context,
 )
 from factory.db.orm import LlmCall
-from factory.llm.client import CallContext
+from factory.llm.client import CallContext, LlmSchemaError, LlmTruncatedError
 from factory.models.bible import Bible, Summary
 from factory.models.ir import Arc, Segment
 from factory.models.qa import JudgeResult, QaCategory, QaIssue, QaSeverity
@@ -873,6 +873,82 @@ async def test_judge_window_confirmed_floor_critical_is_kept_marked(
     assert outcome.result.issues[0].severity == QaSeverity.CRITICAL
     assert outcome.result.issues[0].needs_confirmation is True, "conservé hors majorité et confirmé"
     assert outcome.result.notes is not None and "1 confirmé" in outcome.result.notes
+
+
+async def test_judge_window_confirmation_truncation_retries_once_without_thinking(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Confirmation tronquée : un seul repli « pensée coupée », puis conservation
+    du défaut ; la reprise ne refacture ni l'appel nominal ni le repli."""
+    bodies: list[dict] = []
+
+    def handler(model: str, body: dict) -> str:
+        bodies.append(body)
+        user = body["messages"][1]["content"]
+        if "(passe" in user:
+            if "(passe 1/3)" in user:
+                return json.dumps({"issues": [_critical_payload()], "confidence": 0.9, "notes": ""})
+            return json.dumps({"issues": [], "confidence": 0.5, "notes": ""})
+        assert "Vérifie ce défaut précis" in user, "message de confirmation"
+        if body.get("thinking") != {"type": "disabled"}:
+            raise LlmTruncatedError("sortie tronquée")
+        return json.dumps({"confirmed": True, "quote": "il accepta", "rationale": "contresens"})
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    for _ in range(2):
+        outcome = await judge_mod.judge_window(
+            gateway,
+            session,
+            _context(),
+            {"w1.c0002.p00001": "trad"},
+            judge_prompt="PROMPT",
+            confirm_prompt="CONFIRM",
+            prompt_version="v1",
+            judge_model="m/judge",
+            passes=3,
+        )
+        assert len(outcome.result.issues) == 1
+        assert outcome.result.issues[0].needs_confirmation is True
+    # 3 passes + confirmation nominale + repli, une seule fois ; la reprise est
+    # servie par les caches (passes et repli), aucun appel supplémentaire.
+    assert len(bodies) == 5
+    confirmation_bodies = [b for b in bodies if "Vérifie ce défaut précis" in b["messages"][1]["content"]]
+    assert len(confirmation_bodies) == 2
+    assert confirmation_bodies[0].get("thinking") != {"type": "disabled"}
+    assert confirmation_bodies[1].get("thinking") == {"type": "disabled"}
+
+
+async def test_judge_window_confirmation_schema_error_keeps_defect(
+    session: AsyncSession, tmp_path: Path
+) -> None:
+    """Confirmation en dégradation de schéma : défaut conservé, aucun repli,
+    jamais bloquant (avis consultatif)."""
+    bodies: list[dict] = []
+
+    def handler(model: str, body: dict) -> str:
+        bodies.append(body)
+        user = body["messages"][1]["content"]
+        if "(passe" in user:
+            if "(passe 1/3)" in user:
+                return json.dumps({"issues": [_critical_payload()], "confidence": 0.9, "notes": ""})
+            return json.dumps({"issues": [], "confidence": 0.5, "notes": ""})
+        raise LlmSchemaError("sortie de confirmation non conforme")
+
+    gateway = build_stub_gateway(session, make_transport(handler), tmp_path)
+    outcome = await judge_mod.judge_window(
+        gateway,
+        session,
+        _context(),
+        {"w1.c0002.p00001": "trad"},
+        judge_prompt="PROMPT",
+        confirm_prompt="CONFIRM",
+        prompt_version="v1",
+        judge_model="m/judge",
+        passes=3,
+    )
+    assert len(bodies) == 4, "3 passes + 1 confirmation (aucun repli pour un schéma)"
+    assert len(outcome.result.issues) == 1
+    assert outcome.result.issues[0].needs_confirmation is True
 
 
 async def test_judge_window_confirms_minority_severity_escalation(

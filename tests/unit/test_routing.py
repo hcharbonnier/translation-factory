@@ -303,6 +303,28 @@ def test_is_better_tie_keeps_baseline() -> None:
     )
 
 
+def test_is_better_unjudged_candidate_never_replaces_scored_baseline() -> None:
+    """Juge indisponible (`None`) : pas de gagnant fabriqué.
+
+    Un candidat non noté ne remplace jamais une référence notée, même si sa
+    décision déterministe est meilleure — sinon un `accepted` non jugé ferait
+    perdre les défauts du `flagged` jugé.
+    """
+    assert not routing.is_better(
+        RoutingDecision.ACCEPTED, None, RoutingDecision.FLAGGED, 0.9,
+        candidate_accepted=4, baseline_accepted=0,
+    )
+    # Les deux non notés : décision et acceptés restent départageurs.
+    assert routing.is_better(
+        RoutingDecision.ACCEPTED, None, RoutingDecision.FLAGGED, None,
+        candidate_accepted=4, baseline_accepted=0,
+    )
+    assert not routing.is_better(
+        RoutingDecision.FLAGGED, None, RoutingDecision.FLAGGED, None,
+        candidate_accepted=4, baseline_accepted=4,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Verdict par segment (B-3) : accepted / flagged par segment, jamais de
 # `repair` au niveau segment — le routage de réparation reste de fenêtre.

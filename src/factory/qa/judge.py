@@ -1073,23 +1073,42 @@ async def _confirm_pending(
             confirm_prompt=confirm_prompt,
             user_message=messages[1]["content"],
         )
+        retry_key = idempotency_key(key, _JUDGE_TRUNCATION_RETRY_NAMESPACE)
         async with unit_session(session_factory, session) as s:
-            try:
-                verdict, _call = await gateway.complete(
-                    session=s,
-                    role="judge",
-                    messages=messages,
-                    schema=ConfirmationResult,
-                    idempotency_key=key,
-                    prompt_version=prompt_version,
-                    bible_version=bible_version,
-                    call_context=call_context,
-                )
-            except LlmTruncatedError:
+            known_failure = await _known_truncation(gateway, s, key)
+            verdict: ConfirmationResult | None = None
+            if known_failure is not None:
+                error_cls, _ = known_failure
+                if not issubclass(error_cls, LlmTruncatedError):
+                    # Dégradation de schéma déjà consignée : défaut conservé,
+                    # jamais bloquant (le juge est consultatif).
+                    return True
+                # Troncature déjà consignée : passer directement au repli.
+            else:
+                try:
+                    verdict, _call = await gateway.complete(
+                        session=s,
+                        role="judge",
+                        messages=messages,
+                        schema=ConfirmationResult,
+                        idempotency_key=key,
+                        prompt_version=prompt_version,
+                        bible_version=bible_version,
+                        call_context=call_context,
+                    )
+                except LlmTruncatedError:
+                    verdict = None
+                except LlmResponseError:
+                    # Schéma/réponse vide : le défaut est conservé, jamais bloquant.
+                    return True
+            if verdict is None:
                 # Même remède borné que `_one` : une seule tentative « pensée
-                # coupée ». Si elle échoue, le défaut est **conservé** (jamais
-                # écarté ni bloquant) — le juge reste consultatif.
-                retry_key = idempotency_key(key, _JUDGE_TRUNCATION_RETRY_NAMESPACE)
+                # coupée ». Si elle est déjà consignée en échec, ne pas la
+                # refacturer ; si elle échoue encore, conserver le défaut
+                # (jamais écarté ni bloquant) — le juge reste consultatif.
+                retry_failure = await _known_truncation(gateway, s, retry_key)
+                if retry_failure is not None:
+                    return True
                 try:
                     verdict, _call = await gateway.complete(
                         session=s,
@@ -1105,6 +1124,7 @@ async def _confirm_pending(
                 except LlmResponseError:
                     return True
             await s.commit()
+        assert verdict is not None, "une confirmation rend un verdict ou conserve le défaut"
         return bool(verdict.confirmed)
 
     outcomes = await fan_out(pending, _one, limit=unit_limit(session_factory, concurrency))
