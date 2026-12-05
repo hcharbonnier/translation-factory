@@ -134,6 +134,8 @@ def _source_bundle(items: int = 85) -> Bundle:
 async def _seed_job(session_factory: async_sessionmaker[AsyncSession]) -> int:
     async with session_factory() as session:
         session.add(Work(id="w-i18n", title="Oeuvre"))
+        await session.commit()
+    async with session_factory() as session:
         job = Job(work_id="w-i18n", stage="prepass", status="running")
         session.add(job)
         await session.commit()
