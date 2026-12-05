@@ -267,6 +267,59 @@ assert.equal(
   "echantillons hors fenetre -> plus d'estimation",
 );
 
+// Cadence longue (un chapitre toutes les minutes) : la fenetre adaptative garde
+// tout l'historique de l'etape au lieu de jeter le point precedent apres 45 s.
+const longCadence = computeEta(
+  [etaSample(0, 0), etaSample(120, 2), etaSample(240, 4)],
+  240_000,
+  { adaptiveWindow: true },
+);
+assert.equal(
+  longCadence.remainingMs,
+  360_000,
+  "cadence > 45 s : 2 unites/120 s, 6 restantes -> 6 min",
+);
+assert.equal(longCadence.msPerUnit, 60_000, "cadence longue : duree par unite");
+
+// Ancre de demarrage : un seul echantillon posterieur au debut du job suffit.
+const anchoredStart = computeEta([etaSample(10, 2)], 10_000, {
+  adaptiveWindow: true,
+  anchor: etaSample(0, 0),
+});
+assert.equal(
+  anchoredStart.remainingMs,
+  40_000,
+  "un echantillon + ancre de demarrage : 2 unites/10 s, 8 restantes -> 40 s",
+);
+assert.equal(anchoredStart.msPerUnit, 5_000, "ancre de demarrage : duree par unite");
+
+// Une ancre d'une autre etape est ignoree ; l'estimation repart de l'etape neuve.
+const staleAnchor = computeEta(
+  [etaSample(0, 0, 10, "a"), etaSample(1, 2, 10, "a"), etaSample(2, 3, 10, "b")],
+  2000,
+  { adaptiveWindow: true, anchor: etaSample(0, 0, 10, "a") },
+);
+assert.equal(staleAnchor.remainingMs, null, "ancre d'etape perimee + une seule mesure -> pas d'estimation");
+const newStage = computeEta(
+  [
+    etaSample(0, 0, 10, "a"),
+    etaSample(1, 2, 10, "a"),
+    etaSample(2, 3, 10, "b"),
+    etaSample(3, 5, 10, "b"),
+  ],
+  3000,
+  { adaptiveWindow: true, anchor: etaSample(0, 0, 10, "a") },
+);
+assert.equal(newStage.remainingMs, 2500, "nouvelle etape : 2 unites/s, 5 restantes -> 2.5 s");
+
+// Une ancre dont le total ne correspond pas est ignoree, jamais combinee.
+const mismatchedAnchor = computeEta(
+  [etaSample(0, 2, 10), etaSample(1, 4, 10)],
+  1000,
+  { adaptiveWindow: true, anchor: etaSample(0, 0, 20) },
+);
+assert.equal(mismatchedAnchor.remainingMs, 3000, "ancre de total different ignoree");
+
 const structuredSample = etaSampleFromProgress(
   {
     phase: "translate",

@@ -15,31 +15,65 @@ import {
 
 const EMPTY: EtaEstimate = { remainingMs: null, msPerUnit: null, samples: 0 };
 
+function startedAtMs(startedAt: string | null | undefined): number | null {
+  if (!startedAt) {
+    return null;
+  }
+  const parsed = Date.parse(startedAt);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/**
+ * Anchor the first stage at the job start so a single post-start sample already
+ * yields a rate. Without a usable timestamp the first sample is still kept, but
+ * no rate is inferred from it alone.
+ */
+function stageAnchor(sample: EtaSample, startedAt: string | null | undefined): EtaSample | null {
+  const start = startedAtMs(startedAt);
+  if (start === null || start >= sample.at) {
+    return null;
+  }
+  return { at: start, current: 0, total: sample.total, stage: sample.stage };
+}
+
 /**
  * Collect progress samples while a job runs and recompute the estimate once
- * per second. No sample is created outside a running job, so the display never
- * falls back to a fake rate derived from `started_at`.
+ * per second. No sample is created outside a running job. The estimator keeps
+ * the whole history of the current stage so a gauge that only moves at chapter
+ * boundaries still produces an estimate.
  */
 export function useJobEta(
   progress: JobProgress | null | undefined,
   running: boolean,
+  startedAt?: string | null,
 ): EtaEstimate {
   const samples = useRef<EtaSample[]>([]);
+  const anchor = useRef<EtaSample | null>(null);
   const [tick, setTick] = useState(() => Date.now());
 
   useEffect(() => {
     if (!running) {
       samples.current = [];
+      anchor.current = null;
       return;
     }
     if (!progress) {
       return;
     }
+    const last = samples.current[samples.current.length - 1];
     const sample = etaSampleFromProgress(progress, Date.now());
-    if (sample) {
-      pushEtaSample(samples.current, sample);
+    if (!sample) {
+      return;
     }
-  }, [progress, running]);
+    if (!last) {
+      anchor.current = stageAnchor(sample, startedAt);
+    } else if (last.stage !== sample.stage || last.total !== sample.total) {
+      // A new stage starts at an unknown time: job start no longer applies.
+      samples.current = [];
+      anchor.current = null;
+    }
+    pushEtaSample(samples.current, sample);
+  }, [progress, running, startedAt]);
 
   useEffect(() => {
     if (!running) {
@@ -53,7 +87,10 @@ export function useJobEta(
   if (!running) {
     return EMPTY;
   }
-  return computeEta(samples.current, tick);
+  return computeEta(samples.current, tick, {
+    adaptiveWindow: true,
+    anchor: anchor.current,
+  });
 }
 
 /** Concise ETA line: `~ 12 min remaining` or `calculating...`. */
