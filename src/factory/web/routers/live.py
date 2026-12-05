@@ -1,6 +1,6 @@
 """Webui : compteurs temps reel du bandeau (`GET /api/live`) et detail LLM.
 
-Lecture seule, reservee aux comptes `reader`+. Trois sources :
+Lecture seule, reservee aux comptes `reader`+. Quatre sources :
 
 - **Requetes LLM en vol** : registre process-local `factory.llm.inflight`. Le
   processus web ne voit que les appels qu'il emet lui-meme ; les appels d'un
@@ -9,6 +9,11 @@ Lecture seule, reservee aux comptes `reader`+. Trois sources :
 - **Jobs actifs** : table `jobs`, statuts actifs du gestionnaire
   (`ACTIVE_STATUSES`), jointure sur `works` pour le titre. Liste plafonnee a 50,
   les plus recents d'abord ; `count` reste le total.
+- **Traductions de langues d'interface** : projetees depuis les fichiers
+  `artifacts/i18n/<code>.state.json` (aucune ligne `jobs`, aucune migration).
+  Seules les taches actives du **processus web courant** sont listees ; la
+  visibilite est donc limitee a la duree de vie du processus, comme l'etat
+  `interrupted` de l'endpoint d'avancement apres un redemarrage.
 - **Detail d'un appel** (`GET /api/live/llm/{call_id}`) : registre d'abord (en
   vol ou cache borne des appels recemment termines), puis table `llm_calls` pour
   un identifiant persiste. Le corps n'est present que si le debug opt-in etait
@@ -20,6 +25,7 @@ opt-in, le corps JSON assaini qui a ete emis.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -28,6 +34,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from factory.db.orm import Job, LlmCall, Work
 from factory.llm import inflight
+from factory.llm.config_store import effective_settings
+from factory.locales.state import iter_states
 from factory.orchestration.manager import ACTIVE_STATUSES
 from factory.web.deps import AuthContext, get_session, require_role
 from factory.web.payload_view import (
@@ -36,6 +44,7 @@ from factory.web.payload_view import (
     row_payload_view,
     thinking_flag,
 )
+from factory.web.routers import locales as locales_router
 from factory.web.schemas import (
     LiveJobOut,
     LiveJobsOut,
@@ -43,6 +52,7 @@ from factory.web.schemas import (
     LiveLlmCallOut,
     LiveLlmOut,
     LiveOut,
+    LocaleJobOut,
     Role,
 )
 
@@ -143,9 +153,69 @@ def _entry_detail(entry: dict[str, Any], row: LlmCall | None) -> dict[str, Any]:
     }
 
 
+def _as_int(value: Any, default: int = 0) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _as_float(value: Any, default: float = 0.0) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _started_at(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def _text(value: Any) -> str:
+    return str(value).strip() if value else ""
+
+
+def _locale_jobs(settings: Any) -> list[LocaleJobOut]:
+    """Traductions de langues actives, projetees depuis les fichiers d'etat.
+
+    Le registre des taches est process-local : un etat `running` laisse par un
+    processus precedent est ignore (l'avancement le signale comme interrompu).
+    """
+    active = locales_router.running_translation_codes()
+    jobs: list[LocaleJobOut] = []
+    seen: set[str] = set()
+    for state in iter_states(settings):
+        code = _text(state.get("code"))
+        if not code or code in seen or code not in active:
+            continue
+        if state.get("status") != "running":
+            continue
+        seen.add(code)
+        jobs.append(
+            LocaleJobOut(
+                code=code,
+                label=_text(state.get("label")) or code,
+                status="running",
+                done=_as_int(state.get("done", 0)),
+                total=_as_int(state.get("total", 0)),
+                started_at=_started_at(state.get("started_at")),
+                model=_text(state.get("model")),
+                cost_usd=_as_float(state.get("cost_usd", 0.0)),
+            )
+        )
+    return jobs
+
+
 @router.get("/live", response_model=LiveOut)
-async def get_live(auth: Viewer, session: DbSession) -> LiveOut:
+async def get_live(request: Request, auth: Viewer, session: DbSession) -> LiveOut:
     del auth
+
+    settings = await effective_settings(session, request.app.state.orchestrator.settings)
 
     calls = inflight.snapshot()
     completed = inflight.completed_snapshot()
@@ -192,7 +262,7 @@ async def get_live(auth: Viewer, session: DbSession) -> LiveOut:
         ],
     )
 
-    return LiveOut(llm=llm, jobs=jobs)
+    return LiveOut(llm=llm, jobs=jobs, locale_jobs=_locale_jobs(settings))
 
 
 @router.get("/live/llm/{call_id}", response_model=LiveLlmCallDetailOut)

@@ -958,9 +958,23 @@ export interface LiveJobs {
   jobs: LiveJob[];
 }
 
+/** Traduction de langue d'interface en cours (projetee depuis son etat). */
+export interface LocaleJob {
+  code: string;
+  label: string;
+  status: string;
+  done: number;
+  total: number;
+  started_at: string | null;
+  model: string;
+  cost_usd: number;
+}
+
 export interface LiveSnapshot {
   llm: LiveLlm;
   jobs: LiveJobs;
+  /** Traductions de langues d'interface actives (visibilite processus). */
+  locale_jobs: LocaleJob[];
 }
 
 export interface WorkArchive {

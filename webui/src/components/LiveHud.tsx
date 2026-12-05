@@ -10,6 +10,7 @@ import {
   type LiveLlmCall,
   type LiveLlmCallDetail,
   type LiveSnapshot,
+  type LocaleJob,
 } from "../api";
 import { useI18n } from "../i18n";
 import { Chip, cn, JOB_STATUS_KEYS, LLM_CALL_STATUS_KEYS, StatusPill } from "../ui";
@@ -25,7 +26,7 @@ const INFLIGHT_STATUSES = new Set(["queued", "rate_limited", "running"]);
 /** Borne des resolutions ponctuelles d'un statut final (une par ligne). */
 const MAX_FALLBACK_LOOKUPS = 5;
 
-type DetailKind = "llm" | "jobs";
+type DetailKind = "llm" | "jobs" | "locales";
 
 function isInflightStatus(status: string): boolean {
   return INFLIGHT_STATUSES.has(status);
@@ -314,6 +315,8 @@ export function LiveHud() {
   const jobsCount = asNumber(data?.jobs.count);
   const calls = (data?.llm.calls ?? []).slice(0, DETAIL_LIMIT);
   const jobs = (data?.jobs.jobs ?? []).slice(0, DETAIL_LIMIT);
+  const localeJobs = (data?.locale_jobs ?? []).slice(0, DETAIL_LIMIT);
+  const localeCount = localeJobs.length;
   // Le dialogue garde les lignes vues ; le badge reste le compte en vol seul.
   const visibleCalls = (open === "llm" ? retainedCalls : calls).slice(0, DETAIL_LIMIT);
 
@@ -476,6 +479,26 @@ export function LiveHud() {
           <span>{t("hud.jobs.short")}</span>
           <span className="tabular-nums font-semibold text-ink">{jobsCount}</span>
         </button>
+
+        {localeCount > 0 && (
+          <button
+            type="button"
+            onClick={() => setOpen("locales")}
+            aria-label={t("hud.locales.aria", { count: localeCount })}
+            aria-haspopup="dialog"
+            aria-expanded={open === "locales"}
+            title={t("hud.locales.title")}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-pill border px-2.5 py-1 text-xs font-medium transition-colors",
+              "border-line-strong bg-surface-2 text-ink-soft hover:border-accent hover:text-accent-ink",
+              live.isError && "border-danger/50 text-danger",
+            )}
+          >
+            <span className="size-1.5 rounded-full bg-warn" aria-hidden="true" />
+            <span>{t("hud.locales.short")}</span>
+            <span className="tabular-nums font-semibold text-ink">{localeCount}</span>
+          </button>
+        )}
       </div>
 
       {open !== null &&
@@ -496,10 +519,14 @@ export function LiveHud() {
             >
               <header className="flex flex-wrap items-center gap-2.5 border-b border-line px-6 py-4">
                 <h2 id={titleId} className="text-base font-semibold text-ink">
-                  {open === "llm" ? t("hud.title.llm") : t("hud.title.jobs")}
+                  {open === "llm"
+                    ? t("hud.title.llm")
+                    : open === "jobs"
+                      ? t("hud.title.jobs")
+                      : t("hud.title.locales")}
                 </h2>
-                <Chip tone={open === "llm" ? "run" : "accent"}>
-                  {open === "llm" ? llmCount : jobsCount}
+                <Chip tone={open === "llm" ? "run" : open === "jobs" ? "accent" : "warn"}>
+                  {open === "llm" ? llmCount : open === "jobs" ? jobsCount : localeCount}
                 </Chip>
                 <span className="text-xs text-ink-mute">{t("hud.refresh_note")}</span>
                 <button
@@ -586,6 +613,61 @@ export function LiveHud() {
                               </td>
                             </tr>
                           ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )
+                ) : open === "locales" ? (
+                  localeJobs.length === 0 ? (
+                    <p className="text-sm text-ink-mute">{t("hud.empty.locales")}</p>
+                  ) : (
+                    <div className="ui-scroll overflow-x-auto">
+                      <table className="w-full border-collapse text-sm">
+                        <caption className="sr-only">{t("hud.title.locales")}</caption>
+                        <thead>
+                          <tr className="border-b border-line text-start text-xs uppercase tracking-wide text-ink-mute">
+                            <th scope="col" className="px-2 py-2">{t("hud.col.language")}</th>
+                            <th scope="col" className="px-2 py-2">{t("hud.col.status")}</th>
+                            <th scope="col" className="px-2 py-2">{t("hud.col.started")}</th>
+                            <th scope="col" className="px-2 py-2">{t("hud.col.progress")}</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {localeJobs.map((job: LocaleJob) => {
+                            const statusKey = JOB_STATUS_KEYS[job.status];
+                            return (
+                              <tr
+                                key={job.code}
+                                className="border-b border-line/60 last:border-0"
+                              >
+                                <td className="px-2 py-2">
+                                  <div className="font-medium text-ink">
+                                    {job.label || job.code}
+                                  </div>
+                                  {job.label && job.label !== job.code && (
+                                    <div className="ui-mono text-xs text-ink-mute">{job.code}</div>
+                                  )}
+                                </td>
+                                <td className="px-2 py-2">
+                                  <StatusPill
+                                    status={job.status}
+                                    label={statusKey ? label(statusKey) : job.status}
+                                  />
+                                </td>
+                                <td className="px-2 py-2 tabular-nums text-ink-mute">
+                                  {formatTime(job.started_at, locale)}
+                                </td>
+                                <td className="px-2 py-2 text-ink-soft">
+                                  {job.total > 0
+                                    ? t("hud.locale.progress", {
+                                        done: job.done,
+                                        total: job.total,
+                                      })
+                                    : "--"}
+                                </td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>

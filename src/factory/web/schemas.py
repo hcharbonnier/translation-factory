@@ -1465,9 +1465,29 @@ class LiveJobsOut(BaseModel):
     jobs: list[LiveJobOut]
 
 
+class LocaleJobOut(BaseModel):
+    """Traduction de langue d'interface en cours, projetee depuis son etat.
+
+    Ces lignes ne sont pas des `jobs` : `POST /api/locales` n'ecrit aucune
+    ligne dans la table `jobs` et la visibilite est limitee a la duree de vie du
+    processus web (un etat `running` orphelin apres redemarrage est ignore).
+    """
+
+    code: str
+    label: str = ""
+    status: str
+    done: int = 0
+    total: int = 0
+    started_at: datetime | None = None
+    model: str = ""
+    cost_usd: float = 0.0
+
+
 class LiveOut(BaseModel):
     llm: LiveLlmOut
     jobs: LiveJobsOut
+    #: Traductions de langues d'interface actives (registre process-local).
+    locale_jobs: list[LocaleJobOut] = Field(default_factory=list)
 
 
 # ------------------------------------------------------------- W7 : analytics
