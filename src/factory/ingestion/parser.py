@@ -101,6 +101,18 @@ class ParsedWork:
 _MIN_PROSE_BLOCK_CHARS = 60
 
 
+def _normalize_newlines(text: str) -> str:
+    """Unifie CRLF/CR en LF avant tout découpage.
+
+    Le découpage se fait ligne à ligne sur ``\\n`` : un fichier CR seul (ancien
+    Mac) ne produisait qu'une ligne, donc un chapitre unique ; en CRLF, les
+    ``\\r`` restaient collés aux lignes internes. La normalisation est
+    déterministe et s'applique à tous les chemins (règles, heuristique,
+    chapitre unique), avant toute extraction de titre.
+    """
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def _effective_rules(
     profile: LanguageProfile, chapter_regex: str | None
 ) -> tuple[ChapterRule, ...]:
@@ -153,6 +165,8 @@ def _split_lines_into_chapters(
     pending_volume: str | None = None
     has_pending_volume = False
     prose_since_volume = False
+
+    text = _normalize_newlines(text)
 
     def flush() -> None:
         nonlocal current_index, current_title, current_volume, current_lines
@@ -225,6 +239,7 @@ def heuristic_chapters(
 
     Retourne (chapitres, renuméroté) ou None si le découpage est rejeté.
     """
+    text = _normalize_newlines(text)
     lines = text.split("\n")
     structured: list[tuple[int, int | None]] = []
     generic: list[int] = []
@@ -294,6 +309,7 @@ def parse_text(
     AVANT les patterns latins (filet de sécurité) : le détecteur est agnostique
     du script (« Глава 1 », « الفصل 12 »…), pas une liste de mots latins.
     """
+    raw = _normalize_newlines(raw)
     resolved = language if language is not None else detect_language(raw)
     profile = get_profile(resolved)
     rules = _effective_rules(profile, chapter_regex)
