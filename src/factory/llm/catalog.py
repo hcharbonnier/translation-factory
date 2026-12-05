@@ -48,10 +48,9 @@ class BackendHealth:
 
 
 def _short_error(exc: BaseException) -> str:
-    """Type et message courts ; les identifiants d'URL sont retirés."""
+    """Type et message courts ; toute URL (donc tout credential d'URL) est masquée."""
     message = " ".join(str(exc).split())
-    # `https://user:pass@host/...` → `https://host/...` (jamais un credential).
-    message = re.sub(r"//[^/@\s]+@", "//", message)
+    message = re.sub(r"\w[\w+.-]*://\S+", "<url>", message)
     return f"{type(exc).__name__}: {message}"[:200] if message else type(exc).__name__
 
 

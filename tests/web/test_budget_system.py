@@ -309,6 +309,34 @@ async def test_system_health_llm_all_reachable_including_401(
     assert health["status"] == "ok"
 
 
+async def test_system_health_llm_probes_backends_concurrently(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _seed_backend(harness, "first")
+    await _seed_backend(harness, "second")
+    first_started = asyncio.Event()
+    second_started = asyncio.Event()
+
+    async def fake_probe(
+        backend: Any, *, timeout_s: float = 3.0, transport: Any = None
+    ) -> BackendHealth:
+        del timeout_s, transport
+        if backend.name == "first":
+            first_started.set()
+            await asyncio.wait_for(second_started.wait(), timeout=1.0)
+        else:
+            second_started.set()
+            await asyncio.wait_for(first_started.wait(), timeout=1.0)
+        return BackendHealth(
+            backend_id=backend.id, name=backend.name, ok=True, status_code=200
+        )
+
+    monkeypatch.setattr(system_router, "probe_backend", fake_probe)
+    # Chaque sonde attend l'autre : une exécution séquentielle expirerait ici.
+    llm = _service(await _health(harness), "llm")
+    assert llm["ok"] is True
+
+
 async def test_system_health_response_never_leaks_secrets(
     harness: Harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -359,6 +387,23 @@ async def test_probe_backend_http_response_or_transport_failure() -> None:
     assert down.ok is False
     assert down.status_code is None
     assert "ConnectError" in (down.detail or "")
+
+    # Une URL avec identifiants ne fuit jamais dans l'erreur courte.
+    secret = types.SimpleNamespace(
+        id="bk_secret", name="secret", base_url="https://user:pass@backend.invalid/v1"
+    )
+    secret_down = await probe_backend(secret, transport=httpx.MockTransport(refuse))
+    assert secret_down.ok is False
+    assert "user:pass" not in (secret_down.detail or "")
+    assert "://" not in (secret_down.detail or "")
+
+    # Une adresse invalide est un échec de transport, pas une exception API.
+    bad = types.SimpleNamespace(id="bk_bad", name="bad", base_url="http://[::1")
+    bad_result = await probe_backend(
+        bad, transport=httpx.MockTransport(lambda _request: httpx.Response(200))
+    )
+    assert bad_result.ok is False
+    assert "://" not in (bad_result.detail or "")
 
 
 async def test_personal_sessions_list_and_revoke(make_client, app) -> None:

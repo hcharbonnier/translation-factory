@@ -7,7 +7,6 @@ réel (`temporalio`). Le workflow_id reste `book-{work_id}` (parité avec la CLI
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import time
 from dataclasses import asdict, dataclass, is_dataclass
 from typing import Any, Protocol
@@ -39,34 +38,44 @@ def _short_error(exc: BaseException) -> str:
 async def probe_temporal(
     address: str, *, timeout_s: float = TEMPORAL_PROBE_TIMEOUT_S
 ) -> TemporalReachability:
-    """Sonde réelle d'un serveur Temporal : connexion puis RPC système, client fermé.
+    """Sonde réelle d'un serveur Temporal : RPC de santé borné, client non retenu.
 
     `Client.connect` seul ne prouve rien (la connexion gRPC est paresseuse) :
-    la sonde émet un RPC léger (`GetSystemInfo`) et le borne par `asyncio.wait_for`.
-    Aucune commande n'est envoyée : la sonde ne démarre, ne met en pause et
-    n'arrête rien.
+    la sonde ouvre un client `lazy`, émet le RPC de santé du `WorkflowService`
+    avec un timeout, puis relâche sa référence. `temporalio` 1.34 n'expose
+    aucun `close` sur le client : supprimer la dernière référence laisse
+    SDK-core libérer la connexion. Aucune commande n'est envoyée : la sonde ne
+    démarre, ne met en pause et n'arrête rien.
     """
-    from temporalio.api.workflowservice.v1 import GetSystemInfoRequest
+    from datetime import timedelta
+
     from temporalio.client import Client
 
     started = time.perf_counter()
-    client: Any = None
 
-    async def _connect_and_call() -> None:
-        nonlocal client
-        client = await Client.connect(address)
-        await client.workflow_service.get_system_info(GetSystemInfoRequest())
+    async def _connect_and_check() -> bool:
+        client = await Client.connect(address, lazy=True)
+        try:
+            return await client.service_client.check_health(
+                timeout=timedelta(seconds=timeout_s)
+            )
+        finally:
+            # Pas de `client.close()` dans temporalio 1.34 : relâcher la
+            # référence permet à SDK-core de fermer la connexion.
+            del client
 
     try:
-        await asyncio.wait_for(_connect_and_call(), timeout=timeout_s)
+        serving = await asyncio.wait_for(_connect_and_check(), timeout=timeout_s)
     except Exception as exc:  # noqa: BLE001 - la sonde doit rapporter l'échec
         latency_ms = int((time.perf_counter() - started) * 1000)
         return TemporalReachability(ok=False, latency_ms=latency_ms, detail=_short_error(exc))
-    finally:
-        if client is not None:
-            with contextlib.suppress(Exception):
-                await client.close()
     latency_ms = int((time.perf_counter() - started) * 1000)
+    if not serving:
+        return TemporalReachability(
+            ok=False,
+            latency_ms=latency_ms,
+            detail="serveur joignable mais WorkflowService non disponible",
+        )
     return TemporalReachability(ok=True, latency_ms=latency_ms)
 
 
@@ -158,13 +167,8 @@ class RealTemporalBridge:
             self._client = await Client.connect(self._address)
         return self._client
 
-    @property
-    def address(self) -> str:
-        """Adresse configurée (jamais un secret), pour l'affichage et le diagnostic."""
-        return self._address
-
     async def probe(self) -> TemporalReachability:
-        """Sonde de joignabilité (connexion réelle + RPC système, client éphémère)."""
+        """Sonde de joignabilité (RPC de santé réel, client éphémère)."""
         return await probe_temporal(self._address)
 
     async def _handle(self, workflow_id: str) -> Any:

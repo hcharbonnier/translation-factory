@@ -1,7 +1,7 @@
 """Webui : système (W6.5) — santé des services et pilotage du budget.
 
 - `GET /api/system/health` : DB, serveur Temporal et backends LLM (conf en base)
-  les états sont **réels** : `SELECT 1` pour la base, sonde bornée pour
+  dont les états sont **réels** : `SELECT 1` pour la base, sonde bornée pour
   Temporal, sonde HTTP concurrente de chaque backend pour le LLM ;
 - `GET /api/budget` + `POST /api/budget/{pause,resume,stop}` : plafond, consommé,
   statut auto (90 % / 100 %) et commandes de l'opérateur (rôle éditeur+, journal
@@ -39,9 +39,9 @@ DbSession = Annotated[AsyncSession, Depends(get_session)]
 
 
 def _short_detail(exc: BaseException) -> str:
-    """Message court sans secret : identifiants d'URL et mots de passe masqués."""
+    """Message court sans secret : URL et mots de passe masqués."""
     message = " ".join(str(exc).split())
-    message = re.sub(r"//[^/@\s]+@", "//", message)
+    message = re.sub(r"\w[\w+.-]*://\S+", "<url>", message)
     message = re.sub(r"(?i)password=\S+", "password=***", message)
     return f"{type(exc).__name__}: {message}"[:200] if message else type(exc).__name__
 
@@ -65,17 +65,17 @@ async def _temporal_health(temporal: object | None) -> ServiceHealthOut:
         )
     try:
         result = await asyncio.wait_for(probe(), timeout=TEMPORAL_PROBE_TIMEOUT_S + 1.0)
+        if not result.ok:
+            return ServiceHealthOut(
+                name="temporal",
+                ok=False,
+                status="down",
+                detail=result.detail or "serveur injoignable",
+            )
+        latency = f" en {result.latency_ms} ms" if result.latency_ms is not None else ""
+        return ServiceHealthOut(name="temporal", ok=True, status="ok", detail=f"joignable{latency}")
     except Exception as exc:  # noqa: BLE001 - la santé doit dire l'échec
         return ServiceHealthOut(name="temporal", ok=False, status="down", detail=_short_detail(exc))
-    if not result.ok:
-        return ServiceHealthOut(
-            name="temporal",
-            ok=False,
-            status="down",
-            detail=result.detail or "serveur injoignable",
-        )
-    latency = f" en {result.latency_ms} ms" if result.latency_ms is not None else ""
-    return ServiceHealthOut(name="temporal", ok=True, status="ok", detail=f"joignable{latency}")
 
 
 async def _llm_health(session: AsyncSession) -> ServiceHealthOut:
