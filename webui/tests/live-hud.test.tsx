@@ -706,7 +706,7 @@ describe("LiveHud", () => {
 
     // Aucune ligne n'est reinterrogee ensuite.
     await client.refetchQueries({ queryKey: ["live"] });
-    await waitFor(() => expect(within(llmDialog()).getByText("running")).toBeTruthy());
+    await waitFor(() => expect(within(llmDialog()).getAllByText("running")).toHaveLength(7));
     expect(lookups()).toHaveLength(7);
   });
 });
