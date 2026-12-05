@@ -1068,9 +1068,9 @@ def _check_reasoning_choice(
 
     Source unique de la validation, partagee par la sauvegarde de role et
     l'apercu d'impact. Profil publie (`reasoning_options`) -> le choix doit y
-    etre conforme ; profil inconnu (saisie libre) -> controle structurel
-    seulement. Regle absolue : `thinking: false` + un levier de raisonnement est
-    refuse.
+    etre conforme ; profil inconnu -> controle structurel **et** garde de
+    borne (aucun profil publie ne permet de garantir la borne). Regle absolue :
+    `thinking: false` + un levier de raisonnement est refuse.
 
     Garde de borne : un modele dont le raisonnement ne peut pas etre borne
     (profil inconnu, ou raisonnement impose) refuse la sauvegarde quand le role

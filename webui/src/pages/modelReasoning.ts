@@ -63,7 +63,7 @@ export function reasoningCompatibility(
   }
   if (options.type === "toggle") {
     const mandatory =
-      options.mandatory === true ||
+      Boolean(options.mandatory) ||
       options.can_disable === false ||
       options.disable === false;
     if (mandatory) {

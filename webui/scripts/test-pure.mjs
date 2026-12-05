@@ -594,6 +594,21 @@ assert.equal(
   "reasoning_mandatory",
   "toggle can_disable=false : raisonnement impose",
 );
+assert.equal(
+  reasoningCompatibility({ type: "toggle", disable: false }).reason,
+  "reasoning_mandatory",
+  "toggle disable=false : raisonnement impose",
+);
+assert.equal(
+  reasoningCompatibility({ type: "toggle", mandatory: "true" }).status,
+  "incompatible",
+  "mandatory truthy (chaine) : incompatible, pas de faux compatible",
+);
+assert.equal(
+  reasoningCompatibility({ type: "toggle", mandatory: true, can_disable: true }).status,
+  "incompatible",
+  "champs contradictoires : le risque publie gagne",
+);
 assert.equal(reasoningCompatibility(null).status, "incompatible", "profil absent : incompatible");
 assert.equal(reasoningCompatibility(null).reason, "unknown", "profil absent : unknown");
 

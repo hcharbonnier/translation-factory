@@ -63,6 +63,39 @@ def test_listing_carries_mandatory_reasoning() -> None:
             {"supported_parameters": ["reasoning"], "reasoning": {"mandatory": False}}
         )
     ) == {"type": "toggle"}
+    # Variantes de refus de desactivation, meme sans `mandatory`.
+    for flag in ("can_disable", "disable"):
+        details = catalog.listing_details(
+            {"supported_parameters": ["reasoning"], "reasoning": {flag: False}}
+        )
+        assert details["reasoning"] == {flag: False}
+        assert catalog.derive_reasoning_options(details) == {
+            "type": "toggle",
+            flag: False,
+        }
+    # Champs contradictoires : le risque publie gagne, jamais un faux compatible.
+    contradictory = catalog.listing_details(
+        {
+            "supported_parameters": ["reasoning"],
+            "reasoning": {"mandatory": True, "can_disable": True},
+        }
+    )
+    assert contradictory["reasoning"] == {"mandatory": True}
+    assert catalog.derive_reasoning_options(contradictory) == {
+        "type": "toggle",
+        "mandatory": True,
+    }
+    both_refusals = catalog.listing_details(
+        {
+            "supported_parameters": ["reasoning"],
+            "reasoning": {"mandatory": False, "can_disable": False, "disable": False},
+        }
+    )
+    assert catalog.derive_reasoning_options(both_refusals) == {
+        "type": "toggle",
+        "can_disable": False,
+        "disable": False,
+    }
 
 
 def test_dev_reasoning_options_keeps_the_most_expressive_profile() -> None:

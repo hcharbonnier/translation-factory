@@ -279,8 +279,12 @@ def reasoning_compatibility(
             reason=REASONING_REASON_EFFORT,
         )
     if profile == "toggle":
+        # Tout risque publie gagne : `mandatory` est lu par verite (bool, 1,
+        # chaine non vide) et une desactivation explicitement refusee
+        # (`can_disable: false`, `disable: false`) suffit. Des champs
+        # contradictoires ne peuvent donc jamais produire un faux compatible.
         mandatory = (
-            reasoning_options.get("mandatory") is True
+            bool(reasoning_options.get("mandatory"))
             or reasoning_options.get("can_disable") is False
             or reasoning_options.get("disable") is False
         )

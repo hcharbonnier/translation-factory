@@ -11,10 +11,13 @@ import pytest
 from factory.llm.roles import (
     DEFAULT_EFFORT_LADDER,
     ModelsConfig,
+    ReasoningCompatibility,
     RoleConfig,
     RoleConfigError,
     ensure_effort_ladder_ordered,
     escalate_effort,
+    reasoning_compatibility,
+    reasoning_guard_blocks,
     without_thinking,
 )
 
@@ -189,3 +192,72 @@ def test_effort_ladder_not_in_spec() -> None:
         model="m/x", thinking=True, reasoning_effort="mid", effort_ladder=("low", "mid", "xhigh")
     )
     assert plain.spec == qwen.spec == "m/x|thinking:on|effort:mid"
+
+
+def test_reasoning_compatibility_classification() -> None:
+    """Budget dur, effort indicatif, toggle fiable, impose/inconnu incompatible."""
+    budget = reasoning_compatibility({"type": "budget_tokens", "min": 1024})
+    assert budget.status == "compatible" and budget.hard_bound is True
+
+    effort = reasoning_compatibility({"type": "effort", "values": ["low", "high"]})
+    assert effort.status == "indicative" and effort.hard_bound is False
+
+    assert reasoning_compatibility({"type": "toggle"}).status == "compatible"
+
+    for options in (
+        {"type": "toggle", "mandatory": True},
+        {"type": "toggle", "mandatory": 1},
+        {"type": "toggle", "mandatory": "true"},
+        {"type": "toggle", "can_disable": False},
+        {"type": "toggle", "disable": False},
+        # Contradictions : tout refus publie gagne, jamais un faux compatible.
+        {"type": "toggle", "mandatory": True, "can_disable": True},
+        {"type": "toggle", "mandatory": False, "can_disable": False},
+    ):
+        compat = reasoning_compatibility(options)
+        assert compat.status == "incompatible", options
+        assert compat.reason == "reasoning_mandatory", options
+        assert compat.can_disable is False
+
+    unknown = reasoning_compatibility(None)
+    assert unknown.status == "incompatible" and unknown.reason == "unknown"
+    assert reasoning_compatibility({"type": "other"}).reason == "unknown"
+
+
+def test_reasoning_guard_policy() -> None:
+    """Politique : demande explicite bloquee sur profil inconnu, heritage tolere.
+
+    `thinking=None` n'envoie aucun levier : c'est un heritage du provider, pas
+    une demande explicite. Le bloquer refuserait toutes les affectations
+    existantes sur un modele sans metadonnees (modele manuel/local). Le garde
+    bloque donc des qu'un raisonnement est reellement demande, et toujours un
+    raisonnement impose.
+    """
+    unknown = reasoning_compatibility(None)
+    mandatory = reasoning_compatibility({"type": "toggle", "mandatory": True})
+    effort = reasoning_compatibility({"type": "effort"})
+
+    def blocks(
+        compat: ReasoningCompatibility,
+        thinking: bool | None,
+        effort_value: str | None = None,
+        budget: int | None = None,
+    ) -> bool:
+        return reasoning_guard_blocks(
+            compat,
+            thinking=thinking,
+            reasoning_effort=effort_value,
+            reasoning_budget=budget,
+        )
+
+    assert blocks(unknown, None) is False
+    assert blocks(unknown, False) is False
+    assert blocks(unknown, True) is True
+    assert blocks(unknown, None, effort_value="high") is True
+    assert blocks(unknown, None, budget=4096) is True
+
+    assert blocks(mandatory, None) is True
+    assert blocks(mandatory, False) is True
+
+    assert blocks(effort, True) is False
+    assert blocks(reasoning_compatibility({"type": "budget_tokens"}), True) is False
