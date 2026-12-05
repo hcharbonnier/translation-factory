@@ -854,7 +854,6 @@ export function BiblePage() {
               <Select
                 className="w-44"
                 value={typeFilter}
-                aria-label={t("bible.filter.type")}
                 onChange={(e) => setTypeFilter(e.target.value)}
               >
                 <option value="all">
@@ -878,7 +877,6 @@ export function BiblePage() {
               <Select
                 className="w-44"
                 value={decisionFilter}
-                aria-label={t("bible.filter.decision")}
                 onChange={(e) =>
                   setDecisionFilter(e.target.value as (typeof DECISION_FILTERS)[number])
                 }
@@ -898,7 +896,6 @@ export function BiblePage() {
               <Select
                 className="w-44"
                 value={genderFilter}
-                aria-label={t("bible.filter.gender")}
                 onChange={(e) =>
                   setGenderFilter(e.target.value as (typeof GENDER_FILTERS)[number])
                 }

@@ -235,7 +235,6 @@ export function AnalyticsPage() {
                 className="w-36"
                 value={String(days)}
                 onChange={(event) => setDays(Number(event.target.value))}
-                aria-label={t("analytics.period_label")}
               >
                 {PERIODS.map((period) => (
                   <option key={period} value={String(period)}>
@@ -252,7 +251,6 @@ export function AnalyticsPage() {
                 className="w-52"
                 value={workId}
                 onChange={(event) => setWorkId(event.target.value)}
-                aria-label={t("analytics.work_label")}
               >
                 <option value="">{t("analytics.work_all")}</option>
                 {(works.data ?? []).map((work) => (

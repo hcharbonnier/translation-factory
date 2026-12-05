@@ -1067,7 +1067,6 @@ export function ReviewPage() {
             <Select
               className="w-64"
               value={activeChapter}
-              aria-label={t("review.chapter_label")}
               onChange={(e) => setChapterIndex(Number(e.target.value))}
             >
               {chapters.data?.map((c) => (

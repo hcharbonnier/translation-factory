@@ -55,9 +55,7 @@ export function useDialogFocus<T extends HTMLElement>(
         return;
       }
       if (event.key !== "Tab") return;
-      const focusable = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
-        (node) => node.offsetParent !== null || node === document.activeElement,
-      );
+      const focusable = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE));
       if (focusable.length === 0) {
         event.preventDefault();
         container.focus();
