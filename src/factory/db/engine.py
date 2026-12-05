@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from logging import getLogger
+from logging import INFO, getLogger
 from typing import Any
 
 from sqlalchemy import event, make_url
@@ -29,6 +29,11 @@ log = getLogger(__name__)
 # above them queues on the pool rather than failing. SQLite (dev/pilote) is
 # local and tolerates a larger pool; PostgreSQL stays modest because the
 # server's `max_connections` is shared across clients.
+#
+# `llm_phase_concurrency = 0` means no phase limit, not unlimited DB
+# connections: the pool is still finite and uses the full backend ceiling
+# (150 on SQLite, 40 on PostgreSQL). Excess units wait up to `pool_timeout`
+# (120 s / 60 s) and may then fail with the normal QueuePool timeout.
 _DEFAULT_POOL_SIZE = 10
 _DEFAULT_MAX_OVERFLOW = 20
 _DEFAULT_POOL_TIMEOUT = 30.0
@@ -40,11 +45,6 @@ _SQLITE_POOL_TIMEOUT = 120.0
 _POSTGRES_POOL_SIZE_CAP = 20
 _POSTGRES_MAX_OVERFLOW_CAP = 20
 _POSTGRES_POOL_TIMEOUT = 60.0
-
-# `llm_phase_concurrency = 0` (unlimited) has no phase bound: this documented
-# cap on concurrent sessions stands in for the missing peak. Demand above it
-# queues on the pool.
-_UNLIMITED_PHASE_PEAK = 100
 
 
 def _pool_dimensions(peak: int, pool_cap: int, overflow_cap: int) -> tuple[int, int]:
@@ -65,6 +65,10 @@ _logged_pool_configs: set[tuple[str, int, int, float]] = set()
 
 
 def _log_pool_config(backend: str, pool_size: int, max_overflow: int, pool_timeout: float) -> None:
+    if not log.isEnabledFor(INFO):
+        # Do not mark a configuration as logged when no handler would show it:
+        # a later call after `configure_logging` must still emit the line.
+        return
     key = (backend, pool_size, max_overflow, pool_timeout)
     if key in _logged_pool_configs:
         return
@@ -104,9 +108,15 @@ def make_engine(settings: Settings | None = None, url: str | None = None) -> Asy
         pool_timeout = _DEFAULT_POOL_TIMEOUT
     else:
         phase = settings.llm_phase_concurrency
-        arc = max(1, settings.arc_concurrency)
-        peak = _UNLIMITED_PHASE_PEAK if phase == 0 else arc * (1 + phase)
-        pool_size, max_overflow = _pool_dimensions(peak, pool_cap, overflow_cap)
+        if phase == 0:
+            # No phase limit: use the full backend ceiling. The pool remains a
+            # finite bound; excess units queue, then may time out.
+            pool_size = pool_cap
+            max_overflow = overflow_cap
+        else:
+            arc = max(1, settings.arc_concurrency)
+            peak = arc * (1 + phase)
+            pool_size, max_overflow = _pool_dimensions(peak, pool_cap, overflow_cap)
     _log_pool_config(backend, pool_size, max_overflow, pool_timeout)
 
     kwargs: dict[str, Any] = {

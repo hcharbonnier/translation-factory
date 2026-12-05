@@ -4,16 +4,19 @@ rattrapage des colonnes de migration (`SQLITE_COLUMN_PATCHES`)."""
 from __future__ import annotations
 
 import asyncio
-from contextlib import AsyncExitStack
+import logging
+from contextlib import AsyncExitStack, suppress
 
 import pytest
 from sqlalchemy.exc import TimeoutError as SATimeoutError
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from factory.config import Settings
+from factory.db import engine as db_engine
 from factory.db.engine import (
     SQLITE_COLUMN_PATCHES,
     SQLITE_INDEX_PATCHES,
+    _pool_dimensions,
     ensure_schema,
     make_engine,
 )
@@ -168,6 +171,19 @@ def _settings(db_url: str, *, phase: int, arc: int) -> Settings:
     )
 
 
+def test_pool_dimensions_edge_cases() -> None:
+    """Formula edges: peak below/at/above the pool cap, overflow floor, and a
+    backend with a small cap."""
+    assert _pool_dimensions(5, 100, 50) == (5, 20)
+    assert _pool_dimensions(10, 100, 50) == (10, 20)
+    assert _pool_dimensions(102, 100, 50) == (100, 20)
+    assert _pool_dimensions(120, 100, 50) == (100, 20)
+    assert _pool_dimensions(121, 100, 50) == (100, 21)
+    assert _pool_dimensions(150, 100, 50) == (100, 50)
+    assert _pool_dimensions(200, 100, 50) == (100, 50)
+    assert _pool_dimensions(200, 20, 20) == (20, 20)
+
+
 async def test_pool_default_phase_matches_historical_sqlite(tmp_path) -> None:
     """Defauts (phase 4, arc 2 -> pointe 10) : le pool reste exactement le
     comportement historique 10 + 20, avec le timeout SQLite porte a 120 s."""
@@ -196,15 +212,43 @@ async def test_pool_phase_50_arc_2_derives_sqlite_capacity(tmp_path) -> None:
         await engine.dispose()
 
 
-async def test_pool_unlimited_phase_uses_documented_cap_sqlite(tmp_path) -> None:
-    """Phase 0 (illimitee) n'a pas de pointe : le plafond documente de 100
-    sessions est utilise pour dimensionner le pool."""
+async def test_pool_arc_concurrency_zero_is_clamped_to_one(tmp_path) -> None:
+    """`arc = max(1, arc_concurrency)` : une valeur nulle (ou negative) ne
+    produit pas une pointe nulle ; arc 0 vaut arc 1 -> pointe 5."""
+    engine = make_engine(_settings(f"sqlite+aiosqlite:///{tmp_path / 'arc.db'}", phase=4, arc=0))
+    try:
+        assert engine.pool.size() == 5
+        assert engine.pool._max_overflow == 20  # type: ignore[attr-defined]
+        assert _capacity(engine) == 25
+    finally:
+        await engine.dispose()
+
+
+async def test_pool_unlimited_phase_uses_full_cap_sqlite(tmp_path) -> None:
+    """Phase 0 (aucune limite de phase) : le pool est une borne finie et
+    utilise le plafond backend complet, 100 + 50 = 150 sur SQLite, avec un
+    timeout de 120 s. Aucune promesse de connexions infinies."""
     engine = make_engine(_settings(f"sqlite+aiosqlite:///{tmp_path / 'unlimited.db'}", phase=0, arc=2))
     try:
         assert engine.pool.size() == 100
-        assert engine.pool._max_overflow == 20  # type: ignore[attr-defined]
-        assert _capacity(engine) == 120
+        assert engine.pool._max_overflow == 50  # type: ignore[attr-defined]
+        assert _capacity(engine) == 150
         assert _pool_timeout(engine) == 120.0
+    finally:
+        await engine.dispose()
+
+
+async def test_pool_unlimited_phase_uses_full_cap_postgres() -> None:
+    """Phase 0 sur PostgreSQL : plafond backend complet 20 + 20 = 40, timeout
+    60 s ; au-dela les unites patientent puis peuvent echouer."""
+    engine = make_engine(
+        _settings("postgresql+psycopg://u:p@localhost:5432/factory", phase=0, arc=2)
+    )
+    try:
+        assert engine.pool.size() == 20
+        assert engine.pool._max_overflow == 20  # type: ignore[attr-defined]
+        assert _capacity(engine) == 40
+        assert _pool_timeout(engine) == 60.0
     finally:
         await engine.dispose()
 
@@ -233,6 +277,129 @@ async def test_pool_explicit_url_without_settings_uses_safe_defaults(tmp_path) -
         assert engine.pool._max_overflow == 20  # type: ignore[attr-defined]
         assert _capacity(engine) == 30
         assert _pool_timeout(engine) == 30.0
+    finally:
+        await engine.dispose()
+
+
+async def test_pool_settings_none_uses_get_settings(tmp_path, monkeypatch) -> None:
+    """`make_engine()` sans URL ni Settings resout `get_settings()` et derive le
+    pool depuis les reglages effectifs."""
+    settings = _settings(f"sqlite+aiosqlite:///{tmp_path / 'env.db'}", phase=50, arc=2)
+    monkeypatch.setattr(db_engine, "get_settings", lambda: settings)
+    engine = make_engine()
+    try:
+        assert engine.pool.size() == 100
+        assert engine.pool._max_overflow == 20  # type: ignore[attr-defined]
+        assert _capacity(engine) == 120
+    finally:
+        await engine.dispose()
+
+
+async def test_pool_config_logged_once_without_secret(monkeypatch, caplog) -> None:
+    """Le log de demarrage est emis une seule fois, sans URL ni secret."""
+    monkeypatch.setattr(db_engine, "_logged_pool_configs", set())
+    settings = _settings(
+        "postgresql+psycopg://user:supersecret@db:5432/factory", phase=50, arc=2
+    )
+    with caplog.at_level(logging.INFO, logger="factory.db.engine"):
+        engine_one = make_engine(settings)
+        engine_two = make_engine(settings)
+    try:
+        messages = [
+            record.getMessage()
+            for record in caplog.records
+            if record.name == "factory.db.engine"
+        ]
+        assert len(messages) == 1
+        assert "backend=postgresql" in messages[0]
+        assert "pool_size=20" in messages[0]
+        assert "max_overflow=20" in messages[0]
+        assert "capacity=40" in messages[0]
+        assert "supersecret" not in messages[0]
+        assert "postgresql+psycopg" not in messages[0]
+    finally:
+        await engine_one.dispose()
+        await engine_two.dispose()
+
+
+async def test_pool_phase_0_queues_within_small_capacity(tmp_path, monkeypatch) -> None:
+    """Phase 0 avec un petit plafond monkeypatche (2 + 1 = 3) : 8 sessions
+    courtes passent toutes sans timeout et le nombre de sessions simultanees ne
+    depasse jamais la capacite (le pool fournit l'attente, pas un semaphore)."""
+    monkeypatch.setattr(db_engine, "_SQLITE_POOL_SIZE_CAP", 2)
+    monkeypatch.setattr(db_engine, "_SQLITE_MAX_OVERFLOW_CAP", 1)
+    engine = make_engine(_settings(f"sqlite+aiosqlite:///{tmp_path / 'queue.db'}", phase=0, arc=2))
+    active = 0
+    peak = 0
+    completed = 0
+
+    async def unit() -> None:
+        nonlocal active, peak, completed
+        async with engine.connect() as conn:
+            active += 1
+            peak = max(peak, active)
+            await asyncio.sleep(0.05)
+            await conn.exec_driver_sql("SELECT 1")
+            active -= 1
+        completed += 1
+
+    try:
+        assert _capacity(engine) == 3
+        async with asyncio.timeout(10):
+            await asyncio.gather(*(unit() for _ in range(8)))
+    finally:
+        await engine.dispose()
+    assert completed == 8
+    assert peak <= 3
+    assert peak >= 2
+
+
+async def test_pool_capacity_one_second_checkout_waits(tmp_path, monkeypatch) -> None:
+    """Capacite 1 : un second checkout attend puis reussit apres la liberation
+    du premier, dans le timeout du pool (pas de deadlock)."""
+    monkeypatch.setattr(db_engine, "_SQLITE_POOL_SIZE_CAP", 1)
+    monkeypatch.setattr(db_engine, "_SQLITE_MAX_OVERFLOW_CAP", 0)
+    engine = make_engine(_settings(f"sqlite+aiosqlite:///{tmp_path / 'wait.db'}", phase=0, arc=1))
+    task: asyncio.Task[None] | None = None
+
+    async def second() -> None:
+        async with engine.connect() as conn:
+            await conn.exec_driver_sql("SELECT 1")
+
+    try:
+        assert _capacity(engine) == 1
+        async with AsyncExitStack() as stack:
+            await stack.enter_async_context(engine.connect())
+            task = asyncio.create_task(second())
+            await asyncio.sleep(0.1)
+            assert not task.done()
+            await stack.aclose()
+            async with asyncio.timeout(5):
+                await task
+        assert task.done()
+    finally:
+        if task is not None and not task.done():
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+        await engine.dispose()
+
+
+async def test_pool_capacity_one_timeout_is_bounded(tmp_path, monkeypatch) -> None:
+    """Capacite 1 avec un timeout court : le second checkout echoue avec le
+    timeout QueuePool documente, pas un deadlock."""
+    monkeypatch.setattr(db_engine, "_SQLITE_POOL_SIZE_CAP", 1)
+    monkeypatch.setattr(db_engine, "_SQLITE_MAX_OVERFLOW_CAP", 0)
+    monkeypatch.setattr(db_engine, "_SQLITE_POOL_TIMEOUT", 0.2)
+    engine = make_engine(_settings(f"sqlite+aiosqlite:///{tmp_path / 'timeout.db'}", phase=0, arc=1))
+    try:
+        assert _capacity(engine) == 1
+        assert _pool_timeout(engine) == 0.2
+        async with AsyncExitStack() as stack:
+            await stack.enter_async_context(engine.connect())
+            with pytest.raises(SATimeoutError, match="QueuePool limit"):
+                async with engine.connect():
+                    pass
     finally:
         await engine.dispose()
 
