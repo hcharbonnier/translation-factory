@@ -140,7 +140,7 @@ describe("Roles reasoning guardrail", () => {
     expect(await screen.findByText("non compatible")).toBeTruthy();
     expect(saveButton().disabled).toBe(false);
 
-    fireEvent.change(screen.getByLabelText("Thinking"), { target: { value: "on" } });
+    fireEvent.change(screen.getAllByRole("combobox")[1], { target: { value: "on" } });
 
     await waitFor(() => expect(saveButton().disabled).toBe(true));
     expect(
@@ -155,10 +155,11 @@ describe("Roles reasoning guardrail", () => {
     await screen.findAllByText("judge");
     expect(await screen.findByText("indicative")).toBeTruthy();
 
-    fireEvent.change(screen.getByLabelText("Thinking"), { target: { value: "on" } });
+    fireEvent.change(screen.getAllByRole("combobox")[1], { target: { value: "on" } });
 
     await waitFor(() => expect(saveButton().disabled).toBe(false));
     expect(screen.queryByText(/cannot bound its reasoning tokens/i)).toBeNull();
   });
 });
+
 
