@@ -144,7 +144,7 @@ describe("Roles reasoning guardrail", () => {
 
     await waitFor(() => expect(saveButton().disabled).toBe(true));
     expect(
-      screen.getByText(/cannot bound its reasoning tokens/i),
+      screen.getByText(/cannot save: this model cannot bound/i),
     ).toBeTruthy();
   });
 
@@ -158,8 +158,10 @@ describe("Roles reasoning guardrail", () => {
     fireEvent.change(screen.getAllByRole("combobox")[1], { target: { value: "on" } });
 
     await waitFor(() => expect(saveButton().disabled).toBe(false));
-    expect(screen.queryByText(/cannot bound its reasoning tokens/i)).toBeNull();
+    expect(screen.queryByText(/cannot save: this model cannot bound/i)).toBeNull();
   });
 });
+
+
 
 
