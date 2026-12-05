@@ -180,6 +180,20 @@ def test_parse_text_heuristic_arabic() -> None:
     assert parsed.chapters[0].title == "البداية"
 
 
+def test_parse_text_korean_auto_detection_uses_profile_rules() -> None:
+    # Le hangul était classé `other` (gap de détection) : le profil `ko` réel
+    # prend maintenant le chapitrage `제N장` sans passer par l'heuristique.
+    raw = (
+        "제1장 시작\n한국어 본문입니다. 이야기가 시작됩니다.\n\n"
+        "제2장 끝\n이야기가 끝났습니다."
+    )
+    parsed = parse_text(raw)
+    assert parsed.language == "ko"
+    assert parsed.fallback is None
+    assert [c.index for c in parsed.chapters] == [1, 2]
+    assert parsed.chapters[0].title == "시작"
+
+
 def test_parse_text_heuristic_unnumbered() -> None:
 
     # Sans aucune numérotation : lignes isolées courtes ≥ 2, blocs de prose

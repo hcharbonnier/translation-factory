@@ -67,12 +67,13 @@ _ORDINAL_RE = re.compile(r"\b(\d+)(st|nd|rd|th)\b", re.IGNORECASE)
 _DASH_SPAN_RE = re.compile(rf"(?<=[{_LETTER}])[–—](?=[{_LETTER}])")
 _LEADING_DASH_RE = re.compile(r"^([\s\u00a0\u202f]*)[-–—](?![\s\u00a0\u202f]*\d)[\s\u00a0\u202f]*")
 # Groupes de milliers non ambigus : au moins deux groupes de trois chiffres,
-# séparateur homogène, et aucun séparateur décimal adjacent (``1.234,56`` reste
-# intact). Les séparateurs arabes (٬ U+066C) sont acceptés en entrée.
+# séparateur homogène, et aucun séparateur décimal adjacent (``1.234,56``,
+# ``1,234,567٫89`` restent intacts). Les séparateurs arabes (٬ U+066C) sont
+# acceptés en entrée, le séparateur décimal arabe (٫ U+066B) est un garde-fou.
 _NUMBER_GROUP_RE = re.compile(
-    r"(?<![\d.,\u00a0\u202f\u066c])"
+    r"(?<![\d.,\u00a0\u202f\u066b\u066c])"
     r"(\d{1,3})((?:([.,\u00a0\u202f\u066c ])\d{3}){2,})"
-    r"(?![\d.,]\d)"
+    r"(?![\d.,\u066b]\d)"
 )
 _NUMBER_SEP_RE = re.compile(r"[.,\u00a0\u202f\u066c ]")
 # Pourcentage : espace optionnel avant ``%`` (jamais ``٪`` arabe, laissé tel quel).
@@ -302,6 +303,12 @@ def format_number_grouping(
         body = m.group(2)
         separators = _NUMBER_SEP_RE.findall(body)
         if len(set(separators)) != 1:
+            return m.group(0)
+        # Garde-fou dynamique : le séparateur décimal du profil cible, s'il
+        # n'est pas déjà couvert par l'expression, interdit la réécriture.
+        decimal = profile.number_decimal_sep
+        tail = m.string[m.end() : m.end() + 2]
+        if decimal and len(tail) == 2 and tail[0] == decimal and tail[1].isdigit():
             return m.group(0)
         groups = re.findall(r"\d{3}", body)
         return separator.join([m.group(1), *groups])

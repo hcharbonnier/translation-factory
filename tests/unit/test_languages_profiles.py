@@ -124,6 +124,32 @@ def test_inventory_describes_script_direction_and_typography() -> None:
     assert inventory["en"].percent_space == ""
 
 
+def test_arabic_and_hindi_declare_their_dialogue_quotes() -> None:
+    """Le profil source porte ses guillemets (segmenter + QA lisent ce champ)."""
+    assert "\u00ab" in get_profile("ar").dialog_quotes
+    assert "\u00bb" in get_profile("ar").dialog_quotes
+    assert "\u201c" in get_profile("hi").dialog_quotes
+    assert "\u201d" in get_profile("hi").dialog_quotes
+
+
+def test_arabic_and_hindi_profiles_satisfy_the_qa_adapter_contract() -> None:
+    """Contrat QA agnostique : script, résiduel, séparateurs et guillemets.
+
+    La branche `qa-language-agnostic` lit `script`, `residual_re`,
+    `number_separators` et le jeu de guillemets du profil ; ces valeurs doivent
+    être réelles pour `ar`/`hi` (au lieu du repli `other`), sans dépendre de la
+    typographie seule.
+    """
+    ar = get_profile("ar")
+    hi = get_profile("hi")
+    assert ar.script == "arabic"
+    assert hi.script == "devanagari"
+    assert ar.residual_re is not None and ar.residual_re.search("مرحبا")
+    assert hi.residual_re is not None and hi.residual_re.search("नमस्ते")
+    assert "\u066c" in ar.number_separators
+    assert ar.dialog_quotes and hi.dialog_quotes
+
+
 def test_direction_metadata_is_declarative() -> None:
     assert get_profile("ar").direction == DIRECTION_RTL
     assert is_rtl("ar") is True
@@ -198,7 +224,7 @@ def test_number_grouping_per_profile(code: str) -> None:
 
 @pytest.mark.parametrize("code", ["en", "de", "ru", "ar", "hi"])
 def test_ambiguous_or_decimal_numbers_are_untouched(code: str) -> None:
-    for source in ("1,234", "1.234,56", "1,234,567.89", "3.14"):
+    for source in ("1,234", "1.234,56", "1,234,567.89", "1,234,567\u066b89", "3.14"):
         assert typ.apply_typography(source, language=code) == source, (code, source)
 
 
@@ -208,6 +234,10 @@ def test_fr_legacy_number_and_percent_behaviour_is_frozen() -> None:
     ``fr`` conserve son pipeline historique : groupement par virgules seulement,
     règle pourcentage inactive, ``1,234,567.89`` reste réécrit comme avant.
     """
+    typo = TYPOGRAPHY_REGISTRY[get_profile("fr").typography]
+    assert typo.format_numbers is True
+    assert typo.percent_space is None
+    assert typo.number_thousands_sep is None
     assert typ.apply_typography("50 %", language="fr") == "50 %"
     assert typ.apply_typography("50%", language="fr") == "50%"
     assert typ.apply_typography("1 234 567", language="fr") == "1 234 567"
@@ -309,6 +339,7 @@ _FR_GOLDEN: tuple[tuple[str, str], ...] = (
     ('"Il dit : l\'épée--trancha."', f"\u00ab{NBSP}Il dit{NBSP}: l\u2019épée {EM} trancha.{NBSP}\u00bb"),
     ('"A" "B"', f"\u00ab{NBSP}A{NBSP}\u00bb \u00ab{NBSP}B{NBSP}\u00bb"),
     ("fin ! et puis ; enfin", f"fin{NNBSP}! et puis{NNBSP}; enfin"),
+    ("Attends...", "Attends\u2026"),
     ("1,234,567", f"1{NNBSP}234{NNBSP}567"),
     ("1 234 567", "1 234 567"),
     ("50 %", "50 %"),
@@ -321,6 +352,15 @@ _FR_GOLDEN: tuple[tuple[str, str], ...] = (
 def test_fr_golden_non_regression(source: str, expected: str) -> None:
     assert typ.apply_typography(source, language="fr") == expected
     assert typ.apply_typography(expected, language="fr") == expected
+
+
+def test_fr_export_heading_golden_non_regression() -> None:
+    """Golden du chemin d'export : le titre de chapitre fr passe par la typographie."""
+    from factory.export.epub import _chapter_heading
+    from factory.models.ir import Chapter
+
+    chapter = Chapter(index=1, title='"Chute"', segments=[])
+    assert _chapter_heading(chapter, {}, "fr") == f"\u00ab{NBSP}Chute{NBSP}\u00bb"
 
 
 def test_fr_title_case_golden_non_regression() -> None:
