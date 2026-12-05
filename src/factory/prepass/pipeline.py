@@ -89,7 +89,7 @@ async def _persist_reduction(
     await session.commit()
     await reduce_mod.persist_address_rules(session, work, extractions, entities)
     await session.commit()
-    await reduce_mod.persist_relations(session, work, entities)
+    await reduce_mod.persist_relations(session, work, extractions, entities)
     await session.commit()
     await reduce_mod.persist_risks(session, work, extractions)
     await session.commit()
