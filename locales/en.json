@@ -2,7 +2,7 @@
   "locale": "en",
   "label": "English",
   "source_locale": "",
-  "generated_at": "2026-12-03T21:24:59.802Z",
+  "generated_at": "2026-12-04T23:32:32.964Z",
   "generator": "source",
   "strings": {
     "app.logout": {
@@ -2229,6 +2229,26 @@
     "bible.filter.all": {
       "text": "all",
       "context": "Option of the entity type filter dropdown meaning that every type is shown.",
+      "help": "bible.entity"
+    },
+    "bible.filter.option": {
+      "text": "{label} ({count})",
+      "context": "Format of a filter option in the vocabulary page: the label followed by the number of entities matching that value.",
+      "help": "bible.entity"
+    },
+    "bible.filter.gender": {
+      "text": "Gender:",
+      "context": "Label of the entity gender filter dropdown of the vocabulary page.",
+      "help": "bible.gender"
+    },
+    "bible.entity.back": {
+      "text": "Back to the list",
+      "context": "Link at the top of the entity detail page, returning to the entity list of the vocabulary page.",
+      "help": "bible.entity"
+    },
+    "bible.entity.not_found": {
+      "text": "Entity not found.",
+      "context": "Error message of the entity detail page when the requested entity does not exist.",
       "help": "bible.entity"
     },
     "bible.col.entity": {
