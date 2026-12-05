@@ -166,7 +166,7 @@ async def _seed_job(session_factory: async_sessionmaker[AsyncSession]) -> int:
 
 def _write_prompt(tmp_path: Path) -> Path:
     prompt_dir = tmp_path / "prompts" / "v-test"
-    prompt_dir.mkdir(parents=True)
+    prompt_dir.mkdir(parents=True, exist_ok=True)
     (prompt_dir / "ui_locales.md").write_text("Translate the UI bundle.", encoding="utf-8")
     return tmp_path / "prompts"
 
