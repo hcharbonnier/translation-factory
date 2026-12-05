@@ -980,8 +980,9 @@ async def refresh_catalog(auth: AdminUser, session: DbSession) -> list[ModelsRef
         # (HTTP). Les upserts du backend courant sont deja flushes ; les garder
         # non committes ferait tenir le verrou d'ecriture SQLite pendant ce
         # second releve (les autres ecrivains attendent puis echouent en
-        # `database is locked`). Un backend en echec ne committe rien : le
-        # releve reseau precede toutes ses ecritures.
+        # `database is locked`). Le releve reseau precede toutes les ecritures
+        # d'un backend : un backend en echec ne committe rien, les backends
+        # precedents restent committes (progression partielle, releve idempotent).
         await session.commit()
     audit.record(
         session,

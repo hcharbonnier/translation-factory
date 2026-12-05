@@ -344,6 +344,8 @@ async def run_chapter_ab(
         # committer avant la traduction libere le verrou d'ecriture SQLite
         # pendant l'appel HTTP de traduction (sinon `database is locked` pour
         # les autres ecrivains). Le contexte et la scene restent en memoire.
+        # Un echec de traduction laisse l'appel de scene committe (progression
+        # partielle assumee) ; la reprise le reutilise via le cache d'idempotence.
         await session.commit()
         messages = build_chapter_messages(context, scene, chapter_prompt, work.target_language)
         key = translator_mod.translation_key(
